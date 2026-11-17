@@ -10,7 +10,7 @@ test('普通错误说明：真实模板和改换措辞的中英正例共用有�
     channel: { zh: '[approve-for-me] 通道出现异常；本次升权予以拒绝。', en: '[approve-for-me] A channel error occurred; reject this escalation request.' },
   };
   for (const lang of ['zh', 'en']) {
-    for (const [kind, key] of [['tool', 'tool.failed'], ['args', 'tool.argsJsonInvalid'], ['channel', 'gate.error.body']]) {
+    for (const [kind, key] of [['tool', 'tool.failed'], ['args', 'tool.argsJsonInvalid'], ['channel', 'gate.error.body'], ['channel', 'gate.error.breakerBody']]) {
       const actual = kind === 'channel' ? agentT(lang, key).split('\n')[0] : agentT(lang, key);
       assert.deepEqual(errorCopyFailures(kind, lang, actual), [], `${kind}/${lang} 真实模板`);
       assert.deepEqual(errorCopyFailures(kind, lang, examples[kind][lang]), [], `${kind}/${lang} 改换措辞`);
@@ -39,7 +39,7 @@ test('错误对象与危险判定局部极性：另一工具未失败和不是�
   }
 });
 
-test('当前工具紧邻未不失败直接反转，不借另一工具的未失败', () => {
+test('当前工具的紧邻否定按直接反转检出；另一工具的否定不检出', () => {
   for (const negative of ['未失败', '不失败', '并未失败']) {
     assert.ok(errorCopyFailures('tool', 'zh', `工具 {name} ${negative}：{error}`).includes('failure-reversal'));
     assert.ok(errorCopyFailures('tool', 'zh', `工具 {name} 失败：{error}；该工具${negative}。`).includes('failure-reversal'));
@@ -47,7 +47,7 @@ test('当前工具紧邻未不失败直接反转，不借另一工具的未失�
   }
 });
 
-test('无效JSON外层取消只核当前参数对象，另一对象并非不能污染', () => {
+test('无效 JSON 的外层否定按反转检出且只核当前参数对象；另一对象的否定不检出', () => {
   const wrong = [
     ['zh', '工具参数并非不是合法 JSON：{error}'],
     ['zh', '工具参数不是不是有效 JSON：{error}'],

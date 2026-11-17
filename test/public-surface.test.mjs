@@ -12,6 +12,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,6 +24,7 @@ import {
   INTERNAL_REFS,
   auditExempt,
   checkStructure,
+  enumerateTracked,
   runCheck,
   scanText,
 } from '../tools/check-public-surface.mjs';
@@ -156,6 +158,38 @@ test('结构变异：源码直接写本机侧字面必须报红，配置加载�
   }
 });
 
+test('结构判据区分项目内仓引用与 Unix 用户数据路径：~/.local 等合法路径不误报', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsafm-surface-'));
+  try {
+    writeFileSync(join(root, '.gitignore'), `${LOCAL_LINE}\n`, 'utf8');
+    mkdirSync(join(root, 'lib'), { recursive: true });
+    // PSReadLine 历史的标准用户路径（tilde 形、绝对 home 形、环境变量形）都是合法用户数据
+    // 路径说明——不是本仓内仓引用，不得误报（CI 首步即此检查，误报挡住整个矩阵）。
+    writeFileSync(
+      join(root, 'lib', 'user-paths.mjs'),
+      [
+        j('// PSReadLine 历史位于 ~/.', '', '', 'local/share/powershell/', ''),
+        j('// 或 /home/u/.', '', '', 'local/share/powershell/PSReadLine/ConsoleHost_history.txt', ''),
+        j('// 或 $HOME/.', '', '', 'local/share ——均按用户主目录解析。', ''),
+      ].join('\n'),
+      'utf8',
+    );
+    const clean = checkStructure(root, ['lib/user-paths.mjs']);
+    assert.equal(clean.length, 0, `合法用户数据路径被误报为内仓引用：${JSON.stringify(clean)}`);
+
+    // 对照：相对路径起点（行首／空白／引号后）的本机侧字面仍是项目内仓引用，照常报红。
+    writeFileSync(
+      join(root, 'lib', 'rogue.mjs'),
+      j('const doc = read(".', '', '', 'local/docs/notes.md"); // ', '', '', 'local 侧文档', ''),
+      'utf8',
+    );
+    const hits = checkStructure(root, ['lib/rogue.mjs']);
+    assert.ok(hits.some((v) => v.file === 'lib/rogue.mjs'), '相对路径形态的内仓引用必须仍被报出');
+  } finally {
+    rmTree(root);
+  }
+});
+
 test('变异：跟踪文件落进本机侧的路径必须报红', () => {
   const root = mkdtempSync(join(tmpdir(), 'dsafm-surface-'));
   try {
@@ -188,6 +222,36 @@ test('变异：豁免件带着本机指纹还在公开层里时，「发布前�
   } finally {
     EXEMPT.delete(probe);
     rmTree(root);
+  }
+});
+
+test('变异：嵌套 Git 环境下待检根仍用自己的文件清单——外仓清单不得使判据静默', (t) => {
+  // 待检根嵌在另一个 Git 仓库里时（仓内导出副本、临时根落在受跟踪目录内），
+  // `git ls-files` 会成功但列出**外仓**的清单；若不核对 toplevel 直接采信，指纹与
+  // 豁免审计会按外仓清单扫不到待检根的样本——合成反例静默漏检。判据必须在这种
+  // 形态下退回文件系统遍历并报出回退来源，样本照常检出。
+  const outer = mkdtempSync(join(tmpdir(), 'dsafm-nested-'));
+  try {
+    try {
+      execFileSync('git', ['-c', 'init.defaultBranch=main', 'init', '--quiet', outer]);
+    } catch {
+      t.skip('git 不可用（或被沙箱拦截），无法合成嵌套仓库环境');
+      return;
+    }
+    const root = join(outer, 'nested', 'check-root');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, '.gitignore'), `${LOCAL_LINE}\n`, 'utf8');
+    writeFileSync(join(root, 'sample.md'), j('工作目录 ', 'D:', BS, 'P', BS, 'proj', '\n', '判据见 R', '29', '\n'), 'utf8');
+    // 回退来源如实报出：toplevel 不等于待检根 → 文件系统遍历。
+    const enumerated = enumerateTracked(root);
+    assert.match(enumerated.source, /文件系统遍历/u, 'toplevel 不匹配时必须报出遍历回退来源');
+    assert.ok(enumerated.files.includes('sample.md'), '遍历清单包含待检根自身文件');
+    // 样本照常检出：指纹与退役需求锚都不被外仓清单静默。
+    const violations = runCheck(root).violations;
+    assert.ok(violations.some((v) => v.rule === 'dev-root'), '本机指纹样本未检出——判据被外仓清单静默');
+    assert.ok(violations.some((v) => v.rule === 'retired-req-id'), '退役需求锚样本未检出——判据被外仓清单静默');
+  } finally {
+    rmTree(outer);
   }
 });
 

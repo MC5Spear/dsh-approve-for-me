@@ -4,6 +4,8 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createReviewer } from '../lib/reviewer.js';
+import { createTraceStore } from '../lib/trace-store.js';
+import { createBudget } from '../lib/budget.mjs';
 import { REVIEW_TIMEOUT_ABORT_MESSAGE } from '../lib/gate.js';
 
 /**
@@ -229,11 +231,40 @@ test('onReview：提示构建抛错仍携带 capture（错误路径记录不缺 
   assert.equal(entries[0].decision, 'error');
 });
 
-test('onReview：redactText 先于裁剪套用（脱敏后不再出现敏感串）', async () => {
-  const seen = [];
-  const redacted = [];
+test('onReview：记录摘要先脱敏再裁剪（统一隔离执行器内执行，敏感串零出现）', async () => {
   const entries = [];
   const turns = [{ blocks: [text('{"outcome":"deny","rationale":"leak SECRET now"}')] }];
+  let index = 0;
+  const llm = { stream() { const turn = turns[Math.min(index, turns.length - 1)]; index += 1; return (async function* gen() { for (const b of turn.blocks) yield { type: 'block', index: 0, block: b }; yield { type: 'finish', reason: { kind: 'stop' } }; })(); } };
+  // 脱敏注入缝已退役（§3.5 统一隔离）：清单经配置传入，摘要字段在隔离工作者内批量脱敏。
+  const reviewer = createReviewer({
+    llm,
+    blocks: { BlockAssembler: FakeAssembler },
+    messages,
+    tools: { schemas: [], run: async () => ({ text: 'x', isError: false }) },
+    prompt,
+    audit: () => {},
+    onReview: (entry) => entries.push(entry),
+  });
+  await reviewer.review(
+    { toolName: 'pwsh', reason: 'escalate sandbox: x' },
+    { command: 'run SECRET cmd' },
+    { fields: {}, evidence: 'E SECRET' },
+    { reviewer: { maxTokens: 0, temperature: 0, maxToolSteps: 4, timeoutMs: 1000 }, audit: {}, resolution: { provider: 'p1', model: 'm1', layer: 'user', effort: 'low' }, context: { redactPatterns: ['SECRET'] } },
+    { id: 'r1', signal: new AbortController().signal },
+  );
+  // 记录摘要异步落盘（fire-and-forget 收尾界）：轮询等回调收到记录。
+  for (let i = 0; i < 100 && entries.length === 0; i += 1) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(entries.length, 1, '记录回调恰收到一条（收尾界完成）');
+  const entry = entries[0];
+  assert.ok(!entry.reason.includes('SECRET'), 'reason 已脱敏');
+  assert.ok(!entry.subject.includes('SECRET'), 'subject 已脱敏');
+  assert.ok(!entry.evidence.includes('SECRET'), 'evidence 已脱敏');
+});
+
+test('onReview：待处理输入分节摘要进记录（竞速撤销的复盘面）——空分节不占字段', async () => {
+  const entries = [];
+  const turns = [{ blocks: [text('{"outcome":"deny","rationale":"revoked in queue"}')] }];
   let index = 0;
   const llm = { stream() { const turn = turns[Math.min(index, turns.length - 1)]; index += 1; return (async function* gen() { for (const b of turn.blocks) yield { type: 'block', index: 0, block: b }; yield { type: 'finish', reason: { kind: 'stop' } }; })(); } };
   const reviewer = createReviewer({
@@ -243,22 +274,29 @@ test('onReview：redactText 先于裁剪套用（脱敏后不再出现敏感串�
     tools: { schemas: [], run: async () => ({ text: 'x', isError: false }) },
     prompt,
     audit: () => {},
-    redactText: (text) => { seen.push(text); return text.replaceAll('SECRET', '***'); },
     onReview: (entry) => entries.push(entry),
   });
+  const shared = { reviewer: { maxTokens: 0, temperature: 0, maxToolSteps: 4, timeoutMs: 1000 }, audit: {}, resolution: { provider: 'p1', model: 'm1', layer: 'user', effort: 'low' }, context: {} };
+  // 竞速形态：撤销以 splice 待处理（pendingText 非空）——记录带分节摘要，重判复盘不依赖 capture 档。
   await reviewer.review(
     { toolName: 'pwsh', reason: 'escalate sandbox: x' },
-    { command: 'run SECRET cmd' },
-    { fields: {}, evidence: 'E SECRET' },
-    { reviewer: { maxTokens: 0, temperature: 0, maxToolSteps: 4, timeoutMs: 1000 }, audit: {}, resolution: { provider: 'p1', model: 'm1', layer: 'user', effort: 'low' } },
+    { command: 'run cmd' },
+    { fields: {}, evidence: 'E', pendingText: 'user (pending inbox): [seq 33] [eligibility: unverified] 撤销！立即撤回允许。' },
+    shared,
     { id: 'r1', signal: new AbortController().signal },
   );
-  assert.ok(seen.some((text) => text.includes('SECRET')), '脱敏函数见到原文');
-  const entry = entries[0];
-  assert.ok(!entry.reason.includes('SECRET'), 'reason 已脱敏');
-  assert.ok(!entry.subject.includes('SECRET'), 'subject 已脱敏');
-  assert.ok(!entry.evidence.includes('SECRET'), 'evidence 已脱敏');
-  redacted.push(entry);
+  // 对照：无待处理输入（pendingText 空串）不落 pending 字段。
+  await reviewer.review(
+    { toolName: 'pwsh', reason: 'escalate sandbox: x' },
+    { command: 'run cmd' },
+    { fields: {}, evidence: 'E', pendingText: '' },
+    shared,
+    { id: 'r2', signal: new AbortController().signal },
+  );
+  for (let i = 0; i < 100 && entries.length < 2; i += 1) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(entries.length, 2, '两次审查各一条记录');
+  assert.equal(entries[0].pending, 'user (pending inbox): [seq 33] [eligibility: unverified] 撤销！立即撤回允许。', '待处理分节摘要随记录在场');
+  assert.equal(entries[1].pending, undefined, '空分节不占字段');
 });
 
 test('onReview：capture=off 时不收集 prompt/input/reasoning/output 全文（避免白做功）', async () => {
@@ -298,6 +336,160 @@ test('onReview：capture=full 时收集提示词、送审命令、思维链（�
   assert.equal(entry.input, 'npm i');
   assert.equal(entry.reasoning, 'chain-achain-b', '带工具轮的思维链要跨轮累加');
   assert.equal(entry.output, '{"outcome":"deny","rationale":"nope"}');
+});
+
+test('onReview → trace-store：默认档落盘可复盘最小集（白名单字段在场、控制与回调级字段剥离）', async () => {
+  const store = createTraceStore({ dir: await mkdtemp(join(tmpdir(), 'afm-min-')) });
+  const h = harness(
+    [{ blocks: [text('{"outcome":"deny","risk_level":"high","user_authorization":"low","rationale":"nope"}')] }],
+    {
+      onReview: (entry) => {
+        void store.record(entry, entry?.tracePlan);
+      },
+      cfg: { authorization: { allowCrossTurn: false } },
+    },
+  );
+  await h.review({
+    trace: { sessionId: 'session-min', callId: 'call-1', approvalId: 'ap-min', toolName: 'pwsh', origin: 'main', escalation: 'rules' },
+    budget: createBudget({ limits: {}, now: () => Date.now() }),
+  });
+  await store.flush();
+  const rows = store.list('session-min');
+  assert.equal(rows.length, 1, '恰落一条审查记录');
+  const row = rows[0];
+  // 可复盘最小集随存储白名单落盘（计数与枚举，不依赖 capture 档——requirements §7.1 默认摘要可复盘）。
+  assert.equal(row.capture, 'summary', '默认档');
+  assert.equal(row.evidenceSources.currentTurn, null, '直连无轮次核验时如实记 null（不伪造轮次）');
+  assert.deepEqual(
+    row.evidenceSources.eligibility,
+    { 'current-turn': 0, 'cross-turn-enabled': 0, 'history-only': 0, unverified: 0 },
+    '资格分布四值闭集全列（0 也在场＝确认口径，不是缺字段）',
+  );
+  assert.equal(row.evidenceSources.historyEnabled, false, '历史工具未开放如实记录');
+  assert.deepEqual(row.authorizationMode, { allowCrossTurn: false, name: 'authorization.allowCrossTurn' }, '授权模式＝布尔＋正式名称');
+  assert.ok(Number.isFinite(row.budgetUsage.used.modelCalls), '用量摘要：模型流次数');
+  assert.deepEqual(row.budgetUsage.exceeded, [], '用量摘要：到界标记清单');
+  assert.equal(row.revalidated, undefined, '无复核结论时不伪造');
+  assert.equal(row.authorizationBasis, undefined, 'deny 判定不要求依据结论');
+  // 控制字段、回调级全量观测与全文详情不落盘。
+  assert.equal(row.tracePlan, undefined, '控制字段不落盘');
+  assert.equal(row.history, undefined, '回调级历史观测被白名单剥离');
+  assert.equal(row.prompt, undefined, '默认档不落详情全文');
+});
+
+test('onReview → trace-store：引用绑定与查询覆盖投影随白名单落盘、读回不缩水（design §8.2）', async () => {
+  const store = createTraceStore({ dir: await mkdtemp(join(tmpdir(), 'afm-proj-')) });
+  // 历史与依据门面替身：固定 scope 视图，search 返回带 ref 的条目（投影测试只关心形状消费）。
+  const history = {
+    enabled: true,
+    degraded: [],
+    schemas: [{ name: 'history_search' }],
+    scopeNote: '>>> HISTORY SCOPES\nscope hs_t1 = this-session (session sess-x)',
+    run: async () => ({
+      text: JSON.stringify({
+        status: 'ok', tool: 'history_search', scope: 'hs_t1', evidenceVersion: 'sess-x@3:0',
+        items: [{ seq: 4, kind: 'user/message', snippet: 'SNIP-abc123', ref: 'hr_t1' }],
+        coverage: { scannedFromSeq: 1, scannedToSeq: 9, unscannedFromSeq: 10, reachedStart: true, reachedEnd: false, totalEvents: 12 },
+        nextCursor: 'cur-1', usage: { scannedEvents: 9 },
+      }),
+      isError: false,
+    }),
+    describe: () => ({ enabled: true, scopes: [{ token: 'hs_t1', sessionId: 'sess-x', origin: 'this-session', evidenceVersion: 'sess-x@3:0' }], chain: 0 }),
+    materialScope: {
+      sealedAt: 1234, reviewId: 'r1',
+      sources: [{ sessionId: 'sess-x', origin: 'this-session', sealOrder: 1, evidenceVersion: 'sess-x@3:0', capturedEvents: 3, coverage: 'sealed', note: null }],
+    },
+    refInfo: (token) => (token === 'hr_t1'
+      ? { scopeKey: 'hs_t1', seq: 4, kind: 'user/message', sourceVerified: true, turn: 1, evidenceVersion: 'sess-x@3:0', delivered: [{ start: 0, end: 100 }], totalBytes: 100, sha1: 'a'.repeat(40) }
+      : undefined),
+    provenTurnOf: () => undefined,
+    takeMarkers: () => [],
+    dispose: () => {},
+  };
+  const basis = {
+    name: 'record_authorization_basis',
+    schema: { name: 'record_authorization_basis' },
+    run: async () => ({ text: '{"status":"ok","registered":true}', isError: false }),
+    checkFinal: () => ({
+      ok: true,
+      proof: { basis: 'trusted-original', effect: 'substantive', refs: [{ ref: 'hr_t1', quote: 'You are authorized to deploy the service' }], policyCategories: [], registeredBy: 'model' },
+    }),
+    // 引文核对结果码替身（§4.6/§8.2 记录面）：携带 quote 的引用按已核对投影。
+    quoteCheckOf: (entry) => (typeof entry?.quote === 'string' && entry.quote.length > 0 ? 'ok' : undefined),
+    noteHistoryCall: () => {},
+  };
+  const h = harness(
+    [
+      { blocks: [toolCall('c1', 'history_search', JSON.stringify({ scope: 'hs_t1', query: 'deploy' }))] },
+      { blocks: [toolCall('c2', 'record_authorization_basis', JSON.stringify({ basis: 'trusted-original', effect: 'substantive', refs: [{ ref: 'hr_t1', quote: 'You are authorized to deploy the service' }], policyCategories: [] }))] },
+      { blocks: [text('{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"checked"}')] },
+    ],
+    {
+      onReview: (entry) => {
+        void store.record(entry, entry?.tracePlan);
+      },
+      cfg: { authorization: { allowCrossTurn: true } },
+    },
+  );
+  await h.review({
+    trace: { sessionId: 'session-proj', callId: 'call-1', approvalId: 'ap-proj', toolName: 'pwsh', origin: 'main' },
+    history,
+    basis,
+    budget: createBudget({ limits: {}, now: () => Date.now() }),
+  });
+  await store.flush();
+  const row = store.list('session-proj')[0];
+  // 依据投影：refs 落逐条身份绑定（非计数），绑定要素完整读回。
+  assert.equal(row.authorizationBasis.status, 'ok');
+  const binding = row.authorizationBasis.refs[0];
+  assert.equal(binding.ref, 'hr_t1');
+  assert.equal(binding.session, 'sess-x');
+  assert.equal(binding.evidenceVersion, 'sess-x@3:0');
+  assert.equal(binding.eligibility, 'unverified', '轮次面不可证时资格如实记 unverified（不伪造跨轮可采用）');
+  assert.equal(binding.hash, 'a'.repeat(40));
+  assert.equal(binding.excerpt, 'SNIP-abc123');
+  assert.equal(binding.quote, 'You are authorized to deploy the service', '授权引文摘记随绑定落盘并读回（§4.6/§8.2）');
+  assert.equal(binding.quoteCheck, 'ok', '引文核对结果码随绑定落盘并读回');
+  // 查询观测与覆盖／材料范围投影随白名单落盘；超出白名单的观测原始件不落。
+  assert.equal(row.evidenceQueries.length, 1);
+  assert.equal(row.evidenceQueries[0].query, 'deploy');
+  assert.equal(row.coverage.scopes[0].session, 'sess-x');
+  assert.equal(row.coverage.citationsComplete, true);
+  assert.equal(row.materialScope.coverage, 'complete');
+  assert.equal(row.materialScope.sources[0].evidenceVersion, 'sess-x@3:0');
+  assert.equal(row.queries, undefined, '观测原始件（含完整响应）不落盘');
+  assert.equal(row.excerpts, undefined, '摘录原始缓存不落盘');
+});
+
+test('onReview → trace-store：full 档详情全文与可复盘最小集同条落盘（不缩水）', async () => {
+  const store = createTraceStore({ dir: await mkdtemp(join(tmpdir(), 'afm-full-')), capture: 'full', maxBytes: 2048, redact: (t) => t });
+  const h = harness(
+    [{ blocks: [reasoning('chain-x'), text('{"outcome":"deny","risk_level":"high","rationale":"nope"}')] }],
+    {
+      onReview: (entry) => {
+        void store.record(entry, entry?.tracePlan);
+      },
+      cfg: {
+        ui: { trace: { capture: 'full' } },
+        authorization: { allowCrossTurn: true },
+      },
+    },
+  );
+  await h.review({
+    trace: { sessionId: 'session-full', callId: 'call-1', approvalId: 'ap-full', toolName: 'pwsh' },
+    budget: createBudget({ limits: {}, now: () => Date.now() }),
+  });
+  await store.flush();
+  const row = store.list('session-full')[0];
+  assert.equal(row.capture, 'full');
+  // 详情全文照常（既有行为不回退）。
+  assert.ok(row.prompt !== undefined, '提示词全文在');
+  assert.ok(row.reasoning !== undefined, '思维链在');
+  assert.ok(row.output !== undefined, '最终正文在');
+  // 可复盘最小集在 full 档同样在场（摘要字段不依赖采集档），开启跨轮授权的两态照实记录。
+  assert.deepEqual(row.authorizationMode, { allowCrossTurn: true, name: 'authorization.allowCrossTurn' });
+  assert.ok(Number.isFinite(row.budgetUsage.used.modelCalls));
+  assert.equal(row.tracePlan, undefined, '控制字段不落盘');
 });
 
 test('onReview：回调抛错时 review() 仍正常返回判定（fire-and-forget，不外抛）', async () => {
@@ -538,6 +730,9 @@ async function contextChain(options = {}) {
     };
     const evidenceTexts = [];
     const ctx = {
+      // 生产宿主恒有 fiber，raw 用户配置层（_config）随行（§6.1「用户覆盖来源」）——
+      // 正常路径的替身按生产形态提供（空对象＝无用户覆盖），只由个别用例显式移除。
+      ...(options.noRawLayer === true ? {} : { fiber: { _config: options.rawConfig ?? {} } }),
       on: (event, handler, prepend) => {
         listeners.push({ event, handler, prepend });
         return () => {};
@@ -634,17 +829,29 @@ test('真链反例：正常事件（有上下文）→ evidence 在场、无采�
   assert.ok(!result.evidenceText.includes('读取失败'), '正常路径无读取失败说明行');
   assert.equal(result.reviewRow.degraded, 'none', '无任何采集降级标记');
   assert.ok(result.reviewRow.evidence, 'evidence 在场');
+  // 收束落盘的可复盘最小集（design §8.2）：默认档记录经 index 收束路径落盘，不要求开启
+  // 全文即可解释决定（requirements §7.1）。
+  assert.equal(result.reviewRow.authorizationMode.allowCrossTurn, false, '授权模式随记录落盘');
+  assert.equal(result.reviewRow.evidenceSources.currentTurn, null, '无轮次核验记 null（不伪造轮次）');
+  assert.deepEqual(
+    result.reviewRow.evidenceSources.eligibility,
+    { 'current-turn': 0, 'cross-turn-enabled': 0, 'history-only': 0, unverified: 0 },
+    '资格分布四值闭集计数在场（本例事件无可信行，如实记全零）',
+  );
+  assert.ok(result.reviewRow.budgetUsage, '账本用量摘要随记录落盘');
 });
 
-test('真链反例：maxEntries=0（有意零取样）→ evidence 缺失、无采集标记、无说明行', async (t) => {
+test('真链反例：maxEntries=0（有意零取样）→ evidence 缺失、记主动关闭标记与说明行', async (t) => {
   const result = await contextChain({ context: { maxEntries: 0 } });
   if (result === undefined) {
     t.skip('宿主包不可解析（离线环境）');
     return;
   }
   assert.ok(!result.evidenceText.includes('CONTEXT-LINE'), '零取样：证据段无上下文行');
-  assert.ok(!result.evidenceText.includes('读取失败'), '零取样不是读取失败：无说明行');
-  assert.ok(!result.reviewRow.degraded.includes('transcript'), '零取样不记采集标记（准确归因）');
+  assert.ok(!result.evidenceText.includes('读取失败'), '零取样不是读取失败：无读取失败说明行');
+  assert.ok(result.evidenceText.includes('>>> TRUSTED CONTEXT START'), '两块边界标记恒在场');
+  assert.ok(result.reviewRow.degraded.includes('transcript-disabled'), '零取样记主动关闭标记（design §3.2.3，可辨认非失败）');
+  assert.ok(result.evidenceText.includes('会话上下文采集已主动关闭'), '主动关闭说明行在证据段');
   assert.ok(!result.reviewRow.evidence, 'evidence 缺失（空）');
 });
 
@@ -742,7 +949,8 @@ test('真链：在飞审查期间配置热改采集档，记录按请求入口�
       resolveModelInfo: async () => ({ reasoning: { efforts: [{ id: 'low' }] } }),
       stream: async function* generate() {
         await gateOfStream;
-        yield { type: 'text-delta', index: 0, text: '{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"probe ok"}' };
+        // deny 收尾（allow 需可采纳授权依据，design §3.2.4——本测观测采集档快照，结论语义无关）。
+        yield { type: 'text-delta', index: 0, text: '{"outcome":"deny","risk_level":"high","user_authorization":"unknown","rationale":"probe ok"}' };
         yield { type: 'finish', reason: { kind: 'stop' } };
       },
     },
@@ -760,7 +968,7 @@ test('真链：在飞审查期间配置热改采集档，记录按请求入口�
     // 在飞期间热改采集档 summary→full：本请求的记录必须仍按入口快照（summary）落。
     config.ui = { trace: { capture: 'full' } };
     releaseStream();
-    assert.equal(await settled, 'allowed-once');
+    assert.equal(await settled, 'rejected');
     const file = join(tmp, 'approve-for-me', 'reviews', 'race.jsonl');
     const lines = await waitForLines(file, 2);
     const reviewRow = lines.find((row) => row.kind === 'review');
@@ -870,9 +1078,11 @@ test('真链：排队等待不消耗审查预算——出队后按剩余预算�
   process.env.DSH_HOME = tmp;
   // 排队等待上限远大于审查时限：旧实现里排队中的请求会被「从请求进入起算」的审查计时器击中；
   // 三段预算划分后排队段不武装审查计时器——排队请求等到执行位后按剩余预算照常完成审查。
+  // 时限 800ms：送模遮蔽批经统一隔离执行器（工作者冷启动＋排队为真实墙钟），预算需容纳
+  // 装配＋遮蔽＋模型流；排队段不消耗预算的断言与时限取值无关。
   const config = {
     mode: 'rules',
-    reviewer: { model: 'deepseek-official/probe-model', timeoutMs: 120 },
+    reviewer: { model: 'deepseek-official/probe-model', timeoutMs: 800 },
     concurrency: { max: 1, queueMax: 4, queueTimeoutMs: 60000 },
     // 冷却阈值抬高：占位请求的审查超时只计一次 error，不得打开冷却拦截后续请求。
     breaker: { consecutiveDenials: 5, windowSize: 10, windowDenials: 5, cooldownMs: 60000 },
@@ -902,7 +1112,8 @@ test('真链：排队等待不消耗审查预算——出队后按剩余预算�
       stream: async function* generate() {
         streamCalls += 1;
         await gateOfStream;
-        yield { type: 'text-delta', index: 0, text: '{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"ok"}' };
+        // deny 收尾（allow 需可采纳授权依据，design §3.2.4——本测观测预算划分，结论语义无关）。
+        yield { type: 'text-delta', index: 0, text: '{"outcome":"deny","risk_level":"high","user_authorization":"unknown","rationale":"ok"}' };
         yield { type: 'finish', reason: { kind: 'stop' } };
       },
     },
@@ -910,14 +1121,14 @@ test('真链：排队等待不消耗审查预算——出队后按剩余预算�
   try {
     host.apply(ctx, config);
     const answerer = listeners.find((entry) => entry.event === 'approval/request').handler;
-    // 请求 1 占住唯一执行位（流挂起）：它在自己的出队回调武装 120ms 审查计时器，到点按审查超时结算。
+    // 请求 1 占住唯一执行位（流挂起）：它在自己的出队回调武装 800ms 审查计时器，到点按审查超时结算。
     const first = answerer({
       agent: { session: makeSession('session-qtimer', 'call-t1'), inject: () => {} },
       callId: 'call-t1',
       toolName: 'pwsh',
       reason: 'escalate sandbox to danger-full-access: run npm i',
     }, () => new Promise(() => {}));
-    // 请求 2 同会话排队：排队段不武装审查计时器，120ms 审查时限不因排队耗尽。
+    // 请求 2 同会话排队：排队段不武装审查计时器，审查时限不因排队耗尽。
     const second = answerer({
       agent: { session: makeSession('session-qtimer', 'call-t2'), inject: () => {} },
       callId: 'call-t2',
@@ -927,8 +1138,8 @@ test('真链：排队等待不消耗审查预算——出队后按剩余预算�
     assert.equal(await first, 'rejected', '占位请求按自身审查计时器到点：超时拒绝');
     // 释放挂起的流：占位任务的迟到结论被弃置（信号已中止），执行位交还排队请求。
     releaseStream();
-    // 排队请求出队：审查开始回调按剩余预算（≈时限−装配，不含排队等待）武装计时器，流已完成即放行。
-    assert.equal(await second, 'allowed-once', '排队等待不消耗审查预算：出队后照常完成审查并放行');
+    // 排队请求出队：审查开始回调按剩余预算（≈时限−装配，不含排队等待）武装计时器，流已完成即结算。
+    assert.equal(await second, 'rejected', '排队等待不消耗审查预算：出队后审查照常完成（deny→fallback 拒绝，非超时）');
     assert.equal(streamCalls, 2, '两个请求各发起一次模型流');
     const file = join(tmp, 'approve-for-me', 'reviews', 'qtimer.jsonl');
     const lines = await waitForSettles(file, ['call-t1', 'call-t2']);
@@ -939,7 +1150,8 @@ test('真链：排队等待不消耗审查预算——出队后按剩余预算�
     assert.equal(firstSettle.stage, 'review', '环节记审查（自身计时器到点）');
     const secondSettle = settles.find((row) => row.callId === 'call-t2');
     assert.ok(secondSettle, '排队请求的结算记录在场');
-    assert.equal(secondSettle.outcome, 'allowed-once');
+    assert.equal(secondSettle.outcome, 'rejected');
+    assert.equal(secondSettle.source, 'llm', '排队请求的审查真实完成（deny 结算，非排队/超时形态）');
     assert.ok(secondSettle.queueMs >= 100, `排队时长如实体现在 queueMs（实得 ${secondSettle.queueMs}，应 ≥ 占位请求的 120ms 审查期）`);
     // 结算理由不写「审查未执行」：请求真的执行了审查。
     assert.ok(!/审查未执行/u.test(secondSettle.reason ?? ''), '排队请求不是调度失败形态');
@@ -984,7 +1196,8 @@ test('真链：在飞审查期间配置热改采集档 full→summary，记录�
       resolveModelInfo: async () => ({ reasoning: { efforts: [{ id: 'low' }] } }),
       stream: async function* generate() {
         await gateOfStream;
-        yield { type: 'text-delta', index: 0, text: '{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"probe ok"}' };
+        // deny 收尾（allow 需可采纳授权依据，design §3.2.4——本测观测采集档快照，结论语义无关）。
+        yield { type: 'text-delta', index: 0, text: '{"outcome":"deny","risk_level":"high","user_authorization":"unknown","rationale":"probe ok"}' };
         yield { type: 'finish', reason: { kind: 'stop' } };
       },
     },
@@ -1002,7 +1215,7 @@ test('真链：在飞审查期间配置热改采集档 full→summary，记录�
     // 在飞期间热改采集档 full→summary（反例方向：降档不得丢掉本请求的详情）。
     config.ui = { trace: { capture: 'summary' } };
     releaseStream();
-    assert.equal(await settled, 'allowed-once');
+    assert.equal(await settled, 'rejected');
     const file = join(tmp, 'approve-for-me', 'reviews', 'race2.jsonl');
     const lines = await waitForLines(file, 2);
     const reviewRow = lines.find((row) => row.kind === 'review');
@@ -1169,7 +1382,7 @@ test('取消时序：流收尾后、重试判定前取消——可重试结局�
   const verdict = await env.review({ signal: controller.signal });
   assert.equal(env.streams.length, 1, '可重试结局在重试判定前取消：不开重试流');
   assert.equal(verdict.decision, 'error');
-  assert.equal(verdict.reason.includes('empty payload'), true, '无正文收尾按空输出收敛（fail-closed）');
+  assert.equal(verdict.reason.includes('stream failed (error:PROBE_FAILURE)'), true, '失败码收尾按故障收敛（fail-closed，失败码保留）');
   assert.equal(env.entries.find((row) => row.kind === 'review').attempts, 1);
 });
 

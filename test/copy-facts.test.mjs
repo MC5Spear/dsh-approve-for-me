@@ -14,31 +14,31 @@ import { checkModeHelpFacts, checkEmptyGlobalReasonFacts } from './helpers/mode-
 
 const fails = (key, lang, text) => copyFactFailures(key, lang, text);
 
-test('登记事实职责完整：134不同事实恰好各属一个主类', () => {
+test('登记事实职责完整：136不同事实恰好各属一个主类', () => {
   const actual = [...new Set(Object.values(COPY_FACTS).flatMap((facts) => facts.map((fact) => fact.id)))].sort();
   const classified = Object.values(FACT_KINDS).flat();
-  assert.equal(actual.length, 134);
+  assert.equal(actual.length, 136);
   assert.equal(new Set(classified).size, classified.length, '分类不能重复占位');
   assert.deepEqual(classified.sort(), actual, '所有当前事实都须显式分类，不以分类代替行为反例');
 });
 
 // ── 正例：真正换措辞的中英文文案（同一检查器通过） ────────────────────────────
 
-test('hint 类换措辞正例：timeout 两键中英通过（单位＋零值语义）', () => {
+test('hint 类换措辞正例：timeout 两键中英通过（单位＋零值语义＋备用条件）', () => {
   assert.deepEqual(fails('hint.reviewer.timeoutMs', 'zh', '自动审查最多等待多少毫秒（ms）。等待上限填 0 会立即超时，不留任何等待时间。'), []);
   assert.deepEqual(fails('hint.reviewer.timeoutMs', 'en', 'How long (in ms) the automatic review may wait at most. A value of 0 times out immediately, with no waiting at all.'), []);
-  assert.deepEqual(fails('hint.human.timeoutMs', 'zh', '等人工作答最多多少毫秒（ms）？这个值是上限；填 0 则立即拒绝。'), []);
-  assert.deepEqual(fails('hint.human.timeoutMs', 'en', 'The most milliseconds (ms) to wait for a human answer; 0 rejects at once.'), []);
+  assert.deepEqual(fails('hint.human.timeoutMs', 'zh', '等人工作答最多多少毫秒（ms）？这个值是上限，只在「自动审查未允许时＝交给人工决定」时才生效；填 0 则立即拒绝。'), []);
+  assert.deepEqual(fails('hint.human.timeoutMs', 'en', 'The most milliseconds (ms) to wait for a human answer; it applies only when the fallback is Ask, and 0 rejects at once.'), []);
 });
 
 test('help 类换措辞正例：mode／timeout／allowEscalationTo／inject／tools 中英通过', () => {
-  assert.deepEqual(fails('help.mode', 'zh', '开启后由插件接管审批：先做规则筛查，再交模型独立审查。关闭时插件不进行任何接管，效果与未安装它相同；宿主自身的审批流程保持原样。'), []);
-  assert.deepEqual(fails('help.mode', 'en', 'When on, the plugin takes over approvals: a rule screen first, then an independent LLM review. When off, it does not take over at all — the effect is the same as if it were not installed, and the host approval flow is left untouched.'), []);
+  assert.deepEqual(fails('help.mode', 'zh', '开启后由插件接管审批：先做规则筛查，再交模型独立审查。切换为「完全不接管」后，新的升权请求不再由插件接管、按宿主原审批流程处理；已在审查或排队中的请求按开始时的规则走完；已写入委派子会话的审批策略与身份、审查记录和会话模型选择都保留。'), []);
+  assert.deepEqual(fails('help.mode', 'en', 'When on, the plugin takes over approvals: a rule screen first, then an independent LLM review. Switch to "Do not take over" and new escalation requests are no longer handled by this plugin — they follow the host\'s original approval flow; requests already reviewing or queued finish under the rules in force when they started; approval policies and identities already written to subagent sessions, review records, and session model choices are all kept.'), []);
   assert.deepEqual(
     fails(
       'help.reviewer.timeoutMs',
       'zh',
-      '自动审查的等待时间上限，以毫秒计。预算覆盖从装配到取得结论的全过程：排队另按单独计时，不消耗这份预算；内部重试也不会再获得新的时限。一旦超时就按拒绝结算并注明发生的环节，这并不是危险判定。把值设为 0 表示立即超时；想要更长的等待就调大数值。',
+      '自动审查的等待时间上限，以毫秒计。预算覆盖从装配到取得结论的全过程；内部重试也不会再获得新的时限。排队时间是否算进这份预算取决于开关：默认关闭——排队不占用它，拿到执行许可后只花扣除装配耗时后的剩余部分，不重新给足完整时限；开启后自请求进入就连续计时，光是排队就可能把预算耗尽并按超时结算。一旦超时就按拒绝结算并注明发生的环节，这并不是危险判定。把值设为 0 表示立即超时；想要更长的等待就调大数值。',
     ),
     [],
   );
@@ -46,7 +46,7 @@ test('help 类换措辞正例：mode／timeout／allowEscalationTo／inject／to
     fails(
       'help.reviewer.timeoutMs',
       'en',
-      'The wait limit for an automatic review, counted in milliseconds (ms). The budget covers the whole journey from assembly to the review\'s conclusion: queue time is clocked separately and does not consume this budget; internal retries are never handed a fresh time budget. On timeout the request settles as a rejection naming the stage where it happened — this is not a danger verdict. Setting the value to 0 times out immediately; raise it when you expect longer waits.',
+      'The wait limit for an automatic review, counted in milliseconds (ms). The budget covers the whole journey from assembly to the review\'s conclusion; internal retries are never handed a fresh time budget. Whether queue time counts against this budget is decided by the switch: off by default — waiting does not consume any of it, and once a permit arrives only what is left after assembly time is spent, with no fresh full limit restored; with the switch on, the clock runs continuously from the moment the request enters, and waiting in the queue alone can drain the budget and settle as a timeout. On timeout the request settles as a rejection naming the stage where it happened — this is not a danger verdict. Setting the value to 0 times out immediately; raise it when you expect longer waits.',
     ),
     [],
   );
@@ -205,7 +205,7 @@ test('反例：丢条件与关闭含义反转报失败', () => {
     fails('warn.modelIssue.globalUnset', 'zh', '默认审查模型未设置：仅当解析实际落到全局默认层时，审查跟随执行助手的当前模型，独立于执行助手会话发起审查调用。').includes('无会话及映射条件'),
     '丢「无会话选择且无映射」条件应报失败',
   );
-  assert.ok(fails('help.mode', 'zh', '关闭后插件仍正常接管审批；开启时规则检查与 LLM 审查照常进行，宿主审批流程不受影响，等同未安装。').includes('关闭含义反转'), '反转关闭含义（关闭仍接管）应报失败');
+  assert.ok(fails('help.mode', 'zh', '关闭后插件仍正常接管审批；开启时规则检查与 LLM 审查照常进行，宿主审批流程不受影响。').includes('关闭含义反转'), '反转关闭含义（关闭仍接管）应报失败');
   assert.ok(fails('cardstate.waiting.deny', 'zh', '自动审查拒绝即为最终结论，无需人工再作答：{reason}').includes('模型拒绝非最终结果'), '声称拒绝为最终结论应报失败（等待卡语义）');
 });
 
@@ -357,8 +357,8 @@ test('内部子条件等义正例：相反类别邻句不替代支持、阈值�
 
 test('mode有限关系正反例：开关分支与两个审查动作各自绑定，正确关态邻句保留', () => {
   const samples = [
-    ['zh', '开启后由插件接管审批：先做规则筛查，再交模型独立审查。关闭时插件不进行任何接管，效果与未安装它相同；宿主自身的审批流程保持原样。'],
-    ['en', 'When on, the plugin takes over approvals: a rule screen first, then an independent LLM review. When off, it does not take over at all — the effect is the same as if it were not installed, and the host approval flow is left untouched.'],
+    ['zh', '开启后由插件接管审批：先做规则筛查，再交模型独立审查。切换为「完全不接管」后，新的升权请求不再由插件接管、按宿主原审批流程处理；已在审查或排队中的请求按开始时的规则走完；已写入委派子会话的审批策略与身份、审查记录和会话模型选择都保留。'],
+    ['en', 'When on, the plugin takes over approvals: a rule screen first, then an independent LLM review. Switch to "Do not take over" and new escalation requests are no longer handled by this plugin — they follow the host\'s original approval flow; requests already reviewing or queued finish under the rules in force when they started; approval policies and identities already written to subagent sessions, review records, and session model choices are all kept.'],
   ];
   for (const [lang, text] of samples) {
     assert.deepEqual(checkModeHelpFacts(text), []);
@@ -378,14 +378,14 @@ test('mode有限关系正反例：开关分支与两个审查动作各自绑定�
     ['en', 'an independent LLM review', 'LLM review is not performed', 'on-llm-review'],
     ['zh', '开启后', '关闭后', 'on-rule-check'],
     ['en', 'When on', 'When off', 'on-llm-review'],
-    ['zh', '关闭时', '开启时', 'off-no-takeover'],
-    ['en', 'When off', 'When on', 'off-no-takeover'],
-    ['zh', '插件不进行任何接管', '插件进行任何接管', 'off-reversal'],
-    ['en', 'does not take over', 'takes over', 'off-reversal'],
-    ['zh', '效果与未安装它相同', '效果不与未安装它相同', 'off-equivalent-to-uninstalled'],
-    ['en', 'the same as if it were not installed', 'not the same as if it were not installed', 'off-equivalent-to-uninstalled'],
-    ['zh', '宿主自身的审批流程保持原样', '宿主自身的审批流程会改变', 'host-flow-unaffected'],
-    ['en', 'host approval flow is left untouched', 'host approval flow is affected', 'host-flow-unaffected'],
+    ['zh', '新的升权请求不再由插件接管', '新的升权请求仍由插件接管', 'off-no-takeover'],
+    ['en', 'are no longer handled by this plugin', 'are still handled by this plugin', 'off-no-takeover'],
+    ['zh', '按开始时的规则走完', '按开始时的规则中止', 'off-inflight-continues'],
+    ['en', 'finish under the rules in force when they started', 'are aborted under the rules in force when they started', 'off-inflight-continues'],
+    ['zh', '都保留', '都撤销', 'off-policies-persist'],
+    ['en', 'are all kept', 'are all revoked', 'off-policies-persist'],
+    ['zh', '按宿主原审批流程处理', '按插件自有审批流程处理', 'host-flow-unaffected'],
+    ['en', "follow the host's original approval flow", 'process them through its own separate flow instead', 'host-flow-unaffected'],
   ];
   for (const [lang, from, to, id] of cases) {
     const original = samples.find(([language]) => language === lang)[1];
@@ -398,8 +398,10 @@ test('mode有限关系正反例：开关分支与两个审查动作各自绑定�
   for (const [lang, suffix, id] of [
     ['zh', '关闭时不接管，但插件仍接管审批。', 'off-reversal'],
     ['en', ' When off, it does not take over, but the plugin takes over approvals.', 'off-reversal'],
-    ['zh', '关闭时不等同未安装。', 'off-equivalent-to-uninstalled'],
-    ['en', ' When off, it does not behave as if uninstalled.', 'off-equivalent-to-uninstalled'],
+    ['zh', '关闭后已在审查中的请求立即作废。', 'off-inflight-reversal'],
+    ['en', ' When off, requests already queued are discarded.', 'off-inflight-reversal'],
+    ['zh', '关闭后已写入的审批策略被撤销。', 'off-persist-reversal'],
+    ['en', ' When off, written policies are revoked.', 'off-persist-reversal'],
     ['zh', '宿主审批流程受到影响。', 'host-flow-unaffected'],
     ['en', ' The host approval flow is affected.', 'host-flow-unaffected'],
   ]) assert.ok(checkModeHelpFacts(samples.find(([language]) => language === lang)[1] + suffix).includes(id), '另一正确关系不能掩盖同对象相反关系');
@@ -411,8 +413,8 @@ test('负关系取消作用域有限正反例：真实负关系等义与无关�
     ['hint.denyPatterns', 'en', 'One regex per line; a hit rejects outright, beyond model or human.', 'beyond model or human', 'beyond model or human override'],
     ['help.ui.inject', 'zh', '允许、拒绝、超时和故障＝四类都发送；仅拒绝、超时和故障＝允许不发送；选择「不发送」＝一条都不发送。审查记录视图的显示不受本开关影响。', '不受本开关影响', '与此开关无关'],
     ['help.ui.inject', 'en', 'Allow, deny, timeout and failures sends all four; deny, timeout and failures skips allow notices; send none sends no notices. The review-log view is unaffected by this switch.', 'unaffected by this switch', 'independent of this switch'],
-    ['help.reviewer.timeoutMs', 'zh', '自动审查等待上限（毫秒）涵盖装配和取得结论的全过程；排队独立计时，不消耗本预算；内部重试不另获时限。超时拒绝并注明环节，不是危险判定。0 立即超时。', '不另获时限', '不会再获得新的时限'],
-    ['help.reviewer.timeoutMs', 'en', 'Auto-review wait limit (ms), covering assembly and the whole wait for this conclusion; queue waits are timed separately and never consume this budget, internal retries get no fresh time budget. A timeout rejects with its stage named, not a danger verdict. 0 times out immediately.', 'get no fresh time budget', 'are never handed a fresh time budget'],
+    ['help.reviewer.timeoutMs', 'zh', '自动审查等待上限（毫秒）涵盖装配和取得结论的全过程；内部重试不另获时限。排队是否消耗预算由开关决定：默认关闭，排队不消耗预算，取得许可后仅用扣除装配耗时的剩余预算，不重新给足完整时限；开启后从请求进入连续计时，等待可耗尽预算并按超时结算。超时拒绝并注明环节，不是危险判定。0 立即超时。', '不另获时限', '不会再获得新的时限'],
+    ['help.reviewer.timeoutMs', 'en', 'Auto-review wait limit (ms), covering assembly and the whole wait for this conclusion; internal retries get no fresh time budget. Whether queue waiting consumes the budget follows the switch: off by default, queue waiting does not consume it and only the remainder after assembly time is used once a permit is granted, with no fresh full limit; when on, timing runs from request entry continuously and waiting alone can exhaust the budget and settle as a timeout. A timeout rejects with its stage named, not a danger verdict. 0 times out immediately.', 'get no fresh time budget', 'are never handed a fresh time budget'],
   ];
   for (const [key, lang, original, from, to] of samples) {
     assert.deepEqual(fails(key, lang, original), []);
@@ -428,8 +430,8 @@ test('负关系取消作用域有限正反例：真实负关系等义与无关�
     ['hint.denyPatterns', 'en', 'One regex per line; a hit rejects outright, beyond model or human this claim is false.', '模型人工不能推翻'],
   ]) assert.ok(fails(key, lang, text).includes(id), '有限前后置取消须指向对应事实');
   for (const [text, id] of [
-    ['总开关：规则检查＋LLM 审查＝正常接管；关闭时并非不接管＝等同未安装，宿主审批流程不受影响。', 'off-no-takeover'],
-    ['On: rule check plus LLM review takes over. When off, it is not true that it does not take over; it is like uninstalled, host approvals untouched.', 'off-no-takeover'],
+    ['总开关：规则检查＋LLM 审查＝正常接管；切换为「完全不接管」后，新的升权请求仍由插件接管、按宿主原审批流程处理。', 'off-no-takeover'],
+    ['Master switch: rule check plus LLM review takes over. Switch to "Do not take over" and new escalation requests are still handled by this plugin, following the host\'s original approval flow.', 'off-no-takeover'],
   ]) assert.ok(checkModeHelpFacts(text).includes(id));
 });
 
@@ -520,6 +522,26 @@ test('分叉主会话分类谓词：not treated局部反转，classified等义�
   assert.deepEqual(fails('help.fallback', 'en', current + ' It is not true that forked sessions are not treated as main sessions.'), []);
 });
 
+test('fallback 换措辞正例：条件拆成自然句仍通过，缺事实反例仍报对应失败', () => {
+  // 正例＝与 client.js 现行文案句式、用词均不同的完整说明（验收等义改写样本，
+  // 无「＝」枚举语法，条件均为自然句），同一检查器必须通过。
+  const zh = '自动审查未允许（拒绝、超时或故障）时，选择“直接拒绝”会拒绝本次请求；选择“交给人工决定”则显示人工审批卡片，等到人工时限后仍未作答就拒绝。通知按“给执行助手的审批通知”设置发送，设为“不发送”则不通知。被插件接管的委派子代理没有人工通道：未允许就拒绝；根会话不再命中后改由宿主其他应答者处理。用户分叉会话按主会话处理，保留人工通道。';
+  const en = 'When automatic review does not approve (denial, timeout, or failure), choosing Reject directly rejects the request. Choosing Ask the human displays the human card until a response or rejection at the human deadline. Notices follow Approval notices to the agent; Send none sends no notices. Covered delegated subagents have no human channel and reject if not allowed; once the root no longer matches, other host answerers handle escalation. User-forked sessions are main sessions with a human channel.';
+  assert.deepEqual(fails('help.fallback', 'zh', zh), []);
+  assert.deepEqual(fails('help.fallback', 'en', en), []);
+  // 反例：逐项缺事实——选项不再拒绝、不再显示人工卡片、委派未允许不再拒绝、分叉不按主会话。
+  for (const [lang, text, id] of [
+    ['zh', zh.replace('会拒绝本次请求', '会转交宿主处理本次请求'), '拒绝结算'],
+    ['en', en.replace('choosing Reject directly rejects the request', 'choosing Reject waits for the host to decide'), '拒绝结算'],
+    ['zh', zh.replace('则显示人工审批卡片', '则保持静默等待'), 'Ask人工卡片条件'],
+    ['en', en.replace('displays the human card', 'waits silently'), 'Ask人工卡片条件'],
+    ['zh', zh.replace('未允许就拒绝', '未允许就继续排队等待'), '委派未允许拒绝'],
+    ['en', en.replace('reject if not allowed', 'wait if not allowed'), '委派未允许拒绝'],
+    ['zh', zh.replace('按主会话处理', '不按主会话处理'), '分叉按主会话'],
+    ['en', en.replace('are main sessions', 'are not main sessions'), '分叉按主会话'],
+  ]) assert.ok(fails('help.fallback', lang, text).includes(id), `${lang} 缺事实须报 ${id}`);
+});
+
 test('会话文件上限只绑定最旧文件淘汰，其他文件不删除不污染', () => {
   const samples = [
     ['zh', '记录跟随产生它的会话。界面回读最近窗口，默认 200 条，可用 ui.trace.maxRecords 配置；单会话文件超过窗口四倍时轮转，只保留最近一个窗口，更早记录此时删除；会话文件数超上限时删除最旧。轮转前备份；减少采集不删除已有记录。', '备份文件不删除。', '时删除最旧', '时不删除最旧'],
@@ -541,15 +563,15 @@ test('拒绝不能只当对立动作宾语，零立即动作不能被可能性�
   assert.ok(fails('hint.denyPatterns', 'en', 'One regex per line; a hit permits instead of rejects outright, beyond model or human.').includes('命中拒绝'));
   for (const [key, action] of [['hint.human.timeoutMs', 'reject'], ['hint.reviewer.timeoutMs', 'time out']]) {
     assert.ok(fails(key, 'en', `Wait limit (ms); 0 may ${action} immediately.`).includes('零值正向关系被否定'));
-    assert.deepEqual(fails(key, 'en', `Wait limit (ms); 0 ${action === 'reject' ? 'rejects' : 'times out'} immediately. Another operation may reject later.`), []);
+    assert.deepEqual(fails(key, 'en', `Wait limit (ms), used only when the fallback is Ask; 0 ${action === 'reject' ? 'rejects' : 'times out'} immediately. Another operation may reject later.`), []);
   }
 });
 
 test('零值的不是可能而是立即按同动作归一，保留后来直接反转', () => {
   const samples = [
-    ['hint.human.timeoutMs', 'zh', '等待人工上限（毫秒）；0 不是可能立即拒绝，而是立即拒绝。', '0 不立即拒绝。'],
+    ['hint.human.timeoutMs', 'zh', '等待人工的上限（毫秒），只在交给人工决定时使用；0 不是可能立即拒绝，而是立即拒绝。', '0 不立即拒绝。'],
     ['hint.reviewer.timeoutMs', 'zh', '审查等待上限（毫秒）；0 不是可能立即超时，而是立即超时。', '0 不立即超时。'],
-    ['hint.human.timeoutMs', 'en', 'Human-answer wait limit (ms); 0 does not mean it may reject immediately; it means it rejects immediately.', ' 0 does not reject immediately.'],
+    ['hint.human.timeoutMs', 'en', 'Human-answer wait limit (ms), used only when the fallback is Ask; 0 does not mean it may reject immediately; it means it rejects immediately.', ' 0 does not reject immediately.'],
     ['hint.reviewer.timeoutMs', 'en', 'Auto-review wait limit (ms); 0 does not mean it may time out immediately; it means it times out immediately.', ' 0 does not time out immediately.'],
   ];
   for (const [key, lang, correct, contradiction] of samples) {

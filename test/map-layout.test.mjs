@@ -240,7 +240,7 @@ async function measureInEdge(edge, html, width, height) {
     socket.close();
     return JSON.parse(payload);
   } finally {
-    // 兜底终止：无论成功、断言失败还是超时，都结束 Edge 进程并清理夹具。
+    // 收尾终止：无论成功、断言失败还是超时，都结束 Edge 进程并清理夹具。
     child.kill();
     try { socket?.close(); } catch { /* 已关闭。 */ }
     // 夹具 HTML 即时清理；Edge profile 目录尽力清理——进程刚 kill 时句柄可能尚未释放，

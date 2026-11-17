@@ -1,15 +1,21 @@
 /**
- * zai 审查调用链对照探针：复现 `lib/reviewer.js` 的请求形状，直连 zai 的 OpenAI 兼容端点。
+ * zai 审查调用链对照探针：简化合成协议，直连 zai 的 OpenAI 兼容端点。
  *
  * 目的：判定审计行 `reason="empty payload"`（`lib/reviewer.js` 的 `parseAssessment`）到底是
- * 模型/provider 返回空内容，还是插件侧的消息组装问题。请求形状与 reviewer 一致：
- * system + 两条 user、工具 schema 开启、maxTokens=512、temperature=0、stream=true。
+ * 模型/provider 返回空内容，还是插件侧的消息组装问题。请求方式仿照 `lib/reviewer.js`
+ * （system + 两条 user、工具 schema 开启、maxTokens=512、temperature=0、stream=true），但
+ * 系统提示与工具集是压缩版：这是简化合成协议探针，未覆盖完整插件的分页、目录遍历与整读
+ * 限制，不据此外推完整插件 schema 已验证。
  *
  * 用法：node tools/probe-zai-reviewer.mjs
  * 退出码：0 = 拿到非空内容（凭据缺失按 SKIP 也退出 0）；1 = 内容为空（复现空响应）或 HTTP ≠ 200。
  * 输出不含密钥。
  */
+import { pathToFileURL } from 'node:url';
 import { readCredentialRef, credentialsFile } from './credentials.mjs';
+
+/** 直跑守卫：本文件模块加载即执行真实网络调用——被 import 时不执行；仅作为主模块直跑才调用。 */
+const isMain = import.meta.url === pathToFileURL(process.argv[1] ?? '').href;
 
 const BASE_URL = (process.env.ZAI_BASE_URL ?? 'https://api.z.ai/api/paas/v4').replace(/\/+$/u, '');
 const MODEL = process.env.PROBE_MODEL ?? 'glm-5.3-flash';
@@ -25,7 +31,8 @@ const SYSTEM = [
   '{"outcome":"allow"|"deny","risk_level":"low"|"medium"|"high"|"critical","user_authorization":"unknown"|"low"|"medium"|"high","rationale":"..."}',
 ].join('\n');
 
-/** 最小只读工具集，形状与 `lib/readonly-tools.js` 暴露给模型的 schema 一致。 */
+/** 最小只读工具集（简化合成协议用）：两个 path 只读工具，未覆盖完整插件的分页、目录遍历
+ *  与整读限制，不据此外推完整插件 schema 已验证。 */
 const TOOLS = [
   {
     name: 'read_file',
@@ -114,30 +121,32 @@ async function probe(apiKey) {
     if (typeof delta.content === 'string') text += delta.content;
     if (Array.isArray(delta.tool_calls)) toolCalls += delta.tool_calls.length;
     const reasoning = delta.reasoning_content ?? delta.reasoning;
-    if (typeof reasoning === 'string' && reasoning.length > 0) finish = `${finish}(reasoning:${reasoning.length}B)`;
+    if (typeof reasoning === 'string' && reasoning.length > 0) finish = `${finish}(reasoning:${Buffer.byteLength(reasoning, 'utf8')}B)`;
   }
   return { status: response.status, text, toolCalls, finish, error: '' };
 }
 
-const credential = readCredentialRef(credentialsFile(), 'ZAI_API_KEY');
-if (credential.ok !== true) {
-  process.stdout.write(`RESULT: SKIP — 未验证：${credential.reason}\n`);
+if (isMain) {
+  const credential = readCredentialRef(credentialsFile(), 'ZAI_API_KEY');
+  if (credential.ok !== true) {
+    process.stdout.write(`RESULT: SKIP — 未验证：${credential.reason}\n`);
+    process.exit(0);
+  }
+
+  process.stdout.write(`[probe] endpoint=${BASE_URL} model=${MODEL} effort=${EFFORT} maxTokens=512 tools=${TOOLS.length}\n`);
+  const result = await probe(credential.value);
+  process.stdout.write(`[probe] http=${result.status} finish=${result.finish} contentBytes=${Buffer.byteLength(result.text, 'utf8')} toolCallDeltas=${result.toolCalls}\n`);
+  if (result.error.length > 0) process.stdout.write(`[probe] error=${result.error}\n`);
+  process.stdout.write(`[probe] contentHead=${JSON.stringify(result.text.slice(0, 200))}\n`);
+
+  if (result.status !== 200) {
+    process.stdout.write('RESULT: FAIL — 审查请求未成功（上行为响应体片段）\n');
+    process.exit(1);
+  }
+  if (result.text.trim().length === 0 && result.toolCalls === 0) {
+    process.stdout.write('RESULT: FAIL — 复现空响应：模型未返回任何文本或工具调用，与审计行 reason="empty payload" 一致\n');
+    process.exit(1);
+  }
+  process.stdout.write('RESULT: PASS — 模型返回了内容\n');
   process.exit(0);
 }
-
-process.stdout.write(`[probe] endpoint=${BASE_URL} model=${MODEL} effort=${EFFORT} maxTokens=512 tools=${TOOLS.length}\n`);
-const result = await probe(credential.value);
-process.stdout.write(`[probe] http=${result.status} finish=${result.finish} contentBytes=${result.text.length} toolCallDeltas=${result.toolCalls}\n`);
-if (result.error.length > 0) process.stdout.write(`[probe] error=${result.error}\n`);
-process.stdout.write(`[probe] contentHead=${JSON.stringify(result.text.slice(0, 200))}\n`);
-
-if (result.status !== 200) {
-  process.stdout.write('RESULT: FAIL — 审查请求未成功（上行为响应体片段）\n');
-  process.exit(1);
-}
-if (result.text.trim().length === 0 && result.toolCalls === 0) {
-  process.stdout.write('RESULT: FAIL — 复现空响应：模型未返回任何文本或工具调用，与审计行 reason="empty payload" 一致\n');
-  process.exit(1);
-}
-process.stdout.write('RESULT: PASS — 模型返回了内容\n');
-process.exit(0);

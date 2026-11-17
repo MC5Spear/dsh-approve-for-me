@@ -12,7 +12,7 @@
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { readSessionLog } from './session-log.mjs';
+import { currentSessionLog, readSessionLog } from './session-log.mjs';
 
 const root = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'sessions');
 /** 带提权参数工具的静态近似名单（手工维护，随宿主版本漂移，权威判定以当时宿主工具 schema 为准；
@@ -37,13 +37,11 @@ for (const ws of readdirSync(root)) {
   for (const session of readdirSync(wsDir)) {
     const dir = join(wsDir, session);
     if (!statSync(dir).isDirectory()) continue;
-    const files = readdirSync(dir).filter(
-      (name) => name === 'session.jsonl.zstd' || /^session\.v\d+\.jsonl\.zstd$/u.test(name),
-    );
-    if (files.length === 0) continue;
+    const current = currentSessionLog(dir);
+    if (current === undefined) continue;
     let text;
     try {
-      text = readSessionLog(join(dir, files[0]));
+      text = readSessionLog(current.file);
     } catch {
       continue;
     }

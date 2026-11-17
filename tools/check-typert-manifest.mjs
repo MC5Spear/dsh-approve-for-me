@@ -48,7 +48,8 @@ if (!Array.isArray(manifest?.schemas)) fail('TYPERT.schemas 必须是数组');
 if (pkg.exports?.['./typert'] === undefined) fail('package.json 缺少 exports["./typert"]');
 if (pkg.exports?.['./client'] === undefined) fail('package.json 缺少 exports["./client"]');
 
-for (const invocation of manifest?.invocations ?? []) {
+if (!Array.isArray(manifest?.invocations)) fail('TYPERT.invocations 必须是数组');
+for (const invocation of Array.isArray(manifest?.invocations) ? manifest.invocations : []) {
   const found = checkInvocation(invocation);
   for (const [path, problems] of Object.entries(found)) {
     fail(`invocation ${invocation?.id ?? '?'} ${path}：${problems.join('；')}`);
@@ -77,4 +78,4 @@ if (failures.length > 0) {
   for (const failure of failures) console.error(`FAIL ${failure}`);
   process.exit(1);
 }
-console.log(`PASS typert manifest (${manifest.invocations.length} invocations, package=${manifest.package})`);
+console.log(`PASS typert manifest (${(Array.isArray(manifest.invocations) ? manifest.invocations.length : 0)} invocations, package=${manifest.package})`);

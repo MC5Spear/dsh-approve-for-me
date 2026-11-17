@@ -105,7 +105,7 @@ test('原型键段名不炸查表：constructor／__proto__ 一类路径照常�
     await writeFile(join(root, '__proto__', 'note.txt'), MARKER);
     const read = await tools.run('read_file', { path: join(root, 'constructor', 'note.txt') });
     assert.equal(read.isError, false, 'constructor 目录下普通文件可读');
-    assert.equal(read.text, MARKER);
+    assert.equal(read.text, `${MARKER}\n[localRef: ${read.localRef}]`);
     const globbed = await tools.run('glob', { pattern: '**/note.txt', cwd: root });
     assert.equal(globbed.isError, false, 'glob 不得因原型键目录整体失败');
     assert.ok(globbed.text.includes(join(root, 'constructor', 'note.txt')), 'glob 列出原型键目录下文件');
@@ -162,7 +162,7 @@ for (const viaAlias of [false, true]) test(`真实 IO（${viaAlias ? '目录别�
     for (const ordinary of [join(notes, 'Cookies'), join(notes, 'logins.json')]) {
       const result = await tools.run('read_file', { path: ordinary });
       assert.equal(result.isError, false, `普通同名文件照常可读：${ordinary}`);
-      assert.equal(result.text, MARKER, ordinary);
+      assert.equal(result.text, `${MARKER}\n[localRef: ${result.localRef}]`, ordinary);
     }
     // 列名可见不算读取正文：上下文段目录自身可列举。
     const listing = await tools.run('list_dir', { path: edgeProfile });
@@ -215,7 +215,7 @@ test('浏览器存储拒止的字面与真实双形态：联结点两个方向�
     await linkTo(plainTarget, plainLink);
     const plainRead = await tools.run('read_file', { path: join(plainLink, 'Login Data') });
     assert.equal(plainRead.isError, false, '双普通路径不得误拦');
-    assert.equal(plainRead.text, MARKER);
+    assert.equal(plainRead.text, `${MARKER}\n[localRef: ${plainRead.localRef}]`);
     await removeLink(plainLink);
     await removeLink(literalChromium);
     await removeLink(aliasIntoStore);

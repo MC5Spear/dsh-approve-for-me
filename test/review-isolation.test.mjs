@@ -153,6 +153,29 @@ test('反向交错：B 暂停、A 完成、B 恢复同样各读各目录', async
   assert.ok(observations.A?.includes('A_TARGET_ACTUAL') && !observations.A?.includes('B_OTHER_TARGET'));
 });
 
+test('跨根越权反例（真实 apply）：cwd=A 时绝对路径读 B 按 path-escape 回喂、零内容外泄', async () => {
+  const { a, b } = makePair();
+  const observations = {};
+  const w = wired({
+    stream: (options) => (async function* () {
+      const payload = JSON.stringify(options.messages);
+      if (!payload.includes('ToolResultMessage') && !options.messages.some((m) => m?.role === 'tool')) {
+        yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: 'read', name: 'read_file', arguments: JSON.stringify({ path: `${b}/target.txt` }) } };
+        yield { type: 'finish', reason: { kind: 'tool-calls' } };
+      } else {
+        observations.final = payload;
+        yield { type: 'text-delta', index: 0, text: JSON.stringify({ outcome: 'allow', risk_level: 'low', user_authorization: 'medium', rationale: 'checked target' }) };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      }
+    })(),
+  });
+  await w.request(req('iso-cross', a, 'call-cross', ARGS, w.injections), () => new Promise(() => {}));
+  // 双执行面最强判据：生产装配漏注入 localEvidence 时会静默落 fs 面、B 的内容照读——
+  // 两条断言钉住绑定执行面在真实 apply 装配层在位（design §3.4「一个工作区的目录不传给另一个工作区」）。
+  assert.ok(!observations.final?.includes('B_OTHER_TARGET'), '跨根读取不得回喂 B 目录内容（fs 面会照读）');
+  assert.ok(observations.final?.includes('path-escape'), '跨根目标必须以 path-escape 稳定码回喂（zh/en 文案都含该字面码）');
+});
+
 test('同会话后到请求排队：跨会话插队不改在飞与排队任务的取证目录', async () => {
   const { a, b } = makePair();
   const observations = {};
@@ -273,7 +296,7 @@ test('超时隔离（直测，双向）：上下文超时压过实例值（小�
   assert.equal(slow.text, 'slow-ok');
 });
 
-test('回查目录缺失：动作证据标注 degraded=cwd，工具按本次 process.cwd() 快照解析', async () => {
+test('回查目录缺失：动作证据标注 degraded=cwd，相对目标按 cwd-unavailable 回喂', async () => {
   const observations = {};
   const w = wired({
     config: { language: { agent: 'zh' } },
@@ -290,9 +313,11 @@ test('回查目录缺失：动作证据标注 degraded=cwd，工具按本次 pro
       }
     })(),
   });
-  // 会话头不带 cwd：locate 记 degraded=cwd；工具基准目录按本次快照回退 process.cwd()。
-  // 用独立临时目录＋自有 package.json 把「请求期进程目录」与「装载期实例基线（仓库根）」区分开：
-  // 去掉 `?? process.cwd()` 回退时，contextOf 对 undefined 回落实例基线＝仓库根 → 读到仓库 package.json → 断言红。
+  // 会话头不带 cwd：locate 记 degraded=cwd；相对路径只按本次已核实执行目录解析
+  //（design §3.4「路径」段）——实例与请求上下文都没有基准时按 cwd-unavailable
+  // 稳定码回喂，不以插件进程 cwd 顶替。用独立临时目录＋自有 package.json 钉住「请求期
+  // 进程目录」：若实现以进程 cwd 解析相对目标，CWD_SNAPSHOT_PROOF 会进入回喂而使负向
+  // 断言红。
   const cw = mkdtempSync(join(tmpdir(), 'afm-iso-cwd-'));
   writeFileSync(join(cw, 'package.json'), '{"marker":"CWD_SNAPSHOT_PROOF"}');
   const prev = process.cwd();
@@ -320,7 +345,8 @@ test('回查目录缺失：动作证据标注 degraded=cwd，工具按本次 pro
   }
   const actionText = w.options[0].messages[1].content[0].text;
   assert.ok(actionText.includes('degraded=cwd') && actionText.includes('本次操作的工作目录未能确定'), '动作证据标注目录缺失（agent.cwdMissing 定稿句）');
-  assert.ok(observations.round2.includes('CWD_SNAPSHOT_PROOF'), '相对路径按本次 process.cwd() 快照解析（读到请求期临时目录的 package.json）');
+  assert.ok(observations.round2.includes('cwd-unavailable') && observations.round2.includes('没有已核实的执行目录'), '相对目标按 cwd-unavailable 稳定码回喂（含可辨认的文案前缀）');
+  assert.ok(!observations.round2.includes('CWD_SNAPSHOT_PROOF'), '不以插件进程 cwd 解析相对目标：请求期进程目录的文件内容不外泄');
   assert.ok(!observations.round2.includes('dsh-approve-for-me'), '不落装载期实例基线（仓库根），也不冒充会话目录');
   assert.ok(!observations.round2.includes('D:/synthetic'), '不得把进程目录冒充为会话目录');
 });

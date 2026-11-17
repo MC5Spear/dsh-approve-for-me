@@ -8,8 +8,8 @@
  * 两处——按消息 id 去重后统计，不把事件数当消息数，更不当审批数（审批另有
  * `approval/decided` 事件，本探针只做语言档取证）。会话目录里的各代日志（`session.jsonl.zstd`
  * 与 `session.vN.jsonl.zstd`）都读，跨文件按 id 去重。
- * 用法：node tools/probe-r28-zh-inject.mjs <sessionsRoot> <sessionId>
- * @module tools/probe-r28-zh-inject
+ * 用法：node tools/probe-zh-inject.mjs <sessionsRoot> <sessionId>
+ * @module tools/probe-zh-inject
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -25,7 +25,8 @@ const ZH_RE = /[\u3400-\u9fff]/u;
  * @returns {{
  *   files: Array<{file: string, lines: number, events: number, pluginMessages: number, error?: string}>,
  *   injected: Array<{id: string, kind: string, text: string, via: string[], zh: boolean}>,
- * }} 每文件读数与去重后的注入消息（via 记录出现过的事件类型）。
+ * }} 每文件读数（events＝规范化事件条数，即解析所得事件数组的长度）与去重后的注入消息
+ *   （via 记录出现过的事件类型）。
  */
 export function analyzeSessionInjections(dir, pluginName = 'approve-for-me') {
   const files = [];
@@ -55,12 +56,13 @@ export function analyzeSessionInjections(dir, pluginName = 'approve-for-me') {
         byId.set(id, entry);
       }
     }
-    files.push({ file, lines, events, pluginMessages });
+    files.push({ file, lines, events: events.length, pluginMessages });
   }
-  const injected = [...byId.values()].map((entry) => ({
-    ...entry,
-    zh: entry.text.startsWith('[approve-for-me]') && ZH_RE.test(entry.text),
-  }));
+  const injected = [...byId.values()].map((entry) => {
+    // 判据口径＝头注「首行」：只对首行做中文判定，正文引用的中文（如命令输出）不算通过。
+    const firstLine = entry.text.split('\n', 1)[0];
+    return { ...entry, zh: firstLine.startsWith('[approve-for-me]') && ZH_RE.test(firstLine) };
+  });
   return { files, injected };
 }
 
@@ -73,7 +75,7 @@ export function cli(args) {
   const [root, sessionId] = args;
   const out = [];
   if (!root || !sessionId) {
-    out.push('usage: probe-r28-zh-inject.mjs <sessionsRoot> <sessionId>');
+    out.push('usage: probe-zh-inject.mjs <sessionsRoot> <sessionId>');
     return { code: 2, out };
   }
   const dir = join(root, sessionId);

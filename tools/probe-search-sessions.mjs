@@ -2,12 +2,12 @@
  * 一次性取证脚本：在会话日志里全文检索一个片段，定位是哪次会话/哪一步产生的。
  *
  * 认两种会话文件命名（`session.jsonl.zstd` 与 `session.v<N>.jsonl.zstd`）。
- * 用法：node tools/probe-search-sessions.mjs <片段> [--context 200]
+ * 用法：node tools/probe-search-sessions.mjs <片段> [--context N]（示例 200；默认 160，为命中两侧各取的字符数）
  */
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { readSessionLog } from './session-log.mjs';
+import { currentSessionLog, readSessionLog } from './session-log.mjs';
 
 const needle = process.argv[2];
 if (needle === undefined || needle.length === 0) {
@@ -18,11 +18,10 @@ const ctxIndex = process.argv.indexOf('--context');
 const ctx = ctxIndex >= 0 ? Number(process.argv[ctxIndex + 1]) : 160;
 const root = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'sessions');
 
-/** 只认 session.jsonl.zstd 与 session.v<N>.jsonl.zstd 两种命名，其余文件忽略。 */
+/** 每会话只取当前代日志（最高 vN；共用 session-log.mjs 的代次口径，避免偏读最旧代）。 */
 function sessionFiles(dir) {
-  return readdirSync(dir)
-    .filter((name) => name === 'session.jsonl.zstd' || /^session\.v\d+\.jsonl\.zstd$/u.test(name))
-    .map((name) => join(dir, name));
+  const current = currentSessionLog(dir);
+  return current === undefined ? [] : [current.file];
 }
 
 const hits = [];

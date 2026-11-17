@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ['adapt/dsh-0.2.1']
+    branches: ['adapt/dsh-0.2.1', 'adapt/dsh-0.2.1-alpha']
   pull_request:
   workflow_dispatch:
 

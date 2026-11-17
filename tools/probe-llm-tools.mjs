@@ -10,7 +10,12 @@
  * 退出码：0 = 通过或优雅跳过（未验证）；1 = 协议被拒或凭据被拒。
  * 凭据只从 `$DSH_HOME/.credentials.yaml` 的 `refs.DEEPSEEK_API_KEY` 读取，任何输出都不含密钥。
  */
+import { pathToFileURL } from 'node:url';
 import { credentialsFile, readCredentialRef } from './credentials.mjs';
+
+/** 直跑守卫：本文件模块加载即执行真实网络调用——被 import（如验证模块可加载性）时只定义
+ *  不执行；仅当作为主模块直跑（node tools/probe-llm-tools.mjs）才发起调用。 */
+const isMain = import.meta.url === pathToFileURL(process.argv[1] ?? '').href;
 
 /** 凭据文件里使用的引用名。 */
 const CREDENTIAL_REF = 'DEEPSEEK_API_KEY';
@@ -22,7 +27,8 @@ const MODEL_CANDIDATES = process.env.DSAFM_PROBE_MODEL
 /** 单次请求超时。 */
 const TIMEOUT_MS = 30000;
 
-/** 探针用的只读工具定义（形状与插件一致）。 */
+/** 简化合成协议探针的最小只读工具定义：仅一个 path 只读工具，未覆盖当前完整插件请求的
+ *  分页、目录遍历与整读限制——通过只证明该最小协议往返可行，不据此外推完整插件 schema 已验证。 */
 const TOOLS = [
   {
     type: 'function',
@@ -166,19 +172,21 @@ async function probe(apiKey, model) {
   };
 }
 
-const credentials = credentialsFile();
-const credential = readCredentialRef(credentials, CREDENTIAL_REF);
-if (credential.ok !== true) {
-  finish('SKIP', `未验证：${credential.reason}（${credentials}）`, 0);
-}
-log(`credentials: ${CREDENTIAL_REF} 已读取（长度 ${credential.value.length}，值不输出）`);
-log(`endpoint: ${BASE_URL}`);
+if (isMain) {
+  const credentials = credentialsFile();
+  const credential = readCredentialRef(credentials, CREDENTIAL_REF);
+  if (credential.ok !== true) {
+    finish('SKIP', `未验证：${credential.reason}（${credentials}）`, 0);
+  }
+  log(`credentials: ${CREDENTIAL_REF} 已读取（长度 ${credential.value.length}，值不输出）`);
+  log(`endpoint: ${BASE_URL}`);
 
-let lastFailure = '没有可用的模型候选';
-for (const model of MODEL_CANDIDATES) {
-  const outcome = await probe(credential.value, model);
-  log(`model ${model}: ${outcome.verdict}`);
-  if (outcome.verdict === 'PASS' || outcome.verdict === 'SKIP') finish(outcome.verdict, outcome.detail, 0);
-  lastFailure = `${model}: ${outcome.detail}`;
+  let lastFailure = '没有可用的模型候选';
+  for (const model of MODEL_CANDIDATES) {
+    const outcome = await probe(credential.value, model);
+    log(`model ${model}: ${outcome.verdict}`);
+    if (outcome.verdict === 'PASS' || outcome.verdict === 'SKIP') finish(outcome.verdict, outcome.detail, 0);
+    lastFailure = `${model}: ${outcome.detail}`;
+  }
+  finish('FAIL', lastFailure, 1);
 }
-finish('FAIL', lastFailure, 1);

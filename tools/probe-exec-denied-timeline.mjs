@@ -8,7 +8,7 @@
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { readSessionLog } from './session-log.mjs';
+import { currentSessionLog, readSessionLog } from './session-log.mjs';
 
 const maxIndex = process.argv.indexOf('--max');
 const max = maxIndex >= 0 ? Number(process.argv[maxIndex + 1]) : 60;
@@ -22,13 +22,11 @@ for (const ws of readdirSync(root)) {
   for (const session of readdirSync(wsDir)) {
     const dir = join(wsDir, session);
     if (!statSync(dir).isDirectory()) continue;
-    const files = readdirSync(dir).filter(
-      (name) => name === 'session.jsonl.zstd' || /^session\.v\d+\.jsonl\.zstd$/u.test(name),
-    );
-    if (files.length === 0) continue;
+    const current = currentSessionLog(dir);
+    if (current === undefined) continue;
     let text;
     try {
-      text = readSessionLog(join(dir, files[0]));
+      text = readSessionLog(current.file);
     } catch {
       continue;
     }

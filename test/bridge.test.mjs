@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createSubagentCoverage } from '../lib/subagents.js';
+import { traceRecordResultSchema } from '../typert.host.js';
+import { checkEmptyGlobalReasonFacts } from './helpers/mode-copy-facts.mjs';
 
 /**
  * 状态服务的端点单测。
@@ -27,7 +30,7 @@ const bridge = await loadBridge();
 // model-resolver 与 config 都被 bridge.js 传递依赖：bridge 可加载 ⇒ 它们必然可加载；bridge 缺失时本文件已整体跳过。
 const resolverModule = bridge === undefined ? undefined : await import('../lib/model-resolver.js');
 const configModule = bridge === undefined ? undefined : await import('../lib/config.js');
-/** 离线（宿主包不可解析）时本文件不注册任何用例，避免把「跳过」当成「通过」。 */
+/** 离线（宿主包不可解析）时改用 test.skip 注册用例：用例仍被注册、计入跳过（不当通过），但不执行用例体。 */
 const testHost = bridge === undefined ? test.skip : test;
 
 /**
@@ -75,21 +78,117 @@ function service(options = {}) {
     resolverModule.createResolver({ llm, settingsSnapshot, sessionModelOf: bridge.createSessionChoiceReader(store), audit: () => {} });
   return {
     ctx: { get: (name) => (name === 'permissionPresets' ? options.service : undefined), llm },
-    deps: { settingsSnapshot, sessionStore: store, pending: options.pending, audit: (fields) => audits.push(fields), traceStore: options.traceStore, llm, resolver },
+    deps: { settingsSnapshot, sessionStore: store, pending: options.pending, humanChannel: options.humanChannel, coverage: options.coverage, audit: (fields) => audits.push(fields), traceStore: options.traceStore, llm, resolver, scheduler: options.scheduler, domainStatus: options.domainStatus },
     writes,
     audits,
     choiceOf: bridge.createSessionChoiceReader(store),
     config: proto.config,
     permissionPresetsService: proto.permissionPresetsService,
     pendingState: proto.pendingState,
+    answerPending: proto.answerPending,
     presetCatalog: proto.presetCatalog,
     traceRecords: proto.traceRecords,
     traceRecord: proto.traceRecord,
     sessionOf: () => options.session,
     getState: proto.getState,
     setSessionModel: proto.setSessionModel,
+    breakerState: proto.breakerState,
+    clearBreaker: proto.clearBreaker,
   };
 }
+
+testHost('子代理覆盖状态投影：委派子会话 getState 经 coverage.decisionOf 按根预设判定——根命中而派生名未命中时 active=true（漏显修正）', async () => {
+  // 缺陷形态：触发名单含 custom、根用 custom、子会话由宿主派生为 workspace-write——
+  // 旧实现读子会话派生名（不在名单）误判 active=false，隐藏已接管会话的控件与冷却徽标。
+  const child = { id: 'child', header: { parentSession: 'root', delegationDepth: 1 } };
+  const root = { id: 'root' };
+  const coverage = createSubagentCoverage({
+    current: () => ({ mode: 'rules', trigger: { presets: ['custom'], subagents: 'review' } }),
+    permissionPresets: () => ({
+      current: (session) => (session?.id === 'root' ? 'custom' : 'workspace-write'),
+      names: ['auto-approve', 'workspace-write'],
+      specOf: () => undefined,
+      permissionState: () => undefined,
+    }),
+    sessionsOf: () => ({ list: () => [root, child] }),
+    audit: () => {},
+  });
+  const instance = service({
+    session: child,
+    coverage,
+    service: { current: (session) => (session?.id === 'child' ? 'workspace-write' : 'custom'), defaultPreset: 'workspace-write' },
+  });
+  const state = await instance.getState('child');
+  assert.equal(state.active, true, '按根预设命中判定：已接管会话的模型控件/冷却徽标照常显示');
+  assert.equal(state.preset, 'custom', '上报根预设名（与 presetOf 进记录同口径）');
+});
+
+testHost('子代理覆盖状态投影：根未命中而派生名恰在名单内时 active=false（多显修正）＋ mode=off 短路最前', async () => {
+  const child = { id: 'child', header: { parentSession: 'root', delegationDepth: 1 } };
+  const root = { id: 'root' };
+  const coverage = createSubagentCoverage({
+    current: () => ({ mode: 'rules', trigger: { presets: ['custom'], subagents: 'review' } }),
+    permissionPresets: () => ({
+      current: (session) => (session?.id === 'root' ? 'workspace-write' : 'custom'),
+      names: ['auto-approve', 'workspace-write'],
+      specOf: () => undefined,
+      permissionState: () => undefined,
+    }),
+    sessionsOf: () => ({ list: () => [root, child] }),
+    audit: () => {},
+  });
+  const hit = service({
+    session: child,
+    coverage,
+    service: { current: (session) => (session?.id === 'child' ? 'custom' : 'workspace-write'), defaultPreset: 'workspace-write' },
+  });
+  const hitState = await hit.getState('child');
+  assert.equal(hitState.active, false, '根未命中：派生名恰在名单内也不多显未接管控件/徽标');
+  assert.equal(hitState.preset, 'workspace-write', 'preset 仍上报根预设名');
+
+  const off = service({
+    session: child,
+    coverage,
+    config: { mode: 'off', reviewer: { model: 'zai/glm-5.3', effort: 'low' }, trigger: { presets: ['custom'], unknown: 'skip' } },
+    service: { current: (session) => (session?.id === 'root' ? 'custom' : 'workspace-write'), defaultPreset: 'workspace-write' },
+  });
+  const offState = await off.getState('child');
+  assert.equal(offState.active, false, 'mode=off 短路最前：off 下 active 恒 false');
+  assert.equal(offState.preset, 'workspace-write', 'off 下预设名仍上报（表达重新启用后命中的预设；本例根预设为 workspace-write）');
+});
+
+testHost('子代理覆盖状态投影：coverage 缺席时按现行 resolveActivation 承接（装配遗漏防退）', async () => {
+  const child = { id: 'child', header: { parentSession: 'root', delegationDepth: 1 } };
+  const instance = service({
+    session: child,
+    service: { current: () => 'auto-approve', defaultPreset: 'workspace-write' },
+  });
+  const state = await instance.getState('child');
+  assert.equal(state.active, true, '无 coverage 注入：委派会话回落本会话预设折算（现行路径不退化为假）');
+  assert.equal(state.preset, 'auto-approve');
+});
+
+testHost('子代理覆盖状态投影：覆盖判定读取抛错时降级现行路径，不向 RPC 抛错（design §2.2/§4.1 口径）', async () => {
+  // volatile 可见配置错误（如重复条件）会让 current() 抛错——与 settingsSnapshot／resolver
+  // 同款降级纪律：按读不到配置回落现行路径呈现，仅 stderr 留痕。
+  const child = { id: 'child', header: { parentSession: 'root', delegationDepth: 1 } };
+  const coverage = createSubagentCoverage({
+    current: () => {
+      throw new Error('config boom');
+    },
+    permissionPresets: () => ({ current: () => 'workspace-write', names: ['auto-approve', 'workspace-write'], specOf: () => undefined, permissionState: () => undefined }),
+    sessionsOf: () => ({ list: () => [{ id: 'root' }, child] }),
+    audit: () => {},
+  });
+  const instance = service({
+    session: child,
+    coverage,
+    service: { current: () => 'auto-approve', defaultPreset: 'workspace-write' },
+  });
+  const state = await instance.getState('child');
+  assert.equal(state.active, true, '覆盖判定抛错：降级本会话折算呈现（auto-approve 在名单内），不向 RPC 抛错');
+  assert.equal(state.preset, 'auto-approve');
+});
 
 testHost('getState：活会话命中接管名单时 active=true 且带 preset', async () => {
   const instance = service({
@@ -172,6 +271,53 @@ testHost('pendingState：无登记表或会话无条目时返回空数组，不�
   assert.deepEqual(throwing.pendingState('s1'), { entries: [] });
 });
 
+testHost('answerPending：命中等待中的登记 → answered（design §12.5，位置传参＝网关 direct invoke 形态）', async () => {
+  // 通道替身：真实 createHumanChannel 的 answer 语义（命中 true / 未命中 false）。
+  const answered = [];
+  const instance = service({ humanChannel: { answer: (sessionId, approvalId, outcome) => { answered.push({ sessionId, approvalId, outcome }); return true; } } });
+  assert.deepEqual(instance.answerPending('s1', 'a1', 'allowed-once'), { status: 'answered' });
+  assert.deepEqual(answered, [{ sessionId: 's1', approvalId: 'a1', outcome: 'allowed-once' }], '参数按原样寻址通道');
+});
+
+testHost('answerPending：迟到（已结算）或不存在 → no-pending，不抛', () => {
+  const instance = service({ humanChannel: { answer: () => false } });
+  assert.deepEqual(instance.answerPending('s1', 'a1', 'rejected'), { status: 'no-pending' });
+  const missingChannel = service({});
+  assert.deepEqual(missingChannel.answerPending('s1', 'a1', 'rejected'), { status: 'no-pending' }, '通道缺失恒 no-pending');
+});
+
+testHost('answerPending：outcome 闭集外的值按 RPC 错误抛出（网关 zod 先行校验，此处二次校验）', () => {
+  const instance = service({ humanChannel: { answer: () => true } });
+  assert.throws(() => instance.answerPending('s1', 'a1', 'allow'), /outcome must be allowed-once or rejected/u);
+  assert.throws(() => instance.answerPending('s1', 'a1'), /outcome must be allowed-once or rejected/u);
+});
+
+testHost('answerPending：参数形状非法（空 sessionId/approvalId 或缺参）按 RPC 错误抛出', () => {
+  const instance = service({ humanChannel: { answer: () => true } });
+  assert.throws(() => instance.answerPending('', 'a1', 'rejected'), /requires sessionId/u);
+  assert.throws(() => instance.answerPending('s1', '', 'rejected'), /requires approvalId/u);
+  assert.throws(() => instance.answerPending(undefined, 'a1', 'rejected'), /requires sessionId/u);
+});
+
+testHost('answerPending 网关契约：按清单 parameters 顺序位置传参可兑现，单对象形态必失败', async () => {
+  // typert 网关对 direct invocation 的调用形态（dsh-typert-protocol RemoteInfo.invoke）：
+  // 按 descriptor.parameters 声明顺序逐个取 wire 名值、apply 到 service 实例——位置参数。
+  // 方法签名必须保持位置参数（sessionId, approvalId, outcome）：单对象参数在单元直调下
+  // 可工作，但网关按清单逐个取值 apply，单对象形态无法兑现。
+  const { TYPERT } = await import('../typert.host.js');
+  const descriptor = TYPERT.invocations.find((entry) => entry.id === 'dsh-approve-for-me#approveForMe/answerPending');
+  assert.ok(descriptor, '清单应含 answerPending invocation');
+  const order = descriptor.parameters.map((parameter) => parameter.name);
+  assert.deepEqual(order, ['sessionId', 'approvalId', 'outcome'], '参数声明顺序为 sessionId, approvalId, outcome');
+  // 网关位置展开：真实 invoke 用 named[wire] 逐个取值 apply。
+  const named = { sessionId: 's1', approvalId: 'a1', outcome: 'rejected' };
+  const values = descriptor.parameters.map((parameter) => named[parameter.wire ?? parameter.name]);
+  const instance = service({ humanChannel: { answer: (sessionId, approvalId, outcome) => sessionId === 's1' && approvalId === 'a1' && outcome === 'rejected' } });
+  assert.deepEqual(instance.answerPending(...values), { status: 'answered' }, '网关位置传参形态必须命中通道');
+  // 单对象形态（旧签名）在网关语义下：args=sessionId 字符串，解构得 undefined——必须被拒绝而非误判 no-pending。
+  assert.throws(() => instance.answerPending(named), /requires sessionId|requires approvalId|outcome must be/u, '单对象形态按非法参数拒绝（不静默 no-pending）');
+});
+
 testHost('presetCatalog：展示名优先、标出默认预设、回显配置里的未知 id', () => {
   const instance = service({
     service: {
@@ -213,7 +359,7 @@ testHost('presetCatalog：配置缺省或非数组时 configured 为空', () => 
 
 testHost('createSessionChoiceReader：文件条目的 model:null 按清除处理', () => {
   const store = { read: (id) => ({ id, model: null, effort: '' }) };
-  // `clear` = 本会话显式清除（继续看全局层）；`undefined` = 本会话根本没写过。
+  // `clear` = 本会话显式清除（其后按父模型映射→全局默认继续解析）；`undefined` = 本会话根本没写过。
   assert.deepEqual(bridge.createSessionChoiceReader(store)({ id: 's1' }), { kind: 'clear' });
   assert.equal(bridge.createSessionChoiceReader(undefined)({ id: 's1' }), undefined);
   const set = { read: () => ({ model: 'zai/glm-5.3', effort: 'max' }) };
@@ -232,7 +378,7 @@ testHost('setSessionModel：活会话用会话对象自己的 id 落盘', () => 
   assert.deepEqual(instance.writes, [{ id: 's-live', model: 'zai/glm-5.3', effort: 'high' }]);
 });
 
-testHost('setSessionModel：model=null 写清除条目（含义「跟随全局」）', () => {
+testHost('setSessionModel：model=null 写清除条目（含义：清除会话选择，按父模型映射→全局默认继续解析）', () => {
   const instance = service({ session: undefined });
   assert.deepEqual(instance.setSessionModel('s1', null, ''), { ok: true });
   assert.deepEqual(instance.writes, [{ id: 's1', model: null, effort: '' }]);
@@ -258,6 +404,92 @@ testHost('setSessionModel：落盘失败时不报成功，并记一行降级审�
   const audit = instance.audits.at(-1);
   assert.equal(audit.degraded, 'session:file-store-failed');
   assert.equal(audit.action, 'skip');
+});
+
+testHost('getState 携带载体损坏标记（requirements §5.1）：corrupt() 翻转如实投影，旧桩无该方法按未损坏', async () => {
+  const broken = service({
+    session: undefined,
+    store: {
+      read: () => ({ model: 'zai/glm-5.3', effort: 'low' }),
+      corrupt: () => true,
+    },
+  });
+  assert.equal((await broken.getState('s1')).storeCorrupt, true);
+  const healthy = service({
+    session: undefined,
+    store: {
+      read: () => ({ model: 'zai/glm-5.3', effort: 'low' }),
+      corrupt: () => false,
+    },
+  });
+  assert.equal((await healthy.getState('s1')).storeCorrupt, false);
+  // 旧宿主/桩没有 corrupt 方法：按未损坏呈现，不向 RPC 抛错。
+  const legacy = service({ session: undefined, store: { read: () => undefined } });
+  assert.equal((await legacy.getState('s1')).storeCorrupt, false);
+});
+
+testHost('getState 状态读回一致性（design §5.1.1）：协调域真实暂停时 issuing 如实上报，不冒称普通发放；缺注入／读取抛错按 open 承接', async () => {
+  // 真实暂停形态逐一如实投影：重建等待／交接未确认（plugin-unavailable）、存储根切换、插件停止。
+  const rebuilding = service({
+    session: { id: 's1' },
+    service: { current: () => 'auto-approve', defaultPreset: 'auto-approve' },
+    domainStatus: () => ({ state: 'rebuilding', issuing: 'plugin-unavailable' }),
+  });
+  const rebuildingState = await rebuilding.getState('s1');
+  assert.equal(rebuildingState.issuing, 'plugin-unavailable', '交接未确认：不冒称普通发放');
+  assert.equal(rebuildingState.active, true, 'active 仍是接管意图判定（语义不变，两者分工）');
+  const switching = service({ session: undefined, domainStatus: () => ({ issuing: 'storage-root-changed' }) });
+  assert.equal((await switching.getState('s1')).issuing, 'storage-root-changed');
+  const stopped = service({ session: undefined, domainStatus: () => ({ state: 'stopped', issuing: 'stopped' }) });
+  assert.equal((await stopped.getState('s1')).issuing, 'stopped');
+  // 正常发放：open。
+  const open = service({ session: undefined, domainStatus: () => ({ state: 'active', issuing: 'open' }) });
+  assert.equal((await open.getState('s1')).issuing, 'open');
+  // 读取器抛错：诊断读取不把错误抛给 RPC，按 open 承接。
+  const throwing = service({ session: undefined, domainStatus: () => { throw new Error('domain gone'); } });
+  assert.equal((await throwing.getState('s1')).issuing, 'open');
+  // 装配未注入（旧桩）：同按 open 承接。
+  const bare = service({ session: undefined });
+  assert.equal((await bare.getState('s1')).issuing, 'open');
+});
+
+testHost('setSessionModel 备份重建成功：结果附 backupFile 并审计恢复去向', () => {
+  const instance = service({
+    session: undefined,
+    store: {
+      read: () => undefined,
+      write: () => true,
+      lastBackupFile: () => 'session-models.corrupt-20250101T000000000-00.json',
+    },
+  });
+  assert.deepEqual(instance.setSessionModel('s1', 'zai/glm-5.3', ''), {
+    ok: true,
+    backupFile: 'session-models.corrupt-20250101T000000000-00.json',
+  });
+  const audit = instance.audits.at(-1);
+  assert.equal(audit.degraded, 'session:store-recovered');
+  assert.match(audit.reason, /session-models\.corrupt-20250101T000000000-00\.json/u, '审计行含备份文件名');
+  // 普通成功（未经历备份重建）不携带 backupFile。
+  const plain = service({ session: undefined, store: { read: () => undefined, write: () => true } });
+  assert.deepEqual(plain.setSessionModel('s1', 'zai/glm-5.3', ''), { ok: true });
+  assert.equal(plain.audits.length, 0, '普通成功不写恢复审计');
+});
+
+testHost('setSessionModel 损坏备份失败：稳定错误码 session-store-backup-failed，审计含底层原因', () => {
+  const instance = service({
+    session: undefined,
+    store: {
+      read: () => undefined,
+      write: () => false,
+      lastWriteIssue: () => ({ issue: 'backup-failed', error: 'EACCES: permission denied' }),
+    },
+  });
+  const result = instance.setSessionModel('s1', 'zai/glm-5.3', '');
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'session-store-backup-failed');
+  const audit = instance.audits.at(-1);
+  assert.equal(audit.degraded, 'session:backup-failed');
+  assert.match(audit.reason, /EACCES: permission denied/u, '底层错误摘要进审计保持可辨');
 });
 
 testHost('getState：非活会话也读得到已落盘的选择，层级为 session', async () => {
@@ -484,7 +716,9 @@ testHost('modelIssues：无会话求值且全局默认为空时，rule 条目与
   assert.equal(rule.effectiveModel, '', '无会话值可填时取空串，以层含义呈现');
   const empty = state.modelIssues.find((issue) => issue.scope === 'global');
   assert.equal(empty.configured, '');
-  assert.equal(empty.reason, '全局默认审查模型未设置');
+  // 空默认 reason 不整句冻结：引用解析器侧同一事实判据（test/model-resolver.test.mjs 同判据），
+  // 携带「全局默认审查模型未设置」全部事实要素，等义改写不红。
+  assert.deepEqual(checkEmptyGlobalReasonFacts(empty.reason), [], '空默认 reason 按事实判据通过（与解析器测试同判据）');
   assert.equal(empty.effectiveLayer, 'follow-parent');
   assert.equal(empty.effectiveModel, '', '无会话求值时空默认条目同样取空串');
 });
@@ -496,21 +730,21 @@ testHost('getState 透传空全局默认条目：真会话填父模型引用，�
   });
   const liveState = await live.getState('s1');
   assert.equal(liveState.layer, 'follow-parent');
+  // 除 reason 外整对象等值（结构与其余字段不受文案改写影响）；reason 单独按事实判据（同解析器侧）。
+  const [{ reason: liveReason, ...liveRest }] = liveState.modelIssues;
   assert.deepEqual(
-    liveState.modelIssues,
-    [
-      {
-        scope: 'global',
-        ruleProvider: null,
-        ruleModel: '',
-        configured: '',
-        reason: '全局默认审查模型未设置',
-        effectiveLayer: 'follow-parent',
-        effectiveModel: 'zai/glm-5.3',
-      },
-    ],
+    liveRest,
+    {
+      scope: 'global',
+      ruleProvider: null,
+      ruleModel: '',
+      configured: '',
+      effectiveLayer: 'follow-parent',
+      effectiveModel: 'zai/glm-5.3',
+    },
     'composer 真会话求值：空默认条目带父模型引用（客户端按 configured 空串匹配渲染控件附近提示）',
   );
+  assert.deepEqual(checkEmptyGlobalReasonFacts(liveReason), [], '空默认 reason 按事实判据通过（与解析器测试同判据）');
 
   const bare = service({
     session: undefined,
@@ -598,8 +832,8 @@ testHost('getState 快照读取本身抛错不整体抛 RPC：volatile 重复条
 
 // ── §8.2/§8.5：traceRecords 合并行与 traceRecord 合并详情 ────────────────────
 
-/** traceStore 替身：预置行 + 降级标记（list 对旧格式行合成 approvalId，与真实存储一致）。 */
-function traceStoreOf(rows, degraded = false) {
+/** traceStore 替身：预置行 + 降级标记 + 未持久化标记（list 对旧格式行合成 approvalId，与真实存储一致）。 */
+function traceStoreOf(rows, degraded = false, writeFailed = false) {
   return {
     list: () => rows.map((row) => (row.kind === undefined && row.approvalId === undefined ? { ...row, approvalId: row.reviewId } : row)),
     approval: (sessionId, approvalId) => {
@@ -614,6 +848,7 @@ function traceStoreOf(rows, degraded = false) {
       return Object.keys(hit).length > 0 ? hit : null;
     },
     degraded: () => degraded,
+    writeFailed: () => writeFailed,
   };
 }
 
@@ -677,10 +912,15 @@ testHost('traceRecords：同一审批两类记录按 approvalId 合并，旧格�
   assert.equal(legacy.outcome, null, '旧格式行没有 outcome');
 });
 
-testHost('traceRecords：readFailed=true 透传（design §8.3）；traceRecord 按 approvalId 给合并详情', () => {
+testHost('traceRecords：readFailed/writeFailed 透传（design §8.3）；traceRecord 按 approvalId 给合并详情', () => {
   const degradedStore = traceStoreOf([], true);
   const degradedInstance = service({ traceStore: degradedStore });
-  assert.deepEqual(degradedInstance.traceRecords('s1'), { records: [], readFailed: true });
+  assert.deepEqual(degradedInstance.traceRecords('s1'), { records: [], readFailed: true, writeFailed: false });
+
+  // 未持久化标记透传（design §8.3 写失败未持久化状态）：存储报告 writeFailed=true 时照实透出。
+  const unpersistedStore = traceStoreOf([], false, true);
+  const unpersistedInstance = service({ traceStore: unpersistedStore });
+  assert.deepEqual(unpersistedInstance.traceRecords('s1'), { records: [], readFailed: false, writeFailed: true });
 
   const rows = [
     { reviewId: 's1:c1:review:ap1', kind: 'review', approvalId: 'ap1', callId: 'c1', toolName: 'pwsh', origin: 'main', startedAt: 1000, endedAt: 2500, queueMs: 100, reviewMs: 1000, decision: 'error', model: 'zai/glm-5.3', layer: 'session', attempts: 2, evidence: 'EV', probes: 'read_file:ok', configTag: 'a1b2c3d4e5f6', policyTag: 'zh:missing', capture: 'full', reason: '审查未执行：queue-overflow', truncated: false },
@@ -703,7 +943,17 @@ testHost('traceRecords：readFailed=true 透传（design §8.3）；traceRecord 
   assert.equal(record.configTag, 'a1b2c3d4e5f6');
   assert.equal(record.capture, 'full', '投影白名单透出记录级 capture 生效标记（design §8.2）');
   assert.equal(record.origin, 'main', 'origin 取审查记录（在场优先）');
+  assert.equal(record.persisted, true, '两类行都已落盘时详情 persisted=true（design §8.5 单值口径）');
   assert.deepEqual(instance.traceRecord('s1', 'missing'), { record: null });
+
+  // 合并口径（design §8.5）：两类行独立落盘，任一行未持久化即 false——审查行带标记、结算行不带。
+  const partial = service({
+    traceStore: traceStoreOf([
+      { reviewId: 's1:c1:review:ap2', kind: 'review', approvalId: 'ap2', callId: 'c1', toolName: 'pwsh', origin: 'main', startedAt: 1, endedAt: 2, decision: 'allow', persisted: false, truncated: false },
+      { reviewId: 's1:c1:settle:ap2', kind: 'settle', approvalId: 'ap2', callId: 'c1', toolName: 'pwsh', origin: 'main', startedAt: 1, endedAt: 2, outcome: 'allowed-once', source: 'llm', truncated: false },
+    ]),
+  });
+  assert.equal(partial.traceRecord('s1', 'ap2').record.persisted, false, '任一行未持久化即 false（部分未持久化语义）');
 });
 
 testHost('traceRecord：旧格式行详情只在场才写补充键——不把 null 塞进 optional 字段（RPC 三处同步）', () => {
@@ -720,15 +970,172 @@ testHost('traceRecord：旧格式行详情只在场才写补充键——不把 n
   // 在场的字符串照常透出（reason 与 subject 都是列表字段，null 允许）。
   assert.equal(record.subject, 'edit a.ts');
   // 补充字段（详情 optional 键）一个都不该出现为 null：要么在场、要么键不存在。
-  for (const field of ['stage', 'layer', 'attempts', 'preset', 'tools', 'fieldsDefaulted', 'degraded', 'capture', 'evidence', 'probes', 'configTag', 'policyTag', 'tokens', 'prompt', 'input', 'reasoning', 'output']) {
+  for (const field of ['stage', 'layer', 'attempts', 'preset', 'tools', 'fieldsDefaulted', 'degraded', 'capture', 'evidence', 'trusted', 'pending', 'backfill', 'evidenceSources', 'authorizationMode', 'authorizationBasis', 'budgetUsage', 'revalidated', 'revalidateBaseline', 'revalidateFailed', 'probes', 'configTag', 'policyTag', 'tokens', 'prompt', 'input', 'reasoning', 'output']) {
     if (field in record) assert.notEqual(record[field], null, `旧格式详情的 ${field} 在场时不为 null`);
   }
   assert.equal(record.stage, undefined, '旧格式行不带 stage：键必须缺失而非 null');
   assert.equal(record.evidence, undefined, '旧格式行不带 evidence：键必须缺失而非 null');
+  assert.equal(record.persisted, true, '旧格式行从磁盘重放恒为已持久化（design §8.5 单值口径）');
   // 新格式详情的对照：结算侧行带 stage，仍按在场写键。
   const rows = [{ reviewId: 's1:c1:settle:ap1', kind: 'settle', approvalId: 'ap1', callId: 'c1', toolName: 'pwsh', origin: 'main', startedAt: 1, endedAt: 2, outcome: 'rejected', source: 'timeout', stage: 'human', truncated: false }];
   const fresh = service({ traceStore: traceStoreOf(rows) });
   const { record: settleOnly } = fresh.traceRecord('s1', 'ap1');
   assert.equal(settleOnly.stage, 'human');
   assert.equal(settleOnly.attempts, undefined, '无审查记录时 attempts 键缺失（非 null）');
+});
+
+testHost('traceRecord：可复盘最小集字段随详情透出且通过 RPC schema（design §8.2 默认摘要合同）', () => {
+  const rows = [
+    {
+      reviewId: 's1:c1:review:ap9', kind: 'review', approvalId: 'ap9', callId: 'c1', toolName: 'pwsh', origin: 'main',
+      startedAt: 10, endedAt: 20, decision: 'allow', truncated: false,
+      evidenceSources: { currentTurn: 2, eligibility: { 'current-turn': 2, 'cross-turn-enabled': 0, 'history-only': 1, unverified: 1 }, historyEnabled: true, historyScopes: 2, historyChain: 1, insufficient: { at: 's2', missing: ['relay edge'] } },
+      authorizationMode: { allowCrossTurn: false, name: 'authorization.allowCrossTurn' },
+      authorizationBasis: { status: 'ok', basis: 'trusted-original', effect: 'substantive', refs: 2, policyCategories: [], registeredBy: 'model' },
+      budgetUsage: { used: { scannedEvents: 120, toolCalls: 3 }, exceeded: ['scannedEvents'], unfinishedReason: 'budget-exhausted:scannedEvents' },
+      revalidated: 1,
+      revalidateBaseline: 'fallback',
+    },
+    {
+      reviewId: 's1:c1:settle:ap9', kind: 'settle', approvalId: 'ap9', callId: 'c1', toolName: 'pwsh', origin: 'main',
+      startedAt: 10, endedAt: 21, outcome: 'allowed-once', source: 'llm', truncated: false,
+      revalidateFailed: 'observe',
+    },
+  ];
+  const instance = service({ traceStore: traceStoreOf(rows) });
+  const { record } = instance.traceRecord('s1', 'ap9');
+  // 对象形态按落盘结构透出（不压成字符串）；结算侧独有字段经回落补入。
+  assert.deepEqual(record.evidenceSources, rows[0].evidenceSources);
+  assert.deepEqual(record.authorizationMode, rows[0].authorizationMode);
+  assert.deepEqual(record.authorizationBasis, rows[0].authorizationBasis);
+  assert.deepEqual(record.budgetUsage, rows[0].budgetUsage);
+  assert.equal(record.revalidated, 1);
+  assert.equal(record.revalidateBaseline, 'fallback');
+  assert.equal(record.revalidateFailed, 'observe', '审查侧缺失时回落结算记录');
+  // 投影行直接通过 RPC 结果 schema（typert 网关逐字段校验的离线等价面）。
+  const parsed = traceRecordResultSchema.parse({ record });
+  assert.equal(parsed.record.approvalId, 'ap9');
+  assert.equal(parsed.record.evidenceSources.historyScopes, 2);
+  // 只带部分最小集字段的行同样合法（其余键缺席）。
+  const partial = service({
+    traceStore: traceStoreOf([
+      { reviewId: 's1:c1:review:ap10', kind: 'review', approvalId: 'ap10', callId: 'c2', toolName: 'pwsh', origin: 'main', startedAt: 1, endedAt: 2, decision: 'deny', truncated: false, evidenceSources: { currentTurn: null, eligibility: {}, historyEnabled: false } },
+    ]),
+  });
+  const parsedPartial = traceRecordResultSchema.parse(partial.traceRecord('s1', 'ap10'));
+  assert.equal(parsedPartial.record.evidenceSources.historyEnabled, false);
+  assert.equal(parsedPartial.record.authorizationMode, undefined, '未记录的键缺席而非 null');
+});
+
+testHost('traceRecord：引用身份绑定与查询覆盖投影随详情透出且通过 RPC schema（design §8.2 §8.2-binding/coverage）', () => {
+  const binding = {
+    ref: 'hr_t1', session: 'sess-x', origin: 'this-session', evidenceVersion: 'sess-x@3:0', seq: 4,
+    kind: 'user/message', turn: 1, eligibility: 'cross-turn-enabled', sourceVerified: true,
+    hash: 'a'.repeat(40), delivered: [{ start: 0, end: 100 }], totalBytes: 100,
+    segment: 1, originPath: 'AGENTS.md', designated: { parentRef: 'hr_p', localRef: 'lref_a' },
+    excerpt: 'deploy the service',
+  };
+  const seqBinding = { ref: null, session: 'sess-x', origin: 'this-session', evidenceVersion: 'sess-x@3:0', seq: 5, kind: 'user/message', turn: null, eligibility: 'unverified', hashUnavailable: true, deliveredComplete: false };
+  const rows = [
+    {
+      reviewId: 's1:c1:review:ap11', kind: 'review', approvalId: 'ap11', callId: 'c1', toolName: 'pwsh', origin: 'main',
+      startedAt: 10, endedAt: 20, decision: 'allow', truncated: false,
+      authorizationBasis: { status: 'ok', basis: 'trusted-original', effect: 'substantive', refs: [binding, seqBinding], refsOmitted: 1, policyCategories: [], registeredBy: 'model' },
+      evidenceQueries: [
+        { tool: 'history_search', status: 'ok', query: 'deploy', cursorOpen: true },
+        { tool: 'read_file', status: 'failed', code: 'invalid-arguments' },
+      ],
+      evidenceQueriesOmitted: 2,
+      coverage: {
+        scopes: [{ session: 'sess-x', origin: 'this-session', scanned: [{ start: 1, end: 9 }], unscanned: [{ start: 10, end: null }], reachedStart: true, reachedEnd: false }],
+        citations: [{ ref: 'hr_t1', seq: 4, complete: true }],
+        citationsComplete: true,
+      },
+      materialScope: {
+        sealedAt: 1234, coverage: 'complete',
+        sources: [{ sessionId: 'sess-x', origin: 'this-session', sealOrder: 1, evidenceVersion: 'sess-x@3:0', capturedEvents: 3, coverage: 'complete', retention: 'kept' }],
+        chain: 1,
+      },
+    },
+    {
+      reviewId: 's1:c1:settle:ap11', kind: 'settle', approvalId: 'ap11', callId: 'c1', toolName: 'pwsh', origin: 'main',
+      startedAt: 10, endedAt: 21, outcome: 'allowed-once', source: 'llm', truncated: false,
+      settlementChecks: {
+        basis: { passed: true }, budget: { passed: false, items: ['modelCalls'] }, cancel: { passed: true },
+        identity: { passed: true }, fixedVersion: { passed: true },
+        designated: { allPassed: true, perToken: [{ token: 'lref_a', passed: true, reason: 'ok' }] },
+      },
+    },
+  ];
+  const instance = service({ traceStore: traceStoreOf(rows) });
+  const { record } = instance.traceRecord('s1', 'ap11');
+  assert.deepEqual(record.authorizationBasis.refs, [binding, seqBinding], '绑定数组按落盘结构透出（含 hashUnavailable 的 seq 形态）');
+  assert.equal(record.authorizationBasis.refsOmitted, 1);
+  assert.deepEqual(record.evidenceQueries, rows[0].evidenceQueries);
+  assert.equal(record.evidenceQueriesOmitted, 2);
+  assert.deepEqual(record.coverage, rows[0].coverage);
+  assert.deepEqual(record.materialScope, rows[0].materialScope);
+  assert.deepEqual(record.settlementChecks, rows[1].settlementChecks, '结算检查从结算行回落补入');
+  // 整条投影记录通过 RPC 结果 schema：refs 联合（数字旧形态／绑定数组新形态）与五字段均合法。
+  const parsed = traceRecordResultSchema.parse({ record });
+  assert.equal(parsed.record.authorizationBasis.refs.length, 2);
+  assert.equal(parsed.record.authorizationBasis.refs[0].hash, 'a'.repeat(40));
+  assert.equal(parsed.record.authorizationBasis.refs[1].hashUnavailable, true);
+  assert.equal(parsed.record.evidenceQueries.length, 2);
+  assert.equal(parsed.record.coverage.scopes.length, 1);
+  assert.equal(parsed.record.materialScope.coverage, 'complete');
+  assert.equal(parsed.record.settlementChecks.budget.items[0], 'modelCalls');
+  // 旧计数形态（refs 为数字）与新投影共存于同一 schema：混合部署回读不挂校验。
+  const legacy = service({
+    traceStore: traceStoreOf([
+      { reviewId: 's1:c1:review:ap12', kind: 'review', approvalId: 'ap12', callId: 'c2', toolName: 'pwsh', origin: 'main', startedAt: 1, endedAt: 2, decision: 'allow', truncated: false, authorizationBasis: { status: 'ok', basis: 'trusted-original', effect: 'substantive', refs: 2, policyCategories: [], registeredBy: 'model' } },
+    ]),
+  });
+  const parsedLegacy = traceRecordResultSchema.parse(legacy.traceRecord('s1', 'ap12'));
+  assert.equal(parsedLegacy.record.authorizationBasis.refs, 2, '旧记录 refs 计数原样通过联合分支');
+});
+
+// ── 冷却徽标与手动解除端点（需求增补 H5／design §12.3） ───────────────────────
+
+testHost('breakerState：透传调度器门面快照；门面缺席按 RPC 错误返回（不伪造未冷却）', () => {
+  // 门面在场：快照原样透传（徽标只读这一份，各会话一致）。
+  const snapshot = { open: true, openedAt: 1234, cooldownMs: 600000, remainingMs: 240000 };
+  const wired = service({ scheduler: { breakerState: () => snapshot, clearBreaker: () => ({ cleared: false }) } });
+  assert.deepEqual(wired.breakerState(), snapshot);
+  // 门面缺席（旧装配/门面未接）：明确报错，客户端按「读不到不显示」处理。
+  const bare = service({});
+  assert.throws(() => bare.breakerState(), /breaker-state-unavailable/u);
+});
+
+testHost('clearBreaker：实际清除写 screen/breaker-clear/human 审计行；未冷却 ok 无审计', () => {
+  const cleared = {
+    cleared: true,
+    consecutive: 3,
+    windowCount: 5,
+    elapsedMs: 42_000,
+    cooldownMs: 600_000,
+  };
+  const instance = service({
+    scheduler: { breakerState: () => ({ open: false, openedAt: null, cooldownMs: 600_000, remainingMs: 0 }), clearBreaker: () => cleared },
+  });
+  assert.deepEqual(instance.clearBreaker(), { ok: true });
+  // 审计行只在实际清除时写一行：phase/action/source/inject 固定，ms 携带已持续时间，
+  // reason 记录解除时的计数与时长快照。
+  assert.equal(instance.audits.length, 1, '实际清除恰好一行审计');
+  const row = instance.audits[0];
+  assert.equal(row.phase, 'screen');
+  assert.equal(row.action, 'breaker-clear');
+  assert.equal(row.source, 'human');
+  assert.equal(row.inject, 'no');
+  assert.equal(row.ms, 42_000);
+  assert.match(row.reason, /连续 3 次、窗口 5 次、已持续 42000 ms（配置冷却时长 600000 ms）/u);
+  // 未冷却时同样 ok:true、无动作、不写审计（自然到期先到即等价于已解除）。
+  const idle = service({
+    scheduler: { breakerState: () => ({ open: false, openedAt: null, cooldownMs: 600_000, remainingMs: 0 }), clearBreaker: () => ({ cleared: false }) },
+  });
+  assert.deepEqual(idle.clearBreaker(), { ok: true });
+  assert.equal(idle.audits.length, 0, '未冷却清除不写审计');
+  // 门面缺席：明确报错，不伪装成功。
+  const bare = service({});
+  assert.throws(() => bare.clearBreaker(), /breaker-clear-unavailable/u);
 });

@@ -76,13 +76,48 @@ test('退役件零命中——重置全部覆盖、当前生效值、分区标�
   }
 });
 
-test('逐项等价：表单字段集与 config schema 的 UI 字段集一致（20 字段，竖排无分区）', () => {
+test('逐项等价：表单字段集与 config schema 的 UI 字段集一致（55 字段，竖排无分区）', () => {
   const fields = [
     '启用自动审批的权限预设',
     '无法识别权限预设时',
     '逐条记录预设不匹配的审批',
     '默认审查模型',
     '按执行助手的模型选择审查模型',
+    '模型并发上限',
+    '全局并发上限',
+    '单会话并发上限',
+    '排队容量',
+    '排队等待上限（毫秒）',
+    '排队计入审查时限',
+    '会话上下文总字节预算',
+    '会话上下文单条字节预算',
+    '会话上下文取事件条数',
+    '会话上下文并入工具结果',
+    '可信上下文条数上限',
+    '可信上下文字节预算',
+    '历史补取分页次数上限',
+    '历史补取扫描事件上限',
+    '历史补取纳入条数上限',
+    '允许审查使用会话历史工具',
+    '允许沿用跨轮次任务授权',
+    '按工作区的额外取证目录',
+    '只读工具单次调用时限',
+    '审查工具轮次上限',
+    '解释器核对提示',
+    '取证工具调用上限',
+    '审查模型流次数上限',
+    '捕获事件上限',
+    '扫描事件上限',
+    '捕获字节上限',
+    '扫描字节上限',
+    '遍历目录上限',
+    '文件候选上限',
+    '单流输出字节上限',
+    '累计输出字节上限',
+    '单次工具返回字节上限',
+    '累计返回字节上限',
+    '单流输入字节上限',
+    '累计输入字节上限',
     '插件界面语言',
     '发送给模型的文本语言',
     '自动审查等待上限（毫秒）',
@@ -103,9 +138,25 @@ test('逐项等价：表单字段集与 config schema 的 UI 字段集一致（2
   assert.deepEqual(missing, [], '设置表单丢字段（对照 lib/config.js 的 UI 字段集）');
   assert.ok(hasLine('保存'), '唯一保存按钮缺失');
   // followParent 字段不出现在页面文本：零命中是字段集一致的一部分。
-  assert.equal(pageText.includes('无可用审查模型时使用执行助手的模型'), false, 'followParent 字段标签应零命中（design §7.2 20 字段）');
+  assert.equal(pageText.includes('无可用审查模型时使用执行助手的模型'), false, 'followParent 字段标签应零命中（design §7.2 55 字段）');
   assert.equal(hasLine('作用范围'), true, '映射表头应含作用范围列（五列结构化规则表）');
-  assert.match(dump, /字段壳 `dsafm_field`＝20（七类字段统一外壳，数字字段外套 `\.dsafm_numhost` 承载官方输入组件，design §7\.2\.1）/u, '字段壳应 20 个（七类统一外壳）');
+  assert.match(dump, /字段壳 `dsafm_field`＝55（七类字段统一外壳，数字字段外套 `\.dsafm_numhost` 承载官方输入组件，design §7\.2\.1）/u, '字段壳应 55 个（七类统一外壳，含会话上下文四键、可信上下文五键、取证与 IO 预算十四键、历史工具与跨轮授权开关、解释器核对提示、额外目录行表）');
+  // 三新键的真页在场证据：历史工具默认开、跨轮授权默认关、额外目录行表头与「添加一行」。
+  assert.equal(hasLine('允许审查使用会话历史工具'), true, 'evidence.history.enabled 字段应在场');
+  assert.equal(hasLine('允许沿用跨轮次任务授权'), true, 'authorization.allowCrossTurn 字段应在场');
+  assert.equal(hasLine('按工作区的额外取证目录'), true, 'evidence.local.extraDirectoriesByWorkspace 字段应在场');
+  // 列头事实（分段保护，不冻结拼接长子串）：额外目录行表列头在场、表达每条一个路径的
+  // 输入形态、且不提分号分隔——「一目录一控件」的字面判据与反例由 client 侧字典测试
+  // 承担，这里只钉真页面不回潮分号分隔形态。
+  const edirHeaderLines = pageText.split('\n').filter((line) => line.includes('额外目录'));
+  assert.ok(edirHeaderLines.length > 0, '额外目录行表列头应在场');
+  assert.ok(edirHeaderLines.some((line) => /每条一个/u.test(line)), '列头应表达每条一个路径的输入形态');
+  assert.equal(edirHeaderLines.some((line) => /[;；]|分号/u.test(line)), false, '列头不得提分号分隔（一目录一控件）');
+  // 跨轮授权帮助事实（分段保护，不冻结拼接长子串）：默认关闭、每轮审批独立判定。
+  const crossTurnLines = pageText.split('\n').filter((line) => line.includes('允许沿用跨轮次任务授权'));
+  assert.ok(crossTurnLines.length > 0, '跨轮授权字段应在页面文本在场');
+  assert.match(crossTurnLines.join('\n'), /默认关闭/u, '帮助应说明默认关闭');
+  assert.match(crossTurnLines.join('\n'), /每轮审批独立判定/u, '帮助应说明每轮审批独立判定');
 });
 
 test('覆盖组「已单独设置＋恢复默认」与用户层键一一对应', () => {
@@ -141,34 +192,37 @@ test('配置区容器无自绘卡片外壳（计算样式）', () => {
   assert.match(dump, /background=`rgba\(0, 0, 0, 0\)`/u, '不应有成片底色');
 });
 
-test('说明入口（§7.2.1）：20 个按钮带可见文字，aria 成对，展开文本承载总开关关键事实', () => {
-  assert.match(dump, /说明按钮 20 个（全部位于字段外壳标签行的 `\.dsafm_labelgroup` 内，标签旁）/u, '说明按钮应 20 个（全部经字段外壳标签行）');
+test('说明入口（§7.2.1）：55 个按钮带可见文字，aria 成对，展开文本承载总开关关键事实', () => {
+  assert.match(dump, /说明按钮 55 个（全部位于字段外壳标签行的 `\.dsafm_labelgroup` 内，标签旁）/u, '说明按钮应 55 个（全部经字段外壳标签行）');
   assert.match(dump, /按钮带可见文字「说明／收起说明」（`\.dsafm_helpbtn_text`）/u, '说明按钮应带可见文字');
   assert.match(dump, /`aria-label`＝「字段名：说明」、Enter\/Space 键盘可达/u, '无障碍名格式与键盘可达应在档');
   assert.match(dump, /点击 mode 字段后：aria-expanded=`true`、展开区在场=`true`、同屏展开区数量=1/u, '点击后应展开且仅展开一个');
-  // 展开文本按关键事实验证，不逐字冻结普通帮助全文（与 mode-copy-facts 的正反例共用同一检查器）：
-  // 历史档 fixture 保持原句不动（档案不改历史值）；真正换措辞的中英文正例（非原句顺序变化）
-  // 应通过同一检查器；逐项缺事实或反转关闭含义的反例必须让检查器变红。
-  // 检查器只证明所列明确事实与下列正反例，不声称判定任意等义改写，也不证明自然语言全等义。
-  const firstPara = /展开文本首段＝「([^」]+)」/u.exec(dump)?.[1] ?? '';
+  // 展开文本按关键事实验证，不逐字冻结普通帮助全文（与 mode-copy-facts 的正反例共用同一检查器）。
+  // 夹具承载当前文案：首段必须整体通过事实检查（缺任一关键事实或语义反转即红）；
+  // 「等同未安装」旧等价句已退役，现档零命中是当前文案在真页生效的留档证据。
+  // 首段自身含内层「」（如「完全不接管」选项标签），捕获锚定结构性后缀「」；开合，不取首个 」。
+  const firstPara = /展开文本首段＝「(.+)」；开合不触碰/u.exec(dump)?.[1] ?? '';
   assert.ok(firstPara.length > 0, '展开文本首段应在档（缺失＝帮助折叠回潮）');
-  assert.deepEqual(checkModeHelpFacts(firstPara), [], '历史档首段应承载总开关全部关键事实（fixture 原句不动）');
-  const rewordedZh = '开启后由插件接管审批：先做规则筛查，再交模型独立审查。关闭时插件不进行任何接管，效果与未安装它相同；宿主自身的审批流程保持原样。';
-  const rewordedEn = 'When on, the plugin takes over approvals: a rule screen first, then an independent LLM review. When off, it does not take over at all — the effect is the same as if it were not installed, and the host approval flow is left untouched.';
+  assert.deepEqual(checkModeHelpFacts(firstPara), [], '首段应整体通过事实检查（当前文案在真页生效）');
+  assert.equal(firstPara.includes('等同未安装'), false, '退役旧等价句「等同未安装」应零命中');
+  const rewordedZh = '开启后由插件接管审批：先做规则筛查，再交模型独立审查。切换为「完全不接管」后，新的升权请求不再由插件接管、按宿主原审批流程处理；已在审查或排队中的请求按开始时的规则走完；已写入委派子会话的审批策略与身份、审查记录和会话模型选择都保留。';
+  const rewordedEn = 'When on, the plugin takes over approvals: a rule screen first, then an independent LLM review. Switch to off and new escalation requests are no longer handled by this plugin — they follow the host\'s original approval flow; requests already reviewing or queued finish under the rules in force when they started; approval policies and identities already written to subagent sessions, review records, and session model choices are all kept.';
   assert.deepEqual(checkModeHelpFacts(rewordedZh), [], '真正换措辞的等义中文正例应通过同一事实检查');
   assert.deepEqual(checkModeHelpFacts(rewordedEn), [], '真正换措辞的等义英文正例应通过同一事实检查');
-  // 反例（能失败性）：逐项缺事实、反转关闭含义，任一出现即检查器必须报缺失。
-  assert.ok(checkModeHelpFacts('总开关：LLM 审查＝正常接管；完全不接管＝等同未安装，宿主审批流程不受影响。').includes('on-rule-check'), '缺「规则检查」事实应报缺失');
-  assert.ok(checkModeHelpFacts('总开关：规则检查＝正常接管；完全不接管＝等同未安装，宿主审批流程不受影响。').includes('on-llm-review'), '缺「LLM 审查」事实应报缺失');
-  assert.ok(checkModeHelpFacts('总开关：规则审查＝正常接管；完全不接管＝等同未安装，宿主审批流程不受影响。').includes('on-llm-review'), '仅规则审查（无 LLM／模型参与）不算模型事实，应报缺失');
-  assert.ok(checkModeHelpFacts('总开关：规则检查＋LLM 审查＝正常接管；关闭＝等同未安装，宿主审批流程不受影响。').includes('off-no-takeover'), '缺「关闭＝不接管」事实应报缺失');
-  assert.ok(checkModeHelpFacts('总开关：规则检查＋LLM 审查＝正常接管；完全不接管，宿主审批流程不受影响。').includes('off-equivalent-to-uninstalled'), '缺「等同未安装」事实应报缺失');
-  assert.ok(checkModeHelpFacts('总开关：规则检查＋LLM 审查＝正常接管；完全不接管＝等同未安装。').includes('host-flow-unaffected'), '缺「宿主审批流程不受影响」事实应报缺失');
-  assert.ok(checkModeHelpFacts('关闭后插件仍正常接管审批；开启时规则检查与 LLM 审查照常进行，宿主审批流程不受影响，等同未安装。').includes('off-reversal'), '反转关闭含义（关闭仍接管）应报反转');
+  // 反例（能失败性）：逐项缺事实、反转关闭含义或在途／保留事实反转，任一出现即检查器必须报缺失。
+  assert.ok(checkModeHelpFacts('总开关：LLM 审查＝正常接管；切换为关闭档后新的升权请求不再由插件接管、按宿主原审批流程处理，已在审查或排队中的请求按开始时的规则走完，已写入的策略与记录都保留。').includes('on-rule-check'), '缺「规则检查」事实应报缺失');
+  assert.ok(checkModeHelpFacts('总开关：规则检查＝正常接管；切换为关闭档后新的升权请求不再由插件接管、按宿主原审批流程处理，已在审查或排队中的请求按开始时的规则走完，已写入的策略与记录都保留。').includes('on-llm-review'), '缺「LLM 审查」事实应报缺失');
+  assert.ok(checkModeHelpFacts('总开关：规则检查＋LLM 审查＝正常接管；新的升权请求不再由插件接管、按宿主原审批流程处理，已在审查或排队中的请求按开始时的规则走完，已写入的策略与记录都保留。').includes('off-no-takeover'), '缺「关闭＝新请求不接管」事实应报缺失');
+  assert.ok(checkModeHelpFacts('总开关：规则检查＋LLM 审查＝正常接管；切换为关闭档后新的升权请求不再由插件接管、按宿主原审批流程处理，已写入的策略与记录都保留。').includes('off-inflight-continues'), '缺「在途请求走完」事实应报缺失');
+  assert.ok(checkModeHelpFacts('总开关：规则检查＋LLM 审查＝正常接管；切换为关闭档后新的升权请求不再由插件接管、按宿主原审批流程处理，已在审查或排队中的请求按开始时的规则走完。').includes('off-policies-persist'), '缺「已写入策略与记录保留」事实应报缺失');
+  assert.ok(checkModeHelpFacts('总开关：规则检查＋LLM 审查＝正常接管；切换为关闭档后新的升权请求不再由插件接管、已在审查或排队中的请求按开始时的规则走完，已写入的策略与记录都保留。').includes('host-flow-unaffected'), '缺「宿主原审批流程」事实应报缺失');
+  assert.ok(checkModeHelpFacts('关闭后插件仍正常接管审批；开启时规则检查与 LLM 审查照常进行，新的升权请求不再由插件接管，已在审查或排队中的请求按开始时的规则走完，已写入的策略与记录都保留。').includes('off-reversal'), '反转关闭含义（关闭仍接管）应报反转');
   assert.ok(checkModeHelpFacts('When off, the plugin takes over every approval; the host approval flow is affected.').includes('off-reversal'), '英文反转关闭含义应报反转');
+  assert.ok(checkModeHelpFacts('总开关：规则检查＋LLM 审查＝正常接管；切换为关闭档后新的升权请求不再由插件接管、已在审查或排队中的请求立即中止，已写入的策略与记录都保留。').includes('off-inflight-reversal'), '关态中止在途请求应报反转');
+  assert.ok(checkModeHelpFacts('总开关：规则检查＋LLM 审查＝正常接管；切换为关闭档后新的升权请求不再由插件接管、已在审查或排队中的请求按开始时的规则走完，已写入的审批策略被撤销。').includes('off-persist-reversal'), '关态撤销已写入策略应报反转');
   assert.match(dump, /开合不触碰草稿\/保存计划（纯展示状态）/u, '开合纯展示语义应在档');
-  // §1 逐字文本：每个字段名行后紧跟「说明」按钮文字（20 处＝20 字段）。
-  assert.equal((pageText.split('\n').filter((l) => l.trim() === '说明').length), 20, '§1 中「说明」按钮文字应恰 20 处');
+  // §1 逐字文本：每个字段名行后紧跟「说明」按钮文字（55 处＝55 字段）。
+  assert.equal((pageText.split('\n').filter((l) => l.trim() === '说明').length), 55, '§1 中「说明」按钮文字应恰 55 处');
 });
 
 test('交付 CSS 串失效令牌零命中（收窄到本包 style 元素）；长度与规则数对账实算', () => {
@@ -205,17 +259,48 @@ test('交付 CSS 串失效令牌零命中（收窄到本包 style 元素）；�
 
 test('控件清单：生效值就在控件里，id 挂在控件上', () => {
   for (const row of [
-    '| 4 | select | select-one | approve-for-me-ctl-language-ui | zh |',
-    '| 5 | select | select-one | approve-for-me-ctl-language-agent | en |',
     '| 2 | select | select-one | approve-for-me-ctl-reviewer-model | zai/glm-5.3-flash |',
-    '| 6 | input | text | approve-for-me-ctl-reviewer-timeoutMs | 90000 |',
-    '| 9 | input | text | approve-for-me-ctl-human-timeoutMs | 300000 |',
-    '| 11 | select | select-one | approve-for-me-ctl-mode | rules |',
+    '| 4 | input | text | approve-for-me-ctl-concurrency-max | 2 |',
+    '| 5 | input | text | approve-for-me-ctl-concurrency-perSession | 1 |',
+    '| 6 | input | text | approve-for-me-ctl-concurrency-queueMax | 8 |',
+    '| 7 | input | text | approve-for-me-ctl-concurrency-queueTimeoutMs | 30000 |',
+    '| 8 | select | select-one | approve-for-me-ctl-concurrency-queueCountsTowardReview | false |',
+    // 会话上下文四键（design §3.6）：默认值经宿主设置快照进入控件——显示空串即「非 volatile 键
+    // 不进快照」缺陷回潮（volatileForm 只承载 volatile 字段）。
+    '| 9 | input | text | approve-for-me-ctl-context-maxTranscriptBytes | 24576 |',
+    '| 10 | input | text | approve-for-me-ctl-context-maxEntryBytes | 4096 |',
+    '| 11 | input | text | approve-for-me-ctl-context-maxEntries | 40 |',
+    '| 12 | select | select-one | approve-for-me-ctl-context-includeToolResults | true |',
+    // 可信上下文与历史补取五键（design §3.2.2）：volatile 化同一直测。
+    '| 13 | input | text | approve-for-me-ctl-context-trustedMaxEntries | 20 |',
+    '| 14 | input | text | approve-for-me-ctl-context-trustedMaxBytes | 8192 |',
+    '| 15 | input | text | approve-for-me-ctl-context-backfillMaxCalls | 4 |',
+    '| 16 | input | text | approve-for-me-ctl-context-backfillMaxScanEvents | 2000 |',
+    '| 17 | input | text | approve-for-me-ctl-context-backfillMaxEntries | 40 |',
+    // 历史工具默认开、跨轮授权默认关（design §6.1）：volatile 化进快照的同一直测。
+    '| 18 | select | select-one | approve-for-me-ctl-evidence-history-enabled | true |',
+    '| 19 | select | select-one | approve-for-me-ctl-authorization-allowCrossTurn | false |',
+    // 取证与 IO 预算十四键（design §3.6）：抽样钉住首尾行，全量对账由 CTL_PATHS 逐行核。
+    '| 20 | input | text | approve-for-me-ctl-evidence-maxToolCalls | 64 |',
+    '| 22 | input | text | approve-for-me-ctl-evidence-maxCapturedEvents | 100000 |',
+    '| 23 | input | text | approve-for-me-ctl-evidence-maxScannedEvents | 200000 |',
+    '| 33 | input | text | approve-for-me-ctl-evidence-maxCumulativeModelInputBytes | 4194304 |',
+    '| 34 | select | select-one | approve-for-me-ctl-language-ui | zh |',
+    '| 35 | select | select-one | approve-for-me-ctl-language-agent | en |',
+    '| 36 | input | text | approve-for-me-ctl-reviewer-timeoutMs | 90000 |',
+    '| 38 | input | text | approve-for-me-ctl-reviewer-toolTimeoutMs | 5000 |',
+    '| 39 | input | text | approve-for-me-ctl-reviewer-maxToolSteps | 6 |',
+    // 解释器核对提示（design §3.8.1）：volatile 布尔经宿主设置快照进控件，缺省 true。
+    '| 40 | select | select-one | approve-for-me-ctl-reviewer-interpreterHints | true |',
+    '| 42 | input | text | approve-for-me-ctl-human-timeoutMs | 300000 |',
+    '| 44 | select | select-one | approve-for-me-ctl-mode | rules |',
   ]) {
     assert.ok(dump.includes(row), `控件表缺行：${row}`);
   }
   assert.match(dump, /接管预设为多选 picker（button \+ aria-expanded），不计入本表/u, 'picker 不应计入 input 清单');
-  assert.equal(dump.includes('reviewer-followParent'), false, 'followParent 控件行不在 20 字段清单');
+  assert.equal(dump.includes('reviewer-followParent'), false, 'followParent 控件行不在 55 字段清单');
+  // 额外目录行表空态无输入控件：行表只在有行时生成输入，空表＝「添加一行」按钮。
+  assert.match(pageText, /添加一行/u, '额外目录行表应带「添加一行」入口');
 });
 
 // ── 取值逐项等于生效值（结构断言抓不到整片为空） ─────────────────────────────
@@ -224,15 +309,48 @@ const REAL_PROFILE = {
   reviewer: { model: { model: 'zai/glm-5.3-flash', effort: 'high' }, timeoutMs: 90000 },
   language: { ui: 'zh', agent: 'en' },
 };
-/** 控件 id 尾段 → 生效值路径（与 client.js 的 ctl id 命名一一对应；followParent 字段不在 20 字段清单）。 */
+/** 控件 id 尾段 → 生效值路径（与 client.js 的 ctl id 命名一一对应；followParent 字段不在 55 字段清单）。 */
 const CTL_PATHS = {
   'trigger-unknown': 'trigger.unknown',
   'trigger-auditEverySkip': 'trigger.auditEverySkip',
   'reviewer-model': 'reviewer.model',
+  'reviewer-interpreterHints': 'reviewer.interpreterHints',
+  'concurrency-max': 'concurrency.max',
+  'concurrency-perSession': 'concurrency.perSession',
+  'concurrency-queueMax': 'concurrency.queueMax',
+  'concurrency-queueTimeoutMs': 'concurrency.queueTimeoutMs',
+  'concurrency-queueCountsTowardReview': 'concurrency.queueCountsTowardReview',
+  'context-maxTranscriptBytes': 'context.maxTranscriptBytes',
+  'context-maxEntryBytes': 'context.maxEntryBytes',
+  'context-maxEntries': 'context.maxEntries',
+  'context-includeToolResults': 'context.includeToolResults',
+  'context-trustedMaxEntries': 'context.trustedMaxEntries',
+  'context-trustedMaxBytes': 'context.trustedMaxBytes',
+  'context-backfillMaxCalls': 'context.backfillMaxCalls',
+  'context-backfillMaxScanEvents': 'context.backfillMaxScanEvents',
+  'context-backfillMaxEntries': 'context.backfillMaxEntries',
+  'evidence-history-enabled': 'evidence.history.enabled',
+  'authorization-allowCrossTurn': 'authorization.allowCrossTurn',
+  'evidence-maxToolCalls': 'evidence.maxToolCalls',
+  'evidence-maxModelCalls': 'evidence.maxModelCalls',
+  'evidence-maxCapturedEvents': 'evidence.maxCapturedEvents',
+  'evidence-maxScannedEvents': 'evidence.maxScannedEvents',
+  'evidence-maxCapturedBytes': 'evidence.maxCapturedBytes',
+  'evidence-maxScannedBytes': 'evidence.maxScannedBytes',
+  'evidence-maxDirectories': 'evidence.maxDirectories',
+  'evidence-maxFileCandidates': 'evidence.maxFileCandidates',
+  'evidence-maxModelOutputBytes': 'evidence.maxModelOutputBytes',
+  'evidence-maxCumulativeModelOutputBytes': 'evidence.maxCumulativeModelOutputBytes',
+  'evidence-maxResultBytes': 'evidence.maxResultBytes',
+  'evidence-maxReturnedBytes': 'evidence.maxReturnedBytes',
+  'evidence-maxModelInputBytes': 'evidence.maxModelInputBytes',
+  'evidence-maxCumulativeModelInputBytes': 'evidence.maxCumulativeModelInputBytes',
   'language-ui': 'language.ui',
   'language-agent': 'language.agent',
   'reviewer-timeoutMs': 'reviewer.timeoutMs',
   'reviewer-maxTokens': 'reviewer.maxTokens',
+  'reviewer-toolTimeoutMs': 'reviewer.toolTimeoutMs',
+  'reviewer-maxToolSteps': 'reviewer.maxToolSteps',
   'ui-humanCardDuringReview': 'ui.humanCardDuringReview',
   'human-timeoutMs': 'human.timeoutMs',
   'human-timeoutFrom': 'human.timeoutFrom',
@@ -250,9 +368,9 @@ test('控件取值逐项等于生效值（profile 用户层＋默认合并的产
   const effective = normalizeConfig(REAL_PROFILE);
   const at = (path) => path.split('.').reduce((node, key) => node?.[key], effective);
   const rows = [...dump.matchAll(/^\| \d+ \| (\w+) \| [\w-]+ \| approve-for-me-ctl-([\w.-]+) \| (.+) \|$/gmu)];
-  // 反恒真防线：先证明控件表真的解析到了行（恰 18 行带 id 控件＝19 控件减 1 个无 id 的 effort 子选择器，
-  // followParent 字段不在 20 字段清单；丢行会让后续对账漏项，行数不等即红）。
-  assert.equal(rows.length, 18, `控件表解析行数应为 18（实得 ${rows.length}），围栏或表头漂移会让后续断言漏项`);
+  // 反恒真防线：先证明控件表真的解析到了行（恰 51 行带 id 控件＝52 控件减 1 个无 id 的 effort 子选择器，
+  // followParent 字段不在 55 字段清单；丢行会让后续对账漏项，行数不等即红）。
+  assert.equal(rows.length, 51, `控件表解析行数应为 51（实得 ${rows.length}），围栏或表头漂移会让后续断言漏项`);
   for (const [, tag, suffix, cell] of rows) {
     const path = CTL_PATHS[suffix];
     assert.ok(path, `未知控件 id：${suffix}（CTL_PATHS 需同步 client.js 的字段集合）`);
@@ -275,36 +393,36 @@ test('控件取值逐项等于生效值（profile 用户层＋默认合并的产
 });
 
 test('失败登录计数未读时如实留档', () => {
-  assert.match(dump, /采集前 `BadPasswordAttempts=未读`，采集后 `=未读`/u, '失败登录计数应留档（Get-LocalUser 的 BadPasswordAttempts 非提升与提升查询均返回 null，如实留档未读）');
+  assert.match(dump, /采集前 `BadPasswordAttempts=未读`，采集后 `=未读`（计数实参未提供，如实留档未读；/u, '失败登录计数应留档（采集实参未提供时按未读留档，不编造数值）');
 });
 
 test('毫秒字段换算读数常驻（生效值＝控件值、样式与分隔线恢复）', () => {
-  // 读数行恰两行，且生效值读数＝毫秒控件值换算（reviewer 90000→90 秒（用户层键）、human 300000→300 秒（默认值））。
-  assert.match(dump, /读数行 2 行（恰两个 ms 字段各一行；字节\/令牌字段不做换算）/u, '读数行应恰 2 行');
+  // 读数行恰四行（四个 ms 字段各一行），生效值读数＝毫秒控件值换算（queueTimeout 30000→30 秒（默认值）、
+  // reviewer 90000→90 秒（用户层键）、toolTimeout 5000→5 秒（默认值）、human 300000→300 秒（默认值））。
+  assert.match(dump, /读数行 4 行（每个 ms 字段各一行——排队等待上限、自动审查等待、只读工具单次调用时限、人工作答等待；字节\/令牌字段不做换算）/u, '读数行应恰 4 行');
   for (const row of [
+    '`approve-for-me-sec-concurrency-queueTimeoutMs`：`生效：30 秒 · 草稿：30 秒`（生效＝`生效：30 秒`、草稿＝`草稿：30 秒`、draftInvalid=false）',
     '`approve-for-me-sec-reviewer-timeoutMs`：`生效：90 秒 · 草稿：90 秒`（生效＝`生效：90 秒`、草稿＝`草稿：90 秒`、draftInvalid=false）',
+    '`approve-for-me-sec-reviewer-toolTimeoutMs`：`生效：5 秒 · 草稿：5 秒`（生效＝`生效：5 秒`、草稿＝`草稿：5 秒`、draftInvalid=false）',
     '`approve-for-me-sec-human-timeoutMs`：`生效：300 秒 · 草稿：300 秒`（生效＝`生效：300 秒`、草稿＝`草稿：300 秒`、draftInvalid=false）',
   ]) {
     assert.ok(dump.includes(row), `换算读数行缺失或漂移：${row}`);
   }
-  // 行样式与官方 .hint 同规格：12px／二级色（浅色对比度 5.8；取值见 commit 4ef238c）；负 margin 抵 numhost 与读数行之间的外壳 gap（贴住官方校验文案行）。
+  // 行样式与官方 .hint 同规格：12px／二级色（浅色对比度 5.8，取值与依据见 design §7.2.1）；负 margin 抵 numhost 与读数行之间的外壳 gap（贴住官方校验文案行）。
   // 现行结构（design §7.2.1）：外壳 gap＝6px，负边距定值按真页实测同步（-6px）。
   assert.match(dump, /fontSize=`12px`、color=`rgb\(97, 102, 107\)`、marginTop=`-6px`/u, '读数行应为 12px 二级色＋-6px 负边距（贴住官方校验文案行）');
-  // 现行结构（design §7.2.1）：数字字段进字段外壳后，收起态秒数行是字段外壳最后一个子节点（无后继；
-  // 展开说明时后继为展开区、跨字段才是下一字段的 `.dsafm_field`）；字段间分隔线统一
+  // 现行结构（design §7.2.1）：数字字段进字段外壳后，收起态秒数行是字段外壳最后一个子节点（壳内无后继），
+  // 采集口径按 design 语义解析「下一个有意义元素」＝下一字段的 `.dsafm_field`；字段间分隔线统一
   // .dsafm_field + .dsafm_field（规则原文在档见 §6，client.test 静态断言同锚）。本档按现行夹具
   // 实际承载的样式值逐字段精确断言。
-  // 两条各锚定一个 ms 字段：行样式（12px／二级色／-6px 负边距）与「无后继」事实全套锁定，防整行漂移。
-  assert.match(
-    dump,
-    /`approve-for-me-sec-reviewer-timeoutMs`：[^\n]*fontSize=`12px`、color=`rgb\(97, 102, 107\)`、marginTop=`-6px`；后继节点 class=`（无——收起态行末即字段外壳末尾）`/u,
-    'reviewer 秒数行样式与「无后继」应逐字在档（12px 二级色、-6px 负边距、收起态行末即外壳末尾）',
-  );
-  assert.match(
-    dump,
-    /`approve-for-me-sec-human-timeoutMs`：[^\n]*fontSize=`12px`、color=`rgb\(97, 102, 107\)`、marginTop=`-6px`；后继节点 class=`（无——收起态行末即字段外壳末尾）`/u,
-    'human 秒数行样式与「无后继」应逐字在档（12px 二级色、-6px 负边距、收起态行末即外壳末尾）',
-  );
+  // 四条各锚定一个 ms 字段：行样式（12px／二级色／-6px 负边距）与「解析后继＝下一字段外壳」事实全套锁定，防整行漂移。
+  for (const secId of ['concurrency-queueTimeoutMs', 'reviewer-timeoutMs', 'reviewer-toolTimeoutMs', 'human-timeoutMs']) {
+    assert.match(
+      dump,
+      new RegExp('`approve-for-me-sec-' + secId + '`：[^\\n]*fontSize=`12px`、color=`rgb\\(97, 102, 107\\)`、marginTop=`-6px`；后继节点 class=`dsafm_field`', 'u'),
+      secId + ' 秒数行样式与后继（下一字段外壳）应逐字在档（12px 二级色、-6px 负边距、壳内无后继解析到下一 .dsafm_field）',
+    );
+  }
   assert.match(dump, /实时行为（键入即换算、占位、非法、保存重开、en 档单位）的验证不在本档范围/u, '实时行为边界声明应在档');
 });
 

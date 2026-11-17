@@ -8,7 +8,7 @@
 
 | 类别 | 读取与写入 | 网络、凭据和授权 |
 | --- | --- | --- |
-| 静态检查与模块测试 | 读源码；测试可创建临时文件、链接、工作者或子进程。两条整套测试命令还包含下面的浏览器布局测试。 | 不调用模型、不连接运行中的 DSH。依赖安装另需包源网络权限。 |
+| 静态检查与模块测试 | 读源码；测试可创建临时文件、链接、工作者或子进程；Windows 整套测试还会尝试建立用户级盘符映射（见第 3 节）。两条整套测试命令还包含下面的浏览器布局测试。 | 不调用模型、不连接运行中的 DSH。依赖安装另需包源网络权限。 |
 | 测试套件内的浏览器布局测量 | `npm test` 和 `npm run test:offline` 均可能自动启动无头 Edge，写临时 HTML/profile，打开本机 CDP 调试端口。 | 运行整套测试前须允许启动专用浏览器和本机端口通信。它测静态夹具，不是实际 DSH 页面或视觉验收。 |
 | 实际包检查 | 读源码，创建 tgz、解包目录；结束后清理自身临时目录。npm 还可能写缓存和日志。 | 不安装插件、不启动宿主或模型、不发布。 |
 | 宿主包接线 | 在当前进程导入匹配宿主包，测试使用替身。 | 不等于连接运行中的 DSH；补装宿主包需访问包源。 |
@@ -63,6 +63,8 @@ npm ci --omit=dev --no-audit --no-fund
 
 **整套测试可能自动启动浏览器。** `npm test` 与 `npm run test:offline` 都会枚举 `test/map-layout.test.mjs`。先确认允许启动专用 Edge、写临时目录及进行本机 CDP 通信，再运行这两条命令。具体前提和清理见本节“测试套件中的隔离浏览器布局测量”。不允许这些操作时，不运行整套命令；只执行获准的指定用例，并把未执行范围列出。
 
+**整套测试可能建立用户级盘符映射。** 两条整套命令同样枚举 `test/readonly-deny-and-walk.test.mjs`。Windows 且原生绑定依赖（koffi）可用时，其名映射用例会对自造临时目录尝试建立用户级盘符映射，候选盘符 `X:`、`Y:`、`W:` 依序取第一个成功的，指向本次临时 backing 目录。运行前后记录实际建立的盘符与 backing 路径（可对照无参数 `subst` 列出的当前映射）；结束后按映射目标核对，只清除本次建立的映射（`subst <盘符> /D`），再删除临时目录；异常中断可能残留映射。候选盘符都被占用或命令被拦、映射建立失败时，该用例按跳过处理，不冒充名映射形态验证通过。
+
 ```powershell
 npm run check
 npm run check:public-surface
@@ -91,7 +93,7 @@ node tools/check-docs.mjs --package "<已解包的package目录>"
 
 替换占位路径后运行。该方式会与当前源码基准核对元数据、应有文件和包内链接，不改解包目录。`--pack` 与 `--package` 互斥。工具缺失、沙箱拒绝或命令未启动时，记录为未执行，不记通过。
 
-测试可能创建真文件、链接、工作者和子进程。只允许在自有测试目录中运行，结束后检查清理情况。沙箱拒绝子进程时，先保留具体错误。可使用同进程隔离方式重跑；它改变测试运行形态，报告中写明：
+测试可能创建真文件、链接、工作者和子进程；Windows 整套测试还可能建立用户级盘符映射（候选与清理要求见本节开头的整套测试说明）。只允许在自有测试目录中运行，结束后检查清理情况——盘符映射按映射目标核对、只清除本次建立的部分，再清自有测试目录。沙箱拒绝子进程时，先保留具体错误。可使用同进程隔离方式重跑；它改变测试运行形态，报告中写明：
 
 ```powershell
 node --import ./tools/_host-hooks.mjs --test --experimental-test-isolation=none "test/*.test.mjs"
@@ -156,27 +158,28 @@ node tools/probe-approval-coverage.mjs
 | `tools/probe-sessions.mjs` | `<检索词> [每会话行数]` 打印命中样本；`--events [类型过滤]` 统计事件并附样本。打印 home，每会话取数值最高代日志。 |
 | `tools/probe-review-coverage.mjs` | 读取会话日志和 reviews 行数。`MISSING` 是调查线索，不是自动验证结论；有缺口仍可能退出 0。 |
 | `tools/probe-approval-coverage.mjs` | 同样核对覆盖，可加 `--trace-epoch <ISO8601>`。起点必须有该部署的证据；未给起点不豁免早期空记录。缺口仍可能退出 0。 |
-| `tools/probe-r28-zh-inject.mjs` | `<包含会话目录的路径> <sessionId>`，读取该目录各代日志，按消息 id 去重，打印注入首行、语言标记与字节数。不是每会话只取最高代，也不把消息数当审批数。 |
+| `tools/probe-zh-inject.mjs` | `<包含会话目录的路径> <sessionId>`，读取该目录各代日志，按消息 id 去重，打印注入首行、语言标记与字节数。不是每会话只取最高代，也不把消息数当审批数。 |
 | `tools/probe-stderr-shapes.mjs` | 从最高代日志统计特定工具的 stderr 首行形态。工具名单是近似分类，不是权限依据。 |
 | `tools/probe-session-records.mjs` | `<sessionId> [...]`，从指定 home 的 `profiles/web/node_modules/dsh-approve-for-me/lib/trace-store.js` 导入已部署存储，比较原始行与 `list()`；读取部署代码和记录。 |
 | `tools/probe-find-session.mjs` | `<会话名片段> [...]`，按目录名找 reviews，打印记录摘要。 |
-| `tools/probe-search-sessions.mjs` | `<片段> [--context N]`，打印正文附近样本。取枚举到的首个匹配日志，不保证最高代。 |
+| `tools/probe-search-sessions.mjs` | `<片段> [--context N]`，打印正文附近样本。每会话只取当前代（数值最高 vN）日志。 |
 | `tools/probe-call-detail.mjs` | `<sessionId> <callId>`，打印调用、审批、结果和权限事件。多代时取最后枚举项，不保证数值最高代。 |
 | `tools/probe-approved-but-denied.mjs` | 按 callId 找审批请求与拒绝文字样本。出现过请求不等于曾批准；拒绝文字只是诊断线索。 |
 | `tools/probe-denied-without-approval.mjs` | 查所选日志中同 callId 未见审批请求的拒绝。结构化标记与疑似文本分开；不能据此认定工具没有升权路径。 |
 | `tools/probe-denial-signals.mjs` | 统计错误候选信号，静态工具名单不能代替当时宿主 schema。 |
 | `tools/probe-exec-denied.mjs` | `[--max N]`，打印进程创建被拒的命令及结果样本；权限状态是会话末值，不是失败时刻值。 |
 | `tools/probe-exec-denied-timeline.mjs` | `[--max N]`，按事件顺序取失败时刻的权限状态，仍须核对日志完整性。 |
-| `tools/e2e-decode.mjs`、`tools/e2e-tools.mjs` | 传具体日志文件最可靠；传目录时按文件名字典序选最后项，不保证数值最高代。前者打印身份和事件概览，后者打印工具详情。 |
+| `tools/e2e-decode.mjs` | 传具体日志文件最可靠；传目录时取数值最高代日志（共用 `session-log.mjs` 的代次口径）。打印身份和事件概览。 |
+| `tools/e2e-tools.mjs` | 传具体日志文件最可靠；传目录时按文件名字典序取最后项，两位数代次（v10 起）会选错代，不保证数值最高代。打印工具详情。 |
 
-上述 `probe-approved-but-denied`、`probe-denied-without-approval`、`probe-denial-signals` 和两个 `probe-exec-denied` 工具取枚举首个匹配日志，也不保证最高代。不要用这些统计代替当前代完整审计。没有命中可能是取样、代数、截断、解析或读取失败，不自动表示问题不存在。
+上述 `probe-approved-but-denied`、`probe-denied-without-approval`、`probe-denial-signals` 和两个 `probe-exec-denied` 工具都经共用读取器每会话取当前代（数值最高代）日志；但各工具仍有样本截断与失败跳过，统计不能代替对当前代日志的完整审计，历史低代快照也不在其读取范围。没有命中可能是取样、截断、解析或读取失败，不自动表示问题不存在。
 
 共用读取器 `tools/session-log.mjs` 支持 `session.jsonl.zstd` 和 `session.vN.jsonl.zstd`。共用的当前代枚举按数值取最高代，事件解析支持直接事件、`event` 信封和一行多事件数组；旧诊断脚本不一定调用这两项共用功能。
 
 ### 4.2 会写明文报告的日志工具
 
 - `tools/diag-zstd.mjs <源日志> <输出文件>` 会将解压明文写到指定位置，并打印样本。它使用按魔数切帧的诊断算法，不等于共用容器读取器的完整验证。检查失败帧读数，不能只看生成了文件。
-- `tools/probe-r33-zh-bytes.mjs <源日志> <审计injectBytes> [输出文件]` 会打印并保存中文允许通知、命令和理由。显式输出路径优先，其次是配置输出目录，最后是当前目录。`injectBytes<=0` 时跳过字节对账；即使其他断言通过，也没有验证这一项。
+- `tools/probe-zh-bytes.mjs <源日志> <审计injectBytes> [输出文件]` 会打印并保存中文允许通知、命令和理由。显式输出路径优先，其次是配置输出目录，最后是当前目录。`injectBytes<=0` 时跳过字节对账；即使其他断言通过，也没有验证这一项。
 - `tools/build-dom-dump.mjs <result.json> <css结果或-> <输出文件> ...` 读浏览器步骤结果并写文本证据。它依赖特定步骤索引和数据结构，不是任意 JSON 都能生成有效证据。生成动作本身不能证明新页面已测过。
 
 运行前选择安全的新文件名，避免覆盖已有报告。不要把明文写入公开源码。分享前人工脱敏；完成调查后，只清理本次生成的报告，不删源日志或他人材料。
@@ -255,6 +258,10 @@ DeepSeek 探针默认端点为 `https://api.deepseek.com`，zai 为 `https://api
 
 `tools/probe-store-write.mjs` 从指定 home 的 `profiles/web/node_modules/dsh-approve-for-me/lib/trace-store.js` 导入存储实现，向该 home 的 `approve-for-me/reviews` 写 `probe-store-write.jsonl`。它不是无副作用健康检查。
 
+入口守卫随脚本执行：`DSH_HOME` 未设置、指向默认 home 或其子树、home／`approve-for-me`／`reviews`／已部署存储模块本体是链接（回链迹象）、目录内存在锁文件等其他写者迹象、home 与 reviews 两层存在修改时间在近 10 分钟内更新的文件（疑似使用中——仅查文件修改时间：不改变修改时间的属性变更、以及移入的旧修改时间文件，守卫检不出）、预期 reviews 目录或已部署存储缺失时，脚本不写入任何内容、以非 0 退出码逐条说明原因。守卫只拒可检出的风险形态，不证明无其他写者——下面第 1、4 步仍由运行者负责。
+
+脚本还要求显式确认：不带 `--confirm-isolated` 命令行参数且未设 `PROBE_CONFIRM_ISOLATED=1` 时，脚本列出目标 home、写入路径、不可逆风险、失败残留与确认声明后以退出码 1 结束、不写入（守卫判定的逐条明细只在守卫拒绝路径输出）。运行者应先阅读无参运行输出的风险清单，确认全部指向隔离副本后再带确认参数重跑。运行中途异常时脚本尽力清理本次探针文件（尽力而为，不保证成功）、输出前后文件名对照并以退出码 1 结束；轮转或淘汰警戒行无条件输出，不因本次运行成功而省略。
+
 创建新会话文件可能触发正常会话文件淘汰。若已有同名文件，追加和轮转可能改变它；最后脚本会删除整个同名探针文件。删除该文件不能恢复已经淘汰的其他记录，也不能证明原数据未受影响。中途异常还可能跳过末尾删除。
 
 运行前：
@@ -263,11 +270,12 @@ DeepSeek 探针默认端点为 `https://api.deepseek.com`，zai 为 `https://api
 2. 新建独立 home，只放入获准的复制数据与匹配版本的测试安装。确认路径没有链接回原目录。
 3. 确保复制目录中不存在需要保留的 `probe-store-write.jsonl`。检查预期 reviews 目录存在，并记录副本操作前文件清单。
 4. 停止使用这个隔离记录目录的其他写者。一个记录目录不支持多进程并发写入。
-5. 明确设置 `DSH_HOME`，再运行：
+5. 明确设置 `DSH_HOME`，先无参运行审阅风险清单，再带确认参数运行：
 
    ```powershell
    $env:DSH_HOME = "<本次隔离home>"
    node tools/probe-store-write.mjs
+   node tools/probe-store-write.mjs --confirm-isolated
    ```
 
 检查 `record()`、文件、行数和 `list()` 读数，并比较复制数据前后清单。工具没有完整自动 PASS 判据。它只调查该部署存储能否写读，不证明审批或长期容量完整通过。结束后仅删除本次隔离副本和产物；不把写过的复制记录覆盖回原 home。

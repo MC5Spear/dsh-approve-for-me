@@ -1,6 +1,6 @@
 # 设置表单 DOM 证据档（结构判据＋毫秒字段秒数读数；机器可核留档）
 
-- 采集：2026-10-24，真实部署实例（loopback）。采集工具链随仓发布（`tools/browser-shot.mjs` 驱动取证、`tools/build-dom-dump.mjs` 汇编成档），本次采集的采集步骤脚本属开发期工件、不随仓发布。主取证步骤含暂存往返（暂存不保存→重开读旧值→保存 unset→复原）；来源信息行的本机安装路径以占位符替换（机器事实不入公开层），其余文本逐字；换算读数（seconds 段）与 CSS 收窄扫描（scoped 段，只读本包注入的 `style[data-plugin-css="dsh-approve-for-me"]`）并入同一脚本。
+- 采集：2026-11-15，真实部署实例（loopback）。采集工具链随仓发布（`tools/browser-shot.mjs` 驱动取证、`tools/build-dom-dump.mjs` 汇编成档），本次采集的采集步骤脚本属开发期工件、不随仓发布。主取证步骤含暂存往返（暂存不保存→重开读旧值→保存 unset→复原）；换算读数（seconds 段）与 CSS 收窄扫描（scoped 段，只读本包注入的 `style[data-plugin-css="dsh-approve-for-me"]`）并入同一脚本。
 - 入口路径：侧栏「插件」→ `dsh-approve-for-me` → 本包详情页；页面身份 `[data-plugin-detail="dsh-approve-for-me"]`。
 - 常驻断言：`test/settings-dom-dump.test.mjs` 读本文件逐项核对（变异验证：篡改本文件对应断言变红）。
 
@@ -10,18 +10,18 @@
 插件
 卸载
 dsh-approve-for-me
-v0.2.2+dsh.0.2.1-rc.2
+v0.2.2+dsh.0.2.1-rc
 
 dsh-approve-for-me
 
-Automatic approval answerer for the DSH approval seam — the codex `--approve-for-me` equivalent: a read-only LLM reviewer decides each sandbox escalation, risky ones are rejected with the reason injected for the main model.
+Independent LLM review for DSH sandbox-escalation approvals.
 
 启用自动审批的权限预设
 说明
 自动审批
 已选 1 个
 
-会话使用清单内权限预设时，由本插件接管升权审批。
+会话使用清单内权限预设时，由本插件接管升权审批；其他预设保持宿主原流程，接管范围并非额外授权；清单为空时不接管任何已知预设。
 
 无法识别权限预设时
 说明
@@ -64,6 +64,188 @@ max
 
 按执行助手模型匹配的规则表：命中时先于全局默认，会话选择更优先。
 
+模型并发上限
+说明
+审查模型
+上限
+操作
+添加一行
+
+按审查模型完整路由设置并发上限；未列出的模型不设模型级限制。
+
+全局并发上限
+说明
+
+同时进行的审查总数上限；0 表示不再启动新审查。
+
+单会话并发上限
+说明
+
+同一会话同时进行的审查数上限；0 表示该会话不再启动新审查。
+
+排队容量
+说明
+
+并发窗满员时新请求排队等待的全局上限，跨会话合计；0 表示不排队，本次不进入模型审查，按「自动审查未允许时」的设置处理。
+
+排队等待上限（毫秒）
+说明
+
+排队等待上限（毫秒）；0 表示需要排队即按排队超时结束等待，本次不进入模型审查。
+
+生效：30 秒 · 草稿：30 秒
+
+排队计入审查时限
+说明
+未设置（跟随默认）
+开启（true）
+关闭（false）
+
+排队等待是否消耗自动审查的等待预算。
+
+会话上下文总字节预算
+说明
+
+近期执行证据的总字节预算；0 不裁总量。缺省 24576。
+
+会话上下文单条字节预算
+说明
+
+单条事件的字节预算；0 不裁单条。缺省 4096。
+
+会话上下文取事件条数
+说明
+
+取最近 N 条执行事件进上下文；0 关闭全部会话上下文——近期执行证据、可信初始采集与历史工具一起关闭，仅本次操作的参数仍独立送审。缺省 40。
+
+会话上下文并入工具结果
+说明
+未设置（跟随默认）
+开启（true）
+关闭（false）
+
+是否把工具结果并入会话上下文；缺省并入。
+
+可信上下文条数上限
+说明
+
+可信任务与授权上下文初始窗口的事件条数；更早可信事件由受限历史补⁠取翻页找回，没有「本值＋固定条数」的总量上界，总量另受可信字节预算约束。0 主动关闭可信采集与历史补⁠取。
+
+可信上下文字节预算
+说明
+
+可信上下文块的总字节预算，按整条淘汰最旧；至少保留最新一条，单条仍受单条字节上限（默认 4096）约束，实际字节因此可超过本预算。0 不按字节裁剪，条数与单条预算仍生效。
+
+历史补取分页次数上限
+说明
+
+可信条数不足时向前翻页补⁠取的最大分页调用次数；0 关闭补⁠取。显式保存过的旧值还会按较小值收紧全审批共享的取证调用预算（本地只读取证与授权依据登记同受限）；未单独设置过时不作为上限生效。
+
+历史补取扫描事件上限
+说明
+
+历史补⁠取最多翻阅的事件条数（含非可信事件）；0 关闭补⁠取。显式保存过的旧值还会按较小值收紧全审批共享的扫描事件预算（初始捕获、补⁠取与历史查询共用）；未单独设置过时不作为上限生效。
+
+历史补取纳入条数上限
+说明
+
+历史补⁠取最多并入可信块的可信事件条数；0 关闭补⁠取。未单独设置过时不作为上限生效。
+
+允许审查使用会话历史工具
+说明
+未设置（跟随默认）
+开启（true）
+关闭（false）
+
+审查中可查询发起会话的历史记录；委派任务还可查询经宿主核验、与本次委派相关的上级来源（专用只读工具，仅本次审查内可用；不含任意父会话、旁支或其他会话）。查得的原文可能随审查发送给模型供应商。
+
+允许沿用跨轮次任务授权
+说明
+未设置（跟随默认）
+开启（true）
+关闭（false）
+
+允许沿用跨轮次任务授权：默认关闭，每轮审批独立判定；关闭时连早前轮次里明确写有「整项任务期间有效」的持续允许也不采用，旧授权只用于理解任务与核对仍然适用的限制、撤销。
+
+取证工具调用上限
+说明
+
+一次审批的取证工具调用次数；超额调用回喂配对错误。0 不开放取证工具。缺省 64。
+
+审查模型流次数上限
+说明
+
+审查模型流次数（含重试与复核）；到界不开新流。0 不启动模型。缺省 32。
+
+捕获事件上限
+说明
+
+历史工具最多捕获的事件条数；预扣被拒即不捕获。0 不捕获。缺省 100000。
+
+扫描事件上限
+说明
+
+历史与补取合计最多扫描的事件条数；到界停止扫描。0 关闭扫描。缺省 200000。
+
+捕获字节上限
+说明
+
+历史工具捕获的总字节（UTF-8）；到界不再捕获。0 不捕获。缺省 64 MiB。
+
+扫描字节上限
+说明
+
+历史与本地合计扫描的总字节（UTF-8）；到界停止新增扫描。0 关闭扫描。缺省 64 MiB。
+
+遍历目录上限
+说明
+
+本地取证最多遍历的目录数；到界停止遍历。0 不遍历。缺省 16000。
+
+文件候选上限
+说明
+
+本地取证展开的文件候选数；到界停止展开。0 不展开候选。缺省 3200。
+
+单流输出字节上限
+说明
+
+单次模型流的输出字节（UTF-8）；流中按块累计对照，一旦将超上限即中止该流。0 不接受任何输出。缺省 128 KiB。
+
+累计输出字节上限
+说明
+
+一次审批累计输出字节（UTF-8）；剩余额度不足时不开启新流。0 不接受任何输出。缺省 512 KiB。
+
+单次工具返回字节上限
+说明
+
+单次工具返回正文的字节（UTF-8）；剩余额度不足时正文零返回、换有界封装。0 不返回正文。缺省 64 KiB。
+
+累计返回字节上限
+说明
+
+一次审批累计返回正文字节（UTF-8）；越界条目换封装。0 不返回正文。缺省 1 MiB。
+
+单流输入字节上限
+说明
+
+单次模型流的输入字节（UTF-8，按序列化估取）；预扣被拒不开流。0 不开流。缺省 384 KiB。
+
+累计输入字节上限
+说明
+
+一次审批累计输入字节（UTF-8）；到界不开新流。0 不开流。缺省 4 MiB。
+
+按工作区的额外取证目录
+说明
+工作区
+额外目录（每条一个绝对路径）
+操作
+添加一行
+
+按工作区补充审查可读取证的额外目录。每条目录须为绝对路径，一条目录一个输入控件。这里的「工作区」是创建会话时记录的目录（会话头中的 cwd），不是执行助手后来切换到的工作目录，也不是单次工具调用的 workdir。仅扩大取证读取范围，不授予操作许可，也不解除敏感名称拒读。
+
 插件界面语言
 说明
 已单独设置
@@ -99,6 +281,26 @@ max
 
 审查输出的 token 上限（token 是模型计量文本的单位）；0 不向模型传输出上限，由模型或供应商默认值决定；推理模型可能先把额度用于推理，上限过小可能导致没⁠有⁠有⁠效⁠结⁠论。
 
+只读工具单次调用时限
+说明
+
+单次只读取证工具调用的等待上限（毫秒）；0 立即超时；缺省 5000。
+
+生效：5 秒 · 草稿：5 秒
+
+审查工具轮次上限
+说明
+
+一次审批内允许的工具轮次；到界后模型只收尾作答；缺省 6。
+
+解释器核对提示
+说明
+未设置（跟随默认）
+开启（true）
+关闭（false）
+
+送审提示附带实际解释器语义核对提醒；缺省开启。
+
 审查期间显示人工审批卡片
 说明
 未设置（跟随默认）
@@ -110,7 +312,7 @@ max
 人工作答等待上限（毫秒）
 说明
 
-人工作答的等待上限（毫秒）；0 立即拒绝。
+人工作答的等待上限（毫秒），仅在「自动审查未允许时＝交给人工决定」时使用；此时 0 立即拒绝。
 
 生效：300 秒 · 草稿：300 秒
 
@@ -182,14 +384,14 @@ max
 包含的组件
 共 1 个 · 1 运行中
 dsh-approve-for-me
-Automatic approval answerer for the DSH approval seam — the codex `--approve-for-me` equivalent: a read-only LLM reviewer decides each sandbox escalation, risky ones are rejected with the reason injected for the main model.
+Independent LLM review for DSH sandbox-escalation approvals.
 approve-for-me
 运行中
 来源信息
 代码来源
-file:<本机临时打包路径>/dsh-approve-for-me-0.2.2+dsh.0.2.1-rc.2.tgz
+file:<本机装载路径>
 当前版本
-0.2.2+dsh.0.2.1-rc.2
+0.2.2+dsh.0.2.1-rc
 ```
 
 ## 2. 配置区容器计算样式（无自绘卡片外壳）
@@ -198,12 +400,12 @@ file:<本机临时打包路径>/dsh-approve-for-me-0.2.2+dsh.0.2.1-rc.2.tgz
 
 ## 3. 覆盖组与字段结构
 
-自绘覆盖组（`.dsafm_badges`＝Tag「已单独设置」＋文本按钮「恢复默认」）恰好 4 组：已单独设置 恢复默认｜已单独设置 恢复默认｜已单独设置 恢复默认｜已单独设置 恢复默认（默认审查模型、插件界面语言、发送给模型的文本语言、自动审查等待上限——与 profile patch 用户层键一一对应；数字字段第四组由字段外壳自绘，design §7.2.1）。
-字段壳 `dsafm_field`＝20（七类字段统一外壳，数字字段外套 `.dsafm_numhost` 承载官方输入组件，design §7.2.1）。
+自绘覆盖组（`.dsafm_badges`＝Tag「已单独设置」＋文本按钮「恢复默认」）恰好 4 组：默认审查模型｜插件界面语言｜发送给模型的文本语言｜自动审查等待上限（毫秒）（默认审查模型、插件界面语言、发送给模型的文本语言、自动审查等待上限——与 profile patch 用户层键一一对应；数字字段第四组由字段外壳自绘，design §7.2.1）。
+字段壳 `dsafm_field`＝55（七类字段统一外壳，数字字段外套 `.dsafm_numhost` 承载官方输入组件，design §7.2.1）。
 
 ## 4. 说明入口点击展开（aria 成对；design §7.2.1）
 
-说明按钮 20 个（全部位于字段外壳标签行的 `.dsafm_labelgroup` 内，标签旁），按钮带可见文字「说明／收起说明」（`.dsafm_helpbtn_text`）、图标 `IconInfoOutlineRegular` size=12、`aria-label`＝「字段名：说明」、Enter/Space 键盘可达；全部带 aria-controls，初始 aria-expanded=false；点击 mode 字段后：aria-expanded=`true`、展开区在场=`true`、同屏展开区数量=1、展开文本首段＝「总开关：规则检查＋LLM 审查＝正常接管；完全不接管＝等同未安装，宿主审批流程不受影响。」；开合不触碰草稿/保存计划（纯展示状态）。
+说明按钮 55 个（全部位于字段外壳标签行的 `.dsafm_labelgroup` 内，标签旁），按钮带可见文字「说明／收起说明」（`.dsafm_helpbtn_text`）、图标 `IconInfoOutlineRegular` size=12、`aria-label`＝「字段名：说明」、Enter/Space 键盘可达；全部带 aria-controls，初始 aria-expanded=false；点击 mode 字段后：aria-expanded=`true`、展开区在场=`true`、同屏展开区数量=1、展开文本首段＝「总开关：规则检查＋LLM 审查＝正常接管。切换为「完全不接管」后，新的升权请求不再由插件接管、按宿主原审批流程处理；已在审查或排队中的请求按开始时的规则走完；此前写入委派子会话的审批策略与身份、审查记录和会话模型选择都保留。」；开合不触碰草稿/保存计划（纯展示状态）。
 
 ## 5. 暂存语义：保存按钮三态与「只有保存才写」
 
@@ -215,7 +417,7 @@ file:<本机临时打包路径>/dsh-approve-for-me-0.2.2+dsh.0.2.1-rc.2.tgz
 
 ## 6. 交付 CSS 串失效令牌零命中（收窄到本包 style 元素）
 
-本包注入样式 11093 字符（107 条规则）：`--dsw-alias-state-warning-primary`×0、`--dsw-alias-label-error`×0、`--dsw-alias-bg-layer-4`×0（页面级命中来自宿主/其它包样式，不属本包交付串）。
+本包注入样式 15671 字符（148 条规则）：`--dsw-alias-state-warning-primary`×0、`--dsw-alias-label-error`×0、`--dsw-alias-bg-layer-4`×0（页面级命中来自宿主/其它包样式，不属本包交付串）。
 关键规则原文：`.dsafm_form{display:flex;flex-direction:column;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary)}`；`.dsafm_save{appearance:none;border:1px solid transparent;border-radius:8px;padding:5px 14px;font-family:inherit;font-size:13px;line-height:1.5;cursor:pointer;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-layer-3)}`；`.dsafm_helpbtn{display:inline-flex;align-items:center;gap:4px;justify-content:center;flex:none;min-width:24px;min-height:24px;padding:0 8px;border:0;border-radius:6px;background:none;color:var(--dsw-alias-label-secondary);cursor:pointer;font-family:inherit;font-size:12px;line-height:1.5}`；`.dsafm_input{box-sizing:border-box;flex:1;min-width:0;width:100%;height:34px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l4);border-radius:8px;background:var(--dsw-alias-bg-layer-3);font-family:inherit;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary)}`。
 数字字段承载规则（design §7.2.1）：`.dsafm_numhost > div{padding:0}` 与 `.dsafm_numhost > div > div:first-child{display:none}`；退役规则（旧分隔线选择器组与 `.dsafm_f_help`）零残留=`true`；字段间分隔线统一 `.dsafm_field + .dsafm_field` 在场=`.dsafm_field + .dsafm_field{border-top:.5px solid var(--dsw-alias-border-l2)}`。
 
@@ -227,40 +429,75 @@ file:<本机临时打包路径>/dsh-approve-for-me-0.2.2+dsh.0.2.1-rc.2.tgz
 | 1 | select | select-one | approve-for-me-ctl-trigger-auditEverySkip | false |
 | 2 | select | select-one | approve-for-me-ctl-reviewer-model | zai/glm-5.3-flash |
 | 3 | select | select-one | （无） | high |
-| 4 | select | select-one | approve-for-me-ctl-language-ui | zh |
-| 5 | select | select-one | approve-for-me-ctl-language-agent | en |
-| 6 | input | text | approve-for-me-ctl-reviewer-timeoutMs | 90000 |
-| 7 | input | text | approve-for-me-ctl-reviewer-maxTokens | 0 |
-| 8 | select | select-one | approve-for-me-ctl-ui-humanCardDuringReview | true |
-| 9 | input | text | approve-for-me-ctl-human-timeoutMs | 300000 |
-| 10 | select | select-one | approve-for-me-ctl-human-timeoutFrom | request |
-| 11 | select | select-one | approve-for-me-ctl-mode | rules |
-| 12 | select | select-one | approve-for-me-ctl-allowEscalationTo | danger-full-access |
-| 13 | select | select-one | approve-for-me-ctl-unknownSubject | reject |
-| 14 | select | select-one | approve-for-me-ctl-fallback | reject |
-| 15 | select | select-one | approve-for-me-ctl-ui-inject | all |
-| 16 | input | text | approve-for-me-ctl-ui-injectMaxBytes | 2048 |
-| 17 | textarea | textarea | approve-for-me-ctl-tools | （空） |
-| 18 | textarea | textarea | approve-for-me-ctl-denyPatterns | （空） |
+| 4 | input | text | approve-for-me-ctl-concurrency-max | 2 |
+| 5 | input | text | approve-for-me-ctl-concurrency-perSession | 1 |
+| 6 | input | text | approve-for-me-ctl-concurrency-queueMax | 8 |
+| 7 | input | text | approve-for-me-ctl-concurrency-queueTimeoutMs | 30000 |
+| 8 | select | select-one | approve-for-me-ctl-concurrency-queueCountsTowardReview | false |
+| 9 | input | text | approve-for-me-ctl-context-maxTranscriptBytes | 24576 |
+| 10 | input | text | approve-for-me-ctl-context-maxEntryBytes | 4096 |
+| 11 | input | text | approve-for-me-ctl-context-maxEntries | 40 |
+| 12 | select | select-one | approve-for-me-ctl-context-includeToolResults | true |
+| 13 | input | text | approve-for-me-ctl-context-trustedMaxEntries | 20 |
+| 14 | input | text | approve-for-me-ctl-context-trustedMaxBytes | 8192 |
+| 15 | input | text | approve-for-me-ctl-context-backfillMaxCalls | 4 |
+| 16 | input | text | approve-for-me-ctl-context-backfillMaxScanEvents | 2000 |
+| 17 | input | text | approve-for-me-ctl-context-backfillMaxEntries | 40 |
+| 18 | select | select-one | approve-for-me-ctl-evidence-history-enabled | true |
+| 19 | select | select-one | approve-for-me-ctl-authorization-allowCrossTurn | false |
+| 20 | input | text | approve-for-me-ctl-evidence-maxToolCalls | 64 |
+| 21 | input | text | approve-for-me-ctl-evidence-maxModelCalls | 32 |
+| 22 | input | text | approve-for-me-ctl-evidence-maxCapturedEvents | 100000 |
+| 23 | input | text | approve-for-me-ctl-evidence-maxScannedEvents | 200000 |
+| 24 | input | text | approve-for-me-ctl-evidence-maxCapturedBytes | 67108864 |
+| 25 | input | text | approve-for-me-ctl-evidence-maxScannedBytes | 67108864 |
+| 26 | input | text | approve-for-me-ctl-evidence-maxDirectories | 16000 |
+| 27 | input | text | approve-for-me-ctl-evidence-maxFileCandidates | 3200 |
+| 28 | input | text | approve-for-me-ctl-evidence-maxModelOutputBytes | 131072 |
+| 29 | input | text | approve-for-me-ctl-evidence-maxCumulativeModelOutputBytes | 524288 |
+| 30 | input | text | approve-for-me-ctl-evidence-maxResultBytes | 65536 |
+| 31 | input | text | approve-for-me-ctl-evidence-maxReturnedBytes | 1048576 |
+| 32 | input | text | approve-for-me-ctl-evidence-maxModelInputBytes | 393216 |
+| 33 | input | text | approve-for-me-ctl-evidence-maxCumulativeModelInputBytes | 4194304 |
+| 34 | select | select-one | approve-for-me-ctl-language-ui | zh |
+| 35 | select | select-one | approve-for-me-ctl-language-agent | en |
+| 36 | input | text | approve-for-me-ctl-reviewer-timeoutMs | 90000 |
+| 37 | input | text | approve-for-me-ctl-reviewer-maxTokens | 0 |
+| 38 | input | text | approve-for-me-ctl-reviewer-toolTimeoutMs | 5000 |
+| 39 | input | text | approve-for-me-ctl-reviewer-maxToolSteps | 6 |
+| 40 | select | select-one | approve-for-me-ctl-reviewer-interpreterHints | true |
+| 41 | select | select-one | approve-for-me-ctl-ui-humanCardDuringReview | true |
+| 42 | input | text | approve-for-me-ctl-human-timeoutMs | 300000 |
+| 43 | select | select-one | approve-for-me-ctl-human-timeoutFrom | request |
+| 44 | select | select-one | approve-for-me-ctl-mode | rules |
+| 45 | select | select-one | approve-for-me-ctl-allowEscalationTo | danger-full-access |
+| 46 | select | select-one | approve-for-me-ctl-unknownSubject | reject |
+| 47 | select | select-one | approve-for-me-ctl-fallback | reject |
+| 48 | select | select-one | approve-for-me-ctl-ui-inject | all |
+| 49 | input | text | approve-for-me-ctl-ui-injectMaxBytes | 2048 |
+| 50 | textarea | textarea | approve-for-me-ctl-tools | （空） |
+| 51 | textarea | textarea | approve-for-me-ctl-denyPatterns | （空） |
 
 接管预设为多选 picker（button + aria-expanded），不计入本表。
 
 ## 8. dsafm 类清单（容器内去重；退役类零残留）
 
-dsafm_form / dsafm_area / dsafm_badges / dsafm_button / dsafm_chevron / dsafm_ctl / dsafm_effort / dsafm_f_head / dsafm_f_hint / dsafm_f_label / dsafm_f_sec / dsafm_field / dsafm_footer / dsafm_helpbtn / dsafm_helpbtn_text / dsafm_input / dsafm_labelgroup / dsafm_map / dsafm_map_add / dsafm_map_head / dsafm_model / dsafm_numhost / dsafm_picker / dsafm_picker_meta / dsafm_picker_text / dsafm_reset / dsafm_save / dsafm_sec_draft / dsafm_sec_resolved / dsafm_stack
+dsafm_form / dsafm_field / dsafm_f_head / dsafm_labelgroup / dsafm_f_label / dsafm_helpbtn / dsafm_helpbtn_text / dsafm_stack / dsafm_input / dsafm_picker / dsafm_picker_text / dsafm_picker_meta / dsafm_chevron / dsafm_f_hint / dsafm_badges / dsafm_reset / dsafm_ctl / dsafm_model / dsafm_effort / dsafm_map / dsafm_map_head / dsafm_button / dsafm_map_add / dsafm_cmap_head / dsafm_numhost / dsafm_f_sec / dsafm_sec_resolved / dsafm_sec_draft / dsafm_edir_head / dsafm_area / dsafm_footer / dsafm_save
 
 退役类零残留：无 dsafm_row、dsafm_label、dsafm_section、dsafm_divider、dsafm_actions、dsafm_help、dsafm_map_block、dsafm_f_help（数字字段进字段外壳后旧式说明行退役）。`dsafm_chevron` 在场属下拉 picker 箭头；`dsafm_helpbtn_text` 为说明按钮的可见文字 span；`dsafm_numhost` 为数字字段承载官方输入组件的外壳容器（design §7.2.1）。
 
 ## 9. 失败登录计数
 
-- 采集前 `BadPasswordAttempts=未读`，采集后 `=未读`（Get-LocalUser 返回 null，如实留档未读；无头 Edge 启动次数以 shots-manifest 记录表为准；窗口阈值 10/10min，纪律 ≤5 次/10min）。
+- 采集前 `BadPasswordAttempts=未读`，采集后 `=未读`（计数实参未提供，如实留档未读；无头 Edge 启动次数以 shots-manifest 记录表为准；窗口阈值 10/10min，纪律 ≤5 次/10min）。
 
 ## 10. 毫秒字段换算读数（.dsafm_f_sec，干净页＝无暂存）
 
-读数行 2 行（恰两个 ms 字段各一行；字节/令牌字段不做换算）：
+读数行 4 行（每个 ms 字段各一行——排队等待上限、自动审查等待、只读工具单次调用时限、人工作答等待；字节/令牌字段不做换算）：
 
-- `approve-for-me-sec-reviewer-timeoutMs`：`生效：90 秒 · 草稿：90 秒`（生效＝`生效：90 秒`、草稿＝`草稿：90 秒`、draftInvalid=false）；行样式 fontSize=`12px`、color=`rgb(97, 102, 107)`、marginTop=`-6px`；后继节点 class=`（无——收起态行末即字段外壳末尾）`（design §7.2.1 新结构：秒数行的后继是展开说明区（展开时）或下一字段的 `.dsafm_field`；字段间分隔线统一 `.dsafm_field + .dsafm_field`）。
-- `approve-for-me-sec-human-timeoutMs`：`生效：300 秒 · 草稿：300 秒`（生效＝`生效：300 秒`、草稿＝`草稿：300 秒`、draftInvalid=false）；行样式 fontSize=`12px`、color=`rgb(97, 102, 107)`、marginTop=`-6px`；后继节点 class=`（无——收起态行末即字段外壳末尾）`（design §7.2.1 新结构：秒数行的后继是展开说明区（展开时）或下一字段的 `.dsafm_field`；字段间分隔线统一 `.dsafm_field + .dsafm_field`）。
+- `approve-for-me-sec-concurrency-queueTimeoutMs`：`生效：30 秒 · 草稿：30 秒`（生效＝`生效：30 秒`、草稿＝`草稿：30 秒`、draftInvalid=false）；行样式 fontSize=`12px`、color=`rgb(97, 102, 107)`、marginTop=`-6px`；后继节点 class=`dsafm_field`（design §7.2.1 新结构：秒数行的后继是展开说明区（展开时）或下一字段的 `.dsafm_field`；字段间分隔线统一 `.dsafm_field + .dsafm_field`）。
+- `approve-for-me-sec-reviewer-timeoutMs`：`生效：90 秒 · 草稿：90 秒`（生效＝`生效：90 秒`、草稿＝`草稿：90 秒`、draftInvalid=false）；行样式 fontSize=`12px`、color=`rgb(97, 102, 107)`、marginTop=`-6px`；后继节点 class=`dsafm_field`（design §7.2.1 新结构：秒数行的后继是展开说明区（展开时）或下一字段的 `.dsafm_field`；字段间分隔线统一 `.dsafm_field + .dsafm_field`）。
+- `approve-for-me-sec-reviewer-toolTimeoutMs`：`生效：5 秒 · 草稿：5 秒`（生效＝`生效：5 秒`、草稿＝`草稿：5 秒`、draftInvalid=false）；行样式 fontSize=`12px`、color=`rgb(97, 102, 107)`、marginTop=`-6px`；后继节点 class=`dsafm_field`（design §7.2.1 新结构：秒数行的后继是展开说明区（展开时）或下一字段的 `.dsafm_field`；字段间分隔线统一 `.dsafm_field + .dsafm_field`）。
+- `approve-for-me-sec-human-timeoutMs`：`生效：300 秒 · 草稿：300 秒`（生效＝`生效：300 秒`、草稿＝`草稿：300 秒`、draftInvalid=false）；行样式 fontSize=`12px`、color=`rgb(97, 102, 107)`、marginTop=`-6px`；后继节点 class=`dsafm_field`（design §7.2.1 新结构：秒数行的后继是展开说明区（展开时）或下一字段的 `.dsafm_field`；字段间分隔线统一 `.dsafm_field + .dsafm_field`）。
 
 生效值读数与控件值一致（本档 §7 控件表同 id 行）；初始草稿＝生效值文本。实时行为（键入即换算、占位、非法、保存重开、en 档单位）的验证不在本档范围，由开发期工件承载、不随仓发布。
 

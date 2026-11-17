@@ -62,7 +62,10 @@ export const INTERNAL_REFS = [
   {
     id: 'process-doc',
     label: '过程稿文件名',
-    re: /(?:impl-review|design-review|doc-review|re-review|impl-corrections|acceptance-\d|handoff-dev|upgrade-0\.1\.7-discussion|terms-project|issues\.md)/gu,
+    // 词边界必要：不加边界时 `re-review` 会命中英文普通动词形态 `re-reviews`
+    // （client.js 帮助文案里的合法英文，非文件名引用）。边界同时要求
+    // `acceptance-\d+` 取整段数字，避免单数字＋尾边界把多年份编号放过。
+    re: /\b(?:impl-review|design-review|doc-review|re-review|impl-corrections|acceptance-\d+|handoff-dev|upgrade-0\.1\.7-discussion|terms-project)\b/gu,
   },
   { id: 'shots', label: '截图区指针', re: /docs[\\/]shots/gu },
   { id: 'evidence', label: '证据区指针', re: /docs[\\/]evidence/gu },
@@ -81,11 +84,12 @@ export const EXEMPT = new Map([
   ['tools/check-public-surface.mjs', { reason: '判据自身必然承载禁用形态（规则表即正则源码）', audit: false }],
 ]);
 
-/** 允许出现 `.local/` 字面的源码：配置加载器、其示例，以及判据自身（文档注释要讲这条规则）。 */
+/** 允许出现 `.local/` 字面的源码：配置加载器、其示例、判据自身与判据单测（样本必然承载禁用形态）。 */
 export const LOCAL_LITERAL_ALLOWED = new Set([
   'tools/local-config.mjs',
   'tools/local-config.example.mjs',
   'tools/check-public-surface.mjs',
+  'test/check-public-surface.test.mjs',
 ]);
 
 /** 按扩展名判定为源码——`.local/` 字面检查只施加在源码上（文档需要描述这条规则）。 */
@@ -102,6 +106,12 @@ const MAX_SCAN_BYTES = 4 * 1024 * 1024;
  * 故失败时退一步带 `safe.directory=*` 重试（只影响这次只读列举）。
  * 两者都不可用时遍历文件系统（排除 .git/node_modules/.tmp 与 `.local*`）。
  *
+ * **toplevel 必须核对**：root 嵌在另一个 Git 仓库里时（仓内导出副本、临时根落在
+ * 受跟踪目录内），`git ls-files` 仍会成功——但列出的是**外仓**的文件清单，与 root
+ * 无关；按那份清单扫描会让判据静默失效（合成反例在此形态下未检出样本）。只有
+ * `rev-parse --show-toplevel` 恰等于 root 时才采信 git 清单，否则按 git 不可用
+ * 处置、走文件系统遍历——回退语义仍经 `source` 报出，读数含义可核查。
+ *
  * **用哪条路径必须报出来**：两条路径的集合不完全相同（遍历会把「未跟踪且未被忽略」
  * 的文件也算进来），读数含义随之不同。受限沙箱里 spawn git 可能被拦（EPERM），
  * 此时走的就是遍历回退——不报出来的话，「按公开层扫」这句话就无从核查。
@@ -112,15 +122,34 @@ export function enumerateTracked(root = ROOT) {
   const parse = (buffer) => buffer.toString('utf8').split('\0').filter((s) => s.length > 0)
     .map((s) => s.split(sep).join('/'));
   const git = (args) => execFileSync('git', args, { cwd: root, maxBuffer: 64 * 1024 * 1024 });
-  try {
-    return { files: parse(git(['ls-files', '-z'])), source: 'git ls-files（公开层）' };
-  } catch {
+  /** Windows 路径大小写不敏感：同一目录的大小写变体按等值折叠后比较（subst 等盘符别名
+   *  仍不相等——保守回退遍历，检查面只增不减）；其余平台按字面严格相等。 */
+  const sameResolvedPath = (a, b) =>
+    (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+  /** 带配置前缀跑 ls-files，并核对解析出的 toplevel 是否恰为 root。 */
+  const gitList = (config) => {
+    const files = parse(git([...config, 'ls-files', '-z']));
+    let toplevel = '';
     try {
-      return { files: parse(git(['-c', 'safe.directory=*', 'ls-files', '-z'])), source: 'git ls-files -c safe.directory=*（公开层）' };
+      toplevel = git([...config, 'rev-parse', '--show-toplevel']).toString('utf8').trim();
     } catch {
-      return { files: walk(root).sort(), source: '文件系统遍历（git 不可用；含未跟踪但未被忽略的文件）' };
+      toplevel = '';
     }
+    return { files, owned: toplevel.length > 0 && sameResolvedPath(resolve(toplevel), resolve(root)) };
+  };
+  try {
+    const { files, owned } = gitList([]);
+    if (owned) return { files, source: 'git ls-files（公开层）' };
+  } catch {
+    /* 落入 safe.directory 重试 */
   }
+  try {
+    const { files, owned } = gitList(['-c', 'safe.directory=*']);
+    if (owned) return { files, source: 'git ls-files -c safe.directory=*（公开层）' };
+  } catch {
+    /* 落入文件系统遍历 */
+  }
+  return { files: walk(root).sort(), source: '文件系统遍历（git 不可用或 toplevel 不等于待检根；含未跟踪但未被忽略的文件）' };
 }
 
 /**
@@ -148,7 +177,7 @@ function walk(root, dir = root, out = []) {
   return out;
 }
 
-const SKIP_DIRS = new Set(['.git', 'node_modules', '.tmp']);
+const SKIP_DIRS = new Set(['.git', 'node_modules', '.tmp', '.worktrees']);
 
 /**
  * 读文本文件；二进制或过大时返回 undefined。
@@ -245,12 +274,27 @@ export function checkStructure(root, files) {
   }
 
   for (const file of files) {
-    if (file.startsWith('.local/')) push('跟踪文件落进本机侧', file, '');
+    if (file.startsWith('.local/') || file.startsWith('.worktrees/')) push('跟踪文件落进本机侧', file, '');
     if (!CODE_EXT.test(file) || LOCAL_LITERAL_ALLOWED.has(file)) continue;
     const text = readText(join(root, file));
     if (text === undefined) continue;
     for (const line of text.split(/\r?\n/)) {
-      if (line.includes('.local/')) {
+      // `.local/` 字面只按「相对路径起点」认定：前一个是 `~`／`/`／反斜杠／其余路径字符
+      // （词、点、连字符）的属于更长路径——Unix 用户数据标准位置 `~/.local/share/…`、
+      // `/home/u/.local/…` 与 `$HOME/.local/…` 都是合法用户路径，不是本仓内仓引用。XDG 用户
+      // 数据相对形态 `.local/share/<普通段>`（含测试夹具构造的相对路径）整体豁免，且仅当
+      // `share/` 之后的路径段全部是普通名称（无 `..` 穿越、无空段）——带穿越段的写法
+      // （如 `.local/share/../docs/…`）不是用户数据形态，仍按仓库内部引用拦截。本仓内仓
+      // 目录结构没有 share/ 子树，豁免不产生真实泄漏面；仓库相对引用（行首、空白、引号、
+      // 括号后直接 `.local/`）仍全量拦截。
+      const residual = line.replace(
+        /(^|[\s"'(=,])\.local\/share\/([^\s"'`)\]]*)/gu,
+        (match, lead, rest) =>
+          rest.length === 0 || rest.split('/').every((segment) => /^(?!\.\.?$)[\w.@+-]+$/u.test(segment))
+            ? lead
+            : match,
+      );
+      if (/(^|[^\w./\\~\-])\.local\//.test(residual)) {
         push('源码直接写 .local/ 字面（应经 tools/local-config.mjs 取配置）', file, line.trim().slice(0, 60));
         break;
       }

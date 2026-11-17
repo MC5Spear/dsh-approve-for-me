@@ -12,8 +12,11 @@
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/u, '$1');
+// 标准 fileURLToPath 转换（不用 pathname：它保留 %20 等百分号编码，含空格/中文/井号的
+// 源码目录会解析成不存在的编码路径，自检在合法目录里失败）。
+const root = fileURLToPath(new URL('..', import.meta.url));
 
 /**
  * 递归收集某目录下指定后缀的文件（相对仓库根）。

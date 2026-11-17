@@ -1,8 +1,7 @@
-// 端到端会话日志解码：打印 header、approval/policy、permission/preset、subagent 事件、工具调用概览。
+// 端到端会话日志解码：打印 header、approval/policy、permission/preset、permission/knobs、subagent 事件、session/end-seed、工具调用概览。
 // 用法：node tools/e2e-decode.mjs <会话目录或日志文件绝对路径>
-import { readSessionLog } from './session-log.mjs';
-import { readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { currentSessionLog, readSessionLog } from './session-log.mjs';
+import { statSync } from 'node:fs';
 
 const input = process.argv[2];
 if (!input) {
@@ -12,9 +11,13 @@ if (!input) {
 let file = input;
 try {
   if (statSync(input).isDirectory()) {
-    const names = readdirSync(input).filter((n) => n.startsWith('session.'));
-    names.sort();
-    file = join(input, names[names.length - 1]);
+    // 取当前代（最高 vN）——字典序在 v10+ 会选错代，代次口径走共用 session-log.mjs。
+    const current = currentSessionLog(input);
+    if (current === undefined) {
+      console.error('no session log in directory');
+      process.exit(1);
+    }
+    file = current.file;
   }
 } catch {
   // 当文件处理

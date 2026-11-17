@@ -4,7 +4,7 @@
 # 把本包装进哪里，就从哪里装载。
 #
 # 应答者前插到 `approval/request` 瀑布，因此最先拿到请求；不接管的请求经
-# `next()` 交给浏览器审批界面，人工仍在环路内。
+# `next()` 透传给宿主后续审批流程，由瀑布中后续的行继续应答。
 #
 # 行配置的覆盖写在 profile 自己的 cordis.patch.yml 里（profile 层按 id 整行
 # 替换，不做深合并），或经设置页写入——两条路都落在 profile patch 的 `config:`
@@ -40,7 +40,7 @@
         sandbox: workspace-write
         approval: ask
         name: 自动审批
-        description: 与「工作区内修改」相同的沙箱与审批策略，升权请求先由 LLM 审查器自动判定。
+        description: 与「工作区内修改」相同的沙箱与审批策略，升权请求先经插件自动审查（规则直拒或 LLM 审查）再自动判定。
       danger-full-access:
         sandbox: danger-full-access
         approval: never

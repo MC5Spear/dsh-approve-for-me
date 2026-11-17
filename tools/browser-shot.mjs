@@ -17,7 +17,12 @@
  * 步骤脚本是一组动作（与下方分派实现逐项对应；**`click` 传纯字符串**——
  * 它被原样交给 `clickText(text)` 做文本比较，写成 `{"click":{"text":"…"}}` 对象形式
  * 会永远匹配失败返回 not found）：
- * `{"click":"插件"}`（按可见文本精确匹配，取最近的 button/a/li/[role] 祖先点击）、
+ * `{"click":"插件"}`（严格匹配：仅当某元素**可见**——`checkVisibility` 通过，旧浏览器按
+ *   client rects＋`visibility`/`display` 判定——且修剪后的 `textContent` 与给定文本
+ *   **精确相等**时才选中；隐藏的同文元素与「仅包含」该文本的元素都不选，无子串回退。
+ *   取最近的 button/a/li/[role] 祖先点击；结果里 `match` 记录实际匹配方式、`tag`/`cls`/
+ *   `text` 记录实际选中的可点击对象；未命中时带 `exact`/`visible` 计数便于分辨「没有
+ *   该文本」与「有但不可见」）、
  * `{"clickSelector":".dsafm_helpbtn"}`、`{"send":"文本"}`（写入 composer）、
  * `{"enter":true}`（composer 派发回车）、`{"clickSend":true}`（点发送按钮）、
  * `{"scroll":".dialog-scroll"}`（选择器最内层可滚动祖先滚到底）、
@@ -30,6 +35,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { browserPath, instance, missingNotice, outputDir, targetLine } from './local-config.mjs';
 
 /**
@@ -37,6 +43,8 @@ import { browserPath, instance, missingNotice, outputDir, targetLine } from './l
  * 于是 CDP 连到旧浏览器、`Page.navigate` 挂死）；--cdp 附加模式下改写为指定端口。
  */
 let PORT = 9333 + Math.floor(Math.random() * 200);
+/** 浏览器清理入口：run() 启动后由其清理闭包赋值，看门狗强制退出时先调用；默认空操作。 */
+let cleanupBrowser = async () => {};
 
 /**
  * 解析命令行参数（默认值经本机配置加载器取：显式传参 > 配置 > 文档化跳过）。
@@ -188,21 +196,36 @@ class Session {
   }
 }
 
-/** 页面里执行的辅助函数：文本匹配点击、元素清单。 */
-const HELPERS = `
+/** 页面里执行的辅助函数：可见性判定的文本精确匹配点击、元素清单（导出供测试直测）。 */
+export const HELPERS = `
 globalThis.__dsafm = {
+  visible(node) {
+    if (typeof node.checkVisibility === "function") {
+      return node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+    }
+    if (node.getClientRects().length === 0) return false;
+    const style = getComputedStyle(node);
+    return style.visibility !== "hidden" && style.display !== "none";
+  },
   byText(text, tag) {
     const nodes = [...document.querySelectorAll(tag || "*")];
     return nodes.filter((node) => (node.textContent || "").trim() === text);
   },
   clickText(text) {
     const exact = this.byText(text);
-    const target = exact.find((node) => node.children.length === 0) || exact[0]
-      || [...document.querySelectorAll("button,a,li,div,span")].find((node) => (node.textContent || "").includes(text));
-    if (!target) return { ok: false, reason: "not found" };
+    const visible = exact.filter((node) => this.visible(node));
+    // 严格语义：只取可见的精确匹配（叶子优先），不做「仅包含」的子串回退——隐藏同名
+    // 元素与包含文本都不选；选不中就如实 not found 并留下精确/可见计数供分辨原因。
+    const target = visible.find((node) => node.children.length === 0) || visible[0];
+    if (!target) {
+      return { ok: false, reason: "not found", match: "exact-visible", exact: exact.length, visible: visible.length };
+    }
     const clickable = target.closest("button,a,li,[role=menuitem],[role=button]") || target;
     clickable.click();
-    return { ok: true, tag: clickable.tagName, cls: clickable.className || "", text: (clickable.textContent || "").slice(0, 60) };
+    return {
+      ok: true, match: "exact-visible", exact: exact.length, visible: visible.length,
+      tag: clickable.tagName, cls: clickable.className || "", text: (clickable.textContent || "").slice(0, 60),
+    };
   },
   outline() {
     const rows = [];
@@ -262,6 +285,38 @@ async function run() {
   }
 
   let session;
+  // 浏览器清理闭包：正常收尾（下方 finally）与看门狗（main 的强制退出）共用——先请浏览器
+  // 自己退出（CDP Browser.close 带走整棵进程树），再回退清理：只 kill 根进程在 Windows 上
+  // 会留下一堆 renderer/gpu 孤儿（实测）；最后清临时资料目录（keep 模式保留）。
+  const cleanup = async () => {
+    try {
+      await session?.send('Browser.close', {}, 5000);
+    } catch {
+      // 连接可能已断；继续回退清理。
+    }
+    session?.close();
+    await sleep(1200);
+    if (child !== null) {
+      try {
+        process.kill(-child.pid);
+      } catch {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // 进程可能已随 Browser.close 退出；无进一步手段，下方仍尝试资料目录清理。
+        }
+      }
+    }
+    if (profile !== '' && !opts.keep) {
+      await sleep(500);
+      try {
+        rmSync(profile, { recursive: true, force: true });
+      } catch {
+        // Edge 可能还占着文件；留着无害。
+      }
+    }
+  };
+  cleanupBrowser = cleanup;
   try {
     const version = await waitForCdp(20000);
     process.stdout.write(`[browser] Edge ${version.Browser} 已就绪（CDP ${PORT}）\n`);
@@ -491,47 +546,30 @@ async function run() {
     if (opts.result !== '') writeFileSync(opts.result, JSON.stringify(results, null, 2), 'utf8');
     process.stdout.write(failed.length === 0 ? 'RESULT: PASS — 全部步骤成功\n' : `RESULT: PARTIAL — ${failed.length} 步失败\n`);
   } finally {
-    // 先请浏览器自己退出（CDP Browser.close 会带走整棵进程树），再做回退清理：
-    // 只 kill 根进程在 Windows 上会留下一堆 renderer/gpu 孤儿（实测）。
-    try {
-      await session?.send('Browser.close', {}, 5000);
-    } catch {
-      // 连接可能已断；继续回退清理。
-    }
-    session?.close();
-    await sleep(1200);
-    if (child !== null) {
-      try {
-        process.kill(-child.pid);
-      } catch {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // 进程可能已随 Browser.close 退出；无进一步手段，下方仍尝试资料目录清理。
-        }
-      }
-    }
-    if (profile !== '' && !opts.keep) {
-      await sleep(500);
-      try {
-        rmSync(profile, { recursive: true, force: true });
-      } catch {
-        // Edge 可能还占着文件；留着无害。
-      }
-    }
+    await cleanup();
   }
 }
 
-await main();
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await main();
+}
 
 /**
- * 主流程加看护计时：CDP 或页面任何一步挂死都必须退出，绝不留住 headless Edge。
+ * 主流程加看护计时：CDP 或页面任何一步挂死都必须退出。看门狗先执行与正常收尾相同的
+ * 浏览器清理（Browser.close 带走进程树、kill 进程组的回退清理、临时资料目录清理），再以非零
+ * 码退出；清理自身失败时进程仍退出，headless Edge 可能残留，由操作者按 CDP 端口与
+ * 进程名回收，不承诺绝不残留。
  * @returns {Promise<void>} 无返回。
  */
 async function main() {
   const budget = Number((await options()).budget);
-  const watchdog = setTimeout(() => {
+  const watchdog = setTimeout(async () => {
     process.stderr.write(`[browser] 看门狗触发（${budget} ms），强制退出\n`);
+    try {
+      await cleanupBrowser();
+    } catch {
+      // 清理尽力而为，失败不阻断退出。
+    }
     process.exit(1);
   }, budget);
   watchdog.unref?.();

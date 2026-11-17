@@ -1,10 +1,28 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { createDomain, processRegistry } from '../lib/coordinator.mjs';
 import { createTraceStore, reviewIdOf } from '../lib/trace-store.js';
 import { rmTree } from './helpers/rm-tree.mjs';
+
+/**
+ * 受控加载插件入口（与 test/index.test.mjs 同口径）：`lib/index.js` 导入 `@deepseek-ai/*`，
+ * 只有宿主解析环境能加载；离线跑测试时导入失败，跨代 provider 用例整体跳过而不是假绿。
+ * 只吞「宿主包解析不到」这一种失败，其余导入错误照常抛出。
+ * @returns {Promise<object | undefined>} 模块；宿主包不可解析时为 `undefined`。
+ */
+async function loadPlugin() {
+  try {
+    return await import('../lib/index.js');
+  } catch (error) {
+    const message = String(error?.message ?? error);
+    const hostPackageMissing = error?.code === 'ERR_MODULE_NOT_FOUND' && message.includes('@deepseek-ai/');
+    if (hostPackageMissing) return undefined;
+    throw error;
+  }
+}
 
 /**
  * 建一个测试用临时目录；用例结束自动清理。
@@ -242,6 +260,51 @@ test('full 档沿用传入的脱敏函数（截断前套用）', async (t) => {
 
   assert.ok(seen.some((text) => text.includes('SECRET')), '脱敏函数应见到详情原文');
   assert.equal(store.approval('s1', 'a2').review.output, 'keep *** hidden');
+});
+
+test('详情脱敏注入兼容异步返回（design §3.5.1）：Promise 在串行写队列内等待后才落盘', async (t) => {
+  const dir = makeDir(t);
+  let pending = 0;
+  const store = createTraceStore({
+    dir,
+    capture: 'full',
+    redact: async (text) => {
+      pending += 1;
+      await new Promise((resolve) => setImmediate(resolve));
+      return text.replaceAll('SECRET', '***');
+    },
+  });
+  const wrote = store.record(makeEntry({ approvalId: 'a4', output: 'async SECRET value' }));
+  await wrote;
+  await store.flush();
+
+  const row = store.approval('s1', 'a4').review;
+  assert.ok(pending > 0, '异步注入被实际调用');
+  assert.equal(row.output, 'async *** value', '等待 Promise 的脱敏结果后落盘，不落未脱敏原文');
+  // 同步与异步注入可在同一目录上并存（旧注入不被迫同步换线）。
+  const legacy = createTraceStore({ dir, capture: 'full', redact: (text) => text.replaceAll('SECRET', '###') });
+  await legacy.record(makeEntry({ approvalId: 'a5', output: 'sync SECRET value' }));
+  await legacy.flush();
+  assert.equal(legacy.approval('s1', 'a5').review.output, 'sync ### value');
+});
+
+test('异步脱敏注入拒绝 → 该字段换固定占位、记录照常落盘（不写未脱敏原文、不丢整条）', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({
+    dir,
+    capture: 'full',
+    redact: async (text) => {
+      throw new Error('isolation unavailable');
+    },
+  });
+  const appended = await store.record(makeEntry({ approvalId: 'a6', output: 'sensitive SECRET body' }));
+  await store.flush();
+
+  assert.equal(appended, true, '注入故障不升级成整条丢失');
+  const row = store.approval('s1', 'a6').review;
+  assert.equal(row.output, '[redaction-unavailable]', '字段换固定占位');
+  assert.notEqual(row.prompt, undefined, '其余字段照常在场');
+  assert.ok(!JSON.stringify(readLines(join(dir, 's1.jsonl'))).includes('SECRET'), '未脱敏原文不得落盘');
 });
 
 test('记录自带 truncated=true 时与详情截断并入场级标记', async (t) => {
@@ -613,3 +676,601 @@ test('reconfigure 不回退计划覆盖语义：record 携带的采集计划仍�
   await store.flush();
   assert.equal(store.approval('s2', 'a2').settle.prompt, undefined, '无计划写入按重配 summary 不落详情');
 });
+
+// ── 清扫并发协调（design §8.3：串行链 + 收敛轮 + 待收敛保护） ───────────────────────────────
+
+test('并发首写不超额删除（design §8.3）：50 上限 51 个会话并发首写后恰剩 50 个文件', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir });
+  await Promise.all(Array.from({ length: 51 }, (_, i) => store.record(makeEntry({ sessionId: `s${i}`, approvalId: `a${i}` }))));
+  await store.flush();
+  const files = readdirSync(dir);
+  assert.equal(files.length, 50, `并发互删曾被超删到 49；修正后恰剩 50（实得 ${files.length}）`);
+});
+
+test('清扫链内补跑：超容量多倍的并发首写（2×/4×/10× 上限）flush 后恰回上限——无需静置或新请求（design §8.3 链内补跑）', async (t) => {
+  // 旧实现 do-while 只认 sweepQueued：多倍突发的首轮删 1 个即返回（删足 excess 后早停的
+  // 补跑欠账不触发），依赖下一次首写收敛；修正后 followUp 在链内补跑到回上限。
+  for (const burst of [100, 200, 500]) {
+    const dir = makeDir(t);
+    const store = createTraceStore({ dir });
+    await Promise.all(Array.from({ length: burst }, (_, i) => store.record(makeEntry({ sessionId: `s${i}`, approvalId: `a${i}` }))));
+    await store.flush();
+    assert.equal(readdirSync(dir).length, 50, `${burst} 路并发首写：flush() 返回即恰回上限（旧实现停在上限加欠账、需静置或新请求）`);
+    // 静置后无变化：链内收敛已完成，不再依赖时间或后续请求。
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal(readdirSync(dir).length, 50, `${burst} 路：静置 1.5s 文件数无变化`);
+  }
+});
+
+test('追加与清扫交错（design §8.3）：旧会话追加在飞期间首写触发清扫——追加行不随清扫丢失且最终回上限', async (t) => {
+  // 预置 50 个旧会话文件（各一行旧格式行），mtime 按名字序递增（s0 最旧）。
+  const dir = makeDir(t);
+  const base = Date.now() - 100000;
+  for (let i = 0; i < 50; i += 1) {
+    const file = join(dir, `s${i}.jsonl`);
+    writeFileSync(file, `{"reviewId":"s${i}:r"}\n`, 'utf8');
+    const stamp = new Date(base + i * 1000);
+    utimesSync(file, stamp, stamp);
+  }
+  const store = createTraceStore({ dir });
+  // 同批发起：s0 的追加（在飞）＋新会话 s50 的首写（触发清扫）。s0 无论按「在飞保护」
+  // （清扫轮非收敛、pendingConverge 保留）还是按「追加后 mtime 最新」排序，都不在删除
+  // 候选——断言两方向收敛同值：追加行幸存、文件数恰回上限。
+  await Promise.all([
+    store.record(makeEntry({ sessionId: 's0', approvalId: 'a0-new', kind: 'settle' })),
+    store.record(makeEntry({ sessionId: 's50', approvalId: 'a50' })),
+  ]);
+  await store.flush();
+  const files = readdirSync(dir).sort();
+  assert.equal(files.length, 50, `追加交错后恰回上限（实得 ${files.length}）`);
+  assert.ok(files.includes('s0.jsonl'), '在飞追加的旧文件幸存');
+  assert.ok(files.includes('s50.jsonl'), '新会话触发键幸存');
+  const rows = store.list('s0');
+  assert.equal(rows.length, 2, '追加行不随清扫丢失（旧格式行＋新追加行）');
+  assert.ok(rows.some((row) => row.approvalId === 'a0-new'), '新追加行在场');
+});
+
+test('删除前重新开始写入的会话受保护（requirements §7.3）：删除与追加两种顺序下新记录都不丢', async (t) => {
+  // 预置 A（最旧）与 B 两个旧会话文件；并发发起「新会话 Y 首写（触发清扫，超限删最旧 A）」
+  // 与「旧会话 A 的新追加」。删除经 A 的串行写队列执行并二次复查：追加先落定则按登记/mtime
+  // 跳过删除（A 连同新记录幸存）；删除先落定则追加写入重建文件（新记录幸存）——两种顺序都
+  // 不再出现「写入成功后整文件被旧清扫删掉、新记录随删除丢失」的原缺陷形态。
+  const dir = makeDir(t);
+  const base = Date.now() - 100000;
+  for (const key of ['a', 'b']) {
+    const file = join(dir, `${key}.jsonl`);
+    writeFileSync(file, `{"reviewId":"${key}:r"}\n`, 'utf8');
+    const stamp = new Date(base + (key === 'a' ? 0 : 1000));
+    utimesSync(file, stamp, stamp);
+  }
+  const store = createTraceStore({ dir, maxSessions: 2 });
+  await Promise.all([
+    store.record(makeEntry({ sessionId: 'y', approvalId: 'ay' })),
+    store.record(makeEntry({ sessionId: 'a', approvalId: 'a-new', kind: 'settle' })),
+  ]);
+  await store.flush();
+  const files = readdirSync(dir).sort();
+  assert.ok(files.length <= 2, `清扫收敛回上限（实得 ${files.join(',')}）`);
+  assert.ok(files.includes('a.jsonl'), '删除前重新写入的会话文件在场（两种顺序都幸存）');
+  assert.ok(files.includes('y.jsonl'), '触发键幸存');
+  const rows = store.list('a');
+  assert.ok(rows.some((row) => row.approvalId === 'a-new'), `新追加记录不随清扫丢失（实得 ${JSON.stringify(rows.map((r) => r.approvalId))}）`);
+});
+
+test('容量上限 1 的并发双写不再互删清零（design §8.3）：恰剩 1 个文件且为触发键', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir, maxSessions: 1 });
+  await Promise.all([store.record(makeEntry({ sessionId: 'x1', approvalId: 'a1' })), store.record(makeEntry({ sessionId: 'x2', approvalId: 'a2' }))]);
+  await store.flush();
+  const files = readdirSync(dir).sort();
+  assert.equal(files.length, 1, `恰剩 1（实得 ${files.join(',')}）——两个并发清扫曾互删到 0`);
+});
+
+test('同毫秒批次（design §8.3）：新写触发键按 mtime 排最旧也不被删——保护针对的原缺陷形态', async (t) => {
+  const dir = makeDir(t);
+  // 预置 3 个旧会话文件的 mtime 设到未来——新写的触发键 mtime 是当下、按排序恰为最旧：
+  // 无触发键保护时被删的正是刚建的触发键（原缺陷形态），有保护时删预置批次里名字序最旧的。
+  const future = new Date(Date.now() + 10000);
+  for (const key of ['a', 'b', 'c']) {
+    const file = join(dir, `${key}.jsonl`);
+    writeFileSync(file, `{"reviewId":"${key}:r"}\n`, 'utf8');
+    utimesSync(file, future, future);
+  }
+  const store = createTraceStore({ dir, maxSessions: 3 });
+  await store.record(makeEntry({ sessionId: 'n1', approvalId: 'an1' }));
+  await store.flush();
+  const files = readdirSync(dir).sort();
+  assert.deepEqual(files, ['b.jsonl', 'c.jsonl', 'n1.jsonl'], '删预置批次名字序最旧的 a；触发键 n1 幸存');
+  assert.equal(store.list('n1').length, 1, '触发键记录仍在（未随删除丢失）');
+});
+
+test('清扫 unlink 失败的防御路径在场（design §8.3）：失败保留文件并审计——结构以源码断言钉住', async () => {
+  // 运行时注入在 Windows 不可靠（libuv 的 unlink 自动清除只读属性；fs.open 默认共享删除，
+  // 句柄占用不阻断），改按仓库既用的源码断言手法钉住结构：unlink 在 try 内、失败记入
+  // failure、轮末按 failure 审计——去掉 try/catch 或 failure 分支的变异即红。
+  const source = readFileSync(new URL('../lib/trace-store.js', import.meta.url), 'utf8');
+  const unlinkIndex = source.indexOf('await unlink(join(root, item.name));');
+  assert.ok(unlinkIndex > 0, '清扫删除调用应在场');
+  const tryIndex = source.lastIndexOf('try {', unlinkIndex);
+  const catchIndex = source.indexOf('} catch (error) {', unlinkIndex);
+  const failureIndex = source.indexOf('failure = error;', catchIndex);
+  assert.ok(tryIndex > 0 && catchIndex > unlinkIndex, 'unlink 包在 try/catch 内（失败不中断本轮其余删除）');
+  assert.ok(failureIndex > catchIndex, 'catch 记入 failure（失败保留文件、已删不恢复）');
+  assert.match(source, /if \(failure !== undefined\) degrade\('file-store-failed', auditKey/u, '轮末按 failure 审计一行');
+  // 失败不计入删除数：removed 只在队列删除任务回传 true（unlink 成功）后递增。
+  const removedIndex = source.indexOf('removed += 1;', unlinkIndex);
+  const taskSettle = source.indexOf('if (!deleted) continue;', unlinkIndex);
+  assert.ok(taskSettle > 0 && removedIndex > taskSettle, 'removed 递增在删除任务回传成功之后');
+  // 删除经该键的串行写队列执行（requirements §7.3 交错保护）：队列入队在 unlink 之前——删掉队列路由
+  // （退回直接 unlink）即红；任务体内按当时登记复查＋mtime 对照轮初快照两道防线在场。
+  const queuesIndex = source.indexOf('queues.get(base) ?? Promise.resolve', unlinkIndex - 3000);
+  assert.ok(queuesIndex > 0 && queuesIndex < unlinkIndex, '删除经该键串行写队列执行（与追加互斥）');
+  assert.match(source, /if \(triggers\.has\(base\) \|\| pendingConverge\.has\(base\)\) return false;/u, '任务体内按当时登记复查跳过');
+  assert.match(source, /if \(info\.mtimeMs !== item\.mtimeMs\) return false;/u, '任务体内对照轮初 mtime——快照后又被写过的文件本轮保护');
+  // 删除前后的按当时登记复查（design §8.3）：删除循环里执行时的复查在场——删掉任一
+  // （改为按轮初快照判定）即红。运行时窗口无法确定性构造（存储的 fs 函数模块级导入无注入口）。
+  assert.match(source, /if \(pendingConverge\.has\(base\)\) continue;/u, '删除前按当时待收敛登记复查跳过');
+  assert.match(source, /if \(!pendingConverge\.has\(base\)\) \{/u, '删除成功后按当时登记复查再移除内存登记');
+});
+
+// ── UTF-8 裁剪右侧字节规则（design §8.2 落盘裁剪合同） ───────────────────────────────────
+
+/**
+ * 在指定预算下裁剪一条 full 档记录的 prompt 并取回结果。
+ * @param {object} t - 测试上下文。
+ * @param {string} prompt - 待裁剪原文。
+ * @param {number} maxBytes - 单字段字节预算。
+ * @returns {{text: string, truncated: boolean}} 裁剪结果。
+ */
+async function clampOf(t, prompt, maxBytes) {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir, capture: 'full', maxBytes });
+  await store.record(makeEntry({ prompt }));
+  await store.flush();
+  const row = store.list('s1')[0];
+  return { text: row.prompt, truncated: row.truncated === true };
+}
+
+test('UTF-8 裁剪右侧字节规则（design §8.2）：2/3/4 字节完整边界保留、内部退整字符、不产替换字符', async (t) => {
+  // 3 字节：预算恰在「中」完整结束处——右侧是下一字符首字节，保留「中」不误退（修正前左侧判定产 U+FFFD）。
+  assert.deepEqual(await clampOf(t, '中文', 3), { text: '中', truncated: true });
+  // 2 字节：放不下首个 3 字节字符，退到空串、仍置截断。
+  assert.deepEqual(await clampOf(t, '中文', 2), { text: '', truncated: true });
+  // 4 字节：预算恰在 emoji 完整结束处（右侧是 ASCII）。
+  assert.deepEqual(await clampOf(t, '😀x', 4), { text: '😀', truncated: true });
+  // 4 字节内部（第二/第三续字节）退空。
+  assert.deepEqual(await clampOf(t, '😀', 2), { text: '', truncated: true });
+  assert.deepEqual(await clampOf(t, '😀', 3), { text: '', truncated: true });
+  // 2 字节字符与 ASCII 混排：切点右侧非后续字节＝完整边界，逐字节判定无特判。
+  // 「ab中」占 5 字节：预算 3 时剩余 1 字节放不下「中」——右侧续字节退过首字节得 'ab'。
+  assert.deepEqual(await clampOf(t, 'ab中c', 3), { text: 'ab', truncated: true });
+  assert.deepEqual(await clampOf(t, 'aé', 1), { text: 'a', truncated: true });
+  assert.deepEqual(await clampOf(t, 'éx', 2), { text: 'é', truncated: true });
+  // 切点右侧是下一字符首字节＝完整边界：'a中' 恰 4 字节保留，不因前面有多字节字符误退。
+  assert.deepEqual(await clampOf(t, 'a中文', 4), { text: 'a中', truncated: true });
+});
+
+test('UTF-8 裁剪预算与字节数（design §8.2）：结果不超预算；恰在文本末不置截断；原文原样', async (t) => {
+  const near = await clampOf(t, 'é'.repeat(4097), 8192);
+  assert.equal(Buffer.byteLength(near.text, 'utf8'), 8192, '修正前 8193（把首字节并入）；恰 8192');
+  assert.equal(near.truncated, true);
+  const exact = await clampOf(t, 'é'.repeat(4096), 8192);
+  assert.deepEqual(exact, { text: 'é'.repeat(4096), truncated: false }, '预算恰等全文走未超分支：原文原样、不置截断');
+  const under = await clampOf(t, '中文', 4096);
+  assert.deepEqual(under, { text: '中文', truncated: false }, '预算未超：原文原样');
+});
+
+// ── 写失败未持久化状态（design §8.3：行级标记 + writeFailed 推导 + 两条消除路径） ───────────
+
+test('写失败行暂存内存窗口并带未持久化标记（design §8.3）：不落盘、审计一行、writeFailed 可推导', async (t) => {
+  const dir = makeDir(t);
+  mkdirSync(join(dir, 's1.jsonl')); // JSONL 路径被目录占位：appendFile EISDIR。
+  const sink = makeSink();
+  const store = createTraceStore({ dir, onDegrade: sink.onDegrade });
+  assert.equal(await store.record(makeEntry({ approvalId: 'a1' })), false, '写失败不报成功');
+  assert.equal(store.writeFailed('s1'), true, '会话级 writeFailed 由窗口内行级标记推导');
+  assert.equal(store.list('s1')[0].persisted, false, '写失败行带行级未持久化标记');
+  assert.equal(sink.rows.filter((row) => row.degraded === 'file-store-failed').length, 1, '审计一行');
+});
+
+test('未持久化标记消除路径一：行滚出窗口（design §8.3）——窗口只留最近 limit 行，失败行滚出即消除', async (t) => {
+  const dir = makeDir(t);
+  mkdirSync(join(dir, 's1.jsonl'));
+  const store = createTraceStore({ dir, maxRecords: 1 }); // 窗口上限 1。
+  await store.record(makeEntry({ approvalId: 'a1' }));
+  assert.equal(store.writeFailed('s1'), true, '失败行在场时 writeFailed 为真');
+  rmSync(join(dir, 's1.jsonl'), { recursive: true, force: true }); // 恢复可写（占位的是目录）。
+  await store.record(makeEntry({ approvalId: 'a2', callId: 'c2' }));
+  await store.flush();
+  assert.equal(store.writeFailed('s1'), false, '成功行顶掉失败行（滚出窗口）即消除——后续写成功本身不消除');
+  assert.equal(store.list('s1')[0].approvalId, 'a2', '窗口只留最近一条');
+});
+
+test('未持久化标记消除路径二：轮转重写成功（design §8.3）——重写剥离标记落盘、成功后清除窗口标记', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir, maxRecords: 2 }); // lineCap＝8。
+  // 先写满 8 行成功（lines=8），再把第 9 行做成写失败（留在窗口尾），第 10 行成功触发重写。
+  for (let i = 1; i <= 8; i += 1) {
+    await store.record(makeEntry({ approvalId: `a${i}`, callId: `c${i}` }));
+  }
+  await store.flush();
+  rmSync(join(dir, 's1.jsonl'));
+  mkdirSync(join(dir, 's1.jsonl')); // 阻断：第 9 行写失败。
+  await store.record(makeEntry({ approvalId: 'a9', callId: 'c9' }));
+  assert.equal(store.writeFailed('s1'), true, '失败行仍在窗口');
+  rmSync(join(dir, 's1.jsonl'), { recursive: true, force: true }); // 恢复可写（占位的是目录）。
+  await store.record(makeEntry({ approvalId: 'a10', callId: 'c10' })); // lines=9 > 8 触发重写。
+  await store.flush();
+  assert.equal(store.writeFailed('s1'), false, '重写成功＝整窗口完整落盘，未持久化标记清除');
+  const rows = readLines(join(dir, 's1.jsonl')).map((line) => JSON.parse(line));
+  assert.equal(rows.length, 2, '重写只留窗口');
+  for (const row of rows) {
+    assert.ok(!('persisted' in row), 'persisted 是内存态字段，不随重写落盘');
+  }
+});
+
+test('未持久化状态不跨重启伪造（design §8.3）：新实例内存清零，writeFailed 不带历史提示', async (t) => {
+  const dir = makeDir(t);
+  mkdirSync(join(dir, 's1.jsonl'));
+  const first = createTraceStore({ dir });
+  await first.record(makeEntry({ approvalId: 'a1' }));
+  assert.equal(first.writeFailed('s1'), true, '原实例在场');
+  const second = createTraceStore({ dir });
+  assert.equal(second.writeFailed('s1'), false, '重启后状态与记录一并消失，不伪造「曾有记录丢失」');
+});
+
+test('会话键根内约束：穿越与越根形态在读取与写入两个方向均被拒（根内约束）', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir });
+  const evil = [
+    '../evil',
+    '..\\evil',
+    'a/../b',
+    'sub/x',
+    '/abs',
+    'C:\\x',
+    'C:x',
+    '\\\\srv\\share\\x',
+    'x:y',
+    '.',
+    '..',
+    'nul\u0000',
+    'session-../escape',
+    ' session-..\\escape ',
+  ];
+  for (const id of evil) {
+    assert.equal(await store.record(makeEntry({ sessionId: id })), false, `record 拒绝 ${JSON.stringify(id)}`);
+    assert.deepEqual(store.list(id), [], `list 按无数据 ${JSON.stringify(id)}`);
+    assert.equal(store.approval(id, 'a1'), null, `approval 按无数据 ${JSON.stringify(id)}`);
+    assert.equal(store.degraded(id), false, `degraded 不受影响 ${JSON.stringify(id)}`);
+    assert.equal(store.writeFailed(id), false, `writeFailed 不受影响 ${JSON.stringify(id)}`);
+  }
+  await store.flush();
+  assert.deepEqual(readdirSync(dir), [], '根内外都没有产生任何文件');
+});
+
+test('根内约束换配置根后仍成立；正常键（含 session- 前缀归一）不受影响', async (t) => {
+  const dir1 = makeDir(t);
+  const dir2 = makeDir(t);
+  for (const dir of [dir1, dir2]) {
+    const store = createTraceStore({ dir });
+    assert.equal(await store.record(makeEntry({ sessionId: '../escape' })), false);
+    assert.equal(await store.record(makeEntry({ sessionId: 'session-..\\escape' })), false);
+    await store.flush();
+    assert.deepEqual(readdirSync(dir), [], `根 ${dir} 无文件`);
+  }
+  const store = createTraceStore({ dir: dir1 });
+  const uuid = '0e2f6a1e-1111-4222-8333-444455556666';
+  assert.equal(await store.record(makeEntry({ sessionId: `session-${uuid}` })), true, '正常键可写');
+  await store.flush();
+  assert.equal(store.list(uuid).length, 1, '带前缀与不带前缀归一到同一文件');
+  assert.ok(existsSync(join(dir1, `${uuid}.jsonl`)), '文件落在配置根内');
+});
+
+// ── 跨代唯一存储租约（design §5.1.1/§8.3）────────────────────────────────────
+
+test('跨代存储租约：同域全代次同一实例（窗口／写队列不按代次复制）；跨域同根不开第二写者', async (t) => {
+  const dir = makeDir(t);
+  const registry = processRegistry();
+  const domain = createDomain({ registry, hostRoot: { traceLeaseHost: 1 }, serviceKey: {}, hasApprovalService: false });
+  const gen1 = domain.mount({});
+  const acquired1 = domain.acquireTraceStore({
+    root: dir,
+    factory: () => createTraceStore({ dir, capture: 'summary' }),
+  });
+  assert.equal(acquired1.ok, true);
+  assert.equal(await acquired1.store.record(makeEntry({ approvalId: 'a1' })), true);
+  await acquired1.store.flush();
+  // 重建后的第二代次：取得同一实例，不复制窗口／写队列，也不再新建写者。
+  gen1.retire();
+  domain.mount({});
+  const acquired2 = domain.acquireTraceStore({
+    root: dir,
+    factory: () => {
+      throw new Error('同域不得新建第二写者');
+    },
+  });
+  assert.equal(acquired2.ok, true);
+  assert.equal(acquired2.store, acquired1.store);
+  assert.equal(acquired2.store.list('s1').length, 1, '第一代的写入对第二代可见（同一实例同一窗口）');
+  // 另一审批域指向同一存储根：storage-owner-conflict——不打开写者、不混读旧域记录、不伪称已保存。
+  const other = createDomain({ registry, hostRoot: { traceLeaseHost: 2 }, serviceKey: {}, hasApprovalService: false });
+  const conflicted = other.acquireTraceStore({ root: dir, factory: () => createTraceStore({ dir }) });
+  assert.equal(conflicted.ok, false);
+  assert.equal(conflicted.reason, 'storage-owner-conflict');
+  assert.equal(await conflicted.store.record(makeEntry({ approvalId: 'a2' })), false, '降级替身不落盘');
+  assert.deepEqual(conflicted.store.list('s1'), [], '不混读旧域记录');
+  assert.equal(readLines(join(dir, 's1.jsonl')).length, 1, '磁盘上仍只有第一域的写入');
+  // 真实停止收尾：安全 flush 后注销存储根登记，重新可用。
+  await domain.stop('disabled');
+  assert.equal(registry.byStorageRoot.has(dir), false, '清理完成才删除存储登记');
+  const reacquired = other.acquireTraceStore({ root: dir, factory: () => createTraceStore({ dir }) });
+  assert.equal(reacquired.ok, true, '旧所有者退净后同一存储根可被新域接管');
+  await other.stop('disabled');
+});
+
+// ── 跨代脱敏读取器换发（design §8.3「记录出口按消费时点生效清单脱敏」）────────────
+
+/**
+ * 组装 provider 直测的配置替身：`capture=full` 让详情字段必经脱敏读取器。
+ * @param {readonly string[]} redactPatterns - 生效脱敏清单（正则源串）。
+ * @returns {object} current() 返回的生效配置形状。
+ */
+function traceConfigWith(redactPatterns) {
+  return {
+    ui: { trace: { capture: 'full', maxRecords: 50, maxBytes: 4096 } },
+    context: { redactPatterns },
+    reviewer: { toolTimeoutMs: 5000 },
+  };
+}
+
+/**
+ * 覆写 process.env.DSH_HOME 指向测试临时目录（provider 的存储根经 reviewsDir() 现读该值），
+ * 用例结束恢复原值。
+ * @param {object} t - `node:test` 上下文。
+ * @param {string} dir - 临时目录。
+ * @returns {void}
+ */
+function useTempDshHome(t, dir) {
+  const previous = process.env.DSH_HOME;
+  process.env.DSH_HOME = dir;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previous;
+  });
+}
+
+test('跨代脱敏读取器：新代经复用重配按新代清单脱敏；旧代迟到的签名变更不覆盖；复用不新建、不双写、不丢记录', async (t) => {
+  const plugin = await loadPlugin();
+  if (plugin === undefined) {
+    t.skip('宿主包不可解析（离线环境）');
+    return;
+  }
+  const dir = makeDir(t);
+  useTempDshHome(t, dir);
+  const registry = processRegistry();
+  const domain = createDomain({ registry, hostRoot: { traceLeaseHost: 3 }, serviceKey: {}, hasApprovalService: false });
+  const sink = makeSink();
+  const audit = (fields) => sink.onDegrade(fields);
+  // 两代不同清单：第一代只遮 APPLE、第二代只遮 BANANA——记录导出按哪代清单可辨。
+  const cfgApple = traceConfigWith(['APPLE']);
+  const cfgBanana = traceConfigWith(['BANANA']);
+  let cfg1 = cfgApple;
+
+  // 第一代：创建共享实例并按第一代清单脱敏落盘。
+  const gen1 = domain.mount({ readConfig: () => cfg1 });
+  assert.equal(gen1.ok, true);
+  assert.equal(gen1.commit().ok, true);
+  const provider1 = plugin.createTraceStoreProvider(domain, gen1, () => cfg1, audit);
+  const store1 = provider1();
+  await store1.record(makeEntry({
+    approvalId: 'a1',
+    prompt: 'p1 APPLE BANANA',
+    input: undefined,
+    reasoning: undefined,
+    output: undefined,
+  }));
+  await store1.flush();
+
+  // 第二代（复用分支）：同一实例，重配换发第二代读取器；第一代记录仍在窗口。
+  gen1.retire();
+  const gen2 = domain.mount({ readConfig: () => cfgBanana });
+  assert.equal(gen2.ok, true);
+  assert.equal(gen2.commit().ok, true);
+  const provider2 = plugin.createTraceStoreProvider(domain, gen2, () => cfgBanana, audit);
+  const store2 = provider2();
+  assert.equal(store2, store1, '跨代复用不新建 store（同一实例）');
+  await store2.record(makeEntry({
+    approvalId: 'a2',
+    prompt: 'p2 APPLE BANANA',
+    input: undefined,
+    reasoning: undefined,
+    output: undefined,
+  }));
+  await store2.flush();
+  const rows = store2.list('s1');
+  assert.equal(rows.length, 2, '复用不丢记录：两代写入都在窗口');
+  assert.equal(rows[0].prompt, 'p1 [redacted] BANANA', '第一代记录按第一代清单');
+  assert.equal(rows[1].prompt, 'p2 APPLE [redacted]', '新代记录按新代清单（复用重配换发生效）');
+
+  // 旧代 provider 迟到的签名变更（maxRecords 变化）：isCurrent 守卫拦下重配，
+  // 不以旧代读取器覆盖新代——后续写入仍按新代清单脱敏。
+  cfg1 = { ...cfgApple, ui: { trace: { capture: 'full', maxRecords: 60, maxBytes: 4096 } } };
+  const lateStore = provider1();
+  assert.equal(lateStore, store1, '旧代 provider 取同一实例（不新建）');
+  await lateStore.record(makeEntry({
+    approvalId: 'a3',
+    prompt: 'p3 APPLE BANANA',
+    input: undefined,
+    reasoning: undefined,
+    output: undefined,
+  }));
+  await lateStore.flush();
+  const rowsLate = lateStore.list('s1');
+  assert.equal(rowsLate.length, 3, '三代记录连续累加');
+  assert.equal(
+    rowsLate[2].prompt,
+    'p3 APPLE [redacted]',
+    '旧代迟到不覆盖新代清单（守卫生效时仍按新代脱敏；若按旧代则为 p3 [redacted] BANANA）',
+  );
+  assert.equal(
+    readLines(join(dir, 'approve-for-me', 'reviews', 's1.jsonl')).length,
+    3,
+    '磁盘三行＝三次追加，复用不双写',
+  );
+  await domain.stop('disabled');
+});
+
+test('旧代 provider 首调迟到（复用分支 isCurrent 守卫）：实例已属新代时不以旧代读取器覆盖', async (t) => {
+  const plugin = await loadPlugin();
+  if (plugin === undefined) {
+    t.skip('宿主包不可解析（离线环境）');
+    return;
+  }
+  const dir = makeDir(t);
+  useTempDshHome(t, dir);
+  const registry = processRegistry();
+  const domain = createDomain({ registry, hostRoot: { traceLeaseHost: 4 }, serviceKey: {}, hasApprovalService: false });
+  const sink = makeSink();
+  const audit = (fields) => sink.onDegrade(fields);
+  const cfgOld = traceConfigWith(['APPLE']);
+  const cfgNew = traceConfigWith(['BANANA']);
+
+  // 旧代挂载后从未取过实例即退役；新代先创建共享实例，旧代 provider 此后才首调——
+  // 复用分支的重配同样被 isCurrent 守卫拦下。
+  const genOld = domain.mount({ readConfig: () => cfgOld });
+  assert.equal(genOld.ok, true);
+  const providerOld = plugin.createTraceStoreProvider(domain, genOld, () => cfgOld, audit);
+  genOld.retire();
+  const genNew = domain.mount({ readConfig: () => cfgNew });
+  assert.equal(genNew.ok, true);
+  assert.equal(genNew.commit().ok, true);
+  const providerNew = plugin.createTraceStoreProvider(domain, genNew, () => cfgNew, audit);
+  const storeNew = providerNew();
+  const storeOldLate = providerOld();
+  assert.equal(storeOldLate, storeNew, '旧代首调取得复用实例（不新建）');
+  await storeOldLate.record(makeEntry({
+    approvalId: 'a1',
+    prompt: 'w APPLE BANANA',
+    input: undefined,
+    reasoning: undefined,
+    output: undefined,
+  }));
+  await storeOldLate.flush();
+  const [row] = storeNew.list('s1');
+  assert.equal(
+    row.prompt,
+    'w APPLE [redacted]',
+    '旧代首调不覆盖新代清单（守卫生效时按新代脱敏；若按旧代则为 w [redacted] BANANA）',
+  );
+  await domain.stop('disabled');
+});
+
+test('跨代脱敏读取器经协调域消费：新代挂载未激活时，旧代迟到写入按新代清单脱敏', async (t) => {
+  const plugin = await loadPlugin();
+  if (plugin === undefined) {
+    t.skip('宿主包不可解析（离线环境）');
+    return;
+  }
+  const dir = makeDir(t);
+  useTempDshHome(t, dir);
+  const registry = processRegistry();
+  const domain = createDomain({ registry, hostRoot: { traceLeaseHost: 5 }, serviceKey: {}, hasApprovalService: false });
+  const sink = makeSink();
+  const audit = (fields) => sink.onDegrade(fields);
+  const cfgOld = traceConfigWith(['APPLE']);
+  const cfgNew = traceConfigWith(['BANANA']);
+
+  // 第一代创建共享实例（清单 APPLE）后退役；第二代挂载 commit（成为当前所有者、经域登记
+  // 新清单读取器）但其 provider 从未调用——惰性首调未发生。旧代在飞请求的迟到落盘经域按
+  // 当前所有者清单脱敏，不按实例创建时残留的旧代清单（核心形态）。
+  const genOld = domain.mount({ readConfig: () => cfgOld });
+  assert.equal(genOld.ok, true);
+  assert.equal(genOld.commit().ok, true);
+  const providerOld = plugin.createTraceStoreProvider(domain, genOld, () => cfgOld, audit);
+  const store = providerOld();
+  genOld.retire();
+  const genNew = domain.mount({ readConfig: () => cfgNew });
+  assert.equal(genNew.ok, true);
+  assert.equal(genNew.commit().ok, true);
+  plugin.createTraceStoreProvider(domain, genNew, () => cfgNew, audit); // 创建但不调用，保持未激活
+  await store.record(makeEntry({
+    approvalId: 'a1',
+    prompt: 'late APPLE BANANA',
+    input: undefined,
+    reasoning: undefined,
+    output: undefined,
+  }));
+  await store.flush();
+  const [row] = store.list('s1');
+  assert.equal(
+    row.prompt,
+    'late APPLE [redacted]',
+    '新代未激活时旧代迟到写入按新代清单（修复前按实例创建时旧代清单则为 late [redacted] BANANA）',
+  );
+  await domain.stop('disabled');
+});
+
+test('跨代脱敏读取器经协调域消费：旧代读取器抛错不回退固定默认清单；当前所有者读取器抛错才按默认占位', async (t) => {
+  const plugin = await loadPlugin();
+  if (plugin === undefined) {
+    t.skip('宿主包不可解析（离线环境）');
+    return;
+  }
+  const dir = makeDir(t);
+  useTempDshHome(t, dir);
+  const registry = processRegistry();
+  const domain = createDomain({ registry, hostRoot: { traceLeaseHost: 6 }, serviceKey: {}, hasApprovalService: false });
+  const sink = makeSink();
+  const audit = (fields) => sink.onDegrade(fields);
+  const cfgNew = traceConfigWith(['BANANA']);
+
+  // 场景一：第一代（当前所有者）的 readConfig 抛错——域读取器整体不可用，按固定默认清单
+  // 占位（password 模式命中），这是唯一保留的默认回退形态。provider 的 current 参数只供
+  // 签名读取（capture 档），与域清单读取分离。
+  const cfgFull = traceConfigWith(['APPLE']);
+  const genBroken = domain.mount({
+    readConfig: () => { throw new Error('ctx torn down'); },
+  });
+  assert.equal(genBroken.ok, true);
+  assert.equal(genBroken.commit().ok, true);
+  const providerBroken = plugin.createTraceStoreProvider(domain, genBroken, () => cfgFull, audit);
+  const store = providerBroken();
+  await store.record(makeEntry({
+    approvalId: 'a1',
+    prompt: 'password=Keep APPLE',
+    input: undefined,
+    reasoning: undefined,
+    output: undefined,
+  }));
+  await store.flush();
+  const [rowOne] = store.list('s1');
+  assert.equal(
+    rowOne.prompt,
+    '[redacted] APPLE',
+    '当前所有者读取器抛错＝域读取器整体不可用，按默认清单占位（password 模式连键遮蔽）',
+  );
+
+  // 场景二：换所有者后清单恢复按新所有者读取（旧代读取器抛错与否不再影响消费面）。
+  genBroken.retire();
+  const genNew = domain.mount({ readConfig: () => cfgNew });
+  assert.equal(genNew.ok, true);
+  assert.equal(genNew.commit().ok, true);
+  await store.record(makeEntry({
+    approvalId: 'a2',
+    prompt: 'password=Keep BANANA',
+    input: undefined,
+    reasoning: undefined,
+    output: undefined,
+  }));
+  await store.flush();
+  const rows = store.list('s1');
+  assert.equal(
+    rows[1].prompt,
+    'password=Keep [redacted]',
+    '新所有者在场后按其清单脱敏（默认清单的 password 模式不再介入）',
+  );
+  await domain.stop('disabled');
+});
+

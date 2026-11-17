@@ -1,5 +1,5 @@
 /**
- * 一次性取证脚本：全量扫会话日志，抽出所有「进程创建被拒」的现场
+ * 一次性取证脚本：全量扫会话目录（每会话读当前代日志——最高 vN，宿主重放的视图），抽出所有「进程创建被拒」的现场
  * （PowerShell 的 `Program 'x' failed to run: Access is denied`），
  * 并附上该会话的沙箱模式、权限预设、以及该调用前后是否发生过审批。
  *
@@ -8,7 +8,7 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { readSessionLog } from './session-log.mjs';
+import { currentSessionLog, readSessionLog } from './session-log.mjs';
 
 const maxIndex = process.argv.indexOf('--max');
 const max = maxIndex >= 0 ? Number(process.argv[maxIndex + 1]) : 40;
@@ -22,11 +22,9 @@ for (const ws of readdirSync(root)) {
   for (const session of readdirSync(wsDir)) {
     const dir = join(wsDir, session);
     if (!statSync(dir).isDirectory()) continue;
-    const files = readdirSync(dir).filter(
-      (name) => name === 'session.jsonl.zstd' || /^session\.v\d+\.jsonl\.zstd$/u.test(name),
-    );
-    if (files.length === 0) continue;
-    const file = join(dir, files[0]);
+    const current = currentSessionLog(dir);
+    if (current === undefined) continue;
+    const file = current.file;
     let text;
     try {
       text = readSessionLog(file);

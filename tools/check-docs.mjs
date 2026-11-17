@@ -29,7 +29,7 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 // ── 公共文档枚举 ────────────────────────────────────────────────────────────
 
 /** 根级公开文档白名单：只认已知公开首页/参与指南/变更记录，不枚举未知用户文件。 */
-const ROOT_PUBLIC_DOCS = ['README.md', 'README.en.md', 'CONTRIBUTING.md', 'CHANGELOG.md'];
+const ROOT_PUBLIC_DOCS = ['README.md', 'README.en.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'CHANGELOG.en.md'];
 /** 目录级排除：内部区、依赖区与工具测试区；LICENSES 是法律文本整族豁免。docs 内只认 .md。 */
 const DIR_SKIP = new Set(['.git', '.local', 'node_modules', 'scratch', 'test', 'tools', '.github', 'LICENSES']);
 
@@ -60,9 +60,11 @@ export function collectPublicDocs(root) {
 
 // ── 链接抽取与核验 ──────────────────────────────────────────────────────────
 
-/** 去掉围栏代码块与行内代码，避免示例代码里的链接/标题形态被当成真链接/真标题。 */
+/** 去掉围栏代码块与行内代码，避免示例代码里的链接/标题形态被当成真链接/真标题。
+ *  围栏替换为等量换行占位（行内代码不跨行、直接移除），使后续报出的行号与源文件真实行对齐。 */
 export function stripCode(text) {
-  return text.replace(/```[\s\S]*?```/g, '').replace(/~~~[\s\S]*?~~~/g, '').replace(/`[^`\n]*`/g, '');
+  const blankFence = (match) => '\n'.repeat((match.match(/\n/g) ?? []).length);
+  return text.replace(/```[\s\S]*?```/g, blankFence).replace(/~~~[\s\S]*?~~~/g, blankFence).replace(/`[^`\n]*`/g, '');
 }
 
 /** GFM 标题 slug：小写 → 去非字母数字（unicode）与连字符外字符 → 空格转连字符。保留 CJK。 */export function headingSlug(text) {
@@ -191,8 +193,10 @@ export function checkDocLinks(root, docs) {
 
 // ── 配置事实（真实 schema 树派生，不建第二份表） ────────────────────────────
 
-/** 设置页专用控件（client.js FIELDS 之外的独立渲染控件，见 FIELDS 头注）。 */
-export const DEDICATED_CONTROLS = ['trigger.presets', 'reviewer.model', 'reviewer.parentModelRules'];
+/** 设置页专用控件（client.js FIELDS 之外的独立渲染控件，见 FIELDS 头注）。
+ *  `evidence.local.extraDirectoriesByWorkspace` 的行表（extraDirsRow）同为专用控件：
+ *  页面真实渲染并经保存写库（EXTRA_DIRS_PATH），不得按「无控件」报 B 档。 */
+export const DEDICATED_CONTROLS = ['trigger.presets', 'reviewer.model', 'reviewer.parentModelRules', 'concurrency.models', 'evidence.local.extraDirectoriesByWorkspace'];
 
 /**
  * 兼容映射行：`reviewer.byParentModel` 在设置页映射控件内确可编辑（client 保存写旧字典）；
@@ -609,7 +613,7 @@ export function checkVersionIdentity(root, opts = {}) {
   if (!line.ok) return [{ file: 'package.json', line: 0, problem: line.error }];
   // ① 兼容线身份：后缀 t 合法 ⟺ t = "<线>-rc"（发布形态）或 t ∈ 准入集合（过渡形态）。
   const releaseIdentity = `${line.line}-rc`;
-  const versionMatch = /^(\d+\.\d+\.\d+)\+dsh\.(.+)$/.exec(pkg.version);
+  const versionMatch = /^(\d+\.\d+\.\d+(?:-alpha\.[1-9]\d*)?)\+dsh\.(.+)$/.exec(pkg.version);
   if (!versionMatch) {
     return [{ file: 'package.json', line: 0, problem: `version 缺少 +dsh.<兼容线标识> 后缀：${pkg.version}` }];
   }
@@ -661,7 +665,7 @@ export function checkVersionIdentity(root, opts = {}) {
   }
   for (const doc of collectPublicDocs(root)) {
     const rel = path.relative(root, doc).replaceAll('\\', '/');
-    if (rel === 'CHANGELOG.md') continue;
+    if (rel === 'CHANGELOG.md' || rel === 'CHANGELOG.en.md') continue;
     // 当前身份常用行内代码；只去围栏示例，保留代码字面量中的版本。
     const rawText = readFileSync(doc, 'utf8').replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/gu, '').replace(/`/gu, '');
     // 配套的宿主—adapt分支对应关系是维护信息，不是当前安装身份声明；分支侧只保留三段版本。
@@ -695,6 +699,7 @@ export const PACKAGE_REQUIRED = [
   'README.en.md',
   'CONTRIBUTING.md',
   'CHANGELOG.md',
+  'CHANGELOG.en.md',
   'LICENSE',
   'NOTICE',
   'LICENSES/',
@@ -704,6 +709,7 @@ export const PACKAGE_REQUIRED = [
   'docs/verification.md',
   'docs/requirements.md',
   'docs/design.md',
+  'docs/issues.md',
 ];
 /** 包内不得出现的内部目录。 */
 const PACKAGE_FORBIDDEN_DIRS = ['node_modules', '.local', 'test', 'tools', '.github', 'scratch'];

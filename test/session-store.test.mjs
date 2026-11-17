@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -44,6 +44,7 @@ test('文件不存在时按空表处理，首次写入懒创建（含父目录�
 
   assert.equal(store.read('session-a'), undefined);
   assert.deepEqual(store.all(), {});
+  assert.equal(store.corrupt(), false, '文件不存在不算损坏（全新安装不得误现损坏警示）');
 
   assert.equal(store.write('session-a', 'zai/glm-5.3', 'high'), true);
   assert.deepEqual(store.read('session-a'), { model: 'zai/glm-5.3', effort: 'high' });
@@ -166,7 +167,8 @@ test('文件路径不可用时读返回 undefined、写返回 false，且不抛�
   assert.equal(broken.read('s'), undefined);
   assert.deepEqual(broken.all(), {});
   assert.equal(broken.write('s', 'p/m1'), false);
-  assert.equal(broken.clear('s'), true);
+  // 读失败未恢复时 clear 保守拒绝（file 是目录抛 EISDIR，归读失败，不洗白缓存）。
+  assert.equal(broken.clear('s'), false);
 
   const missing = createSessionStore({});
   assert.equal(missing.read('s'), undefined);
@@ -215,4 +217,324 @@ test('写入参数不合法时返回 false，不落盘', (t) => {
   assert.equal(store.write('s', '   '), false);
   assert.deepEqual(store.all(), {});
   assert.equal(store.write('s', null), true);
+});
+
+test('读失败不当作空表底本：恢复后 1 秒缓存内写入保留原有条目', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const backup = `${file}.bak`;
+  const clock = makeClock();
+  const store = createSessionStore({ file, now: clock.now });
+
+  writeTable(file, {
+    A: { model: 'p/a', effort: '', updatedAt: 1 },
+    B: { model: 'p/b', effort: '', updatedAt: 2 },
+  });
+  renameSync(file, backup);
+  mkdirSync(file); // 目录占位：读抛 EISDIR（非 ENOENT），即父级反例形态。
+  assert.equal(store.read('A'), undefined); // 读失败按空表呈现（读路径语义不变），但打上不可读标记。
+  rmTree(file);
+  renameSync(backup, file);
+  clock.advance(500); // 仍在 1 秒读缓存窗口内。
+  assert.equal(store.write('C', 'p/c'), true);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, 'utf8')).entries).sort(), ['A', 'B', 'C']);
+});
+
+test('读失败未恢复时写入保守拒绝：返回 false 且原文件字节不动', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const backup = `${file}.bak`;
+  const store = createSessionStore({ file });
+
+  writeTable(file, { A: { model: 'p/a', effort: '', updatedAt: 1 } });
+  renameSync(file, backup);
+  mkdirSync(file);
+  const before = readFileSync(backup, 'utf8');
+  assert.equal(store.write('C', 'p/c'), false);
+  assert.equal(store.write('D', 'p/d'), false); // 持续失败：每次写各重读一次，均拒绝且不刷节流。
+  rmTree(file);
+  renameSync(backup, file);
+  assert.equal(readFileSync(file, 'utf8'), before); // 原文件逐字节未动。
+});
+
+test('读失败窗口内 clear 拒绝且不洗白缓存', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const backup = `${file}.bak`;
+  const clock = makeClock();
+  const store = createSessionStore({ file, now: clock.now });
+
+  writeTable(file, {
+    A: { model: 'p/a', effort: '', updatedAt: 1 },
+    B: { model: 'p/b', effort: '', updatedAt: 2 },
+  });
+  renameSync(file, backup);
+  mkdirSync(file);
+  assert.equal(store.read('A'), undefined);
+  assert.equal(store.clear('A'), false); // 保守拒绝：不把失败缓存洗白成干净空表。
+  rmTree(file);
+  renameSync(backup, file);
+  clock.advance(READ_TTL_MS);
+  assert.deepEqual(store.read('A'), { model: 'p/a', effort: '' }); // 恢复后仍读得到原表。
+  assert.equal(store.write('C', 'p/c'), true);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, 'utf8')).entries).sort(), ['A', 'B', 'C']);
+});
+
+test('普通新增对照：既有表上写入新键不丢旧键', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const store = createSessionStore({ file });
+
+  writeTable(file, {
+    A: { model: 'p/a', effort: '', updatedAt: 1 },
+    B: { model: 'p/b', effort: '', updatedAt: 2 },
+  });
+  assert.equal(store.write('C', 'p/c'), true);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, 'utf8')).entries).sort(), ['A', 'B', 'C']);
+});
+
+test('解析失败仍按空表（与读失败区分）：损坏文件上写入即备份重建（requirements §5.1）', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const store = createSessionStore({ file });
+
+  writeFileSync(file, '{ not json', 'utf8');
+  assert.equal(store.write('C', 'p/c'), true); // 解析失败＝既有口径的空表底本，写入前先备份再重建。
+  const disk = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(Object.keys(disk.entries), ['C']);
+  const backups = readdirSync(join(dir, 'session-models-backups'));
+  assert.equal(backups.length, 1, '损坏的原文件留下一份备份');
+  assert.equal(store.lastBackupFile(), backups[0]);
+});
+
+test('损坏判定与标记：语法错/根非对象/version≠1/entries 非对象/空文件/BOM 标损坏，个别坏条目只跳过', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const store = createSessionStore({ file });
+  const cases = [
+    '{ not json',
+    '[]',
+    '{"version":2,"entries":{}}',
+    '{"entries":[]}',
+    '{"version":1}',
+    '',
+    '\uFEFF{"version":1,"entries":{}}',
+  ];
+  for (const [index, text] of cases.entries()) {
+    writeFileSync(file, text, 'utf8');
+    assert.equal(store.read('a'), undefined, `形态 ${index} 读按空表`);
+    assert.equal(store.corrupt(), true, `形态 ${index}（${JSON.stringify(text.slice(0, 20))}）必须标记损坏`);
+  }
+  // 个别坏条目不牵连整体：表仍算健康，合法条目照常读（新实例避开上一形态的读缓存）。
+  writeTable(file, { good: { model: 'p/g', effort: '', updatedAt: 1 }, bad: { nope: 1 } });
+  const fresh = createSessionStore({ file });
+  assert.equal(fresh.corrupt(), false);
+  assert.deepEqual(fresh.read('good'), { model: 'p/g', effort: '' });
+});
+
+test('损坏保存＝先逐字节备份原文件再空表重建：备份字节一致、标记立即清除', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const clock = makeClock(5_000_000);
+  const store = createSessionStore({ file, now: clock.now });
+  const bytes = Buffer.from('\uFEFF{"version":1,"entries":{"a":{"mo', 'utf8');
+
+  writeFileSync(file, bytes);
+  assert.equal(store.corrupt(), true, '读取时标记损坏');
+  assert.equal(store.write('session-b', 'p/b', 'low'), true);
+  // 重建后的新表只有本次写入的条目；不声称恢复旧值。
+  const disk = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(Object.keys(disk.entries), ['b']);
+  assert.equal(store.corrupt(), false, '成功写入后损坏标记立即清除');
+  const backup = join(dir, 'session-models-backups', store.lastBackupFile());
+  assert.ok(/^session-models\.corrupt-\d{8}T\d{9}(-\d{2})?\.json$/u.test(store.lastBackupFile()), '备份命名含本地毫秒时间戳');
+  assert.ok(readFileSync(backup).equals(bytes), '备份逐字节等于原文件');
+  assert.equal(store.lastWriteIssue(), undefined, '成功路径无拒写原因');
+});
+
+test('保存时字节复检：外部已修复则按修复后的表续写不备份；复检时文件已不存在则直接空表', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const clock = makeClock(5_000_000);
+  const store = createSessionStore({ file, now: clock.now });
+
+  writeFileSync(file, 'totally broken', 'utf8');
+  assert.equal(store.corrupt(), true);
+  // 标记与保存之间外部把文件修复为合法表：不备份，旧条目保留并续写新键。
+  writeTable(file, { A: { model: 'p/a', effort: '', updatedAt: 1 } });
+  assert.equal(store.write('B', 'p/b'), true);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, 'utf8')).entries).sort(), ['A', 'B']);
+  assert.equal(store.lastBackupFile(), undefined, '外部已修复时不产生备份');
+  assert.equal(existsSync(join(dir, 'session-models-backups')), false);
+
+  // 复检时文件已被外部删除：不存在不算损坏，直接以空表落盘。
+  writeFileSync(file, 'broken again', 'utf8');
+  clock.advance(READ_TTL_MS);
+  assert.equal(store.corrupt(), true);
+  rmSync(file);
+  assert.equal(store.write('C', 'p/c'), true);
+  assert.equal(store.lastBackupFile(), undefined, '文件不存在时无可备份字节');
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, 'utf8')).entries), ['C']);
+});
+
+test('同毫秒备份冲突追加两位零填充序号（跨实例同毫秒）', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const clock = makeClock(5_000_000);
+  const first = createSessionStore({ file, now: clock.now });
+  const second = createSessionStore({ file, now: clock.now });
+
+  writeFileSync(file, 'broken 1', 'utf8');
+  assert.equal(first.write('a', 'p/a'), true);
+  writeFileSync(file, 'broken 2', 'utf8');
+  assert.equal(second.write('b', 'p/b'), true);
+  const backups = readdirSync(join(dir, 'session-models-backups')).sort();
+  assert.equal(backups.length, 2);
+  assert.match(backups[0], /-\d{2}\.json$/u, '备份名恒带两位零填充序号');
+  assert.match(backups[1], /-\d{2}\.json$/u, '第二份同毫秒备份序号递增');
+  assert.ok(backups[0] < backups[1], '同一毫秒内字典序＝创建序（保留清点删最旧不删错）');
+});
+
+test('备份保留清点：按文件名删最旧保留 3 份，崩溃残留 .tmp 回收，删除失败经 onIssue 留痕不阻断', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const backupDir = join(dir, 'session-models-backups');
+  const issues = [];
+  const clock = makeClock(Date.UTC(2025, 0, 5));
+  const store = createSessionStore({ file, now: clock.now, onIssue: (issue) => issues.push(issue) });
+
+  // 预置 4 份备份：最旧的一份做成目录（删除必然失败）＋一个崩溃残留的临时文件。
+  mkdirSync(backupDir, { recursive: true });
+  const names = ['20240101T000000000', '20240102T000000000', '20240103T000000000', '20240104T000000000']
+    .map((stamp) => `session-models.corrupt-${stamp}.json`);
+  mkdirSync(join(backupDir, names[0]));
+  for (const name of names.slice(1)) writeFileSync(join(backupDir, name), 'old');
+  writeFileSync(join(backupDir, `${names[3]}.tmp`), 'crash leftover');
+
+  writeFileSync(file, 'broken', 'utf8');
+  assert.equal(store.write('a', 'p/a'), true);
+  const kept = readdirSync(backupDir).sort();
+  // 5 份候选（4 份预置＋本次新增）：保留最新 3 份，20240102（文件）删除成功、20240101（目录）
+  // 删除失败留在原地，临时残留被回收。
+  assert.deepEqual(kept, [names[0], names[2], names[3], store.lastBackupFile()].sort(), '保留最近 3 份＋删除失败的目录仍在');
+  assert.equal(kept.includes(`${names[3]}.tmp`), false, '崩溃残留的备份临时文件一并回收');
+  assert.equal(kept.includes(names[1]), false, '最旧的普通备份被删');
+  assert.equal(issues.length, 1, '删除失败只留痕一次');
+  assert.equal(issues[0].event, 'backup-retention-delete-failed');
+  assert.equal(issues[0].file, names[0]);
+  assert.match(store.lastBackupFile(), /^session-models\.corrupt-2025/u, '清点失败不阻断本次保存');
+});
+
+test('备份失败拒写：备份目录被文件占位时保留原文件原字节，lastWriteIssue 记 backup-failed', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const bytes = Buffer.from('{"version":1, broken', 'utf8');
+  const store = createSessionStore({ file });
+  writeFileSync(file, bytes);
+  writeFileSync(join(dir, 'session-models-backups'), 'occupied', 'utf8');
+
+  assert.equal(store.write('a', 'p/a'), false, '备份失败必须拒绝写入');
+  const issue = store.lastWriteIssue();
+  assert.equal(issue.issue, 'backup-failed');
+  assert.match(issue.error, /备份目录不可创建/u);
+  assert.ok(readFileSync(file).equals(bytes), '原文件字节原样保留');
+  assert.equal(store.corrupt(), true, '损坏标记保持，不因拒写洗白');
+  assert.equal(store.lastBackupFile(), undefined);
+});
+
+test('clear 在损坏文件上仍落盘空表恢复文件健康（条目是否曾存在已不可考）', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const store = createSessionStore({ file });
+
+  writeFileSync(file, 'broken beyond repair', 'utf8');
+  assert.equal(store.corrupt(), true);
+  assert.equal(store.clear('whoever'), true);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).entries, {}, '空表落盘，文件恢复健康');
+  assert.equal(store.corrupt(), false);
+  assert.match(store.lastBackupFile(), /^session-models\.corrupt-/u, '清除前同样先备份');
+});
+
+test('保存前核实回归：读缓存窗口内的外部损坏不被健康缓存掩盖——先备份损坏字节再空表重建', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const clock = makeClock(5_000_000);
+  const store = createSessionStore({ file, now: clock.now });
+
+  writeTable(file, { prior: { model: 'p/prior', effort: '', updatedAt: 1 } });
+  assert.deepEqual(store.read('prior'), { model: 'p/prior', effort: '' }, '健康读入缓存');
+  const corruptBytes = Buffer.from('BROKEN_AFTER_CACHED_READ', 'utf8');
+  writeFileSync(file, corruptBytes, 'utf8'); // 窗口内外部损坏（验收探针场景）。
+  clock.advance(1); // 仍在 READ_TTL_MS 内。
+  assert.equal(store.write('next', 'p/next'), true, '写入前按当前字节复检，不因缓存健康跳过');
+  const backup = join(dir, 'session-models-backups', store.lastBackupFile());
+  assert.ok(readFileSync(backup).equals(corruptBytes), '损坏原字节逐字节备份，不以健康缓存静默覆盖');
+  assert.deepEqual(
+    Object.keys(JSON.parse(readFileSync(file, 'utf8')).entries),
+    ['next'],
+    '重建后新表只含本次写入，缓存里的旧条目不当底本续写',
+  );
+  assert.equal(store.corrupt(), false, '重建后损坏标记清除');
+});
+
+test('保存前核实回归：clear 同样不吃读缓存——窗口内损坏先备份损坏字节再空表恢复', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const clock = makeClock(5_000_000);
+  const store = createSessionStore({ file, now: clock.now });
+
+  writeTable(file, { a: { model: 'p/a', effort: '', updatedAt: 1 } });
+  store.all(); // 健康读入缓存。
+  const corruptBytes = Buffer.from('{"version":1,"entries":{ broken', 'utf8');
+  writeFileSync(file, corruptBytes, 'utf8');
+  clock.advance(1);
+  assert.equal(store.clear('a'), true);
+  assert.ok(
+    readFileSync(join(dir, 'session-models-backups', store.lastBackupFile())).equals(corruptBytes),
+    '备份的是复检到的损坏字节',
+  );
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).entries, {});
+});
+
+test('保存前核实回归：窗口内外部换写另一张合法表——底本取当前磁盘表，不吃缓存', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const clock = makeClock(5_000_000);
+  const store = createSessionStore({ file, now: clock.now });
+
+  writeTable(file, { stale: { model: 'p/stale', effort: '', updatedAt: 1 } });
+  store.all(); // 健康读入缓存。
+  writeTable(file, { fresh: { model: 'p/fresh', effort: '', updatedAt: 2 } }); // 外部换写合法表。
+  clock.advance(1);
+  assert.equal(store.write('next', 'p/next'), true);
+  assert.deepEqual(
+    Object.keys(JSON.parse(readFileSync(file, 'utf8')).entries).sort(),
+    ['fresh', 'next'],
+    '续写以复检到的当前表为底本',
+  );
+  assert.equal(store.lastBackupFile(), undefined, '合法表不备份');
+  assert.equal(existsSync(join(dir, 'session-models-backups')), false);
+});
+
+test('备份序号单调回归：同一毫秒多轮损坏重建不复用被清点删掉的名字', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const clock = makeClock(6_000_000); // 冻结时钟：五轮损坏重建全部落在同一毫秒。
+  const store = createSessionStore({ file, now: clock.now });
+
+  for (let round = 0; round < 5; round += 1) {
+    writeFileSync(file, Buffer.from(`BROKEN_ROUND_${round}`, 'utf8')); // 外部损坏。
+    assert.equal(store.write(`k${round}`, 'p/m'), true, `第 ${round + 1} 轮保存成功`);
+  }
+  const backupDir = join(dir, 'session-models-backups');
+  const kept = readdirSync(backupDir).sort();
+  assert.deepEqual(
+    kept.map((name) => /-(\d{2})\.json$/u.exec(name)[1]),
+    ['02', '03', '04'],
+    '保留集＝该毫秒最新三份：序号单调不复用，清点删的才是真最旧（首轮 -00 起步，第 4/5 轮各删一份最旧）',
+  );
+  for (const name of kept) {
+    assert.ok(existsSync(join(backupDir, name)), `保留备份 ${name} 在盘`);
+  }
+  assert.ok(existsSync(join(backupDir, store.lastBackupFile())), 'lastBackupFile 指向在盘文件');
 });

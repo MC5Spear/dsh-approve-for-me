@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, copyFileSync, readdirSyn
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 import {
   collectPublicDocs,
   checkDocLinks,
@@ -20,7 +21,9 @@ import {
 import { DEFAULT_REDACT_PATTERNS } from '../lib/policy.js';
 import { createHash } from 'node:crypto';
 
-const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+// 标准 fileURLToPath 转换（不用 pathname：它保留 %20 等百分号编码，含空格/中文/井号的
+// 源码目录会解析成不存在的编码路径，测试在合法目录里失败）。
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpRoot = () => mkdtempSync(path.join(os.tmpdir(), 'dsafm-docs-test-'));
 
 /** 事实全部取真实实现：schema 树、读取路径边界集、client FIELDS＋专用控件＋兼容映射行、trace-store 常量。 */
@@ -29,13 +32,27 @@ const trace = traceStoreFacts();
 
 // ── 事实派生自检（断言真实实现的已知不变量，不是自证期望表） ─────────────────
 
-test('parseClientFields：client.js FIELDS 解析出 17 个真实字段路径（整串不拆字符）', () => {
+test('parseClientFields：client.js FIELDS 解析出 50 个真实字段路径（整串不拆字符）', () => {
   const clientSource = readFileSync(path.join(REPO_ROOT, 'client.js'), 'utf8');
   const paths = parseClientFields(clientSource);
-  assert.equal(paths.length, 17, `FIELDS 应解析 17 项，实际 ${paths.length}`);
+  assert.equal(paths.length, 50, `FIELDS 应解析 50 项，实际 ${paths.length}`);
   for (const p of paths) assert.match(p, /^[a-zA-Z.]+$/, `字段路径应是整串点路径：${p}`);
   assert.ok(paths.includes('trigger.unknown'));
   assert.ok(paths.includes('denyPatterns'));
+  assert.ok(paths.includes('concurrency.max'));
+  assert.ok(paths.includes('concurrency.queueCountsTowardReview'));
+  assert.ok(paths.includes('context.trustedMaxEntries'));
+  assert.ok(paths.includes('context.backfillMaxEntries'));
+  assert.ok(paths.includes('evidence.history.enabled'));
+  assert.ok(paths.includes('authorization.allowCrossTurn'));
+  // 预算/时限/采集新键（design §3.2/§3.6/§7.2）：页面控件字段全数入解析。
+  assert.ok(paths.includes('reviewer.toolTimeoutMs'));
+  assert.ok(paths.includes('reviewer.maxToolSteps'));
+  assert.ok(paths.includes('reviewer.interpreterHints'));
+  assert.ok(paths.includes('context.maxEntries'));
+  assert.ok(paths.includes('context.includeToolResults'));
+  assert.ok(paths.includes('evidence.maxModelCalls'));
+  assert.ok(paths.includes('evidence.maxCumulativeModelInputBytes'));
 });
 
 test('字段事实：schema 类型/默认值/范围档（T×5、N+S×3、温度区间）/生效档（A/B/C）/兼容映射行来自真实实现', () => {
@@ -45,12 +62,13 @@ test('字段事实：schema 类型/默认值/范围档（T×5、N+S×3、温度�
     assert.equal(facts.get(key).schemaType, 'number');
     assert.equal(facts.get(key).unit, 'ms');
   }
-  // 读取路径另限安全整数的三个字段：N+S 档（schema 仍自然数）。
-  for (const key of ['reviewer.maxTokens', 'reviewer.maxToolSteps', 'ui.injectMaxBytes']) {
+  // 读取路径另限安全整数的字段（schema 仍自然数）：N+S 档——maxTokens/maxToolSteps/injectMaxBytes
+  // 加上下文采集三键（上下文四键进设置页后同批 volatile＋NAT 复查，design §3.2/§7.2）。
+  for (const key of ['reviewer.maxTokens', 'reviewer.maxToolSteps', 'ui.injectMaxBytes', 'context.maxTranscriptBytes', 'context.maxEntryBytes', 'context.maxEntries']) {
     assert.equal(facts.get(key).boundClass, 'N+S', `${key} 应为 N+S 档`);
   }
   // 无显式上界的自然数：N 档；温度是 0–2 有限小数（非自然数档）。
-  for (const key of ['context.maxEntries', 'ui.trace.maxRecords', 'breaker.windowSize']) {
+  for (const key of ['ui.trace.maxRecords', 'breaker.windowSize']) {
     assert.equal(facts.get(key).boundClass, 'N', `${key} 应为 N 档`);
   }
   assert.deepEqual(facts.get('reviewer.temperature').numericRange, [0, 2]);
@@ -73,10 +91,10 @@ test('字段事实：schema 类型/默认值/范围档（T×5、N+S×3、温度�
   assert.equal(facts.get('context.redactPatterns').default[0], DEFAULT_REDACT_PATTERNS[0]);
   // 生效档：A＝页面保存（volatile＋控件，含兼容映射行）；B＝宿主热更新且无控件；C＝重载。
   assert.equal(facts.get('mode').effective, 'A');
-  assert.equal(facts.get('reviewer.toolTimeoutMs').effective, 'B', 'volatile 但无页面控件应为 B');
+  assert.equal(facts.get('reviewer.toolTimeoutMs').effective, 'A', 'volatile 且有页面控件应为 A（§7.2 预算控件）');
   assert.equal(facts.get('reviewer.temperature').effective, 'B');
-  assert.equal(facts.get('context.maxTranscriptBytes').effective, 'C', '非 volatile 应为 C');
-  assert.equal(facts.get('context.maxTranscriptBytes').page, false);
+  assert.equal(facts.get('context.maxTranscriptBytes').effective, 'A', '上下文采集四键进设置页后为 A（§7.2）');
+  assert.equal(facts.get('context.maxTranscriptBytes').page, true);
   // 兼容映射行：byParentModel 在页面映射控件内可编辑（client 真实写路径），生效 A。
   assert.equal(facts.get('reviewer.byParentModel').page, true, '兼容映射行应视为页面可编辑');
   assert.equal(facts.get('reviewer.byParentModel').effective, 'A');
@@ -149,7 +167,10 @@ function buildReference(options = {}) {
     let cells = [
       `\`${fact.path}\``,
       typeCellOf(fact),
-      fact.path === 'context.redactPatterns' ? '六类默认规则' : `\`${fact.defaultJson}\``,
+      // 无默认值字段（如 reviewer.temperature 未指定＝undefined）：默认列裸写 undefined，
+      // 不加反引号——checker 对 undefined 事实要求 codeSpans(cell) 为空（JSON.stringify(undefined)
+      // 返回 undefined 值，反引号内 span 永不等于它）。
+      fact.path === 'context.redactPatterns' ? '六类默认规则' : fact.defaultJson === undefined ? 'undefined' : `\`${fact.defaultJson}\``,
       rangeCellOf(fact, options.style === 'code-enum' ? 'code' : 'plain'),
       fact.unit === 'ms' ? 'ms' : fact.unit === 'bytes' ? 'UTF-8 字节' : '—',
       '见正文',
@@ -237,7 +258,7 @@ test('反例：缺字段行 / 默认值错 / 类型词错（默认值保持正�
   expectIssue(withPair({ drop: 'context.maxEntries' }), '缺少字段 context.maxEntries');
   expectIssue(
     withPair({ mutate: (c, f) => (f.path === 'reviewer.timeoutMs' ? ((c[2] = '`"90000"`'), c) : c) }),
-    '默认值应为 90000',
+    '默认值应为 120000',
   );
   // 默认值正确但类型词错植：integer 字段写成 string。
   expectIssue(
@@ -248,8 +269,8 @@ test('反例：缺字段行 / 默认值错 / 类型词错（默认值保持正�
     withPair({ mutate: (c, f) => (f.path === 'enabled' ? ((c[1] = 'number'), c) : c) }),
     '类型列应为',
   );
-  // 默认值正确但生效档错植：C 档字段写成 A。
-  const effIssues = withPair({ mutate: (c, f) => (f.path === 'context.maxTranscriptBytes' ? ((c[7] = 'A'), c) : c) });
+  // 默认值正确但生效档错植：C 档字段（redactPatterns——普通配置，无控件非 volatile）写成 A。
+  const effIssues = withPair({ mutate: (c, f) => (f.path === 'context.redactPatterns' ? ((c[7] = 'A'), c) : c) });
   expectIssue(effIssues, '生效列记号应为 C');
   expectIssue(effIssues, '不应使用 A');
 });
@@ -393,6 +414,31 @@ test('链接反例：断链 / 本文锚点缺失 / 目标锚点缺失 / 逃出�
   }
 });
 
+test('链接反例：去围栏后报错行号不错位——对应源文件真实行', () => {
+  const root = tmpRoot();
+  try {
+    mkdirSync(path.join(root, 'docs'), { recursive: true });
+    // 前 6 行是围栏（含链接形态，不得抽出）；第 8 行才是真断链——报错行号不得因去围栏前移。
+    const lines = [
+      '# 文档',
+      '',
+      '```',
+      '[围栏里的链接](docs/missing-in-fence.md)',
+      '第二行示例',
+      '```',
+      '',
+      '- [断链](docs/missing-after-fence.md)',
+    ];
+    const doc = path.join(root, 'docs', 'lined.md');
+    writeFileSync(doc, `${lines.join('\n')}\n`, 'utf8');
+    const issues = checkDocLinks(root, [doc]);
+    assert.equal(issues.length, 1, '围栏内链接形态不抽出，围栏后断链恰报一条');
+    assert.equal(issues[0].line, 8, '断链行号＝源文件真实行（第 8 行），不因去围栏换行删除而前移');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // ── 版本身份互核 ─────────────────────────────────────────────────────────────
 
 const VERSION_PKG = {
@@ -451,6 +497,36 @@ test('版本身份：正例三处互核一致通过（lock engines 键序不同�
       },
     });
     assert.deepEqual(checkVersionIdentity(root), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('alpha预发布保留宿主构建标识且需要正整数序号', () => {
+  const root = tmpRoot();
+  try {
+    writeVersionFixture(root, { pkg: { ...VERSION_PKG_RELEASE, version: '0.2.3-alpha.1+dsh.0.2.1-rc' } });
+    assert.deepEqual(checkVersionIdentity(root), []);
+    writeVersionFixture(root, { pkg: { ...VERSION_PKG_RELEASE, version: '0.2.3-alpha.0+dsh.0.2.1-rc' } });
+    assert.notEqual(checkVersionIdentity(root).length, 0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('两语更新日志均检查链接，历史版本不误判为当前兼容声明', () => {
+  const root = tmpRoot();
+  try {
+    writeVersionFixture(root);
+    for (const name of ['CHANGELOG.md', 'CHANGELOG.en.md']) {
+      writeFileSync(path.join(root, name), '# Version history\n\nDSH `0.2.0-rc.2`; package `0.2.0+dsh.0.2.0-rc.2`.\n', 'utf8');
+    }
+    const docs = collectPublicDocs(root);
+    assert.ok(docs.includes(path.join(root, 'CHANGELOG.md')));
+    assert.ok(docs.includes(path.join(root, 'CHANGELOG.en.md')));
+    assert.deepEqual(checkVersionIdentity(root), []);
+    assert.deepEqual(checkDocLinks(root, docs), []);
+    writeFileSync(path.join(root, 'CHANGELOG.en.md'), '# Changelog\n\n[Missing](<missing-changelog-target.md>)\n', 'utf8');
+    const issues = checkDocLinks(root, collectPublicDocs(root));
+    assert.ok(issues.some((item) => item.file === 'CHANGELOG.en.md' && item.problem.includes('相对链接目标不存在')));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -516,7 +592,7 @@ function buildPackageFixture(repoRoot, { mutate } = {}) {
   for (const rel of ['README.md', 'README.en.md']) {
     writeFileSync(path.join(pkgDir, rel), `# x\n\n\`${repoPkg.version}\`；兼容线 \`${compatibilityIdentity}\`；宿主 \`${repoPkg.engines.dsh}\`。\n`, 'utf8');
   }
-  for (const rel of ['CONTRIBUTING.md', 'CHANGELOG.md', 'docs/documentation-principles.md', 'docs/verification.md', 'docs/requirements.md', 'docs/design.md']) {
+  for (const rel of ['CONTRIBUTING.md', 'CHANGELOG.md', 'CHANGELOG.en.md', 'docs/documentation-principles.md', 'docs/verification.md', 'docs/requirements.md', 'docs/design.md', 'docs/issues.md']) {
     writeFileSync(path.join(pkgDir, rel), `# ${rel}\n`, 'utf8');
   }
   // 真实用户资料随独立包副本验证，不能用空标题假充配置表正例。
@@ -536,6 +612,7 @@ test('包内容：正例通过；反例（缺文件/空 LICENSES/错宿主元数
   }
   const cases = [
     [(pkgDir) => rmSync(path.join(pkgDir, 'docs', 'verification.md')), '缺少必在场文件'],
+    [(pkgDir) => rmSync(path.join(pkgDir, 'CHANGELOG.en.md')), '缺少必在场文件'],
     [(pkgDir) => rmSync(path.join(pkgDir, 'LICENSES', 'Apache-2.0.txt')), '包内目录为空'],
     [(pkgDir, meta) => writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ ...meta, engines: { ...meta.engines, dsh: '0.2.1-rc.1' } }), 'utf8'), 'engines'],
     [(pkgDir) => writeFileSync(path.join(pkgDir, 'README.md'), `# x\n\n[断链](docs/missing.md)\n`, 'utf8'), '相对链接目标不存在'],

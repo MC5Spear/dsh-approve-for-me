@@ -6,8 +6,10 @@
  * `IconXxxOutline14`）在宿主里不存在；`jsx(undefined)` 触发 React #130
  * 「Element type is invalid」，槽条目**整条崩溃且页面静默空白**（宿主 renderer 的
  * 报错模板：`slot entry crashed in '<slotKey>'`），使用该基元的挂点因此完全不渲染
- * （primitives 只用于设置卡片 `plugins.bundle.config`；composer、审批卡片与记录
- * 视图不引 primitives，不受此影响）。
+ * （primitives 并非只用于设置卡片：设置卡片 `plugins.bundle.config` 用 `SettingsValueField`、
+ * `Tag` 与帮助图标 `IconInfoOutlineRegular`；composer 下拉引 `Menu`，其提示行与设置卡的全局
+ * 提示共用 `modelIssueLine`，渲染警告图标 `IconWarningOutlineRegular`。`Menu` 无尺寸变体命名，
+ * 不涉像素后缀崩溃面；审批卡片与记录视图不引任何 primitives，不受此影响）。
  *
  * 本测试把「我们引用的每个 primitives 名字都必须真的存在于宿主制品里」变成一条
  * **能失败**的断言：解析 `primitives.<Name>` → 在宿主包的实现与类型声明里逐个查名。
