@@ -130,10 +130,60 @@ test('边界歧义行的登记拒绝详情携带 redaction-ambiguous 记号（�
   assert.match(result.text, /redaction-ambiguous/u, '拒绝详情附歧义记号');
   assert.match(result.text, /re-reading cannot recover/u, '明示重取无效');
   assert.equal(/Continue history_read/u.test(result.text), false, '不回喂继续读取指引');
-  // 最终 JSON 通道同判据（checkFinal 两通道一致）。
-  const final = facade.checkFinal({ decision: 'allow', risk: 'low', riskDefaulted: false, jsonRows: [{ basis: 'trusted-original', refs: [{ ref: 'hr_amb', quote: '[redaction-unavailable:redaction-ambiguous]' }] }] });
+  // 最终 JSON 通道同判据（checkFinal 两通道一致）。jsonRows 为逐 ref 条目（非 basis 行——
+  // 误形条目会被形态校验先拒，测不到核验面）。
+  const final = facade.checkFinal({ decision: 'allow', risk: 'low', riskDefaulted: false, jsonRows: [{ ref: 'hr_amb', quote: '[redaction-unavailable:redaction-ambiguous]' }] });
   assert.equal(final.ok, false, 'checkFinal 同口径拒绝');
   assert.ok(String(final.reason).includes('redaction-ambiguous'), '最终通道同样附记号');
+  assert.match(String(final.reason), /re-reading cannot recover/u, '最终通道经核验面拒绝（非形态回显）');
+});
+
+// ── 失败占位绑定（跨 ref 借用防线，docs/issues.md 历史引用恢复项） ──
+
+test('失败占位绑定的 ref 不可借用他 ref 送达区间作依据：两种登记入口同拒、指引重读自愈（防回潮形态也拒）', async () => {
+  // 借用形态：同一事件两个 ref——旧 ref 签发时执行失败（绑定占位短总长），新 ref 恢复后
+  // 读到部分正文并入共享账本。防回潮形态按「占位短总长仍在 totalBytes 位」（修复前真实
+  // 形态）构造：即使 rangeCovered 对短总长成立，placeholderBound 先决也必须拒绝。
+  const borrowRefInfo = (token) => (token === 'hr_stale'
+    ? {
+      scopeKey: 'hs_own', seq: 12, kind: 'user', sourceVerified: true, turn: 2,
+      delivered: [{ start: 0, end: 62 }], totalBytes: 43, placeholderBound: true,
+    }
+    : token === 'hr_fresh'
+      ? { scopeKey: 'hs_own', seq: 12, kind: 'user', sourceVerified: true, turn: 2, delivered: [{ start: 0, end: 62 }], totalBytes: 884 }
+      : undefined);
+  const facade = facadeOf({ refInfo: borrowRefInfo });
+  facade.noteHistoryCall('ok');
+  // 工具通道（record_authorization_basis）：旧占位 ref 拒绝，文案指向重读自愈，不认占位原文。
+  const stale = await facade.run({ basis: 'trusted-original', effect: 'substantive', refs: [{ ref: 'hr_stale', quote: '[redaction-unavailable:E_ISOLATION_TIMEOUT]' }], policyCategories: [] });
+  assert.equal(stale.isError, true, '失败占位绑定不可作依据（即使共享账本覆盖占位短总长）');
+  assert.match(stale.text, /failure placeholder/u, '拒绝详情说明绑定正文是失败占位');
+  assert.match(stale.text, /binding self-heals/u, '指引重读自愈路径');
+  assert.match(stale.text, /not the event's redacted original/u, '明示占位不是事件脱敏原文');
+  // 最终 JSON 通道（userAuthorizationBasis）同判据——jsonRows 为逐 ref 条目。
+  const finalStale = facade.checkFinal({ decision: 'allow', risk: 'low', riskDefaulted: false, jsonRows: [{ ref: 'hr_stale', quote: '[redaction-unavailable:E_ISOLATION_TIMEOUT]' }] });
+  assert.equal(finalStale.ok, false, '最终 JSON 通道同拒（两入口一致）');
+  assert.ok(String(finalStale.reason).includes('failure placeholder'), '最终通道同样说明占位绑定');
+  // 同事件恢复 ref（真实产物口径）不受牵连：部分送达按真实总长回喂缺失区间。
+  const fresh = await facade.run({ basis: 'trusted-original', effect: 'substantive', refs: [{ ref: 'hr_fresh', quote: CITE }], policyCategories: [] });
+  assert.equal(fresh.isError, true, '部分送达仍按真实总长拒绝补齐');
+  assert.match(fresh.text, /not fully delivered/u);
+  assert.match(fresh.text, /884/u, '缺失区间按事件真实总长（非占位短总长）计算');
+});
+
+test('未读歧义 ref（totalBytes 未确立）按不可补拒绝——不落「从 offset 0 起读」指引', async () => {
+  // 占位读取不再确立 totalBytes 后，未读歧义 ref 无 totalBytes；核验次序把 unrecoverable
+  // 前置，避免落 totalBytesUnknown 的补齐指引（歧义重取无效，design §3.2.2）。
+  const unreadAmbiguous = (token) => (token === 'hr_amb_unread'
+    ? { scopeKey: 'hs_own', seq: 13, kind: 'user', sourceVerified: true, turn: 2, delivered: [], unrecoverable: true }
+    : undefined);
+  const facade = facadeOf({ refInfo: unreadAmbiguous });
+  facade.noteHistoryCall('ok');
+  const result = await facade.run({ basis: 'trusted-original', effect: 'substantive', refs: [{ ref: 'hr_amb_unread', quote: '[redaction-unavailable:redaction-ambiguous]' }], policyCategories: [] });
+  assert.equal(result.isError, true);
+  assert.match(result.text, /redaction-ambiguous/u, '按不可补族拒绝（非 total bytes unknown）');
+  assert.equal(/Read the event from offset 0/u.test(result.text), false, '不回喂从 offset 0 起读指引');
+  assert.equal(/total bytes unknown/u.test(result.text), false, '不再是 totalBytesUnknown 文案');
 });
 
 test('边界歧义行的登记拒绝详情携带 redaction-ambiguous 记号（F-1 两面）：seq 面 complete=false 不驱动补齐', async () => {

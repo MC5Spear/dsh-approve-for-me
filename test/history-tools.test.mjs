@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createHistoryToolkit, HISTORY_SOURCE_KINDS } from '../lib/history-tools.js';
 import { buildDelegationRelation, extractInstructionBasis, historyViewOf, kindBySource, INSTRUCTION_FORMS, DELEGATION_FORMS } from '../lib/history-sources.js';
@@ -1308,6 +1309,95 @@ test('可重试执行失败预算约束：通道持续故障时重试按既有�
   assert.equal(dispatches >= 4, true, '每次访问重派一次（搜索 1＋读取 3），无额外循环');
 });
 
+test('跨 ref 借用防线：失败占位绑定不确立送达空间目标，他 ref 成功读取不可被借用；重读自愈后恢复登记前提', async () => {
+  // 场景（docs/issues.md 历史引用恢复项）：同一事件两个 ref——旧 ref 签发时通道故障
+  //（绑定执行失败占位），通道恢复后新 ref 读到部分正文并入共享账本。旧 ref 不得因
+  // 共享区间覆盖占位短总长而被认作完整原文：totalBytes 只由真实产物确立＋placeholderBound
+  // 先决拒绝（登记门拒斥见 test/authorization-basis.test.mjs 两入口用例）。
+  let channelHealthy = false;
+  const makeBatch = (texts) => {
+    const out = texts.map((text) => {
+      if (text.includes('RETRY') && channelHealthy !== true) return '[redaction-unavailable:E_ISOLATION_TIMEOUT]';
+      return text.replace('secret-token', '[redacted]');
+    });
+    const rows = texts.map((text) => (text.includes('RETRY') && channelHealthy !== true
+      ? { ok: false, code: 'E_ISOLATION_TIMEOUT' }
+      : { ok: true, code: undefined }));
+    Object.defineProperty(out, 'rows', { value: rows, enumerable: false });
+    return out;
+  };
+  const { toolkit, token, tools } = kitWithEvents([
+    event(1, 'RETRY 行正文 secret-token 较长的真实正文用于建立跨引用送达空间', { turn: 1 }),
+  ], { redactBatch: makeBatch });
+  // 通道故障期首搜：ref A 按失败占位签发（sendState 落绑定）。
+  const hitA = await tools.history_search({ scope: token, query: '' });
+  const refA = hitA.items.find((item) => item.seq === 1).ref;
+  const descA0 = toolkit.describeRef(refA);
+  assert.equal(descA0.placeholderBound, true, '故障期签发的 ref 带失败占位绑定标注');
+  assert.equal(descA0.totalBytes, undefined, '占位绑定不确立 totalBytes');
+  // 故障期对 ref A 读取：占位页回喂，不并账本，也不落绑定 totalBytes。
+  const failRead = await tools.history_read({ ref: refA });
+  assert.equal(failRead.items[0].text, '[redaction-unavailable:E_ISOLATION_TIMEOUT]', '故障期读取换占位');
+  assert.equal(toolkit.describeRef(refA).totalBytes, undefined, '占位读取后 totalBytes 仍不确立（送达空间目标只出自真实产物）');
+
+  // 通道恢复后重搜取 ref B（成功产物签发）并部分读取：共享账本并入真实区间（终点按
+  // UTF-8 合法边界回退，取实际返回值断言）。
+  channelHealthy = true;
+  const hitB = await tools.history_search({ scope: token, query: 'secret-token' });
+  const refB = hitB.items.find((item) => item.seq === 1).ref;
+  assert.notEqual(refB, refA, '两次列举各自签发独立 ref');
+  const partial = await tools.history_read({ ref: refB, offsetBytes: 0, lengthBytes: 62 });
+  const realTotal = partial.items[0].totalBytes;
+  const partialEnd = partial.items[0].endByte;
+  assert.ok(partialEnd > 40 && partialEnd < realTotal, '部分读取段在正文中部（未到尾部）');
+  assert.deepEqual(partial.coverage.deliveredRanges, [{ start: 0, end: partialEnd }], 'ref B 部分读取并账本');
+  // 借用形态在场（数据面）：ref A 的 delivered 是事件共享区间 [0,partialEnd)，但其
+  // totalBytes 仍未确立、占位绑定标注仍在——登记门据此先决拒绝，不会按占位短总长判完整。
+  const descA1 = toolkit.describeRef(refA);
+  assert.deepEqual(descA1.delivered, [{ start: 0, end: partialEnd }], '共享账本区间对 ref A 可见（借用素材在场）');
+  assert.equal(descA1.totalBytes, undefined, '关键防线：ref A 的完整性目标不出自占位短总长');
+  assert.equal(descA1.placeholderBound, true, '占位绑定标注仍在（防回潮先决）');
+  assert.equal(toolkit.deliveriesOf(token, 1).totalBytes, realTotal, '事件送达门面 totalBytes 出自真实产物（seq 入口同源）');
+
+  // 重读 ref A 自愈：通道恢复后重派成功，绑定刷新为脱敏正文（标注消失、总长确立）。
+  const healRead = await tools.history_read({ ref: refA });
+  assert.ok(healRead.items[0].text.includes('[redacted]'), '重读取得脱敏正文（绑定自愈）');
+  const descA2 = toolkit.describeRef(refA);
+  assert.equal(descA2.placeholderBound, undefined, '自愈后占位绑定标注消失');
+  assert.equal(descA2.totalBytes, realTotal, '自愈后总长与真实产物一致');
+  // 补齐读取后完整性前提成立（登记门放行的送达前提）。
+  const rest = await tools.history_read({ ref: refA, offsetBytes: healRead.items[0].endByte });
+  assert.deepEqual(rest.coverage.missingRanges, [], '补齐读取后缺口闭合');
+  assert.deepEqual(
+    toolkit.deliveriesOf(token, 1).ranges,
+    [{ start: 0, end: realTotal }],
+    '并集恰为 [0,totalBytes)——正常恢复路径保留',
+  );
+});
+
+test('失败码变化的重读按 stale 拒绝（占位文本变化不是成功刷新方向）', async () => {
+  // 通道故障码从 TIMEOUT 变为 CAPACITY：占位文本随之变化，重读哈希失配且新送出体仍是
+  // 执行失败（body.redaction 在场）——不落入「可重试失败签发→重派成功」的刷新方向，
+  // 按 stale 拒绝（模型重搜取新 ref，送达核验不放宽）。
+  let failCode = 'E_ISOLATION_TIMEOUT';
+  const makeBatch = (texts) => {
+    const out = texts.map(() => `[redaction-unavailable:${failCode}]`);
+    const rows = texts.map(() => ({ ok: false, code: failCode }));
+    Object.defineProperty(out, 'rows', { value: rows, enumerable: false });
+    return out;
+  };
+  const { token, tools } = kitWithEvents([
+    event(1, '失败码变化行 secret-token', { turn: 1 }),
+  ], { redactBatch: makeBatch });
+  const hit = await tools.history_search({ scope: token, query: '' });
+  const ref = hit.items[0].ref;
+  const first = await tools.history_read({ ref });
+  assert.equal(first.status, 'ok', '首读按占位页回喂（失败码 TIMEOUT）');
+  failCode = 'E_ISOLATION_CAPACITY';
+  const second = await tools.history_read({ ref });
+  assert.equal(second.status, 'stale', '占位文本变化（失败码不同）按 stale 拒绝，不当作成功刷新');
+});
+
 test('rows 缺席的注入通道按成功兼容（既有测试注入形态不判三分）', async () => {
   const { token, tools } = kitWithEvents([event(1, 'plain body', { turn: 1 })], {
     redactBatch: async (texts) => texts.map((text) => text.replace('plain', '[redacted]')),
@@ -1318,6 +1408,18 @@ test('rows 缺席的注入通道按成功兼容（既有测试注入形态不判
   assert.equal(read.status, 'ok');
   assert.equal(read.items[0].text.includes('[redacted]'), true);
   assert.deepEqual(read.coverage.missingRanges, [], '无 rows 透出＝按成功记账（现行语义不变）');
+  // 生产通道恒挂 rows（防回潮静态钉）：redactBatchField 两个返回点都经 withRowStatuses
+  // 挂逐行状态——三分记账（含跨 ref 借用防线的 totalBytes 守卫）以 rows 在场为前提，
+  // 该性质回退会把失败占位读按成功落 totalBytes。
+  const source = readFileSync(new URL('../lib/transcript.js', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('export async function redactBatchField'));
+  const end = body.indexOf('\n}');
+  const fnText = body.slice(0, end);
+  const returns = fnText.match(/return [^;]+;/gu) ?? [];
+  assert.ok(returns.length >= 2, 'redactBatchField 恰有早退与主返回两点');
+  for (const line of returns) {
+    assert.match(line, /withRowStatuses\(/u, `返回点恒挂 rows（实际：${line.trim()}）`);
+  }
   assert.equal('unrecoverableRanges' in read.coverage, false);
 });
 

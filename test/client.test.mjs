@@ -4985,6 +4985,8 @@ const REVIEW_TEXT = {
   'query.query': '检索「{v}」',
   'query.cursorOpen': '续查游标未走完',
   'query.code': '码 {v}',
+  'query.redactionSkipped': '脱敏跳过 {v}',
+  'query.skips': '跳过分族 {v}',
   'queries.omitted': '另有 {n} 条超防御上限省略',
   'queries.none': '未发起取证查询',
   'coverage.scanned': '已扫描 seq {v}',
@@ -5386,6 +5388,9 @@ test('审查视图详情：引用身份绑定与查询覆盖／材料范围／�
     evidenceQueries: [
       { tool: 'history_search', status: 'ok', query: 'deploy', cursorOpen: true },
       { tool: 'read_file', status: 'failed', code: 'invalid-arguments' },
+      // 跳过分族条目（docs/issues.md 部分查询记录项）：脱敏跳过总数与分族计数随条目呈现
+      //（协议码不本地化）；旧记录无分族只是不显示该段。
+      { tool: 'grep', status: 'partial', query: 'deploy', redactionSkipped: 2, skips: { large: 1, unverified: 2, redaction: 2, long: 0 } },
     ],
     evidenceQueriesOmitted: 3,
     coverage: {
@@ -5470,6 +5475,11 @@ test('审查视图详情：引用身份绑定与查询覆盖／材料范围／�
   // 取证查询段：工具＋状态＋查询词＋游标；失败条目带稳定码；省略计数进元信息行。
   assert.ok(text.includes('history_search：成功 · 检索「deploy」 · 续查游标未走完'), '历史搜索条目');
   assert.ok(text.includes('read_file：失败 · 码 invalid-arguments'), '本地工具失败条目带稳定码');
+  // 跳过分族渲染（docs/issues.md 部分查询记录项）：总数与分族随条目、零值族不显示。
+  assert.ok(
+    text.includes('grep：部分结果（partial） · 检索「deploy」 · 脱敏跳过 2 · 跳过分族 large:1,unverified:2,redaction:2'),
+    '跳过计数与分族计数随条目呈现（协议码不本地化、零值族不显示）',
+  );
   assert.ok(text.includes('取证查询省略：另有 3 条超防御上限省略'), '查询省略计数行');
   // 覆盖段：扫描并集、开尾未扫描区间与到达标记；被引事件完整性汇总。
   assert.ok(text.includes('查询覆盖'), '覆盖段标题');

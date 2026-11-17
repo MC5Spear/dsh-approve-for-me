@@ -354,11 +354,20 @@ test('超过 1 MiB 的文件跳过并说明；同目录小文件仍命中', asyn
   // ≈1.15 MiB 且末尾带 needle：若不做大小跳过，big.log 会是命中项。
   await writeFile(join(root, 'big.log'), `${'x'.repeat(96)}\n`.repeat(12000) + 'needle\n');
   await writeFile(join(root, 'small.txt'), 'needle here\n');
-  const tools = createReadonlyTools({ rootDir: root });
+  const { audits, audit } = spy();
+  const tools = createReadonlyTools({ rootDir: root, audit });
   const result = await tools.run('grep', { pattern: 'needle', path: root });
   assert.match(result.text, /small\.txt/);
   assert.doesNotMatch(result.text, /big\.log/, '超限文件不得成为命中项');
   assert.match(result.text, /跳过 1 个超过 1 MiB 的文件/);
+  // 非脱敏跳过分族的结构化计数与审计行（docs/issues.md 部分查询记录项）：large 族随结果
+  // 透传（无 redactionSkipped 总数——脱敏零跳过）、审计行记 skips=large:1。
+  assert.deepEqual(result.skips, { large: 1 }, 'large 分族计数随结果透传');
+  assert.equal(result.redactionSkipped, undefined, '脱敏零跳过不带总数字段');
+  assert.ok(
+    audits.some((row) => row.reason?.includes('skips=large:1')),
+    '审计行记 skips=large:1（非脱敏分族也进审计计数）',
+  );
 });
 
 test('候选文件数截断：超过 200 个候选时说明截断为前 200', async () => {
@@ -983,6 +992,72 @@ test('双目录 grep 并行不互锁：位内子作业立即执行、多候选�
   await drainIsolation();
 });
 
+// ── 嵌套派发守卫（docs/issues.md 超时重派项）：单工具截止收缩＋会话终态停发 ──
+
+test('病态正文脱敏：工具体内派发按剩余截止收缩——到点后不再各得完整单工具时限', async () => {
+  // 反例形态（修复前）：目录逐候选正文脱敏各自获得**完整**单工具时限——N 个灾难回溯
+  // 候选把后台隔离池占满 N×时限（外层超时只返回结果不终止任务）。修复后两层守卫：候选
+  // 循环顶核剩余截止（首个作业吃满窗口后，后续候选不再新增读取／派发），体内派发按
+  // `min(单工具时限, 剩余截止)` 收缩——到点后预算为 0、隔离层立即结算不建工作者。
+  const records = [];
+  setIsolationMeter((row) => records.push(row));
+  try {
+    const root = await mkdtemp(join(tmpdir(), 'afm-547cap-'));
+    for (let index = 0; index < 3; index += 1) {
+      // 灾难回溯形态：30 个 a 后接 b（+尾缀区分内容代次），脱敏工作者在时限内不可能完成。
+      await writeFile(join(root, `c${index}.txt`), `${'a'.repeat(30)}b tail ${index}\n`);
+    }
+    const tools = createReadonlyTools({ rootDir: root, redactPatterns: ['(a+)+$'] });
+    const startedAt = Date.now();
+    const result = await tools.run('grep', { pattern: 'tail', path: root }, undefined, { toolTimeoutMs: 700 });
+    assert.equal(result.isError, true, '外层按单工具时限返回（超时/失败形态）');
+    assert.ok(Date.now() - startedAt < 2000, '调用按时限返回，不等待后台派发链');
+    // 等待后台供给链收尾（首个作业的到点结算与循环顶停发）。
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const wholeJobs = records.filter((row) => typeof row.correlation === 'string' && row.correlation.startsWith('grep-whole'));
+    assert.equal(wholeJobs.length, 1, `只有首个候选派发过正文脱敏（实际 ${wholeJobs.length}——循环顶到点守卫使后续候选不再新增工作；修复前为 3 个各得完整时限）`);
+    assert.ok(
+      wholeJobs[0]?.queued === true && wholeJobs[0]?.runMs > 300,
+      '首个作业真实起跑并吃满预算窗（到点终止）',
+    );
+  } finally {
+    setIsolationMeter(undefined);
+  }
+  await drainIsolation();
+});
+
+test('病态路径批量脱敏：父会话终态后逐条目重发停发——session-closed 结算不再派发', async () => {
+  // 反例形态（修复前）：路径批量作业块级失败后的逐条目重发各自获得**完整**单工具时限，
+  // 且不核父会话存活——会话已终态后重发链仍逐条目吃满预算。修复后批次与逐条目重发前核
+  // 会话存活：终态条目按 session-closed 稳定码结算、不派发（该计数不并入存活结果的脱敏
+  // 跳过族——会话终态时整次调用按错误结算）。
+  const records = [];
+  setIsolationMeter((row) => records.push(row));
+  try {
+    const root = await mkdtemp(join(tmpdir(), 'afm-547path-'));
+    for (let len of [30, 29, 28]) {
+      // 文件名灾难回溯形态：a×n 后接 b——路径串在脱敏工作者内到点不可能完成。
+      await writeFile(join(root, `${'a'.repeat(len)}b.txt`), 'plain tag line\n');
+    }
+    const tools = createReadonlyTools({ rootDir: root, redactPatterns: ['(a+)+$'] });
+    const startedAt = Date.now();
+    const result = await tools.run('grep', { pattern: 'plain', path: root }, undefined, { toolTimeoutMs: 700 });
+    assert.equal(result.isError, true, '外层按单工具时限返回');
+    assert.ok(Date.now() - startedAt < 2000, '调用按时限返回');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const pathJobs = records.filter((row) => typeof row.correlation === 'string' && row.correlation.startsWith('grep-path'));
+    const ranJobs = pathJobs.filter((row) => row.queued === true);
+    assert.equal(ranJobs.length, 1, `只有前置批量作业真实起跑（实际起跑 ${ranJobs.length}——修复前逐条目重发再各吃满时限）`);
+    assert.ok(
+      pathJobs.every((row) => row.queued === true || row.outcome !== 'ok'),
+      '未起跑的条目按失败码结算（session-closed／0 预算），不冒充成功',
+    );
+  } finally {
+    setIsolationMeter(undefined);
+  }
+  await drainIsolation();
+});
+
 // ── grep 命中行路径前缀脱敏（design §3.4「grep」行路径出口，fs 执行面）──
 
 test('grep 路径前缀脱敏（fs 面·目录·默认清单项）：文件名中的口令键值秘密不随命中外送', async () => {
@@ -1031,8 +1106,31 @@ test('grep 路径前缀脱敏失败（fs 面·目录）：候选跳过计数并�
   const result = await tools.run('grep', { pattern: 'tag', path: root });
   assert.equal(result.isError, false);
   assert.match(result.text, /tag plain/u, '路径脱敏通过的候选照常命中');
-  assert.match(result.text, /跳过 1 个整文件脱敏失败的文件，未参与匹配/u, '路径脱敏失败并入同一跳过计数与尾部说明');
+  assert.match(result.text, /跳过 1 个正文或路径整文件脱敏失败的文件/u, '路径脱敏失败并入同一跳过计数与尾部说明（文案区分正文或路径）');
   assert.ok(!result.text.includes('XXXX'), '路径脱敏失败的候选不外送（既不送原路径也不送命中）');
+});
+
+test('grep 单文件路径脱敏失败（fs 面）：整次调用失败回占位，文案指明失败面在路径（与正文失败区分）', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'afm-gppathsfail-'));
+  // 确定性容量失败形态：文件名 X×64 先经 'X' 膨胀为替换占位、'd' 在占位内二次命中即
+  // 超预留（快速失败，不依赖时限竞速）；正文 'needle' 中的 'd' 只做普通替换、稳定通过
+  // ——失败只能来自路径面（docs/issues.md 文案混称项的正例）。
+  const target = join(root, `${'X'.repeat(64)}.txt`);
+  await writeFile(target, 'needle plain body\n');
+  const tools = createReadonlyTools({ rootDir: root, redactPatterns: ['X', 'd'] });
+
+  const result = await tools.run('grep', { pattern: 'needle', path: target });
+  assert.equal(result.isError, true, '单文件路径脱敏失败＝整次调用失败（不回退原路径组装）');
+  assert.match(result.text, /本文件命中前缀的路径段脱敏失败/u, 'zh 档文案指明失败面在路径（不再是「整文件脱敏失败」混称）');
+  assert.match(result.text, /\[redaction-unavailable:E_ISOLATION_CAPACITY\]/u, '稳定码随占位说明');
+  assert.equal(result.bindingCode, 'redaction-failed', '失败码维持粗粒度闭集（细分只在文案层，防协议回响）');
+  assert.ok(!result.text.includes('needle plain body'), '正文不随失败外送');
+
+  // en 档同口径（两语键成对）：文案指明路径面、行为不变。
+  const en = await tools.run('grep', { pattern: 'needle', path: target }, undefined, { lang: 'en' });
+  assert.equal(en.isError, true);
+  assert.match(en.text, /hit-line path prefix failed/u, 'en 档文案指明失败面在路径');
+  assert.equal(en.bindingCode, 'redaction-failed');
 });
 
 test('grep 整文件脱敏失败（fs 面·单文件）：整次调用失败回占位，不回退先匹配原文的旧序', async () => {
@@ -1061,7 +1159,7 @@ test('grep 逐候选脱敏失败（fs 面·目录）：跳过计数并入尾部�
   const result = await tools.run('grep', { pattern: 'n33dl3', path: root });
   assert.equal(result.isError, false);
   assert.match(result.text, /n33dl3 tag ok/u, '脱敏通过的候选照常命中');
-  assert.match(result.text, /跳过 1 个整文件脱敏失败的文件，未参与匹配/u, 'zh 档跳过计数说明在场');
+  assert.match(result.text, /跳过 1 个正文或路径整文件脱敏失败的文件/u, 'zh 档跳过计数说明在场（目录尾注口径随键更新）');
   assert.ok(!result.text.includes('XXXX'), '脱敏失败候选的原文不外送');
   // 部分脱敏跳过透出：部分不完整以结构化计数随结果与审计行透出（默认摘要/详情/审计一致）。
   assert.deepEqual(result.skips, { redaction: 1 }, '分族计数对象随结果透传');
@@ -1070,12 +1168,16 @@ test('grep 逐候选脱敏失败（fs 面·目录）：跳过计数并入尾部�
     audits.some((row) => row.reason?.includes('redactionSkipped=1')),
     '审计行记 redactionSkipped=1（与 fenceSkip 同位）',
   );
+  assert.ok(
+    audits.some((row) => row.reason?.includes('skips=redaction:1')),
+    '审计行记 skips=redaction:1（分族计数与总数同位随记）',
+  );
 
   // en 档同口径（两语键成对）：跳过说明换语言、行为不变。
   const en = await tools.run('grep', { pattern: 'n33dl3', path: root }, undefined, { lang: 'en' });
   assert.equal(en.isError, false);
   assert.match(en.text, /n33dl3 tag ok/u);
-  assert.match(en.text, /\(1 file\(s\) skipped: whole-file redaction failed/u, 'en 档跳过计数说明在场');
+  assert.match(en.text, /\(1 file\(s\) skipped: whole-file redaction of content or path failed/u, 'en 档跳过计数说明在场（目录尾注口径随键更新）');
   assert.deepEqual(en.skips, { redaction: 1 }, 'en 档结构化计数同口径');
 });
 

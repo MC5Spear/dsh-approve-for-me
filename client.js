@@ -495,6 +495,8 @@ window.__ModuleLoader__.load({
 			"query.query": "检索「{v}」",
 			"query.cursorOpen": "续查游标未走完",
 			"query.code": "码 {v}",
+			"query.redactionSkipped": "脱敏跳过 {v}",
+			"query.skips": "跳过分族 {v}",
 			"queries.omitted": "另有 {n} 条超防御上限省略",
 			"queries.none": "未发起取证查询",
 			"coverage.scanned": "已扫描 seq {v}",
@@ -1162,6 +1164,8 @@ window.__ModuleLoader__.load({
 			"query.query": "query \u201c{v}\u201d",
 			"query.cursorOpen": "cursor open",
 			"query.code": "code {v}",
+			"query.redactionSkipped": "redaction skipped {v}",
+			"query.skips": "skip families {v}",
 			"queries.omitted": "{n} more omitted (defense cap)",
 			"queries.none": "no evidence queries issued",
 			"coverage.scanned": "scanned seq {v}",
@@ -4035,6 +4039,19 @@ window.__ModuleLoader__.load({
 						if (query.queryTruncated === true) parts.push(t("binding.excerptTruncated").trim());
 						if (query.cursorOpen === true) parts.push(t("query.cursorOpen"));
 						if (typeof query.code === "string" && query.code.length > 0) parts.push(t("query.code").replace("{v}", query.code));
+						// 跳过计数（docs/issues.md 部分查询记录项）：脱敏跳过总数与分族计数
+						//（闭集 large/unverified/redaction/long，协议码不本地化）都随条目呈现——
+						// 旧记录无分族不回填，只是不显示该段。
+						if (typeof query.redactionSkipped === "number" && query.redactionSkipped > 0) {
+							parts.push(t("query.redactionSkipped").replace("{v}", String(query.redactionSkipped)));
+						}
+						const skipFamilies = Array.isArray(query.skips) !== true && query.skips !== null && typeof query.skips === "object"
+							? Object.entries(query.skips)
+								.filter(([, count]) => typeof count === "number" && count > 0)
+								.map(([family, count]) => `${family}:${count}`)
+								.join(",")
+							: "";
+						if (skipFamilies.length > 0) parts.push(t("query.skips").replace("{v}", skipFamilies));
 						return parts.join(" · ");
 					}).join("\n");
 				};

@@ -500,6 +500,45 @@ test('目录 grep 部分脱敏跳过：默认摘要记 partial、evidenceQueries
   assert.equal(plain.evidenceQueries[0].skips, undefined);
 });
 
+test('非脱敏跳过分族单独存在也记 partial：large／unverified 分族驱动状态与结构化计数（RPC／客户端同步）', async () => {
+  // docs/issues.md 部分查询记录项：修复前只有 redactionSkipped>0 驱动 partial——超大文件
+  // （large）与无法核实（unverified）候选被跳过时状态仍记 ok，「部分候选未搜索」被成功
+  // 状态吞掉。修复后任何正计数分族单独存在都驱动 partial，skips 投影只含正计数族。
+  const turns = [
+    { blocks: [toolCall('c1', 'grep', JSON.stringify({ pattern: 'deploy', path: 'C:\\work' }))] },
+    { blocks: [text('{"outcome":"deny","risk_level":"high","rationale":"nope"}')] },
+  ];
+  const familiesHarness = harness(turns, {
+    toolRun: async () => ({
+      text: 'C:\\work\\a.txt:1: deploy here\n（跳过 3 个超过大小上限的文件与 1 个无法核实的文件）',
+      isError: false,
+      // 只读工具面透传的结构化计数：非脱敏分族单独在场（redactionSkipped 缺席）。
+      skips: { large: 3, unverified: 1 },
+    }),
+  });
+  await familiesHarness.review({ trace: { sessionId: 'session-p546c', callId: 'call-1', approvalId: 'ap-1', origin: 'main' } });
+  const entry = familiesHarness.entries[0];
+  assert.ok(entry.probes.includes('grep:partial'), '非脱敏分族单独在场也记 partial（默认摘要与详情一致）');
+  const query = entry.evidenceQueries[0];
+  assert.equal(query.status, 'partial', '查询观测状态记 partial（不是 ok）');
+  assert.equal(query.redactionSkipped, undefined, '脱敏跳过缺席不带总数字段');
+  assert.deepEqual(query.skips, { large: 3, unverified: 1 }, '非脱敏分族计数随条目落盘（RPC 面同步）');
+
+  // 零值族与空对象不驱动 partial：投影只保留正计数族，正常成功不受影响。
+  const zeroHarness = harness(turns, {
+    toolRun: async () => ({
+      text: 'C:\\work\\a.txt:1: deploy here',
+      isError: false,
+      skips: { large: 0, unverified: 0 },
+    }),
+  });
+  await zeroHarness.review({ trace: { sessionId: 'session-p546d', callId: 'call-1', approvalId: 'ap-1', origin: 'main' } });
+  const zeroEntry = zeroHarness.entries[0];
+  assert.ok(zeroEntry.probes.includes('grep:ok'), '零值分族不驱动 partial');
+  assert.equal(zeroEntry.evidenceQueries[0].status, 'ok');
+  assert.equal(zeroEntry.evidenceQueries[0].skips, undefined, '零值族不进投影');
+});
+
 test('onReview → trace-store：full 档详情全文与可复盘最小集同条落盘（不缩水）', async () => {
   const store = createTraceStore({ dir: await mkdtemp(join(tmpdir(), 'afm-full-')), capture: 'full', maxBytes: 2048, redact: (t) => t });
   const h = harness(

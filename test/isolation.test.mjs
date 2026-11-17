@@ -18,6 +18,7 @@ import {
   redactAll,
   redactionPlaceholder,
   redactText,
+  runSession,
   scanDeny,
   setIsolationMeter,
 } from '../lib/isolation.mjs';
@@ -343,4 +344,98 @@ test('redactAll：结构化条目同判据、按条目处置——豁免退役�
   assert.equal(items[2].code, 'redaction-ambiguous');
   assert.equal(JSON.stringify(items[2]).includes('CommandSecret'), false, '后半秘密不外送');
   await drainIsolation();
+});
+
+test('位内豁免随父会话有效期结束：终态后迟到续体派发回到容量语义（活父对照仍豁免、资源归还）', async () => {
+  // docs/issues.md 超时重派项：grep 会话供给回调在已持执行位的任务体内派发子作业（豁免
+  // 容量预检与排队）——豁免标记旧实现是裸布尔（永真）：父会话终态（超时）后，迟到续体
+  // 派发的子作业照样插队绕过容量。修复后标记携带存活作用域（isAlive 随会话终态恒 false、
+  // 单调不复活），终态父会话的孤儿派发回到普通容量／排队语义。派发必须发生在供给体的
+  // 执行上下文内（ALS 动态作用域：外部调用闭包不继承供给上下文）——各阶段经门控触发；
+  // 判据用「排队中的第二个探针必触队满」：父终态释放一个运行位、等待位回落 15，第一个
+  // 孤儿派发入队使等待位回到 16——紧随的第二个派发若仍豁免则立即执行，回到容量语义则
+  // 按队满稳定码立即失败（确定性，不依赖计时）。
+  const hangInit = {
+    kind: 'grep-init',
+    pattern: 'probe-no-hit',
+    candidates: [{ rel: 'f0.txt', abs: 'C:/probe/f0.txt' }],
+    maxMatches: 10,
+    maxCandidates: 2000,
+    maxLineChars: 2000,
+  };
+  /** 悬置供给：收到计划后不发送不收尾——会话按预算到期终态（饱和位与等待位的「占位」形态）。 */
+  const hangSupply = () => new Promise(() => {});
+  /** 计量行（waitMs 区分立即执行与排队）。 */
+  const rows = [];
+  setIsolationMeter((row) => rows.push(row));
+  /** 三阶段门控与结果外送（供给体内的派发结果写回测试面）。 */
+  let openAliveGate = null;
+  let openLateGate = null;
+  let aliveResult = null;
+  let orphanQueued = null;
+  let orphanFull = null;
+  // 父会话：供给体在位内上下文执行——两阶段的子作业派发都发生在该上下文的续体里
+  //（活父阶段：豁免生效；迟到阶段：父已终态、豁免应失效）。
+  const parent = runSession(
+    hangInit,
+    async (plan, exchange) => {
+      void plan; void exchange;
+      await new Promise((resolve) => { openAliveGate = resolve; });
+      aliveResult = await redactText('alive probe', ['zz-no-hit'], { budgetMs: 300, meta: { correlation: 'probe-alive' } });
+      await new Promise((resolve) => { openLateGate = resolve; });
+      const queued = redactText('orphan queued probe', ['zz-no-hit'], { budgetMs: 4000, meta: { correlation: 'probe-orphan-queued' } });
+      orphanFull = await redactText('orphan full probe', ['zz-no-hit'], { budgetMs: 300, meta: { correlation: 'probe-orphan-full' } });
+      orphanQueued = await queued;
+      await new Promise(() => {});
+    },
+    { budgetMs: 1200 },
+  );
+  /** 饱和位的取消通道（断言后快排空——等待位预算长于测试窗口，靠取消收尾）。 */
+  const saturationAbort = new AbortController();
+  try {
+    for (let spin = 0; spin < 100 && openAliveGate === null; spin += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(typeof openAliveGate, 'function', '父会话供给已启动（父位在场）');
+    // 饱和队列：父＋一个长预算悬置会话占满 2 个运行位，16 个会话填满等待队列。等待位
+    // 预算从**派发**起算（排队也计时）——须长于测试窗口，保证迟到派发时刻等待位恰为 15
+    //（父终态释放一个运行位、恰一个上位者）；断言后经取消通道快排空。
+    const hanger = runSession(hangInit, hangSupply, { budgetMs: 1500, signal: saturationAbort.signal });
+    const waiters = Array.from({ length: ISOLATION_LIMITS.MAX_WAITING }, () => runSession(hangInit, hangSupply, { budgetMs: 2500, signal: saturationAbort.signal }));
+    // 活父对照：父位在场且存活——供给续体内的子作业豁免容量预检，饱和状态下立即执行成功。
+    openAliveGate();
+    for (let spin = 0; spin < 100 && aliveResult === null; spin += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(aliveResult?.ok, true, '活父阶段子作业照常豁免（双目录并行不互锁的既有行为保留）');
+    const aliveRow = rows.find((row) => row.correlation === 'probe-alive');
+    assert.ok(aliveRow?.queued === true && (aliveRow?.waitMs ?? 0) < 50, '活父阶段立即执行（未排队）');
+    // 父终态：预算到期（供给悬置→超时终态）后，同上下文的迟到派发回到容量语义——父终态
+    // 释放一个运行位、恰一个等待位上位（等待位=15），第一个孤儿派发入队（等待位回 16），
+    // 紧随的第二个派发按队满稳定码立即失败；若豁免未随终态失效，第二个派发会立即执行成
+    // 功（旧实现的插队形态）。第一个孤儿随后按普通排队语义执行成功。
+    const parentOutcome = await parent;
+    assert.equal(parentOutcome.ok, false, '父会话按预算到期终态');
+    assert.equal(parentOutcome.kind, 'timeout', '终态类别为超时');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    openLateGate();
+    for (let spin = 0; spin < 200 && orphanFull === null; spin += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(orphanFull?.ok, false, '第二个孤儿派发按容量预检结算（不再豁免插队）');
+    assert.equal(orphanFull?.code, ISOLATION_CODES.QUEUE_FULL, `队满稳定码（实际 ${orphanFull?.code}）`);
+    saturationAbort.abort();
+    for (let spin = 0; spin < 400 && orphanQueued === null; spin += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(orphanQueued?.ok, true, '第一个孤儿派发按普通排队语义最终执行成功');
+    // 资源归还：饱和解除后队列可排空、新作业正常执行（终态守卫不泄漏占位）。
+    await Promise.allSettled([hanger, ...waiters]);
+    await drainIsolation();
+    const follow = await redactText('post-drain probe', ['zz-no-hit'], { budgetMs: 2000 });
+    assert.equal(follow.ok, true, '排空后新作业正常（资源归还完整）');
+  } finally {
+    saturationAbort.abort();
+    setIsolationMeter(undefined);
+  }
 });

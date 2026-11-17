@@ -1044,6 +1044,9 @@ testHost('traceRecord：引用身份绑定与查询覆盖投影随详情透出�
       evidenceQueries: [
         { tool: 'history_search', status: 'ok', query: 'deploy', cursorOpen: true },
         { tool: 'read_file', status: 'failed', code: 'invalid-arguments' },
+        // 跳过计数条目（docs/issues.md 部分查询记录项）：脱敏跳过总数与分族计数随条目
+        // 透出并过 RPC schema（网关声明字段，未被剥离）。
+        { tool: 'grep', status: 'partial', query: 'deploy', redactionSkipped: 2, skips: { large: 1, redaction: 2 } },
       ],
       evidenceQueriesOmitted: 2,
       coverage: {
@@ -1081,7 +1084,10 @@ testHost('traceRecord：引用身份绑定与查询覆盖投影随详情透出�
   assert.equal(parsed.record.authorizationBasis.refs.length, 2);
   assert.equal(parsed.record.authorizationBasis.refs[0].hash, 'a'.repeat(40));
   assert.equal(parsed.record.authorizationBasis.refs[1].hashUnavailable, true);
-  assert.equal(parsed.record.evidenceQueries.length, 2);
+  assert.equal(parsed.record.evidenceQueries.length, 3);
+  // 跳过计数条目过网关声明 schema 不被剥离（分族计数与脱敏跳过总数原样读回）。
+  assert.equal(parsed.record.evidenceQueries[2].redactionSkipped, 2, 'redactionSkipped 过 schema 保留');
+  assert.deepEqual(parsed.record.evidenceQueries[2].skips, { large: 1, redaction: 2 }, 'skips 分族对象过 schema 保留');
   assert.equal(parsed.record.coverage.scopes.length, 1);
   assert.equal(parsed.record.materialScope.coverage, 'complete');
   assert.equal(parsed.record.settlementChecks.budget.items[0], 'modelCalls');

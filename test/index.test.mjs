@@ -1355,8 +1355,10 @@ test('装配句柄收尾分工真接线：提前结算（人工超时）后旧�
     return predicate();
   };
   try {
-    // A 的提前结算由审查超时（150ms）驱动；人工时限 handoff 起算（100ms）——B 在排队期间
+    // A 的提前结算由审查超时（3000ms）驱动；人工时限 handoff 起算（100ms）——B 在排队期间
     // 不消耗人工预算（request 起算会让 B 排队 ~120ms 即被人工超时结算，测不到占位保留）。
+    // 审查预算须为装配段（封存／脱敏批次）留出余量：受限环境下 150ms 会在开流前耗尽，
+    // 用例前提（超时结算时任务体在飞）不成立；3000ms 已在受限环境验证全断言通过。
     // 流挂起且忽略取消（hangManual）；排队上限 4s：若占位未按期释放，B 按排队超时结算且
     // 永不开流（streamCalls 不增）。
     const wired = await wiredEnv({
@@ -1364,7 +1366,7 @@ test('装配句柄收尾分工真接线：提前结算（人工超时）后旧�
       config: {
         fallback: 'ask',
         human: { timeoutMs: 100, timeoutFrom: 'handoff' },
-        reviewer: { model: 'deepseek-official/deepseek-flash', timeoutMs: 150 },
+        reviewer: { model: 'deepseek-official/deepseek-flash', timeoutMs: 3000 },
         concurrency: { perSession: 1, max: 4, queueMax: 4, queueTimeoutMs: 4000 },
       },
     });

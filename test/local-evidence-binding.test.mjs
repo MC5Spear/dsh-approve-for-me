@@ -1021,7 +1021,7 @@ test('grep 先脱敏后匹配（绑定面·目录）：正常候选照常命中�
     assert.equal(result.isError, false);
     assert.match(result.text, /plain n33dl3 tag ok/u, '正常候选照常命中');
     assert.doesNotMatch(result.text, /SYNTHETIC-BOUND|PRIVATE KEY/u, '敏感文件无可命中行');
-    assert.match(result.text, /跳过 1 个整文件脱敏失败的文件，未参与匹配/u, '脱敏失败候选按跳过计数说明');
+    assert.match(result.text, /跳过 1 个正文或路径整文件脱敏失败的文件/u, '脱敏失败候选按跳过计数说明（目录尾注口径随键更新）');
     assert.ok(!result.text.includes('XXXX'), '脱敏失败候选的原文不外送');
   } finally {
     await session.dispose();
