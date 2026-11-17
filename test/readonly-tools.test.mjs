@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { assertSafePattern, createReadonlyTools, globToRegExp, isDeniedPath, READ_WHOLE_MAX_BYTES } from '../lib/readonly-tools.js';
 import { agentT } from '../lib/agent-texts.js';
-import { setIsolationMeter } from '../lib/isolation.mjs';
+import { drainIsolation, setIsolationMeter } from '../lib/isolation.mjs';
+import { DEFAULT_REDACT_PATTERNS } from '../lib/policy.js';
 import { createBudget } from '../lib/budget.mjs';
 import { errorCopyFailures } from './helpers/error-copy-facts.mjs';
 
@@ -941,6 +942,97 @@ test('grep 先脱敏后匹配（fs 面·目录）：命中只出自脱敏正文�
   assert.match(result.text, /plain\.txt:1: plain needle tag ok/u, '正常文件照常命中');
   assert.doesNotMatch(result.text, /SYNTHETIC-ACCEPTANCE|PRIVATE KEY/u, '敏感文件无可命中行（整块遮蔽后不再暴露）');
   assert.doesNotMatch(result.text, /pem\.txt:/u, 'pem.txt 不产生命中项');
+  // 对照：零跳过的完整成功不带结构化计数字段（不把完整成功伪装成部分失败）。
+  assert.equal(result.skips, undefined, '无跳过不带 skips 对象');
+  assert.equal(result.redactionSkipped, undefined, '无跳过不带 redactionSkipped 计数');
+});
+
+test('双目录 grep 并行不互锁：位内子作业立即执行、多候选串行对照与队列归还', async () => {
+  // 反例形态：两个并行目录 grep 会话各占一个隔离执行位（上限 2），会话供给回调内逐候选
+  // 正文脱敏子作业经同一池派发——旧实现里子作业排队等位、位持有者又在等子作业，双方
+  // 互锁直到会话超时（双双回喂超时形态、命中全失）。修复后子作业识别父位在场立即执行。
+  const roots = [];
+  for (const tag of ['aa', 'bb']) {
+    const root = await mkdtemp(join(tmpdir(), `afm-par545${tag}-`));
+    for (let index = 0; index < 6; index += 1) {
+      await writeFile(join(root, `f${index}.txt`), `par545 tag line ${index}\nsecret sk-par545tok${index}\n`);
+    }
+    roots.push(root);
+  }
+  const tools = createReadonlyTools({ rootDir: roots[0], redactPatterns: [...DEFAULT_REDACT_PATTERNS] });
+  const opts = { toolTimeoutMs: 8000 };
+  const startedAt = Date.now();
+  const [a, b] = await Promise.all([
+    tools.run('grep', { pattern: 'par545', path: roots[0] }, undefined, opts),
+    tools.run('grep', { pattern: 'par545', path: roots[1] }, undefined, opts),
+  ]);
+  assert.equal(a.isError, false, 'A 路不受同池互锁影响（旧实现此断言红：超时形态）');
+  assert.equal(b.isError, false, 'B 路不受同池互锁影响');
+  assert.ok(a.text.includes('par545 tag line 0'), 'A 路命中在场（多候选逐个供给）');
+  assert.ok(b.text.includes('par545 tag line 5'), 'B 路命中在场');
+  assert.ok(!a.text.includes('sk-par545tok'), '正文先脱敏后匹配的保护保留（A 路）');
+  assert.ok(!b.text.includes('sk-par545tok'), '同上（B 路）');
+  assert.ok(Date.now() - startedAt < 6000, '并行完成时间远小于工具时限（互锁时两路到点超时）');
+
+  // 串行对照：修复不改变顺序执行的基线行为。
+  const serial = await tools.run('grep', { pattern: 'par545', path: roots[0] }, undefined, opts);
+  assert.equal(serial.isError, false, '串行路径照常成功');
+  assert.ok(serial.text.includes('par545 tag line 3'), '串行命中在场');
+
+  // 队列归还：全部结束后隔离队列可排空（会话与子作业的 running 计数都归零）。
+  await drainIsolation();
+});
+
+// ── grep 命中行路径前缀脱敏（design §3.4「grep」行路径出口，fs 执行面）──
+
+test('grep 路径前缀脱敏（fs 面·目录·默认清单项）：文件名中的口令键值秘密不随命中外送', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsafm-gppathdir-'));
+  // 目录名携带口令键值形态（默认清单口令键值项命中）：与生产同清单（DEFAULT_REDACT_PATTERNS）。
+  await mkdir(join(root, 'password=TopSecret123'), { recursive: true });
+  await writeFile(join(root, 'password=TopSecret123', 'hit.txt'), 'needle here\n');
+  await writeFile(join(root, 'plain.txt'), 'needle plain\n');
+  const tools = createReadonlyTools({ rootDir: root, redactPatterns: [...DEFAULT_REDACT_PATTERNS] });
+
+  // 旧缺陷形态（修复前）：命中前缀携带原始绝对路径、返回体按 preRedacted 豁免末端脱敏
+  // ——路径中的秘密原样进入模型结果。修复后路径段先过同一生效清单再组装：口令键值项
+  // 连同键名整段遮蔽（键名是匹配段的一部分，不保留）。
+  const result = await tools.run('grep', { pattern: 'needle', path: root });
+  assert.equal(result.isError, false);
+  assert.match(result.text, /plain\.txt:1: needle plain/u, '正常路径照常呈现（正常路径反例不受影响）');
+  assert.match(result.text, /needle here/u, '命中正文照常返回（正文先脱敏后匹配的保护保留）');
+  assert.doesNotMatch(result.text, /TopSecret123/u, '路径中的秘密不外送');
+  assert.match(result.text, /\\\[redacted\]:1: needle here/u, '命中前缀的秘密段按生效清单整段遮蔽');
+});
+
+test('grep 路径前缀脱敏（fs 面·单文件·自定义规则）：目标名中的自定义秘密遮蔽，正文命中不受影响', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsafm-gppathsingle-'));
+  const target = join(root, 'deploy-key-7f3a9b2c.txt');
+  await writeFile(target, 'needle line one\nneedle line two\n');
+  const tools = createReadonlyTools({ rootDir: root, redactPatterns: ['7f3a9b2c'] });
+
+  const result = await tools.run('grep', { pattern: 'needle', path: target });
+  assert.equal(result.isError, false);
+  assert.match(result.text, /deploy-key-\[redacted\]\.txt:1: needle line one/u, '单文件命中前缀的秘密段遮蔽、行号保留');
+  assert.match(result.text, /deploy-key-\[redacted\]\.txt:2: needle line two/u, '多行命中同口径');
+  assert.doesNotMatch(result.text, /7f3a9b2c/u, '自定义规则秘密不外送');
+});
+
+test('grep 路径前缀脱敏失败（fs 面·目录）：候选跳过计数并入尾部说明，其余候选照常命中', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'afm-gppathfail-'));
+  // 失败判据：替换占位 [redacted] 自身含 'd'——'X' 换出的占位被 'd' 二次命中即嵌套膨胀
+  // 超预留（确定性容量失败，与整文件脱敏失败同族）；文件名 X×64 自带触发字符，不依赖
+  // 外层临时目录拼写。pattern 与正文都避开触发字符（X／d），正文脱敏稳定通过、命中不受
+  // 清单改写——跳过只能来自路径面。注：'d' 是通用字符模式，同样会遮蔽通过候选路径中的
+  // 普通字母（保守方向的过度遮蔽，不是泄漏）——命中断言只针对正文。
+  await writeFile(join(root, `${'X'.repeat(64)}.txt`), 'tag in flat nam3\n');
+  await writeFile(join(root, 'plain.txt'), 'tag plain\n');
+  const tools = createReadonlyTools({ rootDir: root, redactPatterns: ['X', 'd'] });
+
+  const result = await tools.run('grep', { pattern: 'tag', path: root });
+  assert.equal(result.isError, false);
+  assert.match(result.text, /tag plain/u, '路径脱敏通过的候选照常命中');
+  assert.match(result.text, /跳过 1 个整文件脱敏失败的文件，未参与匹配/u, '路径脱敏失败并入同一跳过计数与尾部说明');
+  assert.ok(!result.text.includes('XXXX'), '路径脱敏失败的候选不外送（既不送原路径也不送命中）');
 });
 
 test('grep 整文件脱敏失败（fs 面·单文件）：整次调用失败回占位，不回退先匹配原文的旧序', async () => {
@@ -959,22 +1051,32 @@ test('grep 整文件脱敏失败（fs 面·单文件）：整次调用失败回�
 test('grep 逐候选脱敏失败（fs 面·目录）：跳过计数并入尾部说明、其余候选照常命中，两语成对', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsafm-gpeskip-'));
   // 按内容区分的确定性失败：'X'×n 先膨胀为替换占位，'e' 在占位内二次命中即超预留；
-  // 不含 x/X 与 e/E 的文件零命中零改写、稳定通过。
+  // 不含 x/X 与 e/E 的文件零命中零改写、稳定通过。'e' 为通用字符模式，同样会遮蔽通过
+  // 候选路径中的普通字母（保守方向的过度遮蔽，不是泄漏）——命中断言只针对正文。
   await writeFile(join(root, 'inflate.txt'), `${'X'.repeat(64)}\n`);
   await writeFile(join(root, 'okfile.txt'), 'n33dl3 tag ok\n');
-  const tools = createReadonlyTools({ rootDir: root, redactPatterns: ['X', 'e'] });
+  const { audits, audit } = spy();
+  const tools = createReadonlyTools({ rootDir: root, redactPatterns: ['X', 'e'], audit });
 
   const result = await tools.run('grep', { pattern: 'n33dl3', path: root });
   assert.equal(result.isError, false);
-  assert.match(result.text, /okfile\.txt:1: n33dl3 tag ok/u, '脱敏通过的候选照常命中');
+  assert.match(result.text, /n33dl3 tag ok/u, '脱敏通过的候选照常命中');
   assert.match(result.text, /跳过 1 个整文件脱敏失败的文件，未参与匹配/u, 'zh 档跳过计数说明在场');
   assert.ok(!result.text.includes('XXXX'), '脱敏失败候选的原文不外送');
+  // 部分脱敏跳过透出：部分不完整以结构化计数随结果与审计行透出（默认摘要/详情/审计一致）。
+  assert.deepEqual(result.skips, { redaction: 1 }, '分族计数对象随结果透传');
+  assert.equal(result.redactionSkipped, 1, '脱敏跳过计数随结果透传');
+  assert.ok(
+    audits.some((row) => row.reason?.includes('redactionSkipped=1')),
+    '审计行记 redactionSkipped=1（与 fenceSkip 同位）',
+  );
 
   // en 档同口径（两语键成对）：跳过说明换语言、行为不变。
   const en = await tools.run('grep', { pattern: 'n33dl3', path: root }, undefined, { lang: 'en' });
   assert.equal(en.isError, false);
-  assert.match(en.text, /okfile\.txt:1: n33dl3 tag ok/u);
+  assert.match(en.text, /n33dl3 tag ok/u);
   assert.match(en.text, /\(1 file\(s\) skipped: whole-file redaction failed/u, 'en 档跳过计数说明在场');
+  assert.deepEqual(en.skips, { redaction: 1 }, 'en 档结构化计数同口径');
 });
 
 test('相对目标无已核实执行目录（fs 面）：cwd-unavailable 回喂，不以插件进程 cwd 顶替', async () => {

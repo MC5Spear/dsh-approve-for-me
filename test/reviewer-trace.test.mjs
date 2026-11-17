@@ -88,7 +88,11 @@ function harness(turns, options = {}) {
     llm,
     blocks: { BlockAssembler: FakeAssembler },
     messages,
-    tools: { schemas: [], run: async () => ({ text: 'tool-output', isError: false }) },
+    tools: {
+      schemas: [],
+      // toolRun 覆盖项：本地工具替身（投影用例注入结构化返回体）。
+      run: options.toolRun ?? (async () => ({ text: 'tool-output', isError: false })),
+    },
     prompt,
     audit: () => {},
     onReview: (entry) => {
@@ -459,6 +463,41 @@ test('onReview → trace-store：引用绑定与查询覆盖投影随白名单�
   assert.equal(row.materialScope.sources[0].evidenceVersion, 'sess-x@3:0');
   assert.equal(row.queries, undefined, '观测原始件（含完整响应）不落盘');
   assert.equal(row.excerpts, undefined, '摘录原始缓存不落盘');
+});
+
+test('目录 grep 部分脱敏跳过：默认摘要记 partial、evidenceQueries 带结构化计数（与详情一致）', async () => {
+  const turns = [
+    { blocks: [toolCall('c1', 'grep', JSON.stringify({ pattern: 'deploy', path: 'C:\\work' }))] },
+    { blocks: [text('{"outcome":"deny","risk_level":"high","rationale":"nope"}')] },
+  ];
+  const partialHarness = harness(turns, {
+    toolRun: async () => ({
+      text: 'C:\\work\\a.txt:1: deploy here\n（跳过 2 个整文件脱敏失败的文件，未参与匹配）',
+      isError: false,
+      // 只读工具面透传的结构化计数：部分候选脱敏跳过、其余照常命中。
+      redactionSkipped: 2,
+      skips: { redaction: 2 },
+    }),
+  });
+  const partial = await partialHarness.review({ trace: { sessionId: 'session-p546a', callId: 'call-1', approvalId: 'ap-1', origin: 'main' } });
+  assert.equal(partial.decision, 'deny');
+  const entry = partialHarness.entries[0];
+  assert.ok(entry.probes.includes('grep:partial'), '默认摘要取证行记 partial——成功状态不吞掉「部分候选未搜索」');
+  const query = entry.evidenceQueries[0];
+  assert.equal(query.status, 'partial', '查询观测状态记 partial');
+  assert.equal(query.redactionSkipped, 2, '跳过计数以结构化字段随条目保留');
+  assert.deepEqual(query.skips, { redaction: 2 }, '分族计数对象原样透出');
+
+  // 对照：无跳过计数的结果仍记 ok——正常候选结果的完整成功语义不受影响。
+  const plainHarness = harness(turns, {
+    toolRun: async () => ({ text: 'C:\\work\\a.txt:1: deploy here', isError: false }),
+  });
+  await plainHarness.review({ trace: { sessionId: 'session-p546b', callId: 'call-1', approvalId: 'ap-1', origin: 'main' } });
+  const plain = plainHarness.entries[0];
+  assert.ok(plain.probes.includes('grep:ok'), '无跳过的成功仍记 ok');
+  assert.equal(plain.evidenceQueries[0].status, 'ok');
+  assert.equal(plain.evidenceQueries[0].redactionSkipped, undefined, '无跳过不带计数字段');
+  assert.equal(plain.evidenceQueries[0].skips, undefined);
 });
 
 test('onReview → trace-store：full 档详情全文与可复盘最小集同条落盘（不缩水）', async () => {

@@ -758,9 +758,20 @@ async function wiredEnv(options = {}) {
       return originalResolve(...args);
     };
   }
-  const state = { streamCalls: 0, behavior: { delay: 0, ...options.behavior } };
+  const state = { streamCalls: 0, manualReleases: [], behavior: { delay: 0, ...options.behavior } };
   env.ctx.llm.stream = (streamOptions) => (async function* generate() {
     state.streamCalls += 1;
+    if (state.behavior.hangManual === true) {
+      // 占位双点收尾反例形态：流挂起且**忽略取消**（不监听 signal）——「旧任务不响应中止」，
+      // 仅当测试手动释放（manualReleases 依序对应每次开流）才继续；释放后产出不可解析正文
+      // （解析失败不重试，design §5.2），任务体随即收尾触发 workExited。
+      let release;
+      const gate = new Promise((resolveGate) => { release = resolveGate; });
+      state.manualReleases.push(release);
+      await gate;
+      yield 'not-json{';
+      return;
+    }
     if (state.behavior.hang === true) {
       await new Promise((resolve, reject) => {
         const signal = streamOptions?.signal;
@@ -1316,6 +1327,74 @@ test('真接线：同 (sessionId, callId) 双投递各自执行完整审查，�
     const attemptLines = written.join('').match(/phase=review [^\n]*reason="attempt 2\/2: provider 500"/g) ?? [];
     assert.equal(attemptLines.length, 3, '三次执行各留一条审查审计');
     assert.doesNotMatch(written.join(''), /审查未执行/u, '全程无调度失败（并发足够，队列未满、冷却未开）');
+  } finally {
+    process.stderr.write = original;
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+    rmTree(home);
+  }
+});
+
+test('装配句柄收尾分工真接线：提前结算（人工超时）后旧模型流未退出——占位保留，第二请求排队；流退出后才放行', async (t) => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const previousHome = process.env.DSH_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'afm-lease-two-point-'));
+  process.env.DSH_HOME = home;
+  const written = [];
+  const original = process.stderr.write;
+  process.stderr.write = (chunk) => { written.push(String(chunk)); return true; };
+  const sleep = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+  const waitFor = async (predicate, timeoutMs, what) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) return true;
+      await sleep(20);
+    }
+    return predicate();
+  };
+  try {
+    // A 的提前结算由审查超时（150ms）驱动；人工时限 handoff 起算（100ms）——B 在排队期间
+    // 不消耗人工预算（request 起算会让 B 排队 ~120ms 即被人工超时结算，测不到占位保留）。
+    // 流挂起且忽略取消（hangManual）；排队上限 4s：若占位未按期释放，B 按排队超时结算且
+    // 永不开流（streamCalls 不增）。
+    const wired = await wiredEnv({
+      behavior: { hangManual: true },
+      config: {
+        fallback: 'ask',
+        human: { timeoutMs: 100, timeoutFrom: 'handoff' },
+        reviewer: { model: 'deepseek-official/deepseek-flash', timeoutMs: 150 },
+        concurrency: { perSession: 1, max: 4, queueMax: 4, queueTimeoutMs: 4000 },
+      },
+    });
+    if (wired === undefined) {
+      t.skip('宿主包不可解析（离线环境）');
+      return;
+    }
+    const next = () => new Promise(() => {});
+    // 1) 请求 A：审查流挂起（不响应中止）；审查超时先结算，answerer 返回时任务体仍在飞。
+    const first = wired.answerer(wired.makeRequest('lease-a'), next);
+    assert.equal(await waitFor(() => wired.state.streamCalls === 1, 4000, 'A 开流'), true, '请求 A 已开流');
+    assert.equal(await first, 'rejected', 'A 按审查超时结算（超时不转人工）');
+    assert.equal(wired.state.streamCalls, 1, 'A 结算后旧流仍挂起（未退出、未重试）');
+    // 2) 同会话请求 B：会话窗占位未释放 → 排队，不开流；人工计时 handoff 起算未武装，
+    //    排队期间无其他结算源。
+    let secondSettled = false;
+    const second = wired.answerer(wired.makeRequest('lease-b'), next).then((value) => {
+      secondSettled = true;
+      return value;
+    });
+    await sleep(300);
+    assert.equal(wired.state.streamCalls, 1, 'B 未开流：A 的占位保留到工作退出（修复前此处必红——旧接线在 gate finally 强制 finish 立即释放占位）');
+    assert.equal(secondSettled, false, 'B 仍在排队等待');
+    // 3) 释放 A 的旧流（忽略取消的流此刻才退出）：任务体收尾触发 workExited，双点汇合
+    //    释放占位，B 被唤醒执行；B 的流释放后解析失败 error → 转人工（handoff 起算 100ms）
+    //    → 人工超时结算。
+    wired.state.manualReleases[0]();
+    assert.equal(await waitFor(() => wired.state.streamCalls === 2, 4000, 'B 开流'), true, 'A 工作退出后 B 才开流');
+    wired.state.manualReleases[1]();
+    assert.equal(await second, 'rejected', 'B 完整结算（解析失败 error → 转人工 → 人工超时）');
   } finally {
     process.stderr.write = original;
     if (previousHome === undefined) delete process.env.DSH_HOME;

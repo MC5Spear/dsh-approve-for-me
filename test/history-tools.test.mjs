@@ -1223,6 +1223,91 @@ test('覆盖记账三分（design §3.2.2）：成功并账本、可补失败缺
   assert.deepEqual(toolkit.deliveriesOf(token, 3).ranges, [], '歧义条目账本恒空（占位文本作为 quote 的登记被完整性核验拒绝）');
 });
 
+test('可重试执行失败不复用失败占位：通道恢复后读、搜索与邻域一致恢复', async () => {
+  // 通道替身：第一次派发对 RETRY 行执行失败（E_ISOLATION_TIMEOUT——执行失败类），
+  // 之后恢复（模拟瞬时通道故障消除）。永久歧义（AMBIG）始终失败——原文性质。
+  let channelHealthy = false;
+  let dispatches = 0;
+  const makeBatch = (texts) => {
+    dispatches += 1;
+    const out = texts.map((text) => {
+      if (text.includes('AMBIG')) return '[redaction-unavailable:redaction-ambiguous]';
+      if (text.includes('RETRY') && channelHealthy !== true) return '[redaction-unavailable:E_ISOLATION_TIMEOUT]';
+      return text.replace('secret-token', '[redacted]');
+    });
+    const rows = texts.map((text) => {
+      if (text.includes('AMBIG')) return { ok: false, code: 'redaction-ambiguous' };
+      if (text.includes('RETRY') && channelHealthy !== true) return { ok: false, code: 'E_ISOLATION_TIMEOUT' };
+      return { ok: true, code: undefined };
+    });
+    Object.defineProperty(out, 'rows', { value: rows, enumerable: false });
+    return out;
+  };
+  const { toolkit, token, tools } = kitWithEvents([
+    event(1, 'RETRY 行正文 secret-token 待恢复', { turn: 1 }),
+    event(2, 'AMBIG 行正文（边界歧义）', { turn: 1 }),
+    event(3, '好行 secret-token 普通句', { turn: 1 }),
+  ], { redactBatch: makeBatch });
+  const hit = await tools.history_search({ scope: token, query: '' });
+  const refOf = (seq) => hit.items.find((item) => item.seq === seq).ref;
+
+  // 首读（通道故障中）：执行失败换占位、缺失区间全缺（可补口径）。
+  const failRead = await tools.history_read({ ref: refOf(1) });
+  assert.equal(failRead.items[0].text, '[redaction-unavailable:E_ISOLATION_TIMEOUT]', '故障期首读换占位');
+  assert.deepEqual(failRead.coverage.deliveredRanges, [], '占位不并账本');
+
+  // 通道恢复后重读同一 ref：不复用失败占位——重新派发脱敏并成功（核心）。
+  channelHealthy = true;
+  const dispatchesBefore = dispatches;
+  const okRead = await tools.history_read({ ref: refOf(1) });
+  assert.ok(dispatches > dispatchesBefore, '重读重新派发了脱敏作业（不是缓存直出）');
+  assert.ok(okRead.items[0].text.includes('[redacted]'), '通道恢复后重读取得脱敏正文');
+  assert.equal(okRead.items[0].text.includes('E_ISOLATION_TIMEOUT'), false, '失败占位不再复用');
+  const okTotal = okRead.coverage.totalBytes;
+  assert.deepEqual(okRead.coverage.deliveredRanges, [{ start: 0, end: okTotal }], '恢复后并账本（依据登记的送达核验前提）');
+  assert.deepEqual(okRead.coverage.missingRanges, [], '恢复后缺口闭合');
+
+  // 搜索页批同口径：可重试失败条目重新进批（通道恢复后再次 search 取得脱敏正文）。
+  const hitAgain = await tools.history_search({ scope: token, query: 'secret-token' });
+  const retried = hitAgain.items.find((item) => item.seq === 1);
+  assert.ok(retried.snippet.includes('[redacted]'), '恢复后搜索条目摘要取自脱敏正文');
+
+  // 邻域（history_context）同口径：ref 周围事件经同一送出边界，恢复后取得脱敏正文。
+  const ctx = await tools.history_context({ ref: refOf(3), before: 2, after: 0 });
+  assert.equal(ctx.status, 'ok');
+  assert.deepEqual(ctx.items.map((item) => item.seq), [1, 2, 3], `邻域窗口三事件齐备（实际 ${JSON.stringify(ctx.items.map((item) => item.seq))}）`);
+  const neighbor = ctx.items.find((item) => item.seq === 1);
+  assert.ok(neighbor.text.includes('[redacted]'), '邻域条目同口径取得脱敏正文');
+  assert.equal(neighbor.text.includes('E_ISOLATION_TIMEOUT'), false, '邻域不复用失败占位');
+
+  // 永久歧义对照：重读仍占位（缓存到底，重试不改变原文性质——不放宽歧义处置）。
+  const ambAgain = await tools.history_read({ ref: refOf(2) });
+  assert.equal(ambAgain.items[0].text, '[redaction-unavailable:redaction-ambiguous]', '歧义重读仍占位（不因重试机制恢复歧义原文）');
+  assert.deepEqual(ambAgain.coverage.unrecoverableRanges, [{ start: 0, end: ambAgain.coverage.totalBytes }], '不可补标注恒在');
+});
+
+test('可重试执行失败预算约束：通道持续故障时重试按既有预算快速失败，不构成无限重试', async () => {
+  let dispatches = 0;
+  const makeBatch = (texts) => {
+    dispatches += 1;
+    const out = texts.map(() => '[redaction-unavailable:E_ISOLATION_CAPACITY]');
+    const rows = texts.map(() => ({ ok: false, code: 'E_ISOLATION_CAPACITY' }));
+    Object.defineProperty(out, 'rows', { value: rows, enumerable: false });
+    return out;
+  };
+  const { token, tools } = kitWithEvents([
+    event(1, '持续故障行 secret-token', { turn: 1 }),
+  ], { redactBatch: makeBatch });
+  const hit = await tools.history_search({ scope: token, query: '' });
+  const ref = hit.items[0].ref;
+  // 连续多次读取：每次至多一次重派（受隔离层预算与通道快速失败约束），失败占位照常回喂。
+  for (let round = 0; round < 3; round += 1) {
+    const read = await tools.history_read({ ref });
+    assert.equal(read.items[0].text, '[redaction-unavailable:E_ISOLATION_CAPACITY]', `第 ${round + 1} 次读取仍按执行失败占位回喂`);
+  }
+  assert.equal(dispatches >= 4, true, '每次访问重派一次（搜索 1＋读取 3），无额外循环');
+});
+
 test('rows 缺席的注入通道按成功兼容（既有测试注入形态不判三分）', async () => {
   const { token, tools } = kitWithEvents([event(1, 'plain body', { turn: 1 })], {
     redactBatch: async (texts) => texts.map((text) => text.replace('plain', '[redacted]')),

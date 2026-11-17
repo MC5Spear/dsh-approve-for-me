@@ -77,6 +77,10 @@ function makeRt(cfg, options = {}) {
     async review(_request, _located, _pre, _cfg, opts) {
       // §5.3 计数口径测试缝：捕获传入的在飞审查信号，供断言中止标记（超时/被替代）。
       state.reviewSignals.push(opts?.signal);
+      // 收尾登记注册（生产契约：同步前置段先于任何 await 完成注册——gate 以注册到达为
+      // 「任务体存在」判据；替身同契约注册，`onRequestSettle:'never'` 模拟同步前置段
+      // 抛错前未注册的形态）。
+      if (options.onRequestSettle !== 'never') opts?.onRequestSettle?.();
       // 调度入口回调（design §4.3「等待点一律入已武装竞速」）：生产契约里 rt.review 在进入
       // 调度器排队前同步触发——gate 借此清除装配计时器（职责终结于调度入口，排队与审查段
       // 由两态预算计时器承担）。替身同契约触发，防装配守卫越过排队/审查段误判结算环节。
@@ -4122,7 +4126,57 @@ test('装配段账本创建时机（design §3.6）：beginAssembly 先于一切
   assert.equal(outcome, 'allowed-once');
   assert.equal(seen[0], 'beginAssembly', '装配段第一步创建账本（先于一切计量工作）');
   assert.equal(seen.includes('evidence'), false, 'gate 装配竞速不再调用 rt.evidence（证据采集移至任务体）');
-  assert.equal(seen.filter((step) => step === 'finish').length, 1, 'gate finally 收尾装配句柄恰一次（幂等）');
+  // 装配句柄收尾分工（design §5.1.1 双点收尾）：rt.review 已调用的形态下，gate finally 不再对装配句柄
+  // 强制 finish——占位保留到任务体 workExited 与请求终态点汇合（真接线行为由 index/coordinator
+  // 侧测试钉死），此处只验证 gate 不再抢先强制收尾。
+  assert.equal(seen.filter((step) => step === 'finish').length, 0, 'rt.review 已调用：gate finally 不强制 finish（双点汇合收尾）');
+});
+
+test('装配句柄收尾分工：未进入审查（装配超时）时 finish 是唯一收尾入口', async () => {
+  // 装配竞速未到 rt.review（configFor 迟于审查时限 resolve）→ 没有任务体会调 workExited，
+  // gate finally 的 finish 承接租约收尾（恰一次；幂等由 lease 守卫承担）。超时结算后迟到
+  // resolve 的装配体仍会创建句柄（beginAssembly 迟到在场）——finally 已过，迟到句柄由
+  // beginAssembly 处就地自 finish：全程 finish 恰一次，租约不泄漏。
+  const cfg = baseConfig({ reviewer: { timeoutMs: 40 } });
+  const { rt, state, next } = makeRt(cfg, { configForDelayMs: 120 });
+  const seen = [];
+  rt.beginAssembly = (req, c, guard, requestId) => {
+    seen.push('beginAssembly');
+    return {
+      budget: createBudget({ limits: { scannedEvents: 1 }, now: () => Date.now() }),
+      stopAbort: new AbortController(),
+      finish: () => { seen.push('finish'); },
+    };
+  };
+  const outcome = await onApprovalRequest(request(), next, rt);
+  assert.equal(outcome, 'rejected', '装配超时按拒绝结算');
+  assert.equal(state.settles[0].stage, 'assembly', '环节记装配');
+  // 迟到装配体（configFor 120ms > 时限 40ms）在结算后仍创建句柄——等它跑完再断言收尾。
+  await delay(180);
+  assert.equal(seen.includes('beginAssembly'), true, '迟到装配体创建句柄');
+  assert.equal(seen.filter((step) => step === 'finish').length, 1, 'rt.review 未调用：finish 恰一次释放租约（迟到句柄就地收尾）');
+});
+
+test('装配句柄收尾分工：review 同步前置段抛错（收尾登记未注册）时 finally 承接 finish', async () => {
+  // review 已被调用但同步前置段抛错（onRequestSettle 注册未到达）：任务体未建立、没有
+  // workExited 会来——gate finally 必须对该形态 finish 承接（租约不悬挂）；review 的
+  // rejection 按内部错误结算。与「登记已到达＝双点汇合收尾、finally 不强制 finish」
+  //（前两条用例）共同钉住判据边界。
+  const { rt, state, next } = makeRt(baseConfig(), {
+    reviewThrows: true,
+    onRequestSettle: 'never',
+  });
+  const seen = [];
+  rt.beginAssembly = () => ({
+    budget: createBudget({ limits: { scannedEvents: 1 }, now: () => Date.now() }),
+    stopAbort: new AbortController(),
+    finish: () => { seen.push('finish'); },
+  });
+  const outcome = await onApprovalRequest(request(), next, rt);
+  assert.equal(outcome, 'rejected', 'review 前置段抛错按拒绝结算');
+  const decide = state.audits.find((entry) => entry.phase === 'decide');
+  assert.equal(decide?.phase, 'decide', 'review 抛错照常落 decide 审计行');
+  assert.equal(seen.filter((step) => step === 'finish').length, 1, '登记未到达：finally 承接 finish 恰一次，租约不悬挂');
 });
 
 // ── design §12.5 人工通道改型：请求信号零写入与收尾释放 ──────────────────────

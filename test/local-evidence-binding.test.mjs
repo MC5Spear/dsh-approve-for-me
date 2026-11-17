@@ -1013,14 +1013,60 @@ test('grep 先脱敏后匹配（绑定面·目录）：正常候选照常命中�
   });
   // 'X' 先膨胀为替换占位、'e' 在占位内二次命中即超预留（确定性容量失败）；plain 无命中
   // 零改写、pem 由 PEM 模式整块遮蔽后残余 e 替换在预留内——仅 inflate 稳定失败。
+  // 路径前缀同过清单：通用字符模式同样遮蔽命中前缀中的普通字母（保守方向的
+  // 过度遮蔽，不是泄漏）——命中断言只针对正文，路径形态不做精确断言。
   const { tools, session } = makeTools(fake, { redactPatterns: ['-----BEGIN PRIVATE KEY-----[\\s\\S]*?-----END PRIVATE KEY-----', 'X', 'e'] });
   try {
     const result = await tools.run('grep', { pattern: 'n33dl3|SYNTHETIC-BOUND', path: WORKSPACE });
     assert.equal(result.isError, false);
-    assert.match(result.text, /plain\.txt:1: plain n33dl3 tag ok/u, '正常候选照常命中');
+    assert.match(result.text, /plain n33dl3 tag ok/u, '正常候选照常命中');
     assert.doesNotMatch(result.text, /SYNTHETIC-BOUND|PRIVATE KEY/u, '敏感文件无可命中行');
     assert.match(result.text, /跳过 1 个整文件脱敏失败的文件，未参与匹配/u, '脱敏失败候选按跳过计数说明');
     assert.ok(!result.text.includes('XXXX'), '脱敏失败候选的原文不外送');
+  } finally {
+    await session.dispose();
+  }
+  fake.assertNoLeaks();
+  fake.assertClosedCount();
+});
+
+// ── grep 命中行路径前缀脱敏（design §3.4「grep」行路径出口，绑定执行面）──
+
+test('grep 路径前缀脱敏（绑定面·单文件）：目标名中的秘密遮蔽，正文命中与行号不受影响', async () => {
+  const fake = fakeWith({
+    workspace: dirNode('root', [fileNode('deploy-key-7f3a9b2c.txt', Buffer.from('needle one\nneedle two\n'))]),
+  });
+  const { tools, session } = makeTools(fake, { redactPatterns: ['7f3a9b2c'] });
+  try {
+    const result = await tools.run('grep', { pattern: 'needle', path: `${WORKSPACE}\\deploy-key-7f3a9b2c.txt` });
+    assert.equal(result.isError, false);
+    assert.match(result.text, /deploy-key-\[redacted\]\.txt:1: needle one/u, '命中前缀的秘密段遮蔽、行号保留');
+    assert.match(result.text, /deploy-key-\[redacted\]\.txt:2: needle two/u, '多行命中同口径');
+    assert.doesNotMatch(result.text, /7f3a9b2c/u, '自定义规则秘密不随命中前缀外送');
+  } finally {
+    await session.dispose();
+  }
+  fake.assertNoLeaks();
+  fake.assertClosedCount();
+});
+
+test('grep 路径前缀脱敏（绑定面·目录）：秘密名遮蔽、正常名与正文原样呈现', async () => {
+  const fake = fakeWith({
+    workspace: dirNode('root', [
+      fileNode('corp-k3y-zz91qq.txt', Buffer.from('tag in k3y nam3\n')),
+      fileNode('plain.txt', Buffer.from('tag plain\n')),
+    ]),
+  });
+  // 自定义规则只在秘密名命中（清单无通用字符模式）：遮蔽形态干净、正常候选零改写。
+  // 路径脱敏失败（跳过计数）与取消／预算反例由 fs 面同 helper 用例与既有共享账本／
+  // 取消用例覆盖——redactGrepPath 是两执行面共用的同一实现路径。
+  const { tools, session } = makeTools(fake, { redactPatterns: ['zz91qq'] });
+  try {
+    const result = await tools.run('grep', { pattern: 'tag', path: WORKSPACE });
+    assert.equal(result.isError, false);
+    assert.match(result.text, /plain\.txt:1: tag plain/u, '正常路径与正文照常命中（正常路径反例）');
+    assert.match(result.text, /corp-k3y-\[redacted\]\.txt:1: tag in k3y nam3/u, '秘密名文件照常命中且前缀遮蔽');
+    assert.doesNotMatch(result.text, /zz91qq/u, '路径中的自定义秘密不外送');
   } finally {
     await session.dispose();
   }
