@@ -10,11 +10,11 @@ This is a third-party community plugin, unaffiliated with DeepSeek.
 
 ## Compatibility
 
-The current source candidate has not passed stable acceptance and remains unpublished. The planned `adapt/dsh-0.2.1-alpha` channel has not been pushed. Alpha delivery is paused because, after recovery from a history-redaction failure, a failure placeholder held by an older reference can be mistaken for complete user text and registered as an allow basis. Do not use this candidate for everyday automatic approval. Before installing, read [known issues and verification gaps (Chinese)](<docs/issues.md>) at the exact installed commit. The unsuffixed branch commands below address an existing remote channel, not this unpublished candidate; the English safety details needed for use are provided below and in the English user reference.
+This source is for alpha testing and has not passed stable acceptance. It is not recommended as a replacement for an everyday instance. Directory searches can still continue work after timeout, and default records can omit truncation details. Real-model, complete UI, and per-RC compatibility verification remain unfinished. Before installing, read [known issues and verification gaps (Chinese)](<docs/issues.md>) at the exact installed commit and use a separate data directory for testing. The safety details needed for use are provided here and in the English user reference.
 
 | Component | Current requirement |
 | --- | --- |
-| Plugin version | `0.2.2+dsh.0.2.1-rc` |
+| Plugin version | `0.2.2-alpha.1+dsh.0.2.1-rc` |
 | DSH compatibility line | `0.2.1-rc`; package declarations accept `0.2.1-rc.1`, `0.2.1-rc.2`, `0.2.1-rc.3`, `0.2.1-rc.4`, and `0.2.1-rc.5` |
 | Node.js | The plugin declares `>=20`; the target DSH runtime requirements must also be met |
 | Local file evidence | Currently uses a Windows restricted reader; other platforms cannot retrieve local content |
@@ -23,7 +23,7 @@ DSH supplies the two host interface packages, `@deepseek-ai/dsh-llm` and `@deeps
 
 ## Installation
 
-Install directly from the `adapt/dsh-0.2.1` branch of the [GitHub repository](https://github.com/MC5Spear/dsh-approve-for-me) by default. No manual clone or local packaging is needed. Check the plugin and DSH versions above before installing.
+Test this version directly from the `adapt/dsh-0.2.1-alpha` branch of the [GitHub repository](https://github.com/MC5Spear/dsh-approve-for-me). No manual clone or local packaging is needed. Check the plugin and DSH versions above before installing.
 
 Before installing:
 
@@ -37,7 +37,7 @@ First confirm the target DSH profile: the named deployment configuration loaded 
 Ensure Git and pnpm are available and the machine can access GitHub and the dependency registry, then run:
 
 ```powershell
-dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1
+dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha
 ```
 
 Restart DSH safely after installation, then reload the page. For source-directory installation or a locally created `.tgz` as alternatives, see the [installation reference](<docs/user-reference.en.md#installation>).
@@ -57,7 +57,7 @@ An installation command succeeding does not establish that automatic approval is
 - An approval covers one operation only. Repeating the same command still needs a valid approval for that new operation.
 - The authorization material for a request is fixed when it gets an execution slot and review starts. Messages, corrections, or revocations sent afterwards do not change that decision; queuing a message is not an emergency stop. To stop an unsettled approval, select Reject on a visible card in time, or use a host action that actually cancels the original request. Keep operations requiring a human decision every time outside automatic approval: `fallback=ask` does not intercept a model allow (see [results and new requests](<docs/user-reference.en.md#results>)).
 - Models can misjudge risk or be affected by prompt injection. Keep the sandbox, back up important data, and narrow the covered tools, permission presets, and escalation ceiling to the task.
-- Default redaction replaces transcript rows or action entries meeting its password-boundary ambiguity criteria with safe placeholders; rereading cannot recover ambiguous text. Transient execution failures can be retried within the remaining budget, but older history references can currently misuse delivery records from another reference, making a failure placeholder eligible as an allow basis. Do not rely on this candidate's original-text integrity checks for continued automatic approval. Stop takeover, confirm in-flight requests have ended or been safely cancelled, then use a standard host flow with an actual human answerer. See [redaction limits and handling](<docs/user-reference.en.md#redaction-defaults>).
+- Default redaction replaces transcript rows or action entries meeting its password-boundary ambiguity criteria with safe placeholders; rereading cannot recover ambiguous text. A placeholder from a transient execution failure cannot support an allow basis. Once the channel recovers, the reviewer can reread that reference or search again within the remaining budget, then complete delivery of the required original text. Recovery grants no new budget, and incomplete originals remain ineligible for authorization-basis registration. See [redaction limits and handling](<docs/user-reference.en.md#redaction-defaults>).
 - Local `grep` redacts the whole file body before matching and applies the same list to displayed match paths. A redaction failure fails a single-file search; a directory search skips the affected candidate and reports incompleteness. Success or no matches does not establish that every file was searched. Redaction recognizes limited forms, so keep real secrets out of evidence material. See [local evidence limits](<docs/user-reference.en.md#local-path-limits>).
 - Interpreter reminders help the reviewer check a command; they do not prove it is safe. For destructive commands involving variable assignments, nested interpreters, or continuation after errors, neither a reminder nor a model allow establishes the target. For human review, use a host preset outside plugin takeover with an `ask` policy and a human response channel; see [interpreter reminders](<docs/user-reference.en.md#interpreter-hints>).
 - Arguments, file contents, and tool results are evidence, not authorization by themselves. State the intended targets and permitted side effects explicitly.

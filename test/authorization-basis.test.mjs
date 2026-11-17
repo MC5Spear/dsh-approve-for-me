@@ -138,7 +138,7 @@ test('边界歧义行的登记拒绝详情携带 redaction-ambiguous 记号（�
   assert.match(String(final.reason), /re-reading cannot recover/u, '最终通道经核验面拒绝（非形态回显）');
 });
 
-// ── 失败占位绑定（跨 ref 借用防线，docs/issues.md 历史引用恢复项） ──
+// ── 失败占位绑定（跨 ref 借用防线） ──
 
 test('失败占位绑定的 ref 不可借用他 ref 送达区间作依据：两种登记入口同拒、指引重读自愈（防回潮形态也拒）', async () => {
   // 借用形态：同一事件两个 ref——旧 ref 签发时执行失败（绑定占位短总长），新 ref 恢复后

@@ -360,7 +360,7 @@ test('超过 1 MiB 的文件跳过并说明；同目录小文件仍命中', asyn
   assert.match(result.text, /small\.txt/);
   assert.doesNotMatch(result.text, /big\.log/, '超限文件不得成为命中项');
   assert.match(result.text, /跳过 1 个超过 1 MiB 的文件/);
-  // 非脱敏跳过分族的结构化计数与审计行（docs/issues.md 部分查询记录项）：large 族随结果
+  // 非脱敏跳过分族的结构化计数与审计行：large 族随结果
   // 透传（无 redactionSkipped 总数——脱敏零跳过）、审计行记 skips=large:1。
   assert.deepEqual(result.skips, { large: 1 }, 'large 分族计数随结果透传');
   assert.equal(result.redactionSkipped, undefined, '脱敏零跳过不带总数字段');
@@ -992,7 +992,7 @@ test('双目录 grep 并行不互锁：位内子作业立即执行、多候选�
   await drainIsolation();
 });
 
-// ── 嵌套派发守卫（docs/issues.md 超时重派项）：单工具截止收缩＋会话终态停发 ──
+// ── 嵌套派发守卫：单工具截止收缩＋会话终态停发脱敏子作业 ──
 
 test('病态正文脱敏：工具体内派发按剩余截止收缩——到点后不再各得完整单工具时限', async () => {
   // 反例形态（修复前）：目录逐候选正文脱敏各自获得**完整**单工具时限——N 个灾难回溯
@@ -1114,7 +1114,7 @@ test('grep 单文件路径脱敏失败（fs 面）：整次调用失败回占位
   const root = await mkdtemp(join(tmpdir(), 'afm-gppathsfail-'));
   // 确定性容量失败形态：文件名 X×64 先经 'X' 膨胀为替换占位、'd' 在占位内二次命中即
   // 超预留（快速失败，不依赖时限竞速）；正文 'needle' 中的 'd' 只做普通替换、稳定通过
-  // ——失败只能来自路径面（docs/issues.md 文案混称项的正例）。
+  // ——失败只能来自路径面（正例）。
   const target = join(root, `${'X'.repeat(64)}.txt`);
   await writeFile(target, 'needle plain body\n');
   const tools = createReadonlyTools({ rootDir: root, redactPatterns: ['X', 'd'] });

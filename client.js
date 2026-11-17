@@ -4039,7 +4039,7 @@ window.__ModuleLoader__.load({
 						if (query.queryTruncated === true) parts.push(t("binding.excerptTruncated").trim());
 						if (query.cursorOpen === true) parts.push(t("query.cursorOpen"));
 						if (typeof query.code === "string" && query.code.length > 0) parts.push(t("query.code").replace("{v}", query.code));
-						// 跳过计数（docs/issues.md 部分查询记录项）：脱敏跳过总数与分族计数
+						// 跳过计数：脱敏跳过总数与分族计数
 						//（闭集 large/unverified/redaction/long，协议码不本地化）都随条目呈现——
 						// 旧记录无分族不回填，只是不显示该段。
 						if (typeof query.redactionSkipped === "number" && query.redactionSkipped > 0) {

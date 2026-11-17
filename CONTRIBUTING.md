@@ -17,14 +17,14 @@
 
 ## 取得匹配的源码
 
-本线面向 DSH `0.2.1-rc` 维护线，当前准入 `0.2.1-rc.1`、`0.2.1-rc.2`、`0.2.1-rc.3`、`0.2.1-rc.4`、`0.2.1-rc.5`，包版本为 `0.2.2+dsh.0.2.1-rc`。两个宿主接口包（`@deepseek-ai/dsh-llm` 和 `@deepseek-ai/dsh-typert-protocol`）作为 peer 依赖，由目标 DSH 安装提供，版本须与宿主一致。新增 RC 时须更新声明并完成对应验证。兼容要求见[需求 1.3](<docs/requirements.md#13-当前兼容基准>)，实际验证范围见[用户参考](<docs/user-reference.md#known-issues>)。
+本线面向 DSH `0.2.1-rc` 维护线，当前准入 `0.2.1-rc.1`、`0.2.1-rc.2`、`0.2.1-rc.3`、`0.2.1-rc.4`、`0.2.1-rc.5`，包版本为 `0.2.2-alpha.1+dsh.0.2.1-rc`。两个宿主接口包（`@deepseek-ai/dsh-llm` 和 `@deepseek-ai/dsh-typert-protocol`）作为 peer 依赖，由目标 DSH 安装提供，版本须与宿主一致。新增 RC 时须更新声明并完成对应验证。兼容要求见[需求 1.3](<docs/requirements.md#13-当前兼容基准>)，实际验证范围见[用户参考](<docs/user-reference.md#known-issues>)。
 
-维护分支按 `adapt/dsh-<主版本.次版本.修订版本>` 命名，例如 `adapt/dsh-0.2.0`、`adapt/dsh-0.2.1`，不带 `-rc.2` 等预发布后缀。本线使用 `adapt/dsh-0.2.1`；完整宿主版本仍由 `engines.dsh` 和依赖约束精确声明。分支中的提交可以继续变化；分支名不是固定安装件。
+维护分支按 `adapt/dsh-<主版本.次版本.修订版本>` 命名，例如 `adapt/dsh-0.2.0`、`adapt/dsh-0.2.1`，不带 `-rc.2` 等预发布后缀。本线的 alpha 交付渠道为 `adapt/dsh-0.2.1-alpha`，稳定渠道为 `adapt/dsh-0.2.1`；完整宿主版本仍由 `engines.dsh` 和依赖约束精确声明。分支中的提交可以继续变化；分支名不是固定安装件。
 
 从[GitHub 仓库](https://github.com/MC5Spear/dsh-approve-for-me)克隆匹配的适配分支。复现已安装版本的问题时，检出安装时记录的完整提交或对应已发布标签；维护分支会继续更新，最新提交未必与已安装文件相同。
 
 ```powershell
-git clone --branch adapt/dsh-0.2.1 https://github.com/MC5Spear/dsh-approve-for-me.git
+git clone --branch adapt/dsh-0.2.1-alpha https://github.com/MC5Spear/dsh-approve-for-me.git
 cd dsh-approve-for-me
 git rev-parse HEAD
 ```
@@ -110,9 +110,9 @@ npm run check:docs:pack
 
 当前缺陷、验证缺口及待决定事项统一登记在对应分支的[公开问题清单](<docs/issues.md>)。修复须经验证后更新状态，不以开发完成声明或文档披露直接关闭问题；已解决过程由 Git 保存。
 
-稳定渠道为 `adapt/dsh-0.2.1`，拟议 alpha 渠道为 `adapt/dsh-0.2.1-alpha`，后者尚未推送，不是现成安装来源。alpha 使用 `X.Y.Z-alpha.N+dsh.<兼容线>`，`-alpha.N` 是插件预发布标识，`+` 后仅为兼容线构建元数据。每次交付固定完整提交、版本和安装件。
+稳定渠道为 `adapt/dsh-0.2.1`，alpha 交付渠道为 `adapt/dsh-0.2.1-alpha`；两者分别判断，alpha 不代表稳定验收通过。alpha 使用 `X.Y.Z-alpha.N+dsh.<兼容线>`，`-alpha.N` 是插件预发布标识，`+` 后仅为兼容线构建元数据。每次交付固定完整提交、版本和安装件。
 
-验收负责人完成验收、用户文档和问题登记后，可按明确授权普通、非强制推送对应 alpha 分支。一般缺陷或必要验证未完成不自动阻断 alpha，但须公开登记且不得称稳定通过；严重安全问题或不宜公开内容阻断 alpha。当前清单含重大安全风险，本次整理不表示已经可以发布。稳定晋级须满足原验收标准并另行取得权限；alpha 权限不含稳定分支、正式标签、Release、删除分支或改写历史。
+验收负责人完成验收、用户文档和问题登记后，可按明确授权普通、非强制推送对应 alpha 分支。一般缺陷或必要验证未完成不自动阻断 alpha，但须公开登记且不得称稳定通过；严重安全问题或不宜公开内容阻断 alpha。是否满足当前交付条件，须按准确候选的[问题清单](<docs/issues.md>)及实际验证判断，不能复用旧候选的状态。稳定晋级须满足原验收标准并另行取得权限；alpha 权限不含稳定分支、正式标签、Release、删除分支或改写历史。
 
 发布前核对准确候选、实际安装包、两语资料、许可、来源、完整版本与可取得的安装地址。版本或打包变化须核对最终安装件；实现改变后不能沿用旧结论。目标标签不是现成发布物，本地检查不是发布授权。
 

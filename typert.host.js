@@ -330,7 +330,7 @@ export const traceRecordResultSchema = z.object({
             queryTruncated: z.boolean().optional(),
             cursorOpen: z.boolean().optional(),
             code: z.string().optional(),
-            /** 跳过计数（design §8.2；docs/issues.md partial query record item）：脱敏跳过总数与分族计数（闭集 large/unverified/redaction/long，仅正计数族在场；旧记录无分族不 backfill）。 */
+            /** 跳过计数（design §8.2）：脱敏跳过总数与分族计数（闭集 large/unverified/redaction/long，仅正计数族在场；旧记录缺少分族字段时不补造）。 */
             redactionSkipped: z.number().optional(),
             skips: z.record(z.string(), z.number()).optional(),
           }),

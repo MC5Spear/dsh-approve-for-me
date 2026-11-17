@@ -1,14 +1,14 @@
 # Changelog
 
-Read [known issues and verification gaps (Chinese)](<docs/issues.md>) at the exact installed commit. The planned alpha channel does not add a published version to this history.
+Read [known issues and verification gaps (Chinese)](<docs/issues.md>) at the exact installed commit. Delivery to the alpha branch is not a stable release or a GitHub Release.
 
 [中文](<CHANGELOG.md>) · [English home](<README.en.md>)
 
 This file explains version changes, their impact, and upgrade actions. See the [user reference](<docs/user-reference.en.md>) for installation and current usage. Historical entries describe their own versions only.
 
-## 0.2.2 — DSH 0.2.1 RC maintenance line
+## 0.2.2-alpha.1 — DSH 0.2.1 RC maintenance line
 
-The full package version is `0.2.2+dsh.0.2.1-rc`. Its declarations accept DSH `0.2.1-rc.1`, `0.2.1-rc.2`, `0.2.1-rc.3`, `0.2.1-rc.4`, and `0.2.1-rc.5`, not other versions. Both host interface packages must match the target DSH version and come from the same installation.
+The full package version is `0.2.2-alpha.1+dsh.0.2.1-rc`. Its declarations accept DSH `0.2.1-rc.1`, `0.2.1-rc.2`, `0.2.1-rc.3`, `0.2.1-rc.4`, and `0.2.1-rc.5`, not other versions. Both host interface packages must match the target DSH version and come from the same installation.
 
 ### Upgrade actions
 
@@ -30,7 +30,7 @@ The full package version is `0.2.2+dsh.0.2.1-rc`. Its declarations accept DSH `0
 
 ### Current candidate: repairs and remaining risks
 
-This source is unpublished and has not passed stable acceptance. Alpha delivery is paused because older references after history-redaction recovery can mistake a failure placeholder for complete user text and register it as an allow basis. The following changes do not establish safe use:
+This source is for alpha testing and has not passed stable acceptance. The repairs below do not establish complete product acceptance: directory-search timeout cleanup and truncation records still need work, and real-model, UI, and compatibility verification remain unfinished:
 
 - Password-boundary ambiguity replaces matching transcript rows and structured action entries in full. Production history assembly now retains per-row failure status: ambiguity placeholders do not count as complete delivery of the original and cannot support an allow basis. Record details also explain `redaction-ambiguous`. Real-model understanding of authorization, restrictions, and revocations remains unverified.
 - Final-handle checks include general sensitive names and reject unavailable final-path observations. Verified ancestor-junction and sensitive-root-move counterexamples return no content; the real 8.3-name matrix remains unverified. `grep` redacts the whole file body before matching to retain multiline private-key context. Match paths now use the same redaction list; failed path redaction does not return the affected original path.
@@ -39,8 +39,9 @@ This source is unpublished and has not passed stable acceptance. Alpha delivery 
 - When a designated-file settlement recheck fails, both direct rejection and subsequent human-timeout notices explain that the model allow was not honored. Both languages direct the user to verify the object, version, and authorization rather than labeling it a channel failure and recommending an unchanged retry.
 - The storage-write probe adds isolated-copy confirmation and activity checks. It is not for everyday instances; follow the prerequisites in the source verification guide.
 - Fixed premature slot release in production final cleanup. Once work has started, settlement retains its slot until actual task exit. Separate cleanup handles early assembly exit, synchronous setup failures, and late assembly handles. Dependencies that ignore cancellation can still leave later requests waiting or timing out; repeated requests are not a recovery method.
-- Nested redaction in directory `grep` no longer queues for its own isolation pool slot, avoiding mutual waits between two searches. However, per-item retries after batch path-redaction failure can continue consuming resources and budget after the tool timeout. Failed candidate redaction skips the candidate while keeping other results. Default summaries now mark partial failure and audits retain the redaction-skip count, but details lack the new causes and counts; skips of other categories alone can still be marked successful.
-- History tools distinguish permanent ambiguity from retryable execution failures, but multiple references to the same event after recovery have an integrity defect. An older reference's failure placeholder can reuse another reference's delivery ranges and become eligible as an allow basis even with a real restriction still unread. This pauses alpha delivery. Stop automatic takeover with this candidate and use a standard host flow with an actual human answerer; rereading or increasing budgets is not a recovery method.
+- Nested redaction in directory `grep` no longer queues for its own isolation pool slot, avoiding mutual waits between two searches. The exemption ends with its parent search. Body and path redaction use the remaining tool time, and path batches and per-item retries check parent liveness. Stopping the entire tool still has gaps: work can continue after slow enumeration or an asynchronous open, and a later-started search session can retain its slot until its own deadline. After an outer timeout, check background-task exit rather than repeatedly resubmitting.
+- Any directory `grep` skips of oversized files, unverifiable candidates, files with failed body or path redaction, or overlong lines now mark default summaries and query status as `partial`. Audits, the protocol, and details retain per-category counts, but details still show raw category codes without readable meanings or file/line units in either language. Limit-only truncation also remains incomplete in default records. Older records without fields are not backfilled. A single-file path-redaction failure now explicitly says the path was not sent, instead of being confused with a body-redaction failure.
+- History tools distinguish permanent ambiguity from retryable execution failures. Failure placeholders no longer establish the whole event's length. A reference still bound to a placeholder cannot support an allow basis, even after successful delivery through another reference. Once the channel recovers, the reviewer can reread the original reference or search again within the remaining budget and complete delivery of the real redacted text. Permanent ambiguity remains unrecoverable, and real-model semantic judgment remains unverified.
 
 See the [English user reference](<docs/user-reference.en.md#known-issues>) for impact and handling, and the [current issue register (Chinese)](<docs/issues.md>). These repairs do not change defaults or compatibility declarations.
 

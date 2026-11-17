@@ -2,7 +2,7 @@
 
 [中文](<user-reference.md>) · [English home](<../README.en.md>)
 
-This reference applies to `0.2.2+dsh.0.2.1-rc` and covers installation, settings, approval, privacy, troubleshooting, and removal. See the [changelog](<../CHANGELOG.en.md>) for version changes and migration actions.
+This reference applies to `0.2.2-alpha.1+dsh.0.2.1-rc` and covers installation, settings, approval, privacy, troubleshooting, and removal. See the [changelog](<../CHANGELOG.en.md>) for version changes and migration actions.
 
 | Task | Where to look |
 | --- | --- |
@@ -19,7 +19,7 @@ DeepSeek Harness (DSH) runs the acting Agent and loads this plugin. When the Age
 <a id="known-issues"></a>
 ## Scope and protection boundary
 
-The current source candidate has not passed stable acceptance and remains unpublished. The planned `adapt/dsh-0.2.1-alpha` branch has not been pushed. Alpha delivery is paused because, after recovery from a history-redaction failure, an older reference can mistake a failure placeholder for complete user text and register it as an allow basis. Do not use this candidate for everyday automatic approval. Read [known issues and verification gaps (Chinese)](<issues.md>) at the exact installed commit; this English reference provides the safety details needed for use. The existing remote-branch installation commands below do not include this unpublished candidate.
+This source is for alpha testing and has not passed stable acceptance. It is not recommended as a replacement for an everyday instance. Directory searches can still continue work after timeout, and default records can omit truncation details; this section and section 7 explain the impact and handling. Real-model, complete UI, and per-RC compatibility verification remain unfinished. Use a separate data directory for testing and read [known issues and verification gaps (Chinese)](<issues.md>) at the exact installed commit. This English reference provides the safety details needed for use.
 
 Review covers only sandbox-escalation requests inside the coverage; see [section 2](<#coverage>) for the coverage and its exceptions. Operations under Full access that do not trigger approval are outside this protection.
 
@@ -52,7 +52,7 @@ Do not test problems with real secrets or dangerous commands.
 
 | Component | Current requirement |
 | --- | --- |
-| Plugin version | `0.2.2+dsh.0.2.1-rc` |
+| Plugin version | `0.2.2-alpha.1+dsh.0.2.1-rc` |
 | DSH compatibility line | `0.2.1-rc`; package declarations accept `0.2.1-rc.1`, `0.2.1-rc.2`, `0.2.1-rc.3`, `0.2.1-rc.4`, and `0.2.1-rc.5` |
 | Node.js | The plugin declares `>=20`; the target DSH and its dependencies must also support the runtime |
 | Local file evidence | Currently uses a Windows restricted reader and the plugin's direct dependency `koffi`; other platforms return no local content |
@@ -66,14 +66,14 @@ When obtaining source or a package, check its full version and supported DSH ver
 
 ### 1.2 Default: install from GitHub
 
-Use this repository’s `adapt/dsh-0.2.1` adaptation branch by default, without manually cloning, preparing source dependencies, or packaging. Ensure Git and pnpm are available and the machine can access GitHub and the dependency registry.
+Test this version from this repository’s `adapt/dsh-0.2.1-alpha` branch without manually cloning, preparing source dependencies, or packaging. Ensure Git and pnpm are available and the machine can access GitHub and the dependency registry.
 
 **Restarting interrupts running work.** Before installation or update, wait for tasks to finish or stop them safely. If the plugin is installed, first save `mode=off` and switch default and active-session permission presets to standard ones. Restart service deployments from outside the service process tree.
 
 Confirm the profile name from the target DSH startup command or deployment administrator. A profile is a named deployment configuration loaded by an instance. The command defaults to `web`; replace it for another profile and confirm that it loads the Web interface and required host services:
 
 ```powershell
-dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1
+dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha
 ```
 
 The host installation channel obtains the plugin and installs its direct dependencies; the matching DSH installation supplies its host interface packages. Follow section 1.4 to restart and confirm loading. Branches advance; for reproducibility or rollback, retain the full source revision, configuration backups, and any existing installation package.
@@ -85,7 +85,7 @@ To inspect source, install a particular source copy, or deploy from a local file
 With Git, Node.js, and npm available, obtain source in a separate deployment directory and record its revision:
 
 ```powershell
-git clone --branch adapt/dsh-0.2.1 https://github.com/MC5Spear/dsh-approve-for-me.git
+git clone --branch adapt/dsh-0.2.1-alpha https://github.com/MC5Spear/dsh-approve-for-me.git
 cd dsh-approve-for-me
 git rev-parse HEAD
 ```
@@ -487,9 +487,9 @@ The default regex still ends bare values at whitespace, quotes, and the listed p
 
 Initial transcripts and production history tools retain per-row redaction status. A password-boundary ambiguity placeholder does not count as delivery of the original; rereading the same original remains ambiguous. In record details, `redaction-ambiguous` means the text cannot be recovered and other complete evidence is needed. In a history-read result, `coverage.complete=true` only means this page reached the end of the returned body. It can be true at the end of a placeholder without complete delivery of authorization text.
 
-Later reads, searches, and context requests can retry transient channel, capacity, or execution-timeout failures. However, this candidate has an **old-reference integrity error after recovery**: an older reference retains a failure placeholder while another reference retrieves part of the same event. The older reference can misuse those delivery ranges, register its placeholder as complete user text, and pass the high-risk allow-basis final check even with a real restriction still in the unread tail. This is a programmatic allow-basis eligibility defect, not an observed real-model misapproval or unauthorized execution.
+Later reads, searches, and context requests can retry transient channel, capacity, or execution-timeout failures. A history reference still bound to an execution-failure placeholder cannot support an allow basis. Partial or complete delivery of the same event through another reference does not make that placeholder eligible.
 
-Stop automatic takeover with this candidate. Successful registration or a completeness marker is not proof of safety. After in-flight requests finish or are safely cancelled, review the complete original through a standard host flow with an actual human answerer. Searching again, rereading, or increasing budgets is not a way to continue automatic approval around this defect. Recovery grants no new budget and cannot restore permanently ambiguous text. Real-model understanding of authorization, restrictions, and revocations remains unverified.
+After the channel recovers, another `history_read` on the original reference updates its binding to the real redacted text when successful. Alternatively, search again for a fresh reference, then complete delivery of the whole event before registering it. Persistent failure or insufficient budget remains missing evidence; do not keep retrying. A failure page's `totalBytes` describes the returned placeholder's length, not the original event's length, so a successful reread can change it. Recovery grants no new budget and cannot restore permanently ambiguous text. Successful basis registration establishes the applicable mechanical checks, not correct understanding: real-model interpretation of authorization, restrictions, and revocations remains unverified.
 
 Keep real passwords out of task messages, pending-operation arguments, and files available as evidence. For these forms, do not rely on automatic approval to verify complete restrictions. Stop takeover of new requests, confirm that in-flight requests have finished or been safely cancelled, then use a flow outside plugin takeover with an `ask` host policy and an actual human response channel to review the complete original. `fallback=ask` is not confirmation before data is sent: automatic review has already occurred, and the model may allow directly. Disabling redaction is not a repair either.
 
@@ -704,11 +704,11 @@ Redaction recognizes limited forms, and a custom list replaces all defaults. Do 
 
 Sensitive-name checks also cover credential-like files and directories, DSH sessions, authentication information, plugin records, and login/cookie stores under Edge/Chrome-style `User Data` and Firefox `Profiles`. Names cannot identify arbitrary renamed copies or hard links, so control what content is actually readable.
 
-Directory listings can still reveal sensitive filenames. Directory `grep` can dispatch body and path redaction within its held isolation slot, avoiding two searches each holding a slot while waiting for the other. However, per-item retries after failed batch path redaction do not check whether the search session is still live. Jobs can continue consuming resources and budget after the tool has returned a timeout. Do not repeatedly resubmit such searches; stop new requests and check task exit. See the [current issues (Chinese)](<issues.md>) for conditions.
+Directory listings can still reveal sensitive filenames. Directory `grep` can dispatch body and path redaction within the isolation slot held by its live parent search, avoiding mutual waits between two searches. Nested redaction uses the remaining tool time, and path batches and per-item retries also check parent liveness. These protections do not yet cover the entire tool: a search session started after slow enumeration still receives a full tool budget, and an asynchronous open crossing the deadline can be followed by a new body read after the outer timeout. The isolation slot can remain held until the session's own deadline. For persistent timeouts, stop new requests and check old-task exit and redaction rules rather than repeatedly resubmitting. Receiving the outer timeout does not establish that background work has exited.
 
-The result body reports counts for oversized files, unverifiable candidates, failed redaction, and overlong lines. Redaction skips now produce `grep:partial` and query status `partial` in default summaries, and the audit records the redaction-skip count. The details page does not yet display the new reason categories and counts. When only oversized, unverifiable, or overlong content is skipped, default summaries can still show `grep:ok`. Traversal and match limits can also stop a search early. Success, no matches, or `grep:ok` therefore establishes neither complete search coverage nor target safety.
+The result body reports skipped counts. Any skips of oversized files (`large`), unverifiable candidates (`unverified`), body or path redaction failures (`redaction`), or overlong lines (`long`) mark default summaries and evidence-query status as `partial`; audits and details retain the corresponding counts. Details currently show these raw category codes. The first three categories count files; overlong lines count lines. Missing fields in older records are not backfilled. Traversal, candidate, or match limits can still stop a search early. Truncation notices in tool results are not guaranteed to reach default summaries, do not count as skip categories, and need not produce `partial`. Success, no matches, or `grep:ok` therefore establishes neither complete coverage nor target safety.
 
-Obtain complete, verifiable evidence if an unread file is necessary for the decision. Current runtime messages can call a path-redaction failure a whole-file redaction failure; check both the path and the body rather than repeatedly replacing only the body. Even `capture=full` does not guarantee storage of complete evidence-tool responses or recover unrecorded skip reasons.
+Obtain complete, verifiable evidence if an unread file is necessary for the decision. A single-file path-redaction failure specifically explains that the path was not sent; a body-redaction failure explains that the file was not searched. Diagnose using synthetic markers, not real secrets. Even `capture=full` does not guarantee storage of complete evidence-tool responses or recover reasons missing from older records.
 
 An unknown working directory is marked missing. Without a verified operation directory, read-only tools return `cwd-unavailable` for relative paths instead of falling back to the plugin process directory; relative paths become readable once a verifiable working directory is supplied. Risk depends on the actual target, and files from other directories cannot establish that the target is safe.
 

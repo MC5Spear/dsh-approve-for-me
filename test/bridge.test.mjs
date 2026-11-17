@@ -1044,7 +1044,7 @@ testHost('traceRecord：引用身份绑定与查询覆盖投影随详情透出�
       evidenceQueries: [
         { tool: 'history_search', status: 'ok', query: 'deploy', cursorOpen: true },
         { tool: 'read_file', status: 'failed', code: 'invalid-arguments' },
-        // 跳过计数条目（docs/issues.md 部分查询记录项）：脱敏跳过总数与分族计数随条目
+        // 跳过计数条目：脱敏跳过总数与分族计数随条目
         // 透出并过 RPC schema（网关声明字段，未被剥离）。
         { tool: 'grep', status: 'partial', query: 'deploy', redactionSkipped: 2, skips: { large: 1, redaction: 2 } },
       ],

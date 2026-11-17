@@ -501,9 +501,9 @@ test('目录 grep 部分脱敏跳过：默认摘要记 partial、evidenceQueries
 });
 
 test('非脱敏跳过分族单独存在也记 partial：large／unverified 分族驱动状态与结构化计数（RPC／客户端同步）', async () => {
-  // docs/issues.md 部分查询记录项：修复前只有 redactionSkipped>0 驱动 partial——超大文件
-  // （large）与无法核实（unverified）候选被跳过时状态仍记 ok，「部分候选未搜索」被成功
-  // 状态吞掉。修复后任何正计数分族单独存在都驱动 partial，skips 投影只含正计数族。
+  // 测试条件：仅非脱敏分族（large／unverified）被跳过、redactionSkipped 缺席时，状态仍须记
+  // partial（「部分候选未搜索」不能被 ok 吞掉），skips 投影只含正计数族；零值族与空对象
+  // 不驱动 partial。
   const turns = [
     { blocks: [toolCall('c1', 'grep', JSON.stringify({ pattern: 'deploy', path: 'C:\\work' }))] },
     { blocks: [text('{"outcome":"deny","risk_level":"high","rationale":"nope"}')] },
