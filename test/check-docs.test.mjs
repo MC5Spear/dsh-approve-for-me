@@ -134,19 +134,24 @@ test('枚举全部值及非法附加值、默认温度缺席、范围上下界�
 });
 
 test('两语枚举闭集不漏裸逗号附加值，不把大小写错误当合法值，也允许正常解释', (t) => {
-  for (const range of ['rules, off, illegal', 'rules，off，illegal', 'rules、off、illegal', 'RULES / OFF', 'Rules, off', 'rules, off, RULES']) {
+  for (const range of ['rules, off, illegal', 'rules，off，illegal', 'rules、off、illegal', 'RULES / OFF', 'Rules, off', 'rules, off, RULES', '`RULES` / `off`', '`rules` / `off` / `illegal`', '`rules`', 'rules']) {
     const issues = checkPair(t, (text) => setCell(text, 'mode', 3, range));
     for (const name of names) expectIssue(issues.filter((issue) => issue.file === name), 'mode', '允许值集合');
   }
   for (const first of ['`rules`', 'rules']) {
-    const issues = checkPair(t, (text, name) => setCell(text, 'mode', 3, name.endsWith('.en.md')
+    assert.deepEqual(checkPair(t, (text, name) => setCell(text, 'mode', 3, name.endsWith('.en.md')
       ? `${first}; off leaves handling to the host`
-      : `${first}；off不接管`));
-    for (const name of names) expectIssue(issues.filter((issue) => issue.file === name), 'mode', '允许值集合');
+      : `${first}；off不接管`)), []);
   }
   assert.deepEqual(checkPair(t, (text, name) => setCell(text, 'mode', 3, name.endsWith('.en.md')
     ? 'rules, off; off leaves handling to the host'
     : 'rules、off；后者不接管')), []);
+  assert.deepEqual(checkPair(t, (text, name) => {
+    if (!name.endsWith('.en.md')) return text;
+    const changed = text.replace('All notifies allows, denials, timeout, failure;', '`all` notifies allows, denials, timeout, failure;');
+    assert.notEqual(changed, text, '等义排版正例须真实改变 ui.inject 的首词');
+    return changed;
+  }), []);
   // 当前英文使用 "Auto follows host"、"All notifies..."、"Off keeps..." 等普通句首。
   assert.deepEqual(checkPair(t), []);
 });

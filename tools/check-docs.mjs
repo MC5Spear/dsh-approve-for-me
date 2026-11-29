@@ -490,20 +490,15 @@ function enumRangeMatches(cell, values) {
   const expected = values.map(String);
   const codeValues = codeSpans(cell).filter((token) => /^[A-Za-z][A-Za-z0-9_-]*$/u.test(token));
   const stated = [...codeValues];
-  let explicit = codeValues.length > 0 ? codeValues : null;
   for (const match of plain.matchAll(/[A-Za-z][A-Za-z0-9_-]*(?:\s*[/／,，、]\s*[A-Za-z][A-Za-z0-9_-]*)+/gu)) {
     const tokens = match[0].split(/[/／,，、]/u).map((token) => token.trim());
     // 只把含本字段取值的列表识别为枚举；如 "allows, denials, timeout" 是结果说明。
     // 此处忽略大小写仅用于识别待检查列表，实际取值仍按下面的原值闭集核对。
     if (!tokens.some((token) => expected.some((value) => token.toLowerCase() === value.toLowerCase()))) continue;
     stated.push(...tokens);
-    if (plain.slice(0, match.index).trim() === '') explicit = tokens;
   }
   if (stated.some((token) => !expected.includes(token))) return false;
-  const leadingSingle = /^([A-Za-z][A-Za-z0-9_-]*)\s*(?=$|[;；])/u.exec(plain);
-  if (leadingSingle) explicit = [leadingSingle[1]];
-  // 明确代码值或表首清单必须完整，后文解释里的提及不能补回清单遗漏的值。
-  if (explicit !== null) return new Set(explicit).size === expected.length && expected.every((value) => explicit.includes(value));
+  // 完整性按整格说明核对；行内代码只是排版，不要求它独自列全取值。
   return expected.every((value) => {
     if (new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(value)}(?![A-Za-z0-9_-])`, 'u').test(plain)) return true;
     // "Off keeps basic outcomes" 的句首大写是普通解释，不是允许把显式值写成 "OFF"。
