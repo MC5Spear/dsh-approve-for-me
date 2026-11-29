@@ -3,10 +3,11 @@
 // 需求级 250 条矩阵在 test/h13-newcore-matrix.test.mjs 中经同一入口逐条执行，本节不复制矩阵。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Worker } from 'node:worker_threads';
 import { identifyEscalation, escalationTargetOf } from '../lib/core/escalation.js';
 import { matchHardDeny, basenameOf } from '../lib/core/hard-deny.js';
 import { inspectHardDeny } from '../lib/policy.js';
-import { collectScanEntries, compileDenyPatterns, scanDenyPatterns, walkStrings } from '../lib/core/deny-patterns.js';
+import { collectScanEntries, compileDenyPatterns, DENY_WORKER_URL, scanDenyPatterns, walkStrings } from '../lib/core/deny-patterns.js';
 import { checkPattern, normalizeConfig } from '../lib/config.js';
 import { createSettlement, outcomeOf } from '../lib/core/settlement.js';
 import { LIMITS } from '../lib/core/constants.js';
@@ -472,6 +473,28 @@ function fakeWorkerFactory(script) {
   return { factory, created };
 }
 
+/**
+ * 直检真实 deny-worker：真实 Worker、真实 workerData、真实回传，测试自有 10 秒有界等待；
+ * 结束后 terminate。生产 scanDenyPatterns 的 500ms 预算含 worker 冷启动，负载大时返回
+ * unfinished/TIMEOUT 是合法状态，不能用来断言 flags 语义，因此本函数不经过该预算。
+ */
+async function realWorkerResult(compiled, action) {
+  const workerData = {
+    patterns: compiled.specs.map((spec) => ({ source: spec.source, flags: spec.flags })),
+    entries: collectScanEntries(action.arguments).entries,
+  };
+  const worker = new Worker(DENY_WORKER_URL, { workerData });
+  try {
+    return await withBoundedWait(() => new Promise((resolve, reject) => {
+      worker.once('message', resolve);
+      worker.once('error', reject);
+      worker.once('exit', (code) => reject(new Error(`deny worker exited with code ${String(code)} before reporting`)));
+    }), 10_000);
+  } finally {
+    await worker.terminate();
+  }
+}
+
 test('denyPatterns：隔离 worker 内匹配，嵌套扫描、位置报告；不命中不构成允许', async () => {
   const cfg = normalizeConfig({ denyPatterns: ['mkfs', '/\\bgit\\s+push\\b/', '^format\\s+[a-z]:', 'plain'] });
   const compiled = compileDenyPatterns(cfg.denyPatterns, checkPattern);
@@ -502,34 +525,42 @@ test('denyPatterns：隔离 worker 内匹配，嵌套扫描、位置报告；不
   assert.equal(missFake.created.length, 1, '空清单或无文本时不启动 worker');
 });
 
-test('denyPatterns：真实 worker 端到端——纯字符串忽略大小写、显式标志生效、清单无效标未应用', async () => {
+test('denyPatterns：真实 worker 匹配语义——纯字符串忽略大小写、显式标志、g/y 起点（直检协议，不经 500ms 预算）', async () => {
+  // 生产 scanDenyPatterns 的 500ms 预算包含 worker 冷启动；负载大时 unfinished/TIMEOUT 是合法状态。
+  // 这里直检 deny-worker 的真实 workerData 与真实回传，语义命中不经过该预算；适配层映射、预算与取消
+  // 由上方 fakeWorkerFactory 用例和三态用例覆盖。本用例不证明真实宿主 worker 性能。
   const compiled = compileDenyPatterns(['NEEDLE', '/\\bcase\\b/i'], checkPattern);
-  const hit = await scanDenyPatterns({ toolName: 'x', arguments: { description: 'run needle script' } }, compiled);
-  assert.equal(hit.status, 'hit');
-  assert.equal(hit.pattern, 'NEEDLE');
-  assert.equal(hit.path, 'description');
-  assert.equal(hit.index, 0);
-  assert.equal(hit.elapsedMs <= hit.budgetMs + 50, true);
-  const second = await scanDenyPatterns({ toolName: 'x', arguments: { description: 'a CASE in point' } }, compiled);
+  assert.equal(compiled.ok, true);
+
+  const first = await realWorkerResult(compiled, { arguments: { description: 'run needle script' } });
+  assert.equal(first.status, 'hit');
+  assert.equal(first.patternIndex, 0);
+  assert.equal(first.entryIndex, 0);
+  assert.equal(first.path, 'description');
+
+  const second = await realWorkerResult(compiled, { arguments: { description: 'a CASE in point' } });
   assert.equal(second.status, 'hit');
-  assert.equal(second.index, 1, '命中报告规则下标');
-  const slash = await scanDenyPatterns({ toolName: 'x', arguments: { description: 'api/V1/users' } }, compileDenyPatterns(['/api/v1/'], checkPattern));
+  assert.equal(second.patternIndex, 1, '命中报告规则下标');
+
+  const slash = await realWorkerResult(compileDenyPatterns(['/api/v1/'], checkPattern), { arguments: { description: 'api/V1/users' } });
   assert.equal(slash.status, 'hit', '首尾斜杠的路径串保留默认忽略大小写');
-  const miss = await scanDenyPatterns({ toolName: 'x', arguments: { description: 'safe' } }, compiled);
+  assert.equal(slash.patternIndex, 0);
+
+  const miss = await realWorkerResult(compiled, { arguments: { description: 'safe' } });
   assert.equal(miss.status, 'miss');
-  assert.equal(miss.incomplete, false);
-  const invalid = await scanDenyPatterns({ toolName: 'x', arguments: { description: 'anything' } }, compileDenyPatterns(['('], checkPattern));
-  assert.equal(invalid.status, 'invalid');
-  assert.match(invalid.note, /规则清单无效，未应用/u);
-  assert.equal(typeof invalid.errors[0], 'string');
+
+  // 显式标志替换默认 i：只写 m 时不匹配大写 NEEDLE。
+  const explicitFlags = await realWorkerResult(compileDenyPatterns(['/needle/m'], checkPattern), { arguments: { description: 'NEEDLE' } });
+  assert.equal(explicitFlags.status, 'miss', '显式标志替换默认 i');
+
   // 显式 g/y：每个字符串单独编译并单次 test；lastIndex 不跨字符串复用，y 从起点匹配。
-  const global = await scanDenyPatterns({ toolName: 'x', arguments: { a: 'a needle', b: 'a needle' } }, compileDenyPatterns(['/needle/g'], checkPattern));
+  const global = await realWorkerResult(compileDenyPatterns(['/needle/g'], checkPattern), { arguments: { a: 'a needle', b: 'a needle' } });
   assert.equal(global.status, 'hit');
   assert.equal(global.path, 'a');
-  const sticky = await scanDenyPatterns({ toolName: 'x', arguments: { a: 'needle first', b: 'needle second' } }, compileDenyPatterns(['/needle/y'], checkPattern));
+  const sticky = await realWorkerResult(compileDenyPatterns(['/needle/y'], checkPattern), { arguments: { a: 'needle first', b: 'needle second' } });
   assert.equal(sticky.status, 'hit');
   assert.equal(sticky.path, 'a');
-  const stickyMiss = await scanDenyPatterns({ toolName: 'x', arguments: { a: 'safe', b: 'a needle' } }, compileDenyPatterns(['/needle/y'], checkPattern));
+  const stickyMiss = await realWorkerResult(compileDenyPatterns(['/needle/y'], checkPattern), { arguments: { a: 'safe', b: 'a needle' } });
   assert.equal(stickyMiss.status, 'miss', 'y 只从每个字符串起点匹配');
 });
 
