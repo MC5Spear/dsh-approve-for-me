@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -1437,7 +1437,8 @@ test('【审查记录存储一致性】锚内新增中间目录：待定登记�
   // 锚=parent），首写前 session-store 先建了中间目录 `approve-for-me`——旧判据要求重解析的
   // 最近祖先身份与登记锚完全相等，此刻变成 `approve-for-me` 而被误拒（AFM_ROOT_UNVERIFIED），
   // reviews 永不创建、记录全部走内存回退（persisted=false、重启即丢）。
-  const parent = makeDir(t);
+  // 本例只测中间目录创建交错；已存在的父目录先取物理路径，不混入临时目录的短名或链接别名。
+  const parent = realpathSync.native(makeDir(t));
   const root = join(parent, 'approve-for-me', 'reviews');
   const registry = processRegistry();
   const domain = createDomain({ registry, hostRoot: { traceLeaseHost: 91 }, serviceKey: {}, hasApprovalService: false });

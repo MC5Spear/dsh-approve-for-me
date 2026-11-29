@@ -17,6 +17,7 @@
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { run } from 'node:test';
+import { inspect } from 'node:util';
 import '../tools/_host-hooks.mjs';
 
 /**
@@ -100,7 +101,11 @@ for await (const event of stream) {
   if (event.type === 'test:fail') {
     rec.fail += 1;
     fail += 1;
-    rec.failures.push(typeof data.name === 'string' ? data.name : '（文件级失败）');
+    rec.failures.push({
+      name: typeof data.name === 'string' ? data.name : '（文件级失败）',
+      // node:test 的包装错误可能把真正的断言放在 cause；inspect 保留 message、stack 和实际/期望值。
+      diagnostic: inspect(data.details?.error ?? data.details ?? '(无错误详情)', { depth: 6, colors: false, compact: false }),
+    });
   } else if (data.skip !== undefined || data.skipped === true) {
     rec.skipped += 1;
     skipped += 1;
@@ -114,7 +119,10 @@ for (const [file, rec] of [...perFile].sort(([a], [b]) => a.localeCompare(b))) {
   if (rec.fail > 0) {
     failed.push(file);
     console.log(`FAIL ${file}: pass=${rec.pass} fail=${rec.fail} skipped=${rec.skipped}`);
-    for (const name of rec.failures) console.log(`  ✖ ${name}`);
+    for (const failure of rec.failures) {
+      console.log(`  ✖ ${failure.name}`);
+      console.log(failure.diagnostic.split('\n').map((line) => `    ${line}`).join('\n'));
+    }
   } else {
     console.log(`PASS ${file}: pass=${rec.pass} skipped=${rec.skipped}`);
   }
