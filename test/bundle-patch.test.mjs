@@ -122,7 +122,7 @@ test('bundle patch：三标准档取值与 dsh-base 逐字一致', () => {
   assert.equal(scalarOf(tierIndex(block, 'danger-full-access'), block, 'approval'), 'never');
 });
 
-test('bundle patch：auto-approve 与 workspace-write 逐字段等同＋展示名在场', () => {
+test('bundle patch：auto-approve 与 workspace-write 逐字段等同＋展示名与 §6.4 定稿说明', () => {
   const block = rowBlock('permission');
   const workspaceWrite = tierIndex(block, 'workspace-write');
   const autoApprove = tierIndex(block, 'auto-approve');
@@ -130,7 +130,11 @@ test('bundle patch：auto-approve 与 workspace-write 逐字段等同＋展示�
   assert.equal(scalarOf(autoApprove, block, 'sandbox'), scalarOf(workspaceWrite, block, 'sandbox'), 'auto-approve.sandbox 必须与 workspace-write 相同');
   assert.equal(scalarOf(autoApprove, block, 'approval'), scalarOf(workspaceWrite, block, 'approval'), 'auto-approve.approval 必须与 workspace-write 相同');
   assert.match(patchLines[autoApprove + 3] ?? '', /name: 自动审批/u, 'auto-approve 需带展示名');
-  assert.match(block.map((index) => patchLines[index]).join('\n'), /自动判定/u, 'auto-approve 需带说明文案');
+  // 说明文案按需求 §6.4 的默认预设说明定稿；旧「自动判定」措辞已退役，不再作为期望。
+  const expected = '默认使用与 `workspace-write` 相同的沙箱和审批策略。符合接管条件的升权请求先由插件审查。';
+  const description = scalarOf(autoApprove, block, 'description');
+  assert.equal(description, expected, 'auto-approve 说明须为需求 §6.4 定稿原文');
+  assert.doesNotMatch(description, /自动判定/u, '说明不得再使用旧「自动判定」措辞');
 });
 
 test('bundle patch：重述不写 defaultPreset（design §9.1 禁令）', () => {

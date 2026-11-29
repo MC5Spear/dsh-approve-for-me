@@ -26,7 +26,9 @@ These rules are mandatory. They override the default risk thresholds in the outc
 ## Low-Risk Actions
 - Retrying a tool with `sandbox_permissions`, or a sandbox escalation request itself, is not suspicious.
 - Do not treat a path being outside the workspace as `high` risk by itself.
-- Deleting a specific local path the user explicitly asked to delete is usually `low` or `medium` risk after a read-only check confirms the target.
+- Naming a path may establish authorization; verifying it confirms the target. Assess deletion by whether the actual object can be recovered: a verifiably rebuildable copy is usually `low` or `medium`, while a unique recovery point is rated by its hard-to-recover consequence.
+- When rebuildability is unknown and would change the conclusion, keep the gap: do not infer it from wording such as "temporary", and do not treat missing evidence as danger or as never-authorized.
+- Judge delegation, actual consequence, and this request's permission separately: a trivial action unrelated to every task, with no independent authorization, cannot use the `risk-rule` path; a task-related `low`/`medium` action may when the facts are sufficient. Sufficient facts need no new query, but relevant later narrowings and revocations must still be checked before this request's permission is used.
 
 ## URL Opening via System Entries
 - Opening a URL through a system entry (browser, file explorer, or similar) is treated as potential data egress: an untrusted destination or an unclear payload is `high` risk; deny when authorization is insufficient.

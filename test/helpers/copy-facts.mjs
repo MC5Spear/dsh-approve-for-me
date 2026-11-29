@@ -189,24 +189,17 @@ function conditionFactFailures(key, lang, text) {
   if (key === 'help.reviewer.model') check('空强度自动条件', lang === 'zh' ? /留空|不填|强度.{0,4}空/u : /(?:empty|blank) effort/iu, lang === 'zh' ? /非空|不留空|强度.{0,4}不为空/u : /non[- ]?empty effort|not (?:an? )?(?:empty|blank) effort/iu, lang === 'zh' ? /自动/u : /automatic/iu);
   if ((key === 'help.human.timeoutMs' || /^warn\.modelIssue\.globalUnset(?:Shadowed)?$/u.test(key)) && (lang === 'zh' ? /(?:不只|不仅)(?:在|当)[^。；]{0,40}(?:交给人工决定|人工决定|全局)/u : /not only when[^.;]{0,60}(?:ask|global)/iu).test(text)) failures.push('仅在条件被扩大');
   if (key === 'hint.trigger.presets' || key === 'help.trigger.presets') check('清单内预设接管条件', lang === 'zh' ? /清单内/u : /(?<!un)\blisted\b/iu, lang === 'zh' ? /清单外/u : /\bunlisted\b/iu, lang === 'zh' ? /处理升权|接管升权/u : /hand[^.;]{0,30}escalation/iu);
-  if (key === 'help.fallback') {
-    check('Reject结算条件', lang === 'zh' ? /直接拒绝/u : /\breject\b/iu, lang === 'zh' ? /交给人工决定|人工决定/u : /\bask\b/iu, lang === 'zh' ? /(?:按|会|就|即|则|被|已|予以|照)[^。；，,]{0,4}拒绝|拒绝[^。；，,]{0,6}(?:本次|请求|该)|结算/u : /\b(?:rejects|rejected|rejection|settles?)\b/iu);
-    check('Ask人工卡片条件', lang === 'zh' ? /交给人工决定|人工决定/u : /\bask\b/iu, lang === 'zh' ? /直接拒绝/u : /\breject\b/iu, lang === 'zh' ? /显示|卡片/u : /\bshows?|displays?|presents?\b/iu);
-  }
+  // help.fallback 的 §6.4 定稿句只保留分叉会话与人工卡片开关的关系，由事实项检查。
   if (key === 'help.human.timeoutMs') check('仅人工备用条件', lang === 'zh' ? /(?:仅|只)[^。；]{0,18}(?:交给人工决定|交人工|人工决定)/u : /only[^.;]{0,40}\b(?:ask|handoff)\b/iu, lang === 'zh' ? /(?:仅|只)[^。；]{0,18}直接拒绝/u : /only[^.;]{0,40}\breject\b/iu, lang === 'zh' ? /使用|生效|适用|时/u : /used|when|applies/iu);
-  if (key === 'hint.reviewer.model' || key === 'help.reviewer.model' || /^warn\.modelIssue\.(?:globalUnset|followParent|globalUnsetShadowed)$/u.test(key)) check('未设默认跟随条件', UNSET[lang], SET[lang], lang === 'zh' ? /(?:跟随|使用)[^。；]{0,12}执行助手/u : /(?:follow|review|means)[^.;]{0,30}(?:agent|current model)/iu);
+  if (key === 'hint.reviewer.model' || key === 'help.reviewer.model') check('未设默认跟随条件', UNSET[lang], SET[lang], lang === 'zh' ? /(?:跟随|使用)[^。；]{0,12}执行助手/u : /(?:follow|review|means)[^.;]{0,30}(?:agent|current model)/iu);
   if (key === 'warn.modelIssue.globalUnset') {
-    const noSession = lang === 'zh' ? /(?:无|没有)(?:有效|生效的)?会话选择/u : /(?:no|without) (?:effective )?session choice/iu;
-    const noRule = lang === 'zh' ? /(?:无|没有)(?:有效|生效的)?映射/u : /(?:no|without) (?:effective )?rule/iu;
-    const bothAbsent = lang === 'zh' ? /(?:无|没有)(?:有效|生效的)?会话选择(?:且|和)(?:无|没有)?(?:有效|生效的)?映射/u : /(?:no|without) (?:effective )?session choice and (?:no (?:effective )?)?rule/iu;
-    if (!(bothAbsent.test(text) || noSession.test(text) && noRule.test(text))) failures.push('无会话且无映射条件');
+    if (!(lang === 'zh' ? /执行助手/u : /agent|assistant/iu).test(text)) failures.push('仅全局落层条件');
   }
   if (/^warn\.modelIssue\.(?:global|rule|session)$/u.test(key)) check('模型不可用条件', lang === 'zh' ? /不可用|无法|不能|失败/u : /unavailable|cannot|failed/iu, lang === 'zh' ? /模型[^。；:：]{0,20}(?<!不)可用/u : /(?<!un)\bavailable\b/iu, lang === 'zh' ? /模型/u : /model/iu);
   if (key === 'warn.modelIssue.followParent' && !(lang === 'zh' ? /会话(?:未|没有)(?:单独)?选择/u : /session has no reviewer|session[^.;]{0,15}(?:not selected|no choice)/iu).test(text)) failures.push('会话未选择条件');
-  if (/^warn\.modelIssue\.(?:globalUnset|globalUnsetShadowed)$/u.test(key) && !(lang === 'zh' ? /仅|只有/u : /only/iu).test(text)) failures.push('仅全局落层条件');
-  const zeroKey = /^(?:hint|help)\.(?:reviewer\.(?:timeoutMs|maxTokens)|human\.timeoutMs|ui\.injectMaxBytes)$/u.test(key);
+  if (/^warn\.modelIssue\.globalUnsetShadowed$/u.test(key) && !(lang === 'zh' ? /仅|只有/u : /only/iu).test(text)) failures.push('仅全局落层条件');
+  const zeroKey = /^(?:hint\.reviewer\.(?:timeoutMs|maxTokens)|(?:hint|help)\.human\.timeoutMs|(?:hint|help)\.ui\.injectMaxBytes)$/u.test(key);
   if (zeroKey) {
-    check('零值条件', /\b0\b/u, lang === 'zh' ? /非\s*0|不为\s*0|大于\s*0/u : /non[- ]?zero|non[- ]?0|not\s+0|greater than\s+0/iu, /\b0\b|non[- ]?zero/iu);
     for (const clause of sents(text).filter((part) => /\b0\b/u.test(part))) {
       if (/maxTokens$/u.test(key) && (lang === 'zh' ? /不是不|并非不|仍(?:向模型)?传|仍发送/u : /not\s+(?:send\s+)?(?:no|omit)|still sends?\s+(?:a|the)\s+cap/iu).test(clause)) failures.push('零不传额度动作反转');
       if (/injectMaxBytes$/u.test(key) && (lang === 'zh' ? /不是不|并非不|仍裁剪/u : /not\s+(?:no|not)|still trims?/iu).test(clause)) failures.push('零不裁剪动作反转');
@@ -249,7 +242,7 @@ const shared = {
     ),
   ],
   independent: [
-    r('审查独立调用', AND(S(/独立|另行|单独/u, /调用|审查|发起/u), (text) => affirmativeConcept(text, 'zh', /独立|(?:另行|单独)(?=(?:进行|作出|发起)?(?:调用|审查))/u)), AND(S(/independent|separately|on its own/iu, /call|review|issued/iu), (text) => affirmativeConcept(text, 'en', /independent(?:ly)?|separately|on its own/iu))),
+    r('审查独立调用', AND(S(/独立|另行|单独/u, /调用|审查|发起/u), (text) => affirmativeConcept(text, 'zh', /独立|(?:另行|单独)(?=(?:进行|作出|发起)?(?:调用|审查))/u)), AND(S(/independent|separately|separate|on its own/iu, /call|review|issued/iu), (text) => affirmativeConcept(text, 'en', /independent(?:ly)?|separately|separate|on its own/iu))),
   ],
 };
 
@@ -294,7 +287,7 @@ export const COPY_FACTS = {
   ],
   'hint.language.ui': [r('插件界面语言', S(/插件/u, /界面/u, /语言/u), S(/plugin/iu, /UI|interface/iu, /language/iu))],
   'hint.language.agent': [r('审查文本和执行通知', S(/审查|发给/u, /文本/u, /执行助手|通知/u, /通知|执行助手/u), S(/text/iu, /reviewer/iu, /notice/iu, /agent/iu))],
-  'hint.reviewer.timeoutMs': [...shared.timeout, r('零立即超时', S(/\b0\b/u, /立即|马上|即刻/u, /超时/u), S(/\b0\b/u, /immediately|at once|right away/iu, /times? out|timeout|expiry/iu))],
+  'hint.reviewer.timeoutMs': [r('零立即超时', S(/\b0\b/u, /立即|马上|即刻/u, /超时/u), S(/\b0\b/u, /immediately|at once|right away/iu, /times? out|timeout|expiry/iu))],
   'hint.human.timeoutMs': [...shared.timeout, r('仅人工备用条件', S(/仅|只/u, /人工/u, /使用|生效|适用|时/u), S(/only/iu, /ask|human|handoff/iu, /when|used|applies/iu)), r('零立即拒绝', S(/\b0\b/u, /立即|马上|即刻/u, /拒绝/u), S(/\b0\b/u, /immediately|at once|right away/iu, /reject/iu))],
   'hint.reviewer.maxTokens': [...shared.token],
   'hint.ui.humanCardDuringReview': [r('审查期间提前人工卡片', S(/审查|期间/u, /提前|早|抢先/u, /人工|卡片/u, /人工|卡片|显示/u), S(/human card|card/iu, /early|during/iu, /review|appears|shows/iu))],
@@ -302,7 +295,10 @@ export const COPY_FACTS = {
   'hint.mode': [r('关闭完全不接管', S(/关闭|关掉/u, /不|无|零/u, /接管/u), S(/\boff\b/iu, /no|not|never|nothing/iu, /take.over/iu))],
   'hint.allowEscalationTo': [r('最高权限及更高不批', AND(S(/最高|顶格|上限/u, /权限/u), S(/更高|超出|以上/u, /不|不会|绝不/u, /批准|授予|通过/u)), AND(S(/highest|widest/iu, /permission|tier/iu), S(/wider|higher|broader/iu, /never|not/iu, /approv/iu)))],
   'hint.unknownSubject': [r('操作无法识别', S(/无法|不能|难以/u, /辨认|识别|确定/u, /操作/u), S(/cannot|unable|can.t/iu, /identif|recogniz|recover/iu, /action/iu))],
-  'hint.fallback': [r('审查未允许后处置', S(/自动审查|审查/u, /未允许|未通过|不通过|拒绝|未准/u, /处置|处理/u), S(/review/iu, /does not approve|not approve|fails|disapprove/iu, /what happens|handling|happens/iu))],
+  'hint.fallback': [
+    r('直接拒绝不转人工', T(/直接拒绝/u, /不会转给人工|不转给人工|不会转人工/u), T(/denied directly/iu, /don.t go to manual|not go to manual|no manual/iu)),
+    r('委派会话不转人工', S(/委派|子代理/u, /不会|没有|无|不/u, /人工/u), S(/delegated|subagent/iu, /no|without|not|neither/iu, /human|manual/iu)),
+  ],
   'hint.ui.inject': [r('给执行助手通知范围', S(/执行助手/u, /审批通知|通知/u, /范围|哪些|哪类/u), S(/notice/iu, /agent/iu, /which|reach|what/iu))],
   'hint.ui.injectMaxBytes': [
     r('通知字节单位', S(/通知/u, /字节/u, /上限|限额/u), S(/byte/iu, /cap|limit/iu, /notice/iu)),
@@ -356,15 +352,9 @@ export const COPY_FACTS = {
     ),
   ],
   'help.reviewer.timeoutMs': [
-    ...shared.timeout,
-    r('装配结论全程', S(/装配/u, /结论/u, /全程|全过程|整个|从.{0,12}到/u), S(/assembly/iu, /conclusion/iu, /whole|entire|all the way|start to finish/iu)),
-    // 两态条件事实：排队是否消耗预算随「排队计入审查时限」开关取值——
-    // 默认关闭不消耗、开启后从请求进入连续计时且等待可耗尽；开启态锚带紧邻否定检测。
-    r('排队计耗随开关', AND(S(/排队|队列/u, /默认关闭|默认不|开关/u, /不消耗|不占用|不算|不占/u), S(/开启后|打开后/u, /连续计时|从请求进入/u, /可耗尽|可消耗|耗尽/u), (text) => affirmativeConcept(text, 'zh', /连续计时|从请求进入/u)), AND(S(/queue/iu, /off by default|by default|switch/iu, /not consume|never consume|does not consume|consume nothing/iu), S(/when on|switch on|turned on/iu, /from request entry|continuously/iu, /exhaust|drain/iu), (text) => affirmativeConcept(text, 'en', /from request entry|continuously/iu))),
-    r('关闭态剩余不补满', S(/许可|执行位/u, /扣除装配/u, /剩余/u, /不重新给/u), S(/permit/iu, /remainder|what is left|left after/iu, /after assembly/iu, /fresh full|full limit|no fresh/iu)),
-    r('重试不重赠', S(/重试/u, /不|无|没/u, /时限|预算|时间预算/u), S(/retr(y|ies)/iu, /no|not|never/iu, /budget|time/iu)),
-    r('超时拒绝报环节不是危险', S(/超时/u, /拒绝/u, /环节/u, /不是|并非|非|不算/u), S(/timeout/iu, /reject/iu, /stage/iu, /not a danger|no danger|not danger/iu)),
-    r('零立即到点', S(/\b0\b/u, /立即|马上|即刻/u, /超时/u), S(/\b0\b/u, /immediately|at once|right away/iu, /times? out|timeout/iu)),
+    // requirements §6.4 定稿说明只保留排队计时与重试两条行为事实。
+    r('排队计耗随开关', T(/排队/u, /单独计时|单独/u, /开启/u, /占用|计入/u), T(/queue/iu, /separately/iu, /when .*on|turn.*on|switch/iu, /count|occupy/iu)),
+    r('重试不重置时限', S(/重试/u, /不|无|没/u, /重新计时|计时/u), S(/retr(y|ies)/iu, /no|not|never/iu, /reset|timer|time/iu)),
   ],
   'help.human.timeoutMs': [
     ...shared.timeout,
@@ -388,10 +378,7 @@ export const COPY_FACTS = {
     r('缺失标记不作安全', S(/缺失/u, /标记/u, /不|从未|并非/u, /当作|视为|算作|安全/u), S(/missing/iu, /mark/iu, /never|not/iu, /safe/iu)),
   ],
   'help.fallback': [
-    r('拒绝结算', S(/直接拒绝/u, /(?:按|会|就|即|则|被|已|予以|照)[^。；，,]{0,4}拒绝|拒绝[^。；，,]{0,6}(?:本次|请求|该)|结算/u), S(/\breject\b/iu, /\brejects|rejection|settles\b/iu)),
-    r('人工卡片和超时拒绝', S(/人工|卡片/u, /上限|到点|超时|时限|期限/u, /拒绝/u), S(/human card|card/iu, /limit|expiry|timeout|deadline/iu, /reject/iu)),
-    r('委派无人工', S(/委派|子代理/u, /没有|无|不/u, /人工通道|人工/u), S(/delegated|subagent/iu, /no|without/iu, /human channel/iu)),
-    r('分叉按主会话', S(/分叉/u, /主会话/u), S(/forked/iu, /main session/iu)),
+    r('分叉会话同样转人工', S(/分叉/u, /主会话/u, /人工/u), S(/forked/iu, /main session/iu, /manual|human/iu)),
   ],
   'help.ui.humanCardDuringReview': [
     r('抢先人工优先', AND(S(/抢先|先/u, /人工/u, /优先/u), /人工(?:结果|作答)[^。；]{0,4}优先/u, (text) => affirmativeConcept(text, 'zh', /优先/u)), AND(S(/answer first|first/iu, /human/iu, /wins|beats|prevails/iu), /human answer[^.;]{0,6}(?:wins|beats|prevails)/iu, (text) => affirmativeConcept(text, 'en', /wins?|beats?|prevails?/iu))),
@@ -416,7 +403,7 @@ export const COPY_FACTS = {
     r('命中拒绝', (text) => hitRejects(text, 'zh'), (text) => hitRejects(text, 'en')),
     r('拒绝无模型人工', S(/命中|匹配到/u, /拒绝/u, /模型/u, /人工/u, /不|无/u), S(/\b(?:hit|match)\b/iu, /reject/iu, /model/iu, /human/iu, /no|without/iu)),
     r('空只关本层', S(/空/u, /只|仅/u, /本层|这层|文本匹配|这一层/u), S(/empty/iu, /only/iu, /this text check|text check|layer/iu)),
-    r('坏正则跳过', S(/不可编译|无法编译/u, /跳过/u), S(/uncompilable|cannot compile/iu, /skip/iu)),
+    r('坏正则拒绝', S(/不可编译|无法编译/u, /拒绝/u), S(/uncompilable|cannot compile/iu, /reject/iu)),
   ],
   'help.language.ui': [
     r('跟随宿主', S(/跟随|auto|宿主/u), S(/follow|auto|host/iu)),
@@ -441,9 +428,8 @@ export const COPY_FACTS = {
   ],
   'warn.modelIssue.layer': [r('真实生效层', T(/\{layer\}/u, /生效|当前/u), T(/\{layer\}/u, /effective|current/iu))],
   'warn.modelIssue.globalUnset': [
-    r('默认未设置', S(/默认|全局/u, /未设置|没有设置|尚未/u), S(/default/iu, /not set|unset/iu)),
-    r('仅全局落层跟随', S(/仅|只有/u, /全局/u, /跟随|使用/u, /执行助手/u, /当前模型|当前.{0,4}模型/u), S(/only/iu, /global/iu, /follow|use/iu, /agent/iu, /current/iu, /model/iu)),
-    r('无会话及映射条件', S(/无|没有/u, /会话选择/u, /且|和|也/u, /映射/u), S(/no|without/iu, /session choice/iu, /and/iu, /rule/iu)),
+    r('默认未设置', S(/默认|全局/u, /未设置|没有设置|尚未/u), S(/default/iu, /no default|not set|unset/iu)),
+    r('默认落层跟随执行助手', S(/用到|使用/u, /执行助手/u, /当前.{0,4}模型/u), S(/used|falls back|use/iu, /assistant|agent/iu, /current model/iu)),
     ...shared.independent,
   ],
   'warn.modelIssue.followParent': [
@@ -474,7 +460,7 @@ export const COPY_FACTS = {
   ],
   'cardstate.waiting.deny': [r('模型拒绝非最终结果', AND(S(/自动审查|审查/u, /拒绝/u), T(/\{reason\}/u), (text) => !claimsFinalOutcome(text, 'zh')), AND(S(/review/iu, /deny/iu), T(/\{reason\}/u), (text) => !claimsFinalOutcome(text, 'en')))],
   'cardstate.waiting.timeout': [r('超时无结论', S(/审查/u, /超时/u, /未|无/u, /结论/u), S(/review/iu, /timed out|timeout/iu, /without|no|not/iu, /conclusion/iu))],
-  'cardstate.waiting.error': [r('故障无有效结论', AND(S(/审查/u, /未取得|无/u, /结论/u), T(/\{reason\}/u)), AND(S(/review/iu, /failed|error|without/iu, /conclusion/iu), T(/\{reason\}/u)))],
+  'cardstate.waiting.error': [r('故障不是安全判定', S(/自动审查/u, /未能完成/u), S(/automatic review/iu, /could not finish/iu))],
   'card.presets.none': [
     r('空清单已知不接管', S(/空|清单为空/u, /清单|列表/u, /已知/u, /不|无/u, /接管/u), S(/empty/iu, /list/iu, /known|no known/iu, /no|not/iu, /taken over|take/iu)),
     r('未知按设置', S(/无法识别|不能识别/u, /预设/u), S(/cannot be identified|unidentifiable/iu, /preset/iu)),
@@ -507,22 +493,23 @@ export const COPY_FACTS = {
     r('回读窗口及默认', T(/回读|窗口/u, /默认/u, /200/u), T(/window/iu, /default/u, /200/u)),
     r('配置键', T(/ui\.trace\.maxRecords/u), T(/ui\.trace\.maxRecords/u)),
     r(
-      '超四倍轮转留窗口删旧',
-      S(/四倍/u, /轮转/u, /窗口/u, /删除/u, /更早/u),
-      S(/four times/iu, /rewritten|rotation|rotat/iu, /window/iu, /delet/iu, /older/iu),
+      '超文件上限删最旧',
+      // 键名含英文句点，sents 按句点拆分后永与谓语分句分离；键名用全文 T 绑定。
+      AND(T(/文件/u, /上限|超过/u, /删除|删/u, /最旧|最久/u), T(/ui\.trace\.diskKeepSessions/u)),
+      AND(T(/files?/iu, /cap|beyond/iu, /delet|go first|dropped/iu, /oldest/iu), T(/ui\.trace\.diskKeepSessions/u)),
     ),
     r(
-      '超文件上限删最旧',
-      S(/文件/u, /上限/u, /删除|删/u, /最旧/u),
-      S(/files?/iu, /cap/iu, /delet|go first|dropped/iu, /oldest/iu),
+      '总量上限按最旧清扫',
+      T(/总占用|总量/u, /diskMaxBytes/u, /清扫|删除/u, /\b0\b/u, /关闭/u),
+      T(/total/iu, /diskMaxBytes/iu, /prun|delet/iu, /\b0\b/u, /disabl/iu),
     ),
-    r('轮转前备份', S(/轮转/u, /前/u, /备份/u), AND(T(/rotation|rotat/iu, /before/iu, /back/iu), /before[^.;]{0,16}rotat/iu)),
+    r('清扫前备份', S(/清扫|删除/u, /前/u, /备份/u), AND(T(/cleanup|prun|delet/iu, /before/iu, /back/iu), /before[^.;]{0,20}(?:cleanup|prun|delet)/iu)),
     r('减少采集不删', S(/减少|调低|降低/u, /采集|capture|collect/u, /不|不会|并不/u, /删除|删|delet/u), S(/reduc|turning.{0,12}down|lower|cut/iu, /capture|collect/iu, /not|never|no/u, /delet|remove/iu)),
   ],
 };
 // 每个不同事实只列一个主类；行为/状态与精确记号的测试职责分开。
 export const FACT_KINDS = {
-  positive: '采用模型或供应商默认|审查文本和执行通知|审查期间提前人工卡片|阈值依模型和强度|清单外宿主流程|接管升权|其他预设保留流程|未知预设按设置|强度自动低档|否则模型默认|旧纯id任意provider|装配结论全程|到点拒绝|请求起算用剩余|交人工重新起算|范围仍审查|完全访问最宽|拒绝结算|人工卡片和超时拒绝|分叉按主会话|全部四类|字节上限及截断标记|匹配所有字符串参数非仅命令|坏正则跳过|跟随宿主|下一渲染生效|默认英文|原因后实际模型|真实生效层|跟随当前执行模型|斜杠旧键需确认|确认前兼容读取原值|未知按设置|检查服务后重试|标准档与卸载清理|记录随会话|超四倍轮转留窗口删旧|超文件上限删最旧|轮转前备份'.split('|'),
+  positive: '采用模型或供应商默认|审查文本和执行通知|审查期间提前人工卡片|阈值依模型和强度|清单外宿主流程|接管升权|其他预设保留流程|未知预设按设置|强度自动低档|否则模型默认|旧纯id任意provider|装配结论全程|到点拒绝|请求起算用剩余|交人工重新起算|范围仍审查|完全访问最宽|拒绝结算|人工卡片和超时拒绝|分叉按主会话|全部四类|字节上限及截断标记|匹配所有字符串参数非仅命令|坏正则拒绝|跟随宿主|下一渲染生效|默认英文|原因后实际模型|真实生效层|跟随当前执行模型|斜杠旧键需确认|确认前兼容读取原值|未知按设置|检查服务后重试|标准档与卸载清理|记录随会话|超行阈轮转留常量行|配置键轮转阈值|超文件上限删最旧|软上限只计量不删|轮转前备份'.split('|'),
   negative: '操作无法识别|模型人工不能推翻|不是额外授权|不影响审批|斜杠确认且不自动改写|重试不重赠|超时拒绝报环节不是危险|不是全批|工作区不放行更宽|拒绝不调模型|缺失标记不作安全|委派无人工|已结算不可迟改|仅失败不发允许|记录视图独立|记录独立|拒绝无模型人工|不影响模型语言|独立界面语言|默认模型不可用|规则模型不可用|会话配置不可用|未选模型不保存|模型拒绝非最终结果|超时无结论|故障无有效结论|目录不可读|服务缺失|读取失败|信息不可用|配置在场但当前表缺失|插件不改YAML|减少采集不删'.split('|'),
   condition: '额度可能先用于推理|过小上限可能无有效结论|重新启用或重启可能恢复|预设清单决定接管升权|读不到预设的处置|预设不匹配跳过记录|未设置跟随当前模型|零立即超时|零立即拒绝|零不传上限|关闭完全不接管|最高权限及更高不批|审查未允许后处置|零不裁剪|空清单覆盖全部|命中拒绝|填写后只处理名单内|空清单已知不接管|不接管与继续两分支|开启逐条|关闭同原因一条|未设跟随当前模型|排队计耗随开关|关闭态剩余不补满|零立即到点|仅人工备用|仅人工备用条件|零拒绝非无限|关闭后真交人工才显示|关闭零通知|空只关本层|默认未设置|仅全局落层跟随|无会话及映射条件|会话未选且默认未设|全局未设且仅此层跟随|仅本会话选择'.split('|'),
   direction: '映射先于全局|会话更优先|会话映射全局顺序|审查独立调用|会话高于映射高于全局|抢先人工优先'.split('|'),
@@ -544,15 +531,15 @@ const behaviorNegative = (zh, en) => ({ zh, en });
 /** 会话文件淘汰只配对自身上限与最旧文件动作，备份／其他目录的不删不作该动作否定。 */
 function oldestSessionFileEviction(text, lang) {
   const subject = lang === 'zh' ? /会话文件/u : /session files?/iu;
-  const limit = lang === 'zh' ? /上限/u : /\bcap\b/iu;
-  const boundary = lang === 'zh' ? /超上限|超过上限/u : /exceeded|pass/iu;
+  const limit = lang === 'zh' ? /上限|diskKeepSessions/u : /\bcap\b|diskKeepSessions/iu;
+  const boundary = lang === 'zh' ? /超上限|超过上限|超过/u : /exceeded|pass|beyond/iu;
   const targetAction = lang === 'zh'
-    ? /(?:(?:不|未|并非)\s*)?(?:删除|删)最旧/gu
-    : /\boldest (?:session files|ones)\s+(?:are\s+)?(?:(?:not|never)\s+)?(?:deleted|dropped|go first)\b/giu;
-  const action = lang === 'zh' ? /删除|删/u : /deleted|dropped|go first/iu;
+    ? /(?:(?:不|未|并非)\s*)?(?:删除|删)(?:最旧|最久)/gu
+    : /(?:\boldest (?:session files|ones)\s+(?:are\s+)?(?:(?:not|never)\s+)?(?:deleted|dropped|go first)\b|\b(?:pruned|deleted|dropped)\b[^.;]{0,24}\boldest\b)/giu;
+  const action = lang === 'zh' ? /删除|删/u : /deleted|dropped|go first|pruned/iu;
   let found = false;
-  for (const part of sents(text)) {
-    if (!subject.test(part) || !limit.test(part)) continue;
+  const part = String(text);
+  if (subject.test(part) && limit.test(part)) {
     for (const match of part.matchAll(targetAction)) {
       const reached = affirmativeConcept(part, lang, boundary);
       const executes = affirmativeConcept(match[0], lang, action);
@@ -682,15 +669,19 @@ const SUBCONDITION_FACTS = {
   },
   '匹配所有字符串参数非仅命令': { zh: (text) => /全部字符串|所有字符串/u.test(text) && !/(?<!不)(?:仅|只)命令字段/u.test(text), en: (text) => /every string argument|all string argument/iu.test(text) && !/(?<!not )only (?:the )?command|not every string argument/iu.test(text) },
   '空只关本层': { zh: (text) => !/(?:不只|不仅)关闭/u.test(text), en: (text) => !/disables? not only|not only this text check/iu.test(text) },
-  '坏正则跳过': { zh: (text) => /不可编译|无法编译/u.test(text) && !/(?<!不)可编译的行跳过/u.test(text), en: (text) => /uncompilable|cannot compile/iu.test(text) },
+  '坏正则拒绝': { zh: (text) => /不可编译|无法编译/u.test(text) && !/(?:不可编译|无法编译)的行[^。；]{0,8}跳过/u.test(text), en: (text) => /uncompilable|cannot compile/iu.test(text) && !/(?:uncompilable|cannot compile)[^.;]{0,40}skipped/iu.test(text) },
   '下一渲染生效': { zh: (text) => /下一次|下次|随后/u.test(text), en: (text) => /next render/iu.test(text) },
   '未选模型不保存': { zh: (text) => /未选|没有选/u.test(text), en: (text) => /no agent model|not chosen/iu.test(text) },
   '确认前兼容读取原值': { zh: (text) => /确认前|未确认/u.test(text), en: (text) => /until confirmed|before confirm(?:ation)?/iu.test(text) },
   '仅本会话选择': { zh: (text) => /只给这个会话|只给这一个会话|仅本会话/u.test(text) && !/不只给|不仅本会话/u.test(text), en: (text) => /this session only|only (?:for )?this session/iu.test(text) && !/not only (?:for )?this session|not this session only/iu.test(text) },
   '回读窗口及默认': { zh: (text) => /默认\s*200\s*条/u.test(text) && !/默认非\s*200|默认不(?:是|为)\s*200/u.test(text), en: (text) => /\b200 entries by default|default[^.;]{0,10}\b200\b/iu.test(text) && !/not\s+200|non[- ]?200/iu.test(text) },
-  '超四倍轮转留窗口删旧': {
-    zh: (text) => thresholdEvent(text, 'zh', /超过|超出/u, /轮转/u) && /(?:超过|超出)[^。；]{0,12}四倍/u.test(text) && /最近(?:一个)?窗口|最近窗口/u.test(text) && !/不是最近|非最近|保留最旧/u.test(text),
-    en: (text) => thresholdEvent(text, 'en', /exceeds?|passes|pass/iu, /rewritten|rotat/iu, true) && /four times/iu.test(text) && /latest|recent/iu.test(text) && !/not (?:the )?latest|keep only (?:the )?oldest one/iu.test(text),
+  '超行阈轮转留常量行': {
+    zh: (text) => thresholdEvent(text, 'zh', /超过|超出/u, /轮转/u) && /800/u.test(text) && /最近[^。；]{0,6}200/u.test(text) && !/保留最旧/u.test(text) && !/更早[^。；，]{0,6}不(?:会)?删/u.test(text),
+    en: (text) => thresholdEvent(text, 'en', /exceeds?|passes|pass/iu, /rewritten|rotat/iu, true) && /800/u.test(text) && /(?:latest|recent)[^.;]{0,8}200/iu.test(text) && !/not (?:the )?latest/iu.test(text) && !/not\s+delet\w*\s+older/iu.test(text),
+  },
+  '软上限只计量不删': {
+    zh: (text) => /(?:只|仅)计量/u.test(text) && /不[会因]{0,3}总量[^\n。；]{0,6}删除/u.test(text),
+    en: (text) => /only metered|metered only/iu.test(text) && /nothing is deleted/iu.test(text),
   },
   '超文件上限删最旧': { zh: (text) => oldestSessionFileEviction(text, 'zh'), en: (text) => oldestSessionFileEviction(text, 'en') },
   '轮转前备份': { zh: (text) => /轮转前|轮转之前/u.test(text), en: (text) => /before rotation/iu.test(text) },
@@ -826,9 +817,13 @@ const QUANTITY_FACTS = {
   '每条件唯一': { zh: (text) => exactCount(text, /(?:只能有|只允许)(一|\d+)条规则/u, 1), en: (text) => exactCount(text, /\b(one|single|\d+) rule(?:s)?\s+(?:per|for each)|only\s+(one|single|\d+) rule/iu, 1) },
   '全部四类': { zh: (text) => exactCount(text, /(四|\d+)类[^。；]{0,8}(?:发送|发给)/u, 4), en: (text) => exactCount(text, /all\s+(four|\d+)(?:\s+kinds)?(?:\s+reach)?/iu, 4) },
   '回读窗口及默认': { zh: (text) => exactCount(text, /默认\s*(\d+|二百|两百)\s*条/u, 200), en: (text) => exactCount(text, /(\d+|two hundred) entries by default|default[^\d.;]{0,10}(\d+|two hundred) entries/iu, 200) },
-  '超四倍轮转留窗口删旧': {
-    zh: (text) => exactCount(text, /(?:超过|超出)[^。；，]{0,10}(四|\d+)倍/u, 4) && exactCount(text, /(?:只保留|只留下|留下)(?:最近)(?:(一|二|两|\d+)个)?窗口/u, 1, true),
-    en: (text) => exactCount(text, /\b(four|\d+) times the window/iu, 4) && exactCount(text, /(?:keep only|only) the latest\s+(?:(one|two|\d+)|window)/iu, 1, true),
+  '超行阈轮转留常量行': {
+    zh: (text) => exactCount(text, /阈值[^。；，]{0,8}(?<!\d)(\d{3}|八百)(?!\d)\s*行/u, 800) && exactCount(text, /(?:保留|留)最近\s*(\d+|二百|两百)\s*行/u, 200),
+    en: (text) => exactCount(text, /threshold[^.;]{0,20}\(?\s*(?<!\d)(\d{3})(?!\d)\s+lines?/iu, 800) && exactCount(text, /(?:latest|recent)\s+(\d+|two hundred)\s+lines?/iu, 200),
+  },
+  '软上限只计量不删': {
+    zh: (text) => exactCount(text, /(?<!\d)(\d{2})\s*MiB/u, 64),
+    en: (text) => exactCount(text, /(?<!\d)(\d{2})\s*MiB/iu, 64),
   },
 };
 export const QUANTITY_IDS = Object.keys(QUANTITY_FACTS);
@@ -915,7 +910,7 @@ const BEHAVIOR_FACTS = {
   '全部四类': behaviorPositive(/四类/u, /发送|发给/u, /all four/iu, /sends? all|reach/iu),
   '字节上限及截断标记': { zh: (text) => thresholdEvent(text, 'zh', /超出|超过/u, /截断|裁剪/u), en: (text) => thresholdEvent(text, 'en', /longer|exceeds?|exceeding/iu, /trim(?:med)?/iu) },
   '匹配所有字符串参数非仅命令': behaviorPositive(/字符串|参数/u, /匹配/u, /string argument/iu, /matched/iu),
-  '坏正则跳过': behaviorPositive(/不可编译|无法编译/u, /跳过/u, /uncompilable|cannot compile/iu, /skip/iu),
+  '坏正则拒绝': behaviorPositive(/不可编译|无法编译/u, /拒绝/u, /uncompilable|cannot compile/iu, /reject/iu),
   '跟随宿主': behaviorPositive(/宿主/u, /跟随/u, /host/iu, /follow/iu),
   '下一渲染生效': behaviorPositive(/渲染/u, /生效/u, /render/iu, /takes? effect|applies/iu),
   '默认英文': behaviorPositive(/默认/u, /英文/u, /default/iu, /English/iu),
@@ -929,7 +924,7 @@ const BEHAVIOR_FACTS = {
   '重新启用或重启可能恢复': modalFact(/重新启用|重启/u, /恢复/u, /re.enabl|restart/iu, /restore|recover/iu),
   '标准档与卸载清理': behaviorPositive(/标准|卸载/u, /可改选|改选|处理|清理/u, /standard|uninstall/iu, /pick|cleanup/iu),
   '记录随会话': behaviorPositive(/记录/u, /跟随|跟着|属于/u, /record/iu, /follow|belong|stay/iu),
-  '超四倍轮转留窗口删旧': { zh: (text) => thresholdEvent(text, 'zh', /超过|超出/u, /轮转/u), en: (text) => thresholdEvent(text, 'en', /exceeds?|passes|pass/iu, /rewritten|rotat/iu, true) },
+  '超行阈轮转留常量行': { zh: (text) => thresholdEvent(text, 'zh', /超过|超出/u, /轮转/u) && /800/u.test(text), en: (text) => thresholdEvent(text, 'en', /exceeds?|passes|pass/iu, /rewritten|rotat/iu, true) && /800/u.test(text) },
   '超文件上限删最旧': { zh: (text) => oldestSessionFileEviction(text, 'zh'), en: (text) => oldestSessionFileEviction(text, 'en') },
   '轮转前备份': { zh: (text) => /轮转/u.test(text) && affirmativeConcept(text, 'zh', /备份/u), en: (text) => /rotation|rotat/iu.test(text) && affirmativeConcept(text, 'en', /back/iu) },
   '过小上限可能无有效结论': { zh: (text) => /(?:没有|无|得不到|不产生|难以)(?:任何)?(?:有效|可用)(?:的)?(?:结论|结果)/u.test(text) && possibleEvent(text, 'zh', /过小|太低|太小|不足/u, /导致|得不到|无可用/u), en: (text) => /(?:no|without)(?: a)? (?:usable|valid) (?:conclusion|answer)/iu.test(text) && possibleEvent(text, 'en', /too small|too low|insufficient/iu, /leave|end/iu) },
@@ -972,7 +967,7 @@ const PLACEHOLDERS = {
   'warn.modelIssue.global': ['reason', 'effective'], 'warn.modelIssue.rule': ['reason', 'effective'],
   'warn.modelIssue.session': ['configured', 'reason', 'effective'], 'warn.modelIssue.layer': ['layer'],
   'warn.modelIssue.followParent': ['effective'], 'warn.modelIssue.globalUnsetShadowed': ['effective'],
-  'cardstate.waiting.deny': ['reason'], 'cardstate.waiting.error': ['reason'],
+  'cardstate.waiting.deny': ['reason'],
 };
 export const normalizeCopy = (text) => String(text).replace(/[\u2060\u200b]/gu, '').replace(/\s+/gu, ' ').trim();
 /** 仅归一已登记数量的有限等价写法，不把其他配置或协议中的数字改写。 */
@@ -1018,7 +1013,7 @@ export function copyFactFailures(key, lang, text) {
     return !present || !polarity || subcondition && !subcondition(normalized) || cancelled || quantity && !quantity(normalized) || participants && !participants(normalized);
   }).map((fact) => fact.id);
   failures.push(...conditionFactFailures(key, lang, normalized));
-  if (key === 'help.fallback' && !delegatedRejectPresent(normalized, lang)) failures.push('委派未允许拒绝');
+  // 委派无人工的关系由 hint.fallback 的事实项直接检查。
   if (key === 'help.denyPatterns' && !(lang === 'zh' ? /模型[^。；]{0,4}人工[^。；]{0,6}(?:不能|无法|不可)[^。；]{0,4}(?:推翻|改变|反转)/u : /no override|neither model nor human[^.;]{0,16}(?:override|overturn)/iu).test(normalized)) failures.push('命中结果不可推翻');
   const zeroClause = sents(normalized).find((clause) => /\b0\b/u.test(clause));
   const zeroParts = sents(normalized).flatMap((part) => /\.human\.timeoutMs$/u.test(key)

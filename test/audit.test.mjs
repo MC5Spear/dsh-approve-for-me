@@ -40,7 +40,7 @@ test('formatAuditLine 字段顺序固定且必含 requirements §7.1／design §
     { now: Date.UTC(2026, 8, 10, 0, 0, 0) },
   );
   const expectedOrder = [
-    'v=4', 'ts=2026-09-10T00:00:00.000Z', 'id=req-1', 'phase=decide', 'callId=call_00_x:code:1',
+    'v=5', 'ts=2026-09-10T00:00:00.000Z', 'id=req-1', 'phase=decide', 'callId=call_00_x:code:1',
     'tool=pwsh', 'cwd="C:\\\\work"', 'mode=danger-full-access', 'action=review', 'path=allowed-once',
     'source=llm', 'form=-', 'decision=allowed-once', 'inject=no', 'withdraw=ok', 'layer=user',
     'model=deepseek-official/deepseek-v4-flash', 'effort=low', 'finish=stop', 'reasoningTokens=42',
@@ -59,6 +59,40 @@ test('formatAuditLine 字段顺序固定且必含 requirements §7.1／design §
 
 test('escapeField 转义引号、反斜杠并折叠换行', () => {
   assert.equal(escapeField('a"b\\c\nd'), 'a\\"b\\\\c d');
+});
+
+test('formatAuditLine 终态评分投影（评分投影来源区分／风险规则矛盾否决残余）：字段在场才成段，缺失不补造占位（v5）', () => {
+  // 在场全套：评分投影紧随 risk／auth 之后、按固定次序成段，值按 token 归一（可按 `riskStatus=reported` 检索）。
+  const carried = formatAuditLine(
+    {
+      id: 'req-1',
+      phase: 'decide',
+      decision: 'error',
+      risk: 'critical',
+      auth: 'low',
+      riskStatus: 'reported',
+      riskSource: 'model',
+      authStatus: 'missing',
+      authSource: 'plugin-default',
+      reasonStatus: 'missing',
+      reasonSource: 'plugin-default',
+      reportedOutcome: 'allow',
+      nonChannelVeto: 'risk-policy-contradiction',
+      reason: 'settled',
+    },
+    { now: 0 },
+  );
+  assert.match(carried.line, /risk=critical auth=low riskStatus=reported riskSource=model authStatus=missing authSource=plugin-default reasonStatus=missing reasonSource=plugin-default reportedOutcome=allow nonChannelVeto=risk-policy-contradiction/u);
+  // 字段缺失＝该判定没有投影：不写占位 token（不得出现 `riskStatus=-` 一类补造值）。
+  const bare = formatAuditLine({ id: 'r', phase: 'decide', decision: 'deny', risk: 'low', auth: 'medium' }, { now: 0 });
+  for (const key of ['riskStatus', 'riskSource', 'authStatus', 'authSource', 'reasonStatus', 'reasonSource', 'reportedOutcome', 'nonChannelVeto']) {
+    assert.ok(!bare.line.includes(`${key}=`), `无投影时不得补造 ${key}`);
+  }
+  assert.match(bare.line, /auth=medium tools=/u, '无投影时后续字段次序不受影响');
+  // 空串与 null 同缺失（scoreRecordProjectionOf 不产空值，防御口径一致）。
+  const emptyish = formatAuditLine({ id: 'r', phase: 'decide', riskStatus: '', nonChannelVeto: null }, { now: 0 });
+  assert.ok(!emptyish.line.includes('riskStatus='), '空串不成段');
+  assert.ok(!emptyish.line.includes('nonChannelVeto='), 'null 不成段');
 });
 
 test('formatAuditLine 截断超长 reason 并置 truncated=true', () => {

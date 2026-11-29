@@ -237,8 +237,8 @@ test('H2：`--` 选项结束后的操作数态——负号动态目标过检（d
   assert.equal(hardCmd('rm -f -- literal.tmp -literal.tmp'), undefined);
   assert.equal(hardCmd('rm -f --force literal.tmp'), undefined);
   assert.equal(hardCmd('rm -f -- --'), undefined, '第二个 `--` 是字面文件名操作数');
-  // 旗标层不因 `--` 停扫（design §12.1）：`rm -- -r x` 仍按 -Recurse 缩写命中 H1（偏误拦，经 3.3 改写重送消化）。
-  assert.equal(hardCmd('rm -- -r ./sample').code, 'hard-h1-powershell');
+  // `--` 之后是操作数：`rm -- -r ./sample` 的 `-r` 是文件名，不是递归旗标，不判 H1。
+  assert.equal(hardCmd('rm -- -r ./sample'), undefined);
 });
 
 test('H2：横线 token 自身含族动态标记即按目标候选过检（三族统一）', () => {
@@ -427,7 +427,9 @@ test('包装剥层：POSIX 短旗标簇同按执行标志剥层', () => {
   // 簇形态正例（design §12.1）：单横线＋小写字母且簇内含 c，命令文本取自标志 token 之后。
   assert.equal(hardCmd("bash -lc 'rm -rf /probe'")?.code, 'hard-h1-posix');
   assert.equal(hardCmd("sh -ic 'rm -fr /probe'")?.code, 'hard-h1-posix');
-  assert.equal(hardCmd('zsh -euc rm -rf /probe')?.code, 'hard-h1-posix');
+  // POSIX `-c` 的命令串只是后随一个实参：未加引号时 `-rf /probe` 是 `$0`/`$1`，不是内层命令文本。
+  assert.equal(hardCmd('zsh -euc rm -rf /probe'), undefined);
+  assert.equal(hardCmd("zsh -euc 'rm -rf /probe'")?.code, 'hard-h1-posix', '加引号后整段是命令串');
   // 簇内 c 前后皆可：剥的仍是标志 token 之后的文本。
   assert.equal(hardCmd("dash -cl 'rm -rf /probe'")?.code, 'hard-h1-posix');
   // 含 o 的簇不认（o 取实参，c 被吃成实参值或 o 抢走后随 token）：无法归一，回落审查层。

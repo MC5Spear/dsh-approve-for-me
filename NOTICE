@@ -62,6 +62,18 @@ Text used and changes made
   resulting English policy, including those additions. Fixed source:
   https://github.com/openai/codex/blob/03f014564deef528c25e80fe67ec51871cb6ee51/codex-rs/core/assets/guardian/policy.md
 
+- docs/requirements.md additionally summarizes and translates Guardian policy
+  and implementation at commit
+  065e18b04021008e2e7d504db8dc50275f589f73. The requirements quote the rule
+  about destructive actions involving a shadowed common variable like
+  HOME. The documents adapt these sources to DSH requirements; they do
+  not claim that the current plugin implements the new design.
+  Fixed sources:
+  https://github.com/openai/codex/blob/065e18b04021008e2e7d504db8dc50275f589f73/codex-rs/prompts/templates/guardian/policy_template.md
+  https://github.com/openai/codex/blob/065e18b04021008e2e7d504db8dc50275f589f73/codex-rs/prompts/templates/guardian/policy.md
+  https://github.com/openai/codex/tree/065e18b04021008e2e7d504db8dc50275f589f73/codex-rs/ext/guardian-reviewer
+  https://github.com/openai/codex/tree/065e18b04021008e2e7d504db8dc50275f589f73/codex-rs/guardian-context
+
 The corresponding implementation and policy file headers also identify
 their sources and changes. The project's MIT license does not replace
 the Apache-2.0 terms and attribution requirements applicable to the

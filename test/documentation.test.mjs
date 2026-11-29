@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, copyFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, copyFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -32,10 +32,13 @@ const trace = traceStoreFacts();
 
 // ── 事实派生自检（断言真实实现的已知不变量，不是自证期望表） ─────────────────
 
-test('parseClientFields：client.js FIELDS 解析出 50 个真实字段路径（整串不拆字符）', () => {
+test('parseClientFields：client.js FIELDS 解析出 62 个真实字段路径（整串不拆字符）', () => {
   const clientSource = readFileSync(path.join(REPO_ROOT, 'client.js'), 'utf8');
   const paths = parseClientFields(clientSource);
-  assert.equal(paths.length, 50, `FIELDS 应解析 50 项，实际 ${paths.length}`);
+  // 62＝63 个 FIELDS 行－maxBytes（kind:"value" 只读展示字段，parseClientFields 按只读
+  // 展示排除，不进文档计数——与 client.js 的只读展示化返修同步；57→62＝本轮送审内容
+  // 保护设置分组新增 reviewProtection 五字段：enabled＋三类开关＋askOnFailure）。
+  assert.equal(paths.length, 62, `FIELDS 应解析 62 项，实际 ${paths.length}`);
   for (const p of paths) assert.match(p, /^[a-zA-Z.]+$/, `字段路径应是整串点路径：${p}`);
   assert.ok(paths.includes('trigger.unknown'));
   assert.ok(paths.includes('denyPatterns'));
@@ -101,10 +104,10 @@ test('字段事实：schema 类型/默认值/范围档（T×5、N+S×3、温度�
   assert.equal(facts.get('reviewer.parentModelRules').page, true, '映射行是专用控件');
 });
 
-test('trace-store 常量：轮转倍数 4、窗口 200、会话文件 50 来自真实导出', () => {
-  assert.equal(trace.lineCapFactor, 4);
-  assert.equal(trace.defaultMaxRecords, 200);
-  assert.equal(trace.defaultMaxSessions, 50);
+test('trace-store 常量：轮转保留 200 行、默认阈值 800 行、会话文件 50 来自真实导出', () => {
+  assert.equal(trace.fileKeepLines, 200);
+  assert.equal(trace.defaultFileMaxLines, 800);
+  assert.equal(trace.defaultDiskKeepSessions, 50);
 });
 
 // ── 用户参考表：正例由真实事实按定稿格式生成，反例逐项种错 ────────────────────
@@ -137,6 +140,8 @@ const typeCellOf = (fact) => {
   if (fact.schemaType === 'array-string') return 'string[]';
   if (fact.schemaType === 'array-object') return 'object[]';
   if (fact.schemaType === 'dict') return 'object';
+  // z.any() 的键（如 reviewProtection.patterns）：检查器按 schema 类型词 any 核对，两语真实表同此。
+  if (fact.schemaType === 'any') return 'any';
   return 'string 或 ModelChoice';
 };
 
@@ -190,7 +195,9 @@ function buildReference(options = {}) {
     '',
     '## 记录与轮转',
     '',
-    `单会话文件超过窗口${isEn ? ' four times' : '四倍'}时重写，只保留最近一个窗口。`,
+    isEn
+      ? 'A session file exceeding the rotation threshold (800 lines by default) rotates, always keeping the latest 200 lines and deleting older entries.'
+      : '单会话文件超过轮转阈值（默认 800 行）时轮转，固定保留最近 200 行，更早记录删除。',
     `会话文件${isEn ? ' session files at most ' : '最多 '}50${isEn ? '' : ' 个'}，固定值。`,
     '',
     '<a id="redaction-defaults"></a>',
@@ -258,7 +265,7 @@ test('反例：缺字段行 / 默认值错 / 类型词错（默认值保持正�
   expectIssue(withPair({ drop: 'context.maxEntries' }), '缺少字段 context.maxEntries');
   expectIssue(
     withPair({ mutate: (c, f) => (f.path === 'reviewer.timeoutMs' ? ((c[2] = '`"90000"`'), c) : c) }),
-    '默认值应为 120000',
+    '默认值应为 180000',
   );
   // 默认值正确但类型词错植：integer 字段写成 string。
   expectIssue(
@@ -316,17 +323,29 @@ test('反例：范围档错值（T 写 N、数字缺独立 0 端点）/ 图例�
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-  // 轮转写错倍数（五倍/five times）：无正确形式命中即红。
+  // 轮转阈值写错（800→600）：无正确形式命中即红。
   const root2 = tmpRoot();
   try {
     writeReferencePair(root2);
     for (const name of ['user-reference.md', 'user-reference.en.md']) {
       const full = path.join(root2, 'docs', name);
-      writeFileSync(full, readFileSync(full, 'utf8').replace('四倍', '五倍').replace('four times', 'five times'), 'utf8');
+      writeFileSync(full, readFileSync(full, 'utf8').replace('800 行', '600 行').replace('800 lines', '600 lines'), 'utf8');
     }
-    expectIssue(checkReferenceTables(root2, facts), '单文件行数上限');
+    expectIssue(checkReferenceTables(root2, facts), '默认轮转阈值');
   } finally {
     rmSync(root2, { recursive: true, force: true });
+  }
+  // 轮转保留行数缺失（删去保留句）：无正确形式命中即红。
+  const root2b = tmpRoot();
+  try {
+    writeReferencePair(root2b);
+    for (const name of ['user-reference.md', 'user-reference.en.md']) {
+      const full = path.join(root2b, 'docs', name);
+      writeFileSync(full, readFileSync(full, 'utf8').replace(/，固定保留最近 200 行，更早记录删除/g, '').replace(/, always keeping the latest 200 lines and deleting older entries/g, ''), 'utf8');
+    }
+    expectIssue(checkReferenceTables(root2b, facts), '轮转保留最近');
+  } finally {
+    rmSync(root2b, { recursive: true, force: true });
   }
   // 会话文件上限缺失。
   const root3 = tmpRoot();
@@ -579,24 +598,55 @@ test('版本身份：底线版本陈述（「DSH 0.2.1 起」无 rc 限定）不
 
 // ── 包内容检查 ───────────────────────────────────────────────────────────────
 
-/** 造一个干净包目录：必在场文件齐、元数据=仓库声明、镜像文件=仓库源码、两语首页带当前身份。 */
+/** 递归列出目录下全部相对路径（与检查器的 docs 随包核验同口径：不限扩展名，整目录带齐）。 */
+function listFilesDeep(dir, prefix = '') {
+  if (!existsSync(dir)) return [];
+  const out = [];
+  for (const entry of readdirSync(dir)) {
+    const rel = prefix ? `${prefix}/${entry}` : entry;
+    if (statSync(path.join(dir, entry)).isDirectory()) out.push(...listFilesDeep(path.join(dir, entry), rel));
+    else out.push(rel);
+  }
+  return out;
+}
+
+/** 递归复制目录（按比较根实际清单逐文件复制；比较根缺目录时什么都不做）。 */
+function copyTree(from, to) {
+  for (const rel of listFilesDeep(from)) {
+    mkdirSync(path.dirname(path.join(to, rel)), { recursive: true });
+    copyFileSync(path.join(from, rel), path.join(to, rel));
+  }
+}
+
+/**
+ * 造一个干净包目录：必在场文件齐、元数据=仓库声明、镜像文件=仓库源码、两语首页带当前身份。
+ * 公开文档按仓库原文复制（两语首页与整个 docs/），lib/ 整目录镜像真实源码：包内链接核验面对
+ * 真实内容——用户参考里的首页安装锚点、问题清单「一安全问题与稳定晋级阻断项」锚点，以及问题
+ * 清单指向设计／需求章节的锚点，都只在真实标题下成立；用只有 `# x`／`# docs/x.md` 的桩会把
+ * 它们误判为不存在，也会把设计引用的 lib/reviewer.js 误判为断链。只有不需要锚点的参与指南与
+ * 变更记录仍按在场桩。比较根缺少首页原文时退回带当前身份的桩；lib/ 与 docs/ 按比较根实际清单落位
+ * （独立比较根用例自带两语首页与整个 docs/）。
+ */
 function buildPackageFixture(repoRoot, { mutate } = {}) {
   const pkgDir = mkdtempSync(path.join(os.tmpdir(), 'dsafm-pkg-'));
   const repoPkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
   for (const rel of ['lib', 'assets', 'docs', 'LICENSES']) mkdirSync(path.join(pkgDir, rel), { recursive: true });
   for (const rel of ['client.js', 'typert.host.js', 'cordis.patch.yml', 'LICENSE', 'NOTICE']) writeFileSync(path.join(pkgDir, rel), 'stub\n', 'utf8');
-  for (const rel of ['lib/index.js', 'assets/tenant-policy.md', 'assets/tenant-policy.zh.md']) writeFileSync(path.join(pkgDir, rel), 'stub\n', 'utf8');
-  for (const rel of ['lib/config.js', 'lib/policy.js', 'lib/trace-store.js']) copyFileSync(path.join(repoRoot, rel), path.join(pkgDir, rel));
+  for (const rel of ['assets/tenant-policy.md', 'assets/tenant-policy.zh.md']) writeFileSync(path.join(pkgDir, rel), 'stub\n', 'utf8');
   writeFileSync(path.join(pkgDir, 'LICENSES', 'Apache-2.0.txt'), 'Apache License\n', 'utf8');
+  // lib/ 与 docs/ 按比较根清单镜像：事实源模块镜像比对、整个 docs 随包核验与包内链接核验都面对
+  // 真实内容；比较根只有部分文件时（独立比较根用例）同样按其实际清单落位。
+  copyTree(path.join(repoRoot, 'lib'), path.join(pkgDir, 'lib'));
+  writeFileSync(path.join(pkgDir, 'lib', 'index.js'), 'stub\n', 'utf8');
+  copyTree(path.join(repoRoot, 'docs'), path.join(pkgDir, 'docs'));
   const compatibilityIdentity = /\+dsh\.(.+)$/u.exec(repoPkg.version)?.[1] ?? '';
+  const readmeStub = `# x\n\n\`${repoPkg.version}\`；兼容线 \`${compatibilityIdentity}\`；宿主 \`${repoPkg.engines.dsh}\`。\n`;
   for (const rel of ['README.md', 'README.en.md']) {
-    writeFileSync(path.join(pkgDir, rel), `# x\n\n\`${repoPkg.version}\`；兼容线 \`${compatibilityIdentity}\`；宿主 \`${repoPkg.engines.dsh}\`。\n`, 'utf8');
+    const source = path.join(repoRoot, rel);
+    if (existsSync(source)) copyFileSync(source, path.join(pkgDir, rel));
+    else writeFileSync(path.join(pkgDir, rel), readmeStub, 'utf8');
   }
-  for (const rel of ['CONTRIBUTING.md', 'CHANGELOG.md', 'CHANGELOG.en.md', 'docs/documentation-principles.md', 'docs/verification.md', 'docs/requirements.md', 'docs/design.md', 'docs/issues.md']) {
-    writeFileSync(path.join(pkgDir, rel), `# ${rel}\n`, 'utf8');
-  }
-  // 真实用户资料随独立包副本验证，不能用空标题假充配置表正例。
-  for (const rel of ['docs/user-reference.md', 'docs/user-reference.en.md']) copyFileSync(path.join(repoRoot, rel), path.join(pkgDir, rel));
+  for (const rel of ['CONTRIBUTING.md', 'CHANGELOG.md', 'CHANGELOG.en.md']) writeFileSync(path.join(pkgDir, rel), `# ${rel}\n`, 'utf8');
   const meta = { ...repoPkg };
   writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify(meta, null, 2), 'utf8');
   mutate?.(pkgDir, meta);
@@ -644,9 +694,14 @@ test('包内容：正例通过；反例（缺文件/空 LICENSES/错宿主元数
   let pkgDir;
   try {
     for (const rel of ['lib', 'docs']) mkdirSync(path.join(comparisonRoot, rel), { recursive: true });
-    for (const rel of ['package.json', 'lib/config.js', 'lib/policy.js', 'lib/trace-store.js', 'docs/user-reference.md', 'docs/user-reference.en.md']) {
+    // 比较根自带两语首页、整个 docs/ 与整个 lib/：首页安装锚点、问题清单「一安全问题与稳定晋级阻断项」
+    // 锚点、清单指向设计／需求章节的锚点，以及设计引用的 lib/reviewer.js 代码行区间，都只在真实
+    // 内容下成立；比较根缺这些原文时初始即报缺文件或断链。
+    for (const rel of ['package.json', 'README.md', 'README.en.md']) {
       copyFileSync(path.join(REPO_ROOT, rel), path.join(comparisonRoot, rel));
     }
+    copyTree(path.join(REPO_ROOT, 'docs'), path.join(comparisonRoot, 'docs'));
+    copyTree(path.join(REPO_ROOT, 'lib'), path.join(comparisonRoot, 'lib'));
     pkgDir = buildPackageFixture(comparisonRoot);
     assert.deepEqual(checkPackageContents(pkgDir, comparisonRoot), [], '独立比较根初始应有效');
     writeFileSync(path.join(comparisonRoot, 'docs', 'extra.json'), '{}\n', 'utf8');

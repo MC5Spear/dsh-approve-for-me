@@ -54,6 +54,7 @@ const PROVISIONAL = Object.freeze({
   provisional: true,
   loaded: false,
   hostModules: undefined,
+  hostReleaseRoot: undefined,
   browserPath: undefined,
   outputDir: undefined,
   defaultInstance: 'default',
@@ -126,6 +127,7 @@ async function readConfig() {
 
   cache = {
     hostModules: env('DSAFM_HOST_MODULES') ?? str(file, 'hostModules'),
+    hostReleaseRoot: env('DSAFM_HOST_RELEASE_ROOT') ?? str(file, 'hostReleaseRoot'),
     browserPath: env('DSAFM_BROWSER_PATH') ?? str(file, 'browserPath'),
     outputDir: env('DSAFM_OUTPUT_DIR') ?? str(file, 'outputDir'),
     defaultInstance: env('DSAFM_INSTANCE') ?? str(file, 'defaultInstance') ?? 'default',

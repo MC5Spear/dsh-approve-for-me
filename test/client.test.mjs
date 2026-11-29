@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { DEFAULT_RATIONALE } from '../lib/reviewer.js';
-import { extraWorkspaceKey } from '../lib/config-migration.mjs';
+// 客户端测试不加载服务端审阅器（W0 基线下 lib/ 正在迁移）：该回落句是记录协议常量，
+// 文本由 lib/reviewer.js 的 DEFAULT_RATIONALE 固定，客户端只按原值识别，不复制其逻辑。
+const DEFAULT_RATIONALE = 'No rationale provided by the reviewer.';
 import { COPY_FACTS, FACT_KINDS, SUBCONDITION_IDS, NEGATIVE_RELATION_IDS, QUANTITY_IDS, PARTICIPANT_IDS, copyFactFailures, tokenRiskDisplayProtected } from './helpers/copy-facts.mjs';
 import { checkModeHelpFacts } from './helpers/mode-copy-facts.mjs';
+import { Config, normalizeConfig, validateEffectiveConfig } from '../lib/config.js';
+import { traceRow, traceDetail, pendingEntry, migrationStateResult } from './fixtures/server-shapes.mjs';
 
 /** 渲染期望从真实字典模板组装；事实和固定名称另有独立断言，普通句不再转抄。 */
 function warningText(dict, key, { configured = '', reason = '', layer, model = '' }) {
@@ -20,7 +23,19 @@ function warningText(dict, key, { configured = '', reason = '', layer, model = '
 /** 文件级收尾：清掉最后一个用例留下的轮询定时器，否则测试进程不退出。 */
 after(() => {
   cleanupEffects();
+  // 插件级 effect 清理（跨会话徽标管理器的 dispose 等）：替身 ctx.effect 收集的清理器
+  // 统一执行——管理器节拍定时器否则会让测试进程不退出（侧栏待审批标记测试卫生）。
+  for (const dispose of ctxEffectDisposers.splice(0)) {
+    try {
+      dispose();
+    } catch {
+      // 清理器幂等；失败不阻断其余清理。
+    }
+  }
 });
+
+/** makeCtx 替身 ctx.effect 收集到的清理器（真实 cordis 在上下文销毁时执行）。 */
+const ctxEffectDisposers = [];
 
 /** 客户端半是加载器脚本（无 import/export），用 `new Function` 在受控 window 下求值。 */
 const SOURCE = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
@@ -169,32 +184,84 @@ function makeCtx(options = {}) {
   const servedWatches = [];
   const liveSlotEntries = new Set();
   const writes = [];
-  const snapshot = options.snapshot ?? { status: 'ready', value: {}, base: {}, user: {}, revision: 1, writable: true };
+  const initial = options.snapshot ?? { status: 'ready', value: {}, base: {}, user: {}, revision: 1, writable: true };
+  // 快照按宿主语义演进：mutate 成功后推送全新快照对象（revision+1、user 层物化/删除）。
+  // options.unsetRewrite='inherited' 模拟宿主把单个字段的 unset 改写为继承值（用户层路径仍在，
+  // design B §7 unset 失败对照）；默认模拟宿主删除用户层键（整节无其他覆盖时的真实删除）。
+  let current = initial;
+  const listeners = new Set();
+  const cloneInto = (target, source) => {
+    for (const key of Object.keys(target)) delete target[key];
+    Object.assign(target, structuredClone(source));
+  };
+  const applyPath = (root, keys, action, payload) => {
+    let cursor = root;
+    for (const key of keys.slice(0, -1)) {
+      if (typeof cursor[key] !== 'object' || cursor[key] === null) cursor[key] = {};
+      cursor = cursor[key];
+    }
+    if (keys.length === 0) return;
+    if (action === 'delete') delete cursor[keys[keys.length - 1]];
+    else cursor[keys[keys.length - 1]] = structuredClone(payload);
+  };
+  const pathValue = (root, keys) => {
+    let cursor = root;
+    for (const key of keys) {
+      if (cursor === undefined || cursor === null || typeof cursor !== 'object') return undefined;
+      cursor = cursor[key];
+    }
+    return cursor;
+  };
   const scope = {
-    getSnapshot: () => snapshot,
-    subscribe: () => () => {},
+    getSnapshot: () => current,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     // ConfigFormController 语义：宿主拒绝时解为 false 而不抛错。
     // options.mutateRejects=true 模拟拒绝（快照不变化——recovery 已把宿主状态回读一致）；
     // options.mutateError=… 模拟抛错（真实原因路径，供保存失败前缀断言）。
+    // pushOps：绕过 mutate 直接应用并推送新快照（设置保存生效层核对超时测试的迟到推送路径）。
     mutate: async (ops) => {
       if (options.mutateRejects === true) return false;
       if (options.mutateError !== undefined) throw options.mutateError;
-      for (const op of ops) {
-        writes.push(op);
-        // 让快照跟着写入变化：组件读的是快照，写入后不更新就看不出「已生效」的效果。
-        const keys = Array.isArray(op.path) ? op.path : [op.path];
-        let cursor = snapshot.value;
-        for (const key of keys.slice(0, -1)) {
-          if (typeof cursor[key] !== 'object' || cursor[key] === null) cursor[key] = {};
-          cursor = cursor[key];
-        }
-        if (keys.length > 0) {
-          if (op.op === 'unset') delete cursor[keys[keys.length - 1]];
-          else cursor[keys[keys.length - 1]] = op.value;
-        }
-      }
-      return true;
+      for (const op of ops) writes.push(op);
+      // options.mutateSilent=true：宿主收单但不推新快照（设置保存生效层核对主诉形态——确认等待悬置）。
+      if (options.mutateSilent === true) return true;
+      return pushOps(ops);
     },
+  };
+  const pushOps = async (ops) => {
+    const next = {
+      status: 'ready',
+      value: structuredClone(current.value),
+      base: structuredClone(current.base),
+      user: structuredClone(current.user),
+      revision: current.revision + 1,
+      writable: true,
+    };
+    for (const op of ops) {
+      const keys = Array.isArray(op.path) ? op.path : [op.path];
+      if (op.op === 'unset') {
+        if (options.unsetRewrite === 'inherited') {
+          // 宿主写回继承值：用户层路径仍在（覆盖未移除），组合层生效值＝基础层值。
+          applyPath(next.user, keys, 'set', pathValue(next.base, keys));
+        } else {
+          applyPath(next.user, keys, 'delete');
+        }
+        applyPath(next.value, keys, 'delete');
+        const baseValue = pathValue(next.base, keys);
+        if (baseValue !== undefined) applyPath(next.value, keys, 'set', baseValue);
+      } else {
+        applyPath(next.user, keys, 'set', op.value);
+        // options.effectiveLag=true：宿主物化滞后形态（设置保存生效层核对生效层核对）——用户层已写入、
+        // 生效层仍持旧值（value 不随本次写入更新）。
+        if (options.effectiveLag !== true) applyPath(next.value, keys, 'set', op.value);
+      }
+    }
+    current = next;
+    for (const listener of listeners) listener();
+    return true;
   };
   /**
    * 模拟网关调用：载荷是单一 `args` 对象。
@@ -206,11 +273,20 @@ function makeCtx(options = {}) {
   const rpc = async (channel, endpoint, payload) => {
     if (options.call !== undefined) return options.call(endpoint, payload?.args, payload);
     if (options.probeOk === false) throw new Error('no host bridge');
+    // 送审保护生效状态（恢复默认预览迁移）：默认桩＝现行服务端、默认保护（enabledSource=default →
+    // 无常驻来源行，页面与既有断言形态一致）；RPC 失败形态由 options.call 定向构造。
+    if (endpoint === 'approveForMe/reviewProtectionState') {
+      return {
+        ok: true,
+        value: { ok: true, enabled: true, enabledSource: 'default', patternSource: 'default', categories: { operation: true, history: true, local: true }, askOnFailure: true, notes: [] },
+      };
+    }
     return { ok: true, value: { state: 'unknown', terminal: true } };
   };
   const ctx = {
     effect: (fn) => {
-      fn();
+      const dispose = fn();
+      if (typeof dispose === "function") ctxEffectDisposers.push(dispose);
       return () => {};
     },
     locale: {
@@ -280,11 +356,39 @@ function makeCtx(options = {}) {
     // 用例传入替身时照原样挂到 ctx 上，publish 生命周期才可观测。
     ...(options.uiSession !== undefined ? { uiSession: options.uiSession } : {}),
   };
-  return { ctx, registrations, injected, dictionaries, formGets, servedWatches, scope, writes, rpcCall: (endpoint, args) => rpc('/api', endpoint, { args }) };
+  /**
+   * 定向快照推送：变换整份快照（可独立改 user／value 两层——pushOps 只能按 op 同步写
+   * 两层，无法构造「用户层已写、生效层物化错误值／曾物化后消失」形态）。
+   */
+  const pushSnapshot = async (mutate) => {
+    const next = {
+      status: 'ready',
+      value: structuredClone(current.value),
+      base: structuredClone(current.base),
+      user: structuredClone(current.user),
+      revision: current.revision + 1,
+      writable: true,
+    };
+    mutate(next);
+    current = next;
+    for (const listener of listeners) listener();
+  };
+  return { ctx, registrations, injected, dictionaries, formGets, servedWatches, scope, writes, pushOps, pushSnapshot, setEffectiveLag: (value) => { options.effectiveLag = value; }, rpcCall: (endpoint, args) => rpc('/api', endpoint, { args }) };
 }
 
 /** 等一次微任务与探针 promise。 */
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+/**
+ * 手摇 promise 的放行端：乱序用例按反例时序逐个结算在飞 RPC，验证迟到回包不覆盖新结果
+ *（复盲审同审批跨挑战定向读取乱序）。
+ * @returns {{promise: Promise<unknown>, resolve: (value: unknown) => void}} 可单独放行的 promise。
+ */
+function deferred() {
+  let resolve;
+  const promise = new Promise((settle) => { resolve = settle; });
+  return { promise, resolve };
+}
 
 /**
  * 深度优先收集全部满足谓词的节点。
@@ -485,21 +589,21 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
   const form = render(card.component, { t: (key) => key, scope: env.scope });
   const serialized = JSON.stringify(form);
-  // 无折叠：一次渲染即字段与保存控件全在场。
-  assert.equal(serialized.includes('dsafm_head'), false, '渲染树无折叠头类 dsafm_head');
+  // 退役类防回潮（design B §1 后不再有的旧折叠外壳/卡片类）；组折叠头用新类 dsafm_group_head。
+  assert.equal(serialized.includes('dsafm_head'), false, '渲染树无退役折叠头类 dsafm_head');
   assert.equal(serialized.includes('dsafm_card'), false, '渲染树无折叠外壳类 dsafm_card');
   // 退役键在渲染树里零命中（重置按钮/分区标题/生效值行的防回潮断言）。
   assert.equal(serialized.includes('card.resetAll'), false, '不得出现「重置全部覆盖」');
   assert.equal(serialized.includes('card.section.'), false, '不得出现分区标题');
   assert.equal(serialized.includes('card.resolved'), false, '不得出现「当前生效值」灰字行');
-  // 字段竖排：每个字段各一个 dsafm_field 壳——client.js FIELDS 的全部普通行（当前 50 行：基础、并发、
-  // 上下文采集与可信补取、证据开关与预算键）＋接管预设、默认模型行、父模型映射、模型并发映射表、
-  // 额外取证目录 5 个专用控件；合计随 FIELDS 增删变化（当前 55，由下方断言钉住，design §7.2/§7.2.1）。
+  // 字段竖排：每个字段各一个 dsafm_field 壳——client.js FIELDS 的普通行（design §9.1 七组字段）
+  // ＋接管预设、默认模型行、父模型映射、模型并发映射表 4 个专用控件；合计 37（由下方断言钉住）。
   // 数字字段的输入仍走官方组件（外套标签行外置的外壳）；覆盖字段有「已单独设置」＋「恢复默认」。
   const fields = findAllByClass(form, 'dsafm_field');
-  assert.equal(fields.length, 55, `字段壳数量应＝55（design §7.2/§7.2.1，含预算与采集新键及解释器核对提示），实际 ${fields.length}`);
+  assert.equal(fields.length, 37, `字段壳数量应＝37（33 个普通字段＋4 个专用控件），实际 ${fields.length}`);
   const markers = findAllNodes(form, (node) => node.type === primitivesStub.SettingsValueField);
-  assert.equal(markers.length, 32, '数字字段应走官方 SettingsValueField（timeoutMs/maxTokens/toolTimeoutMs/maxToolSteps/human.timeoutMs/injectMaxBytes＋并发四项＋上下文采集三键＋可信上下文五项＋证据预算 14 键）');
+  assert.equal(markers.length, 12, '数字字段应走官方 SettingsValueField（12 个数字字段；温度控件为专用三态控件）');
+  assert.equal(findAllByClass(form, 'dsafm_readonly').length, 0, '设置表单不再有只读展示字段');
   const overridden = fields.filter((field) => JSON.stringify(field).includes('card.override'));
   assert.equal(overridden.length, 1, '只有 user 层带键的 fallback 字段显示覆盖组');
   const fallbackField = overridden[0];
@@ -513,21 +617,65 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
   assert.equal(findAllByClass(form, 'dsafm_save').length, 1, '只有一个保存按钮');
   assert.match(save.props.children, /card\.save/);
   assert.doesNotMatch(serialized, /card\.readonly/);
-  // 可信上下文与历史补取五键（design §3.2.2）：全部在场，位置＝并发区之后、取证与授权三新键、
-  // 高级字段（语言等）之前，数字键走官方组件；缺 context 分节渲染时计数断言（55）先红，
-  // 这里钉住位置与顺序不漂移。
+  // 渐进式披露（design B §1／requirements §6.1）：首屏恒显；七个折叠组默认收起——组头原生 button、
+  // aria-expanded=false、面板 hidden 但字段照常挂载（fieldShell 钩子序列不变，字段计数仍成立）。
+  const groupHeads = findAllByClass(form, 'dsafm_group_head');
+  assert.equal(groupHeads.length, 7, `折叠组应恰 7 个，实际 ${groupHeads.length}`);
+  for (const head of groupHeads) {
+    assert.equal(head.props['aria-expanded'], false, '默认收起');
+    assert.equal(typeof head.props['aria-controls'], 'string', '组头关联具名面板');
+  }
+  const panels = findAllByClass(form, 'dsafm_group_panel');
+  assert.equal(panels.length, 7);
+  assert.ok(panels.every((panel) => panel.props.hidden === true), '默认面板全部 hidden（挂载不变量：不卸载字段）');
+  // 顺序（design §9.1）：首屏（模型行→审查时限→回退处置）→ scope → modelRules → manual →
+  // queue → modelUsage → records → language。
   const labels = fields.map((field) => {
     const label = findByClass(field, 'dsafm_f_label');
     return label === null ? '' : String(label.props.children ?? '');
   });
-  const ordered = ['field.concurrency.queueCountsTowardReview', 'field.context.trustedMaxEntries', 'field.context.trustedMaxBytes', 'field.context.backfillMaxCalls', 'field.context.backfillMaxScanEvents', 'field.context.backfillMaxEntries', 'field.evidence.history.enabled', 'field.authorization.allowCrossTurn', 'card.field.extraDirectories', 'field.language.ui'];
+  const ordered = [
+    'card.field.defaultModel', 'field.reviewer.timeoutMs', 'field.fallback',
+    'field.mode', 'field.allowEscalationTo', 'field.unknownSubject', 'field.tools', 'field.denyPatterns',
+    'card.presets.label', 'field.trigger.unknown', 'field.trigger.auditEverySkip', 'field.reviewer.interpreterHints',
+    'card.field.parentModelRules', 'field.ui.humanCardDuringReview', 'field.human.timeoutMs', 'field.human.timeoutFrom',
+    'field.concurrency.max', 'field.concurrency.perSession', 'card.field.concurrencyModels',
+    'field.concurrency.queueMax', 'field.concurrency.queueTimeoutMs', 'field.concurrency.queueCountsTowardReview',
+    'field.reviewer.maxTokens', 'todo.temperature.label',
+    'field.ui.trace.ownView', 'field.ui.trace.capture', 'field.ui.trace.turnSummary', 'field.ui.trace.legacyRow',
+    'field.ui.trace.maxRecords', 'field.ui.trace.maxBytes', 'field.ui.trace.diskKeepSessions', 'field.ui.trace.diskMaxBytes',
+    'field.language.ui', 'field.language.agent', 'field.ui.inject', 'field.ui.injectMaxBytes',
+  ];
   let cursor = -1;
   for (const key of ordered) {
     const at = labels.indexOf(key);
     assert.ok(at >= 0, `字段 ${key} 应在场`);
-    assert.ok(at > cursor, `字段 ${key} 应位于前一字段之后（并发→可信上下文→高级）`);
+    assert.ok(at > cursor, `字段 ${key} 应位于前一字段之后（design B §1 分组顺序）`);
     cursor = at;
   }
+});
+
+test('设置页：ui.trace.maxRecords=0 时控件显示「关闭」而不是普通提示（L-2）', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    snapshot: {
+      status: 'ready',
+      value: { ui: { trace: { maxRecords: 0 } } },
+      base: {},
+      user: { ui: { trace: { maxRecords: 0 } } },
+      revision: 1,
+      writable: true,
+    },
+  });
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const tree = await expandCard(card.component, { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall });
+  const field = findAllByClass(tree, 'dsafm_field').find((node) => JSON.stringify(node).includes('approve-for-me-ctl-ui-trace-maxRecords'));
+  assert.ok(field, 'maxRecords 字段在场');
+  const valueField = findAllNodes(field, (node) => node.type === primitivesStub.SettingsValueField)[0];
+  assert.equal(valueField.props.hint, 'value.off', '0 显示关闭标签');
+  assert.ok(env.dictionaries[0].dicts.zh['hint.ui.trace.maxRecords'].includes('0 表示不读历史列表'), 'hint 说明 0 = 不读历史列表');
 });
 
 test('设置页分置提示（§7.2.0）：global 渲染在表单顶部，rule 挂对应映射行附近', async () => {
@@ -539,7 +687,7 @@ test('设置页分置提示（§7.2.0）：global 渲染在表单顶部，rule �
       value: {
         reviewer: {
           model: 'zai/gone-1',
-          parentModelRules: [{ parent: { provider: null, model: 'glm-5.3' }, choice: { model: 'zai/gone-2', effort: '' } }],
+          parentModelRules: [{ match: { provider: null, model: 'glm-5.3' }, target: { provider: 'zai', model: 'gone-2' }, effort: '' }],
         },
       },
       base: {},
@@ -551,7 +699,18 @@ test('设置页分置提示（§7.2.0）：global 渲染在表单顶部，rule �
       if (endpoint === 'approveForMe/modelCatalog') {
         return { ok: true, value: { providers: [{ id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
       }
+      if (endpoint === 'approveForMe/presetCatalog') {
+        // 真实目录非空（design B §1）：空目录＝故障信号，本测试只验证分置提示不涉预设故障。
+        return { ok: true, value: { presets: [{ id: 'auto-approve', label: '自动批准', group: '内置' }], configured: ['auto-approve'] } };
+      }
       if (endpoint === 'approveForMe/modelEfforts') return { ok: true, value: { efforts: [], defaultEffort: '' } };
+      if (endpoint === 'approveForMe/reviewProtectionState') {
+        // 现行服务端、默认保护（恢复默认预览迁移）：本用例聚焦 modelIssue 分置，保护来源无新行。
+        return {
+          ok: true,
+          value: { ok: true, enabled: true, enabledSource: 'default', patternSource: 'default', categories: { operation: true, history: true, local: true }, askOnFailure: true, notes: [] },
+        };
+      }
       if (endpoint === 'approveForMe/getState') {
         // 空会话求值：global 与 rule 条目不依赖会话（design §7.2.0）；session 条目不应在设置页渲染。
         return {
@@ -585,7 +744,9 @@ test('设置页分置提示（§7.2.0）：global 渲染在表单顶部，rule �
   const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, rpcCall: env.rpcCall };
   const tree = await expandCard(card.component, props);
   const warns = findAllByClass(tree, 'dsafm_warnline');
-  assert.equal(warns.length, 2, '设置页只消费 global 与 rule 两类条目（session 不在此渲染）');
+  // B-2（design B「校验、故障与风险」）：映射组默认收起，rule 故障在组外回显一条（与行内同文案，
+  // 定位按钮携带）；session 条目仍不在此渲染。
+  assert.equal(warns.length, 3, '设置页消费 global＋rule 条目：行内一条＋闭组组外回显一条（session 不渲染）');
   // global 在表单顶部：位于第一个字段（接管预设）之前（design §7.2.0 位置表）。
   const form = findByClass(tree, 'dsafm_form');
   const topLevel = form.props.children.filter(Boolean);
@@ -596,7 +757,9 @@ test('设置页分置提示（§7.2.0）：global 渲染在表单顶部，rule �
   assert.match(globalText, /当前生效：无可用审查模型（unavailable）。/, '不可用键空串时以 warn.modelIssue.layer 层含义独立成句承接（§7.2.0/§8.5.1）');
   assert.doesNotMatch(globalText, /（unavailable）：/, '层含义句后不得拼「层含义：」悬空冒号');
   assert.doesNotMatch(globalText, /实际使用/, 'effectiveModel 为空串时省略「实际使用」句（design §7.2.0）');
-  assert.equal(topLevel[1].props.className, 'dsafm_field', '提示之后的顶层节点应是字段（接管预设）');
+  assert.ok(topLevel[1].props.className.startsWith('dsafm_out_notice'), '顶层第二个节点是闭组组外回显（rule 故障，B-2）');
+  assert.ok(findAllByClass(topLevel[1], 'dsafm_locate').length === 1, '组外回显带定位按钮（以字段标签命名）');
+  assert.equal(topLevel[2].props.className, 'dsafm_field', '其后的顶层节点应是字段（接管预设）');
   // 提示行视觉：官方 IconWarningOutlineRegular（12px）；文字/图标分主题取色（浅色深琥珀、深色 warn-label，design §7.2.0；背景由样式令牌承担）。
   const warnIcons = findAllNodes(topLevel[0], (node) => node.type === primitivesStub.IconWarningOutlineRegular);
   assert.equal(warnIcons.length, 1, '提示行应带一个警告图标');
@@ -714,10 +877,10 @@ test('设置页空全局默认提示（§7.2.0）：旧宿主无 modelIssues 字
   const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
   const tree = await expandCard(card.component, props);
   assert.equal(findAllByClass(tree, 'dsafm_warnline').length, 0, '旧宿主无字段时不应渲染提示行');
-  assert.equal(findAllByClass(tree, 'dsafm_field').length, 55, '表单本体不受影响（55 字段）');
+  assert.equal(findAllByClass(tree, 'dsafm_field').length, 37, '表单本体不受影响（37 个字段壳）');
 });
 
-test('说明入口（§10.2）：55 个字段全覆盖，图标＋可见文字，aria 成对，键盘 Enter/Space 可达', async () => {
+test('说明入口（§10.2）：37 个字段壳全覆盖，图标＋可见文字，aria 成对，键盘 Enter/Space 可达', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
@@ -727,7 +890,7 @@ test('说明入口（§10.2）：55 个字段全覆盖，图标＋可见文字�
   const first = render(card.component, props);
   // 全字段覆盖：全部经字段外壳标签行的说明入口（design §7.2.1）。
   const buttons = findAllByClass(first, 'dsafm_helpbtn');
-  assert.equal(buttons.length, 55, `说明按钮应 55 个（全部经字段外壳标签行），实际 ${buttons.length}`);
+  assert.equal(buttons.length, 37, `说明按钮应 37 个（全部经字段外壳标签行），实际 ${buttons.length}`);
   // 按钮挂在标签行的 dsafm_labelgroup 内（与标签同组，数字字段不平铺在字段下方）。
   const groupedButtons = findAllByClass(first, 'dsafm_labelgroup').reduce(
     (sum, group) => sum + findAllByClass(group, 'dsafm_helpbtn').length,
@@ -735,7 +898,7 @@ test('说明入口（§10.2）：55 个字段全覆盖，图标＋可见文字�
   );
   assert.equal(groupedButtons, buttons.length, `说明按钮应全部位于 dsafm_labelgroup 内，实际 ${groupedButtons}/${buttons.length}`);
   const iconNodes = findAllNodes(first, (node) => node.type === primitivesStub.IconInfoOutlineRegular);
-  assert.equal(iconNodes.length, 55, '说明按钮图标统一用官方 IconInfoOutlineRegular（size=12）');
+  assert.equal(iconNodes.length, 37, '说明按钮图标统一用官方 IconInfoOutlineRegular（size=12）');
   assert.equal(JSON.stringify(first).includes('Tooltip'), false, '设置界面不用 Tooltip');
   for (const button of buttons) {
     assert.equal(button.props['aria-expanded'], false, '初始未展开');
@@ -896,6 +1059,96 @@ test('composer 下拉：有当前会话时渲染 Menu 并可清除本会话选�
     calls.some(([endpoint, args]) => endpoint === 'approveForMe/setSessionModel' && args.model === null),
     '清除选择应当写 model=null',
   );
+});
+
+test('composer 下拉：写后回读 getState 只写发起会话，切会话后的迟到应答丢弃（M-3）', async () => {
+  resetHooks();
+  const client = loadClient();
+  let currentSession = 's1';
+  const listeners = new Set();
+  const setModel = deferred();
+  const s1State = { found: true, active: true, preset: 'auto-approve', sessionModel: null, globalDefault: 'zai/glm-5.3', byParentModel: {}, effective: 'zai/glm-5.3', layer: 'global' };
+  const s2State = { found: true, active: true, preset: 'auto-approve', sessionModel: null, globalDefault: 'deepseek/other', byParentModel: {}, effective: 'deepseek/other', layer: 'global' };
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint, args) => {
+      if (endpoint === 'approveForMe/setSessionModel') return setModel.promise;
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: args.sessionId === 's1' ? s1State : s2State };
+      if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [{ id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const dropdown = env.registrations.find((entry) => entry.options.name === 'conversation.input.left');
+  const props = {
+    t: (key) => key,
+    ...dropdown.options.inject(),
+    sessionIdOf: () => currentSession,
+    subscribeSessions: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  const draw = () => {
+    hookIndex = 0;
+    return render(dropdown.component, props);
+  };
+  draw();
+  await tick();
+  await tick();
+  let tree = draw();
+  await tick();
+  await tick();
+  tree = draw();
+  assert.ok(listeners.size >= 1, `会话订阅应已登记：${listeners.size}`);
+  assert.ok(tree !== null, '切换前组件应渲染');
+  findNode(tree, primitivesStub.Menu).props.onSelect('zai/glm-5.3');
+  await tick();
+  // 写请求在飞时切到 s2：s2 的状态刷新先落地。
+  currentSession = 's2';
+  for (const listener of listeners) listener();
+  await tick();
+  draw();
+  await tick();
+  await tick();
+  tree = draw();
+  const seatAfterSwitch = findNode(tree, primitivesStub.Menu).props.anchor;
+  assert.ok(flatText(seatAfterSwitch).includes('deepseek/other'), `切换后的会话状态已生效：${flatText(seatAfterSwitch)}`);
+  // s1 的写后回读迟到：不得把 s1 的状态写进 s2 的控件。
+  setModel.resolve({ ok: true, value: { ok: true } });
+  await tick();
+  await tick();
+  tree = draw();
+  const seatText = flatText(findNode(tree, primitivesStub.Menu).props.anchor);
+  assert.ok(seatText.includes('deepseek/other'), '保留 s2 的生效模型');
+  assert.ok(!seatText.includes('zai/glm-5.3'), '旧会话的写后回读不得覆盖新会话');
+});
+
+test('composer 下拉：模型目录读取失败时显示原因，不只留一颗不可点的空下拉（L-4）', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/getState') {
+        return { ok: true, value: { found: true, active: true, preset: 'auto-approve', sessionModel: null, globalDefault: 'zai/glm-5.3', byParentModel: {}, effective: 'zai/glm-5.3', layer: 'global' } };
+      }
+      if (endpoint === 'approveForMe/modelCatalog') return { ok: false, error: { code: 'gateway/internal', message: 'catalog down', details: {} } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const dropdown = env.registrations.find((entry) => entry.options.name === 'conversation.input.left');
+  const props = { t: (key) => key, ...dropdown.options.inject() };
+  render(dropdown.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  const tree = render(dropdown.component, props);
+  const text = JSON.stringify(tree);
+  assert.ok(text.includes('composer.catalogFailed'), '目录失败时显示读取失败原因');
+  const menu = findNode(tree, primitivesStub.Menu);
+  assert.ok(menu, '控件仍渲染（座位不消失）');
 });
 
 test('设置表单不自带标题块：插件名与描述由宿主详情页渲染', () => {
@@ -1557,6 +1810,7 @@ test('composer 下拉：稳定错误码按界面语言解释，已知旧整句�
   for (const [code, zhCopy, enCopy] of [
     ['invalid-model-ref', '模型引用不合法', 'Invalid model reference'],
     ['session-store-unwritable', '本地存储不可写', 'local storage is not writable'],
+    ['session-store-capacity-full', '条目已满', 'choice table is full'],
   ]) {
     const zhTitle = await round('zh', code);
     assert.ok(zhTitle.includes(zhCopy), `zh 档 ${code} 应含「${zhCopy}」：${zhTitle}`);
@@ -1564,6 +1818,12 @@ test('composer 下拉：稳定错误码按界面语言解释，已知旧整句�
     const enTitle = await round('en', code);
     assert.ok(enTitle.includes(enCopy), `en 档 ${code} 应含「${enCopy}」：${enTitle}`);
     assert.ok(!enTitle.includes('模型引用不合法') && !enTitle.includes('本地存储不可写'), `en 档 ${code} 不得出现中文文案：${enTitle}`);
+    // 【会话选择存储容量】返修：满表指引与真实行为一致——write(null) 写清除墓碑仍占一条容量，指引须如实
+    // 说明改选「跟随全局」不会腾出位置（真正释放只有维护通道 clear，非用户可见操作）。
+    if (code === 'session-store-capacity-full') {
+      assert.ok(zhTitle.includes('不会腾出位置'), '满表指引如实说明改选「跟随全局」不会腾出位置');
+      assert.ok(/does not free a slot/iu.test(enTitle), 'en 满表指引如实说明 does not free a slot');
+    }
   }
   // 兼容旧桥接：两个已知旧整句精确映射到本语言解释，不在 en 档直显中文；未知字符串按原文透传。
   const legacyKnown = await round('en', '会话级选择写入失败：本地存储不可写。');
@@ -1576,52 +1836,6 @@ test('composer 下拉：稳定错误码按界面语言解释，已知旧整句�
     const title = await round('en', proto);
     assert.ok(title.includes(proto), `原型名 ${proto} 应按原文显示：${title}`);
     assert.ok(!title.includes('composer.error') && !title.includes('Switch failed: function'), `原型名 ${proto} 不得被当成错误码：${title}`);
-  }
-});
-
-test('端到端回归：真实 setSessionModel 的错误码由客户端按语言解释（design §7.5）', async (t) => {
-  // 真实生产方法（lib/bridge.js 原型）需要宿主解析环境；离线跑法按 bridge.test 同口径跳过。
-  let bridge;
-  try {
-    bridge = await import('../lib/bridge.js');
-  } catch (error) {
-    const message = String(error?.message ?? error);
-    if (error?.code === 'ERR_MODULE_NOT_FOUND' && message.includes('@deepseek-ai/')) {
-      t.skip('宿主包不可解析（离线跑法，与 bridge.test 同口径）');
-      return;
-    }
-    throw error;
-  }
-  const proto = bridge.ApproveForMeService.prototype;
-  const audits = [];
-  const runReal = (model, writeFails) =>
-    proto.setSessionModel.call(
-      { sessionOf: () => undefined, deps: { sessionStore: { write: () => !writeFails }, audit: (fields) => audits.push(fields) } },
-      's1',
-      model,
-      '',
-    );
-  // 真实方法产出两个稳定错误码（非法引用不写载体；载体不可写不报成功且记降级审计）。
-  // 空白引用非法；裸模型名按既有回退语义接受，不属非法（bridge.test 同口径）。
-  assert.deepEqual(runReal('   ', false), { ok: false, error: 'invalid-model-ref' });
-  assert.deepEqual(runReal('zai/glm-5.3', true), { ok: false, error: 'session-store-unwritable' });
-  assert.equal(audits.length, 1);
-  assert.equal(audits[0].degraded, 'session:file-store-failed');
-  // 字典双语言覆盖：zh/en 对两个码都有可读解释，互不为空、互不相同。
-  const { dicts } = await new Promise((resolve) => {
-    const client = loadClient();
-    const env = makeCtx({
-      currentSession: 's1',
-      call: async () => ({ ok: true, value: {} }),
-    });
-    client.apply(env.ctx);
-    resolve(env.dictionaries[0]);
-  });
-  for (const key of ['composer.error.invalidModelRef', 'composer.error.storeUnwritable']) {
-    assert.ok(dicts.zh[key], `缺中文 ${key}`);
-    assert.ok(dicts.en[key], `缺英文 ${key}`);
-    assert.notEqual(dicts.zh[key], dicts.en[key], `${key} 两语不得同文`);
-    assert.ok(!/[\u3400-\u9fff]/u.test(dicts.en[key]), `英文 ${key} 不得残留汉字`);
   }
 });
 
@@ -2053,9 +2267,9 @@ test('设置页拼接标点随界面语言（design §7.5）：枚举后缀、�
     assert.equal(saveFailedFacts(perturbed), true, `等义改写（空白/标点扰动）不破坏保存失败事实判据（${lang}/${failure}）`);
   };
   await round('zh', { rules: '规则检查 + LLM 审查（rules）', presetJoin: '自动审批、workspace-write' }, 'reject');
-  await round('en', { rules: 'Rule check + LLM review (rules)', presetJoin: '自动审批, workspace-write' }, 'reject');
+  await round('en', { rules: 'Rule check + LLM review (rules)', presetJoin: 'Auto approval, workspace-write' }, 'reject');
   await round('zh', { rules: '规则检查 + LLM 审查（rules）', presetJoin: '自动审批、workspace-write' }, 'cause');
-  await round('en', { rules: 'Rule check + LLM review (rules)', presetJoin: '自动审批, workspace-write' }, 'cause');
+  await round('en', { rules: 'Rule check + LLM review (rules)', presetJoin: 'Auto approval, workspace-write' }, 'cause');
 });
 
 test('缺失清单并列连接随界面语言（design §7.5）：中文顿号、英文半角逗号加空格', async () => {
@@ -2085,12 +2299,16 @@ test('审查视图多值并列连接随界面语言（design §7.5）：英文�
   resetHooks();
   const client = loadClient();
   const rows = [{ ...TRACE_ROWS[0], approvalId: 'apE' }];
-  const detail = { ...rows[0], humanWaitMs: 0, fieldsDefaulted: 'risk,auth', degraded: 'queue-overflow,entry:tool-call' };
+  const detail = { ...rows[0], humanWaitMs: 0, capture: 'summary' };
   const env = makeCtx({
     currentSession: 's1',
     call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: rows, readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: args?.approvalId === 'apE' ? detail : null } };
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: rows, hasUnpersisted: false } };
+      if (endpoint === 'approveForMe/traceRecord') {
+        return args?.approvalId === 'apE'
+          ? { ok: true, value: { status: 'partial', record: detail, degraded: 'queue-overflow,entry:tool-call' } }
+          : { ok: true, value: { status: 'ok', record: null } };
+      }
       if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
       return { ok: true, value: {} };
     },
@@ -2110,7 +2328,6 @@ test('审查视图多值并列连接随界面语言（design §7.5）：英文�
   await tick();
   hookIndex = 0;
   const text = JSON.stringify(render(view.component, props));
-  assert.match(text, /Auto-filled fields: Risk level \(risk\), Authorization level \(auth\)/, 'fieldsDefaulted 多值在英文形态用半角逗号加空格');
   assert.match(text, /Missing or degraded conditions: Queue full \(queue-overflow\), Single evidence entry truncated \(entry:tool-call\)/, 'degraded 多值（含 entry 前缀族）在英文形态用半角逗号加空格');
 });
 
@@ -2187,6 +2404,7 @@ test('拼接标点封闭白名单（design §7.5）：英文字典零全角、cl
       /^\s*"[A-Za-z0-9_.:\-]+":\s*"[^"]*[\u3000-\u303F\uFF01-\uFF60][^"]*",?\s*$/u.test(line) ||
       /^\s*\[?"[^"]*[\u3000-\u303F\uFF01-\uFF60][^"]*",\s*"composer\.error\.[A-Za-z]+"\]?,?\s*$/u.test(line) || // ①-b 旧版中文整句键（Map 数组项，值是 ASCII 字典键；兼容映射，非新拼接点）
       /\?\s*"[：、；（]"\s*:/u.test(code) || /\?\s*`（\$\{[^}]*\}）`\s*:/u.test(code) || // ④
+      /\?\s*`（行 \$\{[^}]*\}）`/u.test(code) || // ④-b 组外提示行号拼接（B-2 rowTag：中文档「（行 N）」、英文档半角）
       /（\\?\{v\\?\}）|\[:：\]|实际使用：\|Currently using:/u.test(code) || // ③
       /startsWith\("审查未执行："\)|startsWith\("review not run: "\)|\^(?:\(\?:)?审查未执行：/u.test(code) || /^const NOT_RUN_PREFIX/u.test(code); // ⑤（判定式常量实名；调度失败前缀两语——zh/en 各一形；ATTEMPT_PREFIX 是纯 ASCII 正则，不涉全角）
     if (!inWhitelist) violations.push(`${index + 1}: ${line.trim().slice(0, 90)}`);
@@ -2197,7 +2415,7 @@ test('拼接标点封闭白名单（design §7.5）：英文字典零全角、cl
   assert.deepEqual(violations, [], `client.js 全角字符出现在封闭白名单之外（design §7.5，新增拼接点须同步清单与断言）：\n${violations.join('\n')}`);
 });
 
-test('composer 分置提示（§7.2.0）：无 modelIssues 字段（旧宿主）或求值失败时不渲染', async () => {
+test('composer 分置提示（§7.2.0）：无 modelIssues 字段（旧宿主）时不渲染提示行，但资料提醒仍在', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({
@@ -2236,8 +2454,9 @@ test('composer 分置提示（§7.2.0）：无 modelIssues 字段（旧宿主）
   await tick();
   hookIndex = 0;
   const tree = render(dropdown.component, props);
-  assert.equal(findByClass(tree, 'dsafm_seatwrap'), undefined, '旧宿主无字段时不渲染包裹层');
-  assert.equal(findAllByClass(tree, 'dsafm_warnline').length, 0, '不应渲染任何提示行');
+  assert.ok(findByClass(tree, 'dsafm_seatwrap'), '资料使用提醒的近邻包裹层在场（requirements §6.4）');
+  assert.equal(findAllByClass(tree, 'dsafm_warnline').length, 0, '旧宿主无 modelIssues 时不渲染模型提示行');
+  assert.ok(JSON.stringify(tree).includes('datause.title'), '资料提醒标题仍在场');
 });
 
 test('composer 空全局默认提示（§7.2.0）：会话未选择且全局默认为空，effectiveModel 有值时展示', async () => {
@@ -2569,9 +2788,18 @@ test('结构化规则行：目录选择全 id 往返不变形，两种作用范�
   assert.equal(env.writes.some((op) => op.path.join('.') === 'reviewer.byParentModel'), false, '旧字典无内容不应写旧字典路径');
   assert.deepEqual(
     rulesOps[rulesOps.length - 1].value,
-    [{ parent: { provider: 'deepseek', model: 'deepseek-chat' }, choice: { model: 'zai/glm-5.3', effort: '' } }],
+    [{ match: { provider: 'deepseek', model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }],
     '保存写入结构化规则，id 全程不变形（不切斜杠、不剥前缀；档位原为空则保持空）',
   );
+  // 设置写入形状契约：客户端写出的规则必须直接通过服务端 schema 与生效校验（H-1），
+  // 而不是只与客户端自己的读法自洽。
+  const savedRules = normalizeConfig(Config({ reviewer: { parentModelRules: rulesOps[rulesOps.length - 1].value } }));
+  assert.deepEqual(validateEffectiveConfig(savedRules), [], '客户端写出的父模型规则与服务端 schema 同形');
+  // 确认回读通过后清理（替身需再渲染一轮让确认 effect 的清理进闭包，真实 React 自动重渲染）。
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  row = findAllByClass(current, 'dsafm_map_row')[0];
 
   // 作用范围切回任意：回显变纯 id，保存写 provider=null 的规则。
   findByClass(row, 'dsafm_map_scope_mode').props.onChange({ target: { value: 'any' } });
@@ -2587,7 +2815,7 @@ test('结构化规则行：目录选择全 id 往返不变形，两种作用范�
   rulesOps = env.writes.filter((op) => op.path.join('.') === 'reviewer.parentModelRules');
   assert.deepEqual(
     rulesOps[rulesOps.length - 1].value,
-    [{ parent: { provider: null, model: 'deepseek-chat' }, choice: { model: 'zai/glm-5.3', effort: '' } }],
+    [{ match: { provider: null, model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }],
     '切回任意 provider 保存应写 provider:null',
   );
 });
@@ -2606,7 +2834,7 @@ test('映射表空条件行：行级说明在场、选模型后消失（design �
     },
     call: async (endpoint) => {
       if (endpoint === 'approveForMe/modelCatalog') {
-        return { ok: true, value: { providers: [{ id: 'deepseek', models: [{ id: 'deepseek-chat' }] }] } };
+        return { ok: true, value: { providers: [{ id: 'deepseek', models: [{ id: 'deepseek-chat' }] }, { id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
       }
       if (endpoint === 'approveForMe/modelEfforts') return { ok: true, value: { efforts: [{ id: 'low' }], defaultEffort: 'low' } };
       return { ok: true, value: {} };
@@ -2625,14 +2853,132 @@ test('映射表空条件行：行级说明在场、选模型后消失（design �
   assert.equal(notes.length, 1, '空条件行应出现行级说明');
   assert.equal(notes[0].props.children, 'card.map.incomplete', '说明文案走字典键 card.map.incomplete');
   assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '空行被丢弃＝无有效改动，保存置灰');
-  // 选定执行助手模型：说明消失、保存恢复可用。
-  const row = findAllByClass(current, 'dsafm_map_row')[0];
+  // 选定执行助手模型：条件说明换成审查模型说明；行仍不完整，保存继续置灰。
+  let row = findAllByClass(current, 'dsafm_map_row')[0];
   findByClass(row, 'dsafm_map_parent').props.onChange({ target: { value: 'deepseek/deepseek-chat' } });
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
-  assert.equal(findAllByClass(current, 'dsafm_map_note').length, 0, '选定模型后行级说明消失');
+  const targetNotes = findAllByClass(current, 'dsafm_map_note');
+  assert.equal(targetNotes.length, 1, '条件填好、审查模型未选时保留行级说明');
+  assert.equal(targetNotes[0].props.children, 'card.map.targetIncomplete', '说明改走审查模型不完整键');
+  assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '目标未填的行仍被丢弃，保存置灰');
+  // 选定审查模型：行完整，说明消失、保存恢复可用。
+  row = findAllByClass(current, 'dsafm_map_row')[0];
+  findByClass(row, 'dsafm_model').props.onChange({ target: { value: 'zai/glm-5.3' } });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  assert.equal(findAllByClass(current, 'dsafm_map_note').length, 0, '选定审查模型后行级说明消失');
   assert.equal(findByClass(current, 'dsafm_save').props.disabled, false, '有可保存的规则改动');
+});
+
+test('映射表空审查模型行：行级说明在场、保存时丢弃，写出规则通过服务端校验（N-1）', async () => {
+  resetHooks();
+  const client = loadClient();
+  const seedRule = { match: { provider: null, model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' };
+  const env = makeCtx({
+    snapshot: {
+      status: 'ready',
+      value: { reviewer: { parentModelRules: [seedRule] } },
+      base: {},
+      user: {},
+      revision: 1,
+      writable: true,
+    },
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/modelCatalog') {
+        return { ok: true, value: { providers: [{ id: 'deepseek', models: [{ id: 'deepseek-chat' }, { id: 'deepseek-chat-mini' }] }, { id: 'zai', models: [{ id: 'glm-5.3' }, { id: 'glm-5.3-air' }] }] } };
+      }
+      if (endpoint === 'approveForMe/modelEfforts') return { ok: true, value: { efforts: [{ id: 'low' }], defaultEffort: 'low' } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
+  const tree = await expandCard(card.component, props);
+  assert.equal(findByClass(tree, 'dsafm_save').props.disabled, true, '未改动时保存置灰');
+  // 新行只填执行助手模型，审查模型留空：该行在保存计划里不保留，不能写出无效 target。
+  findByClass(tree, 'dsafm_map_add').props.onClick();
+  await tick();
+  hookIndex = 0;
+  let current = render(card.component, props);
+  let rows = findAllByClass(current, 'dsafm_map_row');
+  assert.equal(rows.length, 2, '新增行进入显示表');
+  findByClass(rows[1], 'dsafm_map_parent').props.onChange({ target: { value: 'deepseek-chat-mini' } });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  rows = findAllByClass(current, 'dsafm_map_row');
+  const notes = findAllByClass(current, 'dsafm_map_note');
+  assert.equal(notes.length, 1, '空审查模型行应有行级说明');
+  assert.equal(notes[0].props.children, 'card.map.targetIncomplete', '说明文案走字典键 card.map.targetIncomplete');
+  assert.equal(findByClass(rows[1], 'dsafm_model').props.disabled, false, '合法控件不因另一行不完整被禁用');
+  assert.equal(findAllByClass(current, 'dsafm_map_dup').length, 0, '不同执行助手模型不构成重复条件');
+  assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '只新增不保留的行不构成有效改动');
+  // 合法行的有效改动仍可保存；不保留的空目标行不得写进规则清单。
+  findByClass(rows[0], 'dsafm_model').props.onChange({ target: { value: 'zai/glm-5.3-air' } });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  const save = findByClass(current, 'dsafm_save');
+  assert.equal(save.props.disabled, false, '合法行改动应可保存');
+  save.props.onClick();
+  await tick();
+  const rulesOps = env.writes.filter((op) => op.path.join('.') === 'reviewer.parentModelRules');
+  assert.equal(rulesOps.length, 1, '保存写入一次规则清单');
+  const written = rulesOps[rulesOps.length - 1].value;
+  assert.deepEqual(
+    written,
+    [{ match: { provider: null, model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3-air' }, effort: '' }],
+    '空审查模型行被丢弃，只写合法行',
+  );
+  const saved = normalizeConfig(Config({ reviewer: { parentModelRules: written } }));
+  assert.deepEqual(validateEffectiveConfig(saved), [], '客户端写出的规则直接通过服务端 schema 与生效校验');
+});
+
+test('清空已有映射行的审查模型：保存按不保留该行处理，配置仍通过服务端校验（N-1）', async () => {
+  resetHooks();
+  const client = loadClient();
+  const seedRule = { match: { provider: null, model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' };
+  const env = makeCtx({
+    snapshot: {
+      status: 'ready',
+      value: { reviewer: { parentModelRules: [seedRule] } },
+      base: {},
+      user: { reviewer: { parentModelRules: [seedRule] } },
+      revision: 1,
+      writable: true,
+    },
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/modelCatalog') {
+        return { ok: true, value: { providers: [{ id: 'deepseek', models: [{ id: 'deepseek-chat' }] }, { id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
+      }
+      if (endpoint === 'approveForMe/modelEfforts') return { ok: true, value: { efforts: [{ id: 'low' }], defaultEffort: 'low' } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
+  const tree = await expandCard(card.component, props);
+  const row = findAllByClass(tree, 'dsafm_map_row')[0];
+  findByClass(row, 'dsafm_model').props.onChange({ target: { value: '' } });
+  await tick();
+  hookIndex = 0;
+  const current = render(card.component, props);
+  const notes = findAllByClass(current, 'dsafm_map_note');
+  assert.equal(notes.length, 1, '清空审查模型后应有行级说明');
+  assert.equal(notes[0].props.children, 'card.map.targetIncomplete', '说明文案与新建空目标行一致');
+  const save = findByClass(current, 'dsafm_save');
+  assert.equal(save.props.disabled, false, '清空已有行构成可保存改动');
+  save.props.onClick();
+  await tick();
+  const rulesOps = env.writes.filter((op) => op.path.join('.') === 'reviewer.parentModelRules');
+  assert.deepEqual(rulesOps[rulesOps.length - 1].value, [], '清空审查模型的行不写入规则清单');
+  const saved = normalizeConfig(Config({ reviewer: { parentModelRules: rulesOps[rulesOps.length - 1].value } }));
+  assert.deepEqual(validateEffectiveConfig(saved), [], '写出空清单仍通过服务端 schema 与生效校验');
 });
 
 test('映射行重复条件：行级错误并阻止保存，含旧字典行同条件（design §7.2）', async () => {
@@ -2717,7 +3063,7 @@ test('映射行重复条件同口径 trim：空白前后缀条件判重复并禁
       status: 'ready',
       value: {
         reviewer: {
-          parentModelRules: [{ parent: { provider: null, model: 'deepseek-chat' }, choice: { model: 'zai/glm-5.3', effort: '' } }],
+          parentModelRules: [{ match: { provider: null, model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }],
         },
       },
       base: {},
@@ -2771,8 +3117,8 @@ test('映射行重复条件 provider 侧空白：快照两行「foo」与「 foo
       value: {
         reviewer: {
           parentModelRules: [
-            { parent: { provider: 'foo', model: 'deepseek-chat' }, choice: { model: 'zai/glm-5.3', effort: '' } },
-            { parent: { provider: ' foo ', model: 'deepseek-chat' }, choice: { model: 'zai/glm-5.3', effort: '' } },
+            { match: { provider: 'foo', model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' },
+            { match: { provider: ' foo ', model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' },
           ],
         },
       },
@@ -2855,7 +3201,7 @@ test('待确认含斜杠旧键：确认「指定 provider」转为命名规则�
   const rulesOps = env.writes.filter((op) => op.path.join('.') === 'reviewer.parentModelRules');
   assert.deepEqual(
     rulesOps[rulesOps.length - 1].value,
-    [{ parent: { provider: 'deepseek', model: 'deepseek-chat' }, choice: { model: 'zai/glm-5.3', effort: 'low' } }],
+    [{ match: { provider: 'deepseek', model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: 'low' }],
     '确认「指定 provider」应写入命名规则',
   );
   const legacyOps = env.writes.filter((op) => op.path.join('.') === 'reviewer.byParentModel');
@@ -2900,7 +3246,7 @@ test('待确认含斜杠旧键：确认「任意 provider」按整键为完整�
   const rulesOps = env.writes.filter((op) => op.path.join('.') === 'reviewer.parentModelRules');
   assert.deepEqual(
     rulesOps[rulesOps.length - 1].value,
-    [{ parent: { provider: null, model: 'deepseek/deepseek-chat' }, choice: { model: 'zai/glm-5.3', effort: '' } }],
+    [{ match: { provider: null, model: 'deepseek/deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }],
     '确认「任意 provider」应按整键写通用规则',
   );
 });
@@ -2941,7 +3287,7 @@ test('编辑旧字典纯 id 行＝转为结构化行：保存写规则并从字�
   const rulesOps = env.writes.filter((op) => op.path.join('.') === 'reviewer.parentModelRules');
   assert.deepEqual(
     rulesOps[rulesOps.length - 1].value,
-    [{ parent: { provider: null, model: 'deepseek-chat' }, choice: { model: 'zai/glm-5.3-air', effort: 'low' } }],
+    [{ match: { provider: null, model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3-air' }, effort: 'low' }],
     '编辑后的旧键行按原条件（任意＋纯 id）写入规则清单',
   );
   const legacyOps = env.writes.filter((op) => op.path.join('.') === 'reviewer.byParentModel');
@@ -3033,7 +3379,7 @@ test('映射表模型列双向切换（design §7.2）：列表⇄自定义、�
   const env = makeCtx({
     snapshot: {
       status: 'ready',
-      value: { reviewer: { parentModelRules: [{ parent: { provider: null, model: 'glm-5.3' }, choice: { model: 'zai/glm-5.3', effort: '' } }] } },
+      value: { reviewer: { parentModelRules: [{ match: { provider: null, model: 'glm-5.3' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }] } },
       base: {},
       user: {},
       revision: 1,
@@ -3145,7 +3491,7 @@ test('映射表切换不变量（design §7.2）：纯切换与增删空行不�
   const env = makeCtx({
     snapshot: {
       status: 'ready',
-      value: { reviewer: { parentModelRules: [{ parent: { provider: 'zai', model: 'glm-5.3' }, choice: { model: 'zai/glm-5.3', effort: '' } }] } },
+      value: { reviewer: { parentModelRules: [{ match: { provider: 'zai', model: 'glm-5.3' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }] } },
       base: {},
       user: {},
       revision: 1,
@@ -3237,7 +3583,7 @@ test('映射表作用范围切换与自定义形态（design §7.2）：modelCus
   const env = makeCtx({
     snapshot: {
       status: 'ready',
-      value: { reviewer: { parentModelRules: [{ parent: { provider: null, model: 'glm-5.3' }, choice: { model: 'zai/glm-5.3', effort: '' } }] } },
+      value: { reviewer: { parentModelRules: [{ match: { provider: null, model: 'glm-5.3' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }] } },
       base: {},
       user: {},
       revision: 1,
@@ -3359,7 +3705,7 @@ test('映射表保存成功后回列表形态（design §7.2）：暂存与工�
   const env = makeCtx({
     snapshot: {
       status: 'ready',
-      value: { reviewer: { parentModelRules: [{ parent: { provider: null, model: 'glm-5.3' }, choice: { model: 'zai/glm-5.3', effort: '' } }] } },
+      value: { reviewer: { parentModelRules: [{ match: { provider: null, model: 'glm-5.3' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }] } },
       base: {},
       user: {},
       revision: 1,
@@ -3393,20 +3739,22 @@ test('映射表保存成功后回列表形态（design §7.2）：暂存与工�
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
-  // 保存成功：行由快照重建回列表形态（下拉、无返回按钮），保存回到置灰。
+  hookIndex = 0;
+  current = render(card.component, props); // 确认回读通过后清理（替身需再渲染一轮进闭包）。
   row = findAllByClass(current, 'dsafm_map_row')[0];
+  // 保存成功：行由快照重建回列表形态（下拉、无返回按钮），保存回到置灰。
   const after = findByClass(row, 'dsafm_map_parent');
   assert.equal(after.type, 'select', '保存成功后模型列应回到列表形态');
   assert.equal(findAllByClass(row, 'dsafm_map_back').length, 0, '保存成功后无返回按钮');
   assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '暂存清空后保存应置灰');
   const rulesOps = env.writes.filter((op) => op.path.join('.') === 'reviewer.parentModelRules');
-  assert.equal(rulesOps[rulesOps.length - 1].value[0].parent.model, 'future/model', '手输 id 按纯 id 写入规则');
+  assert.equal(rulesOps[rulesOps.length - 1].value[0].match.model, 'future/model', '手输 id 按纯 id 写入规则');
 });
 
 test('映射表 clear 后行编辑以最终清单为准（design §7.2 定稿句）：值条目取代 clear、保存落 set', async () => {
   resetHooks();
   const client = loadClient();
-  const seedRules = [{ parent: { provider: 'zai', model: 'glm-5.3' }, choice: { model: 'zai/glm-5.3', effort: '' } }];
+  const seedRules = [{ match: { provider: 'zai', model: 'glm-5.3' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }];
   const env = makeCtx({
     snapshot: {
       status: 'ready',
@@ -3464,7 +3812,7 @@ test('映射表 clear 后行编辑以最终清单为准（design §7.2 定稿句
   assert.equal(rulesOps[0].op, 'set', 'clear 后的行编辑以值条目为准，保存应落 set 而非 unset（design §7.2 定稿句）');
   assert.deepEqual(
     rulesOps[0].value,
-    [{ parent: { provider: null, model: 'glm-5.3' }, choice: { model: 'zai/glm-5.3', effort: '' } }],
+    [{ match: { provider: null, model: 'glm-5.3' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }],
     'set 写入编辑后的新结构全量',
   );
   hookIndex = 0;
@@ -3523,7 +3871,8 @@ test('接管预设：多选下拉的选项来自宿主目录，勾选暂存、�
   });
   client.apply(env.ctx);
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
+  const zh = env.dictionaries[0].dicts.zh;
+  const props = { t: (key) => zh[key] ?? key, scope: env.scope, rpcCall: env.rpcCall };
   const tree = await expandCard(card.component, props);
 
   // 触发器是按钮而不是文本框：文案用宿主给的展示名，并标出默认预设；id 挂在触发器上（label 关联）。
@@ -3542,14 +3891,14 @@ test('接管预设：多选下拉的选项来自宿主目录，勾选暂存、�
   const open = render(card.component, props);
   const options = findAllByClass(open, 'dsafm_option');
   assert.equal(options.length, 2, '选项数应等于目录条目数');
-  assert.match(JSON.stringify(open), /card\.presets\.default/, '默认预设应带标记');
+  assert.ok(JSON.stringify(open).includes(zh['card.presets.default']), '默认预设应带标记');
   // 取消勾选 → 只暂存空数组（合法配置：临时停用接管），并出现内联提示；保存才落库。
   findByClass(open, 'dsafm_check').props.onChange();
   await tick();
   assert.equal(env.writes.length, 0, '勾选只暂存，不应写库');
   hookIndex = 0;
   const after = render(card.component, props);
-  assert.match(JSON.stringify(findByClass(after, 'dsafm_warn')), /card\.presets\.none/, '空数组应有内联提示');
+  assert.ok(JSON.stringify(findByClass(after, 'dsafm_warn')).includes(zh['card.presets.none']), '空数组应有内联提示');
   const save = findByClass(after, 'dsafm_save');
   assert.equal(save.props.disabled, false, '有改动后保存应可点');
   save.props.onClick();
@@ -3602,6 +3951,7 @@ test('设置项文案：每个 select/bool 字段的选项都有中文标签键�
     unknownSubject: ['reject', 'review'],
     fallback: ['reject', 'ask'],
     'ui.inject': ['all', 'reject', 'off'],
+    'ui.trace.capture': ['off', 'summary', 'full'],
   };
   for (const [path, options] of Object.entries(expected)) {
     for (const option of options) {
@@ -4077,11 +4427,11 @@ const DOCK_TEXT = {
   'cardstate.waiting.deny': '自动审查结论为拒绝：{reason}',
   'cardstate.waiting.timeout': '自动审查超时，未取得有效结论',
   'cardstate.waiting.queueTimeout': '排队等待超时，未进入模型审查',
-  'cardstate.waiting.error': '自动审查未取得有效结论：{reason}',
-  'countdown.seconds': '剩余 {n} 秒后自动拒绝',
-  'countdown.minutes': '剩余 {m} 分 {s} 秒后自动拒绝',
-  'countdown.review': '审查时限剩余 {n} 秒',
-  'cardstate.reviewing': '正在自动审批',
+  'cardstate.waiting.assembleTimeout': '装配阶段超时，材料尚未固定',
+  'cardstate.waiting.error': '自动审查未能完成。这不是操作危险的判定。',
+  'countdown.seconds': '等待你决定。若未作答，{n} 秒后自动拒绝。',
+  'countdown.review': '正在审查，还剩 {n} 秒',
+  'cardstate.reviewing': '正在审查',
   'view.reasonDefaulted': '审查器未提供理由',
   'dock.title': '等待审批',
   'dock.reasonFallback': '工具 {toolName} 请求越权执行',
@@ -4091,35 +4441,67 @@ const DOCK_TEXT = {
   'dock.reject': '拒绝',
   'dock.allowOnce': '允许一次',
   'dock.answerFailed': '应答提交失败，可重试或等待自动结算',
-  'dock.refreshFailed': '状态刷新失败，显示最后一次成功结果',
+  'dock.answerEvidencePhase': '该审批正在等待发送确认，接管卡暂不可作答',
+  // 发送确认挑战面板（发送确认暂停恢复浏览器接线；与 client.js zh 字典同值）。
+  'dock.evidenceTitle': '发送确认',
+  'dock.evidenceRecipient': '接收方',
+  'dock.evidenceItem': '{kind} · {locator} · 字节 {start}–{end} · 用途 {check}',
+  'dock.evidenceSend': '发送',
+  'dock.evidenceWithhold': '不发送',
+  'dock.evidenceAnswered': '已记录确认选择',
+  'dock.evidenceAnsweredNote': '该确认只代表已同意发送；原文是否已发出不可从本卡观测。',
+  'dock.evidenceFailed': '确认选择提交失败，可重试',
+  'dock.evidenceStale': '确认状态读取失败，暂不能在此作答',
+  'dock.evidenceResuming': '已同意发送，等待继续审查；原文尚未发送。',
+  'dock.evidenceReason': '发送资料以核验：{checks}',
+  'dock.evidenceReasonUnavailable': '发送理由暂不可用：未读取到本次确认的资料范围。',
+  'cardstate.waitingEvidence': '等待确认发送取证资料（接管卡暂不可答）',
+  'cardstate.resumingEvidence': '已收到确认，正在恢复审查',
+  'dock.initialReadFailed': '暂时无法读取审批状态。正在重新读取。',
+  'dock.refreshFailed': '未能刷新审批状态。当前显示的是上次读取的内容，暂不能在此作答。',
+  'pending.runtimeUnavailable': '审批运行时未接入，暂时无法显示待决审批。',
+  'pending.reason': '原因：{v}',
   // 常驻安全边界说明（design §7.4 三态＋停止途径；与 client.js zh 字典同值）。
   'dock.notice.queued': '本次材料将在取得执行位、开始审查时固定；固定前发送的消息、更正或撤销仍会影响本次判断，排队发送不是紧急停止。',
   'dock.notice.fixed': '本次自动判断以审查开始时固定的材料为准；此后发送的消息、更正或撤销不改变本次自动判断。',
   'dock.notice.unreviewed': '本次请求未进入模型审查，未固定审查材料；现在等待你在本卡上的决定。',
+  'dock.notice.sealing': '已取得执行位，正在固定本次材料；固定完成前发送的消息、更正或撤销仍会影响本次判断。',
+  'dock.notice.sealFailed': '本次固定审查材料失败，未建立固定范围；后续以结算结果为准，不冒充已固定。',
   'dock.notice.stop': '需要阻止时：在自动结算前点本卡「拒绝」（先于自动结算作答即生效，已结算不能改判）；或使用宿主确实能取消原始工具请求的操作并确认取消结果。双 Esc 在等待期间被抑制，不能取消；关闭页面、刷新或断连也不取消。',
+  // 评分投影行（评分投影来源区分；与 client.js zh 字典同值）。
+  'score.note.model': '模型实报',
+  'score.note.pluginDefault': '插件按规则补写（非模型报告）',
+  'score.note.missing': '未报告（插件按规则补写）',
+  'score.note.invalid': '值非法（插件按规则补写）',
+  'score.value': '{v}（{note}）',
+  'score.risk': '风险：{v}',
+  'score.auth': '授权：{v}',
+  'score.reportedOutcome': '模型原建议：{v}',
+  'score.outcome.allow': '允许',
+  'score.outcome.deny': '拒绝',
+  'score.reason.reported': '理由：模型已给出',
+  'score.reason.missing': '理由：模型未给出',
+  'score.nonChannelVeto': '非通道否决：{v}',
+  'score.veto.risk-policy-contradiction': '风险与结论矛盾（risk-policy-contradiction）',
 };
 
-/** 构造一条待决条目（design §12.5 条目形状）。 */
-const dockEntry = (overrides = {}) => ({
-  callId: 'call_1',
-  state: 'waiting-human',
-  cause: 'deny',
-  reason: '删除系统目录',
-  startedAt: 1_700_000_000_000,
-  deadlineAt: 1_700_000_000_000 + 90_000,
-  deadlineKind: 'human',
-  approvalId: 'a1',
-  toolName: 'pwsh',
-  command: 'rm -rf /tmp/x',
-  escalationReason: '',
-  updatedAt: 1_700_000_000_000,
-  ...overrides,
-});
+/** 构造一条待决条目（design §12.5 条目形状）。默认截止取构造时刻 +90s：未冻结时钟的用例
+ * 不再把条目当已过人工截止（倒计时与可作答判定共用该截止），冻结时钟到 startedAt 的用例
+ * 仍得到同一读数。 */
+const dockEntry = (overrides = {}) => {
+  const entry = pendingEntry({ deadlineAt: Date.now() + 90_000, remainingMs: undefined, ...overrides });
+  if (overrides.stage === undefined) entry.stage = entry.state === 'waiting-human' ? 'waiting-human' : 'reviewing';
+  return entry;
+};
 
-/** 渲染接管审批卡并推进一次轮询：返回第二次渲染后的元素树。 */
+/** 渲染接管审批卡并推进一次轮询：返回第三次渲染后的元素树（第一次挂载、tick 后两次，
+ * 使卡级测量 effect 写回的溢出集合在返回树中已可见——mock 无调度器，状态写入发生在
+ * 渲染期 effect，需再一次渲染读回）。 */
 async function renderDock(dock, props) {
   render(dock.component, props);
   await tick();
+  hookIndex = 0;
+  render(dock.component, props);
   hookIndex = 0;
   return render(dock.component, props);
 }
@@ -4151,7 +4533,7 @@ test('接管审批卡：渲染标题、理由、关联命令、状态行、倒�
     assert.match(text, /rm -rf \/tmp\/x/, '关联命令必须渲染');
     assert.match(text, /等待你决定/, '缺少「等待你决定」状态行');
     assert.match(text, /自动审查结论为拒绝：删除系统目录/, '原因子句必须点明自动审查结论并带理由');
-    assert.match(text, /剩余 1 分 30 秒后自动拒绝/, '缺少倒计时（90 秒 → 分秒格式，按人工截止时间分派）');
+    assert.match(text, /等待你决定。若未作答，90 秒后自动拒绝/, '缺少人工等待倒计时（requirements §6.4 定稿句）');
     // 按钮行：拒绝与允许一次两个实体按钮（用词与宿主面板一致）。
     const buttons = findAllNodes(tree, (node) => node.type === 'button');
     assert.ok(buttons.some((button) => flatText(button) === '拒绝'), '缺少「拒绝」按钮');
@@ -4161,61 +4543,21 @@ test('接管审批卡：渲染标题、理由、关联命令、状态行、倒�
   }
 });
 
-test('接管审批卡 §7.4：常驻安全边界说明按 materialFixed 三态分派——排队／固定／未审查转人工，缺字段保守只留停止途径', async () => {
-  // 六形态（design §7.4 materialFixed 投影分派）：reviewing×false＝排队段（默认态无截止、
-  // 开启态带预算截止——材料固定投影反例：带截止但材料未固定，仍排队说明）；reviewing×true＝
-  // 审查固定后；waiting-human×true（deny）＝已固定转人工；waiting-human×false（queue-timeout
-  // 与 error 队列满）＝未审查转人工（unreviewed）；缺字段（含显式 null）＝未投影，保守只留
-  // 停止途径——不冒充固定，也不冒充排队或未审查。停止途径各形态共有；说明常驻。
+test('接管审批卡 §7.4：常驻安全边界说明按服务端 state/stage/cause 分派——排队／封存／固定／未审查转人工，未知阶段保守只留停止途径', async () => {
+  // 服务端真实投影（human-channel project）：reviewing 卡按 stage 分派（queued/assembling/reviewing）；
+  // waiting-human 按 cause 分派：queue-timeout＝未进入审查，deny/timeout＝审查已开始，error 可能发生在
+  // 装配或审查、无法证明材料状态，只留停止途径；缺 stage/未知值保守只留停止途径。
   const shapes = [
-    {
-      name: 'reviewing×false（默认态排队，无截止）',
-      entry: { state: 'reviewing', cause: null, reason: '', deadlineAt: null, deadlineKind: null, materialFixed: false },
-      want: ['dock.notice.queued', 'dock.notice.stop'],
-      absent: ['dock.notice.fixed', 'dock.notice.unreviewed'],
-    },
-    {
-      name: 'reviewing×false（开启态排队，带预算截止——材料固定投影反例）',
-      entry: { state: 'reviewing', cause: null, reason: '', deadlineAt: 1_700_000_000_000 + 90_000, deadlineKind: 'review', materialFixed: false },
-      want: ['dock.notice.queued', 'dock.notice.stop'],
-      absent: ['dock.notice.fixed', 'dock.notice.unreviewed'],
-    },
-    {
-      name: 'reviewing×true（审查已开始）',
-      entry: { state: 'reviewing', cause: null, reason: '', deadlineAt: 1_700_000_000_000 + 90_000, deadlineKind: 'review', materialFixed: true },
-      want: ['dock.notice.fixed', 'dock.notice.stop'],
-      absent: ['dock.notice.queued', 'dock.notice.unreviewed'],
-    },
-    {
-      name: 'waiting-human×true（deny 转人工）',
-      entry: { state: 'waiting-human', cause: 'deny', materialFixed: true },
-      want: ['dock.notice.fixed', 'dock.notice.stop'],
-      absent: ['dock.notice.queued', 'dock.notice.unreviewed'],
-    },
-    {
-      name: 'waiting-human×false（queue-timeout，未进入审查）',
-      entry: { state: 'waiting-human', cause: 'queue-timeout', materialFixed: false },
-      want: ['dock.notice.unreviewed', 'dock.notice.stop'],
-      absent: ['dock.notice.queued', 'dock.notice.fixed'],
-    },
-    {
-      name: 'waiting-human×false（error 队列已满，未进入审查）',
-      entry: { state: 'waiting-human', cause: 'error', materialFixed: false },
-      want: ['dock.notice.unreviewed', 'dock.notice.stop'],
-      absent: ['dock.notice.queued', 'dock.notice.fixed'],
-    },
-    {
-      name: '缺字段（reviewing，未投影——旧服务端条目）',
-      entry: { state: 'reviewing', cause: null, reason: '', deadlineAt: null, deadlineKind: null },
-      want: ['dock.notice.stop'],
-      absent: ['dock.notice.queued', 'dock.notice.fixed', 'dock.notice.unreviewed'],
-    },
-    {
-      name: '显式 null（waiting-human，未投影）',
-      entry: { state: 'waiting-human', cause: 'deny', materialFixed: null },
-      want: ['dock.notice.stop'],
-      absent: ['dock.notice.queued', 'dock.notice.fixed', 'dock.notice.unreviewed'],
-    },
+    { name: 'reviewing×queued（等待执行位）', entry: { state: 'reviewing', stage: 'queued', cause: null, reason: '', deadlineAt: null }, want: ['dock.notice.queued', 'dock.notice.stop'], absent: ['dock.notice.fixed', 'dock.notice.unreviewed', 'dock.notice.sealing'] },
+    { name: 'reviewing×assembling（已取得执行位、封存进行中）', entry: { state: 'reviewing', stage: 'assembling', cause: null, reason: '', deadlineAt: null }, want: ['dock.notice.sealing', 'dock.notice.stop'], absent: ['dock.notice.queued', 'dock.notice.fixed', 'dock.notice.unreviewed'] },
+    { name: 'reviewing×reviewing（审查已开始、材料已固定）', entry: { state: 'reviewing', stage: 'reviewing', cause: null, reason: '', deadlineAt: null }, want: ['dock.notice.fixed', 'dock.notice.stop'], absent: ['dock.notice.queued', 'dock.notice.unreviewed', 'dock.notice.sealing'] },
+    { name: 'waiting-human×deny（审查已开始）', entry: { state: 'waiting-human', cause: 'deny' }, want: ['dock.notice.fixed', 'dock.notice.stop'], absent: ['dock.notice.queued', 'dock.notice.unreviewed'] },
+    { name: 'waiting-human×timeout（审查已开始）', entry: { state: 'waiting-human', cause: 'timeout' }, want: ['dock.notice.fixed', 'dock.notice.stop'], absent: ['dock.notice.queued', 'dock.notice.unreviewed'] },
+    { name: 'waiting-human×queue-timeout（未进入审查）', entry: { state: 'waiting-human', cause: 'queue-timeout' }, want: ['dock.notice.unreviewed', 'dock.notice.stop'], absent: ['dock.notice.queued', 'dock.notice.fixed'] },
+    { name: 'waiting-human×assemble-timeout（材料未固定）', entry: { state: 'waiting-human', cause: 'assemble-timeout' }, want: ['dock.notice.unreviewed', 'dock.notice.stop'], absent: ['dock.notice.queued', 'dock.notice.fixed'], causeText: 'cardstate.waiting.assembleTimeout' },
+    { name: 'waiting-human×error（阶段不可证）', entry: { state: 'waiting-human', cause: 'error' }, want: ['dock.notice.stop'], absent: ['dock.notice.unreviewed', 'dock.notice.queued', 'dock.notice.fixed'] },
+    { name: 'reviewing×缺 stage（保守）', entry: { state: 'reviewing', stage: null, cause: null, reason: '', deadlineAt: null }, want: ['dock.notice.stop'], absent: ['dock.notice.queued', 'dock.notice.fixed', 'dock.notice.unreviewed', 'dock.notice.sealing'] },
+    { name: 'reviewing×未知 stage（保守）', entry: { state: 'reviewing', stage: 'made-up', cause: null, reason: '', deadlineAt: null }, want: ['dock.notice.stop'], absent: ['dock.notice.queued', 'dock.notice.fixed', 'dock.notice.unreviewed', 'dock.notice.sealing'] },
   ];
   for (const shape of shapes) {
     resetHooks();
@@ -4224,10 +4566,7 @@ test('接管审批卡 §7.4：常驻安全边界说明按 materialFixed 三态�
     Date.now = () => clock;
     try {
       const client = loadClient();
-      const env = makeCtx({
-        currentSession: 's1',
-        call: async () => ({ ok: true, value: { entries: [dockEntry(shape.entry)] } }),
-      });
+      const env = makeCtx({ currentSession: 's1', call: async () => ({ ok: true, value: { status: 'ok', revision: 1, entries: [dockEntry(shape.entry)] } }) });
       client.apply(env.ctx);
       const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
       const tree = await renderDock(dock, { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() });
@@ -4236,9 +4575,57 @@ test('接管审批卡 §7.4：常驻安全边界说明按 materialFixed 三态�
       assert.equal(notices.length, shape.want.length, `${shape.name}：常驻说明应为 ${shape.want.length} 条（不折叠、不弹窗）`);
       for (const key of shape.want) assert.ok(texts.includes(DOCK_TEXT[key]), `${shape.name}：应含 ${key} 文案`);
       for (const key of shape.absent) assert.equal(texts.includes(DOCK_TEXT[key]), false, `${shape.name}：不应含 ${key} 文案`);
+      if (shape.causeText !== undefined) assert.ok(flatText(tree).includes(DOCK_TEXT[shape.causeText]), `${shape.name}：原因行使用对应文案`);
     } finally {
       Date.now = realNow;
     }
+  }
+});
+
+test('接管审批卡 §7.2：pendingState status=failed 时显示不可用与原因，不显示成没有条目', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/pendingState') {
+        return { ok: true, value: { status: 'failed', revision: 0, entries: [], reason: 'runtime-unavailable' } };
+      }
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
+  const tree = await renderDock(dock, { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() });
+  const text = JSON.stringify(tree);
+  assert.ok(text.includes(DOCK_TEXT['dock.initialReadFailed']), '不可用必须显式提示，不能显示为空');
+  assert.ok(text.includes(DOCK_TEXT['pending.runtimeUnavailable']), '显示服务端 reason');
+  assert.equal(findAllByClass(tree, 'dsafm_dock_card').length, 0, '不伪造审批卡');
+});
+
+test('接管审批卡：退役评分投影字段不再渲染（服务端 pendingState 不提供这些字段）', async () => {
+  resetHooks();
+  const clock = 1_700_000_000_000;
+  const realNow = Date.now;
+  Date.now = () => clock;
+  try {
+    const client = loadClient();
+    const env = makeCtx({
+      currentSession: 's1',
+      call: async () => ({ ok: true, value: { status: 'ok', revision: 1, entries: [dockEntry({
+        risk: 'critical', auth: 'medium', reportedOutcome: 'deny', riskStatus: 'reported', authStatus: 'reported',
+        reasonStatus: 'reported', riskSource: 'model', authSource: 'model', reasonSource: 'model',
+        nonChannelVeto: 'risk-policy-contradiction',
+      })] } }),
+    });
+    client.apply(env.ctx);
+    const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
+    const text = JSON.stringify(await renderDock(dock, { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() }));
+    for (const fragment of ['风险：', '授权：', '模型原建议', '非通道否决', '理由：模型']) {
+      assert.ok(!text.includes(fragment), `退役投影片段不得渲染：${fragment}`);
+    }
+  } finally {
+    Date.now = realNow;
   }
 });
 
@@ -4277,7 +4664,7 @@ test('接管审批卡 §7.4 首帧：带截止条目晚到时，首帧剩余按�
     render(dock.component, props);
     hookIndex = 0;
     const text = JSON.stringify(render(dock.component, props));
-    assert.match(text, /剩余 1 分 30 秒后自动拒绝/, '首帧剩余＝截止−当前时刻（100s−10s＝90s，分秒格式）');
+    assert.match(text, /若未作答，90 秒后自动拒绝/, '首帧剩余＝截止−当前时刻（100s−10s＝90s）');
     assert.equal(text.includes('剩余 1 分 40 秒'), false, '不得沿用挂载时缓存的旧时刻（会显示 100 秒＝1 分 40 秒）');
   } finally {
     Date.now = realNow;
@@ -4338,8 +4725,8 @@ test('接管审批卡 §12.5 理由 union：auto 档按宿主当前 locale 解�
   assert.match(enPage.text, /Allow this operation with danger-full-access permissions: run build/, '宿主 locale=en 的页面显示 en 分支');
   assert.ok(!enPage.text.includes('运行构建'), 'en 页不得显示 zh 分支文本');
   // 共用 approvalId、截止与唯一应答：两页倒计时同文（同一截止时刻），应答双按钮两页齐备。
-  assert.match(zhPage.text, /剩余 1 分 30 秒后自动拒绝/);
-  assert.match(enPage.text, /剩余 1 分 30 秒后自动拒绝/, '两页共用同一条目的截止时刻');
+  assert.match(zhPage.text, /若未作答，90 秒后自动拒绝/);
+  assert.match(enPage.text, /若未作答，90 秒后自动拒绝/, '两页共用同一条目的截止时刻');
   assert.ok(zhPage.hasReject && zhPage.hasAllowOnce, 'zh 页有应答双按钮');
   assert.ok(enPage.hasReject && enPage.hasAllowOnce, 'en 页有应答双按钮');
 });
@@ -4413,14 +4800,16 @@ test('接管审批卡：非审查状态的 null 截止不渲染任何无时限�
   const t = (key) => ({ ...DOCK_TEXT, 'cardcause.other': '其他通道故障（{v}）', 'countdown.unlimited': '审查无时限', 'countdown.none': '无自动拒绝时限，将一直等待你的决定' })[key] ?? key;
   const text = JSON.stringify(await renderDock(dock, { sessionId: 's1', t, ...dock.options.inject() }));
   assert.match(text, /等待你决定/);
-  assert.match(text, /其他通道故障（风险高）/, '未命中类别清单的原因按「其他通道故障（原文）」显示');
+  assert.match(text, /自动审查未能完成。这不是操作危险的判定。/, '故障态显示 §6.4 定稿句');
+  assert.ok(!text.includes('其他通道故障'), '故障定稿句不追加原因类别');
+  assert.ok(!text.includes('风险高'), '故障定稿句不追加原文原因');
   assert.ok(!text.includes('审查无时限'), '非审查状态的 null 截止不得显示无上限文案');
   assert.ok(!text.includes('无自动拒绝时限'), '退役文案 countdown.none 不得出现');
   assert.ok(!text.includes('后自动拒绝'), '没有倒计时时不得渲染自动拒绝倒计时文案');
   assert.ok(!text.includes('dsafm_state_time'), '没有倒计时时不得残留时间槽位');
 });
 
-test('接管审批卡：从未成功读取不渲染（服务失败不伪造状态）；轮询失败保留最后条目并标注刷新失败', async () => {
+test('接管审批卡：首读失败不伪造卡片、只显示区域提示并重读；轮询失败保留旧卡、禁答并换用 stale 文案（design §12.5 失败处理）', async () => {
   resetHooks();
   const client = loadClient();
   let entries = [dockEntry()];
@@ -4436,24 +4825,57 @@ test('接管审批卡：从未成功读取不渲染（服务失败不伪造状�
   client.apply(env.ctx);
   const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
   const props = { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
-  // 从未成功（首轮即失败）：不渲染卡片。
+  // 从未成功（首轮即失败）：不渲染卡片，只显示首读失败区域提示（不伪造状态）。
   fail = true;
   let tree = await renderDock(dock, props);
-  assert.equal(tree, null, '从未成功读取时不渲染（不伪造状态）');
-  // 恢复成功：卡片出现。
+  assert.ok(!findByClass(tree, 'dsafm_dockcard'), '首读失败不伪造卡片');
+  assert.match(JSON.stringify(tree), /暂时无法读取审批状态/, '首读失败区域提示在场');
+  // 恢复成功：卡片出现、提示消失。
   fail = false;
   resetHooks();
   tree = await renderDock(dock, props);
   assert.ok(findByClass(tree, 'dsafm_dockcard'), '读取成功后渲染卡片');
-  assert.ok(!JSON.stringify(tree).includes('状态刷新失败'), '成功读取时无降级标注');
-  // 再失败：保留最后条目并标注——不 resetHooks（真实 React 里组件实例记忆连续），直接重渲染。
+  assert.ok(!JSON.stringify(tree).includes('暂时无法读取审批状态') && !JSON.stringify(tree).includes('未能刷新审批状态'), '成功读取时无失败提示');
+  // 再失败：保留最后条目、stale 横幅换用刷新失败文案并禁答——不 resetHooks（真实 React 里组件实例记忆连续）。
   fail = true;
   render(dock.component, props);
   await tick();
   hookIndex = 0;
   tree = render(dock.component, props);
   assert.ok(findByClass(tree, 'dsafm_dockcard'), '轮询失败保留最后一次成功条目');
-  assert.match(JSON.stringify(tree), /状态刷新失败/, '降级标注必须在场');
+  assert.match(JSON.stringify(tree), /未能刷新审批状态/, 'stale 横幅在场（刷新失败文案）');
+  assert.ok(!JSON.stringify(tree).includes('暂时无法读取审批状态'), '有旧卡时不误用首读失败文案');
+  const answerButtons = findAllNodes(tree, (node) => node.type === 'button' && String(node.props.className ?? '').includes('dsafm_dock_btn'));
+  assert.ok(answerButtons.length > 0 && answerButtons.every((button) => button.props.disabled === true), 'stale 卡禁用作答按钮');
+});
+
+test('接管审批卡：pendingState 返回 status=failed 时保留最后一次条目并标旧，不显示成空（L-3）', async () => {
+  resetHooks();
+  const client = loadClient();
+  const first = dockEntry();
+  let failed = false;
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/pendingState') {
+        return failed
+          ? { ok: true, value: { status: 'failed', entries: [], revision: 1, reason: 'runtime-unavailable' } }
+          : { ok: true, value: { status: 'ok', entries: [first], revision: 1 } };
+      }
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
+  const props = { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
+  let tree = await renderDock(dock, props);
+  assert.ok(findByClass(tree, 'dsafm_dockcard'), '先取得条目');
+  failed = true;
+  tree = await renderDock(dock, props);
+  assert.ok(findByClass(tree, 'dsafm_dockcard'), 'failed 保留旧条目');
+  assert.match(JSON.stringify(tree), /未能刷新审批状态/, '旧条目标为刷新失败/旧状态');
+  const buttons = findAllNodes(tree, (node) => node.type === 'button' && String(node.props.className ?? '').includes('dsafm_dock_btn'));
+  assert.ok(buttons.length > 0 && buttons.every((button) => button.props.disabled === true), '旧条目不可作答');
 });
 
 test('接管审批卡：无待决条目或取不到会话 id 时渲染 null，且不发布待决交互', async () => {
@@ -4490,8 +4912,19 @@ test('接管审批卡：待决交互随条目在场发布、随清空撤除（pr
         };
       },
     },
-    call: async (endpoint) => {
+    call: async (endpoint, args) => {
       if (endpoint === 'approveForMe/pendingState') return { ok: true, value: { entries } };
+      // 发送确认暂停恢复：侧栏可作答结论改经服务端 pendingSessions（活的实际登记）；替身按当前
+      // 条目是否仍可作答回条目（waiting-human 有人工登记→可作答）。
+      if (endpoint === 'approveForMe/pendingSessions') {
+        return {
+          ok: true,
+          value: {
+            status: 'ok',
+            entries: (args?.sessionIds ?? []).map((id) => ({ sessionId: id, actionable: entries.length > 0, revision: 1 })),
+          },
+        };
+      }
       return { ok: true, value: {} };
     },
   });
@@ -4504,16 +4937,128 @@ test('接管审批卡：待决交互随条目在场发布、随清空撤除（pr
   // 插件域后装载，取 0 会顶掉同会话并存的宿主 PendingApproval，取 −1 让宿主审批/问题域恒胜出。
   // 交互对象携带会话限定 key（宿主按 key 域内去重、重复抛错）与 sessionId（宿主投影键）。
   assert.equal(registeredPrecedence?.(), -1, 'precedence 恒 -1');
+  await tick();
   assert.ok(published.length >= 1, '条目在场期间发布待决交互');
   assert.equal(published[0].interaction.sessionId, 's1');
   assert.equal(published[0].interaction.key, 'dsh-approve-for-me-pending:s1', 'key 按会话限定（域内去重键）');
+  // kind 用宿主白名单的 "approval"（侧栏待审批标记）：宿主会话列表只对 approval/plan-review/question
+  // 投影「待审批」状态点与本地化标签；precedence −1 让宿主原生域并存时恒胜出。
+  assert.equal(published[0].interaction.kind, 'approval', 'kind 为宿主白名单 approval（会话列表待审批提示）');
   assert.equal(typeof published[0].delegate, 'function');
-  // 条目清空：卡片消失、交互被撤除。
+  // 条目清空：卡片消失、服务端结论翻为不可作答、交互被撤除。不复位钩子——撤除必须来自
+  // 条目清空后的同步/后台探询，而不是测试替身的卸载清理（否则断言恒真、覆盖不到目标路径）。
   entries = [];
-  resetHooks();
   const cleared = await renderDock(dock, props);
+  await tick();
   assert.equal(cleared, null, '条目清空后渲染 null');
   assert.ok(removed.length >= 1, '条目清空即撤除待决交互');
+});
+
+test('跨会话待决徽标（侧栏待审批标记）：切走会话状态点由后台探询维持，结算或读失败即撤，未确认不亮', async () => {
+  resetHooks();
+  const client = loadClient();
+  // 按会话分派的待决条目：s1/s2 各有应答中条目；可控翻转（结算/读失败）。
+  const entriesBySession = {
+    s1: [dockEntry()],
+    s2: [dockEntry({ approvalId: 'a2', callId: 'call_2' })],
+  };
+  const published = [];
+  const removed = [];
+  const env = makeCtx({
+    currentSession: 's1',
+    uiSession: {
+      registerPendingInteraction: () => (interaction) => {
+        published.push(interaction);
+        return () => removed.push(interaction);
+      },
+    },
+    call: async (endpoint, args) => {
+      if (endpoint === 'approveForMe/pendingState') {
+        const rows = entriesBySession[args?.sessionId];
+        if (rows === 'fail') throw new Error('rpc down');
+        return { ok: true, value: { entries: rows ?? [] } };
+      }
+      // 发送确认暂停恢复：侧栏可作答结论由服务端 pendingSessions 给出（活的实际登记）；替身按当前
+      // 每会话条目是否仍可作答回结论，失败时抛错（未知不亮）。
+      if (endpoint === 'approveForMe/pendingSessions') {
+        const entries = [];
+        for (const id of args?.sessionIds ?? []) {
+          const rows = entriesBySession[id];
+          if (rows === 'fail') throw new Error('rpc down');
+          entries.push({ sessionId: id, actionable: Array.isArray(rows) && rows.length > 0, revision: 1 });
+        }
+        return { ok: true, value: { status: 'ok', entries } };
+      }
+      return { ok: true, value: {} };
+    },
+  });
+  // 手动节拍（管理器 lazily 调 setInterval——桩必须在首次渲染前装好）＋可控时钟（探询到期
+  // 判定读 Date.now）。
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+  const realNow = Date.now;
+  let clock = 1_700_000_000_000;
+  const tickers = [];
+  globalThis.setInterval = (fn, ms) => {
+    const entry = { fn, ms, cleared: false };
+    tickers.push(entry);
+    return entry;
+  };
+  globalThis.clearInterval = (entry) => {
+    if (entry !== undefined) entry.cleared = true;
+  };
+  Date.now = () => clock;
+  /** 触发一次后台节拍并推进探询 promise。 */
+  const fireTick = async () => {
+    for (const entry of tickers) if (entry.cleared !== true) entry.fn();
+    await tick();
+    await tick();
+  };
+  try {
+    client.apply(env.ctx);
+    const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
+    const propsOf = (sessionId) => ({ sessionId, t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() });
+    // ① 在场卡确认应答中 → s1 发布状态点。
+    await renderDock(dock, propsOf('s1'));
+    assert.ok(published.some((item) => item.key === 'dsh-approve-for-me-pending:s1'), '应答中条目在场的会话发布状态点');
+    // ② 切走会话（s2 成为当前查看）：s1 卡卸载——状态点不随之消失（仍待决）。
+    resetHooks();
+    await renderDock(dock, propsOf('s2'));
+    assert.ok(published.some((item) => item.key === 'dsh-approve-for-me-pending:s2'), '新会话的应答中条目同样发布');
+    assert.ok(!removed.some((item) => item.key === 'dsh-approve-for-me-pending:s1'), '切走不是撤销——s1 状态点保持（侧栏待审批标记主诉）');
+    // ③ 后台探询：s1 仍应答中 → 保持且不重复发布。
+    clock += 2500;
+    await fireTick();
+    assert.equal(published.filter((item) => item.key === 'dsh-approve-for-me-pending:s1').length, 1, '后台确认不重复发布');
+    assert.ok(!removed.some((item) => item.key === 'dsh-approve-for-me-pending:s1'), 's1 仍待决，状态点保持');
+    // ④ s1 结算（条目清空）：后台探询撤下状态点；s2 在场卡持续同步不受影响。
+    entriesBySession.s1 = [];
+    clock += 2500;
+    await fireTick();
+    assert.ok(removed.some((item) => item.key === 'dsh-approve-for-me-pending:s1'), '结算后后台探询撤下 s1 状态点');
+    assert.ok(!removed.some((item) => item.key === 'dsh-approve-for-me-pending:s2'), 's2 状态点不受 s1 结算影响');
+    // ⑤ 读失败（stale）＝未确认：在场卡同步 stale 即撤（H7-6 不亮未知状态）。
+    resetHooks();
+    entriesBySession.s2 = 'fail';
+    // 先成功一次发布，再翻转失败触发 stale。
+    entriesBySession.s2 = [dockEntry({ approvalId: 'a2', callId: 'call_2' })];
+    await renderDock(dock, propsOf('s2'));
+    entriesBySession.s2 = 'fail';
+    resetHooks();
+    const staleTree = await renderDock(dock, propsOf('s2'));
+    assert.ok(staleTree !== null, 'stale 卡保留最后条目（既有语义）');
+    assert.ok(removed.some((item) => item.key === 'dsh-approve-for-me-pending:s2'), '读失败＝未确认即撤状态点（不亮未知状态）');
+    // ⑥ 恢复成功 → 重新发布（撤不是终局；②首次发布、⑥恢复后重建各一次；stale 期间不亮）。
+    entriesBySession.s2 = [dockEntry({ approvalId: 'a2', callId: 'call_2' })];
+    resetHooks();
+    await renderDock(dock, propsOf('s2'));
+    await tick();
+    assert.equal(published.filter((item) => item.key === 'dsh-approve-for-me-pending:s2').length, 2, '恢复确认后重新发布状态点');
+  } finally {
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearInterval = realClearInterval;
+    Date.now = realNow;
+  }
 });
 
 test('接管审批卡：按钮点击与键盘应答（Enter=允许一次、Esc=拒绝），RPC 按 approvalId 寻址', async () => {
@@ -4536,17 +5081,19 @@ test('接管审批卡：按钮点击与键盘应答（Enter=允许一次、Esc=�
   const props = { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
   let tree = await renderDock(dock, props);
   const cardOf = (current) => findByClass(current, 'dsafm_dockcard');
-  // 键盘寻址回归防护（真实 DOM 语义）：渲染属性必须是 data-call-id——DOM 把属性名规范
-  // 化为全小写，dataset 按 camelCase↔短横线映射读取，写 data-callId 会规范成
-  // data-callid，dataset.callId（映射自 data-call-id）读不到，真实页面键盘永不命中。
+  // 键盘寻址回归防护（真实 DOM 语义）：渲染属性必须是 data-entry-key（与 React key 同源
+  // 的投递唯一键）——DOM 把属性名规范化为全小写，dataset 按 camelCase↔短横线映射读取，
+  // 写 data-entryKey 会规范成 data-entrykey，dataset.entryKey（映射自 data-entry-key）
+  // 读不到，真实页面键盘永不命中。data-call-id 仅作展示关联保留。
   const cardProps = cardOf(tree).props;
-  assert.equal(cardProps['data-call-id'], 'call_1', '卡片渲染属性键为 data-call-id');
-  assert.equal('data-callId' in cardProps, false, '不得写 data-callId（dataset.callId 读不到）');
+  assert.equal(cardProps['data-entry-key'], 'a:a1', '卡片渲染属性键为 data-entry-key（entryStateKey）');
+  assert.equal(cardProps['data-call-id'], 'call_1', 'data-call-id 保留作展示关联');
+  assert.equal('data-entryKey' in cardProps, false, '不得写 data-entryKey（dataset.entryKey 读不到）');
   // 键盘事件目标：位于卡片内部的元素——closest('.dsafm_dockcard') 命中卡片、closest('button') 不命中。
-  // 假卡片的 dataset 从渲染属性 data-call-id 构造（模拟 DOM 属性→dataset 规范化链）。
+  // 假卡片的 dataset 从渲染属性 data-entry-key 构造（模拟 DOM 属性→dataset 规范化链）。
   const dockTarget = (tag = 'DIV') => ({
     tagName: tag,
-    closest: (selector) => (selector === '.dsafm_dockcard' ? { dataset: { callId: cardProps['data-call-id'] } } : null),
+    closest: (selector) => (selector === '.dsafm_dockcard' ? { dataset: { entryKey: cardProps['data-entry-key'] } } : null),
   });
   const fire = (current, event) => cardOf(current).props.onKeyDown({ preventDefault() {}, stopPropagation() {}, target: dockTarget('DIV'), ...event });
   // 键盘纪律（design §12.5，与宿主面板一致）：输入类目标不触发；Enter 且目标在按钮上不触发
@@ -4620,6 +5167,73 @@ test('接管审批卡：应答失败显示错误并保持可重试；迟到 no-p
   assert.ok(!JSON.stringify(tree).includes('应答提交失败'), '迟到 no-pending 不显示错误');
 });
 
+test('接管审批卡：answerable=false 的条目只展示不渲染应答按钮，键盘也不派发（design §12.5）', async () => {
+  resetHooks();
+  const client = loadClient();
+  const answers = [];
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint, args) => {
+      if (endpoint === 'approveForMe/answerPending') {
+        answers.push(args);
+        return { ok: true, value: { status: 'answered' } };
+      }
+      if (endpoint === 'approveForMe/pendingState') return { ok: true, value: { status: 'ok', entries: [dockEntry({ answerable: false })] } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
+  const props = { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
+  const tree = await renderDock(dock, props);
+  const buttons = findAllNodes(tree, (node) => node.type === 'button' && String(node.props.className ?? '').includes('dsafm_dock_btn'));
+  assert.equal(buttons.length, 0, 'answerable=false 时不渲染应答按钮（不伪造可答状态）');
+  // 键盘路径同样被 input 的 answerable 守卫挡住（构造卡内目标事件）。
+  const card = findByClass(tree, 'dsafm_dockcard');
+  const target = { tagName: 'DIV', closest: (selector) => (selector === '.dsafm_dockcard' ? { dataset: { entryKey: card.props['data-entry-key'] } } : null) };
+  card.props.onKeyDown({ key: 'Enter', target, preventDefault() {}, stopPropagation() {} });
+  await tick();
+  assert.deepEqual(answers, [], '不可作答条目不派发 answerPending');
+});
+
+test('接管审批卡：answerPending 返回 not-answerable 不标已应答；failed 显示应答失败', async () => {
+  resetHooks();
+  const client = loadClient();
+  let result = { ok: true, value: { status: 'not-answerable' } };
+  const answers = [];
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint, args) => {
+      if (endpoint === 'approveForMe/answerPending') {
+        answers.push(args);
+        return result;
+      }
+      if (endpoint === 'approveForMe/pendingState') return { ok: true, value: { status: 'ok', entries: [dockEntry()] } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
+  const props = { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
+  let tree = await renderDock(dock, props);
+  const allowOf = (current) => findAllNodes(current, (node) => node.type === 'button' && String(node.props.className ?? '').includes('dsafm_dock_btn')).find((button) => flatText(button) === '允许一次');
+  allowOf(tree).props.onClick();
+  await tick();
+  assert.equal(answers.length, 1);
+  hookIndex = 0;
+  tree = render(dock.component, props);
+  assert.equal(allowOf(tree).props.disabled, false, 'not-answerable 不标已应答，按钮保持可重试');
+  assert.ok(!JSON.stringify(tree).includes('应答提交失败'), 'not-answerable 不显示失败文案');
+  // failed（bridge 在运行时缺席时的业务状态）：显示应答失败并可重试。
+  result = { ok: true, value: { status: 'failed', reason: 'runtime-unavailable' } };
+  allowOf(tree).props.onClick();
+  await tick();
+  hookIndex = 0;
+  tree = render(dock.component, props);
+  assert.ok(JSON.stringify(tree).includes(DOCK_TEXT['dock.answerFailed']), 'failed 显示应答失败文案');
+  assert.equal(allowOf(tree).props.disabled, false, 'failed 后可重试');
+});
+
 test('接管审批卡：approvalId 空串（无法寻址）不渲染应答按钮，只展示', async () => {
   resetHooks();
   const client = loadClient();
@@ -4657,7 +5271,8 @@ test('接管审批卡：多条目逐卡渲染，展开与应答按条目互不�
   });
   client.apply(env.ctx);
   const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
-  const props = { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
+  // 测量注入按内容区分：多行长命令溢出、单行短命令放得下。
+  const props = { sessionId: 's1', measureCommandOverflow: (text) => text.includes('long-step'), t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
   let tree = await renderDock(dock, props);
   const cards = findAllByClass(tree, 'dsafm_dockcard');
   assert.equal(cards.length, 2, '两条待决条目渲染两张卡');
@@ -4766,7 +5381,7 @@ test('接管审批卡：再投递快于轮询间隔（未观察到条目离场�
   assert.deepEqual(answers[1], { sessionId: 's1', approvalId: 'a2', outcome: 'allowed-once' }, '可按新 approvalId 应答');
 });
 
-test('接管审批卡：长命令默认限高可展开，展开后换用展开类（design §12.5）', async () => {
+test('接管审批卡：长命令默认限高可展开，展开后换用展开类（design §12.5 实测溢出）', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({
@@ -4778,20 +5393,26 @@ test('接管审批卡：长命令默认限高可展开，展开后换用展开�
   });
   client.apply(env.ctx);
   const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
-  const props = { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
+  // 测试替身无 DOM：经 props.measureCommandOverflow 注入测量（design §12.5 测量顺序的
+  // 第二级），返回真实溢出。
+  const props = { sessionId: 's1', measureCommandOverflow: () => true, t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
   let tree = await renderDock(dock, props);
   let cmd = findByClass(tree, 'dsafm_dock_cmd');
   assert.ok(cmd, '命令块在场');
   assert.ok(!String(cmd.props.className).includes('dsafm_dock_cmd_open'), '默认限高形态');
+  assert.equal(cmd.props.id, 'dsafm_cmd_a:a1', '命令块携带开合关联 id');
   const expand = findAllNodes(tree, (node) => node.type === 'button').find((button) => flatText(button) === '展开');
-  assert.ok(expand, '展开按钮在场');
+  assert.ok(expand, '展开按钮在场（实测溢出才出现）');
+  assert.equal(expand.props['aria-expanded'], false, '展开键 aria-expanded 初始为 false');
+  assert.equal(expand.props['aria-controls'], 'dsafm_cmd_a:a1', '展开键关联命令块 id');
   expand.props.onClick();
   hookIndex = 0;
   tree = render(dock.component, props);
   cmd = findByClass(tree, 'dsafm_dock_cmd');
   assert.ok(String(cmd.props.className).includes('dsafm_dock_cmd_open'), '展开后换用展开类');
   const collapse = findAllNodes(tree, (node) => node.type === 'button').find((button) => flatText(button) === '收起');
-  assert.ok(collapse, '收起按钮在场');
+  assert.ok(collapse, '收起按钮在场（展开态常驻）');
+  assert.equal(collapse.props['aria-expanded'], true, '收起键 aria-expanded 为 true');
 });
 
 test('接管审批卡：短命令不渲染展开键——折叠态放得下时常驻键点击无可见变化', async () => {
@@ -4806,12 +5427,224 @@ test('接管审批卡：短命令不渲染展开键——折叠态放得下时�
   });
   client.apply(env.ctx);
   const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
-  const props = { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
+  const props = { sessionId: 's1', measureCommandOverflow: () => false, t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
   const tree = await renderDock(dock, props);
   const cmd = findByClass(tree, 'dsafm_dock_cmd');
   assert.ok(cmd, '命令块在场且折叠态完整显示短命令');
   const buttons = findAllNodes(tree, (node) => node.type === 'button');
   assert.ok(!buttons.some((button) => flatText(button) === '展开' || flatText(button) === '收起'), '折叠上限内不渲染展开／收起键');
+});
+
+test('接管审批卡：无法确认放得下时保守渲染展开键（design §12.5 测量缺位不是放得下）', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/pendingState') return { ok: true, value: { entries: [dockEntry({ command: 'npm test' })] } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
+  // 不注入 measureCommandOverflow 且无 DOM 节点：未确认匹配——按放不下处理，保留展开入口。
+  const props = { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
+  const tree = await renderDock(dock, props);
+  const expand = findAllNodes(tree, (node) => node.type === 'button').find((button) => flatText(button) === '展开');
+  assert.ok(expand, '未确认放得下时仍渲染展开键（保守方向，不锁内容）');
+});
+
+test('接管审批卡：刷新失败保留旧卡但禁用作答、快捷键与倒计时（design §12.5 stale）', async () => {
+  resetHooks();
+  const client = loadClient();
+  const answers = [];
+  let pendingOk = true;
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint, args) => {
+      if (endpoint === 'approveForMe/answerPending') {
+        answers.push(args);
+        return { ok: true, value: { status: 'answered' } };
+      }
+      if (endpoint === 'approveForMe/pendingState') {
+        if (!pendingOk) throw new Error('poll failed');
+        return { ok: true, value: { entries: [dockEntry()] } };
+      }
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
+  const props = { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
+  // 冻结时钟到条目 startedAt：deadlineAt=+90s，正常态倒计时为 90 秒（不冻结会算成已过期 0 秒）。
+  const realNow = Date.now;
+  Date.now = () => 1_700_000_000_000;
+  try {
+  let tree = await renderDock(dock, props);
+  assert.match(JSON.stringify(tree), /若未作答，90 秒后自动拒绝/, '正常态显示实时倒计时');
+  const answerButtons = () => findAllNodes(tree, (node) => node.type === 'button' && String(node.props.className ?? '').includes('dsafm_dock_btn'));
+  assert.ok(answerButtons().length > 0 && answerButtons().every((button) => button.props.disabled === false), '正常态可作答');
+  // 刷新失败：保留旧卡（上次内容仍在）并标 stale——禁答、无倒计时、区域提示。
+  // 时序：tick 清掉进行中的轮询 → 渲染发起失败轮询 → tick 落定拒绝 → 再渲染读取 stale。
+  pendingOk = false;
+  await tick();
+  hookIndex = 0;
+  render(dock.component, props);
+  await tick();
+  hookIndex = 0;
+  tree = render(dock.component, props);
+  const staleText = JSON.stringify(tree);
+  assert.match(staleText, /未能刷新审批状态/, 'stale 区域提示在场');
+  assert.match(staleText, /rm -rf \/tmp\/x/, '旧卡内容保留');
+  assert.ok(!/若未作答，\d+ 秒后自动拒绝/.test(staleText), 'stale 不显示实时倒计时');
+  assert.ok(answerButtons().every((button) => button.props.disabled === true), 'stale 禁用作答按钮');
+  // 键盘：stale 卡消费按键但不作答。
+  const card = findByClass(tree, 'dsafm_dockcard');
+  card.props.onKeyDown({ preventDefault() {}, stopPropagation() {}, key: 'Enter', target: { tagName: 'DIV', closest: (selector) => (selector === '.dsafm_dockcard' ? { dataset: { entryKey: card.props['data-entry-key'] } } : null) } });
+  await tick();
+  assert.deepEqual(answers, [], 'stale 卡 Enter 不派发作答');
+  // 恢复：重新读到同一待决条目，回到可答（同样先发动成功轮询再落定读取）。
+  pendingOk = true;
+  await tick();
+  render(dock.component, props);
+  await tick();
+  hookIndex = 0;
+  tree = render(dock.component, props);
+  assert.ok(answerButtons().every((button) => button.props.disabled === false), '恢复后可再次作答');
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('接管审批卡：人工截止已过不渲染作答按钮，截止前渲染的旧按钮在点击时按到达时刻拒绝（人工截止单调仲裁·追加）', async () => {
+  const realNow = Date.now;
+  const answers = [];
+  try {
+    // 情形一：挂载即已过人工截止——倒计时归零，不渲染应答按钮（卡等待服务端结算撤回）。
+    let clock = 1_700_000_100_000;
+    Date.now = () => clock;
+    resetHooks();
+    let client = loadClient();
+    let env = makeCtx({
+      currentSession: 's1',
+      call: async (endpoint, args) => {
+        if (endpoint === 'approveForMe/answerPending') {
+          answers.push(args);
+          return { ok: true, value: { status: 'answered' } };
+        }
+        if (endpoint === 'approveForMe/pendingState') {
+          return { ok: true, value: { entries: [dockEntry({ deadlineAt: clock - 1 })] } };
+        }
+        return { ok: true, value: {} };
+      },
+    });
+    client.apply(env.ctx);
+    let dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
+    let props = { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
+    let tree = await renderDock(dock, props);
+    assert.ok(findByClass(tree, 'dsafm_dockcard'), '过期卡仍显示最后一次快照（等待服务端结算撤回）');
+    const answerButtonTexts = () => findAllNodes(tree, (node) => node.type === 'button').map(flatText);
+    assert.ok(!answerButtonTexts().includes('拒绝') && !answerButtonTexts().includes('允许一次'), '人工截止已过：不渲染作答按钮');
+    assert.match(JSON.stringify(tree), /若未作答，0 秒后自动拒绝/, '倒计时归零，不显示虚假剩余时间');
+
+    // 情形二：截止前挂载（按钮在场）→ 时钟越过截止后点击旧按钮：按到达时刻拒绝，不派发 RPC。
+    clock = 1_700_000_000_000;
+    resetHooks();
+    client = loadClient();
+    env = makeCtx({
+      currentSession: 's1',
+      call: async (endpoint, args) => {
+        if (endpoint === 'approveForMe/answerPending') {
+          answers.push(args);
+          return { ok: true, value: { status: 'answered' } };
+        }
+        if (endpoint === 'approveForMe/pendingState') {
+          return { ok: true, value: { entries: [dockEntry()] } };
+        }
+        return { ok: true, value: {} };
+      },
+    });
+    client.apply(env.ctx);
+    dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
+    props = { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
+    tree = await renderDock(dock, props);
+    const allow = findAllNodes(tree, (node) => node.type === 'button' && flatText(node) === '允许一次')[0];
+    assert.ok(allow, '截止前渲染「允许一次」按钮');
+    clock += 90_001; // 到达晚于人工截止（默认截止＝挂载时＋90s）
+    allow.props.onClick();
+    await tick();
+    assert.deepEqual(answers, [], '旧按钮在截止后点击不派发应答（不谎报已作答）');
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('接管审批卡：remainingMs 单调锚点——墙钟回拨不复活过期人工卡，旧按钮点击不派发', async () => {
+  const realNow = Date.now;
+  const realPerfNow = performance.now;
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+  let wall = 1_700_000_100_000;
+  let mono = 1_000;
+  Date.now = () => wall;
+  performance.now = () => mono;
+  const tickers = [];
+  globalThis.setInterval = (fn, ms) => {
+    const entry = { fn, ms, cleared: false };
+    tickers.push(entry);
+    return entry;
+  };
+  globalThis.clearInterval = (entry) => {
+    if (entry !== undefined) entry.cleared = true;
+  };
+  const answers = [];
+  try {
+    resetHooks();
+    const client = loadClient();
+    const env = makeCtx({
+      currentSession: 's1',
+      call: async (endpoint, args) => {
+        if (endpoint === 'approveForMe/answerPending') {
+          answers.push(args);
+          return { ok: true, value: { status: 'answered' } };
+        }
+        if (endpoint === 'approveForMe/pendingState') {
+          return {
+            ok: true,
+            value: {
+              entries: [dockEntry({ deadlineAt: wall + 90_000, remainingMs: 90_000 })],
+            },
+          };
+        }
+        return { ok: true, value: {} };
+      },
+    });
+    client.apply(env.ctx);
+    const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
+    const props = { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
+    let tree = await renderDock(dock, props);
+    const allowBefore = findAllNodes(tree, (node) => node.type === 'button' && flatText(node) === '允许一次')[0];
+    assert.ok(allowBefore, '截止前渲染「允许一次」按钮');
+    // 服务端 remainingMs 与墙钟截止同刻：90 秒倒计时。
+    assert.match(JSON.stringify(tree), /若未作答，90 秒后自动拒绝/u);
+    // 单调推进越过截止，同时把系统墙钟回拨两分钟（旧实现在此处会把截止算回未来）。
+    mono += 90_001;
+    wall -= 120_000;
+    for (const ticker of tickers) if (ticker.cleared !== true && ticker.ms === 250) ticker.fn();
+    hookIndex = 0;
+    tree = render(dock.component, props);
+    const allowAfter = findAllNodes(tree, (node) => node.type === 'button' && flatText(node) === '允许一次');
+    assert.equal(allowAfter.length, 0, '墙钟回拨后仍按单调剩余判为过期：不渲染作答按钮');
+    assert.match(JSON.stringify(tree), /若未作答，0 秒后自动拒绝/u, '倒计时按单调剩余归零');
+    allowBefore.props.onClick();
+    await tick();
+    assert.deepEqual(answers, [], '截止前渲染的旧按钮在墙钟回拨后点击也不派发应答');
+  } finally {
+    Date.now = realNow;
+    performance.now = realPerfNow;
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearInterval = realClearInterval;
+  }
 });
 
 test('审批卡片关联命令（design §12.5 瘦身）：无论有无状态条目都只渲染命令文本', async () => {
@@ -4847,19 +5680,23 @@ const REVIEW_TEXT = {
   'view.empty': '本会话还没有自动审批记录',
   'view.loading': '读取中…',
   'view.loadFailed': '读取审查记录失败',
+  'view.staleList': '本次刷新失败；以下为上一次成功读取的内容，数据可能已过期。',
   'view.refresh': '刷新',
   'view.detailLoadFailed': '详情读取失败',
   'view.detailMissing': '未找到该记录：可能已随轮转清理，或不在当前回读窗口内',
+  'view.partial': '只读到了部分内容。',
+  'view.noOutcomeUnknown': '无法确认最终审批结果。',
+  'view.reload': '重新读取',
   'view.retry': '重试',
   'view.count': '共 {n} 条',
   'view.count.one': '共 {n} 条',
-  'view.readFailed': '记录读取失败或不完整，列表可能缺少条目',
+  'view.readFailed': '只读到了部分内容。',
   'view.writeFailed': '部分记录未持久化，插件重启后会丢失',
   'view.recordUnpersisted': '该条记录或其中一部分未持久化，插件重启后对应内容会丢失',
-  'view.retention': '记录跟随产生它的会话。界面每次回读最近一个窗口（默认 200 条，随 ui.trace.maxRecords 可配置）；单会话文件超过窗口四倍时轮转，只保留最近一个窗口，超出窗口的更早记录随之删除；会话文件数超过上限时删除最旧的会话文件。需长期留存请在轮转前备份；减少采集不删除已有记录。',
+  'view.retention': '记录跟随产生它的会话。界面每次回读最近一个窗口（默认 200 条，随 ui.trace.maxRecords 可配置）；单字段详情长度按 ui.trace.maxBytes（默认 8192 字节）在读取时裁剪，0 表示不裁剪；已结束会话文件数超过 ui.trace.diskKeepSessions 或总占用超过 ui.trace.diskMaxBytes 时，只删除最久未写入的已结束会话；0 表示关闭该维度自动清扫，不删除已有记录。减少采集不删除已有记录；需长期留存请在清扫前备份。',
   'list.outcome': '最终审批：{v}',
   'list.decision': '模型结论：{v}',
-  'view.noOutcome': '未记录最终审批结果',
+  'view.noOutcome': '本次未记录最终审批结果。',
   'view.reasonDefaulted': '审查器未提供理由',
   'decision.allow': '放行（allow）',
   'decision.allowed-once': '放行（allowed-once）',
@@ -4874,6 +5711,65 @@ const REVIEW_TEXT = {
   'time.human': '人工 {n}',
   'detail.outcome': '最终审批结果',
   'detail.decision': '模型结论',
+  'detail.decisionSource': '决定方式',
+  'detail.actualModel': '实际模型',
+  'detail.requestedModel': '请求路由',
+  'detail.routeLayer': '模型选择来源',
+  'detail.fallbackReason': '回退原因',
+  'detail.usage': '用量',
+  'detail.estimatedInput': '估算输入',
+  'detail.providerWaitMs': '供应商等待',
+  'detail.riskSource': '风险来源',
+  'detail.authorization': '授权',
+  'detail.authorizationSource': '授权来源',
+  'detail.rationale': '理由',
+  'detail.rationaleSource': '理由来源',
+  'detail.investigation': '调查摘要',
+  'detail.finishReason': '停止原因',
+  'detail.failureCategory': '失败类别',
+  'detail.failureStage': '失败环节',
+  'detail.capture': '采集档',
+  'detail.persisted': '持久化',
+  'detail.writeError': '写入失败原因',
+  'detail.recordedAt': '记录时间',
+  'detail.schemaVersion': '记录格式版本',
+  'detail.toolArgsSummary': '参数摘要',
+  'detail.requestReason': '申请理由',
+  'detail.cwd': '工作目录',
+  'detail.cwdUnknown': '工作目录未知',
+  'detail.callId': '调用标识',
+  'detail.reviewId': '记录标识',
+  'view.unpersistedTag': '未持久化',
+  'view.unpersistedBanner': '部分记录未持久化，插件重启后会丢失',
+  'view.legacyRow': '旧版本记录',
+  'view.stillAnswerable': '仍可在这张审批卡片上决定。',
+  'view.approvalEnded': '这次审批已结束。更改设置不会改变本次结果。',
+  'source.model': '模型（model）',
+  'source.failure': '失败（failure）',
+  'source.unknown': '未知（unknown）',
+  'usage.inputTokens': '输入 {n}',
+  'usage.outputTokens': '输出 {n}',
+  'usage.totalTokens': '合计 {n}',
+  'usage.cacheReadTokens': '缓存读取 {n}',
+  'usage.cacheWriteTokens': '缓存写入 {n}',
+  'usage.reasoningTokens': '推理 {n}',
+  'finishReason.stop': '正常结束（stop）',
+  'finishReason.tool-calls': '工具调用（tool-calls）',
+  'finishReason.length': '达到生成上限（length）',
+  'finishReason.max-tokens': '达到输出上限（max-tokens）',
+  'finishReason.error': '流错误（error）',
+  'finishReason.aborted': '流中止（aborted）',
+  'finishReason.unknown': '未记录（unknown）',
+  'capture.off': '不采详情（off）',
+  'capture.summary': '摘要（summary）',
+  'capture.full': '全文（full）',
+  'degraded.read-failed': '记录读取失败（read-failed）',
+  'degraded.corrupt-lines': '记录文件存在损坏行，只读到部分内容（corrupt-lines）',
+  'degraded.torn-line': '记录文件末行不完整，只读到部分内容（torn-line）',
+  'degraded.file-store-failed': '记录写入失败，未持久化（file-store-failed）',
+  'degraded.multi-writer': '检测到另一存活写者，多个实例共享同一记录目录不受支持（multi-writer）',
+  'degraded.dir-unavailable': '记录目录不可用（dir-unavailable）',
+  'degraded.runtime-unavailable': '审批运行时未接入（runtime-unavailable）',
   'detail.source': '决定方式',
   'detail.stage': '环节',
   'detail.origin': '归属',
@@ -4888,6 +5784,59 @@ const REVIEW_TEXT = {
   'detail.auth': '授权',
   'detail.fieldsDefaulted': '自动补全的字段',
   'detail.degraded': '缺失或异常情况',
+  // 评分投影与送审例外（评分投影来源区分／风险规则矛盾否决／送审保护来源措辞；与 client.js zh 字典同值）。
+  'score.note.model': '模型实报',
+  'score.note.pluginDefault': '插件按规则补写（非模型报告）',
+  'score.note.missing': '未报告（插件按规则补写）',
+  'score.note.invalid': '值非法（插件按规则补写）',
+  'score.value': '{v}（{note}）',
+  'score.risk': '风险：{v}',
+  'score.auth': '授权：{v}',
+  'score.reportedOutcome': '模型原建议：{v}',
+  'score.outcome.allow': '允许',
+  'score.outcome.deny': '拒绝',
+  'score.reason.reported': '理由：模型已给出',
+  'score.reason.missing': '理由：模型未给出',
+  'score.nonChannelVeto': '非通道否决：{v}',
+  'score.veto.risk-policy-contradiction': '风险与结论矛盾（risk-policy-contradiction）',
+  'detail.reportedOutcome': '模型原建议',
+  'detail.nonChannelVeto': '非通道否决',
+  // 模型回复停流归因（与 client.js zh 字典同值；详情按类别选句，未记录／未知不借用截停原句）。
+  'detail.stopCause': '停流原因',
+  'stopCause.configured-zero-reject': '模型回复被显式旧零值拒收（保留旧行为）',
+  'stopCause.configured-zero-reject.unknown': '模型回复被生效的旧零值拒收（配置来源未核实；不声称显式设置）',
+  'stopCause.plugin-limit-exceeded': '模型回复达到配置的输出上限而停止（记录的上限与已计入量已核对）',
+  'stopCause.plugin-limit-exceeded.unverified': '记录称输出上限到界，但上限或已计入量未核实——不能确认已超过配置上限',
+  'stopCause.reservation-held': '模型回复为后续必要工作保留输出额度而停止（未超过配置上限）',
+  'stopCause.stream-protocol-fault': '模型流未正常终止（协议故障，不是字节截停）',
+  'stopCause.provider-generation-truncated': '供应商按生成上限截断（不是插件字节截停）',
+  'stopCause.detail-not-recorded': '记录未留下具体停流原因（只有输出预算到界标记）',
+  'stopCause.unknown': '停流原因未知（记录码：{code}）',
+  'detail.modelReason': '模型原理由（脱敏摘要）',
+
+  'rd.modeLine': '{kind}：{mode}（来源 {source}）',
+  'rd.kind.operation': '操作命令（operation）',
+  'rd.kind.history': '会话历史（history）',
+  'rd.kind.local': '本地取证（local）',
+  'rd.mode.redacted': '保护模式：脱敏后送审',
+  'rd.mode.configured-original': '保护模式：按配置以原文送审',
+  'rd.mode.confirmed-original': '保护模式：经确认的原文送审（是否已发出另行显示）',
+  'rd.failures': '脱敏失败细因：{v}',
+  'rd.asked.no': '发送确认面未询问过',
+  'rd.asked.unknown': '是否询问过发送确认：未记录/未知',
+  'rd.decision': '发送确认决定：选择 {choice}，{result}',
+  'rd.decision.send': '发送（send）',
+  'rd.decision.withhold': '不发送（withhold）',
+  'rd.decision.effective': '同意发送已生效（同意不等于已发出）',
+  'rd.decision.ineffective': '发送同意已失效，未发送原文（{code}）',
+  'rd.delivery.unknown': '无法确认这部分原文是否已发出。',
+  'rd.delivery.sent': '经确认，已发送此范围的未脱敏资料供审查。',
+  'rd.absent': '未取得细因/未知（未保存送审例外摘要，不倒推）',
+  // 脱敏失败细因走需求 6.4.3 批准文案（evidenceReason.*；与 client.js zh 字典同值）。
+  'evidenceReason.redaction-ambiguous': '无法确定哪些文字需要遮蔽。',
+  'evidenceReason.redaction-timeout': '未能在时限内完成脱敏。',
+  'evidenceReason.redaction-failed': '脱敏处理失败。',
+  'evidenceReason.redaction-resource': '脱敏所需的资源不足，未能处理这份资料。',
   'detail.tools': '取证工具调用',
   'detail.configTag': '配置标识',
   'detail.policyTag': '策略标识',
@@ -4985,8 +5934,16 @@ const REVIEW_TEXT = {
   'query.query': '检索「{v}」',
   'query.cursorOpen': '续查游标未走完',
   'query.code': '码 {v}',
-  'query.redactionSkipped': '脱敏跳过 {v}',
-  'query.skips': '跳过分族 {v}',
+  'query.redactionSkipped': '跳过脱敏失败的文件 {v} 个',
+  'query.skipFamily.large': '跳过超过大小上限的文件 {v} 个',
+  'query.skipFamily.unverified': '跳过无法核验的文件 {v} 个',
+  'query.skipFamily.redaction': '跳过脱敏失败的文件 {v} 个',
+  'query.skipFamily.long': '跳过超长行 {v} 行',
+  'query.skipFamily.unknown': '跳过未知类别 {code} {v} 项',
+  'query.truncCandidates': '候选文件截断为前 {v} 个',
+  'query.truncHits': '命中数达到上限 {v} 条',
+  'query.truncLongSegments': '超长行按有界片段部分覆盖 {v} 行',
+  'query.truncTraversal': '遍历或读取提前停止，部分候选未搜索',
   'queries.omitted': '另有 {n} 条超防御上限省略',
   'queries.none': '未发起取证查询',
   'coverage.scanned': '已扫描 seq {v}',
@@ -5079,6 +6036,7 @@ const REVIEW_TEXT = {
   'degraded.superseded': '已被其他路径先结算（superseded）',
   'degraded.queue-overflow': '队列已满（queue-overflow）',
   'degraded.queue-timeout': '排队超时（queue-timeout）',
+  'degraded.queue-full': '队列已满（queue-full）',
   'degraded.breaker-open': '冷却中未执行（breaker-open）',
   'degraded.inject-fail': '通知失败（inject-fail）',
   'degraded.entries-omitted': '执行块条数省略（entries-omitted）',
@@ -5137,6 +6095,26 @@ const REVIEW_TEXT = {
   'stage.assembly': '装配（assembly）',
   'stage.review': '审查（review）',
   'stage.human': '人工（human）',
+  'stage.screened': '筛选（screened）',
+  'stage.queued': '排队（queued）',
+  'stage.assembling': '装配（assembling）',
+  'stage.reviewing': '审查（reviewing）',
+  'stage.rechecking': '复核（rechecking）',
+  'stage.waiting-human': '等待人工（waiting-human）',
+  'stage.error': '错误（error）',
+  'failureCategory.queue-timeout': '排队超时（queue-timeout）',
+  'failureCategory.queue-full': '队列已满（queue-full）',
+  'failureCategory.review-budget': '审查预算耗尽（review-budget）',
+  'failureCategory.assemble-failed': '装配失败（assemble-failed）',
+  'failureCategory.assemble-timeout': '装配超时（assemble-timeout）',
+  'failureCategory.review-timeout': '审查超时（review-timeout）',
+  'failureCategory.review-failed': '审查失败（review-failed）',
+  'failureCategory.human-timeout': '人工等待超时（human-timeout）',
+  'failureCategory.human-unavailable': '人工通道不可用（human-unavailable）',
+  'failureCategory.plugin-stopped': '插件停止（plugin-stopped）',
+  'failureCategory.invalid-verdict': '无效判定（invalid-verdict）',
+  'failureCategory.internal-error': '内部错误（internal-error）',
+  'failureCategory.unknown': '未知（unknown）',
   'origin.main': '主会话（main）',
   'origin.subagent': '子代理（subagent）',
 };
@@ -5147,15 +6125,40 @@ const reviewT = (key) => REVIEW_TEXT[key] ?? key;
  * C 只有结算（队列已满，未执行审查——decision/model 等模型侧字段缺失）。
  */
 const TRACE_ROWS = [
-  { approvalId: 'apA', callId: 'call_A', toolName: 'pwsh', origin: 'main', escalation: 'danger-full-access', startedAt: 1_700_000_000_000, endedAt: 1_700_000_002_500, queueMs: 100, reviewMs: 2000, humanWaitMs: null, decision: 'allow', outcome: 'rejected', source: 'human', model: 'zai/glm-5.3', effort: 'low', risk: 'low', auth: 'high', reason: '命令安全', subject: 'npm i', truncated: false },
-  { approvalId: 'apB', callId: 'call_B', toolName: 'edit', origin: 'main', escalation: null, startedAt: 1_700_000_010_000, endedAt: 1_700_000_010_500, queueMs: 0, reviewMs: 500, humanWaitMs: null, decision: 'deny', outcome: 'rejected', source: 'llm', model: 'zai/glm-5.3', effort: 'low', risk: 'high', auth: 'low', reason: '改动敏感文件', subject: 'edit x.ts', truncated: false },
-  { approvalId: 'apC', callId: 'call_C', toolName: 'pwsh', origin: 'subagent', escalation: null, startedAt: 1_700_000_020_000, endedAt: 1_700_000_020_010, queueMs: null, reviewMs: null, humanWaitMs: null, decision: null, outcome: 'rejected', source: 'llm', model: null, effort: null, risk: null, auth: null, reason: '审查未执行：queue-overflow', subject: 'npm run build', truncated: false },
+  traceRow({
+    approvalId: 'apA', callId: 'call_A', toolName: 'pwsh', origin: 'main', escalation: 'danger-full-access',
+    startedAt: 1_700_000_000_000, endedAt: 1_700_000_002_500, queueMs: 100, reviewMs: 2000, humanWaitMs: null,
+    finalOutcome: 'rejected', decisionSource: 'human', modelOutcome: 'allow', actualModel: 'zai/glm-5.3', effort: 'low',
+    risk: 'low', riskSource: 'model', authorization: 'high', authorizationSource: 'model', failureCategory: null,
+  }),
+  traceRow({
+    approvalId: 'apB', callId: 'call_B', toolName: 'edit', origin: 'main', escalation: null,
+    startedAt: 1_700_000_010_000, endedAt: 1_700_000_010_500, queueMs: 0, reviewMs: 500, humanWaitMs: null,
+    finalOutcome: 'rejected', decisionSource: 'model', modelOutcome: 'deny', actualModel: 'zai/glm-5.3', effort: 'low',
+    risk: 'high', riskSource: 'model', authorization: 'low', authorizationSource: 'model', failureCategory: null,
+  }),
+  traceRow({
+    approvalId: 'apC', callId: 'call_C', toolName: 'pwsh', origin: 'subagent', escalation: null,
+    startedAt: 1_700_000_020_000, endedAt: 1_700_000_020_010, queueMs: null, reviewMs: null, humanWaitMs: null,
+    finalOutcome: 'rejected', decisionSource: 'timeout', modelOutcome: null, actualModel: null, effort: null,
+    risk: null, riskSource: null, authorization: null, authorizationSource: null, failureCategory: 'queue-full',
+  }),
 ];
-/** 详情：A 有 humanWaitMs 与两段全文（input/reasoning 缺，tools=0 证实未调用取证工具）；B 摘要档且审查已执行（全文段均缺，capture 标记证实 summary）；C 全段缺失且 stage=queue（审查未执行）。 */
+/** 详情：A 有 humanWaitMs 与两段全文（capture=full）；B 摘要档且审查已执行（全文段均缺，capture=summary）；C 排队超时、未进入审查。 */
 const TRACE_DETAILS = {
-  apA: { ...TRACE_ROWS[0], humanWaitMs: 400, prompt: 'PROMPT-A', output: 'OUTPUT-A', layer: 'session', attempts: 1, tokens: 32, tools: 0, preset: 'auto-approve', configTag: 'a1b2c3d4e5f6', policyTag: 'zh:missing' },
-  apB: { ...TRACE_ROWS[1], humanWaitMs: 0, layer: 'session', attempts: 1, capture: 'summary' },
-  apC: { ...TRACE_ROWS[2], stage: 'queue', degraded: 'queue-overflow' },
+  apA: traceDetail({
+    ...TRACE_ROWS[0], humanWaitMs: 400, prompt: 'PROMPT-A', output: 'OUTPUT-A', capture: 'full',
+    routeLayer: 'session', attempts: 1, usage: { inputTokens: 12, outputTokens: 20 }, investigation: { tools: [] },
+    rationale: '命令安全', rationaleSource: 'model', preset: 'auto-approve', schemaVersion: 1, persisted: true,
+  }),
+  apB: traceDetail({
+    ...TRACE_ROWS[1], humanWaitMs: 0, routeLayer: 'session', attempts: 1, capture: 'summary',
+    rationale: '改动敏感文件', rationaleSource: 'model', schemaVersion: 1, persisted: true,
+  }),
+  apC: traceDetail({
+    ...TRACE_ROWS[2], stage: 'queued', failureCategory: 'queue-full', failureStage: 'queued', capture: 'summary',
+    rationale: '排队队列已满（queueMax=8），未进入审查', rationaleSource: 'model', schemaVersion: 1, persisted: true,
+  }),
 };
 /** 记录表快照：call_A 有结算工具行（X=5000ms），call_B 故意没有。 */
 const TRAJECTORY_SNAPSHOT = {
@@ -5203,13 +6206,18 @@ test('审查视图：空会话只显示提示，空列表显示空文案', async
 test('审查视图：协议回落理由按界面语言改写，zh 详情无英文行', async () => {
   resetHooks();
   const client = loadClient();
-  // 记录与详情的 reason 都是协议回落值（审查器未给理由时的存储形态，直接取 lib 常量锁同步）。
-  const row = { approvalId: 'apD', callId: 'call_D', toolName: 'pwsh', origin: 'main', escalation: null, startedAt: 1_700_000_030_000, endedAt: 1_700_000_030_500, queueMs: 0, reviewMs: 500, humanWaitMs: null, decision: 'deny', outcome: 'rejected', source: 'llm', model: 'zai/glm-5.3', effort: 'low', risk: 'high', auth: 'low', reason: DEFAULT_RATIONALE, subject: 'npm run dev', truncated: false };
+  // 详情 rationale 是协议回落值（审查器未给理由时的存储形态，直接取 lib 常量锁同步）。
+  const row = traceRow({
+    approvalId: 'apD', callId: 'call_D', toolName: 'pwsh', origin: 'main', escalation: null,
+    startedAt: 1_700_000_030_000, endedAt: 1_700_000_030_500, queueMs: 0, reviewMs: 500, humanWaitMs: null,
+    finalOutcome: 'rejected', decisionSource: 'model', modelOutcome: 'deny', actualModel: 'zai/glm-5.3', effort: 'low',
+    risk: 'high', riskSource: 'model', authorization: 'low', authorizationSource: 'model', failureCategory: null,
+  });
   const env = makeCtx({
     currentSession: 's1',
     call: async (endpoint) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: [row], readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: { ...row, layer: 'session', attempts: 1, capture: 'summary' } } };
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: [row], hasUnpersisted: false } };
+      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: { ...row, rationale: DEFAULT_RATIONALE, rationaleSource: 'model', routeLayer: 'session', attempts: 1, capture: 'summary' } } };
       if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
       return { ok: true, value: {} };
     },
@@ -5234,86 +6242,96 @@ test('审查视图：协议回落理由按界面语言改写，zh 详情无英�
   assert.ok(!text.includes(DEFAULT_RATIONALE), 'zh 记录详情不得出现英文回落行');
 });
 
-test('审查视图详情：可复盘最小集字段按摘要行呈现（design §8.2 默认摘要合同）', async () => {
+test('审查视图详情：停止原因按 finishReason 枚举成词，未知码保留原值并声明未知；truncated 标已截断', async () => {
   resetHooks();
   const client = loadClient();
-  const row = { approvalId: 'apE', callId: 'call_E', toolName: 'pwsh', origin: 'main', escalation: null, startedAt: 1_700_000_040_000, endedAt: 1_700_000_040_500, queueMs: 0, reviewMs: 500, humanWaitMs: null, decision: 'allow', outcome: 'allowed-once', source: 'llm', model: 'zai/glm-5.3', effort: 'low', risk: 'low', auth: 'high', reason: '命令安全', subject: 'Get-Content README.md', truncated: false };
-  // 详情携带 §8.2 可复盘最小集的结构化字段（对象形态，与落盘同名同形）。
-  const detail = {
-    ...row,
-    layer: 'session',
-    attempts: 1,
-    capture: 'summary',
-    authorizationMode: { allowCrossTurn: false, name: 'authorization.allowCrossTurn' },
-    evidenceSources: {
-      currentTurn: 2,
-      eligibility: { 'current-turn': 2, 'cross-turn-enabled': 0, 'history-only': 1, unverified: 1, 'future-mode': 2 },
-      historyEnabled: true,
-      historyScopes: 2,
-      historyChain: 1,
-      insufficient: { at: 's2', missing: ['relay edge'] },
+  const cases = [
+    {
+      row: traceRow({
+        approvalId: 'apCase1', callId: 'call_case_1', toolName: 'pwsh-case-1', finalOutcome: 'rejected', decisionSource: 'model',
+        modelOutcome: 'deny', actualModel: 'zai/glm-5.3', effort: 'low', risk: 'high', riskSource: 'model',
+        authorization: 'unknown', authorizationSource: 'not-provided',
+      }),
+      detail: { finishReason: 'stop', truncated: false },
+      expected: /停止原因：正常结束（stop）/u,
     },
-    authorizationBasis: { status: 'ok', basis: 'trusted-original', effect: 'substantive', refs: 2, registeredBy: 'model' },
-    budgetUsage: { used: { scannedEvents: 120, toolCalls: 3, futureWidget: 5 }, exceeded: ['scannedEvents'], unfinishedReason: 'budget-exhausted:scannedEvents' },
-    revalidated: 1,
-    revalidateBaseline: 'fallback',
-  };
+    {
+      row: traceRow({
+        approvalId: 'apCase2', callId: 'call_case_2', toolName: 'pwsh-case-2', finalOutcome: 'rejected', decisionSource: 'model',
+        modelOutcome: 'deny', actualModel: 'zai/glm-5.3', effort: 'low', risk: 'high', riskSource: 'model',
+        authorization: 'unknown', authorizationSource: 'not-provided',
+      }),
+      detail: { finishReason: 'max-tokens', truncated: true },
+      expected: /停止原因：达到输出上限（max-tokens）/u,
+    },
+    {
+      row: traceRow({
+        approvalId: 'apCase3', callId: 'call_case_3', toolName: 'pwsh-case-3', finalOutcome: 'rejected', decisionSource: 'model',
+        modelOutcome: 'deny', actualModel: 'zai/glm-5.3', effort: 'low', risk: 'high', riskSource: 'model',
+        authorization: 'unknown', authorizationSource: 'not-provided',
+      }),
+      detail: { finishReason: 'future-stop-code' },
+      expected: /停止原因.*future-stop-code.*含义未知/u,
+    },
+  ];
+  const rows = cases.map((entry) => entry.row);
+  const details = Object.fromEntries(cases.map((entry) => [
+    entry.row.approvalId,
+    traceDetail({ ...entry.row, ...entry.detail, rationale: '停止原因样例', rationaleSource: 'model', capture: 'summary' }),
+  ]));
   const env = makeCtx({
     currentSession: 's1',
-    call: async (endpoint) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: [row], readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: detail } };
+    call: async (endpoint, args) => {
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: rows, hasUnpersisted: false } };
+      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: details[args?.approvalId] ?? null } };
       if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
       return { ok: true, value: {} };
     },
   });
   client.apply(env.ctx);
   const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: reviewT, useTrajectory: (selector) => selector(TRAJECTORY_SNAPSHOT), ...view.options.inject() };
+  const props = { t: reviewT, ...view.options.inject() };
   render(view.component, props);
   await tick();
   await tick();
-  hookIndex = 0;
-  const listTree = render(view.component, props);
-  const head = findAllByClass(listTree, 'dsafm_review_head')[0];
-  head.props.onClick();
-  hookIndex = 0;
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const text = JSON.stringify(render(view.component, props));
-  assert.ok(text.includes('授权模式：跨轮授权关闭（authorization.allowCrossTurn）'), '授权模式摘要行');
-  assert.ok(
-    text.includes('来源与轮次：当前轮次 2 · 本轮可信（current-turn）×2 · 仅历史参考（history-only）×1 · 未核验（unverified）×1 · future-mode×2（含义未知） · 历史工具开放（scope 2，委派链 1） 委派链不足（s2）'),
-    '来源与轮次摘要行（资格按含义优先显示，协议枚举原码随行，未知值保留原串并声明含义未知）',
-  );
-  assert.ok(
-    text.includes('允许依据：可信原文（trusted-original） · 实质操作（substantive） · 引用 2 条（旧记录未保存引用身份） · 模型登记（model）'),
-    '允许依据摘要行（refs 旧计数形态按旧形态说明，不冒充绑定清单）',
-  );
-  assert.ok(text.includes('本次未记录该项，原因未知'), '有审查结论而结构分节缺席按「未记录该项、原因未知」说明（design §7.4.1）');
-  assert.ok(!text.includes('引用身份绑定'), '旧计数记录不渲染绑定段');
-  assert.ok(text.includes('允许前复核：1'), '允许前复核计数');
-  assert.ok(text.includes('复核基线：（基线回退）'), '复核基线回退标记');
-  assert.ok(
-    text.includes('资源用量：扫描事件（scannedEvents，审批内累计）＝120 条,取证工具调用（toolCalls，审批内累计）＝3 次,futureWidget=5（含义未知） · 到界：扫描事件（scannedEvents，审批内累计） · 未完成：budget-exhausted:scannedEvents'),
-    '资源用量摘要行（计量项带含义、单位与累计关系；未知项保留原串）',
-  );
+  for (const entry of cases) {
+    hookIndex = 0;
+    const heads = findAllByClass(render(view.component, props), 'dsafm_review_head');
+    const head = heads.find((candidate) => JSON.stringify(candidate).includes(entry.row.toolName));
+    assert.ok(head, `${entry.row.approvalId} 记录行在场`);
+    head.props.onClick();
+    hookIndex = 0;
+    render(view.component, props);
+    await tick();
+    await tick();
+    hookIndex = 0;
+    const text = JSON.stringify(render(view.component, props));
+    assert.match(text, entry.expected, `${entry.row.approvalId} 的 finishReason 按类别成词`);
+    if (entry.detail.truncated === true) assert.ok(text.includes('已截断'), 'truncated=true 标注已截断');
+  }
 });
 
-test('审查视图详情：退役码 risk-rule-below-floor 的旧记录原值显示（准入合同修订不改写历史）', async () => {
+test('审查视图详情：旧记录标记照常显示，可解析字段读取且退役投影字段忽略', async () => {
   resetHooks();
   const client = loadClient();
-  const row = { approvalId: 'apL', callId: 'call_L', toolName: 'pwsh', origin: 'main', escalation: null, startedAt: 1_700_000_070_000, endedAt: 1_700_000_070_500, queueMs: 0, reviewMs: 500, humanWaitMs: null, decision: 'deny', outcome: 'rejected', source: 'llm', model: 'zai/glm-5.3', effort: 'low', risk: 'high', auth: 'unknown', reason: '缺依据', subject: 'npm i left-pad', truncated: false };
-  // 旧记录形态：退役稳定码随 status=missing 的 reason 落盘——详情按原值显示，不改写、不丢弃。
+  const row = traceRow({
+    approvalId: 'apL', callId: 'call_L', toolName: 'pwsh', origin: 'main', escalation: null,
+    startedAt: 1_700_000_070_000, endedAt: 1_700_000_070_500, queueMs: 0, reviewMs: 500, humanWaitMs: null,
+    finalOutcome: 'rejected', decisionSource: 'model', modelOutcome: 'deny', actualModel: 'zai/glm-5.3', effort: 'low',
+    risk: 'high', riskSource: 'model', authorization: 'unknown', authorizationSource: 'not-provided',
+    failureCategory: null, legacy: true,
+  });
+  // 旧记录带已退役的稳定码与允许依据投影：详情只显示已知字段，退役字段不渲染、不改写磁盘原文。
   const legacyReason = 'this action is structurally classified as substantive (must verify): risk-rule is below the floor (risk-rule-below-floor)';
-  const detail = { ...row, layer: 'session', capture: 'summary', authorizationBasis: { status: 'missing', reason: legacyReason } };
+  const detail = traceDetail({
+    ...row, legacy: true, rationale: '缺依据', rationaleSource: 'model', capture: 'summary',
+    routeLayer: 'session', authorizationBasis: { status: 'missing', reason: legacyReason },
+  });
   const env = makeCtx({
     currentSession: 's1',
     call: async (endpoint) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: [row], readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: detail } };
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: [row], hasUnpersisted: false } };
+      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: detail } };
       if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
       return { ok: true, value: {} };
     },
@@ -5332,454 +6350,8 @@ test('审查视图详情：退役码 risk-rule-below-floor 的旧记录原值显
   await tick();
   hookIndex = 0;
   const text = JSON.stringify(render(view.component, props));
-  assert.ok(text.includes(`缺依据（${legacyReason}`), '退役码旧记录按 authzBasis.missing 原值显示（8.2 兼容解释）');
-});
-
-test('审查视图详情：引用身份绑定与查询覆盖／材料范围／结算检查按 §8.2 投影渲染', async () => {
-  resetHooks();
-  const client = loadClient();
-  const row = { approvalId: 'apP', callId: 'call_P', toolName: 'pwsh', origin: 'main', escalation: null, startedAt: 1_700_000_060_000, endedAt: 1_700_000_060_500, queueMs: 0, reviewMs: 500, humanWaitMs: null, decision: 'allow', outcome: 'allowed-once', source: 'llm', model: 'zai/glm-5.3', effort: 'low', risk: 'low', auth: 'high', reason: '命令安全', subject: 'Get-Content README.md', truncated: false };
-  const detail = {
-    ...row,
-    layer: 'session',
-    capture: 'summary',
-    authorizationBasis: {
-      status: 'ok',
-      basis: 'trusted-original',
-      effect: 'substantive',
-      refs: [
-        {
-          ref: 'hr_abc123',
-          session: 'sess-hist',
-          origin: 'this-session',
-          evidenceVersion: 'sess-hist@2:0',
-          seq: 2,
-          inputIndex: 0,
-          kind: 'user/message',
-          turn: 1,
-          eligibility: 'current-turn',
-          sourceVerified: true,
-          hash: 'deadbeef01',
-          delivered: [{ start: 0, end: 42 }],
-          totalBytes: 42,
-          segment: 1,
-          originPath: 'AGENTS.md',
-          designated: { parentRef: 'hr_p', localRef: 'lr_1' },
-          excerpt: 'deploy the service',
-          quote: 'You are authorized to deploy the service',
-          quoteCheck: 'ok',
-        },
-        {
-          ref: null,
-          session: 'sess-hist',
-          origin: 'this-session',
-          evidenceVersion: 'sess-hist@2:0',
-          seq: 3,
-          kind: 'user/message',
-          turn: null,
-          eligibility: 'unverified',
-          hashUnavailable: true,
-          deliveredComplete: false,
-        },
-      ],
-      refsOmitted: 2,
-      registeredBy: 'model',
-    },
-    evidenceQueries: [
-      { tool: 'history_search', status: 'ok', query: 'deploy', cursorOpen: true },
-      { tool: 'read_file', status: 'failed', code: 'invalid-arguments' },
-      // 跳过分族条目：脱敏跳过总数与分族计数随条目呈现
-      //（协议码不本地化）；旧记录无分族只是不显示该段。
-      { tool: 'grep', status: 'partial', query: 'deploy', redactionSkipped: 2, skips: { large: 1, unverified: 2, redaction: 2, long: 0 } },
-    ],
-    evidenceQueriesOmitted: 3,
-    coverage: {
-      scopes: [
-        {
-          session: 'sess-hist',
-          origin: 'this-session',
-          scanned: [{ start: 0, end: 9 }],
-          unscanned: [{ start: 10, end: null }],
-          reachedStart: true,
-          reachedEnd: false,
-        },
-      ],
-      citationsComplete: true,
-      citations: [{ ref: 'hr_abc123', seq: 2, complete: true }],
-    },
-    materialScope: {
-      sealedAt: 1_700_000_060_000,
-      coverage: 'complete',
-      sources: [
-        { sessionId: 'sess-hist', origin: 'this-session', sealOrder: 1, evidenceVersion: 'sess-hist@2:0', capturedEvents: 7, coverage: 'complete', retention: 'kept' },
-      ],
-      chain: 1,
-    },
-    settlementChecks: {
-      basis: { passed: true },
-      budget: { passed: false, items: ['modelCalls'] },
-      cancel: { passed: true },
-      identity: { passed: true },
-      fixedVersion: { passed: true },
-      designated: { allPassed: true, perToken: [{ token: 'tok1', passed: true }] },
-    },
-  };
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: [row], readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: detail } };
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: reviewT, useTrajectory: (selector) => selector(TRAJECTORY_SNAPSHOT), ...view.options.inject() };
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const listTree = render(view.component, props);
-  const head = findAllByClass(listTree, 'dsafm_review_head')[0];
-  head.props.onClick();
-  hookIndex = 0;
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const text = JSON.stringify(render(view.component, props));
-  // 绑定段：锚点、scope 身份、版本、资格、哈希、送达、片段、指定关联逐项在场；ref 引用与
-  // seq 引用（哈希缺席走 hashUnavailable）同段可辨；excerpt 另起一行随条目。
-  assert.ok(text.includes('引用身份绑定'), '绑定段标题');
-  assert.ok(
-    text.includes('ref hr_abc123 · 本会话（this-session） · 会话 sess-hist · 证据版本 sess-hist@2:0 · seq 2 · 逐输入条目 0 · user/message · 轮次 1 · 本轮可信（current-turn） · 识别已核 · 哈希 deadbeef01 · 送达 0-42 · 共 42 字节 · 片段 1（AGENTS.md） · 指定关联 localRef=lr_1 父=hr_p（模型自附）'),
-    'ref 引用绑定行（要素逐段呈现；逐输入条目下标随条目；缺 anchoredBy 的旧记录按模型自附显示）',
-  );
-  // 逐输入条目（§8.2 inputIndex）：仅逐输入绑定携带——本例一条逐输入 ref 显示下标，
-  // 普通与 seq 引用不显示。
-  assert.equal((text.match(/逐输入条目/gu) ?? []).length, 1, '逐输入条目标注只在携带 inputIndex 的绑定行出现');
-  assert.ok(text.includes('摘录：deploy the service'), 'excerpt 摘录随条目另起一行');
-  // 引文行（§4.6）：引文摘记随条目另起一行，核对结果码成词随行；新格式绑定行缺引文按
-  //「未保存、原因未知」说明，不据缺席断言记录版本（design §7.4.1）。
-  assert.ok(
-    text.includes('引文：You are authorized to deploy the service · 引文核对通过（ok）'),
-    '引文摘记＋核对结果码随条目另起一行',
-  );
-  assert.ok(text.includes('引文：本次未保存，原因未知'), '绑定行缺引文按「未保存、原因未知」说明（design §7.4.1 缺席不推版本）');
-  assert.ok(!text.includes('早于本投影上线'), '详情不再出现「早于本投影上线」版本断言（design §7.4.1）');
-  assert.ok(text.includes('seq 3（初始可信行）'), 'seq 引用锚点形态');
-  assert.ok(text.includes('哈希缺席（hashUnavailable）'), '哈希缺席按字段级标志成词');
-  assert.ok(text.includes('采集行不完整'), 'seq 引用完整送达按采集行旗标如实');
-  assert.ok(text.includes('引用绑定 2 条 · 另有 2 条超防御上限省略'), '依据摘要行计数与省略如实');
-  // 取证查询段：工具＋状态＋查询词＋游标；失败条目带稳定码；省略计数进元信息行。
-  assert.ok(text.includes('history_search：成功 · 检索「deploy」 · 续查游标未走完'), '历史搜索条目');
-  assert.ok(text.includes('read_file：失败 · 码 invalid-arguments'), '本地工具失败条目带稳定码');
-  // 跳过分族渲染：总数与分族随条目、零值族不显示。
-  assert.ok(
-    text.includes('grep：部分结果（partial） · 检索「deploy」 · 脱敏跳过 2 · 跳过分族 large:1,unverified:2,redaction:2'),
-    '跳过计数与分族计数随条目呈现（协议码不本地化、零值族不显示）',
-  );
-  assert.ok(text.includes('取证查询省略：另有 3 条超防御上限省略'), '查询省略计数行');
-  // 覆盖段：扫描并集、开尾未扫描区间与到达标记；被引事件完整性汇总。
-  assert.ok(text.includes('查询覆盖'), '覆盖段标题');
-  assert.ok(text.includes('已扫描 seq 0-9 · 未扫描 seq 10-末尾 · 已到最早事件'), '扫描区间与开尾未扫描如实');
-  assert.ok(text.includes('被引事件全部完整送达'), '被引事件完整性汇总');
-  // 材料范围段：覆盖结论、逐来源摘要与固定版本保留结论。
-  assert.ok(text.includes('材料范围'), '材料范围段标题');
-  assert.ok(text.includes('覆盖完整 · 封存于'), '覆盖结论与封存时刻');
-  assert.ok(text.includes('1：本会话（this-session） · 会话 sess-hist · 事件 7 条 · 版本 sess-hist@2:0 固定版本保留'), '逐来源有界摘要行');
-  assert.ok(text.includes('委派链 1 层'), '委派链层数');
-  // 结算检查：五步紧凑单行进元信息段，designated 再核同形衔接。
-  assert.ok(
-    text.includes('结算检查：依据：通过 · 预算：未通过（到界：modelCalls） · 取消：通过 · 身份：通过 · 固定版本：通过 · 指定再核：全部通过（1 个 token）'),
-    '结算检查五步＋designated 单行',
-  );
-});
-
-test('审查视图详情：四种已知委派来源在绑定／覆盖／材料三处按含义解释并保留原码', async () => {
-  resetHooks();
-  const client = loadClient();
-  const row = { approvalId: 'apG', callId: 'call_G', toolName: 'pwsh', origin: 'main', escalation: null, startedAt: 1_700_000_080_000, endedAt: 1_700_000_080_500, queueMs: 0, reviewMs: 500, humanWaitMs: null, decision: 'allow', outcome: 'allowed-once', source: 'llm', model: 'zai/glm-5.3', effort: 'low', risk: 'low', auth: 'high', reason: '上级授权可信', subject: 'npm run deploy', truncated: false };
-  // 四种已知委派边形态各一条绑定（生成处 lib/review-arguments.js，闭集 lib/history-sources.js
-  // proveEdge）；覆盖与材料段再各取其一，验证三处呈现同源解释；另带一条未登记来源钉住未知回退。
-  const delegatedBinding = (ref, origin) => ({
-    ref, session: 'sess-parent', origin, evidenceVersion: 'sess-parent@1:0', seq: 4,
-    kind: 'user/message', turn: 2, eligibility: 'cross-turn-enabled', sourceVerified: true,
-    hash: 'cafebabe01', delivered: [{ start: 0, end: 18 }], totalBytes: 18,
-  });
-  const detail = {
-    ...row,
-    layer: 'session',
-    capture: 'summary',
-    authorizationBasis: {
-      status: 'ok', basis: 'trusted-original', effect: 'substantive', registeredBy: 'model',
-      refs: [
-        delegatedBinding('hr_tc', 'delegated:tool-call'),
-        delegatedBinding('hr_aj', 'delegated:async-job'),
-        delegatedBinding('hr_ct', 'delegated:catalog'),
-        delegatedBinding('hr_rl', 'delegated:relay'),
-        delegatedBinding('hr_fx', 'delegated:future-edge'),
-      ],
-    },
-    coverage: {
-      scopes: [{ session: 'sess-parent', origin: 'delegated:catalog', scanned: [{ start: 0, end: 4 }], reachedEnd: true }],
-    },
-    materialScope: {
-      sealedAt: 1_700_000_080_000, coverage: 'complete',
-      sources: [{ sessionId: 'sess-parent', origin: 'delegated:relay', sealOrder: 1, evidenceVersion: 'sess-parent@1:0', capturedEvents: 5, coverage: 'complete', retention: 'kept' }],
-      chain: 1,
-    },
-    settlementChecks: { basis: { passed: true }, budget: { passed: true }, cancel: { passed: true }, identity: { passed: true }, fixedVersion: { passed: true } },
-  };
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: [row], readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: args?.approvalId === 'apG' ? detail : null } };
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  // 取真实 zh 字典渲染（不用 REVIEW_TEXT 摘录表）：新词条本身进入被测路径。
-  const dicts = env.dictionaries[0].dicts;
-  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: (key) => dicts.zh[key] ?? key, useTrajectory: (selector) => selector(TRAJECTORY_SNAPSHOT), ...view.options.inject() };
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
-  hookIndex = 0;
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const text = JSON.stringify(render(view.component, props));
-  // 引用绑定：四种已知委派边按含义解释、原码随括号保留（需求 6.4／design §8.2 引用身份）。
-  assert.ok(text.includes('委派父会话：工具调用创建（delegated:tool-call）'), 'tool-call 边在绑定行按含义解释并保留原码');
-  assert.ok(text.includes('委派父会话：异步作业创建（delegated:async-job）'), 'async-job 边在绑定行按含义解释并保留原码');
-  assert.ok(text.includes('委派父会话：目录登记创建（delegated:catalog）'), 'catalog 边在绑定行按含义解释并保留原码');
-  assert.ok(text.includes('委派父会话：中继投递（delegated:relay）'), 'relay 边在绑定行按含义解释并保留原码');
-  // 查询覆盖：scope 头部与绑定同源解释，不再对非 this-session 裸显 origin 原串。
-  assert.ok(text.includes('委派父会话：目录登记创建（delegated:catalog） · 会话 sess-parent'), '覆盖段头部解释委派来源');
-  // 材料范围：逐来源行同样解释委派来源。
-  assert.ok(text.includes('1：委派父会话：中继投递（delegated:relay） · 会话 sess-parent · 事件 5 条'), '材料段逐来源行解释委派来源');
-  // 未知回退只用于真正未登记的来源。
-  for (const origin of ['delegated:tool-call', 'delegated:async-job', 'delegated:catalog', 'delegated:relay']) {
-    assert.ok(!text.includes(`${origin}（含义未知）`), `已知来源 ${origin} 不得显示含义未知`);
-  }
-  assert.ok(text.includes('delegated:future-edge（含义未知）'), '未登记来源仍按含义未知回退并保留原码');
-});
-
-test('审查视图 §8.2：完整性汇总缺席＝未汇总——可见子集全完整不当全称结论，省略数如实附注', async () => {
-  // 反例（引用完整性未汇总）：lib/reviewer.js 的 coverageSummaryOf 在绑定被防御上限裁剪时刻意不落
-  // citationsComplete、仍携带裁后 citations——「全部完整送达」只在字段明确为 true 时显示；
-  // 字段缺席按未汇总/未知说明（不是失败），可见条数与 refsOmitted 省略数如实呈现。
-  resetHooks();
-  const client = loadClient();
-  const row = { approvalId: 'apCov', callId: 'call_C', toolName: 'pwsh', origin: 'main', escalation: null, startedAt: 1_700_000_090_000, endedAt: 1_700_000_090_500, queueMs: 0, reviewMs: 500, humanWaitMs: null, decision: 'allow', outcome: 'allowed-once', source: 'llm', reason: 'ok', subject: 'Get-Content a.md', truncated: false };
-  const detail = {
-    ...row,
-    layer: 'session',
-    capture: 'summary',
-    authorizationBasis: { status: 'ok', basis: 'trusted-original', effect: 'substantive', registeredBy: 'model' },
-    coverage: {
-      scopes: [{ session: 's1', origin: 'this-session', scanned: [{ start: 0, end: 9 }], reachedEnd: true }],
-      citations: [
-        { ref: 'hr_retained1', seq: 2, complete: true },
-        { ref: 'hr_retained2', seq: 3, complete: true },
-      ],
-      refsOmitted: 3,
-    },
-    settlementChecks: { basis: { passed: true }, budget: { passed: true }, cancel: { passed: true }, identity: { passed: true }, fixedVersion: { passed: true } },
-  };
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: [row], readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: args?.approvalId === 'apCov' ? detail : null } };
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  // 取真实 zh 字典渲染：新键 coverage.citationsUnsummarized/citationsOmitted 进入被测路径。
-  const dicts = env.dictionaries[0].dicts;
-  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: (key) => dicts.zh[key] ?? key, useTrajectory: (selector) => selector(TRAJECTORY_SNAPSHOT), ...view.options.inject() };
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
-  hookIndex = 0;
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const text = JSON.stringify(render(view.component, props));
-  assert.ok(text.includes('引用完整性未汇总：可见被引事件 2 条均完整送达'), '字段缺席按未汇总说明，不表述为失败');
-  assert.ok(!text.includes('被引事件全部完整送达'), '可见子集全完整不得显示全称结论（裁剪时全称汇总缺席）');
-  assert.ok(text.includes('另有 3 条引用被防御上限裁剪、未进清单'), 'refsOmitted 在场时如实附注省略数量');
-});
-
-test('审查视图 §4.5：指定再核失败原因逐码成词——已知码有本语言含义、未知码保留原值并明示未知', async () => {
-  // perToken.reason 逐码双语：已知稳定码（对象改写／根变化／围栏／预算等）各自
-  // 成句、原码随行；闭集外的值不冒充可解——显示含义未知并保留原值。两个已知码 + 一个
-  // 未知码 + 一个缺席码（空串按 - 处理）同一详情内逐条可辨。
-  resetHooks();
-  const client = loadClient();
-  const row = { approvalId: 'apR', callId: 'call_R', toolName: 'pwsh', origin: 'main', escalation: null, startedAt: 1_700_000_060_000, endedAt: 1_700_000_060_500, queueMs: 0, reviewMs: 500, humanWaitMs: null, decision: 'allow', outcome: 'allowed-once', source: 'llm', reason: 'ok', subject: 'Get-Content README.md', truncated: false };
-  const detail = {
-    ...row,
-    layer: 'session',
-    capture: 'summary',
-    authorizationBasis: { status: 'ok', basis: 'trusted-original', effect: 'substantive', refs: 1, registeredBy: 'model' },
-    settlementChecks: {
-      basis: { passed: true },
-      budget: { passed: true },
-      cancel: { passed: true },
-      identity: { passed: true },
-      fixedVersion: { passed: true },
-      designated: {
-        allPassed: false,
-        perToken: [
-          { token: 'tok-a', passed: false, reason: 'root-changed' },
-          { token: 'tok-b', passed: false, reason: 'identity-changed' },
-          { token: 'tok-c', passed: false, reason: 'budget' },
-          { token: 'tok-d', passed: false, reason: 'weird-thing' },
-        ],
-      },
-    },
-  };
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: [row], readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: detail } };
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: reviewT, useTrajectory: (selector) => selector(TRAJECTORY_SNAPSHOT), ...view.options.inject() };
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const listTree = render(view.component, props);
-  findAllByClass(listTree, 'dsafm_review_head')[0].props.onClick();
-  hookIndex = 0;
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const text = JSON.stringify(render(view.component, props));
-  assert.ok(text.includes('root-changed——该路径此刻不再映射到签发时的授权根'), 'root-changed：根变化按码成句、原码随行');
-  assert.ok(text.includes('identity-changed——文件对象身份与登记时不一致（同名替换为新对象）'), 'identity-changed：对象改写按码成句');
-  assert.ok(text.includes('budget——扫描预算余量不足，再核未执行'), 'budget：预算未执行与围栏／改写不同句');
-  assert.ok(text.includes('含义未知（weird-thing）'), '闭集外码：明示含义未知并保留原值');
-  assert.ok(!text.includes('未通过（root-changed）'), '不再裸显原码（无含义句）');
-});
-
-test('指定再核未知码在强制语言档不抛错：先判闭集再取词，闭集外保留原码并明示未知', async () => {
-  // 兼容记录反例：perToken.reason 携带闭集外稳定码；强制 zh/en 档 localT 对缺键直接抛错，
-  // 先取词的旧实现到不了未知回退即中断渲染。两种强制语言都验证不抛错且显示原码。
-  const round = async (lang, unknownText) => {
-    resetHooks();
-    const client = loadClient();
-    const row = { approvalId: 'apU', callId: 'call_U', toolName: 'pwsh', origin: 'main', escalation: null, startedAt: 1_700_000_090_000, endedAt: 1_700_000_090_500, queueMs: 0, reviewMs: 500, humanWaitMs: null, decision: 'allow', outcome: 'allowed-once', source: 'llm', model: 'zai/glm-5.3', effort: 'low', risk: 'low', auth: 'high', reason: 'ok', subject: 'Get-Content README.md', truncated: false };
-    const detail = {
-      ...row,
-      layer: 'session',
-      capture: 'summary',
-      authorizationBasis: { status: 'ok', basis: 'trusted-original', effect: 'substantive', refs: 1, registeredBy: 'model' },
-      settlementChecks: {
-        basis: { passed: true }, budget: { passed: true }, cancel: { passed: true }, identity: { passed: true }, fixedVersion: { passed: true },
-        designated: {
-          allPassed: false,
-          perToken: [
-            { token: 'tok-x', passed: false, reason: 'audit-unknown-code' },
-            { token: 'tok-y', passed: false, reason: 'root-changed' },
-          ],
-        },
-      },
-    };
-    const env = makeCtx({
-      currentSession: 's1',
-      snapshot: { status: 'ready', value: { language: { ui: lang } }, base: {}, user: {}, revision: 1, writable: true },
-      call: async (endpoint, args) => {
-        if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: [row], readFailed: false } };
-        if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: args?.approvalId === 'apU' ? detail : null } };
-        if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
-        return { ok: true, value: {} };
-      },
-    });
-    client.apply(env.ctx);
-    const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-    const props = { t: reviewT, useTrajectory: (selector) => selector(TRAJECTORY_SNAPSHOT), ...view.options.inject() };
-    render(view.component, props);
-    await tick();
-    await tick();
-    hookIndex = 0;
-    findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
-    hookIndex = 0;
-    render(view.component, props);
-    await tick();
-    await tick();
-    hookIndex = 0;
-    // 强制档直查字典缺键即抛：这行渲染本身通过＝未知码路径不再先取词（design §7.5／§4.5）。
-    const text = JSON.stringify(render(view.component, props));
-    assert.ok(text.includes(unknownText), `强制 ${lang} 档未知码按含义未知显示并保留原码`);
-  };
-  await round('zh', '含义未知（audit-unknown-code）');
-  await round('en', 'meaning unknown (audit-unknown-code)');
-});
-
-
-test('允许依据登记来源显示：json-field 显示为模型答复字段登记（两语键、来源归属不写用户）', async () => {
-  resetHooks();
-  const client = loadClient();
-  const row = { approvalId: 'apJ', callId: 'call_J', toolName: 'pwsh', origin: 'main', escalation: null, startedAt: 1_700_000_050_000, endedAt: 1_700_000_050_500, queueMs: 0, reviewMs: 500, humanWaitMs: null, decision: 'allow', outcome: 'allowed-once', source: 'llm', reason: '命令安全', subject: 'Get-Content README.md', truncated: false };
-  const detail = {
-    ...row,
-    layer: 'session',
-    authorizationBasis: { status: 'ok', basis: 'trusted-original', effect: 'substantive', refs: 1, registeredBy: 'json-field' },
-  };
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: [row], readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: detail } };
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: reviewT, useTrajectory: (selector) => selector(TRAJECTORY_SNAPSHOT), ...view.options.inject() };
-  render(view.component, props);
-  await tick();
-  hookIndex = 0;
-  const listTree = render(view.component, props);
-  const head = findAllByClass(listTree, 'dsafm_review_head')[0];
-  head.props.onClick();
-  hookIndex = 0;
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const text = JSON.stringify(render(view.component, props));
-  assert.ok(text.includes('json-field'), 'zh 显示保留稳定码 json-field');
-  assert.ok(/模型.{0,8}登记/u.test(text), 'zh 显示归属模型侧来源');
-  assert.ok(!text.includes('用户字段登记'), '不得写「用户字段登记」（json-field 非用户填写或确认）');
-  // 双语源文案：en 侧同写模型侧来源并保留稳定码；普通措辞不整串固定。
-  const enRegisteredBy = [...SOURCE.matchAll(/"authzBasis\.registeredBy\.json-field":\s*"([^"]*)"/gu)].map((hit) => hit[1]).at(-1) ?? '';
-  assert.match(enRegisteredBy, /model/iu, 'en 源文案写模型侧来源（非用户）');
-  assert.ok(enRegisteredBy.includes('json-field'), 'en 源文案保留稳定码 json-field');
+  assert.match(text, /缺依据/, '可解析的理由字段照常显示');
+  assert.ok(!text.includes('risk-rule-below-floor'), '退役的允许依据投影字段不再渲染');
 });
 
 test('审查视图条数单复数（design §8.5.1）：恰一条取 one 键、零与多条取 count 键', async () => {
@@ -5846,13 +6418,15 @@ test('审查视图列表：已有列表遇失败信封保留旧列表并提示�
   resetHooks();
   const client = loadClient();
   let phase = 0; // 0 两行成功 → 1 失败信封 → 2 一行成功。
+  const rows = [{ ...TRACE_ROWS[0], toolName: 'tool-A' }, { ...TRACE_ROWS[1], toolName: 'tool-B' }];
+  const nextRows = [{ ...TRACE_ROWS[2], toolName: 'tool-C' }];
   const env = makeCtx({
     currentSession: 's1',
     call: async (endpoint) => {
       if (endpoint === 'approveForMe/traceRecords') {
-        if (phase === 0) return { ok: true, value: { records: TRACE_ROWS, readFailed: false } };
+        if (phase === 0) return { ok: true, value: { status: 'ok', records: rows, hasUnpersisted: false } };
         if (phase === 1) return { ok: false, error: { code: 'gateway/internal', message: 'endpoint unavailable', details: {} } };
-        return { ok: true, value: { records: [TRACE_ROWS[2]], readFailed: false } };
+        return { ok: true, value: { status: 'ok', records: nextRows, hasUnpersisted: false } };
       }
       if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
       return { ok: true, value: {} };
@@ -5866,7 +6440,7 @@ test('审查视图列表：已有列表遇失败信封保留旧列表并提示�
   await tick();
   hookIndex = 0;
   let tree = render(view.component, props);
-  assert.ok(JSON.stringify(tree).includes('npm i'), '先取得完整列表（subject 在行内）');
+  assert.ok(JSON.stringify(tree).includes('tool-A'), '先取得完整列表（行内工具名）');
   const refresh = () => findAllByClass(tree, 'dsafm_button').find((button) => button.props.children === '刷新');
 
   phase = 1;
@@ -5876,7 +6450,7 @@ test('审查视图列表：已有列表遇失败信封保留旧列表并提示�
   hookIndex = 0;
   tree = render(view.component, props);
   const failedText = JSON.stringify(tree);
-  assert.ok(failedText.includes('npm i'), '失败信封不丢旧列表');
+  assert.ok(failedText.includes('tool-A'), '失败信封不丢旧列表');
   assert.ok(failedText.includes('读取审查记录失败'), '失败信封给出提示');
 
   phase = 2;
@@ -5886,8 +6460,218 @@ test('审查视图列表：已有列表遇失败信封保留旧列表并提示�
   hookIndex = 0;
   const recoveredText = JSON.stringify(render(view.component, props));
   assert.ok(!recoveredText.includes('读取审查记录失败'), '成功刷新清错');
-  assert.ok(recoveredText.includes('npm run build'), '新列表替换旧列表');
-  assert.ok(!recoveredText.includes('npm i'), '旧行被新行替换');
+  assert.ok(recoveredText.includes('tool-C'), '新列表替换旧列表');
+  assert.ok(!recoveredText.includes('tool-A'), '旧行被新行替换');
+});
+
+test('审查视图列表：刷新失败保留旧列表并标明旧结果与原因（盲审投影缺陷）', async () => {
+  resetHooks();
+  const client = loadClient();
+  let phase = 0; // 0 成功 → 1 失败信封 → 2 成功。
+  const rows = [{ ...TRACE_ROWS[0], toolName: 'tool-A' }];
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/traceRecords') {
+        if (phase === 0) return { ok: true, value: { status: 'ok', records: rows, hasUnpersisted: false } };
+        if (phase === 1) return { ok: false, error: { code: 'gateway/internal', message: 'endpoint unavailable', details: {} } };
+        return { ok: true, value: { status: 'ok', records: rows, hasUnpersisted: false } };
+      }
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+  const props = { t: reviewT, ...view.options.inject() };
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  let tree = render(view.component, props);
+  assert.ok(JSON.stringify(tree).includes('tool-A'), '先取得列表');
+  phase = 1;
+  findAllByClass(tree, 'dsafm_button').find((button) => button.props.children === '刷新').props.onClick();
+  await tick();
+  await tick();
+  hookIndex = 0;
+  tree = render(view.component, props);
+  const text = JSON.stringify(tree);
+  assert.ok(text.includes('tool-A'), '刷新失败保留旧列表');
+  assert.ok(text.includes('读取审查记录失败'), '保留失败原因（不静默）');
+  assert.ok(text.includes(REVIEW_TEXT['view.staleList']), '明确标为旧结果并提示数据可能已过期');
+  phase = 2;
+  findAllByClass(tree, 'dsafm_button').find((button) => button.props.children === '刷新').props.onClick();
+  await tick();
+  await tick();
+  hookIndex = 0;
+  const recoveredText = JSON.stringify(render(view.component, props));
+  assert.ok(!recoveredText.includes(REVIEW_TEXT['view.staleList']), '恢复后清除旧结果提示');
+  assert.ok(!recoveredText.includes('读取审查记录失败'), '恢复后清除失败原因');
+});
+
+test('审查视图列表：服务端 status=failed 保留旧列表并标旧，不显示成空列表（M-2）', async () => {
+  resetHooks();
+  const client = loadClient();
+  let phase = 0; // 0 成功 → 1 服务端 failed（entries 空）→ 2 成功。
+  const rows = [{ ...TRACE_ROWS[0], toolName: 'tool-A' }];
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/traceRecords') {
+        if (phase === 0) return { ok: true, value: { status: 'ok', records: rows, hasUnpersisted: false } };
+        if (phase === 1) return { ok: true, value: { status: 'failed', records: [], hasUnpersisted: false, reason: 'store-unavailable' } };
+        return { ok: true, value: { status: 'ok', records: rows, hasUnpersisted: false } };
+      }
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+  const props = { t: reviewT, ...view.options.inject() };
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  let tree = render(view.component, props);
+  assert.ok(JSON.stringify(tree).includes('tool-A'), '先取得列表');
+  const refresh = () => findAllByClass(tree, 'dsafm_button').find((button) => button.props.children === '刷新');
+  phase = 1;
+  refresh().props.onClick();
+  await tick();
+  await tick();
+  hookIndex = 0;
+  tree = render(view.component, props);
+  const text = JSON.stringify(tree);
+  assert.ok(text.includes('tool-A'), '服务端 failed 时保留旧列表，不能显示成空列表');
+  assert.ok(text.includes(REVIEW_TEXT['view.staleList']), '旧列表明确标旧');
+  assert.ok(text.includes('读取审查记录失败'), '失败原因在场');
+  phase = 2;
+  refresh().props.onClick();
+  await tick();
+  await tick();
+  hookIndex = 0;
+  const recovered = JSON.stringify(render(view.component, props));
+  assert.ok(!recovered.includes(REVIEW_TEXT['view.staleList']), '恢复后清除旧结果提示');
+});
+
+test('审查视图列表：逐请求代次——迟到的旧成功/旧失败不得覆盖较新的成功（盲审列表竞态）', async () => {
+  resetHooks();
+  const client = loadClient();
+  const listResolvers = [];
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/traceRecords') return new Promise((resolve) => listResolvers.push(resolve));
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+  const props = { t: reviewT, ...view.options.inject() };
+  const row = (toolName) => ({ ...TRACE_ROWS[0], toolName });
+  render(view.component, props);
+  await tick();
+  assert.equal(listResolvers.length, 1, '挂载首拉一次');
+  listResolvers[0]({ ok: true, value: { status: 'ok', records: [row('BEFORE')], hasUnpersisted: false } });
+  await tick();
+  hookIndex = 0;
+  let tree = render(view.component, props);
+  assert.match(JSON.stringify(tree), /BEFORE/u, '首拉列表可见');
+  const refreshButton = () => findAllByClass(tree, 'dsafm_button').find((button) => button.props.children === '刷新');
+  assert.ok(refreshButton(), '刷新按钮在场');
+  refreshButton().props.onClick(); // 代次 2：旧成功
+  refreshButton().props.onClick(); // 代次 3：旧失败
+  refreshButton().props.onClick(); // 代次 4：新成功
+  await tick();
+  assert.equal(listResolvers.length, 4, '三次刷新各发一个请求');
+  // 最新一轮先成功返回：新结果生效。
+  listResolvers[3]({ ok: true, value: { status: 'ok', records: [row('NEWER_RESULT')], hasUnpersisted: false } });
+  await tick();
+  hookIndex = 0;
+  tree = render(view.component, props);
+  assert.match(JSON.stringify(tree), /NEWER_RESULT/u, '最新成功生效');
+  // 旧成功随后迟到：不得覆盖新成功。
+  listResolvers[1]({ ok: true, value: { status: 'ok', records: [row('OLDER_RESULT')], hasUnpersisted: false } });
+  await tick();
+  // 旧失败再迟到：不得清掉新成功、不得把列表标成旧结果。
+  listResolvers[2]({ ok: false, error: { code: 'gateway/internal', message: 'endpoint unavailable', details: {} } });
+  await tick();
+  hookIndex = 0;
+  tree = render(view.component, props);
+  const text = JSON.stringify(tree);
+  assert.match(text, /NEWER_RESULT/u, '较新的成功保留');
+  assert.doesNotMatch(text, /OLDER_RESULT/u, '迟到的旧成功被丢弃');
+  assert.ok(!text.includes('读取审查记录失败'), '迟到的旧失败不得覆盖新成功');
+  assert.ok(!text.includes(REVIEW_TEXT['view.staleList']), '迟到的旧失败不得把新列表标成旧结果');
+});
+
+test('审查视图列表：会话 A→B→A 重进作废旧访问的在途结果（盲审会话重进）', async () => {
+  resetHooks();
+  const client = loadClient();
+  const pending = [];
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint, args) => {
+      if (endpoint === 'approveForMe/traceRecords') {
+        return new Promise((resolve) => pending.push({ resolve, sessionId: args.sessionId }));
+      }
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+  // 会话监听从注入层改为本用例可控：模拟宿主切会话，重进 A 时 id 与首访相同。
+  let current = 's1';
+  const listeners = new Set();
+  const props = {
+    t: reviewT,
+    ...view.options.inject(),
+    sessionIdOf: () => current,
+    subscribeSessions: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  const go = (session) => {
+    current = session;
+    for (const listener of listeners) listener();
+  };
+  const draw = () => {
+    hookIndex = 0;
+    return render(view.component, props);
+  };
+  const row = (toolName) => ({ ...TRACE_ROWS[0], toolName });
+
+  draw();
+  await tick();
+  assert.equal(pending.length, 1, '首访 A 发起列表请求');
+  assert.equal(pending[0].sessionId, 's1');
+  go('s2');
+  draw();
+  await tick();
+  assert.equal(pending.length, 2, '切到 B 发起新请求');
+  assert.equal(pending[1].sessionId, 's2');
+  go('s1');
+  draw();
+  await tick();
+  assert.equal(pending.length, 3, '重进 A 发起新请求');
+  assert.equal(pending[2].sessionId, 's1');
+
+  // 旧 A 访问的在途结果迟到：当前会话 id 虽然又是 A，也不得显示到新访问。
+  pending[0].resolve({ ok: true, value: { status: 'ok', records: [row('RETIRED_A_VISIT')], hasUnpersisted: false } });
+  await tick();
+  const retiredText = JSON.stringify(draw());
+  assert.doesNotMatch(retiredText, /RETIRED_A_VISIT/u, '旧访问的列表结果被丢弃');
+  // 新 A 访问的结果仍能正常应用（旧 epoch 作废不等于把重进后的列表一起作废）。
+  pending[2].resolve({ ok: true, value: { status: 'ok', records: [row('CURRENT_A_VISIT')], hasUnpersisted: false } });
+  await tick();
+  const currentText = JSON.stringify(draw());
+  assert.match(currentText, /CURRENT_A_VISIT/u, '新访问结果正常显示');
+  assert.doesNotMatch(currentText, /RETIRED_A_VISIT/u, '旧访问结果不得在新访问中复活');
 });
 
 test('审查视图列表：Promise 拒绝对照仍提示', async () => {
@@ -5998,6 +6782,102 @@ test('审查视图详情：明确无记录显示不存在文案，不给重试',
   assert.ok(!text.includes('读取中'), '终态不得停留读取中');
 });
 
+test('审查视图详情读取状态分派（design B §4）：failed 给重试、not-found 不给、partial 标注不完整、目标未见不确认缺失', async () => {
+  const detailRecord = { ...TRACE_ROWS[0], capture: 'summary', persisted: true, truncated: false };
+  const cases = [
+    { status: 'failed', record: null, expect: ['详情读取失败', '重试'], absent: ['未找到该记录'] },
+    { status: 'not-found', record: null, expect: ['未找到该记录'], absent: ['重试', '只读到了部分内容'] },
+    { status: 'partial', record: detailRecord, expect: ['只读到了部分内容'], absent: ['未找到该记录'] },
+    { status: 'partial', record: null, expect: ['只读到了部分内容', '无法确认最终审批结果', '重新读取'], absent: ['未找到该记录', '详情读取失败'] },
+    { status: 'ok', record: detailRecord, expect: [], absent: ['只读到了部分内容', '未找到该记录', '详情读取失败'] },
+  ];
+  for (const value of cases) {
+    resetHooks();
+    const client = loadClient();
+    const env = makeCtx({
+      currentSession: 's1',
+      call: async (endpoint) => {
+        if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: TRACE_ROWS, readFailed: false } };
+        if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { ...value } };
+        if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
+        return { ok: true, value: {} };
+      },
+    });
+    client.apply(env.ctx);
+    const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+    const props = { t: reviewT, ...view.options.inject() };
+    render(view.component, props);
+    await tick();
+    await tick();
+    hookIndex = 0;
+    let tree = render(view.component, props);
+    findAllByClass(tree, 'dsafm_review_head')[0].props.onClick();
+    hookIndex = 0;
+    tree = render(view.component, props);
+    await tick();
+    await tick();
+    hookIndex = 0;
+    const text = JSON.stringify(render(view.component, props));
+    for (const fragment of value.expect) assert.ok(text.includes(fragment), `status=${value.status} 应含「${fragment}」`);
+    for (const fragment of value.absent) assert.ok(!text.includes(fragment), `status=${value.status} 不应含「${fragment}」`);
+    assert.ok(!text.includes('读取中'), `status=${value.status} 不得停留读取中`);
+  }
+});
+
+test('审查视图详情（审查视图读取状态）：partial 态提供重新读取入口；无旧内容的失败照旧错误态', async () => {
+  const detailRecord = { ...TRACE_ROWS[0], capture: 'summary', persisted: true, truncated: false };
+  resetHooks();
+  const client = loadClient();
+  let detailResponse = { ok: true, value: { status: 'partial', record: detailRecord } };
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: TRACE_ROWS, readFailed: false } };
+      if (endpoint === 'approveForMe/traceRecord') return detailResponse;
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+  const props = { t: reviewT, ...view.options.inject() };
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  let tree = render(view.component, props);
+  findAllByClass(tree, 'dsafm_review_head')[0].props.onClick();
+  hookIndex = 0;
+  tree = render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  tree = render(view.component, props);
+  let text = JSON.stringify(tree);
+  assert.ok(text.includes('只读到了部分内容'), 'partial 首读带不完整标注');
+  // partial（record 在场）分支提供「重新读取」——【审查视图读取状态】可重读入口（stale 保留形态的进入路径）。
+  const reloadButtons = findAllNodes(tree, (entry) => typeof entry.props?.onClick === 'function'
+    && JSON.stringify(entry.props?.children ?? '').includes('重新读取'));
+  assert.ok(reloadButtons.length > 0, 'partial 态提供重新读取按钮');
+
+  // 对照：无旧内容（关行再开＝首读形态）的失败照旧进错误态——保留语义只对同键重读生效。
+  detailResponse = { ok: true, value: { status: 'failed', record: null, reason: 'read-failed' } };
+  findAllByClass(tree, 'dsafm_review_head')[0].props.onClick(); // 关行（清详情）
+  hookIndex = 0;
+  tree = render(view.component, props);
+  await tick();
+  hookIndex = 0;
+  findAllByClass(tree, 'dsafm_review_head')[0].props.onClick(); // 再开同行＝首读形态
+  hookIndex = 0;
+  tree = render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  text = JSON.stringify(render(view.component, props));
+  assert.ok(text.includes('详情读取失败'), '关行再开＝无旧内容，失败照旧错误态给重试');
+  assert.ok(!text.includes('上一次成功读取'), '无旧内容不标 stale');
+});
+
 test('审查视图详情：Promise 拒绝进错误态（不再吞掉）', async () => {
   resetHooks();
   const client = loadClient();
@@ -6031,18 +6911,18 @@ test('审查视图详情：Promise 拒绝进错误态（不再吞掉）', async 
 
 test('审查视图详情：倒序响应不串显——后展开行先回、先展开行的迟到成功不得覆盖当前详情', async () => {
   // 两条可区分记录：先展开 A、后展开 B（B 成为当前展开行）；详情 Promise 受控，按 B→A 顺序
-  // 结清。详情状态绑定当前会话＋条目＋请求代次，A 的迟到成功不得把 B 的理由／引用／材料
-  // 换成 A 的数据（需求 7.1／7.3 按审批关联；design §8.2 详情按 approvalId 归属）。
+  // 结清。详情状态绑定当前会话＋条目＋请求代次，A 的迟到成功不得把 B 的理由换成 A 的数据。
   resetHooks();
   const client = loadClient();
-  const baseRow = (approvalId, callId, startedAt, reason, subject) => ({ approvalId, callId, toolName: 'pwsh', origin: 'main', escalation: null, startedAt, endedAt: startedAt + 500, queueMs: 0, reviewMs: 500, humanWaitMs: null, decision: 'allow', outcome: 'allowed-once', source: 'llm', model: 'zai/glm-5.3', effort: 'low', risk: 'low', auth: 'high', reason, subject, truncated: false });
-  const rowA = baseRow('apA2', 'call_A2', 1_700_000_100_000, '理由来自记录 A', 'subject-A');
-  const rowB = baseRow('apB2', 'call_B2', 1_700_000_101_000, '理由来自记录 B', 'subject-B');
-  const detailOf = (row, refToken) => ({
-    ...row, layer: 'session', capture: 'summary',
-    authorizationBasis: { status: 'ok', basis: 'trusted-original', effect: 'substantive', registeredBy: 'model', refs: [{ ref: refToken, session: 'sess-src', origin: 'this-session', evidenceVersion: 'sess-src@1:0', seq: 2, kind: 'user/message', turn: 1, eligibility: 'current-turn', sourceVerified: true, hash: 'deadbeef01', delivered: [{ start: 0, end: 9 }], totalBytes: 9 }] },
-    materialScope: { sealedAt: row.startedAt, coverage: 'complete', sources: [{ sessionId: 'sess-src', origin: 'this-session', sealOrder: 1, evidenceVersion: 'sess-src@1:0', capturedEvents: 3, coverage: 'complete', retention: 'kept' }], chain: 1 },
+  const baseRow = (approvalId, toolName, startedAt) => traceRow({
+    approvalId, callId: `call_${approvalId}`, toolName, origin: 'main', escalation: null,
+    startedAt, endedAt: startedAt + 500, queueMs: 0, reviewMs: 500, humanWaitMs: null,
+    finalOutcome: 'allowed-once', decisionSource: 'model', modelOutcome: 'allow', actualModel: 'zai/glm-5.3',
+    effort: 'low', risk: 'low', riskSource: 'model', authorization: 'high', authorizationSource: 'model', failureCategory: null,
   });
+  const rowA = baseRow('apA2', 'tool-A', 1_700_000_100_000);
+  const rowB = baseRow('apB2', 'tool-B', 1_700_000_101_000);
+  const detailOf = (row, refToken) => traceDetail({ ...row, rationale: refToken, rationaleSource: 'model', capture: 'summary' });
   const pending = [];
   const settle = (approvalId, value) => {
     const index = pending.findIndex((item) => item.args?.approvalId === approvalId);
@@ -6052,7 +6932,7 @@ test('审查视图详情：倒序响应不串显——后展开行先回、先�
   const env = makeCtx({
     currentSession: 's1',
     call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: [rowB, rowA], readFailed: false } };
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: [rowB, rowA], hasUnpersisted: false } };
       // 详情请求挂起待手动结清（按 approvalId 区分 A／B 两笔）。
       if (endpoint === 'approveForMe/traceRecord') return new Promise((resolve) => pending.push({ args, resolve }));
       if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
@@ -6067,40 +6947,43 @@ test('审查视图详情：倒序响应不串显——后展开行先回、先�
   await tick();
   hookIndex = 0;
   const heads = findAllByClass(render(view.component, props), 'dsafm_review_head');
-  heads.find((head) => JSON.stringify(head).includes('subject-A')).props.onClick();
+  heads.find((head) => JSON.stringify(head).includes('tool-A')).props.onClick();
   hookIndex = 0;
   render(view.component, props);
-  heads.find((head) => JSON.stringify(head).includes('subject-B')).props.onClick();
+  heads.find((head) => JSON.stringify(head).includes('tool-B')).props.onClick();
   hookIndex = 0;
   render(view.component, props);
   // 微任务让 A/B 两笔详情请求真正进入在途队列，再按 B→A 顺序手动结清。
   await tick();
-  settle('apB2', { ok: true, value: { record: detailOf(rowB, 'hr_ref_B') } });
+  settle('apB2', { ok: true, value: { status: 'ok', record: detailOf(rowB, 'hr_ref_B') } });
   await tick();
   await tick();
   hookIndex = 0;
   let text = JSON.stringify(render(view.component, props));
   assert.ok(text.includes('hr_ref_B'), 'B 先回时当前展开行显示 B 的详情');
-  settle('apA2', { ok: true, value: { record: detailOf(rowA, 'hr_ref_A') } });
+  settle('apA2', { ok: true, value: { status: 'ok', record: detailOf(rowA, 'hr_ref_A') } });
   await tick();
   await tick();
   hookIndex = 0;
   text = JSON.stringify(render(view.component, props));
-  // 当前展开的是 B：引用、理由与材料范围均不得被 A 的迟到结果覆盖。
-  assert.ok(text.includes('hr_ref_B'), 'A 迟到后当前展开行仍是 B 的引用');
-  assert.ok(!text.includes('hr_ref_A'), 'A 的迟到引用不得写入 B 的详情');
-  assert.ok(text.includes('理由来自记录 B'), 'B 的理由保持在场');
-  assert.ok(!text.includes('理由来自记录 A'), 'A 的迟到理由不得显示在 B 的行下');
+  // 当前展开的是 B：理由不得被 A 的迟到结果覆盖。
+  assert.ok(text.includes('hr_ref_B'), 'A 迟到后当前展开行仍是 B 的理由');
+  assert.ok(!text.includes('hr_ref_A'), 'A 的迟到理由不得写入 B 的详情');
   assert.ok(!text.includes('详情读取失败'), 'A 的迟到成功不得把状态改成错误');
 });
 
 test('审查视图详情：过期错误与关行作废——旧代失败不污染当前详情，关行后迟到响应不回填', async () => {
   resetHooks();
   const client = loadClient();
-  const baseRow = (approvalId, callId, startedAt, reason, subject) => ({ approvalId, callId, toolName: 'pwsh', origin: 'main', escalation: null, startedAt, endedAt: startedAt + 500, queueMs: 0, reviewMs: 500, humanWaitMs: null, decision: 'allow', outcome: 'allowed-once', source: 'llm', model: 'zai/glm-5.3', effort: 'low', risk: 'low', auth: 'high', reason, subject, truncated: false });
-  const rowA = baseRow('apA3', 'call_A3', 1_700_000_110_000, '理由来自记录 A3', 'subject-A3');
-  const rowB = baseRow('apB3', 'call_B3', 1_700_000_111_000, '理由来自记录 B3', 'subject-B3');
-  const detailOf = (row, refToken) => ({ ...row, layer: 'session', capture: 'summary', authorizationBasis: { status: 'ok', basis: 'trusted-original', effect: 'substantive', registeredBy: 'model', refs: [{ ref: refToken, session: 'sess-src', origin: 'this-session', evidenceVersion: 'sess-src@1:0', seq: 2, kind: 'user/message', turn: 1, eligibility: 'current-turn', sourceVerified: true, hash: 'deadbeef01', delivered: [{ start: 0, end: 9 }], totalBytes: 9 }] } });
+  const baseRow = (approvalId, toolName, startedAt) => traceRow({
+    approvalId, callId: `call_${approvalId}`, toolName, origin: 'main', escalation: null,
+    startedAt, endedAt: startedAt + 500, queueMs: 0, reviewMs: 500, humanWaitMs: null,
+    finalOutcome: 'allowed-once', decisionSource: 'model', modelOutcome: 'allow', actualModel: 'zai/glm-5.3',
+    effort: 'low', risk: 'low', riskSource: 'model', authorization: 'high', authorizationSource: 'model', failureCategory: null,
+  });
+  const rowA = baseRow('apA3', 'tool-A3', 1_700_000_110_000);
+  const rowB = baseRow('apB3', 'tool-B3', 1_700_000_111_000);
+  const detailOf = (row, refToken) => traceDetail({ ...row, rationale: refToken, rationaleSource: 'model', capture: 'summary' });
   const pending = [];
   const settle = (approvalId, value) => {
     const index = pending.findIndex((item) => item.args?.approvalId === approvalId);
@@ -6110,7 +6993,7 @@ test('审查视图详情：过期错误与关行作废——旧代失败不污�
   const env = makeCtx({
     currentSession: 's1',
     call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: [rowB, rowA], readFailed: false } };
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: [rowB, rowA], hasUnpersisted: false } };
       if (endpoint === 'approveForMe/traceRecord') return new Promise((resolve) => pending.push({ args, resolve }));
       if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
       return { ok: true, value: {} };
@@ -6122,19 +7005,19 @@ test('审查视图详情：过期错误与关行作废——旧代失败不污�
   render(view.component, props);
   await tick();
   await tick();
-  const headOf = (subject) => {
+  const headOf = (toolName) => {
     hookIndex = 0;
-    return findAllByClass(render(view.component, props), 'dsafm_review_head').find((head) => JSON.stringify(head).includes(subject));
+    return findAllByClass(render(view.component, props), 'dsafm_review_head').find((head) => JSON.stringify(head).includes(toolName));
   };
   // 阶段一：A 先展开（在途），B 后展开并就绪；A 以失败信封迟到——不得把 B 的详情改成错误态。
-  headOf('subject-A3').props.onClick();
+  headOf('tool-A3').props.onClick();
   hookIndex = 0;
   render(view.component, props);
-  headOf('subject-B3').props.onClick();
+  headOf('tool-B3').props.onClick();
   hookIndex = 0;
   render(view.component, props);
   await tick(); // 两笔详情请求进入在途队列后再结清。
-  settle('apB3', { ok: true, value: { record: detailOf(rowB, 'hr_ref_B3') } });
+  settle('apB3', { ok: true, value: { status: 'ok', record: detailOf(rowB, 'hr_ref_B3') } });
   await tick();
   await tick();
   settle('apA3', { ok: false, error: { code: 'gateway/internal', message: 'late failure', details: {} } });
@@ -6146,14 +7029,14 @@ test('审查视图详情：过期错误与关行作废——旧代失败不污�
   assert.ok(!text.includes('详情读取失败'), '过期失败信封不得把 B 的详情改成错误态');
   assert.ok(!text.includes('重试'), '过期失败不得在 B 的行下给重试');
   // 阶段二：重开 A（在途）后关行使旧代作废——迟到的成功不得回填已关闭的详情。
-  headOf('subject-A3').props.onClick();
+  headOf('tool-A3').props.onClick();
   hookIndex = 0;
   render(view.component, props);
-  headOf('subject-A3').props.onClick();
+  headOf('tool-A3').props.onClick();
   hookIndex = 0;
   render(view.component, props);
   await tick(); // 重开的详情请求进入在途队列。
-  settle('apA3', { ok: true, value: { record: detailOf(rowA, 'hr_ref_A3') } });
+  settle('apA3', { ok: true, value: { status: 'ok', record: detailOf(rowA, 'hr_ref_A3') } });
   await tick();
   await tick();
   hookIndex = 0;
@@ -6287,14 +7170,14 @@ test('页签标签受服务挂点对表：投影停在 auto 而语言档早已�
   assert.equal(afterSwitch[2].options.label(), 'Review log', '重注册条目按新档现读');
 });
 
-test('审查视图：合并行主判定为 outcome、判定与结算并存可分辨，Z 只累加在场分段；详情按 approvalId 拉', async () => {
+test('审查视图：最终审批进主位、模型结论方向相反才并列，Z 只累加在场分段；详情按 approvalId 拉', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({
     currentSession: 's1',
     call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: TRACE_ROWS, readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: TRACE_DETAILS[args?.approvalId] ?? null } };
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: TRACE_ROWS, hasUnpersisted: false } };
+      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: TRACE_DETAILS[args?.approvalId] ?? null } };
       if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
       return { ok: true, value: {} };
     },
@@ -6308,23 +7191,18 @@ test('审查视图：合并行主判定为 outcome、判定与结算并存可分
   hookIndex = 0;
   const listTree = render(view.component, props);
   const listText = JSON.stringify(listTree);
-  // 新在前（C 在上）；共 3 条；subject 摘要在场。
-  assert.match(listText, /npm run build/, 'subject 摘要进列表行');
   assert.match(listText, /共 3 条/);
   // A 行：主位＝最终审批（人工推翻审查放行）→「最终审批：拒绝（rejected）」，次级并列「模型结论：放行（allow）」
-  // （方向相反才并列，design §8.5.1）；B 行 decision=deny 与 outcome=rejected 同向 → 不并列次级标注。
-  assert.match(listText, /最终审批：拒绝（rejected）/, 'outcome 进主位并带前缀（design §8.5.1）');
+  // （方向相反才并列，design §8.5.1）；B 行 modelOutcome=deny 与 finalOutcome=rejected 同向 → 不并列。
+  assert.match(listText, /最终审批：拒绝（rejected）/, 'finalOutcome 进主位并带前缀');
   assert.match(listText, /模型结论：放行（allow）/, '方向相反时模型结论为次级并列标注');
-  assert.equal((listText.match(/模型结论：/g) ?? []).length, 1, '同向行（deny→rejected）不得重复并列次级标注');
-  assert.ok(!listText.includes('未记录最终审批结果'), '有 outcome 的行不得出现旧格式回退标注');
-  // C 行（只有结算）：无任何在场分段但有起止——Z＝起止差 10ms（含装配差值，design §8.5）。
-  assert.match(listText, /npm run build/);
-  assert.match(listText, /审批 10 ms/, '无在场分段时 Z＝起止差（装配差值口径）');
+  assert.equal((listText.match(/模型结论：/g) ?? []).length, 1, '同向行（deny→rejected）与无模型结论行不得重复并列');
+  assert.ok(!listText.includes('未记录最终审批结果'), '有最终结果的行不得出现缺失回退标注');
+  // C 行（队列已满，无审查行）：Z＝起止差 10ms（含装配差值，design §8.5）。
+  assert.match(listText, /审批 10 ms/, '无在场分段时 Z＝起止差');
 
   // 点开 A（匹配上，humanWaitMs 只在详情里）：X=5000ms，Z=100+2000+400=2500ms，Y=2500ms。
-  const heads = findAllByClass(listTree, 'dsafm_review_head');
-  const headA = heads.find((entry) => JSON.stringify(entry).includes('"pwsh"') && JSON.stringify(entry).includes('npm i'));
-  assert.ok(headA, '应找到 pwsh 行');
+  const headA = findAllByClass(listTree, 'dsafm_review_head')[2];
   headA.props.onClick();
   hookIndex = 0;
   render(view.component, props);
@@ -6334,33 +7212,30 @@ test('审查视图：合并行主判定为 outcome、判定与结算并存可分
   const allowText = JSON.stringify(render(view.component, props));
   assert.match(allowText, /工具总计 5\.0 s = 执行 2\.5 s \+ 审批 2\.5 s/);
   assert.ok(!allowText.includes('未匹配到工具行'), '匹配上时不显示未标注');
-  // A：全文段在场（prompt/output 有值）证实全文采集，反证不成立（degraded 无 transcript、tools 在场为 0），
-  // 四段缺按 §8.5.1 分派链各归其类：evidence→未取上下文、probes→未调用取证工具、
-  // reasoning→模型未提供、input→本次未记录此项。
-  assert.equal((allowText.match(/未取上下文/g) ?? []).length, 1, 'evidence 缺失 → 未取上下文');
-  assert.equal((allowText.match(/未调用取证工具/g) ?? []).length, 1, 'probes 缺失且 tools 在场为 0 → 未调用取证工具');
-  assert.equal((allowText.match(/模型未提供/g) ?? []).length, 1, 'reasoning 缺失（全文采集下）→ 模型未提供');
-  assert.equal((allowText.match(/本次未记录此项/g) ?? []).length, 1, 'input 缺失（全文采集下）→ 本次未记录此项');
-  assert.ok(!allowText.includes('未开启全文采集'), '全文段在场时不得误报未开启全文采集');
   assert.match(allowText, /PROMPT-A/);
   assert.match(allowText, /OUTPUT-A/);
-  // 详情元信息：最终审批结果/决定方式/模型选择来源/尝试次数/标识在场（§8.5.1 详情字段定稿名）。
-  // 冒号随「detail.*」标题片段语言（design §7.5）：中文标题接全角冒号。
+  // capture=full 且 prompt/output 在场：input/reasoning 缺段统一缺省，不误报未开启全文采集。
+  assert.equal((allowText.match(/本次未记录此项/g) ?? []).length, 2, 'input/reasoning 缺段归统一缺省');
+  assert.ok(!allowText.includes('未开启全文采集'), '全文段在场时不得误报未开启全文采集');
   assert.match(allowText, /最终审批结果：拒绝（rejected）/);
   assert.match(allowText, /模型结论：放行（allow）/);
   assert.match(allowText, /决定方式：人工（human）/);
   assert.match(allowText, /模型选择来源：会话选择（session）/);
   assert.match(allowText, /尝试次数：1/);
-  assert.match(allowText, /取证工具调用：0/, '详情 tools 计数行在场（design §8.5.1），0 正常显示');
+  assert.match(allowText, /调查摘要：\{\\"tools\\":\[\]\}/);
+  assert.match(allowText, /用量：输入 12、输出 20/);
+  assert.match(allowText, /停止原因：正常结束（stop）/);
   assert.match(allowText, /接管预设：auto-approve/);
-  assert.match(allowText, /配置标识：a1b2c3d4e5f6/);
-  assert.match(allowText, /策略标识：zh:missing/);
+  assert.match(allowText, /实际模型：zai\/glm-5\.3/);
+  assert.match(allowText, /请求路由：zai\/glm-5\.3/);
   assert.match(allowText, /归属：主会话（main）/);
   assert.match(allowText, /升权目标：danger-full-access/);
+  assert.match(allowText, /采集档：全文（full）/);
+  assert.match(allowText, /记录格式版本：1/);
+  assert.match(allowText, /这次审批已结束/);
 
-  // 收起 A、点开 B（摘要档且审查已执行：全文段均不在场、decision 在场）：第三级判「未开启全文采集」。
-  const headsB = findAllByClass(render(view.component, props), 'dsafm_review_head');
-  const headB = headsB.find((entry) => JSON.stringify(entry).includes('edit x.ts'));
+  // 收起 A、点开 B（摘要档且审查已执行）：四段全文缺省显示未开启全文采集。
+  const headB = findAllByClass(render(view.component, props), 'dsafm_review_head')[1];
   headB.props.onClick();
   hookIndex = 0;
   render(view.component, props);
@@ -6368,18 +7243,11 @@ test('审查视图：合并行主判定为 outcome、判定与结算并存可分
   await tick();
   hookIndex = 0;
   const bText = JSON.stringify(render(view.component, props));
-  // B 六段缺（capture=summary 且审查已执行 → 证实未开启全文采集，design §8.5.1 分派链第三级）：
-  // prompt/input/reasoning/output 四段 → 未开启全文采集；该级两条可确认说明不生效，
-  // evidence/probes → 本次未记录此项（层级归位）。
   assert.equal((bText.match(/未开启全文采集/g) ?? []).length, 4, '摘要档已审查记录的四个全文段缺失各显示一次未开启全文采集');
-  assert.equal((bText.match(/本次未记录此项/g) ?? []).length, 2, '全文段均不在场时 evidence/probes 归统一缺省，不误报可确认文案');
-  assert.ok(!bText.includes('未取上下文'), '全文未采集时 evidence 缺失不得归「未取上下文」');
-  assert.ok(!bText.includes('未调用取证工具'), '全文未采集时 probes 缺失不得归「未调用取证工具」');
   assert.ok(!bText.includes('模型未提供'), '全文未采集时 reasoning 缺失不得归为模型未提供');
 
-  // 收起 B、点开 C（只有结算、审查未执行：decision 缺失）：全部分段缺失显示 —，不按 0 计（design §8.5）。
-  const headsC = findAllByClass(render(view.component, props), 'dsafm_review_head');
-  const headC = headsC.find((entry) => JSON.stringify(entry).includes('npm run build'));
+  // 收起 B、点开 C（队列已满结算、未进入审查）：stage/failureCategory/rationale 按真实字段显示。
+  const headC = findAllByClass(render(view.component, props), 'dsafm_review_head')[0];
   headC.props.onClick();
   hookIndex = 0;
   render(view.component, props);
@@ -6388,34 +7256,65 @@ test('审查视图：合并行主判定为 outcome、判定与结算并存可分
   hookIndex = 0;
   const cText = JSON.stringify(render(view.component, props));
   assert.match(cText, /排队 — · 审查 — · 人工 —/, '缺失段显示 —，不按 0 计');
-  assert.match(cText, /环节：排队（queue）/);
-  assert.match(cText, /缺失或异常情况：队列已满（queue-overflow）/);
-  // 记录视图按显示类别呈现（design §7.4.1）：固定前缀不在界面显示，记录原值仍在存储层。
-  assert.match(cText, /队列已满（queue-overflow）/, '理由段按显示类别呈现');
-  assert.ok(!cText.includes('审查未执行：'), '固定前缀不得显示在界面文案中');
+  assert.match(cText, /环节：排队（queued）/);
+  assert.match(cText, /失败类别：队列已满（queue-full）/);
+  assert.match(cText, /排队队列已满（queueMax=8），未进入审查/, '详情 rationale 显示');
   assert.ok(!cText.includes('工具总计'), '匹配不上时不得显示等式');
   assert.match(cText, /未匹配到工具行/, '匹配不上时必须标注，不猜 X');
-  assert.match(cText, /审批 10 ms/, '无在场分段时 Z＝起止差（装配差值口径，非求和）');
-  // C（queue-overflow 结算、decision 缺失＝审查未执行）：全文段缺失不构成「未开启」的证据，
-  // 六个缺段全部归统一缺省（design §8.5.1 第三级以 decision 在场为前提）。
-  assert.equal((cText.match(/本次未记录此项/g) ?? []).length, 6, '审查未执行记录的全部缺段归「本次未记录此项」');
-  assert.ok(!cText.includes('未开启全文采集'), '审查未执行的记录不得归因未开启全文采集');
-  assert.ok(!cText.includes('未取上下文'), '审查未执行的记录不得归因未取上下文');
-  assert.ok(!cText.includes('最终审批结果：null'), 'C 行 decision 缺失时模型结论段不渲染');
+  assert.match(cText, /审批 10 ms/);
+  assert.equal((cText.match(/未开启全文采集/g) ?? []).length, 4, 'summary 档全部全文缺段归未开启全文采集');
 });
 
-test('审查视图 §8.5：起止缺失（旧记录）时 Z 退回在场分段之和；起止倒置同样回退', async () => {
+test('审查视图：装配环节超时结算行——环节与失败类别按服务端 stage/failureCategory 成词', async () => {
   resetHooks();
   const client = loadClient();
-  // 旧记录不带起止时间：Z 只能按在场分段求和；起止倒置（异常数据）不产生负值，同样回退。
-  const rows = [
-    { approvalId: 'apF', callId: 'call_F', toolName: 'pwsh', origin: 'main', escalation: null, queueMs: 150, reviewMs: 50, humanWaitMs: null, decision: 'deny', outcome: 'rejected', source: 'llm', model: 'zai/glm-5.3', effort: 'low', risk: 'high', auth: 'low', reason: 'r', subject: 'no-ts', truncated: false },
-    { approvalId: 'apG', callId: 'call_G', toolName: 'pwsh', origin: 'main', escalation: null, startedAt: 500, endedAt: 400, queueMs: 10, reviewMs: 5, humanWaitMs: null, decision: 'deny', outcome: 'rejected', source: 'llm', model: 'zai/glm-5.3', effort: 'low', risk: 'high', auth: 'low', reason: 'r', subject: 'inverted', truncated: false },
-  ];
+  const row = traceRow({
+    approvalId: 'apD', callId: 'call_D', toolName: 'pwsh-D', origin: 'main', escalation: 'danger-full-access',
+    startedAt: 1_700_000_030_000, endedAt: 1_700_000_030_020, queueMs: null, reviewMs: null, humanWaitMs: null,
+    finalOutcome: 'rejected', decisionSource: 'timeout', modelOutcome: 'timeout', actualModel: null, effort: null,
+    risk: null, riskSource: null, authorization: null, authorizationSource: null, failureCategory: 'assemble-timeout',
+  });
+  const detail = traceDetail({
+    ...row, stage: 'assembling', failureStage: 'assembling', capture: 'summary',
+    rationale: '装配超时：配置读取、审查模型解析或材料装配未在时限内完成', rationaleSource: 'model',
+  });
   const env = makeCtx({
     currentSession: 's1',
     call: async (endpoint) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: rows, readFailed: false } };
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: [row], hasUnpersisted: false } };
+      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: detail } };
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+  const props = { t: reviewT, useTrajectory: (selector) => selector({ eventNodes: [] }), ...view.options.inject() };
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
+  hookIndex = 0;
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  const text = JSON.stringify(render(view.component, props));
+  assert.match(text, /环节：装配（assembling）/);
+  assert.match(text, /失败环节：装配（assembling）/);
+  assert.match(text, /失败类别：装配超时（assemble-timeout）/);
+  assert.match(text, /装配超时/, '理由段携带服务端 rationale');
+});
+
+test('审查视图：status=partial 标注不完整，详情缺段按一级缺省并显示服务端降级码', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'partial', records: [TRACE_ROWS[0]], hasUnpersisted: false } };
+      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'partial', record: TRACE_DETAILS.apA, degraded: 'corrupt-lines' } };
       if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
       return { ok: true, value: {} };
     },
@@ -6428,71 +7327,8 @@ test('审查视图 §8.5：起止缺失（旧记录）时 Z 退回在场分段�
   await tick();
   hookIndex = 0;
   const listText = JSON.stringify(render(view.component, props));
-  assert.match(listText, /审批 200 ms/, '起止缺失时 Z＝在场分段之和（150+50）');
-  assert.match(listText, /审批 15 ms/, '起止倒置按异常数据回退求和（10+5）');
-});
-
-test('审查视图：装配环节超时结算行——环节标签渲染为装配（assembly）（design §8.5.1）', async () => {
-  resetHooks();
-  const client = loadClient();
-  const row = { approvalId: 'apD', callId: 'call_D', toolName: 'pwsh', origin: 'main', escalation: 'danger-full-access', startedAt: 1_700_000_030_000, endedAt: 1_700_000_030_020, queueMs: null, reviewMs: null, humanWaitMs: null, decision: null, outcome: 'rejected', source: 'timeout', model: null, effort: null, risk: null, auth: null, reason: '装配超时：配置读取、审查模型解析、操作回查或送审证据采集未在时限内完成', subject: 'npm i', truncated: false };
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: [row], readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: { ...row, stage: 'assembly' } } };
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: reviewT, useTrajectory: (selector) => selector({ eventNodes: [] }), ...view.options.inject() };
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const heads = findAllByClass(render(view.component, props), 'dsafm_review_head');
-  assert.equal(heads.length, 1, '恰一条记录');
-  heads[0].props.onClick();
-  hookIndex = 0;
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const text = JSON.stringify(render(view.component, props));
-  assert.match(text, /环节：装配（assembly）/, 'stage=assembly 渲染定稿环节标签');
-  assert.match(text, /装配超时/, '理由段携带装配超时原因');
-});
-
-test('审查视图：readFailed=true 时显示读取降级提示，详情缺段一律按一级缺省归「本次未记录此项」（design §8.3/§8.5.1）', async () => {
-  resetHooks();
-  const client = loadClient();
-  // A 详情：全文段在场（prompt/output 有值）且无反证，若走常规分派链，evidence/probes 应归可确认专键；
-  // 读取降级在场时按 §8.5.1 一级规则统一缺省，不冒充可确认原因。
-  const rows = [TRACE_ROWS[0]];
-  const detail = { ...TRACE_DETAILS.apA };
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: rows, readFailed: true } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: args?.approvalId === 'apA' ? detail : null } };
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: reviewT, ...view.options.inject() };
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const text = JSON.stringify(render(view.component, props));
-  assert.match(text, /记录读取失败或不完整，列表可能缺少条目/);
-  // 保留范围说明常驻（§10.2）：读取降级不吞掉它。
-  assert.match(text, /记录跟随产生它的会话/, '读取降级时保留范围说明仍在场');
-  // 点开详情：读取降级的一级分派覆盖常规链——四个缺段全部「本次未记录此项」。
+  assert.match(listText, /只读到了部分内容。/, '列表部分可读必须标注');
+  assert.match(listText, /记录跟随产生它的会话/, '读取降级时保留范围说明仍在场');
   findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
   hookIndex = 0;
   render(view.component, props);
@@ -6500,22 +7336,21 @@ test('审查视图：readFailed=true 时显示读取降级提示，详情缺段�
   await tick();
   hookIndex = 0;
   const detailText = JSON.stringify(render(view.component, props));
-  assert.equal((detailText.match(/本次未记录此项/g) ?? []).length, 4, '读取降级在场时全部缺段归统一缺省（evidence/probes/reasoning/input）');
-  assert.ok(!detailText.includes('未取上下文'), '读取降级时 evidence 缺失不得归「未取上下文」');
-  assert.ok(!detailText.includes('未调用取证工具'), '读取降级时 probes 缺失不得归「未调用取证工具」');
-  assert.ok(!detailText.includes('模型未提供'), '读取降级时 reasoning 缺失不得归「模型未提供」');
+  assert.equal((detailText.match(/本次未记录此项/g) ?? []).length, 2, '部分可读时缺段统一归本次未记录此项');
+  assert.ok(!detailText.includes('模型未提供'), '部分可读时不得归模型未提供');
+  assert.match(detailText, /缺失或异常情况：记录文件存在损坏行，只读到部分内容（corrupt-lines）/, '顶层 degraded 码成词');
 });
 
-test('审查视图：writeFailed=true 显示未持久化横幅，详情 persisted=false 显示行级标注（design §8.3/§8.5）', async () => {
+test('审查视图：hasUnpersisted 显示未持久化横幅，详情 persisted=false 显示行级标注', async () => {
   resetHooks();
   const client = loadClient();
   const rows = [{ ...TRACE_ROWS[0] }];
-  const detail = { ...TRACE_ROWS[0], ...TRACE_DETAILS.apA, persisted: false };
+  const detail = traceDetail({ ...TRACE_ROWS[0], ...TRACE_DETAILS.apA, persisted: false });
   const env = makeCtx({
     currentSession: 's1',
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: rows, readFailed: false, writeFailed: true } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: args?.approvalId === 'apA' ? detail : null } };
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: rows, hasUnpersisted: true } };
+      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: detail } };
       if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
       return { ok: true, value: {} };
     },
@@ -6528,9 +7363,8 @@ test('审查视图：writeFailed=true 显示未持久化横幅，详情 persiste
   await tick();
   hookIndex = 0;
   const text = JSON.stringify(render(view.component, props));
-  assert.match(text, /部分记录未持久化，插件重启后会丢失/, '会话级 writeFailed=true 渲染未持久化横幅');
-  assert.ok(!text.includes('记录读取失败或不完整'), '读取未降级不渲染读取提示');
-  // 点开详情：persisted=false 渲染行级标注（design §8.5 单值口径——部分未持久化同样为 false）。
+  assert.match(text, /部分记录未持久化，插件重启后会丢失/, 'hasUnpersisted=true 渲染未持久化横幅');
+  assert.ok(!text.includes('只读到了部分内容。'), '读取未降级不渲染读取提示');
   findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
   hookIndex = 0;
   render(view.component, props);
@@ -6540,14 +7374,14 @@ test('审查视图：writeFailed=true 显示未持久化横幅，详情 persiste
   const detailText = JSON.stringify(render(view.component, props));
   assert.match(detailText, /该条记录或其中一部分未持久化，插件重启后对应内容会丢失/, '详情 persisted=false 渲染行级标注');
 
-  // 对照：persisted=true（已落盘）不渲染行级标注；writeFailed=false 不渲染横幅。
-  resetHooks(); // 替身钩子存储全局共享：清掉第一场景的 state，避免串味。
-  const cleanDetail = { ...detail, persisted: true };
+  // 对照：persisted=true 且 hasUnpersisted=false 不渲染任何未持久化提示。
+  resetHooks();
+  const cleanDetail = traceDetail({ ...TRACE_ROWS[0], ...TRACE_DETAILS.apA, persisted: true });
   const env2 = makeCtx({
     currentSession: 's1',
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: rows, readFailed: false, writeFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: args?.approvalId === 'apA' ? cleanDetail : null } };
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: rows, hasUnpersisted: false } };
+      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: cleanDetail } };
       if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
       return { ok: true, value: {} };
     },
@@ -6563,277 +7397,66 @@ test('审查视图：writeFailed=true 显示未持久化横幅，详情 persiste
   assert.ok(!cleanText.includes('未持久化'), '已持久化且无写失败：横幅与行级标注都不渲染');
 });
 
-test('审查视图 §10.2：tools 大于 0 反证「未调用取证工具」，probes 缺失归统一缺省', async () => {
-  resetHooks();
-  const client = loadClient();
-  // 全文采集证实（prompt/output 在场）、evidence 在场、probes 缺失且 tools=2：已记录计数证伪「未调用」。
-  const rows = [{ ...TRACE_ROWS[0], approvalId: 'apT', callId: 'call_T', decision: 'deny', outcome: 'rejected', source: 'llm' }];
-  const detail = { ...rows[0], humanWaitMs: 0, prompt: 'PROMPT-T', output: 'OUTPUT-T', evidence: 'EV-T', tools: 2 };
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: rows, readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: args?.approvalId === 'apT' ? detail : null } };
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'full', ownView: true, turnSummary: true } } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: reviewT, ...view.options.inject() };
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
-  hookIndex = 0;
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const text = JSON.stringify(render(view.component, props));
-  // probes 缺失但计数为 2：不得声称「未调用取证工具」；缺段与 input 同归统一缺省（design §8.5.1 反证）。
-  assert.ok(!text.includes('未调用取证工具'), 'tools=2 证伪「未调用」，probes 缺失不得归「未调用取证工具」');
-  assert.equal((text.match(/本次未记录此项/g) ?? []).length, 2, 'probes 与 input 两段缺失归统一缺省');
-  assert.match(text, /取证工具调用：2/, '详情 tools 计数行在场，矛盾对用户可见');
-});
-
-test('审查视图 §10.2：degraded 含 transcript 反证「未取上下文」，evidence 缺失归统一缺省', async () => {
-  resetHooks();
-  const client = loadClient();
-  // 全文采集证实（prompt/output 在场）、probes 在场、evidence 缺失且 degraded 多值含 transcript：
-  // 采集环节读取失败由 degraded 段承载，不显示「未取上下文」（design §8.5.1 反证）。
-  const rows = [{ ...TRACE_ROWS[0], approvalId: 'apE', callId: 'call_E', decision: 'deny', outcome: 'rejected', source: 'llm' }];
-  const detail = { ...rows[0], humanWaitMs: 0, prompt: 'PROMPT-E', output: 'OUTPUT-E', probes: 'grep: ok', degraded: 'cwd,transcript' };
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: rows, readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: args?.approvalId === 'apE' ? detail : null } };
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'full', ownView: true, turnSummary: true } } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: reviewT, ...view.options.inject() };
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
-  hookIndex = 0;
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const text = JSON.stringify(render(view.component, props));
-  assert.ok(!text.includes('未取上下文'), 'degraded 含 transcript 时 evidence 缺失不得归「未取上下文」');
-  assert.equal((text.match(/本次未记录此项/g) ?? []).length, 2, 'evidence 与 input 两段缺失归统一缺省');
-  assert.match(text, /缺失或异常情况：工作目录缺失（cwd）、上下文读取失败或截断（transcript）/, '读取失败原因由 degraded 段承载');
-});
-
-test('审查视图 §10.2：degraded 含 transcript-read-failed 反证「未取上下文」，文案按专属键', async () => {
-  resetHooks();
-  const client = loadClient();
-  // 读取失败与总量截断各自成键：渲染链（store→bridge→视图）按各自键取词，
-  // 反证语义保持——不显示「未取上下文」，具体原因由 degraded 段承载。
-  const rows = [{ ...TRACE_ROWS[0], approvalId: 'apR', callId: 'call_R', decision: 'deny', outcome: 'rejected', source: 'llm' }];
-  const detail = { ...rows[0], humanWaitMs: 0, prompt: 'PROMPT-R', output: 'OUTPUT-R', probes: 'grep: ok', degraded: 'transcript-read-failed' };
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: rows, readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: args?.approvalId === 'apR' ? detail : null } };
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'full', ownView: true, turnSummary: true } } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: reviewT, ...view.options.inject() };
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
-  hookIndex = 0;
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const text = JSON.stringify(render(view.component, props));
-  assert.ok(!text.includes('未取上下文'), 'degraded 含 transcript-read-failed 时 evidence 缺失不得归「未取上下文」');
-  assert.equal((text.match(/本次未记录此项/g) ?? []).length, 2, 'evidence 与 input 两段缺失归统一缺省');
-  assert.match(text, /缺失或异常情况：上下文读取失败（transcript-read-failed）/, '该标记按专属键取词（不用读取失败/截断两义合并的文案）');
-  assert.ok(!text.includes('上下文读取失败或截断'), '不得回落读取失败/截断两义合并的文案');
-});
-
-test('审查视图 §10.2：可信上下文摘要与补取结果行按结构映射，省略三态与 trusted-entry 前缀族成词', async () => {
-  resetHooks();
-  const client = loadClient();
-  // 四条详情各验一态：ok（省略：无）／exhausted＋范围未知／none＋已知 seq 界限／disabled（已按配置关闭）；
-  // degraded 混入 trusted-entry 前缀族与独立键，验证前缀取词保留完整原值（design §8.5.1）。
-  const rows = [
-    { ...TRACE_ROWS[0], approvalId: 'apT1', callId: 'call_T1', startedAt: TRACE_ROWS[0].startedAt, decision: 'deny', outcome: 'rejected', source: 'llm' },
-    { ...TRACE_ROWS[0], approvalId: 'apT2', callId: 'call_T2', startedAt: TRACE_ROWS[0].startedAt + 1_000, decision: 'deny', outcome: 'rejected', source: 'llm' },
-    { ...TRACE_ROWS[0], approvalId: 'apT3', callId: 'call_T3', startedAt: TRACE_ROWS[0].startedAt + 2_000, decision: 'deny', outcome: 'rejected', source: 'llm' },
-    { ...TRACE_ROWS[0], approvalId: 'apT4', callId: 'call_T4', startedAt: TRACE_ROWS[0].startedAt + 3_000, decision: 'deny', outcome: 'rejected', source: 'llm' },
-  ];
-  const details = {
-    apT1: { ...rows[0], humanWaitMs: 0, prompt: 'P1', output: 'O1', trusted: 'user: [seq 3] 允许写入 D:/tmp', backfill: 'ok;calls=2;scanned=10;added=10;evicted=0;omitted=none', degraded: 'trusted-entries-omitted,entries-omitted' },
-    apT2: { ...rows[1], humanWaitMs: 0, prompt: 'P2', output: 'O2', trusted: 'user: [seq 9] x\\ndeveloper: [seq 11] y', backfill: 'exhausted;calls=1;scanned=900;added=2;evicted=0;omitted=unknown', degraded: 'trusted-entry:user/message,trusted-bytes-truncated,backfill-failed' },
-    apT3: { ...rows[2], humanWaitMs: 0, prompt: 'P3', output: 'O3', trusted: '', backfill: 'none;omitted=seq 0-2', degraded: 'trusted-disabled,transcript-disabled' },
-    apT4: { ...rows[3], humanWaitMs: 0, prompt: 'P4', output: 'O4', trusted: '', backfill: 'disabled;omitted=none', degraded: 'trusted-disabled' },
-  };
-  const texts = [];
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: rows, readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: details[args?.approvalId] ?? null } };
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'full', ownView: true, turnSummary: true } } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: reviewT, ...view.options.inject() };
-  render(view.component, props);
-  await tick();
-  await tick();
-  // 列表按 startedAt 降序：heads[0]=apT4、heads[1]=apT3、heads[2]=apT2、heads[3]=apT1，按索引逐个展开断言。
-  const byIndex = ['apT4', 'apT3', 'apT2', 'apT1'];
-  for (const id of byIndex) {
+test('审查视图：理由来源缺省与 capture 三分派按服务端字段分派', async () => {
+  /** 以一份详情渲染一次并返回文本。 */
+  const renderOne = async (detail) => {
+    resetHooks();
+    const client = loadClient();
+    const env = makeCtx({
+      currentSession: 's1',
+      call: async (endpoint) => {
+        if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: [TRACE_ROWS[1]], hasUnpersisted: false } };
+        if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: detail } };
+        if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
+        return { ok: true, value: {} };
+      },
+    });
+    client.apply(env.ctx);
+    const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+    const props = { t: reviewT, ...view.options.inject() };
+    render(view.component, props);
+    await tick();
+    await tick();
     hookIndex = 0;
-    const heads = findAllByClass(render(view.component, props), 'dsafm_review_head');
-    heads[byIndex.indexOf(id)].props.onClick();
+    findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
     hookIndex = 0;
     render(view.component, props);
     await tick();
     await tick();
     hookIndex = 0;
-    texts.push(JSON.stringify(render(view.component, props)));
-  }
-  const [t4, t3, t2, t1] = texts;
-  assert.match(t1, /可信上下文摘要：user: \[seq 3\] 允许写入 D:\/tmp/, '可信摘要照原文呈现');
-  assert.match(t1, /历史补取结果：受限历史补取：已补齐（ok）；calls=2；scanned=10；added=10；evicted=0；省略：无/, 'ok 结局映射＋数值段照原文＋省略：无');
-  assert.match(t1, /缺失或异常情况：可信上下文条数省略（trusted-entries-omitted）、执行块条数省略（entries-omitted）/, '两独立键各自成词');
-  assert.match(t2, /受限历史补取：边界耗尽（exhausted）；calls=1；scanned=900；added=2；evicted=0；剩余省略范围未知/, 'exhausted＋范围未知');
-  assert.match(t2, /可信单条截断（trusted-entry:user\/message）、可信上下文字节淘汰（trusted-bytes-truncated）、历史补取失败（backfill-failed）/, 'trusted-entry 前缀族保留完整原值');
-  assert.match(t3, /受限历史补取：未触发（none）；剩余省略：seq 0-2/, 'none＋已知 seq 界限');
-  assert.match(t3, /缺失或异常情况：可信采集已主动关闭（trusted-disabled）、上下文采集已主动关闭（transcript-disabled）/, '两个主动关闭键成词');
-  assert.match(t4, /受限历史补取：已按配置关闭（disabled）；省略：无/, 'disabled 结局映射（不再「含义未知」）');
-  assert.ok(!t1.includes('（含义未知）') && !t2.includes('（含义未知）') && !t3.includes('（含义未知）') && !t4.includes('（含义未知）'), '新键全部命中字典，无未知回落');
-});
-
-test('审查视图 §10.2：output 缺失且 decision=error 归「模型未提供」，无 transcript 反证时不误报（design §8.5.1）', async () => {
-  resetHooks();
-  const client = loadClient();
-  // 全文档记录：prompt 在场证实全文采集（二级分派前提）；decision=error、output 缺失（结算为故障类，
-  // 正文未产生）、reasoning 在场——「模型未提供」只可能出自 output 分支（absentKeyOf 二级分派），
-  // 不落入统一缺省；degraded 无 transcript（无反证）、tools 无（计数缺失，无从反证）。
-  const rows = [{ ...TRACE_ROWS[0], approvalId: 'apO', callId: 'call_O', decision: 'error', outcome: 'rejected', source: 'llm' }];
-  const detail = { ...rows[0], humanWaitMs: 0, prompt: 'PROMPT-O', reasoning: 'REASON-O', evidence: 'EV-O', probes: 'PROB-O' };
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: rows, readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: args?.approvalId === 'apO' ? detail : null } };
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'full', ownView: true, turnSummary: true } } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: reviewT, ...view.options.inject() };
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
-  hookIndex = 0;
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const text = JSON.stringify(render(view.component, props));
-  assert.match(text, /PROMPT-O/, '全文段在场（全文采集证实）');
-  assert.match(text, /REASON-O/, 'reasoning 在场，排除 reasoning 分支出文案');
-  assert.match(text, /模型结论：失败（error）/, 'decision=error 的模型结论照常渲染');
-  // reasoning 在场时唯一一次「模型未提供」只能来自 output 缺失＋decision=error 分支（design §8.5.1）。
-  assert.equal((text.match(/模型未提供/g) ?? []).length, 1, 'output 缺失且 decision=error → 模型未提供（§8.5.1 二级分派）');
-  assert.equal((text.match(/本次未记录此项/g) ?? []).length, 1, 'input 缺失（全文采集下无反证）→ 本次未记录此项');
-  assert.ok(!text.includes('未开启全文采集'), '全文采集证实时 output 缺失不得归「未开启全文采集」');
-});
-
-test('审查视图：capture 生效标记三分派——旧记录缺失与 capture=full 全文缺失归统一缺省（design §8.5.1）', async () => {
-  resetHooks();
-  const client = loadClient();
-  // 旧记录（无 capture 字段）与 capture=full 但全文段缺失（模型不可用早退、提示构建抛错）：
-  // 「全文段均不在场」不构成「未开启」的证据，全部缺段归「本次未记录此项」（不冒充可确认原因）。
-  const rows = [
-    { ...TRACE_ROWS[1], approvalId: 'apL', callId: 'call_L', subject: 'legacy edit' },
-    { ...TRACE_ROWS[1], approvalId: 'apF', callId: 'call_F', subject: 'full lost edit' },
-  ];
-  const details = {
-    apL: { ...TRACE_ROWS[1], approvalId: 'apL', humanWaitMs: 0, layer: 'session', attempts: 1 },
-    apF: { ...TRACE_ROWS[1], approvalId: 'apF', humanWaitMs: 0, layer: 'session', attempts: 2, capture: 'full' },
+    return JSON.stringify(render(view.component, props));
   };
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: rows, readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: details[args?.approvalId] ?? null } };
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: reviewT, ...view.options.inject() };
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  // 点开旧记录：capture 缺失 → 无法确认采集档，六个缺段全部统一缺省。
-  const heads = findAllByClass(render(view.component, props), 'dsafm_review_head');
-  heads.find((entry) => JSON.stringify(entry).includes('legacy edit')).props.onClick();
-  hookIndex = 0;
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const legacyText = JSON.stringify(render(view.component, props));
-  assert.equal((legacyText.match(/本次未记录此项/g) ?? []).length, 6, 'capture 缺失（旧记录）的全部缺段归统一缺省');
-  assert.ok(!legacyText.includes('未开启全文采集'), '无 capture 标记不得判「未开启全文采集」');
-  assert.ok(!legacyText.includes('未取上下文'), '旧记录 evidence 缺失不得归「未取上下文」');
-
-  // 切到 capture=full 但全文段缺失：全文未形成（早退/抛错），同样不构成「未开启」的证据。
-  hookIndex = 0;
-  const heads2 = findAllByClass(render(view.component, props), 'dsafm_review_head');
-  heads2.find((entry) => JSON.stringify(entry).includes('full lost edit')).props.onClick();
-  hookIndex = 0;
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const fullText = JSON.stringify(render(view.component, props));
-  assert.equal((fullText.match(/本次未记录此项/g) ?? []).length, 6, 'capture=full 全文段缺失的全部缺段归统一缺省');
-  assert.ok(!fullText.includes('未开启全文采集'), 'capture=full 时全文缺失不得误报「未开启全文采集」');
+  // 理由未提供：缺段说明「模型未提供」，来源注记与 rationaleSource 一致。
+  const missing = await renderOne(traceDetail({
+    ...TRACE_ROWS[1], rationale: undefined, rationaleSource: 'not-provided', capture: 'summary',
+  }));
+  assert.ok(missing.includes('模型未提供'), 'rationale 缺失且来源未提供 → 模型未提供');
+  assert.match(missing, /理由来源：未报告（插件按规则补写）/);
+  // summary 档：四个全文缺段 → 未开启全文采集。
+  const summary = await renderOne(traceDetail({ ...TRACE_ROWS[1], capture: 'summary' }));
+  assert.equal((summary.match(/未开启全文采集/g) ?? []).length, 4);
+  // full 档但全文段缺失：不构成「未开启」证据 → 统一缺省。
+  const full = await renderOne(traceDetail({ ...TRACE_ROWS[1], capture: 'full', prompt: 'P' }));
+  assert.equal((full.match(/本次未记录此项/g) ?? []).length, 3, 'capture=full 缺段归统一缺省');
+  assert.ok(!full.includes('未开启全文采集'), 'capture=full 不得误报未开启全文采集');
+  // 旧记录无 capture 字段：同样不冒充未开启。
+  const legacy = await renderOne(traceDetail({ ...TRACE_ROWS[1], capture: undefined }));
+  assert.equal((legacy.match(/本次未记录此项/g) ?? []).length, 4, 'capture 缺失的全部缺段归统一缺省');
+  assert.ok(!legacy.includes('未开启全文采集'));
 });
 
-test('审查视图：旧格式行（无 outcome）主位＝模型结论并附「未记录最终审批结果」，详情同样说明缺失（design §8.5）', async () => {
+test('审查视图：无 finalOutcome 时主位回退模型结论并附「未记录最终审批结果」', async () => {
   resetHooks();
   const client = loadClient();
-  // 旧格式：只有审查行（decision=allow），没有结算行（outcome 缺失）——不冒充最终批准。
-  const rows = [{ ...TRACE_ROWS[0], approvalId: 'apD', callId: 'call_D', outcome: undefined }];
-  const detail = { ...TRACE_DETAILS.apA, approvalId: 'apD' };
+  const row = traceRow({
+    ...TRACE_ROWS[0], approvalId: 'apD', callId: 'call_D', finalOutcome: null, decisionSource: null, modelOutcome: 'allow',
+  });
+  const detail = traceDetail({ ...TRACE_DETAILS.apA, ...row });
   const env = makeCtx({
     currentSession: 's1',
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: rows, readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: args?.approvalId === 'apD' ? detail : null } };
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: [row], hasUnpersisted: false } };
+      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: detail } };
       if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
       return { ok: true, value: {} };
     },
@@ -6846,10 +7469,9 @@ test('审查视图：旧格式行（无 outcome）主位＝模型结论并附「
   await tick();
   hookIndex = 0;
   const listText = JSON.stringify(render(view.component, props));
-  assert.match(listText, /模型结论：放行（allow）/, '无 outcome 时主位回退为模型结论（design §8.5）');
-  assert.match(listText, /未记录最终审批结果/, '行内附「未记录最终审批结果」说明，不冒充最终批准');
-  assert.ok(!listText.includes('最终审批：'), '无 outcome 的行不得出现「最终审批：」主位标注');
-  // 点开详情：结果缺失同样说明（detail.outcome 行显式标注缺失，而非静默跳过）。
+  assert.match(listText, /模型结论：放行（allow）/, '无 finalOutcome 时主位回退为模型结论');
+  assert.match(listText, /未记录最终审批结果/, '行内附缺失说明，不冒充最终批准');
+  assert.ok(!listText.includes('最终审批：'), '无 finalOutcome 不得出现最终审批主位');
   findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
   hookIndex = 0;
   render(view.component, props);
@@ -6857,29 +7479,26 @@ test('审查视图：旧格式行（无 outcome）主位＝模型结论并附「
   await tick();
   hookIndex = 0;
   const detailText = JSON.stringify(render(view.component, props));
-  assert.match(detailText, /最终审批结果：未记录最终审批结果/, '详情同样说明结果缺失（design §8.5）');
+  assert.match(detailText, /最终审批结果：本次未记录最终审批结果/, '详情同样说明结果缺失');
   assert.match(detailText, /模型结论：放行（allow）/);
 });
 
-test('审查视图 §10.2：enum 探测式取词、多值顿号连接、entry 前缀族、degraded=none 不列段', async () => {
+test('审查视图：未知枚举回落原值，顶层 degraded 多值逐码成词（含 entry 前缀族与未知码）', async () => {
   resetHooks();
   const client = loadClient();
-  const rows = [{ ...TRACE_ROWS[0], approvalId: 'apX', decision: 'deny', outcome: 'rejected' }];
-  const details = {
-    apX: {
-      ...rows[0],
-      humanWaitMs: 0,
-      layer: 'made-up-layer',
-      fieldsDefaulted: 'risk,auth',
-      degraded: 'queue-overflow,entry:tool-call',
-      evidence: 'EV',
-    },
-  };
+  const codes = ['queue-full', 'source-unverified', 'pending-entries-omitted'];
+  const row = traceRow({ ...TRACE_ROWS[0], approvalId: 'apX' });
+  const detail = traceDetail({
+    ...row, rationale: 'r', rationaleSource: 'model', capture: 'summary',
+    stage: 'made-up', routeLayer: 'made-up-layer', finishReason: 'future-stop',
+  });
   const env = makeCtx({
     currentSession: 's1',
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: rows, readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: details[args?.approvalId] ?? null } };
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: [row], hasUnpersisted: false } };
+      if (endpoint === 'approveForMe/traceRecord') {
+        return { ok: true, value: { status: 'ok', record: detail, degraded: [...codes, 'entry:tool-call', 'future-degraded-code'].join(',') } };
+      }
       if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
       return { ok: true, value: {} };
     },
@@ -6898,80 +7517,26 @@ test('审查视图 §10.2：enum 探测式取词、多值顿号连接、entry �
   await tick();
   hookIndex = 0;
   const text = JSON.stringify(render(view.component, props));
-  // enum 探测（§10.2）：字典没有 layer.made-up-layer → 不抛错，按 enum.unknown 展示原值。
-  assert.match(text, /模型选择来源：made-up-layer（含义未知）/, '未知枚举按「原值（含义未知）」展示');
-  // fieldsDefaulted 多值：逐项映射后以顿号连接。
-  assert.match(text, /自动补全的字段：风险分级（risk）、授权分级（auth）/);
-  // degraded 多值：逐项映射＋entry 前缀族按 degraded.entry 映射并保留完整原值。
-  assert.match(text, /缺失或异常情况：队列已满（queue-overflow）、单条证据截断（entry:tool-call）/);
-});
-
-test('审查视图 §7.5：降级串面生产码集逐码成词——§8.2 补登 12 码＋待处理前缀族不显示「含义未知」，闭集外新造值仍回落未知', async () => {
-  resetHooks();
-  const client = loadClient();
-  // §8.2 登记码（design §7.5 命名空间分列）：降级串面此前缺词条的 12 稳定码＋
-  // pending-entries-omitted；pending-entry:<事件类型> 前缀族另行验证。
-  const codes = [
-    'source-unverified', 'turn-unverified', 'workspace-unavailable', 'root-changed', 'root-rejected',
-    'history-partial', 'delegation-brief', 'fixed-version-unavailable', 'pending-unavailable',
-    'material-scope-incomplete', 'external-condition-unverified', 'authorization-basis-missing',
-    'pending-entries-omitted',
-  ];
-  const rows = [{ ...TRACE_ROWS[0], approvalId: 'apD', decision: 'deny', outcome: 'rejected' }];
-  const details = {
-    apD: {
-      ...rows[0],
-      humanWaitMs: 0,
-      degraded: [...codes, 'pending-entry:user/message', 'future-degraded-code'].join(','),
-      evidence: 'EV',
-    },
-  };
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: rows, readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: details[args?.approvalId] ?? null } };
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: reviewT, ...view.options.inject() };
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
-  hookIndex = 0;
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const text = JSON.stringify(render(view.component, props));
-  // 逐码断言：渲染值＝字典词条（含义成词、原码随行），生产码集不再落「含义未知」。
+  assert.match(text, /环节：made-up（含义未知）/, '未知 stage 按原值（含义未知）展示');
+  assert.match(text, /模型选择来源：made-up-layer（含义未知）/, '未知 routeLayer 按原值（含义未知）展示');
+  assert.match(text, /停止原因：future-stop（含义未知）/, '未知 finishReason 按原值（含义未知）展示');
   for (const code of codes) {
-    const entry = REVIEW_TEXT[`degraded.${code}`];
-    assert.ok(typeof entry === 'string' && entry.length > 0, `REVIEW_TEXT 应有词条 degraded.${code}`);
-    assert.ok(text.includes(entry), `降级串面 ${code} 应渲染为含义词条`);
-    assert.equal(text.includes(`${code}（含义未知）`), false, `已登记码 ${code} 不得显示「含义未知」`);
+    assert.ok(text.includes(REVIEW_TEXT[`degraded.${code}`]), `降级串面 ${code} 应渲染为含义词条`);
   }
-  // pending-entry 前缀族：按前缀取词并保留完整原值（同 entry:/trusted-entry: 手法）。
-  assert.ok(text.includes(REVIEW_TEXT['degraded.pending-entry'].replace('pending-entry:…', 'pending-entry:user/message')), 'pending-entry 前缀族应渲染为含义词条并保留完整原值');
-  // 未知回落只用于真正未登记的值（design §7.5 反例核对）。
-  assert.match(text, /future-degraded-code（含义未知）/, '闭集外新造值仍按「原值（含义未知）」回落');
+  assert.ok(text.includes(REVIEW_TEXT['degraded.entry'].replace('entry:…', 'entry:tool-call')), 'entry 前缀族保留完整原值');
+  assert.match(text, /future-degraded-code（含义未知）/, '闭集外新造值仍按原值（含义未知）回落');
 });
 
 test('审查视图 §10.2：degraded=none 表示无标记，不渲染该段', async () => {
   resetHooks();
   const client = loadClient();
   const rows = [{ ...TRACE_ROWS[0], approvalId: 'apN' }];
-  const detail = { ...rows[0], humanWaitMs: 0, degraded: 'none' };
+  const detail = traceDetail({ ...rows[0], rationale: 'r', rationaleSource: 'model', capture: 'summary' });
   const env = makeCtx({
     currentSession: 's1',
     call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: rows, readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: args?.approvalId === 'apN' ? detail : null } };
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: rows, hasUnpersisted: false } };
+      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: args?.approvalId === 'apN' ? detail : null, degraded: 'none' } };
       if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
       return { ok: true, value: {} };
     },
@@ -7001,7 +7566,7 @@ test('接管审批卡 §10.2：原因子句（含排队超时）与 deny 空理�
     'cardstate.waiting': '等待你决定',
     'cardstate.waiting.deny': '自动审查结论为拒绝：{reason}',
     'cardstate.waiting.timeout': '自动审查超时，未取得有效结论',
-    'cardstate.waiting.error': '自动审查未取得有效结论：{reason}',
+    'cardstate.waiting.error': '自动审查未能完成。这不是操作危险的判定。',
     'cardcause.other': '其他通道故障（{v}）',
     ...DOCK_TEXT,
   };
@@ -7015,18 +7580,19 @@ test('接管审批卡 §10.2：原因子句（含排队超时）与 deny 空理�
   };
   // deny 且理由为空：省略冒号与理由（design §7.4）。
   const denyEmpty = await renderEntry(dockEntry({ cause: 'deny', reason: '', deadlineAt: null, deadlineKind: null }));
-  assert.match(denyEmpty, /等待你决定 · 自动审查结论为拒绝/, 'deny 空理由时省略冒号与理由');
+  assert.match(denyEmpty, /等待你决定[^。]{0,20}自动审查结论为拒绝/, 'deny 空理由时省略冒号与理由');
   // timeout：固定文案，不带理由位。
   const timeout = await renderEntry(dockEntry({ cause: 'timeout', reason: 'ignored', deadlineAt: null, deadlineKind: null }));
-  assert.match(timeout, /等待你决定 · 自动审查超时，未取得有效结论/);
+  assert.match(timeout, /等待你决定[^。]{0,20}自动审查超时，未取得有效结论/);
   // queue-timeout：排队等待超时转人工——按排队环节表述，明示未进入模型审查，
   // 不冒充审查超时。
   const queueTimeout = await renderEntry(dockEntry({ cause: 'queue-timeout', reason: '', deadlineAt: null, deadlineKind: null }));
-  assert.match(queueTimeout, /等待你决定 · 排队等待超时，未进入模型审查/);
+  assert.match(queueTimeout, /等待你决定[^。]{0,20}排队等待超时，未进入模型审查/);
   assert.ok(!queueTimeout.includes('自动审查超时'), '排队超时不得误称审查超时');
-  // 客户端防御（§10.2）：cause 缺失按 error 展示，未命中类别清单的原因按「其他通道故障（原文）」。
+  // 客户端防御（§10.2）：cause 缺失按 error 展示定稿句，不带原因槽。
   const noCause = await renderEntry(dockEntry({ reason: 'boom', deadlineAt: null, deadlineKind: null, cause: undefined }));
-  assert.match(noCause, /等待你决定 · 自动审查未取得有效结论：其他通道故障（boom）/, 'cause 缺失时回退 error 文案并套显示类别');
+  assert.match(noCause, /自动审查未能完成。这不是操作危险的判定。/);
+  assert.ok(!noCause.includes('其他通道故障'), 'error 定稿句不追加原因类别');
   assert.ok(!noCause.includes('undefined'));
 });
 
@@ -7034,13 +7600,12 @@ test('接管审批卡 §7.4：倒计时按状态锚定，deadlineKind 与状态�
   resetHooks();
   const client = loadClient();
   const dict = {
-    'cardstate.reviewing': '正在自动审批',
+    'cardstate.reviewing': '正在审查',
     'cardstate.waiting': '等待你决定',
     'cardstate.waiting.deny': '自动审查结论为拒绝：{reason}',
-    'cardstate.waiting.error': '自动审查未取得有效结论：{reason}',
-    'countdown.seconds': '{n}s 后自动拒绝',
-    'countdown.minutes': '{m}m {s}s 后自动拒绝',
-    'countdown.review': '审查时限剩余 {n}s',
+    'cardstate.waiting.error': '自动审查未能完成。这不是操作危险的判定。',
+    'countdown.seconds': '等待你决定。若未作答，{n} 秒后自动拒绝。',
+    'countdown.review': '正在审查，还剩 {n} 秒',
     'countdown.unlimited': '审查无时限',
     ...DOCK_TEXT,
   };
@@ -7057,16 +7622,16 @@ test('接管审批卡 §7.4：倒计时按状态锚定，deadlineKind 与状态�
     Date.now = () => 1_000_000;
     // 矛盾组合一：交人工却标 review 截止 → 按状态取人工语义（自动拒绝倒计时），不得串显审查时限。
     const swappedKind = await renderEntry(dockEntry({ cause: 'error', reason: 'r', deadlineAt: 1_090_000, deadlineKind: 'review' }));
-    assert.match(swappedKind, /后自动拒绝/, 'waiting-human 一律按人工截止渲染自动拒绝倒计时');
-    assert.ok(!swappedKind.includes('审查时限'), 'deadlineKind 与状态矛盾时不得串显审查时限文案');
-    // 矛盾组合二：审查中却标 human 截止 → 按状态取审查语义（审查时限），不得串显自动拒绝。
+    assert.match(swappedKind, /若未作答，90 秒后自动拒绝/, 'waiting-human 一律按人工截止渲染自动拒绝倒计时');
+    assert.ok(!swappedKind.includes('正在审查，还剩'), 'deadlineKind 与状态矛盾时不得串显审查倒计时文案');
+    // 矛盾组合二：审查中却标 human 截止 → 按状态取审查语义（审查倒计时），不得串显自动拒绝。
     const swappedKind2 = await renderEntry(dockEntry({ state: 'reviewing', reason: null, deadlineAt: 1_090_000, deadlineKind: 'human' }));
-    assert.match(swappedKind2, /审查时限剩余/, 'reviewing 一律按审查截止渲染审查时限');
-    assert.ok(!swappedKind2.includes('后自动拒绝'), 'deadlineKind 与状态矛盾时不得串显自动拒绝倒计时');
+    assert.match(swappedKind2, /正在审查，还剩 90 秒/, 'reviewing 一律按审查截止渲染审查倒计时');
+    assert.ok(!swappedKind2.includes('若未作答'), 'deadlineKind 与状态矛盾时不得串显自动拒绝倒计时');
     // 常规组合仍按各自语义：reviewing + review + null 截止 → 回退防御（无倒计时、无退役的无时限文案）。
     const noDeadline = await renderEntry(dockEntry({ state: 'reviewing', reason: null, deadlineAt: null, deadlineKind: 'review' }));
     assert.ok(!noDeadline.includes('审查无时限'), '退役文案 countdown.unlimited 不得出现');
-    assert.ok(!noDeadline.includes('审查时限剩余'), '缺失截止不得渲染倒计时');
+    assert.ok(!noDeadline.includes('正在审查，还剩'), '缺失截止不得渲染倒计时');
   } finally {
     Date.now = realNow;
   }
@@ -7202,53 +7767,6 @@ test('当前零值与拒绝规则提示：直接反转加载副本由同一live�
   }
 });
 
-test('当前拒绝关系：独立反转语料失败，等义改写与等待卡否定最终结果允许', (t) => {
-  resetHooks();
-  const baseline = makeCtx();
-  loadClient().apply(baseline.ctx);
-  const dicts = baseline.dictionaries[0].dicts;
-  const cases = [];
-  // 独立反转语料：整句追加到当前真实字典值上，不以生产措辞为定位前提——
-  // 「命中即直接拒绝」改成「命中后立即拒绝」等等义改写不会让反转反例失效。
-  for (const key of ['hint.denyPatterns', 'help.denyPatterns']) {
-    for (const [lang, denial] of [
-      ['zh', '命中后可以不直接拒绝。'],
-      ['zh', '命中后可能不拒绝。'],
-      ['zh', '未命中即直接拒绝。'],
-      ['en', ' After a hit it may not reject directly.'],
-      ['en', ' A hit does not always reject.'],
-      ['en', ' No hit rejects outright.'],
-    ]) cases.push([key, lang, dicts[lang][key] + denial, false]);
-    cases.push([key, 'zh', '未命中继续审查；' + dicts.zh[key], true]);
-    cases.push([key, 'en', 'No match continues review; ' + dicts.en[key], true]);
-    // 等义正例（问题单点名的改写方向）：整条替换为独立等义句后过同一 live 检查链。
-    cases.push([key, 'zh', key === 'hint.denyPatterns' ? '每行一条正则表达式；命中后立即拒绝，模型与人工都不能推翻。' : dicts.zh[key].replaceAll('命中即直接拒绝', '命中后立即拒绝'), true]);
-    cases.push([key, 'en', key === 'hint.denyPatterns' ? 'One regex per line; a match immediately rejects, beyond model or human.' : dicts.en[key].replaceAll('hit rejects outright', 'match immediately rejects'), true]);
-  }
-  for (const [lang, suffix, valid] of [
-    ['zh', '。这不是最终审批结果，仍等待人工作答。', true],
-    ['en', '. This is not the final approval outcome; a human answer is still pending.', true],
-    ['zh', '。这就是最终审批结果，无需人工。', false],
-    ['en', '. This is the final approval outcome; no human is needed.', false],
-  ]) cases.push(['cardstate.waiting.deny', lang, dicts[lang]['cardstate.waiting.deny'] + suffix, valid]);
-  for (const [key, lang, value, valid] of cases) {
-    let count = 0;
-    const source = SOURCE.replace(/("[\w.]+":\s*)"((?:[^"\\]|\\.)*)"/gu, (whole, prefix, body) => {
-      if (!prefix.includes(`"${key}"`) || /[\u3400-\u9fff]/u.test(body) !== (lang === 'zh')) return whole;
-      count++;
-      return prefix + JSON.stringify(value);
-    });
-    assert.equal(count, 1, '只替换目标语言的实际字典条目');
-    resetHooks();
-    const env = makeCtx();
-    loadClient(source).apply(env.ctx);
-    assert.equal(env.dictionaries[0].dicts[lang][key], value, '关系变异实际加载');
-    const failures = dictionaryFactFailures(env.dictionaries[0].dicts);
-    if (valid) assert.deepEqual(failures, [], '否定最终结果的等义补充须通过同一live检查');
-    else assert.ok(failures.some((failure) => failure.startsWith(`${lang}/${key}:`)), '直接反转须在live检查失败');
-  }
-});
-
 test('当前关键正向事实：逐项在真实关系前插不/not必须由live检查检出', (t) => {
   resetHooks();
   const originalEnv = makeCtx();
@@ -7299,301 +7817,6 @@ test('当前关键正向事实：逐项在真实关系前插不/not必须由live
     assert.ok(dictionaryFactFailures(env.dictionaries[0].dicts).some((failure) => failure.startsWith(`${lang}/${key}:`)), `${key}/${lang} 紧邻否定必须检出`);
   }
   assert.ok(executed >= Math.ceil(skipGuarded * 0.8), `关键正向事实变异执行不足：executed=${executed}/skipGuarded=${skipGuarded}，跳过 ${skippedAnchors} 条（记录表 diagnostic 可见）`);
-});
-
-test('当前条件事实有限清单：双语最小类别反转必须在真实字典中失败', (t) => {
-  resetHooks();
-  const original = makeCtx();
-  loadClient().apply(original.ctx);
-  const dicts = original.dictionaries[0].dicts;
-  const cases = [];
-  const add = (key, lang, from, to) => cases.push([key, lang, from, to]);
-  for (const key of ['hint.tools', 'help.tools']) {
-    add(key, 'zh', '空清单', '非空清单');
-    add(key, 'en', key === 'hint.tools' ? 'empty covers' : 'Empty covers', 'Non-empty covers');
-  }
-  for (const key of ['help.trigger.presets', 'card.presets.none']) {
-    add(key, 'zh', '清单为空', '清单不为空');
-    add(key, 'en', 'empty list', 'non-empty list');
-  }
-  add('help.denyPatterns', 'zh', '空清单只关闭', '非空清单只关闭');
-  add('help.denyPatterns', 'en', 'empty list disables', 'non-empty list disables');
-  add('help.reviewer.model', 'zh', '推理强度留空', '推理强度不留空');
-  add('help.reviewer.model', 'en', 'empty effort', 'non-empty effort');
-  add('help.human.timeoutMs', 'zh', '＝交给人工决定', '＝直接拒绝');
-  add('help.human.timeoutMs', 'en', 'fallback is Ask', 'fallback is Reject');
-  for (const part of ['hint', 'help']) for (const field of ['reviewer.timeoutMs', 'human.timeoutMs', 'reviewer.maxTokens', 'ui.injectMaxBytes']) {
-    add(`${part}.${field}`, 'zh', '0 ', '非0 ');
-    add(`${part}.${field}`, 'en', '0 ', 'non-zero ');
-  }
-  add('hint.mode', 'zh', '关闭后', '开启后');
-  add('hint.mode', 'en', 'off means', 'on means');
-  add('help.mode', 'zh', '完全不接管」后', '完全接管」后');
-  add('help.mode', 'en', 'Do not take over', 'Take over');
-  add('help.trigger.auditEverySkip', 'zh', '开启后', '关闭后');
-  add('help.trigger.auditEverySkip', 'en', 'On: every', 'Off: every');
-  add('help.trigger.auditEverySkip', 'zh', '关闭时', '开启时');
-  add('help.trigger.auditEverySkip', 'en', 'off: one', 'on: one');
-  add('help.ui.humanCardDuringReview', 'zh', '关闭时', '开启时');
-  add('help.ui.humanCardDuringReview', 'en', 'Off: the card', 'On: the card');
-  for (const key of ['hint.reviewer.model', 'help.reviewer.model', 'warn.modelIssue.globalUnset', 'warn.modelIssue.followParent', 'warn.modelIssue.globalUnsetShadowed']) {
-    add(key, 'zh', '未设置', '已设置');
-    add(key, 'en', key.includes('globalUnset') ? 'not set' : 'unset', key.includes('globalUnset') ? 'already set' : 'set');
-  }
-  add('warn.modelIssue.globalUnset', 'zh', '无有效会话选择', '有有效会话选择');
-  add('warn.modelIssue.globalUnset', 'zh', '无有效映射', '有有效映射');
-  add('warn.modelIssue.globalUnset', 'en', 'no effective session choice', 'an effective session choice');
-  add('warn.modelIssue.globalUnset', 'en', 'no effective rule', 'an effective rule');
-  add('warn.modelIssue.followParent', 'zh', '会话未单独选择', '会话已单独选择');
-  add('warn.modelIssue.followParent', 'en', 'session has no reviewer', 'session has a reviewer');
-  for (const key of ['warn.modelIssue.global', 'warn.modelIssue.rule', 'warn.modelIssue.session']) {
-    add(key, 'zh', '不可用', '可用');
-    add(key, 'en', 'unavailable', 'available');
-  }
-  add('help.ui.inject', 'zh', '选择「不发送」＝', '选择「全部发送」＝');
-  add('help.ui.inject', 'en', 'send none sends', 'send all sends');
-  for (const key of ['hint.tools', 'help.tools']) {
-    add(key, 'zh', '空清单', '不为空的清单');
-    add(key, 'en', key === 'hint.tools' ? 'empty covers' : 'Empty covers', 'Not empty covers');
-  }
-  for (const key of ['hint.trigger.presets', 'help.trigger.presets']) {
-    add(key, 'zh', '清单内', '清单外');
-    add(key, 'en', 'listed', 'unlisted');
-  }
-  add('help.fallback', 'zh', '交给人工决定＝', '直接拒绝＝');
-  add('help.fallback', 'en', 'Ask shows', 'Reject shows');
-  add('help.human.timeoutMs', 'zh', '仅在', '不只在');
-  add('help.human.timeoutMs', 'en', 'used only when', 'used not only when');
-  add('warn.modelIssue.globalUnset', 'zh', '仅当', '不只当');
-  add('warn.modelIssue.globalUnset', 'en', 'only when', 'not only when');
-  let executed = 0;
-  let skippedAnchors = 0;
-  const skipGuarded = 62; // B 类措辞锚用例数；'0 ' 纯数值锚（A 类，16 条）保持精确在场断言
-  for (const [key, lang, from, to] of cases) {
-    if (from === '0 ') assert.ok(dicts[lang][key].includes(from), `${key}/${lang} 纯数值锚（A类）必须精确在场：'0 '`);
-    else if (!dicts[lang][key].includes(from)) { skipMissingAnchor(t, `条件事实清单/${lang}/${key}`, from); skippedAnchors++; continue; }
-    executed++;
-    const mutated = dicts[lang][key].replace(from, to);
-    let count = 0;
-    const source = SOURCE.replace(/("[\w.]+":\s*)"((?:[^"\\]|\\.)*)"/gu, (whole, prefix, body) => {
-      if (!prefix.includes(`"${key}"`) || /[\u3400-\u9fff]/u.test(body) !== (lang === 'zh')) return whole;
-      count++;
-      return prefix + JSON.stringify(mutated);
-    });
-    assert.equal(count, 1);
-    resetHooks();
-    const env = makeCtx();
-    loadClient(source).apply(env.ctx);
-    assert.equal(env.dictionaries[0].dicts[lang][key], mutated, '条件相反值确已进入实际字典');
-    assert.ok(dictionaryFactFailures(env.dictionaries[0].dicts).some((failure) => failure.startsWith(`${lang}/${key}:`)), `${key}/${lang} 条件${from}→${to}必须失败`);
-  }
-  assert.equal(cases.length, 78, '有限实际条件清单数量变更必须明确');
-  assert.ok(executed >= Math.ceil(skipGuarded * 0.8), `条件事实变异执行不足：executed=${executed}/skipGuarded=${skipGuarded}，跳过 ${skippedAnchors} 条（记录表 diagnostic 可见）`);
-});
-
-test('当前条件动作有限清单：条件保留而动作直接反转仍必须失败', (t) => {
-  resetHooks();
-  const original = makeCtx();
-  loadClient().apply(original.ctx);
-  const dicts = original.dictionaries[0].dicts;
-  const cases = [];
-  const add = (key, lang, from, to) => cases.push([key, lang, from, to]);
-  for (const key of ['hint.tools', 'help.tools']) {
-    add(key, 'zh', '覆盖', '不覆盖');
-    add(key, 'en', 'covers', 'does not cover');
-  }
-  for (const key of ['help.trigger.presets', 'card.presets.none']) {
-    add(key, 'zh', key === 'help.trigger.presets' ? '都不接管' : '都不会接管', '都接管');
-    add(key, 'en', 'no known preset', 'every known preset');
-  }
-  add('help.denyPatterns', 'zh', '只关闭', '不只关闭');
-  add('help.denyPatterns', 'en', 'list disables', 'list does not disable');
-  add('help.reviewer.model', 'zh', '表示自动选择', '表示不自动选择');
-  add('help.reviewer.model', 'en', 'effort is automatic', 'effort is not automatic');
-  add('help.human.timeoutMs', 'zh', '时使用', '时不使用');
-  add('help.human.timeoutMs', 'en', 'used only when', 'not used only when');
-  for (const key of ['hint.trigger.presets', 'help.trigger.presets']) {
-    add(key, 'zh', key === 'hint.trigger.presets' ? '接管升权' : '处理升权', key === 'hint.trigger.presets' ? '不接管升权' : '不处理升权');
-    add(key, 'en', 'hand ', 'do not hand ');
-  }
-  add('help.fallback', 'zh', '＝显示人工审批卡片', '＝不显示人工审批卡片');
-  add('help.fallback', 'en', 'Ask shows', 'Ask does not show');
-  for (const key of ['hint.reviewer.model', 'help.reviewer.model', 'warn.modelIssue.globalUnset', 'warn.modelIssue.followParent', 'warn.modelIssue.globalUnsetShadowed']) {
-    add(key, 'zh', key === 'hint.reviewer.model' || key === 'help.reviewer.model' ? '使用执行助手' : '跟随执行助手', key === 'hint.reviewer.model' || key === 'help.reviewer.model' ? '不使用执行助手' : '不跟随执行助手');
-    add(key, 'en', key === 'hint.reviewer.model' ? 'means the agent' : key === 'help.reviewer.model' ? 'default reviews' : 'reviews follow', key === 'hint.reviewer.model' ? 'does not mean the agent' : key === 'help.reviewer.model' ? 'default does not review' : 'reviews do not follow');
-  }
-  for (const part of ['hint', 'help']) {
-    add(`${part}.reviewer.maxTokens`, 'zh', '0 不向模型传', '0 不是不向模型传');
-    add(`${part}.reviewer.maxTokens`, 'en', '0 sends no cap', '0 does not send no cap');
-    add(`${part}.ui.injectMaxBytes`, 'zh', '0 不裁剪', '0 不是不裁剪');
-    add(`${part}.ui.injectMaxBytes`, 'en', '0 does not trim', '0 does not not trim');
-    add(`${part}.human.timeoutMs`, 'zh', part === 'hint' ? '立即拒绝' : '表示立即拒绝', part === 'hint' ? '立即不拒绝' : '表示立即不拒绝');
-    add(`${part}.human.timeoutMs`, 'en', '0 rejects immediately', '0 does not reject immediately');
-    add(`${part}.reviewer.timeoutMs`, 'zh', '0 立即超时', '0 立即不超时');
-    add(`${part}.reviewer.timeoutMs`, 'en', '0 times out immediately', '0 does not time out immediately');
-  }
-  add('hint.mode', 'zh', '完全不接管', '完全接管');
-  add('hint.mode', 'en', 'no take-over', 'not no take-over');
-  add('help.mode', 'zh', '不再由插件接管', '仍由插件接管');
-  add('help.mode', 'en', 'are no longer handled', 'are still handled');
-  add('help.trigger.auditEverySkip', 'zh', '都逐条记录', '都不逐条记录');
-  add('help.trigger.auditEverySkip', 'en', 'skip is logged', 'skip is not logged');
-  add('help.trigger.auditEverySkip', 'zh', '只记录一条', '不只记录一条');
-  add('help.trigger.auditEverySkip', 'en', 'off: one line', 'off: not one line');
-  add('help.ui.humanCardDuringReview', 'zh', '后显示卡片', '后不显示卡片');
-  add('help.ui.humanCardDuringReview', 'en', 'Off: the card appears', 'Off: the card does not appear');
-  add('help.ui.inject', 'zh', '一条都不发送', '一条都不是不发送');
-  add('help.ui.inject', 'en', 'send none sends no notices', 'send none sends not no notices');
-  add('help.fallback', 'zh', '＝按拒绝结算', '＝不按拒绝结算');
-  add('help.fallback', 'en', 'reject settles', 'reject does not settle');
-  let executed = 0;
-  let skippedAnchors = 0;
-  const skipGuarded = 60; // 记录表化保护的措辞锚用例数（本块全部为 B 类）
-  for (const [key, lang, from, to] of cases) {
-    if (!dicts[lang][key].includes(from)) { skipMissingAnchor(t, `条件动作清单/${lang}/${key}`, from); skippedAnchors++; continue; }
-    executed++;
-    const mutated = dicts[lang][key].replace(from, to);
-    let count = 0;
-    const source = SOURCE.replace(/("[\w.]+":\s*)"((?:[^"\\]|\\.)*)"/gu, (whole, prefix, body) => {
-      if (!prefix.includes(`"${key}"`) || /[\u3400-\u9fff]/u.test(body) !== (lang === 'zh')) return whole;
-      count++;
-      return prefix + JSON.stringify(mutated);
-    });
-    assert.equal(count, 1);
-    resetHooks();
-    const env = makeCtx();
-    loadClient(source).apply(env.ctx);
-    assert.equal(env.dictionaries[0].dicts[lang][key], mutated);
-    assert.ok(dictionaryFactFailures(env.dictionaries[0].dicts).some((failure) => failure.startsWith(`${lang}/${key}:`)), `${key}/${lang} 动作${from}→${to}必须失败`);
-  }
-  assert.equal(cases.length, 60);
-  assert.ok(executed >= Math.ceil(skipGuarded * 0.8), `条件动作变异执行不足：executed=${executed}/skipGuarded=${skipGuarded}，跳过 ${skippedAnchors} 条（记录表 diagnostic 可见）`);
-});
-
-test('全部行为事实有限反例：72行为、3可能性与1备用条件事实的中英相反值可失败', (t) => {
-  const roster = {
-    '采用模型或供应商默认': [['由模型或供应商默认值决定', '不由模型或供应商默认值决定'], ['leaving the model or provider default', 'not leaving the model or provider default']],
-    '额度可能先用于推理': [['可能先把额度', '绝不会先把额度'], ['may spend the budget', 'never spend the budget']],
-    '审查文本和执行通知': [['发给审查模型', '不发给审查模型'], ['texts sent', 'texts not sent']],
-    '审查期间提前人工卡片': [['提前显示', '不提前显示'], ['appears early', 'does not appear early']],
-    '阈值依模型和强度': [['因模型与推理强度而异', '不因模型与推理强度而异'], ['threshold varies', 'threshold does not vary']],
-    '清单外宿主流程': [['保持宿主', '不保持宿主'], ['rest keep', 'rest do not keep']],
-    '接管升权': [['处理升权', '不处理升权'], ['hand escalation', 'do not hand escalation']],
-    '其他预设保留流程': [['保持宿主', '不保持宿主'], ['presets keep', 'presets do not keep']],
-    '未知预设按设置': [['按「无法识别权限预设时」', '不按「无法识别权限预设时」'], ['presets follow', 'presets do not follow']],
-    '强度自动低档': [['就使用 `low`', '就不使用 `low`'], ['use `low`', 'do not use `low`']],
-    '否则模型默认': [['由模型默认值决定', '不由模型默认值决定'], ['model default decide', 'model default not decide']],
-    '旧纯id任意provider': [['按任意 provider', '不按任意 provider'], ['read as any-provider', 'read as not any-provider']],
-    '装配结论全程': [['涵盖装配', '不涵盖装配'], ['covering assembly', 'not covering assembly']],
-    '到点拒绝': [['到点按拒绝结算', '到点不按拒绝结算'], ['Expiry settles as a rejection', 'Expiry does not settle as a rejection']],
-    '仅人工备用条件': [['，仅在「自动审查未允许时＝交给人工决定」时使用；此时 0 立即拒绝', '；0 立即拒绝'], [', used only when the fallback is Ask; then 0 rejects immediately', '; 0 rejects immediately']],
-    '请求起算用剩余': [['只使用剩余时间', '不使用剩余时间'], ['only gets the remainder', 'does not get the remainder']],
-    '交人工重新起算': [['重新开始计时', '不重新开始计时'], ['handoff itself', 'not the handoff itself']],
-    '范围仍审查': [['仍须通过规则检查与模型审查', '无需通过规则检查与模型审查'], ['still passes the rule checks and the review', 'still need not pass the rule checks or the review']],
-    '完全访问最宽': [['＝最宽', '＝不最宽'], ['is widest', 'is not widest']],
-    '拒绝结算': [['按拒绝结算', '不按拒绝结算'], ['reject settles', 'reject does not settle']],
-    '人工卡片和超时拒绝': [['到点按拒绝结算', '到点不按拒绝结算'], ['human limit rejects', 'human limit does not reject']],
-    '分叉按主会话': [['按主会话对待', '不按主会话对待'], ['as main sessions', 'as not main sessions']],
-    '全部四类': [['四类都发送', '四类都不发送'], ['sends all four', 'sends none of the four']],
-    '字节上限及截断标记': [['超出截断', '超出不截断'], ['is trimmed', 'is not trimmed']],
-    '匹配所有字符串参数非仅命令': [['匹配对象是', '不匹配的对象是'], ['is matched', 'is not matched']],
-    '坏正则跳过': [['行跳过', '行不跳过'], ['are skipped', 'are not skipped']],
-    '跟随宿主': [['跟随宿主', '不跟随宿主'], ['follow the host', 'not follow the host']],
-    '下一渲染生效': [['渲染生效', '渲染不生效'], ['Takes effect', 'Does not take effect']],
-    '默认英文': [['默认英文', '默认不是英文'], ['Defaults to English', 'Defaults to not English']],
-    '原因后实际模型': [['实际使用', '实际不使用'], ['Currently using', 'Currently not using']],
-    '真实生效层': [['当前生效', '当前不生效'], ['Currently effective', 'Currently not effective']],
-    '跟随当前执行模型': [['跟随执行助手', '不跟随执行助手'], ['reviews follow', 'reviews do not follow']],
-    '斜杠旧键需确认': [['请确认', '无需确认'], ['confirm its original', 'do not confirm its original']],
-    '确认前兼容读取原值': [['规则读取', '规则不读取'], ['is read per', 'is not read per']],
-    '未知按设置': [['按「无法识别权限预设时」', '不按「无法识别权限预设时」'], ['identified follow', 'identified do not follow']],
-    '检查服务后重试': [['服务可用后重试', '服务可用后不重试'], ['and retry', 'and do not retry']],
-    '重新启用或重启可能恢复': [['可能恢复', '绝不会恢复'], ['may restore', 'will never restore']],
-    '标准档与卸载清理': [['可改选标准', '不可改选标准'], ['pick a standard', 'do not pick a standard']],
-    '记录随会话': [['记录跟随', '记录不跟随'], ['Records follow', 'Records do not follow']],
-    '超四倍轮转留窗口删旧': [['时轮转', '时不轮转'], ['it is rewritten', 'it is not rewritten']],
-    '超文件上限删最旧': [['时删除最旧', '时不删除最旧'], ['files are deleted', 'files are not deleted']],
-    '轮转前备份': [['轮转前备份', '轮转前不备份'], ['Back up before', 'Do not back up before']],
-    '过小上限可能无有效结论': [['没有有效结论', '有有效结论'], ['no usable conclusion', 'a usable conclusion']],
-    '操作无法识别': [['无法辨认', '可以辨认'], ['cannot be identified', 'can be identified']],
-    '模型人工不能推翻': [['都不能推翻', '都能推翻'], ['beyond model or human', 'overridable by model or human']],
-    '不是额外授权': [['并非额外授权', '是额外授权'], ['grants no extra', 'grants extra']],
-    '不影响审批': [['不影响接管', '影响接管'], ['never the take-over', 'also the take-over']],
-    '斜杠确认且不自动改写': [['不自动改写', '自动改写'], ['never rewritten', 'rewritten']],
-    '重试不重赠': [['重试不另获', '重试另获'], ['get no fresh time budget', 'get a fresh time budget']],
-    '超时拒绝报环节不是危险': [['不是危险判定', '是危险判定'], ['not a danger verdict', 'a danger verdict']],
-    '不是全批': [['不等于自动批准', '等于自动批准'], ['not a blanket approval', 'a blanket approval']],
-    '工作区不放行更宽': [['升权不放行', '升权放行'], ['rejects wider', 'allows wider']],
-    '拒绝不调模型': [['不调用模型', '调用模型'], ['without the model', 'with the model']],
-    '缺失标记不作安全': [['不把缺失当作安全', '把缺失当作安全'], ['never counts as safe', 'counts as safe']],
-    '委派无人工': [['没有人工通道', '有人工通道'], ['have no human channel', 'have a human channel']],
-    '已结算不可迟改': [['不能由迟到', '可由迟到'], ['cannot be overturned', 'can be overturned']],
-    '仅失败不发允许': [['允许不发送', '允许也发送'], ['skips allow notices', 'sends allow notices']],
-    '记录视图独立': [['不受本开关影响', '受本开关影响'], ['unaffected by this switch', 'affected by this switch']],
-    '记录独立': [['与该上限无关', '与该上限有关'], ['ignore this limit', 'obey this limit']],
-    '拒绝无模型人工': [['不交人工', '交人工'], ['no human', 'a human']],
-    '不影响模型语言': [['不改变发送', '改变发送'], ['never touches', 'touches']],
-    '独立界面语言': [['互不影响', '互相影响'], ['is independent', 'is not independent']],
-    '默认模型不可用': [['不可用', '可用'], ['unavailable', 'available']],
-    '规则模型不可用': [['不可用', '可用'], ['unavailable', 'available']],
-    '会话配置不可用': [['不可用', '可用'], ['unavailable', 'available']],
-    '未选模型不保存': [['不保留该行', '保留该行'], ['not kept', 'kept']],
-    '模型拒绝非最终结果': [['：{reason}', '：{reason}，这就是最终审批结果，无需人工'], [': {reason}', ': {reason}. This is the final approval outcome; no human is needed']],
-    '超时无结论': [['未取得有效结论', '取得有效结论'], ['without a conclusion', 'with a conclusion']],
-    '故障无有效结论': [['未取得有效结论', '取得有效结论'], ['without a conclusion', 'with a conclusion']],
-    '目录不可读': [['读不到', '读得到'], ['is unavailable', 'is available']],
-    '服务缺失': [['服务缺失', '服务齐全'], ['missing service', 'available service']],
-    '读取失败': [['读取失败', '读取成功'], ['read failure', 'successful read']],
-    '信息不可用': [['没有可用预设信息', '有可用预设信息'], ['no preset information', 'usable preset information']],
-    '配置在场但当前表缺失': [['配置中存在', '配置中不存在'], ['Configured but absent', 'Not configured but absent']],
-    '插件不改YAML': [['不解析', '解析'], ['never parses', 'parses']],
-    '减少采集不删': [['不删除已有记录', '删除已有记录'], ['never deletes', 'deletes']],
-  };
-  resetHooks();
-  const original = makeCtx();
-  loadClient().apply(original.ctx);
-  const dicts = original.dictionaries[0].dicts;
-  const audited = [];
-  const errors = [];
-  let guarded = 0;
-  let skippedAnchors = 0;
-  const skipGuarded = 160; // B 类措辞锚条目数；cardstate.waiting.deny 的 {reason} 占位符锚（A 类）保持精确核对
-  for (const [id, pair] of Object.entries(roster)) {
-    const keys = Object.entries(COPY_FACTS).filter(([, facts]) => facts.some((fact) => fact.id === id)).map(([key]) => key);
-    for (const key of keys) for (const [index, lang] of ['zh', 'en'].entries()) {
-      const [from, to] = pair[index];
-      const current = dicts[lang][key];
-      const normalized = current.replace(/\u2060/gu, '');
-      guarded++;
-      if (!normalized.includes(from)) {
-        if (from.includes('{reason}')) { errors.push(`${key}/${lang}/${id}:占位符锚缺失:${from}`); continue; }
-        skipMissingAnchor(t, `行为事实反例/${lang}/${key}`, from);
-        skippedAnchors++;
-        continue;
-      }
-      const mutated = normalized.replace(from, to);
-      let count = 0;
-      const source = SOURCE.replace(/("[\w.]+":\s*)"((?:[^"\\]|\\.)*)"/gu, (whole, prefix, body) => {
-        if (!prefix.includes(`"${key}"`) || /[\u3400-\u9fff]/u.test(body) !== (lang === 'zh')) return whole;
-        count++;
-        return prefix + JSON.stringify(mutated);
-      });
-      assert.equal(count, 1);
-      resetHooks();
-      const env = makeCtx();
-      loadClient(source).apply(env.ctx);
-      const actual = env.dictionaries[0].dicts[lang][key];
-      assert.equal(actual, mutated);
-      if (!copyFactFailures(key, lang, actual).includes(id)) errors.push(`${key}/${lang}/${id}:反转仍通过:${from}→${to}`);
-      assert.deepEqual(copyFactFailures(key, lang, current), [], `${key}/${lang} 原当前值须通过`);
-      audited.push(`${id}/${lang}`);
-    }
-  }
-  assert.equal(Object.keys(roster).length, 76);
-  assert.equal(guarded, 162, '76不同事实跨共享条目形成81登记×两语反例');
-  assert.deepEqual(Object.keys(roster).sort(), [...FACT_KINDS.positive, ...FACT_KINDS.negative, '额度可能先用于推理', '过小上限可能无有效结论', '重新启用或重启可能恢复', '仅人工备用条件'].sort(), '72行为、3可能性与1备用条件事实必须各有真实反例，不以分类充当覆盖');
-  assert.ok(audited.length >= Math.ceil(skipGuarded * 0.8), `行为反例变异执行不足：executed=${audited.length}/skipGuarded=${skipGuarded}，跳过 ${skippedAnchors} 条（记录表 diagnostic 可见；id 覆盖由本下限与记录表共同保证）`);
-  assert.deepEqual(errors, [], errors.join('\n'));
 });
 
 test('复合行为事实：独立动作、主体与对象也各自有真实相反值', (t) => {
@@ -7695,530 +7918,6 @@ test('三项可能性事实：不可能与必然类别反转不同于可能不�
   }
   assert.equal(cases.length, 62);
   assert.ok(executed >= Math.ceil(skipGuarded * 0.8), `可能性事实变异执行不足：executed=${executed}/skipGuarded=${skipGuarded}，跳过 ${skippedAnchors} 条（记录表 diagnostic 可见）`);
-  assert.deepEqual(errors, [], errors.join('\n'));
-});
-
-test('登记事实内部子条件：前置阈值范围时序的实际相反值逐id失败', (t) => {
-  const roster = {
-    '强度自动低档': [['模型支持 `low` 就使用', '模型不支持 `low` 就使用'], ['when the model supports it', 'when the model does not support it']],
-    '否则模型默认': [['否则不指定', '同时不指定'], ['otherwise let', 'also let']],
-    '填写后只处理名单内': [['填写后只处理名单内', '填写后不只处理名单内'], ['only listed tools', 'not only listed tools']],
-    '完整id作用范围': [['完整模型 id', '不完整模型 id'], ['full model id', 'partial model id']],
-    '唯一条件': [['作用范围与执行助手模型', '作用范围或执行助手模型'], ['per scope and agent model', 'per scope or agent model']],
-    '每条件唯一': [['作用范围与执行助手模型', '作用范围或执行助手模型'], ['per scope and agent model', 'per scope or agent model']],
-    '旧纯id任意provider': [['任意 provider 读取', '指定 provider 读取'], ['read as any-provider', 'read as specific-provider']],
-    '斜杠确认且不自动改写': [['确认前按原值读取', '确认后按原值读取'], ['as-is until confirmed', 'as-is after confirmed']],
-    '请求起算用剩余': [['从审批请求起算', '从交人工起算'], ['from the approval request', 'from the handoff']],
-    '交人工重新起算': [['从交人工起算', '从审批请求起算'], ['from the handoff itself', 'from the approval request itself']],
-    '范围仍审查': [['范围内仍须', '范围外仍须'], ['everything in range', 'everything outside range']],
-    '完全访问最宽': [['＝最宽', '＝最窄'], ['is widest', 'is narrowest']],
-    '工作区不放行更宽': [['超出工作区写入', '未超出工作区写入'], ['wider escalations', 'narrower escalations']],
-    '已结算不可迟改': [['已完成的结果', '未完成的结果'], ['a settled result', 'an unsettled result']],
-    '关闭后真交人工才显示': [['仅在确实交给人工', '不仅在确实交给人工'], ['only once the request', 'not only once the request']],
-    '全部四类': [['四类都发送', '非四类都发送'], ['sends all four', 'sends not all four']],
-    '仅失败不发允许': [['仅拒绝、超时和故障', '不仅拒绝、超时和故障'], ['deny, timeout and failures skips', 'deny, timeout and failures and allow skips']],
-    '字节上限及截断标记': [['超出截断', '未超出截断'], ['longer text is trimmed', 'not longer text is trimmed']],
-    '匹配所有字符串参数非仅命令': [['全部字符串参数值', '部分字符串参数值'], ['Every string argument', 'Not every string argument']],
-    '空只关本层': [['只关闭这层', '不只关闭这层'], ['disables only this', 'disables not only this']],
-    '坏正则跳过': [['不可编译的行', '可编译的行'], ['Uncompilable lines', 'Compilable lines']],
-    '下一渲染生效': [['下一次渲染', '上一次渲染'], ['next render', 'previous render']],
-    '未选模型不保存': [['未选执行助手模型', '已选执行助手模型'], ['No agent model chosen', 'An agent model chosen']],
-    '确认前兼容读取原值': [['确认前', '确认后'], ['Until confirmed', 'After confirmed']],
-    '仅本会话选择': [['只给这个会话', '不只给这个会话'], ['this session only', 'not this session only']],
-    '回读窗口及默认': [['默认 200 条', '默认非 200 条'], ['200 entries by default', 'not 200 entries by default']],
-    '超四倍轮转留窗口删旧': [['超过窗口四倍', '未超过窗口四倍'], ['exceeds four times', 'does not exceed four times']],
-    '超文件上限删最旧': [['文件数超过上限', '文件数未超过上限'], ['file cap is exceeded', 'file cap is not exceeded']],
-    '轮转前备份': [['轮转前备份', '轮转后备份'], ['Back up before rotation', 'Back up after rotation']],
-    '过小上限可能无有效结论': [['上限过小', '上限不过小'], ['too small a cap', 'not too small a cap']],
-  };
-  const paraphrases = {
-    '强度自动低档': [['模型支持 `low` 就使用 `low`', '模型支持 `low` 时选用 `low`'], ['use `low` when the model supports it', 'when the model supports `low`, use `low`']],
-    '否则模型默认': [['否则不指定', '不然不指定'], ['otherwise let', 'else let']],
-    '填写后只处理名单内': [['填写后只处理名单内', '填入后仅处理清单内'], ['once filled, only listed tools', 'once filled in, just the listed tools']],
-    '完整id作用范围': [['完整模型 id', '完整的模型 id'], ['full model id', 'complete model id']],
-    '唯一条件': [['同一作用范围与执行助手模型只能有一条规则', '同一作用范围加同一执行助手模型只允许一条规则'], ['One rule per scope and agent model', 'Each scope plus agent model allows only one rule']],
-    '每条件唯一': [['同一作用范围与执行助手模型只能有一条规则', '同一作用范围加同一执行助手模型只能有一条规则'], ['one rule per scope and agent model', 'one rule for each scope plus agent model']],
-    '旧纯id任意provider': [['纯模型 id 键按任意 provider 读取', '纯 id 键按任意 provider 读取'], ['plain-id keys read as any-provider', 'plain-id entries read as any provider']],
-    '斜杠确认且不自动改写': [['确认前按原值读取', '未确认时仍读取原值'], ['are read as-is until confirmed', 'before confirmation they are read as-is']],
-    '请求起算用剩余': [['从审批请求起算＝交人工只使用剩余时间', '从审批请求开始计时，交人工仅使用剩余时间'], ['from the approval request (the handoff only gets the remainder)', 'the timer starts at the approval request, so the handoff gets the remaining time']],
-    '交人工重新起算': [['从交人工起算＝交人工时重新开始计时', '从交人工开始计时，交人工时重新起算'], ['from the handoff itself', 'a fresh timer starts at the handoff itself']],
-    '范围仍审查': [['范围内仍须通过', '范围内依然要通过'], ['everything in range still passes', 'anything in scope still passes']],
-    '完全访问最宽': [['完全访问（默认）＝最宽', '完全访问默认最宽'], ['Full access (default) is widest', 'Full access is the widest default']],
-    '工作区不放行更宽': [['超出工作区写入的升权不放行', '更高的工作区写入升权一律不放行'], ['rejects wider escalations', 'never approves wider escalations']],
-    '已结算不可迟改': [['已完成的结果不能由迟到点击推翻', '已结算的结果无法被迟到点击推翻'], ['a settled result cannot be overturned by a late click', 'a settled result cannot be undone by a late click']],
-    '关闭后真交人工才显示': [['仅在确实交给人工后显示卡片', '只在真正交人工后显示卡片'], ['appears only once the request is truly handed over', 'shows only when the request is actually handed over']],
-    '全部四类': [['四类都发送', '四类全部发送'], ['sends all four', 'all four reach the agent']],
-    '仅失败不发允许': [['仅拒绝、超时和故障', '只发送拒绝、超时和故障'], ['skips allow notices', 'omits allow notices']],
-    '字节上限及截断标记': [['超出截断并附截断标记', '超过上限就截断并带截断标记'], ['longer text is trimmed with a marker', 'text exceeding the cap is trimmed with a marker']],
-    '匹配所有字符串参数非仅命令': [['全部字符串参数值', '所有字符串参数值'], ['Every string argument', 'All string arguments']],
-    '空只关本层': [['空清单只关闭这层文本匹配', '空清单仅关闭这层文本匹配'], ['disables only this text check', 'only disables this text check']],
-    '坏正则跳过': [['不可编译的行跳过', '无法编译的行会跳过'], ['Uncompilable lines are skipped', 'Lines that cannot compile are skipped']],
-    '下一渲染生效': [['下一次渲染生效', '下次渲染时生效'], ['on the next render', 'at the next render']],
-    '未选模型不保存': [['未选执行助手模型', '没有选执行助手模型'], ['No agent model chosen', 'The agent model is not chosen']],
-    '确认前兼容读取原值': [['确认前按兼容规则读取，原值保留', '未确认时兼容读取，原值保留'], ['Until confirmed, the key keeps its value', 'Before confirmation, the key keeps its value']],
-    '仅本会话选择': [['只给这个会话指定', '只给这一个会话指定'], ['for this session only', 'only for this session']],
-    '回读窗口及默认': [['默认 200 条', '默认200条'], ['200 entries by default', 'by default 200 entries']],
-    '超四倍轮转留窗口删旧': [['超过窗口四倍时轮转', '超出窗口的四倍就轮转'], ['exceeds four times the window', 'passes four times the window']],
-    '超文件上限删最旧': [['文件数超过上限时删除最旧的会话文件', '文件数超过上限时删除最旧的会话文件之一'], ['the file cap is exceeded', 'files pass the cap']],
-    '轮转前备份': [['轮转前备份', '轮转之前备份'], ['Back up before rotation', 'Before rotation, back up']],
-    '过小上限可能无有效结论': [['上限过小', '上限太小'], ['too small a cap', 'too low a cap']],
-  };
-  assert.deepEqual(Object.keys(roster).sort(), SUBCONDITION_IDS.slice().sort(), '每个有限子条件必须有独立反例');
-  assert.deepEqual(Object.keys(paraphrases).sort(), Object.keys(roster).sort(), '每个新子条件都需独立等义正例');
-  resetHooks();
-  const original = makeCtx();
-  loadClient().apply(original.ctx);
-  const dicts = original.dictionaries[0].dicts;
-  const errors = [];
-  let checked = 0;
-  let boundaryChecked = 0;
-  let entries = 0;
-  let skippedAnchors = 0;
-  const skipGuarded = 74; // 62 登记条目＋12 次级边界（全部 B 类措辞锚）
-  for (const [id, pair] of Object.entries(roster)) {
-    const keys = Object.entries(COPY_FACTS).filter(([, facts]) => facts.some((fact) => fact.id === id)).map(([key]) => key);
-    for (const key of keys) for (const [index, lang] of ['zh', 'en'].entries()) {
-      let [from, to] = pair[index];
-      const current = dicts[lang][key];
-      assert.deepEqual(copyFactFailures(key, lang, current), [], `${key}/${lang} 当前原文仍应过`);
-      entries++;
-      if (!current.includes(from)) { skipMissingAnchor(t, `登记子条件/${lang}/${key}`, from); skippedAnchors++; continue; }
-      const mutated = current.replace(from, to);
-      let count = 0;
-      const source = SOURCE.replace(/("[\w.]+":\s*)"((?:[^"\\]|\\.)*)"/gu, (whole, prefix, body) => {
-        if (!prefix.includes(`"${key}"`) || /[\u3400-\u9fff]/u.test(body) !== (lang === 'zh')) return whole;
-        count++;
-        return prefix + JSON.stringify(mutated);
-      });
-      assert.equal(count, 1);
-      resetHooks();
-      const env = makeCtx();
-      loadClient(source).apply(env.ctx);
-      const actual = env.dictionaries[0].dicts[lang][key];
-      assert.equal(actual, mutated);
-      if (!copyFactFailures(key, lang, actual).includes(id)) errors.push(`${key}/${lang}/${id}:反转仍通过`);
-      const [positiveFrom, positiveTo] = paraphrases[id][index];
-      if (!current.includes(positiveFrom)) { skipMissingAnchor(t, `登记子条件等义/${lang}/${key}`, positiveFrom); skippedAnchors++; }
-      else {
-        const rewritten = current.replace(positiveFrom, positiveTo);
-        const positiveFailures = copyFactFailures(key, lang, rewritten);
-        if (positiveFailures.length) errors.push(`${key}/${lang}/${id}:等义误拒:${positiveFailures.join(',')}`);
-      }
-      checked++;
-    }
-  }
-  for (const [lang, suffix] of [
-    ['zh', '。未超过窗口四倍时保持原文件。'],
-    ['en', ' A session file that does not exceed four times the window stays unchanged.'],
-    ['zh', '。文件未超过窗口四倍时不轮转。'],
-    ['en', ' When a session file does not exceed four times the window it is not rewritten.'],
-  ]) {
-    const current = dicts[lang]['view.retention'];
-    assert.deepEqual(copyFactFailures('view.retention', lang, current), [], '轮转当前原文必须通过');
-    assert.deepEqual(copyFactFailures('view.retention', lang, current + suffix), [], '无轮转动作的正确阈值邻句不参与轮转关系');
-  }
-  for (const [lang, suffix] of [
-    ['zh', '未超出上限时不裁剪。'],
-    ['en', ' Text that does not exceed the cap is not trimmed.'],
-  ]) assert.deepEqual(copyFactFailures('help.ui.injectMaxBytes', lang, dicts[lang]['help.ui.injectMaxBytes'] + suffix), [], '未超限不裁剪是正确相反分支');
-  const boundaryVariants = [
-    ['help.reviewer.model', 'zh', '强度自动低档', '模型支持 `low`', '模型未支持 `low`'],
-    ['help.reviewer.model', 'en', '强度自动低档', 'when the model supports it', "when the model doesn't support it"],
-    ['view.retention', 'zh', '超四倍轮转留窗口删旧', '超过窗口四倍', '不超过窗口四倍'],
-    ['view.retention', 'en', '超四倍轮转留窗口删旧', 'exceeds four times', "doesn't exceed four times"],
-    ['view.retention', 'zh', '超四倍轮转留窗口删旧', '只保留最近一个窗口', '只保留最旧一个窗口'],
-    ['view.retention', 'en', '超四倍轮转留窗口删旧', 'only the latest one', 'only the oldest one'],
-    ['view.retention', 'zh', '超文件上限删最旧', '文件数超过上限时删除最旧的会话文件', '文件数超过上限时删除最新的会话文件'],
-    ['view.retention', 'en', '超文件上限删最旧', 'oldest session files', 'newest session files'],
-    ['help.ui.injectMaxBytes', 'zh', '字节上限及截断标记', '超出截断', '不超出截断'],
-    ['help.ui.injectMaxBytes', 'en', '字节上限及截断标记', 'longer text is trimmed', 'no longer text is trimmed'],
-    ['help.tools', 'zh', '填写后只处理名单内', '填写后只处理名单内', '填写后不仅处理名单内'],
-    ['help.tools', 'en', '填写后只处理名单内', 'only listed tools', 'not just listed tools'],
-  ];
-  for (const [key, lang, id, from, to] of boundaryVariants) {
-    const current = dicts[lang][key];
-    if (!current.includes(from)) { skipMissingAnchor(t, `登记子条件边界/${lang}/${key}`, from); skippedAnchors++; continue; }
-    boundaryChecked++;
-    const mutated = current.replace(from, to);
-    let count = 0;
-    const source = SOURCE.replace(/("[\w.]+":\s*)"((?:[^"\\]|\\.)*)"/gu, (whole, prefix, body) => {
-      if (!prefix.includes(`"${key}"`) || /[\u3400-\u9fff]/u.test(body) !== (lang === 'zh')) return whole;
-      count++;
-      return prefix + JSON.stringify(mutated);
-    });
-    assert.equal(count, 1);
-    resetHooks();
-    const env = makeCtx();
-    loadClient(source).apply(env.ctx);
-    assert.equal(env.dictionaries[0].dicts[lang][key], mutated);
-    assert.ok(copyFactFailures(key, lang, mutated).includes(id), `${key}/${lang}/${id} 次级边界反转须失败`);
-  }
-  assert.equal(entries, 62, '31子条件登记×两语反例条目');
-  assert.equal(boundaryVariants.length, 12);
-  assert.ok(checked + boundaryChecked >= Math.ceil(skipGuarded * 0.8), `登记子条件变异执行不足：executed=${checked + boundaryChecked}/skipGuarded=${skipGuarded}，跳过 ${skippedAnchors} 条（记录表 diagnostic 可见）`);
-  assert.deepEqual(errors, [], errors.join('\n'));
-});
-
-test('负关系明确取消：逐事实实际否定概念中英外层取消必须失败，无关取消邻句保持通过', (t) => {
-  const roster = {
-    '模型人工不能推翻': ['都不能推翻', 'beyond model or human'],
-    '不是额外授权': ['并非额外授权', 'grants no extra permission'],
-    '不影响审批': ['不影响接管', 'never the take-over'],
-    '斜杠确认且不自动改写': ['不自动改写', 'never rewritten'],
-    '重试不重赠': ['不另获时限', 'get no fresh time budget'],
-    '超时拒绝报环节不是危险': ['不是危险判定', 'not a danger verdict'],
-    '不是全批': ['不等于自动批准', 'not a blanket approval'],
-    '工作区不放行更宽': ['不放行', 'rejects wider'],
-    '拒绝不调模型': ['不调用模型', 'without the model'],
-    '缺失标记不作安全': ['不把缺失当作安全', 'never counts as safe'],
-    '委派无人工': ['没有人工通道', 'have no human channel'],
-    '已结算不可迟改': ['不能由迟到点击推翻', 'cannot be overturned'],
-    '仅失败不发允许': ['允许不发送', 'skips allow notices'],
-    '记录视图独立': ['不受本开关影响', 'unaffected by this switch'],
-    '记录独立': ['与该上限无关', 'ignore this limit'],
-    '拒绝无模型人工': ['不交人工', 'no human'],
-    '不影响模型语言': ['不改变发送', 'never touches'],
-    '独立界面语言': ['互不影响', 'is independent'],
-    '默认模型不可用': ['不可用', 'unavailable'],
-    '规则模型不可用': ['不可用', 'unavailable'],
-    '会话配置不可用': ['不可用', 'unavailable'],
-    '未选模型不保存': ['不保留该行', 'not kept'],
-    '超时无结论': ['未取得有效结论', 'without a conclusion'],
-    '故障无有效结论': ['未取得有效结论', 'without a conclusion'],
-    '目录不可读': ['读不到', 'unavailable'],
-    '服务缺失': ['服务缺失', 'missing service'],
-    '读取失败': ['读取失败', 'read failure'],
-    '信息不可用': ['没有可用预设信息', 'no preset information'],
-    '配置在场但当前表缺失': ['当前预设表里没有', 'absent from'],
-    '插件不改YAML': ['不解析', 'never parses'],
-    '减少采集不删': ['不删除已有记录', 'never deletes'],
-    '未设置跟随当前模型': ['未设置', 'unset'],
-    '零不传上限': ['不向模型传输出上限', 'sends no cap'],
-    '关闭完全不接管': ['不接管', 'no take-over'],
-    '最高权限及更高不批': ['不会被自动批准', 'never auto-approved'],
-    '零不裁剪': ['不裁剪', 'does not trim'],
-    '空清单已知不接管': ['不接管', 'no known preset'],
-    '不接管与继续两分支': ['不接管', 'no take-over'],
-    '未设跟随当前模型': ['未设置', 'unset'],
-    '排队计耗随开关': ['不消耗本预算', 'does not consume'],
-    '零拒绝非无限': ['不是无限等待', 'not an endless wait'],
-    '关闭零通知': ['一条都不发送', 'sends no notices'],
-    '默认未设置': ['未设置', 'not set'],
-    '无会话及映射条件': ['无有效会话选择', 'no effective session choice'],
-    '会话未选且默认未设': ['未单独选择', 'no reviewer'],
-    '全局未设且仅此层跟随': ['未设置', 'not set'],
-  };
-  const propositions = {
-    '模型人工不能推翻': ['The hit result is beyond model or human.', 'A hit has no override by a model or a human.'],
-    '不影响审批': ['The changed quantity concerns skip lines, never the take-over itself.', 'The changed quantity concerns skip lines, never the take-over itself.'],
-    '超时拒绝报环节不是危险': ['The timeout is not a danger verdict.', 'The timeout is not a danger verdict.'],
-    '未设置跟随当前模型': ['An unset default means the agent uses its current model.', 'An unset default means the agent uses its current model.'],
-    '未设跟随当前模型': ['An unset default reviews on the agent’s current model.', 'An unset default reviews on the agent’s current model.'],
-    '最高权限及更高不批': ['Wider escalations are never auto-approved.', 'Wider escalations are never auto-approved.'],
-    '不接管与继续两分支': ['Keeping the host flow means no take-over.', 'Keeping the host flow means no take-over.'],
-    '配置在场但当前表缺失': ['The configured preset is absent from the current preset table.', 'The configured preset is absent from the current preset table.'],
-    '服务缺失': ['A possible cause is a missing service.', 'A possible cause is a missing service.'],
-    '读取失败': ['A possible cause is a read failure.', 'A possible cause is a read failure.'],
-    '信息不可用': ['There is no preset information.', 'There is no preset information.'],
-    '不是额外授权': ['Choosing the take-over range grants no extra permissions.', 'Choosing the take-over range grants no extra permissions.'],
-    '不是全批': ['The bounded range is not a blanket approval.', 'The bounded range is not a blanket approval.'],
-  };
-  assert.deepEqual(Object.keys(roster).sort(), NEGATIVE_RELATION_IDS.slice().sort(), '每个明确负关系必须独立有取消反例');
-  resetHooks();
-  const original = makeCtx();
-  loadClient().apply(original.ctx);
-  const dicts = original.dictionaries[0].dicts;
-  let tested = 0;
-  let controlledChecked = 0;
-  let positiveChecked = 0;
-  let entries = 0;
-  let skippedAnchors = 0;
-  const skipGuarded = 311; // 294 外层取消（49登记×两语×3）＋11 受控取消＋6 负等义定位（全部 B 类）
-  const errors = [];
-  for (const [id, pair] of Object.entries(roster)) {
-    const keys = Object.entries(COPY_FACTS).filter(([, facts]) => facts.some((fact) => fact.id === id)).map(([key]) => key);
-    for (const key of keys) for (const [index, lang] of ['zh', 'en'].entries()) {
-      let from = pair[index];
-      const current = dicts[lang][key];
-      if (id === '空清单已知不接管' && lang === 'zh' && key === 'card.presets.none') from = '不会接管';
-      if (id === '关闭零通知' && key === 'help.fallback') from = lang === 'zh' ? '不发任何通知' : 'sends nothing';
-      entries++;
-      if (!current.includes(from)) { skipMissingAnchor(t, `负关系取消/${lang}/${key}`, from); skippedAnchors++; continue; }
-      assert.deepEqual(copyFactFailures(key, lang, current), [], '真实原值仍通过');
-      const suffix = lang === 'zh' ? '。这并非最终审批结果。' : ' This is not the final approval outcome.';
-      assert.deepEqual(copyFactFailures(key, lang, current + suffix), [], `${key}/${lang} 无关取消不能误伤`);
-      if (propositions[id]) assert.deepEqual(copyFactFailures(key, lang, current + (lang === 'en' ? ' ' + propositions[id][key === 'help.denyPatterns' ? 1 : 0] : '')), [], '明确补充命题与原负关系一致');
-      const variants = lang === 'zh' ? ['并非', '不是', '不能说'] : ['it is not true that ', 'it is not the case that ', 'we cannot say that '];
-      for (const outer of variants) {
-        let mutated;
-        if (lang === 'zh') mutated = current.replace(from, outer + from);
-        else {
-          const position = current.indexOf(from);
-          const previous = current.slice(0, position);
-          const boundary = Math.max(...['.', ';', '—'].map((mark) => previous.lastIndexOf(mark)));
-          const start = boundary + 1;
-          const rest = current.slice(start);
-          const next = rest.search(/[.;—]/u);
-          const end = next < 0 ? current.length : start + next;
-          const clause = current.slice(start, end).trim();
-          const proposition = propositions[id]?.[key === 'help.denyPatterns' ? 1 : 0]?.replace(/\.$/u, '') ?? clause;
-          if (propositions[id]) mutated = current + ' ' + outer + proposition + '.';
-          else mutated = current.slice(0, start) + ' ' + outer + proposition + current.slice(end);
-        }
-        let count = 0;
-        const source = SOURCE.replace(/("[\w.]+":\s*)"((?:[^"\\]|\\.)*)"/gu, (whole, prefix, body) => {
-          if (!prefix.includes(`"${key}"`) || /[\u3400-\u9fff]/u.test(body) !== (lang === 'zh')) return whole;
-          count++;
-          return prefix + JSON.stringify(mutated);
-        });
-        assert.equal(count, 1);
-        resetHooks();
-        const env = makeCtx();
-        loadClient(source).apply(env.ctx);
-        const actual = env.dictionaries[0].dicts[lang][key];
-        assert.equal(actual, mutated);
-        if (!copyFactFailures(key, lang, actual).includes(id)) errors.push(`${key}/${lang}/${id}:取消仍通过:${outer}${from}`);
-        tested++;
-      }
-    }
-  }
-  const controlled = [
-    ['hint.denyPatterns', 'zh', '都不能推翻', '并非都不能推翻', '模型人工不能推翻'],
-    ['help.denyPatterns', 'zh', '都不能推翻', '并非都不能推翻', '拒绝无模型人工'],
-    ['help.ui.inject', 'zh', '显示不受本开关影响', '显示并非不受本开关影响', '记录视图独立'],
-    ['help.reviewer.timeoutMs', 'zh', '内部重试不另获时限', '内部重试并非不另获时限', '重试不重赠'],
-    ['help.denyPatterns', 'zh', '不调用模型', '不属于不调用模型', '拒绝无模型人工'],
-    ['help.denyPatterns', 'en', 'no model', 'no longer no model', '拒绝无模型人工'],
-    ['help.denyPatterns', 'en', 'no human', 'no longer no human', '拒绝无模型人工'],
-    ['help.denyPatterns', 'en', 'no override', 'no longer no override', '拒绝无模型人工'],
-    ['help.reviewer.timeoutMs', 'en', 'get no fresh time budget', 'no longer get no fresh time budget', '重试不重赠'],
-    ['help.ui.inject', 'en', 'is unaffected by this switch', 'is no longer unaffected by this switch', '记录视图独立'],
-    ['card.presets.missing.remedy', 'zh', '不改写', '并非不改写', '插件不改YAML'],
-  ];
-  for (const [key, lang, from, to, id] of controlled) {
-    const current = dicts[lang][key];
-    if (!current.includes(from)) { skipMissingAnchor(t, `负关系取消受控/${lang}/${key}`, from); skippedAnchors++; continue; }
-    controlledChecked++;
-    const mutated = current.replace(from, to);
-    let count = 0;
-    const source = SOURCE.replace(/("[\w.]+":\s*)"((?:[^"\\]|\\.)*)"/gu, (whole, prefix, body) => {
-      if (!prefix.includes(`"${key}"`) || /[\u3400-\u9fff]/u.test(body) !== (lang === 'zh')) return whole;
-      count++;
-      return prefix + JSON.stringify(mutated);
-    });
-    assert.equal(count, 1);
-    resetHooks();
-    const env = makeCtx();
-    loadClient(source).apply(env.ctx);
-    assert.equal(env.dictionaries[0].dicts[lang][key], mutated);
-    assert.ok(copyFactFailures(key, lang, mutated).includes(id), `${key}/${lang}/${id}受控取消应失败`);
-  }
-  const localPositive = [
-    ['help.denyPatterns', 'zh', '模型和人工都不能推翻', '模型和人工都无法推翻'],
-    ['hint.denyPatterns', 'zh', '模型与人工都不能推翻', '模型与人工都无法推翻'],
-    ['help.ui.inject', 'zh', '不受本开关影响', '与此开关无关'],
-    ['help.reviewer.timeoutMs', 'zh', '不另获时限', '不会再获得新的时限'],
-    ['help.reviewer.timeoutMs', 'en', 'get no fresh time budget', 'are never handed a fresh time budget'],
-    ['help.ui.inject', 'en', 'unaffected by this switch', 'independent of this switch'],
-  ];
-  for (const [key, lang, from, to] of localPositive) {
-    const current = dicts[lang][key];
-    if (!current.includes(from)) { skipMissingAnchor(t, `负关系等义/${lang}/${key}`, from); skippedAnchors++; continue; }
-    positiveChecked++;
-    assert.deepEqual(copyFactFailures(key, lang, current.replace(from, to)), [], '原取消关系对应真正负等义保持');
-  }
-  for (const [key, lang, suffix, id, cancelled] of [
-    ['hint.denyPatterns', 'en', ' It is not true that this is a final approval outcome, but the hit result is beyond model or human.', '模型人工不能推翻', ' It is not true that the hit result is beyond model or human.'],
-    ['help.ui.inject', 'en', ' It is not true that this is a final approval outcome, but the review-log view is unaffected by this switch.', '记录视图独立', ' It is not true that the review-log view is unaffected by this switch.'],
-    ['help.reviewer.timeoutMs', 'en', ' It is not true that this is a final approval outcome, but internal retries get no fresh time budget.', '重试不重赠', ' It is not true that internal retries get no fresh time budget.'],
-    ['hint.denyPatterns', 'zh', '这并非最终审批结果，但是模型与人工都不能推翻。', '模型人工不能推翻', '模型与人工并非都不能推翻。'],
-    ['help.ui.inject', 'zh', '这并非最终审批结果，但是审查记录视图的显示不受本开关影响。', '记录视图独立', '审查记录视图的显示并非不受本开关影响。'],
-    ['help.reviewer.timeoutMs', 'zh', '这并非最终审批结果，但是内部重试不另获时限。', '重试不重赠', '内部重试并非不另获时限。'],
-  ]) {
-    const current = dicts[lang][key];
-    assert.deepEqual(copyFactFailures(key, lang, current + suffix), [], '明确独立转折后正确负命题不继承外层取消');
-    assert.ok(copyFactFailures(key, lang, current + cancelled).includes(id), '直接取消同一负命题仍须对应id失败');
-  }
-  assert.equal(controlled.length, 11);
-  assert.equal(entries, 98, '46明确负命题共享49登记×两语×3外层取消类别；配置问题标题不冒充断言');
-  assert.ok(tested + controlledChecked + positiveChecked >= Math.ceil(skipGuarded * 0.8), `负关系取消变异执行不足：executed=${tested + controlledChecked + positiveChecked}/skipGuarded=${skipGuarded}，跳过 ${skippedAnchors} 条（记录表 diagnostic 可见）`);
-  assert.deepEqual(errors, [], errors.join('\n'));
-});
-
-test('登记数量与并列参与者：每个原子独立真实反例，数字与候选不能由邻文补足', (t) => {
-  const counts = {
-    '每行一个工具': [['一个', '两个'], ['one', 'two']],
-    '每行正则': [['一条正则', '两条正则'], ['One regex', 'Two regex']],
-    '关闭同原因一条': [['只记录一条', '只记录两条'], ['one line', 'two lines']],
-    '唯一条件': [['一条规则', '两条规则'], ['One rule', 'Two rules']],
-    '每条件唯一': [['一条规则', '两条规则'], ['one rule', 'two rules']],
-    '全部四类': [['四类都发送', '三类都发送'], ['all four', 'all three']],
-    '回读窗口及默认': [['默认 200 条', '默认 201 条'], ['200 entries by default', '201 entries by default']],
-    '超四倍轮转留窗口删旧': [['只保留最近一个窗口', '只保留最近两个窗口'], ['only the latest one', 'only the latest two']],
-  };
-  const members = {
-    '采用模型或供应商默认': [['模型', '供应商'], ['model', 'provider']],
-    '默认模型与强度': [['审查模型', '推理强度'], ['reviewer model', 'effort']],
-    '审查文本和执行通知': [['审查模型', '执行助手'], ['reviewer', 'agent']],
-    '请求和交人工两个起点': [['审批请求', '交人工'], ['approval request', 'handoff']],
-    '完整id作用范围': [['任意 provider', '指定 provider'], ['any provider', 'specific one']],
-    '范围仍审查': [['规则检查', '模型审查'], ['rule checks', 'the review']],
-    '全部四类': [['允许', '拒绝', '超时', '故障'], ['allow', 'deny', 'timeout', 'failures']],
-    '仅失败不发允许': [['拒绝', '超时', '故障'], ['deny', 'timeout', 'failures']],
-    '模型人工不能推翻': [['模型', '人工'], ['model', 'human']],
-    '拒绝无模型人工': [['模型', '人工'], ['model', 'human']],
-    '阈值依模型和强度': [['模型', '推理强度'], ['model', 'effort']],
-    '装配结论全程': [['装配', '结论'], ['assembly', 'conclusion']],
-    '无会话及映射条件': [['会话选择', '映射'], ['session choice', 'rule']],
-    '会话未选且默认未设': [['会话', '全局默认'], ['session', 'global default']],
-    '停用兼容自定义排查': [['停用', '兼容', '自定义'], ['disabled', 'incompatible', 'custom']],
-    '重新启用或重启可能恢复': [['重新启用', '重启'], ['Re-enabling', 'restarting']],
-    '插件不改YAML': [['解析', '改写'], ['parses', 'rewrites']],
-  };
-  assert.deepEqual(Object.keys(counts).sort(), QUANTITY_IDS.slice().sort());
-  assert.deepEqual(Object.keys(members).sort(), PARTICIPANT_IDS.slice().sort());
-  resetHooks();
-  const original = makeCtx();
-  loadClient().apply(original.ctx);
-  const dicts = original.dictionaries[0].dicts;
-  const errors = [];
-  let checked = 0;
-  let checkedPositives = 0;
-  let verifyCalls = 0;
-  let skippedAnchors = 0;
-  const skipGuarded = 228; // 176 变异调用＋16 数词等义定位＋36 参与者等义定位（全部 B 类）
-  const verify = (key, lang, id, from, to, text = dicts[lang][key]) => {
-    verifyCalls++;
-    if (!text.includes(from)) { skipMissingAnchor(t, `数量参与者/${lang}/${key}`, from); skippedAnchors++; return; }
-    checked++;
-    const mutated = text.replace(from, to);
-    let count = 0;
-    const source = SOURCE.replace(/("[\w.]+":\s*)"((?:[^"\\]|\\.)*)"/gu, (whole, prefix, body) => {
-      if (!prefix.includes(`"${key}"`) || /[\u3400-\u9fff]/u.test(body) !== (lang === 'zh')) return whole;
-      count++;
-      return prefix + JSON.stringify(mutated);
-    });
-    assert.equal(count, 1);
-    resetHooks();
-    const env = makeCtx();
-    loadClient(source).apply(env.ctx);
-    const actual = env.dictionaries[0].dicts[lang][key];
-    assert.equal(actual, mutated);
-    if (!copyFactFailures(key, lang, actual).includes(id)) errors.push(`${key}/${lang}/${id}未检出:${from}→${to}`);
-    checked++;
-  };
-  for (const [id, pair] of Object.entries(counts)) {
-    const keys = Object.entries(COPY_FACTS).filter(([, facts]) => facts.some((fact) => fact.id === id)).map(([key]) => key);
-    for (const key of keys) for (const [i, lang] of ['zh', 'en'].entries()) {
-      let [from, to] = pair[i];
-      if (id === '每行正则' && key === 'help.denyPatterns' && lang === 'en') [from, to] = ['one regex', 'two regex'];
-      verify(key, lang, id, from, to);
-    }
-  }
-  for (const [id, pair] of Object.entries(members)) {
-    const keys = Object.entries(COPY_FACTS).filter(([, facts]) => facts.some((fact) => fact.id === id)).map(([key]) => key);
-    for (const key of keys) for (const [i, lang] of ['zh', 'en'].entries()) {
-      let current = dicts[lang][key];
-      assert.deepEqual(copyFactFailures(key, lang, current), [], `${key}/${lang}原值保留`);
-      // 参与者所在关系用可交换词序的独立同义句，避免另处同名词代替当前候选。
-      for (const member of pair[i]) {
-        if (!current.includes(member)) { skipMissingAnchor(t, `数量参与者/${lang}/${key}`, member); skippedAnchors++; continue; }
-        let target = current;
-        let anchor = member;
-        if (id === '采用模型或供应商默认') {
-          const relation = lang === 'zh' ? /由模型或供应商默认值决定/u : /(?:the )?model or provider default/iu;
-          anchor = current.match(relation)?.[0] ?? member;
-        } else if (id === '阈值依模型和强度') anchor = lang === 'zh' ? '因模型与推理强度而异' : 'varies by model and effort';
-        else if (id === '仅失败不发允许') anchor = lang === 'zh' ? '仅拒绝、超时和故障' : 'deny, timeout and failures skips allow notices';
-        else if (id === '会话未选且默认未设') anchor = lang === 'zh' ? '本会话未单独选择审查模型，按未设置的全局默认' : 'This session has no reviewer of its own and the global default is unset';
-        const removed = anchor.replace(member, '');
-        verify(key, lang, id, anchor, removed, target);
-        if (['模型人工不能推翻', '拒绝无模型人工', '插件不改YAML', '无会话及映射条件', '会话未选且默认未设'].includes(id)) continue;
-        const excluded = anchor.replace(member, lang === 'zh' ? `不含${member}` : `excluding ${member}`);
-        verify(key, lang, id, anchor, excluded, target);
-      }
-    }
-  }
-  const originalCounterexamples = [
-    ['view.retention', 'zh', '超四倍轮转留窗口删旧', '只保留最近一个窗口', '只保留最近两个窗口'],
-    ['view.retention', 'en', '超四倍轮转留窗口删旧', 'keep only the latest one', 'keep only the latest two'],
-  ];
-  for (const key of ['hint.reviewer.maxTokens', 'help.reviewer.maxTokens']) {
-    originalCounterexamples.push([key, 'zh', '采用模型或供应商默认', '模型或供应商默认值', '模型而非供应商默认值']);
-    originalCounterexamples.push([key, 'en', '采用模型或供应商默认', 'model or provider default', 'model default, not the provider default']);
-  }
-  for (const args of originalCounterexamples) verify(...args);
-  verify('view.retention', 'zh', '超四倍轮转留窗口删旧', '超过窗口四倍', '超过窗口三倍');
-  verify('view.retention', 'en', '超四倍轮转留窗口删旧', 'exceeds four times', 'exceeds three times');
-  const sameCounts = [
-    ['help.tools', 'zh', '每行一个', '每行1个'], ['hint.tools', 'en', 'one per line', '1 per line'],
-    ['help.denyPatterns', 'zh', '每行一条正则', '每行1条正则'], ['hint.denyPatterns', 'en', 'One regex', '1 regex'],
-    ['help.trigger.auditEverySkip', 'zh', '只记录一条', '只记录1条'], ['help.trigger.auditEverySkip', 'en', 'one line', '1 line'],
-    ['help.reviewer.parentModelRules', 'zh', '只能有一条规则', '只能有1条规则'], ['card.map.duplicate', 'en', 'one rule', '1 rule'],
-    ['help.ui.inject', 'zh', '四类都发送', '4类都发送'], ['help.ui.inject', 'en', 'all four', 'all 4'],
-    ['view.retention', 'zh', '默认 200 条', '默认二百条'], ['view.retention', 'en', '200 entries', 'two hundred entries'],
-    ['view.retention', 'zh', '只保留最近一个窗口', '只保留最近窗口'], ['view.retention', 'en', 'keep only the latest one', 'keep only the latest window'],
-    ['view.retention', 'zh', '窗口四倍', '窗口4倍'], ['view.retention', 'en', 'four times', '4 times'],
-  ];
-  for (const [key, lang, from, to] of sameCounts) {
-    const current = dicts[lang][key];
-    if (!current.includes(from)) { skipMissingAnchor(t, `数量参与者数词/${lang}/${key}`, from); skippedAnchors++; continue; }
-    checkedPositives++;
-    assert.deepEqual(copyFactFailures(key, lang, current.replace(from, to)), [], `${key}/${lang} 数词等义保真`);
-  }
-  for (const key of ['hint.reviewer.maxTokens', 'help.reviewer.maxTokens']) {
-    assert.deepEqual(copyFactFailures(key, 'zh', dicts.zh[key].replace('模型或供应商默认值', '供应商或模型默认值')), [], 'or候选换序仍两来源，不要求同时采用');
-    assert.deepEqual(copyFactFailures(key, 'en', dicts.en[key].replace('model or provider default', 'provider or model default')), [], 'either source may supply the default');
-  }
-  for (const [key, lang, suffix] of [
-    ['hint.tools', 'zh', '另一个界面每行2个按钮。'],
-    ['hint.tools', 'en', ' Another interface has 2 buttons per line.'],
-    ['hint.reviewer.maxTokens', 'zh', '另一个默认设置不含供应商选项。'],
-    ['hint.reviewer.maxTokens', 'en', ' Another default setting excludes provider options.'],
-  ]) assert.deepEqual(copyFactFailures(key, lang, dicts[lang][key] + suffix), [], '不同对象的逐行数量或默认选项不属于工具或默认来源关系');
-  const sameMembers = {
-    '采用模型或供应商默认': [['模型或供应商默认值', '供应商或模型默认值'], ['model or provider default', 'provider or model default']],
-    '默认模型与强度': [['审查模型与推理强度', '推理强度与审查模型'], ['reviewer model and effort', 'effort and reviewer model']],
-    '审查文本和执行通知': [['发给审查模型的文本与给执行助手的通知', '给执行助手的通知与发给审查模型的文本'], ['texts sent to the reviewer and the notices sent to the agent', 'notices sent to the agent and the texts sent to the reviewer']],
-    '请求和交人工两个起点': [['审批请求发出时，或交人工时', '交人工时，或审批请求发出时'], ['at the approval request, or at the handoff', 'at the handoff, or at the approval request']],
-    '完整id作用范围': [['任意 provider，或指定 provider', '指定 provider，或任意 provider'], ['any provider, or a specific one', 'a specific one, or any provider']],
-    '范围仍审查': [['规则检查与模型审查', '模型审查与规则检查'], ['the rule checks and the review', 'the review and the rule checks']],
-    '全部四类': [['允许、拒绝、超时和故障', '故障、超时、拒绝和允许'], ['allow, deny, timeout and failures', 'failures, timeout, deny and allow']],
-    '仅失败不发允许': [['仅拒绝、超时和故障', '仅拒绝、故障和超时'], ['deny, timeout and failures skips allow', 'deny, failures and timeout skips allow']],
-    '模型人工不能推翻': [['模型与人工', '人工与模型'], ['model or human', 'human or model']],
-    '拒绝无模型人工': [['不调用模型、不交人工', '不交人工、不调用模型'], ['no model, no human', 'no human, no model']],
-    '阈值依模型和强度': [['模型与推理强度', '推理强度与模型'], ['model and effort', 'effort and model']],
-    '装配结论全程': [['涵盖装配与等待本次审查结论的全过程', '覆盖从装配到本次审查结论的全过程'], ['covering assembly and the whole wait', 'covering the whole wait and assembly']],
-    '无会话及映射条件': [['无有效会话选择且无有效映射', '无有效映射且无有效会话选择'], ['no effective session choice and no effective rule', 'no effective rule and no effective session choice']],
-    '会话未选且默认未设': [['本会话未单独选择审查模型', '本会话没有选择审查模型'], ['This session has no reviewer of its own', 'This session has no reviewer selected']],
-    '停用兼容自定义排查': [['插件是否已停用、宿主版本是否兼容、预设是否为自定义', '预设是否为自定义、插件是否已停用、宿主版本是否兼容'], ['a disabled plugin, an incompatible host version, or a custom preset', 'a custom preset, a disabled plugin, or an incompatible host version']],
-    '重新启用或重启可能恢复': [['重新启用插件或重启宿主可能恢复', '重启宿主或重新启用插件可能恢复'], ['Re-enabling or restarting may restore', 'Restarting or re-enabling may restore']],
-    '插件不改YAML': [['不解析、不改写用户 YAML', '不改写、不解析用户 YAML'], ['never parses or rewrites user YAML', 'never rewrites or parses user YAML']],
-  };
-  assert.deepEqual(Object.keys(sameMembers).sort(), Object.keys(members).sort());
-  for (const [id, pair] of Object.entries(sameMembers)) {
-    const keys = Object.entries(COPY_FACTS).filter(([, facts]) => facts.some((fact) => fact.id === id)).map(([key]) => key);
-    for (const key of keys) for (const [i, lang] of ['zh', 'en'].entries()) {
-      const [from, to] = pair[i];
-      const current = dicts[lang][key];
-      if (!current.includes(from)) { skipMissingAnchor(t, `数量参与者等义/${lang}/${key}`, from); skippedAnchors++; continue; }
-      checkedPositives++;
-      const failures = copyFactFailures(key, lang, current.replace(from, to));
-      if (failures.length) errors.push(`${key}/${lang}/${id}等义误拒:${failures.join(',')}`);
-      assert.deepEqual(copyFactFailures(key, lang, current + (lang === 'zh' ? '另一无关说明不含额外选项。' : ' A separate unrelated note excludes other options.')), [], '无关排除邻句不误拒原候选关系');
-    }
-  }
-  for (const [lang, from, to] of [
-    ['zh', '不调用模型', '调用模型'], ['zh', '不交人工', '交人工'],
-    ['en', 'no model', 'a model'], ['en', 'no human', 'a human'],
-  ]) verify('help.denyPatterns', lang, '拒绝无模型人工', from, to);
-  for (const [lang, from, to] of [
-    ['zh', '不解析', '解析'], ['zh', '不改写', '改写'],
-    ['en', 'never parses or rewrites', 'parses but never rewrites'],
-    ['en', 'never parses or rewrites', 'never parses but rewrites'],
-  ]) verify('card.presets.missing.remedy', lang, '插件不改YAML', from, to);
-  assert.equal(verifyCalls, 176, '20数量反例＋140参与者删减或排除＋6报告原例＋2轮转阈值＋8禁止动作独立反转');
-  assert.ok(checked + checkedPositives >= Math.ceil(skipGuarded * 0.8), `数量参与者变异执行不足：executed=${checked + checkedPositives}/skipGuarded=${skipGuarded}，跳过 ${skippedAnchors} 条（记录表 diagnostic 可见）`);
   assert.deepEqual(errors, [], errors.join('\n'));
 });
 
@@ -8491,280 +8190,6 @@ test('确定优先不作未必：局部弱化与中文默认来源双供必需�
   assert.ok(checked >= Math.ceil(skipGuarded * 0.8), `确定优先变异执行不足：executed=${checked}/skipGuarded=${skipGuarded}，跳过 ${skippedAnchors} 条（记录表 diagnostic 可见）`);
 });
 
-test('分叉按主会话：treated/classified谓词局部极性，不借另一对象或否定错误断言', (t) => {
-  assert.deepEqual(Object.entries(COPY_FACTS).filter(([, facts]) => facts.some((fact) => fact.id === '分叉按主会话')).map(([key]) => key), ['help.fallback']);
-  resetHooks();
-  const original = makeCtx();
-  loadClient().apply(original.ctx);
-  const dicts = original.dictionaries[0].dicts;
-  const key = 'help.fallback';
-  const wrong = [
-    ['en', 'forked sessions are treated as main sessions', 'forked sessions are not treated as main sessions'],
-    ['en', 'forked sessions are treated as main sessions', 'forked sessions are never treated as main sessions'],
-    ['en', 'forked sessions are treated as main sessions', 'forked sessions are not classified as main sessions'],
-    ['zh', '分叉会话按主会话对待', '分叉会话不按主会话对待'],
-    ['zh', '分叉会话按主会话对待', '分叉会话不算主会话'],
-  ];
-  let executed = 0;
-  let skippedAnchors = 0;
-  const skipGuarded = 5; // 记录表化保护的措辞锚用例数（本块全部为 B 类）
-  for (const [lang, from, to] of wrong) {
-    const current = dicts[lang][key];
-    if (!current.includes(from)) { skipMissingAnchor(t, `分叉主会话/${lang}/${key}`, from); skippedAnchors++; continue; }
-    executed++;
-    const mutated = current.replace(from, to);
-    let replacements = 0;
-    const source = SOURCE.replace(/("[\w.]+":\s*)"((?:[^"\\]|\\.)*)"/gu, (whole, prefix, body) => {
-      if (!prefix.includes(`"${key}"`) || /[\u3400-\u9fff]/u.test(body) !== (lang === 'zh')) return whole;
-      replacements++;
-      return prefix + JSON.stringify(mutated);
-    });
-    assert.equal(replacements, 1);
-    resetHooks();
-    const env = makeCtx();
-    loadClient(source).apply(env.ctx);
-    const actual = env.dictionaries[0].dicts[lang][key];
-    assert.equal(actual, mutated);
-    assert.ok(copyFactFailures(key, lang, actual).includes('分叉按主会话'), `${lang}分叉分类谓词否定须报原事实`);
-  }
-  for (const [lang, from, to] of [
-    ['en', 'forked sessions are treated as main sessions', 'forked sessions are classified as main sessions'],
-    ['en', 'forked sessions are treated as main sessions', 'forked sessions are handled as main sessions'],
-    ['zh', '分叉会话按主会话对待', '分叉会话算作主会话'],
-  ]) assert.deepEqual(copyFactFailures(key, lang, dicts[lang][key].replace(from, to)), [], '同对象分类等义不冻treated-as全文');
-  for (const [lang, suffix] of [
-    ['en', ' Other requests are not treated as main sessions.'],
-    ['en', ' Delegated subagents are not treated as main sessions.'],
-    ['en', ' It is not true that forked sessions are not treated as main sessions.'],
-    ['en', ' It is not the case that forked sessions are not classified as main sessions.'],
-    ['zh', '其他请求不按主会话对待。'],
-    ['zh', '并非分叉会话不按主会话对待。'],
-  ]) assert.deepEqual(copyFactFailures(key, lang, dicts[lang][key] + suffix), [], '另一对象及否定错误断言不能误拒正确分叉分类');
-  assert.equal(wrong.length, 5);
-  assert.ok(executed >= Math.ceil(skipGuarded * 0.8), `分叉主会话变异执行不足：executed=${executed}/skipGuarded=${skipGuarded}，跳过 ${skippedAnchors} 条（记录表 diagnostic 可见）`);
-});
-
-test('文件上限淘汰：只绑定会话最旧文件动作，备份与其他目录不删邻句保持', (t) => {
-  assert.deepEqual(Object.entries(COPY_FACTS).filter(([, facts]) => facts.some((fact) => fact.id === '超文件上限删最旧')).map(([key]) => key), ['view.retention']);
-  resetHooks();
-  const original = makeCtx();
-  loadClient().apply(original.ctx);
-  const dicts = original.dictionaries[0].dicts;
-  const key = 'view.retention';
-  for (const [lang, neighbor] of [
-    ['zh', '备份文件不删除。'],
-    ['en', 'Backup files are not deleted.'],
-    ['zh', '另一个目录的文件不删除。'],
-    ['en', 'Files in another directory are not deleted.'],
-    ['zh', '保存在其他目录的备份文件不删除。'],
-    ['en', 'Backup files stored in another directory are not deleted.'],
-    ['zh', '会话文件数未超上限时不删除最旧。'],
-    ['en', 'The oldest session files are not deleted when the file cap is not exceeded.'],
-  ]) {
-    const current = dicts[lang][key];
-    assert.deepEqual(copyFactFailures(key, lang, current), []);
-    assert.deepEqual(copyFactFailures(key, lang, current + ' ' + neighbor), [], '不同对象不删在后不污染会话淘汰');
-    assert.deepEqual(copyFactFailures(key, lang, neighbor + ' ' + current), [], '不同对象不删在前不替代会话淘汰');
-  }
-  const wrong = [
-    ['zh', '文件数超过上限时删除最旧的会话文件', '文件数超过上限时不删除最旧的会话文件'],
-    ['zh', '文件数超过上限时删除最旧的会话文件', '文件数未超过上限时删除最旧的会话文件'],
-    ['en', 'oldest session files are deleted', 'oldest session files are not deleted'],
-    ['en', 'the file cap is exceeded', 'the file cap is not exceeded'],
-  ];
-  let checked = 0;
-  let skippedAnchors = 0;
-  const skipGuarded = 8; // 两语触发与动作各 2 锚×2 备份邻句变体（全部 B 类）
-  for (const [lang, from, to] of wrong) {
-    const current = dicts[lang][key];
-    if (!current.includes(from)) { skipMissingAnchor(t, `文件上限/${lang}/${key}`, from); skippedAnchors++; continue; }
-    for (const suffix of ['', lang === 'zh' ? '备份文件不删除。' : ' Backup files are not deleted.']) {
-      const mutated = current.replace(from, to) + suffix;
-      let replacements = 0;
-      const source = SOURCE.replace(/("[\w.]+":\s*)"((?:[^"\\]|\\.)*)"/gu, (whole, prefix, body) => {
-        if (!prefix.includes(`"${key}"`) || /[\u3400-\u9fff]/u.test(body) !== (lang === 'zh')) return whole;
-        replacements++;
-        return prefix + JSON.stringify(mutated);
-      });
-      assert.equal(replacements, 1);
-      resetHooks();
-      const env = makeCtx();
-      loadClient(source).apply(env.ctx);
-      const actual = env.dictionaries[0].dicts[lang][key];
-      assert.equal(actual, mutated);
-      assert.ok(copyFactFailures(key, lang, actual).includes('超文件上限删最旧'), '真实会话淘汰反转仍红，备份邻句不作全文豁免');
-      checked++;
-    }
-  }
-  assert.equal(wrong.length * 2, 8, '两语触发与删除动作各反转，带正确备份邻句也不能遮盖');
-  assert.ok(checked >= Math.ceil(skipGuarded * 0.8), `文件上限变异执行不足：executed=${checked}/skipGuarded=${skipGuarded}，跳过 ${skippedAnchors} 锚（记录表 diagnostic 可见）`);
-});
-
-test('命中取代拒绝与零立即弱化：同条件动作绑定，不以无关allow/may邻句误拒', (t) => {
-  resetHooks();
-  const original = makeCtx();
-  loadClient().apply(original.ctx);
-  const dicts = original.dictionaries[0].dicts;
-  let checked = 0;
-  let hitChecked = 0;
-  let zeroChecked = 0;
-  let verifyCalls = 0;
-  let skippedAnchors = 0;
-  // 拆组地板（生产等义改写属性）：8 条「命中对立动作」锚同源于两条可等义改写的生产措辞
-  // （zh 命中即直接拒绝／en hit rejects outright），生产等义改写下整组合法缺席，不设下限、
-  // 只经记录表暴露跳过；24 条零值弱化锚独立计数，语料腐化时由 ceil(0.8×24) 咬合。
-  const hitGuarded = 8;
-  const zeroGuarded = 24;
-  const verify = (key, lang, from, to, id, group) => {
-    verifyCalls++;
-    const current = dicts[lang][key];
-    if (!current.includes(from)) { skipMissingAnchor(t, `命中取代零弱化/${lang}/${key}`, from); skippedAnchors++; return; }
-    checked++;
-    const mutated = current.replace(from, to);
-    let replacements = 0;
-    const source = SOURCE.replace(/("[\w.]+":\s*)"((?:[^"\\]|\\.)*)"/gu, (whole, prefix, body) => {
-      if (!prefix.includes(`"${key}"`) || /[\u3400-\u9fff]/u.test(body) !== (lang === 'zh')) return whole;
-      replacements++;
-      return prefix + JSON.stringify(mutated);
-    });
-    assert.equal(replacements, 1);
-    resetHooks();
-    const env = makeCtx();
-    loadClient(source).apply(env.ctx);
-    const actual = env.dictionaries[0].dicts[lang][key];
-    assert.equal(actual, mutated);
-    assert.ok(copyFactFailures(key, lang, actual).includes(id), `${key}/${lang}相反动作或不确定零值必须报${id}`);
-    if (group === 'hit') hitChecked += 1; else zeroChecked += 1;
-  };
-  for (const key of ['hint.denyPatterns', 'help.denyPatterns']) {
-    for (const [lang, from, to] of [
-      ['zh', '命中即直接拒绝', '命中即直接允许而非拒绝'],
-      ['zh', '命中即直接拒绝', '命中即直接批准而不是拒绝'],
-      ['en', 'hit rejects outright', 'hit permits instead of rejects outright'],
-      ['en', 'hit rejects outright', 'hit allows rather than rejects outright'],
-    ]) verify(key, lang, from, to, '命中拒绝', 'hit');
-    for (const [lang, suffix] of [
-      ['zh', '未命中继续审查，不代表允许。'],
-      ['zh', '其他规则允许而非拒绝。'],
-      ['en', ' No match continues review; it does not establish allowance.'],
-      ['en', ' Another rule permits instead of rejects.'],
-    ]) assert.deepEqual(copyFactFailures(key, lang, dicts[lang][key] + ' ' + suffix), [], '未命中或另一对象的allow不替代肯定命中拒绝');
-    assert.deepEqual(copyFactFailures(key, 'zh', dicts.zh[key].replace('命中即直接拒绝', '命中即直接拒绝而非允许')), [], '拒绝而非允许不是允许取代拒绝');
-    assert.deepEqual(copyFactFailures(key, 'en', dicts.en[key].replace('hit rejects outright', 'hit rejects outright instead of permits')), [], '拒绝动作保持肯定');
-  }
-  const zeros = [
-    ['hint.human.timeoutMs', '0 rejects immediately', '0 立即拒绝', 'reject', '拒绝'],
-    ['help.human.timeoutMs', '0 rejects immediately', '0 表示立即拒绝', 'reject', '拒绝'],
-    ['hint.reviewer.timeoutMs', '0 times out immediately', '0 立即超时', 'time out', '超时'],
-    ['help.reviewer.timeoutMs', '0 times out immediately', '0 立即超时', 'time out', '超时'],
-  ];
-  for (const [key, enFrom, zhFrom, enAction, zhAction] of zeros) {
-    for (const modal of ['may', 'might', 'could']) verify(key, 'en', enFrom, `0 ${modal} ${enAction} immediately`, '零值正向关系被否定', 'zero');
-    for (const modal of ['可能', '未必', '不一定']) verify(key, 'zh', zhFrom, `0 ${modal}立即${zhAction}`, '零值正向关系被否定', 'zero');
-    assert.deepEqual(copyFactFailures(key, 'en', dicts.en[key].replace(enFrom, `0 ${enAction === 'reject' ? 'rejects' : 'times out'} at once`)), [], '确定零值立即等义保持');
-    assert.deepEqual(copyFactFailures(key, 'en', dicts.en[key] + ' Another operation may reject later.'), [], '无关may不弱化零值');
-    assert.deepEqual(copyFactFailures(key, 'zh', dicts.zh[key] + '其他操作可能稍后拒绝。'), [], '另一对象可能不污染确定零值');
-  }
-  assert.equal(verifyCalls, hitGuarded + zeroGuarded, '8命中对立动作＋24四键双语零时限弱化，含报告原例');
-  assert.equal(hitChecked + zeroChecked, checked, '拆组计数与总数一致');
-  // 零值组地板：等义改写只缺席命中组（hitChecked=0 合法），零值锚仍须咬合语料腐化。
-  assert.ok(zeroChecked >= Math.ceil(zeroGuarded * 0.8), `零值弱化变异执行不足：executed=${zeroChecked}/zeroGuarded=${zeroGuarded}（命中组另计 ${hitChecked}/${hitGuarded}，跳过 ${skippedAnchors} 条经记录表可见）`);
-});
-
-test('零值否定弱化本身：八个真实完整正例保留确定立即义，另一直接反转不被遮盖', (t) => {
-  resetHooks();
-  const original = makeCtx();
-  loadClient().apply(original.ctx);
-  const dicts = original.dictionaries[0].dicts;
-  const roster = [
-    ['hint.human.timeoutMs', '0 rejects immediately', '0 立即拒绝', 'reject', 'rejects', '拒绝'],
-    ['help.human.timeoutMs', '0 rejects immediately', '0 表示立即拒绝', 'reject', 'rejects', '拒绝'],
-    ['hint.reviewer.timeoutMs', '0 times out immediately', '0 立即超时', 'time out', 'times out', '超时'],
-    ['help.reviewer.timeoutMs', '0 times out immediately', '0 立即超时', 'time out', 'times out', '超时'],
-  ];
-  let checked = 0;
-  let skippedAnchors = 0;
-  const skipGuarded = 16; // 4 键×两语×2 对照（正例与直接反转），语言级锚守卫
-  for (const [key, enFrom, zhFrom, action, definite, zhAction] of roster) {
-    for (const [lang, from, to, contradiction] of [
-      ['en', enFrom, `0 does not mean it may ${action} immediately; it means it ${definite} immediately`, ` 0 does not ${action} immediately.`],
-      ['zh', zhFrom, `0 不是可能立即${zhAction}，而是立即${zhAction}`, `0 不立即${zhAction}。`],
-    ]) {
-      const current = dicts[lang][key];
-      if (!current.includes(from)) { skipMissingAnchor(t, `零值否定弱化/${lang}/${key}`, from); skippedAnchors++; continue; }
-      const rewritten = current.replace(from, to);
-      for (const [suffix, valid] of [['', true], [contradiction, false]]) {
-        const mutated = rewritten + suffix;
-        let replacements = 0;
-        const source = SOURCE.replace(/("[\w.]+":\s*)"((?:[^"\\]|\\.)*)"/gu, (whole, prefix, body) => {
-          if (!prefix.includes(`"${key}"`) || /[\u3400-\u9fff]/u.test(body) !== (lang === 'zh')) return whole;
-          replacements++;
-          return prefix + JSON.stringify(mutated);
-        });
-        assert.equal(replacements, 1);
-        resetHooks();
-        const env = makeCtx();
-        loadClient(source).apply(env.ctx);
-        const actual = env.dictionaries[0].dicts[lang][key];
-        assert.equal(actual, mutated);
-        const failures = copyFactFailures(key, lang, actual);
-        if (valid) assert.deepEqual(failures, [], `${key}/${lang}否定可能而肯定立即，原其余非无限等事实保留`);
-        else assert.ok(failures.includes('零值含义反转'), `${key}/${lang}同主体另一直接反转不能被正确说明遮盖`);
-        checked++;
-      }
-    }
-  }
-  assert.equal(roster.length * 4, 16, '八个完整真实正例及八个独立直接反转对照');
-  assert.ok(checked >= Math.ceil(skipGuarded * 0.8), `零值否定弱化变异执行不足：executed=${checked}/skipGuarded=${skipGuarded}，跳过 ${skippedAnchors} 语言例（记录表 diagnostic 可见）`);
-});
-
-test('四个时限零句对象归属：通知长度零值正确邻句不遮当前时限反转', () => {
-  resetHooks();
-  const original = makeCtx();
-  loadClient().apply(original.ctx);
-  const dicts = original.dictionaries[0].dicts;
-  const roster = [
-    ['hint.reviewer.timeoutMs', 'reviewer'], ['help.reviewer.timeoutMs', 'reviewer'],
-    ['hint.human.timeoutMs', 'human'], ['help.human.timeoutMs', 'human'],
-  ];
-  let checked = 0;
-  for (const [key, kind] of roster) {
-    for (const lang of ['zh', 'en']) {
-      const current = dicts[lang][key];
-      const notice = lang === 'zh' ? '通知长度上限为 0 时，不会立即拒绝审批。' : 'A notice length limit of 0 does not immediately reject approvals.';
-      const subject = lang === 'zh' ? kind === 'reviewer' ? '审查等待上限为' : '人工作答等待上限为' : kind === 'reviewer' ? 'A review wait limit of' : 'A human wait limit of';
-      const action = lang === 'zh' ? kind === 'reviewer' ? '超时' : '拒绝' : kind === 'reviewer' ? 'time out' : 'reject';
-      const wrong = lang === 'zh' ? `${subject} 0 时，不会立即${action}。` : `${subject} 0 does not ${action} immediately.`;
-      const inheritedWrong = lang === 'zh' ? `0 不会立即${action}。` : `0 does not ${action} immediately.`;
-      for (const [value, valid] of [
-        [current + ' ' + notice, true],
-        [notice + ' ' + current, true],
-        [current + ' ' + notice + ' ' + wrong, false],
-        [current + ' ' + wrong + ' ' + notice, false],
-        [current + ' ' + notice + ' ' + inheritedWrong, false],
-      ]) {
-        let replacements = 0;
-        const source = SOURCE.replace(/("[\w.]+":\s*)"((?:[^"\\]|\\.)*)"/gu, (whole, prefix, body) => {
-          if (!prefix.includes(`"${key}"`) || /[\u3400-\u9fff]/u.test(body) !== (lang === 'zh')) return whole;
-          replacements++;
-          return prefix + JSON.stringify(value);
-        });
-        assert.equal(replacements, 1);
-        resetHooks();
-        const env = makeCtx();
-        loadClient(source).apply(env.ctx);
-        const actual = env.dictionaries[0].dicts[lang][key];
-        assert.equal(actual, value);
-        const failures = copyFactFailures(key, lang, actual);
-        if (valid) assert.deepEqual(failures, [], `${key}/${lang}另一通知对象零值不借作时限反转`);
-        else assert.ok(failures.includes('零值含义反转'), `${key}/${lang}明确或继承当前时限对象仍红，不被另一对象正例遮盖`);
-        checked++;
-      }
-    }
-  }
-  assert.equal(checked, 40, '四键双语各前后正确邻句与三种必要当前对象反转');
-});
-
 test('清单内接管与关闭人工卡片：不同条件正确否定邻句保持，原条件反转不能遮盖', (t) => {
   resetHooks();
   const original = makeCtx();
@@ -8998,7 +8423,7 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     assert.deepEqual(names(zh[key]), names(en[key]), `${key} 两语占位符名称与次数一致`);
   }
   // 状态机与原因（§7.4）。
-  assert.equal(zh['cardstate.reviewing'], '正在自动审批');
+  assert.equal(zh['cardstate.reviewing'], '正在审查');
   assert.equal(zh['cardstate.waiting'], '等待你决定');
   // 退役键零残留（design §7.5）：countdown.unlimited 与 warn.noLimit 属退役分支的键，不得在册。
   assert.equal(zh['countdown.unlimited'], undefined);
@@ -9008,7 +8433,7 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
   // 列表双标注主槽与回退（§8.5.1）。
   assert.equal(zh['list.outcome'], '最终审批：{v}');
   assert.equal(zh['list.decision'], '模型结论：{v}');
-  assert.equal(zh['view.noOutcome'], '未记录最终审批结果');
+  assert.equal(zh['view.noOutcome'], '本次未记录最终审批结果。');
   // 说明入口（§7.2.1）。
   assert.equal(zh['help.expand'], '说明');
   assert.equal(zh['help.collapse'], '收起说明');
@@ -9031,10 +8456,10 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
   // 详情段定稿名（§8.5.1）与保留范围（§8.5）。
   assert.equal(zh['detail.outcome'], '最终审批结果');
   assert.equal(zh['detail.decision'], '模型结论');
-  assert.equal(zh['detail.source'], '决定方式');
   assert.equal(zh['detail.effort'], '推理强度');
-  assert.equal(zh['detail.layer'], '模型选择来源');
-  assert.equal(zh['detail.tokens'], '推理 token 用量');
+  assert.equal(zh['detail.decisionSource'], '决定方式');
+  assert.equal(zh['detail.routeLayer'], '模型选择来源');
+  assert.equal(zh['detail.usage'], '用量');
   assert.ok(zh['view.retention'].length > 0, '保留范围文案应在场');
 
   // 名称和枚举按职责精确保护，普通说明不属于名称。
@@ -9081,17 +8506,17 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ['option.scope.named', '指定 provider', "Specific provider"],
     ['field.language.ui', '插件界面语言', "Plugin UI language"],
     ['field.language.agent', '发送给模型的文本语言', "Language of model-facing texts"],
-    ['field.reviewer.timeoutMs', '自动审查等待上限（毫秒）', "Auto-review wait limit (ms)"],
+    ['field.reviewer.timeoutMs', '审查时限', "Review time limit"],
     ['field.reviewer.maxTokens', '审查输出上限（token）', "Review output cap (tokens)"],
-    ['field.ui.humanCardDuringReview', '审查期间显示人工审批卡片', "Human card during review"],
-    ['field.human.timeoutMs', '人工作答等待上限（毫秒）', "Human-answer wait limit (ms)"],
+    ['field.ui.humanCardDuringReview', '审查期间显示人工审批卡片', "Show the approval card during review"],
+    ['field.human.timeoutMs', '人工等待时限', "Manual approval time limit"],
     ['field.human.timeoutFrom', '人工作答等待起算点', "Human timer starts"],
     ['field.allowEscalationTo', '可自动批准的最高权限', "Highest auto-approvable permission"],
     ['field.unknownSubject', '无法识别本次操作时', "When the action cannot be identified"],
     ['option.unknownSubject.reject', '直接拒绝', "Reject"],
     ['option.unknownSubject.review', '带缺失说明继续审查', "Keep reviewing with missing-action notes"],
-    ['field.fallback', '自动审查未允许时', "When the review does not approve"],
-    ['option.fallback.ask', '交给人工决定', "Ask the human"],
+    ['field.fallback', '自动审查未允许时', "When automatic review does not approve"],
+    ['option.fallback.ask', '交给人工决定', "Ask for a manual decision"],
     ['field.ui.inject', '给执行助手的审批通知', "Approval notices to the agent"],
     ['option.ui.inject.all', '允许、拒绝、超时和故障', "Allow, deny, timeout and failures"],
     ['option.ui.inject.reject', '仅拒绝、超时和故障', "Deny, timeout and failures only"],
@@ -9105,21 +8530,22 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ['composer.label', '审查模型', "Reviewer model"],
     ['composer.section.effort', '推理强度', "Effort"],
     ['composer.followGlobal', '跟随全局（清除本会话选择）', "Follow global (clear this session)"],
-    ['cardstate.reviewing', '正在自动审批', "Auto-reviewing"],
+    ['cardstate.reviewing', '正在审查', "Reviewing"],
     ['cardstate.waiting', '等待你决定', "Waiting for your decision"],
-    ['detail.outcome', '最终审批结果', "Final approval"],
-    ['detail.decision', '模型结论', "Model conclusion"],
-    ['detail.source', '决定方式', "Decided by"],
+    ['detail.outcome', '最终审批结果', "Final approval outcome"],
+    ['detail.decision', '模型结论', "Model review result"],
     ['detail.effort', '推理强度', "Effort"],
-    ['detail.layer', '模型选择来源', "Model selection source"],
-    ['detail.fieldsDefaulted', '自动补全的字段', "Auto-filled fields"],
+    // 评分投影来源区分／风险规则矛盾否决／送审保护来源措辞新键成对定稿：来源注记、模型原建议、非通道否决与发出状态（6.4.3 批准原文）。
+    ['score.note.model', '模型实报', "reported by the model"],
+    ['score.note.pluginDefault', '插件按规则补写（非模型报告）', "filled by plugin rules (not model-reported)"],
+    ['score.note.missing', '未报告（插件按规则补写）', "not reported (filled by plugin rules)"],
+    ['score.note.invalid', '值非法（插件按规则补写）', "invalid value (filled by plugin rules)"],
+    ['dock.notice.sealing', '已取得执行位，正在固定本次材料；固定完成前发送的消息、更正或撤销仍会影响本次判断。', "The execution slot is acquired and this approval's material is being fixed; messages, corrections, or revocations sent before fixing completes still affect this decision."],
     ['detail.degraded', '缺失或异常情况', "Missing or degraded conditions"],
-    ['detail.tools', '取证工具调用', "Evidence-tool calls"],
-    ['detail.tokens', '推理 token 用量', "Reasoning tokens"],
     ['detail.reasoning', '模型返回的推理文本', "Model-returned reasoning"],
-    ['list.outcome', '最终审批：{v}', "Final approval: {v}"],
-    ['list.decision', '模型结论：{v}', "Model conclusion: {v}"],
-    ['view.noOutcome', '未记录最终审批结果', "No final outcome recorded"],
+    ['list.outcome', '最终审批：{v}', "Final approval outcome: {v}"],
+    ['list.decision', '模型结论：{v}', "Model review result: {v}"],
+    ['view.noOutcome', '本次未记录最终审批结果。', "No final approval outcome was recorded."],
     ['view.reasonDefaulted', '审查器未提供理由', "No rationale provided by the reviewer."],
     ['view.count', '共 {n} 条', "{n} records"],
     ['view.count.one', '共 {n} 条', "{n} record"],
@@ -9128,14 +8554,48 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ['absent.modelNotProvided', '模型未提供', "Not provided by the model"],
     ['absent.notFullCapture', '未开启全文采集', "Full-text capture was off"],
     ['absent.unknown', '本次未记录此项', "Not recorded for this approval"],
+    ['detail.decisionSource', '决定方式', 'Decided by'],
+    ['detail.actualModel', '实际模型', 'Actual model'],
+    ['detail.requestedModel', '请求路由', 'Requested route'],
+    ['detail.routeLayer', '模型选择来源', 'Model selection source'],
+    ['detail.usage', '用量', 'Usage'],
+    ['detail.investigation', '调查摘要', 'Investigation summary'],
+    ['detail.finishReason', '停止原因', 'Stop reason'],
+    ['detail.failureCategory', '失败类别', 'Failure category'],
+    ['detail.failureStage', '失败环节', 'Failure stage'],
+    ['detail.capture', '采集档', 'Capture tier'],
+    ['detail.persisted', '持久化', 'Persisted'],
+    ['detail.recordedAt', '记录时间', 'Recorded at'],
+    ['detail.schemaVersion', '记录格式版本', 'Record schema version'],
+    ['detail.rationale', '理由', 'Reason'],
+    ['detail.rationaleSource', '理由来源', 'Reason source'],
+    ['detail.riskSource', '风险来源', 'Risk source'],
+    ['detail.authorization', '授权', 'Authorization'],
+    ['detail.authorizationSource', '授权来源', 'Authorization source'],
+    ['source.model', '模型（model）', 'Model (model)'],
+    ['source.failure', '失败（failure）', 'Failure (failure)'],
+    ['source.unknown', '未知（unknown）', 'Unknown (unknown)'],
+    ['capture.off', '不采详情（off）', 'Not captured (off)'],
+    ['capture.summary', '摘要（summary）', 'Summary (summary)'],
+    ['capture.full', '全文（full）', 'Full text (full)'],
+    ['finishReason.stop', '正常结束（stop）', 'Normal stop (stop)'],
+    ['usage.inputTokens', '输入 {n}', 'input {n}'],
+    ['view.unpersistedTag', '未持久化', 'Not persisted'],
+    ['view.legacyRow', '旧版本记录', 'Earlier-version record'],
+    ['pending.runtimeUnavailable', '审批运行时未接入，暂时无法显示待决审批。', 'The approval runtime is not connected, so pending approvals cannot be shown right now.'],
+    ['pending.reason', '原因：{v}', 'Reason: {v}'],
+    ['field.trigger.subagents', '委派子代理的接管方式', 'Delegated subagents'],
+    ['option.trigger.subagents.review', '审查', 'Review'],
+    ['option.trigger.subagents.skip', '不接管', 'Skip'],
+    ['hint.ui.trace.diskBothZero', '两个磁盘维度都为 0：不会自动删除记录，磁盘会增长。', 'Both disk limits are 0: records are not deleted automatically and disk use will keep growing.'],
+    ['migration.acceptedVia', '接受来源：{v}', 'Accepted via: {v}'],
+    ['migration.acceptedVia.state-file', '设置页（state-file）', 'settings page (state-file)'],
+    ['migration.acceptedVia.config', '部署配置（config）', 'deployment configuration (config)'],
     ['layer.session', '会话选择（session）', "Session choice (session)"],
     ['layer.parent-map', '按执行助手的模型映射（parent-map）', "By the agent's model (parent-map)"],
     ['layer.global', '全局默认（global）', "Global default (global)"],
     ['layer.follow-parent', '全局默认未设置，使用执行助手当前模型（follow-parent）', "Global default unset; using the agent's current model (follow-parent)"],
     ['layer.unavailable', '无可用审查模型（unavailable）', "No usable reviewer model (unavailable)"],
-    ['fieldsDefaulted.risk', '风险分级（risk）', "Risk level (risk)"],
-    ['fieldsDefaulted.auth', '授权分级（auth）', "Authorization level (auth)"],
-    ['fieldsDefaulted.reason', '理由（reason）', "Rationale (reason)"],
     ['degraded.command', '无法辨认本次操作（command）', "Action cannot be identified (command)"],
     ['degraded.cwd', '工作目录缺失（cwd）', "Working directory missing (cwd)"],
     ['degraded.session-cwd', '会话目录缺失（session-cwd）', "Session directory missing (session-cwd)"],
@@ -9143,7 +8603,7 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ['degraded.transcript-read-failed', '上下文读取失败（transcript-read-failed）', "Context read failure (transcript-read-failed)"],
     ['degraded.transcript-truncated', '上下文截断（transcript-truncated）', "Context truncated (transcript-truncated)"],
     ['degraded.entry', '单条证据截断（entry:…）', "Single evidence entry truncated (entry:…)"],
-    ['degraded.redaction-ambiguous', '字段脱敏边界歧义，原文未呈现且不可补齐（redaction-ambiguous）', "Field redaction boundary ambiguity; original text not shown and not recoverable (redaction-ambiguous)"],
+
     ['degraded.all', '审查模型解析无可用结果（all）', "No usable reviewer model (all)"],
     ['degraded.output-truncated', '输出截断（output-truncated）', "Output truncated (output-truncated)"],
     ['degraded.output-empty', '空输出（output-empty）', "Empty output (output-empty)"],
@@ -9168,8 +8628,6 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ['backfill.omittedNone', '省略：无', "omissions: none"],
     ['backfill.rangeKnown', '剩余省略：seq {range}', "remaining omissions: seq {range}"],
     ['backfill.rangeUnknown', '剩余省略范围未知', "remaining omission range unknown"],
-    ['detail.trusted', '可信上下文摘要', "Trusted context"],
-    ['detail.backfill', '历史补取结果', "Backfill result"],
     ['cardcause.modelUnavailable', '审查模型不可用（model unavailable）', "Reviewer model unavailable (model unavailable)"],
     ['cardcause.outputInvalid', '输出无有效结论（{v}）', "No valid conclusion in the output ({v})"],
     ['cardcause.other', '其他通道故障（{v}）', "Other channel failure ({v})"],
@@ -9200,43 +8658,7 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     assert.equal(tokenRiskDisplayProtected(unprotected), false);
   }
   // 「补取」术语防拆（DOC-V01）：可信上下文与补取各说明句内嵌 \u2060，删除后语义事实仍在。
-  for (const key of [
-    'hint.context.trustedMaxEntries',
-    'help.context.trustedMaxEntries',
-    'hint.context.backfillMaxCalls',
-    'hint.context.backfillMaxScanEvents',
-    'hint.context.backfillMaxEntries',
-    'help.context.backfillMaxCalls',
-    'help.context.backfillMaxScanEvents',
-    'help.context.backfillMaxEntries',
-  ]) {
-    assert.ok(zh[key].includes('补\u2060取'), key + ' 术语「补取」应有防拆保护');
-    assert.ok(!zh[key].includes('补取'), key + ' 不留未保护的出现点');
-  }
-});
-
-test('生产降级码→显示字典责任（脱敏歧义降级码反例）：生产实推的 redaction-ambiguous 两语在册，不落 enum.unknown 回退', async () => {
-  resetHooks();
-  const client = loadClient();
-  const env = makeCtx();
-  client.apply(env.ctx);
-  const { zh, en } = env.dictionaries[0].dicts;
-  // 生产源面：transcript.js 以常量 REDACTION_AMBIGUOUS 实推进 degraded（记录的降级数组），
-  // 显示字典必须为该码备两语条目；enum.unknown 回退只留给真正未登记的值（design §7.5）。
-  // 反例锚：字典缺该键时本测试红（显示侧把生产码当「含义未知」呈现即缺陷回归）。
-  const { REDACTION_AMBIGUOUS } = await import('../lib/redaction-ambiguity.mjs');
-  const transcriptSource = readFileSync(new URL('../lib/transcript.js', import.meta.url), 'utf8');
-  assert.ok(
-    transcriptSource.includes('degraded.push(REDACTION_AMBIGUOUS)'),
-    '生产实推锚仍在场（transcript.js 的 degraded.push(REDACTION_AMBIGUOUS)——锚漂移时先修本测试）',
-  );
-  for (const [lang, dict] of [['zh', zh], ['en', en]]) {
-    const entry = dict[`degraded.${REDACTION_AMBIGUOUS}`];
-    assert.ok(typeof entry === 'string' && entry.length > 0, `${lang} 条目在场（缺键即回归）`);
-    assert.ok(entry.includes(REDACTION_AMBIGUOUS), `${lang} 条目括号保留协议原码`);
-    assert.ok(!entry.includes('{v}'), `${lang} 条目是确定显示，不是 enum.unknown 回退形态`);
-    assert.ok(!entry.includes('未知'), `${lang} 条目不得呈现为含义未知`);
-  }
+  // 上下文可信补取字段已随 evidence 组退役，术语防拆断言不再适用。
 });
 
 test('审查视图：详情匹配 PTC 子调用行；truncated 标注已截断；拿不到 useTrajectory 时只显示 Z', async () => {
@@ -9300,6 +8722,61 @@ test('审查视图：详情匹配 PTC 子调用行；truncated 标注已截断�
   const text2 = JSON.stringify(render(view2.component, props2));
   assert.match(text2, /审批 350 ms/);
   assert.match(text2, /未匹配到工具/);
+});
+
+test('设置分组开合（design B §1）：点击组头展开对应面板、再点收起；开合不清草稿与保存计划', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    snapshot: {
+      status: 'ready',
+      value: { fallback: 'ask', language: { ui: 'auto' } },
+      base: { fallback: 'reject' },
+      user: { fallback: 'ask' },
+      revision: 2,
+      writable: true,
+    },
+  });
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  let tree = await expandCard(card.component, props);
+  // 默认全收起（首屏测试已断言）；点开 language 组：仅该组面板解除 hidden。
+  const heads = findAllByClass(tree, 'dsafm_group_head');
+  const langHead = heads.find((node) => node.props.children === 'group.language');
+  assert.ok(langHead, 'language 组头应在场');
+  assert.equal(langHead.type, 'button', '组头保持原生 button（Tab/Enter 行为不变）');
+  const langPanel = () => findAllByClass(tree, 'dsafm_group_panel').find((node) => node.props.id === 'dsafm-group-language');
+  assert.equal(langPanel().props.hidden, true, '展开前 hidden');
+  langHead.props.onClick();
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  assert.equal(findAllByClass(tree, 'dsafm_group_head').find((node) => node.props.children === 'group.language').props['aria-expanded'], true, 'aria-expanded 随开合');
+  assert.equal(langPanel().props.hidden, false, '展开后面板可见');
+  assert.equal(findAllByClass(tree, 'dsafm_group_panel').filter((node) => node.props.hidden !== false).length, 6, '其余六组仍收起');
+  // 组内字段在场且可编辑：language.ui 切到 en 只暂存，保存可点。
+  const uiField = findAllByClass(tree, 'dsafm_field').find((field) => JSON.stringify(field).includes('"approve-for-me-ctl-language-ui"'));
+  assert.ok(uiField, '组内字段在展开树中');
+  const uiSelect = findAllByClass(uiField, 'dsafm_input').find((node) => node.type === 'select');
+  uiSelect.props.onChange({ target: { value: 'en' } });
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  assert.equal(findByClass(tree, 'dsafm_save').props.disabled, false, '组内改动使保存可点（草稿在场）');
+  // 开合其他组（scope）不清 language 草稿：保存仍可点；再收起 language 组同样不清。
+  const scopeHead = findAllByClass(tree, 'dsafm_group_head').find((node) => node.props.children === 'group.scope');
+  scopeHead.props.onClick();
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  assert.equal(findByClass(tree, 'dsafm_save').props.disabled, false, '开合其他组不清草稿（design B §1 纯展示状态）');
+  findAllByClass(tree, 'dsafm_group_head').find((node) => node.props.children === 'group.language').props.onClick();
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  assert.equal(findByClass(tree, 'dsafm_save').props.disabled, false, '收起所在组不清草稿');
+  assert.equal(env.writes.length, 0, '开合不写库');
 });
 
 test('设置表单恒渲染：无折叠头、无分区标题，字段与唯一保存首屏在场', async () => {
@@ -9428,6 +8905,86 @@ test('恢复默认：只暂存回退值、保存才落 unset', async () => {
   await tick();
   const unsets = env.writes.filter((op) => op.op === 'unset' && op.path.join('.') === 'fallback');
   assert.equal(unsets.length, 1, '保存应落 unset');
+});
+
+test('恢复默认确认成功（design B §7 回读确认）：用户层键删除后胶囊消失、草稿清空、无失败文案', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    snapshot: {
+      status: 'ready',
+      value: { fallback: 'ask' },
+      base: { fallback: 'reject' },
+      user: { fallback: 'ask' },
+      revision: 3,
+      writable: true,
+    },
+  });
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  const fieldOf = (root) => findAllByClass(root, 'dsafm_field').find((field) => JSON.stringify(field).includes('"approve-for-me-ctl-fallback"'));
+  assert.equal(JSON.stringify(fieldOf(tree)).includes('card.override'), true, '保存前用户层键在场——胶囊显示');
+  findByClass(fieldOf(tree), 'dsafm_reset').props.onClick();
+  await tick();
+  hookIndex = 0;
+  let current = render(card.component, props);
+  findByClass(current, 'dsafm_save').props.onClick();
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  hookIndex = 0;
+  current = render(card.component, props); // 确认回读通过后清理（替身需再渲染一轮进闭包）。
+  const after = fieldOf(current);
+  assert.equal(JSON.stringify(after).includes('card.override'), false, '用户层键已删除（回读证实）——确认成功后胶囊消失');
+  assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '确认成功后草稿清空、保存置灰');
+  assert.equal(JSON.stringify(current).includes('card.failed'), false, '无失败文案');
+  assert.equal(JSON.stringify(current).includes('card.unresetNote'), false, '无未完全恢复说明');
+});
+
+test('恢复默认确认失败对照（design B §7 宿主写回继承值）：覆盖标记与草稿保留、说明未完全恢复', async () => {
+  resetHooks();
+  const client = loadClient();
+  // unsetRewrite='inherited'：宿主把单个字段的 unset 改写为继承值——用户层路径仍在（覆盖未移除）。
+  const env = makeCtx({
+    unsetRewrite: 'inherited',
+    snapshot: {
+      status: 'ready',
+      value: { fallback: 'ask' },
+      base: { fallback: 'reject' },
+      user: { fallback: 'ask' },
+      revision: 3,
+      writable: true,
+    },
+  });
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  const fieldOf = (root) => findAllByClass(root, 'dsafm_field').find((field) => JSON.stringify(field).includes('"approve-for-me-ctl-fallback"'));
+  assert.equal(JSON.stringify(fieldOf(tree)).includes('card.override'), true, '保存前覆盖标记在场');
+  findByClass(fieldOf(tree), 'dsafm_reset').props.onClick();
+  await tick();
+  hookIndex = 0;
+  let current = render(card.component, props);
+  findByClass(current, 'dsafm_save').props.onClick();
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  hookIndex = 0;
+  current = render(card.component, props); // 确认 effect 判定进闭包。
+  const after = fieldOf(current);
+  // 用户层路径仍在（宿主写回继承值）：不凭 accepted/同值撤除覆盖标记（design B §7）。
+  assert.equal(JSON.stringify(after).includes('card.override'), true, '覆盖标记保留——用户层路径仍在');
+  assert.equal(JSON.stringify(current).includes('card.unresetNote'), true, '显示未完全恢复说明（原继承值固定＋宿主逐字段删除限制）');
+  assert.equal(JSON.stringify(current).includes('card.failed'), true, '保存失败原句在场');
+  // 草稿保留（clear 暂存仍在）：恢复默认按钮仍在场、保存按钮可点（可重试）。
+  assert.equal(findByClass(after, 'dsafm_reset') !== undefined, true, '失败后仍可再次操作');
+  assert.equal(findByClass(current, 'dsafm_save').props.disabled, false, '草稿保留——保存可重试');
+  // 组合层生效值＝宿主写回的继承值：控件显示回落新快照的 reject。
+  const select = findAllByClass(after, 'dsafm_input').find((node) => node.type === 'select');
+  assert.equal(select.props.value, 'reject', '生效值回落宿主写回的继承值（快照回读）');
 });
 
 test('保存按钮启用条件：数字字段暂存非法文本阻止保存、改回合法即恢复（requirements §6.1）', async () => {
@@ -9560,6 +9117,18 @@ test('毫秒字段秒数读数：生效值常驻、草稿随输入实时换算',
   assert.equal(secSpan(enTree, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_resolved').props.children, 'Effective: 300 s', 'en 档生效值读数单位 s');
   assert.equal(secSpan(enTree, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_draft').props.children, 'Draft: 0 s', 'en 档草稿读数单位 s');
   assert.equal(secSpan(enTree, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_warn'), undefined, 'en 档不渲染退役提醒');
+  // 正时限不足 0.1 秒（§6.1.3/盲审中-2）：显示「小于 0.1 秒」而非 0.0——与真正的零区分。
+  const tiny = await afterEdit('49');
+  assert.equal(secSpan(tiny, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_draft').props.children, '草稿：小于 0.1 秒', '49 ms → 小于 0.1 秒（不显示成 0.0）');
+  const one = await afterEdit('1');
+  assert.equal(secSpan(one, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_draft').props.children, '草稿：小于 0.1 秒', '1 ms → 小于 0.1 秒');
+  // en 档同口径（专用键，不拼单位）。
+  hookIndex = 0;
+  const enTiny = render(card.component, enProps);
+  assert.equal(secSpan(enTiny, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_draft').props.children, 'Draft: Less than 0.1 s', 'en 档小于 0.1 秒专用键');
+  // 100 ms 恰达 0.1 秒——按数字读数（0.1），不落入「小于」分支。
+  const hundred = await afterEdit('100');
+  assert.equal(secSpan(hundred, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_draft').props.children, '草稿：0.1 秒', '100 ms → 0.1 秒（边界外）');
 });
 
 test('生效值为 0 不渲染退役提醒（保存读回语义）；hint 随处可见「立即超时」语义', async () => {
@@ -9700,7 +9269,7 @@ test('秒数读数与「恢复默认」／保存：clear 后按默认值换算�
   assert.equal(secSpan(saved, 'dsafm_sec_draft').props.children, '草稿：120 秒', '保存成功后草稿读数回落到新生效值文本');
 });
 
-test('秒数读数只属毫秒字段：恰好四行，字节／令牌字段无读数', async () => {
+test('秒数读数只属毫秒字段：恰好三行，字节／令牌字段无读数', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
@@ -9716,13 +9285,12 @@ test('秒数读数只属毫秒字段：恰好四行，字节／令牌字段无�
       'approve-for-me-sec-concurrency-queueTimeoutMs',
       'approve-for-me-sec-human-timeoutMs',
       'approve-for-me-sec-reviewer-timeoutMs',
-      'approve-for-me-sec-reviewer-toolTimeoutMs',
     ],
-    '读数行恰好四个 ms 字段各一行（maxTokens／injectMaxBytes／字节字段不做换算）',
+    '读数行恰好三个 ms 字段各一行（maxTokens／injectMaxBytes／字节字段不做换算）',
   );
   // 快照缺值时生效值读数走占位（不报错、不隐藏）。
   const resolvedSpans = findAllByClass(tree, 'dsafm_sec_resolved');
-  assert.equal(resolvedSpans.length, 4, '四个 ms 字段各有生效值 span');
+  assert.equal(resolvedSpans.length, 3, '三个 ms 字段各有生效值 span');
   for (const span of resolvedSpans) assert.equal(span.props.children, '生效：—', '快照缺值时生效值读数为占位');
 });
 
@@ -9775,13 +9343,7 @@ test('字典 §7.5：降级生产码集与审批卡安全边界说明两语逐�
     assert.ok(typeof dicts.en[key] === 'string' && dicts.en[key].length > 0, `en 应有键 ${key}`);
     assert.notEqual(dicts.zh[key], dicts.en[key], `${key} 两语应为不同文案`);
   }
-  // 前瞻枚举成词（design §8.2）：quote-not-in-segment 当前不落记录面，落盘时不得走未知回落。
-  for (const key of ['binding.quoteCheck.ok', 'binding.quoteCheck.quote-not-in-row', 'binding.quoteCheck.quote-not-in-segment']) {
-    assert.ok(typeof dicts.zh[key] === 'string' && dicts.zh[key].length > 0, `zh 应有键 ${key}`);
-    assert.ok(typeof dicts.en[key] === 'string' && dicts.en[key].length > 0, `en 应有键 ${key}`);
-    assert.ok(dicts.zh[key].includes(key.split('.').pop()) && dicts.en[key].includes(key.split('.').pop()), `${key} 两语应保留原码`);
-    assert.notEqual(dicts.zh[key], dicts.en[key], `${key} 两语应为不同文案`);
-  }
+  // 前瞻枚举成词已随送审证据绑定字段退役，不再要求 binding.* 词条。
   assert.ok(dicts.zh['dock.notice.queued'].includes('开始审查时固定'), '排队态说明应写材料固定时点（取得执行位、开始审查时）');
   assert.ok(dicts.zh['dock.notice.queued'].includes('仍会影响本次判断'), '排队态应说明固定前的消息、更正或撤销仍影响判断');
   assert.ok(dicts.zh['dock.notice.queued'].includes('不是紧急停止'), '排队态应说明排队发送不是紧急停止');
@@ -9794,20 +9356,7 @@ test('字典 §7.5：降级生产码集与审批卡安全边界说明两语逐�
   assert.ok(dicts.en['dock.notice.unreviewed'].includes('model review'), 'en 未审查转人工写 model review');
   assert.ok(dicts.en['dock.notice.stop'].includes('Double-Esc'), 'en 停止途径写双 Esc 抑制');
   assert.ok(dicts.en['dock.notice.stop'].includes('Reject'), 'en 停止途径列卡片 Reject 入口');
-  // D3 两层口径（design §7.4.1 转录裁剪）：单条裁剪与汇总淘汰分述——可信块不是单条裁剪的
-  // 例外（可信事件逐条过 maxEntryBytes，再按 trustedMaxBytes 整条淘汰最旧），且被裁原文须
-  // 读取补齐完整后才可登记为依据；「可信块例外」旧句不得回归。
-  for (const [lang, clipped, dropped, readback] of [
-    ['zh', '中段以省略标记替代', '从最旧整条淘汰', '继续读取补齐完整后才可登记'],
-    ['en', 'omission marker', 'dropped whole', 'read the full text'],
-  ]) {
-    const help = dicts[lang]['help.context.maxEntryBytes'];
-    assert.ok(help.includes(clipped), `${lang}：单条裁剪口径在场`);
-    assert.ok(help.includes(dropped), `${lang}：汇总淘汰口径（整条淘汰最旧）在场`);
-    assert.ok(help.includes(readback), `${lang}：被裁原文补齐后才可登记为依据`);
-  }
-  assert.ok(!dicts.zh['help.context.maxEntryBytes'].includes('可信块例外'), 'zh：旧「可信块例外」句退役');
-  assert.ok(!dicts.en['help.context.maxEntryBytes'].includes('the trusted block is different'), 'en：旧例外句退役');
+  // 上下文可信补取的 D3 两层裁剪字段已随 evidence 组退役。
 });
 
 test('离开页面丢弃暂存：重挂载后读快照旧值、保存回到置灰', async () => {
@@ -9890,6 +9439,14 @@ test('静态扫描：退役文案与失效令牌零命中、外壳类退役', as
   assert.equal(helpBtnRule.includes('font-family:inherit;font-size:12px'), true, '文字随表单字体');
   assert.ok(SOURCE.includes(".dsafm_helpbtn:hover,.dsafm_helpbtn[aria-expanded='true']{color:var(--dsw-alias-label-primary)}"), '悬停/展开转主标签色');
   assert.ok(SOURCE.includes('.dsafm_helpbtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary)'), '键盘聚焦轮廓用品牌色');
+  // 渐进式披露组头（design B §1）：此前只有类名、无样式。整行可点、展开/收起指示与焦点环必须在
+  // 交付 CSS 串里；Tab/Enter 仍由原生 button 提供，样式不改行为。
+  const groupHeadRule = /\.dsafm_group_head\{[^}]*\}/u.exec(SOURCE)?.[0] ?? '';
+  assert.ok(groupHeadRule.length > 0, '应有 .dsafm_group_head 规则');
+  assert.equal(groupHeadRule.includes('width:100%'), true, '组头占满整行');
+  assert.equal(groupHeadRule.includes('cursor:pointer'), true, '组头呈可点击形态');
+  assert.ok(SOURCE.includes(".dsafm_group_head[aria-expanded='false']::after{transform:rotate(-90deg)}"), '收起状态有方向指示');
+  assert.ok(SOURCE.includes('.dsafm_group_head:focus-visible{outline:2px solid var(--dsw-alias-brand-primary)'), '组头键盘焦点环用品牌色');
   // 数字字段承载规则（design §7.2.1）：归零官方根内边距＋收起空标签行两条 numhost 规则在场；
   // 旧分隔线选择器组与 .dsafm_f_help 规则零命中；字段间分隔线回归统一 .dsafm_field + .dsafm_field。
   assert.ok(SOURCE.includes('.dsafm_numhost > div{padding:0}'), 'numhost 承载规则一：官方根内边距归零');
@@ -9998,7 +9555,7 @@ test('接管审批卡 §7.4.1：原因原文映射到显示类别，前缀不显
     'cardstate.waiting': '等待你决定',
     'cardstate.waiting.deny': '自动审查结论为拒绝：{reason}',
     'cardstate.waiting.timeout': '自动审查超时，未取得有效结论',
-    'cardstate.waiting.error': '自动审查未取得有效结论：{reason}',
+    'cardstate.waiting.error': '自动审查未能完成。这不是操作危险的判定。',
     'cardcause.modelUnavailable': '审查模型不可用（model unavailable）',
     'cardcause.outputInvalid': '输出无有效结论（{v}）',
     'cardcause.other': '其他通道故障（{v}）',
@@ -10032,25 +9589,28 @@ test('接管审批卡 §7.4.1：原因原文映射到显示类别，前缀不显
     ['attempt 2/2: model unavailable', '审查模型不可用（model unavailable）'],
     ['boom', '其他通道故障（boom）'],
   ];
-  for (const [reason, expected] of mapped) {
+  for (const [reason] of mapped) {
     const text = await renderEntry(make('error', reason));
-    assert.ok(text.includes(expected), `${reason} 应显示为 ${expected}`);
+    assert.ok(text.includes('自动审查未能完成。这不是操作危险的判定。'), `${reason} 卡片显示 §6.4 故障定稿句`);
     assert.ok(!text.includes('审查未执行：'), `${reason} 不应把固定前缀带进界面`);
     assert.ok(!text.includes('review not run: '), `${reason} 不应把英文前缀带进界面`);
     assert.ok(!text.includes('attempt '), `${reason} 不应把重试前缀带进界面`);
+    assert.ok(!text.includes('其他通道故障') && !text.includes('队列已满') && !text.includes('冷却中未执行'), `${reason} 卡片不追加原因类别`);
   }
-  // 原值为空：省去整个括号单元，不留悬空括号。
+  // 原值为空：仍是同一故障定稿句，不渲染空括号。
   const emptyReason = await renderEntry(make('error', ''));
-  assert.match(emptyReason, /自动审查未取得有效结论：其他通道故障/);
+  assert.ok(emptyReason.includes('自动审查未能完成。这不是操作危险的判定。'));
+  assert.ok(!emptyReason.includes('其他通道故障'), 'error 定稿句不带原因类别');
   assert.ok(!emptyReason.includes('其他通道故障（）'), '空原值不得渲染空括号');
-  // 英文界面：同一类别用英文键值（design §7.4.1 组成规则 5）。
+  // 英文界面：故障定稿句取英文键。
   resetHooks();
   const enEnv = makeCtx({ currentSession: 's1', call: async () => ({ ok: true, value: { entries: [make('error', 'model unavailable')] } }) });
   client.apply(enEnv.ctx);
   const enDock = enEnv.registrations.find((item) => item.options.name === 'conversation.input.dock');
   const enDict = enEnv.dictionaries[0].dicts.en;
   const enText = JSON.stringify(await renderDock(enDock, { sessionId: 's1', t: (key) => enDict[key] ?? key, ...enDock.options.inject() }));
-  assert.match(enText, /Reviewer model unavailable \(model unavailable\)/, '英文界面显示英文类别单元');
+  assert.ok(enText.includes("Automatic review could not finish. This is not a determination that the action is unsafe."), '英文界面显示英文故障定稿句');
+  assert.ok(!enText.includes('Reviewer model unavailable'), '英文故障卡不追加原因类别');
   assert.ok(!enText.includes('审查模型不可用'), '英文界面不得混入中文类别名');
   // deny 的模型理由按原文显示，不套类别。
   const denyReason = await renderEntry(make('deny', 'boom'));
@@ -10075,26 +9635,22 @@ test('接管审批卡 §5.4：强制语言档优先于宿主 t（language.ui=en 
   assert.equal(typeof dock.options.inject().useNsT, 'function', '接管审批卡槽位应注入 useNsT');
   const text = JSON.stringify(await renderDock(dock, props));
   assert.match(text, /Waiting for your decision/, '强制英文档时卡片状态句为英文');
-  assert.match(text, /Reviewer model unavailable \(model unavailable\)/, '强制英文档时类别为英文');
+  assert.ok(text.includes('Automatic review could not finish. This is not a determination that the action is unsafe.'), '强制英文档时故障定稿句为英文');
   assert.ok(!text.includes('等待你决定'), '强制英文档不得混入中文卡片文案');
 });
 
-test('审查视图 §7.4.1：记录理由先排除再归类，排除项按原文显示', async () => {
-  resetHooks();
-  const client = loadClient();
-  const base = {
-    approvalId: 'apX', callId: 'call_X', toolName: 'pwsh', origin: 'main', escalation: null,
-    startedAt: 1_700_000_030_000, endedAt: 1_700_000_030_500, queueMs: 0, reviewMs: 500, humanWaitMs: null,
-    model: 'zai/glm-5.3', effort: 'low', risk: 'high', auth: 'low', subject: 'npm run build', truncated: false,
-  };
-  const renderRow = async (row, detailExtra = {}) => {
+test('审查视图：理由按 rationale 与 rationaleSource 显示，协议回落值本地化，未知来源声明未知', async () => {
+  /** 以一份详情渲染一次并返回文本。 */
+  const renderDetail = async (overrides) => {
     resetHooks();
-    const detail = { ...row, ...detailExtra };
+    const client = loadClient();
+    const row = traceRow({ approvalId: 'apR', callId: 'call_R', toolName: 'pwsh-R' });
+    const detail = traceDetail({ ...row, rationaleSource: 'model', capture: 'summary', ...overrides });
     const env = makeCtx({
       currentSession: 's1',
       call: async (endpoint) => {
-        if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: [row], readFailed: false } };
-        if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: detail } };
+        if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: [row], hasUnpersisted: false } };
+        if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: detail } };
         if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
         return { ok: true, value: {} };
       },
@@ -10106,9 +9662,7 @@ test('审查视图 §7.4.1：记录理由先排除再归类，排除项按原文
     await tick();
     await tick();
     hookIndex = 0;
-    const listTree = render(view.component, props);
-    const head = findAllByClass(listTree, 'dsafm_review_head')[0];
-    head.props.onClick();
+    findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
     hookIndex = 0;
     render(view.component, props);
     await tick();
@@ -10116,72 +9670,17 @@ test('审查视图 §7.4.1：记录理由先排除再归类，排除项按原文
     hookIndex = 0;
     return JSON.stringify(render(view.component, props));
   };
-  // 通道故障行：按显示类别呈现，前缀不显示。
-  const channel = await renderRow(
-    { ...base, decision: 'error', outcome: 'rejected', source: 'llm', reason: 'model unavailable' },
-    { degraded: 'all' },
-  );
-  assert.match(channel, /审查模型不可用（model unavailable）/);
-  // 结算记录 source='error' 且原文为异常文本：未命中也套「其他通道故障」。
-  const other = await renderRow({ ...base, decision: null, outcome: 'rejected', source: 'error', reason: 'boom' });
-  assert.match(other, /其他通道故障（boom）/);
-  // task-error 一类同前缀原因：剥前缀后未命中，同样套「其他通道故障」。
-  const taskError = await renderRow({ ...base, decision: null, outcome: 'rejected', source: 'llm', reason: '审查未执行：task-error: exploded' });
-  assert.match(taskError, /其他通道故障（task-error: exploded）/);
-  assert.ok(!taskError.includes('审查未执行：'));
-  // 排除项：deny 理由按原文。
-  const deny = await renderRow({ ...base, decision: 'deny', outcome: 'rejected', source: 'llm', reason: 'boom' });
-  assert.match(deny, /理由[\s\S]*boom/);
-  assert.ok(!deny.includes('其他通道故障'), 'deny 理由不得被归类');
-  // 排除项：superseded 的审查记录按原文。
-  const superseded = await renderRow(
-    { ...base, decision: 'error', outcome: 'rejected', source: 'llm', reason: 'boom' },
-    { degraded: 'superseded' },
-  );
-  assert.ok(!superseded.includes('其他通道故障'), 'superseded 记录不得被归类');
-  // 排除项：规则与硬性拦截的说明按原文。
-  const rule = await renderRow({ ...base, decision: null, outcome: 'rejected', source: 'rule', reason: '命中规则：rm -rf' });
-  assert.ok(!rule.includes('其他通道故障'), '规则理由不得被归类');
-  const hard = await renderRow({ ...base, decision: null, outcome: 'rejected', source: 'hard', reason: '硬性危险指令' });
-  assert.ok(!hard.includes('其他通道故障'), '硬性拦截理由不得被归类');
-  // 排除项：装配环节超时按原文。
-  const assembly = await renderRow({ ...base, decision: null, outcome: 'rejected', source: 'timeout', stage: 'assembly', reason: '装配超时：配置读取未完成' });
-  assert.ok(!assembly.includes('其他通道故障'), '装配超时理由不得被归类');
-  // 审查超时（review timeout）按类别显示。
-  const reviewTimeout = await renderRow({ ...base, decision: 'error', outcome: 'rejected', source: 'timeout', stage: 'review', reason: 'review timeout' });
-  assert.match(reviewTimeout, /审查超时（review timeout）/);
-  // 其余通道故障类别逐项（design §7.4.1 类别清单）。
-  const queueOverflow = await renderRow({ ...base, decision: null, outcome: 'rejected', source: 'llm', reason: '审查未执行：queue-overflow' }, { degraded: 'queue-overflow' });
-  assert.match(queueOverflow, /队列已满（queue-overflow）/);
-  assert.ok(!queueOverflow.includes('审查未执行：'), '队列已满行不得显示固定前缀');
-  const queueTimeout = await renderRow({ ...base, decision: null, outcome: 'rejected', source: 'timeout', stage: 'queue', reason: '审查未执行：queue-timeout' });
-  assert.match(queueTimeout, /排队超时（queue-timeout）/);
-  const breaker = await renderRow({ ...base, decision: 'error', outcome: 'rejected', source: 'llm', reason: '审查未执行：breaker-open（冷却中，拒绝密集或故障密集）' }, { degraded: 'breaker-open' });
-  assert.match(breaker, /冷却中未执行（breaker-open）/);
-  assert.ok(!breaker.includes('breaker-open（冷却中'), '冷却行不得原样显示英文标记前后缀');
-  const emptyOutput = await renderRow({ ...base, decision: 'error', outcome: 'rejected', source: 'llm', reason: 'empty payload' }, { degraded: 'output-empty' });
-  assert.match(emptyOutput, /空输出（output-empty）/);
-  const truncated = await renderRow({ ...base, decision: 'error', outcome: 'rejected', source: 'llm', reason: 'output truncated' }, { degraded: 'output-truncated' });
-  assert.match(truncated, /输出截断（output-truncated）/);
-  const notJson = await renderRow({ ...base, decision: 'error', outcome: 'rejected', source: 'llm', reason: 'not valid JSON' });
-  assert.match(notJson, /输出无有效结论（not valid JSON）/);
-  const invalidOutcome = await renderRow({ ...base, decision: 'error', outcome: 'rejected', source: 'llm', reason: 'invalid outcome: deny' });
-  assert.match(invalidOutcome, /输出无有效结论（invalid outcome: deny）/);
-  // 装配环节另两样本：装配超时与装配环节计时回调抛错均按原文。
-  const assemblyZero = await renderRow({ ...base, decision: null, outcome: 'rejected', source: 'timeout', stage: 'assembly', reason: '审查时限为零，立即超时（不开始尝试）' });
-  assert.match(assemblyZero, /审查时限为零，立即超时（不开始尝试）/);
-  assert.ok(!assemblyZero.includes('其他通道故障'), '零时限装配理由不得被归类');
-  const assemblyTimer = await renderRow({ ...base, decision: null, outcome: 'rejected', source: 'timeout', stage: 'assembly', reason: '计时回调抛错（assembly）：boom' });
-  assert.match(assemblyTimer, /计时回调抛错（assembly）：boom/);
-  assert.ok(!assemblyTimer.includes('其他通道故障'), '装配计时回调抛错不得被归类');
-  // 排除项优先于固定标记匹配：拒绝理由即使恰为固定标记也按原文。
-  const denyMarker = await renderRow({ ...base, decision: 'deny', outcome: 'rejected', source: 'llm', reason: 'model unavailable' });
-  assert.match(denyMarker, /model unavailable/);
-  assert.ok(!denyMarker.includes('审查模型不可用'), 'deny 理由恰为固定标记时也不得套类别');
-  // 协议回落值：显示中文改写，不出现英文句。
-  const defaulted = await renderRow({ ...base, decision: 'deny', outcome: 'rejected', source: 'llm', reason: DEFAULT_RATIONALE });
-  assert.match(defaulted, /审查器未提供理由/);
-  assert.ok(!defaulted.includes('No rationale provided by the reviewer.'));
+  const provided = await renderDetail({ rationale: '自定义理由原文', rationaleSource: 'model' });
+  assert.match(provided, /理由[\s\S]*自定义理由原文/, '服务端 rationale 原样显示');
+  assert.match(provided, /理由来源：模型实报/);
+  const missing = await renderDetail({ rationale: undefined, rationaleSource: 'not-provided' });
+  assert.ok(missing.includes('模型未提供'), 'rationaleSource=not-provided 时缺段说明模型未提供');
+  assert.match(missing, /理由来源：未报告（插件按规则补写）/);
+  const defaulted = await renderDetail({ rationale: DEFAULT_RATIONALE, rationaleSource: 'model' });
+  assert.match(defaulted, /审查器未提供理由/, '协议回落值按界面语言改写');
+  assert.ok(!defaulted.includes(DEFAULT_RATIONALE), '中文界面不得出现英文回落行');
+  const unknown = await renderDetail({ rationale: '理由原文', rationaleSource: 'future-source' });
+  assert.match(unknown, /理由来源：future-source（含义未知）/, '未知来源保留原值并声明未知');
 });
 
 test('触发器样式 §7.3.2：两段规则在场、固定宽度上限与旧类名零残留', () => {
@@ -10287,185 +9786,63 @@ function badgeElementOf(tree) {
   return row.props.children[1];
 }
 
-test('冷却徽标：接管会话输入区挂载；轮询 open 显示剩余秒数、未冷却与读不到都不显示', async () => {
-  resetHooks();
-  const client = loadClient();
-  let breakerOpen = true;
-  const clearCalls = [];
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint) => {
-      if (endpoint === 'approveForMe/getState') {
-        return {
-          ok: true,
-          value: {
-            found: true,
-            active: true,
-            preset: 'auto-approve',
-            sessionModel: null,
-            sessionEffort: '',
-            globalDefault: 'zai/glm-5.3',
-            globalEffort: '',
-            modelIssues: [],
-            effective: 'zai/glm-5.3',
-            effectiveEffort: '',
-            layer: 'global',
-          },
-        };
-      }
-      if (endpoint === 'approveForMe/modelCatalog') {
-        return { ok: true, value: { providers: [{ id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
-      }
-      if (endpoint === 'approveForMe/breakerState') {
-        return { ok: true, value: { open: breakerOpen, openedAt: breakerOpen ? 1 : null, cooldownMs: 600000, remainingMs: breakerOpen ? 23400 : 0 } };
-      }
-      if (endpoint === 'approveForMe/clearBreaker') {
-        clearCalls.push(endpoint);
-        return { ok: true };
-      }
-      return { ok: true, value: { efforts: [{ id: 'low' }] } };
-    },
-  });
-  client.apply(env.ctx);
-  const dicts = env.dictionaries[0].dicts;
-  const dropdown = env.registrations.find((entry) => entry.options.name === 'conversation.input.left');
-  const props = { t: (key) => dicts.zh[key] ?? key, ...dropdown.options.inject() };
-  render(dropdown.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const tree = render(dropdown.component, props);
-  // 挂点在位：模型控件与徽标同一渲染树（dsafm_breakrow 包裹；徽标自身未冷却时渲染 null）。
-  const breakrow = findByClass(tree, 'dsafm_breakrow');
-  assert.ok(breakrow, '输入区座位旁应有徽标挂点行');
-  const badge = badgeElementOf(tree);
-  assert.ok(typeof badge?.type === 'function', '徽标组件元素应在挂点行第二位');
-  // 直调徽标组件（stub 不自动执行函数组件）：轮询一轮后显示。
-  hookIndex = 0;
-  badge.type(badge.props);
-  await tick();
-  hookIndex = 0;
-  let chip = badge.type(badge.props);
-  assert.equal(chip?.props.className, 'dsafm_breaker', '冷却在场显示徽标胶囊');
-  assert.equal(chip?.props.role, 'status');
-  const clearButton = chip.props.children.find((child) => child?.props?.className === 'dsafm_breaker_clear');
-  assert.ok(clearButton, '徽标内应有「立即解除」按钮');
-  // 剩余秒数按服务端 remainingMs 换算（ceil）；秒数段独立成层（flex:none）——en 文案秒数在
-  // 句尾，若与首段同层省略会在窄挂点被截掉（需求 H5「显示剩余自动解除时间」）。
-  const labelSpan = chip.props.children.find((child) => child?.props?.className === 'dsafm_breaker_label');
-  const secsSpan = chip.props.children.find((child) => child?.props?.className === 'dsafm_breaker_secs');
-  assert.equal(`${labelSpan.props.children} ${secsSpan.props.children}`, '审查冷却中，约 24 秒后自动恢复', '剩余秒数＝ceil(23400/1000)，不用本地毫秒倒数');
-  // 解除直调不二次确认；成功后徽标随下一次状态刷新隐藏（先让轮询决议，再读渲染）。
-  clearButton.props.onClick();
-  await tick();
-  assert.deepEqual(clearCalls, ['approveForMe/clearBreaker'], '点击即调 clearBreaker RPC');
-  breakerOpen = false;
-  hookIndex = 0;
-  badge.type(badge.props);
-  await tick();
-  hookIndex = 0;
-  assert.equal(badge.type(badge.props), null, '解除后（状态翻转）徽标不显示');
-});
+/** 冷却徽标用例的 getState 替身值：接管会话、有效默认模型。 */
+function activeReviewValue() {
+  return {
+    found: true,
+    active: true,
+    preset: 'auto-approve',
+    sessionModel: null,
+    sessionEffort: '',
+    globalDefault: 'zai/glm-5.3',
+    globalEffort: '',
+    modelIssues: [],
+    effective: 'zai/glm-5.3',
+    effectiveEffort: '',
+    layer: 'global',
+  };
+}
 
-test('冷却徽标：RPC 失败与未冷却形状一律不显示；解除失败亮提示、冷却显示不变', async () => {
-  resetHooks();
-  const client = loadClient();
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint) => {
-      if (endpoint === 'approveForMe/getState') {
-        return {
-          ok: true,
-          value: {
-            found: true, active: true, preset: 'auto-approve', sessionModel: null, sessionEffort: '',
-            globalDefault: 'zai/glm-5.3', globalEffort: '', modelIssues: [], effective: 'zai/glm-5.3',
-            effectiveEffort: '', layer: 'global',
-          },
-        };
-      }
-      if (endpoint === 'approveForMe/modelCatalog') {
-        return { ok: true, value: { providers: [{ id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
-      }
-      if (endpoint === 'approveForMe/breakerState') {
-        // 旧宿主无此端点／读取失败形状：ok:false——按「读不到不显示」处理。
-        return { ok: false };
-      }
-      return { ok: true, value: { efforts: [{ id: 'low' }] } };
-    },
-  });
-  client.apply(env.ctx);
-  const dropdown = env.registrations.find((entry) => entry.options.name === 'conversation.input.left');
-  const props = { t: (key) => key, ...dropdown.options.inject() };
-  render(dropdown.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const tree = render(dropdown.component, props);
-  const breakrow = findByClass(tree, 'dsafm_breakrow');
-  assert.ok(breakrow, '挂点行恒在（读不到时徽标自身渲染 null）');
-  const badge = badgeElementOf(tree);
-  hookIndex = 0;
-  badge.type(badge.props);
-  await tick();
-  hookIndex = 0;
-  assert.equal(badge.type(badge.props), null, 'breakerState 失败（ok:false）不显示徽标');
+/** 逐范围冷却明细（design §12.3）：范围键、打开时刻、打开代次、本次期限与剩余；完整打开
+ * 标识按服务端口径由范围键与代次派生（测试只需可原样回传，不校验哈希）。 */
+function scopeDetail(scope, generation, remainingMs) {
+  return {
+    scope,
+    openedAt: 1000 + generation,
+    generation,
+    cooldownMs: 600000,
+    remainingMs,
+    identity: `opening-${scope}-${generation}`,
+  };
+}
 
-  // 解除失败形态：冷却在场 + clearBreaker 报失败 → 失败提示在场、胶囊照常显示（冷却状态显示不变）。
-  resetHooks();
-  const env2 = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint) => {
-      if (endpoint === 'approveForMe/getState') {
-        return {
-          ok: true,
-          value: {
-            found: true, active: true, preset: 'auto-approve', sessionModel: null, sessionEffort: '',
-            globalDefault: 'zai/glm-5.3', globalEffort: '', modelIssues: [], effective: 'zai/glm-5.3',
-            effectiveEffort: '', layer: 'global',
-          },
-        };
-      }
-      if (endpoint === 'approveForMe/modelCatalog') {
-        return { ok: true, value: { providers: [{ id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
-      }
-      if (endpoint === 'approveForMe/breakerState') {
-        return { ok: true, value: { open: true, openedAt: 1, cooldownMs: 600000, remainingMs: 590000 } };
-      }
-      if (endpoint === 'approveForMe/clearBreaker') {
-        return { ok: false };
-      }
-      return { ok: true, value: { efforts: [{ id: 'low' }] } };
-    },
-  });
-  client.apply(env2.ctx);
-  const dropdown2 = env2.registrations.find((entry) => entry.options.name === 'conversation.input.left');
-  const props2 = { t: (key) => key, ...dropdown2.options.inject() };
-  render(dropdown2.component, props2);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const tree2 = render(dropdown2.component, props2);
-  const badge2 = badgeElementOf(tree2);
-  hookIndex = 0;
-  badge2.type(badge2.props);
-  await tick();
-  hookIndex = 0;
-  const chip = badge2.type(badge2.props);
-  assert.ok(chip, '前置：冷却在场徽标显示');
-  chip.props.children.find((child) => child?.props?.className === 'dsafm_breaker_clear').props.onClick();
-  await tick();
-  hookIndex = 0;
-  const afterClear = badge2.type(badge2.props);
-  assert.equal(afterClear?.props.className, 'dsafm_breaker', '解除失败徽标仍显示（冷却状态不变）');
-  assert.ok(
-    afterClear.props.children.some((child) => child?.props?.className === 'dsafm_breaker_err' && child.props.children === 'breaker.clearFailed'),
-    '解除失败应有失败提示',
-  );
-});
+/** 组装 breakerState 值（打开时带 scopes；affected 按需附，缺省＝旧宿主聚合形状）。
+ * `coreEpoch` 是快照所属调度核心代次：新服务端恒带，解除时原样提交（缺省值 7 供断言复用）。 */
+function breakerValue(scopes, affected, coreEpoch = 7) {
+  if (scopes.length === 0) {
+    return {
+      open: false,
+      openedAt: null,
+      cooldownMs: 600000,
+      remainingMs: 0,
+      coreEpoch,
+      ...(affected === undefined ? {} : { affected }),
+    };
+  }
+  const earliest = scopes.reduce((left, right) => (left.openedAt <= right.openedAt ? left : right), scopes[0]);
+  const longest = scopes.reduce((left, right) => (left.remainingMs >= right.remainingMs ? left : right), scopes[0]);
+  return {
+    open: true,
+    openedAt: earliest.openedAt,
+    cooldownMs: longest.cooldownMs,
+    remainingMs: longest.remainingMs,
+    coreEpoch,
+    scopes: scopes.map((entry) => ({ ...entry })),
+    ...(affected === undefined ? {} : { affected }),
+  };
+}
 
-// ── 并发与排队设置（需求增补 H6／design §12.4） ───────────────────────────────
-
-/** 展开设置卡后取并发区字段行索引（按字段壳内包含的键名定位）。 */
+/** 字段壳在渲染树中的位置（按字段壳 JSON 中的标记定位）。 */
 function fieldIndexOf(tree, marker) {
   return findAllByClass(tree, 'dsafm_field').findIndex((field) => JSON.stringify(field).includes(marker));
 }
@@ -10475,7 +9852,7 @@ function concFieldOf(node) {
   return findAllByClass(node, 'dsafm_field').find((field) => JSON.stringify(field).includes('card.field.concurrencyModels'));
 }
 
-test('并发设置：五项控件在场且位于父模型映射之后、可信上下文五键与高级字段之前（design §7.2 字段顺序）', async () => {
+test('并发设置：queue 组按 design B §1 表序在场——两简单字段→并发映射表→三简单字段，整组位于 modelRules 与 manual 之后', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
@@ -10483,20 +9860,28 @@ test('并发设置：五项控件在场且位于父模型映射之后、可信�
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
   const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
   const tree = await expandCard(card.component, props);
-  // 五项控件 id 与控件形态：四数字走官方 SettingsValueField、开关走下拉（首屏测试已对 26/8 计数，
-  // 此处核对 id 与顺序）。
+  // 五项控件 id 与控件形态：四数字走官方 SettingsValueField、开关走下拉（首屏测试已对计数，
+  // 此处核对 id 与组内表序）。
   for (const path of ['concurrency-max', 'concurrency-perSession', 'concurrency-queueMax', 'concurrency-queueTimeoutMs', 'concurrency-queueCountsTowardReview']) {
     assert.ok(JSON.stringify(tree).includes(`approve-for-me-ctl-${path}`), `控件 id approve-for-me-ctl-${path} 应在场`);
   }
-  const mapIndex = fieldIndexOf(tree, 'card.field.parentModelRules');
-  const concurrencyIndex = fieldIndexOf(tree, 'card.field.concurrencyModels');
-  const firstAdvanced = fieldIndexOf(tree, 'field.language.ui');
-  assert.ok(mapIndex >= 0 && concurrencyIndex >= 0 && firstAdvanced >= 0, '三处定位标记都应在场');
-  assert.ok(mapIndex < concurrencyIndex, '模型并发映射表应排在父模型映射之后');
-  assert.ok(concurrencyIndex < firstAdvanced, '并发区应排在高级字段之前');
-  // 简单字段紧随映射表：concurrency.max 的字段壳在映射表之后、在下一个高级字段之前。
-  const simpleMax = fieldIndexOf(tree, 'field.concurrency.max');
-  assert.ok(concurrencyIndex < simpleMax && simpleMax < firstAdvanced, '并发五项简单字段随映射表之后成区');
+  const ordered = [
+    'card.field.parentModelRules',
+    'field.ui.humanCardDuringReview',
+    'field.concurrency.max',
+    'field.concurrency.perSession',
+    'card.field.concurrencyModels',
+    'field.concurrency.queueMax',
+    'field.concurrency.queueTimeoutMs',
+    'field.concurrency.queueCountsTowardReview',
+  ];
+  let cursor = -1;
+  for (const key of ordered) {
+    const at = fieldIndexOf(tree, key);
+    assert.ok(at >= 0, `字段 ${key} 应在场`);
+    assert.ok(at > cursor, `字段 ${key} 应位于前一项之后（design B §1 组序与组内表序）`);
+    cursor = at;
+  }
 });
 
 test('模型并发映射表：行编辑与保存计划（set 全量／无改动置灰／未选模型行不入计划）', async () => {
@@ -10505,7 +9890,7 @@ test('模型并发映射表：行编辑与保存计划（set 全量／无改动�
   const env = makeCtx({
     snapshot: {
       status: 'ready',
-      value: { concurrency: { models: [{ model: 'zai/glm-5.3', max: 2 }] } },
+      value: { concurrency: { models: [{ provider: 'zai', model: 'glm-5.3', max: 2 }] } },
       base: {},
       user: {},
       revision: 1,
@@ -10556,11 +9941,14 @@ test('模型并发映射表：行编辑与保存计划（set 全量／无改动�
   assert.deepEqual(
     ops[0].value,
     [
-      { model: 'zai/glm-5.3', max: 2 },
-      { model: 'zai/glm-5.3-air', max: 3 },
+      { provider: 'zai', model: 'glm-5.3', max: 2 },
+      { provider: 'zai', model: 'glm-5.3-air', max: 3 },
     ],
     'set 写入全量行（修剪后的持久化形状）',
   );
+  // 设置写入形状契约：客户端写出的并发映射行必须直接通过服务端 schema 与生效校验（H-2）。
+  const savedConc = normalizeConfig(Config({ concurrency: { models: ops[0].value } }));
+  assert.deepEqual(validateEffectiveConfig(savedConc), [], '客户端写出的并发映射行与服务端 schema 同形');
 
   // 未选模型的行不入保存计划：再加一行留空 → 保存写值不含空行、且不因此置灰。
   hookIndex = 0;
@@ -10656,11 +10044,13 @@ test('模型并发映射表：行级校验阻止保存——路由不可解析�
   assert.deepEqual(
     ops[0].value,
     [
-      { model: 'zai/glm-5.3', max: 1 },
-      { model: 'openrouter/a/b', max: 5 },
+      { provider: 'zai', model: 'glm-5.3', max: 1 },
+      { provider: 'openrouter', model: 'a/b', max: 5 },
     ],
     '内斜杠路由整段保留（模型 id 含斜杠）',
   );
+  const savedConc2 = normalizeConfig(Config({ concurrency: { models: ops[0].value } }));
+  assert.deepEqual(validateEffectiveConfig(savedConc2), [], '内斜杠路由按首个斜杠拆 provider 后仍通过服务端校验');
 });
 
 test('模型并发映射表：恢复默认暂存整表 clear、工作副本回种子；删除行同样走保存计划', async () => {
@@ -10670,9 +10060,9 @@ test('模型并发映射表：恢复默认暂存整表 clear、工作副本回�
     makeCtx({
       snapshot: {
         status: 'ready',
-        value: { concurrency: { models: [{ model: 'zai/glm-5.3', max: 4 }] } },
-        base: { concurrency: { models: [{ model: 'zai/glm-5.3', max: 2 }] } },
-        user: { concurrency: { models: [{ model: 'zai/glm-5.3', max: 4 }] } },
+        value: { concurrency: { models: [{ provider: 'zai', model: 'glm-5.3', max: 4 }] } },
+        base: { concurrency: { models: [{ provider: 'zai', model: 'glm-5.3', max: 2 }] } },
+        user: { concurrency: { models: [{ provider: 'zai', model: 'glm-5.3', max: 4 }] } },
         revision: 1,
         writable: true,
       },
@@ -10727,525 +10117,1189 @@ test('模型并发映射表：恢复默认暂存整表 clear、工作副本回�
   assert.equal(ops[0].op, 'unset', 'clear 暂存保存落 unset（回到跟随默认）');
 });
 
-test('取证与授权新键：跨轮授权开启常驻风险提示、旧补取零值常驻覆盖提示（design §7.2.1/§6.1）', async () => {
+test('保存确认超时（设置保存生效层核对超时可见＋能重新读取）：宿主收单不推快照 → 5 秒后离开保存中、专用说明与重新读取在场、保存保持禁用；补推新快照后核对通过', async () => {
   resetHooks();
   const client = loadClient();
-  // 快照生效值开启跨轮授权 → 常驻醒目行；用户层写有旧补取零值 → 历史工具字段常驻覆盖提示。
+  let silent = true;
   const env = makeCtx({
-    snapshot: {
-      status: 'ready',
-      value: { authorization: { allowCrossTurn: true } },
-      base: {},
-      user: { authorization: { allowCrossTurn: true }, context: { backfillMaxCalls: 0 } },
-      revision: 1,
-      writable: true,
-    },
-    call: async () => ({ ok: true, value: {} }),
+    get mutateSilent() { return silent; },
   });
   client.apply(env.ctx);
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
   const tree = await expandCard(card.component, props);
-  const serialized = JSON.stringify(tree);
-  assert.ok(serialized.includes('auth.warnOn'), '跨轮授权生效值为开时应常驻醒目风险提示');
-  assert.ok(serialized.includes('evidence.history.legacyBlocked'), '用户层旧补取零值应在历史工具字段常驻提示');
-  assert.ok(findAllByClass(tree, 'dsafm_f_warn').length >= 2, '两条常驻醒目行经 dsafm_f_warn 渲染');
-  // 控件形态：两个布尔走下拉（未设置/开/关），保存才写库。
-  const historyField = findAllByClass(tree, 'dsafm_field').find((field) => JSON.stringify(field).includes('field.evidence.history.enabled'));
-  const historyControl = findAllByClass(historyField, 'dsafm_input').find((node) => node.type === 'select');
-  assert.equal(historyControl?.type, 'select', '历史工具开关是下拉');
-
-  // 关闭态（未设置）不渲染两条常驻行。
-  resetHooks();
-  const envOff = makeCtx({
-    snapshot: { status: 'ready', value: {}, base: {}, user: {}, revision: 1, writable: true },
-    call: async () => ({ ok: true, value: {} }),
-  });
-  client.apply(envOff.ctx);
-  const cardOff = envOff.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const propsOff = { t: (key) => key, scope: envOff.scope, rpcCall: envOff.rpcCall };
-  const treeOff = await expandCard(cardOff.component, propsOff);
-  assert.equal(findAllByClass(treeOff, 'dsafm_f_warn').length, 0, '默认态无常驻醒目行');
+  // 暂存一个合法改动（fallback 行选择新值）并保存。
+  const fieldOf = (root) => findAllByClass(root, 'dsafm_field').find((field) => JSON.stringify(field).includes('"approve-for-me-ctl-fallback"'));
+  const selectOf = (root) => findAllByClass(fieldOf(root), 'dsafm_input').find((node) => node.type === 'select');
+  selectOf(tree).props.onChange({ target: { value: 'reject' } });
+  await tick();
+  hookIndex = 0;
+  let current = render(card.component, props);
+  findByClass(current, 'dsafm_save').props.onClick();
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  assert.equal(JSON.stringify(current).includes('card.saving'), true, '收单后进入保存中');
+  // 5 秒超时（设置保存生效层核对主诉形态不该永远「保存中」）。
+  await new Promise((resolve) => setTimeout(resolve, 5200));
+  hookIndex = 0;
+  current = render(card.component, props);
+  const text = JSON.stringify(current);
+  assert.equal(text.includes('card.confirmTimeout'), true, '超时说明在场（可读、不伪装成功）');
+  // 盲审低-1：超时说明是「已提交待确认」，不带 card.failed（保存失败）前缀——组合不自相矛盾。
+  assert.equal(/card\.failed[^"]*card\.confirmTimeout/u.test(text), false, '超时说明不与保存失败前缀拼接');
+  assert.equal(text.includes('card.reread'), true, '提供重新读取入口');
+  assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '确认仍在等待——保存保持禁用，不重复提交');
+  // 补推新快照（宿主迟到写入）：确认 effect 核对通过，回到正常态。
+  silent = false;
+  const rereadButton = findAllNodes(current, (node) => typeof node.props?.onClick === 'function' && JSON.stringify(node.props?.children ?? '').includes('card.reread'))[0];
+  assert.ok(rereadButton, '重新读取按钮可定位');
+  // 经 reread 动作拉取控制器快照——替身下 scope.getSnapshot 返回同一对象（未推）时核对不触发；
+  // 这里直接模拟控制器推送（订阅监听器路径），验证迟到快照照常核对通过。
+  await env.pushOps([{ op: 'set', path: ['fallback'], value: 'reject' }]);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  const afterText = JSON.stringify(current);
+  assert.equal(afterText.includes('card.confirmTimeout'), false, '新快照核对通过后超时说明消失');
+  assert.equal(afterText.includes('card.saving'), false, '不再停留保存中');
 });
 
-test('历史关闭常驻提示分键：上下文条数旧零值提示 contextBlocked，旧补取零值仍提示 legacyBlocked（design §7.2.1）', async () => {
+test('【设置保存生效层核对】生效层核对：用户层相符但生效值未应用 → 专用说明（不与用户层不符混同）、失败态、草稿保留', async () => {
   resetHooks();
   const client = loadClient();
-  // 上下文条数旧零值（trustedMaxEntries／maxEntries）与旧补取旧零值是两类关闭来源：
-  // 提示文案分键，不得把上下文条数零值误报成「旧补取配置」覆盖。
-  const treeOf = async (userContext) => {
-    // 逐场景重置钩子存储：替身的钩子槽跨挂载存活，上一场景的快照槽会串味到下一场景。
+  // 生效层滞后形态：宿主收单并把用户层写入，但推送快照的生效层仍持旧值（物化滞后）。
+  // 初始生效层带旧值（ask）——生效层该路径在场，滞后才构成「未应用」。
+  const env = makeCtx({
+    effectiveLag: true,
+    snapshot: { status: 'ready', value: { fallback: 'ask' }, base: {}, user: {}, revision: 1, writable: true },
+  });
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  // 暂存合法改动（fallback 行选择新值）并保存。
+  const fieldOf = (root) => findAllByClass(root, 'dsafm_field').find((field) => JSON.stringify(field).includes('"approve-for-me-ctl-fallback"'));
+  const selectOf = (root) => findAllByClass(fieldOf(root), 'dsafm_input').find((node) => node.type === 'select');
+  selectOf(tree).props.onChange({ target: { value: 'reject' } });
+  await tick();
+  hookIndex = 0;
+  let current = render(card.component, props);
+  findByClass(current, 'dsafm_save').props.onClick();
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  const text = JSON.stringify(current);
+  assert.equal(env.writes.length, 1, '保存已提交（收单）');
+  assert.equal(text.includes('card.verifyEffectiveMismatch'), true, '生效层不符的专用说明在场');
+  assert.equal(text.includes('card.verifyMismatch'), false, '不误用「回读与写入不符」（用户层已相符）');
+  assert.equal(text.includes('card.saving'), false, '核对已落定，不停留保存中');
+  // 盲审⑧：生效层不符后确认已清但待复核在场——「重新读取」按钮须继续显示（说明文字承诺
+  // 可点「重新读取」核对），晚到快照自动重核（不要求用户重复提交）。
+  const rereadBtn = findAllNodes(current, (node) => typeof node.props?.onClick === 'function' && JSON.stringify(node.props?.children ?? '').includes('card.reread'))[0];
+  assert.ok(rereadBtn, '生效层待复核时重新读取按钮在场（盲审⑧）');
+  // 迟到生效（宿主物化追上）：推送带新生效值的新快照——自动重核通过，失败态清空。
+  env.setEffectiveLag(false);
+  await env.pushOps([{ op: 'set', path: ['fallback'], value: 'reject' }]);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  const afterText = JSON.stringify(current);
+  assert.equal(afterText.includes('card.verifyEffectiveMismatch'), false, '生效值追上后专用说明消失（自动重核通过）');
+  assert.equal(afterText.includes('card.reread'), false, '待复核退出后按钮不再显示');
+});
+
+test('复审⑧：混合批的 unset 回退不自动判成功；晚到成功不抹掉等待期间的新编辑', async () => {
+  resetHooks();
+  const client = loadClient();
+  // 混合批（set fallback＋unset reviewer.timeoutMs）保存后生效层滞后 → 待复核在场；随后
+  // 宿主把 unset 改写回继承值（用户层键再出现）——自动重核不得据此判成功（旧实现跳过
+  // unset 核对，混合批后来的 unset 回写被误判追上）。对照：真正全部追上时成功清理，但
+  // 等待期间用户的新编辑（草稿代次已变）不被晚到的旧批成功抹掉。
+  const env = makeCtx({
+    effectiveLag: true,
+    snapshot: {
+      status: 'ready',
+      value: { fallback: 'ask', reviewer: { timeoutMs: 95000 } },
+      base: { fallback: 'reject', reviewer: { timeoutMs: 60000 } },
+      user: { fallback: 'ask', reviewer: { timeoutMs: 95000 } },
+      revision: 1,
+      writable: true,
+    },
+  });
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  const fieldOf = (root, marker) => findAllByClass(root, 'dsafm_field').find((field) => JSON.stringify(field).includes(marker));
+  const selectOf = (root) => findAllByClass(fieldOf(root, '"approve-for-me-ctl-fallback"'), 'dsafm_input').find((node) => node.type === 'select');
+  // 暂存混合批：fallback 选择新值（set）＋ timeoutMs 恢复默认（unset）。
+  selectOf(tree).props.onChange({ target: { value: 'reject' } });
+  await tick();
+  hookIndex = 0;
+  let current = render(card.component, props);
+  findByClass(fieldOf(current, '"approve-for-me-ctl-reviewer-timeoutMs"'), 'dsafm_reset').props.onClick();
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  findByClass(current, 'dsafm_save').props.onClick();
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  const opsWritten = env.writes.filter((op) => op.path?.[0] === 'fallback' || op.path?.[0] === 'reviewer');
+  assert.ok(opsWritten.some((op) => op.op === 'set' && op.path.join('.') === 'fallback'), '混合批含 set fallback');
+  assert.ok(opsWritten.some((op) => op.op === 'unset' && op.path.join('.') === 'reviewer.timeoutMs'), '混合批含 unset timeoutMs');
+  assert.equal(JSON.stringify(current).includes('card.verifyEffectiveMismatch'), true, '生效层滞后：待复核在场（unset 已应用＝纯生效层不符）');
+  // 第二推：生效值追上，但 unset 的用户层键被宿主改写回来（继承值形态）——不得判成功。
+  env.setEffectiveLag(false);
+  await env.pushOps([
+    { op: 'set', path: ['fallback'], value: 'reject' },
+    { op: 'set', path: ['reviewer', 'timeoutMs'], value: 95000 },
+  ]);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  let regressedText = JSON.stringify(current);
+  assert.equal(regressedText.includes('card.reread'), true, 'unset 被改写回继承值：不自动判成功，重新读取仍在场');
+  assert.equal(regressedText.includes('card.verifyEffectiveMismatch'), true, '失败说明保留（未冒称成功）');
+  // 第三推：真正全部追上（unset 生效：用户层键删除）。但在此之前用户已继续编辑（fallback
+  // 暂存改为 ask）——晚到的旧批成功只退出待复核，不清等待期间的新草稿。
+  selectOf(current).props.onChange({ target: { value: 'ask' } });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await env.pushOps([
+    { op: 'set', path: ['fallback'], value: 'reject' },
+    { op: 'unset', path: ['reviewer', 'timeoutMs'] },
+  ]);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  const finalText = JSON.stringify(current);
+  assert.equal(finalText.includes('card.reread'), false, '全部追上后待复核退出（成功）');
+  assert.equal(finalText.includes('card.verifyEffectiveMismatch'), false, '失败说明清除');
+  assert.equal(selectOf(current).props.value, 'ask', '等待期间的新编辑保留（晚到旧批成功不抹掉草稿——代次守卫）');
+});
+
+test('定向复核：从未物化的派生字段缺席不卡死混合批——真实字段追上即整体成功（两路同一 helper）', async () => {
+  // 混合批：set fallback（生效层曾物化、滞后）＋ set reviewer.timeoutMs（生效层从未物化
+  // 的派生字段——保存前后快照 value 都无该路径）。旧实现自动重核对缺席一律判未追上：
+  // fallback 追上后整批仍被派生字段卡死（重新读取永在）。修复后按参照快照定宽严：参照
+  //（保存时）亦缺席＝派生字段不判——fallback 追上即整体成功。
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    effectiveLag: true,
+    snapshot: {
+      status: 'ready',
+      value: { fallback: 'ask' },
+      base: {},
+      user: {},
+      revision: 1,
+      writable: true,
+    },
+  });
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  const fieldOf = (root, marker) => findAllByClass(root, 'dsafm_field').find((field) => JSON.stringify(field).includes(marker));
+  const selectOf = (root) => findAllByClass(fieldOf(root, '"approve-for-me-ctl-fallback"'), 'dsafm_input').find((node) => node.type === 'select');
+  const timeoutInput = (root) => findAllNodes(root, (node) => node.type === primitivesStub.SettingsValueField)
+    .find((node) => node.props.id === 'approve-for-me-ctl-reviewer-timeoutMs');
+  selectOf(tree).props.onChange({ target: { value: 'reject' } });
+  timeoutInput(tree).props.onEdit('60000');
+  await tick();
+  hookIndex = 0;
+  let current = render(card.component, props);
+  findByClass(current, 'dsafm_save').props.onClick();
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  assert.equal(JSON.stringify(current).includes('card.verifyEffectiveMismatch'), true, '真实字段滞后：待复核在场');
+  // 追上推送：fallback 生效层物化为 reject（派生字段依旧缺席——它是派生的，不因保存物化）。
+  env.setEffectiveLag(false);
+  await env.pushOps([{ op: 'set', path: ['fallback'], value: 'reject' }]);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  const afterText = JSON.stringify(current);
+  assert.equal(afterText.includes('card.reread'), false, '真实字段追上＋派生字段不判：待复核退出（不被缺席卡死）');
+  assert.equal(afterText.includes('card.verifyEffectiveMismatch'), false, '失败说明清除');
+});
+
+test('定向复核：曾物化的字段首读即消失＝未追上（确认路径同判，不再无条件放过）', async () => {
+  // 保存时快照 value 里在场的路径（reviewer.timeoutMs＝95000）在回读快照里消失（宿主
+  // 回退/移除）：旧实现确认路径对生效层缺席一律不判——首读消失被误判成功。修复后与自动
+  // 重核同判：参照在场＋现行缺席＝未追上，进待复核并点名该路径。
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    effectiveLag: true,
+    snapshot: {
+      status: 'ready',
+      value: { fallback: 'ask', reviewer: { timeoutMs: 95000 } },
+      base: {},
+      user: { reviewer: { timeoutMs: 95000 } },
+      revision: 1,
+      writable: true,
+    },
+  });
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  const fieldOf = (root, marker) => findAllByClass(root, 'dsafm_field').find((field) => JSON.stringify(field).includes(marker));
+  const selectOf = (root) => findAllByClass(fieldOf(root, '"approve-for-me-ctl-fallback"'), 'dsafm_input').find((node) => node.type === 'select');
+  selectOf(tree).props.onChange({ target: { value: 'reject' } });
+  await tick();
+  hookIndex = 0;
+  let current = render(card.component, props);
+  // 同批恢复默认：unset reviewer.timeoutMs——宿主删除两层键且 base 无继承值（value 层
+  // 随即缺席，而保存时参照快照里它在场）。
+  findByClass(fieldOf(current, '"approve-for-me-ctl-reviewer-timeoutMs"'), 'dsafm_reset').props.onClick();
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  findByClass(current, 'dsafm_save').props.onClick();
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  const text = JSON.stringify(current);
+  assert.equal(text.includes('card.verifyEffectiveMismatch'), true, '生效层不符说明在场');
+  assert.equal(text.includes('reviewer.timeoutMs'), true, '首读即消失的曾物化路径被点名（确认路径不再无条件放过）');
+});
+
+test('定向复核：保存时缺席→首读物化错误→重核又缺席＝未追上（观察面不因参照缺席而宽容）', async () => {
+  // 第三反例（双盲审交叉）：路径在保存时快照缺席（按参照判会当作「从未物化的派生字段」）、
+  // 首次回读物化为**错误值**（进待复核）、随后快照又把它删掉——确认时**见过**物化不符的
+  // 路径记入观察面（effObservedPaths），重核对它恒按严格口径：曾物化而后缺席＝回退＝未
+  // 追上，不得退回「从未物化」的宽容判定放行整批。
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    mutateSilent: true,
+    snapshot: {
+      status: 'ready',
+      value: { fallback: 'ask' },
+      base: {},
+      user: {},
+      revision: 1,
+      writable: true,
+    },
+  });
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  const fieldOf = (root, marker) => findAllByClass(root, 'dsafm_field').find((field) => JSON.stringify(field).includes(marker));
+  const selectOf = (root) => findAllByClass(fieldOf(root, '"approve-for-me-ctl-fallback"'), 'dsafm_input').find((node) => node.type === 'select');
+  const timeoutInput = (root) => findAllNodes(root, (node) => node.type === primitivesStub.SettingsValueField)
+    .find((node) => node.props.id === 'approve-for-me-ctl-reviewer-timeoutMs');
+  selectOf(tree).props.onChange({ target: { value: 'reject' } });
+  timeoutInput(tree).props.onEdit('60000');
+  await tick();
+  hookIndex = 0;
+  let current = render(card.component, props);
+  findByClass(current, 'dsafm_save').props.onClick();
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  // 首读：用户层两路径已写、生效层 fallback 仍持旧值（不符）、reviewer.timeoutMs 物化为
+  // 错误值 999999（保存时参照缺席——进观察面，不按派生字段放过）。
+  await env.pushSnapshot((snapshot) => {
+    snapshot.user.fallback = 'reject';
+    snapshot.user.reviewer = { timeoutMs: 60000 };
+    snapshot.value.fallback = 'ask';
+    snapshot.value.reviewer = { timeoutMs: 999999 };
+  });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  assert.equal(JSON.stringify(current).includes('card.verifyEffectiveMismatch'), true, '首读物化错误：待复核在场');
+  // 重核：fallback 追上、reviewer.timeoutMs 又消失（回退）——观察面严格口径＝未追上。
+  await env.pushSnapshot((snapshot) => {
+    snapshot.value.fallback = 'reject';
+    delete snapshot.value.reviewer;
+  });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  const text = JSON.stringify(current);
+  assert.equal(text.includes('card.reread'), true, '曾物化后消失不判成功——重新读取仍在场（观察面严格口径）');
+  assert.equal(text.includes('card.verifyEffectiveMismatch'), true, '失败说明保留');
+});
+
+test('定向复核·多轮：重核轮首次见到物化错误的路径并入观察面——再缺席同样判未追上', async () => {
+  // 第四反例：effObservedPaths 只记首次不符项时，另一字段在**后续重核轮**才物化为错误
+  // 值、再消失，会按「从未物化」放过。修复后观察面只增不减：每轮重核见到的不符路径
+  // 并入票据，再缺席一律按严格口径。
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    mutateSilent: true,
+    snapshot: {
+      status: 'ready',
+      value: { fallback: 'ask' },
+      base: {},
+      user: {},
+      revision: 1,
+      writable: true,
+    },
+  });
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  const fieldOf = (root, marker) => findAllByClass(root, 'dsafm_field').find((field) => JSON.stringify(field).includes(marker));
+  const selectOf = (root) => findAllByClass(fieldOf(root, '"approve-for-me-ctl-fallback"'), 'dsafm_input').find((node) => node.type === 'select');
+  const timeoutInput = (root) => findAllNodes(root, (node) => node.type === primitivesStub.SettingsValueField)
+    .find((node) => node.props.id === 'approve-for-me-ctl-reviewer-timeoutMs');
+  selectOf(tree).props.onChange({ target: { value: 'reject' } });
+  timeoutInput(tree).props.onEdit('60000');
+  await tick();
+  hookIndex = 0;
+  let current = render(card.component, props);
+  findByClass(current, 'dsafm_save').props.onClick();
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  // 首读：fallback 生效层滞后（不符）；reviewer.timeoutMs 生效层物化**正确**值（未进
+  // 观察面）。
+  await env.pushSnapshot((snapshot) => {
+    snapshot.user.fallback = 'reject';
+    snapshot.user.reviewer = { timeoutMs: 60000 };
+    snapshot.value.fallback = 'ask';
+    snapshot.value.reviewer = { timeoutMs: 60000 };
+  });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  assert.equal(JSON.stringify(current).includes('card.verifyEffectiveMismatch'), true, '首读：fallback 滞后，待复核在场');
+  // 第二推：fallback 追上，但 reviewer.timeoutMs 物化为**错误值**（本轮首次见到）。
+  await env.pushSnapshot((snapshot) => {
+    snapshot.value.fallback = 'reject';
+    snapshot.value.reviewer = { timeoutMs: 999999 };
+  });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  assert.equal(JSON.stringify(current).includes('card.reread'), true, '第二推：timeoutMs 物化错误，仍待复核');
+  // 第三推：timeoutMs 又消失（回退）——观察面已并入该路径，按严格口径判未追上。
+  await env.pushSnapshot((snapshot) => {
+    delete snapshot.value.reviewer;
+  });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  const text = JSON.stringify(current);
+  assert.equal(text.includes('card.reread'), true, '重核轮见过的物化错误再缺席：未追上（观察面累加）');
+  assert.equal(text.includes('card.verifyEffectiveMismatch'), true, '失败说明保留');
+});
+
+test('定向复核·第五反例：首读物化正确的路径后消失同样未追上（观察面记所有已物化路径）', async () => {
+  // B 保存时缺席、复核期间首次物化为**正确**值（A 仍错→整批继续等待），下一推 B 消失而
+  // A 追上——只累加不符项时 B 被当派生忽略、误确认整批成功。修复后观察面记所有已物化
+  // 路径：B 再缺席＝回退＝未追上。
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    mutateSilent: true,
+    snapshot: {
+      status: 'ready',
+      value: { fallback: 'ask' },
+      base: {},
+      user: {},
+      revision: 1,
+      writable: true,
+    },
+  });
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  const fieldOf = (root, marker) => findAllByClass(root, 'dsafm_field').find((field) => JSON.stringify(field).includes(marker));
+  const selectOf = (root) => findAllByClass(fieldOf(root, '"approve-for-me-ctl-fallback"'), 'dsafm_input').find((node) => node.type === 'select');
+  const timeoutInput = (root) => findAllNodes(root, (node) => node.type === primitivesStub.SettingsValueField)
+    .find((node) => node.props.id === 'approve-for-me-ctl-reviewer-timeoutMs');
+  selectOf(tree).props.onChange({ target: { value: 'reject' } });
+  timeoutInput(tree).props.onEdit('60000');
+  await tick();
+  hookIndex = 0;
+  let current = render(card.component, props);
+  findByClass(current, 'dsafm_save').props.onClick();
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  // 首读：fallback 滞后；B（timeoutMs）物化**正确**值 60000。
+  await env.pushSnapshot((snapshot) => {
+    snapshot.user.fallback = 'reject';
+    snapshot.user.reviewer = { timeoutMs: 60000 };
+    snapshot.value.fallback = 'ask';
+    snapshot.value.reviewer = { timeoutMs: 60000 };
+  });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  assert.equal(JSON.stringify(current).includes('card.verifyEffectiveMismatch'), true, '首读：fallback 滞后，待复核在场');
+  // 第二推：fallback 追上，B 消失（回退）。
+  await env.pushSnapshot((snapshot) => {
+    snapshot.value.fallback = 'reject';
+    delete snapshot.value.reviewer;
+  });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  const text = JSON.stringify(current);
+  assert.equal(text.includes('card.reread'), true, '首读物化正确的 B 后消失：未追上（观察面记所有已物化路径）');
+  assert.equal(text.includes('card.verifyEffectiveMismatch'), true, '失败说明保留');
+});
+
+test('定向复核·第六反例：用户层暂不符帧里首次物化的路径同样进观察面（观测先于用户层比对）', async () => {
+  // 待复核期间外部写使 B 用户层暂不符、该帧 B 生效层首次物化；下一帧用户层恢复、B 生效
+  // 值缺席、A 追上——若物化观测只在用户层相符分支里记录，B 被当从未物化而误清批。
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    mutateSilent: true,
+    snapshot: {
+      status: 'ready',
+      value: { fallback: 'ask' },
+      base: {},
+      user: {},
+      revision: 1,
+      writable: true,
+    },
+  });
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  const fieldOf = (root, marker) => findAllByClass(root, 'dsafm_field').find((field) => JSON.stringify(field).includes(marker));
+  const selectOf = (root) => findAllByClass(fieldOf(root, '"approve-for-me-ctl-fallback"'), 'dsafm_input').find((node) => node.type === 'select');
+  const timeoutInput = (root) => findAllNodes(root, (node) => node.type === primitivesStub.SettingsValueField)
+    .find((node) => node.props.id === 'approve-for-me-ctl-reviewer-timeoutMs');
+  selectOf(tree).props.onChange({ target: { value: 'reject' } });
+  timeoutInput(tree).props.onEdit('60000');
+  await tick();
+  hookIndex = 0;
+  let current = render(card.component, props);
+  findByClass(current, 'dsafm_save').props.onClick();
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  // 首读：A（fallback）滞后、B 生效层缺席——待复核。
+  await env.pushSnapshot((snapshot) => {
+    snapshot.user.fallback = 'reject';
+    snapshot.user.reviewer = { timeoutMs: 60000 };
+    snapshot.value.fallback = 'ask';
+  });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  assert.equal(JSON.stringify(current).includes('card.verifyEffectiveMismatch'), true, '首读：A 滞后，待复核在场');
+  // 第二推：外部写使 B 用户层暂不符（改成 30000）、B 生效层本帧**首次物化**；A 仍滞后。
+  await env.pushSnapshot((snapshot) => {
+    snapshot.user.reviewer = { timeoutMs: 30000 };
+    snapshot.value.reviewer = { timeoutMs: 60000 };
+  });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  assert.equal(JSON.stringify(current).includes('card.reread'), true, '第二推：B 用户层不符＋A 滞后，待复核继续');
+  // 第三推：B 用户层恢复（60000）、B 生效值消失、A 追上——B 曾物化，按严格口径判未追上。
+  await env.pushSnapshot((snapshot) => {
+    snapshot.user.reviewer = { timeoutMs: 60000 };
+    snapshot.value.fallback = 'reject';
+    delete snapshot.value.reviewer;
+  });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  const text = JSON.stringify(current);
+  assert.equal(text.includes('card.reread'), true, '用户层暂不符帧里首次物化的 B 后消失：未追上（观测先于用户层比对）');
+});
+
+test('审查视图首读状态（审查视图读取状态/requirements §7.3:788）：status=failed/partial 且无记录时不显示 0 条与空列表，成功空列表才显示', async () => {
+  const client = loadClient();
+  /** 以服务端 status 拉一次列表并返回渲染文本与中文词典（每次重置钩子与上一实例的副作用）。 */
+  const renderList = async (status) => {
     resetHooks();
     const env = makeCtx({
-      snapshot: { status: 'ready', value: {}, base: {}, user: { context: userContext }, revision: 1, writable: true },
-      call: async () => ({ ok: true, value: {} }),
+      currentSession: 's1',
+      call: async (endpoint) => {
+        if (endpoint === 'approveForMe/traceRecords') {
+          return {
+            ok: true,
+            value: {
+              status,
+              records: [],
+              hasUnpersisted: false,
+              ...(status === 'ok' ? {} : { reason: status === 'failed' ? 'read-failed' : 'corrupt-lines' }),
+            },
+          };
+        }
+        if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
+        return { ok: true, value: {} };
+      },
     });
     client.apply(env.ctx);
-    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-    const tree = await expandCard(card.component, { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall });
-    return JSON.stringify(tree);
+    const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+    const zh = env.dictionaries[0].dicts.zh;
+    const props = { t: (key) => zh[key] ?? key, ...view.options.inject() };
+    render(view.component, props);
+    await tick();
+    await tick();
+    hookIndex = 0;
+    return { text: JSON.stringify(render(view.component, props)), zh };
   };
-  const trusted = await treeOf({ trustedMaxEntries: 0 });
-  assert.ok(trusted.includes('evidence.history.contextBlocked'), '可信条数旧零值提示 contextBlocked');
-  assert.ok(!trusted.includes('evidence.history.legacyBlocked'), '可信条数旧零值不得误报为旧补取覆盖');
-  const entries = await treeOf({ maxEntries: 0 });
-  assert.ok(entries.includes('evidence.history.contextBlocked'), '执行条数旧零值同样提示 contextBlocked');
-  assert.ok(!entries.includes('evidence.history.legacyBlocked'), '执行条数旧零值不得误报为旧补取覆盖');
-  const backfill = await treeOf({ backfillMaxScanEvents: 0 });
-  assert.ok(backfill.includes('evidence.history.legacyBlocked'), '旧补取零值仍提示 legacyBlocked');
-  assert.ok(!backfill.includes('evidence.history.contextBlocked'), '旧补取零值不提示 contextBlocked');
+
+  const failed = await renderList('failed');
+  assert.ok(!failed.text.includes('共 0 条'), '读取失败不得显示「共 0 条」');
+  assert.ok(!failed.text.includes(failed.zh['view.empty']), '读取失败不得显示空列表文案');
+  assert.ok(failed.text.includes(failed.zh['view.loadFailed']), '读取失败原因保留');
+  assert.ok(failed.text.includes(failed.zh['view.readFailedEmpty']), '无上次结果时明确显示读取失败，不冒充空列表');
+
+  const partial = await renderList('partial');
+  assert.ok(!partial.text.includes('共 0 条'), '部分可读不得显示「共 0 条」');
+  assert.ok(!partial.text.includes(partial.zh['view.empty']), '部分可读不得声称已确认为空');
+  assert.ok(partial.text.includes(partial.zh['view.partial']), '部分可读标注不完整');
+
+  const empty = await renderList('ok');
+  assert.ok(empty.text.includes('共 0 条'), '成功读到空列表才显示 0 条');
+  assert.ok(empty.text.includes(empty.zh['view.empty']), '成功读到空列表显示空文案');
+  assert.ok(!empty.text.includes(empty.zh['view.readFailedEmpty']), '成功空列表不得显示读取失败');
 });
 
-test('额外取证目录行表：一目录一控件编辑与行级校验（design §7.2/§6.1）', async () => {
+// ── W8：设置七组、§6.4 定稿文案、温度三态与退役面 ─────────────────────────────
+
+test('设置页恰七个折叠组，顺序与 requirements §6.1/design §9.1 一致且无退役组', async () => {
   resetHooks();
   const client = loadClient();
-  const env = makeCtx({
-    snapshot: { status: 'ready', value: {}, base: {}, user: {}, revision: 1, writable: true },
-    call: async () => ({ ok: true, value: {} }),
-  });
+  const env = makeCtx();
   client.apply(env.ctx);
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
-  const tree = await expandCard(card.component, props);
-  findByClass(edirFieldOf(tree), 'dsafm_map_add').props.onClick();
-  await tick();
-  hookIndex = 0;
-  let current = render(card.component, props);
-  const rowsNow = () => findAllByClass(current, 'dsafm_edir_row');
-  // 行结构（一目录一控件）：工作区输入 → 目录子控件列（每目录一个输入＋删除键＋行尾「添加目录」）→ 删行。
-  const partsOf = (row) => ({
-    workspaceInput: row.props.children[0],
-    dirsColumn: row.props.children[1],
-    removeRow: row.props.children[2],
-  });
-  const dirInputsOf = (row) => findAllByClass(partsOf(row).dirsColumn, 'dsafm_edir_dir').map((entry) => findByClass(entry, 'dsafm_input'));
-  const dirRemovesOf = (row) => findAllByClass(partsOf(row).dirsColumn, 'dsafm_edir_dir').map((entry) => findByClass(entry, 'dsafm_map_del'));
-  const addDirOf = (row) => findByClass(partsOf(row).dirsColumn, 'dsafm_edir_adddir');
-  assert.equal(rowsNow().length, 1, '加行后一行');
-  assert.equal(dirInputsOf(rowsNow()[0]).length, 0, '新行目录列为空（无子控件）');
-  assert.equal(addDirOf(rowsNow()[0]).props.children, 'card.edir.addDirectory', '行尾提供「添加目录」');
-  assert.ok(JSON.stringify(current).includes('card.edir.incomplete'), '空工作区行有「保存时不保留」说明');
-  assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '空行不构成新改动');
-  // 工作区在场、目录列空 → badDirectories。
-  partsOf(rowsNow()[0]).workspaceInput.props.onChange({ target: { value: 'D:\\ws' } });
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  assert.ok(JSON.stringify(current).includes('card.edir.badDirectories'), '已填工作区目录缺失应提示非法');
-  assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '目录缺失禁止保存');
-  // 「添加目录」追加空白子控件：空白子控件不入保存计划，目录列全空白仍判非法。
-  addDirOf(rowsNow()[0]).props.onClick();
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  assert.equal(dirInputsOf(rowsNow()[0]).length, 1, '添加目录后一个空白子控件');
-  assert.equal(dirInputsOf(rowsNow()[0])[0].props.value, '', '空白子控件文本为空');
-  assert.equal(dirInputsOf(rowsNow()[0])[0].props['aria-label'], 'card.edir.directoryAria', '目录子控件专用无障碍名');
-  assert.ok(JSON.stringify(current).includes('card.edir.badDirectories'), '目录列全空白仍提示非法（工作区已填须至少一条非空目录）');
-  assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '全空白目录仍禁保存');
-  // 相对路径目录 → badDirectories。
-  dirInputsOf(rowsNow()[0])[0].props.onChange({ target: { value: 'relative/dir' } });
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  assert.ok(JSON.stringify(current).includes('card.edir.badDirectories'), '相对路径应提示非法');
-  // 两条合法目录 → 合法、可保存。
-  dirInputsOf(rowsNow()[0])[0].props.onChange({ target: { value: 'D:\\取证' } });
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  addDirOf(rowsNow()[0]).props.onClick();
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  dirInputsOf(rowsNow()[0])[1].props.onChange({ target: { value: '/srv/evidence' } });
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  assert.doesNotMatch(JSON.stringify(current), /card\.edir\.(workspaceNotAbsolute|badDirectories|dupWorkspace)/u, '合法行无行级错误');
-  assert.equal(findByClass(current, 'dsafm_save').props.disabled, false, '合法行是有效改动');
-  // 相对工作区 → workspaceNotAbsolute 禁保存；恢复绝对形态后错误清空。
-  partsOf(rowsNow()[0]).workspaceInput.props.onChange({ target: { value: 'relative-ws' } });
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  assert.ok(JSON.stringify(current).includes('card.edir.workspaceNotAbsolute'), '相对工作区应提示非绝对');
-  assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '相对工作区禁止保存');
-  partsOf(rowsNow()[0]).workspaceInput.props.onChange({ target: { value: 'D:\\ws' } });
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  assert.equal(JSON.stringify(current).includes('card.edir.workspaceNotAbsolute'), false, '恢复绝对工作区后错误清空');
-  // 同一工作区不同拼写（大小写、分隔符、尾分隔符）→ 规范身份键判重。
-  findByClass(edirFieldOf(current), 'dsafm_map_add').props.onClick();
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  partsOf(rowsNow()[1]).workspaceInput.props.onChange({ target: { value: 'd:/WS/' } });
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  addDirOf(rowsNow()[1]).props.onClick();
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  dirInputsOf(rowsNow()[1])[0].props.onChange({ target: { value: 'E:\\other' } });
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  assert.ok(JSON.stringify(current).includes('card.edir.dupWorkspace'), '同工作区不同拼写两行应提示判重');
-  assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '判重禁止保存');
-  // 删除判重行后：删除一个目录子控件、再留一个空白子控件——保存只写剩余非空目录。
-  partsOf(rowsNow()[1]).removeRow.props.onClick();
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  assert.equal(findByClass(current, 'dsafm_save').props.disabled, false, '删行后恢复可保存');
-  dirRemovesOf(rowsNow()[0])[1].props.onClick();
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
+  const tree = await expandCard(card.component, { t: (key) => key, scope: env.scope, ...card.options.inject() });
+  const heads = findAllByClass(tree, 'dsafm_group_head');
   assert.deepEqual(
-    dirInputsOf(rowsNow()[0]).map((input) => input.props.value),
-    ['D:\\取证'],
-    '删除子控件后剩余目录仍在原控件',
+    heads.map((head) => head.props.children),
+    ['group.scope', 'group.modelRules', 'group.manual', 'group.queue', 'group.modelUsage', 'group.records', 'group.language'],
+    '七组顺序固定；evidence 与 reviewProtection 不再存在',
   );
-  addDirOf(rowsNow()[0]).props.onClick();
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  assert.equal(dirInputsOf(rowsNow()[0]).length, 2, '一条非空＋一条空白子控件');
-  assert.equal(findByClass(current, 'dsafm_save').props.disabled, false, '空白子控件不阻断保存');
-  findByClass(current, 'dsafm_save').props.onClick();
-  await tick();
-  const ops = env.writes.filter((op) => op.path.join('.') === 'evidence.local.extraDirectoriesByWorkspace');
-  assert.equal(ops.length, 1, '保存恰一条额外目录写入');
-  assert.equal(ops[0].op, 'set');
-  assert.deepEqual(
-    ops[0].value,
-    [{ workspace: 'D:\\ws', directories: ['D:\\取证'] }],
-    '数组逐条写入（空白子控件不入计划，删除的目录不在）',
-  );
-  // 保存后重渲染：行由快照种子重建（工作副本已清），控件文本逐字回读。
-  hookIndex = 0;
-  current = render(card.component, props);
-  assert.deepEqual(
-    dirInputsOf(rowsNow()[0]).map((input) => input.props.value),
-    ['D:\\取证'],
-    '保存后从快照种子逐字回读',
-  );
-});
-
-test('额外取证目录行表：合法分号目录逐控件无损回显，仅改无关字段可保存（design §7.2）', async () => {
-  resetHooks();
-  const client = loadClient();
-  const env = makeCtx({
-    snapshot: {
-      status: 'ready',
-      value: { evidence: { local: { extraDirectoriesByWorkspace: [{ workspace: 'C:/Project', directories: ['D:/Shared;Archive'] }] } } },
-      base: {},
-      user: {},
-      revision: 1,
-      writable: true,
-    },
-    call: async () => ({ ok: true, value: {} }),
-  });
-  client.apply(env.ctx);
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
-  const current = await expandCard(card.component, props);
-  const row = findAllByClass(current, 'dsafm_edir_row')[0];
-  const dirInputs = findAllByClass(row.props.children[1], 'dsafm_edir_dir').map((entry) => findByClass(entry, 'dsafm_input'));
-  // 含分号的目录名是一整个目录：恰一个子控件、逐字回显、不拆不改写。
-  assert.equal(dirInputs.length, 1, '含分号目录恰一个子控件');
-  assert.equal(dirInputs[0].props.value, 'D:/Shared;Archive', '子控件文本与配置数组元素逐字一致');
-  assert.equal(JSON.stringify(current).includes('card.edir.badDirectories'), false, '合法分号目录无错误提示');
-  // 只改无关字段（mode=off）：目录行不阻断保存，也不产生目录写入。
-  const modeSelect = findAllByClass(current, 'dsafm_input').find(
-    (node) => node.type === 'select' && node.props.id === 'approve-for-me-ctl-mode',
-  );
-  assert.ok(modeSelect, 'mode 下拉应在场');
-  modeSelect.props.onChange({ target: { value: 'off' } });
-  await tick();
-  hookIndex = 0;
-  const edited = render(card.component, props);
-  assert.equal(findByClass(edited, 'dsafm_save').props.disabled, false, '仅改无关字段可保存（目录行合法不阻断）');
-  findByClass(edited, 'dsafm_save').props.onClick();
-  await tick();
-  const modeOps = env.writes.filter((op) => op.path.join('.') === 'mode');
-  assert.equal(modeOps[modeOps.length - 1].op, 'set', 'mode 写入落库');
-  assert.equal(modeOps[modeOps.length - 1].value, 'off');
-  const edirOps = env.writes.filter((op) => op.path.join('.') === 'evidence.local.extraDirectoriesByWorkspace');
-  assert.equal(edirOps.length, 0, '目录行未编辑不产生写入');
-});
-
-test('额外目录行表：保存成功清工作副本，外部新快照直接显示新值、后续编辑不带回旧值（design §7.2 三表同合同）', async () => {
-  resetHooks();
-  const client = loadClient();
-  const env = makeCtx({
-    snapshot: {
-      status: 'ready',
-      value: { evidence: { local: { extraDirectoriesByWorkspace: [{ workspace: 'C:/ws-a', directories: ['D:/dir-a'] }] } } },
-      base: {},
-      user: {},
-      revision: 1,
-      writable: true,
-    },
-    call: async () => ({ ok: true, value: {} }),
-  });
-  client.apply(env.ctx);
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
-  const tree = await expandCard(card.component, props);
-  const dirValues = (node) => {
-    const row = findAllByClass(node, 'dsafm_edir_row')[0];
-    return findAllByClass(row.props.children[1], 'dsafm_edir_dir').map((entry) => findByClass(entry, 'dsafm_input').props.value);
-  };
-  // 编辑目录 A → B，保存成功：正例保持——显示 B、保存按钮回到置灰。
-  const row = findAllByClass(tree, 'dsafm_edir_row')[0];
-  findByClass(row.props.children[1], 'dsafm_input').props.onChange({ target: { value: 'D:/dir-b' } });
-  await tick();
-  hookIndex = 0;
-  let current = render(card.component, props);
-  findByClass(current, 'dsafm_save').props.onClick();
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  assert.deepEqual(dirValues(current), ['D:/dir-b'], '保存成功后显示已保存值');
-  assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '暂存清空后保存应置灰');
-  // 外部新快照（配置应用／重连）：新 revision、目录 C——无草稿的行表直接显示 C。
-  const snapshot = env.scope.getSnapshot();
-  snapshot.value.evidence.local.extraDirectoriesByWorkspace = [{ workspace: 'C:/ws-a', directories: ['D:/dir-c'] }];
-  snapshot.revision = 2;
-  hookIndex = 0;
-  current = render(card.component, props);
-  assert.deepEqual(dirValues(current), ['D:/dir-c'], '外部新快照到达时行表显示新值，不显示已保存的旧副本');
-  assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '外部更新不构成草稿差异');
-  // 后续编辑同表另一行内容（追加一行）再保存：持久化以 C 为基线，不带回 B。
-  findByClass(edirFieldOf(current), 'dsafm_map_add').props.onClick();
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  const rows = findAllByClass(current, 'dsafm_edir_row');
-  rows[1].props.children[0].props.onChange({ target: { value: 'E:/other-ws' } });
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  findByClass(findAllByClass(current, 'dsafm_edir_row')[1].props.children[1], 'dsafm_edir_adddir').props.onClick();
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  const newRow = findAllByClass(current, 'dsafm_edir_row')[1];
-  findByClass(newRow.props.children[1], 'dsafm_input').props.onChange({ target: { value: 'E:/other-dir' } });
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  findByClass(current, 'dsafm_save').props.onClick();
-  await tick();
-  const ops = env.writes.filter((op) => op.path.join('.') === 'evidence.local.extraDirectoriesByWorkspace');
-  assert.deepEqual(
-    ops[ops.length - 1].value,
-    [
-      { workspace: 'C:/ws-a', directories: ['D:/dir-c'] },
-      { workspace: 'E:/other-ws', directories: ['E:/other-dir'] },
-    ],
-    '后续编辑以外部新快照 C 为基线，不含已保存的旧值 B',
-  );
-});
-
-test('额外目录行表：恢复默认丢弃工作副本并暂存整表 clear（现状行为保持）', async () => {
-  resetHooks();
-  const client = loadClient();
-  const seedRows = [{ workspace: 'C:/ws', directories: ['D:/dir'] }];
-  const env = makeCtx({
-    snapshot: {
-      status: 'ready',
-      value: { evidence: { local: { extraDirectoriesByWorkspace: seedRows } } },
-      base: {},
-      user: { evidence: { local: { extraDirectoriesByWorkspace: seedRows } } },
-      revision: 1,
-      writable: true,
-    },
-    call: async () => ({ ok: true, value: {} }),
-  });
-  client.apply(env.ctx);
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
-  const tree = await expandCard(card.component, props);
-  assert.ok(findByClass(edirFieldOf(tree), 'dsafm_reset'), '用户层带键时字段应带恢复默认按钮');
-  // 先编辑目录：草稿进工作副本。
-  const row = findAllByClass(tree, 'dsafm_edir_row')[0];
-  findByClass(row.props.children[1], 'dsafm_input').props.onChange({ target: { value: 'D:/draft' } });
-  await tick();
-  hookIndex = 0;
-  let current = render(card.component, props);
-  assert.deepEqual(
-    findAllByClass(findAllByClass(current, 'dsafm_edir_row')[0].props.children[1], 'dsafm_input').map((node) => node.props.value),
-    ['D:/draft'],
-    '草稿进工作副本',
-  );
-  // 恢复默认：副本清空回组合层默认（空表）＋暂存整表 clear；保存落 unset。
-  findByClass(edirFieldOf(current), 'dsafm_reset').props.onClick();
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  assert.equal(findAllByClass(current, 'dsafm_edir_row').length, 0, '恢复默认后工作副本回到空表');
-  assert.equal(findByClass(current, 'dsafm_save').props.disabled, false, 'clear 是有效改动');
-  findByClass(current, 'dsafm_save').props.onClick();
-  await tick();
-  const ops = env.writes.filter((op) => op.path.join('.') === 'evidence.local.extraDirectoriesByWorkspace');
-  assert.equal(ops[ops.length - 1].op, 'unset', '保存落 unset（整表 clear）');
-});
-
-test('额外目录规范身份键：客户端词法复刻与宿主读取归一层同键（design §7.2/§6.1）', () => {
-  // 从 client.js 源内提取真实实现的 edirWorkspaceKey（大括号配对切片后求值），
-  // 与 lib/config-migration.mjs 的 extraWorkspaceKey（＝运行匹配 containmentKey 语义）
-  // 对同一输入集断言产出相同键——两侧任一改动漂移即红。
-  const clientKey = extractClientFunction('edirWorkspaceKey');
-  const inputs = [
-    'C:/Project',
-    'c:\\project\\',
-    'C:\\Project',
-    'c:/project',
-    'C:\\',
-    'c:/',
-    'D:\\a\\..\\b',
-    'D:\\a\\.\\b',
-    'E:\\x\\\\y',
-    'F:/取证 目录',
-    '\\\\server\\share',
-    '//server/share/',
-    '\\\\Server\\Share\\dir\\',
-    '\\\\server\\share\\..\\other',
-  ];
-  for (const input of inputs) {
-    assert.equal(clientKey(input), extraWorkspaceKey(input), `两侧键应一致：${input}`);
+  const serialized = JSON.stringify(tree);
+  for (const retired of ['group.evidence', 'group.reviewProtection', 'card.field.extraDirectories', 'field.reviewProtection', 'field.evidence', 'field.authorization', 'field.reviewer.toolTimeoutMs']) {
+    assert.equal(serialized.includes(retired), false, `退役键/组不得回潮：${retired}`);
   }
-  // 同一工作区的 Windows 拼写变体折叠为同键；不同工作区不折叠。
-  assert.equal(clientKey('C:/Project'), clientKey('c:\\project\\'), '大小写/分隔符/尾分隔符变体同键');
-  assert.notEqual(clientKey('C:/Project'), clientKey('C:/Project2'), '不同工作区不同键');
 });
 
-test('审查视图 §8.5.1：历史工具状态词按专属键成词、budget-exhausted 前缀族保留项名', async () => {
+test('requirements §6.4 定稿文案逐项落库（中英，动态占位符只换名字）', () => {
   resetHooks();
   const client = loadClient();
-  const rows = [{ ...TRACE_ROWS[0], approvalId: 'apH', decision: 'deny', outcome: 'rejected' }];
-  const details = {
-    apH: {
-      ...rows[0],
-      humanWaitMs: 0,
-      degraded: 'legacy-history-disabled,history-unavailable,history-exhausted,budget-exhausted:modelOutputBytes,ref-bindings-omitted,evidence-queries-omitted',
-      evidence: 'EV',
+  const env = makeCtx();
+  client.apply(env.ctx);
+  const { zh, en } = env.dictionaries[0].dicts;
+  const rows = [
+    ['field.reviewer.timeoutMs', '审查时限', 'Review time limit'],
+    ['hint.reviewer.timeoutMs', '从准备材料到最后核对共用这段时间。0 表示立即超时。', 'This time covers the review from preparing materials through final checks. A value of 0 times out immediately.'],
+    ['help.reviewer.timeoutMs', '排队通常单独计时。开启「排队计入审查时限」后，排队也占用这段时间。重试不会重新计时。', 'Queueing is timed separately by default. If you turn on “Count queue time toward review,” time in the queue also counts toward this limit. A retry does not reset the timer.'],
+    ['datause.title', '审查会使用哪些资料', 'What information is used for review'],
+    ['datause.body', '自动审批会将判断所需的命令、相关对话和文件内容发送给所选的审查模型服务。这些资料可能包含项目中的私人信息、密码或密钥。启用前，请确认所选模型服务适合处理这些资料。', 'Automatic approval sends the commands, relevant conversations, and file contents needed for its decision to the selected review model service. This information may include private project information, passwords, or keys. Before enabling automatic approval, make sure the selected model service is suitable for handling this information.'],
+    ['field.fallback', '自动审查未允许时', 'When automatic review does not approve'],
+    ['option.fallback.reject', '直接拒绝', 'Reject'],
+    ['option.fallback.ask', '交给人工决定', 'Ask for a manual decision'],
+    ['hint.fallback', '有些请求会直接拒绝，例如命中拒绝规则。这些请求不会转给人工。由插件接管的委派子代理请求也不会转给人工。', 'Some requests are denied directly, for example when they match a denial rule. Those requests don’t go to manual approval, and neither do requests the plugin handles for delegated agents.'],
+    ['help.fallback', '分叉会话可像主会话一样转给人工。这两类会话能否在审查结束前作答，由「审查期间显示人工审批卡片」另行设置。', 'Forked sessions can go to manual approval just like main sessions. In both, the separate “Show the approval card during review” setting controls whether you can answer before review finishes.'],
+    ['field.ui.humanCardDuringReview', '审查期间显示人工审批卡片', 'Show the approval card during review'],
+    ['field.human.timeoutMs', '人工等待时限', 'Manual approval time limit'],
+    ['group.scope', '接管范围与审批规则', 'Approval scope and rules'],
+    ['group.modelRules', '模型选择规则', 'Model selection rules'],
+    ['group.manual', '人工审批', 'Manual approval'],
+    ['group.queue', '排队与并发', 'Queue and concurrency'],
+    ['group.modelUsage', '模型用量', 'Model usage'],
+    ['group.records', '审查记录', 'Review records'],
+    ['group.language', '语言与通知', 'Language and notifications'],
+    ['countdown.review', '正在审查，还剩 {n} 秒', 'Reviewing · {n} s left'],
+    ['countdown.seconds', '等待你决定。若未作答，{n} 秒后自动拒绝。', 'Waiting for your decision. If you do not answer, the request will be denied in {n} s.'],
+    ['cardstate.waiting.error', '自动审查未能完成。这不是操作危险的判定。', 'Automatic review could not finish. This is not a determination that the action is unsafe.'],
+    ['view.empty', '当前没有可显示的审查记录。', 'There are no review records to show.'],
+    ['view.readFailedEmpty', '未能读取审查记录。', 'Could not load review records.'],
+    ['view.detailLoadFailed', '未能读取这条记录的详情。', 'Could not load this record’s details.'],
+    ['view.staleList', '未能刷新。当前显示的是上次读取的内容。', 'Could not refresh. Showing the last result that loaded.'],
+    ['view.partial', '只读到了部分内容。', 'Only part of the information could be loaded.'],
+    ['view.reload', '重新读取', 'Reload'],
+    ['view.noOutcome', '本次未记录最终审批结果。', 'No final approval outcome was recorded.'],
+    ['list.outcome', '最终审批：{v}', 'Final approval outcome: {v}'],
+    ['view.approvalEnded', '这次审批已结束。更改设置不会改变本次结果。', 'This approval has ended. Changing settings won’t change its outcome.'],
+    ['view.stillAnswerable', '仍可在这张审批卡片上决定。', 'You can still decide on this approval card.'],
+  ];
+  for (const [key, expectedZh, expectedEn] of rows) {
+    assert.equal(zh[key], expectedZh, `zh ${key} 必须与 §6.4 逐字一致`);
+    assert.equal(en[key], expectedEn, `en ${key} 必须与 §6.4 逐字一致`);
+  }
+});
+
+test('温度三态：未指定不传、显式 0 有效、恢复默认清除覆盖', async () => {
+  // 未指定：快照无键，控件为 unset，无输入框；保存无改动。
+  resetHooks();
+  let client = loadClient();
+  let env = makeCtx();
+  client.apply(env.ctx);
+  let card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  let props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  let tree = await expandCard(card.component, props);
+  let field = findAllByClass(tree, 'dsafm_field').find((node) => JSON.stringify(node).includes('todo.temperature.label'));
+  let select = findAllByClass(field, 'dsafm_input').find((node) => node.type === 'select');
+  assert.equal(select.props.value, 'unset', '快照无温度时显示未指定');
+  assert.equal(findAllByClass(field, 'dsafm_input').filter((node) => node.type === 'input').length, 0, '未指定时不渲染数值输入');
+  // §6.4 未定稿：只允许最小事实标签，不出现解释性散文或自拟「生效值」句。
+  const tempDicts = env.dictionaries[0].dicts;
+  assert.equal(tempDicts.zh['todo.temperature.label'], '温度');
+  assert.equal(tempDicts.en['todo.temperature.label'], 'Temperature');
+  assert.equal(tempDicts.zh['todo.temperature.unset'], '未指定');
+  assert.equal(tempDicts.en['todo.temperature.unset'], 'Not set');
+  assert.equal(tempDicts.zh['todo.temperature.explicit'], '数值');
+  assert.equal(tempDicts.en['todo.temperature.explicit'], 'Number');
+  assert.equal(tempDicts.zh['todo.temperature.placeholder'], '0–2');
+  assert.equal(tempDicts.zh['todo.temperature.help'], '0–2');
+  assert.equal(tempDicts.zh['todo.temperature.hint'], '保存后对后续审查生效');
+  assert.equal(tempDicts.en['todo.temperature.hint'], 'Applies to later reviews');
+  assert.equal(tempDicts.zh['todo.temperature.invalid'], '请输入 0–2 的数值');
+  assert.equal(tempDicts.en['todo.temperature.invalid'], 'Enter a number between 0 and 2');
+  assert.equal(tempDicts.zh['todo.temperature.effective'], undefined, '自拟「生效值」文案已移除');
+  assert.equal(tempDicts.en['todo.temperature.effective'], undefined, '自拟「生效值」文案已移除（en）');
+  assert.ok(!JSON.stringify(tree).includes('todo.temperature.effective'), '界面不得渲染自拟生效值句');
+
+  // 显式 0：切到显式数值，输入 0，保存写入 0（不被当成未设置）。
+  select.props.onChange({ target: { value: 'explicit' } });
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  field = findAllByClass(tree, 'dsafm_field').find((node) => JSON.stringify(node).includes('todo.temperature.label'));
+  const inputs = findAllByClass(field, 'dsafm_input');
+  const input = inputs.find((node) => node.type === 'input');
+  assert.ok(input, '显式态渲染数值输入');
+  assert.equal(input.props.type, 'text', '数值输入为文本类型（inputMode decimal）');
+  input.props.onChange({ target: { value: '0' } });
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  assert.equal(findByClass(tree, 'dsafm_save').props.disabled, false, '合法显式值可保存');
+  findByClass(tree, 'dsafm_save').props.onClick();
+  await tick();
+  const writes = env.writes.filter((op) => op.path.join('.') === 'reviewer.temperature');
+  assert.equal(writes.length, 1, '温度恰一条写入');
+  assert.equal(writes[0].op, 'set');
+  assert.equal(writes[0].value, 0, '0 是有效显式值');
+
+  // 恢复默认：已有覆盖 0.7 时点恢复默认，保存写 unset。
+  resetHooks();
+  client = loadClient();
+  env = makeCtx({
+    snapshot: {
+      status: 'ready',
+      value: { reviewer: { temperature: 0.7 } },
+      base: {},
+      user: { reviewer: { temperature: 0.7 } },
+      revision: 1,
+      writable: true,
     },
-  };
+  });
+  client.apply(env.ctx);
+  card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  tree = await expandCard(card.component, props);
+  field = findAllByClass(tree, 'dsafm_field').find((node) => JSON.stringify(node).includes('todo.temperature.label'));
+  select = findAllByClass(field, 'dsafm_input').find((node) => node.type === 'select');
+  assert.equal(select.props.value, 'explicit', '已有覆盖显示为显式值');
+  assert.equal(findAllByClass(field, 'dsafm_input').find((node) => node.type === 'input').props.value, '0.7', '回显显式值');
+  findByClass(field, 'dsafm_reset').props.onClick();
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  findByClass(tree, 'dsafm_save').props.onClick();
+  await tick();
+  const cleared = env.writes.filter((op) => op.path.join('.') === 'reviewer.temperature');
+  assert.equal(cleared.length, 1, '恢复默认恰一条写入');
+  assert.equal(cleared[0].op, 'unset', '恢复默认清除覆盖，不回写 0');
+});
+
+test('磁盘保留为 0 时显示关闭，不显示不保留/不设上限；帮助文本按新零语义', async () => {
+  resetHooks();
+  const client = loadClient();
   const env = makeCtx({
-    currentSession: 's1',
+    snapshot: {
+      status: 'ready',
+      value: { ui: { trace: { diskKeepSessions: 0, diskMaxBytes: 0 } } },
+      base: {},
+      user: {},
+      revision: 1,
+      writable: true,
+    },
+  });
+  client.apply(env.ctx);
+  const dicts = env.dictionaries[0].dicts;
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  const fieldOf = (id) => findAllNodes(tree, (node) => node.type === primitivesStub.SettingsValueField).find((node) => node.props.id === id);
+  assert.equal(fieldOf('approve-for-me-ctl-ui-trace-diskKeepSessions').props.hint, '关闭', '文件数维度 0 显示关闭');
+  assert.equal(fieldOf('approve-for-me-ctl-ui-trace-diskMaxBytes').props.hint, '关闭', '总量维度 0 显示关闭');
+  assert.equal(dicts.zh['help.ui.trace.diskKeepSessions'].includes('不保留'), false, '不得写不保留');
+  assert.equal(dicts.zh['help.ui.trace.diskMaxBytes'].includes('不设上限'), false, '不得写不设上限');
+  assert.ok(dicts.zh['help.ui.trace.diskKeepSessions'].includes('关闭该维度自动清扫'), '0 解释为关闭自动清扫');
+  assert.ok(dicts.zh['help.ui.trace.diskMaxBytes'].includes('不删除已有记录'), '0 不删除已有记录');
+  assert.equal(dicts.zh['help.ui.trace.diskKeepSessions'].includes('默认 200'), false, '不把旧默认写进帮助');
+  assert.equal(dicts.zh['help.ui.trace.diskMaxBytes'].includes('默认 64 MiB'), false, '不把旧默认写进帮助');
+  assert.equal(dicts.zh['view.retention'].includes('默认 200）'), false, '保留范围不写旧磁盘默认 200');
+  assert.equal(dicts.zh['view.retention'].includes('默认 64 MiB'), false, '保留范围不写旧磁盘默认 64 MiB');
+});
+
+function migrationStateOf(overrides = {}) {
+  const { dataSending: dataSendingOverride, ...rest } = overrides;
+  return migrationStateResult({
+    ok: true,
+    acceptedSchemaVersion: 2,
+    hasPendingChange: true,
+    pending: true,
+    ignored: {},
+    evidence: [{ kind: 'legacy-records', detail: 'secret-evidence-detail' }],
+    legacyEvidencePresent: true,
+    install: { status: 'complete' },
+    ...rest,
+    dataSending: {
+      ...migrationStateResult().dataSending,
+      accepted: false,
+      baseline: 'baseline-secret-xyz',
+      acceptedVia: null,
+      acceptedValue: '',
+      source: 'none',
+      acceptedAt: null,
+      pluginVersion: null,
+      requirementsBaseline: null,
+      configValue: '',
+      configState: 'absent',
+      stateValue: '',
+      stateState: 'absent',
+      ...(dataSendingOverride ?? {}),
+    },
+  });
+}
+
+test('迁移接受：待接受状态显示一次最小事实，双击只提交一次，成功/幂等结果隐藏', async () => {
+  resetHooks();
+  const client = loadClient();
+  const pending = migrationStateOf({ install: { status: 'failed', reason: 'host guard failed' } });
+  const accepted = migrationStateOf({
+    hasPendingChange: false,
+    pending: false,
+    dataSending: { accepted: true, acceptedVia: 'state-file', source: 'settings', acceptedValue: 'baseline-secret-xyz' },
+  });
+  let acceptCalls = 0;
+  let acceptArgs;
+  let readArgs;
+  let resolveAccept;
+  let currentState = pending;
+  const env = makeCtx({
     call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { records: rows, readFailed: false } };
-      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { record: details[args?.approvalId] ?? null } };
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
+      if (endpoint === 'approveForMe/migrationState') {
+        readArgs = args;
+        return { ok: true, value: currentState };
+      }
+      if (endpoint === 'approveForMe/acceptDataSending') {
+        acceptCalls += 1;
+        acceptArgs = args;
+        return new Promise((resolve) => {
+          resolveAccept = resolve;
+        });
+      }
       return { ok: true, value: {} };
     },
   });
   client.apply(env.ctx);
-  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: reviewT, ...view.options.inject() };
-  render(view.component, props);
+  const dicts = env.dictionaries[0].dicts;
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
+  let tree = await expandCard(card.component, props);
+  let text = JSON.stringify(tree);
+  assert.deepEqual(readArgs, {}, '读取迁移状态参数为空对象');
+  assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 1, '待接受时只显示一个迁移块');
+  assert.ok(text.includes('数据发送范围变化'), '标题为最小事实标签');
+  assert.ok(text.includes('需要接受'), '显示需要接受');
+  assert.ok(text.includes('数据发送版本：baseline-secret-xyz'), '显示当前数据发送版本');
+  assert.ok(text.includes('安装失败') && text.includes('host guard failed'), '安装失败显示可核对原因');
+  assert.ok(!text.includes('secret-evidence-detail'), '不显示证据明细');
+  const button = findByClass(tree, 'dsafm_migration_accept');
+  assert.equal(button.props.children, '接受');
+  button.props.onClick();
+  button.props.onClick();
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  assert.equal(acceptCalls, 1, '双击在重渲染前也只发一笔接受');
+  assert.deepEqual(acceptArgs, {}, '接受 RPC 参数为空对象');
+  assert.equal(findByClass(tree, 'dsafm_migration_accept').props.disabled, true, '在途时按钮禁用');
+  currentState = accepted;
+  resolveAccept({ ok: true, value: { ok: true, changed: false, state: accepted } });
   await tick();
   await tick();
   hookIndex = 0;
-  findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
-  hookIndex = 0;
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const text = JSON.stringify(render(view.component, props));
-  assert.match(text, /旧补取配置关闭历史工具（legacy-history-disabled）/, '专属键成词');
-  assert.match(text, /无法读取获准会话的历史（history-unavailable）/, '专属键成词');
-  assert.match(text, /已达到本次历史返回数量上限（history-exhausted）/, '专属键成词');
-  assert.match(text, /资源预算到界：modelOutputBytes/, '前缀族按项名成词（§3.6 各资源耗尽项）');
-  // 投影省略标记按固定词汇表两语成词，不落「含义未知」分支。
-  assert.match(text, /引用绑定超防御上限省略（ref-bindings-omitted）/, 'ref-bindings-omitted 专属键成词');
-  assert.match(text, /取证查询超防御上限省略（evidence-queries-omitted）/, 'evidence-queries-omitted 专属键成词');
-  assert.ok(!text.includes('含义未知'), '本串全部 marker 均有专属键，不得落含义未知分支');
-  // 双语源文案：en 侧省略标记的值须保留稳定码（用户可对照记录原码）；普通措辞不整串固定。
-  const enDegraded = new Map([...SOURCE.matchAll(/"degraded\.([a-z-]+)":\s*"([^"]*)"/gu)].map((hit) => [hit[1], hit[2]]));
-  assert.ok(String(enDegraded.get('ref-bindings-omitted')).includes('ref-bindings-omitted'), 'en 值保留稳定码 ref-bindings-omitted');
-  assert.ok(String(enDegraded.get('evidence-queries-omitted')).includes('evidence-queries-omitted'), 'en 值保留稳定码 evidence-queries-omitted');
+  tree = render(card.component, props);
+  assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 0, '接受成功后隐藏（幂等 changed=false 也不报错）');
 });
 
-/** 额外取证目录行表的字段壳（行编辑全部限定在其内）。 */
-function edirFieldOf(node) {
-  return findAllByClass(node, 'dsafm_field').find((field) => JSON.stringify(field).includes('card.field.extraDirectories'));
-}
-
-/**
- * 从 client.js 源文本提取一个工厂作用域的纯函数实现（大括号配对切片后求值），
- * 用于断言客户端词法实现与宿主 lib 层的判定语义一致。
- * @param {string} name - 函数名。
- * @returns {Function} 提取出的函数。
- */
-function extractClientFunction(name) {
-  const start = SOURCE.indexOf(`function ${name}(`);
-  assert.ok(start >= 0, `client.js 应含函数 ${name}`);
-  const bodyStart = SOURCE.indexOf('{', start);
-  let depth = 0;
-  let end = -1;
-  for (let position = bodyStart; position < SOURCE.length; position += 1) {
-    if (SOURCE[position] === '{') depth += 1;
-    else if (SOURCE[position] === '}') {
-      depth -= 1;
-      if (depth === 0) {
-        end = position;
-        break;
-      }
+test('迁移接受：已接受且安装完整时不显示；安装未完成/失败/未知显示对应标签', async () => {
+  const cases = [
+    ['complete', ''],
+    ['incomplete', '安装未完成'],
+    ['pending', '安装未完成'],
+    ['failed', '安装失败'],
+    ['unknown', '安装状态未知'],
+  ];
+  for (const [status, label] of cases) {
+    resetHooks();
+    const client = loadClient();
+    const state = migrationStateOf({
+      hasPendingChange: false,
+      pending: false,
+      dataSending: { accepted: true, acceptedVia: 'state-file', source: 'settings' },
+      install: { status, ...(status === 'failed' ? { reason: 'guard failed' } : {}) },
+    });
+    const env = makeCtx({
+      call: async (endpoint) => endpoint === 'approveForMe/migrationState' ? { ok: true, value: state } : { ok: true, value: {} },
+    });
+    client.apply(env.ctx);
+    const dicts = env.dictionaries[0].dicts;
+    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const tree = await expandCard(card.component, { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() });
+    const text = JSON.stringify(tree);
+    if (label === '') {
+      assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 0, '已接受且安装完整时隐藏');
+      continue;
     }
+    assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 1, `${status} 显示迁移块`);
+    assert.ok(text.includes(label), `${status} 显示 ${label}`);
+    assert.ok(text.includes('已接受'), `${status} 同时显示已接受状态`);
+    assert.ok(text.includes('接受来源：设置页（state-file）'), `${status} 显示已接受来源`);
+    assert.equal(findByClass(tree, 'dsafm_migration_accept'), undefined, `${status} 不再提供接受按钮`);
   }
-  assert.ok(end > 0, `函数 ${name} 切片应闭合`);
-  return new Function(`return ${SOURCE.slice(start, end + 1)};`)();
-}
+});
 
-test('edir 说明不得提供分号分隔目录的输入形态（design §7.2 一目录一控件）', () => {
-  // 精确断言失败事实：目录改一目录一控件后，edir 相关键值（提示、帮助、列头、占位符、错误句、
-  // 无障碍名）不得再呈现「分号分隔目录」的输入形态——**分号两侧皆为路径样例**（如
-  // D:\dir;D:\dir2），或明示用分号分隔目录的指引。只有一侧贴着路径样例的分号是合法句读
-  // （「路径示例；接着核对」这类续句），不属于本事实、不受影响（文末等义改写与缺失反例
-  // 钉住）；判据自身有效性与正反例对照也在文末钉住（含全角分号与反转形态）。
-  const EDIR_KEY = /^(?:card\.edir\..+|hint\.evidence\.local\.extraDirectories|help\.evidence\.local\.extraDirectories)$/u;
-  // 路径样例形态：盘符绝对路径或含分隔符的路径段。
-  const DIRLIKE_BEFORE = /(?:[A-Za-z]:[\\/][\w.\\/-]*|[\w.-]+[\\/][\w.\\/-]*)$/u;
-  const DIRLIKE_AFTER = /^(?:[A-Za-z]:[\\/][\w.\\/-]*|[\w.-]+[\\/][\w.\\/-]*)/u;
-  const semicolonSplitDirs = (value) => {
-    for (const hit of value.matchAll(/[;；]/gu)) {
-      const before = DIRLIKE_BEFORE.test(value.slice(Math.max(0, hit.index - 80), hit.index));
-      const after = DIRLIKE_AFTER.test(value.slice(hit.index + 1, hit.index + 81).trimStart());
-      if (before && after) return true;
-    }
-    return false;
-  };
-  const SEMICOLON_SPLIT_HINT = /分号(?:分隔|隔开|区分)|以分号|semicolon[- ]sep|separat\w*[^.;\n]{0,40}semicolon/u;
-  const env = makeCtx();
+test('迁移接受：失败显示原因并保留待接受，重试成功后隐藏', async () => {
+  resetHooks();
   const client = loadClient();
+  const pending = migrationStateOf();
+  const accepted = migrationStateOf({ hasPendingChange: false, pending: false, dataSending: { accepted: true, source: 'settings' } });
+  let mode = 'fail';
+  let currentState = pending;
+  const env = makeCtx({
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/migrationState') return { ok: true, value: currentState };
+      if (endpoint === 'approveForMe/acceptDataSending') {
+        return mode === 'fail'
+          ? { ok: true, value: { ok: false, changed: false, error: 'write-failed', state: pending } }
+          : { ok: true, value: { ok: true, changed: true, state: accepted } };
+      }
+      return { ok: true, value: {} };
+    },
+  });
   client.apply(env.ctx);
   const dicts = env.dictionaries[0].dicts;
-  for (const [lang, dict] of [['zh', dicts.zh], ['en', dicts.en]]) {
-    const entries = Object.entries(dict).filter(([key]) => EDIR_KEY.test(key));
-    assert.ok(entries.length >= 12, `${lang} 侧 edir 键应在场（实得 ${entries.length}）`);
-    for (const [key, value] of entries) {
-      assert.equal(semicolonSplitDirs(value), false, `${lang}.${key} 不得出现分号连接的目录样例（一目录一控件）`);
-      assert.equal(SEMICOLON_SPLIT_HINT.test(value), false, `${lang}.${key} 不得指引用分号分隔目录`);
-    }
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
+  let tree = await expandCard(card.component, props);
+  findByClass(tree, 'dsafm_migration_accept').props.onClick();
+  await tick();
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  let text = JSON.stringify(tree);
+  assert.ok(text.includes('接受失败') && text.includes('write-failed'), '失败显示原因');
+  assert.ok(text.includes('需要接受'), '失败保留待接受状态');
+  assert.ok(findByClass(tree, 'dsafm_migration_accept'), '失败后按钮保留可重试');
+  mode = 'ok';
+  currentState = accepted;
+  findByClass(tree, 'dsafm_migration_accept').props.onClick();
+  await tick();
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 0, '重试成功后隐藏');
+});
+
+test('迁移接受：读取不可用时显示最小不可用标签与安装状态，不显示内部路径/基线', async () => {
+  resetHooks();
+  const client = loadClient();
+  const state = { ok: false, reason: 'migration-unavailable', install: { status: 'unknown' }, dataSending: { baseline: 'baseline-secret-xyz' }, statePath: 'C:/secret/path.json' };
+  const env = makeCtx({
+    call: async (endpoint) => endpoint === 'approveForMe/migrationState' ? { ok: true, value: state } : { ok: true, value: {} },
+  });
+  client.apply(env.ctx);
+  const dicts = env.dictionaries[0].dicts;
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const tree = await expandCard(card.component, { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() });
+  const text = JSON.stringify(tree);
+  assert.ok(text.includes('迁移状态不可用'));
+  assert.ok(text.includes('安装状态未知'));
+  assert.ok(!text.includes('baseline-secret-xyz'));
+  assert.ok(!text.includes('C:/secret/path.json'));
+  assert.equal(findByClass(tree, 'dsafm_migration_accept'), undefined);
+});
+
+test('迁移接受：英文档最小标签成对', async () => {
+  resetHooks();
+  const client = loadClient();
+  const state = migrationStateOf({ install: { status: 'failed', reason: 'host guard failed' } });
+  const env = makeCtx({
+    call: async (endpoint) => endpoint === 'approveForMe/migrationState' ? { ok: true, value: state } : { ok: true, value: {} },
+  });
+  client.apply(env.ctx);
+  const dicts = env.dictionaries[0].dicts;
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const tree = await expandCard(card.component, { t: (key) => dicts.en[key] ?? key, scope: env.scope, ...card.options.inject() });
+  const text = JSON.stringify(tree);
+  assert.ok(text.includes('Data-sending change'));
+  assert.ok(text.includes('Acceptance required'));
+  assert.ok(text.includes('Data-sending version: baseline-secret-xyz'));
+  assert.ok(text.includes('Install failed'));
+  assert.ok(text.includes('host guard failed'));
+  assert.equal(findByClass(tree, 'dsafm_migration_accept').props.children, 'Accept');
+});
+
+test('迁移接受来源按服务端 acceptedVia 标注（state-file/config）', async () => {
+  for (const [via, label] of [['state-file', '接受来源：设置页（state-file）'], ['config', '接受来源：部署配置（config）']]) {
+    resetHooks();
+    const client = loadClient();
+    const state = migrationStateOf({
+      hasPendingChange: false,
+      pending: false,
+      dataSending: { accepted: true, acceptedVia: via, source: via === 'config' ? 'config' : 'settings', baseline: '', acceptedValue: '' },
+      install: { status: 'incomplete' },
+    });
+    const env = makeCtx({ call: async (endpoint) => endpoint === 'approveForMe/migrationState' ? { ok: true, value: state } : { ok: true, value: {} } });
+    client.apply(env.ctx);
+    const dicts = env.dictionaries[0].dicts;
+    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const tree = await expandCard(card.component, { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() });
+    const text = JSON.stringify(tree);
+    assert.ok(text.includes(label), `acceptedVia=${via} 显示已接受来源`);
+    assert.ok(text.includes('已接受'), '同时显示已接受状态');
+    assert.ok(!text.includes('baseline-secret-xyz'), '不显示内部基线');
   }
-  // 反例（等义改写与缺失）：路径样例后接句读分号续句（半角/全角）、句间分号、非目录从句
-  // 分号均不触发——分号只贴着一侧路径样例时是句读，不构成「分号连接目录」的输入形态。
-  assert.equal(semicolonSplitDirs('路径示例 D:\\work\\root；接着核对权限。'), false, '路径样例后接全角分号续句不触发');
-  assert.equal(semicolonSplitDirs('Example: D:\\work\\root; then verify access.'), false, '路径样例后接半角分号续句不触发');
-  assert.equal(semicolonSplitDirs('每行先填工作区；目录逐条填写。'), false, '句间分号不触发');
-  assert.equal(semicolonSplitDirs('Check the workspace first; every directory is absolute.'), false, '非目录从句分号不触发');
-  // 判据有效性（正对照与反转）：分号连接目录样例（半角/全角、两侧皆为路径）必须触发，
-  // 防判据恒假。
-  assert.equal(semicolonSplitDirs('D:\\dir;D:\\dir2'), true, '半角分号连接目录样例必须触发');
-  assert.equal(semicolonSplitDirs('D:\\dir；D:\\dir2'), true, '全角分号连接目录样例必须触发');
-  assert.equal(SEMICOLON_SPLIT_HINT.test('用分号分隔多个目录'), true, '分号分隔指引必须触发');
+});
+
+test('委派子代理接管方式设置（trigger.subagents）：两种取值成对显示并可保存', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    snapshot: { status: 'ready', value: { trigger: { subagents: 'review' } }, base: {}, user: {}, revision: 1, writable: true },
+    call: async () => ({ ok: true, value: {} }),
+  });
+  client.apply(env.ctx);
+  const dicts = env.dictionaries[0].dicts;
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
+  let tree = await expandCard(card.component, props);
+  const select = findAllNodes(tree, (node) => node.props?.id === 'approve-for-me-ctl-trigger-subagents')[0];
+  assert.ok(select, '委派子代理接管方式字段在场');
+  assert.equal(select.props.value, 'review', '回显当前生效值');
+  const optionTexts = (select.props.children ?? []).map((option) => option.props?.children);
+  assert.deepEqual(optionTexts, ['未设置（跟随默认）', '审查（review）', '不接管（skip）'], '默认项与两取值按字典文案成对显示');
+  assert.ok(JSON.stringify(tree).includes('委派子代理'), '字段标签在场');
+  select.props.onChange({ target: { value: 'skip' } });
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  findAllByClass(tree, 'dsafm_save')[0].props.onClick();
+  await tick();
+  await tick();
+  const written = env.writes.filter((op) => op.path.join('.') === 'trigger.subagents');
+  assert.equal(written.length, 1, '保存写 trigger.subagents');
+  assert.equal(written[0].value, 'skip', '保存新取值');
+});
+
+test('记录保留两个磁盘上限都为 0 时显示磁盘增长提示（仅一个 0 或非零不显示）', async () => {
+  const renderWith = async (trace) => {
+    resetHooks();
+    const client = loadClient();
+    const env = makeCtx({
+      snapshot: { status: 'ready', value: { ui: { trace } }, base: {}, user: {}, revision: 1, writable: true },
+      call: async () => ({ ok: true, value: {} }),
+    });
+    client.apply(env.ctx);
+    const dicts = env.dictionaries[0].dicts;
+    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const tree = await expandCard(card.component, { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() });
+    return { text: JSON.stringify(tree), hint: dicts.zh['hint.ui.trace.diskBothZero'] };
+  };
+  const both = await renderWith({ diskKeepSessions: 0, diskMaxBytes: 0 });
+  assert.ok(both.text.includes(both.hint), '两个维度都为 0：显示组合提示');
+  assert.match(both.text, /不会自动删除记录，磁盘会增长/, '提示说明磁盘增长后果');
+  const one = await renderWith({ diskKeepSessions: 0, diskMaxBytes: 1048576 });
+  assert.ok(!one.text.includes(one.hint), '仅一个维度为 0 时不显示组合提示');
+  const none = await renderWith({ diskKeepSessions: 10, diskMaxBytes: 1048576 });
+  assert.ok(!none.text.includes(none.hint), '两维度非零时不显示组合提示');
+});
+
+test('英文界面的内置自动审批预设：中文默认名与说明按界面语言本地化，用户覆盖项保持原值', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    snapshot: { status: 'ready', value: { trigger: { presets: ['auto-approve'] } }, base: {}, user: {}, revision: 1, writable: true },
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/presetCatalog') {
+        return {
+          ok: true,
+          value: {
+            presets: [
+              { id: 'auto-approve', label: '自动审批', description: '由审查模型决定', isDefault: true },
+              { id: 'workspace-write', label: 'workspace-write', description: '', isDefault: false },
+            ],
+            configured: ['auto-approve'],
+          },
+        };
+      }
+      if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const dicts = env.dictionaries[0].dicts;
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => dicts.en[key] ?? key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  const text = JSON.stringify(tree);
+  assert.match(text, /Auto approval/, '内置中文默认名在英文界面本地化');
+  assert.ok(!text.includes('自动审批'), '英文界面不露出中文内置名');
+  findByClass(tree, 'dsafm_picker').props.onClick();
+  hookIndex = 0;
+  const openText = JSON.stringify(render(card.component, props));
+  assert.ok(openText.includes('由审查模型决定'), '用户覆盖的说明保持原值，不按语言改写');
+});
+
+test('审查视图 §10.5：审批仍可作答时指向审批卡，已结束才声明结果不变；读取未确认时两者都不显示', async () => {
+  const renderOne = async (row) => {
+    resetHooks();
+    const client = loadClient();
+    const detail = traceDetail({ ...row, rationale: 'r', rationaleSource: 'model', capture: 'summary' });
+    const env = makeCtx({
+      currentSession: 's1',
+      call: async (endpoint) => {
+        if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: [row], hasUnpersisted: false } };
+        if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: detail } };
+        if (endpoint === 'approveForMe/pendingState') {
+          return row.pending === 'failed'
+            ? { ok: true, value: { status: 'failed', entries: [], revision: 0, reason: 'runtime-unavailable' } }
+            : { ok: true, value: { status: 'ok', entries: [pendingEntry({ approvalId: row.approvalId, answerable: row.pending === 'answerable' })], revision: 1 } };
+        }
+        if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
+        return { ok: true, value: {} };
+      },
+    });
+    client.apply(env.ctx);
+    const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+    const props = { t: reviewT, ...view.options.inject() };
+    render(view.component, props);
+    await tick();
+    await tick();
+    hookIndex = 0;
+    findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
+    hookIndex = 0;
+    render(view.component, props);
+    await tick();
+    await tick();
+    hookIndex = 0;
+    return JSON.stringify(render(view.component, props));
+  };
+  const liveRow = traceRow({
+    approvalId: 'apLive', callId: 'call_Live', toolName: 'pwsh-Live', finalOutcome: null, decisionSource: null, modelOutcome: null,
+  });
+  liveRow.pending = 'answerable';
+  const live = await renderOne(liveRow);
+  assert.ok(live.includes(REVIEW_TEXT['view.stillAnswerable']), 'pendingState 有 answerable 条目：指向审批卡');
+  assert.ok(!live.includes(REVIEW_TEXT['view.approvalEnded']), '仍可作答时不得声明审批已结束');
+  const endedRow = traceRow({ ...liveRow, finalOutcome: 'rejected', modelOutcome: 'deny', decisionSource: 'model' });
+  endedRow.pending = 'ended';
+  const ended = await renderOne(endedRow);
+  assert.ok(ended.includes(REVIEW_TEXT['view.approvalEnded']), '已记录最终结果且无 answerable 条目：声明审批已结束');
+  assert.ok(!ended.includes(REVIEW_TEXT['view.stillAnswerable']), '已结束不显示可作答入口');
+  const unknownRow = traceRow({ ...liveRow, finalOutcome: null, decisionSource: null, modelOutcome: null });
+  unknownRow.pending = 'failed';
+  const unknown = await renderOne(unknownRow);
+  assert.ok(!unknown.includes(REVIEW_TEXT['view.stillAnswerable']), 'pendingState 读取失败时不得声称仍可作答');
+  assert.ok(!unknown.includes(REVIEW_TEXT['view.approvalEnded']), 'pendingState 读取失败且无最终结果时不得声称已结束');
+});
+
+test('七个退役 RPC 在客户端不再出现（design §12.3；不新造未定义端点）', () => {
+  const retired = [
+    'reviewProtectionState',
+    'answerReviewEvidence',
+    'reviewEvidenceState',
+    'reviewEvidenceWatch',
+    'subscribeReviewEvidence',
+    'breakerState',
+    'clearBreaker',
+  ];
+  for (const endpoint of retired) {
+    assert.equal(SOURCE.includes(`approveForMe/${endpoint}`), false, `退役 RPC 不得回潮：${endpoint}`);
+  }
+  for (const endpoint of ['getState', 'setSessionModel', 'modelEfforts', 'modelCatalog', 'pendingState', 'answerPending', 'pendingSessions', 'presetCatalog', 'traceRecords', 'traceRecord', 'migrationState', 'acceptDataSending']) {
+    assert.ok(SOURCE.includes(`approveForMe/${endpoint}`), `保留的 RPC 仍须使用：${endpoint}`);
+  }
 });

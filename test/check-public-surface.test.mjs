@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkStructure, scanText } from '../tools/check-public-surface.mjs';
+import { checkStructure, main, parseCliArgs, scanText } from '../tools/check-public-surface.mjs';
 
 /** 片段拼接——过程稿样本按片段拼装，避免本文件字面写出禁用形态（与变异用例同法）。 */
 const j = (...parts) => parts.join('');
@@ -47,4 +47,19 @@ test('仓库内部本机目录引用仍被拦截', () => {
 test('借 .local/share/ 穿越的写法不享受豁免', () => {
   assert.notEqual(violationsOf("const p = '.local/share/../notes/registry.txt';").length, 0);
   assert.notEqual(violationsOf("const p = '.local/share/x/../../.local/notes/registry.txt';").length, 0);
+});
+
+test('CLI 参数：只认 --verbose；--package 等未知参数在扫描前显式拒绝并退出 2，不按仓库静默代检', () => {
+  const script = ['node', 'tools/check-public-surface.mjs'];
+  assert.deepEqual(parseCliArgs(script), { verbose: false });
+  assert.deepEqual(parseCliArgs([...script, '--verbose']), { verbose: true });
+  for (const argv of [
+    [...script, '--package', 'D:/somewhere/unpacked'],
+    [...script, '--package'],
+    [...script, '--bogus'],
+  ]) {
+    const parsed = parseCliArgs(argv);
+    assert.match(parsed.error ?? '', /未知参数/u, `${argv.slice(2).join(' ')} 应被识别为未知参数`);
+    assert.equal(main(argv), 2, `${argv.slice(2).join(' ')} 应退出 2`);
+  }
 });

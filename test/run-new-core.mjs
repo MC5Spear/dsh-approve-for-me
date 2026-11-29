@@ -1,0 +1,126 @@
+#!/usr/bin/env node
+/**
+ * 可运行测试集：新审批核心 + 仍适用的旧测试。
+ *
+ * 旧全量 `test/*.test.mjs` 里仍有大量冻结退役机制的用例（送审脱敏、证据通道、授权依据、
+ * 只读黑名单、预算、旧 gate/reviewer、旧 index/client 网关等）。它们不能整批删除，也不该
+ * 让新核心套件无法运行；本脚本只跑经 docs/design.md §12.3/§14 分类后「保留并适配」的文件，
+ * 其余文件未由本运行器执行；仍适用行为的测试迁移尚未完成，见 docs/issues.md。
+ *
+ * 等价命令（可直接复制，node:test 在单进程内运行同一组文件）：
+ *   node --import ./tools/_host-hooks.mjs --test --experimental-test-isolation=none \
+ *     --test-reporter=./tools/test-summary-reporter.mjs <下方 RETAINED 的相对路径...>
+ *
+ * 本脚本用 node:test 的编程接口跑同一组文件（isolation=none：文件共享进程，与上面命令的
+ * 隔离级别一致），因此不受受限沙箱拒绝派生 Node 子进程的影响；退出码按失败数返回。
+ */
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { run } from 'node:test';
+import '../tools/_host-hooks.mjs';
+
+/**
+ * 保留并适配的测试文件（相对本目录）。新增文件要么在这里，要么在报告的分类清单里说明
+ * 为何暂不运行；不要把已退役机制的用例重新加回。
+ */
+const RETAINED = [
+  // 新审批核心
+  'core-binding.test.mjs',
+  'core-config.test.mjs',
+  'core-context.test.mjs',
+  'core-fs-tools.test.mjs',
+  'core-guard-lifecycle.test.mjs',
+  'core-rules.test.mjs',
+  'core-w2-bounded.test.mjs',
+  'core-w4-output.test.mjs',
+  'core-w4-prompt.test.mjs',
+  'core-w5-reviewer.test.mjs',
+  'core-w5-route-stream.test.mjs',
+  'h13-newcore-matrix.test.mjs',
+  'index-integration.test.mjs',
+  // 运行时集成
+  'runtime-human.test.mjs',
+  'runtime-records.test.mjs',
+  'runtime-rpc.test.mjs',
+  'runtime-scheduler.test.mjs',
+  'runtime-settlement.test.mjs',
+  'runtime-audit-notify.test.mjs',
+  // 复用模块与用户结果守护
+  'audit.test.mjs',
+  'human-channel.test.mjs',
+  'mode.test.mjs',
+  'subagents.test.mjs',
+  'model-resolver.test.mjs',
+  'model-output-meter.test.mjs',
+  'session-model.test.mjs',
+  'session-store.test.mjs',
+  'v4-source.test.mjs',
+  'trace-store.test.mjs',
+  'trace-store-rebuild.test.mjs',
+  'runtime-audit-file.test.mjs',
+  // 工具与公开面检查（本仓 dev 工具，不依赖宿主实例）
+  'host-admission.test.mjs',
+  'host-tree.test.mjs',
+  'public-surface.test.mjs',
+  'check-public-surface.test.mjs',
+  'check-docs.test.mjs',
+  'build-dom-dump.test.mjs',
+  'client-primitives.test.mjs',
+  'client-contract.test.mjs',
+  'typert-manifest.test.mjs',
+  'path-encoding.test.mjs',
+  'local-config.test.mjs',
+  // H1—H3 底层匹配器仍由新核心 hard-deny 复用；旧 screen 接线用例待删除旧入口时迁移
+  'policy-forms.test.mjs',
+  'hard-block.test.mjs',
+  'h13-hard-block.test.mjs',
+  // bundle patch 装订面；说明文案断言按需求 §6.4 定稿，基线 cordis.patch.yml 待合并更新
+  'bundle-patch.test.mjs',
+];
+
+const here = new URL('.', import.meta.url);
+const testDir = fileURLToPath(here);
+const files = RETAINED.map((name) => fileURLToPath(new URL(name, here)));
+
+console.log(`运行 ${files.length} 个保留测试文件（isolation=none，单进程）`);
+const stream = run({ files, isolation: 'none' });
+const perFile = new Map();
+let pass = 0;
+let fail = 0;
+let skipped = 0;
+for await (const event of stream) {
+  if (event.type !== 'test:pass' && event.type !== 'test:fail') continue;
+  const data = event.data ?? {};
+  const absolute = typeof data.file === 'string' ? data.file : '';
+  const key = absolute !== '' && path.isAbsolute(absolute)
+    ? path.relative(testDir, absolute).replaceAll('\\', '/')
+    : '(unknown)';
+  const rec = perFile.get(key) ?? { pass: 0, fail: 0, skipped: 0, failures: [] };
+  perFile.set(key, rec);
+  if (event.type === 'test:fail') {
+    rec.fail += 1;
+    fail += 1;
+    rec.failures.push(typeof data.name === 'string' ? data.name : '（文件级失败）');
+  } else if (data.skip !== undefined || data.skipped === true) {
+    rec.skipped += 1;
+    skipped += 1;
+  } else {
+    rec.pass += 1;
+    pass += 1;
+  }
+}
+const failed = [];
+for (const [file, rec] of [...perFile].sort(([a], [b]) => a.localeCompare(b))) {
+  if (rec.fail > 0) {
+    failed.push(file);
+    console.log(`FAIL ${file}: pass=${rec.pass} fail=${rec.fail} skipped=${rec.skipped}`);
+    for (const name of rec.failures) console.log(`  ✖ ${name}`);
+  } else {
+    console.log(`PASS ${file}: pass=${rec.pass} skipped=${rec.skipped}`);
+  }
+}
+console.log(`SUMMARY pass=${pass} fail=${fail} skipped=${skipped} files=${perFile.size} failedFiles=${failed.length}`);
+if (failed.length > 0) {
+  console.log(`FAILED_FILES ${failed.join(' ')}`);
+  process.exitCode = 1;
+}

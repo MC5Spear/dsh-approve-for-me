@@ -3,9 +3,12 @@
  * 公开文档静态检查器（design「测试与事实同步」「分发与验证安排」）。
  *
  * 事实全部取自真实实现：Config schema 树（.dict/.meta/.list 逐字段取 type/enum/min/max/
- * volatile）、normalizeConfig 默认值、读取路径边界集（NAT_BOUND_FIELDS）、
- * DEFAULT_REDACT_PATTERNS（lib/policy.js）、trace-store 导出常量、client.js FIELDS 与
- * 专用控件/兼容映射行、package.json 与 lock 根互核。不维护第二份 expected 默认表。
+ * volatile）、normalizeConfig 默认值、RETIRED_FIELDS 退役登记、DEFAULT_REDACT_PATTERNS
+ * （lib/policy.js）、trace-store 导出常量、client.js FIELDS 与专用控件/兼容映射行、
+ * package.json 与 lock 根互核。不维护第二份 expected 默认表。
+ *
+ * 退役字段在 Config 中只以 z.any() 占位，必须从「实现中的配置键」事实里剔除：用户参考表
+ * 若仍把退役键写成生效字段，会按「不是实现中的配置键」报出，而不是被 schema 占位吸收。
  *
  * 三种模式：
  *   node tools/check-docs.mjs              仓库静态检查（文档枚举 + 链接 + 用户参考表 + 版本身份）
@@ -19,9 +22,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { Config, normalizeConfig } from '../lib/config.js';
+import { Config, normalizeConfig, isRetiredPath } from '../lib/config.js';
 import { DEFAULT_REDACT_PATTERNS } from '../lib/policy.js';
-import { LINE_CAP_FACTOR, DEFAULT_MAX_RECORDS, DEFAULT_MAX_SESSIONS } from '../lib/trace-store.js';
+import { FILE_KEEP_LINES, DEFAULT_FILE_MAX_LINES, DEFAULT_DISK_KEEP_SESSIONS } from '../lib/trace-store.js';
 import { admissionFromPackage, deriveLine, admits } from './host-admission.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -209,7 +212,11 @@ export function compatMappingEditable(clientSource) {
 /** 从 client.js 源文本解析 FIELDS 的字段路径（浏览器模块不可 import，只读源码抽路径）。 */
 export function parseClientFields(clientSource) {
   const paths = [];
-  for (const m of clientSource.matchAll(/\{\s*section:\s*"[^"]+",\s*path:\s*\[((?:"[^"]*"\s*,?\s*)+)\]/g)) {
+  const blockMatch = /const FIELDS = \[([\s\S]*?)\n\t{3}\];/u.exec(clientSource);
+  const block = blockMatch === null ? clientSource : blockMatch[1];
+  for (const m of block.matchAll(/\{\s*section:\s*"[^"]+",\s*path:\s*\[((?:"[^"]*"\s*,?\s*)+)\][^}]*\}/g)) {
+    const kind = /kind:\s*"([^"]+)"/u.exec(m[0]);
+    if (kind !== null && kind[1] === 'value') continue; // 只读展示字段（design B L22-25）非页面可编辑项。
     const parts = [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
     paths.push(parts.join('.'));
   }
@@ -218,14 +225,11 @@ export function parseClientFields(clientSource) {
 
 /** 存储机制事实（真实导出常量，不手写数值）。 */
 export function traceStoreFacts() {
-  return { lineCapFactor: LINE_CAP_FACTOR, defaultMaxRecords: DEFAULT_MAX_RECORDS, defaultMaxSessions: DEFAULT_MAX_SESSIONS };
-}
-
-/** 从源文本抽 `const NAME = Object.freeze([...])` 的 [group, key] 对集（读取路径边界集）。 */
-function parseBoundSet(configSource, constName) {
-  const m = new RegExp(`const ${constName} = Object\\.freeze\\(\\[([\\s\\S]*?)\\]\\)`, 'm').exec(configSource);
-  if (!m) throw new Error(`lib/config.js 中未找到 ${constName}（读取路径边界集是检查事实源，缺失即实现漂移）`);
-  return new Set([...m[1].matchAll(/\[\s*'([^']+)'\s*,\s*'([^']+)'\s*\]/g)].map((x) => `${x[1]}.${x[2]}`));
+  return {
+    fileKeepLines: FILE_KEEP_LINES,
+    defaultFileMaxLines: DEFAULT_FILE_MAX_LINES,
+    defaultDiskKeepSessions: DEFAULT_DISK_KEEP_SESSIONS,
+  };
 }
 
 /** schema 叶子：type 来自 schema 节点本身；union 全 const → 枚举；数组/字典按 inner 细分。 */
@@ -245,16 +249,16 @@ function schemaLeafInfo(node) {
 
 /**
  * 派生配置字段事实：沿 Config schema 树逐叶子取 type/enum/min/max/volatile/default。
- * 范围档：T＝schema max 2147483647（进 setTimeout 域毫秒）；N+S＝schema 自然数但读取路径
- * 另限安全整数（NAT_BOUND_FIELDS）；N＝自然数无显式上界；小步长数值＝schema min/max 区间。
- * 生效档：volatile 字段保存/热更新后后续请求生效（A＝页面可编辑含兼容映射行，B＝无控件），
- * 其余重载（C）。类型是自然类型词（boolean/string/integer…），N/S/T 只是范围档记号。
+ * 退役字段的 schema 占位（z.any()）不是生效配置，跳过；用户参考若写了退役键，会因不在
+ * 事实表里而报「不是实现中的配置键」。
+ * 范围档：T＝schema max 2147483647（进 setTimeout 域毫秒）；N＝自然数无显式上界；
+ * 小步长数值＝schema min/max 区间。生效档：volatile 字段保存/热更新后后续请求生效
+ * （A＝页面可编辑含兼容映射行，B＝无控件），其余重载（C）。类型是自然类型词
+ * （boolean/string/integer…），T/N 只是范围档记号。
  * @returns {{fields: Map<string, object>}}
  */
 export function configFieldFacts() {
-  const configSource = readFileSync(path.join(REPO_ROOT, 'lib', 'config.js'), 'utf8');
   const clientSource = readFileSync(path.join(REPO_ROOT, 'client.js'), 'utf8');
-  const natBound = parseBoundSet(configSource, 'NAT_BOUND_FIELDS');
   const defaults = normalizeConfig({});
   const pageSet = new Set([...parseClientFields(clientSource), ...DEDICATED_CONTROLS, ...compatMappingEditable(clientSource)]);
 
@@ -262,18 +266,20 @@ export function configFieldFacts() {
   const walk = (node, prefix) => {
     for (const [key, sub] of Object.entries(node.dict ?? {})) {
       const fieldPath = prefix ? `${prefix}.${key}` : key;
+      if (isRetiredPath(fieldPath)) continue;
       const leaf = schemaLeafInfo(sub);
       if (leaf.kind === 'object') {
         walk(sub, fieldPath);
         continue;
       }
+      // 退役占位统一是 z.any()（含 evidence.history / evidence.local 这类整节退役的中间节点）。
+      if (leaf.kind === 'any') continue;
       const meta = sub.meta ?? {};
       const value = fieldPath.split('.').reduce((acc, k) => acc?.[k], defaults);
       let boundClass = '';
       let numericRange = null;
       if (leaf.kind === 'number') {
         if (meta.max === 2147483647) boundClass = 'T';
-        else if (natBound.has(fieldPath)) boundClass = 'N+S';
         else if (meta.step !== undefined && meta.step < 1) numericRange = [meta.min ?? -Infinity, meta.max ?? Infinity];
         else boundClass = 'N';
       }
@@ -496,10 +502,10 @@ export function checkReferenceTables(root, facts) {
         } else if (codeSpans(defaultCell)[0] !== fact.defaultJson) {
           issues.push({ file: name, line: row.line, problem: `${key} 默认值应为 ${fact.defaultJson}，实际写的是 ${defaultCell || '（空）'}` });
         }
-        // 范围列（N/S/T 是范围档记号，不是类型代号）：
+        // 范围列（T/N 是范围档记号，不是类型代号）：
         // 枚举＝` / ` 分隔的允许值集合恰好相等（可带反引号）；T＝独立 0 与 2147483647 或独立 T 记号；
-        // N+S＝独立 0 与 9007199254740991、独立 S 记号或「schema N；运行 S」式组合；
         // N＝非负（不得写具体上界）；小步长数值＝schema min/max 独立端点。
+        // 旧文档若仍把已退役的 S 档字段写成生效字段，会先在事实表查找处报「不是实现中的配置键」。
         const rangeCell = get('range');
         const rangeTokens = legendTokensIn(rangeCell);
         if (fact.schemaType === 'enum') {
@@ -518,7 +524,10 @@ export function checkReferenceTables(root, facts) {
             issues.push({ file: name, line: row.line, problem: `${key} 范围列应写明 0–9007199254740991（或 schema N＋运行 S 记号）` });
           }
         } else if (fact.boundClass === 'N') {
-          if (rangeCell.includes('2147483647') || rangeCell.includes('9007199254740991')) {
+          // schema 无显式上界；文档写明的运行时安全整数上限（0–9007199254740991 或「安全整数」）
+          // 是校验层事实，不算把 schema 上界写成生效值。2147483647 只属于 T 档，仍按错误报。
+          const documentedRuntimeSafe = /9007199254740991|安全整数|safe integer/i.test(rangeCell);
+          if (!documentedRuntimeSafe && (rangeCell.includes('2147483647') || rangeCell.includes('9007199254740991'))) {
             issues.push({ file: name, line: row.line, problem: `${key} schema 无显式上界，范围列不应出现具体上界` });
           }
           if (!/(^|[^A-Za-z0-9])N(?![A-Za-z0-9])|非负|non-negative|≥\s*0/i.test(rangeCell)) {
@@ -555,22 +564,21 @@ export function checkReferenceTables(root, facts) {
     for (const key of facts.keys()) {
       if (!seen.has(key)) issues.push({ file: name, line: 0, problem: `字段表缺少字段 ${key}` });
     }
-    // 存储机制事实（真实导出常量）：轮转倍数（自然语义：四倍/four times 或数字式）与
-    // 会话文件数上限必须在正文出现；倍数取自真实 LINE_CAP_FACTOR，写错倍数（如五倍）因
-    // 无正确形式命中而报错。
+    // 存储机制事实（真实导出常量，design B §3）：正文须以数字说明轮转保留行数
+    // （FILE_KEEP_LINES）、默认轮转阈值（DEFAULT_FILE_MAX_LINES）与默认会话文件数上限
+    // （DEFAULT_DISK_KEEP_SESSIONS）；数值取自真实导出，写错任一即无命中而报错。
     const trace = traceStoreFacts();
-    const zhNums = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
-    const enNums = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
-    const f = trace.lineCapFactor;
-    const zhWord = f < zhNums.length ? `${zhNums[f]}倍` : null;
-    const enWord = f < enNums.length ? `${enNums[f]} times` : null;
-    const capForms = [zhWord, enWord, `${trace.defaultMaxRecords}\\s*[×x*]\\s*${f}`, `[×x*]\\s*${f}\\b`, `${f}\\s*倍`, `\\b${f}\\s*[×x*]`].filter(Boolean);
-    if (!new RegExp(capForms.join('|')).test(text)) {
-      issues.push({ file: name, line: 0, problem: `正文应以自然语义说明单文件行数上限＝窗口的 ${zhWord ?? `${f} 倍`}（来自 trace-store 真实常量）` });
+    const keepForm = new RegExp(`(保留|留|keep)[^\\n]{0,16}${trace.fileKeepLines}\\s*(行|lines?)|(?:行|lines?)[^\\n]{0,8}${trace.fileKeepLines}`, 'i');
+    if (!keepForm.test(text)) {
+      issues.push({ file: name, line: 0, problem: `正文应以自然语义说明轮转保留最近 ${trace.fileKeepLines} 行（来自 trace-store 真实常量）` });
     }
-    const sessionCap = new RegExp(`(会话文件|session file)[^\\n]{0,120}${trace.defaultMaxSessions}|${trace.defaultMaxSessions}[^\\n]{0,120}(会话文件|session file)`, 'i');
+    const thresholdForm = new RegExp(`(阈值|threshold|轮转)[^\\n]{0,40}${trace.defaultFileMaxLines}|${trace.defaultFileMaxLines}\\s*(行|lines?)[^\\n]{0,40}(阈值|threshold|轮转|默认|default)`, 'i');
+    if (!thresholdForm.test(text)) {
+      issues.push({ file: name, line: 0, problem: `正文应说明默认轮转阈值 ${trace.defaultFileMaxLines} 行（来自 trace-store 真实常量）` });
+    }
+    const sessionCap = new RegExp(`(会话文件|session file)[^\\n]{0,120}${trace.defaultDiskKeepSessions}|${trace.defaultDiskKeepSessions}[^\\n]{0,120}(会话文件|session file)`, 'i');
     if (!sessionCap.test(text)) {
-      issues.push({ file: name, line: 0, problem: `正文应说明会话文件数上限 ${trace.defaultMaxSessions}（来自 trace-store 真实常量）` });
+      issues.push({ file: name, line: 0, problem: `正文应说明会话文件数上限 ${trace.defaultDiskKeepSessions}（来自 trace-store 真实常量）` });
     }
   }
   return issues;
@@ -705,7 +713,6 @@ export const PACKAGE_REQUIRED = [
   'LICENSES/',
   'docs/user-reference.md',
   'docs/user-reference.en.md',
-  'docs/documentation-principles.md',
   'docs/verification.md',
   'docs/requirements.md',
   'docs/design.md',
@@ -732,7 +739,7 @@ function listFilesDeep(dir, prefix = '') {
 
 /**
  * 核对解包后的包目录：必在场文件、元数据独立比、事实源模块镜像、无内部目录/凭据形态、
- * 整个 docs（不限扩展名）带齐、包内文档相对链接与 fragment 有效、包内版本身份。
+ * package.json files 列出的 public 文档在场、包内文档相对链接与 fragment 有效、包内版本身份。
  * @param {string} pkgDir 解包出的 package 目录。
  * @param {string} repoRoot 仓库根（元数据与镜像的独立比较基准）。
  * @returns {{file: string, line: number, problem: string}[]}
@@ -775,12 +782,6 @@ export function checkPackageContents(pkgDir, repoRoot) {
     if (!existsSync(inRepo)) continue; // 仓库侧缺失是实现漂移，不归包检查报
     if (normalizeEol(readFileSync(inPkg, 'utf8')) !== normalizeEol(readFileSync(inRepo, 'utf8'))) {
       issues.push({ file: rel, line: 0, problem: '包内文件与仓库源码不一致（换行归一后比较）' });
-    }
-  }
-  // 整个 docs 带齐（不限扩展名）。
-  for (const rel of listFilesDeep(path.join(repoRoot, 'docs'))) {
-    if (!existsSync(path.join(pkgDir, 'docs', rel))) {
-      issues.push({ file: `docs/${rel.replaceAll('\\', '/')}`, line: 0, problem: 'docs 目录文件未随包分发' });
     }
   }
   // 凭据形态扫描（文档层；lib/ 与 assets/ 的规则源文本豁免）。

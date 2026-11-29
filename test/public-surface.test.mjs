@@ -300,6 +300,41 @@ test('反例：锁文件 integrity 哈希值里的判据形态不报（生成数
   }
 });
 
+test('变异：超过单文件上限的文本不被静默跳过——skipped-oversize 计入结果且退出码非零', async () => {
+  // 盲审反例：把本机开发根标记放在略超 4 MiB 的公开候选文本后，旧实现只静默跳过该文件，
+  // 违规零命中且读数只显示扫描数——检查器覆盖缺口不可见。超限文件必须显式登记原因与字节数，
+  // 其余文件照常扫描，覆盖缺口不得以退出码 0 静默。
+  const { MAX_SCAN_BYTES, exitCodeOf } = await import('../tools/check-public-surface.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'dsafm-surface-oversize-'));
+  try {
+    writeFileSync(join(root, '.gitignore'), `${LOCAL_LINE}\n`, 'utf8');
+    const limit = 4 * 1024 * 1024;
+    assert.equal(MAX_SCAN_BYTES, limit, '单文件上限保持 4 MiB（测试样本与判据同界）');
+    const marker = j('工作目录 ', 'D:', BS, 'P', BS, 'proj');
+    const large = `${'a'.repeat(limit + 1)}\n${marker}`;
+    writeFileSync(join(root, 'fiction.md'), large, 'utf8');
+    writeFileSync(join(root, 'small.md'), `${marker}\n`, 'utf8');
+    const report = runCheck(root);
+    // 大文件不阻断其余文件的扫描：小样本照常检出。
+    assert.ok(report.violations.some((v) => v.rule === 'dev-root' && v.file === 'small.md'), '其余文件照常扫描');
+    // 大文件显式登记为未扫：不冒充已扫、不冒充无违规。
+    const skipped = report.skipped.find((entry) => entry.file === 'fiction.md');
+    assert.equal(skipped?.reason, 'skipped-oversize', '超限文件必须显式报告 skipped-oversize');
+    assert.equal(skipped.bytes, Buffer.byteLength(large, 'utf8'), '记录实际字节数');
+    assert.equal(report.violations.some((v) => v.file === 'fiction.md'), false, '超限内容未扫不得报成命中');
+    // 内容未检＝没有全绿：覆盖缺口不得以退出码 0 静默。
+    assert.notEqual(exitCodeOf(report), 0, '有 skipped-oversize 时退出码非零');
+    // 正向对照：移除超限文件与小样本后同根恢复全绿（skipped 为空、退出 0），不制造恒红。
+    rmSync(join(root, 'fiction.md'));
+    rmSync(join(root, 'small.md'));
+    const clean = runCheck(root);
+    assert.deepEqual(clean.skipped, [], '无超限文件时不产生跳过记录');
+    assert.equal(exitCodeOf(clean), 0, '覆盖完整时退出码仍为 0');
+  } finally {
+    rmTree(root);
+  }
+});
+
 test('变异：同一文件里 integrity 行之外的 R 锚照报（归一化不缩小判据范围）', () => {
   const root = mkdtempSync(join(tmpdir(), 'dsafm-surface-'));
   try {

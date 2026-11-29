@@ -14,6 +14,13 @@ export default {
   // 指向一棵**真装着宿主包**的 node_modules 目录。环境变量：DSAFM_HOST_MODULES
   hostModules: String.raw`<宿主安装目录>\node_modules`,
 
+  // —— 宿主发行树根 ——
+  // 生产接线用例给 host-native 探测注入的安装锚来自这里：探测器只认 DSH 包 manifest
+  // 文件（<发行树根>\node_modules\@deepseek-ai\dsh\package.json）。指向一棵真实发行树
+  // （含 dsh-fs-local 与 koffi）；缺省时用例按解析钩子命中的宿主树推导，推导不出即跳过。
+  // 环境变量：DSAFM_HOST_RELEASE_ROOT
+  hostReleaseRoot: String.raw`<宿主发行树根>`,
+
   // —— 浏览器可执行文件 ——
   // 真实页面探针（tools/browser-shot.mjs）驱动 headless 浏览器时用。
   // 环境变量：DSAFM_BROWSER_PATH

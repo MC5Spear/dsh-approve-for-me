@@ -1,0 +1,459 @@
+// 新配置 schema 与迁移检测（design §9.1—9.5.1；requirements §5.2、§5.3）。
+//
+// 运行：node --import ./tools/_host-hooks.mjs --test --experimental-test-isolation=none test/core-config.test.mjs
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { isVolatile } from '@deepseek-ai/cosmokit';
+import {
+  Config,
+  backtrackingRiskOf,
+  checkPattern,
+  normalizeConfig,
+  parentModelRuleKey,
+  retiredFieldsOf,
+  splitModelRef,
+  validateConfigWrite,
+  validateEffectiveConfig,
+  REVIEWER_TIMEOUT_DEFAULT_MS,
+} from '../lib/config.js';
+import {
+  byParentModelCompatOf,
+  legacyEvidenceOf,
+  migrationNotesOf,
+  migrationStatePathOf,
+  migrationStatusOf,
+  readMigrationState,
+  acceptanceRecordOf,
+  scanLegacyRecords,
+  stateRecordsPreviousVersion,
+  writeMigrationState,
+  LEGACY_RECORD_SCAN_MAX_FILES,
+} from '../lib/config-migration.mjs';
+import { DATA_SENDING_BASELINE, MS_MAX, SCHEMA_VERSION } from '../lib/core/constants.js';
+import { memFs } from './helpers/core-ctx.mjs';
+
+const VOLATILE_PATHS = [
+  'mode', 'tools', 'denyPatterns', 'allowEscalationTo', 'unknownSubject', 'fallback',
+  'trigger.presets', 'trigger.unknown', 'trigger.subagents', 'trigger.auditEverySkip',
+  'reviewer.model', 'reviewer.parentModelRules', 'reviewer.byParentModel', 'reviewer.timeoutMs', 'reviewer.maxTokens', 'reviewer.temperature', 'reviewer.interpreterHints',
+  'human.timeoutMs', 'human.timeoutFrom',
+  'concurrency.max', 'concurrency.perSession', 'concurrency.models', 'concurrency.queueMax', 'concurrency.queueTimeoutMs', 'concurrency.queueCountsTowardReview',
+  'ui.humanCardDuringReview', 'ui.inject', 'ui.injectMaxBytes',
+  'ui.trace.ownView', 'ui.trace.capture', 'ui.trace.turnSummary', 'ui.trace.legacyRow', 'ui.trace.maxRecords', 'ui.trace.maxBytes', 'ui.trace.diskKeepSessions', 'ui.trace.diskMaxBytes',
+  'language.ui', 'language.agent',
+];
+const NON_VOLATILE_PATHS = ['enabled', 'audit.enabled', 'audit.includePrompt', 'audit.includeRaw', 'audit.maxLineBytes', 'context.redactPatterns', 'migration.dataSendingAccepted'];
+const at = (object, path) => path.split('.').reduce((node, key) => node?.[key], object);
+
+// ── 默认值（requirements §5.3） ──────────────────────────────────────────
+
+test('默认值：§5.3 全部字段按设计落值，temperature 缺省为 undefined', () => {
+  const raw = Config({});
+  const cfg = normalizeConfig(raw);
+  assert.equal(cfg.enabled, true);
+  assert.equal(cfg.mode, 'rules');
+  assert.deepEqual(cfg.tools, []);
+  assert.deepEqual(cfg.denyPatterns, []);
+  assert.equal(cfg.allowEscalationTo, 'danger-full-access');
+  assert.equal(cfg.unknownSubject, 'reject');
+  assert.equal(cfg.fallback, 'reject');
+  assert.deepEqual(cfg.trigger, { presets: ['auto-approve'], unknown: 'skip', subagents: 'review', auditEverySkip: false });
+  assert.equal(cfg.reviewer.model, '');
+  assert.deepEqual(cfg.reviewer.parentModelRules, []);
+  assert.deepEqual(cfg.reviewer.byParentModel, {});
+  assert.equal(cfg.reviewer.timeoutMs, 180000);
+  assert.equal(REVIEWER_TIMEOUT_DEFAULT_MS, 180000);
+  assert.equal(cfg.reviewer.maxTokens, 0);
+  assert.equal(cfg.reviewer.temperature, undefined);
+  assert.equal('temperature' in cfg.reviewer, true, 'volatile 字段恒建引用：键在场、值为 undefined');
+  assert.equal(cfg.reviewer.interpreterHints, true);
+  assert.deepEqual(cfg.human, { timeoutMs: 300000, timeoutFrom: 'request' });
+  assert.deepEqual(cfg.concurrency, { max: 2, perSession: 1, models: [], queueMax: 8, queueTimeoutMs: 30000, queueCountsTowardReview: false });
+  assert.deepEqual(cfg.ui.trace, { ownView: true, capture: 'summary', turnSummary: true, legacyRow: false, maxRecords: 200, maxBytes: 8192, diskKeepSessions: 0, diskMaxBytes: 0 }, '磁盘清扫默认关闭：0 = 不自动清扫（design §5.3）');
+  assert.deepEqual(cfg.language, { ui: 'auto', agent: 'en' });
+  assert.equal(cfg.ui.humanCardDuringReview, true);
+  assert.equal(cfg.ui.inject, 'all');
+  assert.equal(cfg.ui.injectMaxBytes, 2048);
+  assert.deepEqual(cfg.audit, { enabled: true, includePrompt: false, includeRaw: false, maxLineBytes: 4096 });
+  assert.deepEqual(cfg.migration, { dataSendingAccepted: '' }, '数据发送范围接受默认未接受：精确基线串，不是版本号');
+  assert.equal(Array.isArray(cfg.context.redactPatterns), true);
+  assert.ok(cfg.context.redactPatterns.length > 0, '出口清单随包默认');
+  assert.equal(normalizeConfig(Config({})).denyPatterns === cfg.denyPatterns, false, '各次读取的默认数组互不共享');
+});
+
+test('volatile 标记：设置页可编辑字段全部 volatile，配置文件字段不 volatile', () => {
+  const raw = Config({});
+  for (const path of VOLATILE_PATHS) assert.equal(isVolatile(at(raw, path)), true, `${path} 应为 volatile 引用`);
+  for (const path of NON_VOLATILE_PATHS) assert.equal(isVolatile(at(raw, path)), false, `${path} 不应为 volatile 引用`);
+});
+
+test('热改生效：宿主原地替换 volatile 引用后，下一次读取取得新值（design §9.4）', () => {
+  const raw = Config({});
+  assert.equal(normalizeConfig(raw).mode, 'rules');
+  raw.mode = Config({ mode: 'off' }).mode;
+  raw.reviewer.timeoutMs = Config({ reviewer: { timeoutMs: 0 } }).reviewer.timeoutMs;
+  const cfg = normalizeConfig(raw);
+  assert.equal(cfg.mode, 'off');
+  assert.equal(cfg.reviewer.timeoutMs, 0);
+  // 嵌套 volatile 对象（parentModelRules）同样按引用解包。
+  raw.reviewer.parentModelRules = Config({ reviewer: { parentModelRules: [{ match: { model: 'p/m' }, target: { provider: 'q', model: 'n' } }] } }).reviewer.parentModelRules;
+  assert.equal(normalizeConfig(raw).reviewer.parentModelRules.length, 1);
+});
+
+// ── 零值与范围（requirements §5.2；INV-11） ───────────────────────────────
+
+test('零值按字段解释并原样保留，不静默换成其他值', () => {
+  const cfg = normalizeConfig(Config({
+    reviewer: { timeoutMs: 0, maxTokens: 0, temperature: 0 },
+    human: { timeoutMs: 0 },
+    concurrency: { max: 0, perSession: 0, queueMax: 0, queueTimeoutMs: 0 },
+    ui: { injectMaxBytes: 0, trace: { maxRecords: 0, maxBytes: 0, diskKeepSessions: 0, diskMaxBytes: 0 } },
+    audit: { maxLineBytes: 0 },
+    trigger: { presets: [] },
+  }));
+  assert.equal(cfg.reviewer.timeoutMs, 0);
+  assert.equal(cfg.reviewer.maxTokens, 0);
+  assert.equal(cfg.reviewer.temperature, 0);
+  assert.equal(cfg.human.timeoutMs, 0);
+  assert.deepEqual(cfg.concurrency, { max: 0, perSession: 0, models: [], queueMax: 0, queueTimeoutMs: 0, queueCountsTowardReview: false });
+  assert.equal(cfg.ui.injectMaxBytes, 0);
+  assert.equal(cfg.ui.trace.maxRecords, 0);
+  assert.equal(cfg.ui.trace.maxBytes, 0);
+  assert.equal(cfg.ui.trace.diskKeepSessions, 0);
+  assert.equal(cfg.ui.trace.diskMaxBytes, 0);
+  assert.equal(cfg.audit.maxLineBytes, 0);
+  assert.deepEqual(cfg.trigger.presets, []);
+});
+
+test('毫秒字段：2147483647 通过、2147483648 与负数和小数拒绝，字符串数字可见拒绝', () => {
+  for (const [section, field] of [['reviewer', 'timeoutMs'], ['human', 'timeoutMs'], ['concurrency', 'queueTimeoutMs']]) {
+    assert.doesNotThrow(() => normalizeConfig(Config({ [section]: { [field]: MS_MAX } })));
+    for (const bad of [MS_MAX + 1, -1, 1.5, '5']) {
+      // 装载层由 schema 拒绝（schemastery ValidationError）；读取层再由逐项校验拒绝。
+      assert.throws(() => Config({ [section]: { [field]: bad } }), undefined, `${section}.${field}=${String(bad)} 装载必须拒绝`);
+      const bypass = normalizeConfig(Config({}));
+      bypass[section][field] = bad;
+      assert.throws(() => normalizeConfig(bypass), /配置无效/u, `${section}.${field}=${String(bad)} 读取必须拒绝`);
+      const verdict = validateConfigWrite({ [section]: { [field]: bad } });
+      assert.equal(verdict.ok, false, `写通道拒绝 ${section}.${field}=${String(bad)}`);
+    }
+  }
+});
+
+test('temperature：未指定不传；显式 [0,2] 含 0 按原值接受，越界与非数值拒绝', () => {
+  for (const good of [0, 0.5, 1, 2]) {
+    assert.equal(normalizeConfig(Config({ reviewer: { temperature: good } })).reviewer.temperature, good);
+    assert.equal(validateConfigWrite({ reviewer: { temperature: good } }).ok, true);
+  }
+  for (const bad of [-0.1, 2.1, Number.NaN, Number.POSITIVE_INFINITY, '0.5']) {
+    assert.throws(() => normalizeConfig(Config({ reviewer: { temperature: bad } })), /temperature/u);
+    assert.equal(validateConfigWrite({ reviewer: { temperature: bad } }).ok, false);
+  }
+});
+
+test('枚举闭集：非法值在装载与写通道都拒绝，不回落默认', () => {
+  for (const [section, field, bad] of [
+    ['mode', '', 'sometimes'], ['allowEscalationTo', '', 'read-only'], ['unknownSubject', '', 'ask'], ['fallback', '', 'allow'],
+    ['trigger', 'unknown', 'review-or-skip'], ['trigger', 'subagents', 'deny'], ['human', 'timeoutFrom', 'start'],
+    ['ui', 'inject', 'some'], ['ui', 'trace', 'debug'], ['language', 'agent', 'fr'], ['language', 'ui', 'zh-CN'],
+  ]) {
+    const value = section === 'ui' && field === 'trace' ? { ui: { trace: { capture: bad } } } : (field ? { [section]: { [field]: bad } } : { [section]: bad });
+    assert.throws(() => Config(value), undefined, `${section}${field ? `.${field}` : ''}=${bad} 装载必须拒绝`);
+    assert.equal(validateConfigWrite(value).ok, false, `${section}${field ? `.${field}` : ''}=${bad} 写通道必须拒绝`);
+  }
+  // allowEscalationTo 不接受 read-only：它是合法沙箱模式但不是升权目标。
+  assert.equal(validateConfigWrite({ allowEscalationTo: 'read-only' }).ok, false);
+});
+
+test('字符串清单容量与去重：tools、trigger.presets；denyPatterns 另有单条字符与总字节上限（读取时非致命，保存时拒绝）', () => {
+  assert.doesNotThrow(() => normalizeConfig(Config({ tools: Array.from({ length: 256 }, (_, i) => `t${i}`) })));
+  assert.throws(() => normalizeConfig(Config({ tools: Array.from({ length: 257 }, (_, i) => `t${i}`) })), /容量/u);
+  assert.throws(() => normalizeConfig(Config({ tools: ['a', 'a'] })), /重复/u);
+  assert.throws(() => normalizeConfig(Config({ tools: ['a', ' '] })), /非空字符串/u);
+  assert.throws(() => normalizeConfig(Config({ trigger: { presets: ['auto-approve', 'auto-approve'] } })), /重复/u);
+  assert.throws(() => normalizeConfig(Config({ trigger: { presets: Array.from({ length: 65 }, (_, i) => `p${i}`) } })), /容量/u);
+  // denyPatterns 的坏清单是唯一的非致命项：读取时置空「未应用」并保留错误与原文；H1—H3 与审查照常。
+  const invalid = (list) => {
+    const cfg = normalizeConfig(Config({ denyPatterns: list }));
+    return { cfg, verdict: validateConfigWrite({ denyPatterns: list }) };
+  };
+  const overCount = invalid(Array.from({ length: 65 }, (_, i) => `p${i}`));
+  assert.deepEqual(overCount.cfg.denyPatterns, [], '坏清单不冒充有效');
+  assert.match(overCount.cfg.denyPatternsInvalid.errors.join('；'), /容量/u);
+  assert.equal(overCount.cfg.denyPatternsInvalid.raw.length, 65, '原文保留供设置页回显');
+  assert.equal(overCount.verdict.ok, false);
+  assert.match(invalid(['x'.repeat(257)]).cfg.denyPatternsInvalid.errors[0], /字符上限/u);
+  // 总字节上限按 UTF-8 计：64 条 × 256 个两字节字符 = 32768 字节，超过 16384。
+  assert.match(invalid(Array.from({ length: 64 }, () => 'é'.repeat(256))).cfg.denyPatternsInvalid.errors.join('；'), /总字节/u);
+  const good = normalizeConfig(Config({ denyPatterns: ['y'.repeat(256)] }));
+  assert.deepEqual(good.denyPatterns, ['y'.repeat(256)]);
+  assert.equal('denyPatternsInvalid' in good, false, '清单恢复有效后不留旧标记');
+  // 读取门收到上一份生效值（已置空并带标记）时保留「未应用」，不把空清单冒充成用户清空；写入有效清单才清除。
+  const carried = normalizeConfig(overCount.cfg);
+  assert.equal(carried.denyPatternsInvalid.raw.length, 65);
+  assert.equal('denyPatternsInvalid' in normalizeConfig({ ...overCount.cfg, denyPatterns: ['ok'] }), false);
+  // 其他项仍致命：denyPatterns 的豁免不扩大到别的字段。
+  assert.throws(() => normalizeConfig({ ...overCount.cfg, tools: ['a', 'a'] }), /重复/u);
+});
+
+test('denyPatterns 编译校验：普通串默认忽略大小写；/src/flags 允许 i m s u g y，拒绝重复标志与不可编译；回溯形态提示', () => {
+  const ok = ['mkfs', String.raw`(^|\s)dd\s+.*of=/dev/`, '/foo\\(bar/', '/abc/i', '/abc/msu', '/abc/g', '/abc/y', '/abc/'];
+  for (const pattern of ok) {
+    const cfg = normalizeConfig(Config({ denyPatterns: [pattern] }));
+    assert.equal('denyPatternsInvalid' in cfg, false, `${pattern} 应可编译`);
+    assert.equal(validateConfigWrite({ denyPatterns: [pattern] }).ok, true);
+  }
+  // `/api/v1/` 这类首尾带斜杠的路径串：显式形式未写标志时同样默认忽略大小写。
+  assert.equal(checkPattern('/api/v1/').source, 'api/v1');
+  assert.equal(checkPattern('/api/v1/').flags, 'i');
+  assert.equal(checkPattern('/abc/m').flags, 'm');
+  assert.equal(checkPattern('/abc/g').flags, 'g');
+  assert.equal(checkPattern('/abc/y').flags, 'y');
+  for (const pattern of ['', '/abc/gg', '/abc/x', '/abc/ii', '/foo(bar/', '/a/b/c']) {
+    const cfg = normalizeConfig(Config({ denyPatterns: [pattern] }));
+    assert.equal(cfg.denyPatternsInvalid.errors.length, 1, `${pattern} 应标无效`);
+    assert.match(cfg.denyPatternsInvalid.errors[0], /denyPatterns\[0\]/u);
+    assert.deepEqual(cfg.denyPatterns, []);
+    assert.equal(validateConfigWrite({ denyPatterns: [pattern] }).ok, false, '保存通道仍拒绝');
+  }
+  assert.equal(validateConfigWrite({ denyPatterns: ['/x/g'] }).ok, true);
+  assert.equal(validateConfigWrite({ denyPatterns: ['/x/y'] }).ok, true);
+  assert.equal(validateConfigWrite({ denyPatterns: ['/x/s', 'foo'] }).ok, true);
+  // context.redactPatterns 作为出口清单按同一口径校验。
+  assert.equal(validateConfigWrite({ context: { redactPatterns: ['/x/y'] } }).ok, true);
+  // 灾难性回溯形态：保存时给出提示，不拒绝；普通量词不误报。
+  const risky = validateConfigWrite({ denyPatterns: ['(a+)+$', '(\\w+\\s?)+$', '/x/.*'] });
+  assert.equal(risky.ok, true);
+  assert.equal(risky.warnings.length, 2, `(a+)+$ 与 (\\w+\\s?)+$ 提示；/x/.* 不是嵌套量词`);
+  assert.match(risky.warnings[0], /denyPatterns\[0\].*回溯/u);
+  assert.equal(validateConfigWrite({ denyPatterns: ['^\\d+$', 'a+b*c?'] }).warnings, undefined);
+  assert.equal(backtrackingRiskOf('rm -rf'), undefined);
+});
+
+test('parentModelRules：匹配条件判重（不按行序）、目标分列校验、容量', () => {
+  const rule = (match, target) => ({ match, target });
+  assert.doesNotThrow(() => normalizeConfig(Config({ reviewer: { parentModelRules: [rule({ model: 'p/m' }, { provider: 'q', model: 'n' }), rule({ provider: 'other', model: 'p/m' }, { provider: 'q', model: 'n' })] } })));
+  // provider 空串与 null 同义（任意 provider），两行条件重复。
+  assert.throws(() => normalizeConfig(Config({ reviewer: { parentModelRules: [rule({ provider: null, model: 'a' }, { provider: 'p', model: 'm' }), rule({ provider: '', model: ' a ' }, { provider: 'p', model: 'm' })] } })), /重复/u);
+  assert.throws(() => normalizeConfig(Config({ reviewer: { parentModelRules: [rule({ model: '' }, { provider: 'p', model: 'm' })] } })), /match\.model/u);
+  assert.throws(() => normalizeConfig(Config({ reviewer: { parentModelRules: [rule({ model: 'a' }, { provider: '', model: 'm' })] } })), /target\.provider/u);
+  assert.throws(() => normalizeConfig(Config({ reviewer: { parentModelRules: [rule({ model: 'a' }, { provider: 'p', model: '' })] } })), /target\.model/u);
+  assert.throws(() => normalizeConfig(Config({ reviewer: { parentModelRules: [rule({ provider: 3, model: 'a' }, { provider: 'p', model: 'm' })] } })), /match\.provider/u);
+  assert.throws(() => normalizeConfig(Config({ reviewer: { parentModelRules: Array.from({ length: 65 }, (_, i) => rule({ model: `p/m${i}` }, { provider: 'q', model: 'n' })) } })), /容量/u);
+  assert.equal(parentModelRuleKey(null, 'a'), parentModelRuleKey('', ' a '));
+  assert.deepEqual(splitModelRef('zai/glm/5.4'), { provider: 'zai', model: 'glm/5.4' });
+  assert.equal(splitModelRef('/m'), undefined);
+  assert.equal(splitModelRef('p/'), undefined);
+  assert.equal(splitModelRef('plain'), undefined);
+});
+
+test('reviewer.model 与 byParentModel：provider/model 或 { model, effort }；键容量', () => {
+  for (const good of ['', 'zai/glm-5.4', { model: 'zai/glm-5.4', effort: 'high' }]) {
+    assert.deepEqual(normalizeConfig(Config({ reviewer: { model: good } })).reviewer.model, good);
+  }
+  assert.throws(() => normalizeConfig(Config({ reviewer: { model: 'plain' } })), /reviewer\.model/u);
+  assert.throws(() => normalizeConfig(Config({ reviewer: { model: { model: 'plain', effort: 'low' } } })), /reviewer\.model/u);
+  assert.throws(() => normalizeConfig(Config({ reviewer: { model: { model: 'a/b', effort: 3 } } })), /effort/u);
+  const table = Object.fromEntries(Array.from({ length: 64 }, (_, i) => [`p/m${i}`, 'q/n']));
+  assert.doesNotThrow(() => normalizeConfig(Config({ reviewer: { byParentModel: table } })));
+  assert.throws(() => normalizeConfig(Config({ reviewer: { byParentModel: { ...table, 'p/extra': 'q/n' } } })), /容量/u);
+  assert.throws(() => normalizeConfig(Config({ reviewer: { byParentModel: { 'p/m': 'plain' } } })), /byParentModel\[p\/m\]/u);
+});
+
+test('concurrency.models：完整路由分列、重复完整路由拒绝、max 非负整数、容量', () => {
+  const row = (provider, model, max) => ({ provider, model, max });
+  assert.deepEqual(normalizeConfig(Config({ concurrency: { models: [row('p', 'm', 1)] } })).concurrency.models, [row('p', 'm', 1)]);
+  assert.throws(() => normalizeConfig(Config({ concurrency: { models: [row('p', 'm', 1), row(' p ', 'm', 2)] } })), /重复/u);
+  assert.throws(() => normalizeConfig(Config({ concurrency: { models: [row('p', 'm', -1)] } })), /max/u);
+  assert.throws(() => normalizeConfig(Config({ concurrency: { models: [row('', 'm', 1)] } })), /provider/u);
+  assert.throws(() => normalizeConfig(Config({ concurrency: { models: Array.from({ length: 33 }, (_, i) => row('p', `m${i}`, 1)) } })), /容量/u);
+  assert.throws(() => normalizeConfig(Config({ concurrency: { max: -1 } })), /concurrency\.max/u);
+});
+
+// ── 退役字段只读兼容（design §9.3） ─────────────────────────────────────
+
+test('退役字段：旧配置能装载、旧值可被检测读取，但生效配置不含它们', () => {
+  const legacy = {
+    reviewProtection: { enabled: false, operation: true, patterns: ['a'] },
+    breaker: { consecutiveDenials: 3, windowSize: 50, windowDenials: 10, cooldownMs: 600000 },
+    evidence: { maxToolCalls: 6, 'history': { enabled: false } },
+    authorization: { allowCrossTurn: true },
+    context: { maxTranscriptBytes: 1, includeToolResults: false, redactPatterns: ['custom'] },
+    reviewer: { maxToolSteps: 9, toolTimeoutMs: 5000, timeoutMs: 0 },
+    ui: { trace: { fileMaxLines: 3 } },
+  };
+  const raw = Config(legacy);
+  assert.equal(raw.reviewProtection.enabled, false, '旧值原样可读');
+  assert.equal(raw.breaker.cooldownMs, 600000);
+  assert.equal(raw.ui.trace.fileMaxLines, 3);
+  const cfg = normalizeConfig(raw);
+  assert.equal('reviewProtection' in cfg, false);
+  assert.equal('breaker' in cfg, false);
+  assert.equal('evidence' in cfg, false);
+  assert.equal('authorization' in cfg, false);
+  assert.equal('maxToolSteps' in cfg.reviewer, false);
+  assert.equal('toolTimeoutMs' in cfg.reviewer, false);
+  assert.equal('maxTranscriptBytes' in cfg.context, false);
+  assert.equal('includeToolResults' in cfg.context, false);
+  assert.equal('fileMaxLines' in cfg.ui.trace, false);
+  assert.equal(cfg.reviewer.timeoutMs, 0, '退役值不影响仍适用字段的零值');
+  assert.deepEqual(cfg.context.redactPatterns, ['custom'], '仍适用字段保留用户值');
+  const retired = retiredFieldsOf(legacy);
+  const paths = retired.map((entry) => entry.path).sort();
+  assert.deepEqual(paths, [
+    'authorization.allowCrossTurn', 'breaker.consecutiveDenials', 'breaker.cooldownMs', 'breaker.windowDenials', 'breaker.windowSize',
+    'context.includeToolResults', 'context.maxTranscriptBytes', 'evidence.history.enabled', 'evidence.maxToolCalls',
+    'reviewProtection.enabled', 'reviewProtection.operation', 'reviewProtection.patterns', 'reviewer.maxToolSteps', 'reviewer.toolTimeoutMs', 'ui.trace.fileMaxLines',
+  ]);
+  assert.equal(retired.find((entry) => entry.path === 'reviewProtection.enabled').value, false);
+  for (const path of paths) assert.equal(isVolatile(at(raw, path)), false, `${path} 不应是 volatile（不出现在设置表单）`);
+});
+
+test('写通道不接受退役字段：在场即拒绝并指出路径；空退役分节可接受', () => {
+  for (const value of [
+    { reviewProtection: { enabled: true } },
+    { breaker: { cooldownMs: 1 } },
+    { reviewer: { maxToolSteps: 3 } },
+    { ui: { trace: { fileMaxLines: 1 } } },
+    { evidence: { maxToolCalls: 1 } },
+    { authorization: { allowCrossTurn: false } },
+  ]) {
+    const verdict = validateConfigWrite(value);
+    assert.equal(verdict.ok, false, JSON.stringify(value));
+    assert.match(verdict.reason, /已退役/u);
+  }
+  assert.equal(validateConfigWrite({ reviewProtection: {} }).ok, true);
+  assert.equal(validateConfigWrite({ reviewer: { timeoutMs: 1 } }).ok, true);
+  assert.equal(validateConfigWrite(undefined).ok, true);
+});
+
+test('无效配置不冒充默认：整份拒绝并保留上一份有效配置的调用方契约', () => {
+  const bad = normalizeConfig(Config({}));
+  bad.concurrency.max = -1;
+  const errors = validateEffectiveConfig(bad);
+  assert.deepEqual(errors, ['concurrency.max 必须是非负整数']);
+  assert.throws(() => normalizeConfig(bad), /concurrency\.max/u);
+});
+
+// ── 迁移检测（design §9.5.1、§6.2） ─────────────────────────────────────
+
+test('旧版本证据：送审保护曾启用、旧记录、旧状态文件三类；证据缺席即不待确认', () => {
+  assert.equal(legacyEvidenceOf({ rawUserConfig: {} }).present, false);
+  assert.equal(legacyEvidenceOf({ rawUserConfig: { reviewProtection: { enabled: false } } }).present, false, '显式关闭不算曾启用');
+  const enabled = legacyEvidenceOf({ rawUserConfig: { reviewProtection: { operation: false } } });
+  assert.equal(enabled.present, true);
+  assert.equal(enabled.items[0].kind, 'retired-protection-enabled');
+  const withLegacy = legacyEvidenceOf({ rawUserConfig: {}, recordsScan: { legacyPresent: true, legacyFiles: ['a.jsonl'] } });
+  assert.equal(withLegacy.items[0].kind, 'legacy-records');
+  const withState = legacyEvidenceOf({ stateRead: { exists: true, state: { schemaVersion: 1, accepted: null } } });
+  assert.equal(withState.items[0].kind, 'state-previous-version');
+  assert.equal(legacyEvidenceOf({ stateRead: { exists: false } }).present, false);
+  assert.equal(legacyEvidenceOf({ stateRead: { exists: true, corrupt: true } }).present, true, '损坏的状态文件按旧版本证据处理');
+});
+
+test('记录目录扫描：无 schemaVersion 的旧记录判旧；有当前版本的不判；损坏行跳过；目录缺失为空', () => {
+  const fs = memFs({
+    'C:/d/approve-for-me/reviews/s1.jsonl': '{"kind":"review","outcome":"allow"}\n{"kind":"settle"}\n',
+    'C:/d/approve-for-me/reviews/s2.jsonl': `{"kind":"review","schemaVersion":${SCHEMA_VERSION}}\n{"kind":"settle"}\n`,
+    'C:/d/approve-for-me/reviews/s3.jsonl': '{not json\n\n{"kind":"review"}\n',
+    'C:/d/approve-for-me/reviews/notes.txt': '{"kind":"review"}\n',
+  });
+  const scan = scanLegacyRecords(fs, 'C:/d/approve-for-me/reviews');
+  assert.equal(scan.legacyPresent, true);
+  assert.deepEqual(scan.legacyFiles, ['s1.jsonl', 's3.jsonl']);
+  assert.equal(scan.filesScanned, 3);
+  assert.equal(scan.truncated, false);
+  assert.equal(scanLegacyRecords(fs, 'C:/d/approve-for-me/missing').legacyPresent, false);
+  const many = memFs(Object.fromEntries(Array.from({ length: LEGACY_RECORD_SCAN_MAX_FILES + 1 }, (_, i) => [`C:/r/s${String(i).padStart(4, '0')}.jsonl`, `{"kind":"review","schemaVersion":${SCHEMA_VERSION}}\n`])));
+  const capped = scanLegacyRecords(many, 'C:/r');
+  assert.equal(capped.filesScanned, LEGACY_RECORD_SCAN_MAX_FILES);
+  assert.equal(capped.truncated, true);
+  assert.equal(capped.legacyPresent, false);
+});
+
+test('状态文件：缺失、损坏、有效三态；写入经临时文件改名并带当前 schemaVersion 与接受基线', () => {
+  const fs = memFs({ 'C:/d/approve-for-me/install-state.json': '{oops' });
+  const path = migrationStatePathOf('C:/d');
+  const corrupt = readMigrationState(fs, path);
+  assert.equal(corrupt.exists, true);
+  assert.equal(corrupt.corrupt, true);
+  assert.equal(typeof corrupt.error, 'string');
+  assert.equal(path.replace(/\\/g, '/'), 'C:/d/approve-for-me/install-state.json', '文件名说明它是安装状态，不是迁移中转');
+  assert.equal(stateRecordsPreviousVersion({ exists: true, corrupt: true }), true);
+  const emptyPath = migrationStatePathOf('C:/e');
+  assert.deepEqual(readMigrationState(fs, emptyPath), { exists: false });
+  const record = acceptanceRecordOf({ pluginVersion: '0.2.2-alpha.3+dsh.0.2.1-rc', requirementsBaseline: 'c71519dff22cbb693054e2b2c49820e360180049', now: () => '2026-11-29T00:00:00.000Z' });
+  assert.deepEqual(record, { dataSendingAccepted: DATA_SENDING_BASELINE, source: 'settings', pluginVersion: '0.2.2-alpha.3+dsh.0.2.1-rc', requirementsBaseline: 'c71519dff22cbb693054e2b2c49820e360180049', acceptedAt: '2026-11-29T00:00:00.000Z' });
+  assert.match(record.dataSendingAccepted, /^[0-9a-f]{7,40}:data-sending-v\d+$/u, '基线 = 需求提交短哈希 + 数据发送范围版本；记录另存完整需求基线供核对');
+  writeMigrationState(fs, emptyPath, { schemaVersion: 1, dataSendingAccepted: record.dataSendingAccepted, ...record, evidenceSeen: ['legacy-records'] });
+  const read = readMigrationState(fs, emptyPath);
+  assert.equal(read.exists, true);
+  assert.equal(read.corrupt, undefined);
+  assert.equal(read.state.schemaVersion, SCHEMA_VERSION, '写入时覆盖为当前版本');
+  assert.equal(read.state.pluginVersion, '0.2.2-alpha.3+dsh.0.2.1-rc');
+  assert.equal(fs.files.has(`${emptyPath}.tmp`.replace(/\\/g, '/')), false, '临时文件已改名');
+  assert.equal(stateRecordsPreviousVersion(read), false);
+  assert.equal(stateRecordsPreviousVersion({ exists: true, state: { schemaVersion: SCHEMA_VERSION, dataSendingAccepted: 'other' } }), true, '接受绑定基线，基线变化重新判断');
+  assert.equal(stateRecordsPreviousVersion({ exists: true, state: { schemaVersion: SCHEMA_VERSION, accepted: { dataSendingAccepted: DATA_SENDING_BASELINE } } }), false, '兼容嵌套形态 accepted.dataSendingAccepted');
+  assert.equal(stateRecordsPreviousVersion({ exists: true, state: { schemaVersion: SCHEMA_VERSION, accepted: { dataSendingAccepted: 'x' } } }, 'x'), false, '可显式指定基线');
+  assert.equal(stateRecordsPreviousVersion({ exists: true, state: { schemaVersion: SCHEMA_VERSION } }), false, '无接受记录但版本当前：不算旧版本');
+});
+
+test('迁移状态：有证据且未接受当前数据发送基线才 pending；状态文件与配置两条接受路径等价，旧基线/无效值只标已忽略', () => {
+  const evidence = { present: true, items: [{ kind: 'legacy-records', detail: 'x' }] };
+  const base = DATA_SENDING_BASELINE;
+  assert.deepEqual(
+    migrationStatusOf({ evidence, stateRead: { exists: false } }),
+    { pending: true, accepted: false, acceptedVia: undefined, acceptedFor: undefined, ignored: {}, values: { stateFile: undefined, config: undefined }, items: evidence.items },
+  );
+  const stateRecord = { dataSendingAccepted: base, source: 'settings', pluginVersion: '0.9.0', requirementsBaseline: 'c71519d', acceptedAt: 't' };
+  const viaState = migrationStatusOf({ evidence, stateRead: { exists: true, state: { schemaVersion: SCHEMA_VERSION, ...stateRecord } } });
+  assert.equal(viaState.pending, false);
+  assert.equal(viaState.acceptedVia, 'state-file');
+  assert.deepEqual(viaState.acceptedFor, stateRecord, '插件版本与需求基线只随记录保存，不影响接受效力');
+  const viaConfig = migrationStatusOf({ evidence, stateRead: { exists: false }, dataSendingAccepted: base });
+  assert.equal(viaConfig.pending, false);
+  assert.equal(viaConfig.acceptedVia, 'config');
+  assert.deepEqual(viaConfig.acceptedFor, { dataSendingAccepted: base, source: 'config' });
+  assert.equal(migrationStatusOf({ evidence, stateRead: { exists: false }, dataSendingAccepted: 'stale' }).pending, true, '旧基线不构成接受');
+  assert.equal(migrationStatusOf({ evidence, stateRead: { exists: false }, dataSendingAccepted: '' }).ignored.config, undefined, '空串 = 未设置，不算无效');
+  assert.equal(migrationStatusOf({ evidence, stateRead: { exists: false }, dataSendingAccepted: 7 }).ignored.config, 'invalid', '非字符串按无效值记录');
+  assert.equal(migrationStatusOf({ evidence, stateRead: { exists: false }, dataSendingAccepted: `${base} ` }).pending, true, '接受必须精确等于基线，不做 trim 或模糊匹配');
+  const both = migrationStatusOf({ evidence, stateRead: { exists: true, state: { schemaVersion: SCHEMA_VERSION, dataSendingAccepted: 'stale' } }, dataSendingAccepted: base });
+  assert.equal(both.pending, false, '一方旧基线、另一方有效：已接受，旧值只标已忽略');
+  assert.equal(both.acceptedVia, 'config');
+  assert.equal(both.ignored.stateFile, 'stale-baseline');
+  assert.deepEqual(both.values, { stateFile: 'stale', config: base }, '两处原值可回读');
+  assert.equal(migrationStatusOf({ evidence, stateRead: { exists: true, corrupt: true }, dataSendingAccepted: base }).ignored.stateFile, 'corrupt');
+  assert.equal(migrationStatusOf({ evidence, stateRead: { exists: true, state: { schemaVersion: SCHEMA_VERSION, dataSendingAccepted: 'stale' } } }).accepted, false, '只有旧基线、没有有效接受：仍未接受');
+  const none = migrationStatusOf({ evidence: { present: false, items: [] }, stateRead: { exists: false } });
+  assert.equal(none.pending, false, '没有旧版本证据就不待确认，不需要接受');
+  assert.equal(none.accepted, false);
+});
+
+test('byParentModel 兼容读取：精确匹配优先、同 provider 通配其次、全局通配最后；无命中为空', () => {
+  const table = { '*': { model: 'g/default' }, 'zai/*': { model: 'zai/any' }, 'zai/glm-5.4': { model: 'zai/exact', effort: 'high' }, 'bad-key': 'x', 'p/': 'y' };
+  const hits = byParentModelCompatOf(table, { provider: 'zai', model: 'glm-5.4' });
+  assert.deepEqual(hits.map((hit) => hit.key), ['zai/glm-5.4', 'zai/*', '*']);
+  assert.equal(hits[0].value.effort, 'high');
+  assert.deepEqual(byParentModelCompatOf(table, { provider: 'other', model: 'glm-5.4' }).map((hit) => hit.key), ['*']);
+  assert.deepEqual(byParentModelCompatOf({}, { provider: 'zai', model: 'x' }), []);
+  assert.deepEqual(byParentModelCompatOf(null, { provider: 'zai', model: 'x' }), []);
+});
+
+test('迁移说明：旧零值、温度与采集档保留说明，退役字段标未保留', () => {
+  const notes = migrationNotesOf({
+    reviewer: { timeoutMs: 0, temperature: 0.3, maxToolSteps: 4 },
+    ui: { trace: { capture: 'off', maxRecords: 0 } },
+    concurrency: { queueTimeoutMs: 0 },
+  });
+  const byPath = Object.fromEntries(notes.map((note) => [note.path, note]));
+  assert.equal(byPath['reviewer.timeoutMs'].preserved, true);
+  assert.match(byPath['reviewer.timeoutMs'].note, /零值/u);
+  assert.match(byPath['reviewer.temperature'].note, /0\.3/u);
+  assert.match(byPath['ui.trace.capture'].note, /off/u);
+  assert.equal(byPath['ui.trace.maxRecords'].preserved, true);
+  assert.equal(byPath['concurrency.queueTimeoutMs'].preserved, true);
+  assert.equal(byPath['reviewer.maxToolSteps'].preserved, false);
+  assert.equal('reviewer.maxTokens' in byPath, false, '缺席字段不生成说明');
+});

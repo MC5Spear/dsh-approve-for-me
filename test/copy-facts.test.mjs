@@ -14,10 +14,10 @@ import { checkModeHelpFacts, checkEmptyGlobalReasonFacts } from './helpers/mode-
 
 const fails = (key, lang, text) => copyFactFailures(key, lang, text);
 
-test('登记事实职责完整：136不同事实恰好各属一个主类', () => {
+test('登记事实职责完整：138不同事实恰好各属一个主类', () => {
   const actual = [...new Set(Object.values(COPY_FACTS).flatMap((facts) => facts.map((fact) => fact.id)))].sort();
   const classified = Object.values(FACT_KINDS).flat();
-  assert.equal(actual.length, 136);
+  assert.equal(actual.length, 138);
   assert.equal(new Set(classified).size, classified.length, '分类不能重复占位');
   assert.deepEqual(classified.sort(), actual, '所有当前事实都须显式分类，不以分类代替行为反例');
 });
@@ -113,12 +113,12 @@ test('composer.title 换措辞正例：本会话范围＋独立调用中英通�
   assert.deepEqual(fails('composer.title', 'en', 'This session\'s reviewer model: review calls go out independently of the agent; pick one here to override the model for this session only.'), []);
 });
 
-test('保留说明换措辞正例：view.retention 中英通过（窗口默认值与配置键保持精确）', () => {
+test('保留说明换措辞正例：view.retention 中英通过（窗口/阈值默认值与配置键保持精确）', () => {
   assert.deepEqual(
     fails(
       'view.retention',
       'zh',
-      '记录跟着产出它的会话走。界面每次回读的是最近一个窗口，默认 200 条（由 ui.trace.maxRecords 配置）；单个会话的文件一旦超过窗口的四倍就触发轮转，只留下最近窗口、更早的记录在此时删除；会话文件数量超过上限时删最旧的那些。需要长期保存请在轮转之前先备份；调低采集量并不会删除已有记录。',
+      '记录跟着产出它的会话走。界面每次回读的是最近一个窗口，默认 200 条（由 ui.trace.maxRecords 配置）；单个会话的文件一旦超过轮转阈值（默认 800 行）就触发轮转，固定保留最近 200 行、更早的记录在此时删除；轮转阈值由 ui.trace.fileMaxLines 配置；会话文件数量超过上限时删最旧的那些，上限默认 50、0 表示只保留使用中的会话，由 ui.trace.diskKeepSessions 配置；总占用软上限 64 MiB 本版仅计量，不会因总量越限删除任何文件。需要长期保存请在轮转之前先备份；调低采集量并不会删除已有记录。',
     ),
     [],
   );
@@ -126,7 +126,7 @@ test('保留说明换措辞正例：view.retention 中英通过（窗口默认�
     fails(
       'view.retention',
       'en',
-      'Records stay with the session that produced them. Each read-back shows the latest window, 200 entries by default (configurable through ui.trace.maxRecords); once a single session\'s file passes four times the window, rotation kicks in — only the latest window is kept and older entries are deleted at that point; when session files pass the cap, the oldest ones go first. Back things up before rotation if you need them long-term; turning capture down never deletes records that already exist.',
+      'Records stay with the session that produced them. Each read-back shows the latest window, 200 entries by default (configurable through ui.trace.maxRecords); once a single session\'s file passes the rotation threshold (800 lines by default), rotation keeps the latest 200 lines and older entries are deleted at that point; the rotation threshold is configurable through ui.trace.fileMaxLines; when session files pass the cap, the oldest ones go first, with the cap set to 50 by default and 0 keeps only sessions in use, configurable through ui.trace.diskKeepSessions; the 64 MiB total soft cap is only metered this version — nothing is deleted for going over the total. Back things up before rotation if you need them long-term; turning capture down never deletes records that already exist.',
     ),
     [],
   );
@@ -323,7 +323,7 @@ test('条件等义正例：空与非空、Ask与Reject邻句各自绑定动作',
 test('确定行为极性只绑定对应对象，不被无关否定分句误拒', () => {
   assert.deepEqual(fails('help.allowEscalationTo', 'zh', '本项设定自动批准所能给出的最高权限，只是圈定可送审、可允许的升权范围；范围内的请求照样要过规则检查和模型审查，绝不是无条件全批。默认的完全访问最宽；选工作区内修改时，比工作区写入更高的升权一律不放行。未命中并不代表安全。'), []);
   assert.deepEqual(fails('help.allowEscalationTo', 'en', 'This sets the highest permission auto-approval may hand out; it bounds which escalations may be reviewed or allowed. Anything in range still passes the rule checks and the model review — never a blanket approval of everything. Full access is the widest default; workspace write never lets an escalation beyond workspace writes through. This is not the final approval outcome.'), []);
-  assert.deepEqual(fails('help.denyPatterns', 'zh', '每行一条正则表达式；全部字符串参数都匹配，不仅命令。可写 /source/flags。命中即拒绝，不调用模型、不交人工，模型和人工都无法推翻。空清单只关闭这层文本匹配；不可编译的行跳过。'), []);
+  assert.deepEqual(fails('help.denyPatterns', 'zh', '每行一条正则表达式；全部字符串参数都匹配，不仅命令。可写 /source/flags。命中即拒绝，不调用模型、不交人工，模型和人工都无法推翻。空清单只关闭这层文本匹配；保存与装载逐行校验，不可编译的行会被拒绝，其余检查不受影响。'), []);
 });
 
 test('可能性与建议不冒充必然义务：保守说明可与原风险同时成立', () => {
@@ -544,8 +544,8 @@ test('fallback 换措辞正例：条件拆成自然句仍通过，缺事实反�
 
 test('会话文件上限只绑定最旧文件淘汰，其他文件不删除不污染', () => {
   const samples = [
-    ['zh', '记录跟随产生它的会话。界面回读最近窗口，默认 200 条，可用 ui.trace.maxRecords 配置；单会话文件超过窗口四倍时轮转，只保留最近一个窗口，更早记录此时删除；会话文件数超上限时删除最旧。轮转前备份；减少采集不删除已有记录。', '备份文件不删除。', '时删除最旧', '时不删除最旧'],
-    ['en', 'Records follow the session that produced them. Read-back shows a window of 200 entries by default via ui.trace.maxRecords; when a session file exceeds four times the window it is rewritten to keep only the latest one, deleting older entries; the oldest session files are deleted when the file cap is exceeded. Back up before rotation; reducing capture never deletes existing records.', 'Backup files are not deleted.', 'files are deleted', 'files are not deleted'],
+    ['zh', '记录跟随产生它的会话。界面回读最近窗口，默认 200 条，可用 ui.trace.maxRecords 配置；单会话文件超过轮转阈值（默认 800 行）时轮转，固定保留最近 200 行，更早记录此时删除；轮转阈值可用 ui.trace.fileMaxLines 配置；会话文件数超上限时删除最旧，上限可用 ui.trace.diskKeepSessions 配置、默认 50，0 表示只保留使用中的会话；总占用软上限 64 MiB 本版只计量，不因总量超限删除。轮转前备份；减少采集不删除已有记录。', '备份文件不删除。', '时删除最旧', '时不删除最旧'],
+    ['en', 'Records follow the session that produced them. Read-back shows a window of 200 entries by default via ui.trace.maxRecords; a session file exceeding the rotation threshold (800 lines by default) rotates to keep the latest 200 lines, deleting older entries; the rotation threshold is configurable via ui.trace.fileMaxLines; the oldest session files are deleted when the file cap is exceeded, the cap configurable via ui.trace.diskKeepSessions and set to 50 by default, where 0 keeps only sessions still in use; the 64 MiB total soft cap is metered only — nothing is deleted for exceeding it. Back up before rotation; reducing capture never deletes existing records.', 'Backup files are not deleted.', 'files are deleted', 'files are not deleted'],
   ];
   for (const [lang, current, neighbor, from, to] of samples) {
     assert.deepEqual(fails('view.retention', lang, current + ' ' + neighbor), []);

@@ -121,7 +121,7 @@ test('model: null 写入后读回为「跟随全局」，与未选择区分', (t
   assert.equal(store.read('other'), undefined);
 });
 
-test('条目上限按 updatedAt 回收最旧，同一会话只保留最新一条', (t) => {
+test('容量不足明确拒存新条目，不按更新时间淘汰既有选择（会话选择存储容量）', (t) => {
   const dir = makeDir(t);
   const file = join(dir, 'session-models.json');
   const clock = makeClock();
@@ -133,16 +133,59 @@ test('条目上限按 updatedAt 回收最旧，同一会话只保留最新一条
   clock.advance(10);
   assert.equal(store.write('s3', 'p/m3'), true);
   clock.advance(10);
-  assert.equal(store.write('s1', 'p/m1b', 'low'), true);
 
+  // 表已满：新会话条目明确拒存，既有条目（含更旧的）原样保留——不按 updatedAt 淘汰。
+  assert.equal(store.write('s4', 'p/m4'), false);
+  assert.deepEqual(store.lastWriteIssue(), { issue: 'capacity-full' });
   assert.deepEqual(Object.keys(store.all()).sort(), ['s1', 's2', 's3']);
-  assert.deepEqual(store.read('s1'), { model: 'p/m1b', effort: 'low' });
+  assert.deepEqual(store.read('s1'), { model: 'p/m1', effort: '' });
 
-  clock.advance(10);
+  // 新会话的清除条目同样占一个位置：满表拒存。
+  assert.equal(store.write('s5', null), false);
+  assert.deepEqual(store.lastWriteIssue(), { issue: 'capacity-full' });
+
+  // 更新已有条目不增加条目数，满表仍允许；写清除同样允许。
+  assert.equal(store.write('s1', 'p/m1b', 'low'), true);
+  assert.deepEqual(store.read('s1'), { model: 'p/m1b', effort: 'low' });
+  assert.equal(store.write('s2', null), true);
+  assert.deepEqual(store.read('s2'), { model: null, effort: '' });
+  assert.deepEqual(Object.keys(store.all()).sort(), ['s1', 's2', 's3']);
+
+  // 【会话选择存储容量】返修：按「其他会话改选跟随全局」（write null＝清除墓碑）操作后满表依旧——
+  // 墓碑仍占一条容量，新会话条目继续拒存；容量指引必须与此实际结果一致（释放容量只有
+  // 维护通道 clear，非用户可见操作）。
+  assert.equal(store.write('s4', 'p/m4'), false);
+  assert.deepEqual(store.lastWriteIssue(), { issue: 'capacity-full' });
+
+  // 腾出容量后新条目恢复可存；拒存原因在下一次写尝试时重置。
+  assert.equal(store.clear('s3'), true);
   assert.equal(store.write('s4', 'p/m4'), true);
-  assert.deepEqual(Object.keys(store.all()).sort(), ['s1', 's3', 's4']);
-  assert.equal(store.read('s2'), undefined);
+  assert.equal(store.lastWriteIssue(), undefined);
   assert.deepEqual(store.read('s4'), { model: 'p/m4', effort: '' });
+});
+
+test('容量拒存后重启仍读回全部既有显式选择（会话选择存储容量：长期会话不退路由）', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const clock = makeClock();
+  const store = createSessionStore({ file, max: 3, now: clock.now });
+
+  for (const id of ['a', 'b', 'c']) {
+    assert.equal(store.write(id, `p/${id}`), true);
+    clock.advance(10);
+  }
+  assert.equal(store.write('newcomer', 'p/new'), false);
+  assert.deepEqual(store.lastWriteIssue(), { issue: 'capacity-full' });
+
+  // 「重启」＝新实例直接读同一文件：三条显式选择都在，未被新增会话挤掉。
+  const reopened = createSessionStore({ file, max: 3 });
+  for (const id of ['a', 'b', 'c']) {
+    assert.deepEqual(reopened.read(id), { model: `p/${id}`, effort: '' });
+  }
+  assert.equal(reopened.read('newcomer'), undefined);
+  // 新实例满表状态同样拒存新条目（拒存状态跨重启自洽）。
+  assert.equal(reopened.write('another', 'p/x'), false);
+  assert.deepEqual(reopened.lastWriteIssue(), { issue: 'capacity-full' });
 });
 
 test('原子写失败不破坏旧文件，写返回 false', (t) => {

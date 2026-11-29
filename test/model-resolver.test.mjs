@@ -198,7 +198,7 @@ test('会话选择不可用：跳过映射层直取全局默认（映射规则�
       revision: 4,
       value: {
         reviewer: {
-          parentModelRules: [{ parent: { provider: null, model: 'chat' }, choice: { model: 'zai/glm-5.3', effort: '' } }],
+          parentModelRules: [{ match: { provider: null, model: 'chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }],
           model: 'deepseek-official/deepseek-v4-pro',
         },
       },
@@ -227,7 +227,7 @@ test('斜杠 id：parent.model 含斜杠不切分，通用规则按完整纯模�
       revision: 11,
       value: {
         reviewer: {
-          parentModelRules: [{ parent: { provider: null, model: 'anthropic/claude-3' }, choice: { model: 'zai/glm-5.3', effort: '' } }],
+          parentModelRules: [{ match: { provider: null, model: 'anthropic/claude-3' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }],
         },
       },
       base: {},
@@ -247,8 +247,8 @@ test('精确规则先于通用规则（同 model 双规则，provider 决定赢�
       value: {
         reviewer: {
           parentModelRules: [
-            { parent: { provider: 'openrouter', model: 'anthropic/claude-3' }, choice: { model: 'zai/glm-5.3', effort: 'high' } },
-            { parent: { provider: null, model: 'anthropic/claude-3' }, choice: { model: 'deepseek-official/deepseek-v4-pro', effort: '' } },
+            { match: { provider: 'openrouter', model: 'anthropic/claude-3' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: 'high' },
+            { match: { provider: null, model: 'anthropic/claude-3' }, target: { provider: 'deepseek-official', model: 'deepseek-v4-pro' }, effort: '' },
           ],
         },
       },
@@ -269,8 +269,8 @@ test('通用规则在 provider 不匹配任何精确规则时命中', async () =
       value: {
         reviewer: {
           parentModelRules: [
-            { parent: { provider: 'anthropic', model: 'claude-3' }, choice: { model: 'zai/glm-5.3', effort: '' } },
-            { parent: { provider: null, model: 'claude-3' }, choice: { model: 'deepseek-official/deepseek-v4-pro', effort: '' } },
+            { match: { provider: 'anthropic', model: 'claude-3' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' },
+            { match: { provider: null, model: 'claude-3' }, target: { provider: 'deepseek-official', model: 'deepseek-v4-pro' }, effort: '' },
           ],
         },
       },
@@ -290,8 +290,8 @@ test('双 provider 同 id：两条精确规则各自命中各自的 provider', a
       value: {
         reviewer: {
           parentModelRules: [
-            { parent: { provider: 'deepseek-official', model: 'chat' }, choice: { model: 'zai/glm-5.3', effort: '' } },
-            { parent: { provider: 'zai', model: 'chat' }, choice: { model: 'deepseek-official/deepseek-v4-pro', effort: '' } },
+            { match: { provider: 'deepseek-official', model: 'chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' },
+            { match: { provider: 'zai', model: 'chat' }, target: { provider: 'deepseek-official', model: 'deepseek-v4-pro' }, effort: '' },
           ],
         },
       },
@@ -310,7 +310,7 @@ test('普通 id：不含斜杠的规则条件按字面命中', async () => {
     snapshot: {
       revision: 15,
       value: {
-        reviewer: { parentModelRules: [{ parent: { provider: 'deepseek-official', model: 'deepseek-chat' }, choice: { model: 'zai/glm-5.3', effort: 'low' } }] },
+        reviewer: { parentModelRules: [{ match: { provider: 'deepseek-official', model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: 'low' }] },
       },
       base: {},
       user: {},
@@ -404,8 +404,8 @@ test('精确目标不可用：直退全局默认，不改试通用规则', async
       value: {
         reviewer: {
           parentModelRules: [
-            { parent: { provider: 'openrouter', model: 'anthropic/claude-3' }, choice: { model: 'ghost/nope', effort: '' } },
-            { parent: { provider: null, model: 'anthropic/claude-3' }, choice: { model: 'zai/glm-5.3', effort: '' } },
+            { match: { provider: 'openrouter', model: 'anthropic/claude-3' }, target: { provider: 'ghost', model: 'nope' }, effort: '' },
+            { match: { provider: null, model: 'anthropic/claude-3' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' },
           ],
           model: 'deepseek-official/deepseek-v4-pro',
         },
@@ -429,7 +429,7 @@ test('映射层选中后不再看零值语义；规则目标为空串按不可�
       revision: 21,
       value: {
         reviewer: {
-          parentModelRules: [{ parent: { provider: null, model: 'chat' }, choice: { model: '', effort: '' } }],
+          parentModelRules: [{ match: { provider: null, model: 'chat' }, target: { provider: '', model: '' }, effort: '' }],
           model: 'zai/glm-5.3',
         },
       },
@@ -452,8 +452,8 @@ test('同 id 切换 provider 后缓存不串：缓存键含父 provider', async 
       value: {
         reviewer: {
           parentModelRules: [
-            { parent: { provider: 'deepseek-official', model: 'chat' }, choice: { model: 'zai/glm-5.3', effort: '' } },
-            { parent: { provider: 'zai', model: 'chat' }, choice: { model: 'deepseek-official/deepseek-v4-pro', effort: '' } },
+            { match: { provider: 'deepseek-official', model: 'chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' },
+            { match: { provider: 'zai', model: 'chat' }, target: { provider: 'deepseek-official', model: 'deepseek-v4-pro' }, effort: '' },
           ],
         },
       },
@@ -478,8 +478,8 @@ test('运行时重复条件：按可见配置错误抛出，不按清单顺序�
       value: {
         reviewer: {
           parentModelRules: [
-            { parent: { provider: null, model: 'chat' }, choice: { model: 'zai/glm-5.3', effort: '' } },
-            { parent: { provider: null, model: 'chat' }, choice: { model: 'deepseek-official/deepseek-v4-pro', effort: '' } },
+            { match: { provider: null, model: 'chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' },
+            { match: { provider: null, model: 'chat' }, target: { provider: 'deepseek-official', model: 'deepseek-v4-pro' }, effort: '' },
           ],
         },
       },
@@ -501,8 +501,8 @@ test('运行时重复条件：首尾空白对按同一键拒绝（与装载/读�
       value: {
         reviewer: {
           parentModelRules: [
-            { parent: { provider: 'foo', model: 'm' }, choice: { model: 'zai/glm-5.3', effort: '' } },
-            { parent: { provider: ' foo ', model: ' m ' }, choice: { model: 'zai/glm-5.3', effort: 'low' } },
+            { match: { provider: 'foo', model: 'm' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' },
+            { match: { provider: ' foo ', model: ' m ' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: 'low' },
           ],
         },
       },
@@ -524,8 +524,8 @@ test('匹配语义：条件侧去首尾空白参与比较，精确规则仍优�
       value: {
         reviewer: {
           parentModelRules: [
-            { parent: { provider: null, model: ' m ' }, choice: { model: 'deepseek-official/deepseek-v4-pro', effort: '' } },
-            { parent: { provider: ' foo ', model: ' m ' }, choice: { model: 'zai/glm-5.3', effort: 'low' } },
+            { match: { provider: null, model: ' m ' }, target: { provider: 'deepseek-official', model: 'deepseek-v4-pro' }, effort: '' },
+            { match: { provider: ' foo ', model: ' m ' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: 'low' },
           ],
         },
       },
@@ -547,7 +547,7 @@ test('新结构规则带档位：choice.effort 随映射生效', async () => {
     snapshot: {
       revision: 24,
       value: {
-        reviewer: { parentModelRules: [{ parent: { provider: null, model: 'deepseek-v4-flash' }, choice: { model: 'zai/glm-5.3', effort: 'high' } }] },
+        reviewer: { parentModelRules: [{ match: { provider: null, model: 'deepseek-v4-flash' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: 'high' }] },
       },
       base: {},
       user: {},
@@ -564,7 +564,7 @@ test('新结构在前、旧字典承接：同条件命中按兼容链次序确�
       revision: 25,
       value: {
         reviewer: {
-          parentModelRules: [{ parent: { provider: null, model: 'deepseek-v4-flash' }, choice: { model: 'zai/glm-5.3', effort: '' } }],
+          parentModelRules: [{ match: { provider: null, model: 'deepseek-v4-flash' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }],
           byParentModel: { 'deepseek-v4-flash': 'deepseek-official/deepseek-v4-pro' },
         },
       },
@@ -687,6 +687,31 @@ test('unavailable 结果不进缓存：故障恢复后下一次解析即重新�
   const second = await resolver.configFor(request);
   assert.equal(second.resolution.layer, 'unavailable');
   assert.equal(calls.length, 0, 'unknown provider 在 provider 表就被拒，未到 resolveModelInfo');
+});
+
+test('内存缓存 LRU 淘汰不删除会话级显式选择（会话选择存储容量）：淘汰后按原选择重新解析', async () => {
+  const { resolver } = harness({
+    snapshot: { revision: 5, value: { reviewer: { model: 'zai/glm-5.3' } }, base: {}, user: {} },
+  });
+  // 会话级选择由 sessionModelOf 从会话事件读取（生产另可走文件载体）：缓存条目只是路由
+  // 解析结果，淘汰只影响是否重查目录，不改动任何选择来源。
+  const chosen = { agent: { session: session({ sessionModel: 'deepseek-official/deepseek-v4-pro' }) } };
+  const first = await resolver.configFor(chosen);
+  assert.equal(first.resolution.layer, 'session');
+  assert.equal(first.resolution.model, 'deepseek-v4-pro');
+
+  // 淘汰压力：解析超过 CACHE_MAX_ENTRIES 个不同会话选择，把首条挤出缓存。
+  for (let index = 0; index < 80; index += 1) {
+    await resolver.configFor({
+      agent: { session: session({ sessionModel: `zai/glm-5.3`, parent: { provider: 'zai', model: `m${index}` } }) },
+    });
+  }
+  assert.ok(resolver.cacheSize() <= 64, '缓存条目有界（LRU 淘汰生效）');
+
+  // 淘汰后再解析原会话：仍按该会话的显式选择得到同一路由（重查目录，不改用映射或全局选择）。
+  const again = await resolver.configFor(chosen);
+  assert.equal(again.resolution.layer, 'session');
+  assert.equal(again.resolution.model, 'deepseek-v4-pro');
 });
 
 test('层级 2 命中映射后不再看全局默认', async () => {
@@ -904,7 +929,7 @@ test('空全局默认级联并存：映射规则不可用退到空默认时，�
   const issues = await collectModelIssues({
     llm: issuesLlm(),
     reviewer: {
-      parentModelRules: [{ parent: { provider: null, model: 'chat' }, choice: { model: 'ghost/nope', effort: '' } }],
+      parentModelRules: [{ match: { provider: null, model: 'chat' }, target: { provider: 'ghost', model: 'nope' }, effort: '' }],
     },
     sessionChoice: undefined,
     parent: { provider: 'zai', model: 'glm-5.3' },
@@ -951,7 +976,7 @@ test('空目标规则行发 rule 条目：reason 与不可解析目标同族（d
     llm: issuesLlm(),
     reviewer: {
       model: 'zai/glm-5.3',
-      parentModelRules: [{ parent: { provider: null, model: 'chat' }, choice: { model: '', effort: '' } }],
+      parentModelRules: [{ match: { provider: null, model: 'chat' }, target: { provider: '', model: '' }, effort: '' }],
     },
     sessionChoice: undefined,
     parent: { provider: 'zai', model: 'glm-5.3' },
@@ -1004,7 +1029,7 @@ test('无会话求值：规则目标为纯 id 且目录可解析时不发 rule �
     llm: issuesLlm(),
     reviewer: {
       model: 'zai/glm-5.3',
-      parentModelRules: [{ parent: { provider: null, model: 'chat' }, choice: { model: 'glm-5.3', effort: '' } }],
+      parentModelRules: [{ match: { provider: null, model: 'chat' }, target: { provider: '', model: 'glm-5.3' }, effort: '' }],
     },
     sessionChoice: undefined,
     parent: undefined,
@@ -1017,7 +1042,7 @@ test('无会话求值：目录无已注册 provider 时纯 id 目标仍按不可
     llm: issuesLlm({ providers: [] }),
     reviewer: {
       model: 'zai/glm-5.3',
-      parentModelRules: [{ parent: { provider: null, model: 'chat' }, choice: { model: 'glm-5.3', effort: '' } }],
+      parentModelRules: [{ match: { provider: null, model: 'chat' }, target: { provider: '', model: 'glm-5.3' }, effort: '' }],
     },
     sessionChoice: undefined,
     parent: undefined,

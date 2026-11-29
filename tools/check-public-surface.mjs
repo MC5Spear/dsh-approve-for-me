@@ -16,6 +16,10 @@
  * 用法：
  *   node tools/check-public-surface.mjs              # 全绿退出 0，有违规退出 1
  *   node tools/check-public-surface.mjs --verbose    # 打印每条违规的全部命中
+ *   其他参数（含 --package <目录>）退出 2：本检查器只检查源码仓库，没有解包目录模式。
+ *
+ * 单文件内容扫描上限 4 MiB：超限文件不做内容判据，但**不得静默跳过**——逐文件登记
+ * `skipped-oversize` 并计入结果；内容未被检查不等于全绿，此时退出 2（覆盖缺口非零）。
  *
  * 契约：只读，不修改任何文件；无网络；不依赖除 git 之外的任何外部命令
  * （git 不可用时退化为遍历文件系统，见 trackedFiles）。
@@ -95,8 +99,8 @@ export const LOCAL_LITERAL_ALLOWED = new Set([
 /** 按扩展名判定为源码——`.local/` 字面检查只施加在源码上（文档需要描述这条规则）。 */
 const CODE_EXT = /\.(?:mjs|cjs|js|ts|mts|cts|ya?ml|ps1|sh|json)$/iu;
 
-/** 单文件扫描上限（字节）。超过只做路径级判据，不做内容判据。 */
-const MAX_SCAN_BYTES = 4 * 1024 * 1024;
+/** 单文件扫描上限（字节）。超过只做路径级判据，不做内容判据；超限事实显式登记。 */
+export const MAX_SCAN_BYTES = 4 * 1024 * 1024;
 
 /**
  * 列出应当受检的文件（仓库相对路径，正斜杠）。
@@ -304,22 +308,58 @@ export function checkStructure(root, files) {
 }
 
 /**
+ * 单文件大小（字节）；不可 stat 或不是普通文件为 undefined。
+ * @param {string} full - 绝对路径。
+ * @returns {number|undefined} 字节数。
+ */
+function fileSizeOf(full) {
+  try {
+    const stat = statSync(full);
+    return stat.isFile() ? stat.size : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * 全量检查。
+ *
+ * 超过单文件上限的文本逐文件登记 `skipped-oversize`（含实际字节数与上限）：内容判据
+ * 没有覆盖这些文件，读数与退出码都不得把「未扫」表现为「已扫且无违规」。
  * @param {string} [root] - 仓库根。
- * @returns {{files: number, scanned: number, violations: object[], source: string}} 结果。
+ * @returns {{files: number, scanned: number, skipped: object[], violations: object[], source: string}} 结果。
  */
 export function runCheck(root = ROOT) {
   const { files, source } = enumerateTracked(root);
   const violations = checkStructure(root, files);
+  const skipped = [];
   let scanned = 0;
   for (const file of files) {
     if (EXEMPT.has(file)) continue;
-    const text = readText(join(root, file));
+    const full = join(root, file);
+    const size = fileSizeOf(full);
+    if (size !== undefined && size > MAX_SCAN_BYTES) {
+      skipped.push({ file, reason: 'skipped-oversize', bytes: size, limit: MAX_SCAN_BYTES });
+      continue;
+    }
+    const text = readText(full);
     if (text === undefined) continue;
     scanned++;
     violations.push(...scanText(normalizeIntegrity(text), { file }));
   }
-  return { files: files.length, scanned, source, violations };
+  return { files: files.length, scanned, skipped, source, violations };
+}
+
+/**
+ * 检查结果的退出码：有违规 1；无违规但有超限未扫 2（覆盖缺口不得以 0 静默）；全绿 0。
+ * 两者同时在场时按已确认的违规退出 1（覆盖缺口另在读数段落列明）。
+ * @param {{violations?: object[], skipped?: object[]}} result - `runCheck` 结果。
+ * @returns {0|1|2} 退出码。
+ */
+export function exitCodeOf(result) {
+  if (Array.isArray(result?.violations) && result.violations.length > 0) return 1;
+  if (Array.isArray(result?.skipped) && result.skipped.length > 0) return 2;
+  return 0;
 }
 
 /**
@@ -343,9 +383,39 @@ export function auditExempt(root = ROOT) {
   return pending;
 }
 
+/** CLI 入口支持的参数与退出码说明（未知参数时随错误一并打印）。 */
+const USAGE = [
+  '用法：',
+  '  node tools/check-public-surface.mjs              # 全绿退出 0，有违规退出 1',
+  '  node tools/check-public-surface.mjs --verbose    # 打印每条违规的全部命中',
+  '未知参数退出 2：本检查器只检查源码仓库，没有解包目录模式；包内容检查用 node tools/check-docs.mjs --package <目录>。',
+].join('\n');
+
+/**
+ * 解析命令行参数（与 process.argv 同形：argv[0] 为 node，argv[1] 为脚本路径）。
+ * 只认 `--verbose`，其余一律报错。本检查器的三类判据都面向源码仓库（跟踪文件、`.gitignore`、
+ * 本机指纹与内部引用），没有「解包目录」模式；静默忽略未知参数会让调用方以为包已检查，
+ * 实际检查的是仓库且退出 0，所以未知参数必须显式拒绝，且在扫描前拒绝。
+ * @param {string[]} argv - 命令行参数。
+ * @returns {{verbose: boolean, error?: string}} `verbose` 为是否打印全部命中；`error` 在场时为应报告的错误。
+ */
+export function parseCliArgs(argv) {
+  const args = argv.slice(2);
+  const unknown = args.filter((arg) => arg !== '--verbose');
+  if (unknown.length > 0) {
+    return { verbose: false, error: `未知参数：${unknown.map((arg) => JSON.stringify(arg)).join(' ')}` };
+  }
+  return { verbose: args.includes('--verbose') };
+}
+
 /** CLI 入口。 */
-function main() {
-  const verbose = process.argv.includes('--verbose');
+export function main(argv = process.argv) {
+  const parsed = parseCliArgs(argv);
+  if (parsed.error !== undefined) {
+    console.error(`${parsed.error}\n${USAGE}`);
+    return 2;
+  }
+  const verbose = parsed.verbose;
   const result = runCheck(ROOT);
   const pending = auditExempt(ROOT);
   const byRule = new Map();
@@ -355,12 +425,12 @@ function main() {
     byRule.get(key).push(violation);
   }
 
-  console.log(`公开范围边界检查：受检文件 ${result.files} 个（扫描内容 ${result.scanned} 个），豁免 ${EXEMPT.size} 个`);
+  console.log(`公开范围边界检查：受检文件 ${result.files} 个（扫描内容 ${result.scanned} 个，超限未扫 ${result.skipped.length} 个），豁免 ${EXEMPT.size} 个`);
   console.log(`文件枚举：${result.source}`);
   for (const [file, entry] of EXEMPT) console.log(`  豁免：${file} —— ${entry.reason}`);
-  if (result.violations.length === 0) {
+  if (result.violations.length === 0 && result.skipped.length === 0) {
     console.log('全绿：结构判据通过；本机指纹零命中；内部引用零命中。');
-  } else {
+  } else if (result.violations.length > 0) {
     console.log(`违规 ${result.violations.length} 处，分布在 ${byRule.size} 条判据上：\n`);
     for (const [key, hits] of [...byRule].sort((a, b) => b[1].length - a[1].length)) {
       const [rule, label] = key.split('\u0000');
@@ -370,6 +440,13 @@ function main() {
         console.log(`    ${where}  ${hit.match}`);
       }
       if (!verbose && hits.length > 5) console.log(`    …另有 ${hits.length - 5} 处（--verbose 看全）`);
+    }
+  }
+  // 超限未扫是覆盖缺口：内容判据没有检查这些文件，不能与「已扫且干净」混为一谈。
+  if (result.skipped.length > 0) {
+    console.log(`\n⚠ 未扫描内容：${result.skipped.length} 个文件超过单文件上限 ${MAX_SCAN_BYTES} 字节（skipped-oversize）——其内容未经本检查：`);
+    for (const item of result.skipped) {
+      console.log(`  ${item.file}：${item.bytes} 字节（上限 ${item.limit}）`);
     }
   }
 
@@ -382,7 +459,7 @@ function main() {
     }
     console.log('  处置：发布前先判断材料去留并核验所属仓；需保留的当前内容先核实已留痕，再移出本公开仓或删除，最后重跑本检查确认本段消失。');
   }
-  return result.violations.length === 0 ? 0 : 1;
+  return exitCodeOf(result);
 }
 
 // 相对路径比较（不经 URL 拼接）：Windows 上 `file://D:/…` 会被解析成 host 段，

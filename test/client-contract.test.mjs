@@ -1,0 +1,197 @@
+/**
+ * 客户端 ↔ Typert 契约测试（design §8.6、§9.5.1、§10.5）。
+ *
+ * 两层证据：
+ * 1. 共享夹具必须通过 `typert.host.js` 的实际 zod 结果 schema，且键集不超出 schema；
+ * 2. `client.js` 在记录视图、审批卡与迁移块里读取的字段，必须全部存在于对应结果 schema。
+ *
+ * 旧字段读取（readFailed/writeFailed、materialFixed/materialStage、localFileEvidence、
+ * record.outcome/decision/subject、detail.reason/tools/tokens/layer/answerable 等）在客户端
+ * 零命中——接口面按服务端真实形状收口，防止两端各测一套契约。
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { TYPERT } from '../typert.host.js';
+import { Config, normalizeConfig, validateEffectiveConfig } from '../lib/config.js';
+import {
+  traceRow,
+  traceDetail,
+  pendingEntry,
+  traceRecordsResult,
+  traceRecordResult,
+  pendingStateResult,
+  getStateResult,
+  migrationStateResult,
+  presetCatalogResult,
+} from './fixtures/server-shapes.mjs';
+
+const CLIENT = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
+
+/** 按 Typert 清单名取实际结果 schema。 */
+const SCHEMAS = new Map(TYPERT.schemas.map((entry) => [entry.name, entry.create()]));
+/**
+ * 取 schema；缺失即断言失败。
+ * @param {string} name - TYPERT.schemas 中的名称。
+ * @returns {object} zod schema。
+ */
+function schemaOf(name) {
+  const found = SCHEMAS.get(name);
+  assert.ok(found, `typert.host.js 必须导出 ${name} 结果 schema`);
+  return found;
+}
+
+/**
+ * 取 client.js 中两个标记之间的源码段。
+ * @param {string} startMarker - 起始标记。
+ * @param {string} endMarker - 结束标记（自起始标记之后查找）。
+ * @returns {string} 源码段。
+ */
+function sectionOf(startMarker, endMarker) {
+  const start = CLIENT.indexOf(startMarker);
+  assert.ok(start >= 0, `client.js 缺少起始标记：${startMarker}`);
+  const end = CLIENT.indexOf(endMarker, start);
+  assert.ok(end > start, `client.js 缺少结束标记：${endMarker}`);
+  return CLIENT.slice(start, end);
+}
+
+/**
+ * 取某对象名的属性访问字段（含可选链），用于从客户端源码反推实际读取面。
+ * @param {string} source - 源码段。
+ * @param {string} name - 对象变量名。
+ * @returns {string[]} 去重字段名。
+ */
+function accessedFields(source, name) {
+  // 排除字典键字符串（如 t("detail.outcome")）：只看代码里的属性读取。
+  const pattern = new RegExp(`(?<![A-Za-z0-9_$"'])${name}\\??\\.([A-Za-z_$][A-Za-z0-9_$]*)`, 'gu');
+  return [...new Set([...source.matchAll(pattern)].map((match) => match[1]))];
+}
+
+const recordsSchema = schemaOf('TraceRecordsResult');
+const recordResultSchema = schemaOf('TraceRecordResult');
+const pendingSchema = schemaOf('PendingState');
+const migrationSchema = schemaOf('MigrationState');
+const LIST_KEYS = Object.keys(recordsSchema.shape.records.element.shape);
+const DETAIL_KEYS = Object.keys(recordResultSchema.shape.record.unwrap().shape);
+const PENDING_KEYS = Object.keys(pendingSchema.shape.entries.element.shape);
+const MIGRATION_KEYS = Object.keys(migrationSchema.shape);
+const DATA_SENDING_KEYS = Object.keys(migrationSchema.shape.dataSending.shape);
+
+test('共享夹具通过 typert 结果 schema 校验（真实服务端形状）', () => {
+  recordsSchema.parse(traceRecordsResult());
+  recordResultSchema.parse(traceRecordResult());
+  pendingSchema.parse(pendingStateResult());
+  schemaOf('GetStateResult').parse(getStateResult());
+  migrationSchema.parse(migrationStateResult());
+  schemaOf('PresetCatalog').parse(presetCatalogResult());
+});
+
+test('共享夹具键集不超出 typert schema（新增字段必须先出现在服务端清单）', () => {
+  for (const key of Object.keys(traceRow())) assert.ok(LIST_KEYS.includes(key), `列表夹具字段 ${key} 不在 TraceRecordRow schema`);
+  for (const key of Object.keys(traceDetail())) assert.ok(DETAIL_KEYS.includes(key), `详情夹具字段 ${key} 不在 TraceRecordDetail schema`);
+  for (const key of Object.keys(pendingEntry())) assert.ok(PENDING_KEYS.includes(key), `待决夹具字段 ${key} 不在 PendingEntry schema`);
+  for (const key of Object.keys(migrationStateResult())) assert.ok(MIGRATION_KEYS.includes(key), `迁移夹具字段 ${key} 不在 MigrationState schema`);
+  for (const key of Object.keys(migrationStateResult().dataSending)) {
+    assert.ok(DATA_SENDING_KEYS.includes(key), `迁移 dataSending.${key} 不在 schema`);
+  }
+});
+
+test('记录视图读取的字段全部存在于 typert 记录 schema', () => {
+  const review = sectionOf('function ReviewView(', 'function legacyRowDefinition(');
+  // 列表结果顶层与详情结果顶层（不按属性扫描：value 是段内通用变量名）。
+  for (const field of ['status', 'records', 'hasUnpersisted', 'reason', 'degraded']) {
+    assert.ok(Object.keys(recordsSchema.shape).includes(field), `traceRecords 结果字段 ${field} 不在 typert schema`);
+  }
+  for (const field of ['status', 'record', 'reason', 'degraded']) {
+    assert.ok(Object.keys(recordResultSchema.shape).includes(field), `traceRecord 结果字段 ${field} 不在 typert schema`);
+  }
+  // 行/详情字段：从客户端实际属性访问反推，逐个对照 schema。`record` 是列表投影行，
+  // 必须对照列表 schema（LIST_KEYS）；`detail` 才是 traceRecord 详情，对照 DETAIL_KEYS。
+  // 旧断言把 `record.*` 也对照 DETAIL_KEYS，列表行误读详情字段（如 record.callId）因此不会被检出。
+  for (const field of accessedFields(review, 'record')) {
+    assert.ok(LIST_KEYS.includes(field), `客户端读取列表行 record.${field}，但 TraceRecordRow schema 未声明`);
+  }
+  for (const field of accessedFields(review, 'detail')) {
+    assert.ok(DETAIL_KEYS.includes(field), `客户端读取 detail.${field}，但 traceRecordDetailSchema 未声明`);
+  }
+  // 旧字段读取不得回潮（B2/B3）。
+  for (const retired of [/record\.outcome\b/u, /record\.decision\b/u, /record\.subject\b/u, /detail\.reason\b/u, /detail\.tools\b/u, /detail\.tokens\b/u, /detail\.layer\b/u, /detail\.answerable\b/u, /detail\.stopCause\b/u, /detail\.fieldsDefaulted\b/u, /detail\.configTag\b/u, /detail\.policyTag\b/u, /detail\.reportedOutcome\b/u, /detail\.nonChannelVeto\b/u, /detail\.modelReason\b/u]) {
+    assert.equal(retired.test(CLIENT), false, `客户端仍读取退役字段：${retired}`);
+  }
+});
+
+test('审批卡读取的待决字段全部存在于 pendingState schema', () => {
+  const helpers = sectionOf('const pendingStatusOf', 'function createPendingBadgeManager');
+  const dock = sectionOf('function ApprovalDockCard', 'function ReviewView(');
+  for (const source of [helpers, dock]) {
+    for (const field of accessedFields(source, 'entry')) {
+      assert.ok(PENDING_KEYS.includes(field), `客户端读取 entry.${field}，但 pendingEntrySchema 未声明`);
+    }
+  }
+  assert.equal(/\bmaterialFixed\b/u.test(CLIENT), false, '客户端仍读取 materialFixed');
+  assert.equal(/\bmaterialStage\b/u.test(CLIENT), false, '客户端仍读取 materialStage');
+});
+
+test('设置页迁移块与 getState 读取的字段存在于 typert schema', () => {
+  const migration = sectionOf('const migrationNotice =', 'return jsxRuntime.jsxs("div", {');
+  for (const field of accessedFields(migration, 'state')) {
+    assert.ok(MIGRATION_KEYS.includes(field), `客户端读取 migrationState.${field}，但 MigrationState schema 未声明`);
+  }
+  for (const field of ['accepted', 'acceptedVia', 'acceptedValue', 'source', 'baseline']) {
+    assert.ok(DATA_SENDING_KEYS.includes(field), `迁移块读取 dataSending.${field}，但 schema 未声明`);
+  }
+  assert.equal(CLIENT.includes('localFileEvidence'), false, 'getState.localFileEvidence 已退役，客户端不得读取');
+  assert.equal(/\breadFailed\b/u.test(CLIENT), false, '客户端仍读取 traceRecords.readFailed');
+  assert.equal(/\bwriteFailed\b/u.test(CLIENT), false, '客户端仍读取 traceRecords.writeFailed');
+});
+
+test('客户端确实消费新字段（契约测试不是只查缺席）', () => {
+  for (const read of [
+    'record.finalOutcome',
+    'record.modelOutcome',
+    'sourceRow.decisionSource',
+    'sourceRow.actualModel',
+    'sourceRow.authorization',
+    'sourceRow.riskSource',
+    'record.unpersisted',
+    'record.legacy',
+    'detail.rationale',
+    'detail.routeLayer',
+    'detail.investigation',
+    'detail.usage',
+    'detail.finishReason',
+    'detail.persisted',
+    'detail.capture',
+    'value.hasUnpersisted',
+    'entry?.stage',
+    'state.dataSending?.acceptedVia',
+  ]) {
+    assert.ok(CLIENT.includes(read), `客户端必须消费服务端字段/标记：${read}`);
+  }
+  // answerable 不能只用子串证明：该词在 answerableIds 等标识符中也会出现。直接核对
+  // 审批卡对服务端 answerable 投影的两处真实消费（应答前守卫与按钮渲染条件）。
+  const dock = sectionOf('function ApprovalDockCard', 'function ReviewView(');
+  assert.match(dock, /entry\.answerable === false/u, 'answer() 在服务端 answerable=false 时不派发应答');
+  assert.match(dock, /entry\.answerable !== false/u, 'renderEntry 读 answerable 决定是否渲染应答按钮');
+});
+
+test('设置页写出的父模型规则与并发映射行直接通过服务端 schema（H-1/H-2）', () => {
+  // 真实保存时客户端写出的值形状：父模型规则 `{match,target,effort}`、并发行 `{provider,model,max}`。
+  const rules = [{ match: { provider: 'deepseek', model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }];
+  const rows = [{ provider: 'openrouter', model: 'a/b', max: 2 }];
+  const cfg = normalizeConfig(Config({ reviewer: { parentModelRules: rules }, concurrency: { models: rows } }));
+  assert.deepEqual(validateEffectiveConfig(cfg), [], '客户端写出的设置形状与 lib/config.js 生效校验同形');
+  // 源码契约：读取路径读服务端 `match`/`target`（旧 `parent`/`choice` 不得回潮），
+  // 写入路径按 target 分列 provider/model、并发按 provider/model/max 落库。
+  const readTable = sectionOf('function tableOf(', 'function persistableOf(');
+  assert.match(readTable, /rule\.match/u, 'tableOf 读服务端 match');
+  assert.match(readTable, /rule\.target/u, 'tableOf 读服务端 target');
+  assert.equal(/rule\?\.parent\b/u.test(readTable) || /rule\.parent\b/u.test(readTable), false, 'tableOf 不得再读旧 parent 形状');
+  const writeRules = sectionOf('function persistableOf(', 'function splitRef(');
+  assert.match(writeRules, /match: \{/u, 'persistableOf 写 match');
+  assert.match(writeRules, /target: \{ provider: target\.provider, model: target\.model \}/u, 'persistableOf 把目标引用拆成 target.provider/model');
+  assert.match(writeRules, /const target = ruleTargetOf\(row\.ref\);\s*if \(target === null\) continue;/u, 'persistableOf 丢弃审查模型引用为空的规则行（N-1）');
+  const writeConc = sectionOf('const concPersistableOf =', 'const concSeedPersistable');
+  assert.match(writeConc, /provider: parsed\?\.provider/u, '并发映射写 provider');
+  assert.match(writeConc, /model: parsed\?\.model/u, '并发映射写 model');
+});

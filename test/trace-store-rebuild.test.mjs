@@ -46,7 +46,9 @@ test('删除后追加重建：新记录幸存，本批落定后继续收敛回�
   syncBuiltinESMExports();
   try {
     const { createTraceStore } = await import('../lib/trace-store.js');
-    const store = createTraceStore({ dir, maxSessions: 2 });
+    // 活表门控（design B §3）：可信完整空表＝无在用会话，a/y 均为已关闭候选可删；
+    // 交错保护只由写队列与待收敛登记承担（本测试的被测对象）。
+    const store = createTraceStore({ dir, diskKeepSessions: 2, activeSessionsOf: () => [] });
     // A 是已加载的活跃会话：内存里保有旧行数；清扫删除 A 落定后因待收敛登记保留其内存态，
     // 追加重建必须自行识别（不能沿用旧行数当作非首写）。
     store.list('a');
@@ -79,21 +81,21 @@ test('删除后追加重建：新记录幸存，本批落定后继续收敛回�
   }
 });
 
-// 「暂存行不重置」分支（design §8.3：整窗重写的救援语义优先）：窗口里有写失败留下的未持久化行
-// （persisted=false）时，文件被删除后重建不得按首写重置内存登记——重置会丢弃暂存行、失去
-// 超限整窗重写把暂存行重新落盘的机会。构造：写失败暂存一行 → 文件被删 → 新追加到达行数上限
-// → 触发整窗重写，暂存行随重写重新落盘且未持久化标记解除。
-test('窗口含未持久化暂存行时删除不重置：整窗重写救援把暂存行重新落盘（design §8.3）', async (t) => {
+// 「暂存行不重置」分支（design B §3：轮转取磁盘行、失败行随轮转补写已解除）：窗口里有写失败
+// 留下的未持久化行（persisted=false）时，文件被删除后重建不得按首写重置内存登记——重置会
+// 丢弃暂存行。构造：写失败暂存一行 → 文件被删 → 新追加沿用行数触发轮转；轮转按磁盘尾部
+// 原子替换，暂存行不再随轮转落盘，只在内存窗口保留未持久化标记。
+test('窗口含未持久化暂存行时删除不重置：暂存行保留内存、不再随轮转补写（design B §3）', async (t) => {
   const dir = await fsp.mkdtemp(join(tmpdir(), 'afm-staged-'));
   t.after(async () => {
     await fsp.rm(dir, { recursive: true, force: true });
   });
-  // 预置 800 行（＝轮转阈值 4×200）：下一次成功追加即 lines=801 超阈值触发整窗重写。
+  // 预置 800 行（＝缺省轮转阈值 800）：下一次成功追加即 lines=801 超阈值触发轮转。
   const file = join(dir, 'a.jsonl');
   const pre = Array.from({ length: 800 }, (_, i) => `{"reviewId":"a:old-${i}"}`).join('\n');
   writeFileSync(file, `${pre}\n`, 'utf8');
   const { createTraceStore } = await import('../lib/trace-store.js');
-  const store = createTraceStore({ dir, maxSessions: 5 });
+  const store = createTraceStore({ dir, diskKeepSessions: 5 });
   store.list('a'); // 载入：lineCounts=800，窗口含最近 200 行。
   // 写失败一次：记录留在内存窗口并带未持久化标记。
   const originalAppend = fsp.appendFile;
@@ -109,16 +111,21 @@ test('窗口含未持久化暂存行时删除不重置：整窗重写救援把�
     fsp.appendFile = originalAppend;
     syncBuiltinESMExports();
   }
+  assert.equal(staged, false, '写失败不报成功');
   assert.equal(store.writeFailed('a'), true, '写失败按未持久化暂存处理（行留在内存窗口）');
   // 文件被删除（清扫或外部删除落定），暂存行仍在内存窗口。
   await fsp.unlink(file);
-  // 新追加：重建识别必须让位于暂存行保护——沿用行数 201>200 触发整窗重写，而非按首写重置。
+  // 新追加：重建识别必须让位于暂存行保护——沿用行数 801>800 触发轮转，而非按首写重置。
   await store.record({ sessionId: 'a', approvalId: 'fresh-1', kind: 'settle', callId: 'c1', outcome: 'allowed-once' });
-  assert.equal(store.writeFailed('a'), false, '整窗重写成功消除未持久化标记（若按首写重置则暂存行已被丢弃）');
+  // 轮转按磁盘尾部替换：重建后的文件只含新追加行，暂存行不再随轮转补写落盘。
+  assert.equal(store.writeFailed('a'), true, '暂存行未持久化状态保留——轮转成功不抹去（消除只剩滚出窗口）');
   const text = readFileSync(file, 'utf8');
-  assert.ok(text.includes('staged-1'), '暂存行随整窗重写重新落盘');
+  assert.ok(!text.includes('staged-1'), '暂存行不随轮转落盘（失败行随轮转补写已解除）');
   assert.ok(text.includes('fresh-1'), '新追加行在场');
   const rows = store.list('a');
-  assert.equal(rows.length, 200, '内存窗口＝重写后的 200 行（上限内的最近行）');
-  assert.ok(rows.some((row) => row.approvalId === 'staged-1' || String(row.reviewId ?? '').includes('staged-1')), '暂存行仍在窗口内');
+  assert.ok(
+    rows.some((row) => String(row.reviewId ?? '').includes('staged-1') && row.persisted === false),
+    '暂存行仍在内存窗口并带未持久化标记',
+  );
+  assert.ok(rows.some((row) => String(row.reviewId ?? '').includes('fresh-1')), '新行进窗口');
 });

@@ -27,6 +27,43 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 /** 等真实毫秒（排队计时到期用）。 */
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** 存储替身的持久化屏障（通过态）：与真实 trace-store 的 `flush()` 返回同形。 */
+const flushOk = () => ({ ok: true, unpersisted: 0, sessions: 0 });
+
+/**
+ * 构造根切换用例的替身存储工厂：每次打开写者新建一个替身并按打开顺序登记；`flush` 的行为
+ * （返回的持久化屏障）由调用方指定，调用次数可读。替身与真实 trace-store 同款提供写入屏障
+ * 版本探针 `barrierVersion()`（每次 `record` 递增），供协调器收尾核对。
+ * @param {(store: object) => Promise<object>} flush - flush 替身，返回持久化屏障。
+ * @returns {{factory: () => object, opened: object[], flushes: () => number}} 工厂、已打开的替身序列与 flush 计数。
+ */
+function barrierFactory(flush) {
+  const opened = [];
+  let flushes = 0;
+  const factory = () => {
+    let writes = 0;
+    const store = {
+      record: async () => {
+        writes += 1;
+        return true;
+      },
+      list: () => [],
+      approval: () => null,
+      degraded: () => false,
+      writeFailed: () => false,
+      reconfigure: () => {},
+      barrierVersion: () => writes,
+      flush: async () => {
+        flushes += 1;
+        return flush(store);
+      },
+    };
+    opened.push(store);
+    return store;
+  };
+  return { factory, opened, flushes: () => flushes };
+}
+
 /** 构造一个隔离的域与并发读取器（capacity 可热改）。 */
 function makeDomain() {
   const registry = processRegistry();
@@ -115,7 +152,7 @@ test('生命周期第 2 行｜普通配置重建：旧代退役暂停发放；�
   const { domain, spec } = makeDomain();
   const gen1 = domain.mount({ readConcurrency: spec, breaker: { consecutiveDenials: 2 } });
   gen1.commit();
-  gen1.facade.record('deny'); // 冷却计数 1（阈值 2，未打开）
+  gen1.facade.record('deny'); // 正常完成（连续故障冷却：deny 不计冷却，连续计数保持 0）
   const holdA = deferred();
   const started = [];
   const runA = gen1.facade.run({ sessionId: 'a', callId: '1' }, () => {
@@ -165,7 +202,9 @@ test('生命周期第 3 行｜新代成功：原子替换唯一配置所有者�
   const { domain, capacity, spec } = makeDomain();
   const gen1 = domain.mount({ readConcurrency: spec, breaker: { consecutiveDenials: 2, cooldownMs: 500 } });
   gen1.commit();
-  gen1.facade.record('deny');
+  // 冷却记忆的载体是连续「故障」计数：deny 属正常完成并清零（连续故障冷却），跨代保留改用一次
+  // error 计数表达——gen2 接管后仍见 consecutive=1（共享核心不随代次重建）。
+  gen1.facade.record('error');
   const holdA = deferred();
   const started = [];
   const runA = gen1.facade.run({ sessionId: 'a', callId: '1' }, () => {
@@ -222,6 +261,82 @@ test('生命周期第 4 行｜新代失败：保持暂停、状态明确不可�
   assert.equal(timedOut.timeoutMs, 40);
   holdA.resolve('a');
   await runA;
+});
+
+test('resume-across-generation（协调域真接线）｜普通重建期间旧代暂停请求的续体：经退役门面重入委派到当前核心，新代 commit 后照常恢复；无票据新请求仍拒', async () => {
+  const { domain, spec } = makeDomain();
+  const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen1.commit();
+  // 生产形态（index.js 暂停循环）：首任务体返回暂停指令并释放三窗；请求侧在核心登记恢复票据
+  //（经门面转发到跨门面共享的核心注册表）。
+  const paused = await gen1.facade.run({ sessionId: 'a', callId: '1' }, async () => ({ __pausedEvidence: { challengeId: 'ch-1' } }));
+  assert.equal(paused.ok, true);
+  const identity = { approvalId: 'ap-1', challengeId: 'ch-1' };
+  const ticket = gen1.facade.registerResume(identity);
+  assert.equal(ticket.ok, true);
+  const resumeOpts = { noQueueDeadline: true, resume: { ...identity, resumeToken: ticket.resumeToken } };
+  // 旧实现的缺陷形态（盲审阻断）：普通重建退役旧门面后，续体经闭包中的旧门面重入即被定性
+  // plugin-unavailable；新代 RPC 可答旧挑战，旧请求却不能恢复（续体只对 queue-overflow 重试）。
+  gen1.retire();
+  assert.equal(domain.status().state, 'rebuilding');
+  assert.equal(domain.status().issuing, 'plugin-unavailable');
+  // 重建等待期：续体经旧门面重入按核心暂停原因返回（可重试），不被定性为永久不可用。
+  const whilePaused = await gen1.facade.run({ sessionId: 'a', callId: '1' }, async () => 'never-while-paused', resumeOpts);
+  assert.deepEqual(whilePaused, { ok: false, reason: 'plugin-unavailable' });
+  // 无票据的旧门面新请求仍按门面关闭口径拒绝（新请求应经新代门面）。
+  assert.deepEqual(await gen1.facade.run({ sessionId: 'c', callId: '3' }, async () => 'c'), {
+    ok: false,
+    reason: 'plugin-unavailable',
+  });
+  // 新代挂载并 commit → 核心恢复发放；续体经**旧门面**重入照常取得执行位并执行恰一次。
+  const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
+  assert.equal(gen2.commit().ok, true);
+  assert.equal(domain.status().state, 'active');
+  const executed = [];
+  const resumed = await gen1.facade.run({ sessionId: 'a', callId: '1' }, async () => {
+    executed.push('resumed');
+    return 'resumed-value';
+  }, resumeOpts);
+  assert.equal(resumed.ok, true, `续体经退役门面在新代恢复后执行（实际：${JSON.stringify(resumed)}）`);
+  assert.equal(resumed.value, 'resumed-value');
+  assert.deepEqual(executed, ['resumed']);
+  // 票据由核心恰消费一次：同票据再经新代门面重入不得复用（不双执行）。
+  assert.deepEqual(await gen2.facade.run({ sessionId: 'a', callId: '1' }, async () => 'double', resumeOpts), {
+    ok: false,
+    reason: 'resume-consumed',
+  });
+  assert.deepEqual(executed, ['resumed'], '任务体恰执行一次');
+  // 重建期新代门面的新请求正常发放。
+  const fresh = await gen2.facade.run({ sessionId: 'd', callId: '4' }, async () => 'd');
+  assert.deepEqual(fresh, { ok: true, value: 'd' });
+  assert.equal(gen2.facade.state().inFlight, 0);
+});
+
+test('resume-across-generation（协调域真接线）｜新代装配失败（交接未确认）：续体保持可重试的 plugin-unavailable，不永久拒绝；域真实停止后按 plugin-stopped 收束', async () => {
+  const { domain, spec } = makeDomain();
+  const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen1.commit();
+  const identity = { approvalId: 'ap-5', challengeId: 'ch-5' };
+  const ticket = gen1.facade.registerResume(identity);
+  const resumeOpts = { noQueueDeadline: true, resume: { ...identity, resumeToken: ticket.resumeToken } };
+  gen1.retire();
+  // 新代挂载后装配失败（未 commit 即退役）→ 交接未确认、状态明确不可用；续体仍按暂停原因
+  // 返回（可重试到后续代次可用），不是终态拒绝。
+  const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen2.retire();
+  assert.equal(domain.status().state, 'unconfirmed');
+  assert.deepEqual(await gen1.facade.run({ sessionId: 'a', callId: '1' }, async () => 'never', resumeOpts), {
+    ok: false,
+    reason: 'plugin-unavailable',
+  });
+  // 域真实停止 → 终态：按停止故障收束，不重试。
+  await domain.stop('test-stop');
+  assert.equal(domain.status().state, 'stopped');
+  assert.deepEqual(await gen1.facade.run({ sessionId: 'a', callId: '1' }, async () => 'never', resumeOpts), {
+    ok: false,
+    reason: 'plugin-stopped',
+    stopped: true,
+  });
 });
 
 test('宽限仲裁探针 successorCommitted：有异于本代的已 commit 所有者为真；本代自持／无所有者为假；域停止中／已停止无须升级', async () => {
@@ -481,7 +596,7 @@ test('trace 存储租约（design §8.3）：同域全代次同一实例；跨�
       degraded: () => false,
       writeFailed: () => false,
       reconfigure: () => {},
-      flush: async () => {},
+      flush: async () => flushOk(),
     };
   };
   const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
@@ -515,33 +630,24 @@ test('trace 存储租约（design §8.3）：同域全代次同一实例；跨�
   assert.equal(conflicted.reason, 'storage-owner-conflict');
   assert.equal(conflicted.store.conflict, true);
   assert.equal(created, 1); // 第二域没有创建新写者
-  // 同域换根：不静默切换——继续服务原实例并报告。
+  // 同域换根：不静默切换——新调用者只得不可用替身（design B §3 L86「替身不扫描、不改写、
+  // 不删除」：旧根真写者只留给已持租约的排空路径，不交给未取得新租约的调用者）。
   const moved = domain.acquireTraceStore({ root: `${root}-moved`, factory });
   assert.equal(moved.ok, false);
   assert.equal(moved.reason, 'storage-root-changed');
-  assert.equal(moved.store, acquired1.store);
+  assert.notEqual(moved.store, acquired1.store, '换根新调用者不得拿到旧根真写者');
+  assert.equal(moved.store.conflict, true, '换根替身是不可用壳');
   // 真实停止：安全 flush 后注销存储根登记。
   await domain.stop('disabled');
   assert.equal(registry.byStorageRoot.has(root), false);
 });
 
-test('存储根变更：暂停新审批接管的启动；旧根租约排空并 flush 后清登记，新根其后才可取得租约', async () => {
+test('存储根变更：暂停新审批接管的启动；旧根租约排空、flush 屏障通过后注销，收尾以换根申请代为提交新根租约后才恢复发放', async () => {
   const { domain, spec } = makeDomain();
   const registry = processRegistry();
   const rootA = `coord-rootA-${Math.random().toString(36).slice(2)}`;
   const rootB = `coord-rootB-${Math.random().toString(36).slice(2)}`;
-  let flushes = 0;
-  const factory = () => ({
-    record: async () => true,
-    list: () => [],
-    approval: () => null,
-    degraded: () => false,
-    writeFailed: () => false,
-    reconfigure: () => {},
-    flush: async () => {
-      flushes += 1;
-    },
-  });
+  const { factory, opened, flushes } = barrierFactory(async () => flushOk());
   const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
   gen1.commit();
   const leaseA = domain.acquireTraceStore({ root: rootA, factory });
@@ -551,12 +657,16 @@ test('存储根变更：暂停新审批接管的启动；旧根租约排空并 f
   const request = domain.registerRequest({ requestId: 'r-old', generation: gen1.token });
   assert.notEqual(request, null);
 
-  // 换根请求到达：不静默把旧请求写到新根——继续服务原实例，并暂停新发放。
+  // 换根请求到达：不静默把旧请求写到新根——新调用者只得不可用替身（design B §3 L86：
+  // 旧根真写者只留给已持租约的排空路径），并暂停新发放。
   const moved = domain.acquireTraceStore({ root: rootB, factory });
   assert.equal(moved.ok, false);
   assert.equal(moved.reason, 'storage-root-changed');
-  assert.equal(moved.store, leaseA.store);
+  assert.notEqual(moved.store, leaseA.store, '换根新调用者不得拿到旧根真写者');
+  assert.equal(moved.store.conflict, true, '换根替身是不可用壳');
   assert.equal(domain.status().issuing, 'storage-root-changed', '根切换期间暂停新审批接管的启动');
+  assert.equal(domain.status().rootSwitchFault, undefined, '旧根排空中：尚无收尾故障');
+  assert.equal(opened.length, 1, '旧根完全释放前不打开新根写者');
   // 旧代退役（在飞租约仍在）、新代挂载交接：根切换暂停不被交接的恢复解除。
   gen1.retire();
   const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
@@ -566,20 +676,428 @@ test('存储根变更：暂停新审批接管的启动；旧根租约排空并 f
   assert.equal(held.ok, false, '暂停中新请求不启动');
   assert.equal(held.reason, 'storage-root-changed');
 
-  // 旧根请求由原守卫结算：租约排空 → flush 旧根 → 清登记、恢复发放。
+  // 旧根请求由原守卫结算：租约排空 → flush 旧根并核对屏障 → 注销旧根 → 以保存的换根申请
+  // 代为提交新根租约 → 恢复发放。恢复时域已持有新根：不存在「发放已开、域无存储根」的窗口。
   request.finish();
   await tick();
   await tick();
-  assert.equal(flushes, 1, '旧根完全释放前先安全 flush');
-  assert.equal(registry.byStorageRoot.has(rootA), false, '旧根登记在排空并 flush 后清除');
-  assert.equal(domain.status().storageRoot, undefined, 'traceEntry 已清——不残留旧根身份');
-  assert.equal(domain.status().issuing, 'open', '切换收尾后恢复发放');
+  assert.equal(flushes(), 1, '旧根完全释放前先安全 flush');
+  assert.equal(registry.byStorageRoot.has(rootA), false, '旧根登记在排空且屏障通过后清除');
+  assert.equal(domain.status().storageRoot, rootB, '恢复发放时域已持有新根（收尾以保存的申请代为提交）');
+  assert.equal(domain.status().rootSwitchFault, undefined);
+  assert.equal(domain.status().issuing, 'open', '新根租约提交后恢复发放');
+  assert.equal(opened.length, 2, '新根写者由收尾按保存在先的申请打开，不另起并写存储');
+  assert.equal(domain.status().storageLeases, 0, '代为提交只登记不发租约——租约留给新代申请认领');
 
-  // 旧根完全释放后才能取得新根租约。
+  // 旧根完全释放后新根的申请认领已提交的登记：同一实例、首个租约、回报 adopted。
   const leaseB = domain.acquireTraceStore({ root: rootB, factory });
   assert.equal(leaseB.ok, true, '排空后新根可取得租约');
-  assert.equal(leaseB.created, true);
+  assert.equal(leaseB.created, false, '实例已由收尾提交，不是本申请创建');
+  assert.equal(leaseB.adopted, true, '首个租约回报 adopted（申请方据此补发启动就绪复查）');
+  assert.equal(leaseB.store, opened[1]);
+  assert.equal(domain.status().storageLeases, 1);
+  const again = domain.acquireTraceStore({ root: rootB, factory });
+  assert.equal(again.adopted, undefined, '认领之后的申请是普通复用');
+  await domain.stop('disabled');
+  assert.equal(registry.byStorageRoot.has(rootB), false);
+});
+
+test('flush 故障屏障阻断根切换与发放：旧根有未持久化记录时不注销、保持暂停、故障码可见；换根申请重试仍受阻；切回原根恢复原根服务', async () => {
+  const { domain, spec } = makeDomain();
+  const registry = processRegistry();
+  const rootA = `coord-barrier-a-${Math.random().toString(36).slice(2)}`;
+  const rootB = `coord-barrier-b-${Math.random().toString(36).slice(2)}`;
+  const { factory, opened, flushes } = barrierFactory(async () => ({
+    ok: false,
+    reason: 'unpersisted-records',
+    unpersisted: 2,
+    sessions: 1,
+  }));
+  const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen1.commit();
+  const leaseA = domain.acquireTraceStore({ root: rootA, factory });
+  gen1.attachTraceLease(leaseA.lease);
+  const request = domain.registerRequest({ requestId: 'r-old', generation: gen1.token });
+  const moved = domain.acquireTraceStore({ root: rootB, factory });
+  assert.equal(moved.reason, 'storage-root-changed');
+  gen1.retire();
+  const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen2.commit();
+  // 旧根排空 → flush 屏障未过（旧根仍有只在内存的未持久化行）：不注销、不恢复发放。
+  request.finish();
+  await tick();
+  await tick();
+  assert.equal(flushes(), 1, '旧根排空后先 flush 并核对屏障');
+  assert.equal(registry.byStorageRoot.has(rootA), true, '屏障未过：旧根登记不注销（未持久化行随实例丢弃即丢失）');
+  assert.equal(domain.status().storageRoot, rootA, '域仍持有旧根');
+  assert.equal(domain.status().issuing, 'storage-root-changed', '屏障未过不恢复发放');
+  assert.equal(domain.status().rootSwitchFault, 'unpersisted-records', '故障码经状态可见');
+  assert.equal(opened.length, 1, '不另起并写存储');
+  assert.deepEqual(
+    await gen2.facade.run({ sessionId: 's2', callId: 'c2' }, async () => 'ran'),
+    { ok: false, reason: 'storage-root-changed' },
+    '发放保持暂停',
+  );
+  // 故障未消：新代的换根申请再次到达——旧根已无租约，由换根申请直接重试收尾；仍受阻。
+  const retried = domain.acquireTraceStore({ root: rootB, factory });
+  assert.equal(retried.reason, 'storage-root-changed');
+  await tick();
+  await tick();
+  assert.equal(flushes(), 2, '旧根无租约时由换根申请重试收尾（不再有释放事件）');
+  assert.equal(registry.byStorageRoot.has(rootA), true, '重试仍受阻：旧根登记保留');
+  assert.equal(domain.status().issuing, 'storage-root-changed');
+  assert.equal(domain.status().rootSwitchFault, 'unpersisted-records');
+  assert.equal(opened.length, 1, '重试受阻同样不打开新根写者');
+  // 配置切回原根：切换作废，原根（含其内存中的未持久化行）继续服务。
+  const back = domain.acquireTraceStore({ root: rootA, factory });
+  assert.equal(back.ok, true);
+  assert.equal(back.store, leaseA.store, '切回原根仍是原实例');
+  assert.equal(domain.status().issuing, 'open', '切回原根恢复正常发放');
+  assert.equal(domain.status().rootSwitchFault, undefined, '切换作废，故障码清除');
+  assert.equal((await gen2.facade.run({ sessionId: 's3', callId: 'c3' }, async () => 'ok')).value, 'ok');
+  await domain.stop('disabled');
+  assert.equal(registry.byStorageRoot.has(rootA), false);
+});
+
+test('flush 抛错与未给出屏障都按未持久化处置：不注销旧根、不恢复发放，故障码分别为 flush-rejected／flush-unconfirmed', async () => {
+  const cases = [
+    ['抛错', async () => { throw new Error('EIO: flush'); }, 'flush-rejected'],
+    ['未给出屏障', async () => undefined, 'flush-unconfirmed'],
+  ];
+  for (const [label, flush, fault] of cases) {
+    const { domain, spec } = makeDomain();
+    const registry = processRegistry();
+    const rootA = `coord-fault-a-${Math.random().toString(36).slice(2)}`;
+    const rootB = `coord-fault-b-${Math.random().toString(36).slice(2)}`;
+    const { factory, opened, flushes } = barrierFactory(flush);
+    const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+    gen1.commit();
+    const leaseA = domain.acquireTraceStore({ root: rootA, factory });
+    gen1.attachTraceLease(leaseA.lease);
+    const request = domain.registerRequest({ requestId: 'r-old', generation: gen1.token });
+    assert.equal(domain.acquireTraceStore({ root: rootB, factory }).reason, 'storage-root-changed');
+    gen1.retire();
+    request.finish();
+    await tick();
+    await tick();
+    assert.equal(flushes(), 1, `${label}：收尾已 flush 旧根`);
+    assert.equal(registry.byStorageRoot.has(rootA), true, `${label}：旧根登记不注销`);
+    assert.equal(domain.status().storageRoot, rootA, `${label}：域仍持有旧根`);
+    assert.equal(domain.status().issuing, 'storage-root-changed', `${label}：不恢复发放`);
+    assert.equal(domain.status().rootSwitchFault, fault, `${label}：故障码`);
+    assert.equal(opened.length, 1, `${label}：不打开新根写者`);
+    await domain.stop('disabled');
+  }
+});
+
+test('成功路径：恢复发放不早于新根租约提交——flush 落定前保持暂停；落定后注销旧根、代为提交新根、再恢复发放，排队项恰发放一次', async () => {
+  const { domain, spec } = makeDomain();
+  const registry = processRegistry();
+  const rootA = `coord-order-a-${Math.random().toString(36).slice(2)}`;
+  const rootB = `coord-order-b-${Math.random().toString(36).slice(2)}`;
+  const gate = deferred();
+  const { factory, opened, flushes } = barrierFactory(() => gate.promise.then(() => flushOk()));
+  const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen1.commit();
+  const leaseA = domain.acquireTraceStore({ root: rootA, factory });
+  gen1.attachTraceLease(leaseA.lease);
+  const request = domain.registerRequest({ requestId: 'r-old', generation: gen1.token });
+  // 占满唯一执行位；B 排队（许可待发）。
+  const hold = deferred();
+  const started = [];
+  const runA = gen1.facade.run(
+    { sessionId: 'a', callId: '1' },
+    () => {
+      started.push('a');
+      return hold.promise;
+    },
+  );
+  const runB = gen1.facade.run({ sessionId: 'b', callId: '2' }, async () => {
+    started.push('b');
+    return 'b';
+  });
+  await tick();
+  assert.deepEqual(started, ['a']);
+  gen1.retire();
+  const moved = domain.acquireTraceStore({ root: rootB, factory });
+  assert.equal(moved.reason, 'storage-root-changed');
+  hold.resolve('a');
+  await runA;
+  await tick();
+  assert.equal(gen1.facade.state().queued, 1, '暂停积压：B 排队等待');
+  const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
+  assert.equal(gen2.commit().ok, true);
+  assert.equal(domain.status().issuing, 'storage-root-changed');
+  // 旧根排空 → flush 在飞（尚未落定）：不注销、不提交、不恢复。
+  request.finish();
+  await tick();
+  await tick();
+  assert.equal(flushes(), 1, '收尾已发起 flush');
+  assert.equal(registry.byStorageRoot.has(rootA), true, 'flush 落定前旧根不注销');
+  assert.equal(domain.status().storageRoot, rootA, 'flush 落定前域仍持有旧根');
+  assert.equal(domain.status().issuing, 'storage-root-changed', 'flush 落定前不恢复发放');
+  assert.equal(opened.length, 1, '旧根注销前不打开新根写者');
+  assert.deepEqual(started, ['a'], '排队项不放行');
+  // 屏障通过：注销旧根 → 代为提交新根 → 恢复发放（同一同步段内完成，排队项恰发放一次）。
+  gate.resolve();
+  await tick();
+  await tick();
+  assert.equal(registry.byStorageRoot.has(rootA), false, '屏障通过后旧根注销');
+  assert.equal(domain.status().storageRoot, rootB, '新根租约已提交');
+  assert.equal(domain.status().issuing, 'open', '新根提交后恢复发放');
+  assert.equal(domain.status().rootSwitchFault, undefined);
+  assert.equal(opened.length, 2);
+  await tick();
+  assert.deepEqual(started, ['a', 'b'], '排队项恰发放一次（无第二次放行）');
+  assert.equal((await runB).value, 'b');
+  assert.equal(gen1.facade.state().queued, 0, '队列清空（无重复排队）');
+  await domain.stop('disabled');
+});
+
+test('旧根释放后新根提交失败（此刻被占用）：保持暂停、故障码 new-root-owner-conflict；占用解除后的存储申请提交成功即恢复发放', async () => {
+  const { domain, spec } = makeDomain();
+  const registry = processRegistry();
+  const rootA = `coord-occupied-a-${Math.random().toString(36).slice(2)}`;
+  const rootB = `coord-occupied-b-${Math.random().toString(36).slice(2)}`;
+  const { factory } = barrierFactory(async () => flushOk());
+  const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen1.commit();
+  const leaseA = domain.acquireTraceStore({ root: rootA, factory });
+  gen1.attachTraceLease(leaseA.lease);
+  const request = domain.registerRequest({ requestId: 'r-old', generation: gen1.token });
+  assert.equal(domain.acquireTraceStore({ root: rootB, factory }).reason, 'storage-root-changed');
+  gen1.retire();
+  const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen2.commit();
+  // 排空期间目标根被另一域占用（design §8.3：目标被占用则不完成切换，不另起并写存储）。
+  const other = createDomain({ registry, hostRoot: {}, serviceKey: {}, hasApprovalService: false });
+  assert.equal(other.acquireTraceStore({ root: rootB, factory }).ok, true);
+  request.finish();
+  await tick();
+  await tick();
+  assert.equal(registry.byStorageRoot.has(rootA), false, '旧根屏障通过、正常注销');
+  assert.equal(domain.status().storageRoot, undefined, '新根被占用：未提交');
+  assert.equal(domain.status().issuing, 'storage-root-changed', '新根未提交不恢复发放');
+  assert.equal(domain.status().rootSwitchFault, 'new-root-owner-conflict');
+  // 占用解除后新代的存储申请：提交成功即恢复发放。
+  await other.stop('disabled');
+  const leaseB = domain.acquireTraceStore({ root: rootB, factory });
+  assert.equal(leaseB.ok, true);
+  assert.equal(leaseB.created, true, '由本次申请创建（收尾未能提交）');
   assert.equal(domain.status().storageRoot, rootB);
+  assert.equal(domain.status().issuing, 'open');
+  assert.equal(domain.status().rootSwitchFault, undefined);
+  await domain.stop('disabled');
+});
+
+test('换根时旧根已无租约（最后一个租约在无切换时释放）：换根申请直接触发收尾，不等不存在的释放事件', async () => {
+  const { domain, spec } = makeDomain();
+  const registry = processRegistry();
+  const rootA = `coord-idle-a-${Math.random().toString(36).slice(2)}`;
+  const rootB = `coord-idle-b-${Math.random().toString(36).slice(2)}`;
+  const { factory, flushes } = barrierFactory(async () => flushOk());
+  const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen1.commit();
+  const leaseA = domain.acquireTraceStore({ root: rootA, factory });
+  gen1.attachTraceLease(leaseA.lease);
+  gen1.retire(); // 退役且无在飞请求：代次回收释放租约，此时无切换在案，登记以 0 租约保留。
+  assert.equal(domain.status().storageLeases, 0);
+  assert.equal(registry.byStorageRoot.has(rootA), true);
+  const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen2.commit();
+  const moved = domain.acquireTraceStore({ root: rootB, factory });
+  assert.equal(moved.reason, 'storage-root-changed');
+  await tick();
+  await tick();
+  assert.equal(flushes(), 1, '换根申请直接触发收尾');
+  assert.equal(registry.byStorageRoot.has(rootA), false);
+  assert.equal(domain.status().storageRoot, rootB);
+  assert.equal(domain.status().issuing, 'open');
+  await domain.stop('disabled');
+});
+
+test('根切换 ABA（A→B→A→C）：旧收尾 flush 迟到返回不得以过期屏障注销旧根、提交新根或恢复发放——按代次放弃后由本轮切换重新 flush 并按当前写入状态处置；故障消除后重试完成切换', async () => {
+  // 定向反例：旧收尾只核对登记与布尔标志。等待 flush 期间切回 A（切换作废）、发新租约并写入、
+  // 释放后再切到 C——登记仍是 A、标志又是切换中，旧实现把 A→B 那次 flush 的「通过」当作
+  // A→C 的屏障：注销 A（新写入未被任何屏障覆盖，随实例丢弃）、提交 C、恢复发放。
+  const { domain, spec } = makeDomain();
+  const registry = processRegistry();
+  const rootA = `coord-aba-a-${Math.random().toString(36).slice(2)}`;
+  const rootB = `coord-aba-b-${Math.random().toString(36).slice(2)}`;
+  const rootC = `coord-aba-c-${Math.random().toString(36).slice(2)}`;
+  // 第一次 flush（A→B 的收尾）先挂起不返回，放行时返回发起时刻的屏障（当时旧根尚无新写入）。
+  const gate = deferred();
+  let persisted = true;
+  const { factory, opened, flushes } = barrierFactory(async () => {
+    if (flushes() === 1) {
+      await gate.promise;
+      return flushOk();
+    }
+    return persisted ? flushOk() : { ok: false, reason: 'unpersisted-records', unpersisted: 1, sessions: 1 };
+  });
+  const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen1.commit();
+  const leaseA = domain.acquireTraceStore({ root: rootA, factory });
+  assert.equal(leaseA.ok, true);
+  gen1.attachTraceLease(leaseA.lease);
+  // A→B：切换开始；旧代退役、租约排空即发起收尾，flush 在飞。
+  assert.equal(domain.acquireTraceStore({ root: rootB, factory }).reason, 'storage-root-changed');
+  gen1.retire();
+  assert.equal(flushes(), 1, '旧根排空即发起收尾 flush（在飞）');
+  const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen2.commit();
+  // 切回 A：切换作废、发新租约；新代在 A 上写入（此后未持久化）后释放租约。
+  const back = domain.acquireTraceStore({ root: rootA, factory });
+  assert.equal(back.ok, true);
+  assert.equal(domain.status().issuing, 'open', '切回原根恢复正常发放');
+  persisted = false;
+  assert.equal(await back.store.record({ approvalId: 'late' }), true, '切回期间在旧根上发起新写入');
+  back.lease.release();
+  assert.equal(domain.status().storageLeases, 0);
+  // A→C：新一轮切换。旧根已无租约，换根申请试图发起收尾——被在飞的旧收尾挡回。
+  assert.equal(domain.acquireTraceStore({ root: rootC, factory }).reason, 'storage-root-changed');
+  assert.equal(flushes(), 1, '旧收尾仍在飞，新一轮尚无自己的 flush');
+  assert.equal(domain.status().issuing, 'storage-root-changed');
+  // 旧收尾迟到返回「通过」：不据此注销 A、提交 C、恢复发放；本轮切换重新 flush 取得当前屏障。
+  gate.resolve();
+  await tick();
+  await tick();
+  assert.equal(registry.byStorageRoot.has(rootA), true, '不注销旧根：新写入未被旧屏障覆盖');
+  assert.equal(domain.status().issuing, 'storage-root-changed', '不恢复发放');
+  assert.equal(flushes(), 2, '旧收尾放弃，本轮切换重新 flush');
+  assert.equal(domain.status().storageRoot, rootA, '域仍持有旧根');
+  assert.equal(domain.status().rootSwitchFault, 'unpersisted-records', '重新取得的屏障如实报告未持久化');
+  assert.equal(opened.length, 1, '不打开新根写者');
+  assert.deepEqual(
+    await gen2.facade.run({ sessionId: 's2', callId: 'c2' }, async () => 'ran'),
+    { ok: false, reason: 'storage-root-changed' },
+    '发放保持暂停',
+  );
+  // 故障消除（未持久化状态收敛）：同一换根申请重试，收尾完成切换。
+  persisted = true;
+  assert.equal(domain.acquireTraceStore({ root: rootC, factory }).reason, 'storage-root-changed');
+  await tick();
+  await tick();
+  assert.equal(flushes(), 3, '重试收尾重新 flush');
+  assert.equal(registry.byStorageRoot.has(rootA), false, '屏障通过：旧根注销');
+  assert.equal(registry.byStorageRoot.has(rootB), false, '提交的是当前目标根 C，不是已作废的 B');
+  assert.equal(registry.byStorageRoot.has(rootC), true);
+  assert.equal(domain.status().storageRoot, rootC, '新根租约已提交');
+  assert.equal(domain.status().issuing, 'open', '新根提交后恢复发放');
+  assert.equal(domain.status().rootSwitchFault, undefined);
+  assert.equal(opened.length, 2);
+  await domain.stop('disabled');
+  assert.equal(registry.byStorageRoot.has(rootC), false);
+});
+
+test('写入屏障前进即放弃收尾：flush 等待期间旧根实例上另有写入发起（租约、目标根与尝试代次都未变）——旧屏障不覆盖该写入，不据此注销；重新 flush 按当前写入状态处置', async () => {
+  const { domain, spec } = makeDomain();
+  const registry = processRegistry();
+  const rootA = `coord-barrier-ver-a-${Math.random().toString(36).slice(2)}`;
+  const rootB = `coord-barrier-ver-b-${Math.random().toString(36).slice(2)}`;
+  const gate = deferred();
+  let persisted = true;
+  const { factory, opened, flushes } = barrierFactory(async () => {
+    if (flushes() === 1) {
+      await gate.promise;
+      return flushOk();
+    }
+    return persisted ? flushOk() : { ok: false, reason: 'unpersisted-records', unpersisted: 1, sessions: 1 };
+  });
+  const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen1.commit();
+  const leaseA = domain.acquireTraceStore({ root: rootA, factory });
+  assert.equal(leaseA.ok, true);
+  gen1.attachTraceLease(leaseA.lease);
+  gen1.retire(); // 无切换时释放最后一个租约：登记以 0 租约保留。
+  assert.equal(domain.status().storageLeases, 0);
+  const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen2.commit();
+  assert.equal(domain.acquireTraceStore({ root: rootB, factory }).reason, 'storage-root-changed');
+  assert.equal(flushes(), 1, '换根申请直接发起收尾 flush（在飞）');
+  // 等待期间持有旧根缓存实例的调用方直接写入：不经租约发放，租约计数、目标根与代次都未变，
+  // 只有写入屏障版本前进。
+  persisted = false;
+  assert.equal(await leaseA.store.record({ approvalId: 'late' }), true);
+  assert.equal(domain.status().storageLeases, 0, '租约未变');
+  gate.resolve();
+  await tick();
+  await tick();
+  assert.equal(registry.byStorageRoot.has(rootA), true, '不凭过期屏障注销旧根');
+  assert.equal(domain.status().issuing, 'storage-root-changed', '不恢复发放');
+  assert.equal(flushes(), 2, '旧屏障不覆盖新写入：放弃并以新一次 flush 重新取屏障');
+  assert.equal(domain.status().storageRoot, rootA, '域仍持有旧根');
+  assert.equal(domain.status().rootSwitchFault, 'unpersisted-records', '重新取得的屏障如实报告');
+  assert.equal(opened.length, 1, '不打开新根写者');
+  await domain.stop('disabled');
+});
+
+test('代次不符放弃并可重试成功：flush 等待期间目标根由 B 改为 C——旧收尾按旧代次放弃（旧根此时并无新写入），本轮切换重新 flush 后提交 C、恢复发放', async () => {
+  const { domain, spec } = makeDomain();
+  const registry = processRegistry();
+  const rootA = `coord-retarget-a-${Math.random().toString(36).slice(2)}`;
+  const rootB = `coord-retarget-b-${Math.random().toString(36).slice(2)}`;
+  const rootC = `coord-retarget-c-${Math.random().toString(36).slice(2)}`;
+  const gate = deferred();
+  const { factory, opened, flushes } = barrierFactory(() => gate.promise.then(() => flushOk()));
+  const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen1.commit();
+  const leaseA = domain.acquireTraceStore({ root: rootA, factory });
+  gen1.attachTraceLease(leaseA.lease);
+  gen1.retire();
+  const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen2.commit();
+  assert.equal(domain.acquireTraceStore({ root: rootB, factory }).reason, 'storage-root-changed');
+  assert.equal(flushes(), 1, 'A→B 收尾 flush 在飞');
+  // 目标根改为 C＝新的切换尝试。旧根无租约，申请试图发起收尾——被在飞的旧收尾挡回。
+  assert.equal(domain.acquireTraceStore({ root: rootC, factory }).reason, 'storage-root-changed');
+  assert.equal(flushes(), 1);
+  gate.resolve();
+  await tick();
+  await tick();
+  assert.equal(flushes(), 2, '旧收尾按代次放弃，本轮切换重新 flush');
+  assert.equal(registry.byStorageRoot.has(rootA), false, '重新取得的屏障通过：旧根注销');
+  assert.equal(registry.byStorageRoot.has(rootB), false, '不提交已作废的目标根 B');
+  assert.equal(registry.byStorageRoot.has(rootC), true);
+  assert.equal(domain.status().storageRoot, rootC, '提交的是当前目标根 C');
+  assert.equal(domain.status().issuing, 'open', '新根提交后恢复发放');
+  assert.equal(domain.status().rootSwitchFault, undefined);
+  assert.equal(opened.length, 2);
+  await domain.stop('disabled');
+  assert.equal(registry.byStorageRoot.has(rootC), false);
+});
+
+test('正常切换：收尾 flush 在飞时同一目标根的重复换根申请不另起尝试——在飞收尾照常完成（不放弃、不多 flush），注销旧根、提交新根、恢复发放恰一次', async () => {
+  const { domain, spec } = makeDomain();
+  const registry = processRegistry();
+  const rootA = `coord-same-target-a-${Math.random().toString(36).slice(2)}`;
+  const rootB = `coord-same-target-b-${Math.random().toString(36).slice(2)}`;
+  const gate = deferred();
+  const { factory, opened, flushes } = barrierFactory(() => gate.promise.then(() => flushOk()));
+  const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen1.commit();
+  const leaseA = domain.acquireTraceStore({ root: rootA, factory });
+  gen1.attachTraceLease(leaseA.lease);
+  gen1.retire();
+  const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen2.commit();
+  assert.equal(domain.acquireTraceStore({ root: rootB, factory }).reason, 'storage-root-changed');
+  assert.equal(flushes(), 1, '收尾 flush 在飞');
+  assert.equal(domain.status().issuing, 'storage-root-changed');
+  // 同一目标根再次申请（如新代再次求取）：只更新保存的申请，不另起尝试。
+  assert.equal(domain.acquireTraceStore({ root: rootB, factory }).reason, 'storage-root-changed');
+  gate.resolve();
+  await tick();
+  await tick();
+  assert.equal(flushes(), 1, '同一目标根的重复申请不触发放弃与重新 flush');
+  assert.equal(registry.byStorageRoot.has(rootA), false, '旧根注销');
+  assert.equal(domain.status().storageRoot, rootB, '新根租约已提交');
+  assert.equal(domain.status().issuing, 'open', '恢复发放');
+  assert.equal(domain.status().rootSwitchFault, undefined);
+  assert.equal(opened.length, 2);
+  const leaseB = domain.acquireTraceStore({ root: rootB, factory });
+  assert.equal(leaseB.ok, true);
+  assert.equal(leaseB.adopted, true, '首个租约认领收尾提交的登记');
   await domain.stop('disabled');
   assert.equal(registry.byStorageRoot.has(rootB), false);
 });
@@ -673,6 +1191,7 @@ test('根切换全周期恰发放一次：同一排队项跨交接与 finalize �
     reconfigure: () => {},
     flush: async () => {
       flushes += 1;
+      return flushOk();
     },
   });
   const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
@@ -755,6 +1274,7 @@ test('根切换恢复点不放水（clearPredecessor 路径）：前任退净不
     reconfigure: () => {},
     flush: async () => {
       flushes += 1;
+      return flushOk();
     },
   });
   const genNew = newDomain.mount({ readConcurrency: spec, breaker: {} });
@@ -826,6 +1346,448 @@ test('负对照（无根切换恢复放水）：无根切换时交接恢复点�
   assert.equal((await runB).value, 'b');
 });
 
+// —— 根切换恢复点核对现役所有者（design §8.3／§5.1.1）：根切换置换过的暂停仍成立时不恢复发放 ——
+// 下列用例共同的反例形态：根切换以 setPause 把退役等待后继、交接未确认或前任未退净的
+// 'plugin-unavailable' 置换成 'storage-root-changed'，两个恢复点只按原因字符串判定「暂停只因
+// 根切换」即 resume——域没有现役所有者或前任仍在运行却恢复发放。此前用例都先 commit 后继再
+// 到恢复点，退役暂停已被交接解除，没有覆盖这一形态。
+
+test('根切换恢复点核对现役所有者｜切回原根：旧代退役且无后继时切回原根——切换作废、故障码清除，但退役暂停归位 plugin-unavailable，不恢复发放；后继 commit 后才恢复', async () => {
+  const { domain, spec } = makeDomain();
+  const registry = processRegistry();
+  const rootA = `coord-owner-back-a-${Math.random().toString(36).slice(2)}`;
+  const rootB = `coord-owner-back-b-${Math.random().toString(36).slice(2)}`;
+  const { factory, opened, flushes } = barrierFactory(async () => flushOk());
+  const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen1.commit();
+  const leaseA = domain.acquireTraceStore({ root: rootA, factory });
+  assert.equal(leaseA.ok, true);
+  gen1.attachTraceLease(leaseA.lease);
+  // 旧根上留一个在飞请求：租约不排空，收尾不会抢在切回原根之前完成。
+  const request = domain.registerRequest({ requestId: 'r-old', generation: gen1.token });
+  assert.notEqual(request, null);
+  // 占满唯一执行位，第二个请求入队：恢复发放即被放行。
+  const hold = deferred();
+  const started = [];
+  const runA = gen1.facade.run(
+    { sessionId: 'a', callId: '1' },
+    () => {
+      started.push('a');
+      return hold.promise;
+    },
+  );
+  const runB = gen1.facade.run({ sessionId: 'b', callId: '2' }, async () => {
+    started.push('b');
+    return 'b';
+  });
+  await tick();
+  assert.deepEqual(started, ['a']);
+  // 旧代退役（无后继）后换根申请到达：原因被置换为 storage-root-changed。
+  gen1.retire();
+  assert.equal(domain.status().paused, 'plugin-unavailable');
+  assert.equal(domain.acquireTraceStore({ root: rootB, factory }).reason, 'storage-root-changed');
+  assert.equal(flushes(), 0, '旧根租约未排空：不发起收尾');
+  assert.equal(domain.status().paused, 'storage-root-changed');
+  hold.resolve('a');
+  await runA;
+  await tick();
+  assert.equal(gen1.facade.state().queued, 1, '暂停积压：B 排队等待');
+  // 切回原根：切换作废、原根继续服务——退役暂停仍成立，不恢复发放。
+  const back = domain.acquireTraceStore({ root: rootA, factory });
+  assert.equal(back.ok, true);
+  assert.equal(back.store, leaseA.store, '切回原根仍是原实例');
+  assert.equal(flushes(), 0, '切回原根不 flush、不注销仍服务的原根');
+  assert.equal(domain.status().paused, 'plugin-unavailable', '切回原根后暂停原因是退役等待后继，不是根切换');
+  assert.equal(domain.status().issuing, 'plugin-unavailable', '无现役所有者：不恢复发放');
+  assert.equal(domain.status().state, 'rebuilding');
+  assert.deepEqual(domain.status().owner, { token: gen1.token, retired: true });
+  assert.equal(domain.status().rootSwitchFault, undefined, '切换作废，故障码清除');
+  await tick();
+  assert.deepEqual(started, ['a'], '排队项不放行');
+  assert.equal(
+    await Promise.race([runB.then(() => 'settled'), tick().then(() => 'waiting')]),
+    'waiting',
+    'runB 仍等待',
+  );
+  assert.equal(opened.length, 1, '切回原根不打开新写者');
+  // 后继交接：恢复点 resume（此时无根切换）——排队项放行。
+  const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
+  assert.equal(gen2.commit().ok, true);
+  assert.equal(domain.status().issuing, 'open', '后继交接后恢复发放');
+  await tick();
+  assert.deepEqual(started, ['a', 'b']);
+  assert.equal((await runB).value, 'b');
+  request.finish();
+  await domain.stop('disabled');
+  assert.equal(registry.byStorageRoot.has(rootA), false);
+});
+
+test('根切换恢复点核对现役所有者｜新根提交：旧代退役且无后继时收尾提交新根成功——旧根安全注销、新根已登记，但仍不恢复发放（暂停归位 plugin-unavailable）；后继 commit 后才恢复', async () => {
+  const { domain, spec } = makeDomain();
+  const registry = processRegistry();
+  const rootA = `coord-owner-commit-a-${Math.random().toString(36).slice(2)}`;
+  const rootB = `coord-owner-commit-b-${Math.random().toString(36).slice(2)}`;
+  const gate = deferred();
+  const { factory, opened, flushes } = barrierFactory(() => gate.promise.then(() => flushOk()));
+  const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen1.commit();
+  const leaseA = domain.acquireTraceStore({ root: rootA, factory });
+  assert.equal(leaseA.ok, true);
+  gen1.attachTraceLease(leaseA.lease);
+  const request = domain.registerRequest({ requestId: 'r-old', generation: gen1.token });
+  assert.equal(domain.acquireTraceStore({ root: rootB, factory }).reason, 'storage-root-changed');
+  gen1.retire(); // 无后继：所有者退役，状态停在 rebuilding。
+  request.finish();
+  await tick();
+  await tick();
+  assert.equal(flushes(), 1, '旧根排空即发起收尾 flush（在飞）');
+  assert.equal(domain.status().issuing, 'storage-root-changed');
+  gate.resolve();
+  await tick();
+  await tick();
+  // 屏障通过：旧根注销、新根提交成功——但无现役所有者，不恢复发放。
+  assert.equal(registry.byStorageRoot.has(rootA), false, '旧根安全注销');
+  assert.equal(domain.status().storageRoot, rootB, '新根租约已提交（收尾代为提交）');
+  assert.equal(domain.status().rootSwitchFault, undefined, '提交成功：无故障码');
+  assert.equal(opened.length, 2);
+  assert.equal(domain.status().paused, 'plugin-unavailable', '暂停原因是退役等待后继，不是根切换');
+  assert.equal(domain.status().issuing, 'plugin-unavailable', '无现役所有者：新根提交后不恢复发放');
+  assert.equal(domain.status().state, 'rebuilding');
+  // 新代挂载未交接：仍暂停且按 plugin-unavailable 可重试；交接后恢复。
+  const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
+  assert.deepEqual(
+    await gen2.facade.run({ sessionId: 's2', callId: 'c2' }, async () => 'ran'),
+    { ok: false, reason: 'plugin-unavailable' },
+    '交接前新请求按 plugin-unavailable 可重试',
+  );
+  assert.equal(gen2.commit().ok, true);
+  assert.equal(domain.status().issuing, 'open', '后继交接后恢复发放');
+  assert.equal((await gen2.facade.run({ sessionId: 's3', callId: 'c3' }, async () => 'ok')).value, 'ok');
+  const leaseB = domain.acquireTraceStore({ root: rootB, factory });
+  assert.equal(leaseB.ok, true);
+  assert.equal(leaseB.adopted, true, '后继认领收尾提交的登记');
+  await domain.stop('disabled');
+  assert.equal(registry.byStorageRoot.has(rootB), false);
+});
+
+test('正对照｜根切换恢复点核对现役所有者：收尾 flush 等待期间后继已 commit（现役、无前任）——新根提交成功且无其他暂停即恢复发放', async () => {
+  const { domain, spec } = makeDomain();
+  const registry = processRegistry();
+  const rootA = `coord-owner-ok-a-${Math.random().toString(36).slice(2)}`;
+  const rootB = `coord-owner-ok-b-${Math.random().toString(36).slice(2)}`;
+  const gate = deferred();
+  const { factory, opened, flushes } = barrierFactory(() => gate.promise.then(() => flushOk()));
+  const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen1.commit();
+  const leaseA = domain.acquireTraceStore({ root: rootA, factory });
+  assert.equal(leaseA.ok, true);
+  gen1.attachTraceLease(leaseA.lease);
+  const request = domain.registerRequest({ requestId: 'r-old', generation: gen1.token });
+  assert.equal(domain.acquireTraceStore({ root: rootB, factory }).reason, 'storage-root-changed');
+  gen1.retire();
+  request.finish();
+  await tick();
+  await tick();
+  assert.equal(flushes(), 1, '收尾 flush 在飞');
+  // 收尾 flush 在飞时后继交接：退役暂停由交接解除，根切换暂停保持。
+  const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
+  assert.equal(gen2.commit().ok, true);
+  assert.equal(domain.status().paused, 'storage-root-changed', '交接恢复点不放水');
+  gate.resolve();
+  await tick();
+  await tick();
+  assert.equal(registry.byStorageRoot.has(rootA), false, '旧根安全注销');
+  assert.equal(domain.status().storageRoot, rootB, '新根租约已提交');
+  assert.equal(domain.status().rootSwitchFault, undefined);
+  assert.equal(opened.length, 2);
+  assert.equal(domain.status().issuing, 'open', '现役所有者＋新根提交＋无其他暂停：恢复发放');
+  assert.equal((await gen2.facade.run({ sessionId: 's3', callId: 'c3' }, async () => 'ok')).value, 'ok');
+  await domain.stop('disabled');
+});
+
+test('根切换恢复点核对现役所有者｜并发接管与尝试代次：A→B 收尾 flush 在飞期间后继接管又退役、目标改为 C——旧收尾按代次放弃不恢复；新收尾提交 C 后无现役所有者仍不恢复（归位 plugin-unavailable）；再后继 commit 才恢复', async () => {
+  const { domain, spec } = makeDomain();
+  const registry = processRegistry();
+  const rootA = `coord-owner-aba-a-${Math.random().toString(36).slice(2)}`;
+  const rootB = `coord-owner-aba-b-${Math.random().toString(36).slice(2)}`;
+  const rootC = `coord-owner-aba-c-${Math.random().toString(36).slice(2)}`;
+  const gate1 = deferred();
+  const gate2 = deferred();
+  const { factory, opened, flushes } = barrierFactory(async () => {
+    if (flushes() === 1) await gate1.promise;
+    if (flushes() === 2) await gate2.promise;
+    return flushOk();
+  });
+  const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen1.commit();
+  const leaseA = domain.acquireTraceStore({ root: rootA, factory });
+  assert.equal(leaseA.ok, true);
+  gen1.attachTraceLease(leaseA.lease);
+  const request = domain.registerRequest({ requestId: 'r-old', generation: gen1.token });
+  assert.equal(domain.acquireTraceStore({ root: rootB, factory }).reason, 'storage-root-changed');
+  gen1.retire();
+  request.finish();
+  await tick();
+  await tick();
+  assert.equal(flushes(), 1, 'A→B 收尾 flush 在飞');
+  // 后继接管后又退役（第二次重建失败）：重新没有现役所有者。
+  const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
+  assert.equal(gen2.commit().ok, true);
+  assert.equal(domain.status().issuing, 'storage-root-changed', '接管期间根切换暂停保持');
+  gen2.retire();
+  assert.deepEqual(domain.status().owner, { token: gen2.token, retired: true });
+  // 目标改为 C＝新的切换尝试；旧根无租约，申请试图发起收尾——被在飞的旧收尾挡回。
+  assert.equal(domain.acquireTraceStore({ root: rootC, factory }).reason, 'storage-root-changed');
+  assert.equal(flushes(), 1, '旧收尾仍在飞，本轮切换尚无自己的 flush');
+  assert.equal(domain.status().paused, 'storage-root-changed');
+  // 旧收尾迟到返回：尝试代次不符——不注销、不提交、不恢复；本轮切换重新 flush。
+  gate1.resolve();
+  await tick();
+  await tick();
+  assert.equal(flushes(), 2, '旧收尾按代次放弃，本轮切换重新 flush（在飞）');
+  assert.equal(registry.byStorageRoot.has(rootA), true, '旧收尾不注销旧根');
+  assert.equal(domain.status().storageRoot, rootA, '域仍持有旧根');
+  assert.equal(domain.status().issuing, 'storage-root-changed', '旧收尾不恢复发放');
+  // 新收尾：屏障通过 → 注销旧根 → 提交 C 成功——无现役所有者，不恢复发放。
+  gate2.resolve();
+  await tick();
+  await tick();
+  assert.equal(registry.byStorageRoot.has(rootA), false, '屏障通过：旧根注销');
+  assert.equal(registry.byStorageRoot.has(rootB), false, '不提交已作废的目标根 B');
+  assert.equal(registry.byStorageRoot.has(rootC), true);
+  assert.equal(domain.status().storageRoot, rootC, '提交的是当前目标根 C');
+  assert.equal(domain.status().rootSwitchFault, undefined);
+  assert.equal(opened.length, 2);
+  assert.equal(domain.status().paused, 'plugin-unavailable', '暂停原因是退役等待后继，不是根切换');
+  assert.equal(domain.status().issuing, 'plugin-unavailable', '无现役所有者：新根提交后不恢复发放');
+  const gen3 = domain.mount({ readConcurrency: spec, breaker: {} });
+  assert.deepEqual(
+    await gen3.facade.run({ sessionId: 's3', callId: 'c3' }, async () => 'ran'),
+    { ok: false, reason: 'plugin-unavailable' },
+    '交接前新请求不放行',
+  );
+  assert.equal(gen3.commit().ok, true);
+  assert.equal(domain.status().issuing, 'open', '再后继交接后恢复发放');
+  const leaseC = domain.acquireTraceStore({ root: rootC, factory });
+  assert.equal(leaseC.ok, true);
+  assert.equal(leaseC.adopted, true, '后继认领收尾提交的登记 C');
+  await domain.stop('disabled');
+  assert.equal(registry.byStorageRoot.has(rootC), false);
+});
+
+test('根切换恢复点核对前任｜其他实例接管：前任域未退净时收尾提交新根成功——不恢复发放（前任暂停归位 plugin-unavailable，新域不得绕过仍在运行的前任）；前任退净 clearPredecessor 后才恢复', async () => {
+  const registry = processRegistry();
+  const host = {};
+  const oldDomain = acquireDomain(host, {});
+  const genOld = oldDomain.mount({ readConcurrency: () => ({ max: 1 }), breaker: {} });
+  genOld.commit();
+  // 前任挂一个未落定请求：真实停止收尾保持进行中，新域的 predecessor 存活。
+  const oldRequest = oldDomain.registerRequest({ requestId: 'r-pre' });
+  assert.notEqual(oldRequest, null);
+  const newDomain = acquireDomain(host, {});
+  assert.notEqual(newDomain, oldDomain);
+  const capacity = { max: 1, perSession: 1, queueMax: 4, queueTimeoutMs: 1000 };
+  const spec = () => ({ ...capacity });
+  const rootA = `coord-owner-pre-a-${Math.random().toString(36).slice(2)}`;
+  const rootB = `coord-owner-pre-b-${Math.random().toString(36).slice(2)}`;
+  let flushes = 0;
+  const factory = () => ({
+    record: async () => true,
+    list: () => [],
+    approval: () => null,
+    degraded: () => false,
+    writeFailed: () => false,
+    reconfigure: () => {},
+    flush: async () => {
+      flushes += 1;
+      return flushOk();
+    },
+  });
+  const genNew = newDomain.mount({ readConcurrency: spec, breaker: {} });
+  assert.equal(genNew.commit().ok, true);
+  assert.equal(newDomain.status().state, 'rebuilding', '前任未退净：交接等待');
+  const leaseA = newDomain.acquireTraceStore({ root: rootA, factory });
+  assert.equal(leaseA.ok, true);
+  assert.equal(newDomain.acquireTraceStore({ root: rootB, factory }).reason, 'storage-root-changed');
+  assert.equal(newDomain.status().paused, 'storage-root-changed', '重叠案原因归一化');
+  // 旧根租约排空（前任仍在运行）：收尾提交新根成功——前任暂停仍成立，不恢复发放。
+  leaseA.lease.release();
+  await tick();
+  await tick();
+  assert.equal(flushes, 1, '旧根完全释放前先安全 flush');
+  assert.equal(registry.byStorageRoot.has(rootA), false, '旧根安全注销');
+  assert.equal(newDomain.status().storageRoot, rootB, '新根租约已提交');
+  assert.equal(newDomain.status().rootSwitchFault, undefined);
+  assert.equal(newDomain.status().paused, 'plugin-unavailable', '暂停原因是前任未退净，不是根切换');
+  assert.equal(newDomain.status().issuing, 'plugin-unavailable', '前任未退净：新根提交后不恢复发放');
+  assert.equal(newDomain.status().state, 'rebuilding');
+  assert.deepEqual(await genNew.facade.run({ sessionId: 'x', callId: '9' }, async () => 'x'), {
+    ok: false,
+    reason: 'plugin-unavailable',
+  });
+  // 前任退净：clearPredecessor 恢复点 resume（此时无根切换）。
+  oldRequest.finish();
+  await oldDomain.stopPromise();
+  await tick();
+  assert.equal(newDomain.status().issuing, 'open', '前任退净后恢复发放');
+  assert.equal((await genNew.facade.run({ sessionId: 'y', callId: '10' }, async () => 'ok')).value, 'ok');
+  await newDomain.stop('disabled');
+  assert.equal(registry.byStorageRoot.has(rootB), false);
+});
+
+test('根切换恢复点核对现役所有者｜新根提交失败：旧代退役且无后继、新根被占用——故障码 new-root-owner-conflict 且不恢复；占用解除后直接申请提交成功仍不恢复（归位 plugin-unavailable）；后继 commit 才恢复', async () => {
+  const { domain, spec } = makeDomain();
+  const registry = processRegistry();
+  const rootA = `coord-owner-busy-a-${Math.random().toString(36).slice(2)}`;
+  const rootB = `coord-owner-busy-b-${Math.random().toString(36).slice(2)}`;
+  const { factory, opened } = barrierFactory(async () => flushOk());
+  const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen1.commit();
+  const leaseA = domain.acquireTraceStore({ root: rootA, factory });
+  assert.equal(leaseA.ok, true);
+  gen1.attachTraceLease(leaseA.lease);
+  const request = domain.registerRequest({ requestId: 'r-old', generation: gen1.token });
+  assert.equal(domain.acquireTraceStore({ root: rootB, factory }).reason, 'storage-root-changed');
+  gen1.retire(); // 无后继。
+  // 排空期间目标根被另一域占用（design §8.3：目标被占用则不完成切换，不另起并写存储）。
+  const other = createDomain({ registry, hostRoot: {}, serviceKey: {}, hasApprovalService: false });
+  assert.equal(other.acquireTraceStore({ root: rootB, factory }).ok, true);
+  request.finish();
+  await tick();
+  await tick();
+  assert.equal(registry.byStorageRoot.has(rootA), false, '旧根屏障通过、正常注销');
+  assert.equal(domain.status().storageRoot, undefined, '新根被占用：未提交');
+  assert.equal(domain.status().issuing, 'storage-root-changed', '新根未提交不恢复发放');
+  assert.equal(domain.status().rootSwitchFault, 'new-root-owner-conflict');
+  assert.equal(opened.length, 2, '只有旧根与占用域的新根两个写者，本域不开第二个');
+  // 占用解除后直接申请：提交成功、切换终结——但无现役所有者，仍不恢复发放。
+  await other.stop('disabled');
+  const leaseB = domain.acquireTraceStore({ root: rootB, factory });
+  assert.equal(leaseB.ok, true);
+  assert.equal(leaseB.created, true, '由本次申请创建（收尾未能提交）');
+  assert.equal(opened.length, 3, '占用解除后本域才打开新根写者');
+  assert.equal(domain.status().storageRoot, rootB);
+  assert.equal(domain.status().rootSwitchFault, undefined, '提交成功：故障码清除');
+  assert.equal(domain.status().paused, 'plugin-unavailable', '暂停原因是退役等待后继，不是根切换');
+  assert.equal(domain.status().issuing, 'plugin-unavailable', '无现役所有者：提交成功也不恢复发放');
+  const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
+  assert.equal(gen2.commit().ok, true);
+  assert.equal(domain.status().issuing, 'open', '后继交接后恢复发放');
+  await domain.stop('disabled');
+  assert.equal(registry.byStorageRoot.has(rootB), false);
+});
+
+test('根切换恢复点核对交接状态｜挂载后未交接即退役（交接未确认）：收尾提交新根成功——仍不恢复发放（暂停归位 plugin-unavailable、状态停在 unconfirmed）；后继 commit 才恢复', async () => {
+  const { domain, spec } = makeDomain();
+  const registry = processRegistry();
+  const rootA = `coord-owner-unconfirmed-a-${Math.random().toString(36).slice(2)}`;
+  const rootB = `coord-owner-unconfirmed-b-${Math.random().toString(36).slice(2)}`;
+  const { factory, opened, flushes } = barrierFactory(async () => flushOk());
+  const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+  const leaseA = domain.acquireTraceStore({ root: rootA, factory });
+  assert.equal(leaseA.ok, true);
+  gen1.attachTraceLease(leaseA.lease);
+  // 挂载后未交接即退役：交接未确认——暂停、状态明确不可用；代次回收释放租约（无切换，登记保留）。
+  gen1.retire();
+  assert.equal(domain.status().paused, 'plugin-unavailable');
+  assert.equal(domain.status().state, 'unconfirmed');
+  assert.equal(domain.status().owner, null);
+  assert.equal(domain.status().storageLeases, 0);
+  // 换根申请：旧根已无租约，直接发起收尾。
+  assert.equal(domain.acquireTraceStore({ root: rootB, factory }).reason, 'storage-root-changed');
+  assert.equal(domain.status().paused, 'storage-root-changed');
+  await tick();
+  await tick();
+  assert.equal(flushes(), 1, '换根申请直接发起收尾 flush');
+  assert.equal(registry.byStorageRoot.has(rootA), false, '旧根安全注销');
+  assert.equal(domain.status().storageRoot, rootB, '新根租约已提交');
+  assert.equal(domain.status().rootSwitchFault, undefined);
+  assert.equal(opened.length, 2);
+  assert.equal(domain.status().paused, 'plugin-unavailable', '暂停原因是交接未确认，不是根切换');
+  assert.equal(domain.status().issuing, 'plugin-unavailable', '交接未确认：新根提交后不恢复发放');
+  assert.equal(domain.status().state, 'unconfirmed');
+  const gen2 = domain.mount({ readConcurrency: spec, breaker: {} });
+  assert.deepEqual(
+    await gen2.facade.run({ sessionId: 's2', callId: 'c2' }, async () => 'ran'),
+    { ok: false, reason: 'plugin-unavailable' },
+    '交接前新请求按 plugin-unavailable 可重试',
+  );
+  assert.equal(gen2.commit().ok, true);
+  assert.equal(domain.status().issuing, 'open', '后继交接后恢复发放');
+  const leaseB = domain.acquireTraceStore({ root: rootB, factory });
+  assert.equal(leaseB.ok, true);
+  assert.equal(leaseB.adopted, true, '后继认领收尾提交的登记');
+  await domain.stop('disabled');
+  assert.equal(registry.byStorageRoot.has(rootB), false);
+});
+
+test('恢复点核对现役所有者｜前任退净（无根切换）：新代在前任退净前已退役（等待后继）——clearPredecessor 只解除前任原因，暂停归位 plugin-unavailable、状态停在 rebuilding；后继 commit 才恢复', async () => {
+  // 与换根收尾同一反例形态的兄弟路径：恢复点只核自己那一个原因（前任已退净）就 resume——
+  // 等待期间所有者已退役、域没有现役所有者，发放却被恢复。
+  const host = {};
+  const oldDomain = acquireDomain(host, {});
+  const genOld = oldDomain.mount({ readConcurrency: () => ({ max: 1 }), breaker: {} });
+  genOld.commit();
+  const oldRequest = oldDomain.registerRequest({ requestId: 'r-pre' });
+  assert.notEqual(oldRequest, null);
+  const newDomain = acquireDomain(host, {});
+  assert.notEqual(newDomain, oldDomain);
+  const spec = () => ({ max: 1, perSession: 1, queueMax: 4, queueTimeoutMs: 1000 });
+  const genNew = newDomain.mount({ readConcurrency: spec, breaker: {} });
+  assert.equal(genNew.commit().ok, true);
+  assert.equal(newDomain.status().state, 'rebuilding', '前任未退净：交接等待');
+  // 前任退净前新代退役（第二次重建失败）：所有者退役等待后继。
+  genNew.retire();
+  assert.deepEqual(newDomain.status().owner, { token: genNew.token, retired: true });
+  // 前任退净：恢复点只解除「前任未退净」——所有者已退役，不恢复发放。
+  oldRequest.finish();
+  await oldDomain.stopPromise();
+  await tick();
+  assert.equal(newDomain.status().paused, 'plugin-unavailable', '暂停归位为退役等待后继');
+  assert.equal(newDomain.status().issuing, 'plugin-unavailable', '无现役所有者：前任退净不恢复发放');
+  assert.equal(newDomain.status().state, 'rebuilding', '状态不回到 active');
+  const gen3 = newDomain.mount({ readConcurrency: spec, breaker: {} });
+  assert.deepEqual(
+    await gen3.facade.run({ sessionId: 'x', callId: '9' }, async () => 'x'),
+    { ok: false, reason: 'plugin-unavailable' },
+    '交接前新请求不放行',
+  );
+  assert.equal(gen3.commit().ok, true);
+  assert.equal(newDomain.status().issuing, 'open', '后继交接后恢复发放');
+  assert.equal(newDomain.status().state, 'active');
+  assert.equal((await gen3.facade.run({ sessionId: 'y', callId: '10' }, async () => 'ok')).value, 'ok');
+  await newDomain.stop('disabled');
+});
+
+test('真实停止的负屏障不忽略：最终持久化屏障未通过／抛错／未给出——停止收尾照常完成，故障码经 status().stopFault 可见；屏障通过为 undefined', async () => {
+  // design §8.3「任一步失败保留可见失败及原始状态」：此前停止收尾直接丢弃 flush 结果——
+  // 仍在内存的未持久化行随实例丢弃却无任何可见痕迹。
+  const cases = [
+    ['未通过（仍有未持久化行）', async () => ({ ok: false, reason: 'unpersisted-records', unpersisted: 2, sessions: 1 }), 'unpersisted-records'],
+    ['抛错', async () => { throw new Error('EIO: flush'); }, 'flush-rejected'],
+    ['未给出屏障', async () => undefined, 'flush-unconfirmed'],
+    ['通过（对照）', async () => flushOk(), undefined],
+  ];
+  for (const [label, flush, fault] of cases) {
+    const { domain, spec } = makeDomain();
+    const registry = processRegistry();
+    const root = `coord-stop-fault-${Math.random().toString(36).slice(2)}`;
+    const { factory, flushes } = barrierFactory(flush);
+    const gen1 = domain.mount({ readConcurrency: spec, breaker: {} });
+    gen1.commit();
+    const leaseA = domain.acquireTraceStore({ root, factory });
+    assert.equal(leaseA.ok, true);
+    gen1.attachTraceLease(leaseA.lease);
+    assert.equal(domain.status().stopFault, undefined, `${label}：停止前无故障码`);
+    await domain.stop('disabled');
+    assert.equal(flushes(), 1, `${label}：停止收尾执行最终屏障`);
+    assert.equal(domain.status().state, 'stopped', `${label}：停止收尾照常完成`);
+    assert.equal(domain.status().issuing, 'stopped', `${label}：停止后不发放`);
+    assert.equal(domain.status().stopFault, fault, `${label}：屏障结果经状态可见`);
+    assert.equal(registry.byStorageRoot.has(root), false, `${label}：注册表清理照常`);
+  }
+});
+
 // —— design §8.3 实体根登记：根唯一性按实际目录身份判定，同目录别名不开第二写者 ——
 
 /** 构造跨用例共享的替身存储工厂（计数 factory 调用即「开了几个写者」）。 */
@@ -840,7 +1802,7 @@ function countingFactory() {
       degraded: () => false,
       writeFailed: () => false,
       reconfigure: () => {},
-      flush: async () => {},
+      flush: async () => flushOk(),
     };
   };
   return { factory, calls: () => created };
@@ -1201,5 +2163,38 @@ test('退役代次的回收时机：在飞请求未落定不回收；落定后�
   assert.equal(domain.status().owner.token, gen1.token, '「当前代」身份判据由 owner 记录保留');
   assert.equal(domain.status().owner.retired, true);
   assert.equal(domain.successorCommitted(gen1.token), false, 'owner 仍指本代：回收后仍无后继');
+  await domain.stop('disabled');
+});
+
+test('【发送确认暂停恢复】运行面探针换入：setEvidenceRuntime 接受函数形暂停槽界（盲审固定：类型错配曾使界静默失效）；未挂载 fail-closed', async () => {
+  const { domain, spec } = makeDomain();
+  const gen = domain.mount({ readConcurrency: spec, breaker: {} });
+  gen.commit();
+  const channel = gen.evidenceChannel;
+  const destination = { provider: 'p', model: 'm', recipientLabel: 'l', identityEpoch: 'epoch-1' };
+  assert.equal(channel.registerApproval({
+    approvalId: 'ev-1', sessionId: 's1', subscriptionId: 'watch-1',
+    destination, deadlineAt: 1e15, isLive: () => true,
+  }).ok, true);
+  const row = channel.registerCandidate('ev-1', {
+    approvalId: 'ev-1', kind: 'local', locator: 'local:o1', objectId: 'o1', version: 'v1',
+    range: { start: 0, end: 8 }, reason: 'redaction-failed', check: 'authorization', canSupply: true,
+  });
+  assert.equal(row.ok, true);
+  // 未挂载运行面：无活流（watcherLiveOf 缺省恒 false）不发布——fail-closed。
+  assert.equal(channel.publish('ev-1', { answerer: 'owner', candidateIds: [row.candidateId] }).code, 'no-live-subscription');
+  // 函数形运行面（index 生产形态：槽界经闭包读当前并发配置）：活流＋槽界同时换入。
+  gen.setEvidenceRuntime({ watcherLiveOf: () => true, humanAnsweredOf: () => false, pauseCapacityOf: () => 7 });
+  channel.state({ subscriptionId: 'watch-1', sessionId: 's1' });
+  const card = channel.publish('ev-1', { answerer: 'owner', candidateIds: [row.candidateId] });
+  assert.equal(card.ok, true, '函数形槽界生效（读取器返回有限数即可签发）');
+  // 运行面槽界不可读（探针返回非有限数）：按满界拒绝——不发布等待型挑战。
+  gen.setEvidenceRuntime({ watcherLiveOf: () => true, humanAnsweredOf: () => false, pauseCapacityOf: () => undefined });
+  const row2 = channel.registerCandidate('ev-1', {
+    approvalId: 'ev-1', kind: 'local', locator: 'local:o2', objectId: 'o2', version: 'v1',
+    range: { start: 0, end: 8 }, reason: 'redaction-failed', check: 'authorization', canSupply: true,
+  });
+  assert.equal(row2.ok, true);
+  assert.equal(channel.publish('ev-1', { answerer: 'owner', candidateIds: [row2.candidateId] }).code, 'pause-capacity-full');
   await domain.stop('disabled');
 });

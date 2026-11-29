@@ -82,7 +82,8 @@ test('反例：v3 退役的插件源包装被同一校验器拒绝（证明校�
 test('静态守卫：lib/*.js 不得重新出现 v3 退役源字面量（覆盖全部构造点，含审查对话）', () => {
   const libDir = join(import.meta.dirname, '..', 'lib');
   const files = readdirSync(libDir).filter((name) => name.endsWith('.js'));
-  assert.ok(files.includes('source.js') && files.includes('index.js') && files.includes('reviewer.js'), 'lib 文件清单异常，静态守卫可能漏扫');
+  // 旧 reviewer.js 已随退役模块删除；现存注入源构造点为 source.js 与 index.js。
+  assert.ok(files.includes('source.js') && files.includes('index.js'), 'lib 文件清单异常，静态守卫可能漏扫');
   for (const name of files) {
     const text = readFileSync(join(libDir, name), 'utf8');
     assert.doesNotMatch(text, /kind:\s*['"]plugin['"]\s*[,}]/u, `${name} 重新引入了 v3 退役的源形状`);
