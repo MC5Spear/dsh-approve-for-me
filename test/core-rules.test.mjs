@@ -10,6 +10,7 @@ import { collectScanEntries, compileDenyPatterns, scanDenyPatterns, walkStrings 
 import { checkPattern, normalizeConfig } from '../lib/config.js';
 import { createSettlement, outcomeOf } from '../lib/core/settlement.js';
 import { LIMITS } from '../lib/core/constants.js';
+import { withBoundedWait } from './helpers/bounded-wait.mjs';
 
 /** 便捷断言：`expect` 为规则名或 `null`（不命中）。 */
 function expectRule(toolName, command, expect, message = '') {
@@ -558,7 +559,10 @@ test('denyPatterns：三态分开——执行故障、到点未完成、取消�
   // 到点未完成：worker 迟迟不回，预算由 min(500, 剩余时限) 决定。
   const silent = fakeWorkerFactory(() => {});
   const startedAt = Date.now();
-  const timeout = await scanDenyPatterns({ toolName: 'x', arguments: { description: 'needle' } }, compiled, { workerFactory: silent.factory, remainingMs: 20 });
+  // 产品扫描的 20ms 预算计时器是 unref；测试体持有有界 ref 计时器等待它，结算后立即释放。
+  const timeout = await withBoundedWait(
+    () => scanDenyPatterns({ toolName: 'x', arguments: { description: 'needle' } }, compiled, { workerFactory: silent.factory, remainingMs: 20 }),
+  );
   assert.equal(timeout.status, 'unfinished');
   assert.equal(timeout.code, 'TIMEOUT');
   assert.equal(timeout.budgetMs, 20);

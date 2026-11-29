@@ -9,6 +9,7 @@ import {
   parentModelOf,
   resolveReviewerRoute,
 } from '../lib/core/review-model.js';
+import { withBoundedWait } from './helpers/bounded-wait.mjs';
 import {
   assembleReviewStream,
   classifyStreamFailure,
@@ -228,7 +229,10 @@ test('模型并发窗口：max 上限生效，释放后唤醒等待者，0 表�
   assert.equal(secondDone, true);
   release2();
   limiter.update([{ provider: 'p', model: 'm', max: 0 }]);
-  await assert.rejects(limiter.acquire(route, { deadlineAt: Date.now() + 10 }), (error) => error.code === 'timeout');
+  // 执行位等待上限由产品的 unref 计时器兑现；测试持有有界 ref 计时器等待它。
+  await withBoundedWait(
+    () => assert.rejects(limiter.acquire(route, { deadlineAt: Date.now() + 10 }), (error) => error.code === 'timeout'),
+  );
 });
 
 test('流组装：文本、推理、工具调用、usage 与 finish', async () => {

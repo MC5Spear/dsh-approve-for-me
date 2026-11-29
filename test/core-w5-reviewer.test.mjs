@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createReviewer } from '../lib/core/reviewer.js';
 import { createModelLimiter } from '../lib/core/review-model.js';
+import { withBoundedWait } from './helpers/bounded-wait.mjs';
 
 const baseReviewer = {
   model: 'p/reviewer',
@@ -360,7 +361,10 @@ test('审查器：超时中止在途流并返回 timeout', async () => {
   });
   const slowCfg = config({ reviewer: { timeoutMs: 40 } });
   const { reviewer } = makeReviewer({ llm, cfg: slowCfg });
-  const verdict = await reviewer.review(binding(), { cfg: slowCfg, signal: new AbortController().signal });
+  // 产品审查时限计时器是 unref；测试体持有有界 ref 计时器等待它，结算后立即释放。
+  const verdict = await withBoundedWait(
+    () => reviewer.review(binding(), { cfg: slowCfg, signal: new AbortController().signal }),
+  );
   assert.equal(verdict.kind, 'timeout');
   assert.equal(verdict.timedOut, true);
   assert.equal(verdict.finishReason, 'timeout');
@@ -466,7 +470,10 @@ test('审查器：限流等待在剩余时限内重试且不换路由', async ()
   });
   const { reviewer, cfg } = makeReviewer({ llm });
   const started = Date.now();
-  const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
+  // 限流重试等待由产品的 unref 计时器兑现；测试持有有界 ref 计时器等待它。
+  const verdict = await withBoundedWait(
+    () => reviewer.review(binding(), { cfg, signal: new AbortController().signal }),
+  );
   assert.equal(verdict.kind, 'model-allow');
   assert.equal(llm.calls.length, 2);
   assert.equal(llm.calls[0].provider, llm.calls[1].provider);

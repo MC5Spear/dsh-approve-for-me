@@ -13,8 +13,8 @@
  *
  * 本脚本用 node:test 的编程接口跑同一组文件（isolation=none：文件共享进程，与上面命令的
  * 隔离级别一致），因此不受受限沙箱拒绝派生 Node 子进程的影响；失败或未完成时退出码为 1。
- * 测试进程持有最长五分钟的等待句柄，避免合法的 unref 计时测试因事件循环提前结束被取消；
- * 到点仍未结束则明确失败。该时限只管理测试进程，不改变产品审批时限或计时器。
+ * 运行器不持有全局等待句柄：结果流自然结束后才结算。确需等待产品 unref 计时器的测试体，
+ * 由该测试自己持有有界计时器并在完成后释放，避免事件循环排空时取消后续用例。
  */
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -91,12 +91,6 @@ let pass = 0;
 let fail = 0;
 let skipped = 0;
 let runnerFailed = false;
-// Promise 和异步迭代自身不保活；测试等待 unref 计时器时由运行器持有这枚有界句柄。
-const SUITE_TIMEOUT_MS = 5 * 60 * 1000;
-const watchdog = setTimeout(() => {
-  console.error(`[runner] 测试进程超过 ${SUITE_TIMEOUT_MS} 毫秒仍未完成，按失败退出（pass=${pass} fail=${fail} skipped=${skipped}）。`);
-  process.exit(1);
-}, SUITE_TIMEOUT_MS);
 try {
   const stream = run({ files, isolation: 'none' });
   for await (const event of stream) {
@@ -127,8 +121,6 @@ try {
 } catch (error) {
   runnerFailed = true;
   console.error('[runner] 测试结果流异常，不能认定测试完成：', inspect(error, { depth: 6, colors: false }));
-} finally {
-  clearTimeout(watchdog);
 }
 if (pass === 0 || files.some((file) => !perFile.has(path.relative(testDir, file).replaceAll('\\', '/')))) {
   runnerFailed = true;
