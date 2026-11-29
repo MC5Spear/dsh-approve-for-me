@@ -12,7 +12,9 @@
  *     --test-reporter=./tools/test-summary-reporter.mjs <下方 RETAINED 的相对路径...>
  *
  * 本脚本用 node:test 的编程接口跑同一组文件（isolation=none：文件共享进程，与上面命令的
- * 隔离级别一致），因此不受受限沙箱拒绝派生 Node 子进程的影响；退出码按失败数返回。
+ * 隔离级别一致），因此不受受限沙箱拒绝派生 Node 子进程的影响；失败或未完成时退出码为 1。
+ * 测试进程持有最长五分钟的等待句柄，避免合法的 unref 计时测试因事件循环提前结束被取消；
+ * 到点仍未结束则明确失败。该时限只管理测试进程，不改变产品审批时限或计时器。
  */
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -84,35 +86,53 @@ const testDir = fileURLToPath(here);
 const files = RETAINED.map((name) => fileURLToPath(new URL(name, here)));
 
 console.log(`运行 ${files.length} 个保留测试文件（isolation=none，单进程）`);
-const stream = run({ files, isolation: 'none' });
 const perFile = new Map();
 let pass = 0;
 let fail = 0;
 let skipped = 0;
-for await (const event of stream) {
-  if (event.type !== 'test:pass' && event.type !== 'test:fail') continue;
-  const data = event.data ?? {};
-  const absolute = typeof data.file === 'string' ? data.file : '';
-  const key = absolute !== '' && path.isAbsolute(absolute)
-    ? path.relative(testDir, absolute).replaceAll('\\', '/')
-    : '(unknown)';
-  const rec = perFile.get(key) ?? { pass: 0, fail: 0, skipped: 0, failures: [] };
-  perFile.set(key, rec);
-  if (event.type === 'test:fail') {
-    rec.fail += 1;
-    fail += 1;
-    rec.failures.push({
-      name: typeof data.name === 'string' ? data.name : '（文件级失败）',
-      // node:test 的包装错误可能把真正的断言放在 cause；inspect 保留 message、stack 和实际/期望值。
-      diagnostic: inspect(data.details?.error ?? data.details ?? '(无错误详情)', { depth: 6, colors: false, compact: false }),
-    });
-  } else if (data.skip !== undefined || data.skipped === true) {
-    rec.skipped += 1;
-    skipped += 1;
-  } else {
-    rec.pass += 1;
-    pass += 1;
+let runnerFailed = false;
+// Promise 和异步迭代自身不保活；测试等待 unref 计时器时由运行器持有这枚有界句柄。
+const SUITE_TIMEOUT_MS = 5 * 60 * 1000;
+const watchdog = setTimeout(() => {
+  console.error(`[runner] 测试进程超过 ${SUITE_TIMEOUT_MS} 毫秒仍未完成，按失败退出（pass=${pass} fail=${fail} skipped=${skipped}）。`);
+  process.exit(1);
+}, SUITE_TIMEOUT_MS);
+try {
+  const stream = run({ files, isolation: 'none' });
+  for await (const event of stream) {
+    if (event.type !== 'test:pass' && event.type !== 'test:fail') continue;
+    const data = event.data ?? {};
+    const absolute = typeof data.file === 'string' ? data.file : '';
+    const key = absolute !== '' && path.isAbsolute(absolute)
+      ? path.relative(testDir, absolute).replaceAll('\\', '/')
+      : '(unknown)';
+    const rec = perFile.get(key) ?? { pass: 0, fail: 0, skipped: 0, failures: [] };
+    perFile.set(key, rec);
+    if (event.type === 'test:fail') {
+      rec.fail += 1;
+      fail += 1;
+      rec.failures.push({
+        name: typeof data.name === 'string' ? data.name : '（文件级失败）',
+        // node:test 的包装错误可能把真正的断言放在 cause；inspect 保留 message、stack 和实际/期望值。
+        diagnostic: inspect(data.details?.error ?? data.details ?? '(无错误详情)', { depth: 6, colors: false, compact: false }),
+      });
+    } else if (data.skip !== undefined || data.skipped === true) {
+      rec.skipped += 1;
+      skipped += 1;
+    } else {
+      rec.pass += 1;
+      pass += 1;
+    }
   }
+} catch (error) {
+  runnerFailed = true;
+  console.error('[runner] 测试结果流异常，不能认定测试完成：', inspect(error, { depth: 6, colors: false }));
+} finally {
+  clearTimeout(watchdog);
+}
+if (pass === 0 || files.some((file) => !perFile.has(path.relative(testDir, file).replaceAll('\\', '/')))) {
+  runnerFailed = true;
+  console.error('[runner] 没有实际通过项或保留文件缺少结果，按未完成失败。');
 }
 const failed = [];
 for (const [file, rec] of [...perFile].sort(([a], [b]) => a.localeCompare(b))) {
@@ -128,7 +148,5 @@ for (const [file, rec] of [...perFile].sort(([a], [b]) => a.localeCompare(b))) {
   }
 }
 console.log(`SUMMARY pass=${pass} fail=${fail} skipped=${skipped} files=${perFile.size} failedFiles=${failed.length}`);
-if (failed.length > 0) {
-  console.log(`FAILED_FILES ${failed.join(' ')}`);
-  process.exitCode = 1;
-}
+if (failed.length > 0) console.log(`FAILED_FILES ${failed.join(' ')}`);
+if (failed.length > 0 || runnerFailed) process.exitCode = 1;
