@@ -133,6 +133,24 @@ test('枚举全部值及非法附加值、默认温度缺席、范围上下界�
   expectIssue(checkPair(t, (text) => setCell(text, 'context.redactPatterns', 2, 'Five bundled rules')), 'context.redactPatterns', '默认值');
 });
 
+test('两语枚举闭集不漏裸逗号附加值，不把大小写错误当合法值，也允许正常解释', (t) => {
+  for (const range of ['rules, off, illegal', 'rules，off，illegal', 'rules、off、illegal', 'RULES / OFF', 'Rules, off', 'rules, off, RULES']) {
+    const issues = checkPair(t, (text) => setCell(text, 'mode', 3, range));
+    for (const name of names) expectIssue(issues.filter((issue) => issue.file === name), 'mode', '允许值集合');
+  }
+  for (const first of ['`rules`', 'rules']) {
+    const issues = checkPair(t, (text, name) => setCell(text, 'mode', 3, name.endsWith('.en.md')
+      ? `${first}; off leaves handling to the host`
+      : `${first}；off不接管`));
+    for (const name of names) expectIssue(issues.filter((issue) => issue.file === name), 'mode', '允许值集合');
+  }
+  assert.deepEqual(checkPair(t, (text, name) => setCell(text, 'mode', 3, name.endsWith('.en.md')
+    ? 'rules, off; off leaves handling to the host'
+    : 'rules、off；后者不接管')), []);
+  // 当前英文使用 "Auto follows host"、"All notifies..."、"Off keeps..." 等普通句首。
+  assert.deepEqual(checkPair(t), []);
+});
+
 test('真实保存/重载及无控件说明不因五列格式被忽略', (t) => {
   expectIssue(checkPair(t, (text) => setCell(text, 'reviewer.timeoutMs', 4, 'Reload; no page control')), 'reviewer.timeoutMs', '生效列');
   expectIssue(checkPair(t, (text) => setCell(text, 'audit.enabled', 4, 'Save')), 'audit.enabled', '生效列');

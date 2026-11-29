@@ -484,17 +484,32 @@ function commonNumericRanges(text, headerLine) {
   };
 }
 
-/** 枚举允许附带解释；代码值和斜杠列表中的值仍组成可核验的闭集。 */
+/** 枚举值区分大小写；允许逗号、斜杠列表和自然解释，不将普通说明词当作取值。 */
 function enumRangeMatches(cell, values) {
   const plain = cell.replace(/`/gu, '');
-  const expected = values.map((value) => String(value).toLowerCase());
-  const contains = (value) => new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(value)}(?![A-Za-z0-9_-])`, 'iu').test(plain);
-  if (!expected.every(contains)) return false;
-  const stated = codeSpans(cell).filter((token) => /^[A-Za-z][A-Za-z0-9_-]*$/u.test(token));
-  for (const match of plain.matchAll(/[A-Za-z][A-Za-z0-9_-]*(?:\s*[/／]\s*[A-Za-z][A-Za-z0-9_-]*)+/gu)) {
-    stated.push(...match[0].split(/[/／]/u).map((token) => token.trim()));
+  const expected = values.map(String);
+  const codeValues = codeSpans(cell).filter((token) => /^[A-Za-z][A-Za-z0-9_-]*$/u.test(token));
+  const stated = [...codeValues];
+  let explicit = codeValues.length > 0 ? codeValues : null;
+  for (const match of plain.matchAll(/[A-Za-z][A-Za-z0-9_-]*(?:\s*[/／,，、]\s*[A-Za-z][A-Za-z0-9_-]*)+/gu)) {
+    const tokens = match[0].split(/[/／,，、]/u).map((token) => token.trim());
+    // 只把含本字段取值的列表识别为枚举；如 "allows, denials, timeout" 是结果说明。
+    // 此处忽略大小写仅用于识别待检查列表，实际取值仍按下面的原值闭集核对。
+    if (!tokens.some((token) => expected.some((value) => token.toLowerCase() === value.toLowerCase()))) continue;
+    stated.push(...tokens);
+    if (plain.slice(0, match.index).trim() === '') explicit = tokens;
   }
-  return stated.every((token) => expected.includes(token.toLowerCase()));
+  if (stated.some((token) => !expected.includes(token))) return false;
+  const leadingSingle = /^([A-Za-z][A-Za-z0-9_-]*)\s*(?=$|[;；])/u.exec(plain);
+  if (leadingSingle) explicit = [leadingSingle[1]];
+  // 明确代码值或表首清单必须完整，后文解释里的提及不能补回清单遗漏的值。
+  if (explicit !== null) return new Set(explicit).size === expected.length && expected.every((value) => explicit.includes(value));
+  return expected.every((value) => {
+    if (new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(value)}(?![A-Za-z0-9_-])`, 'u').test(plain)) return true;
+    // "Off keeps basic outcomes" 的句首大写是普通解释，不是允许把显式值写成 "OFF"。
+    const title = value.charAt(0).toUpperCase() + value.slice(1);
+    return new RegExp(`(?:^|[;；。.!?]\\s*)${escapeRegExp(title)}\\s+[A-Za-z][A-Za-z0-9_-]*\\b`, 'u').test(plain);
+  });
 }
 
 /** 默认 JSON 语义比较；undefined 必须明确写“未指定”，空白或任意说明不能蒙混通过。 */
