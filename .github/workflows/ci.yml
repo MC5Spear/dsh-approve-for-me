@@ -89,8 +89,10 @@ jobs:
           cache: npm
       - name: 安装本包依赖
         run: npm ci --omit=dev --no-audit --no-fund
-      - name: 安装宿主锚点包（全部钉矩阵 RC；cordis 与 schemastery 按 peer/依赖区间满足；client-ui-primitives 与 session-format-v3-to-v4 是套件实际 import 的宿主包、不在本包依赖图内，由此步补装；不写回 lockfile）
-        run: npm install --no-save --no-package-lock --no-audit --no-fund @deepseek-ai/cordis@4.0.5 @deepseek-ai/dsh-llm@${{ matrix.rc }} @deepseek-ai/dsh-typert-protocol@${{ matrix.rc }} @deepseek-ai/schemastery@3.18.5 @deepseek-ai/dsh-client-ui-primitives@${{ matrix.rc }} @deepseek-ai/dsh-session-format-v3-to-v4@${{ matrix.rc }}
+      - name: 安装宿主锚点包（五个宿主 peer 同钉矩阵 RC；补装测试读取的客户端制品，不写回 lockfile）
+        run: npm install --no-save --no-package-lock --no-audit --no-fund @deepseek-ai/cordis@4.0.5 @deepseek-ai/dsh-anonymous-user-id@${{ matrix.rc }} @deepseek-ai/dsh-llm@${{ matrix.rc }} @deepseek-ai/dsh-typert-protocol@${{ matrix.rc }} @deepseek-ai/dsh-llm-deepseek@${{ matrix.rc }} @deepseek-ai/dsh-launch-environment@${{ matrix.rc }} @deepseek-ai/schemastery@3.18.5 @deepseek-ai/dsh-client-ui-primitives@${{ matrix.rc }} @deepseek-ai/dsh-session-format-v3-to-v4@${{ matrix.rc }}
+      - name: 核对全部宿主 peer 的实际版本与同树来源
+        run: node --import ./tools/_host-hooks.mjs --test test/host-tree.test.mjs
       - name: typert 清单校验
         run: npm run probe:typert
       - name: 全量单测（含宿主接线与守卫；守卫按期望版本断言实体等值）

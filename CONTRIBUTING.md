@@ -46,7 +46,7 @@ node -p "JSON.stringify({version:require('./package.json').version,host:require(
 
 1. 准备 Node.js 和 npm。包声明 Node.js `>=20`，开发推荐 Node.js 24。CI 使用 Node.js 22 与 24，具体通过情况查看对应提交的 CI 日志。
 2. 进入已核对身份的源码根目录。
-3. 安装源码依赖。当前锁文件还没有锁定新增的两个宿主接口包；以下标准命令能否用于干净安装尚未验证。需要完整宿主接线测试时，先按验证说明准备匹配的宿主解析树。不要通过混用宿主版本或改写当前锁文件掩盖安装失败。
+3. 按锁文件安装源码依赖。锁文件同时包含直接依赖、宿主 peer 及其依赖。需要完整宿主接线测试时，再按验证说明准备匹配的宿主解析树；逐 RC 测试须将五个宿主 peer 全部钉到同一目标版本，不写回锁文件，不混用默认锁树和其他 RC。
 
    ```powershell
    npm ci --omit=dev --no-audit --no-fund

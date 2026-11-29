@@ -26,7 +26,7 @@
 
 推荐使用 Node.js 24。包声明的运行下界是 Node.js 20，但浏览器工具使用全局 `WebSocket`，日志工具使用 `node:zlib` 的 Zstandard 接口；旧 Node 版本不一定具有这些接口。CI 配置覆盖 Node.js 22 与 24，执行结果需另看本次日志。
 
-在已核对身份的源码中检查 Node.js 并尝试锁定安装。当前锁文件缺少新增的两个宿主接口包的锁定项；若安装失败，保留 npm 诊断，不把未经验证的依赖树当作已就绪。完整接线测试另按 3.1 准备匹配宿主树。
+在已核对身份的源码中检查 Node.js，再按锁文件安装。锁文件包含本包直接依赖、宿主 peer 及其依赖；标准安装失败时保留 npm 诊断，不用跳过 peer 或放宽版本约束掩盖错误。完整接线测试另按 3.1 准备匹配宿主树。
 
 ```powershell
 node --version
@@ -79,7 +79,7 @@ npm run check:docs:pack
 | --- | --- |
 | `check` | 对 `lib/` 内 JS/MJS、`client.js`、`typert.host.js` 逐个执行 `node --check`。会派生检查进程；语法正确不证明行为正确。 |
 | `check:public-surface` | 只读检查公开内容结构、本机指纹和内部引用。优先枚举 Git 跟踪文件，Git 不可用时遍历回退；以日志打印的枚举范围解释结果。未暂存新文件不一定进入 Git 枚举。 |
-| `check:docs` | 只读检查当前源码的配置、版本、文件与片段链接。不联网、不写文件；它不能证明说明易懂或安装地址可取。 |
+| `check:docs` | 只读检查当前源码的配置、版本、文件与片段链接。配置表必须包含字段、类型、默认、范围和生效五项事实列；旧表单列的单位、零空、页面入口仍检查。数值范围可在行内或表前统一说明，取数来自当前 schema、配置校验及运行时记录存储，不要求旧轮转常量。不联网、不写文件；它不能证明说明易懂或安装地址可取。 |
 | `probe:typert` | 在当前进程导入协议声明，检查清单、codec 和 invocation 形状。通过时打印 `PASS`；失败退出非零。不连接实例，不证明真实加载。 |
 | `test:offline` | 运行新核心保留集（运行器内部仍导入宿主钩子），再运行未显式预加载钩子的客户端测试。不是完全不依赖宿主，也不是全部旧测试；缺包时按实际失败／跳过记录。 |
 | `test` | 运行新核心保留集，再显式预加载宿主钩子执行客户端测试。使用宿主包与替身，不自动运行静态浏览器夹具，也不是全功能宿主或视觉验收。 |
@@ -131,13 +131,13 @@ C:/Program Files/Microsoft/Edge/Application/msedge.exe
 可以指向已有匹配安装树，也可在独立目录安装（以 `0.2.1-rc.3` 为例；换 RC 只替换版本号）：
 
 ```powershell
-npm install --prefix "<独立依赖目录>" --no-save --no-package-lock --no-audit --no-fund @deepseek-ai/cordis@4.0.5 @deepseek-ai/dsh-llm@0.2.1-rc.3 @deepseek-ai/dsh-typert-protocol@0.2.1-rc.3 @deepseek-ai/dsh-llm-deepseek@0.2.1-rc.3 @deepseek-ai/dsh-launch-environment@0.2.1-rc.3 @deepseek-ai/schemastery@3.18.5 @deepseek-ai/dsh-client-ui-primitives@0.2.1-rc.3 @deepseek-ai/dsh-session-format-v3-to-v4@0.2.1-rc.3 zod@4.4.3
+npm install --prefix "<独立依赖目录>" --no-save --no-package-lock --no-audit --no-fund @deepseek-ai/cordis@4.0.5 @deepseek-ai/dsh-anonymous-user-id@0.2.1-rc.3 @deepseek-ai/dsh-llm@0.2.1-rc.3 @deepseek-ai/dsh-typert-protocol@0.2.1-rc.3 @deepseek-ai/dsh-llm-deepseek@0.2.1-rc.3 @deepseek-ai/dsh-launch-environment@0.2.1-rc.3 @deepseek-ai/schemastery@3.18.5 @deepseek-ai/dsh-client-ui-primitives@0.2.1-rc.3 @deepseek-ai/dsh-session-format-v3-to-v4@0.2.1-rc.3 zod@4.4.3
 $env:DSAFM_HOST_MODULES = "<独立依赖目录>\node_modules"
 ```
 
-逐 RC 验证一律用显式版本号从官方 npm registry 装到独立临时目录，安装不写回锁文件，验证后弃置；每个 RC 记录实际使用的树来源，不与默认锁树混淆（默认锁树钉基准 RC，当前 `0.2.1-rc.2`）。装好后可注入期望版本收紧守卫（`$env:DSAFM_EXPECT_HOST = "<RC>"`）：守卫把「实体 ∈ 准入集合」收紧为「实体 = 期望」，装错版本直接判红。此步骤联网并写目标目录。完成后不要把独立依赖目录提交。解析钩子按本机 `hostModules`、`<DSH_HOME>/profiles/node_modules`、Windows npm 全局 DSH 依赖树尝试候选。候选须能读取 zod 和带 `.volatile()` 的 schemastery；没有可用候选时交回 Node 默认解析。目录存在不代表它会被选中。
+逐 RC 验证用显式版本号安装，安装不写回锁文件；每个 RC 记录实际使用的树来源，不与默认锁树混淆（默认锁树当前为 `0.2.1-rc.5`）。独立目录可按本节命令准备；CI 在一次性 checkout 中安装，并把五个宿主 peer 全部钉到矩阵 RC，覆盖 Node.js 22／24 与所有准入 RC 的交叉组合。装好后可注入期望版本收紧守卫（`$env:DSAFM_EXPECT_HOST = "<RC>"`）：守卫把「实体 ∈ 准入集合」收紧为「实体 = 期望」，装错版本直接判红。此步骤联网并写目标目录。完成后不要把独立依赖目录提交。解析钩子按本机 `hostModules`、`<DSH_HOME>/profiles/node_modules`、Windows npm 全局 DSH 依赖树尝试候选。候选须能读取 zod 和带 `.volatile()` 的 schemastery；没有可用候选时交回 Node 默认解析。目录存在不代表它会被选中。
 
-当前活动启动守卫直接检查 `dsh-llm`、`dsh-typert-protocol`、`dsh-llm-deepseek` 和 `dsh-launch-environment` 的实际版本与同树来源。包还声明 `dsh-anonymous-user-id` peer，安装核对须包括它；四包守卫通过不代表全部依赖已核实。缺包、错版和混树都要分别处理，不用跳过或不相干树的通过结果证明当前适配。活动守卫测试在 `test/core-guard-lifecycle.test.mjs`；旧 `host-tree` 与 CI 反例装置覆盖范围须按实际代码核对，不把旧两包结果外推为新守卫全量通过。
+当前活动启动守卫直接检查 `dsh-llm`、`dsh-typert-protocol`、`dsh-llm-deepseek` 和 `dsh-launch-environment` 的实际版本与同树来源。包还声明 `dsh-anonymous-user-id` peer，安装核对须包括它；四包守卫通过不代表全部依赖已核实。缺包、错版和混树都要分别处理，不用跳过或不相干树的通过结果证明当前适配。活动守卫的模块反例在 `test/core-guard-lifecycle.test.mjs`；CI 的 `test/host-tree.test.mjs` 在两包准入／同版／同树断言后调用活动四包守卫，并补核第五个宿主 peer，与矩阵期望版本逐包比较。guard-negatives 保留集合外、异版、混树三种真实安装装置；这些依赖树检查不等于真实宿主加载或模型验证。
 
 `tools/probe-tool-visibility.mjs` 还需 `@deepseek-ai/dsh-scope` 与 `@deepseek-ai/dsh-tools`。它在离线进程中建立上下文和临时工具注册，打印可见性读数，不操作运行中的实例；结束时释放注册和作用域。其读数不是当前部署工具目录的完整证明。
 

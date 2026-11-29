@@ -3,9 +3,9 @@
  * 公开文档静态检查器（design「测试与事实同步」「分发与验证安排」）。
  *
  * 事实全部取自真实实现：Config schema 树（.dict/.meta/.list 逐字段取 type/enum/min/max/
- * volatile）、normalizeConfig 默认值、RETIRED_FIELDS 退役登记、DEFAULT_REDACT_PATTERNS
- * （lib/policy.js）、trace-store 导出常量、client.js FIELDS 与专用控件/兼容映射行、
- * package.json 与 lock 根互核。不维护第二份 expected 默认表。
+ * volatile）、normalizeConfig 默认值与写入校验、RETIRED_FIELDS 退役登记、DEFAULT_REDACT_PATTERNS
+ * （lib/policy.js）、当前 runtime/trace-store 默认值与采集档、client.js 控件及保存路径、
+ * package.json 与 lock 根互核。不维护第二份默认值表。
  *
  * 退役字段在 Config 中只以 z.any() 占位，必须从「实现中的配置键」事实里剔除：用户参考表
  * 若仍把退役键写成生效字段，会按「不是实现中的配置键」报出，而不是被 schema 占位吸收。
@@ -22,9 +22,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { Config, normalizeConfig, isRetiredPath } from '../lib/config.js';
+import { Config, normalizeConfig, isRetiredPath, RETIRED_FIELDS, validateConfigWrite } from '../lib/config.js';
 import { DEFAULT_REDACT_PATTERNS } from '../lib/policy.js';
-import { FILE_KEEP_LINES, DEFAULT_FILE_MAX_LINES, DEFAULT_DISK_KEEP_SESSIONS } from '../lib/trace-store.js';
+import { CAPTURES, createTraceStore } from '../lib/runtime/trace-store.js';
 import { admissionFromPackage, deriveLine, admits } from './host-admission.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -196,39 +196,69 @@ export function checkDocLinks(root, docs) {
 
 // ── 配置事实（真实 schema 树派生，不建第二份表） ────────────────────────────
 
-/** 设置页专用控件（client.js FIELDS 之外的独立渲染控件，见 FIELDS 头注）。
- *  `evidence.local.extraDirectoriesByWorkspace` 的行表（extraDirsRow）同为专用控件：
- *  页面真实渲染并经保存写库（EXTRA_DIRS_PATH），不得按「无控件」报 B 档。 */
-export const DEDICATED_CONTROLS = ['trigger.presets', 'reviewer.model', 'reviewer.parentModelRules', 'concurrency.models', 'evidence.local.extraDirectoriesByWorkspace'];
+/** FIELDS 之外的专用设置控件；是否可编辑还须核对渲染和保存路径。 */
+export const DEDICATED_CONTROLS = ['trigger.presets', 'reviewer.model', 'reviewer.parentModelRules', 'concurrency.models'];
 
-/**
- * 兼容映射行：`reviewer.byParentModel` 在设置页映射控件内确可编辑（client 保存写旧字典）；
- * 以 client.js 中存在真实写路径为依据，不当作无控件字段。
- */
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const pathArray = (key) => `\\[\\s*${key.split('.').map((part) => `"${part}"`).join('\\s*,\\s*')}\\s*\\]`;
+
+/** 专用控件必须既被渲染，又进入保存计划；仅在字典或 schema 中出现路径不算入口。 */
+export function dedicatedControlsEditable(clientSource) {
+  const out = [];
+  for (const [key, row, alias, special] of [
+    ['reviewer.model', 'modelRow'],
+    ['trigger.presets', 'presetsRow', undefined, 'presets'],
+    ['reviewer.parentModelRules', 'mapRow', 'RULES_PATH', 'map'],
+    ['concurrency.models', 'concurrencyModelsRow', 'CONCURRENCY_MODELS_PATH', 'concurrencyModels'],
+  ]) {
+    const target = alias ?? pathArray(key);
+    const attached = special
+      ? new RegExp(`\\b${special}: ${row}\\b`).test(clientSource)
+        && new RegExp(`special: "${special}"`).test(clientSource)
+        && /specialOf\[item\.special\]\(\)/u.test(clientSource)
+      : new RegExp(`\\b${row}\\(\\)`).test(clientSource);
+    const rendered = attached && new RegExp(`const ${row} = \\(\\) =>\\s*fieldShell\\(\\{[^]*?path:\\s*${target}\\s*,`).test(clientSource);
+    const saved = alias
+      ? new RegExp(`const ${alias} = ${pathArray(key)};`).test(clientSource)
+        && new RegExp(`ops\\.push\\(\\{ op: "set", path: ${alias}, value:`).test(clientSource)
+      : new RegExp(`const SPECIAL_PLAN = \\[[^]*?path:\\s*${target}`).test(clientSource)
+        && /ops\.push\(\{ op: "set", path: spec\.path, value: nextValue \}\)/u.test(clientSource);
+    if (rendered && saved) out.push(key);
+  }
+  return out;
+}
+
+/** 旧字典行可在映射控件内确认、移除；存在真实保存路径才算兼容入口。 */
 export function compatMappingEditable(clientSource) {
-  return /byParentModel/.test(clientSource) ? ['reviewer.byParentModel'] : [];
+  return dedicatedControlsEditable(clientSource).includes('reviewer.parentModelRules')
+    && new RegExp(`const LEGACY_PATH = ${pathArray('reviewer.byParentModel')};`).test(clientSource)
+    && /ops\.push\(\{ op: "set", path: LEGACY_PATH, value: projection\.legacy \}\)/u.test(clientSource)
+    ? ['reviewer.byParentModel'] : [];
 }
 
 /** 从 client.js 源文本解析 FIELDS 的字段路径（浏览器模块不可 import，只读源码抽路径）。 */
 export function parseClientFields(clientSource) {
   const paths = [];
-  const blockMatch = /const FIELDS = \[([\s\S]*?)\n\t{3}\];/u.exec(clientSource);
-  const block = blockMatch === null ? clientSource : blockMatch[1];
+  const blockMatch = /\bconst FIELDS\s*=\s*\[([\s\S]*?)^\s*\];/mu.exec(clientSource);
+  const block = blockMatch?.[1] ?? '';
   for (const m of block.matchAll(/\{\s*section:\s*"[^"]+",\s*path:\s*\[((?:"[^"]*"\s*,?\s*)+)\][^}]*\}/g)) {
     const kind = /kind:\s*"([^"]+)"/u.exec(m[0]);
-    if (kind !== null && kind[1] === 'value') continue; // 只读展示字段（design B L22-25）非页面可编辑项。
+    if (kind !== null && kind[1] === 'value') continue; // 只读展示项不是页面编辑入口。
     const parts = [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
     paths.push(parts.join('.'));
   }
   return paths;
 }
 
-/** 存储机制事实（真实导出常量，不手写数值）。 */
+/** 当前记录存储的默认值；只建未初始化句柄，不读写磁盘、不启动计时器。 */
 export function traceStoreFacts() {
+  const stats = createTraceStore().stats();
   return {
-    fileKeepLines: FILE_KEEP_LINES,
-    defaultFileMaxLines: DEFAULT_FILE_MAX_LINES,
-    defaultDiskKeepSessions: DEFAULT_DISK_KEEP_SESSIONS,
+    capture: stats.capture,
+    captures: [...CAPTURES],
+    maxRecords: stats.windowSize,
+    diskKeepSessions: stats.keepSessions,
+    diskMaxBytes: stats.maxDiskBytes,
   };
 }
 
@@ -251,16 +281,16 @@ function schemaLeafInfo(node) {
  * 派生配置字段事实：沿 Config schema 树逐叶子取 type/enum/min/max/volatile/default。
  * 退役字段的 schema 占位（z.any()）不是生效配置，跳过；用户参考若写了退役键，会因不在
  * 事实表里而报「不是实现中的配置键」。
- * 范围档：T＝schema max 2147483647（进 setTimeout 域毫秒）；N＝自然数无显式上界；
- * 小步长数值＝schema min/max 区间。生效档：volatile 字段保存/热更新后后续请求生效
- * （A＝页面可编辑含兼容映射行，B＝无控件），其余重载（C）。类型是自然类型词
- * （boolean/string/integer…），T/N 只是范围档记号。
+ * 数值保留 schema min/max/step，并用当前写入校验区分整数和有限数、补充运行时安全整数上界。
+ * 生效档：volatile 且有真实控件/保存路径为 A，仅宿主热更新为 B，其余重载为 C。
  * @returns {{fields: Map<string, object>}}
  */
 export function configFieldFacts() {
   const clientSource = readFileSync(path.join(REPO_ROOT, 'client.js'), 'utf8');
   const defaults = normalizeConfig({});
-  const pageSet = new Set([...parseClientFields(clientSource), ...DEDICATED_CONTROLS, ...compatMappingEditable(clientSource)]);
+  const ordinarySaved = /for \(const field of FIELDS\)/u.test(clientSource)
+    && /path: field\.path, value: parsed\.value/u.test(clientSource);
+  const pageSet = new Set([...(ordinarySaved ? parseClientFields(clientSource) : []), ...dedicatedControlsEditable(clientSource), ...compatMappingEditable(clientSource)]);
 
   const fields = new Map();
   const walk = (node, prefix) => {
@@ -272,16 +302,27 @@ export function configFieldFacts() {
         walk(sub, fieldPath);
         continue;
       }
-      // 退役占位统一是 z.any()（含 evidence.history / evidence.local 这类整节退役的中间节点）。
-      if (leaf.kind === 'any') continue;
+      // 整节退役只留下 any 中间节点；若未来出现生效 any，仍计入事实，不能静默漏字段。
+      if (leaf.kind === 'any' && Object.keys(RETIRED_FIELDS).some((key) => key.startsWith(`${fieldPath}.`))) continue;
       const meta = sub.meta ?? {};
       const value = fieldPath.split('.').reduce((acc, k) => acc?.[k], defaults);
+      const accepts = (candidate) => {
+        const parts = fieldPath.split('.');
+        const patch = {};
+        let at = patch;
+        for (const part of parts.slice(0, -1)) at = at[part] = {};
+        at[parts.at(-1)] = candidate;
+        return validateConfigWrite(patch).ok;
+      };
       let boundClass = '';
       let numericRange = null;
+      let integer = false;
       if (leaf.kind === 'number') {
-        if (meta.max === 2147483647) boundClass = 'T';
-        else if (meta.step !== undefined && meta.step < 1) numericRange = [meta.min ?? -Infinity, meta.max ?? Infinity];
-        else boundClass = 'N';
+        integer = !accepts(0.5);
+        const min = meta.min ?? -Infinity;
+        const max = meta.max ?? (integer && !accepts(Number.MAX_SAFE_INTEGER + 1) ? Number.MAX_SAFE_INTEGER : Infinity);
+        numericRange = [min, max];
+        if (integer) boundClass = meta.max === 2147483647 ? 'T' : 'N+S';
       }
       let unit = '';
       if (fieldPath.endsWith('Ms')) unit = 'ms';
@@ -295,6 +336,10 @@ export function configFieldFacts() {
         enumValues: leaf.kind === 'enum' ? leaf.values : undefined,
         boundClass,
         numericRange,
+        integer,
+        min: meta.min,
+        max: meta.max,
+        step: meta.step,
         unit,
         page: pageSet.has(fieldPath),
         volatile,
@@ -308,7 +353,7 @@ export function configFieldFacts() {
 
 // ── 用户参考逐字段表检查 ────────────────────────────────────────────────────
 
-/** 八列的列头同义词组（兼容同义标题；八组各须恰好命中一次）。 */
+/** 五项必需事实列；旧表的单位、零空、页面列仍可单列并逐项核对。 */
 const COLUMN_SYNONYMS = [
   ['field', ['字段', '键名', '键', 'field', 'key']],
   ['type', ['类型', 'type']],
@@ -327,7 +372,8 @@ export const LEGEND_REQUIRED = ['N', 'S', 'T', 'A', 'B', 'C'];
 const TYPE_WORDS = {
   boolean: ['boolean', 'bool', '布尔'],
   string: ['string', '字符串'],
-  number: ['number', 'integer', 'int', '数字', '数值', '整数'],
+  number: ['number', '数字', '数值'],
+  integer: ['integer', 'int', '整数'],
   enum: ['enum', '枚举', 'string', '字符串'],
   'array-string': ['array', '数组', 'string[]', '清单', '列表'],
   'array-object': ['array', '数组', 'object[]', '清单', '列表'],
@@ -335,15 +381,15 @@ const TYPE_WORDS = {
   union: ['union', '联合', 'string | object', 'string 或 modelchoice', 'string or modelchoice', 'modelchoice'],
 };
 
-/** 解析表格行（管道分隔，去首尾空管道段）。 */
+/** GFM 表格以未转义的管道分列；行内类型可写 `string \\| object`。 */
 function parseTableRow(line) {
   if (!/^\s*\|/.test(line) || !/\|\s*$/.test(line)) return null;
-  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
+  return line.trim().slice(1, -1).split(/(?<!\\)(?:\\\\)*\|/u).map((cell) => cell.trim().replaceAll('\\|', '|'));
 }
 
-/** 在文档中找字段表：表头行命中八组同义词 → 映射列号。 */
+/** 在文档中找五项事实列，其他列按在场情况核对；围栏示例不当作正文。 */
 function findFieldTable(text) {
-  const lines = text.split('\n');
+  const lines = text.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/gu, (block) => '\n'.repeat((block.match(/\n/g) ?? []).length)).split('\n');
   const tables = [];
   let current = null;
   for (let i = 0; i < lines.length; i++) {
@@ -364,8 +410,9 @@ function findFieldTable(text) {
         });
         if (idx !== -1) mapping.set(group, idx);
       }
-      if (mapping.size === COLUMN_SYNONYMS.length) {
-        current = { headerLine: i + 1, mapping, rows: [] };
+      if (['field', 'type', 'default', 'range', 'effective'].every((key) => mapping.has(key))
+        && new Set(mapping.values()).size === mapping.size) {
+        current = { headerLine: i + 1, mapping, columns: cells.length, rows: [] };
       }
       continue;
     }
@@ -400,185 +447,176 @@ function fencedBlocks(text) {
   return [...text.matchAll(/```[^\n]*\n([\s\S]*?)```/g)].map((m) => m[1]);
 }
 
-/** 同页脱敏默认规则核验：锚点 `redaction-defaults` 在场，且某代码块逐行覆盖全部内置模式。 */
-function checkRedactionDefaults(name, line, text, issues) {
-  if (!collectFragments(text).has('redaction-defaults')) {
-    issues.push({ file: name, line, problem: '缺少片段锚点 redaction-defaults（脱敏默认规则的引用目标）' });
-  }
-  let covered = new Set();
-  for (const block of fencedBlocks(text)) {
-    const blockCovered = new Set();
-    for (const raw of block.split('\n')) {
-      const idx = DEFAULT_REDACT_PATTERNS.indexOf(raw.trim());
-      if (idx !== -1) blockCovered.add(idx);
-    }
-    if (blockCovered.size > covered.size) covered = blockCovered;
-  }
-  if (covered.size !== DEFAULT_REDACT_PATTERNS.length) {
-    issues.push({
-      file: name,
-      line,
-      problem: `代码块应逐行覆盖 ${DEFAULT_REDACT_PATTERNS.length} 条内置脱敏规则，实际命中 ${covered.size} 条`,
+/** 默认规则可以摘要说明条数；若另外展开规则块，仍须逐条与真实数组一致。 */
+function checkRedactionDefaults(cell, text, patterns) {
+  const count = patterns.length;
+  const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+  const chinese = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+  const counts = [String(count), words[count], chinese[count]].filter(Boolean).map(escapeRegExp).join('|');
+  const summary = new RegExp(`^(?:${counts})(?:类默认规则|\\s+(?:default|built-in|bundled)\\s+rules)$`, 'iu');
+  if (!summary.test(cell.replace(/`/gu, '').trim())) return false;
+  if (collectFragments(text).has('redaction-defaults')) {
+    return fencedBlocks(text).some((block) => {
+      const lines = block.trim().split('\n').map((line) => line.trim());
+      return JSON.stringify(lines) === JSON.stringify(patterns);
     });
   }
+  return true;
 }
 
-/**
- * 核对两语用户参考的逐字段表。
- * @param {string} root 仓库根。
- * @param {Map<string, object>} facts configFieldFacts() 的字段表。
- * @returns {{file: string, line: number, problem: string}[]}
- */
-export function checkReferenceTables(root, facts) {
+/** 数值区间只认完整端点，不把 10 里的 0 当成下界。 */
+function numericRanges(text) {
+  const number = '-?\\d+(?:\\.\\d+)?';
+  const intervals = new RegExp(`(${number})\\s*(?:[–—~～-]|至|到|\\bto\\b)\\s*(${number})|\\[\\s*(${number})\\s*,\\s*(${number})\\s*\\]`, 'giu');
+  return [...text.replace(/`/gu, '').matchAll(intervals)].map((match) => [Number(match[1] ?? match[3]), Number(match[2] ?? match[4])]);
+}
+
+/** 共享类型范围只从首个字段表所属章节的前言读取，不借用旧版本说明或其他表格的数字。 */
+function commonNumericRanges(text, headerLine) {
+  const before = text.split('\n').slice(0, headerLine - 1);
+  let start = before.findLastIndex((line) => /^##\s+/u.test(line));
+  if (start < 0) start = 0;
+  const preamble = before.slice(start).join('\n');
+  const firstAfter = (pattern) => numericRanges(pattern.exec(preamble)?.[0] ?? '')[0];
+  return {
+    integer: firstAfter(/(?:整数|integers?)[^\n]*/iu),
+    ms: firstAfter(/(?:毫秒|milliseconds?)[^\n]*/iu),
+  };
+}
+
+/** 枚举允许附带解释；代码值和斜杠列表中的值仍组成可核验的闭集。 */
+function enumRangeMatches(cell, values) {
+  const plain = cell.replace(/`/gu, '');
+  const expected = values.map((value) => String(value).toLowerCase());
+  const contains = (value) => new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(value)}(?![A-Za-z0-9_-])`, 'iu').test(plain);
+  if (!expected.every(contains)) return false;
+  const stated = codeSpans(cell).filter((token) => /^[A-Za-z][A-Za-z0-9_-]*$/u.test(token));
+  for (const match of plain.matchAll(/[A-Za-z][A-Za-z0-9_-]*(?:\s*[/／]\s*[A-Za-z][A-Za-z0-9_-]*)+/gu)) {
+    stated.push(...match[0].split(/[/／]/u).map((token) => token.trim()));
+  }
+  return stated.every((token) => expected.includes(token.toLowerCase()));
+}
+
+/** 默认 JSON 语义比较；undefined 必须明确写“未指定”，空白或任意说明不能蒙混通过。 */
+function defaultMatches(cell, fact, text) {
+  if (fact.default === undefined) return /^(?:未指定|unspecified|undefined)$/iu.test(cell.replace(/`/gu, '').trim());
+  const literal = codeSpans(cell)[0] ?? cell.trim();
+  try {
+    if (stable(JSON.parse(literal)) === stable(fact.default)) return true;
+  } catch {
+    // 非 JSON 摘要仅允许真实默认规则数组的条数说明。
+  }
+  return fact.path === 'context.redactPatterns' && checkRedactionDefaults(cell, text, fact.default);
+}
+
+/** 核对配置默认与正在使用的存储构造器；旧 lib/trace-store.js 的轮转常量不参与。 */
+export function checkTraceDefaults(facts, trace = traceStoreFacts()) {
   const issues = [];
+  for (const key of ['capture', 'maxRecords', 'diskKeepSessions', 'diskMaxBytes']) {
+    if (facts.get(`ui.trace.${key}`)?.default !== trace[key]) {
+      issues.push({ file: 'lib/runtime/trace-store.js', line: 0, problem: `当前记录存储默认 ${key} 与 Config/normalizeConfig 不一致` });
+    }
+  }
+  if (stable([...trace.captures].sort()) !== stable([...(facts.get('ui.trace.capture')?.enumValues ?? [])].sort())) {
+    issues.push({ file: 'lib/runtime/trace-store.js', line: 0, problem: '当前记录存储采集档与 Config 枚举不一致' });
+  }
+  return issues;
+}
+
+/** 核对两语逐字段表；五列与旧八列表达同一组事实，不为排版另造产品要求。 */
+export function checkReferenceTables(root, facts) {
+  const issues = [...checkTraceDefaults(facts)];
   for (const name of ['docs/user-reference.md', 'docs/user-reference.en.md']) {
     const full = path.join(root, name);
     if (!existsSync(full)) {
-      issues.push({ file: name, line: 0, problem: '用户参考文件缺失：两语用户参考是随包公开资料，缺失即失败；从源码仓库或交付源码恢复后重查' });
+      issues.push({ file: name, line: 0, problem: '用户参考文件缺失：两语用户参考是随包公开资料，缺失即失败' });
       continue;
     }
     const text = readFileSync(full, 'utf8');
     const tables = findFieldTable(text);
     if (tables.length === 0) {
-      issues.push({ file: name, line: 0, problem: '未找到八列字段表（字段/类型/默认/范围/单位/零值或空值/设置页/生效）' });
+      issues.push({ file: name, line: 0, problem: '未找到字段事实表（字段/类型/默认/范围/生效五项必需列）' });
       continue;
     }
-    // 图例取全页前文（首个字段表之前的全部正文），覆盖「生效定义在第3节、范围代号在第5节」的布局。
-    const legend = parseLegend(text.split('\n').slice(0, tables[0].headerLine - 1).join('\n'));
-    const usedLegend = new Set(tables.flatMap((table) => table.rows.flatMap((row) =>
-      ['range', 'effective'].flatMap((column) => legendTokensIn(row.cells[table.mapping.get(column)] ?? '')),
-    )));
-    for (const letter of LEGEND_REQUIRED) {
-      if (usedLegend.has(letter) && !legend.has(letter)) {
-        issues.push({ file: name, line: 0, problem: `正文缺少记号 ${letter} 的图例定义（表格使用的记号须在表前定义）` });
-      }
-    }
+    const prefix = text.split('\n').slice(0, tables[0].headerLine - 1).join('\n');
+    const legend = parseLegend(prefix);
+    const common = commonNumericRanges(text, tables[0].headerLine);
     const seen = new Map();
     for (const table of tables) {
       for (const row of table.rows) {
         const get = (group) => row.cells[table.mapping.get(group)] ?? '';
         const key = codeSpans(get('field'))[0];
-        if (!key) continue; // 非字段数据行（分组小节行等）不计
+        if (!key) continue;
+        const report = (problem) => issues.push({ file: name, line: row.line, problem });
+        if (row.cells.length !== table.columns) report(`${key} 表格列数 ${row.cells.length} 与表头 ${table.columns} 不一致`);
         if (seen.has(key)) {
-          issues.push({ file: name, line: row.line, problem: `字段 ${key} 重复出现（首见于第 ${seen.get(key)} 行）` });
+          report(`字段 ${key} 重复出现（首见于第 ${seen.get(key)} 行）`);
           continue;
         }
         seen.set(key, row.line);
         const fact = facts.get(key);
         if (!fact) {
-          issues.push({ file: name, line: row.line, problem: `字段 ${key} 不是实现中的配置键` });
+          report(`字段 ${key} 不是实现中的配置键`);
           continue;
         }
-        // 类型列：自然类型词与 schema 类型一致（integer/number 同属数值；不强制图例记号）。
-        const typeCell = get('type').toLowerCase();
-        const typeWords = TYPE_WORDS[fact.schemaType] ?? [String(fact.schemaType)];
-        if (!typeWords.some((word) => typeCell.replace(/`/gu, '').trim() === word.toLowerCase())) {
-          issues.push({ file: name, line: row.line, problem: `${key} 类型列应为 ${typeWords.join('/')}，实际：${get('type') || '（空）'}` });
+        const typeWords = TYPE_WORDS[fact.integer ? 'integer' : fact.schemaType] ?? [String(fact.schemaType)];
+        if (!typeWords.includes(get('type').replace(/`/gu, '').trim().toLowerCase())) {
+          report(`${key} 类型列应为 ${typeWords.join('/')}，实际：${get('type') || '（空）'}`);
         }
-        // 核对实际生效方式；接受直接说明和旧图例，不要求用户文档采用字母码。
-        const effCell = get('effective');
-        const effTokens = legendTokensIn(effCell);
-        const effectiveForms = {
-          A: /页面保存后|after saving/i,
-          B: /宿主热更新|host live update/i,
-          C: /宿主重载后|after host reload/i,
-        };
-        const described = Object.entries(effectiveForms).filter(([, pattern]) => pattern.test(effCell)).map(([code]) => code);
-        const reported = [...effTokens.filter((code) => ['A', 'B', 'C'].includes(code)), ...described];
+        const effectiveForms = { A: /保存|\bsave\b|after saving/iu, B: /宿主热更新|host live update/iu, C: /重载|\breload\b/iu };
+        const reported = [
+          ...legendTokensIn(get('effective')).filter((code) => ['A', 'B', 'C'].includes(code)),
+          ...Object.entries(effectiveForms).filter(([, pattern]) => pattern.test(get('effective'))).map(([code]) => code),
+        ];
         if (!reported.includes(fact.effective) || reported.some((code) => code !== fact.effective)) {
-          issues.push({ file: name, line: row.line, problem: `${key} 生效列记号应为 ${fact.effective} 对应的方式，实际：${effCell || '（空）'}` });
+          report(`${key} 生效列应为 ${fact.effective} 对应的方式（按真实控件/写路径及 volatile），实际：${get('effective') || '（空）'}`);
         }
-        if (fact.effective !== 'A' && reported.includes('A')) {
-          issues.push({ file: name, line: row.line, problem: `${key} 无设置页保存路径，生效列不应使用 A` });
+        for (const code of [...legendTokensIn(get('effective')), ...legendTokensIn(get('range'))]) {
+          if (LEGEND_REQUIRED.includes(code) && !legend.has(code)) report(`正文缺少记号 ${code} 的图例定义`);
         }
-        // 默认列：JSON 字面量逐字匹配；redactPatterns 引用同页六条默认规则。
-        const defaultCell = get('default');
-        if (key === 'context.redactPatterns') {
-          const marker = codeSpans(defaultCell)[0] ?? '';
-          if (!/^(`)?(六类默认规则|six default rules|six built-in rules)(`)?$/.test(defaultCell) && !/^(六类默认规则|six default rules|six built-in rules)$/.test(marker)) {
-            issues.push({ file: name, line: row.line, problem: `redactPatterns 默认列应为「六类默认规则/six default rules」引用，实际：${defaultCell || '（空）'}` });
+        if (!defaultMatches(get('default'), fact, text)) {
+          report(`${key} 默认值应为 ${fact.defaultJson ?? '未指定/Unspecified'}${key === 'context.redactPatterns' ? '（或按真实条数说明默认规则）' : ''}，实际：${get('default') || '（空）'}`);
+        }
+        const range = get('range');
+        if (!range || range === '—') report(`${key} 范围／特殊值列为空`);
+        if (fact.schemaType === 'enum' && !enumRangeMatches(range, fact.enumValues)) {
+          report(`${key} 范围列允许值集合应为 ${JSON.stringify(fact.enumValues)}，不得缺失或增加枚举值`);
+        }
+        if (fact.numericRange) {
+          let ranges = numericRanges(range);
+          const symbols = legendTokensIn(range).filter((code) => ['N', 'S', 'T'].includes(code));
+          if (ranges.length === 0 && symbols.length > 0) {
+            const definitions = prefix.split('\n').filter((line) => symbols.some((code) => new RegExp(`(?:^|[^A-Za-z])${code}(?:\u0060|\\*\\*)?\\s*[:：=＝]`).test(line)));
+            ranges = numericRanges(definitions.join('\n'));
+          } else if (ranges.length === 0) {
+            const inherited = common[fact.unit === 'ms' ? 'ms' : fact.integer ? 'integer' : ''];
+            if (inherited) ranges = [inherited];
           }
-          checkRedactionDefaults(name, row.line, text, issues);
-        } else if (codeSpans(defaultCell)[0] !== fact.defaultJson) {
-          issues.push({ file: name, line: row.line, problem: `${key} 默认值应为 ${fact.defaultJson}，实际写的是 ${defaultCell || '（空）'}` });
-        }
-        // 范围列（T/N 是范围档记号，不是类型代号）：
-        // 枚举＝` / ` 分隔的允许值集合恰好相等（可带反引号）；T＝独立 0 与 2147483647 或独立 T 记号；
-        // N＝非负（不得写具体上界）；小步长数值＝schema min/max 独立端点。
-        // 旧文档若仍把已退役的 S 档字段写成生效字段，会先在事实表查找处报「不是实现中的配置键」。
-        const rangeCell = get('range');
-        const rangeTokens = legendTokensIn(rangeCell);
-        if (fact.schemaType === 'enum') {
-          const tokens = rangeCell.split('/').map((t) => t.trim().replace(/^`|`$/g, '')).filter((t) => t !== '');
-          const got = [...new Set(tokens)].sort().join('\u0000');
-          const want = [...fact.enumValues].sort().join('\u0000');
-          if (got !== want) {
-            issues.push({ file: name, line: row.line, problem: `${key} 范围列允许值集合应为 ${JSON.stringify(fact.enumValues)}（/ 分隔恰好相等，不允许缺失或额外值）` });
+          if (ranges.length === 0 || ranges.some(([lo, hi]) => lo !== fact.numericRange[0] || hi !== fact.numericRange[1])) {
+            report(`${key} 范围列或配置表前言应写明 ${fact.numericRange.join('–')}，实际范围不一致或缺失`);
           }
-        } else if (fact.boundClass === 'T') {
-          if (!((hasNumber(rangeCell, 0) && rangeCell.includes('2147483647')) || rangeTokens.includes('T'))) {
-            issues.push({ file: name, line: row.line, problem: `${key} 范围列应写明 0–2147483647（或图例 T 记号）` });
-          }
-        } else if (fact.boundClass === 'N+S') {
-          if (!((hasNumber(rangeCell, 0) && rangeCell.includes('9007199254740991')) || (rangeTokens.includes('S') && rangeTokens.includes('N')))) {
-            issues.push({ file: name, line: row.line, problem: `${key} 范围列应写明 0–9007199254740991（或 schema N＋运行 S 记号）` });
-          }
-        } else if (fact.boundClass === 'N') {
-          // schema 无显式上界；文档写明的运行时安全整数上限（0–9007199254740991 或「安全整数」）
-          // 是校验层事实，不算把 schema 上界写成生效值。2147483647 只属于 T 档，仍按错误报。
-          const documentedRuntimeSafe = /9007199254740991|安全整数|safe integer/i.test(rangeCell);
-          if (!documentedRuntimeSafe && (rangeCell.includes('2147483647') || rangeCell.includes('9007199254740991'))) {
-            issues.push({ file: name, line: row.line, problem: `${key} schema 无显式上界，范围列不应出现具体上界` });
-          }
-          if (!/(^|[^A-Za-z0-9])N(?![A-Za-z0-9])|非负|non-negative|≥\s*0/i.test(rangeCell)) {
-            issues.push({ file: name, line: row.line, problem: `${key} 范围列应说明非负（N）` });
-          }
-        } else if (fact.numericRange) {
-          const [lo, hi] = fact.numericRange;
-          if (!(hasNumber(rangeCell, lo) && hasNumber(rangeCell, hi))) {
-            issues.push({ file: name, line: row.line, problem: `${key} 范围列应写明 ${lo}–${hi}` });
-          }
+          const zero = table.mapping.has('zero') ? get('zero') : range;
+          if (!/(?:\b0\b|零|\bzero\b)/iu.test(zero)) report(`${key} 缺少零值说明`);
+        } else if (fact.schemaType === 'string' && fact.max !== undefined && !hasNumber(range, fact.max)) {
+          report(`${key} 范围列应说明字符串长度上限 ${fact.max}`);
         }
-        // 单位列：毫秒/字节字段必有单位字样。
-        const unitCell = get('unit');
-        if (fact.unit === 'ms' && !/(ms|毫秒)/i.test(unitCell)) {
-          issues.push({ file: name, line: row.line, problem: `${key} 单位列应为 ms/毫秒` });
-        }
-        if (fact.unit === 'bytes' && !/(B|字节|byte)/i.test(unitCell)) {
-          issues.push({ file: name, line: row.line, problem: `${key} 单位列应为 B/字节` });
-        }
-        // 零值或空值列：每字段必须在场非空（0 不能统一成无限，语义靠人工）。
-        if (!get('zero') || get('zero') === '—') {
-          issues.push({ file: name, line: row.line, problem: `${key} 零值或空值列为空` });
-        }
-        // 设置页列：可编辑字段写是（兼容映射行也是页面可编辑），非页面字段写否。
-        const pageCell = get('page');
-        if (fact.page && !/(是|✓|yes|true|兼容|compat|legacy)/i.test(pageCell)) {
-          issues.push({ file: name, line: row.line, problem: `${key} 在设置页可编辑，设置页列应为「是」（或兼容行）` });
-        }
-        if (!fact.page && !/(否|无|—|-|no|false)/i.test(pageCell)) {
-          issues.push({ file: name, line: row.line, problem: `${key} 不在设置页，设置页列应为「否」` });
+        const unit = table.mapping.has('unit') ? get('unit') : range;
+        if (fact.unit === 'ms' && !/(?:\bms\b|毫秒|milliseconds?)/iu.test(unit)) report(`${key} 单位应为 ms/毫秒`);
+        if (fact.unit === 'bytes' && !/(?:\bB\b|字节|bytes?)/iu.test(unit)) report(`${key} 单位应为 B/字节`);
+        if (table.mapping.has('zero') && (!get('zero') || get('zero') === '—')) report(`${key} 零值或空值列为空`);
+        if (table.mapping.has('page')) {
+          const present = /^(?:是|✓|yes|true|兼容|compat|legacy)/iu.test(get('page'));
+          const absent = /^(?:否|无|—|-|no|false)/iu.test(get('page'));
+          if (fact.page ? !present : !absent) report(`${key} 设置页列应为「${fact.page ? '是' : '否'}」`);
+        } else if (!fact.page && !/(?:无页面控件|no page control)/iu.test(get('effective'))) {
+          report(`${key} 生效列应说明无页面控件`);
+        } else if (fact.page && /(?:无页面控件|no page control)/iu.test(get('effective'))) {
+          report(`${key} 存在真实设置控件，不能写无页面控件`);
         }
       }
     }
     for (const key of facts.keys()) {
       if (!seen.has(key)) issues.push({ file: name, line: 0, problem: `字段表缺少字段 ${key}` });
-    }
-    // 存储机制事实（真实导出常量，design B §3）：正文须以数字说明轮转保留行数
-    // （FILE_KEEP_LINES）、默认轮转阈值（DEFAULT_FILE_MAX_LINES）与默认会话文件数上限
-    // （DEFAULT_DISK_KEEP_SESSIONS）；数值取自真实导出，写错任一即无命中而报错。
-    const trace = traceStoreFacts();
-    const keepForm = new RegExp(`(保留|留|keep)[^\\n]{0,16}${trace.fileKeepLines}\\s*(行|lines?)|(?:行|lines?)[^\\n]{0,8}${trace.fileKeepLines}`, 'i');
-    if (!keepForm.test(text)) {
-      issues.push({ file: name, line: 0, problem: `正文应以自然语义说明轮转保留最近 ${trace.fileKeepLines} 行（来自 trace-store 真实常量）` });
-    }
-    const thresholdForm = new RegExp(`(阈值|threshold|轮转)[^\\n]{0,40}${trace.defaultFileMaxLines}|${trace.defaultFileMaxLines}\\s*(行|lines?)[^\\n]{0,40}(阈值|threshold|轮转|默认|default)`, 'i');
-    if (!thresholdForm.test(text)) {
-      issues.push({ file: name, line: 0, problem: `正文应说明默认轮转阈值 ${trace.defaultFileMaxLines} 行（来自 trace-store 真实常量）` });
-    }
-    const sessionCap = new RegExp(`(会话文件|session file)[^\\n]{0,120}${trace.defaultDiskKeepSessions}|${trace.defaultDiskKeepSessions}[^\\n]{0,120}(会话文件|session file)`, 'i');
-    if (!sessionCap.test(text)) {
-      issues.push({ file: name, line: 0, problem: `正文应说明会话文件数上限 ${trace.defaultDiskKeepSessions}（来自 trace-store 真实常量）` });
     }
   }
   return issues;
@@ -721,7 +759,7 @@ export const PACKAGE_REQUIRED = [
 /** 包内不得出现的内部目录。 */
 const PACKAGE_FORBIDDEN_DIRS = ['node_modules', '.local', 'test', 'tools', '.github', 'scratch'];
 /** 与仓库逐字节比（换行归一）的事实源模块：包检查的事实必须与源码独立一致。 */
-const PACKAGE_MIRROR_FILES = ['lib/config.js', 'lib/policy.js', 'lib/trace-store.js'];
+const PACKAGE_MIRROR_FILES = ['lib/index.js', 'lib/config.js', 'lib/policy.js', 'lib/core/constants.js', 'lib/runtime/runtime.js', 'lib/runtime/trace-store.js', 'client.js'];
 
 const normalizeEol = (text) => text.replaceAll('\r\n', '\n');
 

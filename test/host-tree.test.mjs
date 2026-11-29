@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 
 import { loadAdmission, admits } from '../tools/host-admission.mjs';
+import { checkHostTree, defaultRealpath, readManifestFromUrl } from '../lib/core/host-guard.js';
 
 /**
  * 宿主解析树的锚点守卫（design §10.4）：`tools/_host-resolve.mjs` 的锚点指向其他
@@ -14,8 +14,11 @@ import { loadAdmission, admits } from '../tools/host-admission.mjs';
  * 2. `dsh-typert-protocol` 解析实体版本与 `dsh-llm` 相同——两包须来自同一目标 RC；
  * 3. 两包解析自同一棵 node_modules（树前缀比较，防混树解析）。
  *
+ * 合法正例再调用当前四包启动守卫，并核对 dsh-anonymous-user-id，使五个宿主 peer
+ * 均与矩阵目标同版同树；负向装置仍先由上面三项判定各自的错误。
+ *
  * 声明本身的归一失败同样判红（准入声明不可解析时守卫没有可依据的集合）。
- * 环境变量 `DSAFM_EXPECT_HOST` 提供可选期望版本：提供时期望须 ∈ 准入集合，且两枚
+ * 环境变量 `DSAFM_EXPECT_HOST` 提供可选期望版本：提供时期望须 ∈ 准入集合，且全部宿主 peer
  * 实体必须等于期望——CI 矩阵行与逐 RC 装置由此把「装错版本」直接判红，不靠人工
  * 比对日志辨认是否重复测了同一 RC。
  */
@@ -64,7 +67,15 @@ test('守卫：宿主解析实体构成合法准入环境（∈ 准入集合、�
     'dsh-llm 与 dsh-typert-protocol 解析自不同 node_modules 树（混树）',
   );
 
-  // 期望版本（可选）：注入时期望本身须在集合内，实体等值断言收紧集合成员断言。
+  // 两包反例先验证原有判据；有效正例还须经过当前四包启动守卫及其余宿主 peer 核对。
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const guarded = checkHostTree({ pkg, resolve: (name) => import.meta.resolve(name), readManifest: readManifestFromUrl, realpath: defaultRealpath });
+  assert.ok(guarded.ok, `当前启动守卫失败：${guarded.reason ?? ''}`);
+  const anonymous = resolvedPackageVersion('@deepseek-ai/dsh-anonymous-user-id');
+  assert.equal(anonymous.version, llm.version, 'dsh-anonymous-user-id 必须与其他宿主 peer 同版');
+  assert.equal(treePrefix(anonymous.resolved, 'dsh-anonymous-user-id'), treePrefix(llm.resolved, 'dsh-llm'), 'dsh-anonymous-user-id 必须来自同一宿主树');
+
+  // 期望版本（可选）：注入时期望本身须在集合内，全部宿主 peer 等值断言收紧集合成员断言。
   const expected = process.env[EXPECT_ENV];
   if (expected !== undefined && expected !== '') {
     assert.ok(
@@ -73,5 +84,7 @@ test('守卫：宿主解析实体构成合法准入环境（∈ 准入集合、�
     );
     assert.equal(llm.version, expected, `dsh-llm 实体 ${llm.version} ≠ 期望版本 ${expected}（锚点树装错版本）`);
     assert.equal(typert.version, expected, `dsh-typert-protocol 实体 ${typert.version} ≠ 期望版本 ${expected}（锚点树装错版本）`);
+    assert.equal(anonymous.version, expected, 'dsh-anonymous-user-id 与矩阵 RC 不一致');
+    for (const entry of guarded.packages) assert.equal(entry.version, expected, `${entry.name} 与矩阵 RC 不一致`);
   }
 });
