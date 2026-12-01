@@ -5,6 +5,7 @@ import { reviewConclusionDetail } from '../lib/core/decision-texts.js';
 import { createReviewer } from '../lib/core/reviewer.js';
 import { createTraceStore } from '../lib/runtime/trace-store.js';
 import { pendingStateResultSchema } from '../typert.host.js';
+import { withBoundedWait } from './helpers/bounded-wait.mjs';
 import { escalationReq, fakeClock, harness } from './helpers/runtime-harness.mjs';
 
 /** 等一个微任务轮次，直到条件成立（真实计时器，测试专用）。 */
@@ -1139,7 +1140,7 @@ test('ISS-599 运行时：端口报告流退出未确认时执行位持续占用
     review: actual.review,
   });
   const startedAt = Date.now();
-  assert.equal(await request('s1', 'c-exit'), 'rejected', '超时按默认 fallback=reject 结束');
+  assert.equal(await withBoundedWait(() => request('s1', 'c-exit')), 'rejected', '超时按默认 fallback=reject 结束');
   const elapsed = Date.now() - startedAt;
   assert.ok(elapsed >= 100, `到点后又等到退出上限（实际 ${elapsed}ms），不是中止即归还执行位`);
   await runtime.idle();
@@ -1159,7 +1160,7 @@ test('ISS-599 运行时：端口报告流退出未确认时执行位持续占用
   assert.equal(runtime.residualStreams().length, 1, '残留登记在案');
   assert.equal(stream.closed, false);
   // 插件停止：有界等待仍无结局，随残留报告交出；不把未确认退出写成已清理。
-  const stopped = await runtime.stop();
+  const stopped = await withBoundedWait(() => runtime.stop(), 5000);
   assert.equal(runtime.stats().scheduler.running, 0, '停止后不再占位');
   assert.equal(stopped.residuals.length, 1);
   assert.equal(stopped.residuals[0].approvalId, row.approvalId);

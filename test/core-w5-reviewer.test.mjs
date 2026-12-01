@@ -878,7 +878,9 @@ test('ISS-594：解析失败、超时与外部取消路径同样归还观察，�
   };
   const timeoutLlm = fakeLlm({ streams: [hanging] });
   const slow = makeReviewer({ llm: timeoutLlm, cfg: config({ reviewer: { timeoutMs: 40 } }), deps: { services: timeoutHost.services } });
-  const timeoutVerdict = await slow.reviewer.review(binding(), { cfg: slow.cfg, signal: new AbortController().signal });
+  const timeoutVerdict = await withBoundedWait(
+    () => slow.reviewer.review(binding(), { cfg: slow.cfg, signal: new AbortController().signal }),
+  );
   assert.equal(timeoutVerdict.kind, 'timeout');
   assert.deepEqual(timeoutHost.pinned(), [], '超时路径归还观察');
 
@@ -1184,7 +1186,7 @@ test('ISS-599 审查器：流在等待上限内未退出时如实记「退出未
     const first = reviewer.review(binding(), { cfg, signal: new AbortController().signal });
     await sleep(30);
     const secondRun = second.reviewer.review(binding({ callId: 'c2' }), { cfg: secondCfg, signal: new AbortController().signal });
-    const verdict = await first;
+    const verdict = await withBoundedWait(() => first);
     const firstDoneAt = Date.now() - startedAt;
     assert.equal(verdict.kind, 'timeout');
     assert.equal(verdict.streamExit.status, 'unconfirmed');
@@ -1222,7 +1224,9 @@ test('ISS-599 审查器：return() 异步拒绝被处理并记录，不成为未
     const cfg = config({ reviewer: { timeoutMs: 20 } });
     // 以函数形式给出流，让审查器直接消费自定义迭代器（不经 fakeLlm 的分块包装）。
     const rejectingReviewer = makeReviewer({ llm: fakeLlm({ streams: [() => rejecting] }), cfg, deps: { streamExitWaitMs: 200 } });
-    const rejected = await rejectingReviewer.reviewer.review(binding(), { cfg, signal: new AbortController().signal });
+    const rejected = await withBoundedWait(
+      () => rejectingReviewer.reviewer.review(binding(), { cfg, signal: new AbortController().signal }),
+    );
     assert.equal(rejected.kind, 'timeout', JSON.stringify(rejected));
     assert.equal(rejected.streamExit.status, 'rejected', JSON.stringify(rejected.streamExit));
     assert.equal(rejected.streamExit.error, 'cleanup failed');
@@ -1271,7 +1275,9 @@ test('ISS-599 审查器：iterator.return() 的同步结果视为已退出，不
     const cfg = config({ reviewer: { timeoutMs: 20 } });
     const syncReviewer = makeReviewer({ llm: fakeLlm({ streams: [() => syncReturn] }), cfg, deps: { streamExitWaitMs: 2000 } });
     const startedAt = Date.now();
-    const syncVerdict = await syncReviewer.reviewer.review(binding(), { cfg, signal: new AbortController().signal });
+    const syncVerdict = await withBoundedWait(
+      () => syncReviewer.reviewer.review(binding(), { cfg, signal: new AbortController().signal }),
+    );
     assert.equal(syncVerdict.kind, 'timeout');
     assert.equal(syncVerdict.streamExit.status, 'returned', JSON.stringify(syncVerdict.streamExit));
     assert.equal(syncVerdict.streamExitWait, undefined, '已确认退出不要求运行时保留执行位');
@@ -1291,7 +1297,9 @@ test('ISS-599 审查器：iterator.return() 的同步结果视为已退出，不
       },
     };
     const lateReviewer = makeReviewer({ llm: fakeLlm({ streams: [() => lateReturn] }), cfg, deps: { streamExitWaitMs: 10 } });
-    const lateVerdict = await lateReviewer.reviewer.review(binding({ callId: 'c-latereturn' }), { cfg, signal: new AbortController().signal });
+    const lateVerdict = await withBoundedWait(
+      () => lateReviewer.reviewer.review(binding({ callId: 'c-latereturn' }), { cfg, signal: new AbortController().signal }),
+    );
     assert.equal(lateVerdict.kind, 'timeout');
     assert.equal(lateVerdict.streamExit.status, 'unconfirmed');
     assert.equal(typeof lateVerdict.streamExitWait?.then, 'function', '未确认时把剩余退出 promise 交给运行时');
@@ -1308,7 +1316,7 @@ test('ISS-599 审查器：外部取消同样等待流退出并记录残留', asy
     const controller = new AbortController();
     const run = reviewer.review(binding(), { cfg, signal: controller.signal });
     setTimeout(() => controller.abort(new Error('user cancelled')), 10);
-    const verdict = await run;
+    const verdict = await withBoundedWait(() => run);
     assert.equal(verdict.kind, 'failure');
     assert.equal(verdict.cancelled, true);
     assert.equal(verdict.streamExit.status, 'unconfirmed');
