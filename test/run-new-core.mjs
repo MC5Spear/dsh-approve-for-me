@@ -2,10 +2,11 @@
 /**
  * 可运行测试集：新审批核心 + 仍适用的旧测试。
  *
- * 旧全量 `test/*.test.mjs` 里仍有大量冻结退役机制的用例（送审脱敏、证据通道、授权依据、
+ * 旧全量 `test/*.test.mjs` 里仍有冻结退役机制的用例（送审脱敏、证据通道、授权依据、
  * 只读黑名单、预算、旧 gate/reviewer、旧 index/client 网关等）。它们不能整批删除，也不该
  * 让新核心套件无法运行；本脚本只跑经 docs/design.md §12.3/§14 分类后「保留并适配」的文件，
- * 其余文件未由本运行器执行；仍适用行为的测试迁移尚未完成，见 docs/issues.md。
+ * 其余文件未由本运行器执行，归类与迁移进度见 docs/issues.md。退役模块（design §12.3 处置表）
+ * 已删除，其只冻结退役机制的用例随模块删除，仍保护用户结果的反例已迁入 runtime 测试。
  *
  * 等价命令（可直接复制，node:test 在单进程内运行同一组文件）：
  *   node --import ./tools/_host-hooks.mjs --test --experimental-test-isolation=none \
@@ -39,27 +40,26 @@ const RETAINED = [
   'core-w4-prompt.test.mjs',
   'core-w5-reviewer.test.mjs',
   'core-w5-route-stream.test.mjs',
+  // 独立验证三条用户结果（需求 §1.1／§3.1.1／§3.1.2／§4.1／H7）：长会话继续、相关撤销阻止执行、
+  // 审批期间消息被接收；长事件流经 gate + runtime + 真实审查器驱动。
+  'longrun-user-outcomes.test.mjs',
   'h13-newcore-matrix.test.mjs',
   'index-integration.test.mjs',
   // 运行时集成
   'runtime-human.test.mjs',
   'runtime-records.test.mjs',
   'runtime-rpc.test.mjs',
+  'bridge-rpc.test.mjs',
   'runtime-scheduler.test.mjs',
   'runtime-settlement.test.mjs',
   'runtime-audit-notify.test.mjs',
-  // 复用模块与用户结果守护
-  'audit.test.mjs',
-  'human-channel.test.mjs',
+  // 复用模块与用户结果守护（退役模块 lib/audit、scheduler、trace-store、human-channel、subagents、
+  // model-output-meter 的用例已按 design §12.3 删除或迁入上面的 runtime 测试，ISS-526）
   'mode.test.mjs',
-  'subagents.test.mjs',
   'model-resolver.test.mjs',
-  'model-output-meter.test.mjs',
   'session-model.test.mjs',
   'session-store.test.mjs',
   'v4-source.test.mjs',
-  'trace-store.test.mjs',
-  'trace-store-rebuild.test.mjs',
   'runtime-audit-file.test.mjs',
   // 工具与公开面检查（本仓 dev 工具，不依赖宿主实例）
   'host-admission.test.mjs',
@@ -73,7 +73,8 @@ const RETAINED = [
   'typert-manifest.test.mjs',
   'path-encoding.test.mjs',
   'local-config.test.mjs',
-  // H1—H3 底层匹配器仍由新核心 hard-deny 复用；旧 screen 接线用例待删除旧入口时迁移
+  // H1—H3 判定单源（lib/policy.js 的 inspectHardDeny）的形态登记表与匹配矩阵；适配层与 gate 接线在
+  // core-rules/core-binding/h13-newcore-matrix 验证（旧 screen 接线用例已删除，ISS-517）
   'policy-forms.test.mjs',
   'hard-block.test.mjs',
   'h13-hard-block.test.mjs',

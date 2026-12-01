@@ -99,7 +99,9 @@ export function harness(options = {}) {
     shell: () => ({ sandboxMode: 'workspace-write' }),
     ...options.services,
   };
-  const config = createConfigGate(normalizeConfig(Config(options.config ?? {})));
+  // 配置门的输入对象：测试可直接改它的字段模拟宿主对 volatile 引用的原地更新（设置页保存不重启插件），门每次读取现算。
+  const configInput = normalizeConfig(Config(options.config ?? {}));
+  const config = createConfigGate(configInput);
   /** @type {Array<{agent: object, text: string, at: number}>} */
   const sent = [];
   const auditLines = [];
@@ -132,6 +134,7 @@ export function harness(options = {}) {
     runtime,
     lifecycle,
     config,
+    configInput,
     sent,
     auditLines,
     recordsDir,

@@ -6,6 +6,18 @@
  * 只含服务端会投影的字段：列表行不含详情字段，详情在行字段上扩展，待决条目只含
  * `lib/runtime/human-channel.js` 的 `project()` 投影与 `pendingEntrySchema` 声明。
  */
+import { createHash } from 'node:crypto';
+
+/**
+ * 完整动作文本的摘要标识（与 human-channel 的 `commandDigestOf` 同形：
+ * `sha256:<16 hex>:<utf8 字节数>`）。夹具按 command 内容生成，覆盖 command 时仍保持一致。
+ * @param {string} text - 完整动作文本。
+ * @returns {string} 摘要标识。
+ */
+const commandDigestOf = (text) => {
+  const bytes = Buffer.from(text, 'utf8');
+  return `sha256:${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}:${bytes.length}`;
+};
 
 /**
  * 构造一条记录列表行（`traceRecordListRowSchema`）。
@@ -85,24 +97,31 @@ export const traceDetail = (overrides = {}) => ({
  * @param {object} [overrides] - 覆盖字段。
  * @returns {object} 待决条目。
  */
-export const pendingEntry = (overrides = {}) => ({
-  approvalId: "a1",
-  callId: "call_1",
-  state: "waiting-human",
-  stage: "waiting-human",
-  cause: "deny",
-  reason: "删除系统目录",
-  startedAt: 1_700_000_000_000,
-  deadlineAt: 1_700_000_090_000,
-  deadlineKind: "human",
-  remainingMs: 90_000,
-  answerable: true,
-  toolName: "pwsh",
-  command: "rm -rf /tmp/x",
-  escalationReason: "",
-  updatedAt: 1_700_000_000_000,
-  ...overrides,
-});
+export const pendingEntry = (overrides = {}) => {
+  const command = overrides.command === undefined ? "rm -rf /tmp/x" : overrides.command;
+  const entry = {
+    approvalId: "a1",
+    callId: "call_1",
+    state: "waiting-human",
+    stage: "waiting-human",
+    cause: "deny",
+    reason: "删除系统目录",
+    startedAt: 1_700_000_000_000,
+    deadlineAt: 1_700_000_090_000,
+    deadlineKind: "human",
+    remainingMs: 90_000,
+    answerable: true,
+    toolName: "pwsh",
+    command,
+    escalationReason: "",
+    updatedAt: 1_700_000_000_000,
+    ...overrides,
+  };
+  // 摘要与字节数由命令内容派生（design §10.4）：覆盖 command 的用例仍得到自洽的预览/全文关系。
+  if (overrides.commandDigest === undefined) entry.commandDigest = typeof command === "string" && command.length > 0 ? commandDigestOf(command) : null;
+  if (overrides.commandBytes === undefined) entry.commandBytes = typeof command === "string" ? Buffer.byteLength(command, "utf8") : 0;
+  return entry;
+};
 
 /** `traceRecords` 成功结果。 */
 export const traceRecordsResult = (overrides = {}) => ({
@@ -152,6 +171,7 @@ export const migrationStateResult = (overrides = {}) => ({
   acceptedSchemaVersion: 2,
   hasPendingChange: false,
   pending: false,
+  complete: true,
   dataSending: {
     accepted: true,
     baseline: "c71519d:data-sending-v1",
@@ -166,6 +186,10 @@ export const migrationStateResult = (overrides = {}) => ({
     stateValue: "c71519d:data-sending-v1",
     stateState: "current",
   },
+  choices: [],
+  acceptedChoices: [],
+  unconfirmed: [],
+  requiresConfirmation: false,
   ignored: {},
   evidence: [],
   legacyEvidencePresent: false,

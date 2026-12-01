@@ -4,7 +4,8 @@
  * `dsh-typert-loader` 通过包 `exports['./typert']` 找到本文件并注册进 `ctx.typert`；网关把
  * `approveForMe/<method>` 路由到 `lib/bridge.js` 的 `ApproveForMeService`。
  *
- * 端点只保留 design §10 的 10 个保留 RPC，另加迁移接受读取/动作两个最小命名端点
+ * 端点只保留 design §10 的 11 个保留 RPC（含卡片全文 `pendingCommand`），另加迁移接受读取/
+ * 动作两个最小命名端点
  * （`migrationState`、`acceptDataSending`，design §9.5.1）。已退役的 7 个 RPC
  * （`reviewProtectionState`、`answerReviewEvidence`、`reviewEvidenceState`、`reviewEvidenceWatch`、
  * `subscribeReviewEvidence`、`breakerState`、`clearBreaker`）不出现在本清单，也不出现在服务原型标记里。
@@ -66,6 +67,59 @@ export const modelCatalogResultSchema = z.object({
   providers: z.array(z.object({ id: z.string(), models: z.array(z.object({ id: z.string() })) })),
 });
 
+/**
+ * 本次故障的定位事实（ISS-606）：真实字段、请求进入时的生效上限（含单位）、本次用量、来源与缺失项。
+ * 卡片与记录共用同一形状；`field` 为 null 表示限制由模型服务决定或没有对应字段。
+ */
+export const limitFactSchema = z.object({
+  category: z.string(),
+  field: z.string().nullable(),
+  fieldRow: z.string().optional(),
+  adjustable: z.enum(['plugin', 'service', 'none']),
+  value: z.number().nullable(),
+  unit: z.string().nullable(),
+  source: z.string().nullable(),
+  usage: z.number().nullable(),
+  usageUnit: z.string().nullable(),
+  missing: z.array(z.enum(['limit', 'usage'])),
+});
+
+/**
+ * 变化复核没能核实的事实（需求 §4.3、§6.4.4 第 542 行）：来源与成因各记一项。
+ * `role`／`kind` 是审查端口给出的闭集值；`sessionId`／`sourceRole`／`detail` 只在端口给出时存在。
+ */
+export const unverifiedFactSchema = z.object({
+  role: z.string(),
+  kind: z.string(),
+  sessionId: z.string().optional(),
+  sourceRole: z.string().optional(),
+  detail: z.string().optional(),
+});
+
+/** 复核确实留下的有界续核位置（需求 §4.3）：会话与事件序号区间。 */
+export const continueFromSchema = z.object({
+  sessionId: z.string(),
+  sourceRole: z.string().optional(),
+  fromSeq: z.number().int().nonnegative(),
+  toSeq: z.number().int().nonnegative(),
+});
+
+/** 模型结论的结构化快照（ISS-608）：拒绝原因只由这些字段推导，不从理由文本反推。 */
+export const conclusionSchema = z.object({
+  risk: z.string().nullable().optional(),
+  authorization: z.string().nullable().optional(),
+  rationale: z.string().nullable().optional(),
+  riskSource: z.string().nullable().optional(),
+  authorizationSource: z.string().nullable().optional(),
+  rationaleSource: z.string().nullable().optional(),
+  policyLoaded: z.boolean().optional(),
+  prohibitedScope: z.string().nullable().optional(),
+  scope: z.string().nullable().optional(),
+  /** 没能核实的事实与续核位置（只在端口给出时出现；没有缺项时不带该键）。 */
+  unverifiedFact: z.array(unverifiedFactSchema).optional(),
+  continueFrom: z.array(continueFromSchema).optional(),
+});
+
 /** 审批卡片条目（design §7.2、§7.5、§10.4）：真实阶段、分阶段倒计时与应答寻址键。 */
 export const pendingEntrySchema = z.object({
   approvalId: z.string(),
@@ -73,7 +127,7 @@ export const pendingEntrySchema = z.object({
   /** 审查中可作答或已转入人工等待。 */
   state: z.enum(['reviewing', 'waiting-human']),
   stage: z.string(),
-  /** 人工卡片原因：拒绝、故障、超时、排队超时。 */
+  /** 人工卡片原因：拒绝、故障、超时、排队超时、队列已满、装配超时。 */
   cause: z.string(),
   reason: z.string(),
   startedAt: z.number(),
@@ -83,9 +137,20 @@ export const pendingEntrySchema = z.object({
   remainingMs: z.number().nullable().optional(),
   answerable: z.boolean(),
   toolName: z.string(),
+  /** 完整动作文本的预览（≤2048 字节，按 UTF-8 边界截断）；无文本时为空串。 */
   command: z.string(),
+  /** 完整动作文本的摘要标识（`sha256:<16 hex>:<bytes>`）；无文本时为 null，客户端不显示展开。 */
+  commandDigest: z.string().nullable(),
+  /** 完整动作文本的 UTF-8 字节数；客户端据此判断预览是否被截断。无文本时为 0。 */
+  commandBytes: z.number().int().nonnegative(),
   escalationReason: z.string(),
   updatedAt: z.number(),
+  /** 本次故障的定位事实（ISS-606）；模型拒绝的申请为 null。 */
+  limit: limitFactSchema.nullable().optional(),
+  /** 端口故障码（ISS-606），与记录详情同源同值；没有故障码时不带该键。 */
+  failureCode: z.string().nullable().optional(),
+  /** 模型结论的结构化字段（ISS-608）与复核缺项；转人工时按实际可用字段给出。 */
+  conclusion: conclusionSchema.nullable().optional(),
 });
 
 /** `pendingState` 结果：运行时未接入时 `failed`，不伪造空成功。 */
@@ -93,6 +158,20 @@ export const pendingStateResultSchema = z.object({
   status: z.enum(['ok', 'failed']),
   revision: z.number().int().nonnegative(),
   entries: z.array(pendingEntrySchema),
+  reason: z.string().optional(),
+});
+
+/**
+ * `pendingCommand` 结果（design §10.1、§10.4）：`ok` 返回完整动作文本与摘要标识；
+ * 审批不存在、参数无可展示文本（空串不是全文）或结算已超过 30 秒宽限期时为 `not-found`；
+ * 运行时未接入为 `failed`。不返回预览冒充全文。
+ */
+export const pendingCommandResultSchema = z.object({
+  status: z.enum(['ok', 'not-found', 'failed']),
+  approvalId: z.string(),
+  command: z.string().nullable(),
+  commandDigest: z.string().nullable(),
+  commandBytes: z.number().int().nonnegative().nullable(),
   reason: z.string().optional(),
 });
 
@@ -149,17 +228,33 @@ export const traceRecordListRowSchema = z.object({
   legacy: z.boolean().optional(),
 });
 
-/** `traceRecords` 结果：读取失败与部分可读分开，不用空列表冒充读取成功。 */
+/**
+ * `traceRecords` 结果：读取失败与部分可读分开，不用空列表冒充读取成功。
+ *
+ * 读取完整度三态（ISS-562）：`readState` 为 `complete`（整文件读到且无损坏，某行缺最终结果即确认未记录）、
+ * `partial`（读到但有损坏行或末行不全，缺最终结果只能说无法确认）或 `unreadable`（整文件读不到）。
+ * `damagedLines`／`tornLastLine` 只在前两态在场：前者是本次读取跳过的解析失败行数（含末行撕裂的残迹），
+ * 后者表示文件没有换行结尾。参数非法的回退与运行时未接入时不带 `readState`，按 `status` 推导。
+ */
 export const traceRecordsResultSchema = z.object({
   status: z.enum(['ok', 'partial', 'failed']),
   records: z.array(traceRecordListRowSchema),
   hasUnpersisted: z.boolean(),
   reason: z.string().optional(),
   degraded: z.string().optional(),
+  readState: z.enum(['complete', 'partial', 'unreadable']).optional(),
+  damagedLines: z.number().int().nonnegative().optional(),
+  tornLastLine: z.boolean().optional(),
 });
 
 /** 记录详情（design §8.6）：列表字段＋阶段、上下文、路由、用量与写出状态。 */
 export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
+  /** 端口故障码（ISS-606）：与失败类别分开，供定位到具体恢复条件。 */
+  failureCode: z.string().nullable().optional(),
+  /** 审查流在请求结束后的退出状态（design §8.4）：未确认退出与事后确认退出分开记录。 */
+  streamExit: z.object({ status: z.enum(['unconfirmed', 'exited-late']), waitedMs: z.number().optional(), error: z.string().optional() }).nullable().optional(),
+  /** 本次故障的定位事实（ISS-606）：字段、当时上限（含单位）、用量、来源与缺失项。 */
+  limit: limitFactSchema.nullable().optional(),
   preset: z.string().nullable().optional(),
   delegationDepth: z.number().nullable().optional(),
   stage: z.string().nullable().optional(),
@@ -201,16 +296,46 @@ export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
   output: z.string().optional(),
 });
 
-/** `traceRecord` 结果：状态闭集把「确认缺失」与「读取失败」分开。 */
+/**
+ * `traceRecord` 结果：状态闭集把「确认缺失」与「读取失败」分开。
+ *
+ * 读取完整度三态与 `traceRecords` 相同（ISS-562）。`missing` 只在 `record` 在场时给出，列该审批里缺席、
+ * 且因读取不完整而无法确认是否记过的部分（`review`／`settle`）；`complete` 下恒为空——此时缺结算行
+ * 就是确认未记录。`not-found`（整文件读到且无损坏）与参数非法的回退保持原形态，不带这些字段。
+ */
 export const traceRecordResultSchema = z.object({
   status: z.enum(['ok', 'partial', 'failed', 'not-found']),
   record: traceRecordDetailSchema.nullable(),
   reason: z.string().optional(),
   degraded: z.string().optional(),
+  readState: z.enum(['complete', 'partial', 'unreadable']).optional(),
+  damagedLines: z.number().int().nonnegative().optional(),
+  tornLastLine: z.boolean().optional(),
+  missing: z.array(z.enum(['review', 'settle'])).optional(),
 });
 
 /** 数据发送配置侧的读取状态（design §9.5.1）。 */
 export const dataSendingValueStateSchema = z.enum(['current', 'stale-baseline', 'empty', 'invalid', 'absent', 'corrupt']);
+
+/**
+ * 配置里逐项识别的旧选择（design §9.5.1）。`value` 对敏感清单只放条数并标 `redacted`；
+ * `effect` 是效果码，客户端按需求原文取当前语言；`equivalent` 项保留原设置，`incompatible` 项须逐项确认。
+ * `acceptedVia` 说明该条已由哪条入口确认（状态文件＝插件设置页，config＝部署配置）；未确认或等效项为 null。
+ */
+export const migrationChoiceSchema = z.object({
+  field: z.string(),
+  value: z.unknown(),
+  unit: z.string(),
+  source: z.string(),
+  effect: z.string(),
+  /** `data-sending` 属于原资料发送范围（接受基线即覆盖）；`item` 是须逐项确认的费用／资料变化。 */
+  scope: z.enum(['data-sending', 'item', 'preserved']),
+  equivalent: z.boolean(),
+  incompatible: z.boolean(),
+  redacted: z.boolean().optional(),
+  confirmed: z.boolean(),
+  acceptedVia: z.enum(['state-file', 'config']).nullable().optional(),
+});
 
 /** 迁移/安装状态（design §9.5.1、§11.5；客户端迁移入口按此显示）。 */
 export const migrationStateResultSchema = z.object({
@@ -221,6 +346,8 @@ export const migrationStateResultSchema = z.object({
   acceptedSchemaVersion: z.number().int().nullable(),
   hasPendingChange: z.boolean(),
   pending: z.boolean(),
+  /** 没有待确认变化时为 true；不兼容旧选择未逐项确认时保持 false。 */
+  complete: z.boolean().default(false),
   dataSending: z.object({
     accepted: z.boolean(),
     baseline: z.string(),
@@ -235,10 +362,31 @@ export const migrationStateResultSchema = z.object({
     stateValue: z.string(),
     stateState: dataSendingValueStateSchema,
   }),
-  ignored: z.object({ stateFile: z.string().optional(), config: z.string().optional() }),
+  /** 配置里逐项写明的旧选择；等效项也列出供回看，不兼容项须逐项确认（状态文件或部署配置任一列出字段名即算确认）。 */
+  choices: z.array(migrationChoiceSchema).default([]),
+  /** 已在状态文件里逐项确认的旧选择字段名（设置页接受路径）。 */
+  acceptedChoices: z.array(z.string()).default([]),
+  /** 经部署配置 `migration.acceptedChoices` 逐项确认的旧选择字段名（只含已识别的不兼容选择）；与 acceptedChoices 分列以回看来源。 */
+  configAcceptedChoices: z.array(z.string()).default([]),
+  /** 尚未确认的不兼容旧选择字段名；非空时接受动作必须逐项确认后才写盘。 */
+  unconfirmed: z.array(z.string()).default([]),
+  requiresConfirmation: z.boolean().default(false),
+  /** 无效值只标已忽略：`config` 对应资料发送基线键，`configChoices` 对应部署配置逐项接受键不是字符串数组（此时一项也不接受）。 */
+  ignored: z.object({ stateFile: z.string().optional(), config: z.string().optional(), configChoices: z.string().optional() }),
   evidence: z.array(z.object({ kind: z.string(), detail: z.string() })),
   legacyEvidencePresent: z.boolean(),
-  install: z.object({ status: z.enum(['complete', 'incomplete', 'failed', 'unknown']), reason: z.string().optional() }),
+  /**
+   * 安装结论与本地文件读取服务状态分列：安装完成不代表审查能读取本地文件（design §4.7、ISS-612）。
+   * `fileService.status='unavailable'` 与调查工具失败码 `code:'FS_UNAVAILABLE'` 同源，表示只影响本地文件调查。
+   */
+  install: z.object({
+    status: z.enum(['complete', 'incomplete', 'failed', 'unknown']),
+    reason: z.string().optional(),
+    fileService: z.object({
+      status: z.enum(['available', 'unavailable', 'unknown']),
+      code: z.literal('FS_UNAVAILABLE').optional(),
+    }).optional(),
+  }),
   statePath: z.string().optional(),
 });
 
@@ -295,6 +443,7 @@ export const TYPERT = {
     { name: 'ModelEfforts', create: () => modelEffortsResultSchema },
     { name: 'ModelCatalog', create: () => modelCatalogResultSchema },
     { name: 'PendingState', create: () => pendingStateResultSchema },
+    { name: 'PendingCommandResult', create: () => pendingCommandResultSchema },
     { name: 'AnswerPendingResult', create: () => answerPendingResultSchema },
     { name: 'PendingSessionsResult', create: () => pendingSessionsResultSchema },
     { name: 'PresetCatalog', create: () => presetCatalogResultSchema },
@@ -313,6 +462,10 @@ export const TYPERT = {
     invocationOf('modelEfforts', params([{ name: 'provider', schema: z.string() }, { name: 'model', schema: z.string() }]), 'ModelEfforts', modelEffortsResultSchema),
     invocationOf('modelCatalog', params([]), 'ModelCatalog', modelCatalogResultSchema),
     invocationOf('pendingState', params([{ name: 'sessionId', schema: z.string() }]), 'PendingState', pendingStateResultSchema),
+    invocationOf('pendingCommand', params([
+      { name: 'sessionId', schema: z.string() },
+      { name: 'approvalId', schema: z.string() },
+    ]), 'PendingCommandResult', pendingCommandResultSchema),
     invocationOf('answerPending', params([
       { name: 'sessionId', schema: z.string() },
       { name: 'approvalId', schema: z.string() },
@@ -323,7 +476,7 @@ export const TYPERT = {
     invocationOf('traceRecords', params([{ name: 'sessionId', schema: z.string() }]), 'TraceRecordsResult', traceRecordsResultSchema),
     invocationOf('traceRecord', params([{ name: 'sessionId', schema: z.string() }, { name: 'approvalId', schema: z.string() }]), 'TraceRecordResult', traceRecordResultSchema),
     invocationOf('migrationState', params([]), 'MigrationState', migrationStateResultSchema),
-    invocationOf('acceptDataSending', params([]), 'AcceptDataSendingResult', acceptDataSendingResultSchema),
+    invocationOf('acceptDataSending', params([{ name: 'confirmations', schema: z.array(z.string()), optional: true }]), 'AcceptDataSendingResult', acceptDataSendingResultSchema),
   ],
   model: {
     services: [
@@ -342,7 +495,7 @@ export const TYPERT = {
             signature: '@Remote("getState") getState(args: { sessionId: string }): Promise<GetStateResult>',
             summary: 'Read the effective reviewer model, its layer and model diagnostics for one session.',
             jsDoc:
-              '/**\n * Read one session reviewer model state.\n * @param args - session id.\n * @returns session value, global default, the effective layer, modelIssues rows (scope/ruleProvider/ruleModel/configured/reason/effectiveLayer/effectiveModel), storeCorrupt for a corrupt local selection file, the takeover preset/active flag and the trace view switches. A degraded config read reports configError instead of throwing.\n */',
+              '/**\n * Read one session reviewer model state.\n * @param args - session id.\n * @returns session value, global default, the effective layer, modelIssues rows (scope/ruleProvider/ruleModel/configured/reason/effectiveLayer/effectiveModel), storeCorrupt for a corrupt local selection file, the takeover preset/active flag and the trace view switches. `effective` is resolved by the same route function the approval path uses (including the in-process tool-support table): when the selected route is skipped, the row that explains the fallback carries the actual receiver and reason, so the page never names a route the approval will not call. A degraded config read reports configError instead of throwing.\n */',
           },
           {
             kind: 'method',
@@ -372,7 +525,15 @@ export const TYPERT = {
             signature: '@Remote("pendingState") pendingState(args: { sessionId: string }): PendingState',
             summary: 'List the in-flight auto-approval cards of one session.',
             jsDoc:
-              '/**\n * List the in-flight auto-approval cards of one session.\n * @param args - session id.\n * @returns status ok/failed (runtime unavailable reports failed, never a fake empty success), a server revision, and entries with approvalId for answering, stage, cause (deny/error/timeout/queue-timeout), command, escalation reason, a per-phase real deadline (deadlineKind review/human, null when unknown) and answerable flag. During review the countdown is the review budget; after handoff it is the human wait. Risk/authorization levels and material-fixed state are record fields (traceRecord), not card fields.\n */',
+              '/**\n * List the in-flight auto-approval cards of one session.\n * @param args - session id.\n * @returns status ok/failed (runtime unavailable reports failed, never a fake empty success), a server revision, and entries with approvalId for answering, stage, cause (deny/error/timeout/queue-timeout/queue-full/assemble-timeout), the action preview command (2048-byte preview, empty when there is no displayable text), commandDigest (sha256 digest identifier of the full action text, null when no text so the client shows no expand control) and commandBytes (full text size in bytes), escalation reason, a per-phase real deadline (deadlineKind review/human, null when unknown) and answerable flag, optional limit and failureCode (this failure locating facts and port code, same source and value as traceRecord), and optional conclusion (structured model risk/authorization/rationale plus unverifiedFact/continueFrom when the review could not verify them). During review the countdown is the review budget; after handoff it is the human wait. Material-fixed state is a record field (traceRecord), not a card field.\n */',
+          },
+          {
+            kind: 'method',
+            name: 'pendingCommand',
+            signature: '@Remote("pendingCommand") pendingCommand(sessionId: string, approvalId: string): PendingCommandResult',
+            summary: 'Read the full action text of one card (preview stays in pendingState); not-found outside the 30-second grace.',
+            jsDoc:
+              '/**\n * Return the complete action text of one approval card and its digest identifier (design 10.1, 10.4). The same-session pending approval returns ok while still open and for 30 seconds after settlement (counted from settlement, not from a client retraction); afterwards, an unknown approval, a no-text approval, or another session returns not-found. An empty string is never treated as the full action.\n * @param sessionId - session id owning the card.\n * @param approvalId - the approvalId from a pendingState entry.\n * @returns status ok with command/commandDigest/commandBytes, not-found (no full text available), or failed when the runtime is unavailable.\n */',
           },
           {
             kind: 'method',
@@ -403,7 +564,7 @@ export const TYPERT = {
             signature: '@Remote("traceRecords") traceRecords(args: { sessionId: string }): TraceRecordsResult',
             summary: 'List one session review and settle records merged by approvalId.',
             jsDoc:
-              '/**\n * List one session review and settle records merged by approvalId (list fields only).\n * @param args - session id.\n * @returns status ok/partial/failed (a first read failure is never an empty success), merged rows, hasUnpersisted for rows lost on restart, and an optional degraded reason. Details are fetched per approval via traceRecord.\n */',
+              '/**\n * List one session review and settle records merged by approvalId (list fields only).\n * @param args - session id.\n * @returns status ok/partial/failed (a first read failure is never an empty success), merged rows, hasUnpersisted for rows lost on restart, and an optional degraded reason. readState (ISS-562) is complete (file read with no damage, so a row with finalOutcome null has confirmed no final outcome recorded), partial (damaged lines or an unterminated last line, so a missing finalOutcome can only be reported as unconfirmable) or unreadable (file could not be read); damagedLines (count of skipped unparsable lines, including a torn residue) and tornLastLine exist only for the first two. The field is absent on the invalid-session fallback. Details are fetched per approval via traceRecord.\n */',
           },
           {
             kind: 'method',
@@ -411,7 +572,7 @@ export const TYPERT = {
             signature: '@Remote("traceRecord") traceRecord(args: { sessionId: string; approvalId: string }): TraceRecordResult',
             summary: 'Read one approval merged detail by approvalId with a structured read status.',
             jsDoc:
-              '/**\n * Read one approval merged detail by approvalId.\n * @param args - session id and approvalId from a traceRecords row.\n * @returns status ok/partial/failed/not-found; a confirmed absent record is not-found with record null, read failure is failed with reason, partial means the file is partly corrupt (incompleteness never confirms absence). record.capture is the capture tier at write time (off/summary/full), record.persisted is false when any row is unpersisted, and full-text fields exist only when capture=full captured them. Legacy rows expose known fields only; retired fields are not projected.\n */',
+              '/**\n * Read one approval merged detail by approvalId.\n * @param args - session id and approvalId from a traceRecords row.\n * @returns status ok/partial/failed/not-found; a confirmed absent record is not-found with record null, read failure is failed with reason, partial means the file is partly corrupt (incompleteness never confirms absence). readState (ISS-562) is complete/partial/unreadable as for traceRecords, with damagedLines and tornLastLine only for the first two; when record is present, missing lists the parts of this approval that are absent and cannot be confirmed as never recorded because the read was incomplete (review/settle; always empty when complete, so finalOutcome null then means confirmed not recorded). not-found and the invalid-arguments fallback keep their original shape without these fields. record.capture is the capture tier at write time (off/summary/full), record.persisted is false when any row is unpersisted, and full-text fields exist only when capture=full captured them. Legacy rows expose known fields only; retired fields are not projected.\n */',
           },
           {
             kind: 'method',
@@ -419,15 +580,15 @@ export const TYPERT = {
             signature: '@Remote("migrationState") migrationState(args: {}): MigrationState',
             summary: 'Read the installation and data-sending migration state for the client migration entry.',
             jsDoc:
-              '/**\n * Read the installation/migration state (design 9.5.1).\n * @returns acceptedSchemaVersion (state-file schema version), hasPendingChange, dataSending acceptance with source/config/state values, legacy evidence, installed status and both acceptance paths (state file or config key) without claiming a default value as a user choice.\n */',
+              '/**\n * Read the installation/migration state (design 9.5.1).\n * @returns acceptedSchemaVersion (state-file schema version), hasPendingChange/complete, dataSending acceptance with source/config/state values, choices (per explicit old data or usage setting: field/value/unit/source/effect/equivalent/incompatible/confirmed plus acceptedVia = state-file | config | null telling which entry confirmed it; sensitive lists are counts marked redacted), acceptedChoices (state file), configAcceptedChoices (deployment key migration.acceptedChoices), unconfirmed, requiresConfirmation, ignored invalid values (configChoices marks a malformed deployment list that accepted nothing), legacy evidence, installed status and both acceptance paths (state file or config key) without claiming a default value as a user choice. A plain data-sending acceptance never confirms incompatible cost/data choices; a headless deployment confirms them by listing field names under migration.acceptedChoices.\n */',
           },
           {
             kind: 'method',
             name: 'acceptDataSending',
-            signature: '@Remote("acceptDataSending") acceptDataSending(args: {}): AcceptDataSendingResult',
+            signature: '@Remote("acceptDataSending") acceptDataSending(args: { confirmations?: string[] }): AcceptDataSendingResult',
             summary: 'One-time idempotent acceptance of the current data-sending scope from the settings page.',
             jsDoc:
-              '/**\n * Accept the current data-sending baseline through the settings-page path, writing install-state.json with source=settings and the acceptance record. Idempotent: an already accepted state returns changed=false without writing. A write failure reports ok=false with the read-back state; it never pretends success.\n * @returns ok, changed, the read-back state and an optional error/corruptDiscarded marker.\n */',
+              '/**\n * Accept the current data-sending baseline through the settings-page path, writing install-state.json with source=settings and the acceptance record. Incompatible explicit old choices must be confirmed item by item first: the server action takes the confirmed field names (confirmations: string[]); until every unconfirmed field of state.unconfirmed is included it returns ok=false, error="confirmation-required" and writes nothing, so a general data-sending consent never stands in for a cost/data choice. Equivalent choices need no confirmation, and choices already confirmed through the deployment key migration.acceptedChoices are not in unconfirmed and are not re-attributed to the settings page. Idempotent: a state with no pending change returns changed=false without writing. A write failure reports ok=false with the read-back state; it never pretends success.\n * @returns ok, changed, the read-back state and an optional error/corruptDiscarded marker.\n */',
           },
         ],
         types: [
@@ -437,14 +598,20 @@ export const TYPERT = {
           { name: 'ModelEfforts', declaration: 'export interface ModelEfforts { efforts: { id: string }[]; defaultEffort: string }' },
           { name: 'ModelCatalog', declaration: 'export interface ModelCatalog { providers: { id: string; models: { id: string }[] }[] }' },
           { name: 'PendingState', declaration: 'export interface PendingState { status: "ok" | "failed"; revision: number; entries: PendingEntry[]; reason?: string }' },
-          { name: 'PendingEntry', declaration: 'export interface PendingEntry { approvalId: string; callId: string; state: "reviewing" | "waiting-human"; stage: string; cause: string; reason: string; startedAt: number; deadlineAt: number | null; deadlineKind: "review" | "human" | null; remainingMs?: number | null; answerable: boolean; toolName: string; command: string; escalationReason: string; updatedAt: number }' },
+          { name: 'PendingEntry', declaration: 'export interface PendingEntry { approvalId: string; callId: string; state: "reviewing" | "waiting-human"; stage: string; cause: string; reason: string; startedAt: number; deadlineAt: number | null; deadlineKind: "review" | "human" | null; remainingMs?: number | null; answerable: boolean; toolName: string; command: string; commandDigest: string | null; commandBytes: number; escalationReason: string; updatedAt: number; limit?: LimitFact | null; failureCode?: string | null; conclusion?: Conclusion | null }' },
+          { name: 'LimitFact', declaration: 'export interface LimitFact { category: string; field: string | null; fieldRow?: string; adjustable: "plugin" | "service" | "none"; value: number | null; unit: string | null; source: string | null; usage: number | null; usageUnit: string | null; missing: ("limit" | "usage")[] }' },
+          { name: 'UnverifiedFact', declaration: 'export interface UnverifiedFact { role: string; kind: string; sessionId?: string; sourceRole?: string; detail?: string }' },
+          { name: 'ContinueFrom', declaration: 'export interface ContinueFrom { sessionId: string; sourceRole?: string; fromSeq: number; toSeq: number }' },
+          { name: 'Conclusion', declaration: 'export interface Conclusion { risk?: string | null; authorization?: string | null; rationale?: string | null; riskSource?: string | null; authorizationSource?: string | null; rationaleSource?: string | null; policyLoaded?: boolean; prohibitedScope?: string | null; scope?: string | null; unverifiedFact?: UnverifiedFact[]; continueFrom?: ContinueFrom[] }' },
+          { name: 'PendingCommandResult', declaration: 'export interface PendingCommandResult { status: "ok" | "not-found" | "failed"; approvalId: string; command: string | null; commandDigest: string | null; commandBytes: number | null; reason?: string }' },
           { name: 'AnswerPendingResult', declaration: 'export interface AnswerPendingResult { status: "answered" | "no-pending" | "not-answerable" | "failed"; late?: boolean; reason?: string }' },
           { name: 'PendingSessionsResult', declaration: 'export interface PendingSessionsResult { status: "ok" | "failed"; revision: number; entries: { sessionId: string; actionable: boolean; revision: number }[]; reason?: string }' },
           { name: 'PresetCatalog', declaration: 'export interface PresetCatalog { presets: { id: string; label: string; description: string; isDefault: boolean }[]; configured: string[] }' },
-          { name: 'TraceRecordsResult', declaration: 'export interface TraceRecordsResult { status: "ok" | "partial" | "failed"; records: TraceRecordRow[]; hasUnpersisted: boolean; reason?: string; degraded?: string }' },
+          { name: 'TraceRecordsResult', declaration: 'export interface TraceRecordsResult { status: "ok" | "partial" | "failed"; records: TraceRecordRow[]; hasUnpersisted: boolean; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean }' },
           { name: 'TraceRecordRow', declaration: 'export interface TraceRecordRow { approvalId: string; sessionId: string | null; toolName: string | null; origin: string | null; escalation: string | null; startedAt: number | null; endedAt: number | null; queueMs: number | null; assembleMs?: number | null; reviewMs: number | null; toolMs?: number | null; humanWaitMs: number | null; finalOutcome: string | null; decisionSource: string | null; modelOutcome: string | null; actualModel: string | null; effort: string | null; risk: string | null; riskSource: string | null; authorization: string | null; authorizationSource: string | null; failureCategory: string | null; unpersisted: boolean; legacy?: boolean }' },
-          { name: 'TraceRecordResult', declaration: 'export interface TraceRecordResult { status: "ok" | "partial" | "failed" | "not-found"; record: Record<string, unknown> | null; reason?: string; degraded?: string }' },
-          { name: 'MigrationState', declaration: 'export interface MigrationState { ok: boolean; reason?: string; schemaVersion?: number; acceptedSchemaVersion: number | null; hasPendingChange: boolean; pending: boolean; dataSending: { accepted: boolean; baseline: string; acceptedVia: "state-file" | "config" | null; acceptedValue: string; source: string; acceptedAt: string | number | null; pluginVersion: string | null; requirementsBaseline: string | null; configValue: string; configState: string; stateValue: string; stateState: string }; ignored: { stateFile?: string; config?: string }; evidence: { kind: string; detail: string }[]; legacyEvidencePresent: boolean; install: { status: "complete" | "incomplete" | "failed" | "unknown"; reason?: string }; statePath?: string }' },
+          { name: 'TraceRecordResult', declaration: 'export interface TraceRecordResult { status: "ok" | "partial" | "failed" | "not-found"; record: Record<string, unknown> | null; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean; missing?: ("review" | "settle")[] }' },
+          { name: 'MigrationState', declaration: 'export interface MigrationState { ok: boolean; reason?: string; schemaVersion?: number; acceptedSchemaVersion: number | null; hasPendingChange: boolean; pending: boolean; complete: boolean; dataSending: { accepted: boolean; baseline: string; acceptedVia: "state-file" | "config" | null; acceptedValue: string; source: string; acceptedAt: string | number | null; pluginVersion: string | null; requirementsBaseline: string | null; configValue: string; configState: string; stateValue: string; stateState: string }; choices: MigrationChoice[]; acceptedChoices: string[]; configAcceptedChoices: string[]; unconfirmed: string[]; requiresConfirmation: boolean; ignored: { stateFile?: string; config?: string; configChoices?: string }; evidence: { kind: string; detail: string }[]; legacyEvidencePresent: boolean; install: { status: "complete" | "incomplete" | "failed" | "unknown"; reason?: string; fileService?: { status: "available" | "unavailable" | "unknown"; code?: "FS_UNAVAILABLE" } }; statePath?: string }' },
+          { name: 'MigrationChoice', declaration: 'export interface MigrationChoice { field: string; value: unknown; unit: string; source: string; effect: string; scope: "data-sending" | "item" | "preserved"; equivalent: boolean; incompatible: boolean; redacted?: boolean; confirmed: boolean; acceptedVia?: "state-file" | "config" | null }' },
           { name: 'AcceptDataSendingResult', declaration: 'export interface AcceptDataSendingResult { ok: boolean; changed: boolean; state: MigrationState; error?: string; corruptDiscarded?: boolean }' },
         ],
       },

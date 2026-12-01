@@ -278,6 +278,20 @@ function schemaLeafInfo(node) {
 }
 
 /**
+ * 配置数组/字典的容量事实（design §5.4、§9.2、§9.4）。`denyPatterns`/`context.redactPatterns`
+ * 额外有单条字符数与总字节上限；范围列必须写明这些数字，不能只写“有上限”。
+ */
+const CAPACITY_FACTS = Object.freeze({
+  tools: { items: 256 },
+  denyPatterns: { items: 64, chars: 256, bytes: 16384 },
+  'trigger.presets': { items: 64 },
+  'reviewer.parentModelRules': { items: 64 },
+  'reviewer.byParentModel': { items: 64 },
+  'concurrency.models': { items: 32 },
+  'context.redactPatterns': { items: 64, chars: 256, bytes: 16384 },
+});
+
+/**
  * 派生配置字段事实：沿 Config schema 树逐叶子取 type/enum/min/max/volatile/default。
  * 退役字段的 schema 占位（z.any()）不是生效配置，跳过；用户参考若写了退役键，会因不在
  * 事实表里而报「不是实现中的配置键」。
@@ -344,6 +358,7 @@ export function configFieldFacts() {
         page: pageSet.has(fieldPath),
         volatile,
         effective: volatile ? (pageSet.has(fieldPath) ? 'A' : 'B') : 'C',
+        capacity: CAPACITY_FACTS[fieldPath],
       });
     }
   };
@@ -609,6 +624,13 @@ export function checkReferenceTables(root, facts) {
           if (!/(?:\b0\b|零|\bzero\b)/iu.test(zero)) report(`${key} 缺少零值说明`);
         } else if (fact.schemaType === 'string' && fact.max !== undefined && !hasNumber(range, fact.max)) {
           report(`${key} 范围列应说明字符串长度上限 ${fact.max}`);
+        }
+        if (fact.capacity) {
+          const missing = [];
+          if (fact.capacity.items !== undefined && !hasNumber(range, fact.capacity.items)) missing.push(`最多 ${fact.capacity.items} 条/项`);
+          if (fact.capacity.chars !== undefined && !hasNumber(range, fact.capacity.chars)) missing.push(`每条 ${fact.capacity.chars} 字符`);
+          if (fact.capacity.bytes !== undefined && !hasNumber(range, fact.capacity.bytes)) missing.push(`合计 ${fact.capacity.bytes} 字节`);
+          if (missing.length > 0) report(`${key} 范围列应说明数组/字典容量：${missing.join('、')}`);
         }
         const unit = table.mapping.has('unit') ? get('unit') : range;
         if (fact.unit === 'ms' && !/(?:\bms\b|毫秒|milliseconds?)/iu.test(unit)) report(`${key} 单位应为 ms/毫秒`);

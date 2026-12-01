@@ -6,33 +6,47 @@ Read [known issues and verification gaps (Chinese)](<docs/issues.md>) at the exa
 
 This file explains version changes, their impact, and upgrade actions. See the [user reference](<docs/user-reference.en.md>) for installation and current usage. Historical entries describe their own versions only.
 
-## 0.2.2-alpha.3+dsh.0.2.1-rc — alpha testing, stable acceptance not passed
+## 0.2.2-alpha.3+dsh.0.2.1-rc — alpha testing; stable acceptance not passed
 
-The approval core has been rebuilt. This version may be delivered as an alpha with current issues disclosed; **that does not establish stable acceptance or suitability for unattended production work**. ISS-587, missed relevant revocations, remains a serious issue rated low likelihood / high severity. Fixing it first is not a condition for this alpha delivery; the rating and repair requirements remain unchanged. Other defects include unchanged queued input breaking normal approvals, incorrect routing for slash-containing model IDs, delegation and route-snapshot mismatches, record output handling, and resource reclamation. See [current issues (Chinese)](<docs/issues.md>) for impact and completion conditions. This delivery includes no formal tag, Release, or everyday-instance update.
+This update is for alpha testing, not unattended production work. Its new local-state tools can start an external program before approval or send an unrelated process command line to the review service. Test only with synthetic data in an isolated environment; see [current issues (Chinese)](<docs/issues.md>) for the conditions and precautions. This update and the previously published `483e0cb` share a package version. Use the full revision or archive checksum to identify the build.
+
+### Changes since the earlier candidate
+
+- Before adopting an allow, the plugin checks for relevant input changes. Detected corrections or revocations enter reconsideration; an incomplete check does not reuse the earlier allow. A large burst of unrelated events can still stop an otherwise authorized operation.
+- Ordinary forks use their inherited session material, and delegated agents started from a fork use it as their root. `mode=off` no longer changes newly created delegated agents, and does not undo policies already applied. Real-host fork and recovery checks are still pending.
+- Long history events and the current action’s arguments can be read in parts. Accumulated evidence is adjusted to the model window before every call. Route resolution now observes cancellation and deadlines. Shutdown bounds its wait and reports tracked unfinished work; investigation subprocesses are not tracked.
+- Save paths validate new effective settings. Deployments can accept individual changes with `migration.acceptedChoices`, and settings can display older choices after acceptance. Some upgrade effects and saving during a concurrent reload still have limitations.
+- Session controls and approvals share model resolution. Records distinguish generation truncation from display clipping, and unread fields from fields not recorded. Execution time is labeled as an estimate, but the calculation can still use an interval that does not cover the whole approval. Settings, cards, and records have revised wording in both languages; see the issue register for remaining states and live-page checks.
 
 ### Behavior changes
 
 - Persistent task authorization follows task, target, conditions, and effects, rather than expiring at technical turn or compaction boundaries. Each actual operation still receives separate review.
 - Review-data redaction/withholding, raw-text send confirmations, sensitive-name blacklists and extra-directory grants, independent tool-round caps, uniform per-tool deadlines, cumulative-error cooldown, coverage proofs, and layered byte denial budgets are removed. H1–H3 remain mandatory and cannot be disabled by clearing denyPatterns.
 - The default overall deadline is `180000` ms; `0` expires immediately. At most an initial attempt and one retry share it. It is not 90 seconds, and zero does not disable the deadline.
-- Required commands, conversations, and files go through the host's normal model channel and may reach the selected provider without plugin redaction. Audit, notices, and records remain independent and do not default to full capture; in-memory record views currently have a sensitive-output defect.
+- Required commands, conversations, and files go through the host's normal model channel and may reach the selected provider without plugin redaction. Audit, notices, and records remain independent and do not default to full capture. The earlier public package's memory-output defect has targeted changes; repeated reloads and late writes still need verification.
 - File investigation uses host read permissions, without a plugin-specific Windows native handle component. Related host-permitted paths may be read. Non-Windows, Desktop, and real aliases remain incompletely verified.
 - Settings use seven groups, model mappings separate match and target, and records distinguish final approval from model conclusion. Temporary disk-retention defaults are 0/0, disabling cleanup and allowing growth. A full session-choice store rejects new entries instead of silently evicting old choices.
 
 ### Upgrade actions
 
 1. Save mode=off, select standard presets, back up configuration and records, and stop tasks safely. Restart safely and refresh after installation.
-2. Read the data-sending change. When legacy choices are detected, accept in settings or through the exact deployment baseline before takeover. Keeping the old version is an alternative. Acceptance is not operation authorization; see [migration](<docs/user-reference.en.md#migration>).
-3. Check effective model, temperature, denial rules, deadlines, and records. Explicit old values do not silently become new defaults. Retired fields no longer run, and user YAML is not automatically rewritten.
-4. Use this candidate only for isolated synthetic reproduction, not unattended production work. Fixes require affected-behavior verification, not just updated explanations.
+2. Review the data-sending change separately from other legacy usage or data choices. After confirming the effects, use settings, or apply the baseline and individual field names through deployment configuration. Keep the old version or leave takeover off if an effect is unclear. See [migration](<docs/user-reference.en.md#migration>).
+3. Check effective models, temperature, denial rules, deadlines, and records. Retained settings keep their explicit old values. Retired fields no longer take effect; the plugin does not rewrite user configuration.
+4. Try approvals only with synthetic data in an isolated environment. Otherwise leave `mode=off`. If reviews are in progress, handle them first, then follow the [disable instructions](<docs/user-reference.en.md#uninstall>).
 
 ### Verification boundary
 
-An independent static comprehensive review of this version's runtime code confirmed 13 implementation defects. Publication preparation did not change that code; reproduce against the full revision used for installation. An isolated DSH `0.2.1-rc.5` test with real deepseek-flash responses reached three scripted round-end states, five model approvals (four allows, one denial), cancellation followed by continuation, and three newly written files. Existing-file updates and pwsh execution were blocked by test-host permissions: **this is not successful construction or a complete business task**. Startup and echo were not treated as acceptance, and harmless writes do not offset a safety defect. GLM comparisons, complete long-task validation, live-page checks, provider faults, storage pressure, and platform matrices remain incomplete.
+The submitted package has 21 loading checks on each of five RCs and 64 isolated lifecycle checks on rc.5. Restarts used the same data directory but the stop method does not establish graceful shutdown. These checks are not proof of real approval workflows, Desktop support, or a complete platform matrix.
+
+The real-model samples came from the preceding package. It has the same server files; only client text and accessible names differ. On rc.5, `zai/glm-5.3-flash` returned 16 model decisions: 13 allows and three denials, plus one separate rule denial. OpenCode Go’s DeepSeek V4.1 Flash also produced real review decisions; all 16 operations it allowed failed to execute because the environment would not start subprocesses. These samples do not establish that long-running tasks or cross-model comparisons passed. No new model requests were sent with the fixed candidate because the available environment could not confine investigation and outgoing data to synthetic material.
+
+The fixed candidate’s rc.5 pages were checked without model credentials for Chinese and English settings, Help buttons, language saving, keyboard expansion of groups, and a 1024-pixel-wide layout. Session reviewer controls, approval cards, and the full set of theme and failure interactions remain unverified.
+
+The earlier public same-number alpha was fixed at `483e0cb43aaebdc95816f823c6121abd96bc4336`: it had 13 confirmed implementation defects and an rc.5 / `deepseek-flash` sample of five approvals (four allows, one denial) with three new files written. Those historical samples do not validate the maintenance candidate or offset current risks.
 
 ## 0.2.2-alpha.2+dsh.0.2.1-rc — earlier unreleased candidate
 
-That older core was fixed at `275bde680f5f87663eda8c1c19896358670ced4c`. In its two 100-round scripted runs, 21 expected-allow cases produced only three and four allows, with eighteen and fifteen labeled false denials; the latter also had two unfinished cases. Observed writes after allows numbered two and three. Each run had one allow without a write due to a host permission error. It failed long-task acceptance and was not published. Old-mechanism results do not validate alpha.3; Git preserves the detailed historical documentation.
+This build used an earlier approval core. In its two 100-round scripted runs, 21 expected-allow cases produced only three and four allows, with eighteen and fifteen labeled false denials; the latter also had two unfinished cases. Observed writes after allows numbered two and three. Each run had one allow without a write due to a host permission error. It failed long-task acceptance and was not published. Old-mechanism results do not validate alpha.3; Git preserves the detailed historical documentation.
 
 ## 0.2.2-alpha.1 — DSH 0.2.1 RC maintenance line
 

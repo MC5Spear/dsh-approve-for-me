@@ -130,6 +130,10 @@ test('枚举全部值及非法附加值、默认温度缺席、范围上下界�
   expectIssue(checkPair(t, (text) => setCell(text, 'reviewer.timeoutMs', 3, '0立即超时')), 'reviewer.timeoutMs', '单位');
   expectIssue(checkPair(t, (text) => setCell(text, 'ui.trace.maxBytes', 3, '0不裁剪')), 'ui.trace.maxBytes', '单位');
   expectIssue(checkPair(t, (text) => setCell(text, 'migration.dataSendingAccepted', 3, '最多127字符')), 'migration.dataSendingAccepted', '长度上限');
+  expectIssue(checkPair(t, (text) => setCell(text, 'tools', 3, '任意非空工具名')), 'tools', '容量');
+  expectIssue(checkPair(t, (text) => setCell(text, 'denyPatterns', 3, '最多 64 条')), 'denyPatterns', '容量');
+  expectIssue(checkPair(t, (text) => setCell(text, 'context.redactPatterns', 3, '最多 64 条、每条 256 字符')), 'context.redactPatterns', '容量');
+  expectIssue(checkPair(t, (text) => setCell(text, 'concurrency.models', 3, '最多 31 行')), 'concurrency.models', '容量');
   expectIssue(checkPair(t, (text) => setCell(text, 'context.redactPatterns', 2, 'Five bundled rules')), 'context.redactPatterns', '默认值');
 });
 

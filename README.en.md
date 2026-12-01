@@ -11,11 +11,11 @@ The host sandbox remains in place. Each approval covers one operation only. This
 | Component | Requirement |
 | --- | --- |
 | Plugin | `0.2.2-alpha.3+dsh.0.2.1-rc` |
-| DSH compatibility line | `0.2.1-rc`; accepts `0.2.1-rc.1`, `0.2.1-rc.2`, `0.2.1-rc.3`, `0.2.1-rc.4`, `0.2.1-rc.5` |
+| DSH compatibility line | `0.2.1-rc`: declares `0.2.1-rc.1` through `0.2.1-rc.5`. Loading has been checked on all five; workflow evidence is limited to rc.5 samples |
 | Node.js | Plugin declaration: `>=20`; the target DSH runtime requirements also apply |
-| Local investigation | Uses the host file service; non-Windows, Desktop, and Windows path-alias verification remain incomplete |
+| Local investigation | File inspection uses the host file service; the new process and Git tools have the security issues described below |
 
-**This version is for alpha testing only, has not passed stable acceptance, and is not for unattended production work. Missed root or upstream revocations remain a serious, unfixed issue; alpha delivery does not reduce or resolve it.** See [current issues (Chinese)](<docs/issues.md>) for affected versions, impact, and verification gaps. Installation from the alpha branch obtains its currently published commit. Check the installed full version rather than applying these instructions to an older package.
+**This build is for alpha testing. It has not passed stable acceptance and is not for unattended production work.** The local-state tools can start an external program before approval or send an unrelated process command line to the reviewer. Use synthetic data in an environment isolated from everyday work. Do not enable it in an environment containing private data or running other tasks. See [current issues (Chinese)](<docs/issues.md>).
 
 This version rebuilds the approval core. Persistent task authorization no longer expires at technical turn boundaries. Investigation shares a default 180-second overall deadline, with at most an initial attempt and one retry. Plugin-side review-data redaction, per-request raw-text send confirmation, sensitive-name file blacklists, separate tool-round limits, uniform per-tool deadlines, and cumulative-error cooldown are removed. The H1–H3 mandatory checks remain active.
 
@@ -23,13 +23,13 @@ This version rebuilds the approval core. Persistent task authorization no longer
 
 Automatic review sends the commands, relevant conversations, and file contents needed for its decision to the actual selected review model service. **The plugin no longer redacts this material before sending it. It may include private information, passwords, or keys.** Investigation may read related paths outside the workspace when the host permits it. Choose a suitable provider and control the host's readable data before enabling review.
 
-When an upgrade detects legacy data-handling choices, accept the data-sending change in settings or have the deployment administrator configure acceptance explicitly. Until accepted, the plugin does not take over; the host approval flow continues. Keeping the older version is also an option. See [migration](<docs/user-reference.en.md#migration>).
+When an upgrade detects incompatible legacy data or usage choices, review the effect of each change. General consent to send review data does not waive usage limits. Accept changes in settings, or have a deployment administrator list confirmed legacy fields in `migration.acceptedChoices`. The page still omits the effects of removing some older limits. If a change cannot be confirmed, keep the older version or leave approvals to the host. See [migration](<docs/user-reference.en.md#migration>).
 
 Audit, notices, and records remain separate outputs with their own sensitive-content processing, which cannot identify every secret. Records default to summaries, not full prompts or model responses. Check data-directory permissions before enabling full capture. Review calls may be billed; investigation and retries increase usage.
 
 ## Installation
 
-The default source is the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>). The command below installs its currently published commit. Branches advance, so check the full installed version and retain the revision. See [current issues](<docs/issues.md>) for limitations. Do not assume a matching tag or Release attachment exists.
+The public source is the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>); the command below installs its currently published commit. The branch can advance; record the installed revision or archive checksum. For the published same-number commit `483e0cb`, use its [user reference](<https://github.com/MC5Spear/dsh-approve-for-me/blob/483e0cb43aaebdc95816f823c6121abd96bc4336/docs/user-reference.en.md>) and [known issues](<https://github.com/MC5Spear/dsh-approve-for-me/blob/483e0cb43aaebdc95816f823c6121abd96bc4336/docs/issues.md>). Do not assume a matching tag or Release attachment exists.
 
 Before installing or updating:
 
@@ -48,7 +48,7 @@ Restart DSH safely, then reload the page. See [installation reference](<docs/use
 1. Open Plugins → Installed → `dsh-approve-for-me`. Check the full version and settings form.
 2. Find the plugin's Auto approval preset (`auto-approve`, displayed as “自动审批” in the host menu), but keep a standard preset selected initially. It is different from the host's experimental Auto review (`auto`).
 3. Read the information-use notice, migration status, and current issues. Choose a usable reviewer and coverage, then save.
-4. In an isolated task using synthetic data only, select `auto-approve`. Try a harmless operation that genuinely needs escalation, checking final approval, actual model, records, and execution results. Installation success or a model response is not product acceptance.
+4. To try approvals, use synthetic data in an environment that limits what the review process can read. Check the decision, actual model, review record, and tool result. A new session or test directory alone does not hide other processes from the host. If you cannot isolate the environment, check loading and settings with automatic takeover off.
 
 Host interface packages must match the target RC and come from the same installation tree. Do not bypass version checks or install a separate, mismatched set of host interfaces.
 
@@ -57,7 +57,7 @@ Host interface packages must match the target RC and come from the same installa
 - By default, only sandbox escalations under `auto-approve` are handled. `tools=[]` covers all escalation tools within that scope. Full-access operations that do not trigger approval are outside protection.
 - Reviewer selection follows session choice → acting-model mapping → global default. An empty global default makes a separate call to the acting assistant's model, not a self-review inside its session.
 - Main and forked sessions show a human card during review by default. A timely Reject or Allow once can win the race. `fallback=ask` separately enables manual decisions after unsuccessful review; it cannot intercept an automatic allow. Covered delegated agents have no human fallback.
-- The intended flow checks relevant new input before adopting an allow, but this candidate has defects involving upstream changes and pending messages. **Sending a message is not an emergency stop.** Reject on a still-answerable card, or use a host action that actually cancels the original request and confirm cancellation. Closing or refreshing a page, or disconnecting, does not cancel server-side approval.
+- Before adopting an allow, the plugin checks relevant new input. If it cannot finish, it does not reuse the earlier allow; this can stop otherwise authorized work in a busy session. **Sending a message is not an emergency stop.** Reject on a still-answerable card, or cancel the original request through the host and confirm the result. Closing or refreshing a page, or disconnecting, does not cancel server-side approval.
 - H1–H3 inspect command text, including some wrappers and quoted explanatory text. Clearing `denyPatterns` cannot disable them. Remove an incidental phrase or choose a materially safer operation before requesting again; do not use equivalent syntax to achieve the same dangerous result.
 - Edits are drafts until saved. Failed saves retain drafts; leaving the page discards unsaved changes. Per-field reset also needs Save. See [settings](<docs/user-reference.en.md#settings>) and [results](<docs/user-reference.en.md#results>).
 

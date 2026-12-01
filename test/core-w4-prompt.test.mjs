@@ -3,8 +3,9 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { createPolicyStore, POLICY_MARKERS } from '../lib/core/policy-files.js';
 import { buildMaterialsMessage, buildSystemPrompt, interpreterHintText, PROMPT_SECTION_IDS, REVIEW_TOOL_DEFINITIONS } from '../lib/core/prompt.js';
+import { createReviewTools } from '../lib/core/review-tools.js';
 import { interpreterHintOf } from '../lib/core/interpreter-hints.js';
-import { SAFETY_REFUSAL_EN, SAFETY_REFUSAL_ZH } from '../lib/core/review-texts.js';
+import { SAFETY_REFUSAL_EN, SAFETY_REFUSAL_ZH, reviewTimeHint } from '../lib/core/review-texts.js';
 
 const fullPolicy = (language) => readFileSync(new URL(`../policy/${language}.md`, import.meta.url), 'utf8');
 
@@ -65,7 +66,7 @@ test('随包策略：缺失/空/不完整/读取失败降级，reload 后重试'
 test('两语系统提示：节顺序一致、工具清单齐全、安全拒绝原文与 H1—H3 说明在场', () => {
   const { store } = storeWith({ zh: fullPolicy('zh'), en: fullPolicy('en') });
   const toolNames = REVIEW_TOOL_DEFINITIONS.map((definition) => definition.name);
-  assert.deepEqual(toolNames, ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'history_search', 'history_page']);
+  assert.deepEqual(toolNames, ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'git_query', 'history_search', 'history_page', 'action_arguments']);
   const zh = buildSystemPrompt({ language: 'zh', policy: store.load('zh') });
   const en = buildSystemPrompt({ language: 'en', policy: store.load('en') });
   assert.deepEqual(zh.sections.map((section) => section.id), [...PROMPT_SECTION_IDS]);
@@ -86,6 +87,28 @@ test('两语系统提示：节顺序一致、工具清单齐全、安全拒绝�
   assert.match(en.text, /sandbox_permissions/u);
   assert.match(zh.text, /sandbox_permissions/u);
   assert.equal(zh.interpreterHint, undefined);
+});
+
+test('ISS-611 工具清单：action_arguments 计入总数、两语各有标签、顺序与 review-tools 注册一致', () => {
+  const { store } = storeWith({ zh: fullPolicy('zh'), en: fullPolicy('en') });
+  const listed = REVIEW_TOOL_DEFINITIONS.map((definition) => definition.name);
+  const registered = createReviewTools({ language: 'zh' }).definitions.map((definition) => definition.name);
+  assert.equal(listed.length, 10, '工具总数应为 10');
+  assert.deepEqual(listed, registered, '定义清单顺序须与 review-tools.js 实际注册顺序一致');
+  assert.equal(listed.at(-1), 'action_arguments');
+  const zh = buildSystemPrompt({ language: 'zh', policy: store.load('zh') });
+  const en = buildSystemPrompt({ language: 'en', policy: store.load('en') });
+  // 标签逐字渲染在工具行的冒号后；中文提示若缺标签会回退到英文 description，故直接核对整行。
+  assert.ok(zh.text.includes('- action_arguments(offset?, maxChars?): 按字符偏移读取本次动作的参数全文，可分段续读'));
+  assert.ok(en.text.includes('- action_arguments(offset?, maxChars?): read this action\'s full arguments from a character offset, continuing across calls'));
+  assert.equal(zh.text.includes('Read the serialized arguments of the action under review'), false, '中文提示不得回退英文说明');
+  assert.equal(zh.text.split('action_arguments(').length - 1, 1, '中文提示每条工具只列一行');
+  assert.equal(en.text.split('action_arguments(').length - 1, 1, '英文提示每条工具只列一行');
+  assert.ok(zh.text.includes('- process_list(pid?, match?, includeCommandLine?): 只读列出匹配的本机进程'), 'D4：进程只读视图计入中文工具清单');
+  assert.ok(en.text.includes('- process_list(pid?, match?, includeCommandLine?): list matching local processes read-only'), 'D4：进程只读视图计入英文工具清单');
+  assert.ok(zh.text.includes('- git_query(query, pathspec?): 在已记录工作目录的仓库内执行白名单只读 Git 查询'), 'D4：Git 只读视图计入中文工具清单');
+  assert.ok(en.text.includes('- git_query(query, pathspec?): run whitelisted read-only Git queries'), 'D4：Git 只读视图计入英文工具清单');
+  assert.equal(zh.text.includes('Read-only view of local processes'), false, '新工具的中文提示不得回退英文说明');
 });
 
 test('两语系统提示：策略缺失/不完整时明确降级，且不阻断基础提示', () => {
@@ -146,4 +169,29 @@ test('材料消息：由 W2 renderMaterials 生成来源标签、动作块与状
     assert.ok(message.includes('<action'));
     assert.ok(message.includes(language === 'zh' ? '【材料状态】' : '[Material status]'));
   }
+});
+
+test('ISS-602 模型时间提示：两语逐字取自需求 §6.4.6 copy-notify，整秒、已用+剩余=总时限、剩余钳制到 [0, 总时限]', () => {
+  // 需求原文（docs/requirements.md §6.4.6「发给审查模型，每次调用前替换上一行」）：
+  //   本次自动审查：已用 {elapsed} 秒，剩余约 {remaining} 秒，总时限 {total} 秒。
+  //   This review: {elapsed} s elapsed, about {remaining} s remaining, {total} s total.
+  assert.equal(reviewTimeHint('zh', { remainingMs: 180000, totalMs: 180000 }), '本次自动审查：已用 0 秒，剩余约 180 秒，总时限 180 秒。');
+  assert.equal(reviewTimeHint('en', { remainingMs: 180000, totalMs: 180000 }), 'This review: 0 s elapsed, about 180 s remaining, 180 s total.');
+  assert.equal(reviewTimeHint('zh', { remainingMs: 90000, totalMs: 180000 }), '本次自动审查：已用 90 秒，剩余约 90 秒，总时限 180 秒。');
+  assert.equal(reviewTimeHint('en', { remainingMs: 90000, totalMs: 180000 }), 'This review: 90 s elapsed, about 90 s remaining, 180 s total.');
+  assert.equal(reviewTimeHint('zh', { remainingMs: 1400, totalMs: 180000 }), '本次自动审查：已用 179 秒，剩余约 1 秒，总时限 180 秒。');
+  // 剩余按毫秒四舍五入到整秒（.5 向上）；已用由同一读数导出，二者之和恒等于总时限，不会各自取整后差一秒。
+  assert.equal(reviewTimeHint('en', { remainingMs: 90500, totalMs: 180000 }), 'This review: 89 s elapsed, about 91 s remaining, 180 s total.');
+  assert.equal(reviewTimeHint('en', { remainingMs: 89400, totalMs: 180000 }), 'This review: 91 s elapsed, about 89 s remaining, 180 s total.');
+  const timing = { remainingMs: 7499, totalMs: 180000 };
+  const zh = reviewTimeHint('zh', timing);
+  const en = reviewTimeHint('en', timing);
+  assert.equal(zh, '本次自动审查：已用 173 秒，剩余约 7 秒，总时限 180 秒。');
+  assert.equal(en, 'This review: 173 s elapsed, about 7 s remaining, 180 s total.');
+  // 超出预算（竞态下剩余为 0 或负）时钳制为剩余 0，不出现负数；已用不超过总时限。
+  assert.equal(reviewTimeHint('en', { remainingMs: 0, totalMs: 180000 }), 'This review: 180 s elapsed, about 0 s remaining, 180 s total.');
+  assert.equal(reviewTimeHint('zh', { remainingMs: -400, totalMs: 180000 }), '本次自动审查：已用 180 秒，剩余约 0 秒，总时限 180 秒。');
+  // 单次提示只占一行；提示与人工倒计时无关，不含「等待人工」等措辞。
+  assert.equal(reviewTimeHint('en', timing).includes('\n'), false);
+  assert.doesNotMatch(reviewTimeHint('en', timing), /waiting for a human|remaining\) to decide/u);
 });

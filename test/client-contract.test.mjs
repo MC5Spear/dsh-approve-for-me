@@ -132,6 +132,32 @@ test('审批卡读取的待决字段全部存在于 pendingState schema', () => 
   assert.equal(/\bmaterialStage\b/u.test(CLIENT), false, '客户端仍读取 materialStage');
 });
 
+test('pendingCommand 结果 schema 与客户端展开取全文一致（design §10.1、§10.4）', () => {
+  const commandSchema = schemaOf('PendingCommandResult');
+  commandSchema.parse({ status: 'ok', approvalId: 'a1', command: 'npm test', commandDigest: 'sha256:0123456789abcdef:8', commandBytes: 8 });
+  commandSchema.parse({ status: 'not-found', approvalId: 'a1', command: null, commandDigest: null, commandBytes: null, reason: 'not-found' });
+  commandSchema.parse({ status: 'failed', approvalId: 'a1', command: null, commandDigest: null, commandBytes: null, reason: 'runtime-unavailable' });
+  const dock = sectionOf('function ApprovalDockCard', 'function ReviewView(');
+  for (const marker of ['approveForMe/pendingCommand', 'entry.commandDigest', 'entry.commandBytes', 'value.commandDigest', 'fullCommandByKey', 'previewTruncated', 'dock.commandMissing', 'dock.commandEnded', 'dock.commandUnavailable', 'dock.reloadFull', 'approveForMe/pendingState']) {
+    assert.ok(dock.includes(marker), `客户端审批卡必须消费：${marker}`);
+  }
+  // 展开态显示取回的全文，收起恢复预览；读取失败／暂不可取／已确证结束分别成句，不用预览冒充全文。
+  assert.ok(dock.includes('expanded && typeof fullCommandText === "string" ? fullCommandText : previewText'), '展开用全文、收起恢复预览');
+  assert.ok(dock.includes('commandIssue === "read-failed"'), '读取失败显示对应句并保留预览');
+  assert.ok(dock.includes('commandIssue === "unavailable"'), '取不到全文（未证结束）显示暂不可取句');
+  assert.ok(dock.includes('value.reason === "no-command-text"'), '服务端确认无文本时不冒充读取失败或结束');
+  assert.ok(dock.includes('fresh === undefined'), '全文取不到时独立核对待决集合，只在不含本审批时写结束');
+  // 开合、取全文与收起只改显示状态：审批卡不移动焦点、不持有输入框、不派发应答。
+  assert.equal(/\.focus\(/u.test(dock), false, '展开/取全文/收起不移动键盘焦点');
+  assert.equal(/<(?:input|textarea)\b/u.test(dock), false, '审批卡不持有输入框，开合不改草稿');
+  const toggleAt = dock.indexOf('const toggleExpanded');
+  assert.ok(toggleAt >= 0, '展开/收起动作集中在 toggleExpanded');
+  const toggleBody = dock.slice(toggleAt, dock.indexOf('if (sessionId.length === 0) return null;', toggleAt));
+  assert.equal(/\banswer\(/u.test(toggleBody), false, '展开/收起不触发审批应答');
+  assert.equal(/focus\(|\.value\b/u.test(toggleBody), false, '展开/收起不移动焦点、不写输入值');
+  assert.ok(dock.includes('approveForMe/answerPending'), '应答只走按钮与键盘路径');
+});
+
 test('设置页迁移块与 getState 读取的字段存在于 typert schema', () => {
   const migration = sectionOf('const migrationNotice =', 'return jsxRuntime.jsxs("div", {');
   for (const field of accessedFields(migration, 'state')) {
@@ -194,4 +220,27 @@ test('设置页写出的父模型规则与并发映射行直接通过服务端 s
   const writeConc = sectionOf('const concPersistableOf =', 'const concSeedPersistable');
   assert.match(writeConc, /provider: parsed\?\.provider/u, '并发映射写 provider');
   assert.match(writeConc, /model: parsed\?\.model/u, '并发映射写 model');
+});
+
+test('ISS-549：调查摘要在两语详情里按状态、错误码、截断、跳过类别与范围本地化，字典键两语齐全', () => {
+  const review = sectionOf('function ReviewView(', 'function legacyRowDefinition(');
+  assert.match(review, /metaOf\("detail\.investigation", detail\?\.investigation, investigationTextOf\)/u, '调查摘要经本地化格式器输出，不再原样输出 JSON');
+  for (const read of ['tool.truncated', 'tool.incomplete', 'tool.hasMore', 'tool.skipped', 'tool.range', 'tool.code', 'investigation.calls', 'investigation.failures']) {
+    assert.ok(review.includes(read), `客户端必须读取调查摘要字段 ${read}`);
+  }
+  // 完整结果不补推断：格式器只在对应标记为 true 时才输出截断／未查完。
+  assert.match(review, /if \(tool\.truncated === true\) segments\.push\(t\("invest\.truncated"\)\)/u, '截断只在服务端标 true 时输出');
+  assert.match(review, /if \(tool\.incomplete === true\) segments\.push\(t\("invest\.incomplete"\)\)/u, '未查完只在服务端标 true 时输出');
+  // 两语字典：zh 与 en 的 invest.* 键集合一致，缺一键即失败。
+  const keysOf = (block) => new Set([...block.matchAll(/"(invest\.[^"]+)":/gu)].map((match) => match[1]));
+  const zhStart = CLIENT.indexOf('const zh = {');
+  const enStart = CLIENT.indexOf('const en = {');
+  assert.ok(zhStart >= 0 && enStart > zhStart, 'client.js 应有 zh 与 en 两份字典');
+  const zhKeys = keysOf(CLIENT.slice(zhStart, enStart));
+  const enKeys = keysOf(CLIENT.slice(enStart));
+  assert.ok(zhKeys.size >= 30, `zh 字典应含完整的调查摘要键（实得 ${zhKeys.size}）`);
+  assert.deepEqual([...zhKeys].sort(), [...enKeys].sort(), 'invest.* 字典键两语不一致');
+  for (const required of ['invest.truncated', 'invest.incomplete', 'invest.hasMore', 'invest.skipped', 'invest.range', 'invest.skip.filesSkippedLarge', 'invest.skip.depthCuts', 'invest.range.nextOffset', 'invest.range.seqRange', 'invest.status.ok', 'invest.status.empty']) {
+    assert.ok(zhKeys.has(required), `字典缺少 ${required}`);
+  }
 });

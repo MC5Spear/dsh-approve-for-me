@@ -1,15 +1,20 @@
 // runtime-records.test.mjs — 审查记录存储（design §8.4—§8.6；需求 §7）。
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createTraceStore } from '../lib/runtime/trace-store.js';
+import { SCHEMA_VERSION } from '../lib/core/constants.js';
+import { createLifecycle } from '../lib/core/lifecycle.js';
+import { clipText, createTraceStore, reviewIdOf } from '../lib/runtime/trace-store.js';
+import { createRuntime } from '../lib/runtime/runtime.js';
+import { fakeClock, harness } from './helpers/runtime-harness.mjs';
 
 /** 建立临时记录根。 */
 function makeDir(t) {
   const dir = mkdtempSync(join(tmpdir(), 'afm-rec-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Windows 上异步写入可能仍持有句柄，清理时偶发 ENOTEMPTY；带重试的重建不影响任何断言。
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   return dir;
 }
 
@@ -99,6 +104,229 @@ test('部分可读：损坏行跳过并标 partial，有效行照常可读；缺
   const healthy = makeDir(t);
   const clean = createTraceStore({ dir: healthy });
   assert.equal((await clean.detail('s1', 'missing')).status, 'not-found', '干净文件里确认缺失');
+});
+
+// ── ISS-562：读取结果三态——已确证未记录／部分可读／完全读不到 ──────────────────
+
+/** 直接落盘的行（不经 record()，用来构造损坏与撕裂形态）。 */
+const diskReview = (approvalId, extra = {}) => ({ reviewId: `s1:c1:review:${approvalId}`, schemaVersion: SCHEMA_VERSION, kind: 'review', sessionId: 's1', approvalId, callId: 'c1', toolName: 'pwsh', startedAt: 1000, stage: 'reviewing', modelOutcome: 'allow', risk: 'low', ...extra });
+const diskSettle = (approvalId, extra = {}) => ({ reviewId: `s1:c1:settle:${approvalId}`, schemaVersion: SCHEMA_VERSION, kind: 'settle', sessionId: 's1', approvalId, callId: 'c1', startedAt: 1000, endedAt: 2000, finalOutcome: 'allowed-once', decisionSource: 'model', ...extra });
+const jsonl = (...rows) => rows.map((row) => `${JSON.stringify(row)}\n`).join('');
+
+test('ISS-562 已确证未记录：整文件读到且无损坏时 readState=complete，缺结算行即确认未记录，missing 为空；not-found 保持原形态', async (t) => {
+  const dir = makeDir(t);
+  writeFileSync(join(dir, 's1.jsonl'), jsonl(diskReview('a1')), 'utf8');
+  const store = createTraceStore({ dir });
+  const listed = await store.list('s1');
+  assert.equal(listed.status, 'ok');
+  assert.equal(listed.readState, 'complete');
+  assert.equal(listed.damagedLines, 0);
+  assert.equal(listed.tornLastLine, false);
+  assert.equal(listed.records[0].finalOutcome, null);
+  assert.equal(listed.records[0].modelOutcome, 'allow');
+  const detail = await store.detail('s1', 'a1');
+  assert.equal(detail.status, 'ok');
+  assert.equal(detail.readState, 'complete', '无损坏：缺席是确认未记录，不是无法确认');
+  assert.deepEqual(detail.missing, []);
+  assert.equal(detail.record.finalOutcome, null);
+  assert.equal(detail.record.modelOutcome, 'allow');
+  // 整文件读到且无损坏才确认缺失；该形态被 bridge 层 deepEqual 钉死，不带新字段。
+  assert.deepEqual(await store.detail('s1', 'zzz'), { status: 'not-found', record: null });
+});
+
+test('ISS-562 损坏末行：结算行撕裂时 readState=partial、tornLastLine=true，模型结论／阶段／时间保留，missing 列 settle；撕裂属于别的审批时已读到的终态照常保留', async (t) => {
+  const dir = makeDir(t);
+  // a1 的结算行写到一半被打断：无闭括号、无换行。前面留 a0 一条完整记录作对照。
+  const tornSettle = '{"reviewId":"s1:c1:settle:a1","schemaVersion":2,"kind":"settle","approvalId":"a1","finalOutcome":"allow';
+  writeFileSync(join(dir, 's1.jsonl'), `${jsonl(diskSettle('a0'))}${jsonl(diskReview('a1'))}${tornSettle}`, 'utf8');
+  const store = createTraceStore({ dir });
+  const detail = await store.detail('s1', 'a1');
+  assert.equal(detail.status, 'partial');
+  assert.equal(detail.readState, 'partial', '末行不全：结算行可能就在残迹里，只能说无法确认');
+  assert.equal(detail.tornLastLine, true, '末行不全独立标出');
+  assert.equal(detail.damagedLines, 1, '残迹解析失败，同时计入损坏行（与 corrupt-lines 事件同口径）');
+  assert.equal(detail.reason, 'corrupt-lines', '旧字段沿用：损坏行优先于撕裂作为降级码');
+  assert.deepEqual(detail.missing, ['settle']);
+  assert.equal(detail.record.finalOutcome, null);
+  assert.equal(detail.record.modelOutcome, 'allow', '已读到的模型结论保留');
+  assert.equal(detail.record.stage, 'reviewing', '已读到的阶段保留');
+  assert.equal(detail.record.startedAt, 1000, '已读到的时间保留');
+  const listed = await store.list('s1');
+  assert.equal(listed.readState, 'partial');
+  assert.equal(listed.tornLastLine, true);
+  assert.equal(listed.damagedLines, 1);
+  assert.deepEqual(listed.records.map((row) => row.approvalId), ['a0', 'a1'], 'a0 完整、a1 只剩审查行');
+
+  // 撕裂的是 a2 的审查行：a1 的审查与结算都完整，终态照常保留，missing 为空，但文件仍按 partial 报告。
+  const other = makeDir(t);
+  writeFileSync(join(other, 's1.jsonl'), `${jsonl(diskReview('a1'), diskSettle('a1'))}{"reviewId":"s1:c1:review:a2","kind":"rev`, 'utf8');
+  const store2 = createTraceStore({ dir: other });
+  const kept = await store2.detail('s1', 'a1');
+  assert.equal(kept.readState, 'partial');
+  assert.equal(kept.tornLastLine, true);
+  assert.deepEqual(kept.missing, [], 'a1 两类行都在：没有无法确认的部分');
+  assert.equal(kept.record.finalOutcome, 'allowed-once', '已读到的终态保留');
+  assert.equal(kept.record.modelOutcome, 'allow');
+});
+
+test('ISS-562 中间行损坏：损坏行跳过、其余可读内容保留，readState=partial、damagedLines 计数、tornLastLine=false；只影响结算行丢失的审批', async (t) => {
+  const dir = makeDir(t);
+  // a1 的结算行整行损坏（在中间），a2 两条完整行在其后。
+  writeFileSync(join(dir, 's1.jsonl'), `${jsonl(diskReview('a1'))}{broken\n${jsonl(diskReview('a2'), diskSettle('a2'))}`, 'utf8');
+  const store = createTraceStore({ dir });
+  const lost = await store.detail('s1', 'a1');
+  assert.equal(lost.status, 'partial');
+  assert.equal(lost.readState, 'partial');
+  assert.equal(lost.damagedLines, 1);
+  assert.equal(lost.tornLastLine, false, '中间行损坏不是末行不全');
+  assert.deepEqual(lost.missing, ['settle']);
+  assert.equal(lost.record.finalOutcome, null);
+  assert.equal(lost.record.modelOutcome, 'allow', '模型结论保留');
+  const intact = await store.detail('s1', 'a2');
+  assert.equal(intact.readState, 'partial', '文件级事实同报');
+  assert.equal(intact.damagedLines, 1);
+  assert.deepEqual(intact.missing, [], 'a2 两类行都在');
+  assert.equal(intact.record.finalOutcome, 'allowed-once');
+  const listed = await store.list('s1');
+  assert.equal(listed.status, 'partial');
+  assert.equal(listed.readState, 'partial');
+  assert.equal(listed.damagedLines, 1);
+  assert.equal(listed.tornLastLine, false);
+  assert.deepEqual(listed.records.map((row) => row.approvalId), ['a1', 'a2'], '损坏行不挡其余可读行');
+  // maxRecords=0 时列表为空是配置所致，不是「没有记录」：文件级三态照报。
+  const noWindow = createTraceStore({ dir, maxRecords: 0 });
+  const empty = await noWindow.list('s1');
+  assert.deepEqual(empty.records, []);
+  assert.equal(empty.readState, 'partial');
+  assert.equal(empty.damagedLines, 1);
+});
+
+test('ISS-562 完全读不到：readState=unreadable，不带 damagedLines／tornLastLine；磁盘不可读期间内存行的事实保留，缺席结算列为无法确认', async (t) => {
+  const dir = makeDir(t);
+  mkdirSync(join(dir, 's1.jsonl'));
+  const store = createTraceStore({ dir });
+  await store.init();
+  const listed = await store.list('s1');
+  assert.equal(listed.status, 'failed');
+  assert.equal(listed.readState, 'unreadable');
+  assert.equal(listed.reason, 'read-failed');
+  assert.equal('damagedLines' in listed, false, '什么都没读到，没有可报的损坏行数');
+  assert.equal('tornLastLine' in listed, false);
+  const absent = await store.detail('s1', 'a1');
+  assert.equal(absent.status, 'failed');
+  assert.equal(absent.readState, 'unreadable');
+  assert.equal(absent.record, null);
+  assert.equal('damagedLines' in absent, false);
+  assert.equal('missing' in absent, false, '没有记录就没有可列的缺失项');
+  // 磁盘不可读期间到达的记录：写入同样失败，内存行保留事实并标未持久化；结算行在不可读的磁盘上，无法确认。
+  assert.equal(await store.record(entry()), false, '追加到目录占位的路径失败');
+  const kept = await store.detail('s1', 'a1');
+  assert.equal(kept.status, 'failed');
+  assert.equal(kept.readState, 'unreadable');
+  assert.equal(kept.record.modelOutcome, 'allow', '内存行的事实保留');
+  assert.equal(kept.record.unpersisted, true);
+  assert.equal(kept.record.finalOutcome, null);
+  assert.deepEqual(kept.missing, ['settle'], '磁盘读不到，不能确认结算行没记过');
+});
+
+test('ISS-562 重读恢复：读失败不在登记项里缓存，同一实例下一次读取按实况恢复为 complete 或 partial，失败标记不残留', async (t) => {
+  const dir = makeDir(t);
+  mkdirSync(join(dir, 's2.jsonl'));
+  mkdirSync(join(dir, 's3.jsonl'));
+  const store = createTraceStore({ dir });
+  assert.equal((await store.list('s2')).readState, 'unreadable', '前置：目录占位读不到');
+  assert.equal((await store.list('s3')).readState, 'unreadable');
+  // s2 恢复为干净文件：complete，失败标记清除。
+  rmSync(join(dir, 's2.jsonl'), { recursive: true, force: true });
+  writeFileSync(join(dir, 's2.jsonl'), jsonl(diskReview('a1'), diskSettle('a1')), 'utf8');
+  const recovered = await store.list('s2');
+  assert.equal(recovered.status, 'ok');
+  assert.equal(recovered.readState, 'complete', '同一实例重读即恢复，不需要重启或等待回收');
+  assert.equal(recovered.damagedLines, 0);
+  assert.equal(recovered.tornLastLine, false);
+  assert.equal(recovered.records[0].finalOutcome, 'allowed-once');
+  const detail = await store.detail('s2', 'a1');
+  assert.equal(detail.status, 'ok');
+  assert.deepEqual(detail.missing, []);
+  // s3 恢复为带损坏行的文件：partial（不是继续 unreadable，也不是误报 complete）。
+  rmSync(join(dir, 's3.jsonl'), { recursive: true, force: true });
+  writeFileSync(join(dir, 's3.jsonl'), `${jsonl(diskReview('a1'))}{broken\n`, 'utf8');
+  const partial = await store.list('s3');
+  assert.equal(partial.status, 'partial');
+  assert.equal(partial.readState, 'partial');
+  assert.equal(partial.damagedLines, 1);
+  assert.equal(partial.tornLastLine, false);
+  const partialDetail = await store.detail('s3', 'a1');
+  assert.deepEqual(partialDetail.missing, ['settle']);
+});
+
+test('ISS-562 切换会话：同一审批 id 在两个会话里各自读取，损坏事实按会话独立，并发与迟到回复不串会话', async (t) => {
+  const dir = makeDir(t);
+  // s1 丢了 a1 的结算行（中间行损坏）；s2 的 a1 完整且结论不同。两个会话用同一审批 id。
+  writeFileSync(join(dir, 's1.jsonl'), `${jsonl(diskReview('a1', { modelOutcome: 'allow' }))}{broken\n`, 'utf8');
+  writeFileSync(join(dir, 's2.jsonl'), jsonl(
+    { ...diskReview('a1', { modelOutcome: 'deny', sessionId: 's2' }), reviewId: 's2:c1:review:a1' },
+    { ...diskSettle('a1', { finalOutcome: 'rejected', decisionSource: 'human', sessionId: 's2' }), reviewId: 's2:c1:settle:a1' },
+  ), 'utf8');
+  const store = createTraceStore({ dir });
+  const expectedS1 = { readState: 'partial', damagedLines: 1, tornLastLine: false, missing: ['settle'] };
+  const expectedS2 = { readState: 'complete', damagedLines: 0, tornLastLine: false, missing: [] };
+  const assertS1 = (value) => {
+    assert.equal(value.status, 'partial');
+    assert.equal(value.readState, expectedS1.readState);
+    assert.equal(value.damagedLines, expectedS1.damagedLines);
+    assert.equal(value.tornLastLine, expectedS1.tornLastLine);
+    assert.deepEqual(value.missing, expectedS1.missing);
+    assert.equal(value.record.finalOutcome, null);
+    assert.equal(value.record.modelOutcome, 'allow');
+    assert.equal(value.record.sessionId, 's1');
+  };
+  const assertS2 = (value) => {
+    assert.equal(value.status, 'ok');
+    assert.equal(value.readState, expectedS2.readState);
+    assert.equal(value.damagedLines, expectedS2.damagedLines);
+    assert.equal(value.tornLastLine, expectedS2.tornLastLine);
+    assert.deepEqual(value.missing, expectedS2.missing);
+    assert.equal(value.record.finalOutcome, 'rejected');
+    assert.equal(value.record.modelOutcome, 'deny');
+    assert.equal(value.record.sessionId, 's2');
+  };
+  // 两轮交错：先 s1 后 s2，再先 s2 后 s1；并发同时发出。结果只取决于会话键，与到达顺序无关。
+  for (const order of [['s1', 's2'], ['s2', 's1']]) {
+    const results = await Promise.all(order.map((sid) => store.detail(sid, 'a1')));
+    assertS1(results[order.indexOf('s1')]);
+    assertS2(results[order.indexOf('s2')]);
+  }
+  const [listS1, listS2] = await Promise.all([store.list('s1'), store.list('s2')]);
+  assert.equal(listS1.readState, 'partial');
+  assert.equal(listS1.damagedLines, 1);
+  assert.equal(listS1.records[0].modelOutcome, 'allow');
+  assert.equal(listS2.readState, 'complete');
+  assert.equal(listS2.records[0].finalOutcome, 'rejected');
+});
+
+test('ISS-562 运行时组装：存储未接入时两个 trace 端点按 unreadable 报告，不与确认未记录混淆；接入后原样透传存储的三态', async (t) => {
+  const runtime = createRuntime({
+    config: { read: () => ({ ok: true, cfg: {} }) },
+    lifecycle: createLifecycle({ stopWaitMs: 500 }),
+    writeAudit: () => {},
+    log: { warn: () => {} },
+  });
+  assert.deepEqual(await runtime.traceRecords('s1'), { status: 'failed', readState: 'unreadable', records: [], hasUnpersisted: false, reason: 'store-unavailable' });
+  assert.deepEqual(await runtime.traceRecord('s1', 'a1'), { status: 'failed', readState: 'unreadable', record: null, reason: 'store-unavailable' });
+  const dir = makeDir(t);
+  writeFileSync(join(dir, 's1.jsonl'), `${jsonl(diskReview('a1'))}{broken\n`, 'utf8');
+  const withStore = createRuntime({
+    config: { read: () => ({ ok: true, cfg: {} }) },
+    lifecycle: createLifecycle({ stopWaitMs: 500 }),
+    recordsDir: dir,
+    writeAudit: () => {},
+    log: { warn: () => {} },
+  });
+  const detail = await withStore.traceRecord('s1', 'a1');
+  assert.equal(detail.readState, 'partial');
+  assert.deepEqual(detail.missing, ['settle']);
+  assert.equal((await withStore.traceRecords('s1')).readState, 'partial');
 });
 
 test('旧记录：已知字段映射、退役字段不显示、标 legacy；不回写磁盘', async (t) => {
@@ -197,4 +425,1320 @@ test('回读窗口 maxRecords=0 不读历史条目，也不删除磁盘；maxByt
   const store2 = createTraceStore({ dir, maxBytes: 0 });
   const detail = await store2.detail('s1', 'a1');
   assert.equal(detail.record.finalOutcome, 'allowed-once');
+});
+
+test('ISS-601／design §9.2：读取类设置热改后下一次读取即生效——maxBytes 为 0 或放大不裁剪详情、磁盘不变；maxRecords 缩窗只影响列表；写入档仍按行上的请求快照', async (t) => {
+  const dir = makeDir(t);
+  // 设置页保存后的热改：只改 config 读取器的返回值，不调用 runtime.reconfigure()（生产里设置保存也不经过它）。
+  let cfg = { ui: { trace: { capture: 'full', maxRecords: 50, maxBytes: 8192 } } };
+  const runtime = createRuntime({
+    config: { read: () => ({ ok: true, cfg }) },
+    lifecycle: createLifecycle({ stopWaitMs: 500 }),
+    recordsDir: dir,
+    writeAudit: () => {},
+    log: { warn: () => {} },
+  });
+  await runtime.store.init();
+  // 行上的 capture 是运行时在请求进入时落下的快照（runtime.js reviewRowOf），全文超过默认 8192 字节。
+  const input = `${'x'.repeat(9000)}结束`;
+  const settled = (approvalId, callId, text) => entry({ approvalId, callId, capture: 'full', kind: 'settle', finalOutcome: 'allowed-once', decisionSource: 'model', input: text });
+  await runtime.store.record(settled('a1', 'c1', input));
+  await runtime.store.record(settled('a2', 'c2', 'y'.repeat(100)));
+  const file = join(dir, 's1.jsonl');
+  const diskBefore = readFileSync(file, 'utf8');
+  assert.equal(JSON.parse(diskBefore.split('\n')[0]).input, input, '前置：磁盘行是全文，写入侧不按 maxBytes 截断');
+
+  // (a) 默认 8192：详情按字节裁剪并带省略号；短字段不受影响。
+  let shown = await runtime.traceRecord('s1', 'a1');
+  assert.equal(shown.status, 'ok');
+  assert.ok(Buffer.byteLength(shown.record.input, 'utf8') <= 8192 && shown.record.input.endsWith('…'), '默认上限 8192 裁剪详情');
+  assert.equal(shown.record.capture, 'full');
+  // (b) 热改为 0：下一次详情读取即不裁剪，磁盘不变。
+  cfg = { ui: { trace: { capture: 'full', maxRecords: 50, maxBytes: 0 } } };
+  shown = await runtime.traceRecord('s1', 'a1');
+  assert.equal(shown.record.input, input, 'maxBytes=0 读取时生效：详情返回全文');
+  assert.equal(readFileSync(file, 'utf8'), diskBefore, '读取不改变磁盘');
+  // (c) 热改为 262144：不裁剪；缩回 4096 后重新裁剪。
+  cfg = { ui: { trace: { capture: 'full', maxRecords: 50, maxBytes: 262144 } } };
+  assert.equal((await runtime.traceRecord('s1', 'a1')).record.input, input, '放大上限后不裁剪');
+  cfg = { ui: { trace: { capture: 'full', maxRecords: 50, maxBytes: 4096 } } };
+  shown = await runtime.traceRecord('s1', 'a1');
+  assert.ok(Buffer.byteLength(shown.record.input, 'utf8') <= 4096 && shown.record.input.endsWith('…'), '缩小上限后重新裁剪');
+
+  // maxRecords 热改：列表窗口读取时生效，磁盘不变，窗口外详情仍可读。
+  assert.equal((await runtime.traceRecords('s1')).records.length, 2, '前置：两条都在窗口内');
+  cfg = { ui: { trace: { capture: 'full', maxRecords: 1, maxBytes: 8192 } } };
+  const listed = await runtime.traceRecords('s1');
+  assert.equal(listed.records.length, 1, 'maxRecords 缩窗读取时生效');
+  assert.equal(listed.records[0].approvalId, 'a2', '保留最近一条');
+  assert.equal(readFileSync(file, 'utf8'), diskBefore, '缩窗不删除磁盘记录');
+  assert.equal((await runtime.traceRecord('s1', 'a1')).status, 'ok', '窗口外详情仍可读');
+
+  // 写入档不随读取改变：config 的 capture 热改为 off 并读取后，带请求进入时快照 capture=full 的新行仍全文落盘。
+  cfg = { ui: { trace: { capture: 'off', maxRecords: 50, maxBytes: 8192 } } };
+  await runtime.traceRecords('s1');
+  await runtime.store.record(settled('a3', 'c3', input));
+  const diskRows = readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.equal(diskRows.length, 3);
+  assert.equal(diskRows[2].capture, 'full');
+  assert.equal(diskRows[2].input, input, '写入档按行上的请求快照（full），读取不改变它');
+  assert.equal((await runtime.traceRecord('s1', 'a3')).record.input.length < input.length, true, '详情仍按当前 maxBytes 裁剪显示');
+});
+
+// ── 内存文件系统、可控时钟与计时器（ISS-593／595／596 的回归装置）────────────
+
+/**
+ * 记录存储用到的 `fs` 子集的内存实现：mtime 取注入时钟，目录按路径登记。
+ * `hooks.beforeStat`／`beforeUnlink` 可在清扫的扫描或删除前挂起，把一次写入插进两者之间。
+ */
+function memStoreFs(now = Date.now) {
+  const files = new Map();
+  const dirs = new Set();
+  const hooks = { beforeStat: null, beforeUnlink: null };
+  const calls = { appendFile: 0, unlink: 0 };
+  let appendError = null;
+  let appendErrorFor = null;
+  const fail = (code) => Object.assign(new Error(code), { code });
+  const parent = (path) => path.slice(0, path.lastIndexOf('/'));
+  const base = (path) => path.slice(path.lastIndexOf('/') + 1);
+  return {
+    files,
+    hooks,
+    calls,
+    setAppendError(error) { appendError = error; },
+    /** 只让匹配的行写失败，其余写入照常成功：用于验证后续写入前的定向重试。 */
+    setAppendErrorFor(predicate) { appendErrorFor = predicate; },
+    async mkdir(dir) { dirs.add(dir); },
+    async writeFile(path, data) { files.set(path, { content: String(data), mtimeMs: now() }); dirs.add(parent(path)); },
+    async appendFile(path, data) {
+      calls.appendFile += 1;
+      if (appendError !== null) throw appendError;
+      if (appendErrorFor !== null && appendErrorFor(path, String(data)) === true) throw fail('ENOSPC');
+      files.set(path, { content: `${files.get(path)?.content ?? ''}${String(data)}`, mtimeMs: now() });
+      dirs.add(parent(path));
+    },
+    async readFile(path) {
+      const file = files.get(path);
+      if (file === undefined) throw fail('ENOENT');
+      return file.content;
+    },
+    async readdir(dir) {
+      if (!dirs.has(dir)) throw fail('ENOENT');
+      const names = new Set();
+      for (const path of files.keys()) if (parent(path) === dir) names.add(base(path));
+      for (const path of dirs) if (path !== dir && parent(path) === dir) names.add(base(path));
+      return [...names];
+    },
+    async stat(path) {
+      await hooks.beforeStat?.(path);
+      const file = files.get(path);
+      if (file !== undefined) return { size: Buffer.byteLength(file.content, 'utf8'), mtimeMs: file.mtimeMs };
+      if (dirs.has(path)) return { size: 0, mtimeMs: 0 };
+      throw fail('ENOENT');
+    },
+    async unlink(path) {
+      await hooks.beforeUnlink?.(path);
+      if (!files.has(path)) throw fail('ENOENT');
+      files.delete(path);
+      calls.unlink += 1;
+    },
+  };
+}
+
+/** 可控时钟：每次读数前进 1 毫秒，让连续写入的 mtime 与 `lastWriteAt` 可区分。 */
+function steppingClock(start = 1_700_000_000_000) {
+  let at = start;
+  return { now: () => { at += 1; return at; }, advance: (ms) => { at += ms; } };
+}
+
+/** 可控计时器：记录到点顺序，由测试显式触发。 */
+function fakeTimers() {
+  const timers = new Map();
+  let nextId = 1;
+  return {
+    setTimeout: (fn, ms) => {
+      const handle = { id: nextId, fn, ms, unref() {} };
+      nextId += 1;
+      timers.set(handle.id, handle);
+      return handle;
+    },
+    clearTimeout: (handle) => { timers.delete(handle?.id); },
+    pending: () => [...timers.values()].map((item) => item.ms),
+    async fireNext() {
+      const entry = timers.entries().next();
+      if (entry.done) return false;
+      timers.delete(entry.value[0]);
+      entry.value[1].fn();
+      return true;
+    },
+  };
+}
+
+/** 让微任务与立即执行的异步段落跑完。 */
+async function ticks(rounds = 30) {
+  for (let index = 0; index < rounds; index += 1) await new Promise((resolve) => setImmediate(resolve));
+}
+
+/** 等到条件成立（真实 setImmediate 轮转，测试专用）。 */
+async function until(predicate, label, timeoutMs = 2000) {
+  const started = Date.now();
+  for (;;) {
+    if (predicate()) return;
+    if (Date.now() - started > timeoutMs) throw new Error(`until timeout: ${label}`);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+const mask = async (text) => text.replaceAll('SECRET', '***');
+
+// ── ISS-595：内存、回读与失败暂存都遵守记录出口规则 ────────────────────────
+
+test('ISS-595：内存行在出口处理完成前不持有原文，处理后与落盘一致；详情不再返回规则本应遮蔽的原文', async () => {
+  const fs = memStoreFs();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const store = createTraceStore({ dir: 'mem', fs, redact: async (text) => { await gate; return mask(text); } });
+  await store.init();
+  const pending = store.record(entry({ requestReason: 'deploy with SECRET token', rationale: 'uses SECRET', toolArgsSummary: 'echo SECRET' }));
+  await ticks();
+  const before = await store.detail('s1', 'a1');
+  assert.equal(before.status, 'ok');
+  assert.equal(before.record.persisted, false, '写入仍在途');
+  assert.equal(before.record.requestReason, undefined, '处理完成前详情不给出正文字段');
+  assert.equal(JSON.stringify(before.record).includes('SECRET'), false, '整条详情不含原文');
+  release();
+  assert.equal(await pending, true);
+  const after = await store.detail('s1', 'a1');
+  assert.equal(after.record.persisted, true);
+  assert.equal(after.record.requestReason, 'deploy with *** token');
+  assert.equal(after.record.rationale, 'uses ***');
+  assert.equal(after.record.toolArgsSummary, 'echo ***');
+  const diskLine = fs.files.get('mem/s1.jsonl').content.trim();
+  assert.equal(diskLine.includes('SECRET'), false, '磁盘已遮蔽');
+  assert.equal(JSON.parse(diskLine).requestReason, 'deploy with *** token', '内存与磁盘是同一份处理结果');
+  // 同一审批重复登记不生效，也不改动已登记的内存行。
+  assert.equal(await store.record(entry({ requestReason: 'again SECRET' })), false);
+  assert.equal((await store.detail('s1', 'a1')).record.requestReason, 'deploy with *** token');
+});
+
+test('ISS-595：写失败的内存暂存行同样遮蔽；旧代落盘的原文在回读时按当前规则处理且不改写磁盘', async () => {
+  const fs = memStoreFs();
+  fs.setAppendError(Object.assign(new Error('disk full'), { code: 'ENOSPC' }));
+  const failing = createTraceStore({ dir: 'mem', fs, redact: mask });
+  assert.equal(await failing.record(entry({ requestReason: 'SECRET here', rationale: 'because SECRET' })), false);
+  const staged = await failing.detail('s1', 'a1');
+  assert.equal(staged.record.persisted, false, '失败暂存仍标未持久化');
+  assert.equal(staged.record.requestReason, '*** here', '失败暂存行不持有原文');
+  assert.equal(staged.record.rationale, 'because ***');
+  assert.equal((await failing.list('s1')).hasUnpersisted, true);
+
+  // 回读：另一代（没有出口处理）写下的磁盘原文。
+  const legacy = memStoreFs();
+  await legacy.mkdir('mem');
+  const legacyLine = JSON.stringify({ schemaVersion: SCHEMA_VERSION, reviewId: 's1:c9:review:old', sessionId: 's1', approvalId: 'old', kind: 'review', requestReason: 'legacy SECRET text', persisted: true, recordedAt: 1 });
+  await legacy.appendFile('mem/s1.jsonl', `${legacyLine}\n`);
+  const reread = createTraceStore({ dir: 'mem', fs: legacy, redact: mask });
+  const old = await reread.detail('s1', 'old');
+  assert.equal(old.status, 'ok');
+  assert.equal(old.record.requestReason, 'legacy *** text', '回读按当前规则遮蔽');
+  assert.equal(legacy.files.get('mem/s1.jsonl').content.includes('legacy SECRET text'), true, '回读不改写磁盘');
+  // 窗口外的详情重读同样遵守。
+  const wide = createTraceStore({ dir: 'mem', fs: legacy, redact: mask, maxRecords: 1 });
+  await wide.record(entry({ sessionId: 's1', approvalId: 'new', requestReason: 'fresh SECRET' }));
+  assert.equal((await wide.detail('s1', 'old')).record.requestReason, 'legacy *** text');
+});
+
+// ── ISS-595／ISS-503：清单热改与旧代迟到写入——记录出口按行形成时的生效清单处理 ──────
+//
+// 以下四条原在已随 ISS-517/526 删除的 test/trace-store.test.mjs 里，依赖跨代协调器 `createTraceStoreProvider`，
+// 按 design §12.3（ISS-526）迁到现行记录存储：旧协调器已删除，现行路径是
+// `lib/index.js` → `createRuntime` → `lib/runtime/trace-store.js`。用例经 `createRuntime` 驱动，
+// 配置门与 index.js 传给运行时的是同一接口，所以走的是真实产品接线：`gate.read()` →
+// `redactText`（每次现读清单）→ `store.redact` → `record()`／回读。design §8.1：记录出口的
+// 消费时点是行形成时；停止中的旧代迟到落盘的行同样在形成时处理过，追加不覆盖已有行。
+
+/**
+ * 建一个可热改清单的配置门（与 `createConfigGate` 同形：`read()` 每次返回当前生效配置）。
+ * 运行时每次脱敏都现读它，这是「清单热改即时生效」的产品前提。
+ * @param {string[]} patterns - 初始生效清单。
+ */
+function liveConfigGate(patterns) {
+  let cfg = { context: { redactPatterns: patterns }, ui: { trace: { capture: 'full', maxRecords: 50, maxBytes: 4096 } } };
+  return {
+    set(next) {
+      cfg = { ...cfg, context: { redactPatterns: next } };
+    },
+    read: () => ({ ok: true, cfg }),
+  };
+}
+
+/** 按清单遮蔽：命中的整词换成 `[redacted]`。 */
+const maskWords = (text, patterns) => patterns.reduce((out, word) => out.replaceAll(word, '[redacted]'), text);
+
+/** 经 `createRuntime` 建带记录存储的运行时（真实 index 接线的记录出口）；返回运行时与记录根。 */
+async function runtimeWithRecords(t, gate, dir = makeDir(t)) {
+  const runtime = createRuntime({
+    config: gate,
+    lifecycle: createLifecycle({ stopWaitMs: 500 }),
+    redact: async (text, patterns) => maskWords(text, patterns),
+    recordsDir: dir,
+    writeAudit: () => {},
+    log: { warn: () => {} },
+  });
+  await runtime.store.init();
+  return { runtime, dir };
+}
+
+test('ISS-595：清单热改后新行按新清单脱敏、旧行不变；复用同一实例不双写、不丢记录', async (t) => {
+  const gate = liveConfigGate(['APPLE']);
+  const { runtime, dir } = await runtimeWithRecords(t, gate);
+  const { store } = runtime;
+  await store.record(entry({ approvalId: 'a1', callId: 'c1', prompt: 'p1 APPLE BANANA' }));
+  await store.flush();
+  // 热改清单：不经任何重配调用，下一次行形成时即按新清单处理。
+  gate.set(['BANANA']);
+  await store.record(entry({ approvalId: 'a2', callId: 'c2', prompt: 'p2 APPLE BANANA' }));
+  await store.flush();
+  // 设置保存触发的重配同样不得把清单换回旧值或重建实例。
+  runtime.reconfigure();
+  await store.record(entry({ approvalId: 'a3', callId: 'c3', prompt: 'p3 APPLE BANANA' }));
+  await store.flush();
+  assert.equal((await store.detail('s1', 'a1')).record.prompt, 'p1 [redacted] BANANA', '旧行按行形成时的清单');
+  assert.equal((await store.detail('s1', 'a2')).record.prompt, 'p2 APPLE [redacted]', '热改后的新行按新清单');
+  assert.equal((await store.detail('s1', 'a3')).record.prompt, 'p3 APPLE [redacted]', '重配后仍按当前清单（重配不换回旧读取器）');
+  const lines = readFileSync(join(dir, 's1.jsonl'), 'utf8');
+  assert.equal(lines.split('\n').filter(Boolean).length, 3, '磁盘三行＝三次追加，同一实例不双写');
+  assert.equal((await store.list('s1')).records.length, 3, '不丢记录');
+});
+
+test('ISS-595：停止中的旧代迟到写入在行形成时处理，追加不覆盖已有行；新代只从磁盘回读已处理的行', async (t) => {
+  const dir = makeDir(t);
+  const gate = liveConfigGate(['APPLE']);
+  const { runtime: oldGen } = await runtimeWithRecords(t, gate, dir);
+  await oldGen.store.record(entry({ approvalId: 'a1', callId: 'c1', prompt: 'p1 APPLE BANANA' }));
+  await oldGen.store.flush();
+  // 旧代开始停止；停用序列排空期间清单已换成新代清单，旧代仍有在飞请求的迟到行形成。
+  const stopping = oldGen.stop();
+  gate.set(['BANANA']);
+  await oldGen.store.record(entry({ approvalId: 'a2', callId: 'c2', prompt: 'late APPLE BANANA' }));
+  await stopping;
+  // 新代：另一存储实例接同一记录根，只从磁盘回读，不接收旧代内存副本。
+  const newGen = createTraceStore({ dir, capture: 'full', redact: async (text) => maskWords(text, ['BANANA']) });
+  const late = await newGen.detail('s1', 'a2');
+  assert.equal(late.status, 'ok');
+  assert.equal(late.record.persisted, true, '迟到行在旧代停止前排空落盘');
+  assert.equal(late.record.prompt, 'late APPLE [redacted]', '迟到行按行形成时（已换新的）清单处理，不沿用旧代清单');
+  const disk = readFileSync(join(dir, 's1.jsonl'), 'utf8');
+  assert.equal(disk.split('\n').filter(Boolean).length, 2, '磁盘恰两行：追加不覆盖已有行');
+  const diskRows = disk.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.equal(diskRows[0].prompt, 'p1 [redacted] BANANA', '旧行在磁盘保持行形成时的处理结果，不被改写');
+  assert.equal(diskRows[1].prompt, 'late APPLE [redacted]', '迟到行落盘的即是处理后的唯一副本');
+  assert.equal(newGen.stats().written, 0, '新代只回读，没有接收旧代内存副本后重写');
+});
+
+test('ISS-595：出口处理失败的字段换固定占位，记录照常落盘，不写未处理原文', async (t) => {
+  const dir = makeDir(t);
+  let fail = false;
+  const store = createTraceStore({
+    dir,
+    capture: 'full',
+    redact: async (text) => {
+      if (fail) throw new Error('redaction channel down');
+      return maskWords(text, ['APPLE']);
+    },
+  });
+  await store.record(entry({ approvalId: 'a1', callId: 'c1', prompt: 'ok APPLE' }));
+  await store.flush();
+  fail = true;
+  await store.record(entry({ approvalId: 'a2', callId: 'c2', prompt: 'broken APPLE BANANA' }));
+  await store.flush();
+  assert.equal((await store.detail('s1', 'a1')).record.prompt, 'ok [redacted]', '处理正常时按清单');
+  assert.equal((await store.detail('s1', 'a2')).record.prompt, '[redaction-unavailable]', '处理失败＝固定占位，不落原文');
+  const disk = readFileSync(join(dir, 's1.jsonl'), 'utf8');
+  assert.equal(disk.includes('broken APPLE'), false, '磁盘不含未处理原文');
+  assert.equal((await store.list('s1')).records.length, 2, '处理失败不丢整条记录');
+});
+
+test('ISS-595：详情回读与窗口外重读都按当前清单处理，不改写磁盘', async (t) => {
+  const dir = makeDir(t);
+  // 旧版本（无出口处理）写下的原文行。
+  writeFileSync(join(dir, 's1.jsonl'), `${JSON.stringify({ schemaVersion: SCHEMA_VERSION, reviewId: 's1:c0:review:old', sessionId: 's1', approvalId: 'old', kind: 'review', prompt: 'legacy APPLE BANANA', persisted: true, recordedAt: 1, capture: 'full' })}\n`, 'utf8');
+  const store = createTraceStore({ dir, capture: 'full', maxRecords: 1, redact: async (text) => maskWords(text, ['BANANA']) });
+  await store.record(entry({ approvalId: 'new', callId: 'c1', prompt: 'fresh APPLE BANANA' }));
+  await store.flush();
+  // 窗口 1：'old' 在窗口外，详情按完整文件重读——同样经出口处理。
+  const outside = await store.detail('s1', 'old');
+  assert.equal(outside.record.prompt, 'legacy APPLE [redacted]', '窗口外重读按当前清单');
+  assert.equal(readFileSync(join(dir, 's1.jsonl'), 'utf8').includes('legacy APPLE BANANA'), true, '回读不改写磁盘');
+  // 窗口内的新行是行形成时处理过的唯一副本。
+  assert.equal((await store.detail('s1', 'new')).record.prompt, 'fresh APPLE [redacted]');
+});
+
+// ── ISS-596：清扫不误删重新写入的文件，保护期后闲后重查收敛 ─────────────────
+
+test('ISS-596：扫描后、删除前重新开始写入的文件被复核跳过，新旧记录都保留在真实文件中', async () => {
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  const store = createTraceStore({ dir: 'mem', fs, now: clock.now, diskKeepSessions: 1, activeGraceMs: 0, newFileGraceMs: 0, isSessionLive: () => false });
+  for (const session of ['a', 'b', 'c']) {
+    assert.equal(await store.record(entry({ sessionId: session, approvalId: session, callId: session })), true);
+  }
+  // 时间推过旧实现的固定保护期：三个文件都是可删候选，差别只在删除前是否复核。
+  clock.advance(11 * 60_000);
+  // 扫描完 b、还没轮到删除 b 时，一笔新记录完整写进 b：旧实现在扫描后不复核，会连新记录一起删掉。
+  fs.hooks.beforeStat = async (path) => {
+    if (!path.endsWith('/c.jsonl')) return;
+    fs.hooks.beforeStat = null;
+    assert.equal(await store.record(entry({ sessionId: 'b', approvalId: 'b-late', callId: 'b-late' })), true);
+  };
+  const report = await store.sweep();
+  assert.deepEqual(report.deleted, ['a', 'c'], '只删没有重新写入的文件');
+  assert.equal(report.skipped, 1, 'b 在删除前被复核为已重新写入');
+  assert.equal(fs.files.has('mem/b.jsonl'), true, 'b 的真实文件保留');
+  const lines = fs.files.get('mem/b.jsonl').content.trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(lines.map((row) => row.approvalId), ['b', 'b-late'], '新记录与旧记录都在文件里');
+  assert.deepEqual((await store.list('b')).records.map((row) => row.approvalId), ['b', 'b-late'], '列表与真实文件一致');
+});
+
+test('ISS-596：真实文件上保护期挡住清扫后，没有后续写入也由闲后重查收敛', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({
+    dir, diskKeepSessions: 1, activeGraceMs: 10, newFileGraceMs: 120, isSessionLive: () => false,
+  });
+  for (const session of ['a', 'b', 'c']) {
+    assert.equal(await store.record(entry({ sessionId: session, approvalId: session, callId: session })), true);
+  }
+  await store.flush();
+  const files = () => readdirSync(dir).filter((name) => name.endsWith('.jsonl')).sort();
+  const first = store.lastSweep();
+  assert.equal(first.ran, true);
+  assert.equal(first.protected, 3, '三个新文件都在保护期');
+  assert.deepEqual(first.deleted, [], '保护期内不删');
+  assert.ok(first.followUpMs !== undefined, '超量且有保护时安排闲后重查');
+  await until(() => files().length === 1, '真实文件在保护到期后由重查收敛', 5000);
+  assert.deepEqual(files(), ['c.jsonl'], '只保留最新会话的真实文件');
+  assert.equal((await store.list('c')).records.length > 0, true, '保留文件仍可读');
+});
+
+test('ISS-596：复核后、删除中到达的写入等删除结束再追加，新记录不随旧文件消失', async () => {
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  const store = createTraceStore({ dir: 'mem', fs, now: clock.now, diskKeepSessions: 1, activeGraceMs: 0, newFileGraceMs: 0, isSessionLive: () => false });
+  for (const session of ['a', 'b', 'c']) {
+    assert.equal(await store.record(entry({ sessionId: session, approvalId: session, callId: session })), true);
+  }
+  clock.advance(11 * 60_000);
+  // b 已通过复核、正在删除时新记录到达：它必须等删除结束再写，而不是写进即将被删的文件。
+  let late;
+  fs.hooks.beforeUnlink = async (path) => {
+    if (!path.endsWith('/b.jsonl')) return;
+    fs.hooks.beforeUnlink = null;
+    late = store.record(entry({ sessionId: 'b', approvalId: 'b-late', callId: 'b-late' }));
+  };
+  const report = await store.sweep();
+  assert.deepEqual(report.deleted, ['a', 'b'], 'b 在复核时没有在途写入，按策略删除旧文件');
+  assert.ok(late !== undefined, '删除中确实有写入到达');
+  assert.equal(await late, true, '新记录等待删除结束后落盘');
+  const lines = fs.files.get('mem/b.jsonl').content.trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(lines.map((row) => row.approvalId), ['b-late'], '新记录在重建的文件里，没有随旧文件被删');
+  const listed = await store.list('b');
+  assert.deepEqual(listed.records.map((row) => row.approvalId), ['b-late'], '列表与真实文件一致');
+  assert.equal(listed.records[0].unpersisted, false);
+  assert.equal(store.hasUnpersisted('b'), false);
+});
+
+test('ISS-596：排队中尚未落盘的记录也保护文件——清扫不会删掉正要追加的会话文件', async () => {
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  let hold = false;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const store = createTraceStore({ dir: 'mem', fs, now: clock.now, diskMaxBytes: 1, activeGraceMs: 0, newFileGraceMs: 0, isSessionLive: () => false, redact: async (text) => { if (hold) await gate; return text; } });
+  assert.equal(await store.record(entry({ sessionId: 'old', approvalId: 'old', callId: 'old' })), true);
+  clock.advance(11 * 60_000);
+  // 新记录已排队但卡在出口处理：文件仍是旧内容、`writing` 还是 false，只有 `pending` 能说明它即将写入。
+  hold = true;
+  const queued = store.record(entry({ sessionId: 'old', approvalId: 'queued', callId: 'queued' }));
+  await ticks();
+  const report = await store.sweep();
+  assert.deepEqual(report.deleted, [], '有排队写入的文件受保护');
+  assert.equal(fs.files.has('mem/old.jsonl'), true);
+  release();
+  assert.equal(await queued, true);
+});
+
+test('ISS-596：保护期挡住清扫后安排闲后重查；保护到期、没有后续写入也收敛', async () => {
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  const timers = fakeTimers();
+  const store = createTraceStore({
+    dir: 'mem', fs, now: clock.now, diskKeepSessions: 1, activeGraceMs: 5 * 60_000, newFileGraceMs: 10 * 60_000,
+    isSessionLive: () => false, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
+  });
+  for (const session of ['a', 'b', 'c']) {
+    assert.equal(await store.record(entry({ sessionId: session, approvalId: session, callId: session })), true);
+    clock.advance(60_000);
+  }
+  // flush 先清掉写入后的常规延迟清扫再清扫：此后唯一可能的清扫来自保护期触发的重查。
+  await store.flush();
+  const first = store.lastSweep();
+  assert.equal(first.ran, true);
+  assert.deepEqual(first.deleted, [], '三个文件都还在新文件保护期内');
+  assert.equal(first.protected, 3);
+  assert.equal(first.overshoot, true, '已超量');
+  assert.ok(first.followUpMs !== undefined, '超量且有保护时安排重查');
+  assert.equal(timers.pending().length, 1, '恰有一个重查计时器');
+  // 推进到保护到期（a 最早到期），触发重查；期间没有任何新写入。
+  clock.advance(10 * 60_000);
+  assert.equal(await timers.fireNext(), true);
+  await until(() => store.lastSweep()?.at !== first.at, '闲后重查完成');
+  const second = store.lastSweep();
+  assert.deepEqual(second.deleted, ['a', 'b'], '保护到期后无需新写入即收敛到上限');
+  assert.equal(fs.files.has('mem/c.jsonl'), true, '保留最新的 c');
+  assert.equal(timers.pending().length, 0, '收敛后不再安排重查');
+});
+
+// ── ISS-601：读取不触发清扫；磁盘保留在每轮清扫开始前按当前设置刷新；设置保存经事件安排一轮清扫 ──────
+//
+// design §9.2：`maxRecords`／`maxBytes` 读取时生效，`diskKeepSessions`／`diskMaxBytes` 清扫时生效；§8.5 的重查时点是
+// 保护到期、写入完成、会话结束与设置保存，读取记录不在其中。生产里设置页保存只原地更新 volatile 引用、不重启插件，
+// 不经过 `runtime.reconfigure()`（只有启动与接受数据发送后调用）：保留参数必须在清扫开始前现读，否则存储一直按启动时的
+// 值删除；保留键变化时宿主发 `loader/volatile-update`，入口调用 `runtime.onRetentionChanged()` 安排一轮延迟清扫（ISS-601）。
+
+/** 建一个磁盘保留可热改、清扫计时器可控的运行时（真实临时目录、真实文件系统）。 */
+function retentionRuntime(dir, initialTrace) {
+  let trace = initialTrace;
+  const timers = fakeTimers();
+  const runtime = createRuntime({
+    config: { read: () => ({ ok: true, cfg: { ui: { trace } } }) },
+    lifecycle: createLifecycle({ stopWaitMs: 500 }),
+    recordsDir: dir,
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+    writeAudit: () => {},
+    log: { warn: () => {} },
+  });
+  return { runtime, timers, setTrace: (next) => { trace = next; } };
+}
+
+/** 直接写一个已结束会话的旧文件，mtime 设为若干小时前：越过 5 分钟活跃保护与 10 分钟新文件保护，只要清扫跑起来就是候选。 */
+function writeOldSessionFile(dir, name, hoursAgo) {
+  const file = join(dir, `${name}.jsonl`);
+  writeFileSync(file, `${JSON.stringify({ reviewId: `${name}:x:review:1`, schemaVersion: SCHEMA_VERSION, sessionId: name, approvalId: '1', kind: 'review', finalOutcome: 'allowed-once' })}\n`, 'utf8');
+  const stamp = new Date(Date.now() - hoursAgo * 3600_000);
+  utimesSync(file, stamp, stamp);
+  return file;
+}
+const jsonlFiles = (dir) => readdirSync(dir).filter((name) => name.endsWith('.jsonl')).sort();
+
+test('ISS-601／design §8.5：磁盘保留非零时读取列表与详情不触发清扫、不删除记录——清扫只在写入完成、会话结束、保护到期与设置保存后重查', async (t) => {
+  const dir = makeDir(t);
+  const { runtime, timers } = retentionRuntime(dir, { maxRecords: 50, maxBytes: 8192, diskKeepSessions: 1, diskMaxBytes: 0 });
+  await runtime.store.init();
+  // 启动时 reconfigure 已按非零保留安排一次延迟清扫：先让它跑完（目录还是空的），此后目录里没有待触发的清扫。
+  await runtime.store.flush();
+  assert.equal(timers.pending().length, 0, '前置：没有待触发的清扫');
+  assert.equal(runtime.store.stats().keepSessions, 1, '前置：存储按非零保留运行');
+  for (const [name, hoursAgo] of [['a', 3], ['b', 2], ['c', 1]]) writeOldSessionFile(dir, name, hoursAgo);
+  assert.deepEqual(jsonlFiles(dir), ['a.jsonl', 'b.jsonl', 'c.jsonl']);
+  const sweepBefore = runtime.store.lastSweep();
+  // 读取：列表与详情都不得安排或执行清扫。
+  for (const name of ['a', 'b', 'c']) {
+    const listed = await runtime.traceRecords(name);
+    assert.equal(listed.status, 'ok');
+    assert.equal(listed.records.length, 1, `${name} 的列表可读`);
+    const detail = await runtime.traceRecord(name, '1');
+    assert.equal(detail.status, 'ok');
+    assert.equal(detail.record.finalOutcome, 'allowed-once');
+  }
+  assert.equal(timers.pending().length, 0, '读取不安排清扫');
+  assert.equal(await timers.fireNext(), false, '读取没有留下任何待触发的清扫');
+  assert.equal(runtime.store.lastSweep(), sweepBefore, '读取期间没有清扫运行');
+  assert.equal(runtime.store.stats().swept, 0);
+  assert.deepEqual(jsonlFiles(dir), ['a.jsonl', 'b.jsonl', 'c.jsonl'], '读取不删除记录');
+  // 对照：同样状态下显式清扫会按保留上限删除——读取确实本可能触发删除。
+  const report = await runtime.store.sweep();
+  assert.deepEqual(report.deleted, ['a', 'b'], '三个无保护的旧文件按 diskKeepSessions=1 删到只剩最新一个');
+  assert.deepEqual(jsonlFiles(dir), ['c.jsonl']);
+  await runtime.stop();
+});
+
+test('ISS-601／design §9.2：diskKeepSessions 保存为 0 后，写入触发的下一次清扫按新值不删除；停止收尾的清扫同样不删', async (t) => {
+  const dir = makeDir(t);
+  const { runtime, timers, setTrace } = retentionRuntime(dir, { diskKeepSessions: 1, diskMaxBytes: 0 });
+  await runtime.store.init();
+  await runtime.store.flush();
+  for (const [name, hoursAgo] of [['a', 3], ['b', 2], ['c', 1]]) writeOldSessionFile(dir, name, hoursAgo);
+  // 设置页把会话数上限改回 0（关闭该维度）。保存不经过 reconfigure：存储里的值仍是 1，
+  // 旧实现下一次清扫会把 a、b 删掉——用户以为已经停止清扫。
+  setTrace({ diskKeepSessions: 0, diskMaxBytes: 0 });
+  assert.equal(runtime.store.stats().keepSessions, 1, '前置：存储尚未得知新值');
+  const sweepBefore = runtime.store.lastSweep();
+  assert.equal(await runtime.store.record(entry({ sessionId: 'd', approvalId: 'd1', callId: 'd1' })), true);
+  assert.equal(await timers.fireNext(), true, '写入完成后安排了一次延迟清扫');
+  await until(() => runtime.store.lastSweep() !== sweepBefore, '写入后的延迟清扫完成');
+  const report = runtime.store.lastSweep();
+  assert.equal(report.ran, false, '清扫开始前读到 0：两个维度都关闭，不运行删除');
+  assert.equal(report.reason, 'disabled');
+  assert.equal(runtime.store.stats().keepSessions, 0, '存储已按当前设置刷新');
+  assert.equal(runtime.store.stats().swept, 0);
+  assert.deepEqual(jsonlFiles(dir), ['a.jsonl', 'b.jsonl', 'c.jsonl', 'd.jsonl'], '没有记录被删除');
+  // 停止收尾的清扫同样按新值。
+  await runtime.stop();
+  assert.equal(runtime.store.lastSweep().ran, false, '停止时的清扫也按 0/0 不运行');
+  assert.deepEqual(jsonlFiles(dir), ['a.jsonl', 'b.jsonl', 'c.jsonl', 'd.jsonl']);
+});
+
+test('ISS-601／design §9.2：磁盘保留保存为非零后，下一次清扫按新值执行——会话数与总字节两个维度都在清扫时生效', async (t) => {
+  const dir = makeDir(t);
+  const { runtime, setTrace } = retentionRuntime(dir, { diskKeepSessions: 0, diskMaxBytes: 0 });
+  await runtime.store.init();
+  await runtime.store.flush();
+  for (const [name, hoursAgo] of [['a', 3], ['b', 2], ['c', 1]]) writeOldSessionFile(dir, name, hoursAgo);
+  assert.equal(runtime.store.stats().keepSessions, 0, '前置：启动时两个维度都关闭');
+  // 启用会话数上限 1：保存不经过 reconfigure，清扫开始前才读到。
+  setTrace({ diskKeepSessions: 1, diskMaxBytes: 0 });
+  let report = await runtime.store.sweep();
+  assert.deepEqual(report.deleted, ['a', 'b'], '按新上限 1 删到只剩最新会话');
+  assert.deepEqual(jsonlFiles(dir), ['c.jsonl']);
+  assert.equal(runtime.store.stats().keepSessions, 1, '存储已按当前设置刷新');
+  // 总字节维度：再放两个旧文件，上限设为一个文件的大小——三个同样大小的文件共三倍，删最旧两个。
+  writeOldSessionFile(dir, 'a', 3);
+  writeOldSessionFile(dir, 'b', 2);
+  const oneFile = statSync(join(dir, 'c.jsonl')).size;
+  setTrace({ diskKeepSessions: 0, diskMaxBytes: oneFile });
+  assert.equal(runtime.store.stats().maxDiskBytes, 0, '前置：存储尚未得知新值');
+  report = await runtime.store.sweep();
+  assert.deepEqual(report.deleted, ['a', 'b'], '按总字节上限删最旧两个');
+  assert.equal(report.bytes, oneFile, '删除后总量不超过上限');
+  assert.deepEqual(jsonlFiles(dir), ['c.jsonl']);
+  assert.equal(runtime.store.stats().keepSessions, 0);
+  assert.equal(runtime.store.stats().maxDiskBytes, oneFile);
+  await runtime.stop();
+});
+
+test('ISS-601／design §8.5：磁盘保留从 0/0 保存为非零后，设置保存事件安排一轮延迟清扫——不写入、不显式 sweep 也按新值收敛', async (t) => {
+  const dir = makeDir(t);
+  const { runtime, timers, setTrace } = retentionRuntime(dir, { diskKeepSessions: 0, diskMaxBytes: 0 });
+  await runtime.store.init();
+  await runtime.store.flush();
+  for (const [name, hoursAgo] of [['a', 3], ['b', 2], ['c', 1]]) writeOldSessionFile(dir, name, hoursAgo);
+  assert.equal(timers.pending().length, 0, '前置：启动时 0/0，没有安排清扫');
+  assert.equal(runtime.store.stats().keepSessions, 0);
+  const sweepBefore = runtime.store.lastSweep();
+  // 设置页把会话数上限改为 1：保存只原地更新 volatile 引用，不经过 reconfigure，也不读取记录。
+  setTrace({ diskKeepSessions: 1, diskMaxBytes: 0 });
+  assert.equal(timers.pending().length, 0, '保存本身没有安排清扫——这正是缺口：要等下一次写入、会话结束或停止');
+  assert.equal(runtime.store.stats().keepSessions, 0, '存储尚未得知新值');
+  // 宿主发 loader/volatile-update（入口接线只对保留键转发）：只安排延迟清扫，不立即删除。
+  runtime.onRetentionChanged();
+  assert.equal(runtime.store.stats().keepSessions, 1, '保留参数已按当前设置刷新');
+  assert.equal(timers.pending().length, 1, '安排了一轮延迟清扫');
+  assert.equal(runtime.store.lastSweep(), sweepBefore, '调用本身不运行清扫');
+  assert.deepEqual(jsonlFiles(dir), ['a.jsonl', 'b.jsonl', 'c.jsonl'], '延迟清扫到点前不删除');
+  assert.equal(await timers.fireNext(), true);
+  await until(() => runtime.store.lastSweep() !== sweepBefore, '延迟清扫完成');
+  assert.deepEqual(runtime.store.lastSweep().deleted, ['a', 'b'], '不写入、不显式 sweep：按新上限 1 删到只剩最新会话');
+  assert.deepEqual(jsonlFiles(dir), ['c.jsonl']);
+  assert.equal(timers.pending().length, 0, '收敛后不再安排清扫');
+  // 改回 0 的事件同样只刷新参数：两个维度都关闭时不安排清扫，已删除的不会回来，其余文件保留。
+  setTrace({ diskKeepSessions: 0, diskMaxBytes: 0 });
+  runtime.onRetentionChanged();
+  assert.equal(runtime.store.stats().keepSessions, 0);
+  assert.equal(timers.pending().length, 0, '0/0 不安排清扫');
+  assert.deepEqual(jsonlFiles(dir), ['c.jsonl']);
+  await runtime.stop();
+});
+
+test('ISS-601：maxRecords 热改放大 1→50 与 0 都在下一次读取生效；config 读失败沿用上次成功值，不清空读取上限', async (t) => {
+  const dir = makeDir(t);
+  let trace = { maxRecords: 1, maxBytes: 8192 };
+  let readResult = null;
+  const runtime = createRuntime({
+    config: { read: () => readResult ?? { ok: true, cfg: { ui: { trace } } } },
+    lifecycle: createLifecycle({ stopWaitMs: 500 }),
+    recordsDir: dir,
+    writeAudit: () => {},
+    log: { warn: () => {} },
+  });
+  await runtime.store.init();
+  for (const id of ['a1', 'a2', 'a3']) {
+    assert.equal(await runtime.store.record(entry({ approvalId: id, callId: id, kind: 'settle', finalOutcome: 'allowed-once', decisionSource: 'model' })), true);
+  }
+  await runtime.store.flush();
+  const file = join(dir, 's1.jsonl');
+  assert.equal((await runtime.traceRecords('s1')).records.length, 1, '前置：启动时窗口为 1');
+  trace = { maxRecords: 50, maxBytes: 8192 };
+  let listed = await runtime.traceRecords('s1');
+  assert.equal(listed.records.length, 3, '放大到 50：下一次读取从磁盘重放补回窗口内的旧行');
+  assert.equal(listed.records[0].approvalId, 'a1');
+  trace = { maxRecords: 0, maxBytes: 8192 };
+  assert.equal((await runtime.traceRecords('s1')).records.length, 0, '窗口 0：列表不读历史条目');
+  assert.equal(readFileSync(file, 'utf8').split('\n').filter(Boolean).length, 3, '磁盘不变');
+  trace = { maxRecords: 50, maxBytes: 8192 };
+  assert.equal((await runtime.traceRecords('s1')).records.length, 3, '从 0 放大回 50：重放全部三条');
+  // config 读失败：从未成功读取的形态（ok=false）与归一失败沿用上次成功值的形态（degraded）都沿用上次读取上限。
+  trace = { maxRecords: 50, maxBytes: 10 };
+  assert.equal((await runtime.traceRecord('s1', 'a1')).record.toolArgsSummary, 'npm run…', '前置：maxBytes=10 裁剪');
+  readResult = { ok: false, reason: 'config unavailable' };
+  assert.equal((await runtime.traceRecords('s1')).records.length, 3, '读失败沿用上次 maxRecords=50');
+  assert.equal((await runtime.traceRecord('s1', 'a1')).record.toolArgsSummary, 'npm run…', '读失败沿用上次 maxBytes=10，不退回默认 8192');
+  readResult = { ok: true, cfg: { ui: { trace: { maxRecords: 50, maxBytes: 10 } } }, degraded: true, reason: 'normalize failed' };
+  listed = await runtime.traceRecords('s1');
+  assert.equal(listed.records.length, 3, '归一失败时配置门给上次成功值，读取按它生效');
+  assert.equal((await runtime.traceRecord('s1', 'a1')).record.toolArgsSummary, 'npm run…');
+  readResult = null;
+  trace = { maxRecords: 50, maxBytes: 8192 };
+  assert.equal((await runtime.traceRecord('s1', 'a1')).record.toolArgsSummary, 'npm run build', '恢复后按当前值不裁剪');
+  await runtime.stop();
+});
+
+test('ISS-601／design §9.1：capture 热改走真实请求入口——已进入的请求仍按进入时的 full 落盘，之后进入的请求按 off', async (t) => {
+  // 审查替身对第一个请求可阻塞：请求进入后卡在审查中，期间设置页把 capture 改为 off（宿主原地更新 volatile 引用，不经 reconfigure）。
+  let releaseFirst;
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+  let reviews = 0;
+  const full = { prompt: 'PROMPT', input: 'INPUT', reasoning: 'REASONING', output: 'OUTPUT' };
+  const env = harness({
+    records: true,
+    config: { ui: { trace: { capture: 'full' } } },
+    review: async (binding, ctx) => {
+      reviews += 1;
+      ctx.onStage('reviewing');
+      if (reviews === 1) await firstGate;
+      return { kind: 'model-allow', modelOutcome: 'allow', risk: 'low', authorization: 'high', rationale: '委托范围内', attempts: 1, ...full };
+    },
+  });
+  t.after(async () => {
+    await env.runtime.stop();
+    env.cleanup();
+  });
+  const first = env.request('s1', 'c-inflight');
+  await until(() => reviews === 1, '第一个请求已进入审查');
+  // 第一个请求在途时设置页把 capture 改为 off：它已按进入时的快照 full 落行，不改写。
+  env.configInput.ui.trace.capture = 'off';
+  releaseFirst();
+  assert.equal(await first, 'allowed-once');
+  await env.runtime.idle();
+  assert.equal(await env.request('s1', 'c-after'), 'allowed-once');
+  await env.runtime.idle();
+  const rows = readFileSync(join(env.recordsDir, 's1.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const inflight = rows.filter((row) => row.callId === 'c-inflight');
+  const after = rows.filter((row) => row.callId === 'c-after');
+  assert.equal(inflight.length, 2, '已进入的请求写 review 与 settle 两行');
+  assert.equal(after.length, 2, '热改后进入的请求写 review 与 settle 两行');
+  for (const row of inflight) {
+    assert.equal(row.capture, 'full', '在途请求按进入时的快照 full 落盘');
+    for (const [field, value] of Object.entries(full)) assert.equal(row[field], value, `${field} 全文落盘`);
+  }
+  for (const row of after) {
+    assert.equal(row.capture, 'off', '热改后进入的请求按 off 落盘');
+    for (const field of Object.keys(full)) assert.equal(Object.hasOwn(row, field), false, `off 不写全文字段 ${field}`);
+  }
+});
+
+// ── ISS-593：内存驻留受控 ──────────────────────────────────────────────────
+
+test('ISS-599 记录：streamExit 白名单落盘；同一 reviewId+kind 的 exited-late 更新行以最新为准，重启后仍取最新行', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir });
+  const reviewRow = entry({ streamExit: { status: 'unconfirmed', waitedMs: 1500 } });
+  const settleRow = entry({ kind: 'settle', endedAt: 2000, finalOutcome: 'rejected', decisionSource: 'timeout', stage: 'reviewing', streamExit: { status: 'unconfirmed', waitedMs: 1500 } });
+  assert.equal(await store.record(reviewRow), true);
+  assert.equal(await store.record(settleRow), true);
+  await store.flush();
+  const path = join(dir, 's1.jsonl');
+  const initial = readFileSync(path, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(initial.length, 2);
+  assert.deepEqual(initial[0].streamExit, { status: 'unconfirmed', waitedMs: 1500 }, 'streamExit 在记录白名单内');
+  assert.deepEqual(initial[1].streamExit, { status: 'unconfirmed', waitedMs: 1500 });
+  // 实际退出后追加同一 `reviewId+kind` 的更新行：不按重复丢弃，读取以最新行为准。
+  const late = { status: 'exited-late', waitedMs: 2300 };
+  assert.equal(await store.record({ ...reviewRow, streamExit: late }), true, 'exited-late 更新行不被当作重复行');
+  assert.equal(await store.record({ ...settleRow, streamExit: late, update: true }), true);
+  await store.flush();
+  assert.equal(readFileSync(path, 'utf8').trim().split('\n').length, 4, '更新行按同键追加，不覆盖旧行');
+  const detail = await store.detail('s1', 'a1');
+  assert.equal(detail.record.streamExit.status, 'exited-late', '详情读取最新行');
+  assert.equal(detail.record.streamExit.waitedMs, 2300);
+  assert.equal(detail.record.finalOutcome, 'rejected', '更新行保留原结算结果');
+  assert.equal((await store.list('s1')).records.length, 1, '更新行不新增审批条目');
+  // 重启回读：磁盘最后一行（更新行）胜出，不被旧行覆盖。
+  const fresh = createTraceStore({ dir });
+  const reread = await fresh.detail('s1', 'a1');
+  assert.equal(reread.status, 'ok');
+  assert.equal(reread.record.streamExit.status, 'exited-late');
+  assert.equal(reread.record.streamExit.waitedMs, 2300);
+  assert.equal(reread.record.finalOutcome, 'rejected');
+});
+
+test('ISS-593：单会话持续审批只驻留最近窗口（含全部未持久化行）；窗口外详情仍可读且不增加驻留', async () => {
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  const store = createTraceStore({ dir: 'mem', fs, now: clock.now, maxRecords: 50 });
+  // 百轮量级的持续审批：500 个审批各一行审查、一行结算。
+  for (let round = 0; round < 500; round += 1) {
+    await store.record(entry({ approvalId: `a${round}`, callId: `c${round}`, requestReason: `round ${round}` }));
+    await store.record(entry({ kind: 'settle', approvalId: `a${round}`, callId: `c${round}`, requestReason: `round ${round}`, finalOutcome: 'allowed-once', decisionSource: 'model' }));
+  }
+  const stats = store.stats();
+  assert.ok(stats.residentRows <= 100, `驻留行数受窗口约束：50 个审批最多 100 行（实得 ${stats.residentRows}）`);
+  assert.ok(fs.files.get('mem/s1.jsonl').content.trim().split('\n').length === 1000, '磁盘完整保留 1000 行');
+  const listed = await store.list('s1');
+  assert.equal(listed.records.length, 50, '列表仍给满窗口');
+  assert.equal(listed.records.at(-1).approvalId, 'a499', '最新审批在列');
+  assert.equal(listed.records[0].approvalId, 'a450');
+  const old = await store.detail('s1', 'a0');
+  assert.equal(old.status, 'ok', '窗口外详情按文件重读');
+  assert.equal(old.record.requestReason, 'round 0');
+  assert.equal(store.stats().residentRows, stats.residentRows, '读详情不增加驻留');
+  // 窗口放大：按新窗口重放补回旧行。
+  store.reconfigure({ maxRecords: 60 });
+  assert.equal((await store.list('s1')).records.length, 60);
+  assert.ok(store.stats().residentRows <= 120);
+  // 窗口缩小：立即释放。
+  store.reconfigure({ maxRecords: 10 });
+  assert.equal((await store.list('s1')).records.length, 10);
+  assert.ok(store.stats().residentRows <= 20, `缩小窗口后驻留收敛（实得 ${store.stats().residentRows}）`);
+});
+
+test('ISS-593：未持久化行不因窗口回收丢失，也不伪称已保存', async () => {
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  const store = createTraceStore({ dir: 'mem', fs, now: clock.now, maxRecords: 5 });
+  await store.record(entry({ approvalId: 'a0', callId: 'c0' }));
+  // 只让 a1 写失败：a2 起每次写入前都会定向重试 a1，但仍失败，故它继续留在缓冲（design §8.5）。
+  fs.setAppendErrorFor((path, data) => data.includes('"approvalId":"a1"'));
+  assert.equal(await store.record(entry({ approvalId: 'a1', callId: 'c1' })), false);
+  for (let round = 2; round < 20; round += 1) await store.record(entry({ approvalId: `a${round}`, callId: `c${round}` }));
+  const stats = store.stats();
+  assert.ok(stats.residentRows <= 11, `窗口 5 个审批加 1 行未持久化（实得 ${stats.residentRows}）`);
+  assert.equal(store.hasUnpersisted('s1'), true, '写失败的行仍在内存');
+  const listed = await store.list('s1');
+  assert.equal(listed.hasUnpersisted, true);
+  assert.equal((await store.detail('s1', 'a1')).record.persisted, false, '窗口外未持久化行仍如实标未持久化');
+  assert.deepEqual(await store.flush(), { ok: false, unpersisted: 1, sessions: 1 });
+});
+
+test('ISS-569／design §8.5：写失败行在后续写入前重试——成功改标已持久化，仍失败继续保留缓冲', async () => {
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  const store = createTraceStore({ dir: 'mem', fs, now: clock.now });
+  fs.setAppendError(Object.assign(new Error('disk full'), { code: 'ENOSPC' }));
+  assert.equal(await store.record(entry({ approvalId: 'a1', callId: 'c1' })), false);
+  assert.equal(await store.record(entry({ approvalId: 'a2', callId: 'c2' })), false);
+  assert.equal(store.hasUnpersisted('s1'), true);
+  // 故障解除：下一次写入前先重试 a1、a2，再写 a3；三行都落盘并解除未持久化标记。
+  fs.setAppendError(null);
+  assert.equal(await store.record(entry({ approvalId: 'a3', callId: 'c3' })), true);
+  assert.equal(store.hasUnpersisted('s1'), false, '重试成功后不再标未持久化');
+  const listed = await store.list('s1');
+  assert.deepEqual(listed.records.map((row) => row.approvalId), ['a1', 'a2', 'a3']);
+  assert.equal(listed.hasUnpersisted, false);
+  assert.deepEqual(
+    fs.files.get('mem/s1.jsonl').content.trim().split('\n').map((line) => JSON.parse(line).approvalId),
+    ['a1', 'a2', 'a3'],
+    '重试行按原顺序补写，不与新行交错',
+  );
+  // 定向故障：只让 a4 失败。a5 写入前的重试仍失败，a4 继续留在内存缓冲，不得丢弃。
+  fs.setAppendErrorFor((path, data) => data.includes('"approvalId":"a4"'));
+  assert.equal(await store.record(entry({ approvalId: 'a4', callId: 'c4' })), false);
+  assert.equal(await store.record(entry({ approvalId: 'a5', callId: 'c5' })), true);
+  assert.equal(store.hasUnpersisted('s1'), true, '重试失败的行继续保留');
+  const staged = await store.detail('s1', 'a4');
+  assert.equal(staged.record.persisted, false);
+  assert.equal(fs.files.get('mem/s1.jsonl').content.includes('"approvalId":"a4"'), false, '失败行未伪装成已落盘');
+  assert.equal((await store.list('s1')).records.length, 5, '内存缓冲仍给回 a4');
+});
+
+test('ISS-599／design §8.5：同步入队不提前写后续行，review 与 settle 各写一行', async () => {
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  const store = createTraceStore({ dir: 'mem', fs, now: clock.now });
+  // 同步入队 review+settle：旧补写重试会把尚未处理的 settle 提前写盘，造成三行且首行缺摘要。
+  const review = store.record(entry({ approvalId: 'a1', callId: 'c1' }));
+  const settle = store.record(entry({ kind: 'settle', approvalId: 'a1', callId: 'c1', stage: 'settled', finalOutcome: 'allowed-once', decisionSource: 'model' }));
+  assert.deepEqual(await Promise.all([review, settle]), [true, true]);
+  const rows = fs.files.get('mem/s1.jsonl').content.trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(rows.length, 2, 'review 与 settle 各写一行，不把排队行提前写出');
+  assert.equal(store.hasUnpersisted('s1'), false);
+});
+
+test('ISS-599／design §8.4：同键旧失败行在更新行落盘后不再补写，release/重启仍取最新 streamExit', async () => {
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  const store = createTraceStore({ dir: 'mem', fs, now: clock.now });
+  // 初行 settle/unconfirmed 写失败；同期更新行 settle/exited-late 成功（重试初行仍失败）。
+  fs.setAppendErrorFor((path, data) => data.includes('"approvalId":"a1"') && data.includes('"status":"unconfirmed"'));
+  const initial = entry({ kind: 'settle', approvalId: 'a1', callId: 'c1', streamExit: { status: 'unconfirmed', waitedMs: 1500 } });
+  assert.equal(await store.record(initial), false);
+  const late = { status: 'exited-late', waitedMs: 2300 };
+  assert.equal(await store.record(entry({ kind: 'settle', approvalId: 'a1', callId: 'c1', streamExit: late, update: true })), true);
+  // 故障解除后，后续写入触发的重试不得把旧行追加到更新行之后。
+  fs.setAppendErrorFor(null);
+  assert.equal(await store.record(entry({ approvalId: 'a2', callId: 'c2' })), true);
+  const a1 = fs.files.get('mem/s1.jsonl').content.trim().split('\n').map((line) => JSON.parse(line)).filter((row) => row.approvalId === 'a1');
+  assert.deepEqual(a1.map((row) => row.streamExit?.status), ['exited-late'], '旧失败行被同键更新行取代，不再补写');
+  assert.equal(store.release('s1'), true, '写链排空后可释放');
+  assert.equal((await store.detail('s1', 'a1')).record.streamExit.status, 'exited-late', 'release 后仍取最新');
+  const reread = createTraceStore({ dir: 'mem', fs, now: clock.now });
+  assert.equal((await reread.detail('s1', 'a1')).record.streamExit.status, 'exited-late', '重启回读仍取最新');
+});
+
+test('ISS-599／design §8.4：窗口 0/1 或缩窗移走更新行后，旧失败行仍不得反超', async () => {
+  for (const maxRecords of [0, 1, 2, 200]) {
+    const clock = steppingClock();
+    const fs = memStoreFs(clock.now);
+    const store = createTraceStore({ dir: 'mem', fs, now: clock.now, maxRecords });
+    fs.setAppendErrorFor((path, data) => data.includes('"approvalId":"a1"') && data.includes('"status":"unconfirmed"'));
+    assert.equal(await store.record(entry({ kind: 'settle', approvalId: 'a1', callId: 'c1', streamExit: { status: 'unconfirmed', waitedMs: 1500 } })), false);
+    assert.equal(await store.record(entry({ kind: 'settle', approvalId: 'a1', callId: 'c1', streamExit: { status: 'exited-late', waitedMs: 2300 }, update: true })), true);
+    fs.setAppendErrorFor(null);
+    assert.equal(await store.record(entry({ approvalId: 'a2', callId: 'c2' })), true);
+    const a1 = fs.files.get('mem/s1.jsonl').content.trim().split('\n').map((line) => JSON.parse(line)).filter((row) => row.approvalId === 'a1');
+    assert.deepEqual(a1.map((row) => row.streamExit?.status), ['exited-late'], `maxRecords=${maxRecords} 时旧失败行不得被补写`);
+    assert.equal((await store.detail('s1', 'a1')).record.streamExit.status, 'exited-late', `maxRecords=${maxRecords} 内存/窗口外详情`);
+    const reread = createTraceStore({ dir: 'mem', fs, now: clock.now });
+    assert.equal((await reread.detail('s1', 'a1')).record.streamExit.status, 'exited-late', `maxRecords=${maxRecords} 重启回读`);
+  }
+  // 运行时缩窗：默认窗口下更新行已持久化，reconfigure(0) 把它移出内存后仍不得补写旧行。
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  const store = createTraceStore({ dir: 'mem', fs, now: clock.now });
+  fs.setAppendErrorFor((path, data) => data.includes('"approvalId":"a1"') && data.includes('"status":"unconfirmed"'));
+  assert.equal(await store.record(entry({ kind: 'settle', approvalId: 'a1', callId: 'c1', streamExit: { status: 'unconfirmed', waitedMs: 1500 } })), false);
+  assert.equal(await store.record(entry({ kind: 'settle', approvalId: 'a1', callId: 'c1', streamExit: { status: 'exited-late', waitedMs: 2300 }, update: true })), true);
+  store.reconfigure({ maxRecords: 0 });
+  fs.setAppendErrorFor(null);
+  assert.equal(await store.record(entry({ approvalId: 'a2', callId: 'c2' })), true);
+  const a1 = fs.files.get('mem/s1.jsonl').content.trim().split('\n').map((line) => JSON.parse(line)).filter((row) => row.approvalId === 'a1');
+  assert.deepEqual(a1.map((row) => row.streamExit?.status), ['exited-late'], '缩窗后旧失败行也不得反超');
+});
+
+test('ISS-599／design §8.5：更新行写成功后立即释放，无后续写也不误报未持久化', async () => {
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  const store = createTraceStore({ dir: 'mem', fs, now: clock.now });
+  fs.setAppendErrorFor((path, data) => data.includes('"approvalId":"a1"') && data.includes('"status":"unconfirmed"'));
+  assert.equal(await store.record(entry({ kind: 'settle', approvalId: 'a1', callId: 'c1', streamExit: { status: 'unconfirmed', waitedMs: 1500 } })), false);
+  // 更新行写入前的重试仍失败，随后更新行成功；不再有后续写入触发清理。
+  assert.equal(await store.record(entry({ kind: 'settle', approvalId: 'a1', callId: 'c1', streamExit: { status: 'exited-late', waitedMs: 2300 }, update: true })), true);
+  assert.equal(store.hasUnpersisted('s1'), false, '最新行已持久化，旧失败行被取代');
+  const listed = await store.list('s1');
+  assert.equal(listed.hasUnpersisted, false);
+  assert.equal((await store.detail('s1', 'a1')).record.persisted, true);
+  assert.deepEqual(await store.flush(), { ok: true, unpersisted: 0, sessions: 0 });
+  assert.equal(store.release('s1'), true, '无未持久化行时立即释放');
+  assert.equal(store.stats().sessions, 0);
+  const reread = createTraceStore({ dir: 'mem', fs, now: clock.now });
+  assert.equal((await reread.detail('s1', 'a1')).record.streamExit.status, 'exited-late');
+});
+
+test('ISS-593：persistedThrough 只保留仍有未持久化行的键，长会话不随写盘条数增长', async () => {
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  const store = createTraceStore({ dir: 'mem', fs, now: clock.now, maxRecords: 5 });
+  for (let index = 0; index < 40; index += 1) await store.record(entry({ approvalId: `a${index}`, callId: `c${index}` }));
+  assert.equal(store.stats().persistedKeys, 0, '全部已持久化后不保留取代判断键');
+  fs.setAppendError(Object.assign(new Error('disk full'), { code: 'ENOSPC' }));
+  await store.record(entry({ approvalId: 'bad1', callId: 'cb1' }));
+  await store.record(entry({ approvalId: 'bad2', callId: 'cb2' }));
+  assert.equal(store.hasUnpersisted('s1'), true);
+  assert.equal(store.stats().persistedKeys, 0, '没有更晚持久化行时无需取代判断键');
+  fs.setAppendError(null);
+  await store.record(entry({ approvalId: 'good', callId: 'cg' }));
+  assert.equal(store.stats().persistedKeys, 0);
+});
+
+// ── ISS-593：会话结束 release 与磁盘重放 ───────────────────────────────────
+test('ISS-593：release 在写入静止后立即释放内存视图；无后续写入时列表与详情从磁盘重放', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir });
+  await store.record(entry({ approvalId: 'a1', callId: 'c1' }));
+  await store.record(entry({ kind: 'settle', approvalId: 'a1', callId: 'c1', endedAt: 2000, finalOutcome: 'allowed-once', decisionSource: 'model' }));
+  await store.flush();
+  assert.equal(store.stats().sessions, 1, '写入完成后登记项驻留内存');
+  assert.equal(store.release('s1'), true, '写入静止且无未持久化行：立即释放');
+  assert.equal(store.stats().sessions, 0, '会话结束的登记项已释放');
+  const listed = await store.list('s1');
+  assert.equal(listed.status, 'ok');
+  assert.equal(listed.records.length, 1);
+  assert.equal(listed.records[0].approvalId, 'a1');
+  assert.equal(listed.records[0].unpersisted, false);
+  const detail = await store.detail('s1', 'a1');
+  assert.equal(detail.status, 'ok');
+  assert.equal(detail.record.finalOutcome, 'allowed-once');
+  assert.equal(detail.record.modelOutcome, 'allow', '审查行与结算行仍合并可读');
+  assert.equal(store.release('s1'), true, '再次释放幂等');
+  assert.equal(store.release('never-seen'), true, '没有登记项视为已释放');
+});
+
+test('ISS-593：写入在途时 release 登记待释放，写链排空后完成；有未持久化行时不释放', async () => {
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  let unblock;
+  const gate = new Promise((resolve) => { unblock = resolve; });
+  const store = createTraceStore({ dir: 'mem', fs, now: clock.now, redact: async (text) => { await gate; return text; } });
+  const write = store.record(entry({ approvalId: 'a1', callId: 'c1' }));
+  await ticks();
+  assert.equal(store.stats().sessions, 1);
+  assert.equal(store.release('s1'), false, '写入仍在途：登记待释放');
+  assert.equal(store.stats().sessions, 1, '登记待释放期间内存视图仍可用于收尾写入');
+  unblock();
+  assert.equal(await write, true);
+  await ticks(50);
+  assert.equal(store.stats().sessions, 0, '写链排空后完成释放');
+  assert.equal((await store.detail('s1', 'a1')).record.persisted, true);
+
+  // 有未持久化行：release 只登记，不能清掉唯一副本；后续写入仍失败时继续保留。
+  const failingFs = memStoreFs(clock.now);
+  failingFs.setAppendError(Object.assign(new Error('disk full'), { code: 'ENOSPC' }));
+  const failing = createTraceStore({ dir: 'mem2', fs: failingFs, now: clock.now });
+  assert.equal(await failing.record(entry({ approvalId: 'f1', callId: 'f1' })), false);
+  assert.equal(failing.release('s1'), false, '有未持久化行：登记待释放但不立即清除');
+  assert.equal(failing.stats().sessions, 1);
+  assert.equal(failing.hasUnpersisted('s1'), true);
+  assert.equal((await failing.detail('s1', 'f1')).record.persisted, false, '未持久化行仍在内存可读');
+  assert.equal(await failing.record(entry({ approvalId: 'f2', callId: 'f2' })), false);
+  assert.equal(failing.stats().sessions, 1, '写链排空后仍不释放未持久化缓冲');
+  assert.equal(failing.hasUnpersisted('s1'), true);
+});
+
+test('ISS-593：会话结束后登记项回收、超量按最久未触碰淘汰、久未触碰回收；被淘汰的会话从磁盘完整重放', async () => {
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  const live = new Set();
+  const store = createTraceStore({ dir: 'mem', fs, now: clock.now, maxResidentSessions: 4, idleEvictMs: 60_000, isSessionLive: (id) => live.has(id) });
+  await store.init();
+  for (let index = 0; index < 30; index += 1) await store.record(entry({ sessionId: `s${index}`, approvalId: `a${index}`, callId: `c${index}` }));
+  // 30 个会话都已结束：写链落定即回收，一个都不留。
+  assert.equal(store.stats().sessions, 0, '会话结束后登记项回收');
+  assert.equal(fs.files.size, 31, '默认 0/0 不清磁盘：30 个记录文件加写者标记都在');
+  const reread = await store.list('s0');
+  assert.equal(reread.records.length, 1, '被淘汰的会话从磁盘完整重放');
+  assert.equal(reread.records[0].approvalId, 'a0');
+  // 存活会话：超量时按最久未触碰淘汰，最近触碰的留下。
+  for (const name of ['v0', 'v1', 'v2', 'v3', 'v4', 'v5']) {
+    live.add(name);
+    await store.record(entry({ sessionId: name, approvalId: name, callId: name }));
+  }
+  assert.equal(store.stats().sessions, 4, '驻留登记项不超过上限');
+  assert.equal(store.hasUnpersisted('v5'), false);
+  assert.equal((await store.list('v5')).records[0].approvalId, 'v5');
+  // 久未触碰：推进超过空闲阈值后一次读取触发回收，刚读的会话保留。
+  clock.advance(120_000);
+  await store.list('v5');
+  assert.equal(store.stats().sessions, 1, '久未触碰的登记项回收');
+  // 未持久化行所在登记项不回收。
+  fs.setAppendError(Object.assign(new Error('disk full'), { code: 'ENOSPC' }));
+  assert.equal(await store.record(entry({ sessionId: 'v-fail', approvalId: 'f1', callId: 'f1' })), false);
+  clock.advance(120_000);
+  await store.list('v5');
+  assert.equal(store.hasUnpersisted('v-fail'), true, '带未持久化行的登记项不被回收');
+  assert.equal(store.stats().sessions, 2);
+});
+
+// ── 自旧 lib/trace-store.js 迁入、仍保护用户结果的反例（ISS-526；ISS-536 回归）────────
+
+test('ISS-536：详情字节上限 1—3 时截断提示不超名义界，仍保留可见标记；UTF-8 右侧字节边界与预算', async (t) => {
+  for (const maxBytes of [1, 2, 3, 4, 5]) {
+    const clipped = clipText('长文本内容', maxBytes);
+    assert.ok(clipped.length > 0, `上限 ${maxBytes} 应保留截断提示`);
+    assert.ok(Buffer.byteLength(clipped, 'utf8') <= maxBytes, `上限 ${maxBytes} 的实际字节 ${Buffer.byteLength(clipped, 'utf8')} 不得超出`);
+  }
+  assert.equal(clipText('长文本内容', 0), '长文本内容', '0 表示不裁剪');
+  assert.equal(clipText('长文本内容', 3), '…');
+  assert.equal(clipText(123, 3), 123, '非字符串原样返回');
+  // 右侧字节规则：切点落在完整字符结束处不误退；落在多字节字符内部退到整字符；不产替换字符。
+  // 每例的输入都超过预算，期望结果连同省略号恰在预算内。
+  const cases = [
+    ['中文', 5, '…', '放不下首个 3 字节字符：只剩省略号'],
+    ['a中文x', 7, 'a中…', '切点右侧是下一字符首字节＝完整边界，不因前面有多字节字符误退'],
+    ['😀xyzw', 7, '😀…', '4 字节字符完整边界保留'],
+    ['😀😀', 6, '…', '4 字节字符内部退空'],
+    ['ab中c', 5, 'ab…', '切点右侧是续字节：退到前一完整字符'],
+    ['aébc', 4, 'a…', '2 字节字符与 ASCII 混排：逐字节判定无特例'],
+    ['éabcd', 5, 'é…', '2 字节字符完整边界保留'],
+  ];
+  for (const [text, maxBytes, expected, why] of cases) {
+    const clipped = clipText(text, maxBytes);
+    assert.equal(clipped, expected, why);
+    assert.ok(Buffer.byteLength(clipped, 'utf8') <= maxBytes, `${JSON.stringify(text)} 上限 ${maxBytes} 不超预算`);
+    assert.equal(clipped.includes('\uFFFD'), false, `${JSON.stringify(text)} 不产替换字符`);
+  }
+  // 预算与字节数：结果不超预算；恰在文本末（预算等于全文）不置截断、原文原样。
+  const near = clipText('é'.repeat(4097), 8192);
+  assert.ok(Buffer.byteLength(near, 'utf8') <= 8192, '修正前 8193（把首字节并入）');
+  assert.ok(near.endsWith('…') && !near.includes('\uFFFD'));
+  assert.equal(clipText('é'.repeat(4096), 8192), 'é'.repeat(4096), '预算恰等全文：原文原样、不置截断');
+  assert.equal(clipText('中文', 4096), '中文', '预算未超：原文原样');
+  // 详情读取按 maxBytes 裁剪（只影响显示，不改磁盘）。
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir, maxBytes: 8 });
+  assert.equal(await store.record(entry({ rationale: '中文理由很长很长' })), true);
+  await store.flush();
+  const shown = (await store.detail('s1', 'a1')).record.rationale;
+  assert.ok(Buffer.byteLength(shown, 'utf8') <= 8 && shown.endsWith('…'), '详情字段按字节上限裁剪并带截断提示');
+  assert.ok(readFileSync(join(dir, 's1.jsonl'), 'utf8').includes('中文理由很长很长'), '磁盘内容不因显示裁剪而改变');
+});
+
+test('会话键根内约束：穿越与越根形态在写入与读取两个方向都被拒；session- 前缀归一到同一文件', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir });
+  await store.init();
+  const evil = ['../evil', '..\\evil', 'a/../b', 'sub/x', '/abs', 'C:\\x', 'C:x', '\\\\srv\\share\\x', 'x:y', '.', '..', 'nul\u0000', 'session-../escape', ' session-..\\escape ', '', '   '];
+  for (const id of evil) {
+    assert.equal(await store.record(entry({ sessionId: id })), false, `record 拒绝 ${JSON.stringify(id)}`);
+    const listed = await store.list(id);
+    assert.equal(listed.status, 'failed', `list 不按无数据 ${JSON.stringify(id)}`);
+    assert.equal(listed.reason, 'invalid-session-id');
+    assert.deepEqual(listed.records, []);
+    const detail = await store.detail(id, 'a1');
+    assert.equal(detail.status, 'failed', `detail 拒绝 ${JSON.stringify(id)}`);
+    assert.equal(detail.record, null);
+    assert.equal(store.hasUnpersisted(id), false);
+    assert.equal(store.release(id), false, 'release 不为非法键创建登记');
+  }
+  await store.flush();
+  assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith('.jsonl')), [], '根内外都没有产生任何记录文件');
+  assert.equal(store.stats().sessions, 0, '非法键不创建会话登记');
+  // 正常键：session- 前缀归一；文件落在配置根内。
+  const uuid = '0e2f6a1e-1111-4222-8333-444455556666';
+  assert.equal(await store.record(entry({ sessionId: `session-${uuid}` })), true, '正常键可写');
+  await store.flush();
+  assert.equal((await store.list(uuid)).records.length, 1, '带前缀与不带前缀归一到同一文件');
+  assert.equal((await store.list(`session-${uuid}`)).records.length, 1);
+  assert.ok(existsSync(join(dir, `${uuid}.jsonl`)), '文件落在配置根内');
+});
+
+test('末行撕裂：只丢末行并标 partial，降级事件不携带行文；追加前补分隔，新记录不粘进残行且重启可回读', async (t) => {
+  const dir = makeDir(t);
+  // 残迹是写方被打断前已序列化的记录前缀：同时含敏感标记、字段名、值前缀与多字节字符。前面留一个空行。
+  const marker = 'SYNTH_TORN_SECRET_7f3a9c';
+  const residue = `{"reviewId":"s9:c1:2","reason":"${marker}","subject":"bearer-token-密钥-${marker}`;
+  writeFileSync(
+    join(dir, 's9.jsonl'),
+    `${JSON.stringify({ reviewId: 's9:c1:1', schemaVersion: SCHEMA_VERSION, kind: 'review', approvalId: 'a1' })}\n\n${residue}`,
+    'utf8',
+  );
+  assert.ok(Buffer.byteLength(residue, 'utf8') > residue.length, '前置：残迹含多字节字符（字节≠字符）');
+  const events = [];
+  const store = createTraceStore({ dir, onDegrade: (event) => events.push(event) });
+  await store.init();
+  const listed = await store.list('s9');
+  assert.equal(listed.status, 'partial', '撕裂后窗口可能不完整：按部分可读呈现');
+  assert.deepEqual(listed.records.map((row) => row.approvalId), ['a1'], '末行撕裂只丢末行');
+  const torn = events.filter((event) => event.degraded === 'torn-line');
+  assert.equal(torn.length, 1, '降级事件恰一条 torn-line');
+  assert.equal(torn[0].sessionId, 's9', '会话键照常可定位');
+  assert.ok(events.some((event) => event.degraded === 'corrupt-lines'), '残迹同时按损坏行计数');
+  // 整份降级事件序列化后不含残迹的任何片段：敏感标记、字段名、值前缀、残行自己的 reviewId 都不出现。
+  const audited = JSON.stringify(events);
+  for (const fragment of [marker, 'bearer-token', '密钥', 'reviewId', 'subject', 's9:c1:2']) {
+    assert.equal(audited.includes(fragment), false, `降级事件不得携带行文片段 ${JSON.stringify(fragment)}`);
+  }
+  // 撕裂行不挡后续写入：追加前先补分隔，新记录不粘进残行，重放也不丢。
+  assert.equal(await store.record(entry({ sessionId: 's9', approvalId: 'a2' })), true);
+  await store.flush();
+  assert.equal((await store.list('s9')).records.length, 2);
+  const restarted = createTraceStore({ dir });
+  assert.equal((await restarted.list('s9')).records.length, 2, '重启（新实例）回读两条完整记录');
+  assert.equal((await restarted.detail('s9', 'a2')).record.approvalId, 'a2');
+  const diskLines = readFileSync(join(dir, 's9.jsonl'), 'utf8').split('\n').filter((line) => line.length > 0);
+  assert.equal(diskLines.filter((line) => { try { JSON.parse(line); return true; } catch { return false; } }).length, 2, '磁盘上恰两条可解析行，残迹原样留在原处');
+  assert.ok(diskLines.includes(residue), '残迹不被覆盖或改写');
+});
+
+test('并发 20 条写：串行队列不丢行、每行可解析、顺序即调用顺序；同键重复不追加；reviewIdOf 四段规则', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir });
+  await store.init();
+  const results = await Promise.all(Array.from({ length: 20 }, (_, index) => store.record(entry({ approvalId: `a${index + 1}`, callId: `c${index + 1}` }))));
+  assert.equal(results.filter(Boolean).length, 20);
+  await store.flush();
+  const lines = readFileSync(join(dir, 's1.jsonl'), 'utf8').split('\n').filter((line) => line.length > 0);
+  assert.equal(lines.length, 20, '每条记录恰一行');
+  const parsed = lines.map((line) => JSON.parse(line));
+  assert.deepEqual(parsed.map((row) => row.reviewId), Array.from({ length: 20 }, (_, index) => `s1:c${index + 1}:review:a${index + 1}`), '落盘顺序即调用顺序');
+  assert.equal((await store.list('s1')).records.length, 20);
+  // 同一 reviewId+kind 不重复追加。
+  assert.equal(await store.record(entry({ approvalId: 'a1', callId: 'c1' })), false, '重复行返回 false');
+  await store.flush();
+  assert.equal(readFileSync(join(dir, 's1.jsonl'), 'utf8').split('\n').filter((line) => line.length > 0).length, 20, '重复行不落盘');
+  assert.equal(store.stats().duplicate, 1);
+  assert.equal(reviewIdOf('s1', 'c1', 'review', 'a1'), 's1:c1:review:a1');
+  assert.equal(reviewIdOf('s1', undefined, 'settle', 'a1'), 's1:-:settle:a1', 'callId 缺失用 -');
+});
+
+test('参数非法的 record 不落盘也不抛错；usage 计量只读、目录不可达如实报告不抛错', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir });
+  await store.init();
+  assert.equal(await store.record({}), false);
+  assert.equal(await store.record({ sessionId: '   ' }), false);
+  assert.equal(await store.record({ sessionId: 's1', approvalId: 'a1' }), false, '缺 kind');
+  assert.equal(await store.record({ sessionId: 's1', approvalId: 'a1', kind: 'other' }), false, 'kind 不在闭集');
+  assert.equal(await store.record({ sessionId: 's1', approvalId: 7, kind: 'review' }), false, 'approvalId 非字符串');
+  assert.equal(await store.record(undefined), false);
+  await store.flush();
+  assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith('.jsonl')), [], '没有产生任何记录文件');
+  assert.equal(store.stats().sessions, 0, '非法参数不创建会话登记');
+  const missing = createTraceStore({ dir: join(dir, 'missing') });
+  const usage = await missing.usage();
+  assert.equal(typeof usage.error, 'string', '目录不可达如实报告');
+  assert.equal(usage.bytes, 0);
+  assert.equal(usage.files, 0);
+});
+
+// ISS-606：记录从本次故障定位到设置，保留当时生效的上限（含单位）、用量、来源与缺失项，且不补造。
+test('ISS-606：故障记录带真实字段、当时上限（含单位）、用量与来源；取不到时写明缺失，服务侧限制只读', async (t) => {
+  // 齐全态：审查总时限 100 毫秒用完，字段、上限、用量与（不可区分的）来源都如实落盘。
+  const clock = fakeClock();
+  const budgetReview = (binding, ctx) => {
+    ctx.onStage('reviewing');
+    return new Promise((resolve, reject) => {
+      ctx.signal.addEventListener('abort', () => reject(new Error('aborted by budget')), { once: true });
+    });
+  };
+  const budget = harness({ records: true, clock, config: { reviewer: { timeoutMs: 100 } }, review: budgetReview });
+  t.after(async () => { await budget.runtime.stop(); budget.cleanup(); });
+  const outcomePromise = budget.request('s1', 'c-limit');
+  await until(() => budget.runtime.pendingState('s1').entries.some((entry) => entry.stage === 'reviewing'), '审查开始');
+  clock.advance(100);
+  assert.equal(await outcomePromise, 'rejected');
+  await budget.runtime.idle();
+  const budgetRow = (await budget.runtime.traceRecords('s1')).records[0];
+  assert.equal(budgetRow.failureCategory, 'review-timeout');
+  const budgetDetail = await budget.runtime.traceRecord('s1', budgetRow.approvalId);
+  assert.deepEqual(budgetDetail.record.limit, {
+    category: 'review-timeout',
+    field: 'reviewer.timeoutMs',
+    adjustable: 'plugin',
+    value: 100,
+    unit: 'ms',
+    source: 'unknown',
+    usage: 100,
+    usageUnit: 'ms',
+    missing: [],
+  }, '记录带字段、当时上限、用量和来源；单位随值');
+
+  // 缺失态：配置无效且点名的字段没有可读值——字段可定位，但上限与用量都明确缺失。
+  const invalid = harness({
+    records: true,
+    review: async () => ({ kind: 'failure', failureCode: 'reviewer-config-invalid', failureCategory: 'review-failed', reason: 'A review configuration field is invalid. (reviewer.temperature)' }),
+  });
+  t.after(async () => { await invalid.runtime.stop(); invalid.cleanup(); });
+  assert.equal(await invalid.request('s1', 'c-invalid'), 'rejected');
+  await invalid.runtime.idle();
+  const invalidRow = (await invalid.runtime.traceRecords('s1')).records[0];
+  const invalidDetail = await invalid.runtime.traceRecord('s1', invalidRow.approvalId);
+  assert.equal(invalidDetail.record.failureCode, 'reviewer-config-invalid', '失败码随记录保存，供选原因句');
+  assert.deepEqual(invalidDetail.record.limit, {
+    category: 'review-failed',
+    field: 'reviewer.temperature',
+    adjustable: 'plugin',
+    unit: null,
+    source: 'unknown',
+    value: null,
+    usage: null,
+    usageUnit: null,
+    missing: ['limit', 'usage'],
+  }, '字段可定位但上限与用量取不到时明确缺失，不补 0');
+
+  // 服务侧限制：没有插件字段可调，来源为 null，记录仍如实给出可调归属。
+  const service = harness({
+    records: true,
+    review: async () => ({ kind: 'failure', failureCode: 'window-cannot-fit', failureCategory: 'review-failed', reason: 'The model window cannot fit the material and reply needed for this review.' }),
+  });
+  t.after(async () => { await service.runtime.stop(); service.cleanup(); });
+  assert.equal(await service.request('s1', 'c-window'), 'rejected');
+  await service.runtime.idle();
+  const serviceRow = (await service.runtime.traceRecords('s1')).records[0];
+  const serviceDetail = await service.runtime.traceRecord('s1', serviceRow.approvalId);
+  assert.equal(serviceDetail.record.limit.adjustable, 'service', '模型服务决定的限制不能在插件中修改');
+  assert.equal(serviceDetail.record.limit.field, null, '没有插件字段时不编造可打开的设置');
+  assert.equal(serviceDetail.record.limit.source, null);
+});
+
+// ISS-513：语言时点——执行助手通知与插件自产原因按请求进入时的 `language.agent`（需求 §6.4.6），与 `language.ui` 无关。
+const CJK = /[\u3400-\u9fff]/u;
+
+test('ISS-513：请求进入后把全局语言从 zh 改成 en，本条申请的待决通知、结算通知与记录理由仍用进入时的中文；之后进入的请求用英文', async (t) => {
+  const clock = fakeClock();
+  let releaseReview;
+  const reviewGate = new Promise((resolve) => { releaseReview = resolve; });
+  let reviewCalls = 0;
+  // language.ui=en、language.agent=zh：通知与记录理由跟 agent，界面标签由客户端按 ui 渲染，服务端行里没有标签字段。
+  const env = harness({
+    records: true,
+    clock,
+    config: { language: { ui: 'en', agent: 'zh' }, fallback: 'ask', human: { timeoutMs: 1000, timeoutFrom: 'request' } },
+    review: async (binding, ctx) => {
+      reviewCalls += 1;
+      ctx.onStage('reviewing');
+      if (reviewCalls === 1) {
+        // 申请期间改全局语言：配置门每次读取现算，此后进入的请求按 en；本条申请已持有进入时的 zh 快照。
+        env.configInput.language.agent = 'en';
+        await reviewGate;
+        return { kind: 'timeout' };
+      }
+      return { kind: 'model-allow' };
+    },
+  });
+  t.after(async () => { await env.runtime.stop(); env.cleanup(); });
+  const outcome = env.request('s1', 'c-mid-language');
+  await until(() => env.runtime.pendingState('s1').entries.some((entry) => entry.stage === 'reviewing'), '审查开始');
+  assert.equal(env.configInput.language.agent, 'en', '申请期间全局语言已改为 en');
+  releaseReview();
+  await until(() => env.sent.length === 1, '待决通知');
+  assert.match(env.sent[0].text, /^\[自动审批\] pwsh（请求 workspace-write） 正在等待人工决定。/u, '待决通知用进入时的中文');
+  // 人工到点：结算通知与记录理由仍用进入时的中文。
+  clock.advance(1000);
+  assert.equal(await outcome, 'rejected');
+  await env.runtime.idle();
+  await until(() => env.sent.length === 2, '结算通知');
+  assert.match(env.sent[1].text, /^\[自动审批\] 人工等待超时，本次申请已结束。/u, '结算通知用进入时的中文');
+  assert.doesNotMatch(env.sent[1].text, /waiting for a human decision timed out/u, '不因实时语言换成英文');
+  const row = (await env.runtime.traceRecords('s1')).records[0];
+  assert.equal(row.failureCategory, 'human-timeout');
+  const detail = await env.runtime.traceRecord('s1', row.approvalId);
+  assert.match(String(detail.record.rationale), /^人工等待未取得允许（/u, '记录理由外框为进入时的中文');
+  assert.doesNotMatch(String(detail.record.rationale), /No permission obtained|Automatic review/u, '记录理由不夹带英文外框');
+  // 之后进入的请求按改后的 en 结算与通知。
+  assert.equal(await env.request('s1', 'c-after-language'), 'allowed-once');
+  await env.runtime.idle();
+  await until(() => env.sent.length === 3, '后续请求的通知');
+  assert.match(env.sent[2].text, /^\[auto-approve\] Approved for this call: pwsh \(requested workspace-write\)\. You can proceed\./u, '后续请求用英文');
+});
+
+test('ISS-513：英文记录的 settle 行理由是纯英文——端口自产的超时原因按请求语言取词，不再把中文 detail 混进英文外框；通知与审计行同语', async (t) => {
+  const clock = fakeClock();
+  const budget = harness({
+    records: true,
+    clock,
+    config: { language: { agent: 'en' }, reviewer: { timeoutMs: 100 } },
+    review: (binding, ctx) => {
+      ctx.onStage('reviewing');
+      return new Promise((resolve, reject) => {
+        ctx.signal.addEventListener('abort', () => reject(new Error('aborted by budget')), { once: true });
+      });
+    },
+  });
+  t.after(async () => { await budget.runtime.stop(); budget.cleanup(); });
+  const outcome = budget.request('s1', 'c-en-record');
+  await until(() => budget.runtime.pendingState('s1').entries.some((entry) => entry.stage === 'reviewing'), '审查开始');
+  clock.advance(100);
+  assert.equal(await outcome, 'rejected');
+  await budget.runtime.idle();
+  const row = (await budget.runtime.traceRecords('s1')).records[0];
+  assert.equal(row.failureCategory, 'review-timeout');
+  const detail = await budget.runtime.traceRecord('s1', row.approvalId);
+  const rationale = String(detail.record.rationale);
+  assert.equal(rationale, 'Automatic review timed out (Model review timed out: the total review time ran out); rejected.', '记录理由为英文定稿句');
+  assert.doesNotMatch(rationale, CJK, '英文记录不含中文原因串');
+  assert.match(budget.sent[0].text, /^\[auto-approve\] Model review timed out\. This request has ended\./u, '通知为英文');
+  assert.doesNotMatch(budget.sent[0].text, CJK, '英文通知不含中文');
+  const decide = budget.auditLines.find((line) => line.includes('phase=decide'));
+  assert.match(decide, /reason="Automatic review timed out \(Model review timed out: the total review time ran out\); rejected\."/u, '审计 decide 行同语');
+  assert.doesNotMatch(decide, CJK, '英文审计行不含中文原因串');
 });

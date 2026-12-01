@@ -2,7 +2,7 @@
 
 [中文](<user-reference.md>) · [English home](<../README.en.md>)
 
-This reference describes `0.2.2-alpha.3+dsh.0.2.1-rc`. The approval core has been rebuilt, but this version **has not passed stable acceptance and is for alpha testing only, not unattended production work**. Relevant root or upstream revocations can be missed: this remains a serious, unfixed issue. Alpha delivery with that issue disclosed is permitted for this version; its severity has not been reduced and it has not been resolved. See [current issues (Chinese)](<issues.md>) for all defects and verification gaps, and the [changelog](<../CHANGELOG.en.md>) for changes. Older installations need the documentation at their installed commit.
+This reference describes `0.2.2-alpha.3+dsh.0.2.1-rc` at this commit. **This build is for alpha testing and has not passed stable acceptance.** Record the full revision or archive checksum for installation, reproduction, and rollback; older builds with the same package version do not contain these changes. Before enabling the plugin, read the [usage limits](<#known-issues>) and [current issues (Chinese)](<issues.md>). See the [changelog](<../CHANGELOG.en.md>) for version changes.
 
 | Task | Entry |
 | --- | --- |
@@ -22,11 +22,11 @@ The plugin handles sandbox-escalation requests only within its coverage and only
 
 **What information is used for review.** Commands, relevant conversations, and file contents needed for the decision are sent to the actual selected review model service. The plugin no longer redacts this material before sending it or asks for per-request permission to send raw text. It may include private information, passwords, or keys. Related paths outside the workspace may be read when the host permits it. Choose a provider suitable for that data and control host read permissions before enabling review. `fallback=ask` follows automatic review and cannot prevent a transfer that has already happened.
 
-Current limitations include missed upstream revocations, repeated reconsideration caused by unchanged queued messages, failed selection of some model IDs, record views bypassing sensitive-content processing, and insufficient memory reclamation for long-running records and observations. See [current issues](<issues.md>) for effects and completion conditions. Describing the intended flow below does not mean those defects are fixed.
+The local-state tools can trigger external programs before approval or send unrelated process data to the reviewer. Manual fallback cannot prevent investigation that has already happened. Test in an environment that limits host access, such as a separate virtual machine containing only synthetic data. A new session or working directory does not isolate other processes. If you cannot isolate the environment, leave `mode=off` or [disable the plugin](<#uninstall>). See [current issues (Chinese)](<issues.md>) for the impact.
 
 ### New messages and cancellation
 
-The normal flow checks relevant input changes known to the host before adopting an allow. If needed, it reviews again within the original deadline and the limit of two attempts. This candidate does not reliably cover all upstream changes and can repeatedly treat an unchanged queued message as new input.
+Before adopting an allow, the plugin checks the authorization sources it relied on. Detected changes can trigger reconsideration, with at most one additional attempt. Unchanged queued input does not count again. If the check reports it could not finish, the earlier allow is not reused, even when the new events are all unrelated tool output. The original deadline is meant to cover the recheck, but this candidate lacks a final deadline check after a successful recheck. Do not infer that the request stopped from the countdown alone.
 
 **Sending a message is not an emergency stop.** To stop an unsettled approval, select Reject on a card that still accepts answers, or use a host action that actually cancels the original tool request and confirm cancellation. Closing or refreshing the page, or disconnecting, does not cancel server-side approval. A late message cannot retract an already settled allow. Keep actions that require a human decision every time outside this plugin's coverage, using a host flow with an actual human answerer.
 
@@ -38,18 +38,18 @@ The normal flow checks relevant input changes known to the host before adopting 
 | Component | Current requirement |
 | --- | --- |
 | Plugin | `0.2.2-alpha.3+dsh.0.2.1-rc` |
-| Host | DSH `0.2.1-rc.1` through `0.2.1-rc.5`, explicitly admitted one by one |
+| Host | Declared range: DSH `0.2.1-rc.1` through `0.2.1-rc.5`. Web loading was checked on all five; real approval evidence is limited to rc.5 samples |
 | Node.js | Plugin declaration: `>=20`; host dependency requirements also apply |
 | Installer | pnpm; check with `corepack pnpm --version` |
 | Local file investigation | Uses the host file service, not a plugin-specific Windows handle layer or `koffi` |
 
 `+dsh.0.2.1-rc` identifies the compatibility line. It is build metadata, not another prerelease suffix, and does not affect normal semver precedence. Later RCs need updated declarations and separate verification; version exemptions do not replace adaptation. This candidate does not declare support for `0.2.0`, final `0.2.1`, or `0.2.2`.
 
-`@deepseek-ai/dsh-llm`, `@deepseek-ai/dsh-typert-protocol`, `@deepseek-ai/dsh-llm-deepseek`, and `@deepseek-ai/dsh-launch-environment` must match the host RC and come from the same installation tree. `@deepseek-ai/cordis` must satisfy `~4.0.4`. Do not install a second, mismatched set of host interfaces. Normal loading does not establish Desktop, non-Windows, or complete path-alias verification.
+`@deepseek-ai/dsh-llm`, `@deepseek-ai/dsh-typert-protocol`, `@deepseek-ai/dsh-llm-deepseek`, and `@deepseek-ai/dsh-launch-environment` must match the host RC and come from the same installation tree. The package also declares `@deepseek-ai/dsh-anonymous-user-id` for the same RC range and `@deepseek-ai/cordis` for `~4.0.4`. Do not install a second, mismatched set of host interfaces. Normal loading does not establish Desktop, non-Windows, or complete path-alias verification.
 
 ### 1.2 Install from GitHub
 
-The default source is the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>), which supplies its currently published commit. Check the full installed version and revision, and read the issue register for that version. Do not assume a matching tag or Release attachment exists.
+The public source is the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>); the command below installs its currently published commit. Branches advance, and equal full version numbers do not guarantee equal files. Record the installed revision or archive checksum and read that revision's instructions and issues, rather than applying these changes to an older same-number package. Do not assume a matching tag or Release attachment exists.
 
 **Restarting interrupts tasks.** Before updating, save `mode=off`, switch the default and active sessions to standard permission presets, wait for tasks to finish or stop safely, and back up configuration and needed records. Restart a service from a management terminal outside its process tree.
 
@@ -99,27 +99,27 @@ An earlier public alpha directly depended on `koffi` and could encounter `ERR_PN
 1. Restart the host safely and reload the page.
 2. Open Plugins → Installed → this package; check the full version and settings form.
 3. Find `auto-approve`, but keep a standard preset initially. The host menu may display only “自动审批”; plugin settings support both languages. This is not the host's experimental Auto review (`auto`).
-4. Confirm ordinary sessions work. Complete migration and coverage settings below, then test only with synthetic material and a harmless escalation.
-5. Check final approval, actual route, records, and tool results. An allow is not execution success, and an operation without escalation cannot prove automatic approval works.
+4. Confirm ordinary sessions work first. Try approvals with synthetic data only if the environment meets the isolation conditions above. Check the final approval, actual model, record, and tool result separately. An allow is not execution success.
 
 For loading failures, keep versions and sanitized errors and use a matching artifact, rather than bypassing admission. Retain the old package and configuration backup. Stop takeover before rolling back and check old configuration semantics; do not apply retired new-version fields blindly to the old version.
 
 <a id="migration"></a>
 ## 2. Upgrade from the old approval core
 
-This version changes how review material is sent. The following old mechanisms no longer participate: review-data redaction and withholding, raw-text send confirmations, the cross-turn authorization switch, sensitive-name blacklists and extra-directory grants, tool-round limits and uniform per-tool deadlines, cumulative cooldown, and layered capture/scan/backfill/model-byte denial budgets. Old fields can identify migration needs, but user configuration is not automatically rewritten. New writes to retired fields are rejected.
+This version changes how review material is sent and how some legacy usage limits apply. The following old mechanisms no longer participate: review-data redaction and withholding, raw-text send confirmations, the cross-turn authorization switch, sensitive-name blacklists and extra-directory grants, tool-round limits and uniform per-tool deadlines, cumulative cooldown, and layered capture/scan/backfill/model-byte denial budgets. Old fields are used for migration detection only. Settings no longer show their controls, and the plugin does not rewrite user configuration. Applying a complete host configuration can retain those fields, but only effective fields are validated and used. A successful save does not restore a retired mechanism.
 
 Model choices, mappings, per-session choices, explicit temperature, denial rules, languages, notices, human handling, concurrency, and applicable record settings remain. Persistent authorization is interpreted by task, target, conditions, and side effects; a technical turn or compaction does not expire it. “This operation only,” “this turn only,” actual limits, and revocations still apply. Every operation is reviewed separately.
 
-### Accept the data-sending change
+### Accept data and usage changes
 
-When legacy settings or version data are detected, settings show migration status and the change. Until accepted, the plugin does not take over, send review material, or cover newly delegated agents. The native host approval flow continues. Options are:
+Settings show migration status when an upgrade needs attention. While required acceptances are outstanding, the plugin does not take over, send review material, or cover newly delegated agents; the host still handles approval. If legacy values are simply retained, the migration panel may not appear. Check those values in their own fields. Acceptance has two parts:
 
-- Read and accept the change in local settings; acceptance is saved in the plugin state file.
-- For remote or headless deployment, have the administrator explicitly set `migration.dataSendingAccepted: 'c71519d:data-sending-v1'` in this plugin's configuration and apply it through the host.
-- Keep the old version or leave takeover disabled if the change is not accepted.
+- **The original data-sending change.** Changes to legacy masking and similar choices can be accepted in local settings. A deployment administrator may instead configure `migration.dataSendingAccepted: 'c71519d:data-sending-v1'` and apply it through the host.
+- **Other incompatible legacy choices.** Examples include disabling history, excluding tool-result text, or limiting cumulative model input. Confirm items in settings, or have the deployment administrator list the exact legacy field names as strings in `migration.acceptedChoices` and apply or reload the configuration through the host. For example, include `'context.includeToolResults'` only after accepting that review may read relevant tool results. Use literal strings, not interpolation expressions. Unknown names do not count. An empty or non-string entry invalidates the whole list. The data-sending baseline alone does not accept these choices.
 
-Acceptance is a data-processing choice, not permission for every business operation. Either acceptance path must exactly match the current baseline. Empty, stale, or corrupt state does not count. Do not enter the baseline merely to hide a warning. A fresh installation without legacy choices does not need fabricated migration state.
+Settings still show detected legacy choices and how they were accepted. The page omits the effects of removing some older usage, capture, and cross-turn limits. If the effect is unclear, keep the older version or leave takeover off. Do not edit the state file to bypass confirmation. See ISS-609 in [current issues](<issues.md>).
+
+Settings-page acceptance is saved in plugin state. Deployment acceptance is read from configuration. The data-sending baseline and each legacy choice are checked separately; one invalid path does not override another valid path. A fresh installation without legacy choices needs no migration acceptance. Neither kind of acceptance authorizes the underlying operation.
 
 The default `reviewer.timeoutMs` is now `180000` ms; explicit old values remain. `0` still expires immediately, not an unlimited deadline. Old tool-round and five-second settings are retired even when left in configuration. Old single-file record rotation no longer applies; current disk defaults are `0/0`, disabling cleanup and allowing growth.
 
@@ -136,9 +136,9 @@ Defaults are `enabled=true`, `mode=rules`, and `trigger.presets=['auto-approve']
 
 ### Delegation and forks
 
-The intended flow covers multi-level delegated agents according to the root session's preset. Parent assignments describe work but do not independently grant user authorization. Covered delegated agents use the same rules and review but have no human fallback; `fallback=ask` does not show a human card for them. User-forked sessions are treated as main sessions, use their own preset, and retain human approval.
+Multi-level delegation is covered according to the root session’s preset. A parent assignment describes the work but does not itself grant user authorization. Covered delegated agents have no human fallback; `fallback=ask` does not show a card for them.
 
-**Root-preset following and exit from coverage are currently defective.** An already registered child may remain covered after the root leaves scope, and relevant upstream corrections may be missed. Do not infer safety from the preset name on the child page. To stop automatic handling, save `mode=off`, confirm in-flight requests have settled or been cancelled, and use a host flow with an actual human answerer.
+An ordinary fork uses its own preset and keeps the human approval channel. It uses the history the host says it inherited; the parent session ID alone does not grant access to later parent messages. Delegation started from a fork uses that fork as its root. Real-host fork, delegation, and recovery checks are not complete. With `mode=off`, newly created delegated agents are left untouched. To disable the plugin, handle in-flight requests first and then confirm the actual presets and policies through the host.
 
 Stopping coverage does not undo an approval policy already written to a child. Other host answerers handle later requests; no answerer never means automatic permission. Accepting migration or reenabling the plugin does not guarantee retroactive coverage of existing children. Confirm coverage before creating a task that needs it.
 
@@ -153,7 +153,7 @@ Saving requires host-local loopback access (`127.0.0.1` or `localhost`). Use loc
 
 Custom setting means a user override, even when equal to the default. Restore default only stages removal and still needs Save. Read back to confirm inheritance was restored. If the host writes the inherited value back as a user override, the page reports an incomplete reset; an administrator can back up and remove only that field. Do not delete the whole configuration. There is no reset-all action.
 
-Except fields marked Reload below, saved settings affect later requests. A current request should keep its model, deadline, and rule snapshot, but queued-route handling is defective; see [issues](<issues.md>). Looser shared capacity wakes the queue; tighter capacity does not preempt running work or reset deadlines. UI language changes apply on render.
+Except for fields marked Reload below, saving affects later requests; in-flight requests keep their bound model, deadline, and rules. Increasing shared capacity wakes the queue. Decreasing it neither preempts work nor resets deadlines. The interface uses the current display language. Active validation rejects invalid effective settings, but behavior differs during reload and across configuration paths. Correct a rejected draft before saving. If rules are shown as unapplied, stop plugin takeover, restore a valid list, and check it before relying on it. See ISS-618 in [current issues](<issues.md>).
 
 Administrators manage fields without controls through the target profile's user configuration, normally `profiles/<profile-name>/cordis.patch.yml` under the host data directory. Back up and avoid concurrent settings writes. This shows one row, not a whole-file replacement:
 
@@ -167,9 +167,11 @@ Administrators manage fields without controls through the target profile's user 
 <a id="models"></a>
 ### 4.2 Select a reviewer
 
-Save a global default in settings. The session input's reviewer control saves a choice for that session automatically; clearing restores inheritance. It appears only during takeover. The intended order is **session choice → acting-model mapping → global default**. An unavailable upper choice goes directly to the global default, not another mapping. An empty global default makes an independent call to the acting assistant's model. A configured but unavailable global default is a failure, not a reason to choose an arbitrary model. A readable catalog does not establish credentials or remote availability.
+Save a global default in settings. The session input's reviewer control saves a choice for that session automatically; clearing restores inheritance. Visibility depends on eligibility for later takeover, so the control may appear before any message or pending request. Its presence does not mean an action was approved. Selection follows **session choice → acting-model mapping → global default**. An unavailable upper choice goes directly to the global default, not another mapping. An empty global default makes an independent call to the acting assistant's model; a configured but unavailable global default is a failure, not a reason to choose an arbitrary model.
 
-Use `provider/model` references. The first slash separates provider; later slashes belong to the model ID. **Current code incorrectly rejects valid model IDs containing internal slashes**; that failure does not establish provider incompatibility. Unspecified effort uses `low` when supported, otherwise the provider default. Unsupported explicit effort is omitted with a reason. Unspecified temperature is omitted; explicit finite `[0,2]`, including `0`, is passed unchanged. A provider rejection needs a corrected choice, not a silent replacement value.
+The session control shows the currently resolved reviewer and fallback reason, such as a model known not to support investigation tools. A catalog entry does not establish availability. To identify the recipient for a particular approval, first check whether a model call was made, then check the model recorded for that call. A rule denial, startup fault, or timeout may occur without sending review data; a resolved route does not prove a transfer.
+
+Use `provider/model` references: the first slash separates provider; later slashes remain part of the complete model ID. Unspecified effort uses `low` when supported, otherwise the provider default. Unsupported explicit effort is omitted with a reason. Unspecified temperature is omitted; explicit finite `[0,2]`, including `0`, is passed unchanged. A provider rejection needs a corrected choice, not a silent replacement value. The earlier public package's internal-slash defect has targeted changes; its old failure does not establish provider incompatibility.
 
 Exact-provider mappings precede any-provider mappings. Duplicate conditions cannot be saved. The actual row shape is below. These are structural examples; use real catalog model names:
 
@@ -186,7 +188,7 @@ Exact-provider mappings precede any-provider mappings. Duplicate conditions cann
 <a id="configuration"></a>
 ## 5. All effective configuration
 
-Defaults apply to omitted fields only. Invalid types, duplicate conditions, and out-of-range values produce visible errors. Integers are non-negative safe integers, `0–9007199254740991`; millisecond fields are further limited to `0–2147483647`. Save below means settings-page saving for subsequent requests; Reload means applying host configuration/reloading. Zero and empty behavior are field-specific.
+Defaults apply to omitted fields only. Integers are non-negative safe integers, `0–9007199254740991`; milliseconds are further limited to `0–2147483647`. Save applies settings-page changes to subsequent requests. Reload means applying or reloading host configuration. See each field for zero and empty values, and [settings](<#settings>) for how to handle save and reload failures.
 
 ### 5.1 Coverage and human handling
 
@@ -218,9 +220,9 @@ Defaults apply to omitted fields only. Invalid types, duplicate conditions, and 
 | `reviewer.temperature` | number | Unspecified | Finite `[0,2]`; omitted means not sent, and `0` is valid | Save |
 | `reviewer.interpreterHints` | boolean | `true` | `false` removes extra interpreter hints, not base judgment or H1–H3 | Save |
 
-Preparation, history/file investigation, multi-round model calls, change checks, and at most an initial attempt plus one retry share one overall deadline. There is no separate tool-round cap or uniform five-second tool deadline. Recoverable network/stream failures may retry within the remainder. Clear configuration errors, known truncation, actual quota exhaustion, and parse failure do not add attempts. Internal retries do not switch providers after binding.
+The overall deadline runs from preparation through change checks, including investigation, model calls, and at most one retry. See [new messages and cancellation](<#new-messages-and-cancellation>) for the current final-check gap. There is no separate tool-round cap or uniform five-second tool deadline. Recoverable network/stream failures may retry within the remainder. Clear configuration errors, known truncation, actual quota exhaustion, and parse failure do not add attempts. Internal retries do not switch providers after binding.
 
-Input is organized for the model's actual context window with room for the answer. Reasoning can consume a small output cap before a conclusion. Tokens, estimated bytes, time, and cost are not interchangeable. Current defects in trimming, route snapshots, and cancellation should not be addressed by per-case budget increases or endless resubmission.
+Before every call, the plugin estimates the input and trims older investigation results first if needed. A long action preview or accumulated evidence can still exceed the window. When assembly fails, check what was omitted instead of repeatedly resubmitting. A small output cap can also be spent on reasoning before the model reaches a conclusion. Check time, estimated bytes, tokens, and cost separately. Catalog resolution observes cancellation and deadlines; settlement does not prove background work has exited.
 
 <a id="interpreter-hints"></a>
 Interpreter hints help check assignments, path expansion, directory changes, and continuation after errors. For example, PowerShell `$HOME` is a read-only automatic variable, so assignment intent does not establish the actual target. Hints are not a safety proof. Disabling them removes extra reminders only. Keep destructive actions requiring human inspection outside automatic approval.
@@ -259,7 +261,9 @@ All three slot limits must allow execution. The queue limit and review budget co
 | `audit.maxLineBytes` | integer | `4096` | UTF-8 bytes per audit line; zero does not trim | Reload; no page control |
 | `context.redactPatterns` | string[] | Six bundled rules | Audit/notice/record outputs only; custom replaces defaults, empty means no processing; at most 64 rules, 256 characters each, 16384 UTF-8 bytes total | Reload; no page control |
 
-Both disk dimensions default to zero: **records are not automatically deleted and disk usage grows**. Nonzero cleanup currently has a renewed-write race and may not converge after protection expires. Retention is not a backup. Lower capture, a hidden view, or a shorter list does not delete old files.
+The six default `context.redactPatterns` categories cover `sk-` keys, Bearer values, password/token/API-key key-value text, private-key blocks, authentication headers, and usernames/passwords in URLs. A custom list replaces rather than extends these rules; an empty list disables this processing. Text patterns can miss secrets or mask ordinary text and are not comprehensive data identification or privacy protection.
+
+Both disk dimensions default to zero: **records are not automatically deleted and disk usage grows**. Nonzero cleanup now rechecks before deletion and after protection expires, but real write interleaving, capacity, and reload recovery are not fully verified. Retention is not a backup. Lower capture, a hidden view, or a shorter list does not delete old files.
 
 ### 5.5 Language and migration
 
@@ -269,18 +273,20 @@ Both disk dimensions default to zero: **records are not automatically deleted an
 | `language.agent` | string | `"en"` | zh/en for prompts, policies, tool descriptions, and notices | Save; later reviews |
 | `migration.dataSendingAccepted` | string | `""` | At most 128 characters; only exact `c71519d:data-sending-v1` accepts the deployment change | Reload; no page control |
 
+`migration.acceptedChoices` is a deployment setting, not an ordinary settings control. It takes an array of strings and defaults to `[]`, meaning no individual legacy changes are accepted by deployment. It matches only detected incompatible fields not covered by the data-sending baseline. Apply or reload host configuration for it to take effect. See [migration](<#migration>).
+
 The switches are independent. Model names, technical IDs, protocols, tool results, and original user text are preserved. The host preset name has one string and may remain Chinese; the plugin settings' default name and description follow plugin UI language.
 
 <a id="results"></a>
 ## 6. Cards, outcomes, and new requests
 
-The card appears above the input with the action, request reason, stage, countdown, and Reject / Allow once. Long previews can expand, but **the server currently truncates command text first, so expansion cannot guarantee the full command**. Do not approve an unreadable high-risk command based on its shortened card.
+The card appears above the input with the action, request reason, stage, countdown, and Reject / Allow once. Long text can expand by requesting the full action for this approval. Preview-only, loading, read failure, no command text, and temporarily unavailable text are separate states; `not-found` does not establish that approval ended. Live-page expansion and keyboard-focus combinations are not fully verified. Do not approve a high-risk action whose full contents cannot be checked. Stopping instructions are under Help, without the old fixed-material statement on pending cards.
 
 Main and forked sessions can answer during review by default. `fallback=ask` controls manual fallback after unsuccessful review, not mandatory human confirmation before every automatic allow. Delegated agents have no fallback. Mandatory and custom-rule hits precede answerable cards and cannot be overridden by a human.
 
 Enter activates a focused button; elsewhere on the card outside inputs/buttons it means Allow once, and Esc means Reject. Enter in the composer still follows host sending behavior. The message queue differs from the review-request queue. The plugin does not change queue/steer preference. Cards should preserve drafts and focus; full H7 interaction remains incompletely verified.
 
-Closing, refreshing, or disconnecting does not cancel approval or reset time. A first-read failure shows an error; refresh failure keeps old content, marks it stale, and disables answers. Recovery reads actual state.
+Closing, refreshing, or disconnecting does not cancel approval or reset the timer. A first-read failure shows an error. When a refresh reports a failure, the old card is marked stale, its countdown is hidden, and it stops accepting answers. That does not mean the server settled the approval. Check the actual status and outcome after reconnecting.
 
 `human.timeoutMs` affects both early answers during review and later manual fallback. With `timeoutFrom=request`, time counts from request entry and the early-answer window can expire; that disables the human card without ending model review early. Actual manual handoff uses only the remainder and rejects if it is already exhausted. With `timeoutFrom=handoff`, manual fallback timing does not start during review; it starts at actual handoff. A zero human timeout hides the card during review and immediately rejects manual handoff, while automatic review continues under its own deadline.
 
@@ -289,9 +295,9 @@ Closing, refreshing, or disconnecting does not cancel approval or reset time. A 
 | `allowed-once` | One operation only; inspect its actual tool result for execution success |
 | Rule hit | No model call; neither model nor human can override. Remove incidental text or choose a materially safer action before requesting again |
 | Above ceiling / unknown action | Check needed permission, actual arguments, and cwd; correct before a new request rather than blindly broadening scope |
-| Model safety denial | Inspect the risk. Use a materially safer alternative or obtain informed authorization where policy permits; do not bypass H1–H3 or critical-risk prohibitions |
+| Model did not approve | Distinguish identified risk, authorization outside scope, missing facts, and no reported reason; missing information is not a danger verdict or a user prohibition. For a safety denial, use a materially safer alternative or obtain informed authorization where policy permits; do not bypass H1–H3 or critical-risk prohibitions |
 | Timeout / failure / invalid conclusion | Review did not finish, not a danger verdict. Check the actual stage, model, and configuration; a new request can follow recovery. Stop repeated requests for persistent failures |
-| Incomplete change recheck | Old allow is not adopted; this candidate may repeatedly count an unchanged queued message. Check actual inputs and current issues |
+| Changed context or unreadable source | A detected relevant change triggers reconsideration. An unfinished check or unreadable decisive source prevents reusing the earlier allow. Check the record for missing material or unread ranges before submitting a new request |
 | Waiting for a human | Not a final denial; decide on a still-answerable card before expiry |
 | `cancelled` | Original request cancelled, without a danger verdict; late results cannot reverse it |
 | Plugin stopped | In-flight work ends for that reason, not as a user denial. Handle tasks safely before disabling |
@@ -309,7 +315,7 @@ H1–H3 are always active during covered escalations and cannot be separately di
 
 A separate explanatory field is outside these command checks, but quotes, search strings, and commit messages within command text can match. Unextractable deep wrappers, obfuscation, and program bodies are marked unchecked rather than guaranteed caught. Program-level `run_code` requests go to model review; direct program effects do not receive the same shell-text protection. A non-match is not a safety proof.
 
-`denyPatterns` scans string argument values to depth 8, at most 4096 strings and 1 MiB of text; excess is marked incomplete. Plain regexes ignore case. `/source/flags` accepts i/m/s/u/g/y; unsupported flags fail saving. Global matching state is not reused between strings; y starts at each string's beginning. Matching uses a separate worker, up to 500 ms and no more than this review's remaining time. Failure/incompletion differs from a hit; **current behavior does not directly deny or guarantee complete custom-rule checking on such failure**. An empty list disables custom rules only. Syntax validation does not prove arbitrary regex complexity safe.
+`denyPatterns` scans string argument values to depth 8, at most 4096 strings and 1 MiB of text; going past a limit marks the scan incomplete. Plain regexes ignore case. `/source/flags` accepts `i/m/s/u/g/y`; `g` does not retain its position across strings, and `y` matches from the start. Normal saves reject rules that do not compile or exceed the limits. If a reload leaves the list marked unapplied, stop takeover, restore valid configuration, and check it. Matching uses at most 500 ms and no more than the remaining review time. Failure or an incomplete scan is not a hit and does not by itself cause denial. An empty list disables custom rules only, not H1–H3.
 
 <a id="evidence-records"></a>
 ## 7. Data, read-only investigation, and records
@@ -318,36 +324,37 @@ A separate explanatory field is outside these command checks, but quotes, search
 
 Actual arguments are submitted separately from sampled context. Relevant user/developer/instruction-file material and host answers, task background, recent execution, and compaction summaries retain source categories. Assistants, tool results, skills, and pending arguments cannot independently grant authorization. Persistent tasks need no quote-registration, coverage proof, or original-file digest credential.
 
-The reviewer may use `history_search` and `history_page` for the current session and host-related task sources, not unrelated sessions. The initial window is not all readable history, and no matches does not establish no restrictions. Current handling of foreground question answers, trimming, and upstream changes is defective.
+The reviewer may use `history_search` and `history_page` for the current session and related delegation sources. Use `nextBeforeSeq` as `beforeSeq` to continue a search; no matches and an unfinished search are different. To read part of a long event, use `eventSeq`, `offset`, and `maxChars`, then continue at `nextOffset`. Preview text can contain labels or omitted lines, so its character positions are not raw offsets. Initial material tries to retain early delegation and middle restrictions, but a newer compaction summary may displace an older one that is still useful. An empty result does not establish that no restrictions apply. Forks use host-inherited records; real forks and long tasks are not fully verified.
 
-Local tools are `read_file`, `file_info`, `list_dir`, `search_files`, and `find_files`. They call host read interfaces only, providing no shell, writes, investigation network, escalation, or further delegation. Provider communication belongs to review, not tool network access. Scope follows host permissions, without a plugin sensitive-name blacklist or extra-directory whitelist. Readability is not a reason to traverse all private material.
+File investigation uses the host's read interfaces and permissions. The plugin has no sensitive-filename blacklist and does not treat workspace location as a permission rule. On Windows, resolving a network share path can initiate network access. The process and Git status tools also lack adequate isolation. See [current issues (Chinese)](<issues.md>) for the conditions and precautions for testing.
 
 | Tool | Current fixed boundary |
 | --- | --- |
 | `read_file` | UTF-8 byte window, at most 65536 bytes per call, continued with nextOffset; binary status is explicit |
 | `file_info` | Type, link status, and available host metadata; no execution |
-| `list_dir` | One level, at most 200 entries; no general continuation, so narrow the directory |
-| `search_files` | Literal, case-insensitive by default; depth 8, 500 files, 1 MiB/file, 16 MiB total, 200 hits |
-| `find_files` | Simple wildcard; depth 16, 200 results, 20000 traversed entries |
+| `list_dir` | One level, at most 200 entries in name order; continue the same directory by passing `nextOffset` as `offset` |
+| `search_files` | Literal, case-insensitive by default; per call: depth 8, 500 files, 1 MiB/file, 16 MiB total, 200 hits; pass `nextAfterPath` / `nextAfterLine` as `afterPath` / `afterLine` to continue |
+| `find_files` | Simple wildcard; per call: depth 16, 200 results, 20000 traversed entries; continue using the returned position |
+| `action_arguments` | Serialized arguments of this bound action only; at most 32768 characters per call, continued by passing `nextOffset` as `offset`; cannot read another action or session |
 
-These are per-call return/processing boundaries, not layered denial budgets. Search does not follow link directories; host permissions still govern reads. Incomplete work, failure, cancellation, and unread scope are reported. Relative paths require a known operation cwd, not the plugin process directory. Process state, Git index, and other non-file state lack full investigation support; non-Windows and real 8.3 aliases remain unverified.
+These limits apply to individual calls. Search does not follow linked directories. Relative paths require a known working directory for the operation; they do not fall back to the plugin process directory. If a call is truncated, fails, or is cancelled, check what it actually returned. Non-Windows platforms and real 8.3 aliases remain unverified.
 
 ### 7.2 Read records correctly
 
 Open Review records in the session that produced the approval. Check final outcome before model conclusion, source, reason, and actual model. A model allow is not final approval; do not infer a final outcome missing from an old record. Missing risk, authorization, or rationale should be marked not provided, never inferred from the result.
 
-Records separate assembly, queue, model, investigation tools, and human wait. `toolMs` **means investigation tools inside approval only**. This version does not record the execution time of the approved business tool; do not call it that or add overlapping phases as if disjoint. Usage is retained only when obtained, and cost needs provider reconciliation.
+Records show preparation, queue, model, investigation, and human wait separately. `toolMs` counts investigation inside approval, not execution of the approved tool. The page can estimate execution time by subtracting approval time from the total for the same call. This candidate checks that approval ended inside the tool interval, but not that approval started inside it. Check the actual timestamps before comparing performance. Usage is recorded when available; check the provider for cost.
 
 - Off still retains basic approval outcomes; it does not prohibit all storage.
 - Default summary retains reasons, sources, and investigation summaries, potentially including commands and private text.
 - Full adds actually obtained prompt, input, returned reasoning, and raw response. Reasoning text is not complete internal thought or proof of correctness.
 - Full cannot reconstruct old missing data. Reduced capture does not delete old data. New views may omit retired fields while preserving original files.
-- Current default investigation summaries can omit search truncation, skipped categories, and unread scope, leaving only the tool and ok. Neither ok nor no matches establishes a complete search; check necessary scope separately (ISS-549).
+- Investigation summaries retain actual status, truncation, skipped categories, checked and unchecked ranges, and available continuation positions. No matches and unfinished search differ; neither `ok` nor an empty result proves full coverage. Missing fields are not invented for older records.
 
 <a id="trace-redaction-limits"></a>
-Audit, notices, and records still process sensitive output before trimming, independently of model input. However, **current in-memory records and detail RPC can retain text that output rules should mask; a masked disk copy does not establish a safe live view**. Do not rely on the record view to hide secrets. Restrict local access and manually inspect screenshots, summaries, logs, and backups before sharing. Deleting local records cannot retract credentials already sent to a provider.
+Audit, notices, and records process sensitive output before trimming, independently of model input. Memory, disk, and read-back paths now apply consistent processing, but real repeated reloads and late writes are not fully verified, and rules cannot recognize every secret. Restrict local access and manually inspect screenshots, summaries, logs, and backups before sharing. Deleting local records cannot retract credentials already sent to a provider.
 
-A first-read failure should not appear empty; refresh failure keeps and labels old results. Partial reads identify a gap. Failed writes surviving in memory are not persistence and may disappear on stop/restart. Save needed visible information safely before reporting, rather than deleting files to “repair” them.
+Lists and details distinguish complete, partial, and unreadable records (`readState=complete|partial|unreadable`). A final outcome that was read is retained. A missing field after an unsuccessful read does not mean it was never recorded. Failed refreshes retain and label the previous result; a successful retry restores current information. The page distinguishes model-generation truncation from field-display clipping; clipping does not change stored text. Rows held only in memory are not saved and may disappear at shutdown or restart. Preserve the necessary information already available before troubleshooting; do not start by deleting files.
 
 ### 7.3 Data locations, retention, and recovery
 
@@ -355,9 +362,9 @@ Runtime data is under `$DSH_HOME/approve-for-me/` (`~/.dsh/approve-for-me/` when
 
 Session choices allow at most 200 entries. Capacity rejects new sessions rather than silently evicting existing choices. Before saving over corrupt state, the original is backed up completely to session-models-backups/ (latest three kept), then an empty table is rebuilt. Old choices need resetting. Backup failure leaves the original untouched. Backups can be sensitive and are not model input.
 
-Read-back window, detail trimming, and disk retention are separate. A default 200-row list caps neither disk nor memory; the current record cache keeps growing. Both disk zero values disable cleanup, while nonzero cleanup has a renewed-write race. Back up for retention, do not share record directories between instances, and do not clear history as a normal-task workaround.
+Read-back window, detail clipping, memory reclamation, and disk retention are separate. The default 200-row list is not a disk cap. Memory has recent-approval windows, idle-session eviction, and a resident-session limit rather than intentionally retaining every file row. Unpersisted rows still need retention, and real storage pressure and long-task usage are not fully tested. Both disk zero values disable cleanup. Back up for retention, do not share record directories between instances, and do not clear history as a normal-task workaround.
 
-Audit also goes to host stderr, with the latest 512 lines in memory. Disk audit.log rotates at 2 MiB with two older files, at most 6 MiB total. These are not reviews/ retention limits. Audit failure or a full queue degrades logging without changing approval. A clipped log is not complete input. Fixed log sizes do not establish resource control for the whole plugin, given current record-memory and cancellation defects.
+Audit also goes to host stderr, with the latest 512 lines in memory. Disk audit.log rotates at 2 MiB with two older files, at most 6 MiB total. These are not reviews/ retention limits. Audit failure or a full queue degrades logging without changing approval. A clipped log is not complete input. Disabling waits only a limited time for records and audit writes. Some can still be unfinished when it returns; a lone in-flight audit line can be missing from the pending count. Back up information that needs to be retained.
 
 <a id="troubleshooting"></a>
 ## 8. Troubleshooting
@@ -365,11 +372,11 @@ Audit also goes to host stderr, with the latest 512 lines in memory. Disk audit.
 | Symptom | Check and action |
 | --- | --- |
 | Settings, preset, or client missing | Exact host, full plugin version, enabled state; restart/refresh safely and inspect loading errors, not admission exemptions |
-| Migration pending; host handles approval | Read the data-sending change, accept explicitly in settings/configuration or keep the old version; do not blindly enter a baseline |
-| Saving fails / read-only | Local loopback access and invalid fields; retain drafts, correct, then save. For loading failure, administrator backs up and repairs configuration |
-| Model unavailable | Selection layer, actual fallback, and credentials; internal-slash IDs have a current defect, not a reason to switch providers blindly |
-| Two allows fail with the same queued input | Known candidate defect; do not resubmit endlessly. Use a host flow with a human answerer |
-| Child continues after root preset/revocation change | Stop takeover and confirm cancellation/settlement, rather than relying on the root label or a message as an emergency stop |
+| Migration pending; host handles approval | Check the data-sending baseline and each incompatible legacy choice separately. If an effect is unclear, keep the older version or leave takeover off |
+| Saving fails / read-only | Check local loopback access and invalid fields. Correct the retained draft and save again; for loading failures, back up and correct the configuration |
+| Model unavailable or route resolution times out | Check the selection layer, catalog, credentials, and remaining time. Stop repeated requests and retain sanitized errors for the administrator |
+| Correction or revocation during review | Confirm that the original request was cancelled or rejected. Sending a message is not an emergency stop; check the review record for the final result |
+| Unexpected fork or delegated coverage | Check session type, the fork delegation root, actual preset, and policy. To disable, handle in-flight requests and use the host's plugin-disable action |
 | No local evidence | FS_*/CWD_UNKNOWN/timeout/cancellation and host permissions; do not reinstall the old reader or broaden permissions to bypass a failure |
 | Empty, failed, or missing records | Distinguish no approval, hidden window, read/write failure, and cleanup; preserve evidence before changing files |
 | Missing permission row / unknown preset | Restore a valid standard default or configuration backup, then handle only plugin entries below |
@@ -388,7 +395,7 @@ Report through [project issues](<https://github.com/MC5Spear/dsh-approve-for-me/
 dsh plugin --profile web remove dsh-approve-for-me
 ```
 
-Restart safely and refresh. Confirm the plugin has exited, standard presets remain, and ordinary sessions work. Disabling/removal ends in-flight review and manual waiting while preserving runtime data by default. Cancellation cleanup is defective; a disappeared card does not prove every background resource exited.
+Restart safely and refresh. Confirm the plugin has exited, standard presets remain, and ordinary sessions work. Disabling or removing the plugin requests cancellation of in-flight reviews and closes manual waiting. It preserves runtime data by default. A card disappearing does not prove background work exited, and it cannot retract data already sent or undo an operation that took effect.
 
 The host may save a whole preset-table snapshot in user configuration. A retained auto-approve entry after removal has no plugin review and follows the retained host configuration; custom values need not equal a standard preset. A default pointing to a deleted entry may make permission settings unreadable. Restore the backup or select an existing standard default first.
 

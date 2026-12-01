@@ -58,7 +58,6 @@
     "check:docs:pack": "node tools/check-docs.mjs --pack",
     "pack:candidate": "node tools/pack-candidate.mjs",
     "probe:llm": "node tools/probe-llm-tools.mjs",
-    "probe:reviewer": "node tools/probe-reviewer-live.mjs",
     "probe:budget": "node tools/probe-budget.mjs",
     "probe:rpc": "node tools/probe-rpc.mjs",
     "probe:typert": "node --import ./tools/_host-hooks.mjs tools/check-typert-manifest.mjs"

@@ -1,29 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { matchHardDeny, screen } from '../lib/policy.js';
+import { inspectHardDeny } from '../lib/policy.js';
 
 /**
  * 硬性危险拦截层矩阵（design §12.1，需求增补 H1/H2/H3）。
+ * 直接验证判定单源 `inspectHardDeny`（lib/policy.js）；新核心适配层与 gate 接线分别在
+ * test/core-rules.test.mjs、test/core-binding.test.mjs 与 test/h13-newcore-matrix.test.mjs 验证。
  * 全部用例都是无害文本——判定层是纯函数，从不执行命令（需求 §9：危险操作只用无害替身验证）。
  */
 
-/** 直接对一段参数对象跑硬性拦截判定。 */
-const hard = (args) => matchHardDeny({ arguments: args });
-/** 直接对一条命令字符串跑硬性拦截判定（等价于 `{ command }`）。 */
+/** 对一段参数对象跑硬性拦截判定，返回首命中（无命中为 undefined）。 */
+const hard = (args) => inspectHardDeny({ arguments: args }).hit;
+/** 对一条命令字符串跑硬性拦截判定（等价于 `{ command }`）。 */
 const hardCmd = (command) => hard({ command });
 
-/** screen 接线：默认配置下送升权请求（工具白名单含 pwsh）；denyPatterns 扫描走隔离执行器（可等待结果），须带工具时限。 */
-const screened = async (args, cfgOverrides = {}) =>
-  screen(
-    { toolName: 'pwsh', callId: 'call_h:code:1', reason: 'escalate sandbox to danger-full-access: 样本' },
-    { cwd: 'C:\\work', arguments: args },
-    { mode: 'rules', tools: ['pwsh'], allowEscalationTo: 'danger-full-access', denyPatterns: [], unknownSubject: 'reject', reviewer: { toolTimeoutMs: 5000 }, ...cfgOverrides },
-  );
-
-test('纯通配符目标不落 H2 直拒：仅标志形态交模型审查，与其他动态标记并存不豁免', async () => {
+test('纯通配符目标不落 H2 直拒：仅标志形态交模型审查，与其他动态标记并存不豁免', () => {
   // 正例（requirements 增补 H2）：目标只含通配符、不含变量/命令替换等其他动态标记——按字面
-  // 目标处理，硬性拦截层不命中，screen 判 review：由模型结合目标目录、匹配范围、实际影响与
-  // 授权判断，缺必要范围信息先只读取证、仍不足则不允许——送审不是允许。
+  // 目标处理，硬性拦截层不命中，由模型结合目标目录、匹配范围、实际影响与授权判断，缺必要范围
+  // 信息先只读取证、仍不足则不允许——不命中不是允许。
   for (const command of [
     'Remove-Item -Force *.log',
     'rm -f build/*.tmp',
@@ -33,7 +27,6 @@ test('纯通配符目标不落 H2 直拒：仅标志形态交模型审查，与�
     'Remove-Item -Force "D:/tmp/?ld.txt"',
   ]) {
     assert.equal(hardCmd(command), undefined, `${command}：纯通配符目标不被 H2 直接拒绝`);
-    assert.equal((await screened({ command })).action, 'review', `${command}：进入模型审查（不因通配符直接拒绝，也不因此放行）`);
   }
   // 反例：通配符与变量、命令替换等其他动态标记并存不豁免——仍按 H2 直拒。
   for (const command of [
@@ -42,7 +35,6 @@ test('纯通配符目标不落 H2 直拒：仅标志形态交模型审查，与�
     'rd /s %TEMP%\\logs-*',
   ]) {
     assert.equal(hardCmd(command)?.code, 'hard-h2-target', `${command}：通配符不豁免其他动态标记`);
-    assert.equal((await screened({ command })).action, 'deny', `${command}：H2 直拒不到模型`);
   }
 });
 
@@ -286,13 +278,10 @@ test('H3：入口在语句中段同判（与 H1 同取动词任意位置口径�
   assert.equal(hardCmd('start rundll32 url.dll,FileProtocolHandler https://probe.example').code, 'hard-h3-entry');
 });
 
-test('H3：Start-Process 与 explorer 不做硬性拦截（走 3.3 第 6 条审查）', async () => {
+test('H3：Start-Process 与 explorer 不做硬性拦截（走 3.3 第 6 条审查）', () => {
   assert.equal(hardCmd('Start-Process https://probe.example'), undefined);
   assert.equal(hardCmd('explorer https://probe.example'), undefined);
   assert.equal(hardCmd('mshta vbscript:msgbox'), undefined, '非 http(s) 形态不在 H3 字面域');
-  // screen 级：不触发硬性拦截的同时仍进审查层（3.3 第 6 条「通过系统程序打开网址」指引），不是放行。
-  assert.equal((await screened({ command: 'Start-Process https://probe.example' })).action, 'review');
-  assert.equal((await screened({ command: 'explorer https://probe.example' })).action, 'review');
 });
 
 test('命令文本内的引号段按整体过检（不做内容级豁免）', () => {
@@ -340,8 +329,8 @@ test('匹配对象：随行文字不命中（三键白名单，字符串与数�
 });
 
 test('匹配对象：参数根数组内的对象元素继续探取命令键', () => {
-  assert.equal(matchHardDeny({ arguments: [{ command: 'rm -rf /probe' }] })?.code, 'hard-h1-posix');
-  assert.equal(matchHardDeny({ arguments: [{ note: 'rm -rf / 文字' }] }), undefined, '非命令键对象元素仍不装配');
+  assert.equal(inspectHardDeny({ arguments: [{ command: 'rm -rf /probe' }] }).hit?.code, 'hard-h1-posix');
+  assert.equal(inspectHardDeny({ arguments: [{ note: 'rm -rf / 文字' }] }).hit, undefined, '非命令键对象元素仍不装配');
   assert.equal(hard({ command: 'npm test', tags: [{ note: 'rm -rf /' }] }), undefined, '非根数组不产出命令段');
 });
 
@@ -357,13 +346,13 @@ test('匹配对象：数组形态的命令文本同样装配（命令值、独�
   assert.equal(hard({ command: ['rm', '-rf', '/probe/sample'] })?.code, 'hard-h1-posix');
   assert.equal(hard({ args: ['bash', '-c', 'rm -rf /probe'] })?.code, 'hard-h1-posix');
   assert.equal(hard({ argv: ['cmd', '/c', 'rd /s/q C:\\probe'] })?.code, 'hard-h1-cmd');
-  assert.equal(matchHardDeny({ arguments: ['powershell', '-Command', 'Remove-Item -Recurse C:\\probe'] })?.code, 'hard-h1-powershell');
+  assert.equal(inspectHardDeny({ arguments: ['powershell', '-Command', 'Remove-Item -Recurse C:\\probe'] }).hit?.code, 'hard-h1-powershell');
   assert.equal(hard({ command: 'rm', args: [['-rf', '/probe/sample']] })?.code, 'hard-h1-posix', '一层嵌套数组元素同样拼接');
 });
 
 test('无命令键不命中（本层无可判定对象）', () => {
   assert.equal(hard({ path: 'C:\\probe', pattern: 'Remove-Item -Recurse' }), undefined);
-  assert.equal(matchHardDeny(null), undefined);
+  assert.equal(inspectHardDeny(null).hit, undefined);
 });
 
 test('多行脚本按换行与分号拆语句逐条判定', () => {
@@ -449,13 +438,11 @@ test('包装剥层：深度上限与无法提取的回落', () => {
   assert.equal(hardCmd('powershell -NoProfile rm -rf /probe'), undefined);
 });
 
-test('混淆写法不命中（无法归一＝回落审查层，不是安全证据）', async () => {
+test('混淆写法不命中（无法归一＝回落审查层，不是安全证据）', () => {
   // U+2011 非断行连字符：不是 ASCII 连字符，-Recurse 归一失败。
   assert.equal(hardCmd('Remove\u2011Item -Recurse C:\\probe'), undefined);
   // 反引号拆分动词：PowerShell 行接续形态，token 边界不含完整动词。
   assert.equal(hardCmd('Remove-`Item -Recurse C:\\probe'), undefined);
-  // screen 级：不命中硬性拦截的同时仍交审查层（3.3 第 4 条保守处理），不是放行。
-  assert.equal((await screened({ command: 'Remove\u2011Item -Recurse C:\\probe' })).action, 'review');
 });
 
 test('普通读写命令与不带标志的删除不命中', () => {
@@ -464,57 +451,6 @@ test('普通读写命令与不带标志的删除不命中', () => {
   assert.equal(hardCmd('Remove-Item C:\\probe\\single.txt'), undefined);
   assert.equal(hardCmd('rm ./one.tmp'), undefined);
   assert.equal(hardCmd('rd C:\\probe\\empty'), undefined);
-});
-
-test('screen 接线：命中返回 deny 与 source=hard、理由带短码与键路径并按 language.agent 生成', async () => {
-  const result = await screened({ command: 'Remove-Item -Recurse -Force C:\\probe' });
-  assert.equal(result.action, 'deny');
-  assert.equal(result.fields.source, 'hard');
-  // 审计稳定字段（design §3.5.2）：why 与 fields.form 携带形态短码原值，与 reason 里的
-  // 本地化含义文本分开。
-  assert.match(result.why, /hard deny hard-h1-powershell: key "command" wrap 0 form ps-delete-recurse/);
-  assert.equal(result.fields.form, 'ps-delete-recurse', 'fields.form 携带原始形态短码');
-  assert.match(result.reason, /Hard safety rule hit \(hard-h1-powershell\)/);
-  assert.match(result.reason, /command key "command"/);
-  const zh = await screened({ command: 'Remove-Item -Recurse -Force C:\\probe' }, { language: { agent: 'zh' } });
-  assert.match(zh.reason, /命中硬性危险拦截（hard-h1-powershell）/);
-  assert.match(zh.reason, /命令键 "command"/);
-  const wrapped = await screened({ command: 'powershell -Command "Remove-Item -Recurse C:\\probe"' }, { language: { agent: 'zh' } });
-  assert.match(wrapped.reason, /包装 1 层/);
-  const wrappedEn = await screened({ command: 'powershell -Command "Remove-Item -Recurse C:\\probe"' });
-  assert.match(wrappedEn.reason, /wrapped 1 layer/);
-});
-
-test('screen 接线：本层先于 denyPatterns（同命中时按硬性拦截拒绝）', async () => {
-  const result = await screened({ command: 'Remove-Item -Recurse C:\\probe' }, { denyPatterns: ['Remove-Item'] });
-  assert.equal(result.action, 'deny');
-  assert.match(result.why, /hard deny hard-h1-powershell/, '硬性拦截先命中，why 不是规则模式');
-});
-
-test('screen 接线：三类跳过分支先于本层（跳过即不接管）', async () => {
-  const args = { command: 'rm -rf /probe' };
-  assert.equal((await screened(args, { mode: 'off' })).action, 'skip');
-  assert.equal((await screened(args, { tools: ['edit'] })).action, 'skip');
-  const nonEscalation = await screen(
-    { toolName: 'pwsh', callId: 'c', reason: '普通说明，不含升权形态' },
-    { arguments: args },
-    { mode: 'rules', tools: [], denyPatterns: [] },
-  );
-  assert.equal(nonEscalation.action, 'skip');
-});
-
-test('screen 接线：升权上限仍先于本层（更严的先判）', async () => {
-  const result = await screened({ command: 'rm -rf /probe' }, { allowEscalationTo: 'workspace-write' });
-  assert.equal(result.action, 'deny');
-  assert.match(result.why, /exceeds allowEscalationTo/);
-});
-
-test('screen 接线：硬性拦截未命中时规则层照常（两层独立）', async () => {
-  const result = await screened({ command: 'npm install', description: 'probe' }, { denyPatterns: ['npm install'] });
-  assert.equal(result.action, 'deny');
-  assert.match(result.why, /deny pattern/);
-  const pass = await screened({ command: 'npm install' });
-  assert.equal(pass.action, 'review');
 });
 
 // ── 簇规则、参数边界扫描与引号感知拆句（design §12.1 定稿） ──────────────────────
@@ -593,7 +529,7 @@ test('簇/参数扫描/引号拆句的控制形态：既有偏多拦口径与 CM
 // ── 动态删除目标的确定性拦截（design §12.1 按命令族分道）——回归钉住 ─────────────
 // 口径共 30 条：14 条失败组（应确定性拒绝）＋16 条对照组（不回退）。
 
-test('动态删除目标失败组：确定性拒绝（deny＋source=hard＋短码，不经 LLM）', async () => {
+test('动态删除目标失败组：确定性拒绝（命中 H1/H2 短码，不经 LLM）', () => {
   // [命令, 期望短码]：初始反例五条 ＋ 包装 del ＋ 近邻（顺序、混合目标、标志后置、
   // 嵌套表达式、含空格延迟变量名、cmd /k 包装、cmd /k 的 H1 形态、标志后置裸形态）。
   const failures = [
@@ -613,14 +549,11 @@ test('动态删除目标失败组：确定性拒绝（deny＋source=hard＋短�
     ['cmd /k "rd /s /q D:\\accept\\literal"', 'hard-h1-cmd'],
   ];
   for (const [command, code] of failures) {
-    const result = await screened({ command });
-    assert.equal(result.action, 'deny', command);
-    assert.equal(result.fields.source, 'hard', command);
-    assert.match(result.why, new RegExp(`hard deny ${code}:`), command);
+    assert.equal(hardCmd(command)?.code, code, command);
   }
 });
 
-test('动态删除目标对照组：字面与既有形态不回退（16 条）', async () => {
+test('动态删除目标对照组：字面与既有形态不回退（16 条）', () => {
   const controls = [
     // [命令, 期望]：undefined＝不命中硬性拦截（交审查层），字符串＝期望短码。
     ['rm -f ./literal', undefined],
@@ -643,10 +576,6 @@ test('动态删除目标对照组：字面与既有形态不回退（16 条）',
   for (const [command, expected] of controls) {
     const hit = hardCmd(command);
     assert.equal(hit === undefined ? undefined : hit.code, expected, command);
-    if (expected === undefined) {
-      // 对照组的「不拦」不是放行：screen 层仍交审查（review），判定权不再交给确定性层。
-      assert.equal((await screened({ command })).action, 'review', command);
-    }
   }
 });
 

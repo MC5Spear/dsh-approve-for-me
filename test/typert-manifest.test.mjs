@@ -1,8 +1,9 @@
 /**
  * TYPERT 清单一致性测试（W7 RPC 面）。
  *
- * 保留 10 个端点（design §10），另加迁移读取/接受 2 个最小命名端点（design §9.5.1）；
- * 7 个已退役 RPC 不得回到清单、服务模型或 schema。判据单源：`tools/typert-contract.mjs`。
+ * 保留 11 个端点（design §10，含卡片全文 `pendingCommand`），另加迁移读取/接受 2 个最小命名
+ * 端点（design §9.5.1）；7 个已退役 RPC 不得回到清单、服务模型或 schema。判据单源：
+ * `tools/typert-contract.mjs`。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,9 +12,11 @@ import {
   TYPERT,
   acceptDataSendingResultSchema,
   migrationStateResultSchema,
+  pendingCommandResultSchema,
   pendingStateResultSchema,
   traceRecordResultSchema,
 } from '../typert.host.js';
+import { ApproveForMeService, RETIRED_RPC_METHODS, RPC_METHODS } from '../lib/bridge.js';
 import { checkCodec, checkInvocation } from '../tools/typert-contract.mjs';
 
 /** 保留端点（顺序即清单顺序）。 */
@@ -23,6 +26,7 @@ const KEPT = [
   'modelEfforts',
   'modelCatalog',
   'pendingState',
+  'pendingCommand',
   'answerPending',
   'pendingSessions',
   'presetCatalog',
@@ -52,7 +56,7 @@ test('TYPERT 清单：顶层形状合规', () => {
   assert.equal(TYPERT.model.services.length, 1);
 });
 
-test('TYPERT 清单：端点恰为 10 个保留 RPC 加 2 个迁移端点；7 个退役 RPC 不出现', () => {
+test('TYPERT 清单：端点恰为 11 个保留 RPC 加 2 个迁移端点；7 个退役 RPC 不出现', () => {
   const methods = TYPERT.invocations.map((item) => item.method);
   assert.deepEqual(methods, [...KEPT, ...MIGRATION]);
   for (const retired of RETIRED) {
@@ -88,12 +92,22 @@ test('TYPERT 清单：id 唯一且与 service/namespace/method 自洽', () => {
   }
 });
 
+test('bridge 服务注册与清单同步：当前 13 个方法可调用、7 个退役方法不注册', () => {
+  assert.deepEqual(RPC_METHODS, [...KEPT, ...MIGRATION], 'bridge 清单与 TYPERT 保留端点一致');
+  assert.deepEqual(RETIRED_RPC_METHODS, RETIRED, '退役清单单源');
+  const ctx = { sessions: { get: () => undefined }, reflect: { provide() {} }, get: () => undefined };
+  const service = new ApproveForMeService(ctx, { core: { state: 'unavailable' } });
+  for (const method of RPC_METHODS) assert.equal(typeof service[method], 'function', `${method} 必须注册为服务方法`);
+  for (const method of RETIRED) assert.equal(service[method], undefined, `退役方法 ${method} 不得注册`);
+});
+
 test('迁移状态 schema：完整承载接受状态、安装状态与两条路径的读取来源', () => {
   const state = migrationStateResultSchema.parse({
     ok: true,
     acceptedSchemaVersion: 2,
     hasPendingChange: true,
     pending: true,
+    complete: false,
     dataSending: {
       accepted: false,
       baseline: 'c71519d:data-sending-v1',
@@ -108,12 +122,29 @@ test('迁移状态 schema：完整承载接受状态、安装状态与两条路�
       stateValue: '',
       stateState: 'absent',
     },
+    choices: [{
+      field: 'context.includeToolResults',
+      value: false,
+      unit: '',
+      source: 'config',
+      effect: 'tool-results-readable',
+      scope: 'item',
+      equivalent: false,
+      incompatible: true,
+      confirmed: false,
+    }],
+    acceptedChoices: [],
+    unconfirmed: ['context.includeToolResults'],
+    requiresConfirmation: true,
     ignored: {},
     evidence: [{ kind: 'legacy-records', detail: '1 个旧记录文件' }],
     legacyEvidencePresent: true,
     install: { status: 'complete' },
   });
   assert.equal(state.hasPendingChange, true);
+  assert.equal(state.complete, false);
+  assert.equal(state.choices[0].incompatible, true);
+  assert.deepEqual(state.unconfirmed, ['context.includeToolResults']);
   assert.equal(state.dataSending.configState, 'absent');
   assert.equal(state.install.status, 'complete');
   // 缺 pending 字段的旧形态被 strict schema 拒绝。
@@ -148,6 +179,8 @@ test('待决卡片与记录 schema：状态闭集把失败、部分可读与确�
     answerable: true,
     toolName: 'pwsh',
     command: 'npm test',
+    commandDigest: 'sha256:0123456789abcdef:8',
+    commandBytes: 8,
     escalationReason: '跑测试',
     updatedAt: 1,
   };
@@ -156,6 +189,46 @@ test('待决卡片与记录 schema：状态闭集把失败、部分可读与确�
   assert.equal(pendingStateResultSchema.parse(pendingResult({ deadlineKind: 'human', state: 'waiting-human', stage: 'waiting-human' })).entries[0].deadlineKind, 'human');
   assert.equal(pendingStateResultSchema.parse(pendingResult({ deadlineKind: null, deadlineAt: null, remainingMs: null })).entries[0].deadlineKind, null);
   assert.throws(() => pendingStateResultSchema.parse(pendingResult({ deadlineKind: 'queue' })), '倒计时类别闭集外被拒');
+  // 端口故障码与复核缺项（ISS-606／D6）：可选；无故障码时不带该键，缺项按结构化项给出。
+  const withGap = pendingStateResultSchema.parse(pendingResult({
+    failureCode: 'recheck-incomplete',
+    conclusion: {
+      unverifiedFact: [{ role: 'session-material', kind: 'source-unreadable', sourceRole: 'parent', sessionId: 's0', detail: 'EACCES' }],
+      continueFrom: [{ sessionId: 's0', sourceRole: 'parent', fromSeq: 7, toSeq: 9 }],
+    },
+  })).entries[0];
+  assert.equal(withGap.failureCode, 'recheck-incomplete');
+  assert.equal(withGap.conclusion.unverifiedFact[0].kind, 'source-unreadable');
+  assert.equal(withGap.conclusion.continueFrom[0].fromSeq, 7);
+  assert.equal(Object.hasOwn(pendingStateResultSchema.parse(pendingResult({})).entries[0], 'failureCode'), false, '无故障码时不带字段');
+  assert.throws(() => pendingStateResultSchema.parse(pendingResult({ failureCode: 1 })), '故障码类型不符被拒');
+  assert.throws(() => pendingStateResultSchema.parse(pendingResult({ conclusion: { unverifiedFact: 'x' } })), '缺项必须是数组');
+  assert.throws(() => pendingStateResultSchema.parse(pendingResult({ conclusion: { continueFrom: [{ sessionId: 's0', fromSeq: -1, toSeq: 1 }] } })), '续核序号必须非负');
+  // 清单类型声明同步新增字段。
+  const types = TYPERT.model.services[0].types;
+  assert.match(types.find((item) => item.name === 'PendingEntry').declaration, /failureCode\?: string \| null/u);
+  assert.match(types.find((item) => item.name === 'Conclusion').declaration, /unverifiedFact\?: UnverifiedFact\[\]/u);
+  assert.match(types.find((item) => item.name === 'Conclusion').declaration, /continueFrom\?: ContinueFrom\[\]/u);
+  assert.ok(types.some((item) => item.name === 'UnverifiedFact'));
+  assert.ok(types.some((item) => item.name === 'ContinueFrom'));
+  // 预览/摘要/字节（design §10.4）：无文本时摘要为 null、字节为 0；缺摘要字段的旧形状被 strict 拒绝。
+  assert.equal(pendingStateResultSchema.parse(pendingResult({ command: '', commandDigest: null, commandBytes: 0 })).entries[0].commandDigest, null);
+  assert.throws(() => pendingStateResultSchema.parse(pendingResult({ commandDigest: undefined })), '缺摘要字段的旧形状被拒');
+  // 卡片全文（design §10.1、§10.4）：成功返回完整动作与摘要；不存在/无文本/宽限期外为 not-found；
+  // 状态闭集外或命令字段类型不符被拒；无文本时摘要与命令都为 null（不返回空串冒充全文）。
+  const full = 'npm test '.repeat(300);
+  const okCommand = pendingCommandResultSchema.parse({
+    status: 'ok',
+    approvalId: 'a1',
+    command: full,
+    commandDigest: 'sha256:0123456789abcdef:2700',
+    commandBytes: Buffer.byteLength(full, 'utf8'),
+  });
+  assert.equal(okCommand.command, full);
+  assert.equal(pendingCommandResultSchema.parse({ status: 'not-found', approvalId: 'a1', command: null, commandDigest: null, commandBytes: null, reason: 'not-found' }).status, 'not-found');
+  assert.equal(pendingCommandResultSchema.parse({ status: 'failed', approvalId: 'a1', command: null, commandDigest: null, commandBytes: null, reason: 'runtime-unavailable' }).status, 'failed');
+  assert.throws(() => pendingCommandResultSchema.parse({ status: 'ok', approvalId: 'a1', command: 1, commandDigest: null, commandBytes: 0 }), '命令必须是字符串');
+  assert.throws(() => pendingCommandResultSchema.parse({ status: 'stale', approvalId: 'a1', command: null, commandDigest: null, commandBytes: null }), '状态闭集外被拒');
   const listRow = {
     approvalId: 'a1',
     sessionId: 's1',

@@ -76,7 +76,7 @@ node -p "JSON.stringify({version:require('./package.json').version,host:require(
 - 不修改宿主源码、不打宿主补丁。插件不解析、改写或自动清理用户 YAML；卸载资料仍须说明宿主可能留下的配置及恢复方法。
 - `client.js` 保持 `window.__ModuleLoader__.load({ id, factory })` 形态。`factory(require)` 通过宿主取得 React 等模块，不增加客户端构建前提。
 - 配置字段在 `lib/config.js` 的 `Config` 中声明。需要宿主热更新时使用 `.volatile()`，并在当前配置测试（`test/core-config.test.mjs`）增加解析和边界用例。当前 schemastery 下界为 `3.18.4`。有热更新资格不等于页面已提供控件。
-- 客户端中英字典在 `client.js`；当前模型提示在 `lib/core/prompt.js`，通知及审查说明见 `lib/core/decision-texts.js`、`lib/core/review-texts.js` 和 `lib/runtime/notify.js`，随包策略在 `policy/`。旧 `lib/agent-texts.js` 不能代替这些活动入口。两语键集保持完整，缺键不能静默回退。普通说明检查事实、条件、单位、占位符和显示关系；固定名称、协议、安全原文和法律文本按各自要求精确保护。
+- 客户端中英字典在 `client.js`；当前模型提示在 `lib/core/prompt.js`，通知及审查说明见 `lib/core/decision-texts.js`、`lib/core/review-texts.js` 和 `lib/runtime/notify.js`，随包策略在 `policy/`。旧 `lib/agent-texts.js` 不能代替这些活动入口。两语键集保持完整，缺键不能静默回退。插件自产的界面及运行文案逐字采用需求 6.4 的对应原稿，只代入真实值，并核对使用条件、单位、占位符和显示关系。普通用户文档不冻结全文，按事实与阅读任务维护；协议、安全原文和法律文本另按各自要求精确保护。
 - 修改模型提示或通知时，单独核对授权边界与安全不变块。只改注释时，也要证明运行时字符串未变。
 - 章节引用使用现行稳定主题号，不使用修复批次号。不要据旧注释恢复已经取消的机制。
 
@@ -100,7 +100,7 @@ npm test
 npm run check:docs:pack
 ```
 
-前提、宿主解析树、写入副作用和结果解释见[验证说明](<docs/verification.md>)。`test` 和 `test:offline` 都先执行 `test/run-new-core.mjs` 的 46 文件保留集，该运行器内部注册宿主解析钩子，再单独运行客户端测试；不是枚举全部旧测试。`test:offline` 仅客户端那一步不显式预加载钩子，不能当作完全无宿主依赖的证明。静态浏览器夹具不在该保留集中，需要时单独运行；真实页面仍另验。运行后逐项查看通过、失败和跳过原因，旧／死模块计数不冒充活动机制覆盖。
+前提、宿主解析树、写入副作用和结果解释见[验证说明](<docs/verification.md>)。`test` 和 `test:offline` 都先执行 `test/run-new-core.mjs` 中列出的保留集，该运行器内部注册宿主解析钩子，再单独运行客户端测试；不是枚举全部旧测试。`test:offline` 仅客户端那一步不显式预加载钩子，不能当作完全无宿主依赖的证明。静态浏览器夹具不在该保留集中，需要时单独运行；真实页面仍另验。运行后逐项查看通过、失败和跳过原因；部分保留测试的计数不等于活动路径及用户结果已经完整覆盖。
 
 真实实例、浏览器、日志、模型和存储探针不是普通单测。运行前按验证说明取得相应授权，并使用独立环境。不要重启正在执行任务的实例。端到端自动允许的结论，要有真实审批结果、工具执行与审计证据，不能从单测推断。
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { collectModelIssues, createResolver, normalizeModelChoice, parentModelOf, parseModelRef, pickEffort } from '../lib/model-resolver.js';
+import { collectModelIssues, createResolver, fallbackNoteOf, normalizeModelChoice, parentModelOf, parseModelRef, pickEffort, resolveStateRoute, routeIssueReason } from '../lib/model-resolver.js';
+import { createToolSupportTable, resolveReviewerRoute } from '../lib/core/review-model.js';
 import { SESSION_MODEL_EVENT, sessionModelOf } from '../lib/session-model.js';
 import { checkEmptyGlobalReasonFacts } from './helpers/mode-copy-facts.mjs';
 
@@ -1050,4 +1051,114 @@ test('无会话求值：目录无已注册 provider 时纯 id 目标仍按不可
   const rule = issues.find((issue) => issue.scope === 'rule');
   assert.ok(rule !== undefined, '无 provider 可回退时纯 id 目标不可解析，仍按不可用发条目');
   assert.equal(rule.reason, 'unparsable model reference');
+});
+
+// ── resolveStateRoute：状态服务与审批同源的路由入口（ISS-624） ─────────────────────
+
+/** resolveStateRoute 用的 llm 替身：目录里都能解析，能力差异只来自工具能力表。 */
+function routeLlm(options = {}) {
+  return {
+    listProviders: () => [{ id: 'zai' }],
+    resolveModelInfo: async (provider, model) => {
+      if (options.unavailable?.has(`${provider}/${model}`)) throw Object.assign(new Error('model not found'), { code: 'MODEL_NOT_FOUND' });
+      return { provider, id: model, context: { contextWindow: 100000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } };
+    },
+  };
+}
+
+test('resolveStateRoute：与 resolveReviewerRoute 同源——工具能力表跳过规则目标时回退全局，带回退前目标与原因', async () => {
+  const toolSupport = createToolSupportTable();
+  toolSupport.set('zai', 'rule-a', 'unsupported');
+  const reviewer = { model: 'zai/glm-5.3', parentModelRules: [{ match: { provider: 'zai', model: 'parent' }, target: { provider: 'zai', model: 'rule-a' }, effort: '' }] };
+  const parent = { provider: 'zai', model: 'parent' };
+  const state = await resolveStateRoute({ llm: routeLlm(), reviewer, sessionChoice: undefined, parent, toolSupport });
+  assert.equal(state.ok, true);
+  assert.equal(state.layer, 'global');
+  assert.equal(`${state.provider}/${state.model}`, 'zai/glm-5.3', '实际接收方是全局');
+  assert.equal(state.effort, 'low');
+  assert.equal(state.requestedProvider, 'zai');
+  assert.equal(state.requestedModel, 'rule-a', '回退前目标随结果交出');
+  assert.equal(state.fallbackReason, 'parent-map:tools-unsupported');
+  assert.equal(state.reason, undefined, '有路由可用时不带失败原因');
+  assert.deepEqual(fallbackNoteOf(state), { layer: 'parent-map', code: 'tools-unsupported' });
+  // 同一输入下审批路由的同一函数给出同一接收方。
+  const approval = await resolveReviewerRoute({ llm: routeLlm(), reviewer, sessionChoice: undefined, parent, toolSupport });
+  assert.equal(approval.ok, true);
+  assert.equal(`${approval.route.provider}/${approval.route.model}`, `${state.provider}/${state.model}`);
+});
+
+test('resolveStateRoute：无回退时不带 requested/fallbackReason；工具能力表记 supported 与 unknown 结果相同', async () => {
+  const reviewer = { model: 'zai/glm-5.3', parentModelRules: [{ match: { provider: 'zai', model: 'parent' }, target: { provider: 'zai', model: 'rule-a' }, effort: 'high' }] };
+  const parent = { provider: 'zai', model: 'parent' };
+  const supported = createToolSupportTable();
+  supported.set('zai', 'rule-a', 'supported');
+  for (const toolSupport of [supported, createToolSupportTable()]) {
+    const state = await resolveStateRoute({ llm: routeLlm(), reviewer, sessionChoice: undefined, parent, toolSupport });
+    assert.equal(state.ok, true);
+    assert.equal(state.layer, 'parent-map');
+    assert.equal(`${state.provider}/${state.model}`, 'zai/rule-a');
+    assert.equal(state.effort, 'high');
+    assert.equal('fallbackReason' in state, false, '没有回退就不带 fallbackReason');
+    assert.equal('requestedProvider' in state, true, '回退前目标字段记录选择层目标（记录口径，不代表回退）');
+    assert.equal(fallbackNoteOf(state), undefined);
+  }
+});
+
+test('resolveStateRoute：会话选择与全局都不支持调查工具 → 不可用，原因取路由实际原因，notes 保留两层', async () => {
+  const toolSupport = createToolSupportTable();
+  toolSupport.set('zai', 'glm-5.3', 'unsupported');
+  const state = await resolveStateRoute({
+    llm: routeLlm(),
+    reviewer: { model: 'zai/glm-5.3' },
+    sessionChoice: { kind: 'set', model: 'zai/glm-5.3', effort: 'high' },
+    parent: { provider: 'zai', model: 'parent' },
+    toolSupport,
+  });
+  assert.equal(state.ok, false);
+  assert.equal(state.layer, 'unavailable');
+  assert.equal(state.effort, 'none');
+  assert.equal(state.reasonCode, 'tools-unsupported');
+  assert.equal(state.reason, '所选模型不支持本次审查需要的调查工具。');
+  assert.equal(state.fallbackReason, 'session:tools-unsupported');
+  assert.deepEqual(fallbackNoteOf(state), { layer: 'session', code: 'tools-unsupported' }, '不可用结果也能取到回退前目标层');
+  assert.deepEqual(state.notes.map((note) => note.layer), ['session', 'global'], '两层说明都保留');
+});
+
+test('resolveStateRoute：全局已设置但目录不可解析 → 不可用且原因来自目录；无 llm 时按 no-llm 原因', async () => {
+  const gone = await resolveStateRoute({ llm: routeLlm({ unavailable: new Set(['zai/glm-5.3']) }), reviewer: { model: 'zai/glm-5.3' }, sessionChoice: undefined, parent: { provider: 'zai', model: 'parent' } });
+  assert.equal(gone.ok, false);
+  assert.equal(gone.reasonCode, 'global-model-unavailable');
+  assert.equal(gone.reason, '全局默认审查模型不可用。');
+  const noLlm = await resolveStateRoute({ llm: undefined, reviewer: { model: 'zai/glm-5.3' }, sessionChoice: undefined, parent: { provider: 'zai', model: 'parent' } });
+  assert.equal(noLlm.ok, false);
+  assert.equal(noLlm.layer, 'unavailable');
+  assert.equal(noLlm.reason, '宿主没有可用的模型目录服务。');
+  assert.equal(fallbackNoteOf(noLlm), undefined, '没有回退前目标');
+});
+
+test('resolveStateRoute：目录读取异常按路由实际失败码折成不可用；函数外层抛错按 resolve-route-failed 不向 RPC 抛异常', async () => {
+  // listProviders 抛错在 validateCandidate 内记为 catalog-empty 说明，全局层按 global-model-unavailable 结束。
+  const throwing = { listProviders: () => { throw new Error('catalog boom'); }, resolveModelInfo: async () => ({}) };
+  const state = await resolveStateRoute({ llm: throwing, reviewer: { model: 'zai/glm-5.3' }, sessionChoice: undefined, parent: { provider: 'zai', model: 'parent' } });
+  assert.equal(state.ok, false);
+  assert.equal(state.layer, 'unavailable');
+  assert.equal(state.reasonCode, 'global-model-unavailable');
+  assert.deepEqual(state.notes.map((note) => note.code), ['catalog-empty'], '目录异常保留在说明里');
+  // 函数外层异常（如目录返回非法形状导致迭代抛错）：按 resolve-route-failed 折成不可用，RPC 不抛。
+  const hostile = { listProviders: () => new Proxy([], { get: () => { throw new Error('hostile catalog'); } }), resolveModelInfo: async () => ({}) };
+  const failed = await resolveStateRoute({ llm: hostile, reviewer: { model: 'zai/glm-5.3' }, sessionChoice: undefined, parent: { provider: 'zai', model: 'parent' } });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.layer, 'unavailable');
+  assert.equal(failed.reasonCode, 'resolve-route-failed');
+  assert.match(failed.reason, /hostile catalog/u);
+  assert.equal(routeIssueReason('tools-unsupported'), '所选模型不支持本次审查需要的调查工具。');
+  assert.equal(routeIssueReason('some-new-code'), 'some-new-code', '未列出的码保留原码');
+  assert.equal(routeIssueReason(''), 'unknown');
+});
+
+test('fallbackNoteOf：无 fallbackReason 或入参缺失时返回 undefined；无 notes 时按 <layer>:<code> 拆分', () => {
+  assert.equal(fallbackNoteOf(undefined), undefined);
+  assert.equal(fallbackNoteOf({ ok: true }), undefined);
+  assert.deepEqual(fallbackNoteOf({ fallbackReason: 'session:tools-unsupported' }), { layer: 'session', code: 'tools-unsupported' });
+  assert.deepEqual(fallbackNoteOf({ fallbackReason: 'no-model-configured' }), { layer: '', code: 'no-model-configured' });
 });

@@ -1,6 +1,7 @@
 // runtime-audit-file.test.mjs — 私有审计文件：异步有界写入、大小轮转、超长行截断与失败降级。
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import * as fsp from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -66,7 +67,45 @@ test('审计文件：目录按需创建，写入后 flush 可回读', async () =
     sink.write('[approve-for-me] phase=decide');
     await sink.flush();
     assert.equal(readFileSync(file, 'utf8'), '[approve-for-me] phase=decide\n');
+    assert.deepEqual(await sink.flush(), { ok: true, queued: 0 }, '队列为空时 flush 立即返回已落盘');
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ISS-621 审计文件：磁盘写入停顿时 flush() 到期返回未写出行数、不无限等待；迟到完成后行仍落盘', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'afm-audit-file-'));
+  let releaseAppend = () => {};
+  try {
+    const file = join(dir, 'audit.log');
+    const appendGate = new Promise((resolve) => { releaseAppend = resolve; });
+    const stalledFs = {
+      ...fsp,
+      appendFile: async (path, data, options) => {
+        await appendGate;
+        return fsp.appendFile(path, data, options);
+      },
+    };
+    const sink = createAuditFile({ file, fs: stalledFs, flushWaitMs: 20 });
+    sink.write('[approve-for-me] phase=decide id=a');
+    sink.write('[approve-for-me] phase=notice id=a');
+    const startedAt = Date.now();
+    const result = await sink.flush();
+    const elapsed = Date.now() - startedAt;
+    assert.equal(result.ok, false, '磁盘停顿：到期不报告已落盘');
+    // 正在写出的那一行已离开队列，`queued` 只计尚未开始写出的行。
+    assert.deepEqual(result, { ok: false, queued: 1 });
+    assert.ok(elapsed < 1000, `flush 在期限附近返回（实际 ${elapsed}ms）`);
+    assert.equal(sink.stats().written, 0);
+    assert.equal(existsSync(file), false, '停顿期间没有写入任何内容');
+    assert.deepEqual(await sink.flush(), { ok: false, queued: 1 }, '再次 flush 同样有界，不累积等待');
+    // 迟到完成：放行后两行都写出，之前到期的等待不影响它们；再次 flush 如实报告已落盘。
+    releaseAppend();
+    assert.deepEqual(await sink.flush(), { ok: true, queued: 0 });
+    assert.equal(sink.stats().written, 2);
+    assert.equal(readFileSync(file, 'utf8'), '[approve-for-me] phase=decide id=a\n[approve-for-me] phase=notice id=a\n');
+  } finally {
+    releaseAppend();
     rmSync(dir, { recursive: true, force: true });
   }
 });

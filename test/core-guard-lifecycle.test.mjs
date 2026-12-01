@@ -356,6 +356,7 @@ const SERVICES = {
   permissionPresets: { current: () => 'auto-approve', resolve: () => ({ sandbox: 'workspace-write', approval: 'ask' }), catalog: () => ['auto-approve'], set() {} },
   sessions: { list: () => [{ id: 's1', header: { id: 's1' } }] },
   shell: { sandboxMode: 'workspace-write' },
+  sessionProjections: { stateOf: (session, key) => (key === 'permissions' ? { sandbox: 'workspace-write', approval: 'ask' } : undefined) },
   approval: { config: { policy: 'ask' }, setPolicy() {} },
 };
 const mainRequest = (callId) => ({ agent: { session: { id: 's1', header: { id: 's1' } } }, toolName: 'pwsh', callId, reason: 'escalate sandbox to workspace-write: probe', signal: new AbortController().signal });

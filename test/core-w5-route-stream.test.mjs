@@ -112,6 +112,10 @@ test('路由：会话目标不可用直退全局，不落入父映射；全局�
   assert.equal(result.route.layer, 'global');
   assert.equal(result.route.model, 'global');
   assert.equal(result.notes.some((note) => note.layer === 'session' && note.code === 'model-unresolved'), true);
+  // ISS-591：同一份快照保留选择层给出的目标（回退前）与回退原因，供记录分列 requested / actual。
+  assert.equal(result.route.requestedProvider, 'q');
+  assert.equal(result.route.requestedModel, 'chosen');
+  assert.equal(result.route.fallbackReason, 'session:model-unresolved');
 
   const failed = await resolveReviewerRoute({
     llm: fakeLlm({ unavailable: new Map([['q/missing', true]]) }),
@@ -210,6 +214,172 @@ test('路由：模型选择归一与父模型读取（请求头优先，agent.op
   assert.deepEqual(parentModelOf({ session: { requestHeader: () => ({ config: { provider: 'p', model: 'exec' } }) }, options: { provider: 'q', model: 'other' } }), { provider: 'p', model: 'exec', source: 'request-header' });
   assert.deepEqual(parentModelOf({ session: { requestHeader: () => undefined }, options: { provider: 'q', model: 'other' } }), { provider: 'q', model: 'other', source: 'agent-options' });
   assert.equal(parentModelOf({}), undefined);
+});
+
+test('ISS-589 路由归一：已拆开的 provider/model 保留首斜杠之后的完整 model id，不再判为重复 provider', () => {
+  // 已拆开的引用：model 内的斜杠属于 id 本身。
+  assert.deepEqual(normalizeModelChoice({ provider: 'openrouter', model: 'anthropic/claude-3.5-sonnet', effort: 'high' }), { kind: 'set', provider: 'openrouter', model: 'anthropic/claude-3.5-sonnet', effort: 'high' });
+  assert.deepEqual(normalizeModelChoice({ provider: 'openai', model: 'openai/gpt-4o' }), { kind: 'set', provider: 'openai', model: 'openai/gpt-4o', effort: '' }, 'model 恰以 provider 名开头也不是重复 provider 的证据');
+  // 字符串引用只按首个斜杠分隔，其余斜杠保留。
+  assert.deepEqual(normalizeModelChoice('openrouter/anthropic/claude-3.5-sonnet'), { kind: 'set', provider: 'openrouter', model: 'anthropic/claude-3.5-sonnet', effort: '' });
+  assert.deepEqual(normalizeModelChoice({ model: 'openrouter/anthropic/claude-3.5-sonnet', effort: 'low' }), { kind: 'set', provider: 'openrouter', model: 'anthropic/claude-3.5-sonnet', effort: 'low' });
+  assert.equal(parentModelOf({ session: { requestHeader: () => ({ config: { provider: 'openrouter', model: 'anthropic/claude-3.5-sonnet' } }) } }).model, 'anthropic/claude-3.5-sonnet');
+  // 非法引用反例仍然拒绝：provider 为空、model 为空、缺少斜杠。
+  for (const invalid of ['/claude', 'openrouter/', 'claude', { provider: '', model: 'claude' }, { provider: 'openrouter', model: '' }, { model: 'claude' }, { provider: 'openrouter' }, { model: 42 }]) {
+    assert.equal(normalizeModelChoice(invalid).kind, 'invalid', JSON.stringify(invalid));
+  }
+});
+
+test('ISS-589 各选择层：含内部斜杠的 model id 在会话、映射、全局与跟随层都按原 id 选路', async () => {
+  const slashed = 'anthropic/claude-3.5-sonnet';
+  const llm = fakeLlm({ providers: [{ id: 'p' }, { id: 'q' }, { id: 'openrouter' }] });
+  const toolSupport = createToolSupportTable();
+  const sessionLayer = await resolveReviewerRoute({ llm, reviewer: reviewerBase, sessionChoice: { provider: 'openrouter', model: slashed, effort: 'high' }, parent, toolSupport });
+  assert.equal(sessionLayer.ok, true, JSON.stringify(sessionLayer));
+  assert.equal(sessionLayer.route.layer, 'session');
+  assert.equal(sessionLayer.route.provider, 'openrouter');
+  assert.equal(sessionLayer.route.model, slashed);
+  assert.equal(sessionLayer.route.effort, 'high');
+
+  const mappedLayer = await resolveReviewerRoute({
+    llm,
+    reviewer: { ...reviewerBase, parentModelRules: [{ match: { provider: 'p', model: 'exec' }, target: { provider: 'openrouter', model: slashed } }] },
+    parent,
+    toolSupport,
+  });
+  assert.equal(mappedLayer.ok, true, JSON.stringify(mappedLayer));
+  assert.equal(mappedLayer.route.layer, 'parent-map');
+  assert.equal(mappedLayer.route.provider, 'openrouter');
+  assert.equal(mappedLayer.route.model, slashed);
+
+  const globalString = await resolveReviewerRoute({ llm, reviewer: { ...reviewerBase, model: `openrouter/${slashed}` }, parent, toolSupport });
+  assert.equal(globalString.ok, true, JSON.stringify(globalString));
+  assert.equal(globalString.route.layer, 'global');
+  assert.equal(globalString.route.model, slashed);
+  const globalObject = await resolveReviewerRoute({ llm, reviewer: { ...reviewerBase, model: { provider: 'openrouter', model: slashed, effort: 'medium' } }, parent, toolSupport });
+  assert.equal(globalObject.ok, true, JSON.stringify(globalObject));
+  assert.equal(globalObject.route.layer, 'global');
+  assert.equal(globalObject.route.model, slashed);
+  assert.equal(globalObject.route.effort, 'medium');
+
+  const followLayer = await resolveReviewerRoute({ llm, reviewer: { ...reviewerBase, model: '' }, parent: { provider: 'openrouter', model: slashed }, toolSupport });
+  assert.equal(followLayer.ok, true, JSON.stringify(followLayer));
+  assert.equal(followLayer.route.layer, 'follow-parent');
+  assert.equal(followLayer.route.provider, 'openrouter');
+  assert.equal(followLayer.route.model, slashed);
+
+  // 旧字典的值同样保留完整 id。
+  assert.equal(lookupLegacyByParentModel({ exec: `openrouter/${slashed}` }, parent).choice.model, slashed);
+});
+
+test('ISS-589 非法引用与真实缺失：失败码不写成供应商不支持，detail 保留完整 id', async () => {
+  const llm = fakeLlm({ providers: [{ id: 'p' }, { id: 'openrouter' }] });
+  const toolSupport = createToolSupportTable();
+  // 会话层非法引用：记录 unparsable 后回退全局默认，不是 unknown-provider。
+  const session = await resolveReviewerRoute({ llm, reviewer: reviewerBase, sessionChoice: { provider: '', model: 'claude' }, parent, toolSupport });
+  assert.equal(session.ok, true);
+  assert.equal(session.route.layer, 'global');
+  assert.deepEqual(session.notes.map((note) => [note.layer, note.code]), [['session', 'unparsable-model-reference']]);
+  // 全局默认非法：配置错误，不是供应商不支持。
+  const globalInvalid = await resolveReviewerRoute({ llm, reviewer: { ...reviewerBase, model: { provider: 'openrouter' } }, parent, toolSupport });
+  assert.equal(globalInvalid.ok, false);
+  assert.equal(globalInvalid.code, 'reviewer-config-invalid');
+  assert.equal(globalInvalid.notes.some((note) => note.code === 'unknown-provider' || note.code === 'tools-unsupported'), false);
+  // 映射目标非法（model 为空）：记录 unparsable 后回退全局。
+  const mapped = await resolveReviewerRoute({ llm, reviewer: { ...reviewerBase, parentModelRules: [{ match: { provider: 'p', model: 'exec' }, target: { provider: 'openrouter', model: '' } }] }, parent, toolSupport });
+  assert.equal(mapped.ok, true);
+  assert.equal(mapped.route.layer, 'global');
+  assert.ok(mapped.notes.some((note) => note.layer === 'parent-map' && note.code === 'unparsable-model-reference'));
+  // 真实未注册的提供商才报 unknown-provider，且 detail 保留完整 model id。
+  const unknown = await resolveReviewerRoute({ llm, reviewer: { ...reviewerBase, model: 'nope/anthropic/claude' }, parent, toolSupport });
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.code, 'global-model-unavailable');
+  assert.ok(unknown.notes.some((note) => note.code === 'unknown-provider' && note.detail === 'nope/anthropic/claude'));
+});
+
+test('ISS-591 路由快照：父映射目标不可用回退全局时保留回退前的目标与原因；会话引用不可解析时 requested 取实际选中目标', async () => {
+  const llm = fakeLlm({ unavailable: new Map([['q/mapped', true]]) });
+  const toolSupport = createToolSupportTable();
+  const mapped = await resolveReviewerRoute({
+    llm,
+    reviewer: { ...reviewerBase, model: 'p/global', parentModelRules: [{ match: { provider: 'p', model: 'exec' }, target: { provider: 'q', model: 'mapped' } }] },
+    parent,
+    toolSupport,
+  });
+  assert.equal(mapped.ok, true, JSON.stringify(mapped));
+  assert.equal(mapped.route.layer, 'global');
+  assert.equal(mapped.route.model, 'global');
+  assert.equal(mapped.route.requestedProvider, 'q', 'requested 记回退前的映射目标');
+  assert.equal(mapped.route.requestedModel, 'mapped');
+  assert.equal(mapped.route.fallbackReason, 'parent-map:model-unresolved');
+  // 会话引用不可解析：没有更高层的可用目标，requested 取实际选中的全局目标，回退原因保留。
+  const unparsable = await resolveReviewerRoute({ llm, reviewer: { ...reviewerBase, model: 'p/global' }, sessionChoice: { provider: '', model: 'x' }, parent, toolSupport });
+  assert.equal(unparsable.ok, true);
+  assert.equal(unparsable.route.layer, 'global');
+  assert.equal(unparsable.route.requestedProvider, 'p', '没有回退前目标时 requested 取实际选中的目标');
+  assert.equal(unparsable.route.requestedModel, 'global');
+  assert.equal(unparsable.route.fallbackReason, 'session:unparsable-model-reference');
+  // 全局默认不可用：requested 记全局目标，actual 为空（记录侧 actual 取实际调用）。
+  const failed = await resolveReviewerRoute({ llm: fakeLlm({ unavailable: new Map([['q/gone', true]]) }), reviewer: { ...reviewerBase, model: 'q/gone' }, parent, toolSupport });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.requestedProvider, 'q');
+  assert.equal(failed.requestedModel, 'gone');
+  assert.equal(failed.fallbackReason, 'global:model-unresolved');
+});
+
+test('ISS-591 路由快照：传入进入时绑定的路由只校验该候选，不重读会话选择、映射或全局', async () => {
+  const llm = fakeLlm({ providers: [{ id: 'p' }, { id: 'q' }], unavailable: new Map([['q/gone', true]]) });
+  const toolSupport = createToolSupportTable();
+  // 绑定 q/mapped：即使会话选择指向 q/chosen、全局为 p/global，也只返回 q/mapped。
+  const bound = await resolveReviewerRoute({
+    llm,
+    reviewer: { ...reviewerBase, model: 'p/global', parentModelRules: [{ match: { provider: 'p', model: 'exec' }, target: { provider: 'q', model: 'mapped' } }] },
+    sessionChoice: { provider: 'q', model: 'chosen' },
+    parent,
+    toolSupport,
+    bound: { provider: 'q', model: 'mapped', effort: 'low', effortRequested: 'high', layer: 'parent-map', match: { provider: 'p', model: 'exec' } },
+  });
+  assert.equal(bound.ok, true, JSON.stringify(bound));
+  assert.equal(bound.bound, true);
+  assert.equal(bound.route.layer, 'parent-map');
+  assert.equal(bound.route.provider, 'q');
+  assert.equal(bound.route.model, 'mapped');
+  assert.equal(bound.route.effort, 'low', '在途请求保持进入快照的推理强度，不因排队期间目录或设置变化重挑');
+  assert.equal(bound.route.effortRequested, 'high', '进入时的显式强度要求仍随快照保留');
+  assert.deepEqual(bound.route.match, { provider: 'p', model: 'exec' });
+  // 在途请求优先保持进入时的强度与窗口规划：目录当前只支持 low、窗口更大，也不在排队后换值。
+  const infoLow = (provider, model) => ({ ...baseInfo(provider, model), reasoning: { efforts: [{ id: 'low' }] } });
+  const held = await resolveReviewerRoute({
+    llm: fakeLlm({ info: infoLow }),
+    reviewer: reviewerBase,
+    parent,
+    toolSupport: createToolSupportTable(),
+    bound: {
+      provider: 'q', model: 'mapped', effort: 'high', effortRequested: 'high', layer: 'session',
+      contextWindow: 4096, defaultMaxTokens: 512, toolSupport: 'supported',
+      plan: { contextWindow: 4096, inputBudget: 3000, outputReserve: 512, feasible: true },
+    },
+  });
+  assert.equal(held.ok, true, JSON.stringify(held));
+  assert.equal(held.route.effort, 'high', '在途请求保持进入时的推理强度');
+  assert.equal(held.route.contextWindow, 4096, '在途请求保持进入时的窗口');
+  assert.equal(held.route.plan.inputBudget, 3000, '在途请求保持进入时的窗口规划');
+  assert.equal(held.route.toolSupport, 'supported', '工具能力取进入时快照');
+  // 绑定的候选在审查时不再可用：按该候选的失败码结束，不换成会话选择或全局默认。
+  const gone = await resolveReviewerRoute({ llm, reviewer: reviewerBase, sessionChoice: { provider: 'p', model: 'reviewer' }, parent, toolSupport, bound: { provider: 'q', model: 'gone', layer: 'session' } });
+  assert.equal(gone.ok, false);
+  assert.equal(gone.code, 'model-unresolved');
+  assert.deepEqual(gone.notes.map((note) => [note.layer, note.code]), [['session', 'model-unresolved']]);
+  // 进入时解析失败的快照：按进入时的失败码结束，不重新选择。
+  const unbound = await resolveReviewerRoute({ llm, reviewer: reviewerBase, sessionChoice: { provider: 'p', model: 'reviewer' }, parent, toolSupport, bound: { fallbackReason: 'duplicate-parent-rule' } });
+  assert.equal(unbound.ok, false);
+  assert.equal(unbound.code, 'duplicate-parent-rule');
+  // 绑定路由被标记为不支持工具：同样不换路由。
+  const support = createToolSupportTable();
+  support.set('q', 'mapped', 'unsupported');
+  const unsupported = await resolveReviewerRoute({ llm, reviewer: reviewerBase, sessionChoice: { provider: 'p', model: 'reviewer' }, parent, toolSupport: support, bound: { provider: 'q', model: 'mapped', layer: 'global' } });
+  assert.equal(unsupported.ok, false);
+  assert.equal(unsupported.code, 'tools-unsupported');
 });
 
 test('模型并发窗口：max 上限生效，释放后唤醒等待者，0 表示无执行位', async () => {

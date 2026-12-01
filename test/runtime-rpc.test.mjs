@@ -1,4 +1,4 @@
-// runtime-rpc.test.mjs — W7 RPC 服务：10 个保留端点与迁移接受（design §8.6、§9.5.1、§10.5）。
+// runtime-rpc.test.mjs — W7 RPC 服务：11 个保留端点与迁移接受（design §8.6、§9.5.1、§10.5）。
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,12 +6,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createSessionChoiceReader, RPC_METHODS, RETIRED_RPC_METHODS, ApproveForMeService } from '../lib/bridge.js';
 import { createInstallState } from '../lib/runtime/install-state.js';
-import { defaultFs, writeMigrationState } from '../lib/config-migration.mjs';
+import { defaultFs, legacyEvidenceOf, writeMigrationState } from '../lib/config-migration.mjs';
 import { DATA_SENDING_BASELINE, MIGRATION_STATE_FILE, REQUIREMENTS_BASELINE } from '../lib/core/constants.js';
 import {
+  pendingCommandResultSchema,
   pendingStateResultSchema,
   pendingSessionsResultSchema,
   traceRecordsResultSchema,
+  traceRecordResultSchema,
   migrationStateResultSchema,
   getStateResultSchema,
 } from '../typert.host.js';
@@ -35,10 +37,10 @@ const configGate = (overrides = {}) => {
   return { read: () => ({ ok: true, cfg }) };
 };
 
-test('RPC 面：保留 10 个端点、迁移 2 个端点；7 个退役端点不再注册', () => {
+test('RPC 面：保留 11 个端点、迁移 2 个端点；7 个退役端点不再注册', () => {
   const descriptor = ApproveForMeService.prototype['@deepseek-ai/dsh-typert-protocol/remote-methods'];
   assert.deepEqual(descriptor.methods.map((entry) => entry.method), RPC_METHODS);
-  assert.equal(RPC_METHODS.length, 12);
+  assert.equal(RPC_METHODS.length, 13);
   assert.equal(RETIRED_RPC_METHODS.length, 7);
   for (const retired of RETIRED_RPC_METHODS) {
     assert.equal(typeof ApproveForMeService.prototype[retired], 'undefined', `退役 RPC ${retired} 不应再是服务方法`);
@@ -187,27 +189,41 @@ test('setSessionModel：稳定错误码与成功写入（只写文件载体）',
   assert.deepEqual(unwritable.setSessionModel('s1', 'p/m', ''), { ok: false, error: 'session-store-capacity-full' });
 });
 
-test('pendingState / answerPending / pendingSessions 委托运行时；运行时缺席时报 failed 而非空成功', async () => {
+test('pendingState / pendingCommand / answerPending / pendingSessions 委托运行时；运行时缺席时报 failed 而非空成功', async () => {
   const calls = [];
   const runtime = {
-    pendingState: (sessionId) => ({ entries: [{ approvalId: 'a1', callId: 'c1', state: 'waiting-human', stage: 'waiting-human', cause: 'timeout', reason: '到点', startedAt: 1, deadlineAt: 2, deadlineKind: 'human', remainingMs: 1, answerable: true, toolName: 'pwsh', command: 'x', escalationReason: 'y', updatedAt: 1 }], revision: 4 }),
+    pendingState: (sessionId) => ({ entries: [{ approvalId: 'a1', callId: 'c1', state: 'waiting-human', stage: 'waiting-human', cause: 'timeout', reason: '到点', startedAt: 1, deadlineAt: 2, deadlineKind: 'human', remainingMs: 1, answerable: true, toolName: 'pwsh', command: 'x', commandDigest: 'sha256:abc:1', commandBytes: 1, escalationReason: 'y', updatedAt: 1 }], revision: 4 }),
+    pendingCommand: (value) => { calls.push(['command', value]); return { status: 'ok', approvalId: value.approvalId, command: 'x'.repeat(3000), commandDigest: 'sha256:abc:3000', commandBytes: 3000 }; },
     answerPending: (value) => { calls.push(['answer', value]); return { status: 'answered' }; },
     pendingSessions: (ids) => { calls.push(['sessions', ids]); return { status: 'ok', entries: [{ sessionId: 's1', actionable: true, revision: 4 }], revision: 4 }; },
   };
   const service = makeService({ runtime });
   assert.equal(pendingStateResultSchema.parse(service.pendingState('s1')).entries[0].approvalId, 'a1');
+  const command = pendingCommandResultSchema.parse(service.pendingCommand('s1', 'a1'));
+  assert.equal(command.status, 'ok');
+  assert.equal(command.commandDigest, 'sha256:abc:3000');
+  assert.deepEqual(calls[0], ['command', { sessionId: 's1', approvalId: 'a1' }]);
   assert.deepEqual(service.answerPending('s1', 'a1', 'rejected'), { status: 'answered' });
-  assert.deepEqual(calls[0], ['answer', { sessionId: 's1', approvalId: 'a1', outcome: 'rejected' }]);
+  assert.deepEqual(calls[1], ['answer', { sessionId: 's1', approvalId: 'a1', outcome: 'rejected' }]);
   assert.equal(pendingSessionsResultSchema.parse(service.pendingSessions(['s1'])).entries[0].actionable, true);
   assert.throws(() => service.answerPending('s1', 'a1', 'cancel'), /allowed-once or rejected/u);
+  assert.throws(() => service.pendingCommand('', 'a1'), /requires sessionId/u);
+  assert.throws(() => service.pendingCommand('s1', ''), /requires approvalId/u);
   assert.throws(() => service.pendingSessions([]), /session ids/u);
   const missing = makeService({});
   assert.equal(missing.pendingState('s1').status, 'failed');
+  assert.equal(missing.pendingCommand('s1', 'a1').status, 'failed');
+  assert.equal(missing.pendingCommand('s1', 'a1').reason, 'runtime-unavailable');
   assert.equal(missing.answerPending('s1', 'a1', 'rejected').status, 'failed');
   assert.equal(missing.pendingSessions(['s1']).status, 'failed');
+  // 结果按 strict schema 收口：not-found 不带文本，畸形运行时结果降为 failed 而不是透出未声明字段。
+  const notFound = makeService({ runtime: { pendingCommand: () => ({ status: 'not-found', reason: 'not-found' }) } });
+  assert.deepEqual(notFound.pendingCommand('s1', 'a1'), { status: 'not-found', approvalId: 'a1', command: null, commandDigest: null, commandBytes: null, reason: 'not-found' });
+  const malformed = makeService({ runtime: { pendingCommand: () => ({ status: 'weird', command: 7, commandDigest: null, commandBytes: -1 }) } });
+  assert.deepEqual(malformed.pendingCommand('s1', 'a1'), { status: 'failed', approvalId: 'a1', command: null, commandDigest: null, commandBytes: null });
 });
 
-test('traceRecords / traceRecord 委托运行时并保持状态闭集；缺席时 failed', async () => {
+test('traceRecords / traceRecord 委托运行时并保持状态闭集；缺席时 failed；ISS-562 三态字段通过 schema 且闭集外被拒', async () => {
   const listValue = {
     status: 'partial',
     records: [{
@@ -219,18 +235,46 @@ test('traceRecords / traceRecord 委托运行时并保持状态闭集；缺席�
     }],
     hasUnpersisted: false,
     reason: 'corrupt-lines',
+    readState: 'partial',
+    damagedLines: 1,
+    tornLastLine: false,
+  };
+  const detailValue = {
+    status: 'partial',
+    record: { ...listValue.records[0], legacy: undefined, finalOutcome: null, stage: 'reviewing' },
+    reason: 'corrupt-lines',
+    readState: 'partial',
+    damagedLines: 1,
+    tornLastLine: false,
+    missing: ['settle'],
   };
   const runtime = {
     traceRecords: () => listValue,
-    traceRecord: () => ({ status: 'not-found', record: null }),
+    traceRecord: () => detailValue,
   };
   const service = makeService({ runtime });
-  assert.equal(traceRecordsResultSchema.parse(service.traceRecords('s1')).status, 'partial');
-  assert.equal(traceRecordsResultSchema.parse(service.traceRecords('s1')).records[0].legacy, true);
-  assert.equal(service.traceRecord('s1', 'a1').status, 'not-found');
+  const parsedList = traceRecordsResultSchema.parse(service.traceRecords('s1'));
+  assert.equal(parsedList.status, 'partial');
+  assert.equal(parsedList.records[0].legacy, true);
+  assert.equal(parsedList.readState, 'partial', 'ISS-562：三态字段经 RPC 面原样透传');
+  assert.equal(parsedList.damagedLines, 1);
+  assert.equal(parsedList.tornLastLine, false);
+  const parsedDetail = traceRecordResultSchema.parse(service.traceRecord('s1', 'a1'));
+  assert.equal(parsedDetail.readState, 'partial');
+  assert.equal(parsedDetail.record.finalOutcome, null);
+  assert.deepEqual(parsedDetail.missing, ['settle'], '结算行丢失且读取不完整：列为无法确认');
+  // 闭集外被拒；缺省（旧服务端、参数非法回退、运行时未接入）仍可解析。
+  assert.throws(() => traceRecordsResultSchema.parse({ ...listValue, readState: 'broken' }), 'readState 闭集外被拒');
+  assert.throws(() => traceRecordsResultSchema.parse({ ...listValue, damagedLines: -1 }), '损坏行数不得为负');
+  assert.throws(() => traceRecordResultSchema.parse({ ...detailValue, missing: ['output'] }), 'missing 只认 review/settle');
+  const notFound = traceRecordResultSchema.parse({ status: 'not-found', record: null });
+  assert.equal(notFound.readState, undefined, 'not-found 原形态不带三态');
+  assert.equal(traceRecordResultSchema.parse(service.traceRecord('s1', 'no-such')).readState, 'partial');
   const missing = makeService({});
-  assert.equal(missing.traceRecords('s1').status, 'failed');
-  assert.equal(missing.traceRecord('s1', 'a1').status, 'failed');
+  const missingList = traceRecordsResultSchema.parse(missing.traceRecords('s1'));
+  assert.equal(missingList.status, 'failed');
+  assert.equal(missingList.readState, undefined, '运行时未接入的回退不带 readState，客户端按 status 推导');
+  assert.equal(traceRecordResultSchema.parse(missing.traceRecord('s1', 'a1')).status, 'failed');
 });
 
 test('迁移读取：无旧证据时全新安装不待确认；配置路径与状态文件任一命中即接受', () => {
@@ -297,6 +341,162 @@ test('迁移读取：无旧证据时全新安装不待确认；配置路径与�
     const pending = migrationStateResultSchema.parse(stale.status());
     assert.equal(pending.hasPendingChange, true);
     assert.equal(pending.dataSending.accepted, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ISS-609 显式旧选择：只有一种旧值且无旧记录也待确认；逐项确认后才写盘，重启后保持；资料同意不替代费用同意', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'afm-explicit-choice-'));
+  try {
+    const raw = { context: { includeToolResults: false }, evidence: { maxCumulativeModelInputBytes: 1024 } };
+    const evidence = legacyEvidenceOf({ rawUserConfig: raw });
+    const probe = () => ({ evidence, configValue: '', install: { status: 'complete' } });
+    const statePath = join(dir, MIGRATION_STATE_FILE);
+    const state = createInstallState({
+      statePath,
+      pluginVersion: '0.2.2-alpha.3+dsh.0.2.1-rc',
+      requirementsBaseline: REQUIREMENTS_BASELINE,
+      now: () => '2026-11-30T00:00:00.000Z',
+      probe,
+    });
+
+    const pending = migrationStateResultSchema.parse(state.status());
+    assert.equal(pending.hasPendingChange, true, '只有一种旧值且无旧记录也要进入待确认');
+    assert.equal(pending.complete, false);
+    assert.equal(pending.requiresConfirmation, true);
+    assert.deepEqual(pending.unconfirmed, ['context.includeToolResults', 'evidence.maxCumulativeModelInputBytes']);
+    assert.equal(pending.dataSending.accepted, false, '资料发送基线与逐项选择分开');
+    const choice = pending.choices.find((row) => row.field === 'context.includeToolResults');
+    assert.equal(choice.effect, 'tool-results-readable');
+    assert.equal(choice.confirmed, false);
+
+    // 未逐项确认：接受动作不写盘。
+    const refused = state.accept();
+    assert.equal(refused.ok, false);
+    assert.equal(refused.changed, false);
+    assert.equal(refused.error, 'confirmation-required');
+    assert.equal(existsSync(statePath), false, '未逐项确认不得写入接受记录');
+    const partial = state.accept(['context.includeToolResults']);
+    assert.equal(partial.ok, false, '只确认一项仍不得写入');
+    assert.equal(existsSync(statePath), false);
+
+    // 逐项确认后写入；重新读取与重启后都显示已接受。
+    const accepted = state.accept([{ field: 'context.includeToolResults' }, 'evidence.maxCumulativeModelInputBytes']);
+    assert.equal(accepted.ok, true);
+    assert.equal(accepted.changed, true);
+    assert.equal(accepted.state.hasPendingChange, false);
+    assert.equal(accepted.state.complete, true);
+    assert.equal(accepted.state.dataSending.accepted, true);
+    assert.deepEqual(accepted.state.acceptedChoices, ['context.includeToolResults', 'evidence.maxCumulativeModelInputBytes']);
+    assert.ok(accepted.state.choices.every((row) => row.confirmed === true));
+    const rawState = JSON.parse(readFileSync(statePath, 'utf8'));
+    assert.deepEqual(rawState.acceptedChoices, ['context.includeToolResults', 'evidence.maxCumulativeModelInputBytes']);
+    const restarted = createInstallState({ statePath, probe });
+    const afterRestart = migrationStateResultSchema.parse(restarted.status());
+    assert.equal(afterRestart.hasPendingChange, false, '重启后仍保持接受');
+    assert.equal(afterRestart.requiresConfirmation, false);
+    assert.ok(afterRestart.choices.every((row) => row.confirmed === true));
+    assert.equal(restarted.accept().changed, false, '已接受后再次接受不写盘');
+
+    // 部署配置只接受原资料发送范围时不解释费用／资料变化：仍待确认，页面确认后才解除。
+    const configOnlyPath = join(dir, 'config-only-install-state.json');
+    const configOnly = createInstallState({
+      statePath: configOnlyPath,
+      probe: () => ({ evidence, configValue: DATA_SENDING_BASELINE, install: { status: 'complete' } }),
+    });
+    const viaConfig = migrationStateResultSchema.parse(configOnly.status());
+    assert.equal(viaConfig.dataSending.accepted, true);
+    assert.equal(viaConfig.dataSending.acceptedVia, 'config');
+    assert.equal(viaConfig.hasPendingChange, true, '资料发送同意不能替代费用／资料变化同意');
+    assert.equal(viaConfig.requiresConfirmation, true);
+    assert.equal(existsSync(configOnlyPath), false);
+
+    // 设置页一次接受原资料发送范围（送审保护变化）：不额外要求基线之外的逐项确认。
+    const protectionPath = join(dir, 'protection-install-state.json');
+    const protection = createInstallState({
+      statePath: protectionPath,
+      probe: () => ({ evidence: legacyEvidenceOf({ rawUserConfig: { reviewProtection: { enabled: true } } }), configValue: '', install: { status: 'complete' } }),
+    });
+    const protectionPending = migrationStateResultSchema.parse(protection.status());
+    assert.equal(protectionPending.hasPendingChange, true);
+    assert.equal(protectionPending.requiresConfirmation, false);
+    assert.deepEqual(protectionPending.unconfirmed, []);
+    assert.equal(protectionPending.choices[0].scope, 'data-sending');
+    const protectionAccepted = protection.accept();
+    assert.equal(protectionAccepted.ok, true);
+    assert.equal(protectionAccepted.changed, true);
+    assert.equal(protectionAccepted.state.hasPendingChange, false);
+
+    // 只有等效保留项时不打扰用户，也不写状态文件。
+    const preservedPath = join(dir, 'preserved-install-state.json');
+    const preserved = createInstallState({
+      statePath: preservedPath,
+      probe: () => ({ evidence: legacyEvidenceOf({ rawUserConfig: { context: { includeToolResults: true } } }), configValue: '', install: { status: 'complete' } }),
+    });
+    const quiet = migrationStateResultSchema.parse(preserved.status());
+    assert.equal(quiet.hasPendingChange, false, '等效保留项不触发确认');
+    assert.equal(quiet.choices[0].equivalent, true);
+    assert.equal(preserved.accept().changed, false);
+    assert.equal(existsSync(preservedPath), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ISS-609 设置页接受：RPC 透传逐项确认；未确认拒绝，确认后即时解除待确认', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'afm-accept-confirm-'));
+  try {
+    const evidence = legacyEvidenceOf({ rawUserConfig: { context: { includeToolResults: false } } });
+    const statePath = join(dir, MIGRATION_STATE_FILE);
+    const installState = createInstallState({
+      statePath,
+      probe: () => ({ evidence, configValue: '', install: { status: 'complete' } }),
+    });
+    const service = makeService({
+      core: { state: 'accepting', migration: { statePath, items: evidence.items } },
+      config: configGate(),
+      installState,
+    });
+    assert.equal(service.migrationState().requiresConfirmation, true);
+    const refused = service.acceptDataSending();
+    assert.equal(refused.ok, false);
+    assert.equal(refused.error, 'confirmation-required');
+    assert.equal(service.migrationState().hasPendingChange, true, '未确认时不得写入或解除');
+    const accepted = service.acceptDataSending(['context.includeToolResults']);
+    assert.equal(accepted.ok, true);
+    assert.equal(accepted.changed, true);
+    assert.equal(service.migrationState().hasPendingChange, false, '逐项确认后即时解除');
+    assert.deepEqual(service.migrationState().acceptedChoices, ['context.includeToolResults']);
+    assert.equal(existsSync(statePath), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ISS-612 安装状态：文件读取服务状态三态独立于安装结论，只有确认不可用才带 FS_UNAVAILABLE', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'afm-fs-service-'));
+  try {
+    const statePath = join(dir, MIGRATION_STATE_FILE);
+    const probe = () => ({ evidence: { present: false, items: [] }, configValue: '', install: { status: 'complete' } });
+    const available = createInstallState({ statePath, probe, fileService: () => 'available' });
+    const normal = available.status();
+    assert.equal(normal.install.status, 'complete', '安装结论与文件服务状态分列');
+    assert.deepEqual(normal.install.fileService, { status: 'available' }, '正常环境不带故障码');
+    assert.deepEqual(migrationStateResultSchema.parse(normal).install.fileService, { status: 'available' });
+
+    const unavailable = createInstallState({ statePath, probe, fileService: () => 'unavailable' });
+    const broken = unavailable.status();
+    assert.equal(broken.install.status, 'complete', '文件服务不可用不改变安装结论');
+    assert.deepEqual(broken.install.fileService, { status: 'unavailable', code: 'FS_UNAVAILABLE' },
+      '已确认不可用只带状态与失败码，不带恢复动作或组件字段');
+    assert.deepEqual(migrationStateResultSchema.parse(broken).install.fileService, { status: 'unavailable', code: 'FS_UNAVAILABLE' });
+
+    // 探测缺失、探测抛错与闭集外取值一律 unknown：不冒充可用，也不冒充已确认故障。
+    for (const fileService of [undefined, () => { throw new Error('probe boom'); }, () => 'broken', 'unknown']) {
+      const view = createInstallState({ statePath, probe, fileService }).status();
+      assert.deepEqual(view.install.fileService, { status: 'unknown' }, '取不到文件服务状态时为未知');
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
