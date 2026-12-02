@@ -13,9 +13,9 @@ The host sandbox remains in place. Each approval covers one operation only. This
 | Plugin | `0.2.2-alpha.3+dsh.0.2.1-rc` |
 | DSH compatibility line | `0.2.1-rc`: declares `0.2.1-rc.1` through `0.2.1-rc.5`. Loading has been checked on all five; workflow evidence is limited to rc.5 samples |
 | Node.js | Plugin declaration: `>=20`; the target DSH runtime requirements also apply |
-| Local investigation | File inspection uses the host file service; the new process and Git tools have the security issues described below |
+| Local investigation | File inspection and read-only process status remain available. The plugin does not fetch process startup arguments or offer a Git status query |
 
-**This build is for alpha testing. It has not passed stable acceptance and is not for unattended production work.** The local-state tools can start an external program before approval or send an unrelated process command line to the reviewer. Use synthetic data in an environment isolated from everyday work. Do not enable it in an environment containing private data or running other tasks. See [current issues (Chinese)](<docs/issues.md>).
+**This build is for alpha testing only and has not passed stable acceptance.** This maintenance update reads legacy model concurrency settings without changing their limits or rewriting the configuration. On Windows, file inspection can still follow links to the network. Use synthetic data in an isolated environment; for other work, use a standard preset outside the plugin’s approval scope. See [current issues (Chinese)](<docs/issues.md>).
 
 This version rebuilds the approval core. Persistent task authorization no longer expires at technical turn boundaries. Investigation shares a default 180-second overall deadline, with at most an initial attempt and one retry. Plugin-side review-data redaction, per-request raw-text send confirmation, sensitive-name file blacklists, separate tool-round limits, uniform per-tool deadlines, and cumulative-error cooldown are removed. The H1–H3 mandatory checks remain active.
 

@@ -8,9 +8,14 @@ This file explains version changes, their impact, and upgrade actions. See the [
 
 ## 0.2.2-alpha.3+dsh.0.2.1-rc — alpha testing; stable acceptance not passed
 
-This update is for alpha testing, not unattended production work. Its new local-state tools can start an external program before approval or send an unrelated process command line to the review service. Test only with synthetic data in an isolated environment; see [current issues (Chinese)](<docs/issues.md>) for the conditions and precautions. This update and the previously published `483e0cb` share a package version. Use the full revision or archive checksum to identify the build.
+This maintenance update is for alpha testing, not unattended production work. It shares a package version with the previously published `155b32c`; use the full revision or archive checksum to identify the build. See [current issues (Chinese)](<docs/issues.md>) for remaining limitations.
 
-### Changes since the earlier candidate
+### Maintenance fixes
+
+- Fixed a failure to handle approvals when older concurrency settings put the provider and model ID in the same field. Existing settings can be kept, including the full model ID and the original limit of `0` where set. Invalid rows are still rejected, and startup diagnostics identify the offending field.
+- Removed the Git status tool from approval investigation. Read-only process status remains available, but the plugin does not fetch process startup arguments that could disclose another task’s data. This does not alter the arguments submitted with the action under review or add an approval step. See the issue list for the remaining Windows path risk.
+
+### Changes in the previous public alpha
 
 - Before adopting an allow, the plugin checks for relevant input changes. Detected corrections or revocations enter reconsideration; an incomplete check does not reuse the earlier allow. A large burst of unrelated events can still stop an otherwise authorized operation.
 - Ordinary forks use their inherited session material, and delegated agents started from a fork use it as their root. `mode=off` no longer changes newly created delegated agents, and does not undo policies already applied. Real-host fork and recovery checks are still pending.
