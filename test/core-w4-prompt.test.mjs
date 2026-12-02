@@ -66,7 +66,7 @@ test('随包策略：缺失/空/不完整/读取失败降级，reload 后重试'
 test('两语系统提示：节顺序一致、工具清单齐全、安全拒绝原文与 H1—H3 说明在场', () => {
   const { store } = storeWith({ zh: fullPolicy('zh'), en: fullPolicy('en') });
   const toolNames = REVIEW_TOOL_DEFINITIONS.map((definition) => definition.name);
-  assert.deepEqual(toolNames, ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'git_query', 'history_search', 'history_page', 'action_arguments']);
+  assert.deepEqual(toolNames, ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'history_search', 'history_page', 'action_arguments']);
   const zh = buildSystemPrompt({ language: 'zh', policy: store.load('zh') });
   const en = buildSystemPrompt({ language: 'en', policy: store.load('en') });
   assert.deepEqual(zh.sections.map((section) => section.id), [...PROMPT_SECTION_IDS]);
@@ -93,7 +93,7 @@ test('ISS-611 工具清单：action_arguments 计入总数、两语各有标签�
   const { store } = storeWith({ zh: fullPolicy('zh'), en: fullPolicy('en') });
   const listed = REVIEW_TOOL_DEFINITIONS.map((definition) => definition.name);
   const registered = createReviewTools({ language: 'zh' }).definitions.map((definition) => definition.name);
-  assert.equal(listed.length, 10, '工具总数应为 10');
+  assert.equal(listed.length, 9, '工具总数应为 9');
   assert.deepEqual(listed, registered, '定义清单顺序须与 review-tools.js 实际注册顺序一致');
   assert.equal(listed.at(-1), 'action_arguments');
   const zh = buildSystemPrompt({ language: 'zh', policy: store.load('zh') });
@@ -104,10 +104,15 @@ test('ISS-611 工具清单：action_arguments 计入总数、两语各有标签�
   assert.equal(zh.text.includes('Read the serialized arguments of the action under review'), false, '中文提示不得回退英文说明');
   assert.equal(zh.text.split('action_arguments(').length - 1, 1, '中文提示每条工具只列一行');
   assert.equal(en.text.split('action_arguments(').length - 1, 1, '英文提示每条工具只列一行');
-  assert.ok(zh.text.includes('- process_list(pid?, match?, includeCommandLine?): 只读列出匹配的本机进程'), 'D4：进程只读视图计入中文工具清单');
-  assert.ok(en.text.includes('- process_list(pid?, match?, includeCommandLine?): list matching local processes read-only'), 'D4：进程只读视图计入英文工具清单');
-  assert.ok(zh.text.includes('- git_query(query, pathspec?): 在已记录工作目录的仓库内执行白名单只读 Git 查询'), 'D4：Git 只读视图计入中文工具清单');
-  assert.ok(en.text.includes('- git_query(query, pathspec?): run whitelisted read-only Git queries'), 'D4：Git 只读视图计入英文工具清单');
+  assert.ok(zh.text.includes('- process_list(pid?, match?): 只读列出匹配的本机进程（pid、名称／映像路径、启动时间）'), 'D4：进程只读视图计入中文工具清单，不含命令行参数');
+  assert.ok(en.text.includes('- process_list(pid?, match?): list matching local processes read-only (pid, name/image path, start time)'), 'D4：进程只读视图计入英文工具清单，不含命令行参数');
+  // ISS-625：Git 查询已从调查工具集移除，提示里不再列出，也不再把它描述为可用视图。
+  assert.equal(zh.text.includes('git_query'), false, '中文提示不再列出 git_query');
+  assert.equal(en.text.includes('git_query'), false, '英文提示不再列出 git_query');
+  assert.match(zh.text, /本插件不提供 Git 仓库查询/u, '中文调查段说明缺的仓库事实按缺项报告');
+  assert.match(en.text, /provides no Git repository query/u, '英文调查段说明缺的仓库事实按缺项报告');
+  assert.match(zh.text, /不读取或返回进程的命令行/u, '中文调查段写明进程视图不读取也不返回命令行');
+  assert.match(en.text, /does not read or return process command lines/u, '英文调查段写明进程视图不读取也不返回命令行');
   assert.equal(zh.text.includes('Read-only view of local processes'), false, '新工具的中文提示不得回退英文说明');
 });
 

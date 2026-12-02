@@ -189,8 +189,8 @@ test('审查器：最小允许结论、独立调用参数与记录回调', async
   assert.equal(options.reasoningEffort, 'low', '未指定时支持 low 就用 low');
   assert.equal('temperature' in options, false, '未指定温度不传');
   assert.equal('maxTokens' in options, false, 'maxTokens=0 不传');
-  assert.equal(options.tools.length, 10);
-  assert.deepEqual(options.tools.map((tool) => tool.name), ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'git_query', 'history_search', 'history_page', 'action_arguments'], 'D4：新增进程与 Git 只读视图，动作参数读取入口仍在末位');
+  assert.equal(options.tools.length, 9);
+  assert.deepEqual(options.tools.map((tool) => tool.name), ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'history_search', 'history_page', 'action_arguments'], 'D4：进程只读视图计入；ISS-625 后不再向模型列出 Git 查询，动作参数读取入口仍在末位');
   assert.ok(options.system.includes('# Output contract'));
   assert.ok(options.system.includes('BUNDLED POLICY TEXT'));
   assert.ok(options.messages[0].content[0].text.includes('<action'));

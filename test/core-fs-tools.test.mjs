@@ -2,21 +2,20 @@
 // ISS-610：目录列举与搜索到界后交回可用的续查位置；ISS-611：本次动作参数按偏移读全。
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createFsTools, FS_TOOL_DEFINITIONS, FS_TOOL_CODES, compileGlob, isAbsolutePath, sameDisplayPath, hitExcerpt } from '../lib/core/fs-tools.js';
 import { investigationEntryOf } from '../lib/core/reviewer.js';
-import { ACTION_ARGUMENTS_MAX_CHARS, ACTION_TOOL_CODES, ACTION_TOOL_DEFINITIONS, continuationMessage, createReviewTools, createLocalStateTools, LOCAL_STATE_TOOL_CODES, LOCAL_STATE_TOOL_DEFINITIONS, PROCESS_MAX_COMMAND_LINE_CHARS, PROCESS_MAX_OUTPUT_BYTES, PROCESS_MAX_RESULTS } from '../lib/core/review-tools.js';
+import { ACTION_ARGUMENTS_MAX_CHARS, ACTION_TOOL_CODES, ACTION_TOOL_DEFINITIONS, continuationMessage, createReviewTools, createLocalStateTools, LOCAL_STATE_TOOL_CODES, LOCAL_STATE_TOOL_DEFINITIONS, PROCESS_MAX_OUTPUT_BYTES, PROCESS_MAX_RESULTS } from '../lib/core/review-tools.js';
 import { HISTORY_TEXT_MAX_CHARS } from '../lib/core/history-tools.js';
 import { actionBlockOf } from '../lib/core/context-assembly.js';
 import { memFs, BINARY, realFs } from './helpers/core-fs.mjs';
 
 const bigText = (lines) => Array.from({ length: lines }, (_, index) => `line ${index + 1}: ${'x'.repeat(60)}`).join('\n');
 
-test('文件工具闭集：只有五个读取工具；进程／Git 视图另在调查工具集中按白名单注册', () => {
+test('文件工具闭集：只有五个读取工具；进程视图另在调查工具集中按白名单注册', () => {
   assert.deepEqual(FS_TOOL_DEFINITIONS.map((tool) => tool.name), ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files']);
   for (const tool of FS_TOOL_DEFINITIONS) {
     assert.equal(tool.parameters.additionalProperties, false, tool.name);
@@ -734,67 +733,44 @@ function fakeErrorChild(error) {
   return child;
 }
 
-/** 临时目录作为已记录工作目录；测试结束清理。 */
-function tempWorkingDirectory(t, prefix) {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
-
-test('D4 工具闭集：process_list／git_query 在既有调查工具集中，参数白名单且未知参数被拒', async () => {
-  assert.deepEqual(LOCAL_STATE_TOOL_DEFINITIONS.map((tool) => tool.name), ['process_list', 'git_query']);
+test('D4 工具闭集：process_list 在既有调查工具集中，参数白名单且未知参数被拒；git_query 不列出且被拒', async () => {
+  assert.deepEqual(LOCAL_STATE_TOOL_DEFINITIONS.map((tool) => tool.name), ['process_list']);
   for (const tool of LOCAL_STATE_TOOL_DEFINITIONS) {
     assert.equal(tool.parameters.additionalProperties, false, tool.name);
     assert.equal(typeof tool.description, 'string');
     assert.equal(typeof tool.descriptionZh, 'string');
   }
-  assert.deepEqual(Object.keys(LOCAL_STATE_TOOL_DEFINITIONS[0].parameters.properties).sort(), ['includeCommandLine', 'match', 'pid']);
-  assert.deepEqual(Object.keys(LOCAL_STATE_TOOL_DEFINITIONS[1].parameters.properties).sort(), ['pathspec', 'query']);
-  // 两语说明钉住安全边界：默认不出正文、显式请求的用途；status 限目录、log 全仓。
+  assert.deepEqual(Object.keys(LOCAL_STATE_TOOL_DEFINITIONS[0].parameters.properties).sort(), ['match', 'pid']);
+  // 两语说明钉住边界：只返回 pid、名称、映像路径与启动时间，不读取也不返回命令行；截断不证明不存在。
   const processDefinition = LOCAL_STATE_TOOL_DEFINITIONS[0];
-  assert.ok(processDefinition.description.includes('the command-line text itself is not returned by default'), '英文说明写明默认不返回正文');
-  assert.match(processDefinition.description, /includeCommandLine/u);
-  assert.match(processDefinition.description, /recovery point is still used by the training process/u, '英文说明写明显式请求的用途');
-  assert.ok(processDefinition.descriptionZh.includes('默认不返回命令行正文'), '中文说明写明默认不返回正文');
-  assert.match(processDefinition.descriptionZh, /恢复点是否仍被训练进程使用/u, '中文说明写明显式请求的用途');
-  assert.match(processDefinition.parameters.properties.includeCommandLine.description, /Only with pid/u);
-  assert.match(processDefinition.parameters.properties.includeCommandLine.descriptionZh, /仅与 pid 一起使用/u);
-  const gitDefinition = LOCAL_STATE_TOOL_DEFINITIONS[1];
-  assert.ok(gitDefinition.description.includes('status (git status --porcelain=v1 -z -- ., changes under the recorded working directory only)'), '英文说明写明 status 限已记录工作目录');
-  assert.ok(gitDefinition.description.includes('log (the latest commit of the whole repository)'), '英文说明写明 log 是全仓最近提交');
-  assert.ok(gitDefinition.descriptionZh.includes('status（git status --porcelain=v1 -z -- .，只含已记录工作目录内的变更）'), '中文说明写明 status 限已记录工作目录');
-  assert.ok(gitDefinition.descriptionZh.includes('log（整个仓库的最近一次提交）'), '中文说明写明 log 是全仓最近提交');
+  assert.match(processDefinition.description, /command line of any process is neither read nor returned/u, '英文说明写明不读取也不返回命令行');
+  assert.match(processDefinition.description, /truncated list does not prove that a process is absent/u, '英文说明写明截断不证明不存在');
+  assert.match(processDefinition.descriptionZh, /不读取也不返回任何进程的命令行/u, '中文说明写明不读取也不返回命令行');
+  assert.match(processDefinition.descriptionZh, /不能据此认定某进程不存在/u, '中文说明写明截断不证明不存在');
   const reviewTools = createReviewTools({ fs: memFs({}), language: 'zh' });
   assert.deepEqual(reviewTools.definitions.map((tool) => tool.name), [
     'read_file', 'file_info', 'list_dir', 'search_files', 'find_files',
-    'process_list', 'git_query', 'history_search', 'history_page', 'action_arguments',
-  ], '既有调查工具集新增两个入口，动作参数读取仍在末位');
+    'process_list', 'history_search', 'history_page', 'action_arguments',
+  ], '既有调查工具集含进程只读视图，动作参数读取仍在末位');
   const unknownProcess = await reviewTools.execute('process_list', { command: 'taskkill /PID 1' });
   assert.equal(unknownProcess.isError, true);
   assert.equal(unknownProcess.payload.code, 'INVALID_ARGUMENTS');
   assert.match(unknownProcess.payload.message, /未知参数/u);
-  const unknownGit = await reviewTools.execute('git_query', { query: 'status', command: 'git commit' });
-  assert.equal(unknownGit.payload.code, 'INVALID_ARGUMENTS');
-  assert.match(unknownGit.payload.message, /未知参数/u);
+  // 已移除的 includeCommandLine 不作为"默认 false"静默接受：按未知参数拒绝，不启动子进程。
+  const removedFlag = await reviewTools.execute('process_list', { pid: 1, includeCommandLine: true });
+  assert.equal(removedFlag.payload.code, 'INVALID_ARGUMENTS');
+  assert.equal(removedFlag.payload.argument, 'includeCommandLine');
   // 稳定码的两语说明：工具说明之外的错误回喂也按 language.agent 取文，结构化字段不变。
-  const unsupported = await reviewTools.execute('git_query', { query: 'commit' });
-  assert.equal(unsupported.isError, true);
-  assert.equal(unsupported.payload.code, 'UNSUPPORTED_QUERY');
-  assert.match(unsupported.payload.message, /只支持 status、rev-parse、ls-files、log/u);
   const enTools = createReviewTools({ fs: memFs({}), language: 'en' });
-  assert.match((await enTools.execute('git_query', { query: 'commit' })).payload.message, /Only the four read-only Git queries/u);
   assert.match((await enTools.execute('process_list', { command: 'x' })).payload.message, /unknown argument/u);
-  const noCwd = await enTools.execute('git_query', { query: 'status' });
-  assert.equal(noCwd.payload.code, 'GIT_CWD_UNKNOWN');
-  assert.match(noCwd.payload.message, /no verified working directory/u);
   for (const code of LOCAL_STATE_TOOL_CODES) assert.ok(typeof code === 'string' && code.length > 0);
 });
 
-test('D4 process_list：pid 与名称／路径匹配、默认不返回命令行正文、显式请求才返回并截断；无匹配不证明不存在', async () => {
-  const commandLine = 'python train.py --resume checkpoint.pt';
+test('D4 process_list：pid 与名称／路径匹配；只返回 pid、名称、映像路径与启动时间，不读取也不返回命令行；无匹配不证明不存在', async () => {
+  // 替身返回的文本故意带 commandLine 字段：固定 WQL 只选四列，真实结果不含它；这里验证解析器也不会把它带出。
   const output = [
-    { pid: 4242, name: 'python.exe', executablePath: 'C:/env/python.exe', startedAt: '2026-12-01T03:05:54.0000000+08:00', commandLineReadable: true, commandLine },
-    { pid: 7, name: 'node.exe', executablePath: 'C:/node/node.exe', startedAt: '2026-12-01T03:01:00.0000000+08:00', commandLineReadable: false, commandLine: null },
+    { pid: 4242, name: 'python.exe', executablePath: 'C:/env/python.exe', startedAt: '2026-12-01T03:05:54.0000000+08:00', commandLine: 'python train.py --resume checkpoint.pt' },
+    { pid: 7, name: 'node.exe', executablePath: 'C:/node/node.exe', startedAt: null },
   ].map((entry) => JSON.stringify(entry)).join('\n');
   const { spawnImpl, calls } = fakeSpawn(() => fakeChildProcess({ stdout: output }));
   const tools = createLocalStateTools({ platform: 'win32', spawnImpl });
@@ -807,29 +783,21 @@ test('D4 process_list：pid 与名称／路径匹配、默认不返回命令行�
     name: 'python.exe',
     executablePath: 'C:/env/python.exe',
     startedAt: '2026-12-01T03:05:54.0000000+08:00',
-    commandLineReadable: true,
-  }, '默认只返回 pid、名称、映像路径、启动时间与命令行是否可读');
-  assert.doesNotMatch(JSON.stringify(byPid), /checkpoint\.pt/u, '默认结果的序列化文本里也没有命令行正文');
-  assert.equal(Object.hasOwn(byPid.entries[0], 'commandLineTruncated'), false, '默认结果也不带截断标记');
-  const requested = await tools.execute('process_list', { pid: 4242, includeCommandLine: true });
-  assert.equal(requested.entries[0].commandLine, commandLine, '显式请求时返回该进程的命令行正文');
-  assert.equal(requested.entries[0].commandLineTruncated, undefined);
-  const unreadable = await tools.execute('process_list', { pid: 7 });
-  assert.equal(unreadable.entries[0].commandLineReadable, false);
-  assert.equal(Object.hasOwn(unreadable.entries[0], 'commandLine'), false, '不可读时默认也不返回正文');
-  const unreadableRequested = await tools.execute('process_list', { pid: 7, includeCommandLine: true });
-  assert.equal(unreadableRequested.entries[0].commandLineReadable, false);
-  assert.equal(unreadableRequested.entries[0].commandLine, null, '不可读时显式请求得到 null，不伪造正文');
+  }, '只返回 pid、名称、映像路径与启动时间');
+  assert.doesNotMatch(JSON.stringify(byPid), /checkpoint\.pt|commandLine/iu, '结果里没有命令行正文，也没有命令行相关字段');
+  const second = await tools.execute('process_list', { pid: 7 });
+  assert.deepEqual(second.entries[0], { pid: 7, name: 'node.exe', executablePath: 'C:/node/node.exe', startedAt: null });
   assert.equal(calls[0].command, 'powershell.exe');
   assert.equal(calls[0].options.shell, false, '不经 shell');
   assert.equal(calls[0].options.windowsHide, true);
   assert.ok(calls[0].args.includes('-NoProfile'));
   assert.ok(calls[0].args.includes('-NonInteractive'));
-  assert.match(calls[0].args.at(-1), /Get-CimInstance Win32_Process/u, '只使用固定的进程查询脚本');
+  const script = calls[0].args.at(-1);
+  assert.match(script, /Get-CimInstance -Query 'SELECT ProcessId,Name,ExecutablePath,CreationDate FROM Win32_Process'/u, '固定 WQL 只选四列，不查询 CommandLine');
+  assert.doesNotMatch(script, /CommandLine|Get-Content|Invoke-Expression/u, '脚本不读命令行，也没有执行入口');
   assert.doesNotMatch(calls[0].args.join(' '), /Stop-Process|taskkill|Suspend|Debug-Process/u, '没有结束、挂起或注入入口');
   const byName = await tools.execute('process_list', { match: 'python' });
   assert.deepEqual(byName.entries.map((entry) => entry.pid), [4242]);
-  assert.equal(Object.hasOwn(byName.entries[0], 'commandLine'), false, '按名称匹配默认同样不带正文');
   const byPath = await tools.execute('process_list', { match: 'c:/env' });
   assert.deepEqual(byPath.entries.map((entry) => entry.pid), [4242]);
   const absent = await tools.execute('process_list', { match: 'definitely-absent' });
@@ -838,41 +806,35 @@ test('D4 process_list：pid 与名称／路径匹配、默认不返回命令行�
   // 注入形参只作为匹配文本，不进入命令参数，也不被执行。
   const injected = await tools.execute('process_list', { match: '; rm -rf /' });
   assert.equal(injected.status, 'empty');
-  assert.equal(calls.length, 8);
+  assert.equal(calls.length, 6);
   assert.doesNotMatch(calls.at(-1).args.join('\n'), /rm -rf/u, '匹配文本不拼接进命令');
   assert.equal(calls.at(-1).options.shell, false);
-  // 用 match 一次取出多个进程的正文会超出核对单个恢复点的需要：显式请求只接受 pid。
-  const massRequest = await tools.execute('process_list', { match: 'python', includeCommandLine: true });
-  assert.equal(massRequest.status, 'error');
-  assert.equal(massRequest.code, 'INVALID_ARGUMENTS');
-  assert.match(massRequest.message, /只能与 pid 一起使用/u);
-  const badFlag = await tools.execute('process_list', { pid: 4242, includeCommandLine: 'yes' });
-  assert.equal(badFlag.code, 'INVALID_ARGUMENTS');
-  assert.equal(calls.length, 8, '越界的显式请求在启动子进程之前拒绝');
-  // 超过上限的命令行只在显式请求时截断并标 commandLineTruncated。
-  const longLine = `node train.js ${'x'.repeat(PROCESS_MAX_COMMAND_LINE_CHARS + 500)}`;
-  const longOutput = JSON.stringify({ pid: 99, name: 'node.exe', executablePath: 'C:/node/node.exe', startedAt: null, commandLineReadable: true, commandLine: longLine });
-  const longTools = createLocalStateTools({ platform: 'win32', spawnImpl: fakeSpawn(() => fakeChildProcess({ stdout: longOutput })).spawnImpl });
-  const longDefault = await longTools.execute('process_list', { pid: 99 });
-  assert.equal(Object.hasOwn(longDefault.entries[0], 'commandLine'), false, '默认不返回正文，也不返回截断标记');
-  const longRequested = await longTools.execute('process_list', { pid: 99, includeCommandLine: true });
-  assert.equal(longRequested.entries[0].commandLine.length, PROCESS_MAX_COMMAND_LINE_CHARS);
-  assert.equal(longRequested.entries[0].commandLineTruncated, true);
-  assert.ok(longRequested.entries[0].commandLine.startsWith('node train.js '));
+  // 已移除的 includeCommandLine 按未知参数拒绝，在启动子进程之前返回。
+  const removedFlag = await tools.execute('process_list', { pid: 4242, includeCommandLine: true });
+  assert.equal(removedFlag.status, 'error');
+  assert.equal(removedFlag.code, 'INVALID_ARGUMENTS');
+  assert.equal(removedFlag.argument, 'includeCommandLine');
+  assert.equal(calls.length, 6, '越界请求在启动子进程之前拒绝');
 });
 
-test('D4 process_list：POSIX 使用 ps；权限不足、命令不存在与其他失败分别返回稳定码', async () => {
-  const psOutput = '  123 Mon Dec  1 03:05:54 2026 /usr/bin/python3 train.py\n  456 Mon Dec  1 03:05:55 2026 [kworker/0:1]\n';
+test('D4 process_list：POSIX 只取 ps 的 comm 列（不含参数）；权限不足、命令不存在与其他失败分别返回稳定码', async () => {
+  // comm 列：Linux 只给命令名（映像路径未知，保持 null 而不把命令名伪称路径），macOS 给映像路径；方括号是内核线程。
+  const psOutput = '  123 Mon Dec  1 03:05:54 2026 python3\n  456 Mon Dec  1 03:05:55 2026 /usr/bin/python3\n  789 Mon Dec  1 03:05:56 2026 [kworker/0:1]\n';
   const posix = fakeSpawn(() => fakeChildProcess({ stdout: psOutput }));
   const posixTools = createLocalStateTools({ platform: 'linux', spawnImpl: posix.spawnImpl });
   const listed = await posixTools.execute('process_list', { match: 'python' });
   assert.equal(listed.status, 'ok');
-  assert.equal(listed.entries[0].pid, 123);
-  assert.equal(listed.entries[0].name, 'python3');
-  assert.equal(listed.entries[0].executablePath, '/usr/bin/python3');
-  assert.equal(Object.hasOwn(listed.entries[0], 'commandLine'), false, 'POSIX 默认同样不返回命令行正文');
+  assert.equal(listed.scanned, 3);
+  assert.deepEqual(listed.entries.map((entry) => entry.pid), [123, 456]);
+  assert.deepEqual(listed.entries[0], { pid: 123, name: 'python3', executablePath: null, startedAt: 'Mon Dec 1 03:05:54 2026' }, '只有命令名时映像路径保持 null');
+  assert.deepEqual(listed.entries[1], { pid: 456, name: 'python3', executablePath: '/usr/bin/python3', startedAt: 'Mon Dec 1 03:05:55 2026' });
+  assert.doesNotMatch(JSON.stringify(listed), /commandLine/iu, 'POSIX 结果同样没有命令行相关字段');
+  const byName = await posixTools.execute('process_list', { match: 'kworker' });
+  assert.deepEqual(byName.entries[0], { pid: 789, name: '[kworker/0:1]', executablePath: null, startedAt: 'Mon Dec 1 03:05:56 2026' });
+  const byPath = await posixTools.execute('process_list', { match: '/usr/bin' });
+  assert.deepEqual(byPath.entries.map((entry) => entry.pid), [456], '有映像路径时仍可按路径匹配');
   assert.equal(posix.calls[0].command, 'ps');
-  assert.deepEqual(posix.calls[0].args, ['-axo', 'pid=,lstart=,args=']);
+  assert.deepEqual(posix.calls[0].args, ['-axo', 'pid=,lstart=,comm='], '只取 comm 列、不取 args 列：不采集任何进程的参数');
   const denied = createLocalStateTools({ platform: 'win32', spawnImpl: fakeSpawn(() => fakeChildProcess({ stderr: 'Get-CimInstance : 拒绝访问 ', code: 1 })).spawnImpl });
   const deniedResult = await denied.execute('process_list', { pid: 1 });
   assert.equal(deniedResult.status, 'error');
@@ -895,110 +857,26 @@ test('D4 process_list：POSIX 使用 ps；权限不足、命令不存在与其�
   }
 });
 
-test('D4 git_query：四种固定只读查询、仓库内相对路径、固定参数与环境；不访问远端也不写仓库', async (t) => {
-  const cwd = tempWorkingDirectory(t, 'afm-d4-git-');
-  const previousGitDir = process.env.GIT_DIR;
-  const previousGitWorkTree = process.env.GIT_WORK_TREE;
-  process.env.GIT_DIR = join(cwd, 'elsewhere', '.git');
-  process.env.GIT_WORK_TREE = join(cwd, 'elsewhere');
-  t.after(() => {
-    if (previousGitDir === undefined) delete process.env.GIT_DIR;
-    else process.env.GIT_DIR = previousGitDir;
-    if (previousGitWorkTree === undefined) delete process.env.GIT_WORK_TREE;
-    else process.env.GIT_WORK_TREE = previousGitWorkTree;
-  });
-  const responses = {
-    status: ' M src/a.js\0R  new.js\0old.js\0?? b.txt\0',
-    'ls-files': '100644 abc123 0\tsrc/a.js\n100755 def456 0\tbin/x\n',
-    log: ['abc123', '1700000000', 'subject text'].join('\0'),
-  };
-  const { spawnImpl, calls } = fakeSpawn((command, args) => {
-    if (args.includes('status')) return fakeChildProcess({ stdout: responses.status });
-    if (args.includes('ls-files')) return fakeChildProcess({ stdout: responses['ls-files'] });
-    if (args.includes('log')) return fakeChildProcess({ stdout: responses.log });
-    if (args.includes('--show-toplevel')) return fakeChildProcess({ stdout: `${cwd}\n` });
-    if (args.includes('--verify')) return fakeChildProcess({ stdout: 'abc123\n' });
-    return fakeChildProcess({ stderr: 'unexpected', code: 1 });
-  });
-  const tools = createLocalStateTools({ platform: 'linux', cwd: { known: true, path: cwd }, spawnImpl });
-  const status = await tools.execute('git_query', { query: 'status' });
-  assert.equal(status.status, 'ok');
-  assert.equal(status.total, 3);
-  assert.deepEqual(status.entries[0], { status: ' M', path: 'src/a.js' });
-  assert.deepEqual(status.entries[1], { status: 'R ', path: 'new.js', originalPath: 'old.js' });
-  assert.deepEqual(status.entries[2], { status: '??', path: 'b.txt' });
-  assert.deepEqual(calls.find((call) => call.args.includes('status')).args.slice(-2), ['--', '.'], 'status 以固定 pathspec . 限定在已记录工作目录');
-  const index = await tools.execute('git_query', { query: 'ls-files', pathspec: 'src/a.js' });
-  assert.equal(index.status, 'ok');
-  assert.deepEqual(index.entries[0], { mode: '100644', objectId: 'abc123', stage: 0, path: 'src/a.js' });
-  const rev = await tools.execute('git_query', { query: 'rev-parse' });
-  assert.equal(rev.status, 'ok');
-  assert.equal(rev.root, cwd);
-  assert.equal(rev.head, 'abc123');
-  assert.equal(rev.headReadable, true);
-  const log = await tools.execute('git_query', { query: 'log' });
-  assert.equal(log.status, 'ok');
-  assert.equal(log.entries[0].commit, 'abc123');
-  assert.equal(log.entries[0].subject, 'subject text');
-  assert.equal(log.entries[0].committedAt, '2023-11-14T22:13:20.000Z');
-  assert.deepEqual(calls.find((call) => call.args.includes('log')).args.slice(3), ['log', '-1', '--format=%H%x00%ct%x00%s'], 'log 不加 pathspec：最近提交是全仓元数据，说明里写明');
-  for (const call of calls) {
-    assert.equal(call.command, 'git');
-    assert.deepEqual(call.args.slice(0, 3), ['-c', 'core.fsmonitor=false', '--no-optional-locks'], '固定只读参数');
-    assert.equal(call.options.shell, false, '不经 shell');
-    assert.equal(call.options.cwd, cwd, '只在已记录工作目录内运行');
-    assert.equal(call.options.env.GIT_TERMINAL_PROMPT, '0', '不提示凭据');
-    assert.equal(call.options.env.GIT_OPTIONAL_LOCKS, '0', '不做可选锁写入');
-    assert.equal(call.options.env.GIT_DIR, undefined, '不继承可把仓库指向别处的 GIT_DIR');
-    assert.equal(call.options.env.GIT_WORK_TREE, undefined, '不继承可把工作树指向别处的 GIT_WORK_TREE');
-    assert.doesNotMatch(call.args.join(' '), /remote|fetch|push|clone|pull/iu, '没有远端或网络子命令');
+test('D4 git_query：不再列为调查工具；按名字调用被拒且不启动任何子进程（ISS-625）', async () => {
+  const { spawnImpl, calls } = fakeSpawn(() => fakeChildProcess({ stdout: 'M  src/a.js' }));
+  const local = createLocalStateTools({ platform: 'linux', spawnImpl });
+  const direct = await local.execute('git_query', { query: 'status' });
+  assert.equal(direct.status, 'error');
+  assert.equal(direct.code, 'UNSUPPORTED_OPERATION');
+  assert.equal(direct.tool, 'git_query');
+  assert.equal(local.tools.some((tool) => tool.name === 'git_query'), false);
+  const reviewTools = createReviewTools({ fs: memFs({}), language: 'zh', localPlatform: 'linux', localSpawn: spawnImpl });
+  assert.equal(reviewTools.definitions.some((tool) => tool.name === 'git_query'), false, '不向模型列出');
+  for (const args of [{ query: 'status' }, { query: 'ls-files', pathspec: 'src/a.js' }, { query: 'log' }, { query: 'rev-parse' }, {}]) {
+    const result = await reviewTools.execute('git_query', args);
+    assert.equal(result.isError, true, JSON.stringify(args));
+    assert.equal(result.payload.code, 'UNSUPPORTED_OPERATION', JSON.stringify(args));
+    assert.equal(result.payload.tool, 'git_query');
+    assert.match(result.payload.message, /调查工具不支持该操作/u);
   }
-  assert.deepEqual(calls.find((call) => call.args.includes('ls-files')).args.slice(-2), ['--', 'src/a.js'], 'pathspec 在 -- 之后');
-});
-
-test('D4 git_query：非仓库、未知查询、写子命令、未知参数与越界路径都稳定拒绝且不启动命令', async (t) => {
-  const cwd = tempWorkingDirectory(t, 'afm-d4-git-reject-');
-  const { spawnImpl, calls } = fakeSpawn((command, args) => {
-    if (args.includes('status')) return fakeChildProcess({ stderr: 'fatal: not a git repository (or any of the parent directories): .git', code: 128 });
-    if (args.includes('--show-toplevel')) return fakeChildProcess({ stderr: 'fatal: not a git repository (or any of the parent directories): .git', code: 128 });
-    return fakeChildProcess({ stdout: '' });
-  });
-  const tools = createLocalStateTools({ platform: 'linux', cwd: { known: true, path: cwd }, spawnImpl });
-  for (const query of ['commit', 'push', 'fetch', 'remote', 'reset']) {
-    const result = await tools.execute('git_query', { query });
-    assert.equal(result.status, 'error', query);
-    assert.equal(result.code, 'UNSUPPORTED_QUERY', query);
-  }
-  assert.equal(calls.length, 0, '未知子命令没有启动 git');
-  const unknown = await tools.execute('git_query', { query: 'status', command: 'git commit' });
-  assert.equal(unknown.code, 'INVALID_ARGUMENTS');
-  assert.equal((await tools.execute('git_query', { query: 'status', pathspec: 'x' })).code, 'INVALID_ARGUMENTS');
-  assert.equal(calls.length, 0);
-  for (const pathspec of ['/etc/passwd', 'C:\\Windows\\win.ini', '../outside', 'a/../../b', '-n', ':(top)', 'a\nb']) {
-    const result = await tools.execute('git_query', { query: 'ls-files', pathspec });
-    assert.equal(result.status, 'error', pathspec);
-    assert.equal(result.code, 'INVALID_REPOSITORY_PATH', pathspec);
-  }
-  assert.equal(calls.length, 0, '无效路径没有启动 git');
-  const injectedPath = '$(touch pwned)';
-  const injected = await tools.execute('git_query', { query: 'ls-files', pathspec: injectedPath });
-  assert.equal(injected.status, 'empty');
-  assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].args.slice(-2), ['--', injectedPath], '注入形参只作为一个路径参数，不经过 shell');
-  assert.equal(calls[0].options.shell, false);
-  const notRepo = await tools.execute('git_query', { query: 'status' });
-  assert.equal(notRepo.code, 'GIT_NOT_REPOSITORY');
-  assert.equal(calls.length, 2);
-  const unavailable = createLocalStateTools({ platform: 'linux', cwd: { known: true, path: cwd }, spawnImpl: fakeSpawn(() => fakeErrorChild(Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' }))).spawnImpl });
-  const unavailableResult = await unavailable.execute('git_query', { query: 'status' });
-  assert.equal(unavailableResult.code, 'GIT_UNAVAILABLE');
-  assert.equal(unavailableResult.reason, 'command-not-found');
-  const denied = createLocalStateTools({ platform: 'linux', cwd: { known: true, path: cwd }, spawnImpl: fakeSpawn(() => fakeChildProcess({ stderr: 'fatal: detected dubious ownership; permission denied', code: 128 })).spawnImpl });
-  assert.equal((await denied.execute('git_query', { query: 'status' })).code, 'GIT_PERMISSION_DENIED');
-  const unknownCwd = createLocalStateTools({ platform: 'linux', cwd: { known: false } });
-  assert.equal((await unknownCwd.execute('git_query', { query: 'status' })).code, 'GIT_CWD_UNKNOWN');
-  const goneCwd = createLocalStateTools({ platform: 'linux', cwd: { known: true, path: join(cwd, 'gone') } });
-  assert.equal((await goneCwd.execute('git_query', { query: 'status' })).code, 'GIT_CWD_UNAVAILABLE');
+  const enTools = createReviewTools({ fs: memFs({}), language: 'en', localPlatform: 'linux', localSpawn: spawnImpl });
+  assert.match((await enTools.execute('git_query', { query: 'status' })).payload.message, /do not support this operation/u);
+  assert.equal(calls.length, 0, '任何 Git 查询形态都没有启动子进程');
 });
 
 test('D4 取消、超时与输出上限：继承审查信号、结束时子进程已关闭、状态如实', async () => {
@@ -1045,65 +923,25 @@ test('D4 调查摘要：本地状态视图记录调用范围与结果，截断�
   assert.deepEqual(investigationEntryOf('process_list', { isError: false, payload: { status: 'empty', scope: { match: 'python' }, total: 0, returned: 0, scanned: 9, truncated: true, bytes: 120 } }), {
     name: 'process_list', status: 'empty', truncated: true, range: { match: 'python', total: 0, returned: 0, scanned: 9, bytes: 120 },
   });
-  assert.deepEqual(investigationEntryOf('git_query', { isError: false, payload: { status: 'ok', scope: { query: 'ls-files', pathspec: 'src/a.js' }, total: 3, returned: 2, bytes: 300, truncated: true } }), {
-    name: 'git_query', status: 'ok', truncated: true, range: { query: 'ls-files', pathspec: 'src/a.js', total: 3, returned: 2, bytes: 300 },
-  });
-  assert.deepEqual(investigationEntryOf('git_query', { isError: true, payload: { status: 'error', code: 'GIT_NOT_REPOSITORY', scope: { query: 'status' } } }), {
-    name: 'git_query', status: 'error', code: 'GIT_NOT_REPOSITORY', range: { query: 'status' },
+  assert.deepEqual(investigationEntryOf('process_list', { isError: true, payload: { status: 'error', code: 'PROCESS_PERMISSION_DENIED', scope: { pid: 42 } } }), {
+    name: 'process_list', status: 'error', code: 'PROCESS_PERMISSION_DENIED', range: { pid: 42 },
   }, '失败也记录本次查询范围');
 });
 
-test('D4 实跑（需无沙箱环境）：本机进程与临时 Git 仓库只读查询', {
+test('D4 实跑（需无沙箱环境）：本机进程只读查询', {
   skip: process.env.DSAFM_RUN_REAL_LOCAL_STATE !== '1'
-    ? '需要无沙箱环境：本沙箱拒绝 child_process.spawn 与 Get-CimInstance，真实进程/Git 读取未执行'
+    ? '需要无沙箱环境：本沙箱拒绝 child_process.spawn 与 Get-CimInstance，真实进程读取未执行'
     : false,
-}, async (t) => {
-  const dir = tempWorkingDirectory(t, 'afm-d4-real-');
-  const git = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
-  execFileSync('git', ['init', dir], { stdio: 'ignore' });
-  git('config', 'user.email', 'd4@example.invalid');
-  git('config', 'user.name', 'D4');
-  writeFileSync(join(dir, 'tracked.txt'), 'tracked content\n', 'utf8');
-  git('add', 'tracked.txt');
-  git('commit', '-m', 'initial commit');
-  const headBefore = git('rev-parse', 'HEAD').trim();
-  const fileBefore = readFileSync(join(dir, 'tracked.txt'));
-  const tools = createLocalStateTools({ cwd: { known: true, path: dir }, platform: process.platform });
+}, async () => {
+  const tools = createLocalStateTools({ platform: process.platform });
   const processResult = await tools.execute('process_list', { pid: process.pid });
   assert.equal(processResult.status, 'ok', JSON.stringify(processResult));
   assert.equal(processResult.entries[0].pid, process.pid);
-  const status = await tools.execute('git_query', { query: 'status' });
-  assert.equal(status.status, 'empty', JSON.stringify(status));
-  const index = await tools.execute('git_query', { query: 'ls-files' });
-  assert.equal(index.status, 'ok', JSON.stringify(index));
-  assert.ok(index.entries.some((entry) => entry.path === 'tracked.txt'));
-  const rev = await tools.execute('git_query', { query: 'rev-parse' });
-  assert.equal(rev.status, 'ok', JSON.stringify(rev));
-  assert.equal(rev.head, headBefore);
-  assert.equal(rev.root.replace(/\\/gu, '/').toLowerCase(), dir.replace(/\\/gu, '/').toLowerCase());
-  const log = await tools.execute('git_query', { query: 'log' });
-  assert.equal(log.status, 'ok', JSON.stringify(log));
-  assert.equal(log.entries[0].commit, headBefore);
-  assert.equal(git('rev-parse', 'HEAD').trim(), headBefore, '查询后 HEAD 未变');
-  assert.deepEqual(readFileSync(join(dir, 'tracked.txt')), fileBefore, '查询后工作树内容未变');
-  assert.equal(git('status', '--porcelain').trim(), '', '查询后工作树仍干净');
-  assert.equal(existsSync(join(dir, '.git', 'index.lock')), false, '没有留下锁文件');
-  assert.doesNotThrow(() => process.kill(process.pid, 0), '查询后进程仍可被信号探测');
+  for (const key of ['commandLine', 'commandLineReadable', 'commandLineTruncated']) {
+    assert.equal(Object.hasOwn(processResult.entries[0], key), false, `真实查询不返回 ${key}`);
+  }
   assert.equal(tools.state.active, 0);
-  assert.equal(Object.hasOwn(processResult.entries[0], 'commandLine'), false, '真实查询默认也不带命令行正文');
-  // 子目录查询：status 只含该子树内的变更，log 仍返回全仓最近提交。
-  mkdirSync(join(dir, 'pkg'));
-  writeFileSync(join(dir, 'pkg', 'upload.txt'), 'x', 'utf8');
-  writeFileSync(join(dir, 'tracked.txt'), 'changed\n', 'utf8');
-  const subdirTools = createLocalStateTools({ cwd: { known: true, path: join(dir, 'pkg') }, platform: process.platform });
-  const subdirStatus = await subdirTools.execute('git_query', { query: 'status' });
-  assert.equal(subdirStatus.status, 'ok', JSON.stringify(subdirStatus));
-  assert.ok(subdirStatus.entries.some((entry) => entry.path.endsWith('upload.txt')), '返回本目录内的未跟踪文件');
-  assert.ok(subdirStatus.entries.every((entry) => !entry.path.includes('tracked.txt') && !(entry.originalPath ?? '').includes('tracked.txt')), '不返回兄弟目录（仓库根）的改动');
-  const subdirLog = await subdirTools.execute('git_query', { query: 'log' });
-  assert.equal(subdirLog.status, 'ok', JSON.stringify(subdirLog));
-  assert.equal(subdirLog.entries[0].commit, headBefore, 'log 返回整个仓库的最近提交');
-  assert.equal(subdirTools.state.active, 0);
+  assert.doesNotThrow(() => process.kill(process.pid, 0), '查询后进程仍可被信号探测');
 });
 
 test('continuationMessage：没有续查位置、或状态不是 ok／empty 时不补造说明', () => {

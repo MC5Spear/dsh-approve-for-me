@@ -364,6 +364,44 @@ test('ISS-614 入口接线：放宽 concurrency.models 路由容量（嵌套路�
   }
 });
 
+test('ISS-632 入口接线：旧版合写模型并发行（model="供应商/模型"）升级后仍装载并注册路由上限', async () => {
+  const home = tempHome();
+  const env = makeCtx(home, { liveSessions: ['s1'] });
+  try {
+    apply(env.ctx, {
+      enabled: true,
+      reviewer: { model: 'p/reviewer' },
+      trigger: { presets: ['auto-approve'] },
+      concurrency: { max: 2, perSession: 1, models: [{ model: 'p/reviewer', max: 0 }], queueMax: 8, queueTimeoutMs: 30000 },
+    }, { host: { ok: true }, home });
+    const runtime = coreOf(env.ctx).runtime;
+    assert.deepEqual(runtime.scheduler.stats().limits.models, { 'p/reviewer': 0 }, '旧行按首个 / 拆成 provider/model，max=0 保留');
+  } finally {
+    await env.dispose();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('ISS-632 入口接线：配置无效不接管时在 stderr 留下可定位原因', async () => {
+  const home = tempHome();
+  const env = makeCtx(home, { liveSessions: ['s1'] });
+  const original = process.stderr.write;
+  let captured = '';
+  process.stderr.write = (chunk, ...rest) => {
+    captured += String(chunk);
+    return original.call(process.stderr, chunk, ...rest);
+  };
+  try {
+    apply(env.ctx, { enabled: true, concurrency: { models: [{ model: 'glm-5.3', max: 1 }] } }, { host: { ok: true }, home });
+    assert.equal(coreOf(env.ctx).state, 'unavailable');
+    assert.match(captured, /approve-for-me: 配置无效，不接管审批：.*concurrency\.models\[0\]\.provider/u);
+  } finally {
+    process.stderr.write = original;
+    await env.dispose();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test('入口接线：pre-execute 写缓存后 approval/request 命中并走 W5 审查（假 LLM）', async () => {
   const home = tempHome();
   const env = makeCtx(home);

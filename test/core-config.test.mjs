@@ -266,9 +266,23 @@ test('reviewer.model 与 byParentModel：provider/model 或 { model, effort }；
   assert.throws(() => normalizeConfig(Config({ reviewer: { byParentModel: { 'p/m': 'plain' } } })), /byParentModel\[p\/m\]/u);
 });
 
-test('concurrency.models：完整路由分列、重复完整路由拒绝、max 非负整数、容量', () => {
+test('concurrency.models：完整路由分列、旧版合写路由拆分、重复完整路由拒绝、max 非负整数、容量', () => {
   const row = (provider, model, max) => ({ provider, model, max });
   assert.deepEqual(normalizeConfig(Config({ concurrency: { models: [row('p', 'm', 1)] } })).concurrency.models, [row('p', 'm', 1)]);
+  // ISS-632：旧版已保存的 {model:"供应商/模型", max} 升级后按首个 / 拆分，max 含 0 原样保留。
+  assert.deepEqual(
+    normalizeConfig(Config({ concurrency: { models: [{ model: 'zai/glm-5.4', max: 0 }, { model: 'p/m/n', max: 3 }] } })).concurrency.models,
+    [row('zai', 'glm-5.4', 0), row('p', 'm/n', 3)],
+  );
+  // 写入口必须与读取同一口径：旧行原样保存不能被拒，拆不出 provider 的行仍拒绝。
+  assert.deepEqual(checkConfigWrite({ concurrency: { models: [{ model: 'zai/glm-5.4', max: 0 }] } }), { ok: true });
+  // 拆分后两段也 trim，避免“校验能过、调度器按含空格路由精确匹配而静默不生效”。
+  assert.deepEqual(
+    normalizeConfig(Config({ concurrency: { models: [{ model: '  zai / glm-5.4  ', max: 0 }] } })).concurrency.models,
+    [row('zai', 'glm-5.4', 0)],
+  );
+  assert.equal(checkConfigWrite({ concurrency: { models: [{ model: 'zai / glm-5.4', max: 0 }] } }).ok, true);
+  assert.equal(checkConfigWrite({ concurrency: { models: [{ model: 'm', max: 1 }] } }).ok, false);
   assert.throws(() => normalizeConfig(Config({ concurrency: { models: [row('p', 'm', 1), row(' p ', 'm', 2)] } })), /重复/u);
   assert.throws(() => normalizeConfig(Config({ concurrency: { models: [row('p', 'm', -1)] } })), /max/u);
   assert.throws(() => normalizeConfig(Config({ concurrency: { models: [row('', 'm', 1)] } })), /provider/u);
