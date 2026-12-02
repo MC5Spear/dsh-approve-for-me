@@ -10,12 +10,12 @@ dsh-approve-for-me 是 DeepSeek Harness（DSH）的自动审批插件。执行�
 
 | 项目 | 条件 |
 | --- | --- |
-| 插件版本 | `0.2.2-alpha.3+dsh.0.2.1-rc` |
+| 插件版本 | `0.2.2-alpha.4+dsh.0.2.1-rc` |
 | DSH 兼容线 | `0.2.1-rc`：声明准入 `0.2.1-rc.1` 至 `0.2.1-rc.5`。五个 RC 有加载记录，业务验证仅有 rc.5 的有限样本 |
 | Node.js | 插件声明 `>=20`，还须满足目标 DSH 的运行要求 |
 | 本地调查 | 保留文件调查和只读进程状态查询；不主动读取进程启动参数，不提供 Git 状态查询 |
 
-**本版仅供 alpha 试用，未通过稳定验收。** 这次维护修复让插件能直接读取旧格式的模型并发上限，不改原上限，也不重写配置。文件调查在 Windows 上仍可能沿链接访问网络。只在隔离环境用合成资料试用；其余工作使用未纳入插件接管的标准预设。详见[当前问题](<docs/issues.md>)。
+**本版仅供 alpha 试用，未通过稳定验收。** 会话输入区不再显示资料处理说明，说明仍在插件设置中。插件可直接读取旧格式的模型并发上限，不改原上限，也不重写配置。文件调查在 Windows 上仍可能沿链接访问网络。只在隔离环境用合成资料试用；其余工作使用未纳入插件接管的标准预设。详见[当前问题](<docs/issues.md>)。
 
 本版重建了审批核心：持续委托不再按技术轮次过期；审查器按需调查，共用默认 180 秒总时限；同次审批最多首次加一次重试。不再使用插件送审脱敏、逐次原文发送确认、敏感文件名黑名单、独立工具轮数上限、统一单工具时限或累计错误冷却。H1—H3 专项危险拦截仍然有效。
 
@@ -29,13 +29,32 @@ dsh-approve-for-me 是 DeepSeek Harness（DSH）的自动审批插件。执行�
 
 ## 安装
 
-公开安装来源是 [GitHub alpha 分支](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>)，下面命令取得该分支当时公开的提交。分支会更新，安装时保留实际提交或包校验信息。已公开的同号提交 `483e0cb` 请读该版[用户参考](<https://github.com/MC5Spear/dsh-approve-for-me/blob/483e0cb43aaebdc95816f823c6121abd96bc4336/docs/user-reference.md>)与[已知问题](<https://github.com/MC5Spear/dsh-approve-for-me/blob/483e0cb43aaebdc95816f823c6121abd96bc4336/docs/issues.md>)。没有对应正式标签或 Release 附件时，不将它们作为安装来源。
+公开安装来源是 [GitHub alpha 分支](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>)，界面和命令行都从该分支安装。分支会更新，安装时保留实际提交或包校验信息。如果继续使用旧版，请查阅实际安装提交的说明。没有对应正式标签或 Release 附件时，不将它们作为安装来源。
 
 安装或更新前：
 
 1. 已有插件时先保存 `mode=off`，把默认权限预设和活动会话切回标准预设，例如 `workspace-write`。
 2. 等待任务结束或安全停止，备份用户配置和需要留存的记录。安装后的重启会中断运行任务；服务部署从服务进程树之外的管理终端重启。
-3. 确认目标宿主的 profile 名称、Git 和 pnpm 可用。可用 `corepack pnpm --version` 检查 pnpm；以下以 `web` profile 为例。
+3. 确认运行 DSH 的机器可以访问 GitHub 和依赖包源，并且 Git 和 pnpm 可用。可用 `corepack pnpm --version` 检查 pnpm。
+
+<a id="install-web"></a>
+### 在 DSH Web 界面安装
+
+以下步骤用于首次安装。已安装旧版时，DSH Web 要求先卸载第三方插件再安装新版；先按[停用与卸载说明](<docs/user-reference.md#uninstall>)备份并保留配置和记录，不做手工清理，再卸载旧版并按下列步骤安装。
+
+1. 在左侧打开「插件」，点击「添加插件」，或从旁边的菜单选择「安装第三方插件」。
+2. 将下面的地址完整粘贴到「包名或地址」，点击「安装」。
+
+   ```text
+   github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha
+   ```
+
+3. 安装完成后，如果出现「立即启用」，点击启用插件。如果 DSH 提示重新加载或重启，等运行中的任务结束或安全停止后再按提示操作。
+4. 在「插件」→「已安装」打开 `dsh-approve-for-me`，按下文检查版本和设置。启用插件不等于要把会话切到「自动审批」；检查时先使用标准权限预设。
+
+### 从命令行安装
+
+以下以 `web` profile 为例；若实例使用其他 profile，请替换 `web`。
 
 ```powershell
 dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha

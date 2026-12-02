@@ -17,7 +17,7 @@
 
 ## 取得匹配的源码
 
-本线面向 DSH `0.2.1-rc` 维护线，当前准入 `0.2.1-rc.1`、`0.2.1-rc.2`、`0.2.1-rc.3`、`0.2.1-rc.4`、`0.2.1-rc.5`，包版本为 `0.2.2-alpha.3+dsh.0.2.1-rc`。五个宿主 peer 包为 `@deepseek-ai/dsh-anonymous-user-id`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-typert-protocol`、`@deepseek-ai/dsh-llm-deepseek` 和 `@deepseek-ai/dsh-launch-environment`，应来自同一份目标 DSH 安装，版本须与宿主一致。当前启动守卫直接核验其中后四包；其余依赖仍须核对，不能把守卫通过称为整个依赖图都已验证。新增 RC 时须更新声明并完成对应验证。兼容要求见[需求 1.3](<docs/requirements.md#13-当前兼容基准>)，实际验证范围见[用户参考](<docs/user-reference.md#known-issues>)。
+本线面向 DSH `0.2.1-rc` 维护线，当前准入 `0.2.1-rc.1`、`0.2.1-rc.2`、`0.2.1-rc.3`、`0.2.1-rc.4`、`0.2.1-rc.5`，包版本为 `0.2.2-alpha.4+dsh.0.2.1-rc`。五个宿主 peer 包为 `@deepseek-ai/dsh-anonymous-user-id`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-typert-protocol`、`@deepseek-ai/dsh-llm-deepseek` 和 `@deepseek-ai/dsh-launch-environment`，应来自同一份目标 DSH 安装，版本须与宿主一致。当前启动守卫直接核验其中后四包；其余依赖仍须核对，不能把守卫通过称为整个依赖图都已验证。新增 RC 时须更新声明并完成对应验证。兼容要求见[需求 1.3](<docs/requirements.md#13-当前兼容基准>)，实际验证范围见[用户参考](<docs/user-reference.md#known-issues>)。
 
 维护分支按 `adapt/dsh-<主版本.次版本.修订版本>` 命名，例如 `adapt/dsh-0.2.0`、`adapt/dsh-0.2.1`，不带 `-rc.2` 等预发布后缀。本线的 alpha 交付渠道为 `adapt/dsh-0.2.1-alpha`，稳定渠道为 `adapt/dsh-0.2.1`；完整宿主版本仍由 `engines.dsh` 和依赖约束精确声明。分支中的提交可以继续变化；分支名不是固定安装件。
 

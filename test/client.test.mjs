@@ -2191,6 +2191,8 @@ test('composer 触发器档位随生效层（§7.3.2）：回退形态档位段�
   assert.ok(findByClass(tree, 'dsafm_seatwrap'), '回退形态应渲染包裹层（分置提示在场）');
   const fbWarn = findByClass(tree, 'dsafm_warnline');
   assert.ok(fbWarn, '回退形态应有会话指定不可用提示行');
+  assert.doesNotMatch(flatText(tree), /审查会使用哪些资料|自动审批会将判断所需的命令/u, '真实状态提示不带资料用途说明');
+  assert.equal(findAllByClass(tree, 'dsafm_datause').length, 0, '回退时也不留资料用途区块');
   assert.ok(flatText(fbWarn).includes('zai/gone-9'), '提示显示退回前所配引用原值');
   assert.ok(flatText(fbWarn).includes(dicts.zh['warn.modelIssue.session'].split('{configured}')[0]), '提示选用session模板而不是global/rule');
   // 座位模型段引用与提示句实际使用引用逐字一致（design §10.2：条目 effectiveModel 归一，同 state.effective 口径）。
@@ -2710,7 +2712,7 @@ test('拼接标点封闭白名单（design §7.5）：英文字典零全角、cl
   assert.deepEqual(violations, [], `client.js 全角字符出现在封闭白名单之外（design §7.5，新增拼接点须同步清单与断言）：\n${violations.join('\n')}`);
 });
 
-test('composer 分置提示（§7.2.0）：无 modelIssues 字段（旧宿主）时不渲染提示行，但资料提醒仍在', async () => {
+test('composer 无 modelIssues、无其他提示时，只显示审查模型选择（ISS-632）', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({
@@ -2749,9 +2751,29 @@ test('composer 分置提示（§7.2.0）：无 modelIssues 字段（旧宿主）
   await tick();
   hookIndex = 0;
   const tree = render(dropdown.component, props);
-  assert.ok(findByClass(tree, 'dsafm_seatwrap'), '资料使用提醒的近邻包裹层在场（requirements §6.4）');
-  assert.equal(findAllByClass(tree, 'dsafm_warnline').length, 0, '旧宿主无 modelIssues 时不渲染模型提示行');
-  assert.ok(JSON.stringify(tree).includes('datause.title'), '资料提醒标题仍在场');
+  assert.equal(tree?.type, primitivesStub.Menu, '无状态提示时仅渲染模型菜单，不留资料说明占位');
+  assert.equal(tree.props.anchor.props.disabled, false, '有可选模型时，选择按钮仍可用');
+  assert.ok(tree.props.items.some((item) => item.id === 'zai/glm-5.3'), '模型菜单仍列出可选模型');
+});
+
+test('设置页默认审查模型附近保留双语资料用途说明（ISS-632）', async () => {
+  for (const lang of ['zh', 'en']) {
+    resetHooks();
+    const client = loadClient();
+    const env = makeCtx({ language: lang });
+    client.apply(env.ctx);
+    const dict = env.dictionaries[0].dicts[lang];
+    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const tree = await expandCard(card.component, { t: (key) => dict[key] ?? key, ...card.options.inject() });
+    const form = findByClass(tree, 'dsafm_form');
+    assert.ok(form, `${lang} 设置表单已显示`);
+    const children = form.props.children;
+    const modelIndex = children.findIndex((node) => node?.props?.id === 'approve-for-me-field-reviewer-model');
+    assert.notEqual(modelIndex, -1, `${lang} 默认审查模型仍可见`);
+    const notice = children[modelIndex + 1];
+    assert.equal(flatText(findByClass(notice, 'dsafm_datause_title')), dict['datause.title']);
+    assert.equal(flatText(findByClass(notice, 'dsafm_datause_body')), dict['datause.body']);
+  }
 });
 
 test('composer 空全局默认提示（§7.2.0）：会话未选择且全局默认为空，effectiveModel 有值时展示', async () => {

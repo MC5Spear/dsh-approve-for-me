@@ -10,12 +10,12 @@ The host sandbox remains in place. Each approval covers one operation only. This
 
 | Component | Requirement |
 | --- | --- |
-| Plugin | `0.2.2-alpha.3+dsh.0.2.1-rc` |
+| Plugin | `0.2.2-alpha.4+dsh.0.2.1-rc` |
 | DSH compatibility line | `0.2.1-rc`: declares `0.2.1-rc.1` through `0.2.1-rc.5`. Loading has been checked on all five; workflow evidence is limited to rc.5 samples |
 | Node.js | Plugin declaration: `>=20`; the target DSH runtime requirements also apply |
 | Local investigation | File inspection and read-only process status remain available. The plugin does not fetch process startup arguments or offer a Git status query |
 
-**This build is for alpha testing only and has not passed stable acceptance.** This maintenance update reads legacy model concurrency settings without changing their limits or rewriting the configuration. On Windows, file inspection can still follow links to the network. Use synthetic data in an isolated environment; for other work, use a standard preset outside the plugin’s approval scope. See [current issues (Chinese)](<docs/issues.md>).
+**This build is for alpha testing only and has not passed stable acceptance.** The conversation composer no longer shows the data-use explanation, which remains in plugin settings. Legacy model concurrency settings still work without changing their limits or rewriting the configuration. On Windows, file inspection can still follow links to the network. Use synthetic data in an isolated environment; for other work, use a standard preset outside the plugin’s approval scope. See [current issues (Chinese)](<docs/issues.md>).
 
 This version rebuilds the approval core. Persistent task authorization no longer expires at technical turn boundaries. Investigation shares a default 180-second overall deadline, with at most an initial attempt and one retry. Plugin-side review-data redaction, per-request raw-text send confirmation, sensitive-name file blacklists, separate tool-round limits, uniform per-tool deadlines, and cumulative-error cooldown are removed. The H1–H3 mandatory checks remain active.
 
@@ -29,13 +29,32 @@ Audit, notices, and records remain separate outputs with their own sensitive-con
 
 ## Installation
 
-The public source is the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>); the command below installs its currently published commit. The branch can advance; record the installed revision or archive checksum. For the published same-number commit `483e0cb`, use its [user reference](<https://github.com/MC5Spear/dsh-approve-for-me/blob/483e0cb43aaebdc95816f823c6121abd96bc4336/docs/user-reference.en.md>) and [known issues](<https://github.com/MC5Spear/dsh-approve-for-me/blob/483e0cb43aaebdc95816f823c6121abd96bc4336/docs/issues.md>). Do not assume a matching tag or Release attachment exists.
+The public source is the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>). Both the Web interface and the command line install from this branch. The branch can advance; record the installed revision or archive checksum. If you keep an older build, refer to the documentation at the installed commit. Do not assume a matching tag or Release attachment exists.
 
 Before installing or updating:
 
 1. If already installed, save `mode=off` and switch the default and active-session permission presets to a standard preset such as `workspace-write`.
 2. Wait for tasks to finish or stop them safely. Back up user configuration and needed records. The restart interrupts running work; restart service deployments from a management terminal outside the service process tree.
-3. Confirm the target profile, Git, and pnpm. Check pnpm with `corepack pnpm --version`. The example uses profile `web`.
+3. Make sure the machine running DSH can reach GitHub and the dependency registry, and has Git and pnpm available. Check pnpm with `corepack pnpm --version`.
+
+<a id="install-web"></a>
+### Install in DSH Web
+
+Follow the steps below for a first installation. To update a third-party plugin, DSH Web requires uninstalling the old version and then installing the new one. Follow [disabling and removal](<docs/user-reference.en.md#uninstall>) to back up and keep your configuration and records. Skip manual cleanup, uninstall the old version, then follow the steps below.
+
+1. Open **Plugins** in the sidebar and click **Add plugin**, or choose **Install a third-party plugin** from the adjacent menu.
+2. Paste the full address below into **Package name or address**, then click **Install**.
+
+   ```text
+   github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha
+   ```
+
+3. When installation finishes, click **Enable now** if it appears. If DSH prompts you to reload or restart, wait for running tasks to finish or stop them safely before following the prompt.
+4. Open `dsh-approve-for-me` under **Plugins** → **Installed** and check the version and settings as described below. Enabling the plugin does not require switching sessions to the Auto approval preset. Keep a standard permission preset selected for these checks.
+
+### Install from the command line
+
+The example uses profile `web`. Replace `web` if the instance uses a different profile.
 
 ```powershell
 dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha

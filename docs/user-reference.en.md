@@ -2,7 +2,7 @@
 
 [中文](<user-reference.md>) · [English home](<../README.en.md>)
 
-This reference describes `0.2.2-alpha.3+dsh.0.2.1-rc` at this commit. **This build is for alpha testing and has not passed stable acceptance.** Record the full revision or archive checksum for installation, reproduction, and rollback; older builds with the same package version do not contain these changes. Before enabling the plugin, read the [usage limits](<#known-issues>) and [current issues (Chinese)](<issues.md>). See the [changelog](<../CHANGELOG.en.md>) for version changes.
+This reference describes `0.2.2-alpha.4+dsh.0.2.1-rc` at this commit. **This build is for alpha testing and has not passed stable acceptance.** Record the full revision or archive checksum for installation, reproduction, and rollback. Before enabling the plugin, read the [usage limits](<#known-issues>) and [current issues (Chinese)](<issues.md>). See the [changelog](<../CHANGELOG.en.md>) for version changes.
 
 | Task | Entry |
 | --- | --- |
@@ -37,7 +37,7 @@ Before adopting an allow, the plugin checks the authorization sources it relied 
 
 | Component | Current requirement |
 | --- | --- |
-| Plugin | `0.2.2-alpha.3+dsh.0.2.1-rc` |
+| Plugin | `0.2.2-alpha.4+dsh.0.2.1-rc` |
 | Host | Declared range: DSH `0.2.1-rc.1` through `0.2.1-rc.5`. Web loading was checked on all five; real approval evidence is limited to rc.5 samples |
 | Node.js | Plugin declaration: `>=20`; host dependency requirements also apply |
 | Installer | pnpm; check with `corepack pnpm --version` |
@@ -49,7 +49,7 @@ Before adopting an allow, the plugin checks the authorization sources it relied 
 
 ### 1.2 Install from GitHub
 
-The public source is the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>); the command below installs its currently published commit. Branches advance, and equal full version numbers do not guarantee equal files. Record the installed revision or archive checksum and read that revision's instructions and issues, rather than applying these changes to an older same-number package. Do not assume a matching tag or Release attachment exists.
+The public source is the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>). Follow the [Web installation steps on the home page](<../README.en.md#install-web>) or use the command below. Branches advance, and equal full version numbers do not guarantee equal files. Record the installed revision or archive checksum and read that revision's instructions and issues, rather than applying these changes to an older same-number package. Do not assume a matching tag or Release attachment exists.
 
 **Restarting interrupts tasks.** Before updating, save `mode=off`, switch the default and active sessions to standard permission presets, wait for tasks to finish or stop safely, and back up configuration and needed records. Restart a service from a management terminal outside its process tree.
 
@@ -96,7 +96,7 @@ An earlier public alpha directly depended on `koffi` and could encounter `ERR_PN
 
 ### 1.4 Restart and first checks
 
-1. Restart the host safely and reload the page.
+1. After installing in the Web interface, reload or restart if DSH prompts you. After a command-line install, restart the host safely and reload the page.
 2. Open Plugins → Installed → this package; check the full version and settings form.
 3. Find `auto-approve`, but keep a standard preset initially. The host menu may display only “自动审批”; plugin settings support both languages. This is not the host's experimental Auto review (`auto`).
 4. Confirm ordinary sessions work first. Try approvals with synthetic data only if the environment meets the isolation conditions above. Check the final approval, actual model, record, and tool result separately. An allow is not execution success.
@@ -167,7 +167,7 @@ Administrators manage fields without controls through the target profile's user 
 <a id="models"></a>
 ### 4.2 Select a reviewer
 
-Save a global default in settings. The session input's reviewer control saves a choice for that session automatically; clearing restores inheritance. Visibility depends on eligibility for later takeover, so the control may appear before any message or pending request. Its presence does not mean an action was approved. Selection follows **session choice → acting-model mapping → global default**. An unavailable upper choice goes directly to the global default, not another mapping. An empty global default makes an independent call to the acting assistant's model; a configured but unavailable global default is a failure, not a reason to choose an arbitrary model.
+Save a global default in settings, where reviewer selection also explains what data is used. The conversation composer does not repeat that explanation. The session reviewer control saves a choice for that session automatically; clearing restores inheritance. Visibility depends on eligibility for later takeover, so the control may appear before any message or pending request. Its presence does not mean an action was approved. Selection follows **session choice → acting-model mapping → global default**. An unavailable upper choice goes directly to the global default, not another mapping. An empty global default makes an independent call to the acting assistant's model; a configured but unavailable global default is a failure, not a reason to choose an arbitrary model.
 
 The session control shows the currently resolved reviewer and fallback reason, such as a model known not to support investigation tools. A catalog entry does not establish availability. To identify the recipient for a particular approval, first check whether a model call was made, then check the model recorded for that call. A rule denial, startup fault, or timeout may occur without sending review data; a resolved route does not prove a transfer.
 

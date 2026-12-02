@@ -3077,24 +3077,9 @@ window.__ModuleLoader__.load({
 				portal: true,
 				anchor: seat,
 			});
-			const composerCore = sessionWarns.length === 0
+			return sessionWarns.length === 0
 				? menu
 				: jsxRuntime.jsxs("div", { className: "dsafm_seatwrap", children: [menu, ...sessionWarns] });
-			// requirements §6.2/§6.4：模型选择附近常驻「审查会使用哪些资料」标题与正文，
-			// 作为使用前提醒，不逐次确认。
-			return jsxRuntime.jsxs("div", {
-				className: "dsafm_seatwrap",
-				children: [
-					composerCore,
-					jsxRuntime.jsxs("div", {
-						className: "dsafm_datause",
-						children: [
-							jsxRuntime.jsx("div", { className: "dsafm_datause_title", children: t("datause.title") }),
-							jsxRuntime.jsx("div", { className: "dsafm_datause_body", children: t("datause.body") }),
-						],
-					}),
-				],
-			});
 		}
 
 

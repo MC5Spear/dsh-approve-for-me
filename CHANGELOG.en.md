@@ -6,6 +6,11 @@ Read [known issues and verification gaps (Chinese)](<docs/issues.md>) at the exa
 
 This file explains version changes, their impact, and upgrade actions. See the [user reference](<docs/user-reference.en.md>) for installation and current usage. Historical entries describe their own versions only.
 
+## 0.2.2-alpha.4+dsh.0.2.1-rc — alpha testing
+
+- The conversation composer no longer shows the “What information is used for review” panel. The explanation remains next to reviewer selection in plugin settings. This does not change the data sent for review or the upgrade confirmation process.
+- The home page now includes [DSH Web installation steps](<README.en.md#install-web>). After updating, check the full version in the plugin details. This build still has [known issues (Chinese)](<docs/issues.md>) and has not passed stable acceptance.
+
 ## 0.2.2-alpha.3+dsh.0.2.1-rc — alpha testing; stable acceptance not passed
 
 This maintenance update is for alpha testing, not unattended production work. It shares a package version with the previously published `155b32c`; use the full revision or archive checksum to identify the build. See [current issues (Chinese)](<docs/issues.md>) for remaining limitations.

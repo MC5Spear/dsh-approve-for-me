@@ -1,6 +1,6 @@
 # dsh-approve-for-me 需求
 
-本文规定无人值守超长任务应得到的审批结果、用户可以作出的选择、插件应显示的原文以及验收条件。`0.2.2-alpha.3+dsh.0.2.1-rc` 已更换审批核心，仍有未实现或未经验证的要求。[设计](<design.md>)记录实现方案，[当前问题清单](<issues.md>)记录对应版本的问题与验证缺口，二者不覆盖本文。现有版本的操作说明见[中文用户参考](<user-reference.md>)和[英文用户参考](<user-reference.en.md>)。
+本文规定无人值守超长任务应得到的审批结果、用户可以作出的选择、插件应显示的原文以及验收条件。本维护线已更换审批核心，仍有未实现或未经验证的要求。[设计](<design.md>)记录实现方案，[当前问题清单](<issues.md>)记录对应版本的问题与验证缺口，二者不覆盖本文。现有版本的操作说明见[中文用户参考](<user-reference.md>)和[英文用户参考](<user-reference.en.md>)。
 
 OpenAI Codex 固定提交 [`065e18b04021008e2e7d504db8dc50275f589f73`](<https://github.com/openai/codex/tree/065e18b04021008e2e7d504db8dc50275f589f73>) 的独立审查、按需调查、受控权限及上下文复用作为行为参考，归属见[来源通知](<../NOTICE>)。上游工具、默认数值和可选功能不自动成为本项目要求；本项目继续采用下文明确保留的专项危险拦截、风险策略和 DSH 产品功能。
 
@@ -108,7 +108,7 @@ alpha 与稳定分别判断。目标 alpha 分支为 `adapt/dsh-0.2.1-alpha`，�
 
 #### 3.2.1 发给审查模型的资料
 
-判断所需的命令、相关对话和文件内容发送给选定审查模型服务。移除送审前自动文本改写、脱敏失败扣留、逐次原文发送确认和原文专用传输凭证。启用说明与模型选择附近显示 6.4 的“审查会使用哪些资料”提醒，作为使用前的数据处理说明，不增加逐次确认或新的审批拦截。
+判断所需的命令、相关对话和文件内容发送给选定审查模型服务。移除送审前自动文本改写、脱敏失败扣留、逐次原文发送确认和原文专用传输凭证。启用前的数据处理说明放在插件设置的启用与选模处及项目首页，不在会话输入区常驻，不增加逐次确认或新的审批拦截。
 
 实际接收方按 5.1 的会话选择、父模型映射和全局默认解析，显示实际路由及来源。正常解析回退与内部重试分别处理：完成路由绑定后，内部重试不另换供应商。审查数据发送不扩大宿主读取权限，也不等于批准待审业务动作向其他目的地外发资料；后者仍按 3.3。
 
@@ -329,7 +329,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 会话具备接管条件才显示控件。插件按启用状态、迁移接受、当前会话类型和实际适用的预设判定，不能拿部署默认值冒充当前事实。具备接管条件不表示某一具体申请已经得到批准。权限变化及时更新；取得会话 id 后即可设置，不要求先发消息，无 id 时不显示。按 5.1 显示实际模型、推理强度和来源，目标不可用时说明回退，清除后恢复继承，保存失败保留旧值。
 
-全局默认空时，仅在实际落到默认层才显示跟随执行模型；有有效映射则显示映射。审查调用始终独立于执行会话。模型选择附近显示“审查会使用哪些资料”。
+全局默认空时，仅在实际落到默认层才显示跟随执行模型；有有效映射则显示映射。审查调用始终独立于执行会话。会话输入区不显示“审查会使用哪些资料”或替代占位。
 
 ### 6.3 审批卡片
 
@@ -359,7 +359,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 审查时限 | 审查时限 | Review time limit |
 | 审查时限常驻说明 | 从准备材料到最后核对共用这段时间。0 表示立即超时。 | This time covers the review from preparing materials through final checks. A value of 0 times out immediately. |
 | 审查时限详细说明 | 排队通常单独计时。开启「排队计入审查时限」后，排队也占用这段时间。重试不会重新计时。 | Queueing is timed separately by default. If you turn on “Count queue time toward review,” time in the queue also counts toward this limit. A retry does not reset the timer. |
-| 启用说明和模型选择附近，选择前可见的提醒标题 | 审查会使用哪些资料 | What information is used for review |
+| 插件设置的启用与选模处，选择前可见的说明标题 | 审查会使用哪些资料 | What information is used for review |
 | 同一提醒正文 | 自动审批会将判断所需的命令、相关对话和文件内容发送给所选的审查模型服务。这些资料可能包含项目中的私人信息、密码或密钥。启用前，请确认所选模型服务适合处理这些资料。 | Automatic approval sends the commands, relevant conversations, and file contents needed for its decision to the selected review model service. This information may include private project information, passwords, or keys. Before enabling automatic approval, make sure the selected model service is suitable for handling this information. |
 | 自动审查后的处置设置 | 自动审查未允许时 | When automatic review does not approve |
 | 默认拒绝选项 | 直接拒绝 | Reject |
@@ -419,7 +419,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 确认暂不能读取但原因未知 | 暂时不能读取本地文件来审查。原因未确认，请联系 DSH 管理员排查。 | Local files can’t be read for review right now. The cause is unclear; ask your DSH administrator to investigate. |
 | 上述故障提示下说明审批影响 | 目前不能用本地文件取证。如果其他证据足以核实本次操作，审查仍可继续；确实缺少必要证据时，不会自动允许。 | Local file checks are unavailable. Review can continue if other evidence establishes the facts needed for this action. If necessary evidence is still missing, the action will not be approved automatically. |
 
-两语的 `{剩余秒数}` / `{remainingSeconds}` 取同一阶段的真实剩余时间。资料提醒在启用说明和模型选择附近显示；正常审批不逐次弹出。
+两语的 `{剩余秒数}` / `{remainingSeconds}` 取同一阶段的真实剩余时间。资料说明在插件设置和项目首页，不在日常会话输入区显示，也不在每次审批时弹出。
 
 总表中用“／”分隔的文字是不同的按钮或状态，不显示分隔符。每个字段都有名称、常驻短句和展开说明；一组原文中的 `<br>` 分隔三个位置，不上屏。首屏的审查时限与人工备用按上面总表逐字使用；不可编辑的部署字段不在设置页补造控件。
 
