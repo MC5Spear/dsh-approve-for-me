@@ -283,6 +283,18 @@ test('concurrency.models：完整路由分列、旧版合写路由拆分、重�
   );
   assert.equal(checkConfigWrite({ concurrency: { models: [{ model: 'zai / glm-5.4', max: 0 }] } }).ok, true);
   assert.equal(checkConfigWrite({ concurrency: { models: [{ model: 'm', max: 1 }] } }).ok, false);
+  // 显式坏类型的 provider 不当作缺席：两入口都按原校验拒绝，不被改写成合法路由。
+  // 这些形状不经宿主 schema 直接进入读取归一／写入口，核对插件自身不依赖 schema 先行拦截。
+  for (const provider of [123, null, {}, true]) {
+    const bad = { concurrency: { models: [{ provider, model: 'zai/glm-5.4', max: 1 }] } };
+    assert.throws(() => normalizeConfig(bad), /concurrency\.models\[0\]\.provider 必须是非空字符串/u, String(provider));
+    assert.equal(checkConfigWrite(bad).ok, false, String(provider));
+  }
+  // 空串与空白串仍视为缺席（宿主 schema 的默认值是空串），照常拆分。
+  assert.deepEqual(
+    normalizeConfig(Config({ concurrency: { models: [{ provider: '', model: 'zai/glm-5.4', max: 1 }, { provider: '   ', model: 'p/m', max: 2 }] } })).concurrency.models,
+    [row('zai', 'glm-5.4', 1), row('p', 'm', 2)],
+  );
   assert.throws(() => normalizeConfig(Config({ concurrency: { models: [row('p', 'm', 1), row(' p ', 'm', 2)] } })), /重复/u);
   assert.throws(() => normalizeConfig(Config({ concurrency: { models: [row('p', 'm', -1)] } })), /max/u);
   assert.throws(() => normalizeConfig(Config({ concurrency: { models: [row('', 'm', 1)] } })), /provider/u);

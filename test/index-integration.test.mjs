@@ -382,23 +382,40 @@ test('ISS-632 入口接线：旧版合写模型并发行（model="供应商/模�
   }
 });
 
-test('ISS-632 入口接线：配置无效不接管时在 stderr 留下可定位原因', async () => {
-  const home = tempHome();
-  const env = makeCtx(home, { liveSessions: ['s1'] });
+test('ISS-632 入口接线：配置无效不接管时在 stderr 留下可定位原因；夹带用户文本的错误不复制到终端', async () => {
   const original = process.stderr.write;
   let captured = '';
   process.stderr.write = (chunk, ...rest) => {
     captured += String(chunk);
     return original.call(process.stderr, chunk, ...rest);
   };
+  const homes = [];
   try {
-    apply(env.ctx, { enabled: true, concurrency: { models: [{ model: 'glm-5.3', max: 1 }] } }, { host: { ok: true }, home });
-    assert.equal(coreOf(env.ctx).state, 'unavailable');
-    assert.match(captured, /approve-for-me: 配置无效，不接管审批：.*concurrency\.models\[0\]\.provider/u);
+    // 旧版合写行拆不出 provider：终端给出可信的字段路径。
+    const legacy = makeCtx(tempHome(), { liveSessions: ['s1'] });
+    homes.push(legacy.home);
+    apply(legacy.ctx, { enabled: true, concurrency: { models: [{ model: 'glm-5.3', max: 1 }] } }, { host: { ok: true }, home: legacy.home });
+    assert.equal(coreOf(legacy.ctx).state, 'unavailable');
+    assert.match(captured, /approve-for-me: 配置无效，不接管审批：concurrency\.models\[0\]\.provider 缺失或无效/u);
+    await legacy.dispose();
+    // 夹带用户文本的错误（重复工具名含换行与伪造前缀）：终端只写一行固定提示、不出现原文；
+    // 宿主 logger 仍收到完整原因。
+    const mark = 'SECRET-MARK\napprove-for-me: forged line';
+    const injected = makeCtx(tempHome(), { liveSessions: ['s1'] });
+    homes.push(injected.home);
+    captured = '';
+    apply(injected.ctx, { enabled: true, tools: [mark, mark] }, { host: { ok: true }, home: injected.home });
+    assert.equal(coreOf(injected.ctx).state, 'unavailable');
+    const lines = captured.replace(/\n$/u, '').split('\n');
+    assert.equal(lines.length, 1, '终端只写一行，换行不能伪造第二条提示');
+    assert.equal(lines[0], 'approve-for-me: 配置无效，不接管审批：存在无效字段；完整原因见宿主日志中的 approve-for-me 配置告警');
+    assert.equal(captured.includes('SECRET-MARK'), false, '不复制用户文本');
+    assert.equal(captured.includes('forged'), false, '不复制用户文本');
+    assert.ok(injected.audits.some((line) => line.includes('SECRET-MARK')), '宿主 logger 仍收到完整原因');
+    await injected.dispose();
   } finally {
     process.stderr.write = original;
-    await env.dispose();
-    rmSync(home, { recursive: true, force: true });
+    for (const home of homes) rmSync(home, { recursive: true, force: true });
   }
 });
 
