@@ -43,8 +43,21 @@ export const getStateResultSchema = z.object({
   layer: z.string(),
   preset: z.string().nullable(),
   active: z.boolean(),
-  /** 实际不接管的原因：迁移待接受或生效配置整体无效时，控件不能声称下一次会调用模型。 */
-  blockedBy: z.enum(['migration-pending', 'config-blocked']).nullable(),
+  /**
+   * 实际不接管的原因（design §10.3）：会话自身的接管资格先于全局原因。`migration-pending` 与
+   * `config-blocked` 是全局原因，客户端在原座位说明并给出设置入口；其余六种是会话可接管性原因，
+   * 客户端只隐藏控件。null 表示没有原因（可接管，或服务端取不到委派事实交客户端推导）。
+   */
+  blockedBy: z.enum([
+    'migration-pending',
+    'config-blocked',
+    'mode-off',
+    'preset-unknown',
+    'preset-not-listed',
+    'root-not-takeover',
+    'subagents-skip',
+    'subagents-unknown',
+  ]).nullable(),
   /** 记录视图开关与采集档（design §8.5）；只做插件自有呈现。 */
   trace: z.object({ capture: z.string(), ownView: z.boolean(), turnSummary: z.boolean(), legacyRow: z.boolean() }),
   /** 配置读取降级原因；正常读取时不出现。 */
@@ -652,7 +665,7 @@ export const TYPERT = {
           },
         ],
         types: [
-          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionModel: string | null; sessionEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "migration-pending" | "config-blocked" | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string }' },
+          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionModel: string | null; sessionEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "migration-pending" | "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string }' },
           { name: 'ModelIssue', declaration: 'export interface ModelIssue { scope: string; ruleProvider: string | null; ruleModel: string; configured: string; reason: string; effectiveLayer: string; effectiveModel: string }' },
           { name: 'SetSessionModelResult', declaration: 'export interface SetSessionModelResult { ok: boolean; error?: string; backupFile?: string }' },
           { name: 'ModelEfforts', declaration: 'export interface ModelEfforts { efforts: { id: string }[]; defaultEffort: string }' },

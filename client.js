@@ -811,7 +811,7 @@ window.__ModuleLoader__.load({
 			// 事实出现，共同风险句两分支同时适用时不重复。
 			"risk.takeover.current": "命令接管当前开启。",
 			"risk.takeover.migrationPending": "升级设置尚未接受，申请仍由 DSH 审批。",
-			"risk.takeover.configBlocked": "拒绝规则清单无效，当前只保留内置危险规则，其余申请由 DSH 审批。",
+			"risk.takeover.configBlocked": "插件配置无效，当前不接管审批，申请由 DSH 审批。",
 			"risk.takeover.expanded": "本次保存将开启或扩大命令接管范围。",
 			"risk.takeover.risk": "接管范围越大，由插件自动审查的命令越多。",
 			"risk.capture.current": "全文采集当前开启。",
@@ -828,11 +828,11 @@ window.__ModuleLoader__.load({
 			"view.stillAnswerable": "仍可在这张审批卡片上决定。",
 			"datause.title": "审查会使用哪些资料",
 			"datause.body": "自动审批会将判断所需的命令、相关对话和文件内容发送给所选的审查模型服务。这些资料可能包含项目中的私人信息、密码或密钥。启用前，请确认所选模型服务适合处理这些资料。",
-			// 迁移／升级说明（requirements §6.4.3「copy-session」第 523–527 行，ISS-609）：标题、提示、
-			// 逐项清单四行、保留／无等效两句、效果句、接受按钮与提交状态均逐字取需求原文；退役的
-			// 最小事实标签（数据发送范围变化／需要接受／接受／接受中／接受失败）不再使用。
-			"migration.title": "升级后的资料和用量设置",
-			"migration.prompt": "请核对下面的变化，再决定是否让新版处理审批。确认前，新版不会发送审查资料，申请由 DSH 的审批流程处理。",
+			// 迁移／升级说明（requirements §6.4.3「会话选模、安装与迁移」表）：标题、提示、逐项清单四行、
+			// 保留／无等效两句、效果句、接受按钮与提交状态均逐字取需求原文；退役的最小事实标签
+			// （数据发送范围变化／需要接受／接受／接受中／接受失败）不再使用。
+			"migration.title": "升级后有哪些变化",
+			"migration.prompt": "请先看清哪些设置会改变，再决定是否使用新版自动审批。确认前，插件不会发送审查资料，申请由 DSH 审批。",
 			"migration.missingCount": "还有 {count} 项需要决定。",
 			"migration.noneRequired": "没有需要逐项决定的旧设置。",
 			"migration.sessionMaterialChange": "自动审查以 DSH 收到申请时的任务资料和已生效的授权为依据。后来发送的消息不会改变这次申请；DSH 处理消息后，其中的限制适用于之后提出的相关申请。",
@@ -856,13 +856,11 @@ window.__ModuleLoader__.load({
 			"migration.choiceKept": "此项保留原设置。",
 			"migration.choiceNoEquivalent": "此项没有等效设置。",
 			"migration.choiceSource.config": "部署配置",
-			// 升级后效果（§6.4.3 第 525 行）：按服务端效果码选句，不以资料发送同意取代费用决定。
+			// 升级后效果（§6.4.3「已证实的不同影响」与「确认不再适用的旧限制」两行）：按服务端效果码各取一句，
+			// 不以资料发送同意取代费用决定。操作参数、本地文件、发送确认与自定义遮蔽四项的效果句需求尚未定稿，
+			// 定稿前不设字典键、不渲染「升级后」行。
 			"migration.effect.review-material-unmasked": "审查所需原文将发给所选模型，不再由插件先遮蔽。",
-			"migration.effect.review-action-unmasked": "审查所需原文将发给所选模型，不再由插件先遮蔽。",
 			"migration.effect.review-history-unmasked": "审查可读取与任务有关的较早会话资料。",
-			"migration.effect.review-files-unmasked": "审查所需原文将发给所选模型，不再由插件先遮蔽。",
-			"migration.effect.send-confirmation-removed": "审查所需原文将发给所选模型，不再由插件先遮蔽。",
-			"migration.effect.custom-masking-removed": "审查所需原文将发给所选模型，不再由插件先遮蔽。",
 			"migration.effect.history-switch-removed": "审查可读取与任务有关的较早会话资料。",
 			"migration.effect.tool-results-readable": "审查可使用工具结果正文。",
 			"migration.effect.extra-directories-removed": "读取范围由 DSH 授予的权限决定。",
@@ -1620,7 +1618,7 @@ window.__ModuleLoader__.load({
 			// 四类风险双分支（design B 风险表）——英文档与中档案同键齐备。
 			"risk.takeover.current": "Command takeover is currently on.",
 			"risk.takeover.migrationPending": "The upgrade settings have not been accepted, so DSH still handles approvals.",
-			"risk.takeover.configBlocked": "The deny-rule list is invalid. Only the built-in danger rules are enforced; DSH handles other requests.",
+			"risk.takeover.configBlocked": "The plugin configuration is invalid. The plugin does not handle approvals; DSH does.",
 			"risk.takeover.expanded": "Saving will enable or widen command takeover.",
 			"risk.takeover.risk": "The wider the takeover scope, the more commands are auto-reviewed by the plugin.",
 			"risk.capture.current": "Full capture is currently on.",
@@ -1630,10 +1628,11 @@ window.__ModuleLoader__.load({
 			"view.stillAnswerable": "You can still decide on this approval card.",
 			"datause.title": "What information is used for review",
 			"datause.body": "Automatic approval sends the commands, relevant conversations, and file contents needed for its decision to the selected review model service. This information may include private project information, passwords, or keys. Before enabling automatic approval, make sure the selected model service is suitable for handling this information.",
-			// Migration / upgrade copy (requirements §6.4.3 “copy-session” lines 523–527, ISS-609): every
-			// line transcribes the English originals; the retired minimal fact labels are no longer used.
-			"migration.title": "Data and usage settings after upgrade",
-			"migration.prompt": "Review the changes below before letting the new version handle approvals. Until you accept, the new plugin will not send review material. DSH will handle the requests through its own approval process.",
+			// Migration / upgrade copy (requirements §6.4.3, "Session model choice, installation and
+			// migration"): every line transcribes the English originals; the retired minimal fact labels
+			// are no longer used.
+			"migration.title": "What changes after the upgrade",
+			"migration.prompt": "Review the changes before enabling automatic approval in the new version. Until you accept, the plugin will not send review material. DSH will handle approvals.",
 			"migration.missingCount": "Changes still to review: {count}.",
 			"migration.noneRequired": "No previous settings need an individual decision.",
 			"migration.sessionMaterialChange": "Automatic review uses the task information and authorization in effect when DSH receives the request. Messages sent later do not change that request. Once DSH processes a message, any restrictions it contains apply to relevant requests made afterward.",
@@ -1651,11 +1650,7 @@ window.__ModuleLoader__.load({
 			"migration.choiceNoEquivalent": "There is no equivalent setting.",
 			"migration.choiceSource.config": "Deployment configuration",
 			"migration.effect.review-material-unmasked": "The original text needed for review will be sent to the selected model without masking by the plugin.",
-			"migration.effect.review-action-unmasked": "The original text needed for review will be sent to the selected model without masking by the plugin.",
 			"migration.effect.review-history-unmasked": "Review may read earlier session material relevant to the task.",
-			"migration.effect.review-files-unmasked": "The original text needed for review will be sent to the selected model without masking by the plugin.",
-			"migration.effect.send-confirmation-removed": "The original text needed for review will be sent to the selected model without masking by the plugin.",
-			"migration.effect.custom-masking-removed": "The original text needed for review will be sent to the selected model without masking by the plugin.",
 			"migration.effect.history-switch-removed": "Review may read earlier session material relevant to the task.",
 			"migration.effect.tool-results-readable": "Review may use the text of tool results.",
 			"migration.effect.extra-directories-removed": "DSH permissions determine what can be read.",
@@ -2967,11 +2962,12 @@ window.__ModuleLoader__.load({
 				noteComposerGate({ gate: "state-null", sessionId });
 				return null;
 			}
-			// 显隐以服务端 `blockedBy` 为准（design §10.3）：只有迁移待接受与配置阻断两种全局原因
-			// 在原座位说明原因并给出设置入口；会话自身的可接管性原因只隐藏控件，不把全局提示
-			// 套到与它无关的会话。旧宿主没有 `blockedBy` 时沿用后面的客户端推导。
+			// 显隐先看服务端 `blockedBy`，再看会话自身的接管资格（design §10.3）：服务端给出非空原因时
+			// 以它为准——迁移待接受与配置阻断两种全局原因在原座位说明原因并给出设置入口，会话可接管性
+			// 原因只隐藏控件，不把全局提示套到与它无关的会话。`blockedBy` 为 null 或字段缺席（旧宿主，
+			// 或服务端取不到委派事实）时，仍按客户端掌握的预设、委派根与子代理覆盖推导；任一环节判定
+			// 不接管就隐藏控件与提醒，不宣称自动审查。
 			const serverBlockedBy = typeof state.blockedBy === "string" && state.blockedBy.length > 0 ? state.blockedBy : null;
-			const serverBlockedKnown = state.blockedBy === null || typeof state.blockedBy === "string";
 			const blockedReasonKey = serverBlockedBy === "migration-pending"
 				? "composer.migrationPending"
 				: serverBlockedBy === "config-blocked"
@@ -2985,13 +2981,14 @@ window.__ModuleLoader__.load({
 			// 接管条件（requirements §6.4.3「实际独立调用」行）：控件按该会话是否具备接管条件显示。
 			// 已开始的会话预设未知（`preset=null` 只按 `trigger.unknown` 的部署默认折算，不冒充实际预设）、
 			// 委派子代理未被 `trigger.subagents` 覆盖或委派链根会话不在接管名单（根判定未确认同样）时，
-			// 都不显示控件、不宣称自动审查。服务端给出 `blockedBy` 时以它为准，不再重复推导。
-			// 旧宿主无 `preset` 字段（undefined）按可知处理，与 `active` 缺席同一容错口径。
+			// 都不显示控件、不宣称自动审查。旧宿主无 `preset` 字段（undefined）按可知处理，与 `active`
+			// 缺席同一容错口径。
 			const started = state.found === true;
 			const origin = typeof props.sessionOriginOf === "function" ? props.sessionOriginOf(sessionId) : { origin: null };
 			const subagent = origin.origin === "subagent";
 			const coverage = subagent && typeof props.subagentCoverageOf === "function" ? props.subagentCoverageOf() : "review";
-			const takeoverBlock = serverBlockedKnown
+			// 服务端非空原因优先；为 null 时才继续客户端推导，两条路径任一判定不接管都隐藏。
+			const takeoverBlock = serverBlockedBy !== null
 				? serverBlockedBy
 				: started && state.preset === null
 					? "preset-unknown"
@@ -3525,19 +3522,16 @@ window.__ModuleLoader__.load({
 
 	/**
 	 * 升级后效果码→需求原句键（requirements §6.4.3）：已定稿的效果码各取自己的原句，不共用；
-	 * `preserved` 由「此项保留原设置。」承接，不产生「升级后」行。需求未给出效果句的效果码
-	 * 返回 null——客户端省略「升级后」行，不自造同义句。
+	 * `preserved` 由「此项保留原设置。」承接，不产生「升级后」行。需求尚未定稿效果句的效果码
+	 * （操作参数、本地文件、发送确认与自定义遮蔽四项）返回 undefined——客户端省略「升级后」行，
+	 * 只列原设置、原值、来源与保留句，不自造同义句，也不借用资料发送那一句。
 	 * @param {string} effect - 服务端效果码。
-	 * @returns {string | null} 字典键。
+	 * @returns {string | undefined} 字典键；没有已定稿原句时为 undefined。
 	 */
 	const migrationEffectKeyOf = (effect) => {
 		switch (effect) {
 			case "review-material-unmasked":
-			case "review-action-unmasked":
 			case "review-history-unmasked":
-			case "review-files-unmasked":
-			case "send-confirmation-removed":
-			case "custom-masking-removed":
 			case "history-switch-removed":
 			case "tool-results-readable":
 			case "extra-directories-removed":
@@ -3552,7 +3546,7 @@ window.__ModuleLoader__.load({
 			case "deny-patterns-removed":
 				return `migration.effect.${effect}`;
 			default:
-				return null;
+				return undefined;
 		}
 	};
 
@@ -8416,7 +8410,7 @@ window.__ModuleLoader__.load({
 					const valueText = migrationValueTextOf(choice.value, choice.unit, t);
 					const sourceText = choice.source === "config" ? t("migration.choiceSource.config") : typeof choice.source === "string" ? choice.source : "";
 					const effectKey = migrationEffectKeyOf(choice.effect);
-					const effectText = effectKey === null ? "" : fillLiteral(t(effectKey), "{field}", field);
+					const effectText = typeof effectKey === "string" ? fillLiteral(t(effectKey), "{field}", field) : "";
 					const retainedText = choice.incompatible === true
 						? t("migration.choiceNoEquivalent")
 						: effectText.length > 0

@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { TYPERT } from '../typert.host.js';
+import { ApproveForMeService } from '../lib/bridge.js';
 import { Config, normalizeConfig, validateEffectiveConfig } from '../lib/config.js';
 import {
   traceRow,
@@ -243,4 +244,82 @@ test('ISS-549：调查摘要在两语详情里按状态、错误码、截断、�
   for (const required of ['invest.truncated', 'invest.incomplete', 'invest.hasMore', 'invest.skipped', 'invest.range', 'invest.skip.filesSkippedLarge', 'invest.skip.depthCuts', 'invest.range.nextOffset', 'invest.range.seqRange', 'invest.status.ok', 'invest.status.empty']) {
     assert.ok(zhKeys.has(required), `字典缺少 ${required}`);
   }
+});
+
+/** 会话控件不接管原因的闭集（design §10.3）：两种全局原因在前，六种会话可接管性原因在后。 */
+const BLOCKED_BY = Object.freeze([
+  'migration-pending', 'config-blocked',
+  'mode-off', 'preset-unknown', 'preset-not-listed', 'root-not-takeover', 'subagents-skip', 'subagents-unknown',
+]);
+
+test('getState.blockedBy 闭集：八种原因与 null 都过 typert 结果 schema 与类型声明，退役值仍被拒绝', () => {
+  const schema = schemaOf('GetStateResult');
+  for (const reason of [...BLOCKED_BY, null]) {
+    assert.equal(schema.parse(getStateResult({ blockedBy: reason })).blockedBy, reason, `blockedBy=${reason} 应通过 GetStateResult schema`);
+  }
+  assert.throws(() => schema.parse(getStateResult({ blockedBy: 'config-rule-only' })), '退役的 config-rule-only 不在闭集');
+  // 网关按类型声明序列化、客户端按声明取用：zod 枚举与手写声明必须同步。
+  const declaration = TYPERT.model.services.flatMap((service) => service.types ?? []).find((type) => type.name === 'GetStateResult')?.declaration ?? '';
+  assert.ok(declaration.length > 0, '清单应有 GetStateResult 类型声明');
+  for (const reason of BLOCKED_BY) assert.ok(declaration.includes(`"${reason}"`), `GetStateResult 类型声明应登记 ${reason}`);
+  // 客户端只把两种全局原因渲染成提醒句键；会话可接管性原因只隐藏控件。
+  const composer = sectionOf('function ComposerModelSelect', 'const seatDescription');
+  for (const key of ['composer.migrationPending', 'risk.takeover.configBlocked']) assert.ok(composer.includes(key), `会话控件应消费全局原因句键 ${key}`);
+});
+
+test('getState.blockedBy 按当前会话折算：会话自身的接管资格先于全局原因；委派链不可读时不下结论', async () => {
+  // 主会话 root 与委派子代理 sub（parentSession=root、delegationDepth=1）；会话对象自带 header。
+  const mainHeader = { id: 'root' };
+  const subHeader = { id: 'sub', parentSession: 'root', delegationDepth: 1 };
+  const ctxOf = ({ headers = {}, current = {}, defaultPreset = 'auto-approve' } = {}) => ({
+    sessions: {
+      get: (id) => (headers[id] === undefined ? undefined : { id: headers[id].id, header: headers[id] }),
+      list: () => Object.values(headers).map((header) => ({ id: header.id, header })),
+    },
+    reflect: { provide() {} },
+    get: () => undefined,
+    permissionPresets: { current: (session) => current[session?.id], defaultPreset, presets: {}, names: ['auto-approve', 'workspace-write'] },
+  });
+  const configOf = (overrides) => ({ read: () => ({ ok: true, cfg: normalizeConfig(Config(overrides)) }) });
+  const stateOf = async (ctx, overrides, core = {}) =>
+    schemaOf('GetStateResult').parse(await new ApproveForMeService(ctx, { core: { state: 'accepting', runtime: null, ...core }, config: configOf(overrides) }).getState('sub'));
+  const listed = { trigger: { presets: ['auto-approve'] } };
+  const both = (current, extra = {}) => ctxOf({ headers: { root: mainHeader, sub: subHeader }, current, ...extra });
+  const pending = { migration: { pending: true } };
+
+  // 资格成立（子代理预设在名单内、覆盖开启、根在名单内）时才套全局原因：迁移待接受 → migration-pending，不显示为已接管。
+  let state = await stateOf(both({ root: 'auto-approve', sub: 'auto-approve' }), listed, pending);
+  assert.equal(state.blockedBy, 'migration-pending', '有接管资格的会话才收到升级待接受原因');
+  assert.equal(state.active, false);
+  // 同一会话无全局原因：null，显示为已接管。
+  state = await stateOf(both({ root: 'auto-approve', sub: 'auto-approve' }), listed);
+  assert.equal(state.blockedBy, null);
+  assert.equal(state.active, true);
+  // mode-off 先于预设折算：关闭模式不被套上升级提醒。
+  state = await stateOf(both({ root: 'auto-approve', sub: 'auto-approve' }), { ...listed, mode: 'off' }, pending);
+  assert.equal(state.blockedBy, 'mode-off');
+  assert.equal(state.preset, 'auto-approve', 'mode=off 时预设照常上报');
+  // 已开始但预设读不到（连默认预设也读不到；null 不会触发参数默认值）：preset-unknown；
+  // trigger.unknown=review 把 active 折为 true 也不改判。
+  state = await stateOf(both({}, { defaultPreset: null }), { trigger: { presets: ['auto-approve'], unknown: 'review' } }, pending);
+  assert.equal(state.preset, null);
+  assert.equal(state.blockedBy, 'preset-unknown', '不以部署默认冒充实际预设，也不被套上升级提醒');
+  // 预设已给出但不在名单内：preset-not-listed，优先于迁移待接受。
+  state = await stateOf(both({ root: 'auto-approve', sub: 'workspace-write' }), listed, pending);
+  assert.equal(state.blockedBy, 'preset-not-listed');
+  // 子代理覆盖不是 review：subagents-skip（与根预设无关）。
+  state = await stateOf(both({ root: 'auto-approve', sub: 'auto-approve' }), { trigger: { presets: ['auto-approve'], subagents: 'skip' } }, pending);
+  assert.equal(state.blockedBy, 'subagents-skip');
+  // 覆盖开启但委派链根已切出名单：root-not-takeover，优先于迁移待接受。
+  state = await stateOf(both({ root: 'workspace-write', sub: 'auto-approve' }), { trigger: { presets: ['auto-approve'], subagents: 'review' } }, pending);
+  assert.equal(state.blockedBy, 'root-not-takeover');
+  // 委派链不可读（父会话头取不到）：服务端不下结论，仍是全局原因，由客户端按它掌握的委派事实继续推导。
+  state = await stateOf(ctxOf({ headers: { sub: subHeader }, current: { sub: 'auto-approve' } }), { trigger: { presets: ['auto-approve'], subagents: 'review' } }, pending);
+  assert.equal(state.blockedBy, 'migration-pending', '链不可读时不冒充 root-not-takeover，也不隐藏全局原因');
+  // 没有会话头（旧宿主、会话已结束）：不做委派判定。
+  state = await stateOf(ctxOf({ current: { sub: 'auto-approve' } }), { trigger: { presets: ['auto-approve'], subagents: 'skip' } }, pending);
+  assert.equal(state.blockedBy, 'migration-pending');
+  // 主会话不受子代理覆盖设置影响：仍是全局原因。
+  const mainState = schemaOf('GetStateResult').parse(await new ApproveForMeService(both({ root: 'auto-approve' }), { core: { state: 'accepting', runtime: null, ...pending }, config: configOf({ trigger: { presets: ['auto-approve'], subagents: 'skip' } }) }).getState('root'));
+  assert.equal(mainState.blockedBy, 'migration-pending', '主会话不看 trigger.subagents');
 });
