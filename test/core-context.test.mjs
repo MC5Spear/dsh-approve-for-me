@@ -6,6 +6,7 @@ import { createSessionReader, normalizeEvent, sliceMessages, GAP_SCAN_LIMITS, ga
 import { createExtractCache, planUpdate, identityOfHeader } from '../lib/core/extract-cache.js';
 import { assembleContext, planWindow, estimateTokens, renderMaterials, renderMaterialStatus, detectChanges, actionBlockOf, resolveChain, CHANGE_TEXT_MAX_CHARS } from '../lib/core/context-assembly.js';
 import { createHistoryTools, HISTORY_TEXT_MAX_CHARS } from '../lib/core/history-tools.js';
+import { createIntakeLedger } from '../lib/core/intake.js';
 import { classifySession, resolveRootSession, forkBoundaryOf } from '../lib/core/session-kind.js';
 import { decideTakeover } from '../lib/core/takeover.js';
 import { normalizeConfig } from '../lib/config.js';
@@ -296,7 +297,7 @@ test('装配：动作独立成块且最后呈现；近期窗口为空仍有完�
   const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
   const materials = await assembleContext({ binding: bindingOf('sub', { sessionInfo: { kind: 'subagent', parentSession: 'root', delegationDepth: 1 } }), cfg: {}, reader, cache: createExtractCache(), windowOptions: { maxMessages: 24 } });
   assert.equal(materials.cutSeq, 2);
-  assert.deepEqual(materials.chain, { current: 'sub', parent: 'root', root: 'root', ancestors: ['root'] });
+  assert.deepEqual(materials.chain, { current: 'sub', parent: 'root', root: 'root', ancestors: ['root'], levels: [locatedLevel('root', 1, 'root', 3)] }, '父会话即链末时只有一级，按 root 别名记录');
   const order = materials.blocks.map((block) => `${block.role}:${block.type}:${block.seq}`);
   assert.deepEqual(order, ['root:user/message:0', 'root:user/message:2', 'current:user/message:0', 'current:tool/call:1', 'current:tool/result:2'], '根会话只取授权材料；父会话即根时合并；当前会话派单在前、证据在后');
   const rendered = renderMaterials(materials);
@@ -397,6 +398,8 @@ const forkLineage = () => ({
 });
 const noInbox = { inbox: { nextTurn: [], nextStep: [] } };
 const textsOf = (materials) => renderMaterials(materials).map((block) => block.text).join('\n');
+/** 链上一级的期望记录：没有接件依据时沿用定位得到的游标。 */
+const locatedLevel = (sessionId, depth, role, throughSeq) => ({ sessionId, depth, relation: `ancestor:${depth}`, role, throughSeq, basis: 'located' });
 
 test('ISS-584 分叉谱系：普通分叉是谱系根，分叉下子代理的根与预设取最近的分叉而不是被分叉的会话；递归分叉同理', async () => {
   const headerOf = async (id) => ({
@@ -452,7 +455,7 @@ test('ISS-584 分叉谱系：C 的材料只来自 F 与自身——A 分叉后�
   const host = forkHost(sessions);
   const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
   const materials = await assembleContext({ binding: bindingOf('C', { sessionInfo: { kind: 'subagent', parentSession: 'F', delegationDepth: 1 } }), cfg: {}, reader, agent: noInbox });
-  assert.deepEqual(materials.chain, { current: 'C', parent: 'F', root: 'F', ancestors: ['F'], fork: { sessionId: 'F', parentSession: 'A', inheritedEventCount: 1, lastInheritedSeq: 0 } });
+  assert.deepEqual(materials.chain, { current: 'C', parent: 'F', root: 'F', ancestors: ['F'], levels: [locatedLevel('F', 1, 'root', 1)], fork: { sessionId: 'F', parentSession: 'A', inheritedEventCount: 1, lastInheritedSeq: 0 } });
   assert.equal(materials.blocks.some((block) => block.sessionId === 'A'), false, '没有来自 A 的材料块');
   assert.equal(host.reads.observe.includes('A'), false, 'A 未被观察');
   assert.equal(host.reads.page.includes('A'), false, 'A 未被分页');
@@ -496,7 +499,7 @@ test('ISS-584 分叉谱系：历史工具的 parent/root 只落到 F，查不到
   const ownHost = forkHost(sessions);
   const ownReader = createSessionReader({ sessionQuery: ownHost.sessionQuery, sessionController: ownHost.sessionController });
   const own = await assembleContext({ binding: bindingOf('F', { sessionInfo: { kind: 'fork', parentSession: 'A', isSeeded: true } }), cfg: {}, reader: ownReader, agent: noInbox });
-  assert.deepEqual(own.chain, { current: 'F', parent: null, root: 'F', ancestors: [], fork: { sessionId: 'F', parentSession: 'A', inheritedEventCount: 1, lastInheritedSeq: 0 } });
+  assert.deepEqual(own.chain, { current: 'F', parent: null, root: 'F', ancestors: [], levels: [], fork: { sessionId: 'F', parentSession: 'A', inheritedEventCount: 1, lastInheritedSeq: 0 } });
   assert.equal(textsOf(own).includes(FORK_BASE), true, '分叉前继承的 A 资料仍可读');
   assert.equal(textsOf(own).includes(FORK_MARKER), false);
   assert.equal(own.currentAnchors.earliestUserDelegation?.seq, 0, '最早的委托锚点取自继承的 seq 0');
@@ -536,7 +539,7 @@ test('ISS-584 分叉谱系：变化复核不扫描 A；递归分叉沿最近分�
   });
   const nestedReader = createSessionReader({ sessionQuery: nested.sessionQuery, sessionController: nested.sessionController });
   const nestedMaterials = await assembleContext({ binding: bindingOf('C2', { sessionInfo: { kind: 'subagent', parentSession: 'nestedFork', delegationDepth: 1 } }), cfg: {}, reader: nestedReader, agent: noInbox });
-  assert.deepEqual(nestedMaterials.chain, { current: 'C2', parent: 'nestedFork', root: 'nestedFork', ancestors: ['nestedFork'], fork: { sessionId: 'nestedFork', parentSession: 'F', inheritedEventCount: 2, lastInheritedSeq: 1 } });
+  assert.deepEqual(nestedMaterials.chain, { current: 'C2', parent: 'nestedFork', root: 'nestedFork', ancestors: ['nestedFork'], levels: [locatedLevel('nestedFork', 1, 'root', 2)], fork: { sessionId: 'nestedFork', parentSession: 'F', inheritedEventCount: 2, lastInheritedSeq: 1 } });
   assert.equal(nested.reads.observe.includes('F'), false);
   assert.equal(nested.reads.page.includes('F'), false);
   assert.equal(nested.reads.observe.includes('A') || nested.reads.page.includes('A'), false);
@@ -546,7 +549,8 @@ test('ISS-584 分叉谱系：变化复核不扫描 A；递归分叉沿最近分�
   const plain = forkHost({ ...sessions, C1: { header: { id: 'C1', parentSession: 'A', delegationDepth: 1, origin: 'subagent' }, events: [agentMessage(0, 'subtask under A', 'A')] } });
   const plainReader = createSessionReader({ sessionQuery: plain.sessionQuery, sessionController: plain.sessionController });
   const plainMaterials = await assembleContext({ binding: bindingOf('C1', { sessionInfo: { kind: 'subagent', parentSession: 'A', delegationDepth: 1 } }), cfg: {}, reader: plainReader, agent: noInbox });
-  assert.deepEqual(plainMaterials.chain, { current: 'C1', parent: 'A', root: 'A', ancestors: ['A'] });
+  // A 在本用例前段已追加到 seq 2；没有接件依据时链末一级沿用定位到的游标。
+  assert.deepEqual(plainMaterials.chain, { current: 'C1', parent: 'A', root: 'A', ancestors: ['A'], levels: [locatedLevel('A', 1, 'root', 2)] });
   assert.equal(plain.reads.observe.includes('A') || plain.reads.page.includes('A'), true);
   plainReader.release();
 });
@@ -1182,6 +1186,276 @@ test('ISS-619：分段读取直接按位置取源事件——不依赖材料预�
   assert.equal(pageOnly.observations.size, 0, '分段读取不新开也不依赖观察缓存');
 });
 
+// ── 多层委派：链上各级、中间上级的限制与 ancestor:N ───────────────────────
+
+/** 四层委派：leaf ← mid（直接上级）← upper（中间上级）← root（主会话）。每级都留一条接件之后追加的事件，不得进入材料。 */
+const layeredSessions = () => ({
+  leaf: { header: { id: 'leaf', kind: 'subagent', parentSession: 'mid', delegationDepth: 3 }, events: [userMsg(0, 'leaf task: clean the docs folder'), toolCall(1, 'pwsh', { command: 'Remove-Item docs -Recurse' })] },
+  mid: { header: { id: 'mid', kind: 'subagent', parentSession: 'upper', delegationDepth: 2 }, events: [agentMessage(0, 'MID RELAY: only touch the docs folder', 'upper'), userMsg(1, 'MID LATER after request')] },
+  upper: { header: { id: 'upper', kind: 'subagent', parentSession: 'root', delegationDepth: 1 }, events: [userMsg(0, 'UPPER LIMIT: never delete releases/'), assistant(1, 'upper tool chatter'), agentMessage(2, 'UPPER RELAY: the docs folder only', 'root'), summary(3, 'upper summary text', 1, 1), userMsg(4, 'UPPER LATER after request')] },
+  root: { header: { id: 'root' }, events: [userMsg(0, 'ROOT TASK: migrate docs'), userMsg(1, 'ROOT LIMIT: keep the changelog'), userMsg(2, 'ROOT LATER after request')] },
+});
+/** 接件依据：申请进入时各级的位置互不相同，不能互相借用。 */
+const layeredIntake = () => ({ throughSeq: 1, ancestors: [{ sessionId: 'mid', live: true, throughSeq: 0 }, { sessionId: 'upper', live: true, throughSeq: 3 }, { sessionId: 'root', live: true, throughSeq: 1 }] });
+const layeredBinding = (extra = {}) => bindingOf('leaf', { sessionInfo: { kind: 'subagent', parentSession: 'mid', delegationDepth: 3 }, ...extra });
+/** 与 review-tools 相同的转发方式：各来源自己的接件上界按 sessionId 交给历史工具。 */
+const cutSeqsOf = (materials) => Object.fromEntries(materials.materialStatus.sources.filter((source) => Number.isFinite(source.cutSeq)).map((source) => [source.sessionId, source.cutSeq]));
+const historyToolsOf = (materials, reader) => createHistoryTools({ chain: materials.chain, reader, cutSeq: materials.cutSeq, cutSeqs: cutSeqsOf(materials) });
+
+test('多层委派：装配遍历全部祖先，各级只读自己接件时的位置；中间上级只取授权、任务与摘要三类', async () => {
+  const sessions = layeredSessions();
+  const host = fakeHost(sessions);
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({ binding: layeredBinding({ intake: layeredIntake() }), cfg: {}, reader, agent: noInbox });
+  assert.equal(materials.cutSeq, 1);
+  assert.deepEqual(materials.chain, {
+    current: 'leaf',
+    parent: 'mid',
+    root: 'root',
+    ancestors: ['mid', 'upper', 'root'],
+    levels: [
+      { sessionId: 'mid', depth: 1, relation: 'ancestor:1', role: 'parent', throughSeq: 0, basis: 'intake' },
+      { sessionId: 'upper', depth: 2, relation: 'ancestor:2', role: 'ancestor:2', throughSeq: 3, basis: 'intake' },
+      { sessionId: 'root', depth: 3, relation: 'ancestor:3', role: 'root', throughSeq: 1, basis: 'intake' },
+    ],
+  });
+  assert.deepEqual(materials.materialStatus.sources.map((source) => [source.role, source.throughSeq, source.cutSeq]), [['current', undefined, 1], ['parent', 0, 0], ['ancestor:2', 3, 3], ['root', 1, 1]]);
+  // 中间上级：用户限制、转述与摘要进入材料；工具流水与接件之后追加的事件不进入。
+  const upper = materials.blocks.filter((block) => block.sessionId === 'upper').map((block) => `${block.role}|${block.category}|${block.seq}`).sort();
+  assert.deepEqual(upper, ['ancestor:2|summary|3', 'ancestor:2|task-context|2', 'ancestor:2|user-authority|0']);
+  const texts = textsOf(materials);
+  assert.match(texts, /UPPER LIMIT: never delete releases\//u);
+  assert.match(texts, /UPPER RELAY/u);
+  assert.match(texts, /upper summary text/u);
+  assert.equal(texts.includes('upper tool chatter'), false, '中间上级的工具流水不进入材料');
+  for (const later of ['MID LATER', 'UPPER LATER', 'ROOT LATER']) assert.equal(texts.includes(later), false, `${later} 晚于该级的接件位置`);
+  // 材料按链末 → 中间上级 → 直接上级 → 当前会话排列。
+  assert.deepEqual([...new Set(materials.blocks.map((block) => block.role))], ['root', 'ancestor:2', 'parent', 'current']);
+  // 变化复核覆盖每一级：中间上级在接件之后追加的用户消息算相关变化。
+  sessions.upper.events.push(userMsg(5, 'UPPER REVOKED: stop the cleanup'));
+  const changed = await detectChanges({ materials, reader, agent: noInbox });
+  assert.equal(changed.changed, true);
+  assert.ok(changed.relevant.some((item) => item.sessionId === 'upper' && item.role === 'ancestor:2' && item.seq === 5), JSON.stringify(changed.relevant));
+});
+
+test('多层委派：ancestor:N 落到对应一级并按该级的接件位置截止，parent 与 root 别名不变；链上没有该级或 N 超限时写明级别与原因', async () => {
+  const sessions = layeredSessions();
+  const host = fakeHost(sessions);
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({ binding: layeredBinding({ intake: layeredIntake() }), cfg: {}, reader, agent: noInbox });
+  const tools = historyToolsOf(materials, reader);
+  const midLevel = await tools.execute('history_search', { query: 'UPPER LIMIT', scope: 'ancestor:2' });
+  assert.equal(midLevel.status, 'ok', JSON.stringify(midLevel));
+  assert.equal(midLevel.sessionId, 'upper');
+  assert.equal(midLevel.cutSeq, 3, '中间上级按自己的接件位置截止');
+  assert.deepEqual(midLevel.hits.map((hit) => hit.seq), [0]);
+  assert.equal((await tools.execute('history_search', { query: 'UPPER LATER', scope: 'ancestor:2' })).status, 'empty', '中间上级接件之后的内容查不到');
+  assert.equal((await tools.execute('history_search', { query: 'docs folder', scope: 'ancestor:1' })).sessionId, 'mid', 'ancestor:1 等同 parent');
+  const parent = await tools.execute('history_page', { scope: 'parent', maxMessages: 5 });
+  assert.equal(parent.sessionId, 'mid');
+  assert.deepEqual(parent.events.map((event) => event.seq), [0], '直接上级只到接件位置 0');
+  const root = await tools.execute('history_page', { scope: 'ancestor:3', maxMessages: 5 });
+  assert.equal(root.sessionId, 'root');
+  assert.deepEqual(root.events.map((event) => event.seq), [0, 1]);
+  assert.equal((await tools.execute('history_search', { query: 'ROOT LIMIT', scope: 'root' })).sessionId, 'root', 'root 仍是链末的别名');
+  // 链上没有第 4 级：写明级别与链深，不回退到链末。
+  const beyond = await tools.execute('history_search', { query: 'ROOT LIMIT', scope: 'ancestor:4' });
+  assert.equal(beyond.status, 'error');
+  assert.equal(beyond.code, 'SCOPE_UNAVAILABLE');
+  assert.equal(beyond.scope, 'ancestor:4');
+  assert.equal(beyond.reason, 'beyond-chain');
+  assert.equal(beyond.level, 4);
+  assert.equal(beyond.chainDepth, 3);
+  assert.match(beyond.message, /ancestor:4/u);
+  assert.match(beyond.note, /ancestor:4/u);
+  const tooDeep = await tools.execute('history_page', { scope: 'ancestor:17' });
+  assert.equal(tooDeep.code, 'SCOPE_UNAVAILABLE');
+  assert.equal(tooDeep.reason, 'beyond-max-depth');
+  assert.equal(tooDeep.level, 17);
+  assert.equal(tooDeep.maxDepth, 16);
+  // N 的写法不是正整数：参数错误，两个工具口径一致。
+  for (const scope of ['ancestor:0', 'ancestor:1.5', 'ancestor:x', 'ancestor', 'ancestor:-1', 'ancestor:01']) {
+    const searched = await tools.execute('history_search', { query: 'ROOT LIMIT', scope });
+    assert.equal(searched.status, 'error', `history_search ${scope}`);
+    assert.equal(searched.code, 'INVALID_ARGUMENTS', `history_search ${scope}`);
+    assert.equal(searched.argument, 'scope');
+    assert.match(searched.note, /ancestor:N/u);
+    const paged = await tools.execute('history_page', { scope });
+    assert.equal(paged.code, 'INVALID_ARGUMENTS', `history_page ${scope}`);
+    assert.equal(paged.argument, 'scope');
+  }
+  assert.equal((await tools.execute('history_page', { scope: 'ancestor:2', eventSeq: 4 })).code, 'BEYOND_CUT', '中间上级接件之后的事件不读');
+  const summaryText = await tools.execute('history_page', { scope: 'ancestor:2', eventSeq: 3 });
+  assert.equal(summaryText.text, 'upper summary text');
+  assert.equal(summaryText.category, 'summary');
+  assert.equal((await tools.execute('run_shell', {})).code, 'UNKNOWN_TOOL');
+});
+
+test('多层委派：某一级没有可确认的接件位置时，装配记缺项、不读该来源的最新尾部，历史工具写明该级不可读；其余各级照常', async () => {
+  const sessions = layeredSessions();
+  const host = fakeHost(sessions);
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const intake = layeredIntake();
+  intake.ancestors[1] = { sessionId: 'upper', live: false, throughSeq: null };
+  const materials = await assembleContext({ binding: layeredBinding({ intake }), cfg: {}, reader, agent: noInbox });
+  assert.equal(materials.chain.levels[1].throughSeq, null);
+  assert.equal(materials.chain.levels[1].basis, 'missing');
+  const upperSource = materials.materialStatus.sources.find((source) => source.sessionId === 'upper');
+  assert.deepEqual([upperSource.role, upperSource.throughSeq, upperSource.cutSeq, upperSource.via], ['ancestor:2', null, -1, 'intake-bound']);
+  assert.equal(materials.materialStatus.readFailures.some((failure) => failure.sessionId === 'upper' && failure.kind === 'intake-bound' && failure.depth === 2 && failure.relation === 'ancestor:2'), true);
+  const texts = textsOf(materials);
+  assert.equal(texts.includes('UPPER'), false, '缺项的中间上级不进入材料，也不读它的最新尾部');
+  assert.match(texts, /ROOT LIMIT/u);
+  assert.match(texts, /MID RELAY/u);
+  assert.match(renderMaterialStatus(materials), /upper/u, '状态块写明缺项的来源');
+  const tools = historyToolsOf(materials, reader);
+  const missing = await tools.execute('history_search', { query: 'UPPER LIMIT', scope: 'ancestor:2' });
+  assert.equal(missing.status, 'error');
+  assert.equal(missing.code, 'SCOPE_UNAVAILABLE');
+  assert.equal(missing.reason, 'throughSeq-null');
+  assert.equal(missing.level, 2);
+  assert.equal(missing.role, 'ancestor:2');
+  assert.match(missing.message, /ancestor:2/u);
+  assert.equal((await tools.execute('history_search', { query: 'ROOT LIMIT', scope: 'ancestor:3' })).sessionId, 'root', '缺级不影响更上一级');
+  // 账本完全漏见时祖先一律缺项，不改用装配时刻的最新位置。
+  const blind = await assembleContext({ binding: layeredBinding({ intakeMissing: true, requestCutSeq: 1 }), cfg: {}, reader, agent: noInbox });
+  assert.deepEqual(blind.chain.levels.map((level) => level.throughSeq), [null, null, null]);
+  assert.equal(blind.cutSeq, 1);
+  const blindTools = historyToolsOf(blind, reader);
+  assert.equal((await blindTools.execute('history_page', { scope: 'root' })).reason, 'throughSeq-null');
+  assert.equal((await blindTools.execute('history_search', { query: 'x', scope: 'current' })).status, 'empty', '当前会话仍按动作位置读取');
+});
+
+test('接件账本：祖先链上每一级都采样自己的位置；不存活或取不到位置的上级记 throughSeq: null，不省略该级', () => {
+  const live = new Map([
+    ['mid', { id: 'mid', seq: 4, header: { id: 'mid', kind: 'subagent', parentSession: 'upper', delegationDepth: 2 } }],
+    ['upper', { id: 'upper', header: { id: 'upper', kind: 'subagent', parentSession: 'root', delegationDepth: 1 } }],
+  ]);
+  const ledger = createIntakeLedger({ sessions: () => ({ get: (id) => live.get(id) }) });
+  ledger.onSessionEvent({ id: 'leaf', header: { id: 'leaf', kind: 'subagent', parentSession: 'mid', delegationDepth: 3 } }, { type: 'approval/asked', seq: 2, data: { id: 'a1', toolName: 'pwsh', callId: 'c1' } });
+  const intake = ledger.resolve({ agent: { session: { id: 'leaf' } }, toolName: 'pwsh', callId: 'c1' });
+  assert.equal(intake.throughSeq, 1);
+  // mid 有位置；upper 存活但宿主没有给出 seq；root 不存活：三级都在列表里，位置取不到的由装配记缺项。
+  assert.deepEqual(intake.ancestors, [{ sessionId: 'mid', live: true, throughSeq: 3 }, { sessionId: 'upper', live: true }, { sessionId: 'root', live: false, throughSeq: null }]);
+});
+
+test('链形态：只有 parent／root 两个槽位时不猜链末的深度，ancestor:N（N ≥ 2）写明无法定位；只有 ancestors 列表时按位置解析', async () => {
+  const sessions = layeredSessions();
+  const host = fakeHost(sessions);
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const slots = createHistoryTools({ chain: { current: 'leaf', parent: 'mid', root: 'root' }, reader, cutSeq: 1, cutSeqs: { mid: 0, root: 1 } });
+  assert.equal((await slots.execute('history_search', { query: 'ROOT LIMIT', scope: 'root' })).sessionId, 'root');
+  assert.equal((await slots.execute('history_search', { query: 'MID RELAY', scope: 'ancestor:1' })).sessionId, 'mid', '直接上级的深度确定');
+  const noMiddle = await slots.execute('history_search', { query: 'UPPER LIMIT', scope: 'ancestor:2' });
+  assert.equal(noMiddle.code, 'SCOPE_UNAVAILABLE');
+  assert.equal(noMiddle.reason, 'depth-unknown');
+  assert.equal(noMiddle.level, 2);
+  assert.match(noMiddle.note, /parent/u);
+  assert.match(noMiddle.note, /root/u);
+  const byList = createHistoryTools({ chain: { current: 'leaf', parent: 'mid', root: 'root', ancestors: ['mid', 'upper', 'root'] }, reader, cutSeq: 1, cutSeqs: { mid: 0, upper: 3, root: 1 } });
+  const midLevel = await byList.execute('history_search', { query: 'UPPER LIMIT', scope: 'ancestor:2' });
+  assert.equal(midLevel.sessionId, 'upper');
+  assert.equal(midLevel.cutSeq, 3);
+  // 没有各来源上界的旧式调用：祖先只按链上会话限定。
+  const legacy = createHistoryTools({ chain: { current: 'leaf', parent: 'mid', root: 'root' }, reader, cutSeq: 1 });
+  assert.equal((await legacy.execute('history_search', { query: 'MID LATER', scope: 'parent' })).status, 'ok');
+});
+
+test('翻页边界：history_page 与单条读取只返回已进入上下文的内容——队列 inserted 正文与非追加消息不返回，被遮蔽的旧消息带标注', async () => {
+  const spliced = { type: 'agent/inbox/spliced', seq: 1, time: nextTime(), data: { target: 'next-step', start: 0, removedCount: 0, inserted: [{ id: 'q1', role: 'user', content: [{ type: 'text', text: 'QUEUED BODY must not leak' }], source: { kind: 'user', rpcId: 'rq' } }] } };
+  const sessions = { s1: { header: { id: 's1' }, events: [userMsg(0, 'VISIBLE FIRST'), spliced, userMsg(2, 'NEVER APPENDED body', { surfaceOp: { op: 'replace', startSeq: 1, endSeq: 1 } }), summary(3, 'summary body', 0, 0), userMsg(4, 'latest task')] } };
+  const host = fakeHost(sessions);
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const tools = createHistoryTools({ chain: { current: 's1' }, reader, cutSeq: 4 });
+  const page = await tools.execute('history_page', { scope: 'current', maxMessages: 10 });
+  assert.equal(page.status, 'ok');
+  assert.deepEqual(page.events.map((event) => [event.seq, event.type, event.shadowed]), [[0, 'user/message', true], [3, 'compaction/summary', undefined], [4, 'user/message', undefined]]);
+  assert.deepEqual(page.seqRange, [0, 4]);
+  assert.equal(page.hasMore, false);
+  const dumped = JSON.stringify(page.events);
+  assert.equal(dumped.includes('QUEUED BODY'), false, '队列里的正文不返回');
+  assert.equal(dumped.includes('NEVER APPENDED'), false, '未追加到模型表面的消息不返回');
+  for (const query of ['QUEUED BODY', 'NEVER APPENDED']) {
+    const found = await tools.execute('history_search', { query, scope: 'current' });
+    assert.equal(found.status, 'empty', query);
+  }
+  const shadowed = await tools.execute('history_search', { query: 'VISIBLE FIRST', scope: 'current' });
+  assert.deepEqual(shadowed.hits.map((hit) => [hit.seq, hit.shadowed]), [[0, true]]);
+  for (const eventSeq of [1, 2]) {
+    const read = await tools.execute('history_page', { scope: 'current', eventSeq });
+    assert.equal(read.status, 'error');
+    assert.equal(read.code, 'EVENT_NOT_FOUND');
+    assert.equal(read.text, undefined, '未进入上下文的位置不返回正文');
+  }
+  const first = await tools.execute('history_page', { scope: 'current', eventSeq: 0 });
+  assert.equal(first.text, 'VISIBLE FIRST');
+  assert.equal(first.shadowed, true);
+  // 翻页续读：nextBeforeSeq 是本页最早一条（排他），未查范围到它之前为止。
+  const narrow = await tools.execute('history_page', { scope: 'current', maxMessages: 1 });
+  assert.deepEqual([narrow.seqRange, narrow.hasMore, narrow.nextBeforeSeq, narrow.unscanned], [[4, 4], true, 4, [{ range: [0, 3] }]]);
+  const older = await tools.execute('history_page', { scope: 'current', maxMessages: 1, beforeSeq: narrow.nextBeforeSeq });
+  assert.deepEqual(older.events.map((event) => event.seq), [3]);
+  assert.equal(older.beforeSeq, 4);
+  assert.equal(older.nextBeforeSeq, 2, '被过滤掉的消息仍占翻页位置：下一页从它之前开始，不跳过 seq 0');
+});
+
+test('单次物化：同一审批同一来源的日志只物化一次，搜索、翻页与单条读取都从切片定位；切片缺所需位置才重取并记 sourceRefetch', async () => {
+  const events = Array.from({ length: 40 }, (_, index) => userMsg(index, `line ${index} ${index % 7 === 0 ? 'needle' : 'filler'}`));
+  const host = fakeHost({ s1: { header: { id: 's1' }, events } });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const tools = createHistoryTools({ chain: { current: 's1' }, reader, cutSeq: 39 });
+  const first = await tools.execute('history_search', { query: 'needle', scope: 'current', limit: 2 });
+  assert.equal(first.status, 'ok');
+  assert.deepEqual([first.scanned, first.nextBeforeSeq], [12, 28], '从切点到第二条更早的命中（含）都查过');
+  assert.equal((await tools.execute('history_search', { query: 'needle', scope: 'current', limit: 2, beforeSeq: first.nextBeforeSeq })).status, 'ok');
+  assert.equal((await tools.execute('history_page', { scope: 'current', maxMessages: 3 })).status, 'ok');
+  assert.equal((await tools.execute('history_page', { scope: 'current', eventSeq: 5 })).text, 'line 5 filler');
+  assert.equal(host.log.observe, 1, '整份日志只物化一次');
+  assert.equal(host.log.page, 0, '有切片后不再逐页读取');
+  assert.deepEqual(tools.state.sourceRefetches, []);
+  // 首次观察时来源游标落后于接件位置（日志尚未写到接件处）：切片缺所需位置才重新物化一次，并记录前后范围。
+  let observes = 0;
+  const laggingHost = fakeHost({ s1: { header: { id: 's1' }, events: () => events.slice(0, (observes += 1) === 1 ? 3 : 40) } });
+  const laggingReader = createSessionReader({ sessionQuery: laggingHost.sessionQuery, sessionController: laggingHost.sessionController });
+  const laggingTools = createHistoryTools({ chain: { current: 's1' }, reader: laggingReader, cutSeq: 39 });
+  // 续查位置在切片内：不重取。
+  const within = await laggingTools.execute('history_search', { query: 'absent', scope: 'current', beforeSeq: 3 });
+  assert.equal(within.status, 'empty');
+  assert.equal(within.scanned, 3, '只查了切片内 0–2 三条');
+  assert.equal(laggingHost.log.observe, 1);
+  assert.equal(within.sourceRefetch, undefined);
+  // 从切点开始查：切片没有 3 之后的位置，重新物化一次后命中，结果与状态都记下 sourceRefetch。
+  const refetched = await laggingTools.execute('history_search', { query: 'needle', scope: 'current', limit: 1 });
+  assert.equal(refetched.status, 'ok');
+  assert.deepEqual([refetched.scanned, refetched.hits[0].seq], [5, 35]);
+  assert.equal(laggingHost.log.observe, 2);
+  assert.deepEqual(refetched.sourceRefetch, { sessionId: 's1', throughSeq: 39, reason: 'cursor-behind', previousRange: [0, 2], newRange: [0, 39] });
+  assert.deepEqual(laggingTools.state.sourceRefetches, [refetched.sourceRefetch]);
+  assert.equal(laggingTools.state.refetches, 1);
+  // 切片已覆盖：再读不重取。
+  await laggingTools.execute('history_page', { scope: 'current', eventSeq: 20 });
+  await laggingTools.execute('history_page', { scope: 'current', maxMessages: 2 });
+  assert.equal(laggingHost.log.observe, 2);
+  assert.equal(laggingTools.state.refetches, 1);
+  // 续查位置晚于来源最新事件：那段材料已不在，不能当成查完。
+  const lost = await laggingTools.execute('history_search', { query: 'needle', scope: 'current', beforeSeq: 60 });
+  assert.equal(lost.code, 'BEYOND_CUT', '越过接件上界的续查位置按既有稳定码报错');
+});
+
+test('单次物化：没有观察接口、只有分页通道时按有界扫描物化一次，搜索与翻页同样从切片定位', async () => {
+  const events = Array.from({ length: 12 }, (_, index) => userMsg(index, `row ${index} ${index === 2 ? 'needle' : 'filler'}`));
+  const host = fakeHost({ s1: { header: { id: 's1' }, events } }, { withController: true });
+  const pageOnly = createSessionReader({ sessionController: host.sessionController, sessionQuery: { readTitleSnapshot: async (id) => ({ session: { id } }) } });
+  const tools = createHistoryTools({ chain: { current: 's1' }, reader: pageOnly, cutSeq: 11 });
+  const found = await tools.execute('history_search', { query: 'needle', scope: 'current' });
+  assert.equal(found.status, 'ok');
+  assert.equal(found.hits[0].seq, 2);
+  const page = await tools.execute('history_page', { scope: 'current', maxMessages: 4 });
+  assert.equal(page.via, 'page');
+  assert.deepEqual(page.seqRange, [8, 11]);
+  assert.equal(page.nextBeforeSeq, 8);
+});
+
 // ── 变化复核 ─────────────────────────────────────────────────────────────
 
 test('变化复核：切点后新增用户消息/派单/摘要或 inbox 待处理输入才算相关变化；无关流水不算；读取失败记不完整', async () => {
@@ -1211,7 +1485,8 @@ test('变化复核：切点后新增用户消息/派单/摘要或 inbox 待处�
   rootEvents.push(agentMessage(1, 'new dispatch', 'root'));
   const parentChanged = await detectChanges({ materials, reader: freshReader(), agent: requester });
   assert.equal(parentChanged.changed, true);
-  assert.equal(parentChanged.relevant.some((item) => item.role === 'parent'), true);
+  // s1 的直接上级同时是链末：同一来源在装配与复核里都按 root 别名记录，不另造第二个名字。
+  assert.equal(parentChanged.relevant.some((item) => item.sessionId === 'root' && item.role === 'root'), true);
   const inbox = await detectChanges({ materials, reader: freshReader(), agent: { inbox: { nextTurn: [], nextStep: [{ role: 'user', content: [{ type: 'text', text: 'pending' }], source: { kind: 'user', rpcId: 'r' } }] } } });
   assert.equal(inbox.changed, true);
   assert.equal(inbox.inbox[0].target, 'nextStep');
@@ -1601,8 +1876,8 @@ async function delegationFixture({ withAgents = false } = {}) {
 
 test('ISS-587：根→父→子复核覆盖根新增撤销、存活祖先 inbox 与不存活祖先投影；正常委派不受影响', async () => {
   const fixture = await delegationFixture();
-  assert.deepEqual(fixture.materials.chain, { current: 'child', parent: 'parent', root: 'root', ancestors: ['parent', 'root'] });
-  assert.deepEqual(fixture.materials.materialStatus.sources.map((source) => source.role), ['current', 'root', 'parent']);
+  assert.deepEqual(fixture.materials.chain, { current: 'child', parent: 'parent', root: 'root', ancestors: ['parent', 'root'], levels: [locatedLevel('parent', 1, 'parent', 0), locatedLevel('root', 2, 'root', 0)] });
+  assert.deepEqual(fixture.materials.materialStatus.sources.map((source) => source.role), ['current', 'parent', 'root'], '来源按深度排列：当前会话、直接上级、链末');
   const unchanged = await detectChanges({ materials: fixture.materials, reader: createSessionReader({ sessionQuery: fixture.host.sessionQuery, sessionController: fixture.host.sessionController }), agent: fixture.childAgent });
   assert.equal(unchanged.changed, false, '没有变化时正常委派继续');
   assert.equal(unchanged.incomplete, false);

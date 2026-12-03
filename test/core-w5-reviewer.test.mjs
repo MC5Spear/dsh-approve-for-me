@@ -869,9 +869,10 @@ test('ISS-549：工具轮的截断、跳过类别与范围随审查结果进入�
       textStop('{"outcome":"allow","risk_level":"low"}'),
     ],
   });
-  const events = [{ seq: 1, type: 'user/message', time: 1, surfaceOp: 'append', data: { message: { id: 'm1', role: 'user', content: [{ type: 'text', text: 'initial request' }], source: { kind: 'user', rpcId: 'r1' } } } }];
+  // 7 条用户消息，每页 5 条：首页返回 seq 3–7，还有更早的 1–2 未读。
+  const events = Array.from({ length: 7 }, (_, index) => ({ seq: index + 1, type: 'user/message', time: index + 1, surfaceOp: 'append', data: { message: { id: `m${index + 1}`, role: 'user', content: [{ type: 'text', text: `request ${index + 1}` }], source: { kind: 'user', rpcId: 'r1' } } } }));
   const historyServices = {
-    sessionQuery: { observeSession: async (id) => ({ header: { id }, events, cursor: 1 }) },
+    sessionQuery: { observeSession: async (id) => ({ header: { id }, events, cursor: 7 }) },
     sessionController: { page: async ({ beforeSeq }) => ({ records: events.filter((event) => beforeSeq === undefined || event.seq < beforeSeq).map((event) => ({ type: 'event', event })), hasMore: true }) },
   };
   const { reviewer, cfg, records } = makeReviewer({ llm, deps: { services: { ...historyServices, fs: fakeTreeFs(), localPlatform: 'linux' } } });
@@ -890,7 +891,7 @@ test('ISS-549：工具轮的截断、跳过类别与范围随审查结果进入�
   assert.deepEqual(tools[2], { name: 'list_dir', status: 'ok', truncated: true, hasMore: true, range: { offset: 0, total: 7, returned: 2, nextOffset: 2 } }, '目录列表截断带总数、已返回数与续列位置');
   assert.deepEqual(tools[3], { name: 'file_info', status: 'ok' }, '完整结果只记名称与状态');
   assert.deepEqual(tools[4], { name: 'read_file', status: 'error', code: 'FS_NOT_FOUND' }, '出错带稳定错误码');
-  assert.deepEqual(tools[5], { name: 'history_page', status: 'ok', hasMore: true, range: { scope: 'current', seqRange: [1, 1], cutSeq: 1 } }, '历史分页带序号范围、切点与还有更早内容');
+  assert.deepEqual(tools[5], { name: 'history_page', status: 'ok', hasMore: true, range: { scope: 'current', seqRange: [3, 7], cutSeq: 7 } }, '历史分页带序号范围、切点与还有更早内容');
   // 同一摘要经记录回调出口（W7）原样可见：两处口径一致。
   assert.deepEqual(records[0].investigation.tools, tools);
 });
@@ -1549,6 +1550,51 @@ test('ISS-620 审查器：整轮删除较早工具轮后，续读位置仍写入
   const text = llm.calls.at(-1).messages.map(budgetText).join('\n');
   assert.match(text, /older tool rounds/u, '确有整轮删除');
   assert.match(text, /Continuation positions from the omitted round\(s\): [^.]*nextOffset=65536/u, '被删轮次的位置写进累计说明');
+});
+
+test('ISS-620 审查器：较早的历史搜索结果被省略或整轮删除时，该批的续查位置都写进裁剪说明，模型不丢游标也不从头重查', async () => {
+  const events = Array.from({ length: 60 }, (_, index) => ({ seq: index, type: 'user/message', time: index + 1, surfaceOp: 'append', data: { message: { id: `m${index}`, role: 'user', content: [{ type: 'text', text: `needle ${index} ${'y'.repeat(100)}` }], source: { kind: 'user', rpcId: 'r1' } } } }));
+  const sessions = { s1: [events[0]], root: events };
+  const historyServices = {
+    sessionQuery: {
+      observeSession: async (id) => ({ header: { id, ...(id === 's1' ? { kind: 'subagent', parentSession: 'root', delegationDepth: 1 } : {}) }, events: sessions[id] ?? [], cursor: (sessions[id] ?? []).at(-1)?.seq ?? -1 }),
+      readTitleSnapshot: async (id) => ({ session: { id, ...(id === 's1' ? { kind: 'subagent', parentSession: 'root', delegationDepth: 1 } : {}) } }),
+    },
+    sessionController: { page: async (request) => { const id = request.address.kind === 'session' ? request.address.sessionId : request.address.childSessionId; const list = sessions[id] ?? []; const selected = list.filter((event) => event.seq <= request.throughSeq && (request.beforeSeq === undefined || event.seq < request.beforeSeq)); return { records: selected.slice(-(request.maxMessages ?? 24)).map((event) => ({ type: 'event', event })), hasMore: selected.length > (request.maxMessages ?? 24) }; } },
+  };
+  const toolCall = (id, name, args) => [
+    { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: JSON.stringify(args) },
+    { type: 'usage', usage: { inputTokens: 5, outputTokens: 1 } },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ];
+  // 第一轮搜索在链末命中 50 条（seq 10–59）被截断，续查位置 10；第二轮翻一页 6 条原始事件（seq 54–59）。
+  const llm = fakeLlm({
+    streams: [
+      toolCall('t1', 'history_search', { query: 'needle', scope: 'root', limit: 50 }),
+      toolCall('t2', 'history_page', { scope: 'root', maxMessages: 6 }),
+      textStop('{"outcome":"allow","risk_level":"low"}'),
+    ],
+  });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...historyServices, fs: fakeTreeFs(), localPlatform: 'linux' } } });
+  // 窗口装得下材料加一轮结果，装不下两轮：较早的搜索结果必须被省略，最近的翻页结果保留。
+  const route = boundWindowRoute(26000);
+  const verdict = await reviewer.review(binding({ sessionInfo: { kind: 'subagent', parentSession: 'root', delegationDepth: 1 } }), { cfg, signal: new AbortController().signal, route });
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  assert.equal(llm.calls.length, 3, '省略后仍以一次结论调用完成');
+  const sent = llm.calls.at(-1);
+  const resultOf = (id) => sent.messages.find((message) => message.role === 'tool' && message.toolCallId === id)?.content?.map((part) => part.text ?? '').join('');
+  // 较早的搜索结果不再原样发送：要么原位换成省略说明，要么整轮删除后位置进入累计裁剪说明；两种情形都带着续查位置。
+  const first = resultOf('t1');
+  assert.ok(first === undefined || /\[Trimmed\] This history_search tool result was omitted/u.test(first), `较早的搜索结果被省略：${String(first).slice(0, 200)}`);
+  assert.match(sent.messages.map(budgetText).join('\n'), /[Bb]eforeSeq=10\./u, '被省略结果的续查位置留在说明里，续查不必从头重扫');
+  assert.equal(first?.includes('needle 59') ?? false, false, '超窗的搜索结果正文不原样发送');
+  assert.match(resultOf('t2'), /"hasMore":true/u, '最近的翻页结果保留，仍可见还有更早内容');
+  assert.match(resultOf('t2'), /"nextBeforeSeq":54/u, '翻页结果的续读位置随结果一起保留');
+  for (const [index, call] of llm.calls.entries()) {
+    const total = requestTokens(call) + callOverheadTokens(call);
+    assert.ok(total <= route.plan.inputBudget, `第 ${index + 1} 次请求估算 ${total} ≤ 输入预算 ${route.plan.inputBudget}`);
+  }
+  assert.deepEqual(verdict.investigation.tools.map((entry) => entry.name), ['history_search', 'history_page'], JSON.stringify(verdict.investigation.tools));
 });
 
 test('ISS-620 审查器：裁剪后仍超出输入预算时明确本次不能完成、不发送超窗请求', async () => {

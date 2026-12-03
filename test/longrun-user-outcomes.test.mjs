@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createReviewer } from '../lib/core/reviewer.js';
 import { createSessionReader } from '../lib/core/session-read.js';
+import { createIntakeLedger } from '../lib/core/intake.js';
 import { fakeClock, harness } from './helpers/runtime-harness.mjs';
 
 const POLICY = Object.freeze({ status: 'applied', language: 'en', text: 'BUNDLED POLICY TEXT', digest: 'policy-1' });
@@ -163,6 +164,8 @@ function createWorld(specs) {
     inbox: (id) => sessionOf(id).inbox,
     events: (id) => sessionOf(id).events,
     agent: (id) => ({ session: { id, header: sessionOf(id).header }, inbox: sessionOf(id).inbox }),
+    /** 宿主存活会话对象：`seq` 是下一个事件编号（日志长度），供接件账本采样祖先位置。 */
+    live: (id) => (sessions.has(id) ? { id, seq: nextSeq(id), header: sessionOf(id).header } : undefined),
   };
 }
 
@@ -243,9 +246,10 @@ function makeReviewer({ world, llm, clock, recheckLog, liveAgents = [] }) {
 /**
  * 建立一次端到端环境：真实 gate + runtime + 真实审查器；没有 llm 时由调用方提供 review 端口。
  * `liveAgents` 列出按存活祖先处理的会话 id（经 `ctx.agents` 注册表替身暴露 inbox）。
- * @returns {{clock: object, world: object, reviewer: object|undefined, llm: object|undefined, env: object}}
+ * `withIntake` 提供接件账本：宿主 `ctx.sessions.get` 按当前日志长度报告存活会话，测试在申请前记下 asked 事件。
+ * @returns {{clock: object, world: object, reviewer: object|undefined, llm: object|undefined, env: object, ledger: object|undefined}}
  */
-function setup(t, { specs, config = {}, llm, review, recheckLog, liveAgents = [] }) {
+function setup(t, { specs, config = {}, llm, review, recheckLog, liveAgents = [], withIntake = false }) {
   const clock = fakeClock();
   const world = createWorld(specs);
   const reviewer = llm === undefined ? undefined : makeReviewer({ world, llm, clock, recheckLog, liveAgents });
@@ -256,20 +260,21 @@ function setup(t, { specs, config = {}, llm, review, recheckLog, liveAgents = []
     reviewer: { model: REVIEWER_MODEL, timeoutMs: REVIEW_TIMEOUT, ...(config.reviewer ?? {}) },
     concurrency: { max: 4, perSession: 4, queueMax: 8, queueTimeoutMs: 30000, ...(config.concurrency ?? {}) },
   };
+  const ledger = withIntake ? createIntakeLedger({ sessions: () => ({ get: (id) => world.live(id) }) }) : undefined;
   const env = harness({
     clock,
     config: mergedConfig,
     sessions: ids,
     headers: new Map(ids.map((id) => [id, world.header(id)])),
     presets: new Map(ids.map((id) => [id, 'auto-approve'])),
-    services: { sessionQuery: () => world.host, sessionController: () => world.controller },
+    services: { sessionQuery: () => world.host, sessionController: () => world.controller, ...(ledger === undefined ? {} : { intake: () => ledger }) },
     review: reviewPort,
   });
   t.after(async () => {
     await env.runtime.stop();
     env.cleanup();
   });
-  return { clock, world, reviewer, llm, env };
+  return { clock, world, reviewer, llm, env, ledger };
 }
 
 function request(env, world, sessionId, callId, { command = 'Get-ChildItem', extra = {} } = {}) {
@@ -383,15 +388,19 @@ test('需求 §3.1.1/§9.1：根委托被 2000 条根流水挤出首次材料时
       : denyJson('root delegation not found')),
   ]);
   const verdicts = [];
-  const { env, world, reviewer } = setup(t, {
+  // 多层委派在真实路径上带接件依据：申请前记下 asked 事件，祖先各用自己采样到的位置作为上界；
+  // 没有接件依据时祖先按缺项处理，历史工具不会去读它们的最新尾部。
+  const { env, world, reviewer, ledger } = setup(t, {
     specs,
     llm,
+    withIntake: true,
     review: async (binding, ctx) => {
       const verdict = await reviewer.review(binding, ctx);
       verdicts.push(verdict);
       return verdict;
     },
   });
+  ledger.onSessionEvent(world.agent('child').session, { type: 'approval/asked', seq: world.nextSeq('child'), data: { id: 'asked-1', toolName: 'pwsh', callId: 'c1' } });
   const outcome = await request(env, world, 'child', 'c1', { command: 'npm run build' });
   assert.equal(outcome, 'allowed-once', '任务和风险未变时的正常委派申请应继续');
   assert.equal(llm.calls.length, 2, '首次材料没有根委托时应经工具补取后重判');
