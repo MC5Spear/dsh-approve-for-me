@@ -75,6 +75,7 @@ export function fakeClock(start = 1_000_000) {
  * @param {object} [options.clock] - fakeClock；缺省真实时钟。
  * @param {object} [options.services] - 额外服务替身。
  * @param {string} [options.reason] - 升权 reason。
+ * @param {Function} [options.kill] - 未知残留存活探测的 `kill(pid, 0)` 替身（design §7.4）。
  */
 export function harness(options = {}) {
   const clock = options.clock;
@@ -123,6 +124,7 @@ export function harness(options = {}) {
     setTimeout: clock?.setTimeout,
     clearTimeout: clock?.clearTimeout,
     log: { warn: () => {} },
+    ...(options.kill === undefined ? {} : { kill: options.kill }),
   });
   /** 先经 pre-execute 写旁路缓存，再发起审批。 */
   const request = async (sessionId, callId, { command = 'Get-ChildItem', toolName = 'pwsh', extra = {} } = {}) => {

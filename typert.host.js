@@ -249,12 +249,55 @@ export const traceRecordsResultSchema = z.object({
   tornLastLine: z.boolean().optional(),
 });
 
+/**
+ * 审查流在请求结束后的退出状态（design §8.4、§7.4）：未确认退出与事后确认退出分开记录。
+ */
+export const streamExitSchema = z.object({
+  status: z.enum(['unconfirmed', 'exited-late']),
+  waitedMs: z.number().optional(),
+  error: z.string().optional(),
+});
+
+/**
+ * 调查残留三态（design §7.4、§8.4）：`exited-late` 已确认退出（停止阶段直接确认或再核期间确认）；
+ * `residual` 复核时仍存活；`unconfirmed` 无法核实（Windows 快照失败没有可核 PID 集合、探测报错或没有退出路径）。
+ * 追踪到期的条目 `status` 保持 `unconfirmed` 并带 `tracking: 'expired'`（已停止追踪，仍未确认退出）。
+ */
+export const investigationStopDetailSchema = z.looseObject({
+  tool: z.string().optional(),
+  reason: z.string().optional(),
+  method: z.string().optional(),
+  direct: z.string().optional(),
+  descendants: z.string().optional(),
+  waitedMs: z.number().optional(),
+  exitCode: z.number().optional(),
+  pids: z.array(z.number().int()).optional(),
+  /** 三态（design §7.4）。 */
+  status: z.enum(['residual', 'unconfirmed', 'exited-late']).optional(),
+  /** 追踪到期标记：只在时限内不能确认退出、已停止追踪的条目上出现。 */
+  tracking: z.literal('expired').optional(),
+  /** 已复核次数。 */
+  checks: z.number().int().nonnegative().optional(),
+  /** 审批位是否已归还。 */
+  slotReleased: z.boolean().optional(),
+});
+
+/** 调查停止核对的汇总（design §8.4）：`unconfirmed` 是窗口耗尽后未知的项数，`residual` 是窗口内仍占位的项数。 */
+export const investigationStopSchema = z.looseObject({
+  occurrences: z.number().optional(),
+  unconfirmed: z.number().optional(),
+  residual: z.number().optional(),
+  waitedMs: z.number().optional(),
+  details: z.array(investigationStopDetailSchema).optional(),
+  detailsOmitted: z.number().optional(),
+});
+
 /** 记录详情（design §8.6）：列表字段＋阶段、上下文、路由、用量与写出状态。 */
 export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
   /** 端口故障码（ISS-606）：与失败类别分开，供定位到具体恢复条件。 */
   failureCode: z.string().nullable().optional(),
   /** 审查流在请求结束后的退出状态（design §8.4）：未确认退出与事后确认退出分开记录。 */
-  streamExit: z.object({ status: z.enum(['unconfirmed', 'exited-late']), waitedMs: z.number().optional(), error: z.string().optional() }).nullable().optional(),
+  streamExit: streamExitSchema.nullable().optional(),
   /** 本次故障的定位事实（ISS-606）：字段、当时上限（含单位）、用量、来源与缺失项。 */
   limit: limitFactSchema.nullable().optional(),
   preset: z.string().nullable().optional(),
@@ -274,7 +317,12 @@ export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
   contextOmissions: z.unknown().optional(),
   usedSummary: z.string().nullable().optional(),
   pendingInputs: z.unknown().optional(),
-  investigation: z.unknown().optional(),
+  /**
+   * 调查摘要（design §8.4）：工具轮次与逐次调用原样透传，停止核对汇总按三态结构校验。
+   * 逐次调用的 `code` 是稳定码（如达到未知残留上限被拒的 `PROCESS_RESIDUAL_LIMIT`——工具返回码而不是调查结果），
+   * 码集随工具演进，这里不设闭集校验，避免新增稳定码时详情读取整体失败。
+   */
+  investigation: z.looseObject({ stop: investigationStopSchema.optional() }).optional(),
   estimatedInput: z.unknown().optional(),
   usage: z.unknown().optional(),
   finishReason: z.string().nullable().optional(),
@@ -622,6 +670,10 @@ export const TYPERT = {
           { name: 'TraceRecordsResult', declaration: 'export interface TraceRecordsResult { status: "ok" | "partial" | "failed"; records: TraceRecordRow[]; hasUnpersisted: boolean; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean }' },
           { name: 'TraceRecordRow', declaration: 'export interface TraceRecordRow { approvalId: string; sessionId: string | null; toolName: string | null; origin: string | null; escalation: string | null; startedAt: number | null; endedAt: number | null; queueMs: number | null; assembleMs?: number | null; reviewMs: number | null; toolMs?: number | null; humanWaitMs: number | null; finalOutcome: string | null; decisionSource: string | null; modelOutcome: string | null; actualModel: string | null; effort: string | null; risk: string | null; riskSource: string | null; authorization: string | null; authorizationSource: string | null; failureCategory: string | null; unpersisted: boolean; legacy?: boolean }' },
           { name: 'TraceRecordResult', declaration: 'export interface TraceRecordResult { status: "ok" | "partial" | "failed" | "not-found"; record: Record<string, unknown> | null; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean; missing?: ("review" | "settle")[] }' },
+          { name: 'StreamExit', declaration: 'export interface StreamExit { status: "unconfirmed" | "exited-late"; waitedMs?: number; error?: string }' },
+          { name: 'InvestigationStopDetail', declaration: 'export interface InvestigationStopDetail { tool?: string; reason?: string; method?: string; direct?: string; descendants?: string; waitedMs?: number; exitCode?: number; pids?: number[]; status?: "residual" | "unconfirmed" | "exited-late"; tracking?: "expired"; checks?: number; slotReleased?: boolean }' },
+          { name: 'InvestigationStop', declaration: 'export interface InvestigationStop { occurrences?: number; unconfirmed?: number; residual?: number; waitedMs?: number; details?: InvestigationStopDetail[]; detailsOmitted?: number }' },
+          { name: 'InvestigationResidualLimitCode', declaration: '/** design 7.4: process_list returns PROCESS_RESIDUAL_LIMIT when the unknown-residual count is at its limit; the tool call is refused before any child process starts and no approval outcome changes. */ export type InvestigationResidualLimitCode = "PROCESS_RESIDUAL_LIMIT"' },
           { name: 'MigrationState', declaration: 'export interface MigrationState { ok: boolean; reason?: string; schemaVersion?: number; acceptedSchemaVersion: number | null; hasPendingChange: boolean; pending: boolean; complete: boolean; configHealth?: { status: "ok" | "invalid"; takeover?: "active" | "blocked"; reason?: string; [key: string]: unknown } | null; dataSending: { accepted: boolean; baseline: string; acceptedVia: "state-file" | "config" | null; acceptedValue: string; source: string; acceptedAt: string | number | null; pluginVersion: string | null; requirementsBaseline: string | null; configValue: string; configState: string; stateValue: string; stateState: string }; choices: MigrationChoice[]; acceptedChoices: string[]; configAcceptedChoices: string[]; unconfirmed: string[]; requiresConfirmation: boolean; ignored: { stateFile?: string; config?: string; configChoices?: string }; evidence: { kind: string; detail: string }[]; legacyEvidencePresent: boolean; install: { status: "complete" | "incomplete" | "failed" | "unknown"; reason?: string; fileService?: { status: "available" | "unavailable" | "unknown"; code?: "FS_UNAVAILABLE" } }; statePath?: string }' },
           { name: 'MigrationChoice', declaration: 'export interface MigrationChoice { field: string; value: unknown; unit: string; source: string; effect: string; scope: "data-sending" | "item" | "preserved"; equivalent: boolean; incompatible: boolean; redacted?: boolean; confirmed: boolean; acceptedVia?: "state-file" | "config" | null }' },
           { name: 'AcceptDataSendingResult', declaration: 'export interface AcceptDataSendingResult { ok: boolean; changed: boolean; state: MigrationState; error?: string; corruptDiscarded?: boolean }' },
