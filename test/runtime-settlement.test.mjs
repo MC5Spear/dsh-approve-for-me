@@ -180,8 +180,9 @@ test('fallback=ask：模型故障转人工，人工作答生效；人工待决�
   assert.equal(card.cause, 'error');
   await runtime.idle();
   assert.equal(sent.length, 1, '卡片出现后发送人工待决通知');
-  // 需求 §6.4.6「状态」行：{action} is waiting for a manual decision.
+  // 需求 §6.4.6「状态」「处置」行：{action} is waiting for a manual decision./You can still decide on this approval card.
   assert.match(sent[0].text, /is waiting for a manual decision\./u);
+  assert.match(sent[0].text, /You can still decide on this approval card\./u, '人工待决附卡片仍可决定句');
   assert.equal(runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'allowed-once' }).status, 'answered');
   assert.equal(await outcomePromise, 'allowed-once');
   const row = (await runtime.traceRecords('s1')).records[0];
@@ -236,8 +237,9 @@ test('模型拒绝 + fallback=ask：转人工后人工拒绝按 human-deny 结�
   await runtime.idle();
   // 卡片出现时发送一次「人工待决」通知；人工直接作答后不再发送最终判定通知。
   assert.equal(sent.length, 1, '只有人工待决通知');
-  // 需求 §6.4.6「状态」行：{action} is waiting for a manual decision.
+  // 需求 §6.4.6「状态」「处置」行：{action} is waiting for a manual decision./You can still decide on this approval card.
   assert.match(sent[0].text, /is waiting for a manual decision\./u);
+  assert.match(sent[0].text, /You can still decide on this approval card\./u, '人工待决附卡片仍可决定句');
   assert.doesNotMatch(sent[0].text, /must not attempt/u);
   const row = (await runtime.traceRecords('s1')).records[0];
   assert.equal(row.decisionSource, 'human');
@@ -344,12 +346,34 @@ test('规则直拒：仍发送结构化拒绝通知并写入 review/settle 记�
   assert.equal(outcome, 'rejected');
   await runtime.idle();
   assert.equal(sent.length, 1, '规则直拒也要通知执行助手');
-  // 规则命中通知（需求 §6.4.6「规则命中」行）：说明命中的专项规则与位置，不套安全拒绝。
-  assert.match(sent[0].text, /denied directly by a rule: .*H1/u);
+  // 规则命中通知（需求 §6.4.6「规则命中」「H1/H2 文本命中」「合规重送」「H 形态」行）：说明命中的专项规则、
+  // 实际形态与位置，并给出文本命中边界与合规重送方式；不套安全拒绝。
+  assert.match(sent[0].text, /Special rule H1 stopped this action: Recursive deletion in PowerShell\. Location: command key "command"\./u);
+  assert.match(sent[0].text, /The command text matched a deletion rule\. This action did not run\./u);
+  assert.match(sent[0].text, /Choose a materially safer action\. If only unrelated explanatory text matched, remove that text before submitting a new request\./u);
+  assert.doesNotMatch(sent[0].text, /must not attempt|denied directly by a rule/u);
   const listed = await runtime.traceRecords('s1');
   assert.equal(listed.records.length, 1, '规则直拒的 review 与 settle 合并为一条记录');
   assert.equal(listed.records[0].finalOutcome, 'rejected');
   assert.equal(listed.records[0].decisionSource, 'rule');
+});
+
+test('规则直拒：超过获准档位与无法辨认动作分别按需求原句通知，不共用专项规则句', async (t) => {
+  const ceilingEnv = setup(t, { config: { allowEscalationTo: 'workspace-write' } });
+  const ceilingOutcome = await ceilingEnv.request('s1', 'c-ceiling-notice', { extra: { reason: 'escalate sandbox to danger-full-access: 写入构建产物' } });
+  assert.equal(ceilingOutcome, 'rejected', '超过获准档位直接拒绝');
+  await ceilingEnv.runtime.idle();
+  assert.equal(ceilingEnv.sent.length, 1);
+  assert.match(ceilingEnv.sent[0].text, /^\[auto-approve\] The requested permission, danger-full-access, exceeds the approval limit, workspace-write\.$/mu);
+  assert.doesNotMatch(ceilingEnv.sent[0].text, /Special rule|must not attempt/u);
+
+  const unknownEnv = setup(t, { config: { unknownSubject: 'reject' } });
+  const unknownOutcome = await unknownEnv.request('s1', 'c-unknown-notice', { extra: { reason: 'escalate sandbox to bogus-mode: 写入构建产物' } });
+  assert.equal(unknownOutcome, 'rejected', '无法辨认动作按 unknownSubject=reject 拒绝');
+  await unknownEnv.runtime.idle();
+  assert.equal(unknownEnv.sent.length, 1);
+  assert.match(unknownEnv.sent[0].text, /^\[auto-approve\] This action could not be identified: /u);
+  assert.doesNotMatch(unknownEnv.sent[0].text, /Special rule|exceeds the approval limit|must not attempt/u);
 });
 
 test('默认跳过按 sid+reason 聚合为一行，不因 auditEverySkip=false 丢失', async (t) => {

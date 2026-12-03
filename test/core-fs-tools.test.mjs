@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { createFsTools, FS_TOOL_DEFINITIONS, FS_TOOL_CODES, compileGlob, isAbsolutePath, sameDisplayPath, hitExcerpt } from '../lib/core/fs-tools.js';
 import { investigationEntryOf } from '../lib/core/reviewer.js';
 import { ACTION_ARGUMENTS_MAX_CHARS, ACTION_TOOL_CODES, ACTION_TOOL_DEFINITIONS, continuationMessage, createReviewTools, createLocalStateTools, LOCAL_STATE_TOOL_CODES, LOCAL_STATE_TOOL_DEFINITIONS, PROCESS_MAX_COMMAND_LINE_CHARS, PROCESS_MAX_OUTPUT_BYTES, PROCESS_MAX_RESULTS } from '../lib/core/review-tools.js';
+import { localizedToolMessage } from '../lib/core/review-texts.js';
 import { HISTORY_TEXT_MAX_CHARS } from '../lib/core/history-tools.js';
 import { actionBlockOf } from '../lib/core/context-assembly.js';
 import { memFs, BINARY, realFs } from './helpers/core-fs.mjs';
@@ -470,8 +471,35 @@ test('路径中间段为文件：中性类型错误，不因错误建议列目�
   const review = createReviewToolsOnLinux({ fs, binding: { cwdKnown: true, cwd: '/w', sessionId: 's1' }, language: 'zh' });
   const localized = await review.execute('read_file', { path: '/w/file.txt/x' });
   assert.equal(localized.payload.code, 'FS_PATH_TYPE_MISMATCH');
-  assert.match(localized.payload.message, /路径类型不符/u);
+  assert.match(localized.payload.message, /目标或中间路径的类型不符合读取要求。/u);
   assert.doesNotMatch(localized.payload.message, /list_dir|列目录/u);
+});
+
+test('调查错误与不可用状态逐字取需求 §6.4.6／§6.4.7 两语原文', () => {
+  const cases = [
+    ['CWD_UNKNOWN', '工作目录未知。请提供绝对路径。', 'The working directory is unknown. Provide an absolute path.'],
+    ['INVALID_PATH', '路径无效。', 'The path is invalid.'],
+    ['INVALID_PATTERN', '文件名匹配规则无效。', 'The filename pattern is invalid.'],
+    ['INVALID_QUERY', '查询无效或过长。', 'The query is invalid or too long.'],
+    ['INVALID_ARGUMENTS', '调查工具的参数无效。', 'The investigation tool arguments are invalid.'],
+    ['FS_NOT_FOUND', '找不到此路径。', 'The path was not found.'],
+    ['FS_NOT_REGULAR_FILE', '目标不是普通文件。', 'The target is not a regular file.'],
+    ['FS_NOT_DIRECTORY', '目标不是目录。', 'The target is not a directory.'],
+    ['FS_PATH_TYPE_MISMATCH', '目标或中间路径的类型不符合读取要求。', 'The target or an intermediate path component has the wrong type for this read.'],
+    ['FS_NOT_TEXT', '无法按 UTF-8 文本读取该内容。', 'This content could not be read as UTF-8 text.'],
+    ['FS_PERMISSION_DENIED', 'DSH 不允许读取此对象。', 'DSH does not permit this object to be read.'],
+    ['SCOPE_UNAVAILABLE', '本次任务没有可读取的对应会话。', 'There is no readable session for that scope in this task.'],
+    ['BEYOND_CUT', '请求的位置不在本次可读取的范围内。', 'The requested position is outside the readable range for this review.'],
+    ['UNSUPPORTED_OPERATION', '调查工具不支持这项操作。', 'The investigation tools do not support this operation.'],
+    ['UNKNOWN_TOOL', '模型请求的调查工具不可用。', 'The requested investigation tool is unavailable.'],
+    ['CANCELLED', '调查已取消。', 'The investigation was cancelled.'],
+  ];
+  for (const [code, zh, en] of cases) {
+    assert.equal(localizedToolMessage('zh', { code }).message, zh, `${code} 中文`);
+    assert.equal(localizedToolMessage('en', { code }).message, en, `${code} 英文`);
+  }
+  assert.equal(localizedToolMessage('zh', { status: 'unavailable' }).message, '目前无法调查此项。');
+  assert.equal(localizedToolMessage('en', { status: 'unavailable' }).message, 'This item cannot currently be investigated.');
 });
 
 test('不支持的工具、缺失的 ctx.fs 与异常都返回结构化错误，不抛出', async () => {
