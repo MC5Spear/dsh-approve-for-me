@@ -43,7 +43,7 @@ export const getStateResultSchema = z.object({
   layer: z.string(),
   preset: z.string().nullable(),
   active: z.boolean(),
-  /** 实际不接管的原因（ISS-636）：迁移待接受或生效配置整体无效时，控件不能声称下一次会调用模型。 */
+  /** 实际不接管的原因：迁移待接受或生效配置整体无效时，控件不能声称下一次会调用模型。 */
   blockedBy: z.enum(['migration-pending', 'config-blocked']).nullable(),
   /** 记录视图开关与采集档（design §8.5）；只做插件自有呈现。 */
   trace: z.object({ capture: z.string(), ownView: z.boolean(), turnSummary: z.boolean(), legacyRow: z.boolean() }),
@@ -439,7 +439,7 @@ export const migrationStateResultSchema = z.object({
   }),
   statePath: z.string().optional(),
   /**
-   * 配置健康（ISS-618；bridge.migrationState 附带）：生效配置整体无效时，设置页按
+   * 配置健康（bridge.migrationState 附带）：生效配置整体无效时，设置页按
    * status='invalid' 与 takeover='blocked' 显示对应说明；正常读取为 `ok`/`active`。
    * strict 网关必须声明此字段，否则会被 codec 剥掉、页面永远看不到；其余诊断字段透传保留。
    */
