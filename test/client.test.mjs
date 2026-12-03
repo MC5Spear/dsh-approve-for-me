@@ -5025,8 +5025,6 @@ const DOCK_TEXT = {
   "dock.aria.collapse": "收起{action}的全文",
   "dock.aria.reject": "拒绝{action}",
   "dock.aria.allowOnce": "仅本次允许{action}",
-  "cardstate.reviewingInvestigating": "正在核对相关资料",
-  "cardstate.waiting.reviewBudgetQueued": "等待审查期间用完了总时限。",
   "cardstate.waiting.risk": "模型指出风险：{reason}",
   "cardstate.waiting.authorization": "授权没有覆盖：{scope}",
 };
@@ -7680,11 +7678,6 @@ const REVIEW_TEXT = {
   "origin.main": "主会话",
   "origin.subagent": "委派子代理",
   "time.investigation": "调查工具：{duration}",
-  "invest.notChecked": "未查范围：{range}",
-  "invest.reason": "原因：{reason}",
-  "invest.continueFrom": "可从 {position} 继续。",
-  "invest.cannotContinue": "无法继续读取：{reason}。",
-  "source.custom": "自定义规则",
   "view.historyOff": "当前设置不读取历史记录。磁盘上的记录不会因此删除。",
   "degraded.item.entries": "执行记录",
   "degraded.item.trustedEntries": "授权材料",
@@ -7737,6 +7730,8 @@ const TRACE_DETAILS = {
     ...TRACE_ROWS[0], humanWaitMs: 400, prompt: 'PROMPT-A', output: 'OUTPUT-A', capture: 'full',
     routeLayer: 'session', attempts: 1, usage: { inputTokens: 12, outputTokens: 20 }, investigation: INVESTIGATION_A,
     rationale: '命令安全', rationaleSource: 'model', preset: 'auto-approve', schemaVersion: 1, persisted: true,
+    // toolMs 是审批内调查耗时（design §7.5），记录详情要显示成"调查工具"，不能写成业务工具执行。
+    toolMs: 300,
   }),
   apB: traceDetail({
     ...TRACE_ROWS[1], humanWaitMs: 0, routeLayer: 'session', attempts: 1, capture: 'summary',
@@ -8836,6 +8831,9 @@ test('审查视图：最终审批进主位、模型结论方向相反才并列�
   hookIndex = 0;
   const allowText = JSON.stringify(render(view.component, props));
   assert.match(allowText, /工具总耗时：5\.0 s · 业务工具执行（估算）：2\.5 s · 审批耗时：2\.5 s/);
+  // 记录里的 toolMs 是审批内调查耗时：显示"调查工具"，不得显示成"业务工具执行"（需求 §6.4.5 两句并列）。
+  assert.match(allowText, /调查工具：300 ms/);
+  assert.ok(!allowText.includes('业务工具执行：300 ms'), '调查耗时不得标成业务工具执行');
   assert.ok(!allowText.includes('未匹配到工具行'), '匹配上时不显示未标注');
   assert.match(allowText, /PROMPT-A/);
   assert.match(allowText, /OUTPUT-A/);
@@ -9881,7 +9879,6 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
   // 名称和枚举按职责精确保护，普通说明不属于名称。
   const STABLE_NAMES = [
     ["source.rule", "专项规则", "Special rule"],
-    ["source.custom", "自定义规则", "Custom rule"],
     ["source.hard", "专项规则", "Special rule"],
     ["source.llm", "审查模型", "Review model"],
     ["source.human", "人工作答", "Manual answer"],
@@ -10069,8 +10066,6 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ["dock.aria.collapse", "收起{action}的全文", "Collapse full text for {action}"],
     ["dock.aria.reject", "拒绝{action}", "Reject {action}"],
     ["dock.aria.allowOnce", "仅本次允许{action}", "Allow {action} once"],
-    ["cardstate.reviewingInvestigating", "正在核对相关资料", "Checking relevant information"],
-    ["cardstate.waiting.reviewBudgetQueued", "等待审查期间用完了总时限。", "The review time limit expired while the request was queued."],
     ["cardstate.waiting.risk", "模型指出风险：{reason}", "The model identified a risk: {reason}"],
     ["cardstate.waiting.authorization", "授权没有覆盖：{scope}", "Authorization does not cover: {scope}"],
   ];

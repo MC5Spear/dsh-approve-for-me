@@ -239,7 +239,6 @@ window.__ModuleLoader__.load({
 			"cardstate.reviewing": "正在审查",
 			"cardstate.reviewingQueued": "正在等待审查空位",
 			"cardstate.reviewingAssembling": "正在准备审查材料",
-			"cardstate.reviewingInvestigating": "正在核对相关资料",
 			// 发送确认两相的状态行：等待相标题用 6.4.3 批准原文并说明接管卡不可答（应答入口在
 			// 发送确认卡）；恢复相用 6.4.3 的「已同意发送」原文（原文尚未交给传输层）。
 			"cardstate.waiting": "等待你决定",
@@ -250,7 +249,6 @@ window.__ModuleLoader__.load({
 			"cardstate.waiting.queueFull": "队列已满，本次申请未进入模型审查。",
 			"cardstate.waiting.queueDisabled": "申请不能立即开始，当前设置不允许排队。",
 			"cardstate.waiting.assembleTimeout": "准备材料超时，模型尚未开始审查。",
-			"cardstate.waiting.reviewBudgetQueued": "等待审查期间用完了总时限。",
 			"cardstate.waiting.risk": "模型指出风险：{reason}",
 			"cardstate.waiting.authorization": "授权没有覆盖：{scope}",
 			// 结构化模型结论分行（requirements §6.4.4 第 542 行按 cause 分别说明风险与授权；
@@ -491,10 +489,6 @@ window.__ModuleLoader__.load({
 			"invest.status.unavailable": "不可用",
 			"invest.partialEmpty": "只查了部分范围，已查部分没有匹配项。",
 			"invest.partialMatches": "只查了部分范围，已返回其中的匹配项。",
-			"invest.notChecked": "未查范围：{range}",
-			"invest.reason": "原因：{reason}",
-			"invest.continueFrom": "可从 {position} 继续。",
-			"invest.cannotContinue": "无法继续读取：{reason}。",
 			"absent.noContext": "未读取会话上下文。",
 			"absent.noProbes": "本次没有调用调查工具。",
 			"absent.modelNotProvided": "模型未提供",
@@ -664,7 +658,6 @@ window.__ModuleLoader__.load({
 			"level.auth.medium": "中",
 			"level.auth.high": "高",
 			"source.rule": "专项规则",
-			"source.custom": "自定义规则",
 			"source.hard": "专项规则",
 			"source.llm": "审查模型",
 			"source.human": "人工作答",
@@ -1040,7 +1033,6 @@ window.__ModuleLoader__.load({
 			"cardstate.reviewing": "Reviewing",
 			"cardstate.reviewingQueued": "Waiting for review capacity",
 			"cardstate.reviewingAssembling": "Preparing review material",
-			"cardstate.reviewingInvestigating": "Checking relevant information",
 			// Evidence-send phases (approved copy from requirements 6.4.3; the waiting phase adds
 			// where to answer since the take-over card itself stays muted).
 			"cardstate.waiting": "Waiting for your decision",
@@ -1051,7 +1043,6 @@ window.__ModuleLoader__.load({
 			"cardstate.waiting.queueFull": "The queue is full. This request did not reach model review.",
 			"cardstate.waiting.queueDisabled": "The request could not start immediately and queueing is disabled.",
 			"cardstate.waiting.assembleTimeout": "Preparing the material timed out before model review began.",
-			"cardstate.waiting.reviewBudgetQueued": "The review time limit expired while the request was queued.",
 			"cardstate.waiting.risk": "The model identified a risk: {reason}",
 			"cardstate.waiting.authorization": "Authorization does not cover: {scope}",
 			// Structured conclusion rows (requirements §6.4.4 line 542; labels §6.4.5 line 571, levels line 570).
@@ -1288,10 +1279,6 @@ window.__ModuleLoader__.load({
 			"invest.status.unavailable": "Unavailable",
 			"invest.partialEmpty": "No matches in the part searched. Some material was not checked.",
 			"invest.partialMatches": "Matches are shown for the part searched. Some material was not checked.",
-			"invest.notChecked": "Not checked: {range}",
-			"invest.reason": "Reason: {reason}",
-			"invest.continueFrom": "Reading can continue from {position}.",
-			"invest.cannotContinue": "Reading cannot continue: {reason}.",
 			"absent.noContext": "No session context was read.",
 			"absent.noProbes": "No investigation tools were called.",
 			"absent.modelNotProvided": "Not provided by the model",
@@ -1465,7 +1452,6 @@ window.__ModuleLoader__.load({
 			"level.auth.medium": "Medium",
 			"level.auth.high": "High",
 			"source.rule": "Special rule",
-			"source.custom": "Custom rule",
 			"source.hard": "Special rule",
 			"source.llm": "Review model",
 			"source.human": "Manual answer",
@@ -3786,9 +3772,7 @@ window.__ModuleLoader__.load({
 						? t("cardstate.reviewingQueued")
 						: entry?.stage === "assembling"
 							? t("cardstate.reviewingAssembling")
-							: entry?.stage === "investigating"
-								? t("cardstate.reviewingInvestigating")
-								: t("cardstate.reviewing"),
+							: t("cardstate.reviewing"),
 				causeText,
 				// 色阶取拒绝警示色与弱警示色：cause=deny 用拒绝警示色，其余交人工态用弱警示色（等待你行动）。
 				cls: entry.state === "waiting-human" && cause === "deny"
@@ -5970,7 +5954,9 @@ window.__ModuleLoader__.load({
 																Number.isFinite(detail.assembleMs) ? t("time.prepare").replace("{duration}", formatMillis(detail.assembleMs)) : null,
 																t("time.review").replace("{n}", segmentText(detail.reviewMs)),
 																t("time.human").replace("{n}", segmentText(detail.humanWaitMs)),
-																Number.isFinite(detail.toolMs) ? t("time.exec").replace("{duration}", formatMillis(detail.toolMs)) : null,
+																// 调查工具段取审批内调查耗时（记录字段 toolMs）；业务工具执行耗时不在记录里，
+																// 只有实际测到时才另起"业务工具执行"句（requirements §6.4.5 两句并列）。
+																Number.isFinite(detail.toolMs) ? t("time.investigation").replace("{duration}", formatMillis(detail.toolMs)) : null,
 															].filter((part) => part !== null);
 															return segments.join(" · ");
 														})(),
