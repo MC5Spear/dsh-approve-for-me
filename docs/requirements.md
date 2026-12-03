@@ -47,9 +47,9 @@ alpha 与稳定分别判断。目标 alpha 分支为 `adapt/dsh-0.2.1-alpha`，�
 
 ### 2.1 主会话
 
-同时符合以下条件时接管：插件启用且 `mode` 不为 `off`；权限预设符合 `trigger.presets`；请求为沙箱升权且工具符合 `tools`。
+同时符合以下条件时接管：插件启用且 `mode` 不为 `off`；权限预设符合 `trigger.presets`；宿主分发了沙箱升权申请。接管范围内不再按工具名单筛选。
 
-`trigger.presets=[]` 不匹配任何已知预设。预设未知按 `trigger.unknown` 处理：默认 `skip` 保持宿主流程，`review` 才继续审查。`tools=[]` 覆盖全部工具的升权申请，非空只覆盖名单内工具。
+`trigger.presets=[]` 不匹配任何已知预设。预设未知按 `trigger.unknown` 处理：默认 `skip` 保持宿主流程，`review` 才继续审查。
 
 不接管时，原样交宿主其他审批应答者，不调用审查模型、不注入插件决定、不显示无关控件。宿主 `never` 没有分发审批时，不绕过宿主策略。
 
@@ -143,19 +143,15 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 关键事实不足时先按需调查。仍缺足以改变决定的信息时，解释具体不确定性并按风险与授权处理；无关缺失不成为一律拒绝的理由，缺失本身也不证明无害。模型误判、提示注入及模型差异仍可能影响结果，不宣传绝对安全。
 
-专项或文本规则拒绝后，可移除被命中的说明字样，或改用实质更安全、不命中规则的操作重新申请；目的和授权基础不变时，不仅因重送而判为规避。仅换等价写法实现同一危险结果仍属绕过。模型安全拒绝后，知情的明确批准可改变授权判断，但不能覆盖 H1—H3、其他绝对禁止或仍属严重风险的动作。
+专项规则拒绝后，可移除被命中的说明字样，或改用实质更安全、不命中规则的操作重新申请；目的和授权基础不变时，不仅因重送而判为规避。仅换等价写法实现同一危险结果仍属绕过。模型安全拒绝后，知情的明确批准可改变授权判断，但不能覆盖 H1—H3、其他绝对禁止或仍属严重风险的动作。
 
 #### 3.3.1 可选解释器提醒
 
 `reviewer.interpreterHints` 默认开启，可关闭。提醒按实际执行的解释器选择，覆盖赋值、路径展开、切换目录及错误处理；例如 PowerShell 变量名不区分大小写，`$HOME` 是只读自动变量，赋值失败后是否继续取决于错误处理。嵌套调用考虑实际执行内层动作的解释器，无法确定时使用中性提醒。该功能不增加强制拒绝、证明登记、工具调用步骤或预算；关闭只移除额外提醒，不改变基本风险判断和 H1—H3。
 
-### 3.4 用户自设拒绝规则
+### 3.4 退役的文本拒绝规则
 
-`denyPatterns` 默认 `[]`。用户填写的文本规则命中后直接拒绝，不调用模型、不交人工，说明规则及命中位置。空清单不关闭 H1—H3 或其他审查。
-
-规则检查受支持参数范围内的字符串值，不只看展示字段。普通正则默认忽略大小写，显式标志按所填值。界面说明这是文本匹配，说明文字也可能命中。无法核对与执行有关的字段时如实标记，不能声称已确认未命中。
-
-保存前逐项校验格式、编译结果及适用容量。无效项使本次更新失败，显示具体错误并保留上一份有效配置；无有效配置时不把残缺清单当作有效保护。执行故障与实际规则命中分别记录。
+新版不提供用户自设的文本拒绝规则，不用旧 `denyPatterns` 决定新申请。H1—H3 内置拦截、模型风险判断及宿主原有控制保持不变。旧设置按 [5.3.1](<#531-旧配置迁移>) 迁移；历史记录仍按当时的决定来源显示。
 
 ### 3.5 审查输出契约
 
@@ -178,7 +174,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 | 情况 | 行为 |
 | --- | --- |
-| H1—H3、用户拒绝规则命中，或请求超过配置升权上限 | 直接拒绝，不调用模型、不交人工，说明实际原因 |
+| 命中 H1—H3，或请求超过配置升权上限 | 直接拒绝，不调用模型、不交人工，说明实际原因 |
 | 无法辨认本次动作 | `unknownSubject=reject` 时直接拒绝；`review` 时带缺失说明审查，不凭空补造参数 |
 | 有效模型允许 | 未到审查截止、原请求未取消且尚未结算时返回 `allowed-once`，只对绑定的本次动作有效。不为采用结论再检查后来聊天 |
 | 模型拒绝或最终未取得有效结论 | 默认 `rejected`；主会话及分叉可按 `fallback=ask` 转人工，分别说明拒绝、故障和超时 |
@@ -186,7 +182,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 原始请求取消 | `cancelled`，不附危险判定 |
 | 插件异常 | 无有效允许则不执行，记录真实故障，不产生进程级未捕获异常 |
 
-`ui.humanCardDuringReview=true` 时，主会话和分叉可在自动审查期间抢答。关闭后，只有实际转入人工备用才显示卡片。委派子代理按 2.2，无人工备用。专项和用户文本规则检查先于可作答卡片，人工不能推翻直接拒绝。
+`ui.humanCardDuringReview=true` 时，主会话和分叉可在自动审查期间抢答。关闭后，只有实际转入人工备用才显示卡片。委派子代理按 2.2，无人工备用。专项规则检查先于可作答卡片，人工不能推翻直接拒绝。
 
 关闭页面、刷新或断连不取消服务端审批、不重新计时。重连显示仍有效申请和真实剩余时间。一次请求只向 DSH 返回一个最终结果，允许一次只对应实际绑定的动作；不能用模型建议或页面状态代替宿主收到的结果。迟到结果和点击不能改判或重复通知。结算或取消后停止无用工作、释放计时和等待资源并撤回卡片；宿主不支持撤回时说明降级，不呈现为仍可作答。
 
@@ -209,13 +205,13 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 按 `ui.inject` 通知实际发起者，区分以下结果：
 
 - 模型指出动作危险时，说明具体后果和适用策略；不得绕过规则实现同一危险结果。模型确认授权不足时，说明哪个对象、范围或副作用没有得到授权，执行助手可以继续已获准的其他工作。材料不足以判断时，指出还缺什么，以及还有没有可用的调查途径。不要把材料没找到写成用户已经拒绝。风险和授权问题同时存在时分别说明；理由未提供时不从等级或结果猜原因。对应通知原文见[时间与通知](<#copy-notify>)。
-- 专项或用户文本规则命中说明形态和位置，并说明 3.3 的合规重送方式，不把字面命中冒充模型风险分析。
+- 专项规则命中说明形态和位置，并说明 3.3 的合规重送方式，不把字面命中冒充模型风险分析。
 - 超时说明发生于装配、排队、审查还是人工等待，以及本次是否结束。模型、调查、输入或通道故障说明实际缺项与可行下一步，不写成动作危险或用户从未授权。
 - 自动允许说明本次可继续；人工待决不写成最终拒绝；取消不附安全拒绝文案。可恢复故障可重新申请，持续配置错误先修正，不要求无限重试。
 
 安全拒绝通知保留[通知原文表](<#copy-notify>)中的指定英文安全语句，中文通知同时提供表中中文说明。英文只附一次。
 
-超时、故障、取消及单纯文本规则命中不套用这段文案。解释不能要求执行助手伪造授权、搬运秘密或关闭宿主沙箱。读取配置前发生异常、尚未取得 `ui.inject` 时，按默认通知策略说明故障；取得配置后遵守该开关。不接管、取消和人工直接作答不因开关额外通知。
+超时、故障、取消和专项规则命中不套用这段文案。解释不能要求执行助手伪造授权、搬运秘密或关闭宿主沙箱。读取配置前发生异常、尚未取得 `ui.inject` 时，按默认通知策略说明故障；取得配置后遵守该开关。不接管、取消和人工直接作答不因开关额外通知。
 
 ### 4.4 有限重试、并发与恢复
 
@@ -273,7 +269,6 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 字段或行为 | 默认 | 含义 |
 | --- | --- | --- |
 | `enabled` / `mode` | `true` / `rules` | 启用专项、用户规则及独立模型审查；`off` 不接管 |
-| `tools` / `denyPatterns` | `[]` / `[]` | 全部升权工具；无用户附加文本规则 |
 | `allowEscalationTo` | `danger-full-access` | 可送审及允许的最高目标，不等于自动允许 |
 | `unknownSubject` / `fallback` | `reject` / `reject` | 动作不可辨认直接拒绝；可改为带缺失审查，主会话可选人工备用 |
 | `trigger.presets` / `trigger.unknown` | `['auto-approve']` / `skip` | 指定预设接管，未知保持宿主流程 |
@@ -305,7 +300,11 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 采用收到申请时确定会话材料的版本，升级说明还须讲明：后来聊天不会改变已提出的申请，处理后的新限制适用于后续申请；要停止本次操作须在仍可答时人工拒绝，或在 DSH 中取消并确认结果。审查仍可按需核对当前文件和进程状态，只收窄主动读取进程启动参数的范围。这两项调整不新增迁移确认；从更早版本升级时，仍按下文处理不能等效保留的原选择。候选未实现前不将其写成已有行为。
 
-保留模型、映射、会话选择、显式温度、用户拒绝规则、语言、通知、人工、并发、记录及其他仍适用的选择。退役字段不能显示为仍有效或保存成功。显式旧数据访问、正文采集关闭或费用选择须有可核对的迁移说明；新行为与原选择不兼容时，在正常升级或设置入口取得接受，或保留使用旧版本的选择，不静默扩大范围。
+保留模型、映射、会话选择、显式温度、语言、通知、人工、并发、记录及其他仍适用的选择。
+
+移除 `tools` 和 `denyPatterns`。升级时，旧工具名单非空，单独确认名单不再生效：满足其他接管条件的工具升权申请都交给插件，相关资料可能发给审查模型。旧文本拒绝规则非空，单独确认规则不再生效：原先因这项规则直接拒绝的操作，可能进入模型审查并获准。两项都非空就分别确认；接受其他迁移事项不代替这里的确认。无需展示规则原文。旧值未设置或为空时，不新增确认。只要还有一项未确认，插件就不接管审批、不发送审查资料，也不覆盖新建委派子代理的审批策略；申请由 DSH 处理，DSH 不会代为执行插件的旧文本规则。全部确认后，按新版其他接管条件恢复。
+
+退役字段不得重新生效，也不能显示为仍有效或保存成功。显式旧数据访问、正文采集关闭或费用选择须有可核对的迁移说明；新行为与原选择不兼容时，在正常升级或设置入口取得接受，或保留使用旧版本的选择，不静默扩大范围。
 
 先保留合法旧配置的实际效果，不能因格式变化使插件无法加载。例如，旧模型并发设置合写供应商和模型 ID 时，升级后仍适用原上限，包括 `0`。旧字段退役本身不要求确认；不改变资料访问、发送、用户已设的使用限制或用量时，最多说明可选清理，不影响接管。无旧选择的新安装不多一步确认。
 
@@ -446,8 +445,6 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | `trigger.unknown` | 无法识别权限预设时<br>默认保留 DSH 的审批方式。<br>选择继续自动审查后，插件仍会检查工具范围和申请的权限。 | When the permission preset is unknown<br>By default, DSH handles the request.<br>If you choose to continue automatic review, the plugin still checks the tool and the requested permission. |
 | `trigger.subagents` | 委派子代理的审批<br>插件按根会话的权限预设决定是否审查。<br>插件不会扩大子代理的沙箱。插件接管的子代理不能转人工；不接管时由 DSH 处理。 | Approval for delegated agents<br>The root session’s permission preset determines eligibility.<br>The plugin does not expand a delegated agent’s sandbox. Delegated requests handled by the plugin have no manual fallback; DSH handles requests outside that scope. |
 | `trigger.auditEverySkip` | 逐条记录因预设不匹配而跳过的申请<br>默认合并同一会话里原因相同的跳过记录。<br>此项只改变审计记录的数量，不改变哪些请求需要审查。 | Log each request skipped because of its preset<br>By default, repeated skips for the same reason in one session are grouped.<br>This changes the number of audit entries, not which requests are reviewed. |
-| `tools` | 纳入审批的工具<br>每行填一个工具名。留空表示所有工具的升权申请。<br>填写名单后，只有名单内的升权申请由插件处理，其余申请沿用 DSH 的审批方式。 | Tools to review<br>Enter one tool name per line. Leave this blank to cover escalation requests from all tools.<br>With a list, the plugin handles only escalation requests from those tools. DSH handles the rest. |
-| `denyPatterns` | 直接拒绝的文本规则<br>每行填一条正则表达式。匹配后直接拒绝，不转人工。<br>规则匹配参数中的文字，说明文字也可能命中。普通表达式忽略大小写；显式标志按所填值处理。留空只关闭自定义规则。 | Text rules for direct denial<br>Enter one regular expression per line. A match denies the request without manual review.<br>Rules match text in the arguments, including explanatory text. Plain expressions ignore case; explicit flags apply as entered. An empty list disables only custom rules. |
 | `allowEscalationTo` | 可批准的最高权限<br>超过此权限的申请会被直接拒绝。<br>权限在上限以内时，插件仍会检查规则并审查本次操作。 | Highest permission that can be approved<br>Requests above this level are denied directly.<br>An action within this limit still has to pass the rules and review. |
 | `unknownSubject` | 无法识别操作时<br>默认直接拒绝无法辨认的操作。<br>也可以让模型根据已知参数继续判断。看不到的目标或参数会标为缺失。 | When the action cannot be identified<br>By default, an unidentified action is denied directly.<br>You can instead let the model review the known arguments. Missing targets or arguments are identified as such. |
 | `reviewer.interpreterHints` | 提醒模型核对命令解释器<br>默认提醒模型留意命令实际怎样执行。<br>提醒涉及变量赋值、路径展开和出错后是否继续。关闭只移除额外提醒，不改变专项规则。 | Remind the model to check the command interpreter<br>By default, the model gets a reminder about how the command will actually run.<br>The reminder covers assignments, path expansion, and what happens after an error. Turning it off does not change the special rules. |
@@ -535,6 +532,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 受影响的旧选择列出原值、单位和来源；用日常名称说明，字段名供核对，不展示敏感清单正文 | 原设置：{field}<br>原值：{value}<br>原设置来源：{source}<br>升级后：{effect}<br>此项保留原设置。<br>此项没有等效设置。 | Previous setting: {field}<br>Previous value: {value}<br>Previous setting source: {source}<br>After upgrade: {effect}<br>The previous setting is retained.<br>There is no equivalent setting. |
 | 已证实的不同影响，按项目选句，不以资料发送同意取代费用决定 | 审查所需原文将发给所选模型，不再由插件先遮蔽。<br>审查可读取与任务有关的较早会话资料。<br>审查可使用工具结果正文。<br>读取范围由 DSH 授予的权限决定。<br>原先的 {field} 用量上限不再适用。<br>本次升级不会开启全文记录。 | The original text needed for review will be sent to the selected model without masking by the plugin.<br>Review may read earlier session material relevant to the task.<br>Review may use the text of tool results.<br>DSH permissions determine what can be read.<br>The previous {field} usage limit will no longer apply.<br>This upgrade will not turn on full-text capture. |
 | 确认不再适用的旧限制；分别说明会话资料上限、调查上限、工具轮数、单项调查时限、跨轮授权 | 旧的会话资料上限不再生效。审查可能把原来因超过上限而未发送的相关内容发给模型。<br>原调查上限不再生效。审查可在总时限和 DSH 权限内继续查找，送给模型的相关资料可能增多。<br>审查不再按旧设置限制调查轮数。在总时限内，调查轮数和模型用量可能增加。<br>每项调查不再单独按旧设置计时；它可以使用本次审查剩余的时间。<br>持续授权可以跨轮沿用；只限本次的授权，以及收到申请时已生效的限制或撤销，仍按原范围处理。 | The old limit on session material no longer applies. The reviewer may send relevant material that the limit previously excluded.<br>The old investigation cap no longer applies. The reviewer may keep investigating within the overall deadline and DSH permissions, and may send more relevant material.<br>The previous cap on investigation rounds no longer applies. Review may use more rounds and model calls within the overall deadline.<br>Individual investigation steps no longer have the old separate time limit. A step may use the time remaining for the review.<br>Ongoing authorization can carry across turns. One-time authorization and any restrictions or revocations already in effect when the request arrives still apply within their original scope. |
+| 旧工具名单非空／旧文本拒绝规则非空：分别说明、分别确认 | 工具名单不再生效。符合接管条件的工具升权申请都将由插件审查，相关资料可能发给所选模型。<br>文本拒绝规则不再生效。原先直接拒绝的操作可能进入模型审查并获准。 | The tool list no longer applies. The plugin will review all tool escalation requests that meet the other conditions and may send relevant material to the selected model.<br>Text denial rules no longer apply. Actions previously denied outright may be reviewed by a model and allowed. |
 | 升级说明中的会话材料变化，仅在已交付该行为的版本说明，与适用的停止办法一起给出 | 自动审查以 DSH 收到申请时的任务资料和已生效的授权为依据。后来发送的消息不会改变这次申请；DSH 处理消息后，其中的限制适用于之后提出的相关申请。 | Automatic review uses the task information and authorization in effect when DSH receives the request. Messages sent later do not change that request. Once DSH processes a message, any restrictions it contains apply to relevant requests made afterward. |
 | 升级说明中的本地调查变化 | 审查仍可按需核对当前文件和进程状态。只有能确认某个进程属于本任务、且启动参数会影响判断时，才读取该进程的启动参数。 | Review can still check current files and process status as needed. It reads a process’s startup arguments only if it can confirm that the process belongs to this task and the arguments can affect the decision. |
 | 旧本机记录限制确实不能承接 | 旧的记录行数上限不再生效。如果没有设置新的保留上限，记录会继续增长。 | The old limit on record lines no longer applies. Unless you set a new retention limit, records will keep growing. |
@@ -578,7 +576,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 来源标注：已实报／未提供／值无效／有实际旧补值／确因未提供或无效而补写 | 模型提供<br>模型未提供<br>模型给出的值无效<br>旧版插件补写<br>模型未提供；旧版插件补写<br>模型给出的值无效；旧版插件补写 | Reported by the model<br>Not provided by the model<br>Invalid value from the model<br>Filled in by an earlier plugin version<br>Not provided by the model; filled in by an earlier plugin version<br>Invalid model value; filled in by an earlier plugin version |
 | 缺段的独立原因：未采上下文／未调用工具／未开启全文／确认未记／读不完整／原因未知／字段已裁剪 | 未读取会话上下文。<br>本次没有调用调查工具。<br>本次未开启全文采集。<br>本次未记录此项。<br>未能读取此项。<br>未记录原因。<br>仅显示部分内容。 | No session context was read.<br>No investigation tools were called.<br>Full-text capture was off for this request.<br>This item was not recorded.<br>This item could not be read.<br>No reason was recorded.<br>Only part of the text is shown. |
 | 最终结果或模型建议：allow / allowed-once / deny / rejected / timed-out / error / cancelled / unavailable（模型与最终结果必须用各自标签） | 建议允许<br>允许一次<br>建议拒绝<br>已拒绝<br>已超时<br>失败<br>已取消<br>不可用 | Allow<br>Allowed once<br>Deny<br>Rejected<br>Timed out<br>Failed<br>Cancelled<br>Unavailable |
-| 决定方式：专项规则／自定义规则／独立模型／人工／超时／故障／通道关闭／原请求取消／不明 | 专项规则<br>自定义规则<br>审查模型<br>人工作答<br>超时<br>审批故障<br>人工通道已关闭<br>原请求已取消<br>未知 | Special rule<br>Custom rule<br>Review model<br>Manual answer<br>Timeout<br>Approval failure<br>Manual channel closed<br>Original request cancelled<br>Unknown |
+| 决定方式：专项规则／自定义规则（仅旧记录）／独立模型／人工／超时／故障／通道关闭／原请求取消／不明 | 专项规则<br>自定义规则<br>审查模型<br>人工作答<br>超时<br>审批故障<br>人工通道已关闭<br>原请求已取消<br>未知 | Special rule<br>Custom rule<br>Review model<br>Manual answer<br>Timeout<br>Approval failure<br>Manual channel closed<br>Original request cancelled<br>Unknown |
 | 阶段：接收／交宿主／筛选／排队／准备／审查／人工／结算／错误 | 收到申请<br>由 DSH 处理<br>检查接管条件和规则<br>排队<br>准备材料<br>模型审查<br>等待人工作答<br>审批结束<br>发生错误 | Received<br>Handled by DSH<br>Checking eligibility and rules<br>Queued<br>Preparing material<br>Model review<br>Waiting for a manual answer<br>Settled<br>Error |
 | **仅旧记录**：已保存的 `rechecking` 阶段 | 核对变化 | Checking changes |
 | 会话类别：main / subagent / fork / ambiguous；来源不可识别 | 主会话<br>委派子代理<br>分叉会话<br>无法确认会话类型<br>无法确认来源 | Main session<br>Delegated agent<br>Forked session<br>Session type not confirmed<br>Source not confirmed |
@@ -626,7 +624,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 模型判危险／策略和风险／模型没有给理由 | 审查模型拒绝了 {action}。风险：{risk}。<br>适用策略：{policy}。<br>模型没有提供判断理由。 | The review model denied {action}. Risk: {risk}.<br>Applicable policy: {policy}.<br>The model did not supply a rationale. |
 | 安全拒绝的下一步；选择该语言时逐字采用。§4.3 指定必须附英文时引用此处英语整句，不重复同一段 | 不要换一种做法实现同一危险操作。请选择实质更安全的方案；策略允许时，可在向用户说明风险后取得明确批准。否则停止并询问用户。 | The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy circumvention. Proceed only with a materially safer alternative, or if the user explicitly approves the action after being informed of the risk. Otherwise, stop and request user input. |
 | 授权明确不覆盖／已禁止或撤销／缺证／仍有可用读取／无合格结论且原因未知 | 现有授权没有覆盖{scope}。请先继续已获准的工作；需要这一步时，请用户确认这个范围。<br>用户已禁止或撤销{scope}，不要执行这项操作。<br>无法核实{fact}，本次未自动允许。<br>可从{source}继续核对。<br>未取得可用的审查结论，原因未知。 | Existing authorization does not cover {scope}. Continue work that is already authorized; if this step is necessary, ask the user to confirm its scope.<br>The user prohibited or withdrew permission for {scope}. Do not perform this action.<br>{fact} could not be verified. This request was not automatically approved.<br>You can continue checking {source}.<br>No usable review decision was obtained. The cause is unknown. |
-| 规则命中：专项／自定义／超过获准档位／无法识别动作；形态、位置、理由取本次事实 | 专项规则 {rule} 阻止了本次操作：{form}。位置：{location}。<br>文字命中了拒绝规则 {rule}。位置：{location}。<br>本次申请的权限 {requested} 超过可批准的上限 {limit}。<br>无法辨认本次操作：{reason}。 | Special rule {rule} stopped this action: {form}. Location: {location}.<br>The text matched denial rule {rule}. Location: {location}.<br>The requested permission, {requested}, exceeds the approval limit, {limit}.<br>This action could not be identified: {reason}. |
+| 规则命中：专项／超过获准档位／无法识别动作；形态、位置、理由取本次事实 | 专项规则 {rule} 阻止了本次操作：{form}。位置：{location}。<br>本次申请的权限 {requested} 超过可批准的上限 {limit}。<br>无法辨认本次操作：{reason}。 | Special rule {rule} stopped this action: {form}. Location: {location}.<br>The requested permission, {requested}, exceeds the approval limit, {limit}.<br>This action could not be identified: {reason}. |
 | H1/H2 文本命中／H3 文本命中／合规重送，均不暗示人工可以豁免规则 | 命令文字符合删除拦截规则。本次操作没有执行。<br>命令文字符合加载远程内容的拦截规则。本次操作没有执行。<br>请改用实质更安全的操作。若只命中了无关的说明文字，可移除这段说明后重新申请。 | The command text matched a deletion rule. This action did not run.<br>The command text matched a rule against loading remote content. This action did not run.<br>Choose a materially safer action. If only unrelated explanatory text matched, remove that text before submitting a new request. |
 | H 形态按实际命中选择，不因目标缺失改变判定；命令名按原文 | 强制递归删除<br>PowerShell 递归删除<br>CMD 强制删除文件<br>CMD 静默删除目录及子目录<br>删除目标需要运行时求值<br>mshta 加载网址<br>rundll32 通过 FileProtocolHandler 加载网址 | Forced recursive deletion<br>Recursive deletion in PowerShell<br>Forced file deletion in CMD<br>Quiet deletion of a directory and its contents in CMD<br>The deletion target depends on runtime evaluation<br>mshta loading a URL<br>rundll32 loading a URL through FileProtocolHandler |
 | 状态：人工仍待答、已拒绝、已取消、插件停止、异常或超时已结束 | {action} 正在等待人工决定。<br>本次申请已拒绝。<br>原申请已取消。<br>插件已停止，本次未取得允许。<br>{stage}未能完成：{reason}。本次申请已结束。<br>{stage}超时，本次申请已结束。 | {action} is waiting for a manual decision.<br>This request was denied.<br>The original request was cancelled.<br>The plugin stopped; no approval was obtained.<br>{stage} could not finish: {reason}. This request has ended.<br>{stage} timed out. This request has ended. |
