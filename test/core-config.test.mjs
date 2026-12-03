@@ -756,6 +756,24 @@ test('迁移说明：旧零值、温度与采集档保留说明，退役字段�
   assert.equal('reviewer.maxTokens' in byPath, false, '缺席字段不生成说明');
 });
 
+test('旧调查轮数与单项时限：零值也列出并逐项确认，不小于总时限的旧值只作保留', () => {
+  const zero = legacyChoicesOf({ reviewer: { maxToolSteps: 0, toolTimeoutMs: 0, timeoutMs: 180000 } });
+  const byZero = Object.fromEntries(zero.map((choice) => [choice.field, choice]));
+  assert.equal(byZero['reviewer.maxToolSteps'].incompatible, true, '零轮即失败是最严限制，退役后用量必增，必须要求确认');
+  assert.equal(byZero['reviewer.maxToolSteps'].scope, 'item');
+  assert.equal(byZero['reviewer.toolTimeoutMs'].incompatible, true, '每次调用立即超时是最严限制，必须要求确认');
+  assert.equal(byZero['reviewer.toolTimeoutMs'].scope, 'item');
+
+  const loose = legacyChoicesOf({ reviewer: { toolTimeoutMs: 180000, timeoutMs: 180000 } });
+  const byLoose = Object.fromEntries(loose.map((choice) => [choice.field, choice]));
+  assert.equal(byLoose['reviewer.toolTimeoutMs'].incompatible, false, '不小于总时限的旧值没有实际收窄，只作保留');
+  assert.equal(byLoose['reviewer.toolTimeoutMs'].effect, 'preserved');
+
+  const stricter = legacyChoicesOf({ reviewer: { toolTimeoutMs: 5000, timeoutMs: 180000 } });
+  const byStricter = Object.fromEntries(stricter.map((choice) => [choice.field, choice]));
+  assert.equal(byStricter['reviewer.toolTimeoutMs'].incompatible, true, '比总时限更严的正值仍要求确认');
+});
+
 test('退役 denyPatterns 不再产生 configHealth/rule-only：坏正则照样装载且被忽略，健康状态只剩 active', async () => {
   const { createConfigGate } = await import('../lib/index.js');
   const config = { denyPatterns: ['rm\\s+-rf'] };
