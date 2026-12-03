@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
+import { withBoundedWait } from './helpers/bounded-wait.mjs';
 import { classifyPath, createPathBoundary } from '../lib/core/path-boundary.js';
 import { createDriveTypes, parseDriveTable } from '../lib/core/drive-types.js';
 import { createFsTools } from '../lib/core/fs-tools.js';
@@ -475,6 +476,13 @@ test('ISS-627：盘符表只查一次并缓存（含失败），脚本固定且�
 });
 
 // ── ISS-629：受监督固定命令的停止核对 ─────────────────────────────────────
+// 停止路径等待退出与再核都只挂产品侧 unref 计时器，而这里的替身子进程是纯 EventEmitter、
+// 不持有进程句柄；测试自己的 abort 计时器触发完以后，进程里就没有任何 ref 句柄。
+// 单进程运行器（run-new-core.mjs，isolation=none）不持有全局等待句柄，Node 22 下事件循环
+// 会在此排空，node:test 随即取消本文件及其后全部待决用例（Node 24 的运行器自身持有句柄，
+// 看不出问题）。所以等待 runFixedCommand 的结果及其 residualWait 一律套 withBoundedWait：
+// 由测试体持有有界 ref 计时器，产品一旦真的挂住则以 TEST_WAIT_TIMEOUT 失败，而不是排空。
+// 实跑用例（下方 DSAFM_RUN_REAL_LOCAL_STATE 门控）用真实子进程，其句柄本身维持事件循环，不套。
 test('ISS-629：POSIX 取消按进程组停止，kill(-pgid) 探测确认无残留', async () => {
   const signals = [];
   const killImpl = (pid, signal) => {
@@ -494,7 +502,7 @@ test('ISS-629：POSIX 取消按进程组停止，kill(-pgid) 探测确认无残�
     stopBudgets: { directExitMs: 10, forceExitMs: 10, totalMs: 200 },
   });
   setTimeout(() => controller.abort(), 5);
-  const result = await pending;
+  const result = await withBoundedWait(() => pending);
   assert.equal(result.cancelled, true);
   assert.equal(result.stop.reason, 'cancelled');
   assert.equal(result.stop.method, 'group-kill');
@@ -522,12 +530,12 @@ test('ISS-629：POSIX 组内仍有进程时如实登记残留；有界再核仍�
     stopBudgets: { directExitMs: 10, forceExitMs: 10, totalMs: 200, residualPollMs: 5, residualMaxMs: 20 },
   });
   setTimeout(() => controller.abort(), 5);
-  const result = await pending;
+  const result = await withBoundedWait(() => pending);
   assert.equal(result.cancelled, true);
   assert.equal(result.stop.descendants, 'unconfirmed');
   assert.equal(result.residual, true);
   assert.equal(typeof result.residualWait?.then, 'function');
-  const settled = await result.residualWait;
+  const settled = await withBoundedWait(() => result.residualWait);
   assert.equal(settled.status, 'unconfirmed');
   assert.ok(settled.waitedMs <= 120, `再核有界：${settled.waitedMs}ms`);
   assert.deepEqual(result.stop.pids, [5250]);
@@ -558,7 +566,7 @@ test('ISS-629：Windows 用 taskkill /T /F 并按前后快照核对后代；后�
     stopBudgets: { snapshotMs: 100, directExitMs: 100, forceExitMs: 100, postSnapshotMs: 100, totalMs: 500 },
   });
   setTimeout(() => controller.abort(), 5);
-  const result = await pending;
+  const result = await withBoundedWait(() => pending);
   assert.equal(result.cancelled, true);
   assert.equal(result.stop.method, 'taskkill-tree');
   assert.equal(result.stop.direct, 'exited');
@@ -599,11 +607,11 @@ test('ISS-629：Windows 停止后快照失败或后代仍存在都记为 unconfi
     stopBudgets: { snapshotMs: 100, directExitMs: 100, forceExitMs: 100, postSnapshotMs: 100, totalMs: 500, residualPollMs: 5, residualMaxMs: 20 },
   });
   setTimeout(() => controller.abort(), 5);
-  const result = await pending;
+  const result = await withBoundedWait(() => pending);
   assert.equal(result.stop.descendants, 'unconfirmed');
   assert.equal(result.residual, true);
   assert.deepEqual(result.stop.pids, [4343]);
-  assert.equal((await result.residualWait).status, 'unconfirmed');
+  assert.equal((await withBoundedWait(() => result.residualWait)).status, 'unconfirmed');
 });
 
 test('ISS-629：快照脚本失败时后代状态为 unconfirmed，不按 taskkill 返回 0 当作已退出', async () => {
@@ -626,11 +634,11 @@ test('ISS-629：快照脚本失败时后代状态为 unconfirmed，不按 taskki
     stopBudgets: { snapshotMs: 100, directExitMs: 100, forceExitMs: 100, postSnapshotMs: 100, totalMs: 500, residualPollMs: 5, residualMaxMs: 20 },
   });
   setTimeout(() => controller.abort(), 5);
-  const result = await pending;
+  const result = await withBoundedWait(() => pending);
   assert.equal(result.stop.direct, 'exited');
   assert.equal(result.stop.descendants, 'unconfirmed');
   assert.equal(result.residual, true);
-  await result.residualWait;
+  await withBoundedWait(() => result.residualWait);
 });
 
 test('ISS-629：停止核对自身命令使用 direct 模式，不再递归树核对', async () => {
@@ -647,7 +655,7 @@ test('ISS-629：停止核对自身命令使用 direct 模式，不再递归树�
     stopBudgets: { directExitMs: 50, forceExitMs: 50, totalMs: 200 },
   });
   setTimeout(() => controller.abort(), 5);
-  const result = await pending;
+  const result = await withBoundedWait(() => pending);
   assert.equal(result.cancelled, true);
   assert.equal(result.stop.method, 'direct-kill');
   assert.equal(result.stop.descendants, 'not-observed');
@@ -655,11 +663,11 @@ test('ISS-629：停止核对自身命令使用 direct 模式，不再递归树�
 });
 
 test('ISS-629：固定命令正常完成与输出超限交回结构化结果', async () => {
-  const normal = await runFixedCommand({ command: '/bin/true', args: [], platform: 'linux', spawnImpl: () => fakeChildProcess({ stdout: 'ok' }) });
+  const normal = await withBoundedWait(() => runFixedCommand({ command: '/bin/true', args: [], platform: 'linux', spawnImpl: () => fakeChildProcess({ stdout: 'ok' }) }));
   assert.equal(normal.stdout, 'ok');
   assert.equal(normal.cancelled, false);
   assert.equal(normal.stop, undefined);
-  const oversized = await runFixedCommand({
+  const oversized = await withBoundedWait(() => runFixedCommand({
     command: '/bin/ps',
     args: [],
     platform: 'linux',
@@ -667,7 +675,7 @@ test('ISS-629：固定命令正常完成与输出超限交回结构化结果', a
     maxOutputBytes: 10,
     killImpl: () => { throw Object.assign(new Error('gone'), { code: 'ESRCH' }); },
     stopBudgets: { directExitMs: 10, forceExitMs: 10, totalMs: 100 },
-  });
+  }));
   assert.equal(oversized.truncated, true);
   assert.ok(oversized.stop !== undefined);
   assert.equal(oversized.stop.reason, 'truncated');
