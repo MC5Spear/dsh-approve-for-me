@@ -14,7 +14,9 @@ import { HISTORY_TEXT_MAX_CHARS } from '../lib/core/history-tools.js';
 import { actionBlockOf } from '../lib/core/context-assembly.js';
 import { memFs, BINARY, realFs } from './helpers/core-fs.mjs';
 
-// 既有内存文件系统用例按 POSIX 平台运行：Windows 分类、盘符表与前置 lstat 另有专门用例。
+// 既有内存文件系统用例按 POSIX 平台运行：Windows 分类、盘符表与链接识别另有专门用例。
+// 目录项链接识别走 Node `fs.readdir`；内存替身没有真实目录，`memFs` 自带 `dirents`/`nodeLstat`/`nodeReadlink`
+// 按同一映射提供目录项与 Node 侧辅助函数，调查工具优先取宿主 fs 上的这些接口。
 const createFsToolsOnLinux = (input) => createFsTools({ platform: 'linux', ...input });
 const createReviewToolsOnLinux = (input) => createReviewTools({ localPlatform: 'linux', ...input });
 
@@ -187,9 +189,13 @@ test('search_files：固定字符串、默认忽略大小写、行号；跳过�
   assert.equal(limited.nextAfterPath, '/w/src/a.ts');
   assert.equal(limited.nextAfterLine, 2, '命中上限停在 a.ts 第 1 行，续查从第 2 行开始');
   assert.equal(limited.next, undefined, '不再用“收窄范围”的文字提示代替续查位置');
+  const readBefore = fs.calls.readText;
   const cycle = await tools.execute('search_files', { path: 'loop', query: 'NEEDLE' });
   assert.equal(cycle.status, 'empty', '不跟随符号链接目录：环内文件不被扫描');
+  // POSIX：readlink 给出目标，对目标 lstat 取类型——符号链接目录计入 symlinkDirsSkipped；关键是目标没有被读取。
   assert.equal(cycle.symlinkDirsSkipped, 1);
+  assert.equal(cycle.symlinkFilesSkipped, 0);
+  assert.equal(fs.calls.readText, readBefore, '链接目标没有被读取');
   assert.equal((await tools.execute('search_files', { path: 'src', query: '' })).code, 'INVALID_QUERY');
   assert.equal((await tools.execute('search_files', { path: 'nope', query: 'x' })).code, 'FS_NOT_FOUND');
 });
@@ -417,7 +423,8 @@ test('ISS-610：续查说明取需求 §6.4.5 两语原句——部分空、部�
 test('ISS-610：深度截断与列不出的目录给出路径，模型能据此改查该子目录；续查不重复计入这些跳过', async () => {
   const files = { '/w/src': { dir: true }, '/w/src/sub': { dir: true }, '/w/src/sub/deeper': { dir: true }, '/w/src/sub/deeper/x.txt': 'x', '/w/src/a.txt': 'x', '/w/src/denied': { dir: true } };
   const base = memFs(files);
-  const fs = { ...base, listDir: async (target) => { if (target.displayPath === '/w/src/denied') { const error = new Error('EACCES'); error.code = 'FS_EACCES'; throw error; } return base.listDir(target); } };
+  // 遍历改用 Node 目录项：列不出的目录在目录项读取时失败。
+  const fs = { ...base, dirents: async (dir) => { if (dir === '/w/src/denied') { const error = new Error('EACCES'); error.code = 'EACCES'; throw error; } return base.dirents(dir); } };
   const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: '/w' } });
   const cut = await tools.execute('search_files', { path: 'src', query: 'x', maxDepth: 1 });
   assert.equal(cut.status, 'ok');

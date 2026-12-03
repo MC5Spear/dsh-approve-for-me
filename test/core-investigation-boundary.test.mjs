@@ -1,12 +1,17 @@
 // test/core-investigation-boundary.test.mjs — 维护轮 2 调查边界（ISS-625/626/627/629）：
 // 移除 Git 查询、两阶段进程命令行的范围与稳定码、Windows 路径分类先于宿主 fs、受监督固定命令的停止核对。
+// 链接识别按目录项（design §4.3）：祖先段/最终段、list_dir 子项、遍历、8.3 短名与不存在的区分。
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { lstatSync, mkdirSync, mkdtempSync, promises as fsPromises, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path, { join } from 'node:path';
 import { test } from 'node:test';
 import { withBoundedWait } from './helpers/bounded-wait.mjs';
+import { memFs, realFs } from './helpers/core-fs.mjs';
 import { classifyPath, createPathBoundary } from '../lib/core/path-boundary.js';
 import { createDriveTypes, parseDriveTable } from '../lib/core/drive-types.js';
-import { createFsTools } from '../lib/core/fs-tools.js';
+import { createFsTools, isShortNameShape, pathLinkOf } from '../lib/core/fs-tools.js';
 import { compareDescendants, defaultStopBudgets, descendantsOf, groupProbe, parseProcessSnapshot, probePids, runFixedCommand, UNCONFIRMED_RESIDUAL_MAX } from '../lib/core/local-exec.js';
 import {
   createLocalStateTools,
@@ -91,6 +96,24 @@ const processRow = (pid, parentPid, extra = {}) => ({
   ...extra,
 });
 
+/**
+ * 宿主 ctx.terminals 替身：`list(owner)` 同步返回当前快照，并记录每次调用的 owner。
+ * `snapshots` 可在测试中途改写，模拟审查开始后终端退出或进程号被复用。
+ */
+function fakeTerminals(snapshots) {
+  const calls = [];
+  return {
+    calls,
+    list(owner) {
+      calls.push(owner);
+      return snapshots();
+    },
+  };
+}
+
+const runningTerminal = (pid) => ({ pid, status: { kind: 'running' } });
+const exitedTerminal = (pid) => ({ pid, status: { kind: 'exited', exitCode: 0 } });
+
 // ── ISS-625：Git 查询已移除 ────────────────────────────────────────────────
 test('ISS-625：工具集为 9 个固定只读工具，无 git_query；调用该名称不启动任何子进程', async () => {
   assert.deepEqual(LOCAL_STATE_TOOL_DEFINITIONS.map((tool) => tool.name), ['process_list']);
@@ -110,12 +133,17 @@ test('ISS-626：宿主 owner 终端 PID 才读取命令行——第一阶段不�
     processRow(200, 100, { name: 'python.exe', executablePath: 'C:/env/python.exe', startedAt: '2026-12-01T03:05:54.0000000+08:00' }),
     processRow(100, 50, { name: 'node.exe', executablePath: 'C:/node/node.exe', startedAt: '2026-12-01T03:00:00.0000000+08:00' }),
   ]);
+  const start = JSON.stringify({ pid: 200, startedAt: '2026-12-01T03:05:54.0000000+08:00' });
   const commandLine = JSON.stringify({ pid: 200, startedAt: '2026-12-01T03:05:54.0000000+08:00', commandLine: 'python train.py --resume checkpoint.pt' });
   const { spawnImpl, calls } = fakeSpawn((command, args, options, index) => {
     if (index === 0) return fakeChildProcess({ stdout: metadata, pid: 200 });
+    if (index === 1) return fakeChildProcess({ stdout: start });
     return fakeChildProcess({ stdout: commandLine });
   });
-  const tools = createLocalStateTools({ platform: 'win32', spawnImpl, hostPid: 100, cwd: { known: true, path: 'C:/workspace' }, ownedPids: [200] });
+  const tools = createLocalStateTools({
+    platform: 'win32', spawnImpl, hostPid: 100, cwd: { known: true, path: 'C:/workspace' },
+    terminals: fakeTerminals(() => [runningTerminal(200)]), agent: 'agent-1',
+  });
   const result = await tools.execute('process_list', { pid: 200, includeCommandLine: true });
   assert.equal(result.status, 'ok');
   assert.deepEqual(result.entries[0], {
@@ -129,11 +157,13 @@ test('ISS-626：宿主 owner 终端 PID 才读取命令行——第一阶段不�
     text: 'python train.py --resume checkpoint.pt',
     chars: 'python train.py --resume checkpoint.pt'.length,
   });
-  assert.equal(calls.length, 2, '只有一次元数据查询与一次命令行查询');
+  assert.equal(calls.length, 3, '第一阶段元数据、读取前启动时间、第二阶段命令行各一次');
   assert.doesNotMatch(calls[0].args.join(' '), /CommandLine/u, '第一阶段脚本不含 CommandLine 字样');
   assert.match(calls[0].args.join(' '), /ProcessId,ParentProcessId,Name,ExecutablePath,CreationDate/u);
+  assert.doesNotMatch(calls[1].args.join(' '), /CommandLine/u, '读取前查询只取启动时间，不含 CommandLine');
   assert.match(calls[1].args.join(' '), /ProcessId = 200/u);
-  assert.match(calls[1].args.join(' '), /CommandLine/u);
+  assert.match(calls[2].args.join(' '), /ProcessId = 200/u);
+  assert.match(calls[2].args.join(' '), /CommandLine/u);
   assert.equal(calls[0].options.shell, false);
   assert.equal(calls[0].options.windowsHide, true);
   assert.equal(WINDOWS_PROCESS_METADATA_SCRIPT.includes('CommandLine'), false, '固定脚本从源头不取该属性');
@@ -158,7 +188,8 @@ test('ISS-626：未在 owner 终端列表的进程只做第一阶段，返回稳
     processRow(401, 0, { name: 'init.exe', executablePath: 'C:/other/init.exe', startedAt: 'T0' }),
   ]);
   const { spawnImpl, calls } = fakeSpawn(() => fakeChildProcess({ stdout: metadata }));
-  const tools = createReviewTools({ fs: undefined, binding: { cwdKnown: true, cwd: 'C:/workspace', sessionId: 's1' }, localPlatform: 'win32', localSpawn: spawnImpl, language: 'zh' });
+  const terminals = fakeTerminals(() => [runningTerminal(999)]);
+  const tools = createReviewTools({ fs: undefined, binding: { cwdKnown: true, cwd: 'C:/workspace', sessionId: 's1' }, localPlatform: 'win32', localSpawn: spawnImpl, language: 'zh', terminals, agent: 'agent-1' });
   const result = await tools.execute('process_list', { pid: 400, includeCommandLine: true });
   assert.equal(result.payload.status, 'ok');
   assert.equal(result.payload.code, 'PROCESS_COMMAND_LINE_OUT_OF_SCOPE');
@@ -168,6 +199,7 @@ test('ISS-626：未在 owner 终端列表的进程只做第一阶段，返回稳
   assert.equal(calls.length, 1, '未确认归属时不启动第二阶段');
   assert.match(result.payload.message, /无法确认该进程属于本任务/u);
   assert.equal(result.isError, false, '限制是 ok 结果里的结构化字段，不是工具执行错误');
+  assert.deepEqual(terminals.calls, ['agent-1'], '归属以本任务请求者为 owner 当场查询');
   // 宿主自身不在 owner 列表时同样不读参数：其命令行可能含凭据。
   const host = await createLocalStateTools({ platform: 'win32', spawnImpl, hostPid: 401, cwd: { known: true, path: 'C:/workspace' } })
     .execute('process_list', { pid: 401, includeCommandLine: true });
@@ -175,7 +207,7 @@ test('ISS-626：未在 owner 终端列表的进程只做第一阶段，返回稳
   assert.equal(host.code, 'PROCESS_COMMAND_LINE_OUT_OF_SCOPE');
 });
 
-test('ISS-626：未归属进程不读参数；已归属但 pid 换替返回 PROCESS_CHANGED 且不带正文', async () => {
+test('ISS-626：未归属进程不读参数；已归属但读取前已换替返回 PROCESS_CHANGED，不启动命令行查询', async () => {
   const broken = metadataLines([processRow(500, 999, { name: 'x.exe', executablePath: 'C:/else/x.exe', startedAt: 'T1' })]);
   const brokenTools = createLocalStateTools({
     platform: 'win32',
@@ -187,42 +219,138 @@ test('ISS-626：未归属进程不读参数；已归属但 pid 换替返回 PROC
   assert.equal(unverified.code, 'PROCESS_COMMAND_LINE_OUT_OF_SCOPE');
   assert.equal(unverified.commandLine.reason, 'ownership-unverified');
 
+  // 第一阶段看到 T1，读取前的启动时间已是 T2：进程号在两次查询之间被换替，不读参数。
   const metadata = metadataLines([processRow(600, 100, { name: 'p.exe', executablePath: 'C:/env/p.exe', startedAt: 'T1' })]);
-  const changed = JSON.stringify({ pid: 600, startedAt: 'T2', commandLine: 'should-not-return' });
-  const { spawnImpl } = fakeSpawn((command, args, options, index) => (
-    index === 0 ? fakeChildProcess({ stdout: metadata }) : fakeChildProcess({ stdout: changed })
+  const start = JSON.stringify({ pid: 600, startedAt: 'T2' });
+  const { spawnImpl, calls } = fakeSpawn((command, args, options, index) => (
+    index === 0 ? fakeChildProcess({ stdout: metadata }) : fakeChildProcess({ stdout: start })
   ));
-  const tools = createLocalStateTools({ platform: 'win32', spawnImpl, hostPid: 100, cwd: { known: true, path: 'C:/workspace' }, ownedPids: [600] });
+  const tools = createLocalStateTools({
+    platform: 'win32', spawnImpl, hostPid: 100, cwd: { known: true, path: 'C:/workspace' },
+    terminals: fakeTerminals(() => [runningTerminal(600)]), agent: 'agent-1',
+  });
   const result = await tools.execute('process_list', { pid: 600, includeCommandLine: true });
   assert.equal(result.code, 'PROCESS_CHANGED');
   assert.equal(result.restricted, true);
   assert.deepEqual(result.commandLine, { status: 'changed' });
   assert.equal(result.entries.length, 1, '元数据仍返回');
+  assert.equal(calls.length, 2, '读取前发现换替：不启动读取命令行的查询');
+  assert.equal(calls[1].args.join(' ').includes('CommandLine'), false);
+});
+
+test('ISS-626：读取前后启动时间一致才采用；读取时已换替返回 PROCESS_CHANGED 且不带正文', async () => {
+  const metadata = metadataLines([processRow(650, 100, { name: 'p.exe', executablePath: 'C:/env/p.exe', startedAt: 'T1' })]);
+  const start = JSON.stringify({ pid: 650, startedAt: 'T1' });
+  const changed = JSON.stringify({ pid: 650, startedAt: 'T3', commandLine: 'should-not-return' });
+  const { spawnImpl, calls } = fakeSpawn((command, args, options, index) => {
+    if (index === 0) return fakeChildProcess({ stdout: metadata });
+    if (index === 1) return fakeChildProcess({ stdout: start });
+    return fakeChildProcess({ stdout: changed });
+  });
+  const tools = createLocalStateTools({
+    platform: 'win32', spawnImpl, hostPid: 100, cwd: { known: true, path: 'C:/workspace' },
+    terminals: fakeTerminals(() => [runningTerminal(650)]), agent: 'agent-1',
+  });
+  const result = await tools.execute('process_list', { pid: 650, includeCommandLine: true });
+  assert.equal(result.code, 'PROCESS_CHANGED');
+  assert.equal(result.restricted, true);
+  assert.deepEqual(result.commandLine, { status: 'changed' });
+  assert.equal(result.entries[0].pid, 650, '元数据仍返回');
   assert.equal(JSON.stringify(result).includes('should-not-return'), false);
+  assert.equal(calls.length, 3);
+});
+
+test('ISS-626：审查开始后终端退出，或进程号被无关进程复用——读取前重取 owner 列表，不读参数', async () => {
+  // 构造工具集时 pid 700 仍在运行；读取前它已退出，宿主列表按当时状态返回 exited。
+  let snapshots = [runningTerminal(700)];
+  const metadata = metadataLines([processRow(700, 100, { name: 'p.exe', executablePath: 'C:/env/p.exe', startedAt: 'T1' })]);
+  const commandLine = JSON.stringify({ pid: 700, startedAt: 'T1', commandLine: 'python secret.py' });
+  const { spawnImpl, calls } = fakeSpawn((command, args, options, index) => (
+    index === 0 ? fakeChildProcess({ stdout: metadata }) : fakeChildProcess({ stdout: commandLine })
+  ));
+  const terminals = fakeTerminals(() => snapshots);
+  const tools = createLocalStateTools({
+    platform: 'win32', spawnImpl, hostPid: 100, cwd: { known: true, path: 'C:/workspace' }, terminals, agent: 'agent-1',
+  });
+  // 模拟审查开始后、读取前终端退出：快照在工具集构造之后才改变。
+  snapshots = [exitedTerminal(700)];
+  const exited = await tools.execute('process_list', { pid: 700, includeCommandLine: true });
+  assert.equal(exited.status, 'ok', '归属失效只是缺启动参数，不是整体失败');
+  assert.equal(exited.code, 'PROCESS_COMMAND_LINE_OUT_OF_SCOPE');
+  assert.deepEqual(exited.commandLine, { status: 'refused', reason: 'ownership-unverified' });
+  assert.equal(exited.entries[0].pid, 700, '元数据照常返回');
+  assert.equal(calls.length, 1, '终端已退出时不启动读取前查询与命令行查询');
+  assert.equal(JSON.stringify(exited).includes('secret.py'), false);
+
+  // 进程号被无关进程复用：新的 700 不是本任务 owner 的终端（owner 列表里没有它，或是别的 pid）。
+  snapshots = [runningTerminal(701)];
+  const reused = await tools.execute('process_list', { pid: 700, includeCommandLine: true });
+  assert.equal(reused.code, 'PROCESS_COMMAND_LINE_OUT_OF_SCOPE');
+  assert.equal(reused.commandLine.reason, 'ownership-unverified');
+  assert.equal(JSON.stringify(reused).includes('secret.py'), false);
+  assert.ok(terminals.calls.length >= 2, '每次读取前都重取 owner 列表，不用构造时的采样');
+});
+
+test('ISS-626：读取前该进程已退出返回 OUT_OF_SCOPE 并注明已退出；读取前查询权限拒绝返回 UNAVAILABLE', async () => {
+  const metadata = metadataLines([processRow(750, 100, { name: 'p.exe', executablePath: 'C:/env/p.exe', startedAt: 'T1' })]);
+  const gone = createLocalStateTools({
+    platform: 'win32', hostPid: 100, cwd: { known: true, path: 'C:/workspace' },
+    spawnImpl: fakeSpawn((command, args, options, index) => fakeChildProcess({ stdout: index === 0 ? metadata : '' })).spawnImpl,
+    terminals: fakeTerminals(() => [runningTerminal(750)]), agent: 'agent-1',
+  });
+  const exited = await gone.execute('process_list', { pid: 750, includeCommandLine: true });
+  assert.equal(exited.status, 'ok');
+  assert.equal(exited.code, 'PROCESS_COMMAND_LINE_OUT_OF_SCOPE');
+  assert.deepEqual(exited.commandLine, { status: 'refused', reason: 'process-exited' });
+  assert.equal(exited.entries[0].pid, 750);
+
+  const denied = createLocalStateTools({
+    platform: 'win32', hostPid: 100, cwd: { known: true, path: 'C:/workspace' },
+    spawnImpl: fakeSpawn((command, args, options, index) => (
+      index === 0 ? fakeChildProcess({ stdout: metadata }) : fakeErrorChild(Object.assign(new Error('spawn EACCES'), { code: 'EACCES' }))
+    )).spawnImpl,
+    terminals: fakeTerminals(() => [runningTerminal(750)]), agent: 'agent-1',
+  });
+  const refused = await denied.execute('process_list', { pid: 750, includeCommandLine: true });
+  assert.equal(refused.status, 'ok', '不因无法读取参数而整体失败');
+  assert.equal(refused.code, 'PROCESS_COMMAND_LINE_UNAVAILABLE');
+  assert.deepEqual(refused.commandLine, { status: 'unavailable', reason: 'permission-denied' });
+  assert.equal(refused.entries[0].pid, 750, '元数据照常返回');
 });
 
 test('ISS-626：第二阶段权限拒绝返回 PROCESS_COMMAND_LINE_UNAVAILABLE，元数据仍返回', async () => {
   const metadata = metadataLines([processRow(700, 100, { name: 'p.exe', executablePath: 'C:/env/p.exe', startedAt: 'T1' })]);
+  const start = JSON.stringify({ pid: 700, startedAt: 'T1' });
   const { spawnImpl, calls } = fakeSpawn((command, args, options, index) => {
     if (index === 0) return fakeChildProcess({ stdout: metadata });
+    if (index === 1) return fakeChildProcess({ stdout: start });
     return fakeErrorChild(Object.assign(new Error('spawn EACCES'), { code: 'EACCES' }));
   });
-  const tools = createLocalStateTools({ platform: 'win32', spawnImpl, hostPid: 100, cwd: { known: true, path: 'C:/workspace' }, ownedPids: [700] });
+  const tools = createLocalStateTools({
+    platform: 'win32', spawnImpl, hostPid: 100, cwd: { known: true, path: 'C:/workspace' },
+    terminals: fakeTerminals(() => [runningTerminal(700)]), agent: 'agent-1',
+  });
   const result = await tools.execute('process_list', { pid: 700, includeCommandLine: true });
   assert.equal(result.status, 'ok');
   assert.equal(result.code, 'PROCESS_COMMAND_LINE_UNAVAILABLE');
   assert.deepEqual(result.commandLine, { status: 'unavailable', reason: 'permission-denied' });
   assert.equal(result.entries[0].pid, 700);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
 });
 
 test('ISS-626：POSIX 第一阶段不取 args；owner 终端进程第二阶段才取命令行', async () => {
   const metadata = '  200   100 Mon Dec  1 03:05:54 2026 python3\n';
+  const start = 'Mon Dec  1 03:05:54 2026\n';
   const commandLine = 'Mon Dec  1 03:05:54 2026 python3 train.py\n';
-  const { spawnImpl, calls } = fakeSpawn((command, args, options, index) => (
-    index === 0 ? fakeChildProcess({ stdout: metadata }) : fakeChildProcess({ stdout: commandLine })
-  ));
-  const tools = createLocalStateTools({ platform: 'linux', spawnImpl, hostPid: 100, cwd: { known: true, path: '/work' }, ownedPids: [200] });
+  const { spawnImpl, calls } = fakeSpawn((command, args, options, index) => {
+    if (index === 0) return fakeChildProcess({ stdout: metadata });
+    if (index === 1) return fakeChildProcess({ stdout: start });
+    return fakeChildProcess({ stdout: commandLine });
+  });
+  const tools = createLocalStateTools({
+    platform: 'linux', spawnImpl, hostPid: 100, cwd: { known: true, path: '/work' },
+    terminals: fakeTerminals(() => [runningTerminal(200)]), agent: 'agent-1',
+  });
   const result = await tools.execute('process_list', { pid: 200, includeCommandLine: true });
   assert.equal(result.commandLine.status, 'returned');
   assert.equal(result.commandLine.relation, 'task-terminal');
@@ -230,8 +358,9 @@ test('ISS-626：POSIX 第一阶段不取 args；owner 终端进程第二阶段�
   assert.equal(result.commandLine.text, 'python3 train.py');
   assert.deepEqual(calls[0].args, ['-axo', 'pid=,ppid=,lstart=,comm=']);
   assert.equal(calls[0].args.includes('args='), false, '第一阶段绝不请求 args');
-  assert.deepEqual(calls[1].args, ['-p', '200', '-o', 'lstart=,args=']);
-  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].args, ['-p', '200', '-o', 'lstart='], '读取前只取启动时间');
+  assert.deepEqual(calls[2].args, ['-p', '200', '-o', 'lstart=,args=']);
+  assert.equal(calls.length, 3);
 });
 
 test('ISS-626：match 带 includeCommandLine 仍被拒且零 spawn；relationBasis 进入输出但不进摘要', async () => {
@@ -337,11 +466,12 @@ test('ISS-627：盘符类型查询结果决定放行/拒绝；本地盘正常读
     platform: 'win32',
     cwd: { known: true, path: 'C:\\workspace' },
     driveTypes: fakeDriveTypes({ C: 'local' }),
+    dirEntries: fakeWinTree({ 'C:\\': ['workspace'], 'C:\\workspace': ['a.txt'] }),
   });
   const read = await local.execute('read_file', { path: 'C:\\workspace\\a.txt' });
   assert.equal(read.status, 'ok');
   assert.equal(read.content, 'content');
-  assert.ok(localFs.calls.lstat >= 1, 'Windows 上先做一次不跟随最终段的 lstat');
+  assert.equal(localFs.calls.lstat, 0, '链接识别不再调用宿主 lstat（它对目录联结点已跟随）');
   assert.ok(localFs.calls.resolve >= 1);
 
   const networkFs = countingFs();
@@ -383,17 +513,20 @@ test('ISS-627：盘符类型查询结果决定放行/拒绝；本地盘正常读
     platform: 'win32',
     cwd: { known: true, path: 'C:\\workspace' },
     driveTypes: fakeDriveTypes({ C: 'local' }),
+    dirEntries: fakeWinTree({ 'C:\\': ['workspace'], 'C:\\workspace': ['a.txt'] }),
   });
   assert.equal((await okRelative.execute('read_file', { path: 'a.txt' })).status, 'ok');
 });
 
-test('ISS-627：Windows 最终段为符号链接时 read/list/search/find 拒绝，file_info 只报告链接本身', async () => {
-  const fs = countingFs({ lstatType: 'symlink' });
+test('ISS-627：最终段是链接（目录项识别）时 read/list/search/find 拒绝，file_info 只报告链接本身且零 resolve', async () => {
+  const fs = countingFs();
+  const tree = fakeWinTree({ 'C:\\': ['workspace'], 'C:\\workspace': ['a.txt', { link: 'link' }] });
   const tools = createFsTools({
     fs,
     platform: 'win32',
     cwd: { known: true, path: 'C:\\workspace' },
     driveTypes: fakeDriveTypes({ C: 'local' }),
+    dirEntries: tree,
   });
   for (const [name, args] of [
     ['read_file', { path: 'C:\\workspace\\link' }],
@@ -405,36 +538,323 @@ test('ISS-627：Windows 最终段为符号链接时 read/list/search/find 拒绝
     assert.equal(result.status, 'error', name);
     assert.equal(result.code, 'PATH_SYMLINK_UNSUPPORTED', name);
     assert.equal(result.checkedBeforeResolve, true, name);
+    assert.equal(result.pathClass, 'symlink', name);
+    assert.equal(result.linkPath, 'C:\\workspace\\link', '指出是哪一段是链接');
   }
   assert.equal(fs.calls.resolve, 0, '最终段是链接时 resolve 零调用');
+  assert.equal(fs.calls.lstat, 0, '不调用宿主 lstat');
   const info = await tools.execute('file_info', { path: 'C:\\workspace\\link' });
   assert.equal(info.status, 'ok');
   assert.equal(info.type, 'symlink');
   assert.equal(info.symlink, true);
-  assert.equal(Object.hasOwn(info, 'resolved'), false, '不再跟随链接目标');
-  assert.match(info.note, /没有解析或读取链接目标/u);
+  assert.equal(Object.hasOwn(info, 'resolved'), false, 'Windows 上不跟随链接目标');
+  assert.match(info.note, /没有读取链接目标的内容/u);
   assert.equal(fs.calls.resolve, 0);
+  // 相对路径、正斜杠写法与大小写变体同样识别（Windows 文件名不区分大小写）。
+  const relative = await tools.execute('read_file', { path: 'link' });
+  assert.equal(relative.code, 'PATH_SYMLINK_UNSUPPORTED');
+  const slashed = await tools.execute('read_file', { path: 'C:/workspace/link' });
+  assert.equal(slashed.code, 'PATH_SYMLINK_UNSUPPORTED');
+  const cased = await tools.execute('read_file', { path: 'c:\\WORKSPACE\\LINK' });
+  assert.equal(cased.code, 'PATH_SYMLINK_UNSUPPORTED');
+  const casedAncestor = await tools.execute('read_file', { path: 'C:\\WORKSPACE\\link\\a.txt' });
+  assert.equal(casedAncestor.code, 'PATH_SYMLINK_UNSUPPORTED');
+  assert.equal(casedAncestor.linkPath, 'C:\\WORKSPACE\\link', 'linkPath 按请求写法给出该段');
 });
 
-test('ISS-627：父目录段是符号链接/联结点时在 resolve 前拒绝', async () => {
+test('ISS-627：祖先段是目录联结点时在 resolve 前拒绝；更深的普通文件也不放行', async () => {
   const fs = countingFs();
-  fs.lstat = async (raw) => {
-    fs.calls.lstat += 1;
-    return { type: String(raw).toLowerCase() === 'c:\\workspace' ? 'symlink' : 'file', size: 5 };
-  };
-  const tools = createFsTools({ fs, platform: 'win32', cwd: { known: true, path: 'C:/workspace' }, driveTypes: fakeDriveTypes({ C: 'local' }) });
-  const result = await tools.execute('read_file', { path: 'C:\\workspace\\a.txt' });
-  assert.equal(result.status, 'error');
-  assert.equal(result.code, 'PATH_SYMLINK_UNSUPPORTED');
-  assert.equal(result.checkedBeforeResolve, true);
-  assert.equal(fs.calls.resolve, 0, '父目录段是链接时不在宿主 fs 上跟随');
-  // 最终段仍是普通文件时不受影响（对照）。
+  const tree = fakeWinTree({
+    'C:\\': [{ link: 'junction' }, 'workspace'],
+    'C:\\workspace': ['a.txt'],
+    'C:\\junction': ['a.txt'],
+  });
+  const tools = createFsTools({ fs, platform: 'win32', cwd: { known: true, path: 'C:/workspace' }, driveTypes: fakeDriveTypes({ C: 'local' }), dirEntries: tree });
+  for (const [name, args] of [
+    ['read_file', { path: 'C:\\junction\\a.txt' }],
+    ['list_dir', { path: 'C:\\junction' }],
+    ['search_files', { path: 'C:\\junction', query: 'x' }],
+    ['find_files', { path: 'C:\\junction\\a.txt', pattern: 'x' }],
+    ['file_info', { path: 'C:\\junction\\a.txt' }],
+  ]) {
+    const result = await tools.execute(name, args);
+    assert.equal(result.status, 'error', name);
+    assert.equal(result.code, 'PATH_SYMLINK_UNSUPPORTED', name);
+    assert.equal(result.checkedBeforeResolve, true, name);
+    assert.equal(result.linkPath, 'C:\\junction', `${name}：指出是祖先段`);
+  }
+  assert.equal(fs.calls.resolve, 0, '祖先段是链接时不在宿主 fs 上跟随');
+  assert.equal(fs.calls.lstat, 0);
+  // 最终段仍是普通文件、祖先都不是链接时不受影响（对照）。
   const plain = countingFs();
-  const plainTools = createFsTools({ fs: plain, platform: 'win32', cwd: { known: true, path: 'C:/workspace' }, driveTypes: fakeDriveTypes({ C: 'local' }) });
+  const plainTools = createFsTools({ fs: plain, platform: 'win32', cwd: { known: true, path: 'C:/workspace' }, driveTypes: fakeDriveTypes({ C: 'local' }), dirEntries: fakeWinTree({ 'C:\\': ['workspace'], 'C:\\workspace': ['a.txt'] }) });
   const ok = await plainTools.execute('read_file', { path: 'C:\\workspace\\a.txt' });
   assert.equal(ok.status, 'ok');
   assert.ok(plain.calls.resolve >= 1);
 });
+
+test('ISS-627：父目录可列而无同名项——8.3 短名形态返回 PATH_SEGMENT_UNVERIFIED，普通不存在交给 resolve 返回 FS_NOT_FOUND', async () => {
+  const fs = countingFs();
+  const resolve = fs.resolve;
+  fs.resolve = async (raw) => {
+    fs.calls.resolve += 1;
+    throw Object.assign(new Error('not found'), { code: 'FS_NOT_FOUND' });
+  };
+  const tools = createFsTools({
+    fs,
+    platform: 'win32',
+    cwd: { known: true, path: 'C:\\workspace' },
+    driveTypes: fakeDriveTypes({ C: 'local' }),
+    dirEntries: fakeWinTree({ 'C:\\': ['Program Files', 'workspace'], 'C:\\workspace': ['a.txt'], 'C:\\Program Files': ['app.exe'] }),
+  });
+  const short = await tools.execute('read_file', { path: 'C:\\PROGRA~1\\app.exe' });
+  assert.equal(short.status, 'error');
+  assert.equal(short.code, 'PATH_SEGMENT_UNVERIFIED');
+  assert.equal(short.pathClass, 'short-name-unverified');
+  assert.equal(short.checkedBeforeResolve, true);
+  assert.match(short.segment, /PROGRA~1$/u);
+  const missing = await tools.execute('read_file', { path: 'C:\\workspace\\nope.txt' });
+  assert.equal(missing.status, 'error');
+  assert.equal(missing.code, 'FS_NOT_FOUND', '普通不存在按既有口径交给 resolve');
+  assert.equal(fs.calls.resolve, 1, '短名不调用 resolve，不存在路径调用一次');
+  // 短名带扩展名（LONGFI~1.TXT）同样无法核实。
+  const withExt = await tools.execute('file_info', { path: 'C:\\Program Files\\LONGFI~1.TXT' });
+  assert.equal(withExt.code, 'PATH_SEGMENT_UNVERIFIED');
+  // 普通名称里带 `~` 但不是短名形态的，仍按不存在处理。
+  const tilde = await tools.execute('file_info', { path: 'C:\\workspace\\backup~old.txt' });
+  assert.equal(tilde.code, 'FS_NOT_FOUND');
+});
+
+test('ISS-627：父目录不可列只让该路径报错，不扩大为全局禁读；其他目录照常可读', async () => {
+  const fs = countingFs();
+  const tree = fakeWinTree({ 'C:\\': ['locked', 'workspace'], 'C:\\workspace': ['a.txt'], 'C:\\locked': ['secret.txt'] });
+  const denyLocked = async (dir) => {
+    if (String(dir).toLowerCase() === 'c:\\') throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    return tree(dir);
+  };
+  const tools = createFsTools({ fs, platform: 'win32', cwd: { known: true, path: 'C:\\workspace' }, driveTypes: fakeDriveTypes({ C: 'local' }), dirEntries: denyLocked });
+  // 根目录不可列：任何绝对路径都无法核实，逐项返回读取错误而不是放行。
+  const denied = await tools.execute('read_file', { path: 'C:\\workspace\\a.txt' });
+  assert.equal(denied.status, 'error');
+  assert.equal(denied.code, 'FS_PERMISSION_DENIED');
+  assert.equal(fs.calls.resolve, 0);
+  // 父目录不可列的情形（只锁 workspace）：该目录下的路径报错，另一目录不受影响。
+  const denyWorkspace = async (dir) => {
+    if (String(dir).toLowerCase() === 'c:\\workspace') throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    return tree(dir);
+  };
+  const partialFs = countingFs();
+  const partial = createFsTools({ fs: partialFs, platform: 'win32', cwd: { known: true, path: 'C:\\workspace' }, driveTypes: fakeDriveTypes({ C: 'local' }), dirEntries: denyWorkspace });
+  const oneDenied = await partial.execute('read_file', { path: 'C:\\workspace\\a.txt' });
+  assert.equal(oneDenied.code, 'FS_PERMISSION_DENIED');
+  assert.equal(partialFs.calls.resolve, 0);
+  const otherOk = await partial.execute('read_file', { path: 'C:\\locked\\secret.txt' });
+  assert.equal(otherOk.status, 'ok', '别的目录照常可读，不是全面禁读');
+});
+
+test('ISS-627：list_dir 目标含链接子项时不调用宿主 listDir；链接子项只报 symlink，普通子项 lstat 取 type/size（只有文件带 size）', async () => {
+  const fs = countingFs({ dirs: ['C:\\workspace', 'C:\\workspace\\sub'] });
+  const tree = fakeWinTree({ 'C:\\': ['workspace'], 'C:\\workspace': ['a.txt', 'sub', { link: 'jlink' }, { link: 'flink' }] });
+  const tools = createFsTools({
+    fs,
+    platform: 'win32',
+    cwd: { known: true, path: 'C:\\workspace' },
+    driveTypes: fakeDriveTypes({ C: 'local' }),
+    dirEntries: tree,
+    nodeLstat: async (target) => {
+      const name = String(target).split('\\').pop();
+      return { isSymbolicLink: () => false, isDirectory: () => name === 'sub', isFile: () => name !== 'sub', size: name === 'a.txt' ? 7 : 0 };
+    },
+  });
+  const listed = await tools.execute('list_dir', { path: 'C:\\workspace' });
+  assert.equal(listed.status, 'ok');
+  assert.equal(fs.calls.listDir, 0, '存在链接子项时不调用 ctx.fs.listDir（宿主会 realpath.native 跟随到目标）');
+  assert.deepEqual(listed.entries, [
+    { name: 'a.txt', type: 'file', size: 7 },
+    { name: 'flink', type: 'symlink', size: undefined },
+    { name: 'jlink', type: 'symlink', size: undefined },
+    { name: 'sub', type: 'directory', size: undefined },
+  ], '只有文件带 size，链接只报 symlink，按名称排序');
+  assert.equal(listed.linksSkipped, 2);
+  assert.match(listed.note, /含 2 个链接项，未解析目标/u);
+  // 分页语义不变：从 offset 续列。
+  const page = await tools.execute('list_dir', { path: 'C:\\workspace', offset: 2, limit: 2 });
+  assert.deepEqual(page.entries.map((entry) => entry.name), ['jlink', 'sub']);
+  assert.equal(page.nextOffset, undefined);
+  // 没有链接子项时仍按现有路径调用宿主 listDir，保留宿主返回的 type/size。
+  const plainFs = countingFs({ dirs: ['C:\\workspace'] });
+  plainFs.listDir = async () => { plainFs.calls.listDir += 1; return [{ name: 'b.txt', type: 'file', size: 3, target: {} }]; };
+  const plain = createFsTools({ fs: plainFs, platform: 'win32', cwd: { known: true, path: 'C:\\workspace' }, driveTypes: fakeDriveTypes({ C: 'local' }), dirEntries: fakeWinTree({ 'C:\\': ['workspace'], 'C:\\workspace': ['b.txt'] }) });
+  const plainListed = await plain.execute('list_dir', { path: 'C:\\workspace' });
+  assert.equal(plainFs.calls.listDir, 1);
+  assert.deepEqual(plainListed.entries, [{ name: 'b.txt', type: 'file', size: 3 }]);
+  assert.equal(plainListed.linksSkipped, undefined);
+});
+
+test('ISS-627：walk 按目录项识别链接——链接目录计入 symlinkDirsSkipped 不进入，链接文件计入 symlinkFilesSkipped 不读取；普通文件经 resolve 读取', async () => {
+  const fs = countingFs({ dirs: ['C:\\workspace', 'C:\\workspace\\ok'] });
+  const tree = fakeWinTree({
+    'C:\\': ['workspace'],
+    'C:\\workspace': ['a.txt', 'ok', { link: 'jdir' }, { link: 'flink' }],
+    'C:\\workspace\\ok': ['hit.txt'],
+    'C:\\workspace\\jdir': ['needle.txt'],
+  });
+  const resolvedPaths = [];
+  fs.resolve = async (raw) => {
+    fs.calls.resolve += 1;
+    const key = String(raw);
+    resolvedPaths.push(key);
+    return { targetKey: key, displayPath: key };
+  };
+  let readTextCalls = 0;
+  fs.readText = async (target) => {
+    readTextCalls += 1;
+    return String(target.targetKey).endsWith('hit.txt') ? 'needle here\n' : 'nothing\n';
+  };
+  const tools = createFsTools({
+    fs,
+    platform: 'win32',
+    cwd: { known: true, path: 'C:\\workspace' },
+    driveTypes: fakeDriveTypes({ C: 'local' }),
+    dirEntries: tree,
+    // 联结点的 readlink 以 EINVAL 失败 → 目录链接；其余链接按文件链接。
+    nodeReadlink: async (target) => {
+      if (String(target).endsWith('jdir')) throw Object.assign(new Error('EINVAL'), { code: 'EINVAL' });
+      return 'C:\\elsewhere\\file.txt';
+    },
+    nodeLstat: async () => ({ isSymbolicLink: () => false, isDirectory: () => false, isFile: () => true, size: 11 }),
+  });
+  const found = await tools.execute('search_files', { path: 'C:\\workspace', query: 'needle' });
+  assert.equal(found.status, 'ok');
+  assert.deepEqual(found.hits.map((hit) => hit.path), ['C:\\workspace\\ok\\hit.txt'], '链接目录内的文件不被扫描；显示路径沿用 Windows 分隔符');
+  assert.equal(found.symlinkDirsSkipped, 1, '目录联结点计入目录链接');
+  assert.equal(found.symlinkFilesSkipped, 1, '链接文件计入文件链接');
+  assert.equal(found.dirs, 2, '只进入根目录与 ok');
+  assert.equal(fs.calls.listDir, 0, '遍历不再调用宿主 listDir');
+  assert.equal(fs.calls.lstat, 0);
+  assert.equal(resolvedPaths.some((item) => /(?:jdir|flink)/u.test(item)), false, '链接子项不对它调用 ctx.fs.resolve');
+  assert.ok(resolvedPaths.includes('C:\\workspace\\ok'), '需要进入的子目录由 resolve 取目标');
+  assert.equal(readTextCalls, 2, 'a.txt 与 ok/hit.txt 被读取，链接目标没有读');
+  const found2 = await tools.execute('find_files', { path: 'C:\\workspace', pattern: '**/*.txt' });
+  assert.deepEqual(found2.results.map((item) => item.path), ['C:\\workspace\\a.txt', 'C:\\workspace\\ok\\hit.txt']);
+  assert.equal(found2.symlinkDirsSkipped, 1);
+  assert.equal(found2.symlinkFilesSkipped, 1);
+});
+
+test('ISS-627：POSIX 符号链接走同一目录项识别——祖先段/最终段拒绝、list_dir 子项只报 symlink、遍历不进入', async () => {
+  const files = { '/w/src/a.ts': 'needle here\n', '/w/dir/target.txt': 'needle dir\n' };
+  const fs = memFs(files, { symlinkDirs: { '/w/src/linkdir': '/w/dir', '/w/rootlink': '/w/dir' }, symlinkFiles: ['/w/src/link.txt'] });
+  // 普通子项的 type/size 在 Node 侧用 lstat 取；内存替身没有真实目录，按同一映射提供 Stats 形态。
+  const nodeLstat = async (absolute) => {
+    const info = await fs.lstat(absolute);
+    if (info === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    return { isSymbolicLink: () => false, isDirectory: () => info.type === 'directory', isFile: () => info.type === 'file', size: info.size };
+  };
+  // POSIX 上链接的目标类型：readlink 给出目标路径，再对目标 lstat（只取类型，不读内容）。
+  const targets = { '/w/src/linkdir': '/w/dir', '/w/rootlink': '/w/dir', '/w/src/link.txt': '/w/src/a.ts' };
+  const nodeReadlink = async (absolute) => {
+    const target = targets[absolute];
+    if (target === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    return target;
+  };
+  const tools = createFsTools({ fs, platform: 'linux', cwd: { known: true, path: '/w' }, dirEntries: fs.dirents, nodeLstat, nodeReadlink });
+  // 祖先段是符号链接。
+  const ancestor = await tools.execute('read_file', { path: '/w/rootlink/target.txt' });
+  assert.equal(ancestor.code, 'PATH_SYMLINK_UNSUPPORTED');
+  assert.equal(ancestor.linkPath, '/w/rootlink');
+  assert.equal(fs.calls.resolve, 0);
+  // 最终段是符号链接：read 拒绝；file_info 保留 POSIX 既有行为，报告目标类型。
+  const final = await tools.execute('read_file', { path: '/w/src/link.txt' });
+  assert.equal(final.code, 'PATH_SYMLINK_UNSUPPORTED');
+  const info = await tools.execute('file_info', { path: '/w/src/linkdir' });
+  assert.equal(info.type, 'symlink');
+  assert.equal(info.symlink, true);
+  assert.equal(info.resolved.exists, true);
+  assert.equal(info.resolved.type, 'directory', 'POSIX 上 file_info 仍报告链接目标是否存在与类型');
+  // list_dir 含链接子项。
+  const listed = await tools.execute('list_dir', { path: '/w/src' });
+  assert.equal(fs.calls.listDir, 0);
+  assert.deepEqual(listed.entries.map((entry) => [entry.name, entry.type]), [['a.ts', 'file'], ['link.txt', 'symlink'], ['linkdir', 'symlink']]);
+  assert.match(listed.note, /含 2 个链接项，未解析目标/u);
+  // 遍历不进入链接目录、不读链接文件。
+  const readBefore = fs.calls.readText;
+  const found = await tools.execute('search_files', { path: '/w/src', query: 'needle' });
+  assert.deepEqual(found.hits.map((hit) => hit.path), ['/w/src/a.ts'], '链接目录内的文件与链接文件都不被读取');
+  assert.equal(fs.calls.readText, readBefore + 1);
+  assert.equal(found.symlinkDirsSkipped, 1, '符号链接目录：readlink 目标 lstat 为目录');
+  assert.equal(found.symlinkFilesSkipped, 1, '符号链接文件');
+});
+
+test('ISS-627：真实 Windows 目录联结点（临时目录）——祖先段/最终段由目录项识别，list_dir 子项只报 symlink，不走宿主 realpath', { skip: process.platform !== 'win32' }, async (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'afm-junction-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const target = join(base, 'target');
+  mkdirSync(target);
+  writeFileSync(join(target, 'secret.txt'), 'from target\n');
+  writeFileSync(join(base, 'plain.txt'), 'plain\n');
+  let link;
+  try {
+    link = join(base, 'lnk');
+    symlinkSync(target, link, 'junction');
+  } catch (error) {
+    t.skip(`本环境不能创建目录联结点：${error.code ?? error.message}`);
+    return;
+  }
+  // 核实前提：lstat 已跟随（不是符号链接），目录项仍报告为链接。
+  assert.equal(lstatSync(link).isSymbolicLink(), false);
+  assert.equal(readdirSync(base, { withFileTypes: true }).find((entry) => entry.name === 'lnk').isSymbolicLink(), true);
+
+  const host = realFs();
+  const resolveCalls = [];
+  const fs = { ...host, resolve: async (raw, opts) => { resolveCalls.push(String(raw)); return host.resolve(raw, opts); } };
+  const tools = createFsTools({ fs, platform: 'win32', cwd: { known: true, path: base }, driveTypes: fakeDriveTypes({ [base[0].toUpperCase()]: 'local' }), dirEntries: (dir) => readdirAsync(dir, { withFileTypes: true }) });
+  // 最终段是联结点。
+  const fileInfo = await tools.execute('file_info', { path: link });
+  assert.equal(fileInfo.type, 'symlink');
+  assert.equal(fileInfo.symlink, true);
+  assert.equal(Object.hasOwn(fileInfo, 'resolved'), false);
+  assert.equal((await tools.execute('read_file', { path: join(link, 'secret.txt') })).code, 'PATH_SYMLINK_UNSUPPORTED', '祖先段是联结点');
+  assert.equal(resolveCalls.length, 0, '联结点路径不调用 ctx.fs.resolve');
+  // list_dir 子项。
+  const listed = await tools.execute('list_dir', { path: base });
+  assert.equal(listed.status, 'ok');
+  assert.equal(listed.linksSkipped, 1);
+  assert.deepEqual(listed.entries.find((entry) => entry.name === 'lnk'), { name: 'lnk', type: 'symlink', size: undefined });
+  assert.equal(listed.entries.find((entry) => entry.name === 'plain.txt').size, 6, '普通文件带 size');
+  assert.equal(listed.entries.find((entry) => entry.name === 'target').size, undefined, '目录不带 size');
+  // 遍历不进入联结点：与联结点并列的真实 target 目录照常扫描，经联结点路径的读取一次也没有。
+  const readTexts = [];
+  const fs2 = { ...fs, readText: async (target, signal) => { readTexts.push(String(target?.targetKey ?? target)); return host.readText(target, signal); } };
+  const tools2 = createFsTools({ fs: fs2, platform: 'win32', cwd: { known: true, path: base }, driveTypes: fakeDriveTypes({ [base[0].toUpperCase()]: 'local' }), dirEntries: (dir) => readdirAsync(dir, { withFileTypes: true }) });
+  const found = await tools2.execute('search_files', { path: base, query: 'from' });
+  assert.equal(found.status, 'ok');
+  assert.deepEqual(found.hits.map((hit) => hit.path.replace(/\\/gu, '/').split('/').slice(-2).join('/')), ['target/secret.txt'], '命中来自真实 target 目录，不是联结点');
+  assert.equal(found.symlinkDirsSkipped, 1, '联结点按目录链接计数（readlink 以 EINVAL 失败）');
+  assert.equal(found.symlinkFilesSkipped, 0);
+  assert.equal(readTexts.some((item) => item.includes('lnk')), false, '没有任何读取经联结点');
+  assert.ok(readTexts.some((item) => item.endsWith('plain.txt')));
+  // 对照：不经联结点的真实路径照常可读。
+  assert.equal((await tools2.execute('read_file', { path: join(target, 'secret.txt') })).content, 'from target\n');
+});
+
+// ── 辅助替身 ─────────────────────────────────────────────────────────────
+/**
+ * Windows 目录项替身：按父目录给出子项名；`{ link: name }` 表示符号链接或目录联结点（`isSymbolicLink()` 为真），
+ * 其余按名字推断类型（带扩展名且不在树里的按文件，出现在树键里的按目录）。大小写不敏感匹配父目录。
+ */
+function fakeWinTree(tree) {
+  const normalize = (dir) => String(dir).replace(/\//gu, '\\').replace(/\\+$/u, '').toLowerCase() || '\\';
+  const dirKeys = new Map(Object.keys(tree).map((key) => [normalize(key), key]));
+  return async (dir) => {
+    const key = dirKeys.get(normalize(dir));
+    if (key === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    return tree[key].map((item) => {
+      if (typeof item === 'object' && item !== null) return { name: item.link, isSymbolicLink: () => true, isDirectory: () => false, isFile: () => false };
+      const isDir = dirKeys.has(normalize(`${dir}\\${item}`));
+      return { name: item, isSymbolicLink: () => false, isDirectory: () => isDir, isFile: () => !isDir };
+    });
+  };
+}
 
 test('ISS-627：POSIX 不启用 Windows 规则，//host/share 按普通路径处理', async () => {
   const fs = countingFs();
@@ -812,8 +1232,49 @@ test('ISS-629 实跑（需允许 spawn；DSAFM_RUN_REAL_LOCAL_STATE=1）：取�
 });
 
 // ── 辅助替身 ─────────────────────────────────────────────────────────────
-/** 记录调用的假 ctx.fs；默认 lstat 报普通文件、resolve 返回不透明句柄。 */
-function countingFs({ lstatType = 'file' } = {}) {
+/** 真实目录项读取（Node `fs.readdir`，只读目录项属性）。 */
+const readdirAsync = (dir, options) => fsPromises.readdir(dir, options);
+
+test('ISS-627：8.3 短名形态判定与 pathLinkOf 的分段结果', async () => {
+  assert.equal(isShortNameShape('PROGRA~1'), true);
+  assert.equal(isShortNameShape('LONGFI~1.TXT'), true);
+  assert.equal(isShortNameShape('backup~old.txt'), false, '含 ~ 但不是短名形态');
+  assert.equal(isShortNameShape('a1'), false);
+  assert.equal(isShortNameShape(''), false);
+  const tree = fakeWinTree({ 'C:\\': ['workspace'], 'C:\\workspace': ['a.txt', { link: 'j' }] });
+  assert.deepEqual(await pathLinkOf('C:\\workspace\\a.txt', { platform: 'win32', dirEntries: tree }), { absolutePath: 'C:\\workspace\\a.txt' });
+  assert.deepEqual((await pathLinkOf('C:\\workspace\\j', { platform: 'win32', dirEntries: tree })).link, { type: 'symlink', path: 'C:\\workspace\\j', final: true });
+  assert.equal((await pathLinkOf('C:\\workspace\\nope', { platform: 'win32', dirEntries: tree })), undefined, '普通不存在交给 resolve');
+  assert.equal((await pathLinkOf('C:\\workspace\\PROGRA~1', { platform: 'win32', dirEntries: tree })).error.code, 'PATH_SEGMENT_UNVERIFIED');
+  assert.equal(await pathLinkOf('relative', { platform: 'win32' }), undefined, '无 cwd 时不能解析相对路径，交回既有路径');
+});
+
+test('ISS-627：非本机 ctx.fs 前提——目录项识别依赖 Node 文件系统，宿主换成沙箱或远程文件服务时须改走宿主接口', async () => {
+  // 前提写在 fs-tools.js 文件头：规则假定 ctx.fs 操作本机文件系统。这里固定两点：
+  // 1）目录项提供者可注入，宿主更换时能整体替换而不改调用链；
+  // 2）Node 侧目录项看不到的路径（父目录不可列）不会放行，也不会全面禁读。
+  const fs = countingFs({ dirs: ['C:\\workspace'] });
+  const seen = [];
+  const tools = createFsTools({
+    fs,
+    platform: 'win32',
+    cwd: { known: true, path: 'C:\\workspace' },
+    driveTypes: fakeDriveTypes({ C: 'local' }),
+    dirEntries: async (dir) => {
+      seen.push(dir);
+      return dir === 'C:\\' ? [{ name: 'workspace', isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false }] : [{ name: 'a.txt', isSymbolicLink: () => false, isDirectory: () => false, isFile: () => true }];
+    },
+  });
+  assert.equal((await tools.execute('read_file', { path: 'C:\\workspace\\a.txt' })).status, 'ok');
+  assert.deepEqual(seen, ['C:\\', 'C:\\workspace'], '逐段列出父目录');
+  const head = await fsPromises.readFile(new URL('../lib/core/fs-tools.js', import.meta.url), 'utf8');
+  assert.match(head, /假定 `ctx\.fs` 操作的是本机文件系统/u, '文件头写明前提');
+  assert.match(head, /宿主换成沙箱或远程文件服务时/u, '文件头写明更换宿主时的识别缺口');
+});
+
+/** 记录调用的假 ctx.fs；resolve 返回不透明句柄，stat 默认报普通文件；`dirs` 里的路径按目录报。 */
+function countingFs({ dirs = [] } = {}) {
+  const directoryLike = new Set(dirs.map((item) => String(item).replace(/\//gu, '\\').toLowerCase()));
   const calls = { resolve: 0, lstat: 0, stat: 0, readText: 0, listDir: 0, readByteRange: 0 };
   const api = {
     calls,
@@ -823,11 +1284,14 @@ function countingFs({ lstatType = 'file' } = {}) {
     },
     lstat: async () => {
       calls.lstat += 1;
-      return { type: lstatType, size: 5 };
+      return { type: 'file', size: 5 };
     },
-    stat: async () => {
+    stat: async (target) => {
       calls.stat += 1;
-      return { type: 'file', size: 7 };
+      const raw = String(target?.targetKey ?? target).replace(/^k:/u, '');
+      return directoryLike.has(raw.replace(/\//gu, '\\').replace(/\\+$/u, '').toLowerCase())
+        ? { type: 'directory' }
+        : { type: 'file', size: 7 };
     },
     readText: async () => {
       calls.readText += 1;

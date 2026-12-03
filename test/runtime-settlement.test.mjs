@@ -1839,7 +1839,14 @@ test('ISS-629 运行时：未知残留达到上限后 process_list 返回 PROCES
   let spawned = 0;
   const fsCalls = [];
   const tools = createReviewTools({
-    fs: { lstat: async (...args) => { fsCalls.push(args); return { type: 'file', size: 1 }; } },
+    // 宿主 fs 替身：解析走 resolve，元数据走 stat／lstat；两者都计入 fsCalls，用来断言文件工具确实经宿主读取。
+    fs: {
+      resolve: async (raw) => ({ path: raw, displayPath: raw }),
+      stat: async (...args) => { fsCalls.push(args); return { type: 'file', size: 1 }; },
+      lstat: async (...args) => { fsCalls.push(args); return { type: 'file', size: 1 }; },
+    },
+    // 目录项替身：链接识别按目录项（4.3），本装置不模拟链接，父目录可列且无同名链接项。
+    dirEntries: async () => [],
     binding: { cwdKnown: true, cwd: 'W:/', sessionId: 's2' },
     localPlatform: 'win32',
     localSpawn: () => { spawned += 1; throw new Error('must not spawn'); },
