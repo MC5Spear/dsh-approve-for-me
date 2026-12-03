@@ -186,7 +186,7 @@ test('不依赖运行时的 7 个端点在运行时缺席时返回各自的真�
   const migration = migrationStateResultSchema.parse(service.migrationState());
   assert.equal(migration.ok, false);
   assert.equal(migration.reason, 'migration-unavailable');
-  // ISS-618：configHealth 必须穿过 strict codec，设置页才能显示规则清单损坏提示。
+  // ISS-618：configHealth 必须穿过 strict codec，设置页才能显示生效配置受损的提示。
   assert.deepEqual(migration.configHealth, { status: 'ok', takeover: 'active' });
   const accepted = acceptDataSendingResultSchema.parse(service.acceptDataSending());
   assert.equal(accepted.ok, false);
@@ -449,14 +449,19 @@ test('ISS-636 getState.active 不越过迁移待接受：blockedBy 明示原因�
   const ready = await makeService({ core: { state: 'accepting', runtime: null, migration: { pending: false } }, ctx, config: configGate({ trigger: { presets: ['auto-approve'] } }) }).getState('s1');
   assert.equal(ready.blockedBy, null);
   assert.equal(ready.active, true);
-  // 坏规则只保留规则检查/交宿主：同样不得声称已接管，blockedBy 给客户端说明原因。
-  for (const takeover of ['rule-only', 'blocked']) {
+  // 生效配置整体无效（config-blocked）：同样不得声称已接管，blockedBy 给客户端说明原因。
+  for (const takeover of ['blocked']) {
     const cfg = normalizeConfig(Config({ trigger: { presets: ['auto-approve'] } }));
     const config = { read: () => ({ ok: true, cfg: { ...cfg, configHealth: { takeover } } }) };
     const state = await makeService({ core: { state: 'accepting', runtime: null, migration: { pending: false } }, ctx, config }).getState('s1');
     assert.equal(state.blockedBy, `config-${takeover}`, `${takeover} 的原因为 config-${takeover}`);
     assert.equal(state.active, false, `${takeover} 时 gate 不接管`);
   }
+  // 已退役的 rule-only 状态不再被接受：不在 blockedBy 闭集内，客户端按未知值处理也不自称已接管。
+  const ruleOnlyCfg = normalizeConfig(Config({ trigger: { presets: ['auto-approve'] } }));
+  const ruleOnly = await makeService({ core: { state: 'accepting', runtime: null, migration: { pending: false } }, ctx, config: { read: () => ({ ok: true, cfg: { ...ruleOnlyCfg, configHealth: { takeover: 'rule-only' } } }) } }).getState('s1');
+  assert.equal(ruleOnly.blockedBy, null, 'rule-only 不再是受支持的原因');
+  assert.equal(ruleOnly.active, true, '只有 active 与会话条件决定是否显示为已接管');
 });
 
 test('gate 跳过时 next() 收到原请求且不注入任何插件决定', async (t) => {

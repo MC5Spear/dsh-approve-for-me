@@ -8,6 +8,7 @@ import test from 'node:test';
 import { apply, coreOf } from '../lib/index.js';
 import { Config as PluginConfig } from '../lib/config.js';
 import { RPC_METHODS } from '../lib/bridge.js';
+import { DATA_SENDING_BASELINE } from '../lib/core/constants.js';
 
 const ALLOW_JSON = '{"outcome":"allow","risk_level":"low","user_authorization":"medium","rationale":"The command is a read-only listing within the recorded workspace delegation."}';
 
@@ -399,13 +400,13 @@ test('ISS-632 入口接线：配置无效不接管时在 stderr 留下可定位�
     assert.equal(coreOf(legacy.ctx).state, 'unavailable');
     assert.match(captured, /approve-for-me: 配置无效，不接管审批：concurrency\.models\[0\]\.provider 缺失或无效/u);
     await legacy.dispose();
-    // 夹带用户文本的错误（重复工具名含换行与伪造前缀）：终端只写一行固定提示、不出现原文；
+    // 夹带用户文本的错误（重复预设含换行与伪造前缀）：终端只写一行固定提示、不出现原文；
     // 宿主 logger 仍收到完整原因。
     const mark = 'SECRET-MARK\napprove-for-me: forged line';
     const injected = makeCtx(tempHome(), { liveSessions: ['s1'] });
     homes.push(injected.home);
     captured = '';
-    apply(injected.ctx, { enabled: true, tools: [mark, mark] }, { host: { ok: true }, home: injected.home });
+    apply(injected.ctx, { enabled: true, trigger: { presets: [mark, mark] } }, { host: { ok: true }, home: injected.home });
     assert.equal(coreOf(injected.ctx).state, 'unavailable');
     const lines = captured.replace(/\n$/u, '').split('\n');
     assert.equal(lines.length, 1, '终端只写一行，换行不能伪造第二条提示');
@@ -857,18 +858,83 @@ test('ISS-621 入口接线：停用时记录写入迟到完成——有限时间
   }
 });
 
-test('ISS-618 入口接线：宿主三处写入口的 internal/config 校验拒绝坏清单并保留原有效规则；装载态与外来 fiber 透传', async () => {
+test('退役名单与规则入口接线：两项都非空时分别确认，只确认一项仍待确认、不接管；两项确认后恢复', async () => {
   const home = tempHome();
   const env = makeCtx(home);
   try {
-    apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' }, denyPatterns: ['ok'] }, { host: { ok: true }, home });
+    apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' }, tools: ['bash'], denyPatterns: ['secret'] }, { host: { ok: true }, home });
+    const core = coreOf(env.ctx);
+    assert.equal(core.migration.pending, true);
+    const service = env.provided.approveForMe;
+    const before = service.migrationState();
+    assert.deepEqual(before.unconfirmed, ['tools', 'denyPatterns'], '两项都列出待确认');
+    assert.equal(service.acceptDataSending(['tools']).error, 'confirmation-required', '只确认一项不得写盘');
+    assert.equal(core.migration.pending, true);
+    assert.equal(await entererOf(env)('s1', 'c-still-pending', 'Get-ChildItem'), 'passthrough', '仍有未确认项时不接管');
+    const accepted = service.acceptDataSending(['tools', 'denyPatterns']);
+    assert.equal(accepted.ok, true, JSON.stringify(accepted));
+    assert.equal(core.migration.pending, false);
+    assert.deepEqual(service.migrationState().acceptedChoices, ['tools', 'denyPatterns']);
+    assert.equal(await entererOf(env)('s1', 'c-confirmed', 'Get-ChildItem'), 'allowed-once', '全部确认后恢复接管');
+  } finally {
+    await env.dispose();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('退役名单与规则入口接线：部署配置 acceptedChoices 列出字段名即确认，无需设置页写盘', async () => {
+  const home = tempHome();
+  const env = makeCtx(home);
+  try {
+    apply(env.ctx, {
+      enabled: true,
+      reviewer: { model: 'p/reviewer' },
+      tools: ['bash'],
+      denyPatterns: ['secret'],
+      migration: { dataSendingAccepted: DATA_SENDING_BASELINE, acceptedChoices: ['tools', 'denyPatterns'] },
+    }, { host: { ok: true }, home });
+    const core = coreOf(env.ctx);
+    assert.equal(core.migration.pending, false, '两个字段名都列出即确认');
+    const state = env.provided.approveForMe.migrationState();
+    assert.deepEqual(state.configAcceptedChoices, ['tools', 'denyPatterns']);
+    assert.deepEqual(state.unconfirmed, []);
+    assert.equal(existsSync(join(home, 'approve-for-me', 'install-state.json')), false, '部署配置确认不写状态文件');
+    assert.equal(await entererOf(env)('s1', 'c-config-accepted', 'Get-ChildItem'), 'allowed-once', '部署配置确认后恢复接管');
+    // 只列一项时另一项仍未确认，申请继续交 DSH。
+    const partialHome = tempHome();
+    const partial = makeCtx(partialHome);
+    try {
+      apply(partial.ctx, {
+        enabled: true,
+        reviewer: { model: 'p/reviewer' },
+        tools: ['bash'],
+        denyPatterns: ['secret'],
+        migration: { dataSendingAccepted: DATA_SENDING_BASELINE, acceptedChoices: ['tools'] },
+      }, { host: { ok: true }, home: partialHome });
+      assert.equal(coreOf(partial.ctx).migration.pending, true, '只确认一项仍待确认');
+      assert.equal(await entererOf(partial)('s1', 'c-config-partial', 'Get-ChildItem'), 'passthrough');
+    } finally {
+      await partial.dispose();
+      rmSync(partialHome, { recursive: true, force: true });
+    }
+  } finally {
+    await env.dispose();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('ISS-618 入口接线：宿主三处写入口的 internal/config 校验拒绝坏出口清单并保留原有效值；退役旧字段与外来 fiber 透传', async () => {
+  const home = tempHome();
+  const env = makeCtx(home);
+  try {
+    apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' }, context: { redactPatterns: ['ok'] } }, { host: { ok: true }, home });
     const guard = env.listeners.find((entry) => entry.event === 'internal/config');
     assert.ok(guard !== undefined, '登记 internal/config 监听');
     assert.equal(guard.options?.prepend, true, '校验位于 loader 全局钩子外层');
     const fiber = { state: 2, runtime: { Config: PluginConfig } };
     const call = (self, cfg) => guard.handler.call(self, cfg, () => cfg);
     const before = coreOf(env.ctx).config.read().cfg;
-    assert.deepEqual(before.denyPatterns, ['ok'], '初始有效清单');
+    assert.deepEqual(before.context.redactPatterns, ['ok'], '初始有效出口清单');
     const bad = [
       ['['],
       ['/abc/x', 'ok'],
@@ -878,72 +944,64 @@ test('ISS-618 入口接线：宿主三处写入口的 internal/config 校验拒�
       ['x'.repeat(257)],
       Array.from({ length: 64 }, () => 'é'.repeat(256)),
     ];
-    for (const denyPatterns of bad) {
+    for (const redactPatterns of bad) {
       assert.throws(
-        () => call(fiber, { denyPatterns }),
+        () => call(fiber, { context: { redactPatterns } }),
         (error) => error.code === 'config-write-invalid' && error.message.startsWith('[approve-for-me/config-write-invalid] ') && !error.message.includes('\n'),
-        `坏清单应被拒：${denyPatterns.slice(0, 2).join(',')}`,
+        `坏清单应被拒：${redactPatterns.slice(0, 2).join(',')}`,
       );
       const after = coreOf(env.ctx).config.read().cfg;
-      assert.deepEqual(after.denyPatterns, ['ok'], '拒绝后原有效规则继续生效');
-      assert.equal(after.denyPatternsInvalid, undefined, '没有把坏清单标成未应用');
+      assert.deepEqual(after.context.redactPatterns, ['ok'], '拒绝后原有效清单继续生效');
     }
     // 与坏清单同一次更新里的其他非法项同样被拒（不是只查清单）。
-    assert.throws(() => call(fiber, { denyPatterns: ['['], concurrency: { max: -1 } }), (error) => error.code === 'config-write-invalid' && /denyPatterns/u.test(error.message) && /concurrency/u.test(error.message));
+    assert.throws(() => call(fiber, { context: { redactPatterns: ['['] }, concurrency: { max: -1 } }), (error) => error.code === 'config-write-invalid' && /context\.redactPatterns/u.test(error.message) && /concurrency/u.test(error.message));
     // 合法更新通过，生效值原样返回。
-    assert.deepEqual(call(fiber, { denyPatterns: ['ok', '/foo/i'] }), { denyPatterns: ['ok', '/foo/i'] });
-    // 装载态（0/1）宽松：外部坏清单不阻断装载，由 normalizeConfig 标「未应用」。
-    assert.deepEqual(call({ state: 1, runtime: fiber.runtime }, { denyPatterns: ['['] }), { denyPatterns: ['['] });
+    assert.deepEqual(call(fiber, { context: { redactPatterns: ['ok', '/foo/i'] } }), { context: { redactPatterns: ['ok', '/foo/i'] } });
+    // 装载态（0/1）宽松：外部坏清单不阻断装载，由装载读取按整份配置无效报告。
+    assert.deepEqual(call({ state: 1, runtime: fiber.runtime }, { context: { redactPatterns: ['['] } }), { context: { redactPatterns: ['['] } });
     // 其他插件的 fiber 透传。
-    assert.deepEqual(call({ state: 2, runtime: { Config: {} } }, { denyPatterns: ['['] }), { denyPatterns: ['['] });
-    // 用户层残留的退役字段随整份配置进来时不拒绝，只校验生效值。
-    assert.deepEqual(call(fiber, { reviewProtection: { enabled: true }, denyPatterns: ['ok'] }), { reviewProtection: { enabled: true }, denyPatterns: ['ok'] });
+    assert.deepEqual(call({ state: 2, runtime: { Config: {} } }, { context: { redactPatterns: ['['] } }), { context: { redactPatterns: ['['] } });
+    // 用户层残留的退役字段（含旧坏正则）随整份配置进来时不拒绝，只校验生效值。
+    assert.deepEqual(
+      call(fiber, { reviewProtection: { enabled: true }, tools: ['bash'], denyPatterns: ['['] }),
+      { reviewProtection: { enabled: true }, tools: ['bash'], denyPatterns: ['['] },
+    );
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });
 
-test('ISS-618 接管：坏清单 rule-only 时不进入模型审查，未命中交宿主；无快照 blocked 只交宿主', async () => {
+test('退役 denyPatterns 入口接线：坏旧正则可装载且不生效；确认前不接管，确认后正常审查，不再产生 rule-only/blocked', async () => {
   const home = tempHome();
   const env = makeCtx(home);
   try {
     const config = { enabled: true, reviewer: { model: 'p/reviewer' }, denyPatterns: ['blockedword'] };
     apply(env.ctx, config, { host: { ok: true }, home });
     const core = coreOf(env.ctx);
-    assert.equal(core.config.read().cfg.configHealth.takeover, 'active', '首次读取建立有效快照');
+    const cfg = core.config.read().cfg;
+    assert.equal(cfg.configHealth, undefined, '不再构造 configHealth');
+    assert.equal('denyPatterns' in cfg, false, '旧规则不进入生效配置');
+    // 旧规则非空 → 逐项确认未完成：不接管、不发送审查资料，申请交 DSH。
+    assert.equal(core.migration.pending, true, '旧文本规则非空进入待确认');
+    const beforeConfirm = await entererOf(env)('s1', 'c-legacy-unconfirmed', 'blockedword');
+    assert.equal(beforeConfirm, 'passthrough', '未确认前不接管');
+    assert.equal(core.gate.stats.lastDecision, 'passthrough:migration-pending');
+    // 按字段名逐项确认后恢复接管：旧规则曾命中的文本改由模型审查并按结论允许。
+    const accepted = env.provided.approveForMe.acceptDataSending(['denyPatterns']);
+    assert.equal(accepted.ok, true, JSON.stringify(accepted));
+    assert.equal(core.migration.pending, false);
+    const hit = await entererOf(env)('s1', 'c-legacy-rule', 'blockedword');
+    assert.equal(hit, 'allowed-once', '旧规则命中文本改由模型审查');
+    assert.match(core.auditLog.join('\n'), /c-legacy-rule[^\n]*outcome=allowed-once/u);
+    assert.equal(/c-legacy-rule[^\n]*deny-pattern/u.test(core.auditLog.join('\n')), false, '不再记录 deny-pattern');
+    // 换成不可编译的旧值仍能装载并继续接管；旧值不生效、也不停止审查。
     config.denyPatterns = ['['];
-    assert.equal(core.config.read().cfg.configHealth.takeover, 'rule-only', '有快照时进入 rule-only');
-    // 上一份有效规则仍执行：命中即拒绝，且结论来源是 rule（不是 passthrough）。
-    const hit = await entererOf(env)('s1', 'c-rule-only-hit', 'blockedword');
-    assert.equal(hit, 'rejected', 'rule-only 下命中上一份有效规则仍拒绝');
-    assert.match(core.auditLog.join('\n'), /c-rule-only-hit[^\n]*stage=screened[^\n]*source=rule[^\n]*outcome=rejected/u);
-    const takenBeforeMiss = core.gate.stats.taken;
-    const miss = await entererOf(env)('s1', 'c-rule-only-miss', 'Get-ChildItem');
-    assert.equal(miss, 'passthrough', '未命中上一份有效规则时交宿主，不进入模型/人工');
-    assert.equal(core.gate.stats.taken, takenBeforeMiss, '交宿主的申请不计入接管（taken 已回退）');
-    assert.equal(core.gate.stats.lastDecision, 'passthrough:config-rule-only');
-    const decisions = core.auditLog.join('\n');
-    assert.equal(/c-rule-only-miss[^\n]*outcome=allowed-once/u.test(decisions), false, '坏清单下不自作允许');
+    const again = await entererOf(env)('s1', 'c-legacy-invalid', 'Get-ChildItem');
+    assert.equal(again, 'allowed-once', '坏旧清单不停止接管');
+    assert.equal(core.config.read().cfg.configHealth, undefined);
+    assert.equal('denyPatternsInvalid' in core.config.read().cfg, false);
   } finally {
     await env.dispose();
     rmSync(home, { recursive: true, force: true });
-  }
-  const blockedHome = tempHome();
-  const blocked = makeCtx(blockedHome);
-  try {
-    apply(blocked.ctx, { enabled: true, reviewer: { model: 'p/reviewer' }, denyPatterns: ['['] }, { host: { ok: true }, home: blockedHome });
-    const core = coreOf(blocked.ctx);
-    assert.equal(core.config.read().cfg.configHealth.takeover, 'blocked', '无快照时进入 blocked');
-    // H1—H3 先于一切：坏清单/blocked 也不能放行明确的危险删除。
-    const hard = await entererOf(blocked)('s1', 'c-blocked-hard', 'Remove-Item -Recurse -Force C:\\tmp\\x');
-    assert.equal(hard, 'rejected', 'blocked 下 H1 仍然拒绝');
-    const takenBeforeMiss = core.gate.stats.taken;
-    const miss = await entererOf(blocked)('s1', 'c-blocked-miss', 'Get-ChildItem');
-    assert.equal(miss, 'passthrough');
-    assert.equal(core.gate.stats.taken, takenBeforeMiss, 'blocked 下交宿主的申请不计入接管');
-    assert.equal(core.gate.stats.lastDecision, 'passthrough:config-blocked');
-  } finally {
-    await blocked.dispose();
-    rmSync(blockedHome, { recursive: true, force: true });
   }
 });

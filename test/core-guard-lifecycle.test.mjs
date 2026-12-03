@@ -426,7 +426,7 @@ test('apply：迁移待确认期间不做委派覆盖——新建子代理保持
 test('apply：审计内存日志有界，只保留最近行；通知出口接到结构化结论', async () => {
   const env = makeCtx(SERVICES);
   const notices = [];
-  apply(env.ctx, Config({ denyPatterns: [] }), { host: HOST_OK, home: 'C:/clean', fs: memFs(), notify: (payload) => notices.push(payload) });
+  apply(env.ctx, Config({}), { host: HOST_OK, home: 'C:/clean', fs: memFs(), notify: (payload) => notices.push(payload) });
   const core = coreOf(env.ctx);
   core.gate.cache.put('s1', 'c2', { name: 'pwsh', arguments: { command: 'Remove-Item -Recurse -Force C:\\probe' } });
   await env.handlersOf('approval/request')[0](mainRequest('c2'), async () => 'unavailable');

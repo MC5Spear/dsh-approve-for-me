@@ -929,9 +929,7 @@ test('ISS-549：无命中但扫描被上限截断时，审查器记录保留 emp
 /**
  * 受控目录树替身（宿主 `ctx.fs` 子集）：根下依次为过大文件、二进制、不可读文件、符号链接目录、
  * 超深目录、列不出目录与含命中的子目录；`search_files` 以命中上限 1 停止前恰好遍历六类跳过。
- * 与宿主一致：`resolve` 返回不透明句柄，`stat`／`listDir`／`readText` 只接受句柄。
- * 链接识别按目录项（design §4.3）：`dirents(dir)` 给出 Dirent 形态的子项，`link` 报 `isSymbolicLink()`；
- * 宿主 fs 自带该接口时调查工具优先用它，不读 Node 文件系统。`denied` 目录列不出。
+ * 与宿主一致：`resolve` 返回不透明句柄，`stat`／`listDir`／`readText` 只接受句柄；`lstat` 接受显示路径。
  */
 function fakeTreeFs() {
   const files = {
@@ -948,41 +946,21 @@ function fakeTreeFs() {
       entry('link', 'directory'), entry('deep', 'directory'), entry('denied', 'directory'), entry('ok', 'directory'),
     ],
     'C:/workspace/deep': [entry('deep/deeper', 'directory')],
-    // `denied` 在目录树里是目录（普通子项的 lstat 要能认出它），但列不出。
-    'C:/workspace/denied': [],
     'C:/workspace/ok': [entry('ok/hit.txt', 'file', { size: 23 })],
   };
-  const links = new Set(['C:/workspace/link']);
+  const lstats = { 'C:/workspace/link': { type: 'symlink' } };
   const fail = (code) => Promise.reject(Object.assign(new Error(code), { code }));
   const pathOf = (target) => (typeof target === 'string' ? target : target?.handle);
-  const normalize = (dir) => String(dir).replace(/\\/gu, '/').replace(/\/+$/u, '');
-  const dirents = async (dir) => {
-    const key = normalize(dir);
-    if (key === 'C:/workspace/denied') throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
-    const entries = dirs[key];
-    if (entries === undefined) throw Object.assign(new Error('ENOTDIR'), { code: 'ENOTDIR' });
-    return entries.map((item) => {
-      const name = item.name.split('/').pop();
-      const isLink = links.has(`${key}/${name}`);
-      const isDir = item.type === 'directory';
-      return { name, isSymbolicLink: () => isLink, isDirectory: () => isDir && !isLink, isFile: () => !isDir && !isLink };
-    });
-  };
   return {
     resolve: async (raw) => handle(raw),
     stat: async (target) => {
       const path = pathOf(target);
       return dirs[path] !== undefined ? { type: 'directory' } : files[path] === undefined ? undefined : { type: 'file', size: files[path].size };
     },
-    dirents,
-    // 普通子项的大小与目录联结点的判定在 Node 侧取；替身按同一映射提供，不读真实磁盘。
-    nodeLstat: async (absolute) => {
-      const key = normalize(absolute);
-      const type = dirs[key] !== undefined ? 'directory' : files[key] === undefined ? undefined : 'file';
-      if (type === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
-      return { isSymbolicLink: () => false, isDirectory: () => type === 'directory', isFile: () => type === 'file', size: files[key]?.size };
+    lstat: async (path) => {
+      const key = pathOf(path);
+      return lstats[key] ?? (dirs[key] !== undefined ? { type: 'directory' } : files[key] === undefined ? undefined : { type: 'file', size: files[key].size });
     },
-    nodeReadlink: async () => { throw Object.assign(new Error('EINVAL'), { code: 'EINVAL' }); },
     listDir: async (target) => (pathOf(target) === 'C:/workspace/denied' ? fail('EACCES') : dirs[pathOf(target)] ?? fail('ENOTDIR')),
     readText: async (target) => {
       const file = files[pathOf(target)];

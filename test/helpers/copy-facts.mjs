@@ -261,11 +261,6 @@ export const COPY_FACTS = {
     r('直接拒绝不转人工', T(/直接拒绝/u, /不会转给人工|不转给人工|不会转人工/u), T(/denied directly/iu, /don.t go to manual|not go to manual|no manual/iu)),
     r('委派会话不转人工', S(/委派|子代理/u, /不会|没有|无|不/u, /人工/u), S(/delegated|subagent/iu, /no|without|not|neither/iu, /human|manual/iu)),
   ],
-  // requirements §6.4.1 第 440 行定稿：短句只承诺「每行一条正则、匹配后直接拒绝、不转人工」。
-  'hint.denyPatterns': [
-    r('每行正则', S(/每行|一行/u, /正则/u), S(/\bone\b/iu, /regex|regular expression/iu, /per line|each line|line/iu)),
-    r('匹配后直接拒绝不转人工', S(/匹配|命中/u, /直接拒绝|拒绝/u, /不转人工|不交人工|不转给人工/u), S(/match|hit/iu, /denies|rejects|rejected/iu, /without manual|no manual|not.*manual/iu)),
-  ],
   'help.reviewer.maxTokens': [shared.token[0]],
   'help.reviewer.timeoutMs': [
     // requirements §6.4 定稿说明只保留排队计时与重试两条行为事实。
@@ -281,14 +276,7 @@ export const COPY_FACTS = {
   'help.fallback': [
     r('分叉会话同样转人工', S(/分叉/u, /主会话/u, /人工/u), S(/forked/iu, /main session/iu, /manual|human/iu)),
   ],
-  // requirements §6.4.1 第 440 行定稿：参数（含说明文字）也会被规则匹配；普通表达式忽略大小写，
-  // 显式标志按所填值处理；留空只关闭自定义规则。
-  'help.denyPatterns': [
-    r('参数文字与说明文字都可能命中', S(/参数/u, /说明文字/u, /可能/u, /命中/u), S(/arguments?/iu, /explanatory/iu, /including|also/iu, /match|hit/iu)),
-    r('普通表达式忽略大小写', S(/普通表达式|表达式/u, /忽略大小写/u), S(/plain expressions?/iu, /ignore case|case-insensitive/iu)),
-    r('显式标志按所填值处理', S(/显式标志/u, /按/u, /所填值|处理/u), S(/explicit flags?/iu, /as entered|apply/iu)),
-    r('留空只关闭自定义规则', S(/留空|空/u, /只关闭|仅关闭/u, /自定义规则/u), S(/empty/iu, /only/iu, /custom rules?/iu)),
-  ],
+  // `hint.denyPatterns` 与 `help.denyPatterns` 的文案事实随字段退役，不再登记。
   'help.language.ui': [
     r('跟随宿主', S(/跟随|auto|宿主/u), S(/follow|auto|host/iu)),
   ],
@@ -383,11 +371,11 @@ export const COPY_FACTS = {
 };
 // 每个不同事实只列一个主类；行为/状态与精确记号的测试职责分开。
 export const FACT_KINDS = {
-  positive: '跟随宿主|原因后实际模型|真实生效层|跟随当前执行模型|斜杠旧键需确认|确认前兼容读取原值|未知按设置|检查服务后重试|标准档与卸载清理|列表只显示最近记录|清理只删最久未写|备份保留记录|显式标志按所填值处理|普通表达式忽略大小写|自动审查保留时限|默认落层跟随执行助手'.split('|'),
+  positive: '跟随宿主|原因后实际模型|真实生效层|跟随当前执行模型|斜杠旧键需确认|确认前兼容读取原值|未知按设置|检查服务后重试|标准档与卸载清理|列表只显示最近记录|清理只删最久未写|备份保留记录|自动审查保留时限|默认落层跟随执行助手'.split('|'),
   negative: '默认模型不可用|规则模型不可用|会话配置不可用|未选模型不保存|模型拒绝非最终结果|超时无结论|故障不是安全判定|目录不可读|服务缺失|读取失败|信息不可用|配置在场但当前表缺失|插件不改YAML|改显示不删文件'.split('|'),
-  condition: '重新启用或重启可能恢复|零立即超时|空清单已知不接管|排队计耗随开关|默认未设置|会话未选且默认未设|全局未设且仅此层跟随|仅本会话选择|分叉会话同样转人工|匹配后直接拒绝不转人工|参数文字与说明文字都可能命中|委派会话不转人工|留空只关闭自定义规则|直接拒绝不转人工|转人工立即拒绝|重试不重置时限|零不显示抢答卡片|零不等待人工答复'.split('|'),
+  condition: '重新启用或重启可能恢复|零立即超时|空清单已知不接管|排队计耗随开关|默认未设置|会话未选且默认未设|全局未设且仅此层跟随|仅本会话选择|分叉会话同样转人工|委派会话不转人工|直接拒绝不转人工|转人工立即拒绝|重试不重置时限|零不显示抢答卡片|零不等待人工答复'.split('|'),
   direction: '审查独立调用'.split('|'),
-  quantity: '毫秒单位|每行正则|每条件唯一'.split('|'),
+  quantity: '毫秒单位|每条件唯一'.split('|'),
   format: [],
   object: 'token 文本计量单位|本会话审查模型|可能原因框架|停用兼容自定义排查'.split('|'),
 };
@@ -847,7 +835,7 @@ export const normalizeCopy = (text) => String(text).replace(/[\u2060\u200b]/gu, 
 /** 仅归一已登记数量的有限等价写法，不把其他配置或协议中的数字改写。 */
 function normalizeFactCounts(key, text) {
   let value = text;
-  if (/tools$|denyPatterns$/u.test(key)) value = value.replace(/每行([^。；，]{0,4})1(?=[个条])/gu, '每行$1一').replace(/\b1 (?=(?:name|tool|regex|regular expression|per line)\b)|\bsingle (?=(?:name|tool|regex|regular expression)\b)/giu, 'one ');
+  if (/tools$/u.test(key)) value = value.replace(/每行([^。；，]{0,4})1(?=[个条])/gu, '每行$1一').replace(/\b1 (?=(?:name|tool|per line)\b)|\bsingle (?=(?:name|tool)\b)/giu, 'one ');
   if (key === 'help.trigger.auditEverySkip') value = value.replace(/只记录1条/gu, '只记录一条').replace(/\b1 line\b/giu, 'one line');
   if (key === 'help.reviewer.parentModelRules' || key === 'card.map.duplicate') value = value.replace(/(?:只能有|只允许)1条规则/gu, (part) => part.replace('1', '一')).replace(/\b1 rule\b/giu, 'one rule');
   if (key === 'help.ui.inject') value = value.replace(/4类/gu, '四类').replace(/\ball 4\b/giu, 'all four');
@@ -899,9 +887,6 @@ export function copyFactFailures(key, lang, text) {
       if (!affirmativeConcept(relation, lang, lang === 'zh' ? /立即|马上|即刻|拒绝|超时/u : /immediately|at once|right away|rejects?|times? out|timeout/iu, 'zero')) failures.push('零值正向关系被否定');
       if (/(?:不|不会|并非|不是).{0,3}立即|(?:不|不会|并非|不是)\s*(?:拒绝|超时)|\b(?:does not|do not|doesn't|don't|not|never)\b.{0,15}(?:immediate|at once|reject|time out)|\b(?:reject|timeout)\b.{0,8}\b(?:not|never)\b/iu.test(relation)) failures.push('零值含义反转');
     }
-  }
-  if (/^(?:hint|help)\.denyPatterns$/u.test(key)) {
-    // 定稿短句用「匹配后直接拒绝」，不再要求「命中…拒绝」的旧措辞；关系由事实项检查。
   }
   if (zeroClause && /injectMaxBytes$/u.test(key) && /不是不|并非不|not untrimmed|not without trimming/iu.test(zeroClause)) failures.push('零值含义反转');
   if (/tools$/u.test(key) && emptyToolsReversed(normalized, lang)) failures.push('空清单含义反转');

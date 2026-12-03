@@ -43,7 +43,7 @@ function gateHarness() {
   const lifecycle = createLifecycle({ stopWaitMs: 100 });
   const gate = createGate({
     lifecycle,
-    config: createConfigGate(Config({ denyPatterns: [] })),
+    config: createConfigGate(Config({})),
     services: {
       sessionQuery: () => ({ observeSession: async () => ({ header: session.header, events: [] }) }),
       workingDirectory: () => ({ ensure: async () => 'W:/' }),

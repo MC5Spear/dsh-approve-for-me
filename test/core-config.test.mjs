@@ -39,7 +39,7 @@ import { DATA_SENDING_BASELINE, MS_MAX, SCHEMA_VERSION } from '../lib/core/const
 import { memFs } from './helpers/core-ctx.mjs';
 
 const VOLATILE_PATHS = [
-  'mode', 'tools', 'denyPatterns', 'allowEscalationTo', 'unknownSubject', 'fallback',
+  'mode', 'allowEscalationTo', 'unknownSubject', 'fallback',
   'trigger.presets', 'trigger.unknown', 'trigger.subagents', 'trigger.auditEverySkip',
   'reviewer.model', 'reviewer.parentModelRules', 'reviewer.byParentModel', 'reviewer.timeoutMs', 'reviewer.maxTokens', 'reviewer.temperature', 'reviewer.interpreterHints',
   'human.timeoutMs', 'human.timeoutFrom',
@@ -58,8 +58,8 @@ test('默认值：§5.3 全部字段按设计落值，temperature 缺省为 unde
   const cfg = normalizeConfig(raw);
   assert.equal(cfg.enabled, true);
   assert.equal(cfg.mode, 'rules');
-  assert.deepEqual(cfg.tools, []);
-  assert.deepEqual(cfg.denyPatterns, []);
+  assert.equal('tools' in cfg, false, '旧工具名单已退役，生效配置不含它');
+  assert.equal('denyPatterns' in cfg, false, '用户文本拒绝规则已退役，生效配置不含它');
   assert.equal(cfg.allowEscalationTo, 'danger-full-access');
   assert.equal(cfg.unknownSubject, 'reject');
   assert.equal(cfg.fallback, 'reject');
@@ -84,7 +84,15 @@ test('默认值：§5.3 全部字段按设计落值，temperature 缺省为 unde
   assert.deepEqual(cfg.migration, { dataSendingAccepted: '' }, '数据发送范围接受默认未接受：精确基线串，不是版本号');
   assert.equal(Array.isArray(cfg.context.redactPatterns), true);
   assert.ok(cfg.context.redactPatterns.length > 0, '出口清单随包默认');
-  assert.equal(normalizeConfig(Config({})).denyPatterns === cfg.denyPatterns, false, '各次读取的默认数组互不共享');
+});
+
+test('退役字段不在设置表单：tools 与 denyPatterns 不是 volatile 控件，也不参与默认值材料化', () => {
+  const raw = Config({});
+  assert.equal('tools' in Config({}), false, '默认配置不含退役名单');
+  assert.equal('denyPatterns' in Config({}), false, '默认配置不含退役规则');
+  const cfg = normalizeConfig(Config({ tools: ['bash'], denyPatterns: ['x'] }));
+  assert.equal('tools' in cfg, false);
+  assert.equal('denyPatterns' in cfg, false);
 });
 
 test('volatile 标记：设置页可编辑字段全部 volatile，配置文件字段不 volatile', () => {
@@ -171,43 +179,29 @@ test('枚举闭集：非法值在装载与写通道都拒绝，不回落默认',
   assert.equal(validateConfigWrite({ allowEscalationTo: 'read-only' }).ok, false);
 });
 
-test('字符串清单容量与去重：tools、trigger.presets；denyPatterns 另有单条字符与总字节上限（读取时非致命，保存时拒绝）', () => {
-  assert.doesNotThrow(() => normalizeConfig(Config({ tools: Array.from({ length: 256 }, (_, i) => `t${i}`) })));
-  assert.throws(() => normalizeConfig(Config({ tools: Array.from({ length: 257 }, (_, i) => `t${i}`) })), /容量/u);
-  assert.throws(() => normalizeConfig(Config({ tools: ['a', 'a'] })), /重复/u);
-  assert.throws(() => normalizeConfig(Config({ tools: ['a', ' '] })), /非空字符串/u);
+test('字符串清单容量与去重：trigger.presets；退役的 tools/denyPatterns 旧值不参与生效校验', () => {
   assert.throws(() => normalizeConfig(Config({ trigger: { presets: ['auto-approve', 'auto-approve'] } })), /重复/u);
   assert.throws(() => normalizeConfig(Config({ trigger: { presets: Array.from({ length: 65 }, (_, i) => `p${i}`) } })), /容量/u);
-  // denyPatterns 的坏清单是唯一的非致命项：读取时置空「未应用」并保留错误与原文；H1—H3 与审查照常。
-  const invalid = (list) => {
-    const cfg = normalizeConfig(Config({ denyPatterns: list }));
-    return { cfg, verdict: validateConfigWrite({ denyPatterns: list }) };
+  assert.doesNotThrow(() => normalizeConfig(Config({ trigger: { presets: Array.from({ length: 64 }, (_, i) => `p${i}`) } })));
+  // 旧字段的容量、重复与不可编译正则都不再校验：它们不进入生效配置。
+  const legacy = {
+    tools: Array.from({ length: 300 }, (_, i) => `t${i % 2 === 0 ? 0 : i}`),
+    denyPatterns: ['['],
   };
-  const overCount = invalid(Array.from({ length: 65 }, (_, i) => `p${i}`));
-  assert.deepEqual(overCount.cfg.denyPatterns, [], '坏清单不冒充有效');
-  assert.match(overCount.cfg.denyPatternsInvalid.errors.join('；'), /容量/u);
-  assert.equal(overCount.cfg.denyPatternsInvalid.raw.length, 65, '原文保留供设置页回显');
-  assert.equal(overCount.verdict.ok, false);
-  assert.match(invalid(['x'.repeat(257)]).cfg.denyPatternsInvalid.errors[0], /字符上限/u);
-  // 总字节上限按 UTF-8 计：64 条 × 256 个两字节字符 = 32768 字节，超过 16384。
-  assert.match(invalid(Array.from({ length: 64 }, () => 'é'.repeat(256))).cfg.denyPatternsInvalid.errors.join('；'), /总字节/u);
-  const good = normalizeConfig(Config({ denyPatterns: ['y'.repeat(256)] }));
-  assert.deepEqual(good.denyPatterns, ['y'.repeat(256)]);
-  assert.equal('denyPatternsInvalid' in good, false, '清单恢复有效后不留旧标记');
-  // 读取门收到上一份生效值（已置空并带标记）时保留「未应用」，不把空清单冒充成用户清空；写入有效清单才清除。
-  const carried = normalizeConfig(overCount.cfg);
-  assert.equal(carried.denyPatternsInvalid.raw.length, 65);
-  assert.equal('denyPatternsInvalid' in normalizeConfig({ ...overCount.cfg, denyPatterns: ['ok'] }), false);
-  // 其他项仍致命：denyPatterns 的豁免不扩大到别的字段。
-  assert.throws(() => normalizeConfig({ ...overCount.cfg, tools: ['a', 'a'] }), /重复/u);
+  assert.doesNotThrow(() => normalizeConfig(Config(legacy)), '旧字段带着非法值仍能装载');
+  const cfg = normalizeConfig(Config(legacy));
+  assert.equal('tools' in cfg, false);
+  assert.equal('denyPatterns' in cfg, false);
+  // 退役值不进入写通道的生效校验；旧字段原样留在用户层，由迁移检测读取。
+  assert.equal(checkConfigWrite({ denyPatterns: ['['] }, { allowRetired: true }).ok, true, '写入口不校验退役字段的旧值');
+  assert.equal(checkConfigWrite({ tools: ['a', 'a'] }, { allowRetired: true }).ok, true);
 });
 
-test('denyPatterns 编译校验：普通串默认忽略大小写；/src/flags 允许 i m s u g y，拒绝重复标志与不可编译；回溯形态提示', () => {
+test('context.redactPatterns 编译校验：普通串默认忽略大小写；/src/flags 允许 i m s u g y，拒绝重复标志与不可编译；回溯形态提示', () => {
   const ok = ['mkfs', String.raw`(^|\s)dd\s+.*of=/dev/`, '/foo\\(bar/', '/abc/i', '/abc/msu', '/abc/g', '/abc/y', '/abc/'];
   for (const pattern of ok) {
-    const cfg = normalizeConfig(Config({ denyPatterns: [pattern] }));
-    assert.equal('denyPatternsInvalid' in cfg, false, `${pattern} 应可编译`);
-    assert.equal(validateConfigWrite({ denyPatterns: [pattern] }).ok, true);
+    assert.doesNotThrow(() => normalizeConfig(Config({ context: { redactPatterns: [pattern] } })), `${pattern} 应可编译`);
+    assert.equal(validateConfigWrite({ context: { redactPatterns: [pattern] } }).ok, true);
   }
   // `/api/v1/` 这类首尾带斜杠的路径串：显式形式未写标志时同样默认忽略大小写。
   assert.equal(checkPattern('/api/v1/').source, 'api/v1');
@@ -216,23 +210,18 @@ test('denyPatterns 编译校验：普通串默认忽略大小写；/src/flags �
   assert.equal(checkPattern('/abc/g').flags, 'g');
   assert.equal(checkPattern('/abc/y').flags, 'y');
   for (const pattern of ['', '/abc/gg', '/abc/x', '/abc/ii', '/foo(bar/', '/a/b/c']) {
-    const cfg = normalizeConfig(Config({ denyPatterns: [pattern] }));
-    assert.equal(cfg.denyPatternsInvalid.errors.length, 1, `${pattern} 应标无效`);
-    assert.match(cfg.denyPatternsInvalid.errors[0], /denyPatterns\[0\]/u);
-    assert.deepEqual(cfg.denyPatterns, []);
-    assert.equal(validateConfigWrite({ denyPatterns: [pattern] }).ok, false, '保存通道仍拒绝');
+    assert.throws(() => normalizeConfig(Config({ context: { redactPatterns: [pattern] } })), /context\.redactPatterns\[0\]/u, `${pattern} 装载时应标无效`);
+    assert.equal(validateConfigWrite({ context: { redactPatterns: [pattern] } }).ok, false, '保存通道仍拒绝');
   }
-  assert.equal(validateConfigWrite({ denyPatterns: ['/x/g'] }).ok, true);
-  assert.equal(validateConfigWrite({ denyPatterns: ['/x/y'] }).ok, true);
-  assert.equal(validateConfigWrite({ denyPatterns: ['/x/s', 'foo'] }).ok, true);
-  // context.redactPatterns 作为出口清单按同一口径校验。
+  assert.equal(validateConfigWrite({ context: { redactPatterns: ['/x/g'] } }).ok, true);
   assert.equal(validateConfigWrite({ context: { redactPatterns: ['/x/y'] } }).ok, true);
+  assert.equal(validateConfigWrite({ context: { redactPatterns: ['/x/s', 'foo'] } }).ok, true);
   // 灾难性回溯形态：保存时给出提示，不拒绝；普通量词不误报。
-  const risky = validateConfigWrite({ denyPatterns: ['(a+)+$', '(\\w+\\s?)+$', '/x/.*'] });
+  const risky = validateConfigWrite({ context: { redactPatterns: ['(a+)+$', '(\\w+\\s?)+$', '/x/.*'] } });
   assert.equal(risky.ok, true);
   assert.equal(risky.warnings.length, 2, `(a+)+$ 与 (\\w+\\s?)+$ 提示；/x/.* 不是嵌套量词`);
-  assert.match(risky.warnings[0], /denyPatterns\[0\].*回溯/u);
-  assert.equal(validateConfigWrite({ denyPatterns: ['^\\d+$', 'a+b*c?'] }).warnings, undefined);
+  assert.match(risky.warnings[0], /context\.redactPatterns\[0\].*回溯/u);
+  assert.equal(validateConfigWrite({ context: { redactPatterns: ['^\\d+$', 'a+b*c?'] } }).warnings, undefined);
   assert.equal(backtrackingRiskOf('rm -rf'), undefined);
 });
 
@@ -363,72 +352,71 @@ test('写通道不接受退役字段：在场即拒绝并指出路径；空退�
 // 宿主 `internal/config` 写入口（设置页落盘前、loader volatile 提交、fiber.update）在 lib/index.js 调用
 // checkConfigWrite 并抛出 configWriteErrorOf 的错误即拒绝写入；这里固定它拒绝什么、带什么码、说什么原因。
 
-test('ISS-618 写入口校验：无效正则、非法标志、超条数、超长字符、超总字节各自被拒，稳定码 config-write-invalid，原因指出条目与限制', () => {
+test('ISS-618 写入口校验：出口清单的无效正则、非法标志、超条数、超长字符、超总字节各自被拒，稳定码 config-write-invalid，原因指出条目与限制', () => {
   const cases = [
-    ['无效正则', ['['], /denyPatterns\[0\] 不可编译/u],
-    ['非法标志', ['/abc/x', 'ok'], /denyPatterns\[0\] 含不支持的标志「x」/u],
+    ['无效正则', ['['], /context\.redactPatterns\[0\] 不可编译/u],
+    ['非法标志', ['/abc/x', 'ok'], /context\.redactPatterns\[0\] 含不支持的标志「x」/u],
     ['重复标志', ['/abc/ii'], /标志重复/u],
     ['空串', [''], /空模式之外的字符串/u],
     ['超条数', Array.from({ length: 65 }, (_, i) => `p${i}`), /超出 64 条容量/u],
     ['超长字符', ['x'.repeat(257)], /超过单条 256 字符上限/u],
     ['超总字节', Array.from({ length: 64 }, () => 'é'.repeat(256)), /总字节 32768 超过 16384/u],
-    ['非字符串条目', ['ok', 7], /denyPatterns\[1\] 必须是空模式之外的字符串/u],
-    ['非数组', 'not-a-list', /denyPatterns 必须是字符串数组/u],
+    ['非字符串条目', ['ok', 7], /context\.redactPatterns\[1\] 必须是空模式之外的字符串/u],
+    ['非数组', 'not-a-list', /context\.redactPatterns 必须是字符串数组/u],
   ];
   for (const [label, list, expected] of cases) {
-    const verdict = checkConfigWrite({ denyPatterns: list });
+    const verdict = checkConfigWrite({ context: { redactPatterns: list } });
     assert.equal(verdict.ok, false, `${label} 必须被拒`);
     assert.equal(verdict.code, CONFIG_WRITE_INVALID, `${label} 的拒绝码`);
     assert.match(verdict.reason, expected, `${label} 的原因指出条目与限制`);
     assert.equal(verdict.reason.startsWith('配置无效：'), true, `${label} 的原因前缀`);
   }
   // 同一次写入里坏清单与其他非法项一起报，不只报第一类。
-  const both = checkConfigWrite({ denyPatterns: ['['], concurrency: { max: -1 } });
+  const both = checkConfigWrite({ context: { redactPatterns: ['['] }, concurrency: { max: -1 } });
   assert.equal(both.code, CONFIG_WRITE_INVALID);
-  assert.match(both.reason, /denyPatterns\[0\].*不可编译/u);
+  assert.match(both.reason, /context\.redactPatterns\[0\].*不可编译/u);
   assert.match(both.reason, /concurrency\.max 必须是非负整数/u);
-  // 非 denyPatterns 的非法项同样在写入口拒绝（读取时这些项本来就让整份配置失效）。
+  // 非清单的非法项同样在写入口拒绝（读取时这些项本来就让整份配置失效）。
   assert.equal(checkConfigWrite({ reviewer: { temperature: 2.5 } }).code, CONFIG_WRITE_INVALID);
   assert.equal(checkConfigWrite({ mode: 'sometimes' }).code, CONFIG_WRITE_INVALID);
-  // 出口脱敏清单按同一口径。
-  assert.equal(checkConfigWrite({ context: { redactPatterns: ['/x/d'] } }).code, CONFIG_WRITE_INVALID);
 });
 
-test('ISS-618 写入口校验：合法清单通过，回溯形态只提示不拒绝；输入不被改写', () => {
+test('ISS-618 写入口校验：合法出口清单通过，回溯形态只提示不拒绝；输入不被改写', () => {
   for (const list of [[], ['mkfs'], ['/foo\\(bar/', '/abc/msu', '/abc/'], ['y'.repeat(256)]]) {
-    const verdict = checkConfigWrite({ denyPatterns: list });
+    const verdict = checkConfigWrite({ context: { redactPatterns: list } });
     assert.deepEqual(verdict, { ok: true }, JSON.stringify(list));
   }
-  const value = { denyPatterns: ['(a+)+$', '^\\d+$'] };
+  const value = { context: { redactPatterns: ['(a+)+$', '^\\d+$'] } };
   const snapshot = JSON.stringify(value);
   const risky = checkConfigWrite(value);
   assert.equal(risky.ok, true);
   assert.equal(risky.warnings.length, 1, '只有嵌套量词的那条提示');
-  assert.match(risky.warnings[0], /denyPatterns\[0\].*回溯/u);
+  assert.match(risky.warnings[0], /context\.redactPatterns\[0\].*回溯/u);
   assert.equal(JSON.stringify(value), snapshot, '校验不改写输入');
   assert.equal(checkConfigWrite(undefined).ok, true);
   assert.equal(checkConfigWrite('x').ok, true);
   assert.deepEqual(checkConfigWrite({ reviewer: { timeoutMs: 1 } }), { ok: true });
 });
 
-test('ISS-618 退役字段：写入口（allowRetired）只校验生效值，残留旧字段不拒绝、也不掩盖坏清单；严格模式仍拒绝并指出路径', () => {
+test('ISS-618 退役字段：写入口（allowRetired）只校验生效值，残留旧字段不拒绝、也不掩盖真正的坏值；严格模式仍拒绝并指出路径', () => {
   // 宿主写入口收到的是整份用户层：旧字段按 §9.3 留在文件里由用户经宿主配置入口清理，不算本次修改。
   const lingering = {
     reviewProtection: { enabled: true, patterns: ['a'] },
     breaker: { cooldownMs: 600000 },
     reviewer: { maxToolSteps: 6, timeoutMs: 0 },
     ui: { trace: { fileMaxLines: 800 } },
-    denyPatterns: ['ok'],
+    tools: ['bash'],
+    denyPatterns: ['['],
   };
   const verdict = checkConfigWrite(lingering, { allowRetired: true });
-  assert.deepEqual(verdict, { ok: true }, '残留退役字段不阻止保存其他有效值');
+  assert.deepEqual(verdict, { ok: true }, '残留退役字段（含旧坏正则）不阻止保存其他有效值');
   // 退役字段的旧值不参与生效校验：它们对运行时不可见，不能因为旧值“非法”而拒绝。
   assert.equal(checkConfigWrite({ reviewProtection: { patterns: 'not-a-list' }, denyPatterns: [] }, { allowRetired: true }).ok, true);
-  // 但同一份写入里的坏清单照样拒绝——allowRetired 只放过退役字段，不放过任何生效值校验。
-  const bad = checkConfigWrite({ ...lingering, denyPatterns: ['['] }, { allowRetired: true });
+  // 但同一份写入里的生效值仍按同一口径拒绝——allowRetired 只放过退役字段，不放过任何生效值校验。
+  const bad = checkConfigWrite({ ...lingering, context: { redactPatterns: ['['] } }, { allowRetired: true });
   assert.equal(bad.ok, false);
   assert.equal(bad.code, CONFIG_WRITE_INVALID);
-  assert.match(bad.reason, /denyPatterns\[0\] 不可编译/u);
+  assert.match(bad.reason, /context\.redactPatterns\[0\] 不可编译/u);
   // 严格模式（部署配置整体核对、文档一致性检查）：退役字段在场即拒绝，码与原因分开。
   const strict = validateConfigWrite(lingering);
   assert.equal(strict.ok, false);
@@ -436,20 +424,21 @@ test('ISS-618 退役字段：写入口（allowRetired）只校验生效值，残
   assert.match(strict.reason, /^以下字段已退役，写通道不接受修改：/u);
   assert.match(strict.reason, /reviewProtection\.enabled/u);
   assert.match(strict.reason, /ui\.trace\.fileMaxLines/u);
-  assert.equal(strict.reason.includes('denyPatterns'), false, '退役原因不混入生效值错误');
+  assert.match(strict.reason, /tools/u);
+  assert.match(strict.reason, /denyPatterns/u);
   // validateConfigWrite 保持原契约：ok 语义与 warnings 不变，失败时多出 code。
-  assert.equal(validateConfigWrite({ denyPatterns: ['/x/g'] }).ok, true);
-  assert.equal(validateConfigWrite({ denyPatterns: ['/x/d'] }).code, CONFIG_WRITE_INVALID);
+  assert.equal(validateConfigWrite({ context: { redactPatterns: ['/x/g'] } }).ok, true);
+  assert.equal(validateConfigWrite({ context: { redactPatterns: ['/x/d'] } }).code, CONFIG_WRITE_INVALID);
   assert.equal(validateConfigWrite({ reviewProtection: {} }).ok, true);
 });
 
 test('ISS-618 错误形态：configWriteErrorOf 带 code 属性，message 以 [approve-for-me/<code>] 开头并说明未应用、原配置继续生效', () => {
-  const verdict = checkConfigWrite({ denyPatterns: ['['] });
+  const verdict = checkConfigWrite({ context: { redactPatterns: ['['] } });
   const error = configWriteErrorOf(verdict);
   assert.ok(error instanceof Error);
   assert.equal(error.code, CONFIG_WRITE_INVALID);
   assert.equal(error.message, `[approve-for-me/${CONFIG_WRITE_INVALID}] ${verdict.reason}；本次更新未应用，原配置继续生效`);
-  assert.match(error.message, /^\[approve-for-me\/config-write-invalid\] 配置无效：denyPatterns\[0\] 不可编译：/u);
+  assert.match(error.message, /^\[approve-for-me\/config-write-invalid\] 配置无效：context\.redactPatterns\[0\] 不可编译：/u);
   assert.equal(error.message.includes('\n'), false, '宿主把 message 单行透传到设置页');
   const retired = configWriteErrorOf(validateConfigWrite({ breaker: { cooldownMs: 1 } }));
   assert.equal(retired.code, CONFIG_WRITE_RETIRED_FIELD);
@@ -460,14 +449,17 @@ test('ISS-618 错误形态：configWriteErrorOf 带 code 属性，message 以 [a
   assert.equal(fallback.message, `[approve-for-me/${CONFIG_WRITE_INVALID}] 配置无效；本次更新未应用，原配置继续生效`);
 });
 
-test('ISS-618 读取口径不变：写入口拒绝的坏清单，读取时仍按「未应用」降级而不是让插件失效', () => {
-  // 这是 internal/config 监听器只在 fiber 已 ACTIVE（写入口）时拒绝的依据：装载时同一份坏清单必须能装载。
+test('ISS-618 读取口径：写入口拒绝的坏出口清单装载时整份失效；退役 denyPatterns 的坏值可装载且不生效', () => {
+  // internal/config 监听器只在 fiber 已 ACTIVE（写入口）时拒绝；装载时同一份坏值让整份配置失效，
+  // 由 apply 报告「配置无效，不接管审批」，不静默取默认值。
   const list = ['['];
-  assert.equal(checkConfigWrite({ denyPatterns: list }).ok, false, '写入口拒绝');
+  assert.equal(checkConfigWrite({ context: { redactPatterns: list } }).ok, false, '写入口拒绝');
+  assert.throws(() => normalizeConfig(Config({ context: { redactPatterns: list } })), /context\.redactPatterns/u);
+  // 已退役的 denyPatterns 不参与校验：旧文件里的坏正则不阻止装载，也不进入生效配置。
   const cfg = normalizeConfig(Config({ denyPatterns: list }));
-  assert.deepEqual(cfg.denyPatterns, [], '读取时不冒充有效');
-  assert.deepEqual(cfg.denyPatternsInvalid.raw, list, '原文与错误保留供提示');
-  assert.equal(cfg.enabled, true, '整份配置不因坏清单失效');
+  assert.equal('denyPatterns' in cfg, false, '旧值不进入生效配置');
+  assert.equal('denyPatternsInvalid' in cfg, false, '不再保留「未应用」标记');
+  assert.equal(cfg.enabled, true, '整份配置不因旧字段失效');
 });
 
 test('无效配置不冒充默认：整份拒绝并保留上一份有效配置的调用方契约', () => {
@@ -648,6 +640,86 @@ test('显式旧选择：逐项识别原设置、原值、单位、来源与效�
   assert.equal(migrationStatusOf({ evidence: preservedOnly, stateRead: { exists: false } }).pending, false);
 });
 
+test('退役名单与文本规则的迁移确认：单项、双项、空值与未设置；非数组与旧非法正则不当作非空', () => {
+  // 只有一项非空：只列该项、只确认该项；原值只给条数。
+  const toolsOnly = legacyChoicesOf({ tools: ['bash', 'pwsh'] });
+  assert.deepEqual(toolsOnly.map((choice) => choice.field), ['tools']);
+  assert.equal(toolsOnly[0].value, 2, '原值只显示条数');
+  assert.equal(toolsOnly[0].unit, '条');
+  assert.equal(toolsOnly[0].redacted, true);
+  assert.equal(toolsOnly[0].effect, 'tool-list-removed');
+  assert.equal(toolsOnly[0].scope, 'item');
+  assert.equal(toolsOnly[0].incompatible, true);
+  const denyOnly = legacyChoicesOf({ denyPatterns: ['[', 'ok'] });
+  assert.deepEqual(denyOnly.map((choice) => choice.field), ['denyPatterns']);
+  assert.equal(denyOnly[0].value, 2, '数组内含旧校验口径下的非法值仍按非空列出');
+  assert.equal(denyOnly[0].effect, 'deny-patterns-removed');
+  assert.equal(denyOnly[0].scope, 'item');
+  assert.equal(denyOnly[0].redacted, true);
+  assert.equal(JSON.stringify(denyOnly).includes('"ok"'), false, '不带规则正文');
+
+  // 两项都非空：分别列出，按 tools → denyPatterns 顺序。
+  const bothEvidence = legacyEvidenceOf({ rawUserConfig: { tools: ['bash'], denyPatterns: ['secret-rule'] } });
+  const both = migrationStatusOf({ evidence: bothEvidence, stateRead: { exists: false } });
+  assert.equal(both.requiresConfirmation, true);
+  assert.deepEqual(both.unconfirmed, ['tools', 'denyPatterns']);
+  assert.equal(JSON.stringify(both).includes('secret-rule'), false, '状态与条目都不带规则正文');
+
+  // 两项都空或未设置：不列出、不确认、不形成旧证据。
+  for (const rawUserConfig of [{ tools: [], denyPatterns: [] }, {}, { tools: undefined }]) {
+    const evidence = legacyEvidenceOf({ rawUserConfig });
+    assert.deepEqual(evidence.choices, [], JSON.stringify(rawUserConfig));
+    assert.equal(evidence.present, false, JSON.stringify(rawUserConfig));
+  }
+  // 非数组真值（如写成字符串）不算非空：不列出、不确认。
+  for (const rawUserConfig of [{ tools: 'bash' }, { denyPatterns: '(a+)+$' }, { tools: {}, denyPatterns: 3 }]) {
+    const evidence = legacyEvidenceOf({ rawUserConfig });
+    assert.deepEqual(evidence.choices, [], JSON.stringify(rawUserConfig));
+    assert.equal(evidence.present, false, JSON.stringify(rawUserConfig));
+  }
+
+  // 全部确认后恢复：状态文件与部署配置两个入口都可逐项确认；资料发送基线与其他项一起接受。
+  const viaBoth = migrationStatusOf({
+    evidence: bothEvidence,
+    stateRead: { exists: true, state: { schemaVersion: SCHEMA_VERSION, dataSendingAccepted: DATA_SENDING_BASELINE, acceptedChoices: ['tools', 'denyPatterns'] } },
+  });
+  assert.deepEqual(viaBoth.unconfirmed, []);
+  assert.equal(viaBoth.requiresConfirmation, false);
+  assert.equal(viaBoth.pending, false);
+  const deploymentBoth = legacyEvidenceOf({ rawUserConfig: { tools: ['bash'], denyPatterns: ['x'], migration: { acceptedChoices: ['tools', 'denyPatterns'] } } });
+  const viaConfig = migrationStatusOf({ evidence: deploymentBoth, stateRead: { exists: false }, dataSendingAccepted: DATA_SENDING_BASELINE });
+  assert.deepEqual(viaConfig.configAcceptedChoices, ['tools', 'denyPatterns']);
+  assert.equal(viaConfig.pending, false);
+});
+
+test('退役名单与文本规则：确认一项后另一项仍待确认；部署配置只列一项时状态文件不得代填', () => {
+  const evidence = legacyEvidenceOf({ rawUserConfig: { tools: ['bash'], denyPatterns: ['x'], migration: { acceptedChoices: ['tools'] } } });
+  const partial = migrationStatusOf({ evidence, stateRead: { exists: false } });
+  assert.deepEqual(partial.configAcceptedChoices, ['tools']);
+  assert.deepEqual(partial.unconfirmed, ['denyPatterns'], '确认一项不代替另一项');
+  assert.equal(partial.pending, true);
+  assert.equal(partial.requiresConfirmation, true);
+  assert.equal(partial.choices.find((choice) => choice.field === 'tools').acceptedVia, 'config');
+  assert.equal(partial.choices.find((choice) => choice.field === 'denyPatterns').acceptedVia, null);
+
+  // 状态文件已确认的一项与部署配置的另一项合并：任一命中即算该条确认，两个入口不互相推翻。
+  const mixedEvidence = legacyEvidenceOf({ rawUserConfig: { tools: ['bash'], denyPatterns: ['x'], migration: { acceptedChoices: ['tools'] } } });
+  const mixed = migrationStatusOf({
+    evidence: mixedEvidence,
+    stateRead: { exists: true, state: { schemaVersion: SCHEMA_VERSION, dataSendingAccepted: DATA_SENDING_BASELINE, acceptedChoices: ['denyPatterns'] } },
+  });
+  assert.deepEqual(mixed.unconfirmed, []);
+  assert.equal(mixed.pending, false, '两个入口任一命中即确认该项');
+  assert.equal(mixed.choices.find((choice) => choice.field === 'tools').acceptedVia, 'config');
+  assert.equal(mixed.choices.find((choice) => choice.field === 'denyPatterns').acceptedVia, 'state-file');
+
+  // 部署配置键无效（非字符串数组）时整表不接受，只记已忽略。
+  const invalidConfig = legacyEvidenceOf({ rawUserConfig: { tools: ['bash'], migration: { acceptedChoices: 'tools' } } });
+  const invalid = migrationStatusOf({ evidence: invalidConfig, stateRead: { exists: false } });
+  assert.equal(invalid.ignored.configChoices, 'invalid');
+  assert.deepEqual(invalid.unconfirmed, ['tools']);
+});
+
 test('显式旧选择：敏感清单只回条数并标记 redacted，不把清单正文带进状态', () => {
   const choices = legacyChoicesOf({ reviewProtection: { patterns: ['secret-a', 'secret-b'] } });
   const patterns = choices.find((choice) => choice.field === 'reviewProtection.patterns');
@@ -684,32 +756,19 @@ test('迁移说明：旧零值、温度与采集档保留说明，退役字段�
   assert.equal('reviewer.maxTokens' in byPath, false, '缺席字段不生成说明');
 });
 
-test('ISS-618：坏 denyPatterns 不静默变空清单——有上一份有效快照时 rule-only，没有时 blocked', async () => {
+test('退役 denyPatterns 不再产生 configHealth/rule-only：坏正则照样装载且被忽略，健康状态只剩 active', async () => {
   const { createConfigGate } = await import('../lib/index.js');
   const config = { denyPatterns: ['rm\\s+-rf'] };
   const gate = createConfigGate(config);
-  // 首次读取前没有快照；有效清单建立快照后进入 active。
-  gate.read();
   const initial = gate.read();
   assert.equal(initial.ok, true);
-  assert.equal(initial.cfg.configHealth.takeover, 'active');
-  assert.deepEqual(initial.cfg.denyPatterns, ['rm\\s+-rf']);
-  assert.equal(initial.cfg.configHealth.lastVerified.count, 1);
-  // 坏清单：生效清单不得变成 []；有上一份有效快照时沿用快照并停止完整接管。
+  assert.equal(initial.cfg.configHealth, undefined, '不再构造 configHealth');
+  assert.equal('denyPatterns' in initial.cfg, false);
+  // 换成不可编译的旧值：仍能装载，不进入 rule-only/blocked，也不拿快照继续拦截。
   config.denyPatterns = ['['];
   const broken = gate.read();
   assert.equal(broken.ok, true);
-  assert.notEqual(broken.cfg.denyPatternsInvalid, undefined);
-  assert.deepEqual(broken.cfg.denyPatterns, ['rm\\s+-rf'], '沿用上一份有效清单，不被空清单替代');
-  assert.equal(broken.cfg.denyPatternsInvalid.lastVerified, true);
-  assert.equal(broken.cfg.configHealth.status, 'invalid');
-  assert.equal(broken.cfg.configHealth.code, 'config-deny-patterns-invalid');
-  assert.equal(broken.cfg.configHealth.takeover, 'rule-only');
-  assert.equal(broken.cfg.configHealth.lastVerified.count, 1);
-  // 新进程没有快照：坏清单进入 blocked，只执行 H1—H3，不虚构上一份规则。
-  const fresh = createConfigGate({ denyPatterns: ['['] }).read();
-  assert.equal(fresh.ok, true);
-  assert.deepEqual(fresh.cfg.denyPatterns, []);
-  assert.equal(fresh.cfg.configHealth.takeover, 'blocked');
-  assert.equal(fresh.cfg.configHealth.lastVerified, null);
+  assert.equal(broken.cfg.configHealth, undefined);
+  assert.equal('denyPatternsInvalid' in broken.cfg, false);
+  assert.equal('denyPatterns' in broken.cfg, false);
 });

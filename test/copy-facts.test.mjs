@@ -14,12 +14,13 @@ import { checkModeHelpFacts, checkEmptyGlobalReasonFacts } from './helpers/mode-
 
 const fails = (key, lang, text) => copyFactFailures(key, lang, text);
 
-test('登记事实职责完整：56不同事实恰好各属一个主类', () => {
+test('登记事实职责完整：50 不同事实恰好各属一个主类', () => {
   // requirements §6.4.1 定稿缩短设置文案后，旧自写长句里 67 条补充事实随登记一并删除
-  // （仍成立的保留）；当前登记 56 条，逐字定稿由 client.test.mjs 的 §6.4.1 全表用例接管。
+  // （仍成立的保留）；退役的 tools/denyPatterns 文案事实随后移除；当前登记 50 条，
+  // 逐字定稿由 client.test.mjs 的 §6.4.1 全表用例接管。
   const actual = [...new Set(Object.values(COPY_FACTS).flatMap((facts) => facts.map((fact) => fact.id)))].sort();
   const classified = Object.values(FACT_KINDS).flat();
-  assert.equal(actual.length, 56);
+  assert.equal(actual.length, 50);
   assert.equal(new Set(classified).size, classified.length, '分类不能重复占位');
   assert.deepEqual(classified.sort(), actual, '所有当前事实都须显式分类，不以分类代替行为反例');
 });
@@ -157,7 +158,7 @@ test('显示反例：防拆字符错位或只覆盖风险的一部分都不能�
 
 test('反例：逐项缺事实报对应失败', () => {
   assert.ok(fails('card.presets.missing', 'zh', '配置中存在：').includes('配置在场但当前表缺失'), '缺「当前表缺失」应报失败');
-  assert.ok(fails('hint.denyPatterns', 'zh', '每行一条正则表达式；命中即直接拒绝。').includes('匹配后直接拒绝不转人工'), '缺「不转人工」应报失败');
+  assert.ok(fails('hint.fallback', 'zh', '自动审查未允许时立即拒绝。').includes('直接拒绝不转人工'), '缺「直接拒绝不转人工」应报失败');
 });
 
 test('反例：零值含义反转报失败（0 不是无限＝错）', () => {
@@ -204,8 +205,6 @@ test('直接反转：零立即不等待与命中不拒绝的中英样本必须�
     ['hint.human.timeoutMs', 'zh', '等待人工的上限（毫秒）；0 表示等待人工答复。', '零不等待人工答复'],
     ['hint.human.timeoutMs', 'en', 'Human-answer wait limit (ms); 0 means there is time to answer manually.', '零不等待人工答复'],
     ['hint.reviewer.timeoutMs', 'zh', '审查等待上限（毫秒）；0 立即不超时。', '零值含义反转'],
-    ['hint.denyPatterns', 'zh', '每行一条正则表达式；命中不拒绝，模型与人工都不能推翻。', '匹配后直接拒绝不转人工'],
-    ['hint.denyPatterns', 'en', 'One regex per line; a hit does not reject, and neither model nor human can override it.', '匹配后直接拒绝不转人工'],
   ]) assert.ok(fails(key, lang, text).includes(expected), `${key}/${lang} 直接反转必须检出`);
 });
 
@@ -220,27 +219,13 @@ test('关系正反例：否定最终结果允许，肯定最终或命中不拒�
     ['zh', '模型未允许这项操作：{reason}。这就是最终审批结果，无需人工。'],
     ['en', 'The model did not approve this action: {reason}. This is the final approval outcome; no human is needed.'],
   ]) assert.ok(fails('cardstate.waiting.deny', lang, text).includes('模型拒绝非最终结果'));
-  for (const key of ['hint.denyPatterns']) {
-    for (const [lang, fragment] of [
-      ['zh', '命中不拒绝'], ['zh', '命中不会直接拒绝'], ['zh', '命中可能立即拒绝'],
-      ['en', 'a hit does not directly reject'], ['en', 'a hit may immediately reject'],
-    ]) assert.ok(fails(key, lang, fragment).includes('匹配后直接拒绝不转人工'), `${key} 共用确定命中拒绝关系`);
-  }
 });
 
-test('命中条件正反例：未命中不能充当肯定条件，邻句继续审查不误拒', () => {
-  for (const key of ['hint.denyPatterns']) {
-    for (const [lang, text] of [
-      ['zh', '未命中即直接拒绝'], ['zh', '不匹配到即直接拒绝'],
-      ['en', 'no hit rejects outright'], ['en', 'no match rejects outright'], ['en', 'a non-match rejects outright'],
-    ]) assert.ok(fails(key, lang, text).includes('匹配后直接拒绝不转人工'), `${key}/${lang} 否定命中不能成为肯定关系`);
-  }
-  for (const [lang, text] of [
-    ['zh', '每行写一条正则表达式；未命中不代表安全，匹配后立即拒绝，不转人工。'],
-    ['zh', '每行一条正则；未命中继续审查；匹配到就直接拒绝，不转人工。'],
-    ['en', 'One regex on each line; no match does not establish safety. A match immediately rejects without manual review.'],
-    ['en', 'One regex per line; no hit continues review, but a match rejects outright without manual review.'],
-  ]) assert.deepEqual(fails('hint.denyPatterns', lang, text), [], '独立肯定命中关系不受邻句未命中说明影响');
+test('退役文案事实：hint.denyPatterns 与 help.denyPatterns 不再登记，旧文案不再产生检查失败', () => {
+  assert.equal('hint.denyPatterns' in COPY_FACTS, false, '文本规则短句事实随字段退役');
+  assert.equal('help.denyPatterns' in COPY_FACTS, false, '文本规则说明事实随字段退役');
+  assert.deepEqual(fails('hint.denyPatterns', 'zh', '每行一条正则表达式；命中不拒绝，模型与人工都不能推翻。'), [], '旧键不再被检查');
+  assert.deepEqual(fails('help.denyPatterns', 'en', 'Rules match text in the arguments.'), [], '旧键不再被检查');
 });
 
 test('已登记正向关系有限自查：紧邻不/not不能保留独立和零立即含义', () => {
@@ -270,7 +255,6 @@ test('条件等义正例：Ask与Reject邻句各自绑定动作', () => {
 test('确定行为极性只绑定对应对象，不被无关否定分句误拒', () => {
   assert.deepEqual(fails('help.allowEscalationTo', 'zh', '本项设定自动批准所能给出的最高权限，只是圈定可送审、可允许的升权范围；范围内的请求照样要过规则检查和模型审查，绝不是无条件全批。默认的完全访问最宽；选工作区内修改时，比工作区写入更高的升权一律不放行。未命中并不代表安全。'), []);
   assert.deepEqual(fails('help.allowEscalationTo', 'en', 'This sets the highest permission auto-approval may hand out; it bounds which escalations may be reviewed or allowed. Anything in range still passes the rule checks and the model review — never a blanket approval of everything. Full access is the widest default; workspace write never lets an escalation beyond workspace writes through. This is not the final approval outcome.'), []);
-  assert.deepEqual(fails('help.denyPatterns', 'zh', '规则匹配参数中的文字，说明文字也可能命中。普通表达式忽略大小写；显式标志按所填值处理。留空只关闭自定义规则。'), []);
 });
 
 test('可能性与建议不冒充必然义务：保守说明可与原风险同时成立', () => {
@@ -342,8 +326,6 @@ test('mode有限关系正反例：开关分支与两个审查动作各自绑定�
 
 test('负关系取消作用域有限正反例：真实负关系等义与无关取消不冲突', () => {
   const samples = [
-    ['hint.denyPatterns', 'zh', '每行填一条正则表达式。匹配后直接拒绝，不转人工。', '不转人工', '不转人工并交人工'],
-    ['hint.denyPatterns', 'en', 'Enter one regular expression per line. A match denies the request without manual review.', 'without manual review', 'without manual review or delay'],
     ['help.reviewer.timeoutMs', 'zh', '排队通常单独计时。开启「排队计入审查时限」后，排队也占用这段时间。重试不会重新计时。', '重试不会重新计时', '重试不会重新计时这一点不变'],
     ['help.reviewer.timeoutMs', 'en', 'Queueing is timed separately by default. If you turn on “Count queue time toward review,” time in the queue also counts toward this limit. A retry does not reset the timer.', 'A retry does not reset the timer', 'A retry does not reset the timer in any case'],
   ];
@@ -353,8 +335,6 @@ test('负关系取消作用域有限正反例：真实负关系等义与无关�
     assert.deepEqual(fails(key, lang, original + (lang === 'zh' ? '这并非最终审批结果。' : ' This is not the final approval outcome.')), [], '无关对象取消不影响登记负义务');
   }
   for (const [key, lang, text, id] of [
-    ['hint.denyPatterns', 'zh', '每行一条正则；匹配后直接拒绝。', '匹配后直接拒绝不转人工'],
-    ['hint.denyPatterns', 'en', 'One regex per line; a match rejects outright.', '匹配后直接拒绝不转人工'],
     ['help.reviewer.timeoutMs', 'zh', '重试会重新计时。', '重试不重置时限'],
     ['help.reviewer.timeoutMs', 'en', 'A retry resets the timer.', '重试不重置时限'],
   ]) assert.ok(fails(key, lang, text).includes(id), '有限前后置取消须指向对应事实');
@@ -427,11 +407,7 @@ test('保留说明只绑定已结束会话的最久未写文件淘汰，其他�
   assert.ok(fails('view.retention', 'en', en.replace('does not delete files', 'deletes files')).includes('改显示不删文件'));
 });
 
-test('拒绝不能只当对立动作宾语，零立即动作不能被可能性弱化', () => {
-  const rule = '每行填一条正则表达式。匹配后直接拒绝，不转人工。';
-  assert.ok(fails('hint.denyPatterns', 'zh', rule.replace('直接拒绝', '直接允许')).includes('匹配后直接拒绝不转人工'));
-  assert.deepEqual(fails('hint.denyPatterns', 'zh', rule + '其他规则允许而非拒绝。'), []);
-  assert.ok(fails('hint.denyPatterns', 'en', 'Enter one regular expression per line. A match permits the request without manual review.').includes('匹配后直接拒绝不转人工'));
+test('零立即动作不能被可能性弱化', () => {
   assert.ok(fails('hint.reviewer.timeoutMs', 'en', 'Wait limit (ms); 0 may time out immediately.').includes('零值正向关系被否定'));
   assert.deepEqual(fails('hint.reviewer.timeoutMs', 'en', 'Wait limit (ms), used only when the fallback is Ask; 0 times out immediately. Another operation may reject later.'), []);
 });
