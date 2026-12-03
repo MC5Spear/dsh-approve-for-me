@@ -11,9 +11,12 @@ import assert from 'node:assert/strict';
 import {
   TYPERT,
   acceptDataSendingResultSchema,
+  investigationStopDetailSchema,
+  investigationStopSchema,
   migrationStateResultSchema,
   pendingCommandResultSchema,
   pendingStateResultSchema,
+  traceRecordDetailSchema,
   traceRecordResultSchema,
 } from '../typert.host.js';
 import { ApproveForMeService, RETIRED_RPC_METHODS, RPC_METHODS } from '../lib/bridge.js';
@@ -257,4 +260,59 @@ test('待决卡片与记录 schema：状态闭集把失败、部分可读与确�
   assert.equal(parsed.record.approvalId, 'a1');
   assert.equal(parsed.record.legacy, true);
   assert.equal(parsed.record.stage, undefined, '未取得的详情字段不伪造');
+});
+
+test('ISS-629 清单：调查残留三态 status／tracking／checks／slotReleased 与 PROCESS_RESIDUAL_LIMIT 在详情 RPC 与类型声明中登记', () => {
+  const base = {
+    approvalId: 'a1', sessionId: 's1', toolName: 'pwsh', origin: 'main', escalation: 'workspace-write',
+    startedAt: 1, endedAt: 2, queueMs: 0, reviewMs: 1, humanWaitMs: 0, finalOutcome: 'rejected', decisionSource: 'model',
+    modelOutcome: 'deny', actualModel: 'p/m', effort: 'low', risk: 'high', riskSource: 'model', authorization: 'none',
+    authorizationSource: 'model', failureCategory: null, unpersisted: false,
+  };
+  const detail = traceRecordDetailSchema.parse({
+    ...base,
+    investigation: {
+      rounds: 1, calls: 1, failures: 1,
+      tools: [{ name: 'process_list', status: 'error', code: 'PROCESS_RESIDUAL_LIMIT' }],
+      stop: {
+        occurrences: 3, unconfirmed: 2, residual: 1, waitedMs: 5000,
+        details: [
+          { tool: 'process_list', reason: 'cancelled', method: 'taskkill-tree', direct: 'exited', descendants: 'unconfirmed', waitedMs: 5, pids: [1, 2], status: 'exited-late', checks: 3, slotReleased: true },
+          { tool: 'process_list', reason: 'timeout', method: 'taskkill-tree', direct: 'unconfirmed', descendants: 'unconfirmed', waitedMs: 3, pids: [3], status: 'residual', checks: 1, slotReleased: true },
+          { tool: 'process_list', reason: 'timeout', method: 'taskkill-tree', direct: 'unconfirmed', descendants: 'unconfirmed', waitedMs: 2, status: 'unconfirmed', tracking: 'expired', checks: 0, slotReleased: true },
+        ],
+      },
+    },
+  });
+  const details = detail.investigation.stop.details;
+  assert.equal(details[0].status, 'exited-late');
+  assert.equal(details[0].checks, 3);
+  assert.equal(details[0].slotReleased, true);
+  assert.equal(details[1].status, 'residual');
+  assert.equal(details[1].slotReleased, true);
+  assert.equal(details[2].status, 'unconfirmed');
+  assert.equal(details[2].tracking, 'expired');
+  assert.equal(detail.investigation.stop.residual, 1);
+  assert.equal(detail.investigation.tools[0].code, 'PROCESS_RESIDUAL_LIMIT', '稳定码在逐次调用里原样透传');
+  // 三态与 tracking 是闭集：其他值在 RPC 边界被拒，不会被静默剥掉。
+  assert.throws(() => investigationStopDetailSchema.parse({ status: 'running' }), 'status 闭集外被拒');
+  assert.throws(() => investigationStopDetailSchema.parse({ tracking: 'active' }), 'tracking 只允许 expired');
+  assert.throws(() => investigationStopDetailSchema.parse({ checks: -1 }), 'checks 非负');
+  // 停止核对的其他字段（如 detailsOmitted、窗口内占位的 residual 计数）仍透传。
+  const partial = investigationStopSchema.parse({ occurrences: 1, residual: 1, detailsOmitted: 2 });
+  assert.equal(partial.residual, 1);
+  assert.equal(partial.detailsOmitted, 2);
+  // 清单类型声明同步登记。
+  const types = TYPERT.model.services[0].types;
+  const names = types.map((item) => item.name);
+  for (const name of ['StreamExit', 'InvestigationStopDetail', 'InvestigationStop', 'InvestigationResidualLimitCode']) {
+    assert.ok(names.includes(name), `类型声明缺 ${name}`);
+  }
+  const detailDecl = types.find((item) => item.name === 'InvestigationStopDetail').declaration;
+  assert.match(detailDecl, /status\?: "residual" \| "unconfirmed" \| "exited-late"/u);
+  assert.match(detailDecl, /tracking\?: "expired"/u);
+  assert.match(detailDecl, /checks\?: number/u);
+  assert.match(detailDecl, /slotReleased\?: boolean/u);
+  assert.match(types.find((item) => item.name === 'InvestigationStop').declaration, /residual\?: number/u);
+  assert.match(types.find((item) => item.name === 'InvestigationResidualLimitCode').declaration, /PROCESS_RESIDUAL_LIMIT/u);
 });

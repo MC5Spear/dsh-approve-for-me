@@ -7,7 +7,7 @@ import { withBoundedWait } from './helpers/bounded-wait.mjs';
 import { classifyPath, createPathBoundary } from '../lib/core/path-boundary.js';
 import { createDriveTypes, parseDriveTable } from '../lib/core/drive-types.js';
 import { createFsTools } from '../lib/core/fs-tools.js';
-import { compareDescendants, defaultStopBudgets, descendantsOf, groupProbe, parseProcessSnapshot, runFixedCommand } from '../lib/core/local-exec.js';
+import { compareDescendants, defaultStopBudgets, descendantsOf, groupProbe, parseProcessSnapshot, probePids, runFixedCommand, UNCONFIRMED_RESIDUAL_MAX } from '../lib/core/local-exec.js';
 import {
   createLocalStateTools,
   createReviewTools,
@@ -696,6 +696,82 @@ test('ISS-629：快照解析与后代比较按启动时间识别 pid 复用', ()
   assert.equal(defaultStopBudgets.totalMs, 4000);
   assert.equal(defaultStopBudgets.directExitMs, 700);
   assert.equal(defaultStopBudgets.forceExitMs, 800);
+  assert.equal(defaultStopBudgets.residualPollMs, 250);
+  assert.equal(defaultStopBudgets.residualMaxMs, 5000, '复核窗口上限 5 秒：250ms 间隔约 20 次');
+  assert.equal(defaultStopBudgets.residualTrackMs, 300000, '追踪时限默认 5 分钟');
+  assert.equal(UNCONFIRMED_RESIDUAL_MAX, 4);
+});
+
+test('ISS-629：未知残留存活探测只用 kill(pid,0)——存在/ESRCH/EPERM/其他错误/空集合分别判读', () => {
+  const calls = [];
+  const kill = (pid, sig) => {
+    calls.push([pid, sig]);
+    if (pid === 1) return true;
+    throw Object.assign(new Error(`code-${pid}`), { code: pid === 2 ? 'ESRCH' : pid === 3 ? 'EPERM' : 'EIO' });
+  };
+  assert.equal(probePids([1], kill), 'alive', '不抛错即存在');
+  assert.equal(probePids([2], kill), 'gone', 'ESRCH 即不存在');
+  assert.equal(probePids([3], kill), 'alive', 'Windows EPERM＝存在但无权限发信号');
+  assert.equal(probePids([4], kill), 'unknown', '其他错误按无法核实，既不按存活也不按退出');
+  assert.equal(probePids([2, 1], kill), 'alive', '任一存在即存在');
+  assert.equal(probePids([2, 4], kill), 'unknown', '没有确认存在且有探测报错');
+  assert.equal(probePids([2, 2], kill), 'gone', '全部 ESRCH 才是不存在');
+  assert.equal(probePids([], kill), 'empty', '空集合对“全部消失”恒真，不参与探测');
+  assert.equal(probePids(undefined, kill), 'empty');
+  assert.equal(probePids([0, -1, 1.5, '7'], kill), 'empty', '非正整数 PID 被过滤');
+  assert.ok(calls.every(([, sig]) => sig === 0), '只发信号 0，不真正发信号');
+  assert.ok(calls.every(([pid]) => pid > 0 && Number.isInteger(pid)));
+});
+
+test('ISS-629：process_list 在未知残留计数达上限时于启动任何子进程之前返回 PROCESS_RESIDUAL_LIMIT；其他工具照常', async () => {
+  const { spawnImpl, calls } = fakeSpawn((command, args) => fakeChildProcess({ stdout: '', code: 0 }));
+  let atLimit = false;
+  const tools = createReviewTools({
+    fs: countingFs(),
+    binding: { cwdKnown: true, cwd: 'C:/workspace', sessionId: 's1' },
+    localPlatform: 'win32',
+    localSpawn: spawnImpl,
+    driveTypes: fakeDriveTypes({ C: 'local' }),
+    language: 'zh',
+    residuals: { limitReached: () => atLimit },
+  });
+  // 未达上限：process_list 正常启动查询。
+  const normal = await tools.execute('process_list', { match: 'node' });
+  assert.notEqual(normal.payload?.code, 'PROCESS_RESIDUAL_LIMIT');
+  assert.ok(calls.length > 0, '未达上限时实际执行查询');
+  const before = calls.length;
+  atLimit = true;
+  const rejected = await tools.execute('process_list', { match: 'node' });
+  assert.equal(rejected.isError, true);
+  assert.equal(rejected.payload.code, 'PROCESS_RESIDUAL_LIMIT');
+  assert.equal(rejected.payload.reason, 'residual-limit');
+  assert.equal(rejected.payload.residualLimit, true);
+  assert.equal(calls.length, before, '达上限：零 spawn');
+  assert.match(rejected.text, /仍有未确认退出的后台调查/u);
+  assert.match(rejected.text, /其他调查与本次审批的结算不受影响/u);
+  // 非法参数仍先于上限判定（不因上限把参数错误改写成残留上限）。
+  const invalid = await tools.execute('process_list', { pid: 1, match: 'x' });
+  assert.equal(invalid.payload.code, 'INVALID_ARGUMENTS');
+  // 其他调查工具不受影响。
+  const info = await tools.execute('file_info', { path: 'C:/workspace/probe.txt' });
+  assert.notEqual(info.payload?.code, 'PROCESS_RESIDUAL_LIMIT');
+  assert.equal(info.payload.status, 'ok');
+  // 英文审查语言下同一稳定码给英文句。
+  const enTools = createReviewTools({
+    fs: undefined,
+    localPlatform: 'win32',
+    localSpawn: spawnImpl,
+    language: 'en',
+    residuals: { limitReached: () => true },
+  });
+  const en = await enTools.execute('process_list', { match: 'node' });
+  assert.equal(en.payload.code, 'PROCESS_RESIDUAL_LIMIT');
+  assert.match(en.text, /background investigations whose exit is unconfirmed/u);
+  // 摘要按稳定码进入调查记录。
+  const entry = investigationEntryOf('process_list', rejected);
+  assert.equal(entry.status, 'error');
+  assert.equal(entry.code, 'PROCESS_RESIDUAL_LIMIT');
+  assert.equal(entry.range, undefined, '被拒的调用没有实际查询，不记从未执行的 pid/match 范围');
 });
 
 test('ISS-629 实跑（需允许 spawn；DSAFM_RUN_REAL_LOCAL_STATE=1）：取消后父子进程都不可见', {
