@@ -1394,6 +1394,48 @@ test('审查器：宿主前台询问答复作为授权材料进入模型输入�
   assert.match(llm.calls[0].messages[0].content[0].text, /selected=\["Yes"\]/u);
 });
 
+test('接收边界（ISS-633）审查器：排队事件里的 inserted 正文不进入模型输入；被遮蔽旧消息保留并标注，替代节点按摘要', async () => {
+  const compactSummary = {
+    type: 'compaction/summary',
+    seq: 3,
+    time: 3,
+    data: {
+      compactionId: 'cp1',
+      summary: [{ type: 'text', text: 'HOST SUMMARY BODY' }],
+      shadowedRange: { start: 0, end: 1 },
+      shadowedSeqs: [0, 1],
+      provider: 'p',
+      model: 'm',
+    },
+  };
+  const checkpoint = {
+    type: 'user/message',
+    seq: 4,
+    time: 4,
+    surfaceOp: { op: 'replace', startSeq: 0, endSeq: 1 },
+    data: { id: 's4', role: 'user', content: [{ type: 'text', text: 'HOST SUMMARY BODY' }], source: { kind: 'compact-checkpoint' } },
+  };
+  const events = [
+    userEvent(0, 'INITIAL TASK'),
+    userEvent(1, 'SHADOWED OLD INSTRUCTION'),
+    { type: 'agent/inbox/spliced', seq: 2, time: 2, data: { target: 'next-turn', start: 0, removedCount: 0, inserted: [queuedMessage('p1', 'QUEUED-ONLY-SECRET')] } },
+    compactSummary,
+    checkpoint,
+    userEvent(5, 'CURRENT TASK'),
+  ];
+  const host = sessionHost({ sessions: { child: { header: { id: 'child' }, events } } });
+  const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","rationale":"task and authorization are settled"}')] });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
+  const verdict = await reviewer.review(binding({ sessionId: 'child', callId: 'c9', approvalId: 'a9' }), { cfg, signal: new AbortController().signal });
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  const prompt = llm.calls[0].messages[0].content[0].text;
+  assert.match(prompt, /INITIAL TASK/u);
+  assert.equal(prompt.includes('QUEUED-ONLY-SECRET'), false, '排队中只有 inserted 的正文不随材料送审');
+  assert.match(prompt, /SHADOWED OLD INSTRUCTION/u, '被遮蔽的旧消息仍作历史证据');
+  assert.match(prompt, /已被压缩遮蔽/u);
+  assert.match(prompt, /HOST SUMMARY BODY/u, '压缩替代节点按摘要进入材料');
+});
+
 // ── ISS-620：工具轮累计输入按当前模型窗口重新规划 ─────────────────────────────
 
 /** 受控文件替身：按显示路径返回固定文本，`read_file` 走宿主 `ctx.fs` 的读取路径。 */

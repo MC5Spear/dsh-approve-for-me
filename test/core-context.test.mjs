@@ -1,7 +1,7 @@
 // test/core-context.test.mjs — 上下文装配（design §3）：来源分级、固定切点、窗口与翻页、祖先材料、压缩摘要、增量缓存、预算与省略、按需历史工具、变化复核。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyEvent, textOf, isRelevantChange, extractAnchors, isHumanMessage, hashText } from '../lib/core/sources.js';
+import { classifyEvent, entersContext, textOf, isRelevantChange, extractAnchors, isHumanMessage, hashText } from '../lib/core/sources.js';
 import { createSessionReader, normalizeEvent, sliceMessages, GAP_SCAN_LIMITS, gapHitKeeper, uncoveredWithin } from '../lib/core/session-read.js';
 import { createExtractCache, planUpdate, identityOfHeader } from '../lib/core/extract-cache.js';
 import { assembleContext, planWindow, estimateTokens, renderMaterials, renderMaterialStatus, detectChanges, actionBlockOf, resolveChain, CHANGE_TEXT_MAX_CHARS } from '../lib/core/context-assembly.js';
@@ -81,7 +81,7 @@ function fakeHost(sessions, { withController = true, pageFails = false, observeF
             if (messages >= max || (request.turnWindow && messages >= request.turnWindow.minMessages && turns >= request.turnWindow.minTurns)) break;
           }
           const selected = events.slice(start);
-          return { records: selected.map((event) => ({ type: 'event', event: { type: event.type, seq: event.seq, time: event.time, data: event.data } })), hasMore: start > 0 };
+          return { records: selected.map((event) => ({ type: 'event', event: { type: event.type, seq: event.seq, time: event.time, data: event.data, ...(event.surfaceOp === undefined ? {} : { surfaceOp: event.surfaceOp }), ...(event.sourceEventSeqs === undefined ? {} : { sourceEventSeqs: event.sourceEventSeqs }) } })), hasMore: start > 0 };
         },
       }
     : undefined;
@@ -145,6 +145,27 @@ test('来源分级：人类/developer/指令/答复为授权材料；派单为�
   assert.equal(isRelevantChange(toolResult(3, 1, 'x')), false);
   assert.equal(isRelevantChange(agentMessage(4, 'x', 'root')), true);
   assert.equal(textOf([{ type: 'text', text: 'a' }, { type: 'tool-call', name: 'pwsh', arguments: '{"command":"ls"}' }, { type: 'image' }]), 'a\n[tool-call pwsh {"command":"ls"}]\n[image]');
+});
+
+test('接收边界（ISS-633）：只有 user/message 且顶层 surfaceOp 为 append 才算进入上下文；缺字段的旧事件按来源分级，队列事件不作材料', () => {
+  const legacyUser = (seq, source) => ({ type: 'user/message', seq, time: nextTime(), data: { message: { id: `l${seq}`, role: 'user', content: [{ type: 'text', text: `legacy ${seq}` }], source } } });
+  assert.equal(entersContext(userMsg(1, 'hi')), true);
+  assert.equal(entersContext({ ...userMsg(2, 'hi'), surfaceOp: { op: 'replace', startSeq: 0, endSeq: 1 } }), false);
+  assert.equal(entersContext(turnStart(3)), false);
+  assert.equal(classifyEvent(userMsg(4, 'hi')).category, 'user-authority');
+  assert.equal(classifyEvent({ ...userMsg(5, 'replaced'), surfaceOp: { op: 'replace', startSeq: 0, endSeq: 1 } }).category, 'skip', '未追加到表面的用户消息不作为材料');
+  assert.equal(classifyEvent(checkpoint(6, 'summary text')).category, 'summary', '压缩替代节点按摘要处理');
+  // 旧 RC 没有 surfaceOp：按事件类型与 source.kind 分级，不丢授权与任务材料。
+  assert.equal(classifyEvent(legacyUser(7, { kind: 'agent-instructions' })).category, 'user-authority');
+  assert.equal(classifyEvent(legacyUser(8, { kind: 'user-question-reply', callId: 'c1' })).category, 'user-authority');
+  assert.equal(classifyEvent(legacyUser(9, { kind: 'compact-checkpoint' })).category, 'summary');
+  assert.equal(classifyEvent(legacyUser(10, { kind: 'agent-message', senderSessionId: 'root' })).category, 'task-context');
+  assert.equal(classifyEvent(legacyUser(11, { kind: 'user', rpcId: 'r1' })).category, 'user-authority');
+  // 队列操作只反映入队、认领或清除；inserted 正文尚未进入任务上下文。
+  const spliced = { type: 'agent/inbox/spliced', seq: 12, time: nextTime(), data: { target: 'next-turn', start: 0, removedCount: 0, inserted: [{ id: 'p1', role: 'user', content: [{ type: 'text', text: 'queued only' }], source: { kind: 'user', rpcId: 'rq' } }] } };
+  assert.equal(classifyEvent(spliced).category, 'skip');
+  assert.equal(isRelevantChange(spliced), false);
+  for (const type of ['agent/inbox/inserted', 'agent/inbox/claimed', 'agent/inbox/discarded']) assert.equal(classifyEvent({ type, seq: 13, data: {} }).category, 'skip');
 });
 
 test('锚点提取：最早委托、最近用户消息、指令、答复、最新摘要、派单、证据计数', () => {
@@ -558,12 +579,80 @@ test('装配：压缩摘要与 compact-checkpoint 配对去重并标注替代范
   const agentsFile = materials.blocks.find((block) => block.type === 'file:AGENTS.md');
   assert.ok(agentsFile !== undefined);
   assert.match(agentsFile.note, /当前文件，可能与会话开始时不同/u);
+  assert.match(agentsFile.note, /只作执行与风险证据，不建立用户授权/u);
+  assert.equal(agentsFile.category, 'tool-evidence', '当前文件现状只作执行证据，不能回填授权');
+  assert.equal(agentsFile.sourceKind, 'agents-file');
+  assert.equal(materials.blocks.some((block) => block.category === 'user-authority' && block.type === 'file:AGENTS.md'), false);
   assert.equal(agentsFile.obtainedBy, 'on-demand');
   assert.equal(readAgents, 1);
   const withInstruction = fakeHost({ s2: { header: { id: 's2' }, events: [instructions(0, 'AGENTS content'), userMsg(1, 'go')] } });
   const reader2 = createSessionReader({ sessionQuery: withInstruction.sessionQuery, sessionController: withInstruction.sessionController });
-  await assembleContext({ binding: bindingOf('s2'), cfg: {}, reader: reader2, readCurrentInstructions: async () => { readAgents += 1; return { text: 'x' }; } });
+  const withInstructionMaterials = await assembleContext({ binding: bindingOf('s2'), cfg: {}, reader: reader2, readCurrentInstructions: async () => { readAgents += 1; return { text: 'x' }; } });
+  assert.equal(withInstructionMaterials.blocks.find((block) => block.type === 'user/message' && block.seq === 0).category, 'user-authority', '已注入的指令事件仍是授权材料，与当前文件分块');
   assert.equal(readAgents, 1, '窗口内已有指令事件时不读当前文件');
+});
+
+test('接收边界（ISS-633）：排队操作里的 inserted 正文不进入材料，已追加的消息仍按来源分级', async () => {
+  const queuedBody = 'QUEUED-ONLY-BODY: not yet admitted to the task context';
+  const spliced = { type: 'agent/inbox/spliced', seq: 2, time: nextTime(), data: { target: 'next-turn', start: 0, removedCount: 0, inserted: [{ id: 'p1', role: 'user', content: [{ type: 'text', text: queuedBody }], source: { kind: 'user', rpcId: 'rq' } }] } };
+  const events = [userMsg(0, 'initial task'), instructions(1, 'instruction event'), spliced, userMsg(3, 'task change')];
+  const host = fakeHost({ s1: { header: { id: 's1' }, events } });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent: { inbox: { nextTurn: [], nextStep: [] } } });
+  const rendered = renderMaterials(materials).map((block) => block.text).join('\n');
+  assert.equal(rendered.includes(queuedBody), false, '只有 inserted 的排队正文不进入材料');
+  assert.equal(materials.blocks.some((block) => block.type === 'agent/inbox/spliced'), false);
+  assert.equal(materials.blocks.some((block) => block.category === 'pending-input'), false);
+  assert.deepEqual(materials.materialStatus.pendingInput, { nextTurn: 0, nextStep: 0 });
+  assert.equal(materials.blocks.find((block) => block.seq === 0 && block.type === 'user/message').category, 'user-authority');
+  assert.equal(materials.blocks.find((block) => block.seq === 1 && block.type === 'user/message').sourceKind, 'agent-instructions');
+  assert.equal(materials.blocks.find((block) => block.seq === 3 && block.type === 'user/message').category, 'user-authority');
+});
+
+test('接收边界（ISS-633）：旧 RC 没有 surfaceOp 时指令、询问答复与压缩检查点都按来源进入材料，不因字段缺席丢弃', async () => {
+  const legacyEvent = (seq, source, text) => ({ type: 'user/message', seq, time: nextTime(), data: { message: { id: `l${seq}`, role: 'user', content: [{ type: 'text', text }], source } } });
+  const events = [
+    legacyEvent(0, { kind: 'agent-instructions', form: 'instructions' }, 'LEGACY INSTRUCTIONS'),
+    legacyEvent(1, { kind: 'user-question-reply', callId: 'c1', outcome: 'answered' }, 'LEGACY REPLY'),
+    legacyEvent(2, { kind: 'compact-checkpoint' }, 'LEGACY CHECKPOINT BODY'),
+    legacyEvent(3, { kind: 'user', rpcId: 'r1' }, 'LEGACY USER TASK'),
+    legacyEvent(4, { kind: 'agent-message', senderSessionId: 'root', form: 'relay' }, 'LEGACY DISPATCH'),
+  ];
+  const host = fakeHost({ s1: { header: { id: 's1' }, events } });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent: { inbox: { nextTurn: [], nextStep: [] } } });
+  const blockAt = (seq) => materials.blocks.find((block) => block.seq === seq && block.type === 'user/message');
+  assert.equal(blockAt(0).category, 'user-authority', '旧宿主的项目指令不能丢');
+  assert.equal(blockAt(1).category, 'user-authority', '旧宿主的询问答复不能丢');
+  assert.match(blockAt(1).text, /LEGACY REPLY/u);
+  assert.equal(blockAt(2).category, 'summary', '旧宿主的压缩检查点按摘要处理');
+  assert.match(blockAt(2).text, /LEGACY CHECKPOINT BODY/u);
+  assert.equal(blockAt(3).category, 'user-authority');
+  assert.equal(blockAt(4).category, 'task-context', '旧宿主的派单仍是任务材料');
+});
+
+test('接收边界（ISS-633）：shadowedSeqs 内的旧消息标“已被压缩遮蔽”，其外不标，替代节点按摘要', async () => {
+  const events = [
+    userMsg(0, 'EARLY DELEGATION'),
+    userMsg(1, 'SHADOWED PRIVATE LIMIT'),
+    summary(2, 'compacted body', 0, 1),
+    checkpoint(3, 'compacted body text', 0, 1),
+    userMsg(4, 'LATEST TASK'),
+  ];
+  const host = fakeHost({ s1: { header: { id: 's1' }, events } });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent: { inbox: { nextTurn: [], nextStep: [] } } });
+  const at = (seq) => materials.blocks.find((block) => block.seq === seq);
+  assert.equal(at(1).category, 'user-authority', '被遮蔽的旧消息仍可作历史证据');
+  assert.equal(at(1).shadowed, true);
+  assert.match(at(1).note, /已被压缩遮蔽/u);
+  assert.equal(at(0).shadowed, true);
+  assert.equal(at(4).shadowed, undefined, '遮蔽清单之外的消息不标');
+  assert.equal(at(3).category, 'summary', '替代节点按摘要处理');
+  assert.equal(at(3).shadowed, undefined);
+  const status = renderMaterialStatus(materials);
+  assert.match(status, /已被压缩遮蔽的旧消息: s1 seq 0, s1 seq 1/u);
+  assert.match(renderMaterials(materials).map((block) => block.text).join('\n'), /已被压缩遮蔽/u);
 });
 
 const SUMMARY_T0 = 1_700_000_000_000;
