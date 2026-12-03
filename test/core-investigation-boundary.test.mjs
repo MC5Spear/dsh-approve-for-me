@@ -1167,8 +1167,9 @@ test('ISS-629：process_list 在未知残留计数达上限时于启动任何子
   assert.equal(rejected.payload.reason, 'residual-limit');
   assert.equal(rejected.payload.residualLimit, true);
   assert.equal(calls.length, before, '达上限：零 spawn');
-  assert.match(rejected.text, /仍有未确认退出的后台调查/u);
-  assert.match(rejected.text, /其他调查与本次审批的结算不受影响/u);
+  // 模型可见句就是设计给出的建议句本身：不补尾句、不改写，定稿前只在交付说明里登记。
+  assert.match(rejected.payload.message, /^仍有未确认退出的后台调查。?$/u);
+  assert.doesNotMatch(rejected.text, /其他调查与本次审批的结算不受影响/u);
   // 非法参数仍先于上限判定（不因上限把参数错误改写成残留上限）。
   const invalid = await tools.execute('process_list', { pid: 1, match: 'x' });
   assert.equal(invalid.payload.code, 'INVALID_ARGUMENTS');
@@ -1186,7 +1187,7 @@ test('ISS-629：process_list 在未知残留计数达上限时于启动任何子
   });
   const en = await enTools.execute('process_list', { match: 'node' });
   assert.equal(en.payload.code, 'PROCESS_RESIDUAL_LIMIT');
-  assert.match(en.text, /background investigations whose exit is unconfirmed/u);
+  assert.match(en.payload.message, /^A background investigation has not confirmed its exit\.?$/u);
   // 摘要按稳定码进入调查记录。
   const entry = investigationEntryOf('process_list', rejected);
   assert.equal(entry.status, 'error');

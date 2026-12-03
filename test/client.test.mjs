@@ -13139,10 +13139,10 @@ test('ISS-609 非法接受列表：页面说明此值无效、未能确认原设
   }
 });
 
-test('配置整体无效：设置页说明已停止完整接管、只保留内置规则，不静默降级', async () => {
+test('配置整体无效：设置页说明当前不接管审批，不静默降级', async () => {
   for (const [lang, sentence] of [
-    ['zh', '拒绝规则清单有误，插件已停止完整接管，只保留内置危险规则拦截。请恢复有效配置后重新核对。'],
-    ['en', 'The deny-rule list is invalid. The plugin has stopped full take-over and enforces only the built-in danger rules. Restore a valid configuration and check again.'],
+    ['zh', '插件配置无效，当前不接管审批，申请由 DSH 审批。请恢复有效配置后重新核对。'],
+    ['en', 'The plugin configuration is invalid. The plugin does not handle approvals; DSH does. Restore a valid configuration and check again.'],
   ]) {
     resetHooks();
     const client = loadClient();
