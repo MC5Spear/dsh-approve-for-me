@@ -180,10 +180,8 @@ window.__ModuleLoader__.load({
 			"help.fallback": "分叉会话可像主会话一样转给人工。这两类会话能否在审查结束前作答，由「审查期间显示人工审批卡片」另行设置。",
 			"help.ui.inject": "可以不通知允许结果，也可以关闭通知。审查记录另行设置。",
 			"help.ui.injectMaxBytes": "较长的通知会标出省略。此项不限制审批材料和审查记录。",
-			"help.tools": "填写名单后，只有名单内的升权申请由插件处理，其余申请沿用 DSH 的审批方式。",
-			"help.denyPatterns": "规则匹配参数中的文字，说明文字也可能命中。普通表达式忽略大小写；显式标志按所填值处理。留空只关闭自定义规则。",
 			"composer.label": "审查模型",
-			"composer.migrationPending": "新版本改变了插件设置，需要到插件设置检查并接受。",
+			"composer.migrationPending": "升级设置待确认，暂由 DSH 审批。",
 			"composer.openSettings": "打开插件设置",
 			"composer.followGlobal": "跟随全局（清除本会话选择）",
 			"composer.followGlobalShort": "跟随全局",
@@ -722,8 +720,6 @@ window.__ModuleLoader__.load({
 			"field.fallback": "自动审查未允许时",
 			"field.ui.inject": "给执行助手的审批通知",
 			"field.ui.injectMaxBytes": "单条通知长度（字节）",
-			"field.tools": "纳入审批的工具",
-			"field.denyPatterns": "直接拒绝的文本规则",
 			"field.concurrency.max": "同时审查的申请总数",
 			"field.concurrency.perSession": "每个会话的并发上限",
 			"field.concurrency.queueMax": "最多排队的申请数",
@@ -768,8 +764,6 @@ window.__ModuleLoader__.load({
 			"hint.fallback": "有些请求会直接拒绝，例如命中拒绝规则。这些请求不会转给人工。由插件接管的委派子代理请求也不会转给人工。",
 			"hint.ui.inject": "选择哪些结果要通知发起操作的助手。",
 			"hint.ui.injectMaxBytes": "0 表示不裁剪通知。",
-			"hint.tools": "每行填一个工具名。留空表示所有工具的升权申请。",
-			"hint.denyPatterns": "每行填一条正则表达式。匹配后直接拒绝，不转人工。",
 			"hint.concurrency.models": "每行设置一个审查模型。未列出的模型不受额外限制。",
 			"hint.concurrency.max": "0 表示不启动新的审查。",
 			"hint.concurrency.perSession": "默认一次审查一个申请。0 表示不启动该会话的新审查。",
@@ -794,7 +788,6 @@ window.__ModuleLoader__.load({
 			// 事实出现，共同风险句两分支同时适用时不重复。
 			"risk.takeover.current": "命令接管当前开启。",
 			"risk.takeover.migrationPending": "升级设置尚未接受，申请仍由 DSH 审批。",
-			"risk.takeover.configRuleOnly": "拒绝规则清单无效，当前只按上一份有效规则和内置危险规则拦截，其余申请由 DSH 审批。",
 			"risk.takeover.configBlocked": "拒绝规则清单无效，当前只保留内置危险规则，其余申请由 DSH 审批。",
 			"risk.takeover.expanded": "本次保存将开启或扩大命令接管范围。",
 			"risk.takeover.risk": "接管范围越大，由插件自动审查的命令越多。",
@@ -817,15 +810,15 @@ window.__ModuleLoader__.load({
 			// 最小事实标签（数据发送范围变化／需要接受／接受／接受中／接受失败）不再使用。
 			"migration.title": "升级后的资料和用量设置",
 			"migration.prompt": "请核对下面的变化，再决定是否让新版处理审批。确认前，新版不会发送审查资料，申请由 DSH 的审批流程处理。",
-			"migration.pending": "需要接受",
+			"migration.missingCount": "还有 {count} 项需要决定。",
+			"migration.noneRequired": "没有需要逐项决定的旧设置。",
 			"migration.sessionMaterialChange": "自动审查以 DSH 收到申请时的任务资料和已生效的授权为依据。后来发送的消息不会改变这次申请；DSH 处理消息后，其中的限制适用于之后提出的相关申请。",
 			"migration.localInvestigationChange": "审查仍可按需核对当前文件和进程状态。只有能确认某个进程属于本任务、且启动参数会影响判断时，才读取该进程的启动参数。",
-			"migration.notNow": "暂不接受",
-			"migration.notNowHint": "可以继续使用旧版本。",
+			"migration.notNow": "稍后决定",
+			"migration.notNowHint": "可以返回会话继续工作，由 DSH 审批。准备好后，在会话中打开插件设置。",
 			"migration.loading": "正在读取安装状态…",
 			"migration.invalidAcceptance": "此值无效，未采用。",
 			"migration.invalidAcceptanceHint": "未能确认原设置。请先核对配置。",
-			"migration.configHealthRuleOnly": "拒绝规则清单有误，插件当前只按上一份有效规则和内置危险规则拦截。请恢复有效配置后重新核对。",
 			"migration.configHealthBlocked": "拒绝规则清单有误，插件已停止完整接管，只保留内置危险规则拦截。请恢复有效配置后重新核对。",
 			"migration.dataSendingVersion": "变更版本：{v}",
 			"migration.versionUnknown": "未记录",
@@ -843,7 +836,7 @@ window.__ModuleLoader__.load({
 			// 升级后效果（§6.4.3 第 525 行）：按服务端效果码选句，不以资料发送同意取代费用决定。
 			"migration.effect.review-material-unmasked": "审查所需原文将发给所选模型，不再由插件先遮蔽。",
 			"migration.effect.review-action-unmasked": "审查所需原文将发给所选模型，不再由插件先遮蔽。",
-			"migration.effect.review-history-unmasked": "审查所需原文将发给所选模型，不再由插件先遮蔽。",
+			"migration.effect.review-history-unmasked": "审查可读取与任务有关的较早会话资料。",
 			"migration.effect.review-files-unmasked": "审查所需原文将发给所选模型，不再由插件先遮蔽。",
 			"migration.effect.send-confirmation-removed": "审查所需原文将发给所选模型，不再由插件先遮蔽。",
 			"migration.effect.custom-masking-removed": "审查所需原文将发给所选模型，不再由插件先遮蔽。",
@@ -857,6 +850,8 @@ window.__ModuleLoader__.load({
 			"migration.effect.tool-deadline-removed": "每项调查不再单独按旧设置计时；它可以使用本次审查剩余的时间。",
 			"migration.effect.authorization-cross-turn": "持续授权可以跨轮沿用；只限本次的授权，以及收到申请时已生效的限制或撤销，仍按原范围处理。",
 			"migration.effect.record-limit-removed": "旧的记录行数上限不再生效。如果没有设置新的保留上限，记录会继续增长。",
+			"migration.effect.tool-list-removed": "工具名单不再生效。符合接管条件的工具升权申请都将由插件审查，相关资料可能发给所选模型。",
+			"migration.effect.deny-patterns-removed": "文本拒绝规则不再生效。原先直接拒绝的操作可能进入模型审查并获准。",
 			"migration.accept": "接受以上变化",
 			"migration.accepting": "正在保存选择…",
 			"migration.acceptFailed": "未能保存选择。请重新读取升级状态。",
@@ -965,10 +960,8 @@ window.__ModuleLoader__.load({
 			"help.fallback": "Forked sessions can go to manual approval just like main sessions. In both, the separate “Show the approval card during review” setting controls whether you can answer before review finishes.",
 			"help.ui.inject": "You can omit approvals or turn off notices entirely. Review records are configured separately.",
 			"help.ui.injectMaxBytes": "A longer notice identifies omitted text. This setting does not limit review material or review records.",
-			"help.tools": "With a list, the plugin handles only escalation requests from those tools. DSH handles the rest.",
-			"help.denyPatterns": "Rules match text in the arguments, including explanatory text. Plain expressions ignore case; explicit flags apply as entered. An empty list disables only custom rules.",
 			"composer.label": "Review model",
-			"composer.migrationPending": "This version changed the plugin settings. Review and accept them in the plugin settings.",
+			"composer.migrationPending": "DSH is handling approvals until you accept the upgrade changes.",
 			"composer.openSettings": "Open plugin settings",
 			"composer.followGlobal": "Follow global (clear this session)",
 			"composer.followGlobalShort": "Follow global",
@@ -1506,8 +1499,6 @@ window.__ModuleLoader__.load({
 			"field.fallback": "When automatic review does not approve",
 			"field.ui.inject": "Approval notices for the assistant",
 			"field.ui.injectMaxBytes": "Maximum notice length (bytes)",
-			"field.tools": "Tools to review",
-			"field.denyPatterns": "Text rules for direct denial",
 			"field.concurrency.max": "Concurrent reviews across all sessions",
 			"field.concurrency.perSession": "Concurrent reviews per session",
 			"field.concurrency.queueMax": "Maximum queued requests",
@@ -1552,8 +1543,6 @@ window.__ModuleLoader__.load({
 			"hint.fallback": "Some requests are denied directly, for example when they match a denial rule. Those requests don’t go to manual approval, and neither do requests the plugin handles for delegated agents.",
 			"hint.ui.inject": "Choose which outcomes to report to the assistant that requested the action.",
 			"hint.ui.injectMaxBytes": "Zero leaves notices untrimmed.",
-			"hint.tools": "Enter one tool name per line. Leave this blank to cover escalation requests from all tools.",
-			"hint.denyPatterns": "Enter one regular expression per line. A match denies the request without manual review.",
 			"hint.concurrency.models": "Set one review model per row. Unlisted models have no extra limit.",
 			"hint.concurrency.max": "Zero prevents new reviews from starting.",
 			"hint.concurrency.perSession": "The default is one at a time. Zero prevents new reviews in that session.",
@@ -1585,7 +1574,6 @@ window.__ModuleLoader__.load({
 			// 四类风险双分支（design B 风险表）——英文档与中档案同键齐备。
 			"risk.takeover.current": "Command takeover is currently on.",
 			"risk.takeover.migrationPending": "The upgrade settings have not been accepted, so DSH still handles approvals.",
-			"risk.takeover.configRuleOnly": "The deny-rule list is invalid. Only the last valid rules and the built-in danger rules are enforced; DSH handles other requests.",
 			"risk.takeover.configBlocked": "The deny-rule list is invalid. Only the built-in danger rules are enforced; DSH handles other requests.",
 			"risk.takeover.expanded": "Saving will enable or widen command takeover.",
 			"risk.takeover.risk": "The wider the takeover scope, the more commands are auto-reviewed by the plugin.",
@@ -1600,7 +1588,8 @@ window.__ModuleLoader__.load({
 			// line transcribes the English originals; the retired minimal fact labels are no longer used.
 			"migration.title": "Data and usage settings after upgrade",
 			"migration.prompt": "Review the changes below before letting the new version handle approvals. Until you accept, the new plugin will not send review material. DSH will handle the requests through its own approval process.",
-			"migration.pending": "Acceptance required",
+			"migration.missingCount": "Changes still to review: {count}.",
+			"migration.noneRequired": "No previous settings need an individual decision.",
 			"migration.sessionMaterialChange": "Automatic review uses the task information and authorization in effect when DSH receives the request. Messages sent later do not change that request. Once DSH processes a message, any restrictions it contains apply to relevant requests made afterward.",
 			"migration.localInvestigationChange": "Review can still check current files and process status as needed. It reads a process’s startup arguments only if it can confirm that the process belongs to this task and the arguments can affect the decision.",
 			"migration.dataSendingVersion": "Change version: {v}",
@@ -1617,7 +1606,7 @@ window.__ModuleLoader__.load({
 			"migration.choiceSource.config": "Deployment configuration",
 			"migration.effect.review-material-unmasked": "The original text needed for review will be sent to the selected model without masking by the plugin.",
 			"migration.effect.review-action-unmasked": "The original text needed for review will be sent to the selected model without masking by the plugin.",
-			"migration.effect.review-history-unmasked": "The original text needed for review will be sent to the selected model without masking by the plugin.",
+			"migration.effect.review-history-unmasked": "Review may read earlier session material relevant to the task.",
 			"migration.effect.review-files-unmasked": "The original text needed for review will be sent to the selected model without masking by the plugin.",
 			"migration.effect.send-confirmation-removed": "The original text needed for review will be sent to the selected model without masking by the plugin.",
 			"migration.effect.custom-masking-removed": "The original text needed for review will be sent to the selected model without masking by the plugin.",
@@ -1631,6 +1620,8 @@ window.__ModuleLoader__.load({
 			"migration.effect.tool-deadline-removed": "Individual investigation steps no longer have the old separate time limit. A step may use the time remaining for the review.",
 			"migration.effect.authorization-cross-turn": "Ongoing authorization can carry across turns. One-time authorization and any restrictions or revocations already in effect when the request arrives still apply within their original scope.",
 			"migration.effect.record-limit-removed": "The old limit on record lines no longer applies. Unless you set a new retention limit, records will keep growing.",
+			"migration.effect.tool-list-removed": "The tool list no longer applies. The plugin will review all tool escalation requests that meet the other conditions and may send relevant material to the selected model.",
+			"migration.effect.deny-patterns-removed": "Text denial rules no longer apply. Actions previously denied outright may be reviewed by a model and allowed.",
 			"migration.accept": "Accept the changes above",
 			"migration.accepting": "Saving your choice…",
 			"migration.acceptFailed": "Could not save your choice. Reload the upgrade status.",
@@ -1639,12 +1630,11 @@ window.__ModuleLoader__.load({
 			"migration.installUnknown": "Installation status could not be confirmed.",
 			"migration.fileServiceUnavailable": "DSH cannot currently read local files for review. Ask your administrator to check the file service.",
 			"migration.unavailable": "Could not read the upgrade settings.",
-			"migration.notNow": "Not now",
-			"migration.notNowHint": "You can continue using the previous version.",
+			"migration.notNow": "Decide later",
+			"migration.notNowHint": "You can return to the session and continue with DSH approvals. Open the plugin settings from the session when you are ready.",
 			"migration.loading": "Checking installation status…",
 			"migration.invalidAcceptance": "This value is invalid and was not used.",
 			"migration.invalidAcceptanceHint": "The previous setting could not be confirmed. Check the configuration first.",
-			"migration.configHealthRuleOnly": "The deny-rule list is invalid. The plugin currently enforces only the last valid rules and the built-in danger rules. Restore a valid configuration and check again.",
 			"migration.configHealthBlocked": "The deny-rule list is invalid. The plugin has stopped full take-over and enforces only the built-in danger rules. Restore a valid configuration and check again.",
 			"migration.reason": "Reason: {v}",
 			"card.clearStagedNote": "Saving removes the custom value for this setting.",
@@ -1675,8 +1665,6 @@ window.__ModuleLoader__.load({
 			{ section: "scope", path: ["mode"], labelKey: "field.mode", kind: "select", options: ["rules", "off"] },
 			{ section: "scope", path: ["allowEscalationTo"], labelKey: "field.allowEscalationTo", kind: "select", options: ["workspace-write", "danger-full-access"] },
 			{ section: "scope", path: ["unknownSubject"], labelKey: "field.unknownSubject", kind: "select", options: ["reject", "review"] },
-			{ section: "scope", path: ["tools"], labelKey: "field.tools", kind: "lines" },
-			{ section: "scope", path: ["denyPatterns"], labelKey: "field.denyPatterns", kind: "lines" },
 			{ section: "scope", path: ["trigger", "unknown"], labelKey: "field.trigger.unknown", kind: "select", options: ["skip", "review"] },
 			{ section: "scope", path: ["trigger", "subagents"], labelKey: "field.trigger.subagents", kind: "select", options: ["review", "skip"] },
 			{ section: "scope", path: ["trigger", "auditEverySkip"], labelKey: "field.trigger.auditEverySkip", kind: "bool" },
@@ -1730,8 +1718,6 @@ window.__ModuleLoader__.load({
 					{ path: ["mode"] },
 					{ path: ["allowEscalationTo"] },
 					{ path: ["unknownSubject"] },
-					{ path: ["tools"] },
-					{ path: ["denyPatterns"] },
 					{ special: "presets" },
 					{ path: ["trigger", "unknown"] },
 					{ path: ["trigger", "subagents"] },
@@ -1849,14 +1835,26 @@ window.__ModuleLoader__.load({
 			".dsafm_datause{margin:4px 0 8px;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-bg-module-platform);font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_datause_title{font-weight:600;color:var(--dsw-alias-label-primary);margin-bottom:2px}",
 			".dsafm_readonly{margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}",
-			// 本地文件取证不可用提示（requirements §6.4.3；本地取证组件依赖提示）：详情页常驻块，问题解除即移除。
-			".dsafm_migration_choices{display:flex;flex-direction:column;gap:8px;margin:4px 0 8px}",
+			// 迁移决定块（requirements §6.4.3；design §10.2）：清单区自身滚动并限高，标题、状态行、
+			// 提示句、版本与来源行和按钮行始终可见；按钮行窄宽度换行，不进入清单滚动区。
+			".dsafm_migration_choices{display:flex;flex-direction:column;gap:8px;margin:4px 0 8px;max-height:40vh;overflow-y:auto;overscroll-behavior:contain;padding-right:4px}",
+			".dsafm_migration_choices:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",
 			".dsafm_migration_choice{display:flex;align-items:flex-start;gap:8px}",
 			".dsafm_migration_choice_body{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}",
 			".dsafm_migration_choice_field{display:block;font-weight:600;color:var(--dsw-alias-label-primary)}",
 			".dsafm_migration_choice_line{display:block;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			".dsafm_migration_choice_accepted{color:var(--dsw-alias-label-tertiary)}",
 			".dsafm_migration_choice + .dsafm_migration_choice{border-top:.5px solid var(--dsw-alias-border-l2);padding-top:8px}",
+			".dsafm_migration_meta{margin:4px 0}",
+			".dsafm_migration_meta p{margin:0}",
+			".dsafm_migration_count{margin:8px 0 4px}",
+			".dsafm_migration_actions{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0}",
+			".dsafm_migration_button{appearance:none;flex:1 1 auto;min-width:0;border:1px solid var(--dsw-alias-border-l4);border-radius:8px;padding:5px 14px;background:var(--dsw-alias-bg-layer-3);font-family:inherit;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary);cursor:pointer}",
+			".dsafm_migration_button:hover:not(:disabled){border-color:var(--dsw-alias-label-secondary)}",
+			".dsafm_migration_button:disabled{opacity:.4;cursor:default}",
+			".dsafm_migration_button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",
+			".dsafm_migration_accept{border-color:transparent;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-layer-3)}",
+			".dsafm_migration_next{margin:0 0 4px}",
 			// 送审清单三态行（design §7.2 送审内容分组）：只读状态文本，与只读横幅同视觉但不占其类名。
 			".dsafm_rp_state{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}",
 			// 字段：竖排，标签行 → 控件 → 常驻说明；相邻字段 0.5px 分隔线（见官方 fields.module.css）。
@@ -2914,47 +2912,44 @@ window.__ModuleLoader__.load({
 				noteComposerGate({ gate: "state-null", sessionId });
 				return null;
 			}
-			// 显隐只看宿主的接管结论（design §7.3）：非接管预设下不占位。迁移待接受、坏规则降级是例外：
-			// 不接管但要在原位置提示原因与设置入口（ISS-609/636），不能静默消失。
-			// 旧宿主（部署里 client 比 host 新）没有 `active` 字段：此时按「照常显示」处理，宁可多显示也不要让控件消失。
-			const blockedReasonKey = state.blockedBy === "migration-pending"
+			// 显隐以服务端 `blockedBy` 为准（design §10.3）：只有迁移待接受与配置阻断两种全局原因
+			// 在原座位说明原因并给出设置入口；会话自身的可接管性原因只隐藏控件，不把全局提示
+			// 套到与它无关的会话。旧宿主没有 `blockedBy` 时沿用后面的客户端推导。
+			const serverBlockedBy = typeof state.blockedBy === "string" && state.blockedBy.length > 0 ? state.blockedBy : null;
+			const serverBlockedKnown = state.blockedBy === null || typeof state.blockedBy === "string";
+			const blockedReasonKey = serverBlockedBy === "migration-pending"
 				? "composer.migrationPending"
-				: state.blockedBy === "config-rule-only"
-					? "risk.takeover.configRuleOnly"
-					: state.blockedBy === "config-blocked"
-						? "risk.takeover.configBlocked"
-						: null;
+				: serverBlockedBy === "config-blocked"
+					? "risk.takeover.configBlocked"
+					: null;
+			// 旧宿主（部署里 client 比 host 新）没有 `active` 字段：此时按「照常显示」处理，宁可多显示也不要让控件消失。
 			if (state.active !== undefined && state.active !== true && blockedReasonKey === null) {
 				noteComposerGate({ gate: "not-active", sessionId, active: state.active, blockedBy: state.blockedBy ?? null, preset: state.preset ?? null, layer: state.layer ?? null });
 				return null;
 			}
-			// 接管条件（ISS-615；requirements §6.4.3「实际独立调用」行）：控件按该会话是否具备接管条件显示。
-			// 升级尚未接受（插件不发送审查资料、不接管）、已开始的会话预设未知（`preset=null` 只按
-			// `trigger.unknown` 的部署默认折算，不冒充实际预设）、委派子代理未被 `trigger.subagents` 覆盖
-			// 或委派链根会话不在接管名单（根判定未确认同样）时，都不显示控件、不宣称自动审查。
+			// 接管条件（requirements §6.4.3「实际独立调用」行）：控件按该会话是否具备接管条件显示。
+			// 已开始的会话预设未知（`preset=null` 只按 `trigger.unknown` 的部署默认折算，不冒充实际预设）、
+			// 委派子代理未被 `trigger.subagents` 覆盖或委派链根会话不在接管名单（根判定未确认同样）时，
+			// 都不显示控件、不宣称自动审查。服务端给出 `blockedBy` 时以它为准，不再重复推导。
 			// 旧宿主无 `preset` 字段（undefined）按可知处理，与 `active` 缺席同一容错口径。
 			const started = state.found === true;
 			const origin = typeof props.sessionOriginOf === "function" ? props.sessionOriginOf(sessionId) : { origin: null };
 			const subagent = origin.origin === "subagent";
 			const coverage = subagent && typeof props.subagentCoverageOf === "function" ? props.subagentCoverageOf() : "review";
-			const takeoverBlock = state.blockedBy === "migration-pending"
-				? "migration-pending"
-				: state.blockedBy === "config-rule-only"
-					? "config-rule-only"
-					: state.blockedBy === "config-blocked"
-						? "config-blocked"
-						: started && state.preset === null
-							? "preset-unknown"
-							: subagent && coverage === null
-								? "subagents-unknown"
-								: subagent && coverage !== "review"
-									? "subagents-skip"
-									: subagent && rootTakeover !== true
-										? "root-not-takeover"
-										: null;
+			const takeoverBlock = serverBlockedKnown
+				? serverBlockedBy
+				: started && state.preset === null
+					? "preset-unknown"
+					: subagent && coverage === null
+						? "subagents-unknown"
+						: subagent && coverage !== "review"
+							? "subagents-skip"
+							: subagent && rootTakeover !== true
+								? "root-not-takeover"
+								: null;
 			if (takeoverBlock !== null) {
 				noteComposerGate({ gate: "not-takeover", sessionId, reason: takeoverBlock, preset: state.preset ?? null, found: state.found ?? null });
-				// 不接管时不能只是消失：迁移待接受或坏规则降级要说明原因，并给出可键盘操作的设置入口。
+				// 全局原因造成的暂不接管不能只留下空白：说明原因，并给出可键盘操作的设置入口。
 				if (blockedReasonKey !== null) {
 					return jsxRuntime.jsxs("div", {
 						className: "dsafm_seatwrap",
@@ -3462,13 +3457,9 @@ window.__ModuleLoader__.load({
 		}
 
 	/**
-	 * 升级后效果码→需求原句键（requirements §6.4.3 第 525 行；ISS-609）。只有需求已定稿的效果码才有句：
-	 * 送审遮蔽退出（含自定义遮蔽与逐次确认）共用「审查所需原文将发给所选模型…」；历史开关、工具结果、
-	 * 额外目录、模型用量上限各自对应一句。需求 §6.4.3 未列出效果句的效果码（采集上限、调查轮数／时限、跨轮授权）
-	 * 返回 null——客户端按 §6.4「缺值选缺失状态或省略可选行」省略「升级后」行，不自造同义句。
-	 *
-	 * 需求 §6.4.3 第 525 行与升级说明表为这些效果码定稿了原句；不再省略「升级后」行。
-	 * `preserved` 由「此项保留原设置。」承接，不产生「升级后」行。
+	 * 升级后效果码→需求原句键（requirements §6.4.3）：已定稿的效果码各取自己的原句，不共用；
+	 * `preserved` 由「此项保留原设置。」承接，不产生「升级后」行。需求未给出效果句的效果码
+	 * 返回 null——客户端省略「升级后」行，不自造同义句。
 	 * @param {string} effect - 服务端效果码。
 	 * @returns {string | null} 字典键。
 	 */
@@ -3490,6 +3481,8 @@ window.__ModuleLoader__.load({
 			case "tool-deadline-removed":
 			case "authorization-cross-turn":
 			case "record-limit-removed":
+			case "tool-list-removed":
+			case "deny-patterns-removed":
 				return `migration.effect.${effect}`;
 			default:
 				return null;
@@ -3542,7 +3535,7 @@ window.__ModuleLoader__.load({
 	};
 
 	const migrationValueTextOf = (value, unit, t) => {
-		const zh = typeof t !== "function" || t("migration.notNow") === "暂不接受";
+		const zh = typeof t !== "function" || t("migration.accept") === "接受以上变化";
 		const unitText = migrationUnitTextOf(value, unit, zh);
 		const suffix = unitText.length > 0 ? ` ${unitText}` : "";
 		if (typeof value === "number" && Number.isFinite(value)) return `${value}${suffix}`;
@@ -7941,52 +7934,30 @@ window.__ModuleLoader__.load({
 				riskLinesByField.set(fieldId, list);
 			};
 			{
-				// 接管扩大：开启接管、增列预设、未知预设改为审查、工具名单增列或权限上限扩大；
+				// 接管扩大：开启接管、增列预设、未知预设改为审查或权限上限扩大；
 				// 当前接管开启另提当前句（不把接管范围写成额外授权）。
 				const rank = { "workspace-write": 1, "danger-full-access": 2 };
 				const modeEff = getPath(value, ["mode"]);
 				const presetsEffRaw = getPath(value, ["trigger", "presets"]);
 				const presetsEff = Array.isArray(presetsEffRaw) ? presetsEffRaw : [];
-				const toolsEffRaw = getPath(value, ["tools"]);
-				const toolsEff = (Array.isArray(toolsEffRaw) ? toolsEffRaw : String(toolsEffRaw ?? "").split("\n"))
-					.map((name) => String(name).trim())
-					.filter((name) => name.length > 0);
 				const escEff = getPath(value, ["allowEscalationTo"]);
 				const unknownEff = getPath(value, ["trigger", "unknown"]);
 				const modeDraft = validDraft ? draftEffective(["mode"]) : modeEff;
 				const presetsDraftRaw = validDraft ? draftEffective(["trigger", "presets"]) : presetsEffRaw;
 				const presetList = Array.isArray(presetsDraftRaw) ? presetsDraftRaw.filter((name) => typeof name === "string" && name.length > 0) : [];
-				const toolsDraftRaw = validDraft ? draftEffective(["tools"]) : undefined;
-				const toolsDraftList = toolsDraftRaw === undefined || toolsDraftRaw === null
-					? []
-					: (Array.isArray(toolsDraftRaw) ? toolsDraftRaw.map((name) => String(name)) : String(toolsDraftRaw).split("\n"))
-						.map((name) => name.trim())
-						.filter((name) => name.length > 0);
 				const escDraft = validDraft ? draftEffective(["allowEscalationTo"]) : escEff;
 				const unknownDraft = validDraft ? draftEffective(["trigger", "unknown"]) : unknownEff;
 				const migrationPendingNow = migrationState?.pending === true;
 				const healthNow = migrationState?.configHealth?.takeover;
-				// ISS-636：只有实际接管时才说「当前开启」；迁移待接受或规则清单无效时按实际状态说明。
-				const currentOn = modeEff === "rules" && !migrationPendingNow && healthNow !== "rule-only" && healthNow !== "blocked";
-				// 工具名单的空值语义（design B 风险表）：空名单＝全工具，指定名单永远不比空名单
-				// 宽——指定→空才是扩大（变全覆盖），空→指定是收窄不误报；未编辑草稿不参与判定。
-				const toolsExpanded =
-					toolsEff.length === 0
-						? false
-						: toolsDraftRaw === undefined || toolsDraftRaw === null
-							? false
-							: toolsDraftList.length === 0
-								? true
-								: toolsDraftList.some((name) => !toolsEff.includes(name));
+				// 只有实际接管时才说「当前开启」；迁移待接受或生效配置无效时按实际状态说明。
+				const currentOn = modeEff === "rules" && !migrationPendingNow && healthNow !== "blocked";
 				const expanded =
 					(modeEff !== "rules" && modeDraft === "rules") ||
 					presetList.some((name) => !presetsEff.includes(name)) ||
 					(unknownEff === "skip" && unknownDraft === "review") ||
-					toolsExpanded ||
 					(rank[escDraft] ?? 0) > (rank[escEff] ?? 0);
 				if (currentOn) addRisk("mode", "risk.takeover.current", "risk.takeover.risk");
 				else if (modeEff === "rules" && migrationPendingNow) addRisk("mode", "risk.takeover.migrationPending");
-				else if (modeEff === "rules" && healthNow === "rule-only") addRisk("mode", "risk.takeover.configRuleOnly");
 				else if (modeEff === "rules" && healthNow === "blocked") addRisk("mode", "risk.takeover.configBlocked");
 				if (expanded) addRisk("mode", "risk.takeover.expanded", ...(currentOn ? [] : ["risk.takeover.risk"]));
 			}
@@ -8126,6 +8097,9 @@ window.__ModuleLoader__.load({
 				if (migrationState === null) return null;
 				if (migrationDismissed) return null;
 				const state = migrationState;
+				// 计数句与「稍后决定」说明行的 id，供两个按钮的 aria-describedby 引用。
+				const MIGRATION_COUNT_ID = "approve-for-me-migration-count";
+				const MIGRATION_HINT_ID = "approve-for-me-migration-hint";
 				const installStatus = state.install?.status ?? "unknown";
 				const installIssue = installStatus !== "complete";
 				const installKey = installStatus === "incomplete" || installStatus === "pending"
@@ -8156,42 +8130,39 @@ window.__ModuleLoader__.load({
 				}
 				const pending = state.hasPendingChange === true || state.pending === true;
 				const accepted = state.dataSending?.accepted === true;
-			// 逐项清单（ISS-609；requirements §5.3.1 第 302 行、§6.4.3 第 523–526 行）：服务端检测到的
-			// 显式旧选择全部列出——含 data-sending 范围项、等效保留项与已确认项。只有 scope=item 的
-			// 不兼容未确认项要逐项勾选：接受按钮在这些项全部勾选前禁用。敏感清单（redacted）服务端
-			// 只给条数，这里只显示条数＋单位。
-			const choices = migrationChoicesOf(state);
-			const unconfirmedChoices = migrationUnconfirmedOf(state);
-			// 服务端 `unconfirmed` 是逐项确认的真实待办；与从 choices 推导的集合合并，任一未在本地勾选
-			// 都不放行接受按钮（requirements §6.4.3 第 526 行「明确受影响的项目后才可接受」）。
-			const unconfirmedFromServer = Array.isArray(state.unconfirmed)
-				? state.unconfirmed.filter((field) => typeof field === "string" && field.length > 0)
-				: [];
-			const requiredFields = new Set([...unconfirmedChoices.map((choice) => choice.field), ...unconfirmedFromServer]);
-			const allConfirmed = [...requiredFields].every((field) => migrationConfirmed.has(field));
-			const toggleMigrationChoice = (field) => setMigrationConfirmed((previous) => {
-				const next = new Set(previous);
-				if (next.has(field)) next.delete(field);
-				else next.add(field);
-				return next;
-			});
-				// 非法接受列表（requirements §6.4.3 第 527 行）：整表不生效，不把其中字符串当已确认。
+				// 逐项清单（requirements §5.3.1、§6.4.3）：服务端检测到的显式旧选择全部列出——含
+				// data-sending 范围项、等效保留项与已确认项。只有 scope=item 的不兼容未确认项需要
+				// 逐项勾选；敏感清单（redacted）服务端只给条数，这里只显示条数＋单位。
+				const choices = migrationChoicesOf(state);
+				const unconfirmedChoices = migrationUnconfirmedOf(state);
+				// 服务端 `unconfirmed` 是逐项确认的真实待办；与从 choices 推导的集合合并，任一未在本地勾选
+				// 都不放行接受按钮（requirements §6.4.3「明确受影响的项目后才可接受」）。
+				const unconfirmedFromServer = Array.isArray(state.unconfirmed)
+					? state.unconfirmed.filter((field) => typeof field === "string" && field.length > 0)
+					: [];
+				const requiredFields = new Set([...unconfirmedChoices.map((choice) => choice.field), ...unconfirmedFromServer]);
+				// 剩余待决定数只数未勾选的 scope=item 项；其他禁用原因不改写这个数。
+				const missingCount = [...requiredFields].filter((field) => !migrationConfirmed.has(field)).length;
+				const toggleMigrationChoice = (field) => setMigrationConfirmed((previous) => {
+					const next = new Set(previous);
+					if (next.has(field)) next.delete(field);
+					else next.add(field);
+					return next;
+				});
+				// 非法接受列表（requirements §6.4.3）：整表不生效，不把其中字符串当已确认。
 				const invalidAcceptance = state.ignored?.configChoices === "invalid";
-				// 坏拒绝清单（ISS-618）：设置页必须说明当前只按上一份有效规则或内置危险规则拦截，
-				// 不能只让用户从 stderr 审计里发现“未应用”。
+				// 生效配置整体无效时，设置页必须说明当前实际拦截范围，不能只让用户从日志发现。
 				const configInvalid = state.configHealth?.status === "invalid";
 				const configHealthLine = configInvalid
 					? jsxRuntime.jsxs("div", {
 						className: "dsafm_f_warn dsafm_config_health",
 						children: [
-							jsxRuntime.jsx("p", {
-								children: t(state.configHealth?.takeover === "blocked" ? "migration.configHealthBlocked" : "migration.configHealthRuleOnly"),
-							}),
+							jsxRuntime.jsx("p", { children: t("migration.configHealthBlocked") }),
 						],
 					})
 					: null;
 				if (!pending && !installIssue && !invalidAcceptance) {
-					// 安装完整、升级已定，只剩文件服务不可用或坏拒绝清单：单独一行提示实际影响，
+					// 安装完整、升级已定，只剩文件服务不可用或生效配置无效：单独一行提示实际影响，
 					// 不套升级标题、不带接受按钮，也不写成安装未完成。
 					if (fileServiceText === "" && configHealthLine === null) return null;
 					return jsxRuntime.jsxs("div", {
@@ -8203,8 +8174,19 @@ window.__ModuleLoader__.load({
 						],
 					});
 				}
-				const statusText = pending ? t("migration.pending") : "";
-				// 升级提示（§6.4.3 第 523 行）：还有待接受变化且列出了旧选择时提示先核对再决定；
+				// 状态行：没有待逐项确认的旧设置时说明这一点；仍有未勾选项时，计数句紧贴接受按钮
+				// 上方显示，作为按钮禁用原因（requirements §6.4.3「决定区」）。
+				const nonePendingLine = pending && missingCount === 0
+					? jsxRuntime.jsx("p", { className: "dsafm_f_hint dsafm_migration_status", children: t("migration.noneRequired") })
+					: null;
+				const countLine = pending && missingCount > 0
+					? jsxRuntime.jsx("p", {
+						id: MIGRATION_COUNT_ID,
+						className: "dsafm_f_hint dsafm_migration_count",
+						children: fillLiteral(t("migration.missingCount"), "{count}", String(missingCount)),
+					})
+					: null;
+				// 升级提示（§6.4.3）：还有待接受变化且列出了旧选择时提示先核对再决定；
 				// 只列需求原句，不另写说明。接受后不再重复提示。
 				const promptLine = pending && choices.length > 0
 				? jsxRuntime.jsx("p", { className: "dsafm_f_hint dsafm_migration_prompt", children: t("migration.prompt") })
@@ -8229,38 +8211,38 @@ window.__ModuleLoader__.load({
 						],
 					})
 					: null;
-				// 逐项清单（§6.4.3 第 524–525 行）：原设置／原值／来源作数据，升级后效果按效果码取需求
-				// 原句（需求 §6.4.3 未列出效果句的效果码省略该行）；等效项写「此项保留原设置。」，不兼容项写「此项没有
-				// 等效设置。」。item 不兼容项给勾选，已确认项保留勾选但不可再改（回看决定）；
-				// data-sending 与等效项没有独立勾选，由整体接受或保留承接。
+				// 逐项清单（§6.4.3）：原设置／原值／来源作数据；升级后效果按效果码取需求原句
+				// （需求未给出原句的效果码省略该行）；等效保留项写「此项保留原设置。」，不兼容项写
+				// 「此项没有等效设置。」，只说明而不要求确认的项只列升级后效果句。每条旧选择是一个
+				// 纵向块，清单过长时由清单区自身滚动。
 				const choiceItems = choices.map((choice) => {
 					const field = typeof choice.field === "string" ? choice.field : "";
 					const itemScoped = choice.scope === "item" && choice.incompatible === true;
 					const serverConfirmed = choice.confirmed === true;
-					const checked = serverConfirmed || migrationConfirmed.has(field);
+					// 只有 scope=item 的不兼容未确认项带复选框；已确认项不再提供可改的勾选。
+					const hasCheckbox = itemScoped && serverConfirmed !== true;
 					const valueText = migrationValueTextOf(choice.value, choice.unit, t);
 					const sourceText = choice.source === "config" ? t("migration.choiceSource.config") : typeof choice.source === "string" ? choice.source : "";
 					const effectKey = migrationEffectKeyOf(choice.effect);
 					const effectText = effectKey === null ? "" : fillLiteral(t(effectKey), "{field}", field);
-					const equivalentText = choice.equivalent === true || choice.incompatible !== true ? t("migration.choiceKept") : t("migration.choiceNoEquivalent");
-					// 已确认项标明实际接受入口（requirements §6.4.3 第 527 行「接受来源：{source}」）：
+					const retainedText = choice.incompatible === true
+						? t("migration.choiceNoEquivalent")
+						: effectText.length > 0
+							? ""
+							: t("migration.choiceKept");
+					// 已确认项标明实际接受入口（requirements §6.4.3「接受来源：{source}」）：
 					// 状态文件＝插件设置页，部署配置＝部署配置；等效项自动保留，没有接受来源行。
 					const acceptedVia = choice.acceptedVia === "state-file" || choice.acceptedVia === "config" ? choice.acceptedVia : null;
 					const acceptedViaText = acceptedVia === null
 						? ""
 						: fillLiteral(t("migration.acceptedVia"), "{v}", t(`migration.acceptedVia.${acceptedVia}`));
-					// 已接受但仍列在未确认集合里的项：决定没有记录（requirements §6.4.3 第 526 行）。
-					const noDecision = accepted && itemScoped && serverConfirmed !== true;
-					return jsxRuntime.jsxs("label", {
-						className: "dsafm_migration_choice",
-						key: field,
-						children: [
-						itemScoped
+					const rowChildren = [
+						hasCheckbox
 							? jsxRuntime.jsx("input", {
 								type: "checkbox",
 								className: "dsafm_check dsafm_migration_choice_check",
-								checked: noDecision ? false : checked,
-								disabled: serverConfirmed || !pending,
+								checked: migrationConfirmed.has(field),
+								disabled: !pending,
 								onChange: () => toggleMigrationChoice(field),
 							})
 							: null,
@@ -8272,14 +8254,16 @@ window.__ModuleLoader__.load({
 								sourceText.length > 0 ? jsxRuntime.jsx("span", { className: "dsafm_migration_choice_line", children: fillLiteral(t("migration.choiceSource"), "{source}", sourceText) }) : null,
 								effectText.length > 0 ? jsxRuntime.jsx("span", { className: "dsafm_migration_choice_line", children: fillLiteral(t("migration.choiceEffect"), "{effect}", effectText) }) : null,
 								acceptedViaText.length > 0 ? jsxRuntime.jsx("span", { className: "dsafm_migration_choice_line dsafm_migration_choice_accepted", children: acceptedViaText }) : null,
-								jsxRuntime.jsx("span", { className: "dsafm_migration_choice_line", children: equivalentText }),
+								retainedText.length > 0 ? jsxRuntime.jsx("span", { className: "dsafm_migration_choice_line", children: retainedText }) : null,
 							],
 						}),
-						],
-				});
+					];
+					return hasCheckbox
+						? jsxRuntime.jsxs("label", { className: "dsafm_migration_choice", key: field, children: rowChildren })
+						: jsxRuntime.jsxs("div", { className: "dsafm_migration_choice", key: field, children: rowChildren });
 				});
 				const choiceList = pending && choiceItems.length > 0
-				? jsxRuntime.jsx("div", { className: "dsafm_migration_choices", children: choiceItems })
+				? jsxRuntime.jsx("div", { className: "dsafm_migration_choices", tabIndex: 0, children: choiceItems })
 				: null;
 				const versionValue = accepted && typeof state.dataSending?.acceptedValue === "string" && state.dataSending.acceptedValue.length > 0
 					? state.dataSending.acceptedValue
@@ -8300,6 +8284,42 @@ window.__ModuleLoader__.load({
 				const failureText = migrationPhase === "failed"
 					? `${t("migration.acceptFailed")}${migrationError.length > 0 ? ` · ${fillLiteral(t("migration.reason"), "{v}", migrationError)}` : ""}`
 					: "";
+				// 版本与来源行：接受前显示数据发送基线，已接受的可核对实际采纳值与来源。
+				const versionSourceLine = pending && (versionText.length > 0 || acceptedViaText.length > 0)
+					? jsxRuntime.jsxs("div", {
+						className: "dsafm_migration_meta",
+						children: [
+							versionText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: versionText }) : null,
+							acceptedViaText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: acceptedViaText }) : null,
+						],
+					})
+					: null;
+				// 按钮行：两个普通 button、同一视觉层级；只读页、接受中与仍有未勾选项时禁用主按钮。
+				const actionRow = pending
+					? jsxRuntime.jsxs("div", {
+						className: "dsafm_migration_actions",
+						children: [
+							jsxRuntime.jsx("button", {
+								type: "button",
+								className: "dsafm_migration_button dsafm_migration_accept",
+								disabled: !writable || migrationPhase === "accepting" || missingCount > 0,
+								"aria-describedby": missingCount > 0 ? MIGRATION_COUNT_ID : undefined,
+								onClick: acceptDataSending,
+								children: migrationPhase === "accepting" ? t("migration.accepting") : t("migration.accept"),
+							}),
+							jsxRuntime.jsx("button", {
+								type: "button",
+								className: "dsafm_migration_button dsafm_migration_notnow",
+								"aria-describedby": MIGRATION_HINT_ID,
+								onClick: () => setMigrationDismissed(true),
+								children: t("migration.notNow"),
+							}),
+						],
+					})
+					: null;
+				const nextStepLine = pending
+					? jsxRuntime.jsx("p", { id: MIGRATION_HINT_ID, className: "dsafm_f_hint dsafm_migration_next", children: t("migration.notNowHint") })
+					: null;
 				// 没有待接受变化且没有安装/配置/非法列表错误时，整块不渲染；已接受清单不可回看。
 				if (!pending && !installIssue && fileServiceText === "" && !invalidAcceptance && configHealthLine === null) return null;
 				return jsxRuntime.jsxs("div", {
@@ -8308,40 +8328,17 @@ window.__ModuleLoader__.load({
 					children: [
 						jsxRuntime.jsxs("div", { className: "dsafm_warnline", children: [warningIcon(), jsxRuntime.jsx("span", { children: t("migration.title") })] }),
 						configHealthLine,
-						statusText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: statusText }) : null,
+						nonePendingLine,
 						promptLine,
 						behaviorChangeLine,
 						invalidAcceptanceLine,
 						choiceList,
-						versionText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: versionText }) : null,
-						acceptedViaText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: acceptedViaText }) : null,
+						versionSourceLine,
 						installText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: installText }) : null,
 						fileServiceLine,
-						pending
-							? jsxRuntime.jsx("button", {
-								type: "button",
-								className: "dsafm_button dsafm_migration_accept",
-								// 逐项确认未全部勾选时禁用（§6.4.3 第 526 行「明确受影响的项目后才可接受」）：
-								// 清单仍在上方，未勾选项即「还差哪几项」；只读页与在途同样禁用。
-								disabled: !writable || migrationPhase === "accepting" || !allConfirmed,
-								onClick: acceptDataSending,
-								children: migrationPhase === "accepting" ? t("migration.accepting") : t("migration.accept"),
-							})
-							: null,
-						pending
-							? jsxRuntime.jsxs("div", {
-								className: "dsafm_migration_exit",
-								children: [
-									jsxRuntime.jsx("button", {
-										type: "button",
-										className: "dsafm_button dsafm_migration_notnow",
-										onClick: () => setMigrationDismissed(true),
-										children: t("migration.notNow"),
-									}),
-									jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: t("migration.notNowHint") }),
-								],
-							})
-							: null,
+						countLine,
+						actionRow,
+						nextStepLine,
 						failureText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_warn", children: failureText }) : null,
 					],
 				});

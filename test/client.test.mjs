@@ -519,10 +519,10 @@ test('中英字典齐备：每个字段都有 help 与 hint 键，覆盖组文�
     assert.equal(typeof dicts.en[key], 'string', `英文缺 ${key}`);
     assert.ok(dicts.en[key].length > 0, `英文 ${key} 为空`);
   }
-  // 下列 20 项是基础字段抽查，不是 FIELDS 全集：17 个 FIELDS 普通行＋预设/模型/父映射 3 个结构化字段，
+  // 下列 18 项是基础字段抽查，不是 FIELDS 全集：15 个 FIELDS 普通行样例＋预设/模型/父映射 3 个结构化字段，
   // 每项必须有常驻说明 `hint.<path>` 与展开帮助 `help.<path>`；FIELDS 当前行集（含并发、上下文、可信
   // 补取、证据开关与预算键）以 client.js 的 FIELDS 定义为准，help/hint 覆盖不由此循环断言。
-  for (const path of ['trigger.presets', 'trigger.unknown', 'trigger.auditEverySkip', 'reviewer.model', 'reviewer.parentModelRules', 'language.ui', 'language.agent', 'reviewer.timeoutMs', 'reviewer.maxTokens', 'ui.humanCardDuringReview', 'human.timeoutMs', 'human.timeoutFrom', 'mode', 'allowEscalationTo', 'unknownSubject', 'fallback', 'ui.inject', 'ui.injectMaxBytes', 'tools', 'denyPatterns']) {
+  for (const path of ['trigger.presets', 'trigger.unknown', 'trigger.auditEverySkip', 'reviewer.model', 'reviewer.parentModelRules', 'language.ui', 'language.agent', 'reviewer.timeoutMs', 'reviewer.maxTokens', 'ui.humanCardDuringReview', 'human.timeoutMs', 'human.timeoutFrom', 'mode', 'allowEscalationTo', 'unknownSubject', 'fallback', 'ui.inject', 'ui.injectMaxBytes']) {
     assert.ok(dicts.zh[`help.${path}`], `缺中文 help 键 help.${path}`);
     assert.ok(dicts.en[`help.${path}`], `缺英文 help 键 help.${path}`);
     assert.ok(dicts.zh[`hint.${path}`], `缺中文 hint 键 hint.${path}`);
@@ -598,10 +598,10 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
   assert.equal(serialized.includes('card.section.'), false, '不得出现分区标题');
   assert.equal(serialized.includes('card.resolved'), false, '不得出现「当前生效值」灰字行');
   // 字段竖排：每个字段各一个 dsafm_field 壳——client.js FIELDS 的普通行（design §9.1 七组字段）
-  // ＋接管预设、默认模型行、父模型映射、模型并发映射表 4 个专用控件；合计 37（由下方断言钉住）。
+  // ＋接管预设、默认模型行、父模型映射、模型并发映射表 4 个专用控件；合计 35（由下方断言钉住）。
   // 数字字段的输入仍走官方组件（外套标签行外置的外壳）；覆盖字段有「已单独设置」＋「恢复默认」。
   const fields = findAllByClass(form, 'dsafm_field');
-  assert.equal(fields.length, 37, `字段壳数量应＝37（33 个普通字段＋4 个专用控件），实际 ${fields.length}`);
+  assert.equal(fields.length, 35, `字段壳数量应＝35（31 个普通字段＋4 个专用控件），实际 ${fields.length}`);
   const markers = findAllNodes(form, (node) => node.type === primitivesStub.SettingsValueField);
   assert.equal(markers.length, 12, '数字字段应走官方 SettingsValueField（12 个数字字段；温度控件为专用三态控件）');
   assert.equal(findAllByClass(form, 'dsafm_readonly').length, 0, '设置表单不再有只读展示字段');
@@ -637,7 +637,7 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
   });
   const ordered = [
     'card.field.defaultModel', 'field.reviewer.timeoutMs', 'field.fallback',
-    'field.mode', 'field.allowEscalationTo', 'field.unknownSubject', 'field.tools', 'field.denyPatterns',
+    'field.mode', 'field.allowEscalationTo', 'field.unknownSubject',
     'card.presets.label', 'field.trigger.unknown', 'field.trigger.auditEverySkip', 'field.reviewer.interpreterHints',
     'card.field.parentModelRules', 'field.ui.humanCardDuringReview', 'field.human.timeoutMs', 'field.human.timeoutFrom',
     'field.concurrency.max', 'field.concurrency.perSession', 'card.field.concurrencyModels',
@@ -878,10 +878,10 @@ test('设置页空全局默认提示（§7.2.0）：旧宿主无 modelIssues 字
   const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
   const tree = await expandCard(card.component, props);
   assert.equal(findAllByClass(tree, 'dsafm_warnline').length, 0, '旧宿主无字段时不应渲染提示行');
-  assert.equal(findAllByClass(tree, 'dsafm_field').length, 37, '表单本体不受影响（37 个字段壳）');
+  assert.equal(findAllByClass(tree, 'dsafm_field').length, 35, '表单本体不受影响（35 个字段壳）');
 });
 
-test('说明入口（§10.2）：37 个字段壳全覆盖，图标＋可见文字，aria 成对，键盘 Enter/Space 可达', async () => {
+test('说明入口（§10.2）：35 个字段壳全覆盖，图标＋可见文字，aria 成对，键盘 Enter/Space 可达', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
@@ -891,7 +891,7 @@ test('说明入口（§10.2）：37 个字段壳全覆盖，图标＋可见文�
   const first = render(card.component, props);
   // 全字段覆盖：全部经字段外壳标签行的说明入口（design §7.2.1）。
   const buttons = findAllByClass(first, 'dsafm_helpbtn');
-  assert.equal(buttons.length, 37, `说明按钮应 37 个（全部经字段外壳标签行），实际 ${buttons.length}`);
+  assert.equal(buttons.length, 35, `说明按钮应 35 个（全部经字段外壳标签行），实际 ${buttons.length}`);
   // 按钮挂在标签行的 dsafm_labelgroup 内（与标签同组，数字字段不平铺在字段下方）。
   const groupedButtons = findAllByClass(first, 'dsafm_labelgroup').reduce(
     (sum, group) => sum + findAllByClass(group, 'dsafm_helpbtn').length,
@@ -899,7 +899,7 @@ test('说明入口（§10.2）：37 个字段壳全覆盖，图标＋可见文�
   );
   assert.equal(groupedButtons, buttons.length, `说明按钮应全部位于 dsafm_labelgroup 内，实际 ${groupedButtons}/${buttons.length}`);
   const iconNodes = findAllNodes(first, (node) => node.type === primitivesStub.IconInfoOutlineRegular);
-  assert.equal(iconNodes.length, 37, '说明按钮图标统一用官方 IconInfoOutlineRegular（size=12）');
+  assert.equal(iconNodes.length, 35, '说明按钮图标统一用官方 IconInfoOutlineRegular（size=12）');
   assert.equal(JSON.stringify(first).includes('Tooltip'), false, '设置界面不用 Tooltip');
   for (const button of buttons) {
     assert.equal(button.props['aria-expanded'], false, '初始未展开');
@@ -943,8 +943,8 @@ test('说明入口（§10.2）：37 个字段壳全覆盖，图标＋可见文�
 
 test('说明入口辅助名称按 requirements §6.4.2：英文 Help for 字段／Hide help for 字段，中文 字段：说明', async () => {
   for (const [lang, openName, closedName, shortOpen, shortClosed] of [
-    ['en', 'Help for Tools to review', 'Hide help for Tools to review', 'Help', 'Hide help'],
-    ['zh', '纳入审批的工具：说明', '纳入审批的工具：收起说明', '说明', '收起说明'],
+    ['en', 'Help for Automatic approval mode', 'Hide help for Automatic approval mode', 'Help', 'Hide help'],
+    ['zh', '自动审批模式：说明', '自动审批模式：收起说明', '说明', '收起说明'],
   ]) {
     resetHooks();
     const client = loadClient();
@@ -955,9 +955,9 @@ test('说明入口辅助名称按 requirements §6.4.2：英文 Help for 字段�
     const props = { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() };
     let tree = await expandCard(card.component, props);
     const buttonOf = (root) => findAllByClass(root, 'dsafm_helpbtn')
-      .find((button) => button.props['aria-controls'] === 'approve-for-me-help-tools');
+      .find((button) => button.props['aria-controls'] === 'approve-for-me-help-mode');
     let button = buttonOf(tree);
-    assert.ok(button, `${lang}: tools 说明按钮应在场`);
+    assert.ok(button, `${lang}: mode 说明按钮应在场`);
     assert.equal(button.props['aria-label'], openName, `${lang}: 折叠态无障碍名`);
     assert.equal(
       (button.props.children ?? []).find((child) => child?.props?.className === 'dsafm_helpbtn_text').props.children,
@@ -976,7 +976,7 @@ test('说明入口辅助名称按 requirements §6.4.2：英文 Help for 字段�
       `${lang}: 展开态可见短词`,
     );
     const region = findAllByClass(tree, 'dsafm_helpregion')
-      .find((node) => node.props.id === 'approve-for-me-help-tools');
+      .find((node) => node.props.id === 'approve-for-me-help-mode');
     assert.ok(region, `${lang}: 展开区应在场`);
     assert.equal(region.props['aria-label'], closedName, `${lang}: 展开区无障碍名与按钮一致`);
   }
@@ -1381,29 +1381,26 @@ test('映射表（design §7.2）：旧字典纯 id 键呈现为「任意 provid
   assert.equal(env.writes.some((op) => op.path.join('.') === 'reviewer.parentModelRules'), false, '规则清单与种子同值（[]）不应写入');
 });
 
-test('接管工具名单：label 走字典键 field.tools，help.tools 中英同步（requirements §5.4）', async () => {
+test('D10 退役控件：设置页不再渲染工具名单与文本拒绝规则，旧表单文案键一并移除', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
   client.apply(env.ctx);
   const dicts = env.dictionaries[0].dicts;
-  // requirements §6.4.1 第 439 行：名称、常驻短句与展开说明逐字由逐字表用例接管；
-  // 旧自写长句（每行一个工具名等）已删，本用例只钉标签键与渲染来源。
-  assert.ok(dicts.zh['help.tools'].includes('其余申请沿用 DSH 的审批方式。'), 'help.tools 为 §6.4.1 定稿句');
-  assert.ok(dicts.en['help.tools'].includes('DSH handles the rest.'), 'help.tools 英文为 §6.4.1 定稿句');
-  // 字段标签进字典：zh 保留现名，en 有对译；两语言必须同键同在。
-  assert.equal(dicts.zh['field.tools'], '纳入审批的工具');
-  assert.equal(dicts.en['field.tools'], 'Tools to review');
-
+  // requirements §3.4／§6.4.1：两个字段已从设置 schema 与页面移除，旧标签、短句与帮助句不再保留。
+  for (const key of ['field.tools', 'field.denyPatterns', 'hint.tools', 'hint.denyPatterns', 'help.tools', 'help.denyPatterns']) {
+    assert.equal(dicts.zh[key], undefined, `zh 退役键不得存在：${key}`);
+    assert.equal(dicts.en[key], undefined, `en 退役键不得存在：${key}`);
+  }
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
   const tree = await expandCard(card.component, { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall });
   const serialized = JSON.stringify(tree);
-  assert.match(serialized, /field\.tools/, '无 locale.bind 时行标签渲染字典键（与 help 键同口径）');
-  assert.doesNotMatch(serialized, /工具白名单/);
-  assert.doesNotMatch(serialized, /纳入审批的工具/, '标签文本不得硬编码在渲染树里');
-  // 用真字典取词渲染时，标签是 zh 现名（行为差异断言，不是存在性）。
+  for (const marker of ['field.tools', 'field.denyPatterns', 'hint.tools', 'hint.denyPatterns', 'help.tools', 'help.denyPatterns']) {
+    assert.equal(serialized.includes(marker), false, `渲染树不得出现退役控件键：${marker}`);
+  }
+  // 用真字典取词渲染：页面文本不再出现两个退役控件的标签。
   const treeZh = await expandCard(card.component, { t: (key) => dicts.zh[key] ?? key, scope: env.scope, rpcCall: env.rpcCall });
-  assert.match(JSON.stringify(treeZh), /纳入审批的工具/);
+  assert.doesNotMatch(JSON.stringify(treeZh), /纳入审批的工具|直接拒绝的文本规则/u, '页面文本不再出现退役控件标签');
 });
 
 test('用户文案三档：auto 沿用宿主绑定，zh/en 直查字典且互不相同，非法值回落 auto', async () => {
@@ -1419,20 +1416,20 @@ test('用户文案三档：auto 沿用宿主绑定，zh/en 直查字典且互不
 
   // auto（缺省）：宿主绑定原样透传——强制机制没有劫持 auto 档。
   const auto = make(undefined);
-  assert.equal(auto.t('field.tools'), 'host:field.tools');
+  assert.equal(auto.t('field.mode'), 'host:field.mode');
 
   // zh 强制：直查 zh 字典；en 强制：同一键给英文（两档互不相同＝行为差异，不是存在性）。
   const zh = make('zh');
   const en = make('en');
-  assert.equal(zh.t('field.tools'), '纳入审批的工具');
-  assert.equal(en.t('field.tools'), 'Tools to review');
-  assert.notEqual(zh.t('field.tools'), en.t('field.tools'));
+  assert.equal(zh.t('field.mode'), '自动审批模式');
+  assert.equal(en.t('field.mode'), 'Automatic approval mode');
+  assert.notEqual(zh.t('field.mode'), en.t('field.mode'));
   assert.equal(zh.t('card.save'), '保存');
   assert.equal(en.t('card.save'), 'Save');
 
   // 非法档位回落 auto（不抛、不落另一语言）。
   const bad = make('fr');
-  assert.equal(bad.t('field.tools'), 'host:field.tools');
+  assert.equal(bad.t('field.mode'), 'host:field.mode');
 
   // 强制档缺键抛错：不静默回退、不落键名。
   assert.throws(() => zh.t('no.such.key'), /missing "no\.such\.key" in "zh"/u);
@@ -1769,6 +1766,13 @@ function mountComposer({ state = getStateResult(), migration = migrationStateOf(
   return env;
 }
 
+/** 旧宿主 getState：没有 `blockedBy` 字段，客户端按会话事实推导（design §10.3 容错）。 */
+function withoutBlockedBy(state) {
+  const next = { ...state };
+  delete next.blockedBy;
+  return next;
+}
+
 test('ISS-615 会话选模控件按接管条件显示：升级尚未接受（迁移待接受）时不显示、不宣称自动审查；接受后显示并用定稿句', async () => {
   // ① 升级尚未接受：设置可读（getState 正常、active=true）但插件不发送审查资料——控件不显示。
   resetHooks();
@@ -1818,9 +1822,9 @@ test('ISS-615 会话选模控件不以部署默认冒充实际预设：尚未开
   env = mountComposer({ state: getStateResult({ found: false, preset: 'auto-approve', active: true }) });
   rendered = await renderComposer(env, 'en');
   assert.equal(rendered.seat.props.title, 'This setting will apply when the session starts.', 'en 定稿句');
-  // ② 已开始但预设未知（preset=null，active 只是 trigger.unknown 的折算）：不显示控件。
+  // ② 旧宿主没有 blockedBy 字段：已开始但预设未知（preset=null，active 只是 trigger.unknown 的折算）：不显示控件。
   resetHooks();
-  env = mountComposer({ state: getStateResult({ found: true, preset: null, active: true }) });
+  env = mountComposer({ state: withoutBlockedBy(getStateResult({ found: true, preset: null, active: true })) });
   rendered = await renderComposer(env);
   assert.equal(rendered.menu, undefined, '预设未知时不以部署默认冒充实际预设');
   assert.equal(JSON.stringify(rendered.tree).includes('插件将独立调用'), false, '不宣称自动审查');
@@ -1850,26 +1854,26 @@ test('ISS-615 根预设不覆盖子代理：委派子代理会话按 trigger.sub
   };
   const skipConfig = { status: 'ready', value: { trigger: { subagents: 'skip' } }, base: {}, user: {}, revision: 1, writable: true };
   const reviewConfig = { status: 'ready', value: { trigger: { subagents: 'review' } }, base: {}, user: {}, revision: 1, writable: true };
-  // ① 子代理会话、trigger.subagents=skip：根预设再怎么在名单内也不覆盖——不显示。
+  // ① 旧宿主（无 blockedBy）子代理会话、trigger.subagents=skip：根预设再怎么在名单内也不覆盖——不显示。
   resetHooks();
-  let env = mountComposer({ currentSession: 'sub', sessionList: subagentList, snapshot: skipConfig });
+  let env = mountComposer({ state: withoutBlockedBy(getStateResult()), currentSession: 'sub', sessionList: subagentList, snapshot: skipConfig });
   assert.equal((await renderComposer(env)).menu, undefined, 'trigger.subagents=skip 时子代理会话不显示控件');
-  // ② 子代理会话、覆盖开启、但根会话预设已切出名单（getState(active=false)）：不显示。
+  // ② 旧宿主（无 blockedBy）子代理会话、覆盖开启、但根会话预设已切出名单：不显示。
   resetHooks();
-  env = mountComposer({ currentSession: 'sub', sessionList: subagentList, snapshot: reviewConfig, rootState: getStateResult({ active: false, preset: 'workspace-write' }) });
+  env = mountComposer({ state: withoutBlockedBy(getStateResult()), currentSession: 'sub', sessionList: subagentList, snapshot: reviewConfig, rootState: withoutBlockedBy(getStateResult({ active: false, preset: 'workspace-write' })) });
   assert.equal((await renderComposer(env)).menu, undefined, '根预设不覆盖时不显示控件');
   // ③ 覆盖开启且根会话在名单内：显示并用接管句。
   resetHooks();
-  env = mountComposer({ currentSession: 'sub', sessionList: subagentList, snapshot: reviewConfig, rootState: getStateResult({ active: true, preset: 'auto-approve' }) });
+  env = mountComposer({ state: withoutBlockedBy(getStateResult()), currentSession: 'sub', sessionList: subagentList, snapshot: reviewConfig, rootState: withoutBlockedBy(getStateResult({ active: true, preset: 'auto-approve' })) });
   const covered = await renderComposer(env);
   assert.equal(covered.seat?.props.title, '插件将独立调用 zai/glm-5.3 审查下一次申请。', '根预设覆盖子代理时显示接管句');
   // ④ 嵌套委派：上溯到委派链根（leaf→sub→root），按根会话判定。
   resetHooks();
-  env = mountComposer({ currentSession: 'leaf', sessionList: subagentList, snapshot: reviewConfig, rootState: getStateResult({ active: false }) });
+  env = mountComposer({ state: withoutBlockedBy(getStateResult()), currentSession: 'leaf', sessionList: subagentList, snapshot: reviewConfig, rootState: withoutBlockedBy(getStateResult({ active: false })) });
   assert.equal((await renderComposer(env)).menu, undefined, '嵌套委派按委派链根会话的接管态判定');
   // ⑤ 覆盖设置读不到（配置快照未就绪）：不能确认覆盖，子代理会话不显示。
   resetHooks();
-  env = mountComposer({ currentSession: 'sub', sessionList: subagentList, snapshot: { ...reviewConfig, status: 'pending' } });
+  env = mountComposer({ state: withoutBlockedBy(getStateResult()), currentSession: 'sub', sessionList: subagentList, snapshot: { ...reviewConfig, status: 'pending' } });
   assert.equal((await renderComposer(env)).menu, undefined, '覆盖设置读不到时不宣称自动审查');
   // ⑥ 主会话：trigger.subagents=skip 不影响主会话的控件。
   resetHooks();
@@ -2800,15 +2804,35 @@ test('composer 升级待接受：自动审批模式在原模型按钮位置显�
   assert.equal(findNode(tree, primitivesStub.Menu), undefined, '不显示会被误认为恢复的模型菜单');
 });
 
-test('composer 坏规则降级：在原模型按钮位置说明只保留规则检查或交宿主，并提供设置入口', async () => {
-  for (const [blockedBy] of [['config-rule-only'], ['config-blocked']]) {
+test('composer 配置阻断：在原模型按钮位置说明只保留内置规则，并提供设置入口', async () => {
+  resetHooks();
+  const env = mountComposer({ state: { ...getStateResult(), active: false, blockedBy: 'config-blocked' } });
+  const rendered = await renderComposer(env);
+  assert.equal(rendered.menu, undefined, '不显示会被误认为恢复的模型菜单');
+  const text = JSON.stringify(rendered.tree);
+  assert.ok(text.includes('拒绝规则清单无效'), '说明实际接管状态与原因');
+  assert.ok(text.includes('插件设置'), '提供打开插件设置入口');
+});
+
+test('composer blockedBy 以服务端为准：会话可接管性原因隐藏提醒与控件，全局原因才显示提醒', async () => {
+  const cases = [
+    ['mode-off', false],
+    ['preset-unknown', false],
+    ['preset-not-listed', false],
+    ['root-not-takeover', false],
+    ['subagents-skip', false],
+    ['subagents-unknown', false],
+    ['migration-pending', true],
+    ['config-blocked', true],
+  ];
+  for (const [blockedBy, reminder] of cases) {
     resetHooks();
     const env = mountComposer({ state: { ...getStateResult(), active: false, blockedBy } });
     const rendered = await renderComposer(env);
-    assert.equal(rendered.menu, undefined, `${blockedBy} 不显示会被误认为恢复的模型菜单`);
+    assert.equal(rendered.menu, undefined, `${blockedBy} 不显示模型菜单`);
     const text = JSON.stringify(rendered.tree);
-    assert.ok(text.includes('拒绝规则清单无效'), `${blockedBy} 说明实际接管状态与原因`);
-    assert.ok(text.includes('插件设置'), `${blockedBy} 提供打开插件设置入口`);
+    const hasReminder = text.includes('升级设置待确认') || text.includes('拒绝规则清单无效');
+    assert.equal(hasReminder, reminder, `${blockedBy} 提醒显隐与服务端原因一致`);
   }
 });
 
@@ -4548,7 +4572,7 @@ test('composer 下拉：损坏标记进渲染签名——轮询只翻转 storeCo
   }
 });
 
-test('composer 下拉：blockedBy 进渲染签名——仅坏规则降级原因变化也刷新说明（ISS-636）', async () => {
+test('composer 下拉：blockedBy 进渲染签名——仅全局阻断原因变化也刷新说明（ISS-636）', async () => {
   resetHooks();
   const client = loadClient();
   const realSetInterval = globalThis.setInterval;
@@ -4563,7 +4587,7 @@ test('composer 下拉：blockedBy 进渲染签名——仅坏规则降级原因�
     if (entry !== undefined) entry.cleared = true;
   };
   try {
-    let blockedBy = 'config-rule-only';
+    let blockedBy = 'config-blocked';
     const env = makeCtx({
       currentSession: 's1',
       call: async (endpoint) => {
@@ -4599,10 +4623,10 @@ test('composer 下拉：blockedBy 进渲染签名——仅坏规则降级原因�
     await tick();
     await tick();
     hookIndex = 0;
-    assert.ok(JSON.stringify(render(dropdown.component, props)).includes('只按上一份有效规则和内置危险规则拦截'), '初始显示 rule-only 原因');
+    assert.ok(JSON.stringify(render(dropdown.component, props)).includes('只保留内置危险规则'), '初始显示 config-blocked 原因');
 
-    // 同一会话 active 仍为 false，仅 blockedBy 从 rule-only 变为 blocked：轮询不得去重吞掉。
-    blockedBy = 'config-blocked';
+    // 同一会话 active 仍为 false，仅 blockedBy 从 config-blocked 变为 migration-pending：轮询不得去重吞掉。
+    blockedBy = 'migration-pending';
     const poll = timers.find((entry) => entry.ms === 10000);
     assert.ok(poll, '应存在 10 s 回退轮询');
     hookIndex = 0;
@@ -4611,8 +4635,8 @@ test('composer 下拉：blockedBy 进渲染签名——仅坏规则降级原因�
     await tick();
     hookIndex = 0;
     const tree = JSON.stringify(render(dropdown.component, props));
-    assert.ok(tree.includes('只保留内置危险规则'), 'blocked 原因替换 rule-only');
-    assert.equal(tree.includes('只按上一份有效规则和内置危险规则拦截'), false, '不保留旧原因');
+    assert.ok(tree.includes('升级设置待确认'), 'migration-pending 原因替换 config-blocked');
+    assert.equal(tree.includes('只保留内置危险规则'), false, '不保留旧原因');
   } finally {
     globalThis.setInterval = realSetInterval;
     globalThis.clearInterval = realClearInterval;
@@ -9789,8 +9813,6 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ['option.ui.inject.reject', '仅拒绝、超时和故障', 'Denials, timeouts, and failures only'],
     ['option.ui.inject.off', '不发送', 'Do not send'],
     ['field.ui.injectMaxBytes', '单条通知长度（字节）', 'Maximum notice length (bytes)'],
-    ['field.tools', '纳入审批的工具', 'Tools to review'],
-    ['field.denyPatterns', '直接拒绝的文本规则', "Text rules for direct denial"],
     ['card.override', '已单独设置', "Custom setting"],
     ['effort.default', '自动选择', "Automatic"],
     ['composer.fallbackBadge', '已回退', "Fallback"],
@@ -12135,12 +12157,8 @@ test('requirements §6.4 定稿文案逐项落库（中英，动态占位符只�
     ['help.fallback', '分叉会话可像主会话一样转给人工。这两类会话能否在审查结束前作答，由「审查期间显示人工审批卡片」另行设置。', 'Forked sessions can go to manual approval just like main sessions. In both, the separate “Show the approval card during review” setting controls whether you can answer before review finishes.'],
     ['field.ui.humanCardDuringReview', '审查期间显示人工审批卡片', 'Show the approval card during review'],
     ['field.human.timeoutMs', '人工等待时限', 'Manual approval time limit'],
-    // 第 440 行：名称、常驻短句与展开说明逐字；旧句「运行期不可执行时整批按检查失败处理（拒绝）」
-    // 与实际「继续模型审查」不符，按定稿删除，不再声称整批拒绝。
-    ['field.denyPatterns', '直接拒绝的文本规则', 'Text rules for direct denial'],
-    ['hint.denyPatterns', '每行填一条正则表达式。匹配后直接拒绝，不转人工。', 'Enter one regular expression per line. A match denies the request without manual review.'],
-    ['help.denyPatterns', '规则匹配参数中的文字，说明文字也可能命中。普通表达式忽略大小写；显式标志按所填值处理。留空只关闭自定义规则。', 'Rules match text in the arguments, including explanatory text. Plain expressions ignore case; explicit flags apply as entered. An empty list disables only custom rules.'],
-    // 第 446 行：人工时限也约束默认审查期间的抢答卡片；0 不等待人工答复，转人工时立即拒绝。
+    // 第 440 行：D10 退役的工具名单与文本拒绝规则不再有控件、短句或帮助文案；
+    // 这里只保留人工等待时限的常驻说明。
     ['hint.human.timeoutMs', '单位为毫秒。0 表示不等待人工答复。', 'In milliseconds. Zero means no time to answer manually.'],
     ['help.human.timeoutMs', '人工时限为 0 时不显示可抢答的卡片；如果申请转交人工，就立即拒绝。自动审查仍使用自己的时限。', 'At zero, the card is not available for an early manual answer. A manual handoff is denied immediately. Automatic review keeps its own time limit.'],
     ['group.scope', '接管范围与审批规则', 'Approval scope and rules'],
@@ -12199,9 +12217,14 @@ test('requirements §6.4 定稿文案逐项落库（中英，动态占位符只�
     ['limit.actionReadonly', '设置可查看，但此处不能修改。', 'You can view the setting but cannot change it here.'],
     ['limit.actionNone', '当前无法打开插件设置。', 'Plugin settings cannot be opened here.'],
     ['limit.actionService', '此限制由模型服务决定，不能在插件中修改。', 'The model service sets this limit. It cannot be changed in the plugin.'],
-    // ISS-609：迁移逐项确认（§6.4.3 第 523–527 行）。
+    // ISS-609：迁移逐项确认（§6.4.3 第 523–527 行）与会话提醒（§6.4.3「会话中尝试使用自动审批」行）。
     ['migration.title', '升级后的资料和用量设置', 'Data and usage settings after upgrade'],
     ['migration.prompt', '请核对下面的变化，再决定是否让新版处理审批。确认前，新版不会发送审查资料，申请由 DSH 的审批流程处理。', 'Review the changes below before letting the new version handle approvals. Until you accept, the new plugin will not send review material. DSH will handle the requests through its own approval process.'],
+    ['migration.missingCount', '还有 {count} 项需要决定。', 'Changes still to review: {count}.'],
+    ['migration.noneRequired', '没有需要逐项决定的旧设置。', 'No previous settings need an individual decision.'],
+    ['migration.notNow', '稍后决定', 'Decide later'],
+    ['migration.notNowHint', '可以返回会话继续工作，由 DSH 审批。准备好后，在会话中打开插件设置。', 'You can return to the session and continue with DSH approvals. Open the plugin settings from the session when you are ready.'],
+    ['composer.migrationPending', '升级设置待确认，暂由 DSH 审批。', 'DSH is handling approvals until you accept the upgrade changes.'],
     ['migration.choiceField', '原设置：{field}', 'Previous setting: {field}'],
     ['migration.choiceValue', '原值：{value}', 'Previous value: {value}'],
     ['migration.choiceSource', '原设置来源：{source}', 'Previous setting source: {source}'],
@@ -12213,10 +12236,13 @@ test('requirements §6.4 定稿文案逐项落库（中英，动态占位符只�
     ['migration.acceptedVia.state-file', '插件设置页', 'Plugin settings'],
     ['migration.acceptedVia.config', '部署配置', 'Deployment configuration'],
     ['migration.effect.review-material-unmasked', '审查所需原文将发给所选模型，不再由插件先遮蔽。', 'The original text needed for review will be sent to the selected model without masking by the plugin.'],
+    ['migration.effect.review-history-unmasked', '审查可读取与任务有关的较早会话资料。', 'Review may read earlier session material relevant to the task.'],
     ['migration.effect.history-switch-removed', '审查可读取与任务有关的较早会话资料。', 'Review may read earlier session material relevant to the task.'],
     ['migration.effect.tool-results-readable', '审查可使用工具结果正文。', 'Review may use the text of tool results.'],
     ['migration.effect.extra-directories-removed', '读取范围由 DSH 授予的权限决定。', 'DSH permissions determine what can be read.'],
     ['migration.effect.usage-limit-removed', '原先的 {field} 用量上限不再适用。', 'The previous {field} usage limit will no longer apply.'],
+    ['migration.effect.tool-list-removed', '工具名单不再生效。符合接管条件的工具升权申请都将由插件审查，相关资料可能发给所选模型。', 'The tool list no longer applies. The plugin will review all tool escalation requests that meet the other conditions and may send relevant material to the selected model.'],
+    ['migration.effect.deny-patterns-removed', '文本拒绝规则不再生效。原先直接拒绝的操作可能进入模型审查并获准。', 'Text denial rules no longer apply. Actions previously denied outright may be reviewed by a model and allowed.'],
     ['migration.accept', '接受以上变化', 'Accept the changes above'],
     ['migration.accepting', '正在保存选择…', 'Saving your choice…'],
     ['migration.acceptFailed', '未能保存选择。请重新读取升级状态。', 'Could not save your choice. Reload the upgrade status.'],
@@ -12344,12 +12370,6 @@ test('requirements §6.4.1 设置名称、常驻短句与展开说明逐字落�
     ['field.trigger.auditEverySkip', "逐条记录因预设不匹配而跳过的申请", "Log each request skipped because of its preset", 438],
     ['hint.trigger.auditEverySkip', "默认合并同一会话里原因相同的跳过记录。", "By default, repeated skips for the same reason in one session are grouped.", 438],
     ['help.trigger.auditEverySkip', "此项只改变审计记录的数量，不改变哪些请求需要审查。", "This changes the number of audit entries, not which requests are reviewed.", 438],
-    ['field.tools', "纳入审批的工具", "Tools to review", 439],
-    ['hint.tools', "每行填一个工具名。留空表示所有工具的升权申请。", "Enter one tool name per line. Leave this blank to cover escalation requests from all tools.", 439],
-    ['help.tools', "填写名单后，只有名单内的升权申请由插件处理，其余申请沿用 DSH 的审批方式。", "With a list, the plugin handles only escalation requests from those tools. DSH handles the rest.", 439],
-    ['field.denyPatterns', "直接拒绝的文本规则", "Text rules for direct denial", 440],
-    ['hint.denyPatterns', "每行填一条正则表达式。匹配后直接拒绝，不转人工。", "Enter one regular expression per line. A match denies the request without manual review.", 440],
-    ['help.denyPatterns', "规则匹配参数中的文字，说明文字也可能命中。普通表达式忽略大小写；显式标志按所填值处理。留空只关闭自定义规则。", "Rules match text in the arguments, including explanatory text. Plain expressions ignore case; explicit flags apply as entered. An empty list disables only custom rules.", 440],
     ['field.allowEscalationTo', "可批准的最高权限", "Highest permission that can be approved", 441],
     ['hint.allowEscalationTo', "超过此权限的申请会被直接拒绝。", "Requests above this level are denied directly.", 441],
     ['help.allowEscalationTo', "权限在上限以内时，插件仍会检查规则并审查本次操作。", "An action within this limit still has to pass the rules and review.", 441],
@@ -12436,7 +12456,7 @@ test('requirements §6.4.1 设置名称、常驻短句与展开说明逐字落�
     assert.equal(zh[key], expectedZh, `zh ${key} 必须与 requirements §6.4.1 第 ${line} 行逐字一致`);
     assert.equal(en[key], expectedEn, `en ${key} 必须与 requirements §6.4.1 第 ${line} 行逐字一致`);
   }
-  assert.equal(rows.length, 108, '§6.4.1 全表 36 行 × 3 位置逐键覆盖');
+  assert.equal(rows.length, 102, '§6.4.1 全表 34 行 × 3 位置逐键覆盖（D10 退役的两行不再有控件文案）');
 });
 test('温度三态：未指定不传、显式 0 有效、恢复默认清除覆盖', async () => {
   // 未指定：快照无键，控件为 unset，无输入框；保存无改动。
@@ -12726,7 +12746,8 @@ test('迁移接受：待接受状态显示一次最小事实，双击只提交�
   assert.deepEqual(readArgs, {}, '读取迁移状态参数为空对象');
   assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 1, '待接受时只显示一个迁移块');
   assert.ok(text.includes('升级后的资料和用量设置'), '标题为 §6.4.3 第 523 行原句');
-  assert.ok(text.includes('需要接受'), '显示需要接受');
+  assert.ok(text.includes('没有需要逐项决定的旧设置。'), '没有待逐项确认项时说明这一点（设计建议句）');
+  assert.equal(findByClass(tree, 'dsafm_migration_count'), undefined, '没有待确认项时不显示计数句');
   assert.ok(text.includes('变更版本：baseline-secret-xyz'), '显示当前变更版本（§6.4.3 第 527 行）');
   assert.ok(text.includes('插件未能加载。') && text.includes('host guard failed'), '安装失败按 §6.4.3 原句显示并带可核对原因');
   assert.ok(!text.includes('secret-evidence-detail'), '不显示证据明细');
@@ -12750,7 +12771,7 @@ test('迁移接受：待接受状态显示一次最小事实，双击只提交�
   assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 0, '接受成功后隐藏（幂等 changed=false 也不报错）');
 });
 
-test('ISS-609 迁移退出：有待接受旧选择时显示提示，「暂不接受」只隐藏本次提示', async () => {
+test('ISS-609 迁移退出：有待接受旧选择时显示提示，「稍后决定」只隐藏本次提示并说明下一步', async () => {
   resetHooks();
   const client = loadClient();
   const state = migrationStateOf({
@@ -12772,13 +12793,20 @@ test('ISS-609 迁移退出：有待接受旧选择时显示提示，「暂不接
   let tree = await expandCard(card.component, props);
   let text = JSON.stringify(tree);
   assert.ok(text.includes('请核对下面的变化'), '有待接受旧选择时显示 §6.4.3 第 523 行提示');
-  assert.ok(text.includes('暂不接受') && text.includes('可以继续使用旧版本。'), '提供暂不接受与保留旧版出口');
+  // 次按钮是普通按钮，文案用需求定稿的「稍后决定」；说明行说明可以返回会话继续工作并给出后续入口。
+  const notNow = findByClass(tree, 'dsafm_migration_notnow');
+  assert.equal(notNow.props.children, '稍后决定', '次按钮文案为 §6.4.3 定稿句');
+  assert.ok(text.includes('可以返回会话继续工作，由 DSH 审批。准备好后，在会话中打开插件设置。'), '说明行为 §6.4.3 定稿句');
+  assert.ok(text.includes('也可以继续使用旧版本或卸载') === false, '未定稿的旧版本与卸载句不上线');
+  const nextStep = findByClass(tree, 'dsafm_migration_next');
+  assert.equal(nextStep.props.id, notNow.props['aria-describedby'], '次按钮 aria-describedby 指向紧随的说明行');
+  assert.equal(nextStep.props.id, 'approve-for-me-migration-hint');
   findByClass(tree, 'dsafm_migration_notnow').props.onClick();
   await tick();
   hookIndex = 0;
   tree = render(card.component, props);
-  assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 0, '暂不接受只隐藏本次提示');
-  assert.equal(acceptCalls, 0, '暂不接受不写状态文件、不提交接受');
+  assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 0, '稍后决定只隐藏本次提示');
+  assert.equal(acceptCalls, 0, '稍后决定不写状态文件、不提交接受');
   // 重新打开设置页（新挂载）仍显示待接受，未被本地隐藏持久化。
   resetHooks();
   tree = await expandCard(card.component, props);
@@ -12852,7 +12880,7 @@ test('迁移接受：失败显示原因并保留待接受，重试成功后隐�
   tree = render(card.component, props);
   let text = JSON.stringify(tree);
   assert.ok(text.includes('未能保存选择。请重新读取升级状态。') && text.includes('write-failed'), '失败显示 §6.4.3 第 526 行原句与原因');
-  assert.ok(text.includes('需要接受'), '失败保留待接受状态');
+  assert.ok(text.includes('没有需要逐项决定的旧设置。'), '失败保留待接受状态');
   assert.ok(findByClass(tree, 'dsafm_migration_accept'), '失败后按钮保留可重试');
   mode = 'ok';
   currentState = accepted;
@@ -12906,7 +12934,7 @@ test('迁移接受：英文档文案为 §6.4.3 英文原句', async () => {
   const tree = await expandCard(card.component, { t: (key) => dicts.en[key] ?? key, scope: env.scope, ...card.options.inject() });
   const text = JSON.stringify(tree);
   assert.ok(text.includes('Data and usage settings after upgrade'), '标题为 §6.4.3 第 523 行英文原句');
-  assert.ok(text.includes('Acceptance required'));
+  assert.ok(text.includes('Changes still to review: 5.'), '剩余待决定数按未勾选的 item 项计数');
   assert.ok(text.includes('Change version: baseline-secret-xyz'), '版本行为 §6.4.3 第 527 行英文原句');
   assert.ok(text.includes('The plugin could not load.'));
   assert.ok(text.includes('3 rounds') && !text.includes('3 轮'), '英文页单位本地化并按复数显示');
@@ -12939,14 +12967,14 @@ test('ISS-609 非法接受列表：页面说明此值无效、未能确认原设
   }
 });
 
-test('ISS-618 坏拒绝清单：设置页说明当前只按上一份有效规则或内置规则拦截，不静默降级', async () => {
-  for (const [lang, takeover, sentence] of [
-    ['zh', 'rule-only', '拒绝规则清单有误，插件当前只按上一份有效规则和内置危险规则拦截。请恢复有效配置后重新核对。'],
-    ['en', 'blocked', 'The deny-rule list is invalid. The plugin has stopped full take-over and enforces only the built-in danger rules. Restore a valid configuration and check again.'],
+test('配置整体无效：设置页说明已停止完整接管、只保留内置规则，不静默降级', async () => {
+  for (const [lang, sentence] of [
+    ['zh', '拒绝规则清单有误，插件已停止完整接管，只保留内置危险规则拦截。请恢复有效配置后重新核对。'],
+    ['en', 'The deny-rule list is invalid. The plugin has stopped full take-over and enforces only the built-in danger rules. Restore a valid configuration and check again.'],
   ]) {
     resetHooks();
     const client = loadClient();
-    const state = migrationStateOf({ hasPendingChange: false, pending: false, configHealth: { status: 'invalid', takeover } });
+    const state = migrationStateOf({ hasPendingChange: false, pending: false, configHealth: { status: 'invalid', takeover: 'blocked' } });
     const env = makeCtx({ call: async (endpoint) => endpoint === 'approveForMe/migrationState' ? { ok: true, value: state } : { ok: true, value: {} } });
     client.apply(env.ctx);
     const dicts = env.dictionaries[0].dicts;
@@ -13019,10 +13047,10 @@ test('ISS-612 安装详情：本地文件服务不可用时显示需求原句，
   assert.equal(findAllByClass(rendered.tree, 'dsafm_migration_notice').length, 0, '不套用升级块');
   assert.equal(findByClass(rendered.tree, 'dsafm_migration_accept'), undefined, '不提供补装或恢复按钮');
   assert.ok(!rendered.text.includes('安装未完成') && !rendered.text.includes('安装失败') && !rendered.text.includes('安装状态未知'), '不把 complete 写成安装未完成');
-  assert.ok(!rendered.text.includes('升级后的资料和用量设置') && !rendered.text.includes('需要接受'), '不冒充升级待接受');
+  assert.ok(!rendered.text.includes('升级后的资料和用量设置') && !rendered.text.includes('逐项决定'), '不冒充升级待接受');
   rendered = await renderMigrationCard(env, card, 'en');
   assert.ok(rendered.text.includes(sentenceEn), '英文档显示对应英文原句');
-  assert.ok(!rendered.text.includes('Install incomplete') && !rendered.text.includes('Acceptance required'), '英文档同样不写成安装未完成或待接受');
+  assert.ok(!rendered.text.includes('Install incomplete') && !rendered.text.includes('individual decision'), '英文档同样不写成安装未完成或待接受');
   // ② 待接受＋文件服务不可用：原句随迁移块显示；接受按钮只随待接受状态出现，不是文件服务的恢复动作。
   resetHooks();
   const pendingMount = mountMigrationCard(migrationStateOf({ install: unavailable }));
@@ -13129,13 +13157,30 @@ test('ISS-609 完整清单：按服务端 choices 列出全部旧选择（含 da
   const checks = () => findAllByClass(tree, 'dsafm_migration_choice_check');
   assert.equal(checks().length, 4, '仅 item 范围不兼容未确认项可勾选');
   assert.deepEqual(checks().map((node) => node.props.checked), [false, false, false, false], '初始全部未勾选');
+  assert.equal(items[0].type, 'div', '等效保留项不是可勾选块');
+  assert.equal(items[1].type, 'div', 'data-sending 项不是可勾选块');
+  assert.equal(items[2].type, 'label', '未确认 item 项是带复选框的 label 块');
   const button = () => findByClass(tree, 'dsafm_migration_accept');
   assert.equal(button().props.disabled, true, '未勾选任何项时禁用');
+  // 剩余项数紧贴按钮行上方显示，并作为禁用原因的 aria 描述。
+  const countLine = () => findByClass(tree, 'dsafm_migration_count');
+  assert.equal(countLine().props.children, '还有 4 项需要决定。', '未勾选时显示剩余项数');
+  assert.equal(button().props['aria-describedby'], countLine().props.id, '接受按钮由计数句说明禁用原因');
+  const noticeChildren = [];
+  const collectNoticeChild = (node) => {
+    if (Array.isArray(node)) node.forEach(collectNoticeChild);
+    else if (node !== null && node !== undefined) noticeChildren.push(node);
+  };
+  collectNoticeChild(findByClass(tree, 'dsafm_migration_notice').props.children);
+  const countAt = noticeChildren.findIndex((node) => String(node.props?.className ?? '').includes('dsafm_migration_count'));
+  const actionsAt = noticeChildren.findIndex((node) => String(node.props?.className ?? '').includes('dsafm_migration_actions'));
+  assert.equal(actionsAt, countAt + 1, '计数句紧贴按钮行上方');
   checks()[0].props.onChange();
   await tick();
   hookIndex = 0;
   tree = render(card.component, props);
   assert.equal(button().props.disabled, true, '只勾一项仍禁用');
+  assert.equal(findByClass(tree, 'dsafm_migration_count').props.children, '还有 3 项需要决定。', '计数随勾选减少');
   assert.deepEqual(findAllByClass(tree, 'dsafm_migration_choice_check').map((node) => node.props.checked), [true, false, false, false], '勾选状态随交互更新');
   // 全选后可提交；提交按字段名数组。
   for (const node of findAllByClass(tree, 'dsafm_migration_choice_check').slice(1)) node.props.onChange();
@@ -13143,6 +13188,9 @@ test('ISS-609 完整清单：按服务端 choices 列出全部旧选择（含 da
   hookIndex = 0;
   tree = render(card.component, props);
   assert.equal(button().props.disabled, false, '全部勾选后启用');
+  assert.equal(findByClass(tree, 'dsafm_migration_count'), undefined, '没有剩余项时不显示计数句');
+  assert.ok(JSON.stringify(tree).includes('没有需要逐项决定的旧设置。'), '状态行改为没有需要逐项决定的旧设置（设计建议句）');
+  assert.equal(button().props['aria-describedby'], undefined, '按钮不再由计数句说明');
   button().props.onClick();
   await tick();
   await tick();
@@ -13214,14 +13262,17 @@ test('ISS-609 部署配置逐项接受：未接受前列出待确认项；接受
   assert.ok(text.includes('接受来源：部署配置'), '部署配置已接受项标明来源');
   const checks = () => findAllByClass(tree, 'dsafm_migration_choice');
   assert.equal(checks().length, 3, '全部旧选择照常列出');
+  assert.equal(checks()[1].type, 'div', '已由部署配置接受的项不再提供复选框');
+  assert.equal(checks()[2].type, 'label', '仍待确认的 item 项是带复选框的 label 块');
   const checkboxes = () => findAllByClass(tree, 'dsafm_migration_choice_check');
-  assert.deepEqual(checkboxes().map((node) => [node.props.checked, node.props.disabled]), [[true, true], [false, false]], '部署配置项已勾选且不可改；只余一项待确认');
+  assert.deepEqual(checkboxes().map((node) => [node.props.checked, node.props.disabled]), [[false, false]], '只余一项待确认，复选框只在这一项上');
+  assert.equal(findByClass(tree, 'dsafm_migration_count').props.children, '还有 1 项需要决定。', '剩余项数与唯一待确认项一致');
   // 未接受前：不显示「已发送」，提示明确不会发送审查资料；接受按钮因待确认项未勾选而禁用。
   assert.ok(!text.includes('已发送'), '未接受前不显示已发送');
   assert.ok(text.includes('确认前，新版不会发送审查资料'), '提示未接受前不发送审查资料');
   assert.equal(findByClass(tree, 'dsafm_migration_accept').props.disabled, true, '待确认项未勾选时禁用');
   // 只勾选剩余项；提交的 confirmations 不含部署配置已接受项。
-  checkboxes()[1].props.onChange();
+  checkboxes()[0].props.onChange();
   await tick();
   hookIndex = 0;
   tree = render(card.component, props);
@@ -13246,6 +13297,8 @@ test('ISS-609 已定稿的旧限制效果句：逐项给出「升级后」影响
     ['tool-round-limit-removed', 8, '轮', '审查不再按旧设置限制调查轮数。在总时限内，调查轮数和模型用量可能增加。'],
     ['tool-deadline-removed', 5000, '毫秒', '每项调查不再单独按旧设置计时；它可以使用本次审查剩余的时间。'],
     ['authorization-cross-turn', false, '', '持续授权可以跨轮沿用；只限本次的授权，以及收到申请时已生效的限制或撤销，仍按原范围处理。'],
+    ['tool-list-removed', 2, '条', '工具名单不再生效。符合接管条件的工具升权申请都将由插件审查，相关资料可能发给所选模型。'],
+    ['deny-patterns-removed', 1, '条', '文本拒绝规则不再生效。原先直接拒绝的操作可能进入模型审查并获准。'],
   ];
   const choices = effects.map(([effect, value, unit], index) =>
     legacyChoice({ field: `legacy.copy.${index}`, value, unit, effect }),
@@ -13257,14 +13310,16 @@ test('ISS-609 已定稿的旧限制效果句：逐项给出「升级后」影响
   });
   const { env, card } = mountMigrationCard(state);
   const rendered = await renderMigrationCard(env, card, 'zh');
-  assert.equal(findAllByClass(rendered.tree, 'dsafm_migration_choice').length, 5, '五项照常列出');
+  assert.equal(findAllByClass(rendered.tree, 'dsafm_migration_choice').length, 7, '七项照常列出');
   const lines = findAllByClass(rendered.tree, 'dsafm_migration_choice_line').map((node) => node.props.children);
   for (const [, , , effectText] of effects) {
     assert.ok(rendered.text.includes(`升级后：${effectText}`), `应显示已定稿的效果句：${effectText}`);
     assert.ok(lines.includes(`升级后：${effectText}`), '效果句是独立一行');
   }
-  assert.equal(lines.filter((line) => line === '此项没有等效设置。').length, 5, '同时保留无等效句');
+  assert.equal(lines.filter((line) => line === '此项没有等效设置。').length, 7, '同时保留无等效句');
   assert.ok(lines.includes('原值：4096 字节') && lines.includes('原值：200 次') && lines.includes('原值：8 轮') && lines.includes('原值：5000 毫秒'), '原值与单位照常显示');
+  // D10 退役项的原值只显示条数，不显示工具名或规则正文。
+  assert.ok(lines.includes('原值：2 条') && lines.includes('原值：1 条'), '退役名单型旧值只显示条数');
   // 对照：有定稿句的效果码仍产生「升级后」行。
   const withCopy = mountMigrationCard(migrationStateOf({
     requiresConfirmation: true,
@@ -13273,6 +13328,28 @@ test('ISS-609 已定稿的旧限制效果句：逐项给出「升级后」影响
   }));
   const copied = await renderMigrationCard(withCopy.env, withCopy.card, 'zh');
   assert.ok(copied.text.includes('升级后：原先的 evidence.maxModelCalls 用量上限不再适用。'), '有定稿句的效果码照常显示');
+});
+
+test('保留句按项选择：等效项写保留原设置；只说明而不要求确认的旧值只列效果句', async () => {
+  const state = migrationStateOf({
+    requiresConfirmation: false,
+    unconfirmed: [],
+    choices: [
+      legacyChoice({ field: 'ui.trace.fileMaxLines', value: 1000, unit: '行', effect: 'preserved', scope: 'preserved', equivalent: true, incompatible: false, confirmed: true }),
+      // 旧值本来不会先到、退役后行为无变化：列出效果句，但不要求确认、不计入计数、不写保留原设置。
+      legacyChoice({ field: 'reviewer.toolTimeoutMs', value: 180000, unit: '毫秒', effect: 'tool-deadline-removed', scope: 'item', equivalent: false, incompatible: false, confirmed: false }),
+    ],
+  });
+  const { env, card } = mountMigrationCard(state);
+  const rendered = await renderMigrationCard(env, card, 'zh');
+  const items = findAllByClass(rendered.tree, 'dsafm_migration_choice');
+  assert.equal(items.length, 2, '两项都照常列出');
+  const linesOf = (item) => findAllByClass(item, 'dsafm_migration_choice_line').map((node) => node.props.children);
+  assert.deepEqual(linesOf(items[0]), ['原值：1000 行', '原设置来源：部署配置', '此项保留原设置。'], '等效项只写保留句');
+  assert.deepEqual(linesOf(items[1]), ['原值：180000 毫秒', '原设置来源：部署配置', '升级后：每项调查不再单独按旧设置计时；它可以使用本次审查剩余的时间。'], '只说明项只列效果句，不写保留原设置');
+  assert.equal(findAllByClass(rendered.tree, 'dsafm_migration_choice_check').length, 0, '两项都不要求勾选');
+  assert.equal(findByClass(rendered.tree, 'dsafm_migration_count'), undefined, '只说明项不计入剩余待决数');
+  assert.ok(rendered.text.includes('没有需要逐项决定的旧设置。'), '没有待逐项确认项时的状态行');
 });
 
 
@@ -13320,7 +13397,7 @@ test('ISS-609 逐项确认：服务端返回 confirmation-required 时保持清�
   assert.ok(!text.includes('已接受'), '不显示成功');
   assert.equal(findAllByClass(tree, 'dsafm_migration_choice').length, 1, '清单保持');
   assert.equal(findByClass(tree, 'dsafm_migration_choice_check').props.checked, true, '勾选保持');
-  assert.ok(text.includes('需要接受'), '仍是待接受');
+  assert.ok(text.includes('没有需要逐项决定的旧设置。'), '仍是待接受，已勾选项不再计入剩余数');
   // 不需要逐项确认：没有清单，提示句不出现，按钮可用。
   resetHooks();
   const plain = mountMigrationCard(migrationStateOf({ requiresConfirmation: false, unconfirmed: [], choices: [] }));
