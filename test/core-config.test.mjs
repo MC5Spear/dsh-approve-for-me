@@ -683,3 +683,33 @@ test('迁移说明：旧零值、温度与采集档保留说明，退役字段�
   assert.equal(byPath['reviewer.maxToolSteps'].preserved, false);
   assert.equal('reviewer.maxTokens' in byPath, false, '缺席字段不生成说明');
 });
+
+test('ISS-618：坏 denyPatterns 不静默变空清单——有上一份有效快照时 rule-only，没有时 blocked', async () => {
+  const { createConfigGate } = await import('../lib/index.js');
+  const config = { denyPatterns: ['rm\\s+-rf'] };
+  const gate = createConfigGate(config);
+  // 首次读取前没有快照；有效清单建立快照后进入 active。
+  gate.read();
+  const initial = gate.read();
+  assert.equal(initial.ok, true);
+  assert.equal(initial.cfg.configHealth.takeover, 'active');
+  assert.deepEqual(initial.cfg.denyPatterns, ['rm\\s+-rf']);
+  assert.equal(initial.cfg.configHealth.lastVerified.count, 1);
+  // 坏清单：生效清单不得变成 []；有上一份有效快照时沿用快照并停止完整接管。
+  config.denyPatterns = ['['];
+  const broken = gate.read();
+  assert.equal(broken.ok, true);
+  assert.notEqual(broken.cfg.denyPatternsInvalid, undefined);
+  assert.deepEqual(broken.cfg.denyPatterns, ['rm\\s+-rf'], '沿用上一份有效清单，不被空清单替代');
+  assert.equal(broken.cfg.denyPatternsInvalid.lastVerified, true);
+  assert.equal(broken.cfg.configHealth.status, 'invalid');
+  assert.equal(broken.cfg.configHealth.code, 'config-deny-patterns-invalid');
+  assert.equal(broken.cfg.configHealth.takeover, 'rule-only');
+  assert.equal(broken.cfg.configHealth.lastVerified.count, 1);
+  // 新进程没有快照：坏清单进入 blocked，只执行 H1—H3，不虚构上一份规则。
+  const fresh = createConfigGate({ denyPatterns: ['['] }).read();
+  assert.equal(fresh.ok, true);
+  assert.deepEqual(fresh.cfg.denyPatterns, []);
+  assert.equal(fresh.cfg.configHealth.takeover, 'blocked');
+  assert.equal(fresh.cfg.configHealth.lastVerified, null);
+});

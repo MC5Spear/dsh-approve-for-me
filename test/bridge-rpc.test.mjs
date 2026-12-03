@@ -186,6 +186,8 @@ test('不依赖运行时的 7 个端点在运行时缺席时返回各自的真�
   const migration = migrationStateResultSchema.parse(service.migrationState());
   assert.equal(migration.ok, false);
   assert.equal(migration.reason, 'migration-unavailable');
+  // ISS-618：configHealth 必须穿过 strict codec，设置页才能显示规则清单损坏提示。
+  assert.deepEqual(migration.configHealth, { status: 'ok', takeover: 'active' });
   const accepted = acceptDataSendingResultSchema.parse(service.acceptDataSending());
   assert.equal(accepted.ok, false);
   assert.equal(accepted.changed, false);
@@ -436,6 +438,25 @@ test('getState.active 与跳过判定同一口径：预设不在名单、mode=of
   assert.equal(unknownSkip.active, true, 'defaultPreset 在名单内');
   const unknownReview = await stateOf({ trigger: { presets: [], unknown: 'review' } });
   assert.equal(unknownReview.active, false, 'defaultPreset 可读时按名单判定，不按 unknown 折算');
+});
+
+test('ISS-636 getState.active 不越过迁移待接受：blockedBy 明示原因，客户端不声称已接管', async () => {
+  const presets = new Map([['s1', 'auto-approve']]);
+  const ctx = makeCtx({ sessions: { get: (id) => ({ id }), list: () => [{ id: 's1' }] }, permissionPresets: { current: (s) => presets.get(s?.id), defaultPreset: 'auto-approve', presets: {}, names: ['auto-approve'] } });
+  const pending = await makeService({ core: { state: 'accepting', runtime: null, migration: { pending: true } }, ctx, config: configGate({ trigger: { presets: ['auto-approve'] } }) }).getState('s1');
+  assert.equal(pending.blockedBy, 'migration-pending');
+  assert.equal(pending.active, false, '迁移待接受时 gate 原样交宿主，不显示为已接管');
+  const ready = await makeService({ core: { state: 'accepting', runtime: null, migration: { pending: false } }, ctx, config: configGate({ trigger: { presets: ['auto-approve'] } }) }).getState('s1');
+  assert.equal(ready.blockedBy, null);
+  assert.equal(ready.active, true);
+  // 坏规则只保留规则检查/交宿主：同样不得声称已接管，blockedBy 给客户端说明原因。
+  for (const takeover of ['rule-only', 'blocked']) {
+    const cfg = normalizeConfig(Config({ trigger: { presets: ['auto-approve'] } }));
+    const config = { read: () => ({ ok: true, cfg: { ...cfg, configHealth: { takeover } } }) };
+    const state = await makeService({ core: { state: 'accepting', runtime: null, migration: { pending: false } }, ctx, config }).getState('s1');
+    assert.equal(state.blockedBy, `config-${takeover}`, `${takeover} 的原因为 config-${takeover}`);
+    assert.equal(state.active, false, `${takeover} 时 gate 不接管`);
+  }
 });
 
 test('gate 跳过时 next() 收到原请求且不注入任何插件决定', async (t) => {

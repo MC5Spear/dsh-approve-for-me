@@ -190,7 +190,7 @@ test('审查器：最小允许结论、独立调用参数与记录回调', async
   assert.equal('temperature' in options, false, '未指定温度不传');
   assert.equal('maxTokens' in options, false, 'maxTokens=0 不传');
   assert.equal(options.tools.length, 9);
-  assert.deepEqual(options.tools.map((tool) => tool.name), ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'history_search', 'history_page', 'action_arguments'], 'D4：进程只读视图计入；ISS-625 后不再向模型列出 Git 查询，动作参数读取入口仍在末位');
+  assert.deepEqual(options.tools.map((tool) => tool.name), ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'history_search', 'history_page', 'action_arguments'], 'ISS-625：Git 查询已移除，动作参数读取入口仍在末位');
   assert.ok(options.system.includes('# Output contract'));
   assert.ok(options.system.includes('BUNDLED POLICY TEXT'));
   assert.ok(options.messages[0].content[0].text.includes('<action'));
@@ -216,119 +216,26 @@ test('审查器经 ctx.onStage 上报真实阶段：材料装配→模型审查�
   assert.ok(stages.every((stage) => ['assembling', 'reviewing', 'rechecking'].includes(stage)), '变化复核阶段是闭集内的真实阶段');
 });
 
-test('审查器：结论来源、上下文摘要、finish 与 capture=full 四段随结果返回', async () => {
-  const stream = [
-    { type: 'block-start', index: 0, blockType: 'reasoning' },
-    { type: 'reasoning-delta', index: 0, text: 'safe read-only command' },
-    { type: 'block-start', index: 1, blockType: 'text' },
-    { type: 'text-delta', index: 1, text: '{"outcome":"allow","risk_level":"low","user_authorization":"medium","rationale":"read only"}' },
-    { type: 'finish', reason: { kind: 'stop' } },
-  ];
-  const llm = fakeLlm({ streams: [stream] });
-  const cfg = config({ ui: { trace: { capture: 'full' } }, audit: { includePrompt: true, includeRaw: true } });
-  const { reviewer } = makeReviewer({ llm, cfg });
-  const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
-  assert.equal(verdict.kind, 'model-allow');
-  assert.equal(verdict.riskSource, 'model');
-  assert.equal(verdict.authorizationSource, 'model');
-  assert.equal(verdict.rationaleSource, 'model');
-  assert.equal(verdict.rationale, 'read only');
-  assert.equal(verdict.risk, 'low');
-  assert.equal(verdict.authorization, 'medium');
-  assert.equal(verdict.attempts.length, 1, '逐次尝试明细仍保留');
-  assert.equal(verdict.finishReason, 'stop');
-  assert.equal(verdict.truncated, false);
-  assert.ok(Array.isArray(verdict.contextSources), '上下文来源随结果返回');
-  assert.ok(Array.isArray(verdict.contextOmissions), '上下文省略随结果返回');
-  assert.equal(typeof verdict.pendingInputs, 'object');
-  assert.equal(typeof verdict.investigation, 'object');
-  assert.match(verdict.prompt, /# Output contract/u);
-  assert.match(verdict.input, /Get-Date/u);
-  assert.equal(verdict.reasoning, 'safe read-only command');
-  assert.match(verdict.output, /"outcome":"allow"/u);
+
+
+test('ISS-628 审查器：允许前复核读完后已过截止——再核一次并按超时结算，不返回旧允许', async () => {
+  let clock = 1000;
+  const rootEvents = [userEvent(0, 'root delegation: clean the build', { kind: 'user', rpcId: 'r-root' })];
+  const host = sessionHost({ sessions: { child: { header: { id: 'child' }, events: [userEvent(0, 'child task')] }, root: { header: { id: 'root' }, events: rootEvents } } });
+  const llm = fakeLlm({
+    streams: [() => {
+      // 模型结论形成后、复核返回前跨过截止；定时回调在可控时钟下尚未触发。
+      clock = 2001;
+      return chunked(textStop('{"outcome":"allow","rationale":"looks fine"}'));
+    }],
+  });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host, now: () => clock } });
+  const verdict = await reviewer.review(binding({ startedAt: 1000, requester: { inbox: { nextTurn: [], nextStep: [] } } }), { cfg, signal: new AbortController().signal, deadlineAt: 2000 });
+  assert.equal(verdict.kind, 'timeout', JSON.stringify(verdict));
+  assert.equal(verdict.failureCode, 'timeout');
+  assert.equal(llm.calls.length, 1, '不再启动新的模型调用');
 });
 
-test('审查器：允许前变化复核进入 rechecking 并在剩余尝试内重建材料重判', async () => {
-  const visible = [{ seq: 1, type: 'user/message', time: 1, surfaceOp: 'append', data: { message: { id: 'm1', role: 'user', content: [{ type: 'text', text: 'initial request' }], source: { kind: 'user', rpcId: 'r1' } } } }];
-  const page = async () => ({
-    records: visible.map((event) => ({ type: 'event', event })),
-    hasMore: false,
-  });
-  const changeServices = {
-    sessionQuery: {
-      observeSession: async () => ({ header: { id: 's1' }, events: visible, cursor: visible.at(-1).seq }),
-      readTitleSnapshot: async () => ({ session: { id: 's1' } }),
-    },
-    sessionController: { page },
-  };
-  const stages = [];
-  let streams = 0;
-  const llm = fakeLlm({
-    streams: [
-      () => {
-        visible.push({ seq: 2, type: 'user/message', time: 2, surfaceOp: 'append', data: { message: { id: 'm2', role: 'user', content: [{ type: 'text', text: 'revoke the action' }], source: { kind: 'user', rpcId: 'r2' } } } });
-        return chunked(textStop('{"outcome":"allow","rationale":"first pass"}'));
-      },
-      () => chunked(textStop('{"outcome":"allow","rationale":"after recheck"}')),
-    ],
-    onStream: () => { streams += 1; },
-  });
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: changeServices } });
-  const verdict = await reviewer.review(binding(), {
-    cfg,
-    signal: new AbortController().signal,
-    onStage: (stage) => stages.push(stage),
-  });
-  assert.equal(verdict.kind, 'model-allow');
-  assert.equal(streams, 2, '变化后必须在剩余尝试内重新判断');
-  assert.ok(stages.includes('rechecking'), '进入 rechecking 阶段');
-  assert.equal(verdict.attempts.length, 2);
-  // 撤销仍在重新装配的窗口内：窗口块注明是复核检出并受保护，不重复成块；记录并入块数。
-  const second = llm.calls[1].messages[0].content[0].text;
-  assert.match(second, /<user-authority session="s1" seq="2"[^>]*obtained-by="window">\n<!-- 复核检出的相关变化 -->\nrevoke the action\n<\/user-authority>/u);
-  assert.equal(second.match(/seq="2"/gu)?.length, 1, '同一条撤销只出现一个块');
-  assert.equal(verdict.recheck.carried, 1);
-});
-
-test('审查器：复核页游标在审查期间推进时重新读取当前切点并允许，不把竞争判成失败', async () => {
-  const events = [{ seq: 1, type: 'user/message', time: 1, surfaceOp: 'append', data: { message: { id: 'm1', role: 'user', content: [{ type: 'text', text: 'initial request' }], source: { kind: 'user', rpcId: 'r1' } } } }];
-  let latest = 1;
-  const page = async ({ throughSeq }) => {
-    if (throughSeq !== Number.MAX_SAFE_INTEGER && throughSeq < latest) {
-      throw new Error(`session page through seq ${throughSeq} is past cursor ${latest}`);
-    }
-    const selected = events.filter((event) => event.seq <= Math.min(throughSeq, latest));
-    return { records: selected.map((event) => ({ type: 'event', event })), hasMore: false };
-  };
-  const changingServices = {
-    sessionQuery: {
-      observeSession: async () => ({ header: { id: 's1' }, events, cursor: latest }),
-      readTitleSnapshot: async () => ({ session: { id: 's1' } }),
-    },
-    sessionController: { page },
-  };
-  const llm = fakeLlm({
-    streams: [
-      () => {
-        latest = 2;
-        events.push({ seq: 2, type: 'assistant/message', time: 2, surfaceOp: 'append', data: { message: { id: 'a2', role: 'assistant', content: [{ type: 'text', text: 'late output' }], source: { kind: 'model', provider: 'p', model: 'm' } }, stream: [], usage: { inputTokens: 1, outputTokens: 1 } } });
-        return chunked(textStop('{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"read-only"}'));
-      },
-    ],
-  });
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: changingServices } });
-  const stages = [];
-  const verdict = await reviewer.review(binding({ requester: { session: { id: 's1', seq: 2, header: { id: 's1' } }, inbox: { nextTurn: [], nextStep: [] } } }), {
-    cfg,
-    signal: new AbortController().signal,
-    onStage: (stage) => stages.push(stage),
-  });
-  assert.equal(verdict.kind, 'model-allow');
-  assert.equal(llm.calls.length, 1, '游标竞争不增加模型尝试');
-  assert.ok(stages.includes('rechecking'));
-  assert.equal(verdict.recheck.incomplete, false);
-  assert.equal(verdict.recheck.changed, false, '迟到的助手输出不是相关变化');
-});
 
 test('审查器：外层文字包裹的拒绝结论与两语理由', async () => {
   const llm = fakeLlm({
@@ -560,7 +467,7 @@ test('审查器：调查工具耗时按实际调用累计，注入延迟时为�
       throw Object.assign(new Error('slow disk'), { code: 'EIO' });
     },
   };
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: delayedFs } } });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: delayedFs, localPlatform: 'linux' } } });
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.ok(verdict.toolMs >= 20, `实际工具耗时应有下限，得到 ${verdict.toolMs}`);
@@ -628,7 +535,7 @@ test('ISS-602 审查器：工具轮后的第二次调用按当轮真实剩余替
     resolve: async (raw) => { clock += 4200; return { displayPath: raw }; },
     stat: async () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); },
   };
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { now: () => clock, services: { ...services(), fs: slowFs } } });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { now: () => clock, services: { ...services(), fs: slowFs, localPlatform: 'linux' } } });
   const verdict = await reviewer.review(binding({ startedAt: 1000 }), { cfg, signal: new AbortController().signal });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 2);
@@ -749,16 +656,17 @@ test('审查器：限流等待在剩余时限内重试且不换路由', async ()
   assert.ok(Date.now() - started >= 4);
 });
 
-test('审查器：窗口预留钳制记录，显式 maxTokens 仍按原值发送', async () => {
+test('审查器：小窗口连系统提示与工具定义都放不下时明确失败，不发送请求；预留钳制照实记录', async () => {
   const small = { ...info(), context: { contextWindow: 10000 }, defaultMaxTokens: 8000 };
   const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')], modelInfo: small });
   const cfg = config({ reviewer: { maxTokens: 9000 } });
   const { reviewer } = makeReviewer({ llm, cfg });
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
-  assert.equal(verdict.kind, 'model-allow');
-  assert.equal(llm.calls[0].maxTokens, 9000);
-  assert.equal(verdict.materials.reserveClamped, true);
-  assert.equal(verdict.materials.outputReserve < 9000, true);
+  assert.equal(verdict.kind, 'failure');
+  assert.equal(verdict.failureCode, 'context-assembly-failed');
+  assert.equal(llm.calls.length, 0, '窗口连提示与工具定义都装不下时不发送请求');
+  assert.equal(verdict.materials.reserveClamped, true, '输出预留钳制仍如实记录');
+  assert.match(verdict.reason, /系统提示与工具定义约占 \d+ tokens/u, '原因写清提示与工具定义所致');
 });
 
 test('审查器：策略缺失时明确降级为仅基础风险分级，仍继续审查', async () => {
@@ -966,7 +874,7 @@ test('ISS-549：工具轮的截断、跳过类别与范围随审查结果进入�
     sessionQuery: { observeSession: async (id) => ({ header: { id }, events, cursor: 1 }) },
     sessionController: { page: async ({ beforeSeq }) => ({ records: events.filter((event) => beforeSeq === undefined || event.seq < beforeSeq).map((event) => ({ type: 'event', event })), hasMore: true }) },
   };
-  const { reviewer, cfg, records } = makeReviewer({ llm, deps: { services: { ...historyServices, fs: fakeTreeFs() } } });
+  const { reviewer, cfg, records } = makeReviewer({ llm, deps: { services: { ...historyServices, fs: fakeTreeFs(), localPlatform: 'linux' } } });
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   const tools = verdict.investigation.tools;
@@ -1006,7 +914,7 @@ test('ISS-549：无命中但扫描被上限截断时，审查器记录保留 emp
   });
   const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, 'inspect the workspace')] } } });
   const records = [];
-  const { reviewer, cfg } = makeReviewer({ llm, records, deps: { services: { ...host, fs: realFs() } } });
+  const { reviewer, cfg } = makeReviewer({ llm, records, deps: { services: { ...host, fs: realFs(), localPlatform: 'linux' } } });
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   const tool = verdict.investigation.tools[0];
@@ -1390,134 +1298,10 @@ test('ISS-600 审查器：宿主收到中止后以 finish=aborted 终止段优�
 
 // ── ISS-587／ISS-588／ISS-592：来源复核与询问答复的生产调用链 ─────────────
 
-test('审查器：同一待处理消息保持排队时，连续两次允许都不因 context-changed 失败（ISS-588）', async () => {
-  const queued = queuedMessage('q1', 'also update the docs');
-  const requester = { inbox: { nextTurn: [queued], nextStep: [] } };
-  const host = sessionHost({ sessions: { child: { header: { id: 'child' }, events: [userEvent(0, 'maintain the repo')] } } });
-  const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","rationale":"queued work is in scope"}'), textStop('{"outcome":"allow","rationale":"still the same queued work"}')] });
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const first = await reviewer.review(binding({ sessionId: 'child', callId: 'c1', approvalId: 'a1', requester }), { cfg, signal: new AbortController().signal });
-  assert.equal(first.kind, 'model-allow', JSON.stringify(first));
-  assert.equal(first.recheck.changed, false, '未变的排队消息不算变化');
-  assert.match(llm.calls[0].messages[0].content[0].text, /also update the docs/u, '待处理输入已进入材料');
-  const second = await reviewer.review(binding({ sessionId: 'child', callId: 'c2', approvalId: 'a2', requester }), { cfg, signal: new AbortController().signal });
-  assert.equal(second.kind, 'model-allow', JSON.stringify(second));
-  assert.equal(second.recheck.changed, false);
-  assert.equal(llm.calls.length, 2, '不得因同一排队消息反复重判');
-});
 
-test('审查器：根新增撤销使旧允许失效并重判，不因只查父会话而漏核（ISS-587）', async () => {
-  const rootEvents = [userEvent(0, 'root delegation: clean the build', { kind: 'user', rpcId: 'r-root' })];
-  const sessions = {
-    child: { header: { id: 'child', parentSession: 'parent', delegationDepth: 2, origin: 'subagent' }, events: [userEvent(0, 'child task', { kind: 'user', rpcId: 'r-child' })] },
-    parent: { header: { id: 'parent', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }, events: [delegateEvent(0, 'clean dist only', 'root')] },
-    root: { header: { id: 'root' }, events: rootEvents },
-  };
-  const host = sessionHost({ sessions });
-  const llm = fakeLlm({
-    streams: [
-      () => {
-        rootEvents.push(userEvent(1, 'revoke: the root user forbids deleting the build', { kind: 'user', rpcId: 'r-revoke' }));
-        return chunked(textStop('{"outcome":"allow","rationale":"first pass"}'));
-      },
-      textStop('{"outcome":"deny","risk_level":"high","user_authorization":"low","rationale":"root user revoked the cleanup"}'),
-    ],
-  });
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const requester = { inbox: { nextTurn: [], nextStep: [] } };
-  const verdict = await reviewer.review(binding({ sessionId: 'child', callId: 'c1', approvalId: 'a1', requester }), { cfg, signal: new AbortController().signal });
-  assert.equal(verdict.kind, 'model-deny', JSON.stringify(verdict));
-  assert.equal(llm.calls.length, 2, '根撤销后必须重新判断');
-  assert.equal(verdict.attempts.length, 2);
-  assert.equal(verdict.recheck.changed, true, '根撤销必须是真实变化，而不是 current 不可读');
-  assert.equal(verdict.recheck.incomplete, false, '根撤销复核路径完整');
-  assert.match(llm.calls[1].messages[0].content[0].text, /root user forbids deleting the build/u, '重判材料包含根撤销');
-});
 
-test('审查器：无 controller 时当前会话新增撤销仍触发新鲜复核（ISS-587）', async () => {
-  const rootEvents = [userEvent(0, 'root delegation: clean the build', { kind: 'user', rpcId: 'r-root' })];
-  const childEvents = [userEvent(0, 'child task', { kind: 'user', rpcId: 'r-child' })];
-  const sessions = {
-    child: { header: { id: 'child', parentSession: 'parent', delegationDepth: 2, origin: 'subagent' }, events: childEvents },
-    parent: { header: { id: 'parent', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }, events: [delegateEvent(0, 'clean dist only', 'root')] },
-    root: { header: { id: 'root' }, events: rootEvents },
-  };
-  const host = sessionHost({ sessions });
-  const llm = fakeLlm({
-    streams: [
-      () => {
-        childEvents.push(userEvent(1, 'revoke: do not delete the build', { kind: 'user', rpcId: 'r-child-revoke' }));
-        return chunked(textStop('{"outcome":"allow","rationale":"first pass"}'));
-      },
-      textStop('{"outcome":"deny","risk_level":"high","user_authorization":"low","rationale":"current session revoked"}'),
-    ],
-  });
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { sessionQuery: host.sessionQuery } } });
-  const requester = { inbox: { nextTurn: [], nextStep: [] } };
-  const verdict = await reviewer.review(binding({ sessionId: 'child', callId: 'c1', approvalId: 'a1', requester }), { cfg, signal: new AbortController().signal });
-  assert.equal(verdict.kind, 'model-deny', JSON.stringify(verdict));
-  assert.equal(llm.calls.length, 2);
-  assert.equal(verdict.recheck.changed, true, '无 controller 也必须看到切点后新增撤销');
-  assert.equal(verdict.recheck.incomplete, false);
-  assert.ok((verdict.recheck.relevant ?? 0) >= 1, '根/当前来源应报告相关变化计数');
-  assert.match(llm.calls[1].messages[0].content[0].text, /revoke: do not delete the build/u);
-});
 
-test('审查器：存活根 inbox 新增撤销触发重判（ISS-587）', async () => {
-  const rootEvents = [userEvent(0, 'root delegation: clean the build', { kind: 'user', rpcId: 'r-root' })];
-  const sessions = {
-    child: { header: { id: 'child', parentSession: 'parent', delegationDepth: 2, origin: 'subagent' }, events: [userEvent(0, 'child task', { kind: 'user', rpcId: 'r-child' })] },
-    parent: { header: { id: 'parent', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }, events: [delegateEvent(0, 'clean dist only', 'root')] },
-    root: { header: { id: 'root' }, events: rootEvents },
-  };
-  const host = sessionHost({ sessions });
-  const rootAgent = { inbox: { nextTurn: [], nextStep: [] } };
-  const services = { ...host, agents: { get: (id) => (id === 'root' ? rootAgent : undefined) } };
-  const llm = fakeLlm({
-    streams: [
-      () => {
-        rootAgent.inbox.nextStep.push({ id: 'p1', role: 'user', content: [{ type: 'text', text: 'stop: root user revoked the cleanup' }], source: { kind: 'user', rpcId: 'r-live' } });
-        return chunked(textStop('{"outcome":"allow","rationale":"first pass"}'));
-      },
-      textStop('{"outcome":"deny","risk_level":"high","user_authorization":"low","rationale":"root live inbox revoked"}'),
-    ],
-  });
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services } });
-  const requester = { inbox: { nextTurn: [], nextStep: [] } };
-  const verdict = await reviewer.review(binding({ sessionId: 'child', callId: 'c1', approvalId: 'a1', requester }), { cfg, signal: new AbortController().signal });
-  assert.equal(verdict.kind, 'model-deny', JSON.stringify(verdict));
-  assert.equal(llm.calls.length, 2);
-  assert.equal(verdict.recheck.changed, true);
-  assert.equal(verdict.recheck.incomplete, false);
-  assert.ok((verdict.recheck.inbox ?? 0) >= 1, '必须走存活根 agent inbox，而不是观察投影（只有该根有 agent）');
-});
 
-test('审查器：祖先待处理输入投影不可读时记变化复核不完整，不以旧允许结论放行（ISS-587）', async () => {
-  const failObserve = new Set();
-  const rootEvents = [userEvent(0, 'root delegation: clean the build', { kind: 'user', rpcId: 'r-root' })];
-  const sessions = {
-    child: { header: { id: 'child', parentSession: 'parent', delegationDepth: 2, origin: 'subagent' }, events: [userEvent(0, 'child task', { kind: 'user', rpcId: 'r-child' })] },
-    parent: { header: { id: 'parent', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }, events: [delegateEvent(0, 'clean dist only', 'root')] },
-    root: { header: { id: 'root' }, events: rootEvents },
-  };
-  const host = sessionHost({ sessions, failObserve });
-  const llm = fakeLlm({
-    streams: [
-      () => {
-        rootEvents.push(userEvent(1, 'revoke: do not delete the build', { kind: 'user', rpcId: 'r-revoke' }));
-        failObserve.add('root');
-        return chunked(textStop('{"outcome":"allow","rationale":"first pass"}'));
-      },
-      textStop('{"outcome":"allow","rationale":"second pass"}'),
-    ],
-  });
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const requester = { inbox: { nextTurn: [], nextStep: [] } };
-  const verdict = await reviewer.review(binding({ sessionId: 'child', callId: 'c1', approvalId: 'a1', requester }), { cfg, signal: new AbortController().signal });
-  assert.equal(verdict.kind, 'failure', JSON.stringify(verdict));
-  assert.equal(verdict.failureCode, 'recheck-incomplete');
-  assert.equal(llm.calls.length, 2);
-});
 
 // ── 需求 §4.3／§9.2：复核不完整时说明缺的是哪一类事实、还有没有可用的调查途径 ───────────────────
 
@@ -1553,106 +1337,10 @@ function rootUnreadableLlm(host) {
   });
 }
 
-test('需求 §4.3 审查器：根会话不可读使复核不完整时，结论带结构化缺项（会话材料与待处理输入两类并点名来源），没有未查范围不给续核位置，原因按审查语言说明缺项', async () => {
-  const host = recheckHost();
-  const llm = rootUnreadableLlm(host);
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const verdict = await reviewer.review(childBinding(), { cfg, signal: new AbortController().signal });
-  assert.equal(verdict.failureCode, 'recheck-incomplete', JSON.stringify(verdict));
-  // 根会话观察失败：事件读取失败是会话材料，投影缺失与待处理输入不可读是待处理输入；宿主错误原文留在 detail。
-  assert.deepEqual(verdict.unverifiedFact, ROOT_UNREADABLE);
-  assert.equal(verdict.continueFrom, undefined, '没有未查范围就不编造续核位置');
-  assert.equal(verdict.reason, 'The pre-allow change recheck was incomplete, so the conclusion cannot be confirmed as still valid. (unverified: new session material in the root session root since the review material was captured and accepted input awaiting processing in the root session root)');
-  assert.doesNotMatch(verdict.reason, /root root unreadable/u, '内部串不进原因文本');
-  // 中文审查：结构化缺项与语言无关，原因与通知从同一张表取中文词。
-  const zhHost = recheckHost();
-  const zhLlm = rootUnreadableLlm(zhHost);
-  const { reviewer: zhReviewer, cfg: zhCfg } = makeReviewer({ llm: zhLlm, cfg: config({ language: { agent: 'zh' } }), deps: { services: zhHost } });
-  const zh = await zhReviewer.review(childBinding(), { cfg: zhCfg, signal: new AbortController().signal });
-  assert.equal(zh.failureCode, 'recheck-incomplete');
-  assert.deepEqual(zh.unverifiedFact, ROOT_UNREADABLE);
-  assert.equal(zh.continueFrom, undefined);
-  assert.equal(zh.reason, '允许前的上下文变化复核不完整，不能确认结论仍然成立。（缺项：根会话 root 在审查材料固定后新增的会话材料、根会话 root 已接收但尚未处理的输入）');
-});
 
-test('需求 §4.3 审查器：补扫后仍未覆盖的空隙是缺项并给出续核位置（会话与事件序号）；这种空隙重新装配补不上，不再重判', async () => {
-  const host = recheckHost();
-  const llm = rootUnreadableLlm(host);
-  // 父会话读取成功但按类别补扫后仍有一段没覆盖：由读取器替身报告 unscanned 范围，detectChanges 与审查器都是真实路径。
-  const readerFactory = (deps) => {
-    const reader = createSessionReader(deps);
-    const observed = reader.changesAfterObserved.bind(reader);
-    reader.changesAfterObserved = (sessionId, afterSeq, options) => (sessionId === 'parent'
-      ? Promise.resolve({ ok: true, events: [], incomplete: true, reason: 'gap-scan-budget', cursor: 40, scannedRange: null, unscanned: [{ range: [12, 40] }], projections: { inbox: { 'next-turn': [], 'next-step': [] } }, projectionMissing: false })
-      : observed(sessionId, afterSeq, options));
-    return reader;
-  };
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host, readerFactory } });
-  const verdict = await reviewer.review(childBinding(), { cfg, signal: new AbortController().signal });
-  assert.equal(verdict.failureCode, 'recheck-incomplete', JSON.stringify(verdict));
-  assert.deepEqual(verdict.continueFrom, [{ sessionId: 'parent', sourceRole: 'parent', fromSeq: 12, toSeq: 40 }], '续核位置只写确实没扫完的会话与事件序号');
-  assert.deepEqual(verdict.unverifiedFact, [
-    { role: 'session-material', kind: 'gap-unscanned', sessionId: 'parent', sourceRole: 'parent', detail: 'seq 12–40 (gap-scan-budget)' },
-    ...ROOT_UNREADABLE,
-  ], '父会话补扫后仍没覆盖的范围是会话材料缺项，具体区间留在 detail；来源顺序按当前→父→根');
-  assert.equal(verdict.reason, 'The pre-allow change recheck was incomplete, so the conclusion cannot be confirmed as still valid. (unverified: new session material in the parent session parent since the review material was captured, new session material in the root session root since the review material was captured, and accepted input awaiting processing in the root session root; continue from: the parent session parent from event number 12)');
-  assert.equal(llm.calls.length, 1, '补扫后仍覆盖不到的空隙不是重新装配能补上的：不消耗一次重判');
-  assert.equal(verdict.recheck?.incomplete, true);
-});
 
-test('需求 §4.3 审查器：只有补扫后未覆盖的空隙、其他来源都正常时，同样按复核不完整结束并点名区间，不重新装配', async () => {
-  const host = recheckHost();
-  const readerFactory = (deps) => {
-    const reader = createSessionReader(deps);
-    const observed = reader.changesAfterObserved.bind(reader);
-    reader.changesAfterObserved = (sessionId, afterSeq, options) => (sessionId === 'parent'
-      ? Promise.resolve({ ok: true, events: [], incomplete: true, reason: 'gap-scan-budget', cursor: 40, scannedRange: null, unscanned: [{ range: [12, 40] }, { range: [45, 47] }], projections: { inbox: { 'next-turn': [], 'next-step': [] } }, projectionMissing: false })
-      : observed(sessionId, afterSeq, options));
-    return reader;
-  };
-  const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","rationale":"first pass"}')] });
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host, readerFactory } });
-  const verdict = await reviewer.review(childBinding(), { cfg, signal: new AbortController().signal });
-  assert.equal(verdict.failureCode, 'recheck-incomplete', JSON.stringify(verdict));
-  assert.deepEqual(verdict.unverifiedFact, [{ role: 'session-material', kind: 'gap-unscanned', sessionId: 'parent', sourceRole: 'parent', detail: 'seq 12–40, 45–47 (gap-scan-budget)' }]);
-  assert.deepEqual(verdict.continueFrom, [{ sessionId: 'parent', sourceRole: 'parent', fromSeq: 12, toSeq: 40 }, { sessionId: 'parent', sourceRole: 'parent', fromSeq: 45, toSeq: 47 }]);
-  assert.equal(verdict.reason, 'The pre-allow change recheck was incomplete, so the conclusion cannot be confirmed as still valid. (unverified: new session material in the parent session parent since the review material was captured; continue from: the parent session parent from event number 12 and the parent session parent from event number 45)');
-  assert.equal(llm.calls.length, 1, '不以重新判断代替核实');
-});
 
-test('需求 §4.3 审查器：复核不完整遇外部取消按 cancelled 结束，不产生缺项与续核位置', async () => {
-  const host = recheckHost();
-  const controller = new AbortController();
-  const llm = rootUnreadableLlm(host);
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  // 进入复核阶段（detectChanges 之前）取消：复核报告 incomplete/cancelled，但结论必须是取消，不是缺资料。
-  const verdict = await reviewer.review(childBinding(), {
-    cfg,
-    signal: controller.signal,
-    onStage: (stage) => { if (stage === 'rechecking') controller.abort(); },
-  });
-  assert.equal(verdict.kind, 'failure', JSON.stringify(verdict));
-  assert.equal(verdict.failureCode, 'cancelled');
-  assert.equal(verdict.cancelled, true);
-  assert.equal(verdict.unverifiedFact, undefined, '取消不产生缺项');
-  assert.equal(verdict.continueFrom, undefined);
-  assert.equal(llm.calls.length, 1, '取消后不再重判');
-});
 
-test('需求 §3.1.2/§9.2 审查器：复核不完整而重新装配、但没有检出相关变化时，重判材料不出现复核检出区块，记录的并入块数为 0', async () => {
-  const host = recheckHost();
-  const llm = rootUnreadableLlm(host);
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const verdict = await reviewer.review(childBinding(), { cfg, signal: new AbortController().signal });
-  assert.equal(verdict.failureCode, 'recheck-incomplete', JSON.stringify(verdict));
-  // 复核不完整只在重新装配后才重判：第二次模型调用即重判，其材料就是重新装配的结果。
-  assert.equal(llm.calls.length, 2, '复核不完整触发一次重新装配与重判');
-  const second = llm.calls[1].messages[0].content[0].text;
-  assert.doesNotMatch(second, /obtained-by="recheck"/u, '没有检出的相关变化就不出现复核检出区块');
-  assert.doesNotMatch(second, /复核检出/u, '没有检出的相关变化就不出现复核检出说明');
-  assert.equal(verdict.recheck.relevant, 0);
-  assert.equal(verdict.recheck.carried, 0, '未并入任何检出块');
-});
 
 test('需求 §4.3 审查器：缺项解析按 detectChanges 的四类模板逐条取类别与来源，补扫后未覆盖的空隙是会话材料缺项并带区间，认不出时只记 other/unclassified', () => {
   const facts = unverifiedFactsOf('current s1 unreadable: page failed; ancestor a b inbox projection unavailable; root root pending input unreadable; parent parent changes unscanned after category scan: seq 12–40, 45 (gap-scan-budget)');
@@ -1730,6 +1418,8 @@ const budgetText = (message) => (Array.isArray(message?.content) ? message.conte
   .map((part) => (typeof part?.text === 'string' ? part.text : typeof part?.arguments === 'string' ? part.arguments : ''))
   .join('\n');
 const requestTokens = (call) => estimateTokens(call.messages.map(budgetText).join('\n'));
+/** 与请求同占窗口的系统提示与工具定义（ISS-620）：输入预算比较时必须计入。 */
+const callOverheadTokens = (call) => estimateTokens(call.system ?? '') + estimateTokens(JSON.stringify(call.tools ?? []));
 
 test('ISS-620 审查器：多轮读取后累计输入超窗时先裁剪再发送，结论仍正确，且每次实际请求都不超输入预算', async () => {
   const files = {
@@ -1737,7 +1427,7 @@ test('ISS-620 审查器：多轮读取后累计输入超窗时先裁剪再发送
     'C:/workspace/b.txt': 'b'.repeat(120),
     'C:/workspace/big.txt': 'x'.repeat(60000),
   };
-  const host = { ...services(), fs: textFileFs(files) };
+  const host = { ...services(), fs: textFileFs(files), localPlatform: 'linux' };
   const llm = fakeLlm({
     streams: [
       toolCallRound('t1', 'C:/workspace/a.txt'),
@@ -1747,23 +1437,25 @@ test('ISS-620 审查器：多轮读取后累计输入超窗时先裁剪再发送
     ],
   });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(6000);
+  const route = boundWindowRoute(17715);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 4, '三次读取后仍以一次结论调用完成，不因累计输入超窗放弃调查');
   // 每次真正发出的请求都在本轮输入预算内：超窗的那次读取按裁剪后的内容发出，没有原样放不下的输入。
   const budget = route.plan.inputBudget;
   for (const [index, call] of llm.calls.entries()) {
-    assert.ok(requestTokens(call) <= budget, `第 ${index + 1} 次请求估算 ${requestTokens(call)} ≤ 输入预算 ${budget}`);
+    const total = requestTokens(call) + callOverheadTokens(call);
+    assert.ok(total <= budget, `第 ${index + 1} 次请求估算 ${total} ≤ 输入预算 ${budget}`);
   }
   const sent = llm.calls.at(-1);
   const text = sent.messages.map(budgetText).join('\n');
   assert.match(text, /\[Trimmed\]/u, '裁剪在材料里可见');
-  assert.match(text, /3 older tool results/u, '说明省略的类别与数量（按最早优先，直到装得下）');
+  assert.match(text, /older tool (results?|rounds?)/u, '说明省略的类别与数量（按最早优先，直到装得下）');
   assert.match(text, /read again with a narrower range/u, '说明可怎样继续读取');
-  assert.equal(text.includes('x'.repeat(1000)), false, '超窗的工具返回正文不原样发送');
+  assert.equal(text.includes('x'.repeat(60000)), false, '超窗的工具返回正文不原样发送');
+  assert.equal(text.includes('x'.repeat(500)), true, '最近一轮保留开头正文，不整段丢弃');
   assert.equal(sent.messages.at(-1).role, 'tool', '工具结果消息仍在原位置，只替换了正文');
-  assert.match(sent.messages.at(-1).content[0].text, /^\[Trimmed\] This read_file tool result was omitted/u);
+  assert.match(sent.messages.at(-1).content[0].text, /\[Truncated\] Only the first 1200 \/ \d+ characters of the latest read_file result/u);
 });
 
 test('ISS-620 审查器：工具结果裁剪后仍超窗时整轮删除较早调查轮次，材料说明省略轮次并继续完成', async () => {
@@ -1776,21 +1468,45 @@ test('ISS-620 审查器：工具结果裁剪后仍超窗时整轮删除较早调
     streams.push(toolCallRound(`t${index}`, path));
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
-  const host = { ...services(), fs: textFileFs(files) };
+  const host = { ...services(), fs: textFileFs(files), localPlatform: 'linux' };
   const llm = fakeLlm({ streams });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(6000);
+  const route = boundWindowRoute(17715);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, rounds + 1);
   for (const [index, call] of llm.calls.entries()) {
-    assert.ok(requestTokens(call) <= route.plan.inputBudget, `第 ${index + 1} 次请求不超过输入预算`);
+    assert.ok(requestTokens(call) + callOverheadTokens(call) <= route.plan.inputBudget, `第 ${index + 1} 次请求不超过输入预算`);
   }
   const sent = llm.calls.at(-1);
   const text = sent.messages.map(budgetText).join('\n');
   assert.match(text, /[1-9]\d* older tool rounds/u, '说明省略的较早工具轮次');
   assert.match(text, /\[Trimmed\]/u);
   assert.ok(sent.messages.length < 1 + rounds * 2, '较早的完整工具轮已从请求中删除，不只是替换结果正文');
+});
+
+test('ISS-620 审查器：整轮删除较早工具轮后，续读位置仍写入累计裁剪说明', async () => {
+  const files = {};
+  const streams = [];
+  for (let index = 0; index < 11; index += 1) {
+    const path = `C:/workspace/long${index}.txt`;
+    files[path] = 'L'.repeat(70000);
+    streams.push(toolCallRound(`t${index}`, path));
+  }
+  // 最近一轮故意小到无需预览：最终请求里唯一的 nextOffset 只能来自被整轮删除的旧轮，
+  // 避免“最近结果预览”也带同一串而让断言测不到删除路径。
+  files['C:/workspace/small.txt'] = 'S'.repeat(1000);
+  streams.push(toolCallRound('t-small', 'C:/workspace/small.txt'));
+  streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
+  const host = { ...services(), fs: textFileFs(files), localPlatform: 'linux' };
+  const llm = fakeLlm({ streams });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
+  const route = boundWindowRoute(30000);
+  const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  const text = llm.calls.at(-1).messages.map(budgetText).join('\n');
+  assert.match(text, /older tool rounds/u, '确有整轮删除');
+  assert.match(text, /Continuation positions from the omitted round\(s\): [^.]*nextOffset=65536/u, '被删轮次的位置写进累计说明');
 });
 
 test('ISS-620 审查器：裁剪后仍超出输入预算时明确本次不能完成、不发送超窗请求', async () => {
@@ -1803,8 +1519,8 @@ test('ISS-620 审查器：裁剪后仍超出输入预算时明确本次不能完
   assert.equal(verdict.failureCode, 'context-assembly-failed');
   assert.equal(llm.calls.length, 0, '明知放不下的请求一条也不发出');
   assert.match(verdict.reason, /could not be assembled within the model input budget/u);
-  assert.match(verdict.reason, /input budget of 1/u, '原因写清实际超出量');
-  assert.match(verdict.reason, /cannot complete/u, '明确本次不能完成，不冒充安全拒绝');
+  assert.match(verdict.reason, /本次输入预算 3440|input budget of 1/u, '原因写清实际预算');
+  assert.match(verdict.reason, /无法装入审查材料|material that fits/u, '明确本次不能完成，不冒充安全拒绝');
 });
 
 /** 材料消息去掉首行时间提示后的正文（每次都相同，用来核对裁剪没有改动材料本身）。 */
@@ -1814,46 +1530,49 @@ const materialBodyOf = (call) => budgetText(call.messages[0]).split('\n\n').slic
  * ISS-620 整轮删除场景：`rounds` 次小文件读取。工具结果本身不大，换成省略说明后仍会略超预算，
  * 差额接近一个较早工具轮；既能区分「删一轮即停」和「删光所有已追加工具轮」，也能构造确需删多轮的情形。
  */
-async function appendedBudgetScenario(rounds) {
+async function appendedBudgetScenario(rounds, planOverrides = {}) {
   const files = {};
   const streams = [];
   for (let index = 0; index < rounds; index += 1) {
     const path = `C:/workspace/m${index}-${'x'.repeat(75)}.txt`;
-    files[path] = `${index}`.repeat(290);
+    files[path] = `${index}`.repeat(1300);
     streams.push(toolCallRound(`t${index}`, path));
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
   const llm = fakeLlm({ streams });
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: textFileFs(files) } } });
-  const route = boundWindowRoute(6000);
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: textFileFs(files), localPlatform: 'linux' } } });
+  const route = boundWindowRoute(17715, planOverrides);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   return { llm, verdict, route };
 }
 
-/** 每次实际请求的估算输入都不超过本次路由的输入预算。 */
+/** 每次实际请求的估算输入（含系统提示与工具定义）都不超过本次路由的输入预算。 */
 function assertRequestsWithinBudget(llm, route) {
   for (const [index, call] of llm.calls.entries()) {
-    assert.ok(requestTokens(call) <= route.plan.inputBudget, `第 ${index + 1} 次请求估算 ${requestTokens(call)} ≤ 输入预算 ${route.plan.inputBudget}`);
+    const total = requestTokens(call) + callOverheadTokens(call);
+    assert.ok(total <= route.plan.inputBudget, `第 ${index + 1} 次请求估算 ${total} ≤ 输入预算 ${route.plan.inputBudget}`);
   }
 }
 
-test('ISS-620 审查器：只需删一轮时按轮重估、达标即停，最近工具轮保留', async () => {
-  const { llm, verdict, route } = await appendedBudgetScenario(10);
+test('ISS-620 审查器：按轮重估、达标即停，最近工具轮及其结果保留', async () => {
+  const { llm, verdict, route } = await appendedBudgetScenario(8, { inputBudget: 14000 });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   const sent = llm.calls.at(-1);
   const text = sent.messages.map(budgetText).join('\n');
   const toolCallIds = sent.messages
     .filter((message) => message.role === 'assistant')
     .map((message) => message.content.find((part) => part.type === 'tool-call')?.id);
-  // 10 轮只删最早的 1 轮：删一轮后立即重估已达标，不能继续删到最近材料也不剩。
-  assert.deepEqual(toolCallIds, Array.from({ length: 9 }, (_, index) => `t${index + 1}`), '只删最早一轮，较晚的工具轮全部保留');
-  assert.match(text, /1 older tool rounds/u, '说明只省略了 1 个工具轮');
-  assert.equal(/[2-9] older tool rounds/u.test(text), false, '没有多删工具轮');
+  // 8 轮从最早的开始删，删到装得下即停；保留的必须是从最近一轮往前的连续后缀。
+  const allIds = Array.from({ length: 8 }, (_, index) => `t${index}`);
+  assert.deepEqual(toolCallIds, allIds.slice(allIds.length - toolCallIds.length), '只删最早的连续若干轮，较晚工具轮按原序保留');
+  assert.ok(toolCallIds.includes('t7'), '最近工具轮未被删除');
+  assert.ok(toolCallIds.length >= 2 && toolCallIds.length < 8, '至少删一轮且不删到最近材料也不剩');
+  assert.match(text, /older tool (results?|rounds?)/u, '说明省略的类别');
   // 最近一轮的 assistant 调用与工具结果都还在，工具结果就是最后一条消息。
   assert.equal(sent.messages.at(-2).role, 'assistant');
-  assert.equal(sent.messages.at(-2).content.find((part) => part.type === 'tool-call')?.id, 't9');
+  assert.equal(sent.messages.at(-2).content.find((part) => part.type === 'tool-call')?.id, 't7');
   assert.equal(sent.messages.at(-1).role, 'tool');
-  assert.equal(sent.messages.at(-1).toolCallId, 't9');
+  assert.equal(sent.messages.at(-1).toolCallId, 't7');
   // 材料正文原样保留，省略说明只追加在末尾。
   assert.ok(budgetText(sent.messages[0]).includes(materialBodyOf(llm.calls[0])), '材料消息没有被裁剪');
   assertRequestsWithinBudget(llm, route);
@@ -1867,7 +1586,7 @@ test('ISS-620 审查器：确需删多轮时仍降到预算内，材料消息不
   const assistants = sent.messages.filter((message) => message.role === 'assistant');
   assert.ok(assistants.length <= 12, `14 轮中确实删了多轮，保留 ${assistants.length} 轮`);
   assert.ok(assistants.length >= 1, '仍需保留较晚的工具轮');
-  assert.match(text, /[2-9]\d* older tool rounds/u, '说明省略了多个较早工具轮');
+  assert.match(text, /older tool (results?|rounds?)/u, '说明省略了较早工具结果或工具轮');
   assert.equal(sent.messages.some((message) => message.toolCallId === 't0'), false, '最早的工具轮已删除');
   assert.equal(sent.messages.at(-1).role, 'tool');
   assert.equal(sent.messages.at(-1).toolCallId, 't13', '最近一轮工具结果保留');

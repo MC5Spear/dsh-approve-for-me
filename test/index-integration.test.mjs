@@ -178,6 +178,7 @@ test('入口接线：七个观众注册、bridge 服务与 12 端点、卸载幂
   try {
     apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' } }, { host: { ok: true }, home });
     assert.deepEqual(env.listeners.map((entry) => entry.event), [
+      'session/event',
       'approval/request',
       'tools/pre-execute',
       'tools/result',
@@ -842,7 +843,7 @@ test('ISS-621 入口接线：停用时记录写入迟到完成——有限时间
     assert.equal(report.unpersisted, 0, '迟到完成的写入没有丢失');
     assert.equal(report.auditFlushed, true);
     assert.equal(report.auditQueued, 0);
-    assert.deepEqual(report.auditFile, { ok: true, queued: 0 }, '审计文件落盘结果随停用报告交出');
+    assert.deepEqual(report.auditFile, { ok: true, queued: 0, writing: 0 }, '审计文件落盘结果与在途行随停用报告交出');
     assert.deepEqual(report.residuals, []);
     assert.ok(!env.audits.some((line) => /未持久化记录 [1-9]|未写出审计行 [1-9]/u.test(line)), '没有丢失时不告警');
     const reviewsDir = join(home, 'approve-for-me', 'reviews');
@@ -899,5 +900,50 @@ test('ISS-618 入口接线：宿主三处写入口的 internal/config 校验拒�
     assert.deepEqual(call(fiber, { reviewProtection: { enabled: true }, denyPatterns: ['ok'] }), { reviewProtection: { enabled: true }, denyPatterns: ['ok'] });
   } finally {
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('ISS-618 接管：坏清单 rule-only 时不进入模型审查，未命中交宿主；无快照 blocked 只交宿主', async () => {
+  const home = tempHome();
+  const env = makeCtx(home);
+  try {
+    const config = { enabled: true, reviewer: { model: 'p/reviewer' }, denyPatterns: ['blockedword'] };
+    apply(env.ctx, config, { host: { ok: true }, home });
+    const core = coreOf(env.ctx);
+    assert.equal(core.config.read().cfg.configHealth.takeover, 'active', '首次读取建立有效快照');
+    config.denyPatterns = ['['];
+    assert.equal(core.config.read().cfg.configHealth.takeover, 'rule-only', '有快照时进入 rule-only');
+    // 上一份有效规则仍执行：命中即拒绝，且结论来源是 rule（不是 passthrough）。
+    const hit = await entererOf(env)('s1', 'c-rule-only-hit', 'blockedword');
+    assert.equal(hit, 'rejected', 'rule-only 下命中上一份有效规则仍拒绝');
+    assert.match(core.auditLog.join('\n'), /c-rule-only-hit[^\n]*stage=screened[^\n]*source=rule[^\n]*outcome=rejected/u);
+    const takenBeforeMiss = core.gate.stats.taken;
+    const miss = await entererOf(env)('s1', 'c-rule-only-miss', 'Get-ChildItem');
+    assert.equal(miss, 'passthrough', '未命中上一份有效规则时交宿主，不进入模型/人工');
+    assert.equal(core.gate.stats.taken, takenBeforeMiss, '交宿主的申请不计入接管（taken 已回退）');
+    assert.equal(core.gate.stats.lastDecision, 'passthrough:config-rule-only');
+    const decisions = core.auditLog.join('\n');
+    assert.equal(/c-rule-only-miss[^\n]*outcome=allowed-once/u.test(decisions), false, '坏清单下不自作允许');
+  } finally {
+    await env.dispose();
+    rmSync(home, { recursive: true, force: true });
+  }
+  const blockedHome = tempHome();
+  const blocked = makeCtx(blockedHome);
+  try {
+    apply(blocked.ctx, { enabled: true, reviewer: { model: 'p/reviewer' }, denyPatterns: ['['] }, { host: { ok: true }, home: blockedHome });
+    const core = coreOf(blocked.ctx);
+    assert.equal(core.config.read().cfg.configHealth.takeover, 'blocked', '无快照时进入 blocked');
+    // H1—H3 先于一切：坏清单/blocked 也不能放行明确的危险删除。
+    const hard = await entererOf(blocked)('s1', 'c-blocked-hard', 'Remove-Item -Recurse -Force C:\\tmp\\x');
+    assert.equal(hard, 'rejected', 'blocked 下 H1 仍然拒绝');
+    const takenBeforeMiss = core.gate.stats.taken;
+    const miss = await entererOf(blocked)('s1', 'c-blocked-miss', 'Get-ChildItem');
+    assert.equal(miss, 'passthrough');
+    assert.equal(core.gate.stats.taken, takenBeforeMiss, 'blocked 下交宿主的申请不计入接管');
+    assert.equal(core.gate.stats.lastDecision, 'passthrough:config-blocked');
+  } finally {
+    await blocked.dispose();
+    rmSync(blockedHome, { recursive: true, force: true });
   }
 });

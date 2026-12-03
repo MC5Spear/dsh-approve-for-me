@@ -1697,8 +1697,8 @@ test('ISS-513：请求进入后把全局语言从 zh 改成 en，本条申请的
   assert.equal(await outcome, 'rejected');
   await env.runtime.idle();
   await until(() => env.sent.length === 2, '结算通知');
-  assert.match(env.sent[1].text, /^\[自动审批\] 人工等待超时，本次申请已结束。/u, '结算通知用进入时的中文');
-  assert.doesNotMatch(env.sent[1].text, /waiting for a human decision timed out/u, '不因实时语言换成英文');
+  assert.match(env.sent[1].text, /^\[自动审批\] 等待人工作答超时，本次申请已结束。/u, '结算通知用进入时的中文');
+  assert.doesNotMatch(env.sent[1].text, /waiting for a human answer timed out/u, '不因实时语言换成英文');
   const row = (await env.runtime.traceRecords('s1')).records[0];
   assert.equal(row.failureCategory, 'human-timeout');
   const detail = await env.runtime.traceRecord('s1', row.approvalId);

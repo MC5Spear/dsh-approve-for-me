@@ -139,7 +139,7 @@ test('工作目录：宿主核实优先，失败用会话头 cwd 并标来源，
 
 test('绑定：缓存命中直接用完整参数；未命中回退日志；缺会话/调用 id/参数时绑定不完整；目录未知不是缺失项', async () => {
   const cache = createActionCache();
-  cache.put('s1', 'c1', { name: 'pwsh', arguments: { command: 'rm -rf /' }, schema: { type: 'object' }, rootCallId: 'r1', parentToken: { x: 1 }, header: { id: 's1' }, cwdHint: { cwd: 'W:/' } });
+  cache.put('s1', 'c1', { name: 'pwsh', arguments: { command: 'rm -rf /' }, schema: { type: 'object' }, rootCallId: 'r1', parentToken: { x: 1 }, header: { id: 's1' }, cwdHint: { cwd: 'W:/' }, toolCallSeq: 7 });
   const hit = await bindAction({ req: escalationReq(session('s1', { cwd: 'H:/' }), 'c1'), cache, workingDirectory: { ensure: async () => 'W:/' } });
   assert.equal(hit.ok, true);
   assert.equal(hit.binding.argumentsSource, 'cache');
@@ -149,6 +149,7 @@ test('绑定：缓存命中直接用完整参数；未命中回退日志；缺�
   assert.equal(hit.binding.hasParentExecution, true);
   assert.equal(hit.binding.cwd, 'W:/');
   assert.equal(hit.binding.cwdSource, 'working-directory');
+  assert.equal(hit.binding.toolCallSeq, 7, '缓存命中保留申请前的动作位置，供账本漏见时降级');
   assert.equal(hit.binding.sessionInfo.kind, 'main');
   const miss = await bindAction({
     req: escalationReq(session('s1'), 'c-log'),
@@ -451,14 +452,14 @@ test('审批入口：denyPatterns 命中拒绝；故障、到点未完成、清�
   assert.equal(late[0].denyScan.status, 'unfinished');
   assert.equal(late[0].denyScan.code, 'TIMEOUT');
   assert.equal('hit' in late[0].denyScan, false);
-  // 清单无效（绕过写通道改坏）：记录「未应用」，H1—H3 与审查照常。
+  // 清单无效且没有上一份有效快照（ISS-618）：停止完整接管，不调用模型；只保留 H1—H3，其余交宿主。
   const invalid = [];
   const broken = harness({ presets, config: normalizeConfig({ denyPatterns: ['('] }), review: async (binding) => { invalid.push(binding); return { kind: 'model-allow' }; } });
   broken.gate.cache.put('s1', 'c4', { name: 'pwsh', arguments: { command: 'echo anything' } });
-  assert.equal(await broken.gate.onApprovalRequest(escalationReq(session('s1'), 'c4'), async () => 'allowed-once'), 'allowed-once', '坏清单不致命');
-  assert.equal(invalid[0].denyScan.status, 'invalid');
-  assert.match(invalid[0].denyScan.note, /规则清单无效，未应用/u);
-  assert.equal(broken.notices[0].kind, 'model-allow', '通知出口照常');
+  assert.equal(await broken.gate.onApprovalRequest(escalationReq(session('s1'), 'c4'), async () => 'passthrough'), 'passthrough', '坏清单不再进入审查，交宿主');
+  assert.equal(invalid.length, 0, '坏清单下不调用模型审查');
+  assert.equal(String(broken.gate.stats.lastDecision), 'passthrough:config-blocked');
+  assert.equal(broken.notices.length, 0, '没有模型结论通知');
   assert.ok(broken.env.warnings.some((line) => /规则清单无效，未应用/u.test(line)), '坏清单原因写日志');
   // 空清单：不启动 worker。
   const empty = harness({ presets, config: Config({ denyPatterns: [] }), workerFactory: () => { throw new Error('must not start'); }, review: async () => ({ kind: 'model-allow' }) });
@@ -1141,13 +1142,13 @@ test('入口接线：委派子会话解析根 header 优先 sessions.get，不�
   assert.equal(deliveredEvents, 0, '不得把 10 万事件交付给 header 解析');
 });
 
-test('入口接线：apply 登记六个监听器（approval/request 与 pre-execute 前插）并在停用后清空缓存', async () => {
+test('入口接线：apply 登记接件监听与六个审批监听器（approval/request 与 pre-execute 前插）并在停用后清空缓存', async () => {
   const HOST_OK = { ok: true, members: ['0.2.1-rc.5'], packages: [] };
   const env = makeCtx({ sessionQuery: { observeSession: async () => ({ header: {}, events: [] }) }, workingDirectory: { get: () => 'W:/', ensure: async () => 'W:/' }, permissionPresets: { current: () => 'auto-approve' } }, { approval: {}, sessions: { list: () => [] }, llm: {} });
   await withoutUncaught(async () => {
     apply(env.ctx, Config({}), { host: HOST_OK, home: 'C:/empty', fs: { existsSync: () => false, readFileSync: () => { throw new Error('x'); }, readdirSync: () => [] } });
     // 登记顺序：prepend 的监听器按后注册在前插队（internal/config 最后注册、排最前），其余按注册顺序。
-    assert.deepEqual(env.listeners.map((entry) => entry.event), ['internal/config', 'tools/pre-execute', 'approval/request', 'tools/result', 'agent/created', 'agent/disposed', 'loader/volatile-update']);
+    assert.deepEqual(env.listeners.map((entry) => entry.event), ['internal/config', 'tools/pre-execute', 'approval/request', 'session/event', 'tools/result', 'agent/created', 'agent/disposed', 'loader/volatile-update']);
     const configGuard = env.listeners.find((entry) => entry.event === 'internal/config');
     assert.equal(configGuard.options?.prepend, true, 'internal/config 校验前插');
     const pre = env.listeners.find((entry) => entry.event === 'tools/pre-execute');
@@ -1156,7 +1157,7 @@ test('入口接线：apply 登记六个监听器（approval/request 与 pre-exec
     assert.equal(approval.options?.prepend, true);
     const [result] = await env.emit('tools/pre-execute', { name: 'pwsh', arguments: { command: 'ls' }, callId: 'c1', agent: { session: session('s1') } }, async () => 'allow');
     assert.equal(result, 'allow');
-    assert.equal(env.listeners.length, 7);
+    assert.equal(env.listeners.length, 8);
     await env.unload();
     assert.equal(coreOf(env.ctx).state, 'stopped');
   });

@@ -139,7 +139,8 @@ test('模型拒绝（fallback=reject）：直接 rejected，通知含安全约�
   await runtime.idle();
   assert.equal(sent.length, 1);
   // 需求 §6.4.6「模型判危险」行：The review model denied {action}. Risk: {risk}.
-  assert.match(sent[0].text, /The review model denied pwsh \(requested workspace-write\)\. Risk: 越权写入\./u);
+  assert.match(sent[0].text, /The review model denied pwsh \(requested workspace-write\)\. Risk: High\./u);
+  assert.equal(sent[0].text.includes('越权写入'), false, '理由不进入风险槽');
   assert.match(sent[0].text, /must not attempt to achieve the same outcome/u, '安全拒绝附英文约束原文');
   const listed = await runtime.traceRecords('s1');
   assert.equal(listed.records[0].finalOutcome, 'rejected');
@@ -525,7 +526,7 @@ test('W5 结论不带 stage：装配期间返回 failure/timeout 按时间线的
   assert.equal(failedDetail.record.reviewMs, 0, '模型未开始，审查耗时为 0');
   assert.equal(assembling.sent.length, 1);
   // 需求 §6.4.6「状态」行：{stage} could not finish: {reason}. This request has ended.
-  assert.match(assembling.sent[0].text, /Material assembly could not finish: .*This request has ended\./u, '通知说故障发生在材料装配');
+  assert.match(assembling.sent[0].text, /Preparing material could not finish: .*This request has ended\./u, '通知说故障发生在准备材料');
   assert.doesNotMatch(assembling.sent[0].text, /model review/u, '装配失败不写成模型审查阶段');
 
   // 端口自己报超时（如 W5 按截止到点返回 timeout）而运行时计时器未到点：同一补齐口径，按装配超时归类并说发生于材料装配。
@@ -541,7 +542,7 @@ test('W5 结论不带 stage：装配期间返回 failure/timeout 按时间线的
   assert.equal(timeoutDetail.record.failureStage, 'assembling');
   assert.equal(timedOut.sent.length, 1);
   // 需求 §6.4.6「状态」行：{stage} timed out. This request has ended.
-  assert.match(timedOut.sent[0].text, /Material assembly timed out\. This request has ended\./u, '通知说超时发生于材料装配');
+  assert.match(timedOut.sent[0].text, /Preparing material timed out\. This request has ended\./u, '通知说超时发生在准备材料');
   assert.doesNotMatch(timedOut.sent[0].text, /during model review/u);
 
   // 对照：端口已上报 reviewing 后返回 failure → 阶段、类别与通知仍是模型审查。
@@ -578,7 +579,7 @@ test('W5 结论不带 stage：装配期间返回 failure/timeout 按时间线的
   assert.equal(nullDetail.record.failureStage, 'assembling');
   assert.equal(nullVerdict.sent.length, 1);
   // 需求 §6.4.6「状态」行：{stage} could not finish: {reason}. This request has ended.
-  assert.match(nullVerdict.sent[0].text, /Material assembly could not finish: .*This request has ended\./u, '无效结论通知说发生于材料装配');
+  assert.match(nullVerdict.sent[0].text, /Preparing material could not finish: .*This request has ended\./u, '无效结论通知说发生于准备材料');
   assert.doesNotMatch(nullVerdict.sent[0].text, /model review/u);
 });
 
@@ -674,7 +675,7 @@ test('排队：全局执行位占满时进入 queued，释放后启动；排队�
   const queued = sent.filter((item) => item.agent?.session?.id === 's2');
   assert.equal(queued.length, 1, '排队超时通知恰好一条');
   // 需求 §6.4.6「状态」行：{stage} timed out. This request has ended.
-  assert.match(queued[0].text, /Queueing timed out\. This request has ended\./u);
+  assert.match(queued[0].text, /Queued timed out\. This request has ended\./u);
   assert.doesNotMatch(queued[0].text, /during model review/u);
 });
 
@@ -1501,6 +1502,7 @@ test('ISS-621 运行时：记录写入与出口停顿未完成时 stop() 在期�
     // 正在出口处理中的那一行不在队列里，`auditQueued` 只计尚未开始写出的排队行；是否全部写出以 `auditFlushed` 为准。
     assert.equal(report.auditFlushed, false, '审计出口同样有界');
     assert.equal(typeof report.auditQueued, 'number');
+    assert.ok(report.auditWriting >= 1, 'ISS-631：队列为空时仍在出口处理中的那一行单独报告，停用告警不遗漏它');
     assert.equal(reviewCalls, 1);
   } finally {
     // 断言不通过时也放行出口并推进时钟：收尾钩子再次 stop() 时登记工作已能落定，可控时钟下不留下永远不到点的等待。
@@ -1548,4 +1550,121 @@ test('ISS-621 运行时：普通停止不依赖期限——登记工作、记录
   const rows = (await runtime.traceRecords('s1')).records;
   assert.equal(rows.length, 1);
   assert.equal(rows[0].unpersisted, false, '已成功的写入完整保留');
+});
+
+test('ISS-629 运行时：调查残留未确认时不占执行位，实际退出后补记 exited-late', async (t) => {
+  let resolveWait;
+  const wait = new Promise((resolve) => { resolveWait = resolve; });
+  const investigation = {
+    rounds: 1,
+    calls: 1,
+    failures: 0,
+    tools: [{ name: 'process_list', status: 'cancelled', code: 'CANCELLED', stop: { reason: 'cancelled', method: 'group-kill', direct: 'exited', descendants: 'unconfirmed', waitedMs: 5, pids: [999999] } }],
+    stop: {
+      occurrences: 1,
+      unconfirmed: 1,
+      waitedMs: 5,
+      details: [{ tool: 'process_list', reason: 'cancelled', method: 'group-kill', direct: 'exited', descendants: 'unconfirmed', waitedMs: 5, pids: [999999] }],
+    },
+  };
+  const { runtime, request } = setup(t, {
+    review: async (binding, ctx) => {
+      ctx.onStage('reviewing');
+      return {
+        kind: 'failure',
+        reason: 'cancelled',
+        failureCode: 'cancelled',
+        investigation,
+        localResidualWaits: [{ tool: 'process_list', reason: 'cancelled', method: 'group-kill', direct: 'exited', descendants: 'unconfirmed', waitedMs: 5, pids: [999999], wait }],
+      };
+    },
+  });
+  assert.equal(await request('s1', 'c-resid'), 'rejected');
+  assert.equal(runtime.stats().scheduler.running, 0, '调查残留未确认只说明这一项未知，不占执行位');
+  assert.equal(runtime.investigationResiduals().length, 1);
+  const row = (await runtime.traceRecords('s1')).records[0];
+  const before = await runtime.traceRecord('s1', row.approvalId);
+  assert.equal(before.record.investigation.stop.unconfirmed, 1, '未确认进入调查摘要');
+  resolveWait({ status: 'exited-late', waitedMs: 42 });
+  await waitFor(() => runtime.investigationResiduals().length === 0, '调查残留实际退出');
+  assert.equal(runtime.stats().scheduler.running, 0, '实际退出后仍不占执行位');
+  let after = await runtime.traceRecord('s1', row.approvalId);
+  for (let attempt = 0; attempt < 100 && after.record.investigation?.stop?.unconfirmed !== 0; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    after = await runtime.traceRecord('s1', row.approvalId);
+  }
+  assert.equal(after.record.investigation.stop.unconfirmed, 0);
+  assert.equal(after.record.investigation.stop.details[0].status, 'exited-late');
+  assert.equal(after.record.investigation.stop.details[0].waitedMs, 42);
+});
+
+test('ISS-629 运行时：调查残留未确认后，下一条请求仍进入审查并结算（不阻塞后续审批）', async (t) => {
+  let resolveWait;
+  const wait = new Promise((resolve) => { resolveWait = resolve; });
+  let calls = 0;
+  const { runtime, request } = setup(t, {
+    review: async (binding, ctx) => {
+      calls += 1;
+      ctx.onStage('reviewing');
+      if (calls === 1) {
+        return {
+          kind: 'failure',
+          reason: 'cancelled',
+          failureCode: 'cancelled',
+          investigation: {
+            rounds: 1,
+            calls: 1,
+            failures: 0,
+            tools: [{ name: 'process_list', status: 'cancelled', code: 'CANCELLED', stop: { reason: 'cancelled', method: 'group-kill', direct: 'exited', descendants: 'unconfirmed', waitedMs: 1, pids: [777777] } }],
+            stop: { occurrences: 1, unconfirmed: 1, waitedMs: 1, details: [{ tool: 'process_list', reason: 'cancelled', method: 'group-kill', direct: 'exited', descendants: 'unconfirmed', waitedMs: 1, pids: [777777] }] },
+          },
+          localResidualWaits: [{ tool: 'process_list', reason: 'cancelled', method: 'group-kill', direct: 'exited', descendants: 'unconfirmed', waitedMs: 1, pids: [777777], wait }],
+        };
+      }
+      return { kind: 'model-allow', modelOutcome: 'allow', risk: 'low', authorization: 'high', rationale: '第二条请求正常', attempts: 1, provider: 'p', model: 'm' };
+    },
+  });
+  assert.equal(await request('s1', 'c-residual-first'), 'rejected');
+  await waitFor(() => runtime.investigationResiduals().length === 1, '残留登记');
+  assert.equal(runtime.stats().scheduler.running, 0, '残留不占执行位');
+  assert.equal(await request('s1', 'c-after-residual'), 'allowed-once', '后续审批照常进入审查，不被未知残留阻塞');
+  assert.equal(calls, 2);
+  resolveWait({ status: 'still-running', waitedMs: 1 });
+  await waitFor(() => runtime.investigationResiduals().some((entry) => entry.exitPath === 'still-running' || entry.status === 'unconfirmed'), '残留如实保留');
+});
+
+test('ISS-629 运行时：再核仍存在时执行位已归还，停用报告列出 investigationResiduals', async (t) => {
+  let resolveWait;
+  const wait = new Promise((resolve) => { resolveWait = resolve; });
+  const { runtime, request } = setup(t, {
+    review: async (binding, ctx) => {
+      ctx.onStage('reviewing');
+      return {
+        kind: 'failure',
+        reason: 'cancelled',
+        failureCode: 'cancelled',
+        investigation: {
+          rounds: 1,
+          calls: 1,
+          failures: 0,
+          tools: [],
+          stop: { occurrences: 1, unconfirmed: 1, waitedMs: 3, details: [{ tool: 'process_list', reason: 'timeout', method: 'taskkill-tree', direct: 'unconfirmed', descendants: 'unconfirmed', waitedMs: 3, pids: [888888] }] },
+        },
+        localResidualWaits: [{ tool: 'process_list', reason: 'timeout', method: 'taskkill-tree', direct: 'unconfirmed', descendants: 'unconfirmed', waitedMs: 3, pids: [888888], wait }],
+      };
+    },
+  });
+  assert.equal(await request('s1', 'c-resid-stop'), 'rejected');
+  resolveWait({ status: 'unconfirmed', waitedMs: 5000 });
+  await waitFor(() => runtime.investigationResiduals().length === 1, '再核后仍登记');
+  assert.equal(runtime.stats().scheduler.running, 0, '再核仍存在：只报告未知，不再占位');
+  const report = await runtime.stop();
+  assert.equal(report.investigationResiduals.length, 1);
+  assert.equal(report.investigationResiduals[0].tool, 'process_list');
+  assert.equal(report.investigationResiduals[0].status, 'unconfirmed');
+  assert.equal(report.investigationResiduals[0].exitPath, 'still-running', '有界再核仍存在：明确标为仍在运行');
+  assert.equal(report.investigationResiduals[0].kind, 'investigation');
+  assert.deepEqual(report.investigationResiduals[0].pids, [888888]);
+  assert.equal(runtime.stats().scheduler.running, 0, '停止交出残留后仍不占位');
+  assert.equal(runtime.investigationResiduals().length, 0);
 });

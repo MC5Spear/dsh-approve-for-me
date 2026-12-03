@@ -530,7 +530,7 @@ test('ISS-584 分叉谱系：变化复核不扫描 A；递归分叉沿最近分�
   plainReader.release();
 });
 
-test('装配：压缩摘要与 compact-checkpoint 配对去重并标注替代范围；单来源保留时间最新的一份；待处理输入按原来源分级；缺指令时读当前 AGENTS.md 并标注', async () => {
+test('装配：压缩摘要与 compact-checkpoint 配对去重并标注替代范围；同来源保留最新与上一份（ISS-630）；待处理输入按原来源分级；缺指令时读当前 AGENTS.md 并标注', async () => {
   const events = [
     summary(1, 'old summary', 0, 0), checkpoint(2, 'old summary text', 0, 0),
     userMsg(3, 'second task'), assistant(4, 'a'),
@@ -543,23 +543,18 @@ test('装配：压缩摘要与 compact-checkpoint 配对去重并标注替代范
   const agent = { inbox: { nextTurn: [{ id: 'p1', role: 'user', content: [{ type: 'text', text: 'pending user' }], source: { kind: 'user', rpcId: 'r9' } }], nextStep: [{ id: 'p2', role: 'user', content: [{ type: 'text', text: 'pending relay' }], source: { kind: 'agent-message', senderSessionId: 'root' } }] } };
   const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent, readCurrentInstructions: async (cwd) => { readAgents += 1; return { text: `# AGENTS.md at ${cwd}`, note: 'read via ctx.fs' }; } });
   const summaries = materials.blocks.filter((block) => block.category === 'summary');
-  assert.equal(summaries.length, 1, '只保留最新一份摘要');
-  assert.equal(summaries[0].seq, 6);
-  assert.equal(summaries[0].metaSeq, 5);
-  assert.match(summaries[0].text, /host compaction summary; not a new user instruction/u);
-  assert.match(summaries[0].note, /替代范围 seq 3–4/u);
-  const summaryOmission = materials.materialStatus.omissions.find((item) => item.category === 'summary' && item.seq === 2);
-  assert.ok(summaryOmission !== undefined);
-  assert.match(summaryOmission.reason, /同来源较旧.*保留 s1 seq 6/u);
-  assert.doesNotMatch(summaryOmission.reason, /只保留最新一份/u);
+  assert.deepEqual(summaries.map((block) => block.seq), [2, 6], '同来源保留最新一份与紧邻的上一份，较早限制不因新摘要未复述而消失');
+  assert.equal(summaries[1].metaSeq, 5);
+  assert.match(summaries[1].text, /host compaction summary; not a new user instruction/u);
+  assert.match(summaries[1].note, /替代范围 seq 3–4/u);
+  assert.equal(materials.materialStatus.omissions.some((item) => item.category === 'summary'), false, '两份保留的摘要都不记省略');
   assert.equal(materials.blocks.some((block) => block.type === 'compaction/summary'), false, '元数据块已并入检查点');
   assert.equal(materials.blocks.filter((block) => block.category === 'user-authority' && block.seq === 3).length, 1, '摘要之前的旧材料仍可见');
+  // 排队消息与实时 inbox 不作为本次材料（design §3.2）：即使宿主已接收，也要在处理并成为
+  // 申请前已提交事件后才影响之后的相关申请。
   const pending = materials.blocks.filter((block) => block.category === 'pending-input');
-  assert.equal(pending.length, 2);
-  assert.equal(pending[0].underlyingCategory, 'user-authority');
-  assert.equal(pending[0].protected, true);
-  assert.equal(pending[1].underlyingCategory, 'task-context');
-  assert.deepEqual(materials.materialStatus.pendingInput, { nextTurn: 1, nextStep: 1 });
+  assert.equal(pending.length, 0, '排队消息不进入本次材料');
+  assert.deepEqual(materials.materialStatus.pendingInput, { nextTurn: 0, nextStep: 0 });
   const agentsFile = materials.blocks.find((block) => block.type === 'file:AGENTS.md');
   assert.ok(agentsFile !== undefined);
   assert.match(agentsFile.note, /当前文件，可能与会话开始时不同/u);
@@ -573,44 +568,33 @@ test('装配：压缩摘要与 compact-checkpoint 配对去重并标注替代范
 
 const SUMMARY_T0 = 1_700_000_000_000;
 
-test('摘要合并：current 摘要比 root 新时按 time 保留 current，省略记录写明保留对象', async () => {
+test('摘要合并（ISS-630）：current 摘要较新时不替代 root 摘要，两个来源都保留', async () => {
   const rootEvents = [userMsg(0, 'root delegation'), summary(1, 'ROOT-OLDER-SUMMARY', 0, 0)];
   const currentEvents = [agentMessage(0, 'dispatch: build', 'root'), summary(1, 'CURRENT-NEWER-SUMMARY', 0, 0)];
   rootEvents[1].time = SUMMARY_T0 + 500;
   currentEvents[1].time = SUMMARY_T0 + 5000;
   const materials = await assembleSummarySessions({ rootEvents, currentEvents });
   const summaries = materials.blocks.filter((block) => block.category === 'summary');
-  assert.deepEqual(summaries.map((block) => `${block.sessionId}:${block.seq}`), ['current:1']);
-  assert.match(summaries[0].text, /CURRENT-NEWER-SUMMARY/u);
-  assert.equal(materials.blocks.some((block) => block.text.includes('ROOT-OLDER-SUMMARY')), false);
-  const omission = materials.materialStatus.omissions.find((item) => item.category === 'summary');
-  assert.equal(omission.sessionId, 'root');
-  assert.equal(omission.seq, 1);
-  assert.match(omission.reason, /时间较早/u);
-  assert.match(omission.reason, /time 1700000000500/u);
-  assert.match(omission.reason, /保留 current seq 1/u);
-  assert.match(omission.reason, /time 1700000005000/u);
-  assert.doesNotMatch(omission.reason, /只保留最新一份/u);
-  assert.match(renderMaterialStatus(materials), /省略: summary \(root\) seq 1/u);
+  assert.deepEqual(summaries.map((block) => `${block.sessionId}:${block.seq}`).sort(), ['current:1', 'root:1'], '较新的来源摘要不能顶掉另一来源仍有效的背景与限制');
+  assert.equal(materials.blocks.some((block) => block.text.includes('ROOT-OLDER-SUMMARY')), true);
+  assert.equal(materials.blocks.some((block) => block.text.includes('CURRENT-NEWER-SUMMARY')), true);
+  assert.equal(materials.materialStatus.omissions.some((item) => item.category === 'summary'), false, '跨来源不按时间删摘要');
+  assert.match(renderMaterialStatus(materials), /压缩摘要按来源各自保留最新与上一份，不在来源之间互相替代/u);
 });
 
-test('摘要合并：root 摘要比 current 新时按 time 保留 root', async () => {
+test('摘要合并（ISS-630）：root 摘要较新时同样不替代 current 摘要', async () => {
   const rootEvents = [userMsg(0, 'root delegation'), summary(1, 'ROOT-NEWER-SUMMARY', 0, 0)];
   const currentEvents = [agentMessage(0, 'dispatch: build', 'root'), summary(1, 'CURRENT-OLDER-SUMMARY', 0, 0)];
   rootEvents[1].time = SUMMARY_T0 + 5000;
   currentEvents[1].time = SUMMARY_T0 + 500;
   const materials = await assembleSummarySessions({ rootEvents, currentEvents });
   const summaries = materials.blocks.filter((block) => block.category === 'summary');
-  assert.deepEqual(summaries.map((block) => `${block.sessionId}:${block.seq}`), ['root:1']);
-  assert.match(summaries[0].text, /ROOT-NEWER-SUMMARY/u);
-  assert.equal(materials.blocks.some((block) => block.text.includes('CURRENT-OLDER-SUMMARY')), false);
-  const omission = materials.materialStatus.omissions.find((item) => item.category === 'summary');
-  assert.equal(omission.sessionId, 'current');
-  assert.match(omission.reason, /保留 root seq 1/u);
-  assert.match(omission.reason, /time 1700000005000/u);
+  assert.deepEqual(summaries.map((block) => `${block.sessionId}:${block.seq}`).sort(), ['current:1', 'root:1']);
+  assert.equal(materials.blocks.some((block) => block.text.includes('CURRENT-OLDER-SUMMARY')), true);
+  assert.equal(materials.materialStatus.omissions.some((item) => item.category === 'summary'), false);
 });
 
-test('摘要合并：缺 time 时同一来源按 seq 保留最新，跨来源不可比较时各来源保留最新并说明', async () => {
+test('摘要合并（ISS-630）：缺 time 时同一来源按 seq 保留最新与上一份，跨来源各来源都保留并说明', async () => {
   const rootEvents = [userMsg(0, 'root delegation'), summary(1, 'ROOT-ONLY-SUMMARY', 0, 0)];
   const currentEvents = [agentMessage(0, 'dispatch: build', 'root'), summary(1, 'CURRENT-OLD-SUMMARY', 0, 0), assistant(2, 'progress'), summary(3, 'CURRENT-NEW-SUMMARY', 0, 2)];
   for (const event of [...rootEvents, ...currentEvents]) {
@@ -618,14 +602,10 @@ test('摘要合并：缺 time 时同一来源按 seq 保留最新，跨来源不
   }
   const materials = await assembleSummarySessions({ rootEvents, currentEvents });
   const summaries = materials.blocks.filter((block) => block.category === 'summary');
-  assert.deepEqual(summaries.map((block) => `${block.sessionId}:${block.seq}`).sort(), ['current:3', 'root:1']);
-  assert.equal(materials.blocks.some((block) => block.text.includes('CURRENT-OLD-SUMMARY')), false);
-  const omission = materials.materialStatus.omissions.find((item) => item.category === 'summary');
-  assert.equal(omission.sessionId, 'current');
-  assert.equal(omission.seq, 1);
-  assert.match(omission.reason, /同来源较旧：seq 1/u);
-  assert.match(omission.reason, /保留 current seq 3/u);
-  assert.match(renderMaterialStatus(materials), /跨来源缺少可比较的时间，各来源保留最新一份/u);
+  assert.deepEqual(summaries.map((block) => `${block.sessionId}:${block.seq}`).sort(), ['current:1', 'current:3', 'root:1'], '同来源保留最新与上一份，跨来源互不替代');
+  assert.equal(materials.blocks.some((block) => block.text.includes('CURRENT-OLD-SUMMARY')), true);
+  assert.equal(materials.materialStatus.omissions.some((item) => item.category === 'summary'), false);
+  assert.match(renderMaterialStatus(materials), /压缩摘要按来源各自保留最新与上一份，不在来源之间互相替代/u);
 });
 
 test('摘要合并：跨来源 time 相同时都保留，不按块插入顺序挑一份', async () => {
@@ -859,6 +839,19 @@ test('装配：第二次审批只读有界窗口并增量处理新事件，第�
   assert.match(runCode.text, /not checked: command field not recognized/u);
 });
 
+test('ISS-620：动作参数超过 65536 字符时，截短说明写真实 JSON 总长而不是 safeJson 截断后的长度', async () => {
+  const host = fakeHost({ s1: { header: { id: 's1' }, events: [userMsg(0, 'delegation: you may clean the build directory')] } });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const args = { command: 'x'.repeat(70000) };
+  const total = JSON.stringify(args).length;
+  assert.ok(total > 65536, `构造参数总长超过 safeJson 上限：${total}`);
+  const materials = await assembleContext({ binding: bindingOf('s1', { arguments: args }), cfg: {}, reader, modelInfo: { contextWindow: 12000 } });
+  assert.notEqual(materials.budget.assemblyFailed, true, materials.budget.assemblyFailureReason);
+  assert.equal(materials.actionArgumentsOriginalLength, total, '记录真实 JSON 总长');
+  assert.match(materials.action.text, new RegExp(`共 ${total} 字符`, 'u'), '续读说明写真实总长');
+  assert.ok(materials.action.text.length < total, '动作预览已截短');
+});
+
 test('动作块：发起者是宿主 agent 对象时只渲染公开身份摘要，不输出 [object Object]，也不展开对象内部', () => {
   // 生产形态：bindAction 把 req.agent 原样放在 requester 上，对象还带着会话、模型选项与收件箱。
   const agent = { id: 'session-abc', session: { id: 'session-abc', seq: 3 }, options: { provider: 'p', model: 'm', apiKey: 'SYNTH_SECRET' }, inbox: { nextTurn: [{ content: 'SYNTH_INBOX' }] } };
@@ -1046,6 +1039,26 @@ test('ISS-619：单条正文读取的序号、偏移、分段长度与不可读�
   assert.equal((await cancelled.execute('history_page', { scope: 'current', eventSeq: 0 })).status, 'cancelled');
   const timedOut = createHistoryTools({ chain: { current: 's1' }, reader, cutSeq: 1, deadline: () => -1 });
   assert.equal((await timedOut.execute('history_page', { scope: 'current', eventSeq: 0 })).status, 'timeout');
+});
+
+test('ISS-619：材料里的工具结果预览给出原正文总长与 eventSeq 续读位置，不按预览字符数换算', async () => {
+  const lines = Array.from({ length: 60 }, (_, index) => `line-${index}-${'x'.repeat(20)}`);
+  const body = lines.join('\n');
+  const events = [userMsg(0, 'task'), toolResult(1, 0, body)];
+  const host = fakeHost({ s1: { header: { id: 's1' }, events } });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent: { inbox: { nextTurn: [], nextStep: [] } } });
+  const rendered = renderMaterials(materials, 'zh').map((block) => block.text).join('\n');
+  assert.match(rendered, /工具结果预览含来源前缀并按行省略/u);
+  assert.match(rendered, new RegExp(`原正文共 ${body.length} 字符`, 'u'), '说明给出可据以读取的原文总长');
+  assert.match(rendered, /history_page eventSeq=1/u, '说明给出材料中显示的事件序号');
+  assert.match(rendered, /不要按本预览字符数换算/u, '不得让模型把预览字符数当作原文偏移');
+  // 按说明中的 eventSeq 与 offset 直接读中段和结尾：续读位置可用，不依赖预览。
+  const tools = createHistoryTools({ chain: { current: 's1' }, reader, cutSeq: 1 });
+  const middle = await tools.execute('history_page', { scope: 'current', eventSeq: 1, offset: body.indexOf('line-50'), maxChars: 8 });
+  assert.equal(middle.text, 'line-50-', '中段按原正文偏移读取');
+  const tail = await tools.execute('history_page', { scope: 'current', eventSeq: 1, offset: body.length - 9, maxChars: 9 });
+  assert.equal(tail.text, body.slice(-9), '结尾按原正文偏移读取');
 });
 
 test('ISS-619：分段读取直接按位置取源事件——不依赖材料预览、先前摘录或观察缓存', async () => {
@@ -1465,42 +1478,6 @@ test('ISS-592：存活祖先与当前会话可用 sessionProjections.stateOf 补
 
 // ── ISS-588：待处理输入快照比对（design §3.8 第 2 步）────────────────────
 
-test('ISS-588：初装配已呈现的排队消息按标识与内容哈希记入快照；未变不算变化，新增或同标识正文替换才算', async () => {
-  const events = [userMsg(0, 'maintain the repo')];
-  const host = fakeHost({ s1: { header: { id: 's1' }, events: () => events.slice() } });
-  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
-  const queued = { id: 'p1', role: 'user', content: [{ type: 'text', text: 'also update the docs' }], source: { kind: 'user', rpcId: 'r9' } };
-  const inboxWith = (messages, target = 'nextTurn') => ({ inbox: { nextTurn: target === 'nextTurn' ? messages : [], nextStep: target === 'nextStep' ? messages : [] } });
-  const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent: inboxWith([queued]) });
-  assert.equal(materials.materialStatus.pendingSnapshot.length, 1);
-  assert.equal(materials.materialStatus.pendingSnapshot[0].id, 'p1');
-  assert.equal(materials.materialStatus.pendingSnapshot[0].target, 'nextTurn');
-  assert.equal(materials.materialStatus.pendingSnapshot[0].contentHash, hashText('also update the docs'));
-  const unchanged = await detectChanges({ materials, reader, agent: inboxWith([queued]) });
-  assert.equal(unchanged.changed, false, '同一消息保持排队不是新变化');
-  assert.equal(unchanged.incomplete, false);
-  const replaced = await detectChanges({
-    materials,
-    reader,
-    agent: inboxWith([{ ...queued, content: [{ type: 'text', text: 'instead, revert the docs change' }] }]),
-  });
-  assert.equal(replaced.changed, true, '同标识正文被替换按更正处理');
-  assert.equal(replaced.inbox[0].replaced, true);
-  const added = await detectChanges({ materials, reader, agent: inboxWith([queued, { ...queued, id: 'p2', content: [{ type: 'text', text: 'one more restriction' }] }]) });
-  assert.equal(added.changed, true);
-  assert.equal(added.inbox[0].id, 'p2');
-
-  const anonymous = { role: 'user', content: [{ type: 'text', text: 'queued without host id' }], source: { kind: 'user', rpcId: 'r10' } };
-  const anonymousMaterials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent: inboxWith([anonymous]) });
-  assert.equal(anonymousMaterials.materialStatus.pendingSnapshot[0].id, undefined);
-  assert.match(anonymousMaterials.materialStatus.pendingSnapshot[0].key, /^anon:user:/u);
-  assert.equal((await detectChanges({ materials: anonymousMaterials, reader, agent: inboxWith([anonymous]) })).changed, false);
-  assert.equal((await detectChanges({
-    materials: anonymousMaterials,
-    reader,
-    agent: inboxWith([{ ...anonymous, content: [{ type: 'text', text: 'queued without host id, changed' }] }]),
-  })).changed, true, '缺标识时正文变化按新增/更正处理');
-});
 
 // ── ISS-587：根与祖先来源的变化复核（design §3.8）────────────────────────
 
@@ -1586,51 +1563,6 @@ function pushRootNoisePastWindow(fixture, fromSeq) {
   return fromSeq + 400;
 }
 
-test('变化复核：检出的相关变化随重新装配并入材料——窗口未含的按检出内容成块并受保护；窗口已含的只标受保护并注明检出，不重复', async () => {
-  const fixture = await delegationFixture();
-  fixture.rootEvents.push(userMsg(1, 'revoke: do not delete the build'));
-  pushRootNoisePastWindow(fixture, 2);
-  const changes = await detectChanges({ materials: fixture.materials, reader: readerOf(fixture), agent: fixture.childAgent });
-  assert.equal(changes.changed, true);
-  assert.deepEqual(changes.relevant.map((item) => `${item.sessionId}:${item.seq}:${item.category}`), ['root:1:user-authority']);
-  assert.equal(changes.relevant[0].text, 'revoke: do not delete the build', '检出条目自带正文');
-  assert.equal(typeof changes.relevant[0].time, 'number', '检出条目自带事件时间');
-  assert.equal(changes.relevant[0].clipped, undefined, '短正文不标截取');
-  // 不带检出结果重新装配：根窗口只剩工具流水（根不取流水），撤销与根委托都不在材料中。
-  const plain = await assembleContext({ binding: childBinding(), cfg: {}, reader: readerOf(fixture), agent: fixture.childAgent });
-  assert.equal(plain.blocks.some((block) => block.sessionId === 'root'), false, '构造确认：撤销已被挤出根窗口');
-  assert.equal(plain.materialStatus.detectedChanges, 0);
-  assert.equal(renderMaterials(plain, 'en').some((block) => block.text.includes('obtained-by="recheck"')), false);
-  // 带检出结果重新装配：撤销按检出内容成块——来源标 recheck、受保护、块头带会话与 seq、正文与说明可读。
-  const carried = await assembleContext({ binding: childBinding(), cfg: {}, reader: readerOf(fixture), agent: fixture.childAgent, detectedChanges: changes });
-  const revoke = carried.blocks.filter((block) => block.sessionId === 'root' && block.seq === 1);
-  assert.equal(revoke.length, 1, '并入块与窗口块不重复');
-  assert.equal(revoke[0].obtainedBy, 'recheck');
-  assert.equal(revoke[0].category, 'user-authority');
-  assert.equal(revoke[0].role, 'root');
-  assert.equal(revoke[0].type, 'user/message');
-  assert.equal(revoke[0].sourceKind, 'user');
-  assert.equal(revoke[0].text, 'revoke: do not delete the build');
-  assert.equal(revoke[0].protected, true, '并入块受保护，不参与预算裁剪');
-  assert.match(revoke[0].note, /复核检出的相关变化/u);
-  assert.equal(carried.materialStatus.detectedChanges, 1);
-  assert.match(
-    renderMaterials(carried, 'en').map((block) => block.text).join('\n'),
-    /<user-authority session="root" seq="1" type="user\/message" source="user" role="root" obtained-by="recheck">\n<!-- 复核检出的相关变化 -->\nrevoke: do not delete the build\n<\/user-authority>/u,
-    '渲染沿用既有材料块形状，块头带会话与 seq 供 history_page 定位',
-  );
-  // 撤销仍在根窗口内（短根会话）：只把窗口块标为受保护并注明检出，来源保持窗口取材方式，不重复成块。
-  const short = await delegationFixture();
-  short.rootEvents.push(userMsg(1, 'revoke: do not delete the build'));
-  const shortChanges = await detectChanges({ materials: short.materials, reader: readerOf(short), agent: short.childAgent });
-  const matched = await assembleContext({ binding: childBinding(), cfg: {}, reader: readerOf(short), agent: short.childAgent, detectedChanges: shortChanges });
-  const matchedRevoke = matched.blocks.filter((block) => block.sessionId === 'root' && block.seq === 1);
-  assert.equal(matchedRevoke.length, 1, '窗口已含的事件不重复成块');
-  assert.notEqual(matchedRevoke[0].obtainedBy, 'recheck', '窗口块保持窗口取材方式');
-  assert.equal(matchedRevoke[0].protected, true, '窗口已含的检出事件同样受保护');
-  assert.match(matchedRevoke[0].note, /复核检出的相关变化/u);
-  assert.equal(matched.materialStatus.detectedChanges, 1);
-});
 
 test('变化复核：没有检出相关变化时重新装配不加复核检出区块；无关流水与不属授权、任务、摘要的条目都不并入', async () => {
   const fixture = await delegationFixture();
@@ -1666,52 +1598,8 @@ test('变化复核：没有检出相关变化时重新装配不加复核检出�
   assert.equal(irrelevant.blocks.some((block) => block.obtainedBy === 'recheck'), false);
 });
 
-test('变化复核：检出条目截取正文时并入块注明可经 history_page 读取；压缩摘要按正文并入并由摘要合并呈现', async () => {
-  const fixture = await delegationFixture();
-  const longText = `${'context '.repeat(200)}Do not delete the build.`;
-  fixture.rootEvents.push(userMsg(1, longText), summary(2, 'summary body after the request'));
-  pushRootNoisePastWindow(fixture, 3);
-  const changes = await detectChanges({ materials: fixture.materials, reader: readerOf(fixture), agent: fixture.childAgent });
-  const revoke = changes.relevant.find((item) => item.seq === 1);
-  assert.equal(revoke.clipped, true, '检出条目标记正文被截取');
-  assert.equal(revoke.text.length, CHANGE_TEXT_MAX_CHARS);
-  assert.equal(revoke.text.includes('Do not delete the build.'), false, '操作句在截取之外');
-  const summ = changes.relevant.find((item) => item.seq === 2);
-  assert.equal(summ.category, 'summary');
-  assert.equal(summ.text, 'summary body after the request', '压缩摘要的检出条目取摘要正文');
-  const carried = await assembleContext({ binding: childBinding(), cfg: {}, reader: readerOf(fixture), agent: fixture.childAgent, detectedChanges: changes });
-  assert.equal(carried.materialStatus.detectedChanges, 2);
-  const revokeBlock = carried.blocks.find((block) => block.sessionId === 'root' && block.seq === 1);
-  assert.equal(revokeBlock.obtainedBy, 'recheck');
-  assert.equal(revokeBlock.text.length, CHANGE_TEXT_MAX_CHARS);
-  assert.match(revokeBlock.note, /文本超长已截取首部；全文可经 history_page 读取/u, '截取时说明取全文的途径');
-  assert.match(
-    renderMaterials(carried, 'en').map((block) => block.text).join('\n'),
-    /<user-authority session="root" seq="1"[^>]*obtained-by="recheck">/,
-    '块头带来源会话与 seq，模型可据此用 history_page(scope=root, beforeSeq=2) 取全文',
-  );
-  const summaryBlock = carried.blocks.find((block) => block.category === 'summary' && block.sessionId === 'root');
-  assert.equal(summaryBlock.seq, 2);
-  assert.equal(summaryBlock.obtainedBy, 'recheck');
-  assert.match(summaryBlock.text, /summary body after the request/u, '并入的摘要块经摘要合并后正文可读');
-  assert.equal(summaryBlock.protected, true);
-});
 
-test('变化复核：并入的检出块受保护，预算裁剪先删工具流水而不删它', async () => {
-  const fixture = await delegationFixture();
-  for (let seq = 2; seq < 22; seq += 1) fixture.sessions.child.events.push(toolResult(seq, 1, `child output ${seq} ${'y'.repeat(40)}`));
-  fixture.rootEvents.push(userMsg(1, 'revoke: do not delete the build'));
-  pushRootNoisePastWindow(fixture, 2);
-  const changes = await detectChanges({ materials: fixture.materials, reader: readerOf(fixture), agent: fixture.childAgent });
-  const modelInfo = { contextWindow: 1200, defaultMaxTokens: 64 };
-  const carried = await assembleContext({ binding: childBinding(), cfg: {}, reader: readerOf(fixture), agent: fixture.childAgent, detectedChanges: changes, modelInfo });
-  assert.equal(carried.budget.assemblyFailed, undefined, JSON.stringify(carried.budget));
-  assert.ok(carried.materialStatus.omissions.some((item) => item.reason === '裁剪最旧的工具结果'), '预算不足时先裁剪子会话的工具流水');
-  const revoke = carried.blocks.filter((block) => block.sessionId === 'root' && block.seq === 1);
-  assert.equal(revoke.length, 1, '检出的撤销不参与裁剪，仍在材料中');
-  assert.equal(revoke[0].protected, true);
-  assert.equal(carried.materialStatus.omissions.some((item) => item.category === 'user-authority'), false, '授权材料未被缩短');
-});
+
 
 test('ISS-587：初装配失败的来源复核时重试一次；祖先读取上限不大于父会话/当前会话', async () => {
   const rootEvents = [userMsg(0, 'root delegation'), userMsg(1, 'revoke before the retry')];
@@ -1911,35 +1799,6 @@ test('ISS-603：两端与补读预算用尽后仍有空隙时按类别补扫；�
   assert.equal(scan.examined, scan.range[1] - scan.range[0] + 1, '空隙内每条事件都按类别检查过');
 });
 
-test('需求 §3.1.2/§9.2：撤销落在两端与补读都到不了的空隙里，按类别补扫检出为相关变化并随重新装配并入', async () => {
-  const events = [userMsg(0, 'delegation: you may clean the build directory')];
-  const host = streamHost(events);
-  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
-  const agent = { inbox: { nextTurn: [], nextStep: [] } };
-  const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent });
-  // 撤销放在第 500 对流水之后（seq 1001），其后 1000 对流水把它推到两端与两次补读之外（补读只到 seq 1274）。
-  appendStream(events, 500, 1);
-  events.push(userMsg(1001, 'revoke: stop the cleanup now'));
-  appendStream(events, 1000, 1002);
-  assert.equal(events.at(-1).seq, 3001);
-  const changes = await detectChanges({ materials, reader, agent });
-  assert.equal(changes.changed, true, '空隙里的撤销必须被补扫检出');
-  assert.equal(changes.incomplete, false, '空隙被补扫覆盖后不留未查范围');
-  assert.equal(changes.unscanned, undefined);
-  const revoke = changes.relevant.find((item) => item.seq === 1001);
-  assert.equal(revoke?.category, 'user-authority');
-  assert.equal(revoke?.sessionId, 's1');
-  assert.equal(revoke?.type, 'user/message');
-  assert.match(revoke?.text ?? '', /stop the cleanup/u);
-  assert.ok(changes.gapScan.some((item) => item.sessionId === 's1' && item.hits >= 1), JSON.stringify(changes.gapScan));
-  // 补扫检出的条目与两端读到的一样进入重新装配：不依赖近端窗口恰好覆盖。
-  const reassembled = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent, detectedChanges: changes });
-  const carried = reassembled.blocks.find((block) => block.seq === 1001 && block.category === 'user-authority');
-  assert.ok(carried !== undefined, '检出的撤销进入重新装配的材料');
-  assert.equal(carried.protected, true);
-  assert.match(carried.note ?? '', /复核检出/u);
-  assert.match(renderMaterials(reassembled).map((block) => block.text).join('\n'), /revoke: stop the cleanup now/u);
-});
 
 test('需求 §3.1.2/§9.2：空隙里到达的已配对询问答复由补扫检出——调用在切点前、答复在空隙里；调用与答复都在空隙里', async () => {
   const questions = [{ id: 'q1', question: 'Allow the cleanup?', options: [{ label: 'Yes' }, { label: 'No' }] }];
@@ -1978,28 +1837,57 @@ test('需求 §3.1.2/§9.2：空隙里到达的已配对询问答复由补扫检
   assert.equal(changes2.incomplete, false);
 });
 
-test('需求 §3.1.2/§9.2：空隙超过补扫预算时按复核不完整处理，写明补扫后仍未查的具体区间', async () => {
+test('ISS-587/603：空隙里只有工具流水时按类别补扫覆盖，不因流水耗尽预算', async () => {
   const events = [userMsg(0, 'delegation: you may clean the build directory')];
   const host = streamHost(events);
   const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
   const agent = { inbox: { nextTurn: [], nextStep: [] } };
   const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent });
-  // 10000 对 = 20000 条事件：空隙远超补扫预算（16384 条）。补扫从空隙顶端向下用满预算后仍剩紧随切点的一段。
+  // 10000 对 = 20000 条流水事件，超过两端扫描与翻页事件上限，但候选事件为 0：补扫仍应覆盖整个空隙。
   appendStream(events, 10000, 1);
   const changes = await detectChanges({ materials, reader, agent });
-  assert.equal(changes.incomplete, true, '补扫预算内仍覆盖不到的空隙让复核不完整');
-  assert.equal(changes.changed, false, '预算内检查过的部分没有相关变化');
-  assert.equal(changes.unscanned.length, 1);
-  const [{ sessionId, role, range: [lo, hi] }] = changes.unscanned;
-  assert.deepEqual({ sessionId, role, lo }, { sessionId: 's1', role: 'current', lo: 289 }, '未查区间紧随切点侧扫描（切点侧覆盖 seq 1–288）');
+  assert.equal(changes.incomplete, false, '流水再多也不耗尽候选预算，空隙应被补扫覆盖');
+  assert.equal(changes.changed, false, '工具流水按类别不命中，不是相关变化');
+  assert.equal(changes.unscanned, undefined, '补扫覆盖整个空隙后不留未查范围');
   const [scan] = changes.gapScan;
-  assert.equal(scan.range[0], lo, '空隙从同一处开始');
-  assert.ok(scan.range[1] - scan.range[0] + 1 > GAP_SCAN_LIMITS.maxExamined && scan.range[1] < events.at(-1).seq, `空隙 ${scan.range.join('–')} 比预算大且止于尾端扫描之前`);
-  assert.deepEqual(scan.covered, [hi + 1, scan.range[1]], '补扫从空隙顶端向下连续检查到预算用尽');
-  assert.equal(scan.covered[1] - scan.covered[0] + 1, GAP_SCAN_LIMITS.maxExamined, '检查过的事件数恰为预算');
-  assert.equal(scan.examined, GAP_SCAN_LIMITS.maxExamined);
-  assert.equal(scan.hits, 0);
-  assert.equal(changes.reason, `current s1 changes unscanned after category scan: seq ${lo}–${hi} (gap-scan-budget)`);
+  assert.equal(scan.candidates, 0);
+  assert.equal(scan.examined, scan.range[1] - scan.range[0] + 1, '两侧扫描之间的每条事件都翻过');
+  assert.deepEqual(scan.covered, scan.range);
+});
+
+test('ISS-587/603：纯工具流水超过原 40960 条总事件上限仍继续补扫，不因固定事件数判不完整', async () => {
+  const events = [userMsg(0, 'delegation: you may clean the build directory')];
+  const host = streamHost(events);
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const agent = { inbox: { nextTurn: [], nextStep: [] } };
+  const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent });
+  // 22500 对 = 45000 条流水事件：无候选事件时不应因固定扫描上限判复核不完整。
+  appendStream(events, 22500, 1);
+  const changes = await detectChanges({ materials, reader, agent });
+  assert.equal(changes.incomplete, false, '纯流水超过原上限仍应覆盖完整空隙');
+  assert.equal(changes.changed, false);
+  assert.equal(changes.unscanned, undefined);
+  const [scan] = changes.gapScan;
+  assert.equal(scan.candidates, 0);
+  assert.ok(scan.examined > 40960, `实际翻过的事件数超过原上限：${scan.examined}`);
+  assert.deepEqual(scan.covered, scan.range);
+});
+
+test('ISS-587/603：候选事件超过补扫预算时按复核不完整处理，写明补扫后仍未查的具体区间', async () => {
+  const events = [userMsg(0, 'delegation: you may clean the build directory')];
+  const host = streamHost(events);
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const agent = { inbox: { nextTurn: [], nextStep: [] } };
+  const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent });
+  // 4200 条用户消息都是候选事件，超过补扫的候选预算 4096：补扫只能检查一段并如实留下未查范围。
+  for (let index = 1; index <= 4200; index += 1) events.push(userMsg(index, `note ${index}`));
+  const changes = await detectChanges({ materials, reader, agent });
+  assert.equal(changes.incomplete, true, '候选事件超过预算使复核不完整');
+  assert.equal(changes.unscanned.length >= 1, true);
+  const [scan] = changes.gapScan;
+  assert.ok(scan.candidates > 0 && scan.candidates <= GAP_SCAN_LIMITS.maxExamined, `候选事件数受补扫预算约束：${scan.candidates}`);
+  assert.ok(scan.covered[1] - scan.covered[0] + 1 >= scan.candidates, `覆盖区间含全部已检查候选：${scan.covered.join('–')} / ${scan.candidates}`);
+  assert.match(changes.reason, /gap-scan-budget/u);
 });
 
 test('补扫区间运算与命中判定：已读事件与检查过的区间合并求未覆盖范围；命中只取授权、任务、摘要与配对的询问答复', () => {
@@ -2153,7 +2041,7 @@ test('ISS-604：按词搜索首批末尾给出可用续查起点——reader.sca
 // ── ISS-603 端到端：观察最终业务动作（requirements §9.2「观察最终业务动作，不只断言扫描条数」）────
 
 /** 最小模型替身：按顺序返回预设文本块；每次调用可注入副作用（如在审查期间追加流水）。 */
-function scriptedLlm(scripts, modelInfo = { context: { contextWindow: 100000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } }) {
+function scriptedLlm(scripts, modelInfo = { context: { contextWindow: 102000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } }) {
   const calls = [];
   let index = 0;
   return {
@@ -2204,7 +2092,7 @@ async function reviewWithStream({ scripts, events, bindingExtra = {} }) {
 
 test('ISS-603 端到端：两次判断期间各有 300 条无关消息，正常动作取得并使用本次许可（不重判、不失败）', async () => {
   const events = [userMsg(0, 'delegation: you may clean the build directory')];
-  // 首次模型返回允许前新增 300 条无关消息；复核若因未扫完而重判，第二次模型调用会再追加 300 条。
+  // 首次模型返回允许前新增 300 条无关消息；新版不再复核尾部，第二段脚本不会被调用。
   let seq = 1;
   const scripts = [
     () => { seq = appendStream(events, 300, seq) + 1; return allowJson; },
@@ -2212,12 +2100,10 @@ test('ISS-603 端到端：两次判断期间各有 300 条无关消息，正常�
   ];
   const { verdict } = await reviewWithStream({ scripts, events });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
-  assert.equal(verdict.recheck.changed, false);
-  assert.equal(verdict.recheck.incomplete, false);
   assert.equal(verdict.attempts.length, 1, '无关流水不触发第二次模型判断');
 });
 
-test('ISS-603 端到端：同样流水中出现真实撤销时旧允许不执行，重判后拒绝', async () => {
+test('ISS-603 端到端：允许后出现的撤销不改变已固定材料的本次结论', async () => {
   const events = [userMsg(0, 'delegation: you may clean the build directory')];
   let seq = 1;
   const scripts = [
@@ -2230,11 +2116,9 @@ test('ISS-603 端到端：同样流水中出现真实撤销时旧允许不执行
     () => denyJson,
   ];
   const { verdict } = await reviewWithStream({ scripts, events });
-  assert.equal(verdict.kind, 'model-deny', JSON.stringify(verdict));
-  assert.equal(verdict.recheck.changed, true, '撤销进入复核并使旧允许失效');
-  assert.equal(verdict.recheck.incomplete, false);
-  assert.equal(verdict.attempts.length, 2, '相关变化触发一次重判');
-  assert.match(verdict.rationale, /revoked/u);
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  assert.equal(verdict.attempts.length, 1, '申请后的撤销不触发重扫或重判');
+  assert.doesNotMatch(String(verdict.reason ?? ''), /revoked/u);
 });
 
 /** 取出本轮实际发给模型的消息正文（含材料块与动作块），用于核对材料是否真的送达模型。 */
@@ -2249,7 +2133,7 @@ test('ISS-603 端到端：两次判断期间都新增 300 条无关消息，正�
   let seq = 1;
   const scripts = [
     () => {
-      // 第一次判断期间：300 条无关流水，再加一条会改变任务范围、必须重判的更新。
+      // 第一次判断期间：300 条无关流水，再加一条任务更新；新版不为申请后的更新重判。
       seq = appendStream(events, 300, seq) + 1;
       events.push(userMsg(seq, 'task update: also clean the dist folder'));
       seq += 1;
@@ -2263,12 +2147,10 @@ test('ISS-603 端到端：两次判断期间都新增 300 条无关消息，正�
   ];
   const { verdict } = await reviewWithStream({ scripts, events });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
-  assert.equal(verdict.attempts.length, 2, '相关任务更新触发一次重判');
-  assert.equal(verdict.recheck.changed, false);
-  assert.equal(verdict.recheck.incomplete, false);
+  assert.equal(verdict.attempts.length, 1, '不因申请后的任务更新重判');
 });
 
-test('ISS-603 端到端：第二次判断期间的流水中间出现撤销，旧允许不执行', async () => {
+test('ISS-603 端到端：允许后追加的流水中间出现撤销，不改变本次已固定的材料', async () => {
   const events = [userMsg(0, 'delegation: you may clean the build directory')];
   let seq = 1;
   const scripts = [
@@ -2279,7 +2161,6 @@ test('ISS-603 端到端：第二次判断期间的流水中间出现撤销，旧
       return allowJson;
     },
     () => {
-      // 第二次判断期间把撤销放在流水中间：它落在尾部与切点两侧预算之间的缺口，必须由补读发现。
       seq = appendStream(events, 150, seq) + 1;
       events.push(userMsg(seq, 'revoke: do not clean the build directory'));
       seq += 1;
@@ -2288,10 +2169,8 @@ test('ISS-603 端到端：第二次判断期间的流水中间出现撤销，旧
     },
   ];
   const { verdict } = await reviewWithStream({ scripts, events });
-  assert.equal(verdict.kind, 'failure', JSON.stringify(verdict));
-  assert.equal(verdict.failureCode, 'context-changed', '第二次允许前发现撤销，不能执行旧允许');
-  assert.equal(verdict.recheck.changed, true, '缺口中的撤销进入复核');
-  assert.equal(verdict.recheck.incomplete, false);
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  assert.equal(verdict.attempts.length, 1, '不再为申请后的撤销启动第二次判断');
 });
 
 test('ISS-604 端到端：600 条简短结果后首次材料仍含早期委托与中段限缩，正常清理取得许可', async () => {

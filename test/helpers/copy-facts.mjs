@@ -367,32 +367,28 @@ export const COPY_FACTS = {
     r('插件不改YAML', S(/不/u, /解析/u, /不改写|改写/u, /YAML/u), S(/never|not/iu, /parses/iu, /rewrites/iu, /YAML/iu)),
   ],
   'view.retention': [
-    r('记录随会话', S(/记录/u, /会话/u, /跟随|跟着|属于/u), S(/record/iu, /session/iu, /follow|belong|stay with/iu)),
-    r('回读窗口及默认', T(/回读|窗口/u, /默认/u, /200/u), T(/window/iu, /default/u, /200/u)),
-    r('配置键', T(/ui\.trace\.maxRecords/u), T(/ui\.trace\.maxRecords/u)),
+    r('列表只显示最近记录', S(/列表/u, /最近/u, /记录/u), T(/list/iu, /recent/iu, /records?/iu)),
     r(
-      '超文件上限删最旧',
-      // 键名含英文句点，sents 按句点拆分后永与谓语分句分离；键名用全文 T 绑定。
-      AND(T(/文件/u, /上限|超过/u, /删除|删/u, /最旧|最久/u), T(/ui\.trace\.diskKeepSessions/u)),
-      AND(T(/files?/iu, /cap|beyond/iu, /delet|go first|dropped/iu, /oldest/iu), T(/ui\.trace\.diskKeepSessions/u)),
+      '改显示不删文件',
+      S(/显示数量|详情长度|列表大小/u, /不.{0,4}删除/u, /文件/u),
+      T(/(?:list|display)[^.;]{0,30}(?:size|length)/iu, /not/iu, /delet/iu, /files?/iu),
     ),
     r(
-      '总量上限按最旧清扫',
-      T(/总占用|总量/u, /diskMaxBytes/u, /清扫|删除/u, /\b0\b/u, /关闭/u),
-      T(/total/iu, /diskMaxBytes/iu, /prun|delet/iu, /\b0\b/u, /disabl/iu),
+      '清理只删最久未写',
+      S(/清理|清扫/u, /已结束会话/u, /最久没有写入|最久未写入/u, /删除/u),
+      T(/cleanup|prun/iu, /finished sessions?/iu, /least recently written/iu, /removed|deleted/iu),
     ),
-    r('清扫前备份', S(/清扫|删除/u, /前/u, /备份/u), AND(T(/cleanup|prun|delet/iu, /before/iu, /back/iu), /before[^.;]{0,20}(?:cleanup|prun|delet)/iu)),
-    r('减少采集不删', S(/减少|调低|降低/u, /采集|capture|collect/u, /不|不会|并不/u, /删除|删|delet/u), S(/reduc|turning.{0,12}down|lower|cut/iu, /capture|collect/iu, /not|never|no/u, /delet|remove/iu)),
+    r('备份保留记录', S(/备份/u, /记录/u), T(/\bback\b/iu, /records?/iu)),
   ],
 };
 // 每个不同事实只列一个主类；行为/状态与精确记号的测试职责分开。
 export const FACT_KINDS = {
-  positive: '跟随宿主|原因后实际模型|真实生效层|跟随当前执行模型|斜杠旧键需确认|确认前兼容读取原值|未知按设置|检查服务后重试|标准档与卸载清理|记录随会话|超文件上限删最旧|总量上限按最旧清扫|清扫前备份|显式标志按所填值处理|普通表达式忽略大小写|自动审查保留时限|默认落层跟随执行助手'.split('|'),
-  negative: '默认模型不可用|规则模型不可用|会话配置不可用|未选模型不保存|模型拒绝非最终结果|超时无结论|故障不是安全判定|目录不可读|服务缺失|读取失败|信息不可用|配置在场但当前表缺失|插件不改YAML|减少采集不删'.split('|'),
+  positive: '跟随宿主|原因后实际模型|真实生效层|跟随当前执行模型|斜杠旧键需确认|确认前兼容读取原值|未知按设置|检查服务后重试|标准档与卸载清理|列表只显示最近记录|清理只删最久未写|备份保留记录|显式标志按所填值处理|普通表达式忽略大小写|自动审查保留时限|默认落层跟随执行助手'.split('|'),
+  negative: '默认模型不可用|规则模型不可用|会话配置不可用|未选模型不保存|模型拒绝非最终结果|超时无结论|故障不是安全判定|目录不可读|服务缺失|读取失败|信息不可用|配置在场但当前表缺失|插件不改YAML|改显示不删文件'.split('|'),
   condition: '重新启用或重启可能恢复|零立即超时|空清单已知不接管|排队计耗随开关|默认未设置|会话未选且默认未设|全局未设且仅此层跟随|仅本会话选择|分叉会话同样转人工|匹配后直接拒绝不转人工|参数文字与说明文字都可能命中|委派会话不转人工|留空只关闭自定义规则|直接拒绝不转人工|转人工立即拒绝|重试不重置时限|零不显示抢答卡片|零不等待人工答复'.split('|'),
   direction: '审查独立调用'.split('|'),
-  quantity: '毫秒单位|每行正则|每条件唯一|回读窗口及默认'.split('|'),
-  format: '配置键'.split('|'),
+  quantity: '毫秒单位|每行正则|每条件唯一'.split('|'),
+  format: [],
   object: 'token 文本计量单位|本会话审查模型|可能原因框架|停用兼容自定义排查'.split('|'),
 };
 

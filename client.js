@@ -183,6 +183,8 @@ window.__ModuleLoader__.load({
 			"help.tools": "填写名单后，只有名单内的升权申请由插件处理，其余申请沿用 DSH 的审批方式。",
 			"help.denyPatterns": "规则匹配参数中的文字，说明文字也可能命中。普通表达式忽略大小写；显式标志按所填值处理。留空只关闭自定义规则。",
 			"composer.label": "审查模型",
+			"composer.migrationPending": "新版本改变了插件设置，需要到插件设置检查并接受。",
+			"composer.openSettings": "打开插件设置",
 			"composer.followGlobal": "跟随全局（清除本会话选择）",
 			"composer.followGlobalShort": "跟随全局",
 			"composer.title": "本会话的审查模型；独立于执行助手调用，点开可只给这个会话指定",
@@ -333,16 +335,16 @@ window.__ModuleLoader__.load({
 			"dock.stop.reject": "要阻止这次操作，请在审批结束前选择「拒绝」。",
 			"dock.stop.host": "要取消原申请，请使用 DSH 的取消操作并确认结果。发送消息不会取消申请。",
 			"view.review": "审查记录",
-			"view.needSession": "请先打开一个会话",
+			"view.needSession": "请先打开一个会话。",
 			"view.empty": "当前没有可显示的审查记录。",
-			"view.loading": "读取中…",
+			"view.loading": "正在读取…",
 			"view.loadFailed": "读取审查记录失败",
 			// 列表刷新失败但已有上次成功内容：旧结果保留且必须明确标旧（requirements §7.3:788），
 			// 与详情侧的 view.staleDetail 同口径；失败原因由 view.loadFailed 同行保留。
 			"view.staleList": "未能刷新。当前显示的是上次读取的内容。",
 			"view.readFailedEmpty": "未能读取审查记录。",
 			"view.detailLoadFailed": "未能读取这条记录的详情。",
-			"view.detailMissing": "未找到该记录：可能已随轮转清理，或不在当前回读窗口内",
+			"view.detailMissing": "未找到这条记录。",
 			"view.partial": "只读到了部分内容。",
 			// 读取完整度三态（ISS-562；requirements §6.4 总表第 402／406 行、§6.4.5 第 592 行）：
 			// partial 另标只读到部分内容，有损坏行或末行不全时按原句说明；unreadable 不显示损坏行数。
@@ -360,62 +362,70 @@ window.__ModuleLoader__.load({
 			"view.count": "共 {n} 条",
 			"view.count.one": "共 {n} 条",
 			"view.refresh": "刷新",
-			"view.disabled": "审查记录视图已关闭（ui.trace.ownView = false）",
-			"view.unpersistedBanner": "部分记录未持久化，插件重启后会丢失",
-			"view.recordUnpersisted": "该条记录或其中一部分未持久化，插件重启后对应内容会丢失",
-			"view.unpersistedTag": "未持久化",
+			"view.disabled": "此会话的审查记录视图已关闭。",
+			"view.unpersistedBanner": "部分记录尚未写入磁盘。插件停止后，这些内容可能丢失。",
+			"view.recordUnpersisted": "这条记录含尚未写入磁盘的内容。",
+			"view.unpersistedTag": "未保存到磁盘",
 			"view.legacyRow": "旧版本记录",
-			"view.retention": "记录跟随产生它的会话。界面每次回读最近一个窗口（默认 200 条，随 ui.trace.maxRecords 可配置）；单字段详情长度按 ui.trace.maxBytes（默认 8192 字节）在读取时裁剪，0 表示不裁剪；已结束会话文件数超过 ui.trace.diskKeepSessions 或总占用超过 ui.trace.diskMaxBytes 时，只删除最久未写入的已结束会话；0 表示关闭该维度自动清扫，不删除已有记录。减少采集不删除已有记录；需长期留存请在清扫前备份。",
+			"view.retention": "列表只显示最近的记录。改变显示数量或详情长度不会删除文件。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。",
 			"list.outcome": "最终审批：{v}",
 			"list.decision": "模型结论：{v}",
 			"view.noOutcome": "本次未记录最终审批结果。",
 			"view.reasonDefaulted": "审查器未提供理由",
-			"decision.allow": "放行（allow）",
-			"decision.allowed-once": "放行（allowed-once）",
-			"decision.deny": "拒绝（deny）",
-			"decision.rejected": "拒绝（rejected）",
-			"decision.timed-out": "超时（timed-out）",
-			"decision.error": "失败（error）",
-			"decision.cancelled": "取消（cancelled）",
-			"decision.unavailable": "不可用（unavailable）",
+			"decision.allow": "允许",
+			"decision.allowed-once": "允许一次",
+			"decision.deny": "拒绝",
+			"decision.rejected": "已拒绝",
+			"decision.timed-out": "已超时",
+			"decision.error": "失败",
+			"decision.cancelled": "已取消",
+			"decision.unavailable": "不可用",
+			"recommendation.allow": "建议允许",
+			"recommendation.allowed-once": "允许一次",
+			"recommendation.deny": "建议拒绝",
+			"recommendation.rejected": "已拒绝",
+			"recommendation.timed-out": "已超时",
+			"recommendation.error": "失败",
+			"recommendation.cancelled": "已取消",
+			"recommendation.unavailable": "不可用",
 			// 耗时对照原文（requirements §6.4.5 第 576 行）：实测与差值估算分开标注；
 			// 不能关联、负差或未知时只列已知项并明说执行时长无法确认，不用 0 补齐。
 			"time.total": "工具总计：{duration}",
 			"time.approvalOnly": "审批耗时：{duration}",
 			"time.execEstimated": "业务工具执行（估算）：{duration}",
 			"time.execUnknown": "无法确认业务工具的执行时长。",
-			"time.queue": "排队 {n}",
-			"time.review": "审查 {n}",
-			"time.human": "人工 {n}",
+			"time.queue": "排队：{n}",
+			"time.review": "模型审查：{n}",
+			"time.human": "等待人工：{n}",
 			"detail.outcome": "最终审批结果",
 			"detail.decision": "模型结论",
 			"detail.decisionSource": "决定方式",
-			"detail.stage": "环节",
-			"detail.actualModel": "实际模型",
-			"detail.requestedModel": "请求路由",
+			"detail.stage": "当前阶段",
+			"detail.actualModel": "实际调用的模型",
+			"detail.requestedModel": "请求的模型",
 			"detail.effort": "推理强度",
 			"detail.routeLayer": "模型选择来源",
 			"detail.fallbackReason": "回退原因",
 			"detail.attempts": "尝试次数",
-			"detail.usage": "用量",
+			"detail.usage": "实际用量",
 			"detail.estimatedInput": "估算输入",
-			"detail.providerWaitMs": "供应商等待",
-			"detail.risk": "风险",
-			"detail.riskSource": "风险来源",
-			"detail.authorization": "授权",
-			"detail.authorizationSource": "授权来源",
-			"detail.rationale": "理由",
+			"detail.providerWaitMs": "等待供应商",
+			"detail.risk": "风险等级",
+			"detail.riskSource": "风险等级来源",
+			"detail.authorization": "授权程度",
+			"detail.authorizationSource": "授权判断来源",
+			"detail.rationale": "判断理由",
 			"detail.rationaleSource": "理由来源",
 			"detail.investigation": "调查摘要",
 			"detail.finishReason": "停止原因",
-			"detail.failureCategory": "失败类别",
-			"detail.failureStage": "失败环节",
+			"detail.failureCategory": "未能完成的原因",
+			"detail.failureStage": "发生问题的阶段",
 			"detail.degraded": "缺失或异常情况",
 			"detail.preset": "接管预设",
-			"detail.origin": "归属",
-			"detail.escalation": "升权目标",
-			"detail.capture": "采集档",
-			"detail.persisted": "持久化",
+			"detail.origin": "会话类型",
+			"detail.escalation": "申请的权限",
+			"detail.capture": "记录内容",
+			"detail.persisted": "是否已存盘",
 			"detail.writeError": "写入失败原因",
 			"detail.recordedAt": "记录时间",
 			"detail.schemaVersion": "记录格式版本",
@@ -426,49 +436,50 @@ window.__ModuleLoader__.load({
 			"detail.callId": "调用标识",
 			"detail.reviewId": "记录标识",
 			"detail.prompt": "提示词",
-			"detail.input": "输入",
+			"detail.input": "模型输入",
 			"detail.reasoning": "模型返回的推理文本",
-			"detail.output": "输出",
+			"detail.output": "模型输出",
 			// 调查摘要（design §8.4；ISS-549）：逐工具的状态、错误码、截断、未查完、跳过类别与范围。
-			"invest.calls": "调查 {n} 次",
-			"invest.failures": "失败 {n} 次",
+			"invest.calls": "调查次数：{n}",
+			"invest.failures": "失败次数：{n}",
 			"invest.code": "错误码",
-			"invest.truncated": "结果已截断",
-			"invest.incomplete": "未查完",
-			"invest.hasMore": "更早内容未读",
-			"invest.skipped": "跳过",
-			"invest.skip.filesSkippedLarge": "过大文件",
+			"invest.truncated": "返回内容已截短",
+			"invest.incomplete": "没有查完",
+			"invest.hasMore": "还有更早的内容未读",
+			"invest.skipped": "跳过的项目",
+			"invest.skip.filesSkippedLarge": "文件过大",
 			"invest.skip.filesBinary": "二进制或非文本文件",
-			"invest.skip.filesUnreadable": "不可读文件",
-			"invest.skip.symlinkDirsSkipped": "符号链接目录",
-			"invest.skip.depthCuts": "超出深度上限的目录",
-			"invest.skip.dirErrors": "列不出的目录",
-			"invest.range": "范围",
-			"invest.range.scope": "会话",
+			"invest.skip.filesUnreadable": "文件不可读",
+			"invest.skip.symlinkDirsSkipped": "未跟随的链接目录",
+			"invest.skip.depthCuts": "超出搜索深度的目录",
+			"invest.skip.dirErrors": "无法列举的目录",
+			"invest.range": "已查范围",
+			"invest.range.scope": "会话范围",
 			"invest.scope.current": "当前会话",
 			"invest.scope.parent": "父会话",
 			"invest.scope.root": "根会话",
-			"invest.range.offset": "起始偏移",
-			"invest.range.bytes": "读到字节",
-			"invest.range.size": "总大小",
-			"invest.range.nextOffset": "续读偏移",
-			"invest.range.total": "总数",
-			"invest.range.returned": "已返回",
-			"invest.range.scanned": "已扫描事件",
-			"invest.range.files": "尝试读取文件",
-			"invest.range.entriesSeen": "已遍历项",
-			"invest.range.seqRange": "事件序号",
-			"invest.range.cutSeq": "审批切点",
-			"invest.status.ok": "完成",
-			"invest.status.empty": "无结果",
-			"invest.status.error": "出错",
+			"invest.range.offset": "起始字节位置",
+			"invest.range.bytes": "读取字节数",
+			"invest.range.size": "总大小（字节）",
+			"invest.range.nextOffset": "下次读取的字节位置",
+			"invest.range.total": "目录项总数",
+			"invest.range.matchesFound": "已找到的匹配项数",
+			"invest.range.returned": "已返回项数",
+			"invest.range.scanned": "已扫描事件数",
+			"invest.range.files": "尝试读取的文件数",
+			"invest.range.entriesSeen": "已遍历项数",
+			"invest.range.seqRange": "本页事件序号范围",
+			"invest.range.cutSeq": "本次可读取的最大事件序号",
+			"invest.status.ok": "调用成功",
+			"invest.status.empty": "没有匹配项",
+			"invest.status.error": "调用出错",
 			"invest.status.cancelled": "已取消",
-			"invest.status.timeout": "超时",
+			"invest.status.timeout": "已超时",
 			"invest.status.unavailable": "不可用",
-			"absent.noContext": "未取上下文",
-			"absent.noProbes": "未调用取证工具",
+			"absent.noContext": "未读取会话上下文。",
+			"absent.noProbes": "本次没有调用调查工具。",
 			"absent.modelNotProvided": "模型未提供",
-			"absent.notFullCapture": "未开启全文采集",
+			"absent.notFullCapture": "本次未开启全文采集。",
 			// 缺段与字段状态原文（requirements §6.4.5 第 564 行）：确认未记与读取不到分开；
 			// 省略号表示字段只显示了一部分，不是生成截断。
 			"absent.unknown": "本次未记录此项。",
@@ -484,30 +495,30 @@ window.__ModuleLoader__.load({
 			"layer.unavailable": "无可用审查模型（unavailable）",
 			// 评分/理由/授权的取值来源注记（design §8.4）：模型实报、未提供、非法值与
 			// 插件补写可区分；补写值不冒充模型实际报告。
-			"score.note.model": "模型实报",
-			"score.note.pluginDefault": "插件按规则补写（非模型报告）",
-			"score.note.missing": "未报告（插件按规则补写）",
-			"score.note.invalid": "值非法（插件按规则补写）",
+			"score.note.model": "模型提供",
+			"score.note.pluginDefault": "模型未提供；旧版插件补写",
+			"score.note.missing": "模型未提供",
+			"score.note.invalid": "模型给出的值无效",
 			"score.value": "{v}（{note}）",
-			"usage.inputTokens": "输入 {n}",
-			"usage.outputTokens": "输出 {n}",
-			"usage.totalTokens": "合计 {n}",
-			"usage.cacheReadTokens": "缓存读取 {n}",
-			"usage.cacheWriteTokens": "缓存写入 {n}",
-			"usage.reasoningTokens": "推理 {n}",
-			"source.model": "模型（model）",
-			"source.failure": "失败（failure）",
-			"source.unknown": "未知（unknown）",
-			"finishReason.stop": "正常结束（stop）",
-			"finishReason.tool-calls": "工具调用（tool-calls）",
-			"finishReason.length": "达到生成上限（length）",
-			"finishReason.max-tokens": "达到输出上限（max-tokens）",
-			"finishReason.error": "流错误（error）",
-			"finishReason.aborted": "流中止（aborted）",
-			"finishReason.unknown": "未记录（unknown）",
-			"capture.off": "不采详情（off）",
-			"capture.summary": "摘要（summary）",
-			"capture.full": "全文（full）",
+			"usage.inputTokens": "输入：{n} token",
+			"usage.outputTokens": "输出：{n} token",
+			"usage.totalTokens": "合计：{n} token",
+			"usage.cacheReadTokens": "缓存读取：{n} token",
+			"usage.cacheWriteTokens": "缓存写入：{n} token",
+			"usage.reasoningTokens": "推理：{n} token",
+			"source.model": "审查模型",
+			"source.failure": "审批故障",
+			"source.unknown": "未知",
+			"finishReason.stop": "已正常结束",
+			"finishReason.tool-calls": "模型请求调用工具",
+			"finishReason.length": "达到生成上限",
+			"finishReason.max-tokens": "达到生成上限",
+			"finishReason.error": "模型响应出错",
+			"finishReason.aborted": "模型响应已中止",
+			"finishReason.unknown": "未记录停止原因",
+			"capture.off": "不采详情",
+			"capture.summary": "摘要",
+			"capture.full": "全文",
 			"degraded.command": "无法辨认本次操作（command）",
 			"degraded.cwd": "工作目录缺失（cwd）",
 			"degraded.session-cwd": "会话目录缺失（session-cwd）",
@@ -619,28 +630,37 @@ window.__ModuleLoader__.load({
 			"cardcause.other": "其他通道故障（{v}）",
 			"cardcause.timeout": "审查超时（review timeout）",
 			"enum.unknown": "{v}（含义未知）",
-			"source.rule": "规则（rule）",
-			"source.hard": "硬性拦截（hard）",
-			"source.llm": "审查（llm）",
-			"source.human": "人工（human）",
-			"source.timeout": "超时（timeout）",
-			"source.gateway": "人工通道关闭（gateway）",
-			"source.signal": "取消（signal）",
-			"source.error": "异常（error）",
+			"level.risk.low": "低",
+			"level.risk.medium": "中",
+			"level.risk.high": "高",
+			"level.risk.critical": "严重",
+			"level.risk.unknown": "未知",
+			"level.auth.unknown": "未知",
+			"level.auth.low": "低",
+			"level.auth.medium": "中",
+			"level.auth.high": "高",
+			"source.rule": "专项规则／自定义规则",
+			"source.hard": "专项规则",
+			"source.llm": "审查模型",
+			"source.human": "人工作答",
+			"source.timeout": "超时",
+			"source.gateway": "人工通道已关闭",
+			"source.signal": "原请求已取消",
+			"source.error": "审批故障",
 			"stage.assembly": "装配（assembly）",
 			"stage.queue": "排队（queue）",
 			"stage.review": "审查（review）",
 			"stage.human": "人工（human）",
-			"stage.intake": "接收（intake）",
-			"stage.passthrough": "不接管（passthrough）",
-			"stage.screened": "筛选（screened）",
-			"stage.queued": "排队（queued）",
-			"stage.assembling": "装配（assembling）",
-			"stage.reviewing": "审查（reviewing）",
-			"stage.rechecking": "复核（rechecking）",
-			"stage.waiting-human": "等待人工（waiting-human）",
-			"stage.settled": "已结算（settled）",
-			"stage.error": "错误（error）",
+			"stage.intake": "收到申请",
+			"stage.passthrough": "由 DSH 处理",
+			"stage.screened": "检查接管条件和规则",
+			"stage.queued": "排队",
+			"stage.assembling": "准备材料",
+			"stage.reviewing": "模型审查",
+			"stage.rechecking": "核对变化",
+			"stage.waiting-human": "等待人工作答",
+			"stage.settled": "审批结束",
+			"stage.error": "发生错误",
 			"failureCategory.queue-timeout": "排队超时（queue-timeout）",
 			"failureCategory.queue-full": "队列已满（queue-full）",
 			"failureCategory.review-budget": "审查预算耗尽（review-budget）",
@@ -654,14 +674,14 @@ window.__ModuleLoader__.load({
 			"failureCategory.invalid-verdict": "无效判定（invalid-verdict）",
 			"failureCategory.internal-error": "内部错误（internal-error）",
 			"failureCategory.unknown": "未知（unknown）",
-			"origin.main": "主会话（main）",
-			"origin.fork": "分叉会话（fork）",
-			"origin.subagent": "子代理（subagent）",
-			"origin.ambiguous": "归属不明（ambiguous）",
-			"legacy.row": "【自动审批】{tool} · {decision} · 耗时 {duration}",
-			"legacy.outcome.allowed-once": "放行",
-			"legacy.outcome.rejected": "拒绝",
-			"legacy.outcome.cancelled": "取消",
+			"origin.main": "主会话",
+			"origin.fork": "分叉会话",
+			"origin.subagent": "委派子代理",
+			"origin.ambiguous": "无法确认会话类型",
+			"legacy.row": "自动审批 · {tool} · {outcome} · {duration}",
+			"legacy.outcome.allowed-once": "允许一次",
+			"legacy.outcome.rejected": "已拒绝",
+			"legacy.outcome.cancelled": "已取消",
 			"legacy.outcome.unavailable": "不可用",
 			"field.trigger.unknown": "无法识别权限预设时",
 			"field.trigger.auditEverySkip": "逐条记录因预设不匹配而跳过的申请",
@@ -773,6 +793,9 @@ window.__ModuleLoader__.load({
 			// 四类风险双分支（design B 风险表）：当前生效句与「本次保存将开启或扩大」句各自按适用
 			// 事实出现，共同风险句两分支同时适用时不重复。
 			"risk.takeover.current": "命令接管当前开启。",
+			"risk.takeover.migrationPending": "升级设置尚未接受，申请仍由 DSH 审批。",
+			"risk.takeover.configRuleOnly": "拒绝规则清单无效，当前只按上一份有效规则和内置危险规则拦截，其余申请由 DSH 审批。",
+			"risk.takeover.configBlocked": "拒绝规则清单无效，当前只保留内置危险规则，其余申请由 DSH 审批。",
 			"risk.takeover.expanded": "本次保存将开启或扩大命令接管范围。",
 			"risk.takeover.risk": "接管范围越大，由插件自动审查的命令越多。",
 			"risk.capture.current": "全文采集当前开启。",
@@ -795,7 +818,15 @@ window.__ModuleLoader__.load({
 			"migration.title": "升级后的资料和用量设置",
 			"migration.prompt": "请核对下面的变化，再决定是否让新版处理审批。确认前，新版不会发送审查资料，申请由 DSH 的审批流程处理。",
 			"migration.pending": "需要接受",
-			"migration.accepted": "已接受以上变化。",
+			"migration.sessionMaterialChange": "自动审查以 DSH 收到申请时的任务资料和已生效的授权为依据。后来发送的消息不会改变这次申请；DSH 处理消息后，其中的限制适用于之后提出的相关申请。",
+			"migration.localInvestigationChange": "审查仍可按需核对当前文件和进程状态。只有能确认某个进程属于本任务、且启动参数会影响判断时，才读取该进程的启动参数。",
+			"migration.notNow": "暂不接受",
+			"migration.notNowHint": "可以继续使用旧版本。",
+			"migration.loading": "正在读取安装状态…",
+			"migration.invalidAcceptance": "此值无效，未采用。",
+			"migration.invalidAcceptanceHint": "未能确认原设置。请先核对配置。",
+			"migration.configHealthRuleOnly": "拒绝规则清单有误，插件当前只按上一份有效规则和内置危险规则拦截。请恢复有效配置后重新核对。",
+			"migration.configHealthBlocked": "拒绝规则清单有误，插件已停止完整接管，只保留内置危险规则拦截。请恢复有效配置后重新核对。",
 			"migration.dataSendingVersion": "变更版本：{v}",
 			"migration.versionUnknown": "未记录",
 			"migration.acceptedVia": "接受来源：{v}",
@@ -820,15 +851,20 @@ window.__ModuleLoader__.load({
 			"migration.effect.tool-results-readable": "审查可使用工具结果正文。",
 			"migration.effect.extra-directories-removed": "读取范围由 DSH 授予的权限决定。",
 			"migration.effect.usage-limit-removed": "原先的 {field} 用量上限不再适用。",
+			"migration.effect.capture-limit-removed": "旧的会话资料上限不再生效。审查可能把原来因超过上限而未发送的相关内容发给模型。",
+			"migration.effect.data-limit-removed": "原调查上限不再生效。审查可在总时限和 DSH 权限内继续查找，送给模型的相关资料可能增多。",
+			"migration.effect.tool-round-limit-removed": "审查不再按旧设置限制调查轮数。在总时限内，调查轮数和模型用量可能增加。",
+			"migration.effect.tool-deadline-removed": "每项调查不再单独按旧设置计时；它可以使用本次审查剩余的时间。",
+			"migration.effect.authorization-cross-turn": "持续授权可以跨轮沿用；只限本次的授权，以及收到申请时已生效的限制或撤销，仍按原范围处理。",
+			"migration.effect.record-limit-removed": "旧的记录行数上限不再生效。如果没有设置新的保留上限，记录会继续增长。",
 			"migration.accept": "接受以上变化",
 			"migration.accepting": "正在保存选择…",
-			"migration.noDecision": "没有记录该项决定。",
 			"migration.acceptFailed": "未能保存选择。请重新读取升级状态。",
-			"migration.installIncomplete": "安装未完成",
-			"migration.installFailed": "安装失败",
-			"migration.installUnknown": "安装状态未知",
+			"migration.installIncomplete": "安装尚未完成。",
+			"migration.installFailed": "插件未能加载。",
+			"migration.installUnknown": "无法确认安装状态。",
 			"migration.fileServiceUnavailable": "DSH 暂时不能为审查读取本地文件。请联系管理员检查文件服务。",
-			"migration.unavailable": "迁移状态不可用",
+			"migration.unavailable": "未能读取升级设置。",
 			"migration.reason": "原因：{v}",
 			"card.clearStagedNote": "保存后取消此处的单独设置。",
 			"value.off": "关闭",
@@ -932,6 +968,8 @@ window.__ModuleLoader__.load({
 			"help.tools": "With a list, the plugin handles only escalation requests from those tools. DSH handles the rest.",
 			"help.denyPatterns": "Rules match text in the arguments, including explanatory text. Plain expressions ignore case; explicit flags apply as entered. An empty list disables only custom rules.",
 			"composer.label": "Review model",
+			"composer.migrationPending": "This version changed the plugin settings. Review and accept them in the plugin settings.",
+			"composer.openSettings": "Open plugin settings",
 			"composer.followGlobal": "Follow global (clear this session)",
 			"composer.followGlobalShort": "Follow global",
 			"composer.title": "This session's reviewer model — called independently of the agent; pick one to override it for this session only",
@@ -1081,7 +1119,7 @@ window.__ModuleLoader__.load({
 			"dock.stop.reject": "To stop this action, select Reject before approval finishes.",
 			"dock.stop.host": "To cancel the original request, use DSH’s cancel action and check the result. Sending a message does not cancel the request.",
 			"view.review": "Review records",
-			"view.needSession": "Open a session first",
+			"view.needSession": "Open a session first.",
 			"view.empty": "There are no review records to show.",
 			"view.loading": "Loading…",
 			"view.loadFailed": "Failed to load review records",
@@ -1090,7 +1128,7 @@ window.__ModuleLoader__.load({
 			"view.staleList": "Could not refresh. Showing the last result that loaded.",
 			"view.readFailedEmpty": "Could not load review records.",
 			"view.detailLoadFailed": "Could not load this record’s details.",
-			"view.detailMissing": "Record not found: it may have been removed by rotation or is outside the current read-back window",
+			"view.detailMissing": "This record was not found.",
 			"view.partial": "Only part of the information could be loaded.",
 			"view.damagedLines": "Some record lines are damaged. The readable entries are still available.",
 			"view.tornLastLine": "The last record is incomplete.",
@@ -1105,62 +1143,70 @@ window.__ModuleLoader__.load({
 			"view.count": "{n} records",
 			"view.count.one": "{n} record",
 			"view.refresh": "Refresh",
-			"view.disabled": "The review-log view is disabled (ui.trace.ownView = false)",
-			"view.unpersistedBanner": "Some records are not persisted; they will be lost if the plugin restarts",
-			"view.recordUnpersisted": "This record or part of it is not persisted; the corresponding content will be lost if the plugin restarts",
-			"view.unpersistedTag": "Not persisted",
+			"view.disabled": "The review records view is turned off for this session.",
+			"view.unpersistedBanner": "Some records have not been written to disk and may be lost when the plugin stops.",
+			"view.recordUnpersisted": "Part of this record has not been written to disk.",
+			"view.unpersistedTag": "Not saved to disk",
 			"view.legacyRow": "Older record",
-			"view.retention": "Records follow the session that produced them. Each read-back shows the most recent window (200 entries by default, configurable via ui.trace.maxRecords); detail fields are trimmed on read to ui.trace.maxBytes (8192 bytes by default; 0 disables trimming); finished session files beyond ui.trace.diskKeepSessions or total size beyond ui.trace.diskMaxBytes are pruned oldest-idle-finished-first; 0 disables that dimension's automatic cleanup and does not delete existing records. Reducing capture never deletes existing records; back up before cleanup if you need long-term retention.",
+			"view.retention": "The list shows recent records. Changing the list size or detail length does not delete files. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.",
 			"list.outcome": "Final outcome: {v}",
 			"list.decision": "Model decision: {v}",
 			"view.noOutcome": "No final approval outcome was recorded.",
 			"view.reasonDefaulted": "No rationale provided by the reviewer.",
-			"decision.allow": "Allowed (allow)",
-			"decision.allowed-once": "Allowed (allowed-once)",
-			"decision.deny": "Denied (deny)",
-			"decision.rejected": "Denied (rejected)",
-			"decision.timed-out": "Timed out (timed-out)",
-			"decision.error": "Failed (error)",
-			"decision.cancelled": "Cancelled (cancelled)",
-			"decision.unavailable": "Unavailable (unavailable)",
+			"decision.allow": "Allow",
+			"decision.allowed-once": "Allowed once",
+			"decision.deny": "Deny",
+			"decision.rejected": "Rejected",
+			"decision.timed-out": "Timed out",
+			"decision.error": "Failed",
+			"decision.cancelled": "Cancelled",
+			"decision.unavailable": "Unavailable",
+			"recommendation.allow": "Allow",
+			"recommendation.allowed-once": "Allowed once",
+			"recommendation.deny": "Deny",
+			"recommendation.rejected": "Rejected",
+			"recommendation.timed-out": "Timed out",
+			"recommendation.error": "Failed",
+			"recommendation.cancelled": "Cancelled",
+			"recommendation.unavailable": "Unavailable",
 			// Timing copy (requirements §6.4.5 line 576): measured vs. estimated difference stays
 			// labelled; unlinkable, negative or unknown values list only known items instead of zero.
 			"time.total": "Total tool time: {duration}",
 			"time.approvalOnly": "Approval time: {duration}",
 			"time.execEstimated": "Tool execution (estimated): {duration}",
 			"time.execUnknown": "Tool execution time could not be confirmed.",
-			"time.queue": "queue {n}",
-			"time.review": "review {n}",
-			"time.human": "human {n}",
+			"time.queue": "Queue: {n}",
+			"time.review": "Model review: {n}",
+			"time.human": "Manual wait: {n}",
 			"detail.outcome": "Final approval outcome",
 			"detail.decision": "Model review result",
 			"detail.decisionSource": "Decision made by",
 			"detail.stage": "Stage",
-			"detail.actualModel": "Actual model",
-			"detail.requestedModel": "Requested route",
+			"detail.actualModel": "Model actually used",
+			"detail.requestedModel": "Requested model",
 			"detail.effort": "Reasoning effort",
 			"detail.routeLayer": "Model choice source",
 			"detail.fallbackReason": "Fallback reason",
 			"detail.attempts": "Attempts",
-			"detail.usage": "Usage",
+			"detail.usage": "Reported usage",
 			"detail.estimatedInput": "Estimated input",
 			"detail.providerWaitMs": "Provider wait",
-			"detail.risk": "Risk",
-			"detail.riskSource": "Risk source",
-			"detail.authorization": "Authorization",
+			"detail.risk": "Risk level",
+			"detail.riskSource": "Risk level source",
+			"detail.authorization": "Authorization level",
 			"detail.authorizationSource": "Authorization source",
-			"detail.rationale": "Reason",
+			"detail.rationale": "Rationale",
 			"detail.rationaleSource": "Rationale source",
 			"detail.investigation": "Investigation summary",
 			"detail.finishReason": "Finish reason",
-			"detail.failureCategory": "Failure category",
-			"detail.failureStage": "Failure stage",
+			"detail.failureCategory": "Reason review did not finish",
+			"detail.failureStage": "Affected stage",
 			"detail.degraded": "Missing information or errors",
 			"detail.preset": "Permission preset",
-			"detail.origin": "Origin",
-			"detail.escalation": "Escalation target",
-			"detail.capture": "Capture tier",
-			"detail.persisted": "Persisted",
+			"detail.origin": "Session type",
+			"detail.escalation": "Requested permission",
+			"detail.capture": "Record contents",
+			"detail.persisted": "Saved to disk",
 			"detail.writeError": "Write error",
 			"detail.recordedAt": "Recorded at",
 			"detail.schemaVersion": "Record format version",
@@ -1171,49 +1217,50 @@ window.__ModuleLoader__.load({
 			"detail.callId": "Call ID",
 			"detail.reviewId": "Record ID",
 			"detail.prompt": "Prompt",
-			"detail.input": "Input",
+			"detail.input": "Model input",
 			"detail.reasoning": "Reasoning returned by the model",
-			"detail.output": "Output",
+			"detail.output": "Model output",
 			// Investigation summary (design §8.4; ISS-549): per-tool status, code, truncation, incompleteness, skip categories and range.
-			"invest.calls": "{n} investigation calls",
-			"invest.failures": "{n} failed",
-			"invest.code": "code",
-			"invest.truncated": "result truncated",
-			"invest.incomplete": "scan incomplete",
-			"invest.hasMore": "earlier content not read",
-			"invest.skipped": "skipped",
-			"invest.skip.filesSkippedLarge": "oversized files",
+			"invest.calls": "Investigation calls: {n}",
+			"invest.failures": "Failed calls: {n}",
+			"invest.code": "Error code",
+			"invest.truncated": "Result truncated",
+			"invest.incomplete": "Search incomplete",
+			"invest.hasMore": "Earlier material remains unread",
+			"invest.skipped": "Skipped items",
+			"invest.skip.filesSkippedLarge": "Oversized files",
 			"invest.skip.filesBinary": "Binary or non-text files",
-			"invest.skip.filesUnreadable": "unreadable files",
-			"invest.skip.symlinkDirsSkipped": "symlinked directories",
-			"invest.skip.depthCuts": "directories beyond the depth limit",
-			"invest.skip.dirErrors": "directories that could not be listed",
-			"invest.range": "range",
-			"invest.range.scope": "session",
-			"invest.scope.current": "current",
-			"invest.scope.parent": "parent",
-			"invest.scope.root": "root",
-			"invest.range.offset": "start offset",
-			"invest.range.bytes": "bytes read",
-			"invest.range.size": "total size",
-			"invest.range.nextOffset": "continue at",
-			"invest.range.total": "total",
-			"invest.range.returned": "returned",
-			"invest.range.scanned": "events scanned",
-			"invest.range.files": "files attempted",
-			"invest.range.entriesSeen": "entries seen",
-			"invest.range.seqRange": "event seq",
-			"invest.range.cutSeq": "approval cut",
-			"invest.status.ok": "ok",
-			"invest.status.empty": "no results",
-			"invest.status.error": "error",
+			"invest.skip.filesUnreadable": "Unreadable files",
+			"invest.skip.symlinkDirsSkipped": "Linked directories not followed",
+			"invest.skip.depthCuts": "Directories beyond the search depth",
+			"invest.skip.dirErrors": "Directories that could not be listed",
+			"invest.range": "Range checked",
+			"invest.range.scope": "Session scope",
+			"invest.scope.current": "Current session",
+			"invest.scope.parent": "Parent session",
+			"invest.scope.root": "Root session",
+			"invest.range.offset": "Starting byte offset",
+			"invest.range.bytes": "Bytes read",
+			"invest.range.size": "Total size (bytes)",
+			"invest.range.nextOffset": "Next byte offset",
+			"invest.range.total": "Total directory entries",
+			"invest.range.matchesFound": "Matches found so far",
+			"invest.range.returned": "Items returned",
+			"invest.range.scanned": "Events scanned",
+			"invest.range.files": "Files attempted",
+			"invest.range.entriesSeen": "Entries visited",
+			"invest.range.seqRange": "Event number range on this page",
+			"invest.range.cutSeq": "Highest event number available to this read",
+			"invest.status.ok": "Call succeeded",
+			"invest.status.empty": "No matches",
+			"invest.status.error": "Call failed",
 			"invest.status.cancelled": "Cancelled",
 			"invest.status.timeout": "Timed out",
 			"invest.status.unavailable": "Unavailable",
-			"absent.noContext": "No context collected",
-			"absent.noProbes": "No evidence tools called",
+			"absent.noContext": "No session context was read.",
+			"absent.noProbes": "No investigation tools were called.",
 			"absent.modelNotProvided": "Not provided by the model",
-			"absent.notFullCapture": "Full-text capture was off",
+			"absent.notFullCapture": "Full-text capture was off for this request.",
 			// Missing-item and field-status copy (requirements §6.4.5 line 564): confirmed absence and
 			// unreadable stay distinct; an ellipsis means part of the field is shown, not a truncated generation.
 			"absent.unknown": "This item was not recorded.",
@@ -1229,30 +1276,30 @@ window.__ModuleLoader__.load({
 			"layer.unavailable": "No usable reviewer model (unavailable)",
 			// Value-source notes for risk/rationale/authorization (design §8.4): model-reported,
 			// not-provided, invalid, and plugin-filled values stay distinguishable.
-			"score.note.model": "reported by the model",
-			"score.note.pluginDefault": "filled by plugin rules (not model-reported)",
-			"score.note.missing": "not reported (filled by plugin rules)",
-			"score.note.invalid": "invalid value (filled by plugin rules)",
+			"score.note.model": "Reported by the model",
+			"score.note.pluginDefault": "Not provided by the model; filled in by an earlier plugin version",
+			"score.note.missing": "Not provided by the model",
+			"score.note.invalid": "Invalid value from the model",
 			"score.value": "{v} ({note})",
-			"usage.inputTokens": "input {n}",
-			"usage.outputTokens": "output {n}",
-			"usage.totalTokens": "total {n}",
-			"usage.cacheReadTokens": "cache read {n}",
-			"usage.cacheWriteTokens": "cache write {n}",
-			"usage.reasoningTokens": "reasoning {n}",
-			"source.model": "Model (model)",
-			"source.failure": "Failure (failure)",
-			"source.unknown": "Unknown (unknown)",
-			"finishReason.stop": "Normal stop (stop)",
-			"finishReason.tool-calls": "Tool calls (tool-calls)",
-			"finishReason.length": "Generation limit reached (length)",
-			"finishReason.max-tokens": "Output limit reached (max-tokens)",
-			"finishReason.error": "Stream error (error)",
-			"finishReason.aborted": "Stream aborted (aborted)",
-			"finishReason.unknown": "Not recorded (unknown)",
-			"capture.off": "Not captured (off)",
-			"capture.summary": "Summary (summary)",
-			"capture.full": "Full text (full)",
+			"usage.inputTokens": "Input tokens: {n}",
+			"usage.outputTokens": "Output tokens: {n}",
+			"usage.totalTokens": "Total tokens: {n}",
+			"usage.cacheReadTokens": "Cache read tokens: {n}",
+			"usage.cacheWriteTokens": "Cache write tokens: {n}",
+			"usage.reasoningTokens": "Reasoning tokens: {n}",
+			"source.model": "Review model",
+			"source.failure": "Approval failure",
+			"source.unknown": "Unknown",
+			"finishReason.stop": "Completed normally",
+			"finishReason.tool-calls": "Model requested a tool",
+			"finishReason.length": "Generation limit reached",
+			"finishReason.max-tokens": "Generation limit reached",
+			"finishReason.error": "Model response failed",
+			"finishReason.aborted": "Model response aborted",
+			"finishReason.unknown": "Finish reason not recorded",
+			"capture.off": "Details off",
+			"capture.summary": "Summary",
+			"capture.full": "Full text",
 			"degraded.command": "Action cannot be identified (command)",
 			"degraded.cwd": "Working directory missing (cwd)",
 			"degraded.session-cwd": "Session directory missing (session-cwd)",
@@ -1368,28 +1415,37 @@ window.__ModuleLoader__.load({
 			"cardcause.other": "Other channel failure ({v})",
 			"cardcause.timeout": "Review timed out (review timeout)",
 			"enum.unknown": "{v} (unrecognized value)",
-			"source.rule": "rule",
-			"source.hard": "hard",
-			"source.llm": "review (llm)",
-			"source.human": "human",
-			"source.timeout": "timeout",
-			"source.gateway": "human channel closed (gateway)",
-			"source.signal": "cancelled (signal)",
-			"source.error": "error",
+			"level.risk.low": "Low",
+			"level.risk.medium": "Medium",
+			"level.risk.high": "High",
+			"level.risk.critical": "Critical",
+			"level.risk.unknown": "Unknown",
+			"level.auth.unknown": "Unknown",
+			"level.auth.low": "Low",
+			"level.auth.medium": "Medium",
+			"level.auth.high": "High",
+			"source.rule": "Special or custom rule",
+			"source.hard": "Special rule",
+			"source.llm": "Review model",
+			"source.human": "Manual answer",
+			"source.timeout": "Timeout",
+			"source.gateway": "Manual channel closed",
+			"source.signal": "Original request cancelled",
+			"source.error": "Approval failure",
 			"stage.assembly": "assembly",
 			"stage.queue": "queue",
 			"stage.review": "review",
 			"stage.human": "human",
-			"stage.screened": "screening (screened)",
-			"stage.intake": "intake (intake)",
-			"stage.passthrough": "not taken over (passthrough)",
-			"stage.queued": "queue (queued)",
-			"stage.assembling": "assembly (assembling)",
-			"stage.reviewing": "review (reviewing)",
-			"stage.rechecking": "recheck (rechecking)",
-			"stage.waiting-human": "human wait (waiting-human)",
-			"stage.settled": "settled (settled)",
-			"stage.error": "error (error)",
+			"stage.screened": "Checking eligibility and rules",
+			"stage.intake": "Received",
+			"stage.passthrough": "Handled by DSH",
+			"stage.queued": "Queued",
+			"stage.assembling": "Preparing material",
+			"stage.reviewing": "Model review",
+			"stage.rechecking": "Checking changes",
+			"stage.waiting-human": "Waiting for a manual answer",
+			"stage.settled": "Settled",
+			"stage.error": "Error",
 			"failureCategory.queue-timeout": "queue wait timeout (queue-timeout)",
 			"failureCategory.queue-full": "queue full (queue-full)",
 			"failureCategory.review-budget": "review budget exhausted (review-budget)",
@@ -1403,15 +1459,15 @@ window.__ModuleLoader__.load({
 			"failureCategory.invalid-verdict": "invalid verdict (invalid-verdict)",
 			"failureCategory.internal-error": "internal error (internal-error)",
 			"failureCategory.unknown": "unknown (unknown)",
-			"origin.main": "main session",
-			"origin.fork": "forked session (fork)",
-			"origin.subagent": "subagent",
-			"origin.ambiguous": "ambiguous (ambiguous)",
-			"legacy.row": "[auto-approval] {tool} · {decision} · took {duration}",
-			"legacy.outcome.allowed-once": "allowed",
-			"legacy.outcome.rejected": "rejected",
-			"legacy.outcome.cancelled": "cancelled",
-			"legacy.outcome.unavailable": "unavailable",
+			"origin.main": "Main session",
+			"origin.fork": "Forked session",
+			"origin.subagent": "Delegated agent",
+			"origin.ambiguous": "Session type not confirmed",
+			"legacy.row": "Automatic approval · {tool} · {outcome} · {duration}",
+			"legacy.outcome.allowed-once": "Allowed once",
+			"legacy.outcome.rejected": "Rejected",
+			"legacy.outcome.cancelled": "Cancelled",
+			"legacy.outcome.unavailable": "Unavailable",
 			"field.trigger.unknown": "When the permission preset is unknown",
 			"field.trigger.auditEverySkip": "Log each request skipped because of its preset",
 			"field.reviewer.timeoutMs": "Review time limit",
@@ -1528,6 +1584,9 @@ window.__ModuleLoader__.load({
 			"native.impact": "Local file checks are unavailable. Review can continue if other evidence establishes the facts needed for this action. If necessary evidence is still missing, the action will not be approved automatically.",
 			// 四类风险双分支（design B 风险表）——英文档与中档案同键齐备。
 			"risk.takeover.current": "Command takeover is currently on.",
+			"risk.takeover.migrationPending": "The upgrade settings have not been accepted, so DSH still handles approvals.",
+			"risk.takeover.configRuleOnly": "The deny-rule list is invalid. Only the last valid rules and the built-in danger rules are enforced; DSH handles other requests.",
+			"risk.takeover.configBlocked": "The deny-rule list is invalid. Only the built-in danger rules are enforced; DSH handles other requests.",
 			"risk.takeover.expanded": "Saving will enable or widen command takeover.",
 			"risk.takeover.risk": "The wider the takeover scope, the more commands are auto-reviewed by the plugin.",
 			"risk.capture.current": "Full capture is currently on.",
@@ -1542,7 +1601,8 @@ window.__ModuleLoader__.load({
 			"migration.title": "Data and usage settings after upgrade",
 			"migration.prompt": "Review the changes below before letting the new version handle approvals. Until you accept, the new plugin will not send review material. DSH will handle the requests through its own approval process.",
 			"migration.pending": "Acceptance required",
-			"migration.accepted": "The changes above were accepted.",
+			"migration.sessionMaterialChange": "Automatic review uses the task information and authorization in effect when DSH receives the request. Messages sent later do not change that request. Once DSH processes a message, any restrictions it contains apply to relevant requests made afterward.",
+			"migration.localInvestigationChange": "Review can still check current files and process status as needed. It reads a process’s startup arguments only if it can confirm that the process belongs to this task and the arguments can affect the decision.",
 			"migration.dataSendingVersion": "Change version: {v}",
 			"migration.versionUnknown": "Not recorded",
 			"migration.acceptedVia": "Accepted via: {v}",
@@ -1565,15 +1625,27 @@ window.__ModuleLoader__.load({
 			"migration.effect.tool-results-readable": "Review may use the text of tool results.",
 			"migration.effect.extra-directories-removed": "DSH permissions determine what can be read.",
 			"migration.effect.usage-limit-removed": "The previous {field} usage limit will no longer apply.",
+			"migration.effect.capture-limit-removed": "The old limit on session material no longer applies. The reviewer may send relevant material that the limit previously excluded.",
+			"migration.effect.data-limit-removed": "The old investigation cap no longer applies. The reviewer may keep investigating within the overall deadline and DSH permissions, and may send more relevant material.",
+			"migration.effect.tool-round-limit-removed": "The previous cap on investigation rounds no longer applies. Review may use more rounds and model calls within the overall deadline.",
+			"migration.effect.tool-deadline-removed": "Individual investigation steps no longer have the old separate time limit. A step may use the time remaining for the review.",
+			"migration.effect.authorization-cross-turn": "Ongoing authorization can carry across turns. One-time authorization and any restrictions or revocations already in effect when the request arrives still apply within their original scope.",
+			"migration.effect.record-limit-removed": "The old limit on record lines no longer applies. Unless you set a new retention limit, records will keep growing.",
 			"migration.accept": "Accept the changes above",
 			"migration.accepting": "Saving your choice…",
-			"migration.noDecision": "No decision was recorded for this change.",
 			"migration.acceptFailed": "Could not save your choice. Reload the upgrade status.",
-			"migration.installIncomplete": "Install incomplete",
-			"migration.installFailed": "Install failed",
-			"migration.installUnknown": "Install status unknown",
+			"migration.installIncomplete": "Installation is not complete.",
+			"migration.installFailed": "The plugin could not load.",
+			"migration.installUnknown": "Installation status could not be confirmed.",
 			"migration.fileServiceUnavailable": "DSH cannot currently read local files for review. Ask your administrator to check the file service.",
-			"migration.unavailable": "Migration status unavailable",
+			"migration.unavailable": "Could not read the upgrade settings.",
+			"migration.notNow": "Not now",
+			"migration.notNowHint": "You can continue using the previous version.",
+			"migration.loading": "Checking installation status…",
+			"migration.invalidAcceptance": "This value is invalid and was not used.",
+			"migration.invalidAcceptanceHint": "The previous setting could not be confirmed. Check the configuration first.",
+			"migration.configHealthRuleOnly": "The deny-rule list is invalid. The plugin currently enforces only the last valid rules and the built-in danger rules. Restore a valid configuration and check again.",
+			"migration.configHealthBlocked": "The deny-rule list is invalid. The plugin has stopped full take-over and enforces only the built-in danger rules. Restore a valid configuration and check again.",
 			"migration.reason": "Reason: {v}",
 			"card.clearStagedNote": "Saving removes the custom value for this setting.",
 			"value.off": "Off",
@@ -1778,7 +1850,13 @@ window.__ModuleLoader__.load({
 			".dsafm_datause_title{font-weight:600;color:var(--dsw-alias-label-primary);margin-bottom:2px}",
 			".dsafm_readonly{margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}",
 			// 本地文件取证不可用提示（requirements §6.4.3；本地取证组件依赖提示）：详情页常驻块，问题解除即移除。
-			".dsafm_native_notice{display:flex;flex-direction:column;gap:4px;margin:0 0 12px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-module-platform)}",
+			".dsafm_migration_choices{display:flex;flex-direction:column;gap:8px;margin:4px 0 8px}",
+			".dsafm_migration_choice{display:flex;align-items:flex-start;gap:8px}",
+			".dsafm_migration_choice_body{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}",
+			".dsafm_migration_choice_field{display:block;font-weight:600;color:var(--dsw-alias-label-primary)}",
+			".dsafm_migration_choice_line{display:block;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
+			".dsafm_migration_choice_accepted{color:var(--dsw-alias-label-tertiary)}",
+			".dsafm_migration_choice + .dsafm_migration_choice{border-top:.5px solid var(--dsw-alias-border-l2);padding-top:8px}",
 			// 送审清单三态行（design §7.2 送审内容分组）：只读状态文本，与只读横幅同视觉但不占其类名。
 			".dsafm_rp_state{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}",
 			// 字段：竖排，标签行 → 控件 → 常驻说明；相邻字段 0.5px 分隔线（见官方 fields.module.css）。
@@ -2515,10 +2593,10 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 审批耗时 Z（design §8.5；ISS-D9）：结算记录携带起止时间时＝起止之差（含装配差值——
-		 * 装配段不落独立分段字段，其耗时按「起止差−在场分段之和」归入审批一侧，起止差即审批跨度）；
-		 * 起止缺失（旧记录）时退回在场分段之和，缺失段不按 0 计。两者都无事实时返回 `null`
-		 * （未知），不再补 0 冒充测量值。
+		 * 审批耗时 Z（design §8.5；ISS-D9）：只有记录同时带有起止时间时，才以起止之差作为审批跨度
+		 * （含装配差值——装配段不落独立分段字段，其耗时按「起止差−在场分段之和」归入审批一侧）。
+		 * 起止缺失（旧记录）时审批跨度未知：不把 queue/review/human 的阶段之和冒充完整审批时长，
+		 * 那些分段仍在各自行显示。两者都无事实时返回 `null`（未知），不补 0 冒充测量值。
 		 * @param {object | null | undefined} record - 记录（摘要或合并详情）。
 		 * @returns {number | null} 毫秒；无法确认时 null。
 		 */
@@ -2531,11 +2609,7 @@ window.__ModuleLoader__.load({
 			) {
 				return endedAt - startedAt;
 			}
-			const segments = [record?.queueMs, record?.reviewMs, record?.humanWaitMs].filter(
-				(value) => typeof value === "number" && Number.isFinite(value),
-			);
-			if (segments.length === 0) return null;
-			return segments.reduce((sum, value) => sum + value, 0);
+			return null;
 		}
 
 		/**
@@ -2589,6 +2663,18 @@ window.__ModuleLoader__.load({
 			if (typeof decision !== "string" || decision.length === 0) return null;
 			if (["allow", "allowed-once", "deny", "rejected", "timed-out", "error", "cancelled", "unavailable"].includes(decision)) return `decision.${decision}`;
 			return null;
+		}
+
+		/**
+		 * 模型建议的字典键（requirements §6.4.5 第 565 行）：模型与最终结果必须用各自标签——
+		 * allow/deny 用「建议允许／建议拒绝」，其余取值与最终结果同名。
+		 * @param {unknown} decision - 模型判定值。
+		 * @returns {string | null} 字典键。
+		 */
+		function recommendationKeyOf(decision) {
+			const key = decisionKeyOf(decision);
+			if (key === null) return null;
+			return key === "decision.allow" ? "recommendation.allow" : key === "decision.deny" ? "recommendation.deny" : key;
 		}
 
 		/**
@@ -2655,7 +2741,7 @@ window.__ModuleLoader__.load({
 			// 显隐与展示依赖签名覆盖的全部字段；值没变就不 setState——10 s 回退轮询与预设变化后的
 			// 刷新路径都靠它避免无意义重渲染。签名闭集＝控件实际渲染消费的全部字段（design §7.3）：
 			// active、preset、found、effective、sessionModel、sessionEffort、layer、effectiveEffort、
-			// storeCorrupt、modelIssues——found 供 pendingSession 徽标与座位无障碍描述（非活会话经
+			// storeCorrupt、blockedBy、modelIssues——found 供 pendingSession 徽标与座位无障碍描述（非活会话经
 			// defaultPreset 承接可 active=true 且 found=false，会话建立后仅 found 翻转、其余签名字段
 			// 可全同），effectiveEffort 供档位段（非会话层生效时取生效档位原值）；新增渲染消费字段
 			// 须同步入签名，否则仅该字段变化的刷新会被去重吞掉、控件保留旧值。
@@ -2672,6 +2758,7 @@ window.__ModuleLoader__.load({
 							value.layer,
 							value.effectiveEffort,
 							value.storeCorrupt === true,
+							value.blockedBy ?? null,
 							JSON.stringify(Array.isArray(value.modelIssues) ? value.modelIssues : []),
 						].join("|");
 			const lastSignatureRef = react.useRef(null);
@@ -2827,10 +2914,18 @@ window.__ModuleLoader__.load({
 				noteComposerGate({ gate: "state-null", sessionId });
 				return null;
 			}
-			// 显隐只看宿主的接管结论（design §7.3）：非接管预设下不占位。
+			// 显隐只看宿主的接管结论（design §7.3）：非接管预设下不占位。迁移待接受、坏规则降级是例外：
+			// 不接管但要在原位置提示原因与设置入口（ISS-609/636），不能静默消失。
 			// 旧宿主（部署里 client 比 host 新）没有 `active` 字段：此时按「照常显示」处理，宁可多显示也不要让控件消失。
-			if (state.active !== undefined && state.active !== true) {
-				noteComposerGate({ gate: "not-active", sessionId, active: state.active, preset: state.preset ?? null, layer: state.layer ?? null });
+			const blockedReasonKey = state.blockedBy === "migration-pending"
+				? "composer.migrationPending"
+				: state.blockedBy === "config-rule-only"
+					? "risk.takeover.configRuleOnly"
+					: state.blockedBy === "config-blocked"
+						? "risk.takeover.configBlocked"
+						: null;
+			if (state.active !== undefined && state.active !== true && blockedReasonKey === null) {
+				noteComposerGate({ gate: "not-active", sessionId, active: state.active, blockedBy: state.blockedBy ?? null, preset: state.preset ?? null, layer: state.layer ?? null });
 				return null;
 			}
 			// 接管条件（ISS-615；requirements §6.4.3「实际独立调用」行）：控件按该会话是否具备接管条件显示。
@@ -2842,19 +2937,44 @@ window.__ModuleLoader__.load({
 			const origin = typeof props.sessionOriginOf === "function" ? props.sessionOriginOf(sessionId) : { origin: null };
 			const subagent = origin.origin === "subagent";
 			const coverage = subagent && typeof props.subagentCoverageOf === "function" ? props.subagentCoverageOf() : "review";
-			const takeoverBlock = migrationPending === true
+			const takeoverBlock = state.blockedBy === "migration-pending"
 				? "migration-pending"
-				: started && state.preset === null
-					? "preset-unknown"
-					: subagent && coverage === null
-						? "subagents-unknown"
-						: subagent && coverage !== "review"
-							? "subagents-skip"
-							: subagent && rootTakeover !== true
-								? "root-not-takeover"
-								: null;
+				: state.blockedBy === "config-rule-only"
+					? "config-rule-only"
+					: state.blockedBy === "config-blocked"
+						? "config-blocked"
+						: started && state.preset === null
+							? "preset-unknown"
+							: subagent && coverage === null
+								? "subagents-unknown"
+								: subagent && coverage !== "review"
+									? "subagents-skip"
+									: subagent && rootTakeover !== true
+										? "root-not-takeover"
+										: null;
 			if (takeoverBlock !== null) {
 				noteComposerGate({ gate: "not-takeover", sessionId, reason: takeoverBlock, preset: state.preset ?? null, found: state.found ?? null });
+				// 不接管时不能只是消失：迁移待接受或坏规则降级要说明原因，并给出可键盘操作的设置入口。
+				if (blockedReasonKey !== null) {
+					return jsxRuntime.jsxs("div", {
+						className: "dsafm_seatwrap",
+						role: "status",
+						children: [
+							jsxRuntime.jsxs("span", {
+								className: "dsafm_warnline",
+								children: [warningIcon(), jsxRuntime.jsx("span", { children: t(blockedReasonKey) })],
+							}),
+							typeof props.openSettings === "function"
+								? jsxRuntime.jsx("button", {
+									type: "button",
+									className: "dsafm_reset",
+									onClick: () => props.openSettings(),
+									children: t("composer.openSettings"),
+								})
+								: null,
+						],
+					});
+				}
 				return null;
 			}
 
@@ -3077,9 +3197,10 @@ window.__ModuleLoader__.load({
 				portal: true,
 				anchor: seat,
 			});
-			return sessionWarns.length === 0
+			const composerCore = sessionWarns.length === 0
 				? menu
 				: jsxRuntime.jsxs("div", { className: "dsafm_seatwrap", children: [menu, ...sessionWarns] });
+			return composerCore;
 		}
 
 
@@ -3346,10 +3467,7 @@ window.__ModuleLoader__.load({
 	 * 额外目录、模型用量上限各自对应一句。需求 §6.4.3 未列出效果句的效果码（采集上限、调查轮数／时限、跨轮授权）
 	 * 返回 null——客户端按 §6.4「缺值选缺失状态或省略可选行」省略「升级后」行，不自造同义句。
 	 *
-	 * 需求 §6.4.3 第 525 行只定稿了本函数列出的这些句子；以下效果码没有定稿句，按缺值省略
-	 * 「升级后」行并如实记录，不补写没有依据的说明：`capture-limit-removed`（旧采集上限）、
-	 * `data-limit-removed`（旧资料上限）、`tool-round-limit-removed`（旧工具轮数）、
-	 * `tool-deadline-removed`（旧单工具时限）、`authorization-cross-turn`（旧跨轮授权）。
+	 * 需求 §6.4.3 第 525 行与升级说明表为这些效果码定稿了原句；不再省略「升级后」行。
 	 * `preserved` 由「此项保留原设置。」承接，不产生「升级后」行。
 	 * @param {string} effect - 服务端效果码。
 	 * @returns {string | null} 字典键。
@@ -3366,6 +3484,12 @@ window.__ModuleLoader__.load({
 			case "tool-results-readable":
 			case "extra-directories-removed":
 			case "usage-limit-removed":
+			case "capture-limit-removed":
+			case "data-limit-removed":
+			case "tool-round-limit-removed":
+			case "tool-deadline-removed":
+			case "authorization-cross-turn":
+			case "record-limit-removed":
 				return `migration.effect.${effect}`;
 			default:
 				return null;
@@ -3402,11 +3526,28 @@ window.__ModuleLoader__.load({
 	 * @param {unknown} unit - 单位（空串表示无单位）。
 	 * @returns {string} 原值文本。
 	 */
-	const migrationValueTextOf = (value, unit) => {
-		const unitText = typeof unit === "string" && unit.length > 0 ? ` ${unit}` : "";
-		if (typeof value === "number" && Number.isFinite(value)) return `${value}${unitText}`;
+	const migrationUnitTextOf = (value, unit, zh) => {
+		if (typeof unit !== "string" || unit.length === 0) return "";
+		const pluralOf = (one, many) => (zh ? unit : value === 1 ? one : many);
+		if (unit === "条规则") return pluralOf("rule", "rules");
+		if (unit === "条") return pluralOf("entry", "entries");
+		if (unit === "项" || unit === "个") return pluralOf("item", "items");
+		if (unit === "轮") return pluralOf("round", "rounds");
+		if (unit === "次") return pluralOf("call", "calls");
+		if (unit === "个事件") return zh ? unit : "events";
+		if (unit === "毫秒") return zh ? unit : "ms";
+		if (unit === "字节") return zh ? unit : "bytes";
+		if (unit === "token") return zh ? unit : "tokens";
+		return unit;
+	};
+
+	const migrationValueTextOf = (value, unit, t) => {
+		const zh = typeof t !== "function" || t("migration.notNow") === "暂不接受";
+		const unitText = migrationUnitTextOf(value, unit, zh);
+		const suffix = unitText.length > 0 ? ` ${unitText}` : "";
+		if (typeof value === "number" && Number.isFinite(value)) return `${value}${suffix}`;
 		if (typeof value === "boolean") return String(value);
-		if (typeof value === "string") return value.length > 0 ? `${value}${unitText}` : value;
+		if (typeof value === "string") return value.length > 0 ? `${value}${suffix}` : value;
 		return value === null || value === undefined ? "" : JSON.stringify(value);
 	};
 
@@ -4068,6 +4209,18 @@ window.__ModuleLoader__.load({
 								const next = new Set([...keys].filter((key) => !present.has(key)));
 								return next.size === keys.size ? keys : next;
 							});
+							// ISS-635：服务端确认同一张卡已恢复可答时清除短时「不可作答」；
+							// 只有投影仍为 answerable=false 的条目保留该句，避免按钮永久消失。
+							setInvalidKeys((keys) => {
+								if (keys.size === 0) return keys;
+								const answerableNow = new Set(
+									freshEntries
+										.filter((fresh) => fresh?.answerable !== false)
+										.map((fresh) => entryStateKey(fresh)),
+								);
+								const next = new Set([...keys].filter((key) => !answerableNow.has(key)));
+								return next.size === keys.size ? keys : next;
+							});
 						})
 						.catch(() => {
 							if (alive === true && myGen === pollGen) setStale(true);
@@ -4203,8 +4356,9 @@ window.__ModuleLoader__.load({
 								return;
 							}
 							setIssue(issue);
-							if (fresh.answerable === false) setInvalidKeys((keys) => new Set(keys).add(stateKey));
-							else clearUnknown();
+							// ISS-635：answerable=false 只由服务端投影派生，不写成持久的失效状态；
+							// 同一张卡恢复可答后按钮随投影恢复，只有实际提交被拒才显示失效答复句。
+							clearUnknown();
 						})
 						.catch(() => {
 							markUnknown();
@@ -5191,14 +5345,17 @@ window.__ModuleLoader__.load({
 				const zMs = approvalMsOf(source);
 				const approvalText = zMs === null ? null : t("time.approvalOnly").replace("{duration}", formatMillis(zMs));
 				const timing = trajectoryTimingOf(trajectorySnapshot, source?.callId);
+				const startedMs = source?.startedAt;
 				const endedMs = source?.endedAt;
-				// 「总时长确含审批」：审批结束时刻落在该调用实测区间内，且调用在审批结束时仍在飞——
-				// 此时相减才有依据；审批结束早于调用开始（不可关联）或晚于调用结束（覆盖不住）都不算。
+				// 「总时长确含完整审批」：审批区间整体落在该调用的实测区间内，相减才只扣掉审批本身；
+				// 审批早于调用开始（只与调用末段重叠）或晚于调用结束（覆盖不住）都不算。
 				const coversApproval =
 					timing !== null
+					&& typeof startedMs === "number" && Number.isFinite(startedMs)
 					&& typeof endedMs === "number" && Number.isFinite(endedMs)
-					&& endedMs <= timing.time
-					&& timing.callTime <= endedMs;
+					&& endedMs >= startedMs
+					&& startedMs >= timing.callTime
+					&& endedMs <= timing.time;
 				if (zMs !== null && timing !== null && coversApproval && timing.totalMs >= zMs) {
 					const execMs = timing.totalMs - zMs;
 					return jsxRuntime.jsx("div", {
@@ -5256,7 +5413,7 @@ window.__ModuleLoader__.load({
 				const hasDecision = typeof record.modelOutcome === "string" && record.modelOutcome.length > 0;
 				const outcomeDir = hasOutcome ? directionOf(record.finalOutcome) : undefined;
 				const decisionDir = hasDecision ? directionOf(record.modelOutcome) : undefined;
-				const decisionKey = decisionKeyOf(record.modelOutcome);
+				const decisionKey = recommendationKeyOf(record.modelOutcome);
 				const outcomeKey = decisionKeyOf(record.finalOutcome);
 				// 主位：有最终审批结果 →「最终审批：{v}」；只有模型结论（无 settle）→「模型结论：{v}」；
 				// 两者都缺显示 `-`，不猜。色阶跟随主位值。
@@ -5268,9 +5425,9 @@ window.__ModuleLoader__.load({
 						? fillLiteral(t("list.decision"), "{v}", decisionKey === null ? String(record.modelOutcome) : t(decisionKey))
 						: "-";
 				const decisionClass =
-					primaryKey === "decision.allow" || primaryKey === "decision.allowed-once"
+					primaryKey === "decision.allow" || primaryKey === "decision.allowed-once" || primaryKey === "recommendation.allow"
 						? "dsafm_review_decision dsafm_review_decision_allow"
-						: primaryKey === "decision.deny" || primaryKey === "decision.rejected" || primaryKey === "decision.error"
+						: primaryKey === "decision.deny" || primaryKey === "decision.rejected" || primaryKey === "decision.error" || primaryKey === "recommendation.deny"
 							? "dsafm_review_decision dsafm_review_decision_deny"
 							: "dsafm_review_decision";
 				/**
@@ -5352,11 +5509,16 @@ window.__ModuleLoader__.load({
 				 * @param {unknown} source - 来源值。
 				 * @returns {string | null} 展示文本。
 				 */
-				const withSourceOf = (value, source) => {
+				const withSourceOf = (value, source, translate) => {
 					if (value === undefined || value === null || value === "") return null;
-					const raw = String(value);
+					const raw = translate === undefined ? String(value) : translate(String(value));
 					const note = fieldSourceTextOf(source);
 					return note === null ? raw : fillLiteral(fillLiteral(t("score.value"), "{v}", raw), "{note}", note);
+				};
+				// 风险／授权等级按 requirements §6.4.5 第 570 行译名；未知码保留原值并声明未知。
+				const levelTextOf = (kind) => (value) => {
+					const known = kind === "risk" ? ["low", "medium", "high", "critical", "unknown"] : ["unknown", "low", "medium", "high"];
+					return known.includes(value) ? t(`level.${kind}.${value}`) : enumText(kind, value);
 				};
 				/**
 				 * 实际用量（design §8.4／§6.5）：只列服务端实际给出的 token 计数，未知不补 0。
@@ -5418,6 +5580,8 @@ window.__ModuleLoader__.load({
 					const listSep = zh ? "、" : ", ";
 					const countText = (value) => (Array.isArray(value) ? value.join("–") : String(value));
 					const tools = Array.isArray(investigation.tools) ? investigation.tools : null;
+					// 搜索类工具的 total 是“已知命中数”，不是目录项总数（requirements §6.4.5 第 580–581 行）。
+					const searchTools = new Set(["search_files", "find_files", "history_search"]);
 					const calls = typeof investigation.calls === "number" ? investigation.calls : tools !== null ? tools.length : undefined;
 					const parts = [];
 					if (typeof calls === "number") {
@@ -5431,7 +5595,7 @@ window.__ModuleLoader__.load({
 						if (tool === null || typeof tool !== "object") continue;
 						const name = typeof tool.name === "string" ? tool.name : jsonValueTextOf(tool.name) ?? "?";
 						const segments = [`${name}${zh ? "：" : ": "}${labelOr(`invest.status.${tool.status}`, tool.status)}`];
-						if (typeof tool.code === "string" && tool.code.length > 0) segments.push(`${t("invest.code")} ${tool.code}`);
+						if (typeof tool.code === "string" && tool.code.length > 0) segments.push(`${t("invest.code")}${zh ? "：" : ": "}${tool.code}`);
 						if (tool.truncated === true) segments.push(t("invest.truncated"));
 						if (tool.incomplete === true) segments.push(t("invest.incomplete"));
 						if (tool.hasMore === true) segments.push(t("invest.hasMore"));
@@ -5445,7 +5609,10 @@ window.__ModuleLoader__.load({
 							const range = [];
 							for (const [key, value] of Object.entries(tool.range)) {
 								if (key === "scope" && typeof value === "string") range.push(`${t("invest.range.scope")} ${labelOr(`invest.scope.${value}`, value)}`);
-								else if (typeof value === "number" || Array.isArray(value)) range.push(`${labelOr(`invest.range.${key}`, key)} ${countText(value)}`);
+								else if (typeof value === "number" || Array.isArray(value)) {
+									const rangeKey = key === "total" && searchTools.has(name) ? "invest.range.matchesFound" : `invest.range.${key}`;
+									range.push(`${labelOr(rangeKey, key)} ${countText(value)}`);
+								}
 							}
 							if (range.length > 0) segments.push(`${t("invest.range")}${zh ? "：" : ": "}${range.join(listSep)}`);
 						}
@@ -5476,7 +5643,7 @@ window.__ModuleLoader__.load({
 				} else {
 					metaOf("detail.outcome", sourceRow.finalOutcome, (value) => (decisionKeyOf(value) === null ? String(value) : t(decisionKeyOf(value))));
 				}
-				metaOf("detail.decision", sourceRow.modelOutcome, (value) => (decisionKeyOf(value) === null ? String(value) : t(decisionKeyOf(value))));
+				metaOf("detail.decision", sourceRow.modelOutcome, (value) => (recommendationKeyOf(value) === null ? String(value) : t(recommendationKeyOf(value))));
 				metaOf("detail.decisionSource", sourceRow.decisionSource, (value) => enumText("source", value));
 				metaOf("detail.stage", detail?.stage, (value) => enumText("stage", value));
 				metaOf("detail.origin", record.origin, (value) => enumText("origin", value));
@@ -5496,8 +5663,8 @@ window.__ModuleLoader__.load({
 				// 失败代码（ISS-606／ISS-608）：服务端 W5 失败码按技术值原样显示，不翻译、不从低授权等级推断原因。
 				metaOf("detail.failureCode", detail?.failureCode);
 				// 风险／授权／理由的来源注记（design §8.4）：模型实报、未提供、非法与插件补写可区分。
-				metaOf("detail.risk", sourceRow.risk, (value) => withSourceOf(value, sourceRow.riskSource));
-				metaOf("detail.authorization", sourceRow.authorization, (value) => withSourceOf(value, sourceRow.authorizationSource));
+				metaOf("detail.risk", sourceRow.risk, (value) => withSourceOf(value, sourceRow.riskSource, levelTextOf("risk")));
+				metaOf("detail.authorization", sourceRow.authorization, (value) => withSourceOf(value, sourceRow.authorizationSource, levelTextOf("auth")));
 				metaOf("detail.rationaleSource", sourceRow.rationaleSource, (value) => fieldSourceTextOf(value));
 				metaOf("detail.finishReason", detail?.finishReason, (value) => enumText("finishReason", value));
 				metaOf("detail.usage", detail?.usage, usageTextOf);
@@ -5742,7 +5909,7 @@ window.__ModuleLoader__.load({
 						Number.isFinite(decided.time) && Number.isFinite(asked.time)
 							? formatMillis(Math.max(0, decided.time - asked.time))
 							: "-";
-					const text = fillLiteral(fillLiteral(fillLiteral(translate("legacy.row"), "{tool}", toolName), "{decision}", outcomeLabel(outcome)), "{duration}", duration);
+				const text = fillLiteral(fillLiteral(fillLiteral(translate("legacy.row"), "{tool}", toolName), "{outcome}", outcomeLabel(outcome)), "{duration}", duration);
 					// 与宿主 `trajectoryNode` 同形的 target 包裹：data 是 `node` 贡献，节点本身是 ContextMessageNode 形状。
 					return {
 						key: context.key,
@@ -5951,6 +6118,8 @@ window.__ModuleLoader__.load({
 			// 不呈现内部路径、证据明细、配置/状态读取值等其他敏感内容。
 			// 旧服务端无该 RPC 时读取失败按未投影处理（不渲染、不冒充待接受）。
 			const [migrationState, setMigrationState] = react.useState(null);
+			// 「暂不接受」只隐藏本次提示，不写状态文件、不改迁移待接受状态；重新打开设置页仍会显示。
+			const [migrationDismissed, setMigrationDismissed] = react.useState(false);
 			const [migrationPhase, setMigrationPhase] = react.useState("idle");
 			const [migrationError, setMigrationError] = react.useState("");
 			// 逐项确认（ISS-609；requirements §5.3.1 第 302 行）：用户在清单里勾选并确认的不兼容旧选择字段名；
@@ -7795,7 +7964,10 @@ window.__ModuleLoader__.load({
 						.filter((name) => name.length > 0);
 				const escDraft = validDraft ? draftEffective(["allowEscalationTo"]) : escEff;
 				const unknownDraft = validDraft ? draftEffective(["trigger", "unknown"]) : unknownEff;
-				const currentOn = modeEff === "rules";
+				const migrationPendingNow = migrationState?.pending === true;
+				const healthNow = migrationState?.configHealth?.takeover;
+				// ISS-636：只有实际接管时才说「当前开启」；迁移待接受或规则清单无效时按实际状态说明。
+				const currentOn = modeEff === "rules" && !migrationPendingNow && healthNow !== "rule-only" && healthNow !== "blocked";
 				// 工具名单的空值语义（design B 风险表）：空名单＝全工具，指定名单永远不比空名单
 				// 宽——指定→空才是扩大（变全覆盖），空→指定是收窄不误报；未编辑草稿不参与判定。
 				const toolsExpanded =
@@ -7813,6 +7985,9 @@ window.__ModuleLoader__.load({
 					toolsExpanded ||
 					(rank[escDraft] ?? 0) > (rank[escEff] ?? 0);
 				if (currentOn) addRisk("mode", "risk.takeover.current", "risk.takeover.risk");
+				else if (modeEff === "rules" && migrationPendingNow) addRisk("mode", "risk.takeover.migrationPending");
+				else if (modeEff === "rules" && healthNow === "rule-only") addRisk("mode", "risk.takeover.configRuleOnly");
+				else if (modeEff === "rules" && healthNow === "blocked") addRisk("mode", "risk.takeover.configBlocked");
 				if (expanded) addRisk("mode", "risk.takeover.expanded", ...(currentOn ? [] : ["risk.takeover.risk"]));
 			}
 			{
@@ -7949,6 +8124,7 @@ window.__ModuleLoader__.load({
 			// complete；available／unknown／缺席都不提示。只提示，不提供补装或恢复按钮（没有验证过的恢复办法）。
 			const migrationNotice = (() => {
 				if (migrationState === null) return null;
+				if (migrationDismissed) return null;
 				const state = migrationState;
 				const installStatus = state.install?.status ?? "unknown";
 				const installIssue = installStatus !== "complete";
@@ -7981,9 +8157,9 @@ window.__ModuleLoader__.load({
 				const pending = state.hasPendingChange === true || state.pending === true;
 				const accepted = state.dataSending?.accepted === true;
 			// 逐项清单（ISS-609；requirements §5.3.1 第 302 行、§6.4.3 第 523–526 行）：服务端检测到的
-			// 显式旧选择**全部**列出——含 data-sending 范围项、等效保留项与已确认项；接受后同一清单
-			// 仍在，供回看原值／来源／变化。只有 scope=item 的不兼容未确认项要逐项勾选：接受按钮在
-			// 这些项全部勾选前禁用。敏感清单（redacted）服务端只给条数，这里只显示条数＋单位。
+			// 显式旧选择全部列出——含 data-sending 范围项、等效保留项与已确认项。只有 scope=item 的
+			// 不兼容未确认项要逐项勾选：接受按钮在这些项全部勾选前禁用。敏感清单（redacted）服务端
+			// 只给条数，这里只显示条数＋单位。
 			const choices = migrationChoicesOf(state);
 			const unconfirmedChoices = migrationUnconfirmedOf(state);
 			// 服务端 `unconfirmed` 是逐项确认的真实待办；与从 choices 推导的集合合并，任一未在本地勾选
@@ -7999,27 +8175,60 @@ window.__ModuleLoader__.load({
 				else next.add(field);
 				return next;
 			});
-				// 接受后仍保留逐项清单供完整回看（ISS-609）：只有确实检测到旧选择、且处于待接受
-				// 或已接受／旧版本证据状态时才显示迁移块；全新安装不为此多一块。
-				const reviewChoices = pending || (choices.length > 0 && (accepted === true || state.legacyEvidencePresent === true));
-				if (!reviewChoices && !installIssue) {
-					// 安装完整、升级已定，只剩文件服务不可用：单独一行提示实际影响，不套升级标题、
-					// 不带接受按钮，也不写成安装未完成。
-					if (fileServiceText === "") return null;
+				// 非法接受列表（requirements §6.4.3 第 527 行）：整表不生效，不把其中字符串当已确认。
+				const invalidAcceptance = state.ignored?.configChoices === "invalid";
+				// 坏拒绝清单（ISS-618）：设置页必须说明当前只按上一份有效规则或内置危险规则拦截，
+				// 不能只让用户从 stderr 审计里发现“未应用”。
+				const configInvalid = state.configHealth?.status === "invalid";
+				const configHealthLine = configInvalid
+					? jsxRuntime.jsxs("div", {
+						className: "dsafm_f_warn dsafm_config_health",
+						children: [
+							jsxRuntime.jsx("p", {
+								children: t(state.configHealth?.takeover === "blocked" ? "migration.configHealthBlocked" : "migration.configHealthRuleOnly"),
+							}),
+						],
+					})
+					: null;
+				if (!pending && !installIssue && !invalidAcceptance) {
+					// 安装完整、升级已定，只剩文件服务不可用或坏拒绝清单：单独一行提示实际影响，
+					// 不套升级标题、不带接受按钮，也不写成安装未完成。
+					if (fileServiceText === "" && configHealthLine === null) return null;
 					return jsxRuntime.jsxs("div", {
 						className: "dsafm_native_notice dsafm_fileservice_notice",
 						role: "status",
 						children: [
-							jsxRuntime.jsxs("div", { className: "dsafm_warnline", children: [warningIcon(), jsxRuntime.jsx("span", { children: fileServiceText })] }),
+							configHealthLine,
+							fileServiceText === "" ? null : jsxRuntime.jsxs("div", { className: "dsafm_warnline", children: [warningIcon(), jsxRuntime.jsx("span", { children: fileServiceText })] }),
 						],
 					});
 				}
-				const statusText = pending ? t("migration.pending") : accepted ? t("migration.accepted") : "";
+				const statusText = pending ? t("migration.pending") : "";
 				// 升级提示（§6.4.3 第 523 行）：还有待接受变化且列出了旧选择时提示先核对再决定；
 				// 只列需求原句，不另写说明。接受后不再重复提示。
 				const promptLine = pending && choices.length > 0
 				? jsxRuntime.jsx("p", { className: "dsafm_f_hint dsafm_migration_prompt", children: t("migration.prompt") })
 				: null;
+				// 两项行为变化的升级说明只在确实交付该行为的版本出现（requirements §6.4.3 升级说明表）。
+				const behaviorChangeLine = pending
+					? jsxRuntime.jsxs("div", {
+						className: "dsafm_f_hint dsafm_migration_behavior",
+						children: [
+							jsxRuntime.jsx("p", { children: t("migration.sessionMaterialChange") }),
+							jsxRuntime.jsx("p", { children: t("migration.localInvestigationChange") }),
+						],
+					})
+					: null;
+				// 非法接受列表（requirements §6.4.3 第 527 行）：整表不生效，不把其中字符串当已确认。
+				const invalidAcceptanceLine = invalidAcceptance
+					? jsxRuntime.jsxs("div", {
+						className: "dsafm_f_warn dsafm_migration_invalid",
+						children: [
+							jsxRuntime.jsx("p", { children: t("migration.invalidAcceptance") }),
+							jsxRuntime.jsx("p", { children: t("migration.invalidAcceptanceHint") }),
+						],
+					})
+					: null;
 				// 逐项清单（§6.4.3 第 524–525 行）：原设置／原值／来源作数据，升级后效果按效果码取需求
 				// 原句（需求 §6.4.3 未列出效果句的效果码省略该行）；等效项写「此项保留原设置。」，不兼容项写「此项没有
 				// 等效设置。」。item 不兼容项给勾选，已确认项保留勾选但不可再改（回看决定）；
@@ -8029,7 +8238,7 @@ window.__ModuleLoader__.load({
 					const itemScoped = choice.scope === "item" && choice.incompatible === true;
 					const serverConfirmed = choice.confirmed === true;
 					const checked = serverConfirmed || migrationConfirmed.has(field);
-					const valueText = migrationValueTextOf(choice.value, choice.unit);
+					const valueText = migrationValueTextOf(choice.value, choice.unit, t);
 					const sourceText = choice.source === "config" ? t("migration.choiceSource.config") : typeof choice.source === "string" ? choice.source : "";
 					const effectKey = migrationEffectKeyOf(choice.effect);
 					const effectText = effectKey === null ? "" : fillLiteral(t(effectKey), "{field}", field);
@@ -8064,13 +8273,12 @@ window.__ModuleLoader__.load({
 								effectText.length > 0 ? jsxRuntime.jsx("span", { className: "dsafm_migration_choice_line", children: fillLiteral(t("migration.choiceEffect"), "{effect}", effectText) }) : null,
 								acceptedViaText.length > 0 ? jsxRuntime.jsx("span", { className: "dsafm_migration_choice_line dsafm_migration_choice_accepted", children: acceptedViaText }) : null,
 								jsxRuntime.jsx("span", { className: "dsafm_migration_choice_line", children: equivalentText }),
-								noDecision ? jsxRuntime.jsx("span", { className: "dsafm_migration_choice_line", children: t("migration.noDecision") }) : null,
 							],
 						}),
 						],
 				});
 				});
-				const choiceList = choiceItems.length > 0
+				const choiceList = pending && choiceItems.length > 0
 				? jsxRuntime.jsx("div", { className: "dsafm_migration_choices", children: choiceItems })
 				: null;
 				const versionValue = accepted && typeof state.dataSending?.acceptedValue === "string" && state.dataSending.acceptedValue.length > 0
@@ -8078,27 +8286,34 @@ window.__ModuleLoader__.load({
 					: typeof state.dataSending?.baseline === "string" && state.dataSending.baseline.length > 0
 						? state.dataSending.baseline
 						: "";
-				const versionText = fillLiteral(
-					t("migration.dataSendingVersion"),
-					"{v}",
-					versionValue.length > 0 ? versionValue : t("migration.versionUnknown"),
-				);
+				const versionText = pending
+					? fillLiteral(
+						t("migration.dataSendingVersion"),
+						"{v}",
+						versionValue.length > 0 ? versionValue : t("migration.versionUnknown"),
+					)
+					: "";
 				// 实际采用的接受来源（design §9.5.1）：设置页接受与部署配置接受可区分，来源与值同时显示。
-				const acceptedViaText = accepted && (state.dataSending?.acceptedVia === "state-file" || state.dataSending?.acceptedVia === "config")
+				const acceptedViaText = pending && (state.dataSending?.acceptedVia === "state-file" || state.dataSending?.acceptedVia === "config")
 					? fillLiteral(t("migration.acceptedVia"), "{v}", t(`migration.acceptedVia.${state.dataSending.acceptedVia}`))
 					: "";
 				const failureText = migrationPhase === "failed"
 					? `${t("migration.acceptFailed")}${migrationError.length > 0 ? ` · ${fillLiteral(t("migration.reason"), "{v}", migrationError)}` : ""}`
 					: "";
+				// 没有待接受变化且没有安装/配置/非法列表错误时，整块不渲染；已接受清单不可回看。
+				if (!pending && !installIssue && fileServiceText === "" && !invalidAcceptance && configHealthLine === null) return null;
 				return jsxRuntime.jsxs("div", {
 					className: "dsafm_native_notice dsafm_migration_notice",
 					role: "status",
 					children: [
 						jsxRuntime.jsxs("div", { className: "dsafm_warnline", children: [warningIcon(), jsxRuntime.jsx("span", { children: t("migration.title") })] }),
+						configHealthLine,
 						statusText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: statusText }) : null,
 						promptLine,
+						behaviorChangeLine,
+						invalidAcceptanceLine,
 						choiceList,
-						jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: versionText }),
+						versionText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: versionText }) : null,
 						acceptedViaText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: acceptedViaText }) : null,
 						installText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: installText }) : null,
 						fileServiceLine,
@@ -8111,6 +8326,20 @@ window.__ModuleLoader__.load({
 								disabled: !writable || migrationPhase === "accepting" || !allConfirmed,
 								onClick: acceptDataSending,
 								children: migrationPhase === "accepting" ? t("migration.accepting") : t("migration.accept"),
+							})
+							: null,
+						pending
+							? jsxRuntime.jsxs("div", {
+								className: "dsafm_migration_exit",
+								children: [
+									jsxRuntime.jsx("button", {
+										type: "button",
+										className: "dsafm_button dsafm_migration_notnow",
+										onClick: () => setMigrationDismissed(true),
+										children: t("migration.notNow"),
+									}),
+									jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: t("migration.notNowHint") }),
+								],
 							})
 							: null,
 						failureText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_warn", children: failureText }) : null,
@@ -8500,7 +8729,7 @@ window.__ModuleLoader__.load({
 						name: "conversation.input.left",
 						id: NS,
 						locale: NS,
-						inject: () => ({ rpcCall: call, sessionIdOf, subscribeSessions, useNsT, sessionOriginOf, subagentCoverageOf }),
+						inject: () => ({ rpcCall: call, sessionIdOf, subscribeSessions, useNsT, sessionOriginOf, subagentCoverageOf, openSettings: requestLocateField }),
 					},
 					ComposerModelSelect,
 				),

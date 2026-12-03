@@ -6,29 +6,18 @@ Read [known issues and verification gaps (Chinese)](<docs/issues.md>) at the exa
 
 This file explains version changes, their impact, and upgrade actions. See the [user reference](<docs/user-reference.en.md>) for installation and current usage. Historical entries describe their own versions only.
 
-## 0.2.2-alpha.4+dsh.0.2.1-rc — alpha testing
+## 0.2.2-alpha.5+dsh.0.2.1-rc — alpha testing; stable acceptance not passed
 
-- The conversation composer no longer shows the “What information is used for review” panel. The explanation remains next to reviewer selection in plugin settings. This does not change the data sent for review or the upgrade confirmation process.
-- The home page now includes [DSH Web installation steps](<README.en.md#install-web>). After updating, check the full version in the plugin details. This build still has [known issues (Chinese)](<docs/issues.md>) and has not passed stable acceptance.
+This version is for isolated testing, not everyday automatic approval. A review may still read conversation material outside the intended scope or access network files. Read [current issues (Chinese)](<docs/issues.md>) before enabling the plugin.
 
-## 0.2.2-alpha.3+dsh.0.2.1-rc — alpha testing; stable acceptance not passed
+### Changes since alpha.4
 
-This maintenance update is for alpha testing, not unattended production work. It shares a package version with the previously published `155b32c`; use the full revision or archive checksum to identify the build. See [current issues (Chinese)](<docs/issues.md>) for remaining limitations.
+- Preserves old model concurrency limits and full model IDs. Upgrade settings explain how retired limits affect data and usage, with an option to decide later. While acceptance is pending, the plugin does not take over and the session offers a link to settings. After acceptance, the upgrade list disappears from settings.
+- An invalid custom denial-rule list is not treated as an empty list for automatic review. If the current process has a previous valid list, it can block matches and leave other requests to DSH. That snapshot is not restored on restart.
+- Checks the host's terminal process ID before reading startup arguments. An exited terminal's reused ID can still be misidentified. Removes Git status inspection. On Windows, file search can still read linked network files and send matching excerpts to the selected model. An investigation whose exit cannot be confirmed no longer keeps an approval slot, but is still listed at shutdown.
+- Sets a conversation cutoff when DSH receives the request. Later messages no longer trigger another review. If the cutoff for a delegated request is missing, the review can still pick up later material from a parent session; see [current issues (Chinese)](<docs/issues.md>). Trimming investigation results now preserves continuation positions where available.
 
-### Maintenance fixes
-
-- Fixed a failure to handle approvals when older concurrency settings put the provider and model ID in the same field. Existing settings can be kept, including the full model ID and the original limit of `0` where set. Invalid rows are still rejected, and startup diagnostics identify the offending field.
-- Removed the Git status tool from approval investigation. Read-only process status remains available, but the plugin does not fetch process startup arguments that could disclose another task’s data. This does not alter the arguments submitted with the action under review or add an approval step. See the issue list for the remaining Windows path risk.
-
-### Changes in the previous public alpha
-
-- Before adopting an allow, the plugin checks for relevant input changes. Detected corrections or revocations enter reconsideration; an incomplete check does not reuse the earlier allow. A large burst of unrelated events can still stop an otherwise authorized operation.
-- Ordinary forks use their inherited session material, and delegated agents started from a fork use it as their root. `mode=off` no longer changes newly created delegated agents, and does not undo policies already applied. Real-host fork and recovery checks are still pending.
-- Long history events and the current action’s arguments can be read in parts. Accumulated evidence is adjusted to the model window before every call. Route resolution now observes cancellation and deadlines. Shutdown bounds its wait and reports tracked unfinished work; investigation subprocesses are not tracked.
-- Save paths validate new effective settings. Deployments can accept individual changes with `migration.acceptedChoices`, and settings can display older choices after acceptance. Some upgrade effects and saving during a concurrent reload still have limitations.
-- Session controls and approvals share model resolution. Records distinguish generation truncation from display clipping, and unread fields from fields not recorded. Execution time is labeled as an estimate, but the calculation can still use an interval that does not cover the whole approval. Settings, cards, and records have revised wording in both languages; see the issue register for remaining states and live-page checks.
-
-### Behavior changes
+### Changes inherited from the older approval core update
 
 - Persistent task authorization follows task, target, conditions, and effects, rather than expiring at technical turn or compaction boundaries. Each actual operation still receives separate review.
 - Review-data redaction/withholding, raw-text send confirmations, sensitive-name blacklists and extra-directory grants, independent tool-round caps, uniform per-tool deadlines, cumulative-error cooldown, coverage proofs, and layered byte denial budgets are removed. H1–H3 remain mandatory and cannot be disabled by clearing denyPatterns.
@@ -44,15 +33,27 @@ This maintenance update is for alpha testing, not unattended production work. It
 3. Check effective models, temperature, denial rules, deadlines, and records. Retained settings keep their explicit old values. Retired fields no longer take effect; the plugin does not rewrite user configuration.
 4. Try approvals only with synthetic data in an isolated environment. Otherwise leave `mode=off`. If reviews are in progress, handle them first, then follow the [disable instructions](<docs/user-reference.en.md#uninstall>).
 
-### Verification boundary
+### Verification on this candidate
 
-The submitted package has 21 loading checks on each of five RCs and 64 isolated lifecycle checks on rc.5. Restarts used the same data directory but the stop method does not establish graceful shutdown. These checks are not proof of real approval workflows, Desktop support, or a complete platform matrix.
+In an isolated DSH rc.5 instance, `zai/glm-5.3-flash` independently reviewed a sandbox escalation to write a synthetic file. The page displayed an approval card, the model allowed the request on its first attempt, DSH recorded Allow once, and the resulting file contained the expected text. DSH rejected a separate write without an escalation request, and the plugin did not review it. This does not verify model denials or the effect of messages sent after a request.
 
-The real-model samples came from the preceding package. It has the same server files; only client text and accessible names differ. On rc.5, `zai/glm-5.3-flash` returned 16 model decisions: 13 allows and three denials, plus one separate rule denial. OpenCode Go’s DeepSeek V4.1 Flash also produced real review decisions; all 16 operations it allowed failed to execute because the environment would not start subprocesses. These samples do not establish that long-running tasks or cross-model comparisons passed. No new model requests were sent with the fixed candidate because the available environment could not confine investigation and outgoing data to synthetic material.
+The Chinese page supported opening settings, reviewing choices, and accepting the changes with the keyboard. Deferring kept approvals with DSH. The decision controls were hard to find, the disabled button did not explain why, and a standard preset also showed the migration notice. See [current issues (Chinese)](<docs/issues.md>) for remaining theme, viewport, and accessibility checks.
 
-The fixed candidate’s rc.5 pages were checked without model credentials for Chinese and English settings, Help buttons, language saving, keyboard expansion of groups, and a 1024-pixel-wide layout. Session reviewer controls, approval cards, and the full set of theme and failure interactions remain unverified.
+### Verification on earlier builds
+
+In an isolated DSH rc.5 installation, alpha.1 saved model concurrency limits in the old format. After DSH installed the published `155b32c` and restarted, the plugin stopped handling requests and left them to DSH. Installing an earlier fix build and restarting with the same data directory and unchanged settings restored plugin approval. With a local test model, DSH recorded “allow once” when a route had a free slot. The route with a limit of `0` received no review request, and its approval timed out in the queue. Saving and reloading through the settings page also preserved the zero limit and slashes within model IDs. The test environment denied the subsequent PowerShell launch, so successful command execution was not verified.
+
+In a separate OpenCode Go comparison, both synthetic reviews were rejected without `x-opencode-session`. Adding only `dsh-opencode-go-x-session@1.2.2` yielded one model allow and one model denial. That comparison did not cover the full workflow from the host's approval request to tool execution, Desktop, or other RCs. See [current issues (Chinese)](<docs/issues.md>) for other upgrade, usage, and safety issues.
 
 The earlier public same-number alpha was fixed at `483e0cb43aaebdc95816f823c6121abd96bc4336`: it had 13 confirmed implementation defects and an rc.5 / `deepseek-flash` sample of five approvals (four allows, one denial) with three new files written. Those historical samples do not validate the maintenance candidate or offset current risks.
+
+## 0.2.2-alpha.4+dsh.0.2.1-rc — alpha testing
+
+The session composer no longer shows the full notice about review data. Settings still show the data-use explanation and the list of accepted upgrade changes. See the [complete changelog for this version](<https://github.com/MC5Spear/dsh-approve-for-me/blob/e7919adbb72057b02aaf8205c6886067d671ef9f/CHANGELOG.en.md>).
+
+## 0.2.2-alpha.3+dsh.0.2.1-rc — alpha testing
+
+Fixed legacy model concurrency settings that prevented the plugin from handling approvals. This public maintenance build stopped reading process startup arguments. See the [complete changelog for this version](<https://github.com/MC5Spear/dsh-approve-for-me/blob/e7919adbb72057b02aaf8205c6886067d671ef9f/CHANGELOG.en.md>).
 
 ## 0.2.2-alpha.2+dsh.0.2.1-rc — earlier unreleased candidate
 

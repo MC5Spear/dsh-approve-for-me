@@ -104,15 +104,13 @@ test('ISS-611 工具清单：action_arguments 计入总数、两语各有标签�
   assert.equal(zh.text.includes('Read the serialized arguments of the action under review'), false, '中文提示不得回退英文说明');
   assert.equal(zh.text.split('action_arguments(').length - 1, 1, '中文提示每条工具只列一行');
   assert.equal(en.text.split('action_arguments(').length - 1, 1, '英文提示每条工具只列一行');
-  assert.ok(zh.text.includes('- process_list(pid?, match?): 只读列出匹配的本机进程（pid、名称／映像路径、启动时间）'), 'D4：进程只读视图计入中文工具清单，不含命令行参数');
-  assert.ok(en.text.includes('- process_list(pid?, match?): list matching local processes read-only (pid, name/image path, start time)'), 'D4：进程只读视图计入英文工具清单，不含命令行参数');
-  // ISS-625：Git 查询已从调查工具集移除，提示里不再列出，也不再把它描述为可用视图。
-  assert.equal(zh.text.includes('git_query'), false, '中文提示不再列出 git_query');
-  assert.equal(en.text.includes('git_query'), false, '英文提示不再列出 git_query');
-  assert.match(zh.text, /本插件不提供 Git 仓库查询/u, '中文调查段说明缺的仓库事实按缺项报告');
-  assert.match(en.text, /provides no Git repository query/u, '英文调查段说明缺的仓库事实按缺项报告');
-  assert.match(zh.text, /不读取或返回进程的命令行/u, '中文调查段写明进程视图不读取也不返回命令行');
-  assert.match(en.text, /does not read or return process command lines/u, '英文调查段写明进程视图不读取也不返回命令行');
+  assert.ok(zh.text.includes('- process_list(pid?, match?, includeCommandLine?): 只读列出匹配的本机进程'), 'D4：进程只读视图计入中文工具清单');
+  assert.ok(en.text.includes('- process_list(pid?, match?, includeCommandLine?): list matching local processes read-only'), 'D4：进程只读视图计入英文工具清单');
+  assert.equal(listed.includes('git_query'), false, 'ISS-625：不再提供 Git 查询工具');
+  assert.equal(zh.text.includes('git_query'), false, '中文提示不再暗示可查仓库');
+  assert.equal(en.text.includes('git_query'), false, '英文提示不再暗示可查仓库');
+  assert.match(zh.text, /不提供 Git 仓库查询/u);
+  assert.match(en.text, /provides no Git repository query/u);
   assert.equal(zh.text.includes('Read-only view of local processes'), false, '新工具的中文提示不得回退英文说明');
 });
 

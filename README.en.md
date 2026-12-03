@@ -10,51 +10,42 @@ The host sandbox remains in place. Each approval covers one operation only. This
 
 | Component | Requirement |
 | --- | --- |
-| Plugin | `0.2.2-alpha.4+dsh.0.2.1-rc` |
-| DSH compatibility line | `0.2.1-rc`: declares `0.2.1-rc.1` through `0.2.1-rc.5`. Loading has been checked on all five; workflow evidence is limited to rc.5 samples |
-| Node.js | Plugin declaration: `>=20`; the target DSH runtime requirements also apply |
-| Local investigation | File inspection and read-only process status remain available. The plugin does not fetch process startup arguments or offer a Git status query |
+| Plugin | `0.2.2-alpha.5+dsh.0.2.1-rc` |
+| DSH compatibility | The `0.2.1-rc` line declares `0.2.1-rc.1` through `0.2.1-rc.5`; this does not mean workflows have been verified on all five versions |
+| Node.js | Requires `>=20` and must also meet the target DSH runtime requirements |
 
-**This build is for alpha testing only and has not passed stable acceptance.** The conversation composer no longer shows the data-use explanation, which remains in plugin settings. Legacy model concurrency settings still work without changing their limits or rewriting the configuration. On Windows, file inspection can still follow links to the network. Use synthetic data in an isolated environment; for other work, use a standard preset outside the plugin’s approval scope. See [current issues (Chinese)](<docs/issues.md>).
+**Do not upgrade an everyday installation to this candidate.** On Windows, file investigation can still reach the network through a local directory link. Some delegated requests can also pick up parent-session material from the wrong point in time. See [current issues (Chinese)](<docs/issues.md>). For everyday work, use a standard preset outside the plugin’s approval scope. If you cannot verify that scope, turn off automatic approval in the plugin or disable the plugin through DSH.
 
 This version rebuilds the approval core. Persistent task authorization no longer expires at technical turn boundaries. Investigation shares a default 180-second overall deadline, with at most an initial attempt and one retry. Plugin-side review-data redaction, per-request raw-text send confirmation, sensitive-name file blacklists, separate tool-round limits, uniform per-tool deadlines, and cumulative-error cooldown are removed. The H1–H3 mandatory checks remain active.
 
 ## Before enabling: where information goes
 
-Automatic review sends the commands, relevant conversations, and file contents needed for its decision to the actual selected review model service. **The plugin no longer redacts this material before sending it. It may include private information, passwords, or keys.** Investigation may read related paths outside the workspace when the host permits it. Choose a suitable provider and control the host's readable data before enabling review.
+Automatic review sends the commands, relevant conversations, and file contents needed for its decision to the selected review model service. **The plugin no longer redacts this material before sending it. It may include private information, passwords, or keys.** Investigation may read related paths outside the workspace when DSH permits it. The plugin reads startup arguments only when DSH can link a single process to a running terminal for the task. That check may be stale if the terminal exits and its process ID is reused. On Windows, file search can still follow a local link, read a network file, and send matching excerpts to the selected model. Choose a suitable provider and control what DSH can read before enabling review.
 
-When an upgrade detects incompatible legacy data or usage choices, review the effect of each change. General consent to send review data does not waive usage limits. Accept changes in settings, or have a deployment administrator list confirmed legacy fields in `migration.acceptedChoices`. The page still omits the effects of removing some older limits. If a change cannot be confirmed, keep the older version or leave approvals to the host. See [migration](<docs/user-reference.en.md#migration>).
+The plugin reads old model-concurrency rows without changing their limits. While data or usage changes await acceptance, DSH continues handling approvals; look for Open plugin settings in the session. Settings explain the effect of changed legacy choices and let you decide later. After acceptance, the list of changes is removed. See [migration](<docs/user-reference.en.md#migration>).
 
 Audit, notices, and records remain separate outputs with their own sensitive-content processing, which cannot identify every secret. Records default to summaries, not full prompts or model responses. Check data-directory permissions before enabling full capture. Review calls may be billed; investigation and retries increase usage.
 
 ## Installation
 
-The public source is the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>). Both the Web interface and the command line install from this branch. The branch can advance; record the installed revision or archive checksum. If you keep an older build, refer to the documentation at the installed commit. Do not assume a matching tag or Release attachment exists.
+The [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>) provides alpha builds for DSH `0.2.1-rc`. The branch changes over time; record the installed revision or archive checksum.
 
 Before installing or updating:
 
 1. If already installed, save `mode=off` and switch the default and active-session permission presets to a standard preset such as `workspace-write`.
 2. Wait for tasks to finish or stop them safely. Back up user configuration and needed records. The restart interrupts running work; restart service deployments from a management terminal outside the service process tree.
-3. Make sure the machine running DSH can reach GitHub and the dependency registry, and has Git and pnpm available. Check pnpm with `corepack pnpm --version`.
+3. Confirm the target profile, Git, and pnpm. Check pnpm with `corepack pnpm --version`. The example uses profile `web`.
 
 <a id="install-web"></a>
 ### Install in DSH Web
 
-Follow the steps below for a first installation. To update a third-party plugin, DSH Web requires uninstalling the old version and then installing the new one. Follow [disabling and removal](<docs/user-reference.en.md#uninstall>) to back up and keep your configuration and records. Skip manual cleanup, uninstall the old version, then follow the steps below.
+To update a third-party plugin, [disable it and back up its configuration and records](<docs/user-reference.en.md#uninstall>), then uninstall the old version through DSH without manually deleting its data.
 
-1. Open **Plugins** in the sidebar and click **Add plugin**, or choose **Install a third-party plugin** from the adjacent menu.
-2. Paste the full address below into **Package name or address**, then click **Install**.
-
-   ```text
-   github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha
-   ```
-
-3. When installation finishes, click **Enable now** if it appears. If DSH prompts you to reload or restart, wait for running tasks to finish or stop them safely before following the prompt.
-4. Open `dsh-approve-for-me` under **Plugins** → **Installed** and check the version and settings as described below. Enabling the plugin does not require switching sessions to the Auto approval preset. Keep a standard permission preset selected for these checks.
+1. Open **Plugins** → **Add plugin**, or choose **Install a third-party plugin**.
+2. Paste `github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha` into **Package name or address** and install it.
+3. Select **Enable now** if prompted. If DSH asks you to reload or restart, finish or safely stop running tasks first. Keep a standard permission preset selected while checking the version.
 
 ### Install from the command line
-
-The example uses profile `web`. Replace `web` if the instance uses a different profile.
 
 ```powershell
 dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha
@@ -76,7 +67,7 @@ Host interface packages must match the target RC and come from the same installa
 - By default, only sandbox escalations under `auto-approve` are handled. `tools=[]` covers all escalation tools within that scope. Full-access operations that do not trigger approval are outside protection.
 - Reviewer selection follows session choice → acting-model mapping → global default. An empty global default makes a separate call to the acting assistant's model, not a self-review inside its session.
 - Main and forked sessions show a human card during review by default. A timely Reject or Allow once can win the race. `fallback=ask` separately enables manual decisions after unsuccessful review; it cannot intercept an automatic allow. Covered delegated agents have no human fallback.
-- Before adopting an allow, the plugin checks relevant new input. If it cannot finish, it does not reuse the earlier allow; this can stop otherwise authorized work in a busy session. **Sending a message is not an emergency stop.** Reject on a still-answerable card, or cancel the original request through the host and confirm the result. Closing or refreshing a page, or disconnecting, does not cancel server-side approval.
+- Review uses the task information and authorization in effect when DSH receives the request. Later messages no longer trigger another review. Once DSH processes a message, any restrictions it contains apply to relevant requests made afterward. Some delegated requests can still pick up later material from a parent session; see [current issues (Chinese)](<docs/issues.md>). **Sending a message is not an emergency stop.** Reject on a still-answerable card, or cancel the original request through the host and confirm the result. Closing or refreshing a page, or disconnecting, does not cancel server-side approval.
 - H1–H3 inspect command text, including some wrappers and quoted explanatory text. Clearing `denyPatterns` cannot disable them. Remove an incidental phrase or choose a materially safer operation before requesting again; do not use equivalent syntax to achieve the same dangerous result.
 - Edits are drafts until saved. Failed saves retain drafts; leaving the page discards unsaved changes. Per-field reset also needs Save. See [settings](<docs/user-reference.en.md#settings>) and [results](<docs/user-reference.en.md#results>).
 

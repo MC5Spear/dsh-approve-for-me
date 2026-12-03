@@ -160,6 +160,7 @@ export const getStateResult = (overrides = {}) => ({
   layer: "session",
   preset: "auto-approve",
   active: true,
+  blockedBy: null,
   trace: { capture: "summary", ownView: true, turnSummary: true, legacyRow: false },
   ...overrides,
 });

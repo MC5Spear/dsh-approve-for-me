@@ -2,16 +2,21 @@
 // ISS-610：目录列举与搜索到界后交回可用的续查位置；ISS-611：本次动作参数按偏移读全。
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createFsTools, FS_TOOL_DEFINITIONS, FS_TOOL_CODES, compileGlob, isAbsolutePath, sameDisplayPath, hitExcerpt } from '../lib/core/fs-tools.js';
 import { investigationEntryOf } from '../lib/core/reviewer.js';
-import { ACTION_ARGUMENTS_MAX_CHARS, ACTION_TOOL_CODES, ACTION_TOOL_DEFINITIONS, continuationMessage, createReviewTools, createLocalStateTools, LOCAL_STATE_TOOL_CODES, LOCAL_STATE_TOOL_DEFINITIONS, PROCESS_MAX_OUTPUT_BYTES, PROCESS_MAX_RESULTS } from '../lib/core/review-tools.js';
+import { ACTION_ARGUMENTS_MAX_CHARS, ACTION_TOOL_CODES, ACTION_TOOL_DEFINITIONS, continuationMessage, createReviewTools, createLocalStateTools, LOCAL_STATE_TOOL_CODES, LOCAL_STATE_TOOL_DEFINITIONS, PROCESS_MAX_COMMAND_LINE_CHARS, PROCESS_MAX_OUTPUT_BYTES, PROCESS_MAX_RESULTS } from '../lib/core/review-tools.js';
 import { HISTORY_TEXT_MAX_CHARS } from '../lib/core/history-tools.js';
 import { actionBlockOf } from '../lib/core/context-assembly.js';
 import { memFs, BINARY, realFs } from './helpers/core-fs.mjs';
+
+// 既有内存文件系统用例按 POSIX 平台运行：Windows 分类、盘符表与前置 lstat 另有专门用例。
+const createFsToolsOnLinux = (input) => createFsTools({ platform: 'linux', ...input });
+const createReviewToolsOnLinux = (input) => createReviewTools({ localPlatform: 'linux', ...input });
 
 const bigText = (lines) => Array.from({ length: lines }, (_, index) => `line ${index + 1}: ${'x'.repeat(60)}`).join('\n');
 
@@ -21,7 +26,7 @@ test('文件工具闭集：只有五个读取工具；进程视图另在调查�
     assert.equal(tool.parameters.additionalProperties, false, tool.name);
     for (const key of Object.keys(tool.parameters.properties)) assert.ok(!/write|delete|exec|shell|command|network|url/iu.test(key), `${tool.name}.${key}`);
   }
-  const tools = createFsTools({ fs: memFs({}), cwd: { known: false } });
+  const tools = createFsToolsOnLinux({ fs: memFs({}), cwd: { known: false } });
   assert.equal(Object.keys(tools).sort().join(','), 'cwdKnown,execute,state,tools');
   assert.equal(Object.keys(tools.tools).length, 5);
 });
@@ -29,7 +34,7 @@ test('文件工具闭集：只有五个读取工具；进程视图另在调查�
 test('read_file：小文件整读；大文件按字节窗口截断并给 nextOffset；二进制、目录、不存在、越权分别返回状态', async () => {
   const large = bigText(3000);
   const fs = memFs({ '/w/small.txt': 'hello\nworld', '/w/large.txt': large, '/w/bin.dat': BINARY, '/w/dir': { dir: true }, '/secret.txt': 'top secret' }, { denied: ['/secret.txt'] });
-  const tools = createFsTools({ fs, cwd: { known: true, path: '/w' } });
+  const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: '/w' } });
   const small = await tools.execute('read_file', { path: 'small.txt' });
   assert.equal(small.status, 'ok');
   assert.equal(small.content, 'hello\nworld');
@@ -56,7 +61,7 @@ test('read_file：小文件整读；大文件按字节窗口截断并给 nextOff
   assert.equal(denied.code, 'FS_SANDBOX_DENIED', '宿主拒绝的路径不能靠插件绕过');
   // 多字节字符跨窗口：末尾不完整序列留到下一窗口，不产生乱码。
   const utf8 = memFs({ '/w/zh.txt': `${'中'.repeat(100)}\n${'文'.repeat(100)}` });
-  const zhTools = createFsTools({ fs: utf8, cwd: { known: true, path: '/w' } });
+  const zhTools = createFsToolsOnLinux({ fs: utf8, cwd: { known: true, path: '/w' } });
   const first = await zhTools.execute('read_file', { path: 'zh.txt', maxBytes: 10 });
   assert.equal(first.status, 'ok');
   assert.equal(first.content, '中'.repeat(3), '10 字节窗口只含 3 个完整字符');
@@ -70,7 +75,7 @@ test('read_file：小文件整读；大文件按字节窗口截断并给 nextOff
 });
 
 test('工作目录未知时相对路径返回 CWD_UNKNOWN，不落到插件进程目录；绝对路径照常', async () => {
-  const tools = createFsTools({ fs: memFs({ '/abs/a.txt': 'a' }), cwd: { known: false } });
+  const tools = createFsToolsOnLinux({ fs: memFs({ '/abs/a.txt': 'a' }), cwd: { known: false } });
   const relative = await tools.execute('read_file', { path: 'a.txt' });
   assert.equal(relative.status, 'error');
   assert.equal(relative.code, 'CWD_UNKNOWN');
@@ -83,7 +88,7 @@ test('工作目录未知时相对路径返回 CWD_UNKNOWN，不落到插件进�
 
 test('file_info：类型、大小、符号链接标记；不存在与读取失败分开；不编造修改时间', async () => {
   const fs = memFs({ '/w/f.txt': 'abc', '/w/d': { dir: true }, '/w/link': { dir: true } }, { symlinkDirs: { '/w/link': '/w/d' } });
-  const tools = createFsTools({ fs, cwd: { known: true, path: '/w' } });
+  const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: '/w' } });
   const file = await tools.execute('file_info', { path: 'f.txt' });
   assert.equal(file.status, 'ok');
   assert.equal(file.type, 'file');
@@ -102,7 +107,7 @@ test('list_dir：稳定名称顺序、默认 200 项上限并标 truncated；不
   const files = { '/w/dir': { dir: true } };
   for (let index = 0; index < 205; index += 1) files[`/w/dir/f${String(index).padStart(3, '0')}`] = 'x';
   files['/w/file.txt'] = 'x';
-  const tools = createFsTools({ fs: memFs(files), cwd: { known: true, path: '/w' } });
+  const tools = createFsToolsOnLinux({ fs: memFs(files), cwd: { known: true, path: '/w' } });
   const listed = await tools.execute('list_dir', { path: 'dir' });
   assert.equal(listed.status, 'ok');
   assert.equal(listed.total, 205);
@@ -122,7 +127,7 @@ test('ISS-610：600 项目录按 nextOffset 续列到末尾，每页标明范围
   const files = { '/w/dir': { dir: true } };
   for (let index = 0; index < 600; index += 1) files[`/w/dir/f${String(index).padStart(3, '0')}`] = 'x';
   const fs = memFs(files);
-  const tools = createFsTools({ fs, cwd: { known: true, path: '/w' } });
+  const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: '/w' } });
   const names = [];
   const pages = [];
   let args = { path: 'dir' };
@@ -149,7 +154,7 @@ test('ISS-610：600 项目录按 nextOffset 续列到末尾，每页标明范围
   assert.equal(pastEnd.nextOffset, undefined);
   assert.match(pastEnd.note, /末尾或之后/u);
   // 中间页的摘要带续列位置：范围取 offset／total／returned／nextOffset，回看者知道从哪一项继续。
-  const reviewTools = createReviewTools({ fs, binding: { sessionId: 's1', cwdKnown: true, cwd: '/w' }, materials: { chain: { current: 's1' } }, language: 'zh' });
+  const reviewTools = createReviewToolsOnLinux({ fs, binding: { sessionId: 's1', cwdKnown: true, cwd: '/w' }, materials: { chain: { current: 's1' } }, language: 'zh' });
   const execution = await reviewTools.execute('list_dir', { path: 'dir', offset: 200 });
   assert.equal(investigationEntryOf('list_dir', execution).range.nextOffset, 400);
   assert.match(execution.payload.message, /只列出了部分目录项。可从 nextOffset=400 继续。/u, '两语说明告诉模型从哪一项继续');
@@ -166,7 +171,7 @@ test('search_files：固定字符串、默认忽略大小写、行号；跳过�
     '/w/loop/self/needle.txt': 'NEEDLE in cycle\n',
   };
   const fs = memFs(files, { symlinkDirs: { '/w/loop/self': '/w/loop' } });
-  const tools = createFsTools({ fs, cwd: { known: true, path: '/w' } });
+  const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: '/w' } });
   const found = await tools.execute('search_files', { path: 'src', query: 'needle' });
   assert.equal(found.status, 'ok');
   assert.deepEqual(found.hits.map((hit) => `${hit.path}:${hit.line}`), ['/w/src/a.ts:1', '/w/src/a.ts:2', '/w/src/sub/b.md:1']);
@@ -198,7 +203,7 @@ test('ISS-549：真实临时目录 501 文件、无命中但扫描被文件上�
   mkdirSync(join(dir, 'small'));
   writeFileSync(join(dir, 'small', 'a.txt'), 'x', 'utf8');
   const fs = realFs();
-  const tools = createFsTools({ fs, cwd: { known: true, path: dir } });
+  const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: dir } });
   // 501 个文件全部不含 needle：扫描 500 个后达到 maxFiles，无命中但扫描不完整。
   const found = await tools.execute('search_files', { path: '.', query: 'needle' });
   assert.equal(found.status, 'empty');
@@ -206,7 +211,7 @@ test('ISS-549：真实临时目录 501 文件、无命中但扫描被文件上�
   assert.equal(found.files, 500);
   assert.equal(found.bytes, 500);
   // 摘要直接取工具载荷：empty 也要带截断与范围，不能只写 name/status。
-  const reviewTools = createReviewTools({
+  const reviewTools = createReviewToolsOnLinux({
     fs,
     binding: { sessionId: 's1', cwdKnown: true, cwd: dir },
     materials: { chain: { current: 's1' } },
@@ -230,11 +235,11 @@ test('ISS-549：find_files 无匹配但达到条目上限时 empty 输出 trunca
   const files = {};
   for (let index = 0; index < 20000; index += 1) files[`/w/bulk/f${index}`] = 'x';
   const fs = memFs(files);
-  const tools = createFsTools({ fs, cwd: { known: true, path: '/w' } });
+  const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: '/w' } });
   const empty = await tools.execute('find_files', { path: 'bulk', pattern: '*.nope' });
   assert.equal(empty.status, 'empty');
   assert.equal(empty.truncated, true, '无匹配但遍历达到 maxEntries 时 empty 也标截断');
-  const reviewTools = createReviewTools({
+  const reviewTools = createReviewToolsOnLinux({
     fs,
     binding: { sessionId: 's1', cwdKnown: true, cwd: '/w' },
     materials: { chain: { current: 's1' } },
@@ -251,7 +256,7 @@ test('search_files/find_files：取消与总时限在遍历中立即停止，交
   for (let index = 0; index < 300; index += 1) files[`/w/dir/f${index}.txt`] = `needle ${index}\n`;
   const controller = new AbortController();
   const fs = memFs(files);
-  const tools = createFsTools({ fs, cwd: { known: true, path: '/w' }, signal: controller.signal });
+  const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: '/w' }, signal: controller.signal });
   controller.abort();
   const cancelled = await tools.execute('search_files', { path: 'dir', query: 'needle' });
   assert.equal(cancelled.status, 'cancelled');
@@ -260,7 +265,7 @@ test('search_files/find_files：取消与总时限在遍历中立即停止，交
   assert.equal((await tools.execute('find_files', { path: 'dir', pattern: '*.txt' })).status, 'cancelled');
   assert.equal(fs.calls.readText, readsAfterCancel);
   let clock = 0;
-  const deadlineTools = createFsTools({ fs: memFs(files), cwd: { known: true, path: '/w' }, deadline: () => (clock >= 1 ? -1 : 1000) });
+  const deadlineTools = createFsToolsOnLinux({ fs: memFs(files), cwd: { known: true, path: '/w' }, deadline: () => (clock >= 1 ? -1 : 1000) });
   const first = await deadlineTools.execute('search_files', { path: 'dir', query: 'needle', maxResults: 1 });
   assert.equal(first.status, 'ok');
   clock = 1;
@@ -278,7 +283,7 @@ test('ISS-610：600 文件对照——目标在第 550 个，前 500 个无命�
   const host = realFs();
   let reads = 0;
   const fs = { ...host, readText: async (target) => { reads += 1; return host.readText(target); } };
-  const tools = createFsTools({ fs, cwd: { known: true, path: dir } });
+  const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: dir } });
   // 公开版的对照：前 500 个无命中即返回空，模型无从继续。维护版：empty 仍返回，但标截断并给出续查位置。
   const first = await tools.execute('search_files', { path: '.', query: 'needle' });
   assert.equal(first.status, 'empty', '前 500 个文件无命中');
@@ -310,7 +315,7 @@ test('ISS-610：同词搜索首批末尾——命中上限停下给出文件与�
     '/w/dir/a.txt': 'needle one\nneedle two\nnothing\nneedle three\n',
     '/w/dir/b.txt': `${'x'.repeat(4000)}${tail}${'y'.repeat(1000)}\n`,
   };
-  const tools = createFsTools({ fs: memFs(files), cwd: { known: true, path: '/w' } });
+  const tools = createFsToolsOnLinux({ fs: memFs(files), cwd: { known: true, path: '/w' } });
   const first = await tools.execute('search_files', { path: 'dir', query: 'needle', maxResults: 2 });
   assert.equal(first.status, 'ok');
   assert.equal(first.truncated, true, '部分有命中同样标截断');
@@ -336,7 +341,7 @@ test('ISS-610：find_files 到界后按 afterPath 续查；续查位置已不存
   const files = { '/w/dir': { dir: true } };
   for (let index = 0; index < 205; index += 1) files[`/w/dir/f${String(index).padStart(3, '0')}.txt`] = 'x';
   files['/w/dir/other.md'] = 'x';
-  const tools = createFsTools({ fs: memFs(files), cwd: { known: true, path: '/w' } });
+  const tools = createFsToolsOnLinux({ fs: memFs(files), cwd: { known: true, path: '/w' } });
   const first = await tools.execute('find_files', { path: 'dir', pattern: '*.txt' });
   assert.equal(first.status, 'ok');
   assert.equal(first.truncated, true);
@@ -383,7 +388,7 @@ test('ISS-610：续查说明取需求 §6.4.5 两语原句——部分空、部�
     ['en', /No matches in the part searched\. Some material was not checked\. Reading can continue from afterPath=\/w\/dir\/f500 afterLine=1\./u, /Matches are shown for the part searched\. Some material was not checked\. Reading can continue from afterPath=\/w\/dir\/f000 afterLine=2\./u, /Only part of the text is shown\. Reading can continue from nextOffset=65536\./u],
   ];
   for (const [language, emptyPattern, partialPattern, readPattern] of cases) {
-    const reviewTools = createReviewTools({ fs, binding: { sessionId: 's1', cwdKnown: true, cwd: '/w' }, materials: { chain: { current: 's1' } }, language });
+    const reviewTools = createReviewToolsOnLinux({ fs, binding: { sessionId: 's1', cwdKnown: true, cwd: '/w' }, materials: { chain: { current: 's1' } }, language });
     const empty = await reviewTools.execute('search_files', { path: 'dir', query: 'needle' });
     assert.equal(empty.isError, false);
     assert.equal(empty.payload.status, 'empty');
@@ -413,7 +418,7 @@ test('ISS-610：深度截断与列不出的目录给出路径，模型能据此�
   const files = { '/w/src': { dir: true }, '/w/src/sub': { dir: true }, '/w/src/sub/deeper': { dir: true }, '/w/src/sub/deeper/x.txt': 'x', '/w/src/a.txt': 'x', '/w/src/denied': { dir: true } };
   const base = memFs(files);
   const fs = { ...base, listDir: async (target) => { if (target.displayPath === '/w/src/denied') { const error = new Error('EACCES'); error.code = 'FS_EACCES'; throw error; } return base.listDir(target); } };
-  const tools = createFsTools({ fs, cwd: { known: true, path: '/w' } });
+  const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: '/w' } });
   const cut = await tools.execute('search_files', { path: 'src', query: 'x', maxDepth: 1 });
   assert.equal(cut.status, 'ok');
   assert.equal(cut.depthCuts, 1);
@@ -429,7 +434,7 @@ test('ISS-610：深度截断与列不出的目录给出路径，模型能据此�
 
 test('find_files：简单通配（段内 * 与 ?、锚定、前导 **/）；深度与结果上限；无效模式；无匹配为 empty', async () => {
   const files = { '/w/src': { dir: true }, '/w/src/a.ts': 'x', '/w/src/b.ts': 'x', '/w/src/deep': { dir: true }, '/w/src/deep/c.ts': 'x', '/w/AGENTS.md': 'x', '/w/src/deep/AGENTS.md': 'x' };
-  const tools = createFsTools({ fs: memFs(files), cwd: { known: true, path: '/w' } });
+  const tools = createFsToolsOnLinux({ fs: memFs(files), cwd: { known: true, path: '/w' } });
   const ts = await tools.execute('find_files', { path: 'src', pattern: '*.ts' });
   assert.deepEqual(ts.results.map((item) => item.path), ['/w/src/a.ts', '/w/src/b.ts'], '锚定：只匹配根下一层');
   assert.equal(ts.total, 2);
@@ -457,12 +462,12 @@ test('路径中间段为文件：中性类型错误，不因错误建议列目�
   const error = new Error('cannot resolve "/w/file.txt/x": a parent path segment is not a directory');
   error.code = 'FS_NOT_FOUND';
   const fs = { resolve: async () => { throw error; } };
-  const tools = createFsTools({ fs, cwd: { known: true, path: '/w' } });
+  const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: '/w' } });
   const result = await tools.execute('read_file', { path: '/w/file.txt/x' });
   assert.equal(result.code, 'FS_PATH_TYPE_MISMATCH', '中间段不是目录不能落成一般“不存在”');
   assert.match(result.message, /not a directory/u);
   assert.doesNotMatch(JSON.stringify(result), /list_dir|列目录/u, '未确证终段是目录时不得建议列目录');
-  const review = createReviewTools({ fs, binding: { cwdKnown: true, cwd: '/w', sessionId: 's1' }, language: 'zh' });
+  const review = createReviewToolsOnLinux({ fs, binding: { cwdKnown: true, cwd: '/w', sessionId: 's1' }, language: 'zh' });
   const localized = await review.execute('read_file', { path: '/w/file.txt/x' });
   assert.equal(localized.payload.code, 'FS_PATH_TYPE_MISMATCH');
   assert.match(localized.payload.message, /路径类型不符/u);
@@ -470,15 +475,15 @@ test('路径中间段为文件：中性类型错误，不因错误建议列目�
 });
 
 test('不支持的工具、缺失的 ctx.fs 与异常都返回结构化错误，不抛出', async () => {
-  const tools = createFsTools({ fs: memFs({}), cwd: { known: true, path: '/w' } });
+  const tools = createFsToolsOnLinux({ fs: memFs({}), cwd: { known: true, path: '/w' } });
   const unsupported = await tools.execute('run_shell', { command: 'dir' });
   assert.equal(unsupported.status, 'error');
   assert.equal(unsupported.code, 'UNSUPPORTED_OPERATION');
   assert.match(unsupported.message, /调查工具不支持该操作/u);
-  const none = createFsTools({ fs: undefined, cwd: { known: true, path: '/w' } });
+  const none = createFsToolsOnLinux({ fs: undefined, cwd: { known: true, path: '/w' } });
   assert.equal((await none.execute('read_file', { path: '/x' })).code, 'FS_UNAVAILABLE');
   assert.equal(none.cwdKnown, true);
-  const throwing = createFsTools({ fs: { resolve: async () => ({ targetKey: 'k', displayPath: '/x' }), stat: async () => { throw new Error('boom'); }, lstat: async () => { throw new Error('boom'); }, listDir: async () => { throw new Error('boom'); }, readText: async () => { throw new Error('boom'); } }, cwd: { known: true, path: '/w' } });
+  const throwing = createFsToolsOnLinux({ fs: { resolve: async () => ({ targetKey: 'k', displayPath: '/x' }), stat: async () => { throw new Error('boom'); }, lstat: async () => { throw new Error('boom'); }, listDir: async () => { throw new Error('boom'); }, readText: async () => { throw new Error('boom'); } }, cwd: { known: true, path: '/w' } });
   const failed = await throwing.execute('file_info', { path: '/x' });
   assert.equal(failed.status, 'error');
   assert.equal(failed.code, 'FS_IO_ERROR');
@@ -519,7 +524,7 @@ test('ISS-611：130 KB 动作参数——动作块只保留开头，action_argum
   assert.deepEqual(ACTION_TOOL_DEFINITIONS.map((definition) => definition.name), ['action_arguments']);
   assert.deepEqual(Object.keys(ACTION_TOOL_DEFINITIONS[0].parameters.properties).sort(), ['maxChars', 'offset']);
   assert.equal(ACTION_TOOL_DEFINITIONS[0].parameters.additionalProperties, false);
-  const reviewTools = createReviewTools({ fs: memFs({}), binding: bound, materials: { chain: { current: 's1' } }, language: 'zh' });
+  const reviewTools = createReviewToolsOnLinux({ fs: memFs({}), binding: bound, materials: { chain: { current: 's1' } }, language: 'zh' });
   assert.equal(reviewTools.definitions.at(-1).name, 'action_arguments');
   // 模型从动作块的截断处接续，按 nextOffset 逐段读到末尾。
   let args = { offset: ACTION_BLOCK_CHARS };
@@ -583,28 +588,28 @@ test('ISS-611：130 KB 动作参数——动作块只保留开头，action_argum
 });
 
 test('ISS-611：没有绑定动作或参数不可序列化时 action_arguments 拒绝；取消与到点按状态交回', async () => {
-  const unbound = createReviewTools({ fs: memFs({}), materials: { chain: { current: 's1' } }, language: 'zh' });
+  const unbound = createReviewToolsOnLinux({ fs: memFs({}), materials: { chain: { current: 's1' } }, language: 'zh' });
   const none = await unbound.execute('action_arguments', { offset: 0 });
   assert.equal(none.isError, true);
   assert.equal(none.payload.code, 'ARGUMENTS_UNAVAILABLE');
   assert.equal(none.payload.content, undefined);
   assert.match(none.payload.message, /没有可读的动作参数全文/u);
   assert.equal(investigationEntryOf('action_arguments', none).code, 'ARGUMENTS_UNAVAILABLE');
-  assert.match((await createReviewTools({ fs: memFs({}), materials: { chain: { current: 's1' } }, language: 'en' }).execute('action_arguments', { offset: 0 })).payload.message, /no readable full argument text/u, '两语说明按 language.agent');
+  assert.match((await createReviewToolsOnLinux({ fs: memFs({}), materials: { chain: { current: 's1' } }, language: 'en' }).execute('action_arguments', { offset: 0 })).payload.message, /no readable full argument text/u, '两语说明按 language.agent');
   const circular = { sessionId: 's1', toolName: 'pwsh', callId: 'c1', arguments: { self: null } };
   circular.arguments.self = circular.arguments;
-  const bad = createReviewTools({ fs: memFs({}), binding: circular, materials: { chain: { current: 's1' } }, language: 'en' });
+  const bad = createReviewToolsOnLinux({ fs: memFs({}), binding: circular, materials: { chain: { current: 's1' } }, language: 'en' });
   assert.equal((await bad.execute('action_arguments', { offset: 0 })).payload.code, 'ARGUMENTS_UNAVAILABLE');
   // 空参数对象的动作：序列化为 "null"，仍可读（与动作块一致），不误报不可用。
-  const empty = createReviewTools({ fs: memFs({}), binding: { sessionId: 's1', toolName: 'pwsh', arguments: null }, materials: { chain: { current: 's1' } } });
+  const empty = createReviewToolsOnLinux({ fs: memFs({}), binding: { sessionId: 's1', toolName: 'pwsh', arguments: null }, materials: { chain: { current: 's1' } } });
   const nullRead = await empty.execute('action_arguments', { offset: 0 });
   assert.equal(nullRead.payload.content, 'null');
   assert.equal(nullRead.payload.total, 4);
   const controller = new AbortController();
-  const cancelled = createReviewTools({ fs: memFs({}), binding: { sessionId: 's1', toolName: 'pwsh', arguments: { a: 1 } }, materials: { chain: { current: 's1' } }, signal: controller.signal });
+  const cancelled = createReviewToolsOnLinux({ fs: memFs({}), binding: { sessionId: 's1', toolName: 'pwsh', arguments: { a: 1 } }, materials: { chain: { current: 's1' } }, signal: controller.signal });
   controller.abort();
   assert.equal((await cancelled.execute('action_arguments', { offset: 0 })).payload.status, 'cancelled');
-  const timedOut = createReviewTools({ fs: memFs({}), binding: { sessionId: 's1', toolName: 'pwsh', arguments: { a: 1 } }, materials: { chain: { current: 's1' } }, deadline: () => 0 });
+  const timedOut = createReviewToolsOnLinux({ fs: memFs({}), binding: { sessionId: 's1', toolName: 'pwsh', arguments: { a: 1 } }, materials: { chain: { current: 's1' } }, deadline: () => 0 });
   assert.equal((await timedOut.execute('action_arguments', { offset: 0 })).payload.status, 'timeout');
   // 其余工具集仍拒绝未知操作；稳定码在闭集内。
   assert.equal((await unbound.execute('read_action', {})).payload.code, 'UNSUPPORTED_OPERATION');
@@ -625,7 +630,7 @@ test('ISS-619：history_page 单条正文分段经审查工具注册——两语
     }),
   };
   const materials = { chain: { current: 's1' }, cutSeq: 5 };
-  const zh = createReviewTools({ fs: memFs({}), reader, materials, language: 'zh' });
+  const zh = createReviewToolsOnLinux({ fs: memFs({}), reader, materials, language: 'zh' });
   const pageDef = zh.definitions.find((tool) => tool.name === 'history_page');
   assert.deepEqual(Object.keys(pageDef.parameters.properties), ['scope', 'beforeSeq', 'maxMessages', 'eventSeq', 'offset', 'maxChars'], '新参数与既有参数同一 schema');
   assert.equal(pageDef.parameters.properties.maxChars.maximum, HISTORY_TEXT_MAX_CHARS);
@@ -651,7 +656,7 @@ test('ISS-619：history_page 单条正文分段经审查工具注册——两语
   });
   assert.deepEqual(investigationEntryOf('history_page', last), { name: 'history_page', status: 'ok' });
   // 错误说明按 language.agent 取两语；结构化字段不变。
-  const en = createReviewTools({ fs: memFs({}), reader, materials, language: 'en' });
+  const en = createReviewToolsOnLinux({ fs: memFs({}), reader, materials, language: 'en' });
   const badOffset = await en.execute('history_page', { scope: 'current', eventSeq: 5, offset: 9999 });
   assert.equal(badOffset.isError, true);
   assert.equal(badOffset.payload.code, 'INVALID_TEXT_OFFSET');
@@ -733,216 +738,12 @@ function fakeErrorChild(error) {
   return child;
 }
 
-test('D4 工具闭集：process_list 在既有调查工具集中，参数白名单且未知参数被拒；git_query 不列出且被拒', async () => {
-  assert.deepEqual(LOCAL_STATE_TOOL_DEFINITIONS.map((tool) => tool.name), ['process_list']);
-  for (const tool of LOCAL_STATE_TOOL_DEFINITIONS) {
-    assert.equal(tool.parameters.additionalProperties, false, tool.name);
-    assert.equal(typeof tool.description, 'string');
-    assert.equal(typeof tool.descriptionZh, 'string');
-  }
-  assert.deepEqual(Object.keys(LOCAL_STATE_TOOL_DEFINITIONS[0].parameters.properties).sort(), ['match', 'pid']);
-  // 两语说明钉住边界：只返回 pid、名称、映像路径与启动时间，不读取也不返回命令行；截断不证明不存在。
-  const processDefinition = LOCAL_STATE_TOOL_DEFINITIONS[0];
-  assert.match(processDefinition.description, /command line of any process is neither read nor returned/u, '英文说明写明不读取也不返回命令行');
-  assert.match(processDefinition.description, /truncated list does not prove that a process is absent/u, '英文说明写明截断不证明不存在');
-  assert.match(processDefinition.descriptionZh, /不读取也不返回任何进程的命令行/u, '中文说明写明不读取也不返回命令行');
-  assert.match(processDefinition.descriptionZh, /不能据此认定某进程不存在/u, '中文说明写明截断不证明不存在');
-  const reviewTools = createReviewTools({ fs: memFs({}), language: 'zh' });
-  assert.deepEqual(reviewTools.definitions.map((tool) => tool.name), [
-    'read_file', 'file_info', 'list_dir', 'search_files', 'find_files',
-    'process_list', 'history_search', 'history_page', 'action_arguments',
-  ], '既有调查工具集含进程只读视图，动作参数读取仍在末位');
-  const unknownProcess = await reviewTools.execute('process_list', { command: 'taskkill /PID 1' });
-  assert.equal(unknownProcess.isError, true);
-  assert.equal(unknownProcess.payload.code, 'INVALID_ARGUMENTS');
-  assert.match(unknownProcess.payload.message, /未知参数/u);
-  // 已移除的 includeCommandLine 不作为"默认 false"静默接受：按未知参数拒绝，不启动子进程。
-  const removedFlag = await reviewTools.execute('process_list', { pid: 1, includeCommandLine: true });
-  assert.equal(removedFlag.payload.code, 'INVALID_ARGUMENTS');
-  assert.equal(removedFlag.payload.argument, 'includeCommandLine');
-  // 稳定码的两语说明：工具说明之外的错误回喂也按 language.agent 取文，结构化字段不变。
-  const enTools = createReviewTools({ fs: memFs({}), language: 'en' });
-  assert.match((await enTools.execute('process_list', { command: 'x' })).payload.message, /unknown argument/u);
-  for (const code of LOCAL_STATE_TOOL_CODES) assert.ok(typeof code === 'string' && code.length > 0);
-});
-
-test('D4 process_list：pid 与名称／路径匹配；只返回 pid、名称、映像路径与启动时间，不读取也不返回命令行；无匹配不证明不存在', async () => {
-  // 替身返回的文本故意带 commandLine 字段：固定 WQL 只选四列，真实结果不含它；这里验证解析器也不会把它带出。
-  const output = [
-    { pid: 4242, name: 'python.exe', executablePath: 'C:/env/python.exe', startedAt: '2026-12-01T03:05:54.0000000+08:00', commandLine: 'python train.py --resume checkpoint.pt' },
-    { pid: 7, name: 'node.exe', executablePath: 'C:/node/node.exe', startedAt: null },
-  ].map((entry) => JSON.stringify(entry)).join('\n');
-  const { spawnImpl, calls } = fakeSpawn(() => fakeChildProcess({ stdout: output }));
-  const tools = createLocalStateTools({ platform: 'win32', spawnImpl });
-  const byPid = await tools.execute('process_list', { pid: 4242 });
-  assert.equal(byPid.status, 'ok');
-  assert.equal(byPid.scanned, 2);
-  assert.equal(byPid.entries.length, 1);
-  assert.deepEqual(byPid.entries[0], {
-    pid: 4242,
-    name: 'python.exe',
-    executablePath: 'C:/env/python.exe',
-    startedAt: '2026-12-01T03:05:54.0000000+08:00',
-  }, '只返回 pid、名称、映像路径与启动时间');
-  assert.doesNotMatch(JSON.stringify(byPid), /checkpoint\.pt|commandLine/iu, '结果里没有命令行正文，也没有命令行相关字段');
-  const second = await tools.execute('process_list', { pid: 7 });
-  assert.deepEqual(second.entries[0], { pid: 7, name: 'node.exe', executablePath: 'C:/node/node.exe', startedAt: null });
-  assert.equal(calls[0].command, 'powershell.exe');
-  assert.equal(calls[0].options.shell, false, '不经 shell');
-  assert.equal(calls[0].options.windowsHide, true);
-  assert.ok(calls[0].args.includes('-NoProfile'));
-  assert.ok(calls[0].args.includes('-NonInteractive'));
-  const script = calls[0].args.at(-1);
-  assert.match(script, /Get-CimInstance -Query 'SELECT ProcessId,Name,ExecutablePath,CreationDate FROM Win32_Process'/u, '固定 WQL 只选四列，不查询 CommandLine');
-  assert.doesNotMatch(script, /CommandLine|Get-Content|Invoke-Expression/u, '脚本不读命令行，也没有执行入口');
-  assert.doesNotMatch(calls[0].args.join(' '), /Stop-Process|taskkill|Suspend|Debug-Process/u, '没有结束、挂起或注入入口');
-  const byName = await tools.execute('process_list', { match: 'python' });
-  assert.deepEqual(byName.entries.map((entry) => entry.pid), [4242]);
-  const byPath = await tools.execute('process_list', { match: 'c:/env' });
-  assert.deepEqual(byPath.entries.map((entry) => entry.pid), [4242]);
-  const absent = await tools.execute('process_list', { match: 'definitely-absent' });
-  assert.equal(absent.status, 'empty');
-  assert.match(absent.note, /不证明/u);
-  // 注入形参只作为匹配文本，不进入命令参数，也不被执行。
-  const injected = await tools.execute('process_list', { match: '; rm -rf /' });
-  assert.equal(injected.status, 'empty');
-  assert.equal(calls.length, 6);
-  assert.doesNotMatch(calls.at(-1).args.join('\n'), /rm -rf/u, '匹配文本不拼接进命令');
-  assert.equal(calls.at(-1).options.shell, false);
-  // 已移除的 includeCommandLine 按未知参数拒绝，在启动子进程之前返回。
-  const removedFlag = await tools.execute('process_list', { pid: 4242, includeCommandLine: true });
-  assert.equal(removedFlag.status, 'error');
-  assert.equal(removedFlag.code, 'INVALID_ARGUMENTS');
-  assert.equal(removedFlag.argument, 'includeCommandLine');
-  assert.equal(calls.length, 6, '越界请求在启动子进程之前拒绝');
-});
-
-test('D4 process_list：POSIX 只取 ps 的 comm 列（不含参数）；权限不足、命令不存在与其他失败分别返回稳定码', async () => {
-  // comm 列：Linux 只给命令名（映像路径未知，保持 null 而不把命令名伪称路径），macOS 给映像路径；方括号是内核线程。
-  const psOutput = '  123 Mon Dec  1 03:05:54 2026 python3\n  456 Mon Dec  1 03:05:55 2026 /usr/bin/python3\n  789 Mon Dec  1 03:05:56 2026 [kworker/0:1]\n';
-  const posix = fakeSpawn(() => fakeChildProcess({ stdout: psOutput }));
-  const posixTools = createLocalStateTools({ platform: 'linux', spawnImpl: posix.spawnImpl });
-  const listed = await posixTools.execute('process_list', { match: 'python' });
-  assert.equal(listed.status, 'ok');
-  assert.equal(listed.scanned, 3);
-  assert.deepEqual(listed.entries.map((entry) => entry.pid), [123, 456]);
-  assert.deepEqual(listed.entries[0], { pid: 123, name: 'python3', executablePath: null, startedAt: 'Mon Dec 1 03:05:54 2026' }, '只有命令名时映像路径保持 null');
-  assert.deepEqual(listed.entries[1], { pid: 456, name: 'python3', executablePath: '/usr/bin/python3', startedAt: 'Mon Dec 1 03:05:55 2026' });
-  assert.doesNotMatch(JSON.stringify(listed), /commandLine/iu, 'POSIX 结果同样没有命令行相关字段');
-  const byName = await posixTools.execute('process_list', { match: 'kworker' });
-  assert.deepEqual(byName.entries[0], { pid: 789, name: '[kworker/0:1]', executablePath: null, startedAt: 'Mon Dec 1 03:05:56 2026' });
-  const byPath = await posixTools.execute('process_list', { match: '/usr/bin' });
-  assert.deepEqual(byPath.entries.map((entry) => entry.pid), [456], '有映像路径时仍可按路径匹配');
-  assert.equal(posix.calls[0].command, 'ps');
-  assert.deepEqual(posix.calls[0].args, ['-axo', 'pid=,lstart=,comm='], '只取 comm 列、不取 args 列：不采集任何进程的参数');
-  const denied = createLocalStateTools({ platform: 'win32', spawnImpl: fakeSpawn(() => fakeChildProcess({ stderr: 'Get-CimInstance : 拒绝访问 ', code: 1 })).spawnImpl });
-  const deniedResult = await denied.execute('process_list', { pid: 1 });
-  assert.equal(deniedResult.status, 'error');
-  assert.equal(deniedResult.code, 'PROCESS_PERMISSION_DENIED');
-  const missing = createLocalStateTools({ platform: 'win32', spawnImpl: fakeSpawn(() => fakeErrorChild(Object.assign(new Error('spawn powershell.exe ENOENT'), { code: 'ENOENT' }))).spawnImpl });
-  const missingResult = await missing.execute('process_list', { pid: 1 });
-  assert.equal(missingResult.code, 'PROCESS_QUERY_UNAVAILABLE');
-  assert.equal(missingResult.reason, 'command-not-found');
-  const blocked = createLocalStateTools({ platform: 'win32', spawnImpl: fakeSpawn(() => fakeErrorChild(Object.assign(new Error('spawn EPERM'), { code: 'EPERM' }))).spawnImpl });
-  const blockedResult = await blocked.execute('process_list', { pid: 1 });
-  assert.equal(blockedResult.code, 'PROCESS_PERMISSION_DENIED', '宿主拒绝启动时按权限不足报告，不冒充无匹配');
-  assert.equal(blockedResult.reason, 'spawn-denied');
-  const failed = createLocalStateTools({ platform: 'win32', spawnImpl: fakeSpawn(() => fakeChildProcess({ stderr: 'query failed', code: 5 })).spawnImpl });
-  const failedResult = await failed.execute('process_list', { pid: 1 });
-  assert.equal(failedResult.code, 'PROCESS_QUERY_FAILED');
-  assert.equal(failedResult.exitCode, 5);
-  for (const args of [{}, { pid: 1, match: 'x' }, { pid: -1 }, { pid: 1.5 }, { pid: '1' }, { match: '' }, { match: 'x'.repeat(257) }]) {
-    const result = await createLocalStateTools({ platform: 'win32' }).execute('process_list', args);
-    assert.equal(result.code, 'INVALID_ARGUMENTS', JSON.stringify(args));
-  }
-});
-
-test('D4 git_query：不再列为调查工具；按名字调用被拒且不启动任何子进程（ISS-625）', async () => {
-  const { spawnImpl, calls } = fakeSpawn(() => fakeChildProcess({ stdout: 'M  src/a.js' }));
-  const local = createLocalStateTools({ platform: 'linux', spawnImpl });
-  const direct = await local.execute('git_query', { query: 'status' });
-  assert.equal(direct.status, 'error');
-  assert.equal(direct.code, 'UNSUPPORTED_OPERATION');
-  assert.equal(direct.tool, 'git_query');
-  assert.equal(local.tools.some((tool) => tool.name === 'git_query'), false);
-  const reviewTools = createReviewTools({ fs: memFs({}), language: 'zh', localPlatform: 'linux', localSpawn: spawnImpl });
-  assert.equal(reviewTools.definitions.some((tool) => tool.name === 'git_query'), false, '不向模型列出');
-  for (const args of [{ query: 'status' }, { query: 'ls-files', pathspec: 'src/a.js' }, { query: 'log' }, { query: 'rev-parse' }, {}]) {
-    const result = await reviewTools.execute('git_query', args);
-    assert.equal(result.isError, true, JSON.stringify(args));
-    assert.equal(result.payload.code, 'UNSUPPORTED_OPERATION', JSON.stringify(args));
-    assert.equal(result.payload.tool, 'git_query');
-    assert.match(result.payload.message, /调查工具不支持该操作/u);
-  }
-  const enTools = createReviewTools({ fs: memFs({}), language: 'en', localPlatform: 'linux', localSpawn: spawnImpl });
-  assert.match((await enTools.execute('git_query', { query: 'status' })).payload.message, /do not support this operation/u);
-  assert.equal(calls.length, 0, '任何 Git 查询形态都没有启动子进程');
-});
-
-test('D4 取消、超时与输出上限：继承审查信号、结束时子进程已关闭、状态如实', async () => {
-  const controller = new AbortController();
-  const hanging = fakeSpawn(() => fakeHangingChild());
-  const cancelledTools = createLocalStateTools({ platform: 'win32', spawnImpl: hanging.spawnImpl, signal: controller.signal });
-  const pending = cancelledTools.execute('process_list', { pid: 1 });
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  controller.abort();
-  const cancelled = await pending;
-  assert.equal(cancelled.status, 'cancelled');
-  assert.equal(cancelled.code, 'CANCELLED');
-  assert.equal(hanging.calls.length, 1);
-  assert.equal(cancelledTools.state.active, 0, '取消后没有残留子进程');
-  assert.equal(cancelledTools.state.cancelled, 1);
-  const already = new AbortController();
-  already.abort();
-  const preCancelled = createLocalStateTools({ platform: 'win32', spawnImpl: hanging.spawnImpl, signal: already.signal });
-  assert.equal((await preCancelled.execute('process_list', { pid: 1 })).status, 'cancelled');
-  assert.equal(hanging.calls.length, 1, '已取消时不启动子进程');
-  const timed = fakeSpawn(() => fakeHangingChild());
-  const timedTools = createLocalStateTools({ platform: 'win32', spawnImpl: timed.spawnImpl, timeoutMs: 20 });
-  const timeout = await timedTools.execute('process_list', { pid: 1 });
-  assert.equal(timeout.status, 'timeout');
-  assert.equal(timeout.code, 'TIMEOUT');
-  assert.equal(timedTools.state.active, 0, '超时后没有残留子进程');
-  assert.equal(timedTools.state.timeouts, 1);
-  const deadline = createLocalStateTools({ platform: 'win32', spawnImpl: hanging.spawnImpl, deadline: () => 0 });
-  assert.equal((await deadline.execute('process_list', { pid: 1 })).status, 'timeout', '总时限已到时不再启动子进程');
-  const huge = fakeSpawn(() => fakeChildProcess({ stdout: 'x'.repeat(PROCESS_MAX_OUTPUT_BYTES + 64) }));
-  const hugeTools = createLocalStateTools({ platform: 'win32', spawnImpl: huge.spawnImpl });
-  const limited = await hugeTools.execute('process_list', { match: 'x' });
-  assert.equal(limited.status, 'empty');
-  assert.equal(limited.truncated, true);
-  assert.equal(limited.outputTruncated, true);
-  assert.match(limited.note, /截断/u);
-  assert.equal(hugeTools.state.active, 0);
-});
-
-test('D4 调查摘要：本地状态视图记录调用范围与结果，截断带总数与已返回数', () => {
-  assert.deepEqual(investigationEntryOf('process_list', { isError: false, payload: { status: 'ok', scope: { pid: 42 }, total: 1, returned: 1, scanned: 9, bytes: 120 } }), {
-    name: 'process_list', status: 'ok', range: { pid: 42, total: 1, returned: 1, scanned: 9, bytes: 120 },
-  }, '完整结果也记录 pid 与扫描范围');
-  assert.deepEqual(investigationEntryOf('process_list', { isError: false, payload: { status: 'empty', scope: { match: 'python' }, total: 0, returned: 0, scanned: 9, truncated: true, bytes: 120 } }), {
-    name: 'process_list', status: 'empty', truncated: true, range: { match: 'python', total: 0, returned: 0, scanned: 9, bytes: 120 },
-  });
-  assert.deepEqual(investigationEntryOf('process_list', { isError: true, payload: { status: 'error', code: 'PROCESS_PERMISSION_DENIED', scope: { pid: 42 } } }), {
-    name: 'process_list', status: 'error', code: 'PROCESS_PERMISSION_DENIED', range: { pid: 42 },
-  }, '失败也记录本次查询范围');
-});
-
-test('D4 实跑（需无沙箱环境）：本机进程只读查询', {
-  skip: process.env.DSAFM_RUN_REAL_LOCAL_STATE !== '1'
-    ? '需要无沙箱环境：本沙箱拒绝 child_process.spawn 与 Get-CimInstance，真实进程读取未执行'
-    : false,
-}, async () => {
-  const tools = createLocalStateTools({ platform: process.platform });
-  const processResult = await tools.execute('process_list', { pid: process.pid });
-  assert.equal(processResult.status, 'ok', JSON.stringify(processResult));
-  assert.equal(processResult.entries[0].pid, process.pid);
-  for (const key of ['commandLine', 'commandLineReadable', 'commandLineTruncated']) {
-    assert.equal(Object.hasOwn(processResult.entries[0], key), false, `真实查询不返回 ${key}`);
-  }
-  assert.equal(tools.state.active, 0);
-  assert.doesNotThrow(() => process.kill(process.pid, 0), '查询后进程仍可被信号探测');
-});
+/** 临时目录作为已记录工作目录；测试结束清理。 */
+function tempWorkingDirectory(t, prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
 
 test('continuationMessage：没有续查位置、或状态不是 ok／empty 时不补造说明', () => {
   assert.equal(continuationMessage('zh', { tool: 'search_files', status: 'empty', truncated: true }), undefined, '截断但没有位置时不编造');

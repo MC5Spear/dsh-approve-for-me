@@ -14,12 +14,12 @@ import { checkModeHelpFacts, checkEmptyGlobalReasonFacts } from './helpers/mode-
 
 const fails = (key, lang, text) => copyFactFailures(key, lang, text);
 
-test('登记事实职责完整：59不同事实恰好各属一个主类', () => {
+test('登记事实职责完整：56不同事实恰好各属一个主类', () => {
   // requirements §6.4.1 定稿缩短设置文案后，旧自写长句里 67 条补充事实随登记一并删除
-  // （仍成立的保留）；当前登记 59 条，逐字定稿由 client.test.mjs 的 §6.4.1 全表用例接管。
+  // （仍成立的保留）；当前登记 56 条，逐字定稿由 client.test.mjs 的 §6.4.1 全表用例接管。
   const actual = [...new Set(Object.values(COPY_FACTS).flatMap((facts) => facts.map((fact) => fact.id)))].sort();
   const classified = Object.values(FACT_KINDS).flat();
-  assert.equal(actual.length, 59);
+  assert.equal(actual.length, 56);
   assert.equal(new Set(classified).size, classified.length, '分类不能重复占位');
   assert.deepEqual(classified.sort(), actual, '所有当前事实都须显式分类，不以分类代替行为反例');
 });
@@ -93,12 +93,12 @@ test('composer.title 换措辞正例：本会话范围＋独立调用中英通�
   assert.deepEqual(fails('composer.title', 'en', 'This session\'s reviewer model: review calls go out independently of the agent; pick one here to override the model for this session only.'), []);
 });
 
-test('保留说明换措辞正例：view.retention 中英通过（窗口/阈值默认值与配置键保持精确）', () => {
+test('保留说明换措辞正例：view.retention 中英通过（列表、显示不删、清理最旧、备份）', () => {
   assert.deepEqual(
     fails(
       'view.retention',
       'zh',
-      '记录跟随产生它的会话。界面每次回读最近一个窗口（默认 200 条，随 ui.trace.maxRecords 可配置）；单字段详情长度按 ui.trace.maxBytes（默认 8192 字节）在读取时裁剪，0 表示不裁剪；已结束会话文件数超过 ui.trace.diskKeepSessions 或总占用超过 ui.trace.diskMaxBytes 时，只删除最久未写入的已结束会话；0 表示关闭该维度自动清扫，不删除已有记录。减少采集不删除已有记录；需长期留存请在清扫前备份。',
+      '列表只显示最近的记录。改变显示数量或详情长度不会删除文件。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。',
     ),
     [],
   );
@@ -106,7 +106,7 @@ test('保留说明换措辞正例：view.retention 中英通过（窗口/阈值�
     fails(
       'view.retention',
       'en',
-      'Records follow the session that produced them. Each read-back shows the most recent window (200 entries by default, configurable via ui.trace.maxRecords); detail fields are trimmed on read to ui.trace.maxBytes (8192 bytes by default; 0 disables trimming); finished session files beyond ui.trace.diskKeepSessions or total size beyond ui.trace.diskMaxBytes are pruned oldest-idle-finished-first; 0 disables that dimension\'s automatic cleanup and does not delete existing records. Reducing capture never deletes existing records; back up before cleanup if you need long-term retention.',
+      'The list shows recent records. Changing the list size or detail length does not delete files. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.',
     ),
     [],
   );
@@ -413,18 +413,18 @@ test('fallback 换措辞正例：条件拆成自然句仍通过，缺事实反�
   ]) assert.ok(fails('help.fallback', lang, text).includes('分叉会话同样转人工'), `${lang} 缺分叉转人工事实须报失败`);
 });
 
-test('会话文件上限只绑定最旧文件淘汰，其他文件不删除不污染', () => {
-  const zh = '记录跟随产生它的会话。界面每次回读最近一个窗口（默认 200 条，随 ui.trace.maxRecords 可配置）；单字段详情长度按 ui.trace.maxBytes（默认 8192 字节）在读取时裁剪，0 表示不裁剪；已结束会话文件数超过 ui.trace.diskKeepSessions 或总占用超过 ui.trace.diskMaxBytes 时，只删除最久未写入的已结束会话；0 表示关闭该维度自动清扫，不删除已有记录。减少采集不删除已有记录；需长期留存请在清扫前备份。';
-  const en = 'Records follow the session that produced them. Each read-back shows the most recent window (200 entries by default, configurable via ui.trace.maxRecords); detail fields are trimmed on read to ui.trace.maxBytes (8192 bytes by default; 0 disables trimming); finished session files beyond ui.trace.diskKeepSessions or total size beyond ui.trace.diskMaxBytes are pruned oldest-idle-finished-first; 0 disables that dimension\'s automatic cleanup and does not delete existing records. Reducing capture never deletes existing records; back up before cleanup if you need long-term retention.';
+test('保留说明只绑定已结束会话的最久未写文件淘汰，其他删除句不污染', () => {
+  const zh = '列表只显示最近的记录。改变显示数量或详情长度不会删除文件。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。';
+  const en = 'The list shows recent records. Changing the list size or detail length does not delete files. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.';
   const neighbor = { zh: '备份文件不删除。', en: 'Backup files are not deleted.' };
   for (const [lang, current] of [['zh', zh], ['en', en]]) {
     assert.deepEqual(fails('view.retention', lang, current + ' ' + neighbor[lang]), []);
     assert.deepEqual(fails('view.retention', lang, neighbor[lang] + ' ' + current), []);
   }
-  assert.deepEqual(fails('view.retention', 'zh', zh + '会话文件数在限额内时保留全部。'), [], '正确未超限且不删除分支不污染已达上限的淘汰义务');
-  assert.deepEqual(fails('view.retention', 'en', en + ' The file count stays within the limit and all files remain.'), []);
-  assert.ok(fails('view.retention', 'zh', zh.replace('只删除最久未写入', '不删除最久未写入')).includes('超文件上限删最旧'));
-  assert.ok(fails('view.retention', 'en', en.replace('oldest-idle-finished-first', 'first-in-first-out')).includes('超文件上限删最旧'));
+  assert.ok(fails('view.retention', 'zh', zh.replace('已结束会话中最久没有写入', '所有会话中最久没有写入')).includes('清理只删最久未写'));
+  assert.ok(fails('view.retention', 'en', en.replace('files of finished sessions', 'files of all sessions')).includes('清理只删最久未写'));
+  assert.ok(fails('view.retention', 'zh', zh.replace('不会删除文件', '会删除文件')).includes('改显示不删文件'));
+  assert.ok(fails('view.retention', 'en', en.replace('does not delete files', 'deletes files')).includes('改显示不删文件'));
 });
 
 test('拒绝不能只当对立动作宾语，零立即动作不能被可能性弱化', () => {

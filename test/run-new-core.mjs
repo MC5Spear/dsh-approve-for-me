@@ -33,6 +33,7 @@ const RETAINED = [
   'core-config.test.mjs',
   'core-context.test.mjs',
   'core-fs-tools.test.mjs',
+  'core-investigation-boundary.test.mjs',
   'core-guard-lifecycle.test.mjs',
   'core-rules.test.mjs',
   'core-w2-bounded.test.mjs',

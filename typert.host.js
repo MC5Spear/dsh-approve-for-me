@@ -43,6 +43,8 @@ export const getStateResultSchema = z.object({
   layer: z.string(),
   preset: z.string().nullable(),
   active: z.boolean(),
+  /** 实际不接管的原因（ISS-636）：迁移待接受或规则清单无效时，控件不能声称下一次会调用模型。 */
+  blockedBy: z.enum(['migration-pending', 'config-rule-only', 'config-blocked']).nullable(),
   /** 记录视图开关与采集档（design §8.5）；只做插件自有呈现。 */
   trace: z.object({ capture: z.string(), ownView: z.boolean(), turnSummary: z.boolean(), legacyRow: z.boolean() }),
   /** 配置读取降级原因；正常读取时不出现。 */
@@ -388,6 +390,16 @@ export const migrationStateResultSchema = z.object({
     }).optional(),
   }),
   statePath: z.string().optional(),
+  /**
+   * 配置健康（ISS-618；bridge.migrationState 附带）：拒绝规则清单损坏时，设置页按
+   * status='invalid' 与 takeover='rule-only'|'blocked' 显示对应说明。strict 网关必须声明此字段，
+   * 否则会被 codec 剥掉、页面永远看不到；其余诊断字段透传保留。
+   */
+  configHealth: z.object({
+    status: z.enum(['ok', 'invalid']),
+    takeover: z.enum(['active', 'rule-only', 'blocked']).optional(),
+    reason: z.string().optional(),
+  }).passthrough().nullable().optional(),
 });
 
 /** `acceptDataSending` 结果：幂等；写失败如实返回并保留当前状态。 */
@@ -592,7 +604,7 @@ export const TYPERT = {
           },
         ],
         types: [
-          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionModel: string | null; sessionEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string }' },
+          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionModel: string | null; sessionEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "migration-pending" | "config-rule-only" | "config-blocked" | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string }' },
           { name: 'ModelIssue', declaration: 'export interface ModelIssue { scope: string; ruleProvider: string | null; ruleModel: string; configured: string; reason: string; effectiveLayer: string; effectiveModel: string }' },
           { name: 'SetSessionModelResult', declaration: 'export interface SetSessionModelResult { ok: boolean; error?: string; backupFile?: string }' },
           { name: 'ModelEfforts', declaration: 'export interface ModelEfforts { efforts: { id: string }[]; defaultEffort: string }' },
@@ -610,7 +622,7 @@ export const TYPERT = {
           { name: 'TraceRecordsResult', declaration: 'export interface TraceRecordsResult { status: "ok" | "partial" | "failed"; records: TraceRecordRow[]; hasUnpersisted: boolean; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean }' },
           { name: 'TraceRecordRow', declaration: 'export interface TraceRecordRow { approvalId: string; sessionId: string | null; toolName: string | null; origin: string | null; escalation: string | null; startedAt: number | null; endedAt: number | null; queueMs: number | null; assembleMs?: number | null; reviewMs: number | null; toolMs?: number | null; humanWaitMs: number | null; finalOutcome: string | null; decisionSource: string | null; modelOutcome: string | null; actualModel: string | null; effort: string | null; risk: string | null; riskSource: string | null; authorization: string | null; authorizationSource: string | null; failureCategory: string | null; unpersisted: boolean; legacy?: boolean }' },
           { name: 'TraceRecordResult', declaration: 'export interface TraceRecordResult { status: "ok" | "partial" | "failed" | "not-found"; record: Record<string, unknown> | null; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean; missing?: ("review" | "settle")[] }' },
-          { name: 'MigrationState', declaration: 'export interface MigrationState { ok: boolean; reason?: string; schemaVersion?: number; acceptedSchemaVersion: number | null; hasPendingChange: boolean; pending: boolean; complete: boolean; dataSending: { accepted: boolean; baseline: string; acceptedVia: "state-file" | "config" | null; acceptedValue: string; source: string; acceptedAt: string | number | null; pluginVersion: string | null; requirementsBaseline: string | null; configValue: string; configState: string; stateValue: string; stateState: string }; choices: MigrationChoice[]; acceptedChoices: string[]; configAcceptedChoices: string[]; unconfirmed: string[]; requiresConfirmation: boolean; ignored: { stateFile?: string; config?: string; configChoices?: string }; evidence: { kind: string; detail: string }[]; legacyEvidencePresent: boolean; install: { status: "complete" | "incomplete" | "failed" | "unknown"; reason?: string; fileService?: { status: "available" | "unavailable" | "unknown"; code?: "FS_UNAVAILABLE" } }; statePath?: string }' },
+          { name: 'MigrationState', declaration: 'export interface MigrationState { ok: boolean; reason?: string; schemaVersion?: number; acceptedSchemaVersion: number | null; hasPendingChange: boolean; pending: boolean; complete: boolean; configHealth?: { status: "ok" | "invalid"; takeover?: "active" | "rule-only" | "blocked"; reason?: string; [key: string]: unknown } | null; dataSending: { accepted: boolean; baseline: string; acceptedVia: "state-file" | "config" | null; acceptedValue: string; source: string; acceptedAt: string | number | null; pluginVersion: string | null; requirementsBaseline: string | null; configValue: string; configState: string; stateValue: string; stateState: string }; choices: MigrationChoice[]; acceptedChoices: string[]; configAcceptedChoices: string[]; unconfirmed: string[]; requiresConfirmation: boolean; ignored: { stateFile?: string; config?: string; configChoices?: string }; evidence: { kind: string; detail: string }[]; legacyEvidencePresent: boolean; install: { status: "complete" | "incomplete" | "failed" | "unknown"; reason?: string; fileService?: { status: "available" | "unavailable" | "unknown"; code?: "FS_UNAVAILABLE" } }; statePath?: string }' },
           { name: 'MigrationChoice', declaration: 'export interface MigrationChoice { field: string; value: unknown; unit: string; source: string; effect: string; scope: "data-sending" | "item" | "preserved"; equivalent: boolean; incompatible: boolean; redacted?: boolean; confirmed: boolean; acceptedVia?: "state-file" | "config" | null }' },
           { name: 'AcceptDataSendingResult', declaration: 'export interface AcceptDataSendingResult { ok: boolean; changed: boolean; state: MigrationState; error?: string; corruptDiscarded?: boolean }' },
         ],

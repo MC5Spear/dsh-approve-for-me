@@ -153,6 +153,31 @@ test('审计出口：默认写 stderr 不写 stdout；异步处理下多条事�
   }
 });
 
+test('ISS-631 审计出口：正在写出的一行单独计数，队列为空时也报告该行可能丢失', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const lines = [];
+  const audit = createAuditSink({
+    settings: () => ({ enabled: true, redactPatterns: ['x'] }),
+    write: (line) => lines.push(line),
+    redact: async (text) => { await gate; return text; },
+    now: () => 0,
+  });
+  audit.record({ phase: 'decide', sid: 's1', id: 'r1', reason: 'x secret' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(audit.stats().queued, 0, '该行已离开队列、正在出口处理');
+  assert.equal(audit.stats().writing, 1, '在途写出单独计数');
+  const flush = audit.flush();
+  const outcome = await Promise.race([flush.then(() => 'done'), new Promise((resolve) => setTimeout(() => resolve('timeout'), 20))]);
+  assert.equal(outcome, 'timeout', '出口挂起时 flush 不自行完成');
+  assert.equal(audit.stats().queued, 0);
+  assert.equal(audit.stats().writing, 1, '队列为空但在途行仍可被停用告警指出');
+  release();
+  await flush;
+  assert.equal(audit.stats().writing, 0);
+  assert.equal(lines.length, 1);
+});
+
 test('通知：ui.inject=off 不发送；reject 不通知允许、仍通知拒绝；取消与人工结果不额外通知', async () => {
   const sent = [];
   const deliver = async (agent, text) => sent.push(text);
@@ -232,14 +257,30 @@ const literal = (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'
 test('ISS-608：六类通知各选需求原句（危险／授权不足／已禁止／缺资料／普通故障／原因不明）', () => {
   // 危险：risk=critical；先说明具体后果与适用策略，再附中文安全说明与 §4.3 指定的英文原句。
   const riskZh = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'critical', rationale: '会删除不可恢复的数据', policyLoaded: true } });
-  assert.match(riskZh, /审查模型拒绝了 pwsh（请求 workspace-write）。风险：会删除不可恢复的数据。/u);
+  assert.match(riskZh, /审查模型拒绝了 pwsh（请求 workspace-write）。风险：严重。/u);
   assert.match(riskZh, /适用策略：随包策略（六类）。/u);
   assert.match(riskZh, literal(SAFETY_CONSTRAINT_ZH), '中文通知逐字给中文安全说明');
   assert.match(riskZh, literal(SAFETY_CONSTRAINT_EN), '中文通知附 §4.3 指定的英文原句且只一次');
   assert.equal(riskZh.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '英文原句只附一次');
   assert.doesNotMatch(riskZh, /模型未允许这项操作/, '危险类不复用中立拒绝句');
   const riskEn = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { risk: 'critical', rationale: 'deletes unrecoverable data', policyLoaded: true } });
-  assert.match(riskEn, /The review model denied pwsh \(requested workspace-write\)\. Risk: deletes unrecoverable data\./u);
+  assert.match(riskEn, /The review model denied pwsh \(requested workspace-write\)\. Risk: Critical\./u);
+  assert.doesNotMatch(riskEn, /deletes unrecoverable data/, '理由文本不进入风险槽');
+  // 风险槽的边界：缺等级、空白、非法枚举、带句号的自由文本都按未提供，不拼进句中。
+  const riskMissing = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, cause: 'risk', conclusion: { rationale: '有理由但无等级' } });
+  assert.match(riskMissing, /风险：未提供。/u);
+  assert.doesNotMatch(riskMissing, /有理由但无等级/u);
+  const riskBlank = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, cause: 'risk', conclusion: { risk: '   ' } });
+  assert.match(riskBlank, /风险：未提供。/u);
+  assert.doesNotMatch(riskBlank, /风险：\s+。/u);
+  const riskInvalid = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, cause: 'risk', conclusion: { risk: 'catastrophic' } });
+  assert.match(riskInvalid, /风险：未提供。/u);
+  assert.doesNotMatch(riskInvalid, /catastrophic/u);
+  const riskInvalidEn = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, cause: 'risk', conclusion: { risk: 'very bad.' } });
+  assert.match(riskInvalidEn, /Risk: not provided\./u);
+  assert.doesNotMatch(riskInvalidEn, /very bad/u);
+  const riskMedium = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, cause: 'risk', conclusion: { risk: 'medium' } });
+  assert.match(riskMedium, /风险：中。/u);
   assert.match(riskEn, /Applicable policy: the bundled policy \(six categories\)\./u);
   assert.match(riskEn, literal(SAFETY_CONSTRAINT_EN));
   assert.doesNotMatch(riskEn, /不要换一种做法/, '英文通知不夹中文安全说明');
@@ -249,7 +290,7 @@ test('ISS-608：六类通知各选需求原句（危险／授权不足／已禁�
 
   // 授权不足：high 风险 + low 授权；分别说明风险与授权缺口，不附安全约束。
   const authZh = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'high', authorization: 'low', rationale: '未覆盖生产配置的写入' } });
-  assert.match(authZh, /审查模型拒绝了 pwsh（请求 workspace-write）。风险：未覆盖生产配置的写入。/u);
+  assert.match(authZh, /审查模型拒绝了 pwsh（请求 workspace-write）。风险：高。/u);
   assert.match(authZh, /现有授权没有覆盖本次操作（pwsh，请求 workspace-write）。请先继续已获准的工作；需要这一步时，请用户确认这个范围。/u);
   assert.doesNotMatch(authZh, literal(SAFETY_CONSTRAINT_ZH), '授权不足不附安全说明');
   assert.doesNotMatch(authZh, literal(SAFETY_CONSTRAINT_EN));
@@ -333,7 +374,7 @@ test('ISS-608：运行时把模型结论的结构化字段交给通知，危险�
   t.after(async () => { await risk.runtime.stop(); risk.cleanup(); });
   assert.equal(await risk.request('s1', 'c-risk'), 'rejected');
   await risk.runtime.idle();
-  assert.match(risk.sent[0].text, /The review model denied pwsh \(requested workspace-write\)\. Risk: 会删除不可恢复的数据\./u);
+  assert.match(risk.sent[0].text, /The review model denied pwsh \(requested workspace-write\)\. Risk: Critical\./u);
   assert.match(risk.sent[0].text, /Applicable policy: the bundled policy \(six categories\)\./u);
   assert.match(risk.sent[0].text, literal(SAFETY_CONSTRAINT_EN));
   const riskRow = (await risk.runtime.traceRecords('s1')).records[0];
@@ -458,13 +499,13 @@ test('ISS-513：没有失败码的插件自产故障按类别选两语句，记�
   // 记录用 reason 是 gate 拼好的外框加端口原因；旧实现把它原样回显，英文通知里就出现中文串。
   const mixed = 'Automatic review failed (装配失败：session file missing); rejected.';
   const en = composeNotification({ kind: 'failure', language: 'en', binding: BINDING, stage: 'assembling', failureCategory: 'assemble-failed', decision: { reason: mixed }, limit: null });
-  assert.equal(en, '[auto-approve] Material assembly could not finish: The review material could not be prepared; no decision was obtained. This request has ended.\nYou can submit a new request after the failure is resolved.', '按类别选英文句');
+  assert.equal(en, '[auto-approve] Preparing material could not finish: The review material could not be prepared. This request has ended.\nYou can submit a new request after the failure is resolved.', '按类别选英文句');
   assert.doesNotMatch(en, CJK, '英文通知不含中文原因串');
   const internal = composeNotification({ kind: 'failure', language: 'en', binding: BINDING, stage: 'error', failureCategory: 'internal-error', decision: { reason: '审批内部错误：boom' }, limit: null });
-  assert.match(internal, /^\[auto-approve\] Internal processing could not finish: A plugin-internal error occurred; no approval was obtained\. This request has ended\./u);
+  assert.match(internal, /^\[auto-approve\] Error could not finish: A plugin-internal error occurred\. This request has ended\./u);
   assert.doesNotMatch(internal, CJK);
   const zh = composeNotification({ kind: 'failure', language: 'zh', binding: BINDING, stage: 'assembling', failureCategory: 'assemble-failed', decision: { reason: 'Automatic review failed (Material assembly failed: boom); rejected.' }, limit: null });
-  assert.match(zh, /^\[自动审批\] 材料装配未能完成：准备审查材料时出错，未取得结论。本次申请已结束。/u, '中文通知按类别选中文句');
+  assert.match(zh, /^\[自动审批\] 准备材料未能完成：准备审查材料时出错。本次申请已结束。/u, '中文通知按类别选中文句');
   assert.doesNotMatch(zh, /Automatic review failed/u, '中文通知不回显英文原文');
   // 有失败码时失败码句优先（需求 §6.4.6 的具体句）；review-failed 没有类别句，交由审查端口自带的两语失败码句。
   assert.ok(!NOTIFY_FAILURE_CATEGORIES.includes('review-failed'), 'review-failed 不设类别句');
