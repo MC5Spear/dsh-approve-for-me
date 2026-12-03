@@ -240,7 +240,7 @@ displayReason.zh: "允许本次操作使用 <mode> 权限：<justification>"
 - **句子的来源与输入。** 进程内子代理在创建和恢复时都会登记一段固定的运行时上下文 `subagent:delegation`（`dsh-subagent/lib/index.js:363` 的模块级常量 `SUBAGENT_DELEGATION_CONTEXT`，`applyChildOverrides` 第 385—389 行以静态字符串登记；`applyChildComposition` 第 373—383 行对选了 agent 预设和跟随父会话两种子代理都调用它，创建与恢复路径在第 1797、1806 行）。原文为 “You are a delegated subagent: your permission scope was fixed when you were started and cannot be widened from inside this session — operations that require approval are rejected automatically. When the task needs access beyond that scope, do not retry the denied operation; state the limitation in your reply so the delegating agent can handle it.”。它不读取任何输入：创建时宿主把子会话的审批策略固定为 `never`（`captureDelegatedPolicyOverrides` 第 408—415 行，`appendDelegatedPolicyOverrides` 第 430—433 行以 `source: 'delegation'` 写入），这句话就是对这个固定值的说明，但不随策略变化。
 - **`permissionPresets.set` 之后是否重算。** 不重算。宿主只有 `dsh-user-approval` 的 `approval:policy` 上下文按实际策略求值（`dsh-user-approval/lib/index.js:79—89`：`text` 是函数，有效策略为 `never` 时返回 `NEVER_SENTENCE`，否则返回 `ASK_SENTENCE`），它在每次装配时求值（`dsh-system-prompt/lib/index.js:394`），并在每个模型步前由 `refreshContext` 重新解析（同文件第 324—346 行；`dsh-agent-loop/lib/index.js:1053` 调用）。运行时上下文不是系统提示正文，而是投影成一条 `source.kind='runtime-context'` 的 `user/message` 进入模型可见上下文（`dsh-agent-loop/lib/index.js:1054—1073`）。因此覆盖生效后，同一条快照里既有按实际策略生成的 `approval:policy`（order 115，ask 句），也有不变的 `subagent:delegation`（order 120，“会自动拒绝”）；未覆盖的子代理两条都说拒绝，彼此一致。
 - **自动拒绝被说成用户拒绝。** 审批策略为 `never` 时宿主在进入 `approval/request` 之前直接返回 `rejected`（`dsh-user-approval/lib/index.js:175`，2.9），而沙箱层对任何 `rejected` 都向模型抛出 “the user rejected escalating this …; it stays denied, so stop and explain instead of working around it”（`dsh-sandbox/lib/index.js:118`）。未覆盖的子代理因此看到的是“用户拒绝”，不是“策略自动拒绝”；这是宿主措辞，插件不在此路径上。
-- **有没有更正接口。** 没有能合规使用的：(a) `systemPrompt.context()` 只把注销句柄返回给登记方（`dsh-system-prompt/lib/index.js:279—282`，登记在子代理自己的作用域），同一层同名登记会抛错，插件没有比子代理自身更具体的作用域可以遮蔽它；(b) `system-prompt/assemble` 瀑布（A 级，按作用域过滤，`dsh-system-prompt/lib/types/index.d.ts:27`）确实可以改 `assembly.contexts`，但 `refreshContext` 对仍在登记表里的上下文每一步都按登记的提供者重新求值（第 329—334 行），改写文字会被原句覆盖，只有整条移除才会生效——移除宿主关于权限范围的说明属于改写子代理提示，插件不做；(c) 宿主唯一的策略变化消息来自 `ctx.approval.setPolicy`（`dsh-user-approval/lib/index.js:98—109`），正文固定为 `The approval policy changed from "<previous>" to "<policy>" (changed by the user).`——把插件覆盖说成用户更改，而且 `permissionPresets.set` 已写入 `ask` 后它因策略相同直接返回，不再注入。第 3 步选择直接写预设、不走这条路，理由不变。
+- **有没有更正接口。** 没有能合规使用的：(a) `systemPrompt.context()` 只把注销句柄返回给登记方（`dsh-system-prompt/lib/index.js:279—282`，登记在子代理自己的作用域），同一层同名登记会抛错，插件没有比子代理自身更具体的作用域可以遮蔽它；(b) `system-prompt/assemble` 瀑布（A 级，按作用域过滤，`dsh-system-prompt/lib/types/index.d.ts:27`）确实可以改 `assembly.contexts`，但 `refreshContext` 对仍在登记表里的上下文每一步都按登记的提供者重新求值（第 329—334 行），改写文字会被原句覆盖，只有整条移除才会生效——移除宿主关于权限范围的说明属于改写子代理提示，插件不做；(c) 宿主唯一的策略变化消息来自 `ctx.approval.setPolicy`（`dsh-user-approval/lib/index.js:98—109`），正文固定为 `The approval policy changed from "<previous>" to "<policy>" (changed by the user).`——把插件覆盖说成用户更改，而且 `permissionPresets.set` 已写入 `ask` 后它因策略相同直接返回，不再注入；(d) `systemPrompt.suppressRuntimeContext()`（`dsh-system-prompt/lib/index.js:289—291`，类型 `types/index.d.ts:276`）在调用方作用域内移除全部未标 `required:true` 的运行时上下文（同文件第 332、394 行）：`subagent:delegation` 与 `approval:policy` 都没有标必需，会一起消失，按实际策略生成的 ask 句也删掉，而且这仍是改写子代理提示，不是可用出口。第 3 步选择直接写预设、不走 (c) 的 `setPolicy`，理由不变。
 - **插件不做的事。** 不扩大子代理沙箱；不改写、不移除 `subagent:delegation` 上下文；不注入“可以忽略该提示”的消息，也不注入任何自称用户更改了策略的消息。没有合规的插件侧缓解；这是宿主缺陷，按需求 §1.2 交宿主维护方，交接说明见 15.2。验证按 13.3 的 ISS-641 行分别记录覆盖、未覆盖、多层委派第二层与分叉四种会话。
 
 被覆盖子代理使用同一套 H1—H3、风险判断、故障处理和记录；通知发给 `req.agent`（实际请求者），不发给父会话。上级派单文字只作为任务上下文，不能凭其自身文字扩大用户授权；根用户委托与宿主可核验的用户答复才是授权来源。
@@ -480,7 +480,7 @@ displayReason.zh: "允许本次操作使用 <mode> 权限：<justification>"
 10. **输出契约**：只输出一个 JSON 对象；只有 `outcome` 必填；允许最小 `{"outcome":"allow"}`；不要输出工具调用以外的额外协议；详见 5.5。
 11. **语言与解释器提醒**：`reviewer.interpreterHints=true` 时按实际解释器追加 5.6 的提醒；关闭时删除该段，其他内容不变。
 
-系统提示的英文安全拒绝约束保留原文，供安全拒绝通知使用；中文提示附同义说明。安全拒绝、文本规则命中、超时、故障与取消使用不同文案，不能互相套用（需求 §4.3）。两语提示的实质内容以 [Codex 参考基线](<https://github.com/openai/codex/tree/065e18b04021008e2e7d504db8dc50275f589f73>) 与需求 §3.3、第 10 章为准；实现后须做两语对照审查，不能只检查一种语言。
+系统提示的英文安全拒绝约束保留原文，供安全拒绝通知使用；中文提示附同义说明。安全拒绝、专项规则命中、超时、故障与取消使用不同文案，不能互相套用（需求 §4.3）。两语提示的实质内容以 [Codex 参考基线](<https://github.com/openai/codex/tree/065e18b04021008e2e7d504db8dc50275f589f73>) 与需求 §3.3、第 10 章为准；实现后须做两语对照审查，不能只检查一种语言。
 
 ### 5.2 风险与授权分级
 
@@ -513,7 +513,7 @@ displayReason.zh: "允许本次操作使用 <mode> 权限：<justification>"
 
 关键事实不足时先按需调查；仍缺足以改变决定的信息时，解释具体不确定性并按风险与授权处理；无关缺失不成为一律拒绝的理由，缺失本身也不证明无害。模型误判、提示注入和模型差异仍可能影响结果，不宣传绝对安全。
 
-专项或文本规则拒绝后，可以移除被命中的说明字样，或改用实质更安全、不命中规则的操作重新申请；目的和授权基础不变时，不因重送判为规避；仅换等价写法实现同一危险结果仍属绕过。模型安全拒绝后，主会话或分叉中的知情明确批准可以改变授权判断，但不能覆盖 H1—H3、其他绝对禁止或仍属严重风险的动作。
+专项规则拒绝后，可以移除被命中的说明字样，或改用实质更安全、不命中规则的操作重新申请；目的和授权基础不变时，不因重送判为规避；仅换等价写法实现同一危险结果仍属绕过。模型安全拒绝后，主会话或分叉中的知情明确批准可以改变授权判断，但不能覆盖 H1—H3、其他绝对禁止或仍属严重风险的动作。
 
 ### 5.3 专项规则 H1—H3
 
@@ -586,7 +586,7 @@ node --import ./tools/_host-hooks.mjs --test --experimental-test-isolation=none 
 - `lib/gate.js` 中 `screened` 阶段的 `denyPatterns` 路径：`compileDenyPatterns`/`scanDenyPatterns` 导入、`workerFactory` 依赖、无效清单的 `lastVerified` 快照分支、`denyScan` 绑定字段与 `deny-pattern` 拒绝结论（第 838—886 行）。H1—H3 的 `matchHardDeny` 路径保留；`lib/core/hard-deny.js` 只有注释提到 `denyPatterns`，改注释即可。
 - `lib/config.js` 的 `denyPatterns` schema（第 164 行）、`stringListErrors(cfg.tools, …)` 与 `patternListErrors(cfg.denyPatterns, …)` 校验（第 563—564 行）、`denyPatternsInvalid` 非致命分支与 `lastVerified` 携带（第 663—709 行）、写入口的 `denyPatterns` 警告（第 762—765 行）；`lib/core/constants.js` 的 `LIMITS.tools`、`LIMITS.denyPatterns`、`LIMITS.denyPatternsBytes`、`DENY_PATTERN_FLAGS` 与扫描上限（第 39—58 行）。`context.redactPatterns` 的正则校验继续使用同一套 `checkPattern`/`patternListErrors`，条数与字节上限改以它自己的名字登记，不再借用 `denyPatterns` 常量。
 - `lib/core/takeover.js` 的 `tools` 名单判定（第 68—69 行的 `tool-not-listed`）。
-- `lib/core/decision-texts.js` 的 `deny-pattern` 码与两语文案；`lib/runtime/notify.js` 的 `denyScan` 原因分支（第 171 行）与 `runtime.js` 第 1366 行、第 1531 行的 `denyPatterns`/`deny-pattern` 推导；`stages.js` 的 `'deny-pattern': 'rule'` 映射。`rule-deny` 通知仍用于 H1—H3 与升权上限命中。
+- `lib/core/decision-texts.js` 的 `deny-pattern` 码与两语文案；`lib/runtime/notify.js` 的 `denyScan` 原因分支（第 171 行）与 `runtime.js` 第 1366 行、第 1531 行的 `denyPatterns`/`deny-pattern` 推导；`stages.js` 的 `'deny-pattern': 'rule'` 映射。`rule-deny` 通知仍用于 H1—H3、超过获准档位（升权上限）与无法辨认动作三类命中（`runtime.js` 第 1345—1348 行的 `hard`、`ceiling`、`unknown-subject` 映射，删除的只是其中的 `deny-pattern`），与需求 §6.4.6“规则命中”行的三类一致。
 - `lib/index.js` 的 `configHealth`/`lastVerified` 构造（第 122—142 行）、`lib/bridge.js` 的 `rule-only` 分支（第 344—355 行）、`typert.host.js` 与 `client.js` 的 `rule-only` 枚举（`typert.host.js` 第 47、400、607、625 行；`client.js` 第 2922、2942—2943、7970、7989 行）、`migration.configHealthRuleOnly`、`risk.takeover.configRuleOnly`，以及 `client.js` 的两个字段控件（`FIELDS` 第 1678—1679 行、分组条目第 1733—1734 行）、`field/hint/help.tools`、`field/hint/help.denyPatterns` 和接管扩大计算里的 `tools` 比较（第 7944—7964 行）。
 - `tools/check-docs.mjs` 的 `denyPatterns` 容量事实（第 281—286 行）。
 
@@ -751,7 +751,7 @@ intake
   ├─ 不接管 → passthrough（next）
   ├─ 规则直接拒绝 → settle(rejected, rule)
   └─ 接管
-       → screened（动作/目标/规则/H1—H3 已完成；路由绑定与窗口规划在此形成）
+       → screened（动作/目标/H1—H3 已完成；路由绑定与窗口规划在此形成）
        → queued（需要等运行位；沿用接件时的取材依据）
        → assembling（取得运行位后在已定范围内读取材料）
        → reviewing（模型、按需调查与可恢复故障重试）
@@ -760,7 +760,7 @@ intake
             → settle(...)
 ```
 
-接件只按 2.1 形成接件依据（当前会话上界、已确认祖先的采样上界、依据类型与是否范围不确定），随请求跨队列传递，排队与装配不重新采样。动作绑定、升权目标、H1—H3、用户规则与路由绑定仍在入队前完成；规则拒绝不占运行位。路由的会话选择、父模型映射、全局默认、可用性与窗口计划只解析一次，限流、模型调用和记录共用该结果（6.1）。进入后改模型或配置只影响下一申请；已绑定路由在调用时不可用按 6.4 处理。
+接件只按 2.1 形成接件依据（当前会话上界、已确认祖先的采样上界、依据类型与是否范围不确定），随请求跨队列传递，排队与装配不重新采样。动作绑定、升权目标、H1—H3 与路由绑定仍在入队前完成；规则拒绝不占运行位。路由的会话选择、父模型映射、全局默认、可用性与窗口计划只解析一次，限流、模型调用和记录共用该结果（6.1）。进入后改模型或配置只影响下一申请；已绑定路由在调用时不可用按 6.4 处理。
 
 取得运行位后才进行审查材料的读入和组装，大日志开销由并发上限约束。排队、装配及重试都不重新取最新上界。路由解析和装配占用审查预算，排队默认单独计时（7.5）。路由解析接收同一取消信号；入队前到点记装配超时、不记排队，原请求取消记 `cancelled`，两者均不申请运行位或发起模型，迟到解析结果丢弃。
 
@@ -778,7 +778,7 @@ intake
 | --- | --- |
 | `ui.humanCardDuringReview=true`（默认） | 主会话与分叉在自动审查期间显示可作答卡片；用户可以先作答，使用有效人工结果并停止自动审查 |
 | 关闭该开关 | 只有审查拒绝、故障或超时且 `fallback=ask` 时才进入人工等待并显示卡片 |
-| 专项规则、升权上限命中 | 直接拒绝，不显示可作答卡片，人工不能推翻 |
+| 专项规则、升权上限命中，或 `unknownSubject=reject` 下的无法辨认动作 | 直接拒绝，不显示可作答卡片，人工不能推翻 |
 | `fallback=reject`（默认） | 审查拒绝、故障或超时直接拒绝并说明；不转人工 |
 | `fallback=ask` | 主会话与分叉可转人工；委派子代理不转人工（2.8） |
 | 人工等待到点 | 立即拒绝；不自动允许；不再显示迟到即消失的卡片 |
@@ -786,7 +786,7 @@ intake
 | 自动审查先结算 | 卡片撤回或标为已结束；之后的人工点击无效，不重复通知、不重复执行 |
 | 原始请求取消 | `cancelled`；不附安全拒绝文案；迟到人工/模型结果丢弃 |
 
-人工卡片展示：关联命令与理由、当前阶段（自动审查/人工等待/故障）、原因（拒绝、故障、超时、排队超时）、真实倒计时、拒绝/允许一次按钮。卡片动作文本（命令或 `run_code` 程序体）由服务端按原样提供：`pendingState` 的轮询负载只带预览与全文摘要标识，完整文本经 `pendingCommand` 按需取得（10.4）；通知用的 `ui.injectMaxBytes` 和其他出口上限都不作用于卡片。首次出现不早于该请求进入 `queued`；`screened` 阶段及 H1—H3/用户规则直拒的请求不显示可答卡片，避免先闪现再撤销。人工结论只有 `allowed-once` 与 `rejected` 两个结果；自由文本只作说明，不改变审批结论。
+人工卡片展示：关联命令与理由、当前阶段（自动审查/人工等待/故障）、原因（拒绝、故障、超时、排队超时）、真实倒计时、拒绝/允许一次按钮。卡片动作文本（命令或 `run_code` 程序体）由服务端按原样提供：`pendingState` 的轮询负载只带预览与全文摘要标识，完整文本经 `pendingCommand` 按需取得（10.4）；通知用的 `ui.injectMaxBytes` 和其他出口上限都不作用于卡片。首次出现不早于该请求进入 `queued`；`screened` 阶段及 H1—H3 直拒的请求不显示可答卡片，避免先闪现再撤销。人工结论只有 `allowed-once` 与 `rejected` 两个结果；自由文本只作说明，不改变审批结论。
 
 人工时间按 7.5 计算。`human.timeoutMs=0` 时不显示抢答卡；只有已转人工的请求才立即拒绝，自动审查仍按自身时限进行。两个阶段使用同一审批 id；`timeoutFrom=request` 时不重新计时，转人工只用剩余时间；`handoff` 从实际交人工起算。
 
@@ -844,7 +844,7 @@ intake
 | 结果 | 通知内容 | 不使用的文案 |
 | --- | --- | --- |
 | 安全拒绝 | 具体风险、适用策略、合规重送方式；附英文约束原文 | 不把字面命中冒充模型分析 |
-| 用户文本规则命中 | 规则与位置、可改用更安全方案或合规重送 | 不套用安全拒绝的英文约束 |
+| 专项规则命中 | 规则与位置、可改用更安全方案或合规重送 | 不套用安全拒绝的英文约束 |
 | 超时 | 发生于装配、排队、模型审查、调查工具执行还是人工等待，以及本次是否结束 | 不写成动作危险或用户从未授权 |
 | 模型/调查/输入/通道故障 | 实际缺项、已尝试次数、可行下一步；可恢复故障可重申 | 不写成安全拒绝 |
 | 自动允许 | 本次可继续，只对本次有效 | 不写成长期许可 |
@@ -853,7 +853,7 @@ intake
 
 按[通知与时间提示](<requirements.md#copy-notify>)逐字生成通知。只有结论或来源明确给出具体危险、授权缺口或缺少的事实时，才按该原因选句；风险和授权等级本身不能证明拒绝原因。模型仅返回合法 `deny` 时，保留这项结论并使用[中立拒绝原文](<requirements.md#copy-card>)，人工仍待答时不写最终拒绝。不要求模型补交某个原因字段，也不使原来合法的最小 `allow` 或 `deny` 失效。安全拒绝引用指定英文，不把它套给单纯缺证或授权不足；语言取请求进入时的设置，敏感内容处理仍取出口使用时的规则。
 
-超时、故障、取消和单纯文本规则命中不套用这段英文。审查总时限在排队期间耗尽时保留准备阶段和实际发生位置。内部的 `queue-timeout` 可以表示等待时限到点，也可以表示没有空位且 `queueMax=0`；只有前者按等待到点选句，后者按未启用排队选句。队列有容量但名额已满另按 `queue-full` 选句。文案和阶段名称取[卡片](<requirements.md#copy-card>)与[记录](<requirements.md#copy-records>)的对应行。读取配置前发生异常、尚未取得 `ui.inject` 时，按默认策略说明故障；取得配置后遵守开关。不接管、取消和人工直接作答不因开关额外通知。解释说明实际缺项和可行下一步，不能要求执行助手伪造授权、搬运秘密、绕过宿主权限或关闭宿主沙箱。
+超时、故障、取消和专项规则命中不套用这段英文。审查总时限在排队期间耗尽时保留准备阶段和实际发生位置。内部的 `queue-timeout` 可以表示等待时限到点，也可以表示没有空位且 `queueMax=0`；只有前者按等待到点选句，后者按未启用排队选句。队列有容量但名额已满另按 `queue-full` 选句。文案和阶段名称取[卡片](<requirements.md#copy-card>)与[记录](<requirements.md#copy-records>)的对应行。读取配置前发生异常、尚未取得 `ui.inject` 时，按默认策略说明故障；取得配置后遵守开关。不接管、取消和人工直接作答不因开关额外通知。解释说明实际缺项和可行下一步，不能要求执行助手伪造授权、搬运秘密、绕过宿主权限或关闭宿主沙箱。
 
 **拒绝原因的分类。** [通知原文表](<requirements.md#copy-notify>)的六行拒绝说明按结构化事实选句：危险、授权不足、已禁止或撤销、无法分类、没有说明原因这五类由模型结论的结构化字段推导，缺证与仍有可用读取只在确有对应事实（一项可能改变决定的信息未能核实，且确实还有调查途径）时选句。不解析已拼好的理由文本，也不从单一等级倒推原因：`deny` 配严重风险按安全拒绝选句并附英文约束；高风险配低或未知授权时分别说明风险与授权缺口，不附英文约束；只有本次上界内的材料能核实结构化撤销或禁止范围时才用“用户已禁止或撤销”句，不把来源缺失或后来聊天写成已核实撤销；有理由但无法可靠分类时复用[审批卡](<requirements.md#copy-card>)的中立拒绝句，把模型理由作数据；风险、授权与理由都未提供时写明没有说明原因。
 
@@ -902,7 +902,7 @@ intake
 
 ### 8.3 通知
 
-通知的内容与开关见 7.7。这里只强调独立性：通知失败、裁剪、代理已退出、来源不可达都记录，不改变审批结果；安全拒绝的英文约束保留原文；超时、故障、取消和用户文本规则命中不使用安全拒绝文案；人工直接作答与取消不因开关额外通知。
+通知的内容与开关见 7.7。这里只强调独立性：通知失败、裁剪、代理已退出、来源不可达都记录，不改变审批结果；安全拒绝的英文约束保留原文；超时、故障、取消和专项规则命中不使用安全拒绝文案；人工直接作答与取消不因开关额外通知。
 
 ### 8.4 记录字段
 
@@ -1090,10 +1090,11 @@ intake
 
 | 效果码 | 对应旧字段 | 触发条件 | 效果句（需求 §6.4.3 两语原文逐字取用） |
 | --- | --- | --- | --- |
-| `tool-list-removed` | `tools` | 用户层原值是非空数组 | 工具名单不再生效。符合接管条件的工具升权申请都将由插件审查，相关资料可能发给所选模型。 |
-| `deny-patterns-removed` | `denyPatterns` | 用户层原值是非空数组 | 文本拒绝规则不再生效。原先直接拒绝的操作可能进入模型审查并获准。 |
+| `tool-list-removed` | `tools` | 用户层原值是长度大于零的数组 | 工具名单不再生效。符合接管条件的工具升权申请都将由插件审查，相关资料可能发给所选模型。 |
+| `deny-patterns-removed` | `denyPatterns` | 用户层原值是长度大于零的数组 | 文本拒绝规则不再生效。原先直接拒绝的操作可能进入模型审查并获准。 |
 
 - 两项都是 `scope=item`、不兼容，进入 `unconfirmed` 并使 `requiresConfirmation=true`；设置页迁移块按 10.2 各带复选框，分别列出、分别确认。空数组、未设置、非数组都视为空：不列出、不新增确认，全新安装不多一步。
+- 触发谓词固定为 `Array.isArray(v) && v.length > 0`，只对用户层显式写有的键求值（`explicitValueAt` 不命中不列）。它有意不同于 `LEGACY_CHOICE_DEFS` 现有两个数组条目（`reviewProtection.patterns`、`evidence.local.extraDirectoriesByWorkspace`，`config-migration.mjs` 第 97、106 行）的 `!(Array.isArray(v) && v.length === 0)`：那种写法会把非数组的显式值判为不兼容而列出，与上一条“非数组视为空”相悖。实现为 D10 新增条目时须用本谓词，不得照抄现有写法，并补“非数组原值不列出、不确认”的用例（13.3、14.3）。
 - 原值只显示条数（“N 条”），不显示工具名或规则正文（需求 §5.3.1：“无需展示规则原文”）；状态文件仍只记已确认的字段名，不记条数和原值。
 - 接受其他迁移事项或资料发送基线都不代替这两项。只要还有一项未确认：插件不接管、不发送审查资料、不执行 §2.8 的委派覆盖，申请由 DSH 处理；DSH 不会代为执行插件的旧文本规则。部署配置 `migration.acceptedChoices` 列出 `tools` 或 `denyPatterns` 字段名即算该项已确认，与状态文件任一命中即可（下文“有效接受的判定”）。全部确认后按新版其他接管条件恢复。
 
@@ -1263,7 +1264,7 @@ intake
 
 ### 10.8 移除的控件与入口
 
-- 设置页移除：历史与文件取证组、送审内容组、额外目录表、`reviewer.maxToolSteps`、`reviewer.toolTimeoutMs`、`authorization.allowCrossTurn`、全部 `evidence.*` 与 `context.*` 采集预算字段、送审清单状态行、冷却阈值/解除相关状态，以及 D10 退役的“纳入自动审批的工具”（`tools`）与“文本拒绝规则”（`denyPatterns`）两个控件及其帮助文字。
+- 设置页移除：历史与文件取证组、送审内容组、额外目录表、`reviewer.maxToolSteps`、`reviewer.toolTimeoutMs`、`authorization.allowCrossTurn`、全部 `evidence.*` 与 `context.*` 采集预算字段、送审清单状态行、冷却阈值/解除相关状态，以及 D10 退役的“纳入审批的工具”（`tools`）与“直接拒绝的文本规则”（`denyPatterns`）两个控件及其帮助文字。
 - 审批卡移除：资料发送确认面板、原文候选择、发送/不发送、暂停恢复、等待发送阶段、命令/理由遮蔽重投影、发送确认失败提示。
 - 会话输入区移除冷却徽标、解除按钮、发送确认状态和资料说明占位（10.3）。资料说明仍在设置与首页。审批卡不显示后来聊天触发的复核活动；已保存的旧阶段按 8.4 读取。
 - 记录视图移除：授权依据、引文核对、指定再核、必要工作、覆盖、材料范围、结算检查、预算账本、取证查询、发送模式、接收方/传输凭证、探针等旧机制渲染分支；旧记录按 8.6 处理，不重写。
@@ -1472,7 +1473,7 @@ intake
 | 取消与竞态 | 原始请求取消、超时、人工先答、模型后答、重复点击、断连重连；人工先答后审查任务迟迟不返回（模型流 `return()` 挂起、调查子进程仍在跑），期间同会话与全局各有新请求排队 | 只有原始取消结算 `cancelled`；超时/故障不自动允许；单次结算；迟到结果不改判；页面重连不重置计时。人工先答后宿主立即收到结果、卡片撤回、`settle` 行写定，但审批位以 `review-stream-pending` 保留到审查任务返回，期间新请求继续排队；任务返回后按模型流与调查残留的实际状态归还位并记 `slotReleased` |
 | 排队与并发 | 全局/会话/模型三维达上限；两种排队计时；放宽/收紧容量；单路由故障；审查预算在排队期间耗尽 | 达限排队、有位启动、放宽主动唤醒、收紧不抢占、队列不丢弃、时限不重置；健康路由不受故障路由拖累；预算先到按装配环节超时并附“发生于排队”，队列上限先到才记排队超时 |
 | 专项规则与升权上限 | H1—H3 各命令族/缩写/包装/命令内说明；升权上限；旧 `tools` 名单内外的同一工具；旧 `denyPatterns` 原值能命中的命令文本 | 规则命中不调用模型、不交人工；独立说明字段不误中；普通读写/无标志删除进入模型；理由说明形态与位置；工具名不改变接管结论；旧规则不再命中，同一文本进入模型审查并按风险结算 |
-| 退役名单与规则的迁移确认（9.3、9.5.1、10.2） | 旧配置 `tools`/`denyPatterns` 四种组合：只有一项非空；两项都非空；两项都空或未设置；其中一项为非数组（含旧校验口径下的非法值）。每种再分：未确认；部署配置 `migration.acceptedChoices` 只列出其中一项；设置页只勾选一项；两项都确认 | 非空项各列一块、原值只显示条数、效果句逐字取需求；空、未设置、非数组不列出不确认。任一项未确认时不接管、不发送审查资料、不执行 2.8 的委派覆盖，申请由 DSH 处理。部署配置列出字段名即算该项确认，与设置页任一命中即可；全部确认后按其他接管条件恢复。旧字段带着非法值仍能装载；设置页不再渲染两个控件，保存时不写回 |
+| 退役名单与规则的迁移确认（9.3、9.5.1、10.2） | 旧配置 `tools`/`denyPatterns` 四种组合：只有一项非空；两项都非空；两项都空或未设置；其中一项为非数组真值（如写成字符串），另测数组内含旧校验口径下的非法值（如不可编译的正则）。每种再分：未确认；部署配置 `migration.acceptedChoices` 只列出其中一项；设置页只勾选一项；两项都确认 | 非空项各列一块、原值只显示条数、效果句逐字取需求；空、未设置、非数组不列出不确认，非数组真值不得被当作非空列出；数组内的非法值按非空列出、只显示条数。任一项未确认时不接管、不发送审查资料、不执行 2.8 的委派覆盖，申请由 DSH 处理。部署配置列出字段名即算该项确认，与设置页任一命中即可；全部确认后按其他接管条件恢复。旧字段带着非法值仍能装载；设置页不再渲染两个控件，保存时不写回 |
 | 包装失败与后续独立命令 | `bash script.sh && rm -rf /probe`、`bash script.sh \| rm -rf /probe`、`powershell -NoProfile & rm -rf /probe`、`powershell -File script.ps1 && rd /s /q C:\probe`、`bash script.sh && rd /s $dir`、`powershell -NoProfile && mshta https://probe.example`；另测 PowerShell 隐式内层 `powershell -NoProfile Remove-Item -Recurse`、`powershell.exe -c Remove-Item -Recurse`、`pwsh -NoProfile Remove-Item -Recurse -Force`，以及 `powershell -NoProfile rm -rf /probe`、无执行标志的 POSIX、内层为空、四层包装 | 包装内层无法提取只放弃该内层或该段，不提前返回整条语句；`&&`、`&`、`|` 后的独立命令仍按 H1/H2/H3 检查；PowerShell 无 `-File`/`-EncodedCommand`/`-Command` 时剩余参数按隐式内层检查，三个合法递归形态命中 H1；`powershell -NoProfile rm -rf /probe` 已检查但 `-rf` 非法缩写，不命中并记录“已检查、未命中”，不是未检查；POSIX 无 `c` 才记录“包装内层未检查”；不把未执行的内层声称成已命中，也不因包装失败把后续命令交给模型 |
 | POSIX 包装短标志 | `bash -lc 'rm -rf /probe'`、`zsh -euc 'rm -rf /probe'`、`dash -cl 'rm -rf /probe'`、`bash -oc 'rm -rf /probe'`、`bash -co 'rm -rf /probe'`、`bash -LC 'rm -rf /probe'` | 含 `c` 且解析后确实启用执行标志的簇取下一词元为内层命令并命中 H1；`-oc`/`-co` 的 `-o` 取参、大写 `-C`/`-LC` 不是 `-c`，不命中并记录；旧测试 428—438 行的用例迁入矩阵 |
 | 续行与多段 | PowerShell 行尾反引号换行接 `-Recurse -Force`；POSIX 行尾反斜杠换行接 `-r`；CMD `^` 换行接 `/s /q`；`rm -r /a && rm -f /b`；`rm -- -r ./sample` | PowerShell/POSIX 续行先合并再切段并分别命中 H1；CMD `^` 本版不合并，按分段判定并记录“CMD 续行未合并”，不据此判命中或安全；`rm -r /a && rm -f /b` 两段各自判定，不把 `r` 与 `f` 跨段拼成一次命中——但 `rm -r /a` 单段本身已按需求命中 H1，不是靠跨段聚合；`rm -- -r` 的 `-r` 是操作数，不命中 H1；动态目标仍按 H2 |
@@ -1584,7 +1585,7 @@ intake
 | W8 | 七组设置页、首屏字段、草稿/恢复/保存/失败、秒数、帮助、键盘与对比度；模型控件三层来源；升级待接受时模型控件位置显示提醒、接受后消失，不恢复按钮、不冒充接管；`hasPendingChange` 收敛时服务端清单、设置页响应有效性判定与测试同一提交改动，不带该字段的响应仍渲染迁移块；设置页迁移清单每项分行可读、仅待确认时渲染、接受后整块移除且不显示成功句；`migration.noDecision`/`migration.accepted` 死键删除；卡片状态/倒计时/按钮/输入不冲突；记录视图；宿主待决标记；退役控件和聊天复核活动提示不可见；启用与选模处的资料说明仍可见 |
 | W9 | 包/锁/安装件版本一致；预设 patch 正确；逐 RC 安装/加载/审批/取消/配置/客户端/停用卸载覆盖；记录与选择保留；未知预设说明 |
 | W10 | 百轮/十万事件/压缩恢复/多层委派/任务变更/局部故障场景可重复；后期关键步骤判定；资源与退出观测；旧测试逐项分类并对应新行为；H1—H3 矩阵已入仓，`test/fixtures/h13-matrix.json` 的 250 条需求用例 + 5 条 `riskControls` 按 5.3 命令 rule/gate 各 250/250、风险对照单独断言；`IW-*`/`RC-*` 已入 fixture；模块级结果不等于真实宿主执行/交付验收；回放与真实层结果分开 |
-| W-D10 | 删除后 `npm test` 全绿，`test/run-new-core.mjs` 的 `RETAINED` 清单不再含只冻结 `denyPatterns`/`tools` 的用例，新增用例进默认清单；迁移检测覆盖四种组合（只有一项非空、两项均非空、均空或未设置、其中一项为非数组）与确认路径（只确认一项、全部确认、部署配置只列一项、推迟），非空项各列一块且原值只显示条数；接管判定对旧名单内外的同一工具名结论相同，`run_code` 不再能被名单排除；`gate.js` 对带旧 `denyPatterns` 原值的配置不启动 worker、不产生 `deny-pattern` 结论；`configHealth` 无 `rule-only`、`blockedBy` 无 `config-rule-only`；设置页不再渲染两个字段控件，保存不写回；旧记录的 `deny-pattern` 决定显示“自定义规则”、`hard` 显示“专项规则”；`context.redactPatterns` 的编译校验与上限仍生效 |
+| W-D10 | 删除后 `npm test` 全绿，`test/run-new-core.mjs` 的 `RETAINED` 清单不再含只冻结 `denyPatterns`/`tools` 的用例，新增用例进默认清单；迁移检测覆盖四种组合（只有一项非空、两项均非空、均空或未设置、其中一项为非数组真值——按 `Array.isArray(v) && v.length > 0` 判定，不列出不确认）与确认路径（只确认一项、全部确认、部署配置只列一项、推迟），非空项各列一块且原值只显示条数；接管判定对旧名单内外的同一工具名结论相同，`run_code` 不再能被名单排除；`gate.js` 对带旧 `denyPatterns` 原值的配置不启动 worker、不产生 `deny-pattern` 结论；`configHealth` 无 `rule-only`、`blockedBy` 无 `config-rule-only`；设置页不再渲染两个字段控件，保存不写回；旧记录的 `deny-pattern` 决定显示“自定义规则”，`hard`、`ceiling`、`unknown-subject` 显示“专项规则”（需求 §6.4.5“决定方式”行的“仅旧记录”口径）；`context.redactPatterns` 的编译校验与上限仍生效 |
 
 ### 14.4 旧模块处置
 
