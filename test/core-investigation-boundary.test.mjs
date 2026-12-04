@@ -3,7 +3,7 @@
 // 链接识别按目录项（design §4.3）：祖先段/最终段、list_dir 子项、遍历、8.3 短名与不存在的区分。
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { lstatSync, mkdirSync, mkdtempSync, promises as fsPromises, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, promises as fsPromises, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path, { join } from 'node:path';
 import { test } from 'node:test';
@@ -800,8 +800,8 @@ test('ISS-627：真实 Windows 目录联结点（临时目录）——祖先段/
     t.skip(`本环境不能创建目录联结点：${error.code ?? error.message}`);
     return;
   }
-  // 核实前提：lstat 已跟随（不是符号链接），目录项仍报告为链接。
-  assert.equal(lstatSync(link).isSymbolicLink(), false);
+  // 核实测试链接确实指向同一份本地合成目标，不要求不同 Node 版本的 lstat 返回相同类型。
+  assert.equal(realpathSync.native(link), realpathSync.native(target));
   assert.equal(readdirSync(base, { withFileTypes: true }).find((entry) => entry.name === 'lnk').isSymbolicLink(), true);
 
   const host = realFs();
