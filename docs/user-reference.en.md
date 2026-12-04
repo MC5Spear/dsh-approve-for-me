@@ -2,7 +2,7 @@
 
 [中文](<user-reference.md>) · [English home](<../README.en.md>)
 
-This reference describes `0.2.2-alpha.5+dsh.0.2.1-rc`. **This alpha is for isolated testing, not everyday automatic approval.** Record the full revision or archive checksum for installation, reproduction, and rollback. Before enabling the plugin, read the [usage limits](<#known-issues>) and [current issues (Chinese)](<issues.md>). See the [changelog](<../CHANGELOG.en.md>) for version changes.
+This reference describes `0.2.2-alpha.6+dsh.0.2.1-rc`. **Publication of this candidate is paused. Do not use it for everyday automatic approval.** Record the full revision or archive checksum for installation, reproduction, and rollback. Before enabling the plugin, read the [usage limits](<#known-issues>) and [current issues (Chinese)](<issues.md>). See the [changelog](<../CHANGELOG.en.md>) for version changes.
 
 | Task | Entry |
 | --- | --- |
@@ -22,11 +22,11 @@ The plugin handles sandbox-escalation requests only within its coverage and only
 
 **What information is used for review.** Commands, relevant conversations, and file contents needed for the decision are sent to the actual selected review model service. The plugin no longer redacts this material before sending it or asks for per-request permission to send raw text. It may include private information, passwords, or keys. Related paths outside the workspace may be read when the host permits it. Choose a provider suitable for that data and control host read permissions before enabling review. `fallback=ask` follows automatic review and cannot prevent a transfer that has already happened.
 
-The plugin reads startup arguments only for one process at a time, and only if DSH identifies it as a running terminal for this task. If ownership is not established, the review can decide using other evidence; however, the current check may be stale if a terminal exits and its process ID is reused. On Windows, file search can follow a link from a local directory, read a network file, and send matching excerpts to the selected model. Automatic project-instruction lookup can also access the network. Manual fallback happens after investigation, not before it. Test with synthetic data in an environment that restricts file, process, and network access. A new session, working directory, or `DSH_HOME` is not sufficient. For everyday work, use a standard preset outside the plugin’s approval scope. If you cannot verify that scope, set `mode=off` or [disable the plugin](<#uninstall>). See [current issues (Chinese)](<issues.md>).
+When startup arguments matter, the plugin checks a single process against DSH’s running task terminals and compares its start time. A process change between queries can still cause unrelated arguments to be read before they are discarded. No such read or disclosure was observed. When ownership cannot be confirmed, the reviewer can use other evidence. On Windows, some local-looking paths can still make a file investigation reach a network location. No actual network access or disclosure was confirmed in acceptance. Test only with synthetic data in an environment that restricts file, process, and network access. A new session, working directory, or `DSH_HOME` is not enough. For everyday work, use a standard preset outside the plugin’s coverage. If you cannot verify that scope, set `mode=off` or [disable the plugin](<#uninstall>). See [current issues (Chinese)](<issues.md>).
 
 ### New messages and cancellation
 
-The plugin sets a cutoff for conversation material when DSH receives the request. Later messages no longer trigger another review, but browsing history can still surface queued messages that never entered the task context. Once DSH processes a later message, its restrictions apply to relevant requests made afterward. If the plugin misses the cutoff for a delegated request, the review can still pick up later material from a parent session; see [current issues (Chinese)](<issues.md>). During review, the plugin can still check the current state of files and processes. It checks cancellation and the original deadline before allowing the action; the countdown alone does not prove the request stopped.
+Initial material is limited to what had entered the task context when DSH received the escalation request. A message still in the queue is not review material. After DSH processes a later message, its restrictions apply to relevant subsequent requests, not this one. Initial material is limited to the request-time cutoff. If the initial lookup fails and a later query recovers, that query can still return messages added after the request. See ISS-633 in [current issues (Chinese)](<issues.md>). Review can still check the current state of files and processes. Do not use a countdown alone to infer that a request has stopped.
 
 **Sending a message is not an emergency stop.** To stop an unsettled approval, select Reject on a card that still accepts answers, or use a host action that actually cancels the original tool request and confirm cancellation. Closing or refreshing the page, or disconnecting, does not cancel server-side approval. A late message cannot retract an already settled allow. Keep actions that require a human decision every time outside this plugin's coverage, using a host flow with an actual human answerer.
 
@@ -37,8 +37,8 @@ The plugin sets a cutoff for conversation material when DSH receives the request
 
 | Component | Current requirement |
 | --- | --- |
-| Plugin | `0.2.2-alpha.5+dsh.0.2.1-rc` |
-| Host | Declared range: DSH `0.2.1-rc.1` through `0.2.1-rc.5`. This candidate’s live Web upgrade check used rc.5; the declaration does not establish usability on the other RCs |
+| Plugin | `0.2.2-alpha.6+dsh.0.2.1-rc` |
+| Host | Declared range: DSH `0.2.1-rc.1` through `0.2.1-rc.5`. Acceptance checked isolated installation and selected workflows on rc.5. Cross-version upgrades and the other RCs still need separate verification |
 | Node.js | Plugin declaration: `>=20`; host dependency requirements also apply |
 | Installer | pnpm; check with `corepack pnpm --version` |
 | Local file investigation | Uses the host file service, not a plugin-specific Windows handle layer or `koffi` |
@@ -49,7 +49,7 @@ The plugin sets a cutoff for conversation material when DSH receives the request
 
 ### 1.2 Install from GitHub
 
-The public source is the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>); the command below installs its currently published commit. Branches advance, and equal full version numbers do not guarantee equal files. Record the installed revision or archive checksum and read that revision's instructions and issues, rather than applying these changes to an older same-number package. Do not assume a matching tag or Release attachment exists.
+The [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>) still provides the published `alpha.5`, not this local `alpha.6` candidate. The commands below install the branch’s current public commit. For the public build, use [its own reference](<https://github.com/MC5Spear/dsh-approve-for-me/blob/874735ba0cfd818b460f878fc721b254c0ddefe1/docs/user-reference.en.md>). Record the installed revision or archive checksum. This candidate has no tag or Release attachment.
 
 **Restarting interrupts tasks.** Before updating, save `mode=off`, switch the default and active sessions to standard permission presets, wait for tasks to finish or stop safely, and back up configuration and needed records. Restart a service from a management terminal outside its process tree.
 
@@ -108,31 +108,43 @@ For loading failures, keep versions and sanitized errors and use a matching arti
 
 This version changes how review material is sent and how some legacy usage limits apply. The following old mechanisms no longer participate: review-data redaction and withholding, raw-text send confirmations, the cross-turn authorization switch, sensitive-name blacklists and extra-directory grants, tool-round limits and uniform per-tool deadlines, cumulative cooldown, and layered capture/scan/backfill/model-byte denial budgets. Old fields are used for migration detection only. Settings no longer show their controls, and the plugin does not rewrite user configuration. Applying a complete host configuration can retain those fields, but only effective fields are validated and used. A successful save does not restore a retired mechanism.
 
-Model and session choices, explicit temperatures, denial rules, languages, notices, manual approval, concurrency, and applicable record settings should remain in effect. This candidate reads legacy `{model: "provider/model", max}` rows by separating the provider and the full model ID. It preserves `max`, including `0`, without rewriting the file just because it was read. Persistent authorization follows the task, target, conditions, and side effects; a turn or compaction does not expire it. “This operation only,” “this turn only,” and later revocations still apply. Each operation is reviewed separately.
+Model and session choices, explicit temperatures, languages, notices, manual approval, concurrency, and applicable record settings should remain in effect. This candidate reads legacy `{model: "provider/model", max}` rows by separating the provider and the full model ID. It preserves `max`, including `0`, without rewriting the file just because it was read. Persistent authorization follows the task, target, conditions, and side effects; a turn or compaction does not expire it. “This operation only,” “this turn only,” and later revocations still apply. Each operation is reviewed separately.
 
 ### Handle upgrade changes that affect use
 
-While acceptance is pending, the new plugin does not take over, send review material, or cover newly delegated agents. DSH can still handle approvals. Sessions using the Auto approval preset may offer an Open plugin settings button. In normal use, the composer no longer displays the long notice about review data. Acceptance has two parts:
+Until the required decisions are accepted, DSH handles approvals. The plugin neither sends review material nor changes the approval policy of newly delegated agents. DSH does not apply the plugin’s old text denial rules. In a session that would otherwise use automatic approval, choose **Open plugin settings** to review the changes.
 
-- **The original data-sending change.** Changes to legacy masking and similar choices can be accepted in local settings. A deployment administrator may instead configure `migration.dataSendingAccepted: 'c71519d:data-sending-v1'` and apply it through the host.
-- **Other incompatible legacy choices.** Examples include disabling history, excluding tool-result text, or limiting cumulative model input. Confirm items in settings, or have the deployment administrator list the exact legacy field names as strings in `migration.acceptedChoices` and apply or reload the configuration through the host. For example, include `'context.includeToolResults'` only after accepting that review may read relevant tool results. Use literal strings, not interpolation expressions. Unknown names do not count. An empty or non-string entry invalidates the whole list. The data-sending baseline alone does not accept these choices.
+- **Data sending.** Decide whether review material can be sent without the plugin’s former masking or per-request confirmation.
+- **Individual legacy choices.** If the old `tools` list is nonempty, accept that it no longer limits which tools are reviewed. If the old `denyPatterns` list is nonempty, accept that actions it blocked may now be allowed by the model. The page shows the number of entries, not the old names or rule text. Review each applicable item separately. An empty or unset list does not add a decision. Other retired limits or data choices may also require confirmation.
 
-Settings explain changes that need a decision, such as which old limits no longer apply and how review data or usage may increase. Choose Not now to hide the notice, then return to the session. DSH continues handling approvals. The list disappears after acceptance. The new request-time conversation cutoff and narrower access to process startup arguments do not require separate confirmation.
+In settings, review the effects, check each applicable item, and choose **Accept the changes above**. To keep working with DSH approvals, choose **Decide later** and return to the session. When acceptance is saved, the list is removed from the settings page. The accepting decision is stored in plugin state; the plugin does not rewrite the old YAML settings. The request-time cutoff and the narrower process-argument reading rules do not require extra confirmation.
 
-Settings-page acceptance is saved in plugin state. Deployment acceptance is read from configuration. The data-sending baseline and each legacy choice are checked separately; one invalid path does not override another valid path. A fresh installation without legacy choices needs no migration acceptance. Neither kind of acceptance authorizes the underlying operation.
+For deployment, put both kinds of acceptance in the plugin’s configuration when migration is pending and the data-sending decision has not already been saved. This example applies only to an upgrade that detected nonempty old `tools` and `denyPatterns` lists and whose operator has reviewed both effects and the data-sending change. Merge it into the existing plugin `config`; do not replace the profile:
 
-The default `reviewer.timeoutMs` is now `180000` ms; explicit old values remain. `0` still expires immediately, not an unlimited deadline. Old tool-round and five-second settings are retired even when left in configuration. Old single-file record rotation no longer applies; current disk defaults are `0/0`, disabling cleanup and allowing growth.
+```yaml
+migration:
+  dataSendingAccepted: 'c71519d:data-sending-v1'
+  acceptedChoices:
+    - tools
+    - denyPatterns
+```
+
+List only detected legacy field names whose changes have been accepted, then apply or reload the host configuration. The baseline alone does not accept individual choices; the list alone does not accept data sending. An empty or non-string entry invalidates the list. A fresh installation with no detected legacy choices does not require migration acceptance. Neither type of acceptance authorizes the underlying operation.
+
+The default `reviewer.timeoutMs` is `180000` ms; valid explicit values stay in effect. `0` still expires immediately, not an unlimited deadline. If an old per-tool deadline was shorter than the overall deadline, including `0` where it imposed a stricter limit, or you had an explicit tool-round cap, review the effects of retiring those limits. Old single-file rotation no longer applies. The disk-retention defaults are `0/0`: no automatic cleanup.
 
 <a id="coverage"></a>
 ## 3. Choose coverage
 
 Defaults are `enabled=true`, `mode=rules`, and `trigger.presets=['auto-approve']`. Installation does not select that preset as the host default. Its default sandbox and `ask` policy match `workspace-write`; the plugin handles matching escalations.
 
-- `tools=[]` covers every escalation tool within scope; a nonempty list matches actual tool names.
-- `trigger.presets=[]` matches no known preset, unlike an empty tool list.
+- All tools that request a sandbox escalation within the other coverage conditions are eligible for review.
+- `trigger.presets=[]` matches no known preset.
 - Unknown presets default to `trigger.unknown=skip`, leaving them to the host; `review` continues review.
 - `allowEscalationTo` is the highest target that may be reviewed and allowed, not permission for everything below it.
 - `mode=off` stops new takeover. `enabled=false` requires host reload to unregister. Requests not dispatched under the host's `never` policy are invisible to the plugin.
+
+For headless or CI runs using `workspace-write`, the default does not cover escalations. If an isolated test must use this preset, explicitly add `workspace-write` to `trigger.presets` without removing any presets you still need, and ensure DSH uses an approval policy that dispatches requests. Without a human answerer, an uncovered request remains denied; `fallback=ask` does not create a human channel.
 
 ### Delegation and forks
 
@@ -153,7 +165,7 @@ Saving requires host-local loopback access (`127.0.0.1` or `localhost`). Use loc
 
 Custom setting means a user override, even when equal to the default. Restore default only stages removal and still needs Save. Read back to confirm inheritance was restored. If the host writes the inherited value back as a user override, the page reports an incomplete reset; an administrator can back up and remove only that field. Do not delete the whole configuration. There is no reset-all action.
 
-Except for fields marked Reload below, saving affects later requests; in-flight requests keep their bound model, deadline, and rules. Increasing shared capacity wakes the queue. Decreasing it neither preempts work nor resets deadlines. The interface uses the current display language. Active validation rejects invalid effective settings, but behavior differs during reload and across configuration paths. Correct a rejected draft before saving. If rules are shown as unapplied, stop plugin takeover, restore a valid list, and check it before relying on it. See ISS-618 in [current issues](<issues.md>).
+Except for fields marked Reload below, saving affects later requests; in-flight requests keep their bound model, deadline, and rules. Increasing shared capacity wakes the queue. Decreasing it neither preempts work nor resets deadlines. The interface uses the current display language. Active validation rejects invalid effective settings, but behavior differs during reload and across configuration paths. Correct a rejected draft before saving. If the plugin fails to load after a configuration change, check the DSH startup log for the cause and restore valid settings before relying on it.
 
 Administrators manage fields without controls through the target profile's user configuration, normally `profiles/<profile-name>/cordis.patch.yml` under the host data directory. Back up and avoid concurrent settings writes. This shows one row, not a whole-file replacement:
 
@@ -169,7 +181,7 @@ Administrators manage fields without controls through the target profile's user 
 
 Save a global default in settings. The session input's reviewer control saves a choice for that session automatically; clearing restores inheritance. Visibility depends on eligibility for later takeover, so the control may appear before any message or pending request. Its presence does not mean an action was approved. Selection follows **session choice → acting-model mapping → global default**. An unavailable upper choice goes directly to the global default, not another mapping. An empty global default makes an independent call to the acting assistant's model; a configured but unavailable global default is a failure, not a reason to choose an arbitrary model.
 
-The session control normally shows the resolved reviewer and fallback reason. When custom rules are invalid, the control reports rule-only or blocked status. Such notices can also appear in sessions outside the plugin's coverage. A catalog entry does not establish availability. To identify the recipient for a particular approval, first check whether a model call was made, then check the model recorded for that call. A rule denial, startup fault, or timeout may occur without sending review data; a resolved route does not prove a transfer.
+The session control normally shows the resolved reviewer and fallback reason. If that session would use the plugin but upgrade decisions are pending, it may offer a link to settings. A catalog entry does not prove availability. For a particular approval, check whether a review call was made, then look up the recorded reviewer. A rule denial, startup fault, or timeout can occur without sending material; a resolved route is not evidence of a transfer.
 
 Use `provider/model` references: the first slash separates provider; later slashes remain part of the complete model ID. Unspecified effort uses `low` when supported, otherwise the provider default. Unsupported explicit effort is omitted with a reason. Unspecified temperature is omitted; explicit finite `[0,2]`, including `0`, is passed unchanged. A provider rejection needs a corrected choice, not a silent replacement value. The earlier public package's internal-slash defect has targeted changes; its old failure does not establish provider incompatibility.
 
@@ -196,11 +208,9 @@ Defaults apply to omitted fields only. Integers are non-negative safe integers, 
 | --- | --- | --- | --- | --- |
 | `enabled` | boolean | `true` | `false` unregisters approval and child coverage | Reload; no page control |
 | `mode` | string | `"rules"` | `rules` / `off`; off leaves handling to the host | Save |
-| `tools` | string[] | `[]` | At most 256 unique nonempty names; empty covers every escalation tool | Save |
 | `allowEscalationTo` | string | `"danger-full-access"` | `workspace-write` / `danger-full-access` | Save |
 | `unknownSubject` | string | `"reject"` | `reject` / `review`; review includes actual missing-input markers | Save |
 | `fallback` | string | `"reject"` | `reject` / `ask`; human fallback only for main and forked sessions | Save |
-| `denyPatterns` | string[] | `[]` | At most 64 rules, 256 characters each, 16384 UTF-8 bytes total; empty adds no custom rules | Save |
 | `trigger.presets` | string[] | `["auto-approve"]` | At most 64 IDs; empty matches no known preset | Save |
 | `trigger.unknown` | string | `"skip"` | `skip` / `review` | Save |
 | `trigger.subagents` | string | `"review"` | `review` / `skip`; covered agents have no human fallback | Save |
@@ -282,7 +292,7 @@ The switches are independent. Model names, technical IDs, protocols, tool result
 
 The card appears above the input with the action, request reason, stage, countdown, and Reject / Allow once. Long text can expand by requesting the full action for this approval. Preview-only, loading, read failure, no command text, and temporarily unavailable text are separate states; `not-found` does not establish that approval ended. Live-page expansion and keyboard-focus combinations are not fully verified. Do not approve a high-risk action whose full contents cannot be checked. Stopping instructions are under Help, without the old fixed-material statement on pending cards.
 
-Main and forked sessions can answer during review by default. `fallback=ask` controls manual fallback after unsuccessful review, not mandatory human confirmation before every automatic allow. Delegated agents have no fallback. Mandatory and custom-rule hits precede answerable cards and cannot be overridden by a human.
+Main and forked sessions can answer during review by default. `fallback=ask` controls manual fallback after unsuccessful review, not mandatory human confirmation before every automatic allow. Delegated agents have no fallback. H1–H3 rule hits precede answerable cards and cannot be overridden by a human.
 
 Enter activates a focused button; elsewhere on the card outside inputs/buttons it means Allow once, and Esc means Reject. Enter in the composer still follows host sending behavior. The message queue differs from the review-request queue. The plugin does not change queue/steer preference. Cards should preserve drafts and focus; full H7 interaction remains incompletely verified.
 
@@ -305,7 +315,7 @@ Closing, refreshing, or disconnecting does not cancel approval or reset the time
 An approval settles once. Settings changes, stale clicks, and late model results cannot change it. For mandatory human review, stop takeover and confirm the chosen host preset actually supplies a human response channel.
 
 <a id="command-checks"></a>
-### H1–H3 and custom text rules
+### H1–H3 mandatory checks
 
 H1–H3 are always active during covered escalations and cannot be separately disabled. They inspect command text:
 
@@ -315,7 +325,7 @@ H1–H3 are always active during covered escalations and cannot be separately di
 
 A separate explanatory field is outside these command checks, but quotes, search strings, and commit messages within command text can match. Unextractable deep wrappers, obfuscation, and program bodies are marked unchecked rather than guaranteed caught. Program-level `run_code` requests go to model review; direct program effects do not receive the same shell-text protection. A non-match is not a safety proof.
 
-`denyPatterns` scans string argument values to depth 8, at most 4096 strings and 1 MiB of text; going past a limit marks the scan incomplete. Plain regexes ignore case. `/source/flags` accepts `i/m/s/u/g/y`; `g` does not retain its position across strings, and `y` matches from the start. Normal saves reject rules that do not compile or exceed the limits. If a reload leaves the list marked unapplied, stop takeover, restore valid configuration, and check it. Matching uses at most 500 ms and no more than the remaining review time. Failure or an incomplete scan is not a hit and does not by itself cause denial. An empty list disables custom rules only, not H1–H3.
+Custom text denial rules (`denyPatterns`) no longer take effect. Old records can still identify “Custom rule” as the reason for a past decision. Review the impact before [accepting an upgrade](<#migration>); removing this setting does not change H1–H3.
 
 <a id="evidence-records"></a>
 ## 7. Data, read-only investigation, and records
@@ -326,7 +336,7 @@ Actual arguments are submitted separately from sampled context. Relevant user/de
 
 The reviewer may use `history_search` and `history_page` for the current session and related delegation sources. Use `nextBeforeSeq` as `beforeSeq` to continue a search; no matches and an unfinished search are different. To read part of a long event, use `eventSeq`, `offset`, and `maxChars`, then continue at `nextOffset`. Preview text can contain labels or omitted lines, so its character positions are not raw offsets. Initial material tries to retain early delegation and middle restrictions, but a newer compaction summary may displace an older one that is still useful. An empty result does not establish that no restrictions apply. Forks use host-inherited records; real forks and long tasks are not fully verified.
 
-File investigation uses DSH’s read permissions; workspace location does not grant permission. On Windows, resolving links can reach the network even when investigation starts in a local directory. This candidate no longer offers Git status inspection. See [Before use](<#known-issues>) for the limits of startup-argument inspection.
+File investigation uses DSH’s read permissions; workspace location does not grant permission. The plugin does not provide Git status inspection. See [Before use](<#known-issues>) for network and startup-argument limits.
 
 | Tool | Current fixed boundary |
 | --- | --- |
@@ -335,10 +345,10 @@ File investigation uses DSH’s read permissions; workspace location does not gr
 | `list_dir` | One level, at most 200 entries in name order; continue the same directory by passing `nextOffset` as `offset` |
 | `search_files` | Literal, case-insensitive by default; per call: depth 8, 500 files, 1 MiB/file, 16 MiB total, 200 hits; pass `nextAfterPath` / `nextAfterLine` as `afterPath` / `afterLine` to continue |
 | `find_files` | Simple wildcard; per call: depth 16, 200 results, 20000 traversed entries; continue using the returned position |
-| `process_list` | Read-only query, up to 50 processes per call. It first returns status such as name and start time, without reading startup arguments by default. Startup arguments are read only when DSH can link one process to a running terminal for the current task; otherwise, only metadata is returned. See [Before use](<#known-issues>) for the process-ID reuse exception |
+| `process_list` | Read-only query, up to 50 processes per call. It first returns status such as name and start time, without reading startup arguments by default. Startup arguments are read only for a process that DSH can link to a running terminal for the current task, and only when relevant to the decision. It returns process metadata if ownership cannot be determined; see [Before use](<#known-issues>) for the remaining risk if the process changes |
 | `action_arguments` | Serialized arguments of this bound action only; at most 32768 characters per call, continued by passing `nextOffset` as `offset`; cannot read another action or session |
 
-These limits apply to individual calls. The plugin does not deliberately recurse into linked directories, but the host can still resolve links while listing entries. See ISS-627. Relative paths require a known working directory for the operation; they do not fall back to the plugin process directory. If a call is truncated, fails, or is cancelled, check what it actually returned. Non-Windows platforms and real 8.3 aliases remain unverified.
+These limits apply to individual calls. Windows checks directory entries before resolving many paths and skips links it recognizes; this does not cover all path forms. See ISS-627 in [current issues (Chinese)](<issues.md>). Relative paths require a known working directory for the operation. Check what a truncated, failed, or cancelled call actually returned. Non-Windows platforms and real 8.3 aliases remain unverified.
 
 ### 7.2 Read records correctly
 
@@ -377,8 +387,8 @@ Audit also goes to host stderr, with the latest 512 lines in memory. Disk audit.
 | Saving fails / read-only | Check local loopback access and invalid fields. Correct the retained draft and save again; for loading failures, back up and correct the configuration |
 | Model unavailable or route resolution times out | Check the selection layer, catalog, credentials, and remaining time. Stop repeated requests and retain sanitized errors for the administrator |
 | OpenCode Go review returns `INVALID_REQUEST` and the details identify a missing session header | Check that `dsh-opencode-go-x-session@1.2.2` is installed and enabled in the running DSH profile. This version was verified with synthetic review requests on rc.5. `INVALID_REQUEST` alone does not identify a missing header |
-| Correction or revocation during review | Confirm that the original request was cancelled or rejected. Sending a message is not an emergency stop; check the review record for the final result |
-| Unexpected fork or delegated coverage | Check session type, the fork delegation root, actual preset, and policy. To disable, handle in-flight requests and use the host's plugin-disable action |
+| Correction or revocation during review | Confirm that the original request was cancelled or rejected. Sending a message is not an emergency stop; check DSH’s final decision and the actual tool outcome. If the plugin record disagrees with DSH about cancellation, use the DSH result and actual side effects |
+| Unexpected fork or delegated coverage | Check session type, the fork delegation root, actual preset, and policy. On rc.5, DSH can tell a covered agent that escalation is always rejected; the agent may stop before making a request. Check whether DSH received a request before treating it as a model denial. To disable, handle in-flight requests and use the host's plugin-disable action |
 | No local evidence | FS_*/CWD_UNKNOWN/timeout/cancellation and host permissions; do not reinstall the old reader or broaden permissions to bypass a failure |
 | Empty, failed, or missing records | Distinguish no approval, hidden window, read/write failure, and cleanup; preserve evidence before changing files |
 | Missing permission row / unknown preset | Restore a valid standard default or configuration backup, then handle only plugin entries below |

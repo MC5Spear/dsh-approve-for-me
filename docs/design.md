@@ -2,7 +2,7 @@
 
 ## 0. 本文基线与阅读方式
 
-本文依据[需求](<requirements.md>)说明审批设计。审查只应采用 DSH 收到升权申请时已进入任务上下文的会话资料和已生效的授权与限制；只有能确认某个进程与本次任务有关且启动参数会改变判断时，才主动读取这个进程的原始启动参数。`alpha.5` 已移除放行前重扫并限制主动读取进程启动参数，但实现仍有缺口，见[当前问题](<issues.md>)。以下为设计要求，不能代替运行验证。
+本文依据[需求](<requirements.md>)说明审批设计。审查只应采用 DSH 收到升权申请时已进入任务上下文的会话资料和已生效的授权与限制；只有能确认某个进程与本次任务有关且启动参数会改变判断时，才主动读取这个进程的原始启动参数。以下为行为设计与相关实现说明，不能代替运行验证。实际候选的边界缺口、已观察结果和未验条件见[当前问题](<issues.md>)。
 
 行为来源与边界参考 [Codex 自动审批参考基线](<https://github.com/openai/codex/tree/065e18b04021008e2e7d504db8dc50275f589f73>)。新设计引用的宿主接口已按 DSH `0.2.1-rc.5` 安装树中的公开类型与实现静态核对，具体时序、适配和运行结果要逐目标 RC 验证。
 
@@ -389,7 +389,7 @@ displayReason.zh: "允许本次操作使用 <mode> 权限：<justification>"
 
 1. **先查状态。** 获取 PID、父进程、名称、映像路径、启动时间等元数据，不必先建立每个进程的任务归属。可核对已经与任务关联的后台作业记录及其当前状态，足以判断时不读取启动参数。rc.5 的 `ctx.jobs.list/get` 提供按会话归属读取的作业状态；`job/registered` 可带原归属及创建调用，`job/settled` 可带结果。作业登记时间不是进程启动时间；公开的 `JobView` 与登记事件没有 PID 字段，bash 作业不公开进程对象，分叉复制的作业记录也不转移归属（`dsh-jobs/lib/types/index.d.ts:69–85`、`view.d.ts:54–92`、`types.d.ts:12–58`）。作业记录只用于核对状态，不是 PID 归属事实。
 2. **rc.5 可用的归属事实。** 唯一公开的 owner→PID 事实是 `ctx.terminals.list(req.agent)` 返回的 `TerminalSessionSnapshot.pid?`（`dsh-terminal/lib/types/index.d.ts:104`、`types.d.ts:118–129`）：`list(owner)` 只返回该 owner 创建、仍登记在册的终端会话（`dsh-terminal/lib/index.js:227–229`），`pid` 是宿主为该 owner 启动的顶层 PTY 进程，`status` 给出运行或退出。列表里的 `pid` 是宿主按 owner 围栏给出的、能对应到本任务请求者的终端进程，第二阶段只以它放行。`JobView`、宿主后代进程、同目录映像、同名进程都不是充分条件；父会话或其他 agent 的终端也不借用。模型传入的任务名、路径、PID 或自称属实的说明同样不能代替归属事实。
-3. **只读一个可以对应的进程。** 第二阶段仍只接受单个 `pid`，且模型明确请求 `includeCommandLine`；参数相关性由这一请求表达，插件不替模型判断相关性。读取前，插件先取该 `pid` 的当前元数据（PID、启动时间、映像），与本次审查内此前取得的第一阶段元数据比对；模型未经第一阶段直接请求时，插件在本次调用内先做同一条元数据查询再比对。读取前**重新调用** `ctx.terminals.list(req.agent)`，以当时的 `status.kind === 'running'` 为准，不用审查开始时取得的 owner 列表快照——审查开始后终端可能已退出，其 PID 也可能已被别的进程复用，快照会把这种情况误判为仍在运行。元数据一致且该 `pid` 在这次重取的列表中、`status.kind === 'running'` 才读取；读取后再取一次元数据，仍是同一实例才采用参数，否则按“进程身份已变化”处理。审查开始后终端退出且 PID 被复用时只返回状态，不读取启动参数。每次仅查一个目标，不批量取命令行再筛选，也不为建立关系先读未确认对象的参数。
+3. **只读一个可以对应的进程。** 第二阶段只接受一个 `pid`，且模型明确请求 `includeCommandLine`，表示参数与本次判断相关。实现重新查询宿主的运行中终端列表，并在读取参数前核对该 PID 的启动时间；不能确认时保留元数据，不主动读取参数。查询之间没有绑定同一进程对象；读取时换成另一个进程，仍可能先取得参数再舍弃。验收须区分从未读取与读取后舍弃，见[ISS-626](<issues.md>)。
 4. **取不到只缺这一项。** 没有 `ctx.terminals` 服务、`pid` 不在 owner 列表、进程已退出或字段缺失时，只返回已取得的进程状态与“无法确认该进程属于本任务，未读取启动参数。”（`PROCESS_COMMAND_LINE_OUT_OF_SCOPE`）；身份变化用“进程身份已变化，未采用启动参数。”（`PROCESS_CHANGED`）；模型未请求 `includeCommandLine` 时只返回状态，记录或通知需要说明未读原因时用“本次判断不需要该进程的启动参数，未读取。”。三句逐字取[调查原文](<requirements.md#copy-notify>)的“调查缺项”行，不自造同义句；工具说明只陈述本节的取用规则（单个 `pid`、`includeCommandLine`、宿主终端归属），不另写与三句同义的返回文案。归属已确认但读取失败时按“目前无法调查此项。”选句，`PROCESS_COMMAND_LINE_UNAVAILABLE` 只作内部失败码，不直接返回给模型或用户。保留进程状态、已有任务记录、本次动作原文和上界内其他关联证据，不自设登记义务、统一禁查、默认拒绝或停止接管；只有确缺决定性事实，才按 5.2 处理。记录默认不保存启动参数正文（需求 §7.1，8.4）。
 
 所有当前读取（包括 3.3 的当前 `AGENTS.md`）遵守 4.3、4.4 的实际只读、宿主权限与无调查网络要求。不因本次调整禁用原可用的正常本地路径。固定查询的退出核实和不确定状态按 4.5、7.4 记录，不把未知退出写成已清理。
@@ -415,17 +415,17 @@ displayReason.zh: "允许本次操作使用 <mode> 权限：<justification>"
 ### 4.3 路径、权限与别名
 
 - 相对路径按 2.6 核实的执行目录解析。目录未知时，相对路径的读取返回明确错误，不落到插件进程目录；模型可改用绝对路径。绝对路径的读取仍受宿主实际文件权限约束。
-- Windows 候选在 `ctx.fs` 之前完成路径分类与盘符核对：UNC、设备与 URI、网络盘、不可确认盘符和盘符相对路径按原规则拒绝（`path-boundary`）。这一步只排除显式的远端路径形态。
-- **链接识别不跟随目标，两个平台共用一套规则。** 分类通过的绝对路径按段拆开后，逐段用 Node `fs.readdir(parentDir, { withFileTypes: true })` 取该段的目录项（或 `opendir` 逐项、找到即停），以 `Dirent.isSymbolicLink() === true` 判定为链接。不用 `lstat` 识别：Windows 上 `lstat` 对目录联结点已经跟随（`isSymbolicLink()` 为假、`isDirectory()` 为真、ino 与目标相同），而目录项类型来自目录自身的记录，读取它不打开目标。`read_file`、`file_info`、`list_dir`、`search_files`、`find_files` 与 3.3 的当前 `AGENTS.md` 补读都先过这套检查：
+- Windows 文件工具先用 `path-boundary` 分类并核对盘符，拒绝显式网络、设备、URI、网络盘及无法确认的盘符。此检查只能排除已辨认的路径形态，自动补读项目说明也没有完整使用它（4.4）。
+- **按目录项识别链接。** 实现逐段取父目录目录项，不先为识别链接而解析其目标。Windows 的链接或联结点不能仅按 `lstat` 的结果判断；目录项提供已识别链接的证据，不提供安全解析的保证。文件调查和当前项目说明补读都调用这一检查。
   - **祖先段。** 任一祖先段是链接，整条路径按现有 `symlink` 拒绝（`PATH_SYMLINK_UNSUPPORTED`、`pathClass: 'symlink'`、`checkedBeforeResolve: true`），不再对它调用 `ctx.fs.resolve`/`stat`。
-  - **最终段。** 同样用父目录的目录项判定，是链接则拒绝；`file_info` 对链接返回 `type: 'symlink'`，不解析目标。路径就是卷根时没有父目录，直接通过。
-  - **不存在的段。** 父目录可列而其中没有该段时，先看段名形态再决定去向：段名匹配 8.3 短名形态（含 `~` 且以数字结尾，如 `PROGRA~1`）的按下一条处理，其余按不存在处理，交给 `ctx.fs.resolve` 返回 `FS_NOT_FOUND`；不存在不等于链接。父目录不可列（权限拒绝等）只让该路径返回读取错误，不扩大为全局禁读。
+  - **最终段。** 识别为链接时，Windows 的 `file_info` 只报链接本身，不读目标；其他内容读取拒绝。POSIX 的 `file_info` 仍可能查询链接目标元数据。
+  - **未能在目录项中匹配某一段。** 短名形态按下一条记缺项；父目录不可列时该路径报错。其余未匹配段目前交给 `ctx.fs.resolve`。未匹配并不必然等于不存在，可能造成跳过后续链接检查；见 4.4。
   - **8.3 短名。** 目录项只有长名，形如 `PROGRA~1` 的段在父目录中没有同名项，无法核实——它既可能是不存在的路径，也可能是某个长名的短别名；这类路径按 `PATH_SEGMENT_UNVERIFIED` 返回缺项并提示改用长名，不调用 `ctx.fs.resolve`，也不按不存在返回。
 - **`list_dir` 的子项。** 目标目录通过祖先与最终段检查后，先用 Node `readdir(target, { withFileTypes: true })` 取回全部子项。没有任何子项是链接时，仍按现有路径调用 `ctx.fs.listDir`，保留宿主返回的 `type/size/version/target`。存在链接子项时不得调用 `ctx.fs.listDir`——宿主会对每个子项做 `realpath.native`，跟随到链接目标——改由 Node 侧构造清单：普通子项用 `lstat` 取 `type/size`，链接子项只报 `type: 'symlink'`、不解析目标、不读内容，返回中标注“含 N 个链接项，未解析目标”。两种情况都按名称排序，`offset`/`nextOffset` 语义不变。
-- **`search_files`/`find_files` 的遍历。** `walk` 的目录迭代改用 Node `readdir(withFileTypes)`；`Dirent.isSymbolicLink()` 为真的子项分别计入 `symlinkDirsSkipped`/`symlinkFilesSkipped` 并跳过，不对它调用 `ctx.fs.resolve`。文件内容仍经 `ctx.fs` 读取：子项已由目录项确认不是链接、祖先已逐段核实，对它调用 `ctx.fs.resolve` 不会跟随到链接目标。
-- **当前 `AGENTS.md` 补读**走同一祖先段与最终段检查，命中链接时按现有失败处理（不补读，记入来源状态），不改走其他读取入口。
+- **`search_files`／`find_files` 的遍历。** `walk` 从目录项取子节点，已识别的链接不直接用于读取内容并单独计数；POSIX 在判断链接目标类型时仍会查询目标。文件内容经 `ctx.fs` 读取，路径边界仍须按照 4.4 验证。
+- **当前 `AGENTS.md` 补读**使用同一目录项检查；识别链接时不补读。它在 Windows 上只检查盘符路径的形态，尚未使用文件工具的盘符类型核对（4.4）。
 - **POSIX** 上 `lstat` 本身能识别符号链接，`file_info` 对符号链接报告目标是否存在与类型的现有行为保留；目录项方法在 POSIX 同样适用，链接识别统一走同一函数。
-- Node 侧的 `readdir`/`opendir`/`lstat` 只读取目录项属性与元数据，不读文件正文，与 `ctx.fs` 同属宿主进程、同一用户、同一权限，不升权；正文读取仍经 `ctx.fs`。**本节规则假定 `ctx.fs` 操作的是本机文件系统**（rc.5 的 `dsh-fs-local`）：只有这样，Node 侧核对的目录项与随后 `ctx.fs` 读取的才是同一个对象。宿主提供非本机 `ctx.fs`（例如沙箱或远程文件服务）时，Node 侧核对的是另一套文件系统，目录项结论不能约束 `ctx.fs` 随后的解析——此时须改为只依赖宿主接口识别链接，并在记录中说明该宿主下的链接识别缺口，不得把两套文件系统的结果拼成一次核实。识别失败（`readdir` 被拒、目标不可读、段无法核实）只让该单项返回缺项，普通目录、相关本地文件和其他按需调查照常可用。
+- Node 的目录项和元数据与 `ctx.fs` 读取都在宿主进程、同一用户权限下进行，不申请升权。rc.5 默认 `dsh-fs-sandbox` 的读取继承本机实现。宿主若换成其他文件系统，Node 本机目录项不能核实该宿主的文件对象，须采用相同文件系统上的检查；未核实的单项应说明缺项，不停掉已能安全进行的调查。
 - 宿主允许读取的工作区外路径不因位于工作区外而被插件禁止；宿主拒绝的路径不能靠插件读取绕过。插件不建立额外目录授权清单，也不按文件名、目录名或扩展名推测敏感性。
 - 链接与联结点的识别按上面的目录项规则，不依赖宿主对象类型；8.3 短名和目录移动按宿主 `ctx.fs` 的实际对象行为处理，插件不另造对象身份协议。需要核对删除目标时，用 `file_info` 和 `list_dir` 读取实际可见对象，并说明“读取到的是当前路径解析结果”。
 - 读取范围以本次判断所需为限。工具接受任意宿主可读路径，不等于应当遍历所有私有内容；系统提示要求只取与本次动作、任务和风险有关的材料，不搜索无关会话或私人目录。
@@ -433,7 +433,7 @@ displayReason.zh: "允许本次操作使用 <mode> 权限：<justification>"
 
 ### 4.4 网络、升权与委派
 
-- 模型服务通信不算调查工具联网（需求 §3.2）。文件和目录调查采用 4.3 的不跟随链接识别规则：直接路径分类排除显式的网络与设备路径，祖先段、最终段、列举子项和隐式补读由目录项规则识别链接，两者合起来是**不跟随链接**的依据。它不消除检查与读取之间的替换竞态：目录项核对通过后、`ctx.fs` 读取前，该段仍可能被换成链接；插件不为此加锁或做二次核对，这一残余风险按 15.3 如实登记。
+- 模型服务通信不算调查工具联网（需求 §3.2）。目录项检查的目的，是在解析目标之前排除远端路径；这不等于给宿主的文件服务隔离网络。rc.5 默认文件服务限制写入，读取仍沿用本机读取实现。当前候选对部分未完成检查的路径仍请求宿主解析，隐式项目说明补读也没有核对盘符类型；因此即使目录项没有发生替换，也不能保证不触网。替换竞态仍是单独风险。现行缺口及完成条件见[问题清单](<issues.md>)中的 ISS-627。
 - 调查不通过 `approveEscalation` 或 `sandbox_permissions` 申请升权。固定查询以宿主进程权限运行，不经待审动作的沙箱。
 - 固定查询通过 `child_process.spawn` 启动，使用绝对路径与 `shell:false`，不把模型参数拼成 shell 命令，也不经 `PATH` 查找。命令只接受调用方从闭集构造的参数；子进程环境同样不取模型或待审动作给出的任何值。子进程继承宿主进程的环境变量，与宿主以同一用户、同一权限运行，不升权，也不修改宿主进程或宿主机器的环境；它不是经筛选的最小环境，只在与解析结果有关的项上覆盖：盘符表查询把 `PSModulePath` 固定到系统的 WindowsPowerShell 模块目录，POSIX `ps` 把 `LC_ALL`/`LANG` 固定为 `C`，使输出按固定格式解析。
 - 调查不创建子代理、不调用 `ctx.tools.execute` 运行工具、不触发宿主工具调用，避免递归审批或把待审动作实际执行。
@@ -1068,11 +1068,11 @@ intake
 4. **记录采集。** 显式 `ui.trace.capture=off` 保留关闭，不因新版默认摘要而自动打开；显式 `capture=full` 保留，写入提示/输入/推理/输出，读取详情时再按 `ui.trace.maxBytes` 裁剪，不在写入时按该值截断。旧 `fileMaxLines` 不继续作为磁盘策略，新磁盘保留值按 9.2 使用临时 `0/0` 并在验证后批准目标值。
 5. **零值。** 旧 `reviewer.timeoutMs=0` 仍表示立即超时，不改成无限；`human.timeoutMs=0`、`concurrency.queueTimeoutMs=0`、`reviewer.maxTokens=0` 与 `ui.injectMaxBytes=0` 按 9.2 的新字段含义解释，不统一改成无限。旧预算字段的零值只作为“该旧机制关闭”的历史事实，不再参与运行。
    **退役字段的零值按来源版本的原字段语义识别，不按“零＝关闭”一刀切。** 迁移检测（`lib/config-migration.mjs` 的 `LEGACY_CHOICE_DEFS`）对每个退役字段分别回答“旧值在原版本实际限制了什么”，再判断退役后的新行为是放宽还是失效：
-   - `reviewer.toolTimeoutMs`：021 线 CHANGELOG（第 71 行）明确旧版 `0` 表示“立即返回工具超时”，是最严的限制——每次调查都立刻失败；新版退役后单项调查不再单独计时、可用本次审查剩余时间，用量必增。`0 < 旧值 < reviewer.timeoutMs`（默认 180000）是现行已判不兼容的范围，行为不变。两者都**列出且要求确认**（`scope=item`）：效果句“每项调查不再单独按旧设置计时；它可以使用本次审查剩余的时间。”已由需求定稿（§6.4.3），而用户设置的是时限，不能让它在没有确认的情况下失效。旧值不小于 `reviewer.timeoutMs` 时旧时限本来就不会先到，退役后行为无变化：仍只列出效果句、不要求确认、不计入 `count`，不显示“此项保留原设置。”——它不是 `preserved` 码，旧字段存在即有说明（两层判定见下）。现行实现（`config-migration.mjs` 第 137–142 行）只在 `0 < value < timeoutMs` 时判为不兼容，`0` 被当作 `preserved`、既不列出也不说明——这是 ISS-634 指出的差距。
-   - `reviewer.maxToolSteps`：已查 021 线提交 `d166e607`——`lib/config.js` 第 145 行为 `maxToolSteps: z.natural().default(4)`，schemastery 的 `natural()` 是 `number().step(1).min(0)`，`0` 是合法值；`lib/reviewer.js` 第 369–377 行以 `useTools = step < maxToolSteps` 决定是否提供工具，`0` 时任何一轮都不提供工具、直接进入“轮次用尽”提示——即“零轮即失败”，与 `toolTimeoutMs=0` 同理是最严限制，退役后用量必增。任何正值（`0 < 旧值`，旧默认 `4`，同一提交的 `default(4)`）也是限制：旧版按该值截断工具轮，新版不设轮数上限，退役后调查轮数与用量都可能增加。两者都**列出且要求确认**（`scope=item`）：效果句“审查不再按旧设置限制调查轮数。在总时限内，调查轮数和模型用量可能增加。”已由需求定稿（§6.4.3）。这与现行 `config-migration.mjs` 第 136 行 `value > 0` 的正值口径一致，只是把 `0` 从 `preserved` 改为同样不兼容——同一差距。
+   - `reviewer.toolTimeoutMs`：旧版 `0` 表示单项立即超时；比审查总时限更小的正值也会约束调查。这两类实际收窄均列为须确认，退役后调查可使用总时限的剩余时间。旧值不小于总时限时不必确认，但仍应说明此字段已退役；候选在这个分支会显示成保留旧设置，仍须纠正并补真实升级对照（ISS-634）。
+   - `reviewer.maxToolSteps`：旧版显式 `0` 表示不提供调查工具，正值限制轮数。候选把两类旧值均作为须确认项；退役后调查轮数和模型用量可能增加，不表示每次调用一定增加。
    - 两个效果码的判定拆成两层。**第一层“是否列出效果说明”**：`tool-round-limit-removed` 与 `tool-deadline-removed` 的触发条件为**“旧字段在配置中存在（含 `0`）”**——只要旧值存在，就说明“这条限制不再按旧值生效”。**第二层“是否要求确认”**：按 9.5.1 的口径，旧值在原版本实际限制了调查（`toolTimeoutMs` 的 `0` 或 `< reviewer.timeoutMs`；`maxToolSteps` 的 `0` 或任意正值）就进入 `unconfirmed`（`scope=item`），退役只会放宽、本来不会先到的旧值只说明不要求确认。`usage-limit-removed`、`capture-limit-removed`、`data-limit-removed`、`record-limit-removed` 涉及用量、资料或磁盘保留，仍按各自现行条件要求确认。
    - 没有旧记录（`explicitValueAt` 不命中）时不列该项，不把 schema 缺省当作用户选择；全新安装不多一步确认（9.5.1 检测边界）。
-   实现差距：`legacyChoicesOf` 需为 `toolTimeoutMs`、`maxToolSteps` 增加“存在即说明、不兼容另判”的两段判定，不能再用单一 `incompatible` 谓词同时承担“是否列出”与“是否要求确认”两件事；具体数据形状在实现时定，页面按 10.2 的效果码取句。数据形状中“有效果句”与“需勾选”两个事实都进入 Typert `MigrationChoice` 清单同步登记（10.1），未登记字段在 RPC 边界会被剥掉，页面会重新把“需勾选”误读成“保留项”。
+   效果说明和逐项确认是两个事实，页面应分别呈现，协议应同时传递。验收按这一结果核对，不要求固定实现形状。
 6. **按来源版本说明变化。** 从仍使用退役机制的版本升级，说明持续授权、送审资料、实际只读权限、共用时限、冷却与形式证明各项变化；H1—H3、默认 180000 毫秒和零值立即到点继续有效。新版本实际采用接件上界与进程参数读取边界后，按[升级原文](<requirements.md#copy-session>)和[停止办法](<requirements.md#copy-card>)说明已提出的申请不随后来聊天改变、限制对后续申请生效、如何实际停止及当前调查仍可用；这两项调整不改变迁移接受条件。未交付的行为不写入适用旧版本的用户资料。显式费用、资料、时间和权限选择须作等效承接；不能承接的按 9.5.1 取得对具体变化的接受或保留使用旧版本，不能以接受数据发送代替费用选择。
 7. **可核对。** 设置页显示检测到的旧字段、其旧值、新行为与来源；用户能核对实际生效值与来源。迁移状态与旧字段检测写入插件状态文件，不写入宿主会话事件。
 8. **不维持两套流程。** 不接受“旧保护流程”和“新流程”同时运行；迁移未完成时按 9.5.1 的接受流程保持不接管，由宿主原生审批处理，而不是让旧机制继续生效。
@@ -1166,7 +1166,7 @@ intake
 
 **“升级后的资料和用量设置”的可读布局。** 迁移块只在待确认时存在。可读性靠三件事：**主控件在首屏内固定可见、每条旧选择自成一块且块内每类事实各占一行、每个效果码各有自己的原句**，不让用户在原设置、变化、还差几项和下一步之间猜测（ISS-609）。
 
-- **自上而下的顺序。** 标题 → 一句状态行 → 提示句 → 逐项清单 → 版本与来源行 → 按钮行。状态行是“还有 {count} 项需要决定。”或“没有需要逐项决定的旧设置”二选一（后者为设计建议句，见下方原文清单），不再用“需要接受”这类与按钮语义重复的标签。按钮行固定为两个 `button`：“接受以上变化”是主按钮、“稍后决定”（`Decide later`）是次按钮，**同为按钮元素、同一视觉样式层级**，不把“稍后决定”渲染成正文链接或纯文字。**主控件不得被挤到首屏之外**：清单项超过一屏时，清单区自身纵向滚动并限定最大高度，标题、状态行、提示句、版本与来源行和按钮行始终可见；窄宽度下按钮上下排列但仍不进入清单滚动区。现行实现（`client.js` 第 8305–8345 行）把按钮行放在清单之后、没有滚动容器，长清单会把主按钮推出首屏——这是 ISS-609 指出的差距。
+- **自上而下的顺序。** 标题 → 一句状态行 → 提示句 → 逐项清单 → 版本与来源行 → 按钮行。状态行是“还有 {count} 项需要决定。”或“没有需要逐项决定的旧设置”二选一（后者为设计建议句，见下方原文清单），不再用“需要接受”这类与按钮语义重复的标签。按钮行固定为两个 `button`：“接受以上变化”是主按钮、“稍后决定”（`Decide later`）是次按钮，**同为按钮元素、同一视觉样式层级**，不把“稍后决定”渲染成正文链接或纯文字。**主控件不得被挤到首屏之外**：清单项超过一屏时，清单区自身纵向滚动并限定最大高度，标题、状态行、提示句、版本与来源行和按钮行始终可见；窄宽度下按钮上下排列但仍不进入清单滚动区。候选采用有高度限制的清单区；窄窗和键盘操作须实际验证。
 - **块结构。** 每条旧选择是一个带复选框的块（`label` 元素，整块可点击切换勾选）。块内竖排若干行，自上而下为：原设置（`原设置：{field}`）、原值（含单位）、原设置来源、升级后效果（效果码有对应原句时出现，`preserved` 码不出现此行）、接受来源（仅已确认项出现）、保留句（`此项保留原设置。`或`此项没有等效设置。`）。各行是独立块级行，由样式表设为纵向弹性布局，不依赖文本内的分隔符；长值在行内换行而不挤到下一行旁边。只有 `scope=item` 的不兼容未确认项有复选框；等效保留项、已确认项与只由整体接受覆盖的资料发送项没有复选框。调查轮数与单项时限两项（`tool-round-limit-removed`/`tool-deadline-removed`）在旧值实际限制了调查时（9.5 第 5 项）也是 `scope=item`，同样带复选框、计入 `count`，效果行取各自原句；旧值本来不会先到、退役后行为无变化时，仍列出效果句（旧字段存在即说明），但不要求确认、不计入 `count`、无复选框，不显示“此项保留原设置。”（9.5 第 5 项）。条目顺序按服务端 `choices`，页面不重排、不另分段；同一效果码作用于多个旧字段时（如各项用量上限）仍逐字段列出，因为用户要核对的是自己的原值，不是效果类别。
 - **效果句按效果码各取一句。** 服务端每个效果码在客户端字典中对应**独立的一句**，取 §6.4.3“已证实的不同影响”与“确认不再适用的旧限制”两行的原文，不共用、不合并。现行实现把六个效果码（`review-material-unmasked`、`review-action-unmasked`、`review-history-unmasked`、`review-files-unmasked`、`send-confirmation-removed`、`custom-masking-removed`）都映射到同一句“审查所需原文将发给所选模型，不再由插件先遮蔽。”，用户看不出各项分别变了什么。设计与需求的差距及各码的取句来源如下表；“原文待定稿”表示需求该行目前只有共用句或没有对应句，须由需求负责人定稿，建议句仅供定稿参考，开发不得自行上线建议句——本表中标“原文待定稿”的各句不在 15.1 第 10 项前言的例外之内，定稿前不渲染。
 
@@ -1193,8 +1193,8 @@ intake
   | `deny-patterns-removed` | `denyPatterns`（退役） | 文本拒绝规则不再生效。原先直接拒绝的操作可能进入模型审查并获准。 | 需求已定稿（同一行）；`scope=item`，须逐项确认（9.5.1） |
   | （无对应效果码） | `ui.trace.fileMaxLines` | 此项没有等效设置。 | 9.3 退役的磁盘字段，按保留句“此项没有等效设置。”作保留项显示，不进入 `count`；是否需要专属效果句待需求负责人决定 |
   | （无对应效果码） | — | 本次升级不会开启全文记录。 | **需求有句、实现无键**；作为 `ui.trace.capture` 相关项的保留句或单独说明句，待需求负责人指定出现条件 |
-- **剩余待决定数与接受按钮的禁用原因。** `count` 是未勾选的 `scope=item` 项数（服务端 `unconfirmed` 与本地 `migrationConfirmed` 的差集，与现行 `requiredFields` 口径一致）。`count > 0` 时接受按钮 `disabled`，并在按钮**正上方**显示“还有 {count} 项需要决定。”（需求已定稿，§6.4.3“决定区”行）；`count = 0` 且 `unconfirmed` 非空时状态行改为“没有需要逐项决定的旧设置”只是信息，按钮可用。只有资料发送基线待接受、没有任何 `scope=item` 项时没有复选框，接受按钮直接可用，不显示计数句。`disabled` 只读页与接受进行中同样生效，但此时计数句仍按真实 `count` 显示，不因其他禁用原因而改写。现行实现（`client.js` 第 8324–8326 行）在未全部勾选时禁用却不显示任何说明——这是 ISS-609 指出的差距。
-- **“稍后决定”是次按钮，说明行给出真实下一步。** 按钮标签采用需求 §6.4.3 已定稿的“稍后决定”（英文 `Decide later`）；现行实现用的是“暂不接受”，实现须替换为需求原句，不得沿用旧标签——要保留“暂不接受”须先由需求负责人改稿，设计不自行取舍。点击“稍后决定”只隐藏本块的提示、不写接受状态、不改接管：插件继续不接管、不发送审查资料，申请由 DSH 审批（9.5.1）。按钮 `aria-describedby` 指向紧随其后的说明行；说明行原文须表达三件事——可以返回会话继续工作、这期间由 DSH 审批、也可以继续使用旧版本或卸载。前两件事用需求 §6.4.3“决定区”行已定稿的“可以返回会话继续工作，由 DSH 审批。准备好后，在会话中打开插件设置。”，逐字取用，不改写。第三件事需求该行目前没有；§5.3.1 要求“或保留使用旧版本的选择”，所以旧版本与卸载出路仍列待定稿——建议句“也可以继续使用旧版本或卸载。”只作定稿参考，须附一条注记：对已经升级的用户，“继续使用旧版本”只有回退到旧版本才成立，单说“继续使用”会让人以为不用回退也能用。定稿前实现只渲染需求已定稿的前两句，不自行上线建议句。现行 `migration.notNowHint` 只有“可以继续使用旧版本。”（`client.js` 第 824 行）：升级后旧版本已不在，这句话对已升级的用户不成立，且漏了 DSH 审批这一关键事实——这是 ISS-609 指出的差距，须整体替换。
+- **剩余待决定数与接受按钮的禁用原因。** `count` 是未勾选的 `scope=item` 项数（服务端 `unconfirmed` 与本地 `migrationConfirmed` 的差集，与现行 `requiredFields` 口径一致）。`count > 0` 时接受按钮 `disabled`，并在按钮**正上方**显示“还有 {count} 项需要决定。”（需求已定稿，§6.4.3“决定区”行）；`count = 0` 且 `unconfirmed` 非空时状态行改为“没有需要逐项决定的旧设置”只是信息，按钮可用。只有资料发送基线待接受、没有任何 `scope=item` 项时没有复选框，接受按钮直接可用，不显示计数句。`disabled` 只读页与接受进行中同样生效，但此时计数句仍按真实 `count` 显示，不因其他禁用原因而改写。候选已显示计数及禁用条件；可用性仍须实页核对。
+- **“稍后决定”。** 只隐藏提示，不写接受状态；返回会话后由 DSH 继续审批，插件不发送审查资料。按钮说明采用需求中的返回会话和再次打开设置两句。旧版回退或卸载的补充原文仍待定；已升级的用户需要先回退才能继续使用旧版。
 - **确认前不发送。** 接受前插件不接管、不发送审查资料（9.5.1），设置页与 10.3 的提醒都不提供绕过接受的入口；本条不新增规则。
 - **显示与清理的判定。** 迁移块只在服务端 `pending=true` 时渲染——这是“仍有待接受的资料发送范围变化或未逐项确认的旧选择”的总开关（9.5.1：`pending = triggering && !accepted`）。渲染期间整个清单展开可见，不折叠。服务端返回 `pending=false` 后——无论是刚接受成功，还是本来就没有待确认变化——整个迁移块（标题、状态行、提示、清单、版本与来源行、按钮）**直接移除**，不折叠、不留“查看已接受变化”入口、不留状态行、不显示成功句；即使服务端仍返回旧证据（`triggering=true`）与已接受清单，页面也不渲染。接受记录由服务端状态文件保留（9.5.1），需要核对时从那里读。重新出现的条件只有服务端再次报告 `pending=true`。
 - **接受动作的结果。** 接受进行中按钮文字变为“正在保存选择…”；接受失败在迁移块内显示“未能保存选择。请重新读取升级状态。”并附原因，迁移块保持、勾选保留，用户可重试。接受成功不显示任何结果句，块直接消失；设计不承诺焦点迁移或读屏播报。`没有记录该项决定。`与“已接受以上变化。”两句在页面上都不显示：对应字典键 `migration.noDecision`、`migration.accepted` 已删除，不留死键。需求 §6.4.3 这两句是否保留为原稿由需求负责人决定（15.1 第 11 项）。
@@ -1387,19 +1387,19 @@ intake
 
 | 文件/模块 | 处置 | 说明 |
 | --- | --- | --- |
-| `lib/index.js`、`lib/gate.js`、`lib/bridge.js`、根 `typert.host.js`、根 `client.js` | 在树，继续改造 | 审批入口、动作绑定、接管判定与 RPC 接线。下一轮将 2.1 的接件依据唯一绑定到请求；按 8.4、10.4 区分新活动状态与旧记录。保留 2.8 的委派规则和 10.4 的展开取全文 |
-| `lib/core/*`（`reviewer.js`、`review-model.js`、`context-assembly.js`、`sources.js`、`session-read.js`、`history-tools.js`、`fs-tools.js`、`review-tools.js`、`review-stream.js`、`prompt.js` 等） | 在树，继续改造 | 候选已有审查循环、路由、上下文和调查。下一轮把各来源、缓存、问答、摘要、历史工具和供应商重试约束到原上界，停止后来聊天驱动的路径；进程调查按 4.1 收窄。专项规则与随包风险策略继续适用 |
-| `lib/runtime/*`（`runtime.js`、`scheduler.js`、`human-channel.js`、`trace-store.js`、`audit.js`、`audit-file.js`、`notify.js`、`redact.js`、`install-state.js`、`stages.js`） | 在树，继续改造 | 调度、人工、记录、通知与迁移。下一轮接件依据随同一请求跨队列传递，结算沿用原取消和时限，活动状态停止写会话复核信息，旧记录继续读取 |
+| `lib/index.js`、`lib/gate.js`、`lib/bridge.js`、根 `typert.host.js`、根 `client.js` | 当前入口 | 审批接管、动作绑定、接件依据、运行协议与页面。当前已增加接件绑定；恢复分支和歧义仍按 ISS-633 复核。 |
+| `lib/core/*` | 当前审查机制 | 路由、审查循环、材料装配、历史与本地调查。当前按各来源上界取材，取消后发聊天触发的复查；降级上界、内存与本地调查边界仍见[当前问题](<issues.md>)。 |
+| `lib/runtime/*` | 当前运行机制 | 调度、人工、记录、通知及迁移。内部采用答复不等于已经交给宿主；取消、写入与进程回收须按 ISS-639、ISS-629 核对。 |
 | `lib/config.js`、`lib/config-migration.mjs`、`lib/session-store.js`、`lib/session-model.js`、`lib/source.js`、`lib/monotonic-clock.js`、`lib/mode.js` | 在树，继续复用/改造 | 配置 schema、校验与旧字段只读兼容；旧字段检测、模型引用兼容与迁移状态；会话模型选择持久化；通知注入消息；单调时钟；插件激活判定（`lib/mode.js` 的 `resolveActivation`，`bridge.js` 使用）。模型引用解析按 6.2 合并成一份 |
 | `lib/policy.js` | 在树，职责已收敛 | 只保留 H1—H3 判定、解释器归因与出口脱敏默认清单：`DEFAULT_REDACT_PATTERNS`（`config.js` 与 `tools/check-docs.mjs` 读取）、`HARD_DENY_FORMS` 与 `hardFormTextOf`（形态登记表及 zh/en 文案，`core/hard-deny.js` 读取）、`inspectHardDeny`（H1—H3 匹配的单一判定入口，`core/hard-deny.js` 与 `test/hard-block.test.mjs`、`test/h13-hard-block.test.mjs`、`test/core-rules.test.mjs` 使用）、`innermostExecutorOf`（同命中按专项规则归因，`core/interpreter-hints.js` 读取）。旧 `screen` 入口与对隔离正则模块的引用已删除；文件头注释仍提到 `denyPatterns`，随 D10 改掉 |
-| `lib/core/deny-patterns.js`、`lib/core/deny-worker.mjs` | 在树，待删除（D10） | 用户文本拒绝规则的编译、扫描与隔离 worker 匹配，唯一运行入口是 `gate.js` 的 `screened` 阶段。`gate.js` 删除扫描路径后无运行入口引用，两文件与 `LIMITS.denyPatterns*`、`DENY_PATTERN_FLAGS`、扫描上限常量一并删除（5.4）；`context.redactPatterns` 的校验仍用 `config.js` 的 `checkPattern`/`patternListErrors`，不受影响 |
+| `lib/core/deny-patterns.js`、`lib/core/deny-worker.mjs` | 已删除，不在源码树（D10） | 审批不再编译或匹配自定义文本规则，也不按工具名单接管。只在迁移中读取非空旧值并列出条数。出口处理中的 `context.redactPatterns` 正则校验不受影响（5.4、9.5.1）。 |
 | `lib/agent-texts.js` | 在树，继续改造 | 模型与通知文案表，`policy.js` 经 `agentT` 读取。12.1 机制 3 点名的轮数用尽文案与机制 5 点名的冷却文案（`sched.breakerOpen` 等）仍在表中，随对应机制的处置删除 |
 | `lib/isolation.mjs`、`lib/regex-worker.mjs`、`lib/redaction-ambiguity.mjs`、`lib/syntax-reading-proofs.mjs` | 已删除，不在源码树 | 送审脱敏、脱敏歧义判定与语法阅读证明的旧实现，退役后无运行入口引用；出口处理由 `runtime/redact.js` 实现。主线程/worker 的过期注释、`test/helpers/redaction-dispatch-fault.mjs` 与只冻结这些模块的测试一并删除（ISS-517） |
 | `lib/audit.js`、`lib/scheduler.js`、`lib/trace-store.js`、`lib/human-channel.js`、`lib/pending-state.js`、`lib/record-fields.js`、`lib/risk-policy.js`、`lib/coordinator.mjs`、`lib/evidence-channel.mjs`、`lib/review-evidence.mjs`、`lib/model-output-meter.mjs`、`lib/subagents.js` | 已删除，不在源码树 | 旧审查核心的调度、人工通道、记录、审计、待决状态、跨代协调器与发送确认通道；对应实现在 `lib/runtime/`。只冻结退役机制的 10 个旧测试文件（`audit`、`coordinator`、`human-channel`、`model-output-meter`、`pending-state`、`record-fields`、`scheduler`、`subagents`、`trace-store`、`trace-store-rebuild`）随模块删除；仍保护用户结果的反例（人工应答时序、三窗调度、记录回读与清扫、审计行格式）已迁入 `test/runtime-*.test.mjs`，由 `test/run-new-core.mjs` 执行（ISS-526） |
 | `lib/model-resolver.js` | 在树，被 `bridge.js` 引用，待合并 | 设置页模型问题、`getState` 与 `setSessionModel` 仍用它的 `normalizeModelChoice`，与 `core/review-model.js` 各有一份。按 6.2 合并为一份解析后由 `bridge.js` 改用 core 版本，删除本文件与 `test/model-resolver.test.mjs` 中冻结旧解析的用例（ISS-589） |
 | `tools/check-docs.mjs`、`tools/probe-session-records.mjs` | 已改造 | `check-docs.mjs` 以 `lib/runtime/trace-store.js` 为事实源：`traceStoreFacts` 核对存储默认值与采集档，`PACKAGE_MIRROR_FILES` 指向 runtime 模块，不再要求用户参考写出旧轮转数值（ISS-515）；`probe-session-records.mjs` 改指 runtime 存储与异步读取，指向退役存储的写探针与 `package.json` 的 `probe:reviewer` 脚本已撤去（ISS-507）。原 `test/documentation.test.mjs` 整文件按退役事实源（旧轮转常量、已删配置键、旧镜像路径）断言，已随本轮删除；现行文档一致性由 `test/check-docs.test.mjs` 与 `tools/check-docs.mjs` 覆盖 |
 | 12.1、12.2 列出的其余退役模块（旧 `lib/reviewer.js`、`lib/review-arguments.js`、`lib/transcript.js`、旧 `lib/history-tools.js`、`lib/fixed-history.mjs`、`lib/action-view.mjs`、`lib/action-classify.js`、`lib/readonly-tools.js`、`lib/restricted-read.js`、`lib/restricted-read-binding.js`、`lib/local-evidence.js`、`lib/host-native.js`、`lib/authorization-basis.js`、`lib/evidence-snapshot.js`、`lib/fact-credential.js`、`lib/required-work.mjs`、`lib/coverage-facts.mjs`、`lib/budget.mjs`、`lib/review-evidence-tool.mjs`、`lib/evidence-supply.mjs`、`lib/review-data.mjs`、`lib/review-delivery.mjs`、`lib/review-route.mjs`、`lib/recovery-impact-policy.js`、`lib/revocation-rules.js`、`lib/question-answers.mjs`、`lib/instruction-verify.js`、旧 `lib/prompt.js`） | 已删除，不在源码树 | 对应机制没有源码，不恢复；仍有测试或工具按旧路径引用时随 ISS-526 的分类处理 |
-| `test/` 旧断言 | 分类迁移 | 保护用户结果的断言保留或迁移；冻结退役机制的断言随对应模块删除并按新行为补反例；不能只删断言而不验证新行为，也不以通过总数代替活动覆盖。D10 涉及的用例按 grep 核实分布在：`test/core-config.test.mjs`（schema 默认、容量与去重、`denyPatterns` 编译校验、写入口拒绝、ISS-618 快照与 `configHealth`）、`test/core-rules.test.mjs`（第 488 行起的 `denyPatterns` 节，含真实 worker 直检）、`test/core-binding.test.mjs`（`tool-not-listed`、`denyPatterns` 命中/故障/清单无效）、`test/index-integration.test.mjs`（`tools` 重复、坏清单写入口、ISS-618 集成）、`test/copy-facts.test.mjs` 与 `test/helpers/copy-facts.mjs`（`hint.denyPatterns`/`help.denyPatterns` 文案事实）、`test/client.test.mjs`（字段键、`rule-only` 风险句、两语字典）、`test/settings-dom-dump.test.mjs`（字段映射）、`test/check-docs.test.mjs`（容量事实）、`test/bridge-rpc.test.mjs`（`rule-only`/`blocked` 循环）。`test/policy-forms.test.mjs` 与 `test/hard-block.test.mjs` 不含 `denyPatterns` 或 `tools` 用例，不随 D10 改动；`test/core-guard-lifecycle.test.mjs`、`test/h13-newcore-matrix.test.mjs` 只是夹具里带 `denyPatterns: []`，删掉该键即可 |
+| `test/` 中与退役有关的断言 | 按用户可见行为核对 | 现行默认核心测试包含非空旧值须分别确认、迁移期间由宿主审批、退役字段不改变接管，以及旧记录仍可读等回归。模块测试不能替代真实安装、升级与设置页操作。 |
 
 ### 12.4 删除后的共同用户影响
 
@@ -1633,7 +1633,7 @@ intake
 - **程序级升权。** `run_code` 的程序体不是命令文本，H1—H3 在程序级路径上只能标“未检查”，由模型判断；程序内层 shell 工具另行审批，裸 Node 效果不在专项规则覆盖。需要产品知情，见 15.1 第 4 项。
 - **H4 身份写入。** 公开预设 `set` 会写身份并可能写旋钮；设计只在目标预设的 sandbox 与子会话当前值相等且 approval 为 `ask` 时调用，因此只登记身份和覆盖所需的审批策略，不改沙箱。没有等值安全预设时不写身份，保持宿主显示并记录，不通过三钮强写或改沙箱凑显示。
 - **委派子代理的宿主提示与实际审批策略相反（ISS-641，宿主缺陷）。** rc.5 `dsh-subagent` 给每个进程内子代理写入一段不随策略变化的运行时上下文 `subagent:delegation`，断言“需要审批的操作会自动拒绝”；插件覆盖后它与按实际策略生成的 `approval:policy`（ask 句）同时进入模型可见上下文。插件没有不改写宿主提示就能更正它的公开接口，也不做改写、不注入忽略提示的消息、不扩大沙箱（2.8“宿主提示与实际策略的已知差距”）。交宿主维护方的改动：`dsh-subagent/lib/index.js` 的 `applyChildOverrides`（第 385—389 行）应把 `subagent:delegation` 的 `text` 从常量改为按子会话有效审批策略求值的函数，与 `dsh-user-approval/lib/index.js` 第 79—89 行的 `approval:policy` 同样在装配和每步 `refreshContext` 时重算；`never` 时保留“自动拒绝、不要重试、在回复里说明限制”的现有措辞，`ask` 时改为说明“需要审批的操作会交给已配置的审批应答者，沙箱范围仍固定、不能在会话内扩大”，不再断言自动拒绝。另外 `dsh-sandbox/lib/index.js:118` 对任何 `rejected` 结果都写成“the user rejected”，策略 `never` 的自动拒绝也被说成用户拒绝；期望行为是区分自动拒绝与人工作答（例如按 `approval/policy` 来源措辞）。宿主修复前，被覆盖子代理可能因这条提示不发升权申请而停下；实机发生率未验，按 13.3 的 ISS-641 行在隔离实例对照并登记。
-- **迁移接受入口。** 设置页仍是本机回环的主要入口；远程/无头部署用 config-only 的 `migration.dataSendingAccepted` 精确基线值接受，或继续使用旧版本。两条路径都未完成时保持不接管，不静默扩大发送。
+- **迁移接受入口。** 设置页仍是本机回环的主要入口；远程/无头部署用 config-only 的 `migration.dataSendingAccepted`，并用 `migration.acceptedChoices` 分别列出已确认的旧字段 精确基线值接受，或继续使用旧版本。两条路径都未完成时保持不接管，不静默扩大发送。
 - **客户端 Slot 差异。** 不同 RC 的 Slot/配置表单可能不同；缺失时该界面不可用并如实记录，不用 DOM 注入或内部 RPC 补。
 - **通道差异未验。** 本文以本机 Web profile 的 rc.5 接口事实为基础；CLI、Desktop 或其他通道的客户端挂点、依赖安装和配置入口可能不同，需分别验证，不能仅以 Web 通过外推。
 - **旧问答与不存活祖先。** `userQuestions` 投影只收录计时调用；旧式前台答复以及无法验证时点的投影按 3.2 从上界内配对。未确认的祖先接件位置、祖先重载或只剩持久化材料时，按 2.1、3.3 仅采用确知在边界内的部分。未查到决定性材料则说清具体缺项；普通队列不参与，也不存在必须完成的后来聊天复核。
@@ -1654,6 +1654,6 @@ intake
 12. **`run_code` 程序级升权的专项保护缺口。** 接管并交模型，但 H1—H3 对程序体只标未检查；若程序内直接执行破坏性 Node 调用而不经内层工具，专项规则不会拦截。已在 15.1 第 4 项要求产品知情，不能把该路径宣传成“递归删除先于模型拦截”。
 13. **H4 身份显示可能仍与用户预期不同。** 没有等值安全预设、宿主拒绝 `set`、用户同时改预设或状态文件损坏时，页面保持宿主显示并记录，不强行改写；用户可能看到子会话仍是自定义/旧预设，但实际审查已接管或未接管，需要真实页面与子会话请求验证。
 14. **接件位置与本地状态尚需实测。** 现有分叉和进程查询替身覆盖不证明新的收件边界或进程归属条件。逐 RC 核查 `session/event` 对 `approval/asked` 的真实派发时序与作用域、并发申请关联、非存活祖先、压缩恢复、原始队列事件与正常业务实际执行；不能核实单独来源时按 2.1 处理。用隔离的实际进程验证只读元数据、`ctx.terminals` owner 列表的归属、参数读取前的两阶段身份和调查退出。环境不允许固定查询时说明验证缺口，不写成正常功能已通过或所有进程不可读。
-15. **链接检查的替换竞态与非本机 `ctx.fs`。** 4.3 用 Node 目录项识别链接、再经 `ctx.fs` 读取，两步之间该段可能被换成链接，插件不加锁也不做二次核对，竞态窗口真实存在；设计把它压到“检查通过到读取发起”之间，不宣称消除。同一规则假定 `ctx.fs` 操作本机文件系统（rc.5 的 `dsh-fs-local`）；宿主换成沙箱或远程文件服务时，Node 侧核对的是另一套文件系统，结论不能约束 `ctx.fs` 的解析，须改为只依赖宿主接口并说明该宿主下的识别缺口。两条都按 13.3“调查只读”行与 W3 验收登记，不写成已解决。
+15. **网络隔离与替换竞态。** Windows 当前存在未充分核对即交宿主解析的路径，也有未核对盘符类型的自动项目说明补读。即使目录没有在运行中替换，也不能保证不会触网；同时保留检查后路径被换成链接的竞态风险。对非本机文件服务，Node 侧检查不能核对该服务实际解析的对象。可证缺口及验收办法见[当前问题](<issues.md>)中的 ISS-627。
 16. **残留追踪的 PID 复用与追踪时限。** 7.4 的存活探测只用 `process.kill(pid, 0)`，不启动子进程、不比对启动时间，因此识别不了 PID 复用：原进程退出后同一 PID 分给新进程，探测会长期为真，该项在 `residualTrackMs`（默认 5 分钟）内一直占着未知残留计数的一个位置，每次新审批取得运行位时都多一次探测，计数占满时新的 `process_list` 被拒到时限到期为止。到期只是停止追踪——该项保持 `unconfirmed`、记 `tracking: 'expired'` 移出计数，不证明进程已退出；原进程若确实仍在运行，追踪结束后它不再被记为残留。这是为避免追踪期内每笔审批多启动一次进程（Node 核心读不到其他进程的启动时间）而接受的真实风险：复用越频繁，计数被占位的时间越长。真实长会话上的复用频率尚未实测，按 13.3“调查残留三态与上限”行验证。
 17. **退役名单与规则的实际影响尚需实测。** `tools` 名单内外的工具现在同样接管，原先被 `denyPatterns` 直接拒绝的操作交给 H1—H3 与模型；模型对这些操作的判断是否与用户原先的意图一致，取决于升级时的逐项确认是否被用户看见和理解（9.5.1）。按 13.3 的“退役名单与规则的迁移确认”行在设置页与无头部署分别验证四种组合，并核对确认前由 DSH 审批、确认后才恢复接管。

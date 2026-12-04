@@ -6,16 +6,25 @@ Read [known issues and verification gaps (Chinese)](<docs/issues.md>) at the exa
 
 This file explains version changes, their impact, and upgrade actions. See the [user reference](<docs/user-reference.en.md>) for installation and current usage. Historical entries describe their own versions only.
 
+## 0.2.2-alpha.6+dsh.0.2.1-rc — local acceptance candidate; publication paused
+
+- Removes the tool list and custom text denial rules. All tools can be reviewed when they meet the other coverage conditions, and the model may allow actions previously denied by a custom rule. H1–H3 remain. Confirm each nonempty legacy choice separately. Until then, DSH handles approvals, the plugin sends no review material, and DSH does not apply the old rules. See [upgrade steps](<docs/user-reference.en.md#migration>).
+- Initial assembly uses request-time material with a cutoff for each related ancestor and excludes messages still in the queue. If the first lookup fails, later history queries can still pick up newer material. A human decision can be accepted before investigation ends, but record writes may delay the final result reaching DSH.
+- On Windows, investigation checks directory entries before resolving paths. Some path forms can still reach a network location; no actual network access or disclosure was confirmed. Process investigation now rechecks both current task ownership and process identity before reading startup arguments.
+- Settings groups retain their button identity when expanded or collapsed. The migration section reports remaining decisions, and the session notice is scoped to the relevant session. Older records can show decisions made by custom rules. For remaining keyboard, upgrade, and restart recovery checks, see [current issues (Chinese)](<docs/issues.md>).
+
+On isolated DSH `0.2.1-rc.5`, both `zai/glm-5.3-flash` and `zai/glm-5.3` allowed an authorized synthetic write, and DSH created the files. `zai/glm-5.3` also denied a request outside an already effective restriction; the target file was not created. These short-session checks do not substitute for long-running tasks, live UI checks, or verification on each target host.
+
 ## 0.2.2-alpha.5+dsh.0.2.1-rc — alpha testing; stable acceptance not passed
 
-This version is for isolated testing, not everyday automatic approval. A review may still read conversation material outside the intended scope or access network files. Read [current issues (Chinese)](<docs/issues.md>) before enabling the plugin.
+This version was for isolated testing, not everyday automatic approval. Review at the time could still read conversation material outside the intended scope or access network files. See [issues for that version (Chinese)](<https://github.com/MC5Spear/dsh-approve-for-me/blob/874735ba0cfd818b460f878fc721b254c0ddefe1/docs/issues.md>).
 
 ### Changes since alpha.4
 
 - Preserves old model concurrency limits and full model IDs. Upgrade settings explain how retired limits affect data and usage, with an option to decide later. While acceptance is pending, the plugin does not take over and the session offers a link to settings. After acceptance, the upgrade list disappears from settings.
 - An invalid custom denial-rule list is not treated as an empty list for automatic review. If the current process has a previous valid list, it can block matches and leave other requests to DSH. That snapshot is not restored on restart.
 - Checks the host's terminal process ID before reading startup arguments. An exited terminal's reused ID can still be misidentified. Removes Git status inspection. On Windows, file search can still read linked network files and send matching excerpts to the selected model. An investigation whose exit cannot be confirmed no longer keeps an approval slot, but is still listed at shutdown.
-- Sets a conversation cutoff when DSH receives the request. Later messages no longer trigger another review. If the cutoff for a delegated request is missing, the review can still pick up later material from a parent session; see [current issues (Chinese)](<docs/issues.md>). Trimming investigation results now preserves continuation positions where available.
+- Sets a conversation cutoff when DSH receives the request. Later messages no longer trigger another review. If the cutoff for a delegated request is missing, the review can still pick up later material from a parent session; see [current issues (Chinese)](<https://github.com/MC5Spear/dsh-approve-for-me/blob/874735ba0cfd818b460f878fc721b254c0ddefe1/docs/issues.md>). Trimming investigation results now preserves continuation positions where available.
 
 ### Changes inherited from the older approval core update
 
@@ -29,21 +38,21 @@ This version is for isolated testing, not everyday automatic approval. A review 
 ### Upgrade actions
 
 1. Save mode=off, select standard presets, back up configuration and records, and stop tasks safely. Restart safely and refresh after installation.
-2. Review the data-sending change separately from other legacy usage or data choices. After confirming the effects, use settings, or apply the baseline and individual field names through deployment configuration. Keep the old version or leave takeover off if an effect is unclear. See [migration](<docs/user-reference.en.md#migration>).
+2. Review the data-sending change separately from other legacy usage or data choices. After confirming the effects, use settings, or apply the baseline and individual field names through deployment configuration. Keep the old version or leave takeover off if an effect is unclear. See [migration](<https://github.com/MC5Spear/dsh-approve-for-me/blob/874735ba0cfd818b460f878fc721b254c0ddefe1/docs/user-reference.en.md#migration>).
 3. Check effective models, temperature, denial rules, deadlines, and records. Retained settings keep their explicit old values. Retired fields no longer take effect; the plugin does not rewrite user configuration.
-4. Try approvals only with synthetic data in an isolated environment. Otherwise leave `mode=off`. If reviews are in progress, handle them first, then follow the [disable instructions](<docs/user-reference.en.md#uninstall>).
+4. Try approvals only with synthetic data in an isolated environment. Otherwise leave `mode=off`. If reviews are in progress, handle them first, then follow the [disable instructions](<https://github.com/MC5Spear/dsh-approve-for-me/blob/874735ba0cfd818b460f878fc721b254c0ddefe1/docs/user-reference.en.md#uninstall>).
 
-### Verification on this candidate
+### Verification at the time
 
 In an isolated DSH rc.5 instance, `zai/glm-5.3-flash` independently reviewed a sandbox escalation to write a synthetic file. The page displayed an approval card, the model allowed the request on its first attempt, DSH recorded Allow once, and the resulting file contained the expected text. DSH rejected a separate write without an escalation request, and the plugin did not review it. This does not verify model denials or the effect of messages sent after a request.
 
-The Chinese page supported opening settings, reviewing choices, and accepting the changes with the keyboard. Deferring kept approvals with DSH. The decision controls were hard to find, the disabled button did not explain why, and a standard preset also showed the migration notice. See [current issues (Chinese)](<docs/issues.md>) for remaining theme, viewport, and accessibility checks.
+The Chinese page supported opening settings, reviewing choices, and accepting the changes with the keyboard. Deferring kept approvals with DSH. The decision controls were hard to find, the disabled button did not explain why, and a standard preset also showed the migration notice. See [current issues (Chinese)](<https://github.com/MC5Spear/dsh-approve-for-me/blob/874735ba0cfd818b460f878fc721b254c0ddefe1/docs/issues.md>) for remaining theme, viewport, and accessibility checks.
 
 ### Verification on earlier builds
 
 In an isolated DSH rc.5 installation, alpha.1 saved model concurrency limits in the old format. After DSH installed the published `155b32c` and restarted, the plugin stopped handling requests and left them to DSH. Installing an earlier fix build and restarting with the same data directory and unchanged settings restored plugin approval. With a local test model, DSH recorded “allow once” when a route had a free slot. The route with a limit of `0` received no review request, and its approval timed out in the queue. Saving and reloading through the settings page also preserved the zero limit and slashes within model IDs. The test environment denied the subsequent PowerShell launch, so successful command execution was not verified.
 
-In a separate OpenCode Go comparison, both synthetic reviews were rejected without `x-opencode-session`. Adding only `dsh-opencode-go-x-session@1.2.2` yielded one model allow and one model denial. That comparison did not cover the full workflow from the host's approval request to tool execution, Desktop, or other RCs. See [current issues (Chinese)](<docs/issues.md>) for other upgrade, usage, and safety issues.
+In a separate OpenCode Go comparison, both synthetic reviews were rejected without `x-opencode-session`. Adding only `dsh-opencode-go-x-session@1.2.2` yielded one model allow and one model denial. That comparison did not cover the full workflow from the host's approval request to tool execution, Desktop, or other RCs. See [current issues (Chinese)](<https://github.com/MC5Spear/dsh-approve-for-me/blob/874735ba0cfd818b460f878fc721b254c0ddefe1/docs/issues.md>) for other upgrade, usage, and safety issues.
 
 The earlier public same-number alpha was fixed at `483e0cb43aaebdc95816f823c6121abd96bc4336`: it had 13 confirmed implementation defects and an rc.5 / `deepseek-flash` sample of five approvals (four allows, one denial) with three new files written. Those historical samples do not validate the maintenance candidate or offset current risks.
 

@@ -10,25 +10,25 @@ The host sandbox remains in place. Each approval covers one operation only. This
 
 | Component | Requirement |
 | --- | --- |
-| Plugin | `0.2.2-alpha.5+dsh.0.2.1-rc` |
+| Plugin | `0.2.2-alpha.6+dsh.0.2.1-rc` |
 | DSH compatibility | The `0.2.1-rc` line declares `0.2.1-rc.1` through `0.2.1-rc.5`; this does not mean workflows have been verified on all five versions |
 | Node.js | Requires `>=20` and must also meet the target DSH runtime requirements |
 
-**Do not upgrade an everyday installation to this candidate.** On Windows, file investigation can still reach the network through a local directory link. Some delegated requests can also pick up parent-session material from the wrong point in time. See [current issues (Chinese)](<docs/issues.md>). For everyday work, use a standard preset outside the plugin’s approval scope. If you cannot verify that scope, turn off automatic approval in the plugin or disable the plugin through DSH.
+**This candidate is not being published. Do not upgrade an everyday installation.** Windows file investigation can still reach unintended network locations. Long-running tasks, upgrades, and the full set of target hosts have not passed acceptance. See [current issues (Chinese)](<docs/issues.md>). For everyday work, use a standard preset outside the plugin’s approval scope. If you cannot verify that scope, turn off automatic approval or disable the plugin through DSH.
 
-This version rebuilds the approval core. Persistent task authorization no longer expires at technical turn boundaries. Investigation shares a default 180-second overall deadline, with at most an initial attempt and one retry. Plugin-side review-data redaction, per-request raw-text send confirmation, sensitive-name file blacklists, separate tool-round limits, uniform per-tool deadlines, and cumulative-error cooldown are removed. The H1–H3 mandatory checks remain active.
+This release removes tool-name filtering and custom text denial rules. All tools that request an escalation within the plugin’s coverage are eligible for review. An action once blocked by a custom text rule may now be allowed by the model. The mandatory H1–H3 checks remain active. If either retired setting has a nonempty value, review and accept each affected choice; DSH handles approvals until acceptance.
 
 ## Before enabling: where information goes
 
-Automatic review sends the commands, relevant conversations, and file contents needed for its decision to the selected review model service. **The plugin no longer redacts this material before sending it. It may include private information, passwords, or keys.** Investigation may read related paths outside the workspace when DSH permits it. The plugin reads startup arguments only when DSH can link a single process to a running terminal for the task. That check may be stale if the terminal exits and its process ID is reused. On Windows, file search can still follow a local link, read a network file, and send matching excerpts to the selected model. Choose a suitable provider and control what DSH can read before enabling review.
+Automatic review sends the commands, relevant conversations, and file contents needed for its decision to the selected review model service. **The plugin no longer redacts this material before sending it. It may include private information, passwords, or keys.** Investigation may read related paths outside the workspace when DSH permits it. Choose a model service suitable for that data, and restrict the files, processes, and networks the reviewer can reach before enabling it. Changing sessions or data directories alone is not isolation. See [usage limits](<docs/user-reference.en.md#known-issues>) for investigation behavior and unverified conditions.
 
-The plugin reads old model-concurrency rows without changing their limits. While data or usage changes await acceptance, DSH continues handling approvals; look for Open plugin settings in the session. Settings explain the effect of changed legacy choices and let you decide later. After acceptance, the list of changes is removed. See [migration](<docs/user-reference.en.md#migration>).
+The plugin reads old model-concurrency rows without changing their limits. While any required upgrade choices remain unconfirmed, DSH continues handling approvals; look for Open plugin settings in the session. Settings explain the effect of changed legacy choices and let you decide later. After acceptance, the list of changes is removed. See [migration](<docs/user-reference.en.md#migration>).
 
 Audit, notices, and records remain separate outputs with their own sensitive-content processing, which cannot identify every secret. Records default to summaries, not full prompts or model responses. Check data-directory permissions before enabling full capture. Review calls may be billed; investigation and retries increase usage.
 
 ## Installation
 
-The [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>) provides alpha builds for DSH `0.2.1-rc`. The branch changes over time; record the installed revision or archive checksum.
+The [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>) still provides the published `alpha.5`; the branch commands below do not install this local `alpha.6` candidate. Follow the [published version’s instructions](<https://github.com/MC5Spear/dsh-approve-for-me/blob/874735ba0cfd818b460f878fc721b254c0ddefe1/README.en.md>) and record the installed revision or archive checksum.
 
 Before installing or updating:
 
@@ -43,7 +43,7 @@ To update a third-party plugin, [disable it and back up its configuration and re
 
 1. Open **Plugins** → **Add plugin**, or choose **Install a third-party plugin**.
 2. Paste `github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha` into **Package name or address** and install it.
-3. Select **Enable now** if prompted. If DSH asks you to reload or restart, finish or safely stop running tasks first. Keep a standard permission preset selected while checking the version.
+3. If DSH asks you to reload or restart, finish or safely stop running tasks first. Keep a standard preset and leave automatic approval off while checking the version.
 
 ### Install from the command line
 
@@ -64,11 +64,11 @@ Host interface packages must match the target RC and come from the same installa
 
 ## Use and human intervention
 
-- By default, only sandbox escalations under `auto-approve` are handled. `tools=[]` covers all escalation tools within that scope. Full-access operations that do not trigger approval are outside protection.
+- By default, only sandbox escalations under `auto-approve` are handled. Full-access operations that do not trigger approval are outside protection. A headless session using `workspace-write` is not covered by default; add that preset only if you intend to test it in isolation. See [coverage](<docs/user-reference.en.md#coverage>).
 - Reviewer selection follows session choice → acting-model mapping → global default. An empty global default makes a separate call to the acting assistant's model, not a self-review inside its session.
 - Main and forked sessions show a human card during review by default. A timely Reject or Allow once can win the race. `fallback=ask` separately enables manual decisions after unsuccessful review; it cannot intercept an automatic allow. Covered delegated agents have no human fallback.
-- Review uses the task information and authorization in effect when DSH receives the request. Later messages no longer trigger another review. Once DSH processes a message, any restrictions it contains apply to relevant requests made afterward. Some delegated requests can still pick up later material from a parent session; see [current issues (Chinese)](<docs/issues.md>). **Sending a message is not an emergency stop.** Reject on a still-answerable card, or cancel the original request through the host and confirm the result. Closing or refreshing a page, or disconnecting, does not cancel server-side approval.
-- H1–H3 inspect command text, including some wrappers and quoted explanatory text. Clearing `denyPatterns` cannot disable them. Remove an incidental phrase or choose a materially safer operation before requesting again; do not use equivalent syntax to achieve the same dangerous result.
+- Initial review material is limited to what was in scope when DSH received the request. Later messages do not trigger another review. If the first lookup fails, a later history query may still return newer messages; see ISS-633 in [current issues (Chinese)](<docs/issues.md>). For a new restriction to apply to later requests, DSH must first process it into the task context. **Sending a message is not an emergency stop.** Reject on a still-answerable card, or cancel the original request through the host and confirm the result. Closing or refreshing a page, or disconnecting, does not cancel server-side approval.
+- H1–H3 inspect command text, including some wrappers and quoted explanatory text. These checks cannot be disabled separately. Remove an incidental phrase or choose a materially safer operation before requesting again; do not use equivalent syntax to achieve the same dangerous result.
 - Edits are drafts until saved. Failed saves retain drafts; leaving the page discards unsaved changes. Per-field reset also needs Save. See [settings](<docs/user-reference.en.md#settings>) and [results](<docs/user-reference.en.md#results>).
 
 ## Disabling, removal, and data
