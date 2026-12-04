@@ -3799,6 +3799,7 @@ window.__ModuleLoader__.load({
 			return {
 				// 审查阶段按服务端真实 stage 显示「正在等待审查空位／正在准备审查材料」；
 				// 服务端没有 investigating 阶段，其余审查阶段不推测更细的状态（requirements §6.4.4）。
+				// 需求 §6.4.4 另列有「正在核对相关资料」一句，待服务端产出调查阶段后才能接上；接通前不显示。
 				text: entry.state === "waiting-human"
 					? t("cardstate.waiting")
 					: entry?.stage === "queued"
@@ -5982,15 +5983,15 @@ window.__ModuleLoader__.load({
 														children: (() => {
 															// 缺失段显示 —，不按 0 计（design §8.5：缺失不是测量值）；
 															// 准备材料与调查工具的实测段只在确有该字段时显示（requirements §6.4.5）。
-															// 业务工具执行的实测句（time.exec）是预留键：记录不带该字段，实测值目前只来自
-															// 轨迹区间估算（time.execEstimated），不要在此处伪造实测。
+															// 业务工具执行的实测句（time.exec）是预留键：记录不带该字段，业务工具耗时目前只有
+															// 轨迹区间给出的估算（time.execEstimated，见 equationOf），不要在此处把估算写成实测。
 															const segments = [
 																t("time.queue").replace("{n}", segmentText(detail.queueMs)),
 																Number.isFinite(detail.assembleMs) ? t("time.prepare").replace("{duration}", formatMillis(detail.assembleMs)) : null,
 																t("time.review").replace("{n}", segmentText(detail.reviewMs)),
 																t("time.human").replace("{n}", segmentText(detail.humanWaitMs)),
 																// 调查工具段取审批内调查耗时（记录字段 toolMs）；业务工具执行耗时不在记录里，
-																// 只有实际测到时才另起"业务工具执行"句（requirements §6.4.5 两句并列）。
+																// 不在此处显示（requirements §6.4.5 两句并列，各自有数据来源才显示）。
 																Number.isFinite(detail.toolMs) ? t("time.investigation").replace("{duration}", formatMillis(detail.toolMs)) : null,
 															].filter((part) => part !== null);
 															return segments.join(" · ");
