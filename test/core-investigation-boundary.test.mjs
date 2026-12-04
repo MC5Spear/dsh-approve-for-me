@@ -810,7 +810,7 @@ test('ISS-627：真实 Windows 目录联结点（临时目录）——祖先段/
   const tools = createFsTools({ fs, platform: 'win32', cwd: { known: true, path: base }, driveTypes: fakeDriveTypes({ [base[0].toUpperCase()]: 'local' }), dirEntries: (dir) => readdirAsync(dir, { withFileTypes: true }) });
   // 最终段是联结点。
   const fileInfo = await tools.execute('file_info', { path: link });
-  assert.equal(fileInfo.type, 'symlink');
+  assert.equal(fileInfo.type, 'symlink', `本地联结点查询应报告链接类型；实际状态=${fileInfo.status ?? '未提供'}，错误码=${fileInfo.code ?? '未提供'}，宿主解析次数=${resolveCalls.length}`);
   assert.equal(fileInfo.symlink, true);
   assert.equal(Object.hasOwn(fileInfo, 'resolved'), false);
   assert.equal((await tools.execute('read_file', { path: join(link, 'secret.txt') })).code, 'PATH_SYMLINK_UNSUPPORTED', '祖先段是联结点');
