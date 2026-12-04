@@ -12451,6 +12451,18 @@ test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字�
     fsDownAudit.fixed.length,
     '文件服务不可用态全部固定子节点 key 唯一',
   );
+  // 第四态（复审补）：迁移状态读取失败且安装未完成——第三个返回点，只有提示文字、没有接受按钮，
+  // 此前没有回归锁（去掉它的 key 全绿）。
+  resetHooks();
+  const broken = mountMigrationCard(migrationStateOf({ ok: false, hasPendingChange: false, pending: false, install: { status: 'failed', reason: 'host guard failed' } }));
+  const withBroken = await expandCard(broken.card.component, { t: (key) => key, scope: broken.env.scope, ...broken.card.options.inject() });
+  const brokenForm = findAllByClass(withBroken, 'dsafm_form')[0];
+  assert.ok(brokenForm, '迁移状态读取失败态设置表单应在场');
+  const brokenAudit = audit('迁移状态读取失败态', brokenForm);
+  const brokenNotice = brokenAudit.fixed.find((node) => String(node.props.className).includes('dsafm_migration_notice'));
+  assert.ok(brokenNotice, '迁移状态读取失败态应渲染迁移块，且归固定兄弟');
+  assert.equal(brokenNotice.props.key, 'migration', '迁移状态读取失败态的提示块 key 应为 migration');
+  assert.equal(findAllByClass(brokenNotice, 'dsafm_migration_accept')[0], undefined, '该态没有接受按钮——它需要 key 是因为它与全局警告相邻，不是因为有可聚焦子节点');
 });
 
 /**
