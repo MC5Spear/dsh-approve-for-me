@@ -12,7 +12,7 @@ import {
   checkPackageContents, checkReferenceTables, checkTraceDefaults, compatMappingEditable,
   configFieldFacts, dedicatedControlsEditable, main, parseClientFields, traceStoreFacts,
 } from '../tools/check-docs.mjs';
-import { normalizeConfig } from '../lib/config.js';
+import { Config, normalizeConfig, RETIRED_FIELDS } from '../lib/config.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const facts = configFieldFacts().fields;
@@ -53,22 +53,34 @@ const expectIssue = (issues, key, message) => assert.ok(
   `应检出 ${key} / ${message}，实际：${JSON.stringify(issues)}`,
 );
 
-test('配置事实覆盖当前45项，与完整生效默认逐叶一致，退役占位不冒充字段', () => {
-  const effective = normalizeConfig({});
-  const actualPaths = [];
-  const walk = (value, prefix) => {
+test('配置事实与 schema 生效叶、完整生效默认逐项一致，退役占位不冒充字段', () => {
+  const leavesOf = (value, prefix, out) => {
     for (const [key, child] of Object.entries(value)) {
       const at = prefix ? `${prefix}.${key}` : key;
-      if (child && typeof child === 'object' && !Array.isArray(child) && Object.keys(child).length > 0) walk(child, at);
-      else actualPaths.push(at);
+      if (child && typeof child === 'object' && !Array.isArray(child) && Object.keys(child).length > 0) leavesOf(child, at, out);
+      else out.push(at);
+    }
+    return out;
+  };
+  // 两份独立锚点：运行时完整生效默认的叶路径；schema 树剔除退役登记后的叶路径。
+  // 整节退役在 schema 里只留 any 中间节点，其下没有生效叶。
+  const retired = Object.keys(RETIRED_FIELDS);
+  const schemaLive = [];
+  const walkSchema = (node, prefix) => {
+    for (const [key, sub] of Object.entries(node.dict ?? {})) {
+      const at = prefix ? `${prefix}.${key}` : key;
+      if (retired.includes(at)) continue;
+      if (sub.type === 'any' && retired.some((path) => path.startsWith(`${at}.`))) continue;
+      if (sub.type === 'object') walkSchema(sub, at);
+      else schemaLive.push(at);
     }
   };
-  walk(effective, '');
-  assert.equal(facts.size, 45);
-  assert.deepEqual([...facts.keys()].sort(), actualPaths.sort());
-  for (const key of ['reviewer.toolTimeoutMs', 'evidence.maxToolCalls', 'evidence.history', 'ui.trace.fileMaxLines']) {
-    assert.equal(facts.has(key), false, key);
-  }
+  walkSchema(Config, '');
+  assert.deepEqual([...facts.keys()].sort(), leavesOf(normalizeConfig({}), '', []).sort());
+  assert.deepEqual([...facts.keys()].sort(), schemaLive.sort());
+  assert.ok(retired.length > 0);
+  for (const key of retired) assert.equal(facts.has(key), false, key);
+  for (const key of facts.keys()) assert.equal(retired.some((path) => path.startsWith(`${key}.`)), false, key);
   assert.equal(facts.get('reviewer.temperature').default, undefined);
   assert.deepEqual(facts.get('reviewer.temperature').numericRange, [0, 2]);
   assert.equal(facts.get('reviewer.temperature').integer, false);
@@ -110,6 +122,11 @@ test('每一个当前字段都检查类型和默认，缺失、退役、重复�
   }
   expectIssue(checkPair(t, (text) => changeRow(text, 'reviewer.maxTokens', () => '')), 'reviewer.maxTokens', '缺少字段');
   expectIssue(checkPair(t, (text) => changeRow(text, 'reviewer.timeoutMs', (cells) => `| ${cells.join(' | ')} |\n| \`reviewer.toolTimeoutMs\` | integer | \`5000\` | 毫秒，0立即到点 | 保存 |`)), 'reviewer.toolTimeoutMs', '不是实现中的配置键');
+  // 退役键若被种回两语参考表，每份文档都必须各自报出，不能只在一份里检出。
+  for (const key of Object.keys(RETIRED_FIELDS)) {
+    const issues = checkPair(t, (text) => changeRow(text, 'mode', (cells) => `| ${cells.join(' | ')} |\n| \`${key}\` | array | \`[]\` | 任意非空清单 | 重载 |`));
+    for (const name of names) expectIssue(issues.filter((issue) => issue.file === name), key, '不是实现中的配置键');
+  }
   expectIssue(checkPair(t, (text) => changeRow(text, 'mode', (cells) => `| ${cells.join(' | ')} |\n| ${cells.join(' | ')} |`)), 'mode', '重复出现');
 });
 
@@ -130,8 +147,8 @@ test('枚举全部值及非法附加值、默认温度缺席、范围上下界�
   expectIssue(checkPair(t, (text) => setCell(text, 'reviewer.timeoutMs', 3, '0立即超时')), 'reviewer.timeoutMs', '单位');
   expectIssue(checkPair(t, (text) => setCell(text, 'ui.trace.maxBytes', 3, '0不裁剪')), 'ui.trace.maxBytes', '单位');
   expectIssue(checkPair(t, (text) => setCell(text, 'migration.dataSendingAccepted', 3, '最多127字符')), 'migration.dataSendingAccepted', '长度上限');
-  expectIssue(checkPair(t, (text) => setCell(text, 'tools', 3, '任意非空工具名')), 'tools', '容量');
-  expectIssue(checkPair(t, (text) => setCell(text, 'denyPatterns', 3, '最多 64 条')), 'denyPatterns', '容量');
+  expectIssue(checkPair(t, (text) => setCell(text, 'reviewer.parentModelRules', 3, '任意非空规则行')), 'reviewer.parentModelRules', '容量');
+  expectIssue(checkPair(t, (text) => setCell(text, 'reviewer.byParentModel', 3, '任意非空旧字典')), 'reviewer.byParentModel', '容量');
   expectIssue(checkPair(t, (text) => setCell(text, 'context.redactPatterns', 3, '最多 64 条、每条 256 字符')), 'context.redactPatterns', '容量');
   expectIssue(checkPair(t, (text) => setCell(text, 'concurrency.models', 3, '最多 31 行')), 'concurrency.models', '容量');
   expectIssue(checkPair(t, (text) => setCell(text, 'context.redactPatterns', 2, 'Five bundled rules')), 'context.redactPatterns', '默认值');
