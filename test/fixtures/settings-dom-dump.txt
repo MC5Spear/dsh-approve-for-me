@@ -386,7 +386,7 @@ dsafm_form / dsafm_field / dsafm_f_head / dsafm_labelgroup / dsafm_f_label / dsa
 
 ## 9. 失败登录计数
 
-- 采集前 `BadPasswordAttempts=未读`，采集后 `=未读`（计数实参未提供，如实留档未读；本次取证经 token 文件连接，不走登录）。
+- 采集前 `BadPasswordAttempts=未读`，采集后 `=未读`（计数实参未提供，如实留档未读；连接方式：经 token 文件连接回环实例，不走登录）。
 
 ## 10. 毫秒字段换算读数（.dsafm_f_sec，干净页＝无暂存）
 

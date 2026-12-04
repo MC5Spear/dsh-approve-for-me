@@ -31,7 +31,7 @@ function isMainModule() {
 
 function main() {
 	const [resultPath, cssPath, outPath, ...rest] = process.argv.slice(2);
-	if (!resultPath || !cssPath || !outPath) throw new Error('usage: build-dom-dump.mjs <result.json> <css-scope.json|-> <out.txt> --badlogin-before N --badlogin-after N');
+	if (!resultPath || !cssPath || !outPath) throw new Error('usage: build-dom-dump.mjs <result.json> <css-scope.json|-> <out.txt> --badlogin-before N --badlogin-after N --connect <说明>');
 	const arg = (name, fallback) => {
 		const i = rest.indexOf(name);
 		return i >= 0 ? rest[i + 1] : fallback;
@@ -93,7 +93,9 @@ function main() {
 	const badLoginNote = badBefore === undefined || badAfter === undefined
 		? '计数实参未提供，如实留档未读'
 		: '两次计数按采集实参留档';
-	lines.push(`- 采集前 \`BadPasswordAttempts=${badBefore ?? '未读'}\`，采集后 \`=${badAfter ?? '未读'}\`（${badLoginNote}；本次取证经 token 文件连接，不走登录）。`, '');
+	// 连接方式按采集实参留档（`--connect <说明>`）；未提供就写未读，不替采集者声明。
+	const connectNote = arg('--connect');
+	lines.push(`- 采集前 \`BadPasswordAttempts=${badBefore ?? '未读'}\`，采集后 \`=${badAfter ?? '未读'}\`（${badLoginNote}；连接方式：${connectNote ?? '未读（未提供 --connect 实参）'}）。`, '');
 	lines.push('## 10. 毫秒字段换算读数（.dsafm_f_sec，干净页＝无暂存）', '');
 	if (!Array.isArray(seconds) || seconds.length === 0) {
 		lines.push('（采集失败：seconds 段缺失——DUMP-A 未捕获换算读数行）', '');

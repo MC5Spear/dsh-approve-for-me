@@ -8293,13 +8293,17 @@ window.__ModuleLoader__.load({
 			const outsideNotices = closedNotices.map((notice, index) => {
 				const labelKey = FIELD_LABEL_KEY_OF.get(notice.fieldId);
 				const locate = labelKey === undefined ? undefined : locateOf(notice.fieldId);
+				// key 带字段 id：同一字段的多条提示按字段内序号稳定；别的字段的提示增减不会让这一条的
+				// DOM 被顶替重建（纯序号时前一条消失会让后一条的定位按钮被删、焦点掉 body）。
+				const sameFieldIndex = closedNotices.slice(0, index).filter((other) => other.fieldId === notice.fieldId).length;
 				return jsxRuntime.jsxs("p", {
+					key: `notice:${notice.fieldId}:${notice.severity}:${sameFieldIndex}`,
 					className: `dsafm_out_notice dsafm_out_${notice.severity}`,
 					children: [
 						notice.node,
 						locate === undefined ? null : jsxRuntime.jsx("button", { type: "button", className: "dsafm_locate", onClick: locate, children: t(labelKey) }),
 					],
-				}, String(index));
+				});
 			});
 			// 迁移接受入口（requirements §5.3.1／design §9.5.1）：待接受时显示一次，接受后隐藏；
 			// 安装未完成/失败/未知时显示最小失败说明。版本行只显示数据发送基线，不显示路径、证据与读取值。
@@ -8332,6 +8336,8 @@ window.__ModuleLoader__.load({
 				if (state.ok !== true) {
 					if (!installIssue && fileServiceText === "") return null;
 					return jsxRuntime.jsxs("div", {
+						// 稳定 key：迁移块与全局警告相邻且都无 key，警告增减时块内「接受／稍后决定」按钮的 DOM 不被顶替重建（焦点不掉）。
+						key: "migration",
 						className: "dsafm_native_notice dsafm_migration_notice",
 						role: "status",
 						children: [
@@ -8536,6 +8542,8 @@ window.__ModuleLoader__.load({
 				// 没有待接受变化且没有安装/配置/非法列表错误时，整块不渲染；已接受清单不可回看。
 				if (!pending && !installIssue && fileServiceText === "" && !invalidAcceptance && configHealthLine === null) return null;
 				return jsxRuntime.jsxs("div", {
+					// 稳定 key：迁移块与全局警告相邻且都无 key，警告增减时块内「接受／稍后决定」按钮的 DOM 不被顶替重建（焦点不掉）。
+					key: "migration",
 					className: "dsafm_native_notice dsafm_migration_notice",
 					role: "status",
 					children: [
