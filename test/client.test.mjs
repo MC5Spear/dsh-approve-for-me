@@ -12436,6 +12436,21 @@ test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字�
     migrated.fixed.length,
     '迁移待接受态全部固定子节点 key 唯一',
   );
+  // 文件服务不可用态（第三个 dsafm_native_notice 返回点）：与迁移块互斥，用同一个 key，同样归固定兄弟。
+  resetHooks();
+  const fsDown = mountMigrationCard(migrationStateOf({ hasPendingChange: false, pending: false, dataSending: { accepted: true }, install: { status: 'complete', fileService: { status: 'unavailable', code: 'FS_UNAVAILABLE' } } }));
+  const withFsDown = await expandCard(fsDown.card.component, { t: (key) => key, scope: fsDown.env.scope, ...fsDown.card.options.inject() });
+  const fsDownForm = findAllByClass(withFsDown, 'dsafm_form')[0];
+  assert.ok(fsDownForm, '文件服务不可用态设置表单应在场');
+  const fsDownAudit = audit('文件服务不可用态', fsDownForm);
+  const fsNotice = fsDownAudit.fixed.find((node) => String(node.props.className).includes('dsafm_fileservice_notice'));
+  assert.ok(fsNotice, '文件服务不可用态应渲染提示块，且归固定兄弟');
+  assert.equal(fsNotice.props.key, 'migration', '文件服务提示块与迁移块互斥，共用 key migration');
+  assert.equal(
+    new Set(fsDownAudit.fixed.map((node) => node.props.key)).size,
+    fsDownAudit.fixed.length,
+    '文件服务不可用态全部固定子节点 key 唯一',
+  );
 });
 
 /**
