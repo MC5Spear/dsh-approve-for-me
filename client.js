@@ -8385,7 +8385,7 @@ window.__ModuleLoader__.load({
 					// 不套升级标题、不带接受按钮，也不写成安装未完成。
 					if (fileServiceText === "" && configHealthLine === null) return null;
 					return jsxRuntime.jsxs("div", {
-						key: "migration",
+					key: "migration",
 					className: "dsafm_native_notice dsafm_fileservice_notice",
 						role: "status",
 						children: [
