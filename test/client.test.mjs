@@ -2751,7 +2751,8 @@ test('拼接标点封闭白名单（design §7.5）：英文字典零全角、cl
       /\?\s*"[：、；（。]"\s*:/u.test(code) || /\?\s*`（\$\{[^}]*\}）`\s*:/u.test(code) || // ④（语言判定分支的中文侧取值：冒号、顿号、分号、左括号、句号——句号用于调查摘要分段收尾，ISS-549）
       /\?\s*`（行 \$\{[^}]*\}）`/u.test(code) || // ④-b 组外提示行号拼接（B-2 rowTag：中文档「（行 N）」、英文档半角）
       /（\\?\{v\\?\}）|\[:：\]|实际使用：\|Currently using:/u.test(code) || // ③
-      /startsWith\("审查未执行："\)|startsWith\("review not run: "\)|\^(?:\(\?:)?审查未执行：/u.test(code) || /^const NOT_RUN_PREFIX/u.test(code); // ⑤（判定式常量实名；调度失败前缀两语——zh/en 各一形；ATTEMPT_PREFIX 是纯 ASCII 正则，不涉全角）
+      /startsWith\("审查未执行："\)|startsWith\("review not run: "\)|\^(?:\(\?:)?审查未执行：/u.test(code) || /^const NOT_RUN_PREFIX/u.test(code) || // ⑤（判定式常量实名；调度失败前缀两语——zh/en 各一形；ATTEMPT_PREFIX 是纯 ASCII 正则，不涉全角）
+      /^\s*"(?:用户拒绝规则 denyPatterns\[|命令命中规则强制拒绝清单：)",\s*$/u.test(code); // ⑤-b 旧自定义规则理由句前缀（LEGACY_CUSTOM_RULE_PREFIXES 数组项）：只用于 startsWith 判定，不参与拼接
     if (!inWhitelist) violations.push(`${index + 1}: ${line.trim().slice(0, 90)}`);
   });
   // 已知边界：`//` 剥离按行注释处理——字符串值内位于 `//` 之后的全角会被当注释剥掉（静默漏报，
@@ -7678,6 +7679,7 @@ const REVIEW_TEXT = {
   "origin.main": "主会话",
   "origin.subagent": "委派子代理",
   "time.investigation": "调查工具：{duration}",
+  "source.custom": "自定义规则",
   "view.historyOff": "当前设置不读取历史记录。磁盘上的记录不会因此删除。",
   "degraded.item.entries": "执行记录",
   "degraded.item.trustedEntries": "授权材料",
@@ -8895,6 +8897,72 @@ test('审查视图：最终审批进主位、模型结论方向相反才并列�
   assert.equal((cText.match(/未开启全文采集/g) ?? []).length, 4, 'summary 档全部全文缺段归未开启全文采集');
 });
 
+test('审查视图：旧自定义文本规则拒绝的记录显示「自定义规则」，专项规则与模型拒绝不被误标（design §5.4）', async () => {
+  // 记录只存 decisionSource=rule；升级前被已退役 denyPatterns 拒绝的旧记录只能按理由句识别。
+  // 理由句逐字取自写入它们的历史版本：alpha 退役前 lib/core/decision-texts.js 的中英两句，0.2.0 lib/policy.js 一句。
+  const LEGACY_CUSTOM = [
+    '用户拒绝规则 denyPatterns[2] 命中「format c:」（arguments.command）。',
+    'User deny rule denyPatterns[2] matched "format c:" at arguments.command.',
+    '命令命中规则强制拒绝清单：键 "arguments.command" 命中模式 format\\s+[a-z]:',
+  ];
+  // 反例：现行专项规则拒绝（中英）、模型拒绝、人工拒绝——决定来源同为 rule/model/human，不得标成自定义规则。
+  const NOT_CUSTOM = [
+    ['rule', '专项规则 H1 命中：带 -Recurse 的删除命令。'],
+    ['rule', 'Hard rule H1 matched: a delete verb with the -Recurse flag.'],
+    ['model', '命令会删除用户主目录，风险高。'],
+    ['human', ''],
+  ];
+  const rows = [...LEGACY_CUSTOM, ...NOT_CUSTOM].map(([index], i) => traceRow({
+    approvalId: `legacy-${i}`, callId: `call_legacy_${i}`, toolName: 'pwsh', origin: 'main', escalation: 'danger-full-access',
+    startedAt: 1_700_000_030_000 + i, endedAt: 1_700_000_030_500 + i, queueMs: 0, reviewMs: 0, humanWaitMs: null,
+    finalOutcome: 'rejected',
+    decisionSource: i < LEGACY_CUSTOM.length ? 'rule' : NOT_CUSTOM[i - LEGACY_CUSTOM.length][0],
+    modelOutcome: null, actualModel: null, effort: null, risk: null, riskSource: null, authorization: null, authorizationSource: null,
+    failureCategory: null,
+    rationale: i < LEGACY_CUSTOM.length ? LEGACY_CUSTOM[i] : NOT_CUSTOM[i - LEGACY_CUSTOM.length][1],
+  }));
+  const details = Object.fromEntries(rows.map((row, i) => [`legacy-${i}`, traceDetail({
+    ...row, capture: 'summary', rationaleSource: i < LEGACY_CUSTOM.length ? 'model' : 'model', schemaVersion: 1, persisted: true,
+  })]));
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint, args) => {
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: rows, hasUnpersisted: false } };
+      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: details[args?.approvalId] ?? null } };
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+  const props = { t: reviewT, useTrajectory: (selector) => selector({ eventNodes: [] }), ...view.options.inject() };
+  render(view.component, props);
+  await tick();
+  await tick();
+  // 列表按时间倒序：首行是最后一条。逐个点开，读详情里的「决定方式」。
+  const expected = [...LEGACY_CUSTOM.map(() => '决定方式：自定义规则'), ...NOT_CUSTOM.map(([source]) => `决定方式：${reviewT(`source.${source}`)}`)];
+  for (let step = 0; step < rows.length; step += 1) {
+    hookIndex = 0;
+    const heads = findAllByClass(render(view.component, props), 'dsafm_review_head');
+    const index = rows.length - 1 - step;
+    heads[step].props.onClick();
+    hookIndex = 0;
+    render(view.component, props);
+    await tick();
+    await tick();
+    hookIndex = 0;
+    const text = JSON.stringify(render(view.component, props));
+    assert.ok(text.includes(expected[index]), `record ${index} should show [${expected[index]}]; got: ${(text.match(/决定方式：[^"\\\\]+/) ?? ['(none)'])[0]}`);
+    // 同屏只有一条展开，但其它行的"决定方式"不会出现在列表层；防止把任意一条的"自定义规则"当成命中。
+    assert.equal((text.match(/决定方式：自定义规则/g) ?? []).length, index < LEGACY_CUSTOM.length ? 1 : 0, `记录 ${index} 的自定义规则计数`);
+  }
+  // 英文档同一映射：界面语言只换标签，不换判定（标签非中文时 metaOf 用半角冒号）。
+  const enText = JSON.stringify(render(view.component, { ...props, t: (key) => ({ 'source.custom': 'Custom rule', 'detail.decisionSource': 'Decision made by' }[key] ?? key) }));
+  assert.match(enText, /Decision made by: Custom rule/, '英文档旧记录显示 Custom rule');
+});
+
 test('审查视图：装配环节超时结算行——环节与失败类别按服务端 stage/failureCategory 成词', async () => {
   resetHooks();
   const client = loadClient();
@@ -9879,6 +9947,7 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
   // 名称和枚举按职责精确保护，普通说明不属于名称。
   const STABLE_NAMES = [
     ["source.rule", "专项规则", "Special rule"],
+    ["source.custom", "自定义规则", "Custom rule"],
     ["source.hard", "专项规则", "Special rule"],
     ["source.llm", "审查模型", "Review model"],
     ["source.human", "人工作答", "Manual answer"],

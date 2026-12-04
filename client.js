@@ -26,6 +26,35 @@ window.__ModuleLoader__.load({
 		const REASON_DEFAULTED = "No rationale provided by the reviewer.";
 
 		/**
+		 * 升级前由用户自设文本拒绝规则（已退役的 `denyPatterns`）拒绝的旧记录，其决定来源与专项规则
+		 * 拒绝同存为 `rule`，记录里没有单独的判定类别（design §5.4）。这两类只能按当时写入的理由句区分：
+		 * 理由句是插件自产的固定机器句，前缀不随用户配置、模型输出或命令内容变化。只认串首，不做子串匹配；
+		 * 模型给出的理由或人工填写的文字不可能以这些前缀开头，因此不会把专项规则拒绝或模型拒绝误标成自定义规则。
+		 * 前缀与写入这些句子的历史版本逐字一致，由测试锁定（`lib/core/decision-texts.js` 退役前、0.2.0 的
+		 * `lib/policy.js`）。
+		 */
+		const LEGACY_CUSTOM_RULE_PREFIXES = Object.freeze([
+			"用户拒绝规则 denyPatterns[",
+			"User deny rule denyPatterns[",
+			"命令命中规则强制拒绝清单：",
+		]);
+
+		/**
+		 * 记录的「决定方式」枚举值：专项规则拒绝中，理由以旧自定义规则句开头的，投影为 `custom`。
+		 * @param {unknown} decisionSource - 记录字段 `decisionSource`。
+		 * @param {unknown} rationale - 记录字段 `rationale`。
+		 * @returns {string | null} 枚举值；`decisionSource` 非字符串时返回 `null`（调用方按缺失处理）。
+		 */
+		const decisionSourceValueOf = (decisionSource, rationale) => {
+			if (typeof decisionSource !== "string" || decisionSource.length === 0) return null;
+			if (decisionSource === "rule" && typeof rationale === "string"
+				&& LEGACY_CUSTOM_RULE_PREFIXES.some((prefix) => rationale.startsWith(prefix))) {
+				return "custom";
+			}
+			return decisionSource;
+		};
+
+		/**
 		 * 14px 下箭头（内联 SVG）。宿主图标名跨版本不稳定，引用不存在的导出会让
 		 * `jsx(undefined)` 触发 React #130「Element type is invalid」，槽条目整条崩溃、
 		 * 页面静默空白（宿主 renderer 的报错模板：`slot entry crashed in '<slotKey>'`），
@@ -658,6 +687,9 @@ window.__ModuleLoader__.load({
 			"level.auth.medium": "中",
 			"level.auth.high": "高",
 			"source.rule": "专项规则",
+			// 「自定义规则」只用于升级前被用户自设文本拒绝规则拒绝的旧记录（requirements §6.4.5、§3.4；
+			// design §5.4）：记录只存 decisionSource=rule，由 LEGACY_CUSTOM_RULE_PREFIXES 按当时的理由句识别。
+			"source.custom": "自定义规则",
 			"source.hard": "专项规则",
 			"source.llm": "审查模型",
 			"source.human": "人工作答",
@@ -1452,6 +1484,7 @@ window.__ModuleLoader__.load({
 			"level.auth.medium": "Medium",
 			"level.auth.high": "High",
 			"source.rule": "Special rule",
+			"source.custom": "Custom rule",
 			"source.hard": "Special rule",
 			"source.llm": "Review model",
 			"source.human": "Manual answer",
@@ -5796,7 +5829,8 @@ window.__ModuleLoader__.load({
 					metaOf("detail.outcome", sourceRow.finalOutcome, (value) => (decisionKeyOf(value) === null ? String(value) : t(decisionKeyOf(value))));
 				}
 				metaOf("detail.decision", sourceRow.modelOutcome, (value) => (recommendationKeyOf(value) === null ? String(value) : t(recommendationKeyOf(value))));
-				metaOf("detail.decisionSource", sourceRow.decisionSource, (value) => enumText("source", value));
+				// 决定方式：旧记录被已退役的自定义文本规则拒绝的，按理由句识别为「自定义规则」（design §5.4）。
+				metaOf("detail.decisionSource", sourceRow.decisionSource, (value) => enumText("source", decisionSourceValueOf(value, sourceRow.rationale) ?? value));
 				metaOf("detail.stage", detail?.stage, (value) => enumText("stage", value));
 				metaOf("detail.origin", record.origin, (value) => enumText("origin", value));
 				metaOf("detail.escalation", record.escalation);
