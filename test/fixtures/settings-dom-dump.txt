@@ -317,12 +317,12 @@ file:<本机临时打包路径>/dsh-approve-for-me-0.2.2-alpha.5+dsh.0.2.1-rc.tg
 
 ## 3. 覆盖组与字段结构
 
-自绘覆盖组（`.dsafm_badges`＝Tag「已单独设置」＋文本按钮「恢复默认」）恰好 4 组：默认审查模型｜审查时限｜插件界面语言｜审查和通知语言（组名按页面顺序如实列出，与 profile patch 用户层键一一对应；design §7.2.1）。
-字段壳 `dsafm_field`＝35（七类字段统一外壳，数字字段外套 `.dsafm_numhost` 承载官方输入组件，design §7.2.1）。
+自绘覆盖组（`.dsafm_badges`＝Tag「已单独设置」＋文本按钮「恢复默认」）恰好 4 组：默认审查模型｜审查时限｜插件界面语言｜审查和通知语言（组名按页面顺序如实列出，与 profile patch 用户层键一一对应；design §10.2）。
+字段壳 `dsafm_field`＝35（全部字段共用一种外壳，数字字段外套 `.dsafm_numhost` 承载官方输入组件；design §10.2）。
 
-## 4. 说明入口点击展开（aria 成对；design §7.2.1）
+## 4. 说明入口点击展开（aria 成对；design §10.2）
 
-说明按钮 35 个（全部位于字段外壳标签行的 `.dsafm_labelgroup` 内，标签旁），按钮带可见文字「说明／收起说明」（`.dsafm_helpbtn_text`）、图标 `IconInfoOutlineRegular` size=12、`aria-label`＝「字段名：说明」、Enter/Space 键盘可达；全部带 aria-controls，初始 aria-expanded=false；点击 mode 字段后：aria-expanded=`true`、展开区在场=`true`、同屏展开区数量=1、展开文本首段＝「关闭后由 DSH 处理新申请。更改模式不会撤回已作出的决定，也不会删除记录或会话的模型选择。」；开合不触碰草稿/保存计划（纯展示状态）。
+说明按钮 35 个（全部位于字段外壳标签行的 `.dsafm_labelgroup` 内，标签旁），按钮带可见文字「说明／收起说明」（`.dsafm_helpbtn_text`）、图标 `IconInfoOutlineRegular` size=12、`aria-label`＝「字段名：说明」、原生 button（Enter/Space 可触发）；全部带 aria-controls，初始 aria-expanded=false；点击 mode 字段后：aria-expanded=`true`、展开区在场=`true`、同屏展开区数量=1、展开文本首段＝「关闭后由 DSH 处理新申请。更改模式不会撤回已作出的决定，也不会删除记录或会话的模型选择。」；开合不触碰草稿/保存计划（纯展示状态）。
 
 ## 5. 暂存语义：保存按钮三态与「只有保存才写」
 
@@ -330,13 +330,13 @@ file:<本机临时打包路径>/dsh-approve-for-me-0.2.2-alpha.5+dsh.0.2.1-rc.tg
 点 language.ui「恢复默认」（只暂存）：控件值 `auto`、保存 disabled=`false`、该字段胶囊仍在（覆盖组仍 4 组——用户层键未移除，保存 unset 落库后才消失）。
 重开页面（不保存）：控件值回到 `zh`、覆盖组仍 4 组、保存 disabled=`true`——暂存丢弃、写库没发生（胶囊全程未离开）。
 再暂存＋点保存：控件值 `auto`、覆盖组 3 组、保存 disabled=`true`——unset 落库、该字段覆盖消失（胶囊此时才撤下）。
-取证后复原（设回 zh＋保存）：控件值 `zh`、覆盖组 4 组——现场回到采集前（profile patch `language: {agent: en, ui: zh}` 复核过）。
+取证后复原（设回 zh＋保存）：控件值 `zh`、覆盖组 4 组（页面读数回到与本节"初始"一致；profile 文件本身的复原由采集者在采后另行核验、不在本档）。
 
 ## 6. 交付 CSS 串失效令牌零命中（收窄到本包 style 元素）
 
 本包注入样式 19441 字符（178 条规则）：`--dsw-alias-state-warning-primary`×0、`--dsw-alias-label-error`×0、`--dsw-alias-bg-layer-4`×0（页面级命中来自宿主/其它包样式，不属本包交付串）。
 关键规则原文：`.dsafm_form{display:flex;flex-direction:column;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary)}`；`.dsafm_save{appearance:none;border:1px solid transparent;border-radius:8px;padding:5px 14px;font-family:inherit;font-size:13px;line-height:1.5;cursor:pointer;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-layer-3)}`；`.dsafm_helpbtn{display:inline-flex;align-items:center;gap:4px;justify-content:center;flex:none;min-width:24px;min-height:24px;padding:0 8px;border:0;border-radius:6px;background:none;color:var(--dsw-alias-label-secondary);cursor:pointer;font-family:inherit;font-size:12px;line-height:1.5}`；`.dsafm_input{box-sizing:border-box;flex:1;min-width:0;width:100%;height:34px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l4);border-radius:8px;background:var(--dsw-alias-bg-layer-3);font-family:inherit;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary)}`。
-数字字段承载规则（design §7.2.1）：`.dsafm_numhost > div{padding:0}` 与 `.dsafm_numhost > div > div:first-child{display:none}`；退役规则（旧分隔线选择器组与 `.dsafm_f_help`）零残留=`true`；字段间分隔线统一 `.dsafm_field + .dsafm_field` 在场=`.dsafm_field + .dsafm_field{border-top:.5px solid var(--dsw-alias-border-l2)}`。
+数字字段承载规则（design §10.2）：`.dsafm_numhost > div{padding:0}` 与 `.dsafm_numhost > div > div:first-child{display:none}`；退役规则（旧分隔线选择器组与 `.dsafm_f_help`）零残留=`true`；字段间分隔线统一 `.dsafm_field + .dsafm_field` 在场=`.dsafm_field + .dsafm_field{border-top:.5px solid var(--dsw-alias-border-l2)}`。
 
 ## 7. 控件清单（input/select/textarea，按文档序）
 
@@ -382,19 +382,19 @@ file:<本机临时打包路径>/dsh-approve-for-me-0.2.2-alpha.5+dsh.0.2.1-rc.tg
 
 dsafm_form / dsafm_field / dsafm_f_head / dsafm_labelgroup / dsafm_f_label / dsafm_helpbtn / dsafm_helpbtn_text / dsafm_badges / dsafm_reset / dsafm_ctl / dsafm_input / dsafm_model / dsafm_effort / dsafm_f_hint / dsafm_datause / dsafm_datause_title / dsafm_datause_body / dsafm_numhost / dsafm_f_sec / dsafm_sec_resolved / dsafm_sec_draft / dsafm_group / dsafm_group_head / dsafm_group_panel / dsafm_f_warn / dsafm_stack / dsafm_picker / dsafm_picker_text / dsafm_picker_meta / dsafm_chevron / dsafm_map / dsafm_map_head / dsafm_button / dsafm_map_add / dsafm_cmap_head / dsafm_warn / dsafm_footer / dsafm_save
 
-退役类零残留：无 dsafm_row、dsafm_label、dsafm_section、dsafm_divider、dsafm_actions、dsafm_help、dsafm_map_block、dsafm_f_help（数字字段进字段外壳后旧式说明行退役）。`dsafm_chevron` 在场属下拉 picker 箭头；`dsafm_helpbtn_text` 为说明按钮的可见文字 span；`dsafm_numhost` 为数字字段承载官方输入组件的外壳容器（design §7.2.1）。
+退役类零残留：无 dsafm_row、dsafm_label、dsafm_section、dsafm_divider、dsafm_actions、dsafm_help、dsafm_map_block、dsafm_f_help（数字字段进字段外壳后旧式说明行退役）。`dsafm_chevron` 在场属下拉 picker 箭头；`dsafm_helpbtn_text` 为说明按钮的可见文字 span；`dsafm_numhost` 为数字字段承载官方输入组件的外壳容器（design §10.2）。
 
 ## 9. 失败登录计数
 
-- 采集前 `BadPasswordAttempts=未读`，采集后 `=未读`（计数实参未提供，如实留档未读；无头 Edge 启动次数以 shots-manifest 记录表为准；窗口阈值 10/10min，纪律 ≤5 次/10min）。
+- 采集前 `BadPasswordAttempts=未读`，采集后 `=未读`（计数实参未提供，如实留档未读；本次取证经 token 文件连接，不走登录）。
 
 ## 10. 毫秒字段换算读数（.dsafm_f_sec，干净页＝无暂存）
 
 读数行 3 行（每个 ms 字段各一行——审查时限、人工等待时限、最长排队时间；字节/令牌字段不做换算）：
 
-- `approve-for-me-sec-reviewer-timeoutMs`：`生效：90 秒 · 草稿：90 秒`（生效＝`生效：90 秒`、草稿＝`草稿：90 秒`、draftInvalid=false）；行样式 fontSize=`12px`、color=`rgb(97, 102, 107)`、marginTop=`-6px`；后继节点 class=`dsafm_field`（design §7.2.1 新结构：秒数行的后继是展开说明区（展开时）或下一字段的 `.dsafm_field`；字段间分隔线统一 `.dsafm_field + .dsafm_field`）。
-- `approve-for-me-sec-human-timeoutMs`：`生效：300 秒 · 草稿：300 秒`（生效＝`生效：300 秒`、草稿＝`草稿：300 秒`、draftInvalid=false）；行样式 fontSize=`12px`、color=`rgb(97, 102, 107)`、marginTop=`-6px`；后继节点 class=`dsafm_field`（design §7.2.1 新结构：秒数行的后继是展开说明区（展开时）或下一字段的 `.dsafm_field`；字段间分隔线统一 `.dsafm_field + .dsafm_field`）。
-- `approve-for-me-sec-concurrency-queueTimeoutMs`：`生效：30 秒 · 草稿：30 秒`（生效＝`生效：30 秒`、草稿＝`草稿：30 秒`、draftInvalid=false）；行样式 fontSize=`12px`、color=`rgb(97, 102, 107)`、marginTop=`-6px`；后继节点 class=`dsafm_field`（design §7.2.1 新结构：秒数行的后继是展开说明区（展开时）或下一字段的 `.dsafm_field`；字段间分隔线统一 `.dsafm_field + .dsafm_field`）。
+- `approve-for-me-sec-reviewer-timeoutMs`：`生效：90 秒 · 草稿：90 秒`（生效＝`生效：90 秒`、草稿＝`草稿：90 秒`、draftInvalid=false）；行样式 fontSize=`12px`、color=`rgb(97, 102, 107)`、marginTop=`-6px`；后继节点 class=`dsafm_field`（采集口径：秒数行是字段外壳的末子节点，收起态取下一字段的 `.dsafm_field`；字段间分隔线统一 `.dsafm_field + .dsafm_field`；design §10.2）。
+- `approve-for-me-sec-human-timeoutMs`：`生效：300 秒 · 草稿：300 秒`（生效＝`生效：300 秒`、草稿＝`草稿：300 秒`、draftInvalid=false）；行样式 fontSize=`12px`、color=`rgb(97, 102, 107)`、marginTop=`-6px`；后继节点 class=`dsafm_field`（采集口径：秒数行是字段外壳的末子节点，收起态取下一字段的 `.dsafm_field`；字段间分隔线统一 `.dsafm_field + .dsafm_field`；design §10.2）。
+- `approve-for-me-sec-concurrency-queueTimeoutMs`：`生效：30 秒 · 草稿：30 秒`（生效＝`生效：30 秒`、草稿＝`草稿：30 秒`、draftInvalid=false）；行样式 fontSize=`12px`、color=`rgb(97, 102, 107)`、marginTop=`-6px`；后继节点 class=`dsafm_field`（采集口径：秒数行是字段外壳的末子节点，收起态取下一字段的 `.dsafm_field`；字段间分隔线统一 `.dsafm_field + .dsafm_field`；design §10.2）。
 
 生效值读数与控件值一致（本档 §7 控件表同 id 行）；初始草稿＝生效值文本。实时行为（键入即换算、占位、非法、保存重开、en 档单位）的验证不在本档范围，由开发期工件承载、不随仓发布。
 

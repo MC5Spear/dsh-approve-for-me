@@ -1,7 +1,7 @@
 /**
  * 回归测试：设置界面 DOM dump 留档（夹具 test/fixtures/settings-dom-dump.txt）。
  *
- * 条目判定以真实实例实测为准（requirements §6.1；实测口径 design §10.3）；
+ * 条目判定以真实实例实测为准（requirements §6.1；实测口径 design §10.2 设置页）；
  * 可用性判据是本包详情页的页面 DOM 与计算样式（注入表命中不算）。
  * 本测试把采集的 dump 变成常驻断言：结构判据（requirements §6.1）的回归（重置按钮回潮、覆盖组丢失、
  * 保存按钮启用状态失守、卡片外壳回潮、帮助折叠回潮、失效令牌混入）与毫秒换算读数
@@ -124,7 +124,7 @@ test('逐项等价：表单字段集与 config schema 的 UI 字段集一致（3
   assert.deepEqual(missing, [], '设置表单丢字段（对照 lib/config.js 的 UI 字段集）');
   assert.ok(hasLine('保存'), '唯一保存按钮缺失');
   // followParent 字段不出现在页面文本：零命中是字段集一致的一部分。
-  assert.equal(pageText.includes('无可用审查模型时使用执行助手的模型'), false, 'followParent 字段标签应零命中（design §7.2 35 字段）');
+  assert.equal(pageText.includes('无可用审查模型时使用执行助手的模型'), false, 'followParent 字段标签应零命中（design §10.2，35 字段）');
   // 已退役控件不得回潮（design §9.3）：纳入审批的工具与文本拒绝规则已随 D10 退役。
   assert.equal(hasLine('纳入审批的工具'), false, 'tools 控件已退役，不得回潮');
   assert.equal(hasLine('直接拒绝的文本规则'), false, 'denyPatterns 控件已退役，不得回潮');
@@ -136,7 +136,7 @@ test('逐项等价：表单字段集与 config schema 的 UI 字段集一致（3
   }
   // 映射表列头（五列结构化规则表）：DUMP-A 展开全部组后在 §1 文本在场。
   assert.equal(hasLine('作用范围'), true, '映射表头应含作用范围列（五列结构化规则表）');
-  assert.match(dump, /字段壳 `dsafm_field`＝35（七类字段统一外壳，数字字段外套 `\.dsafm_numhost` 承载官方输入组件，design §7\.2\.1）/u, '字段壳应 35 个（七类统一外壳：首屏三项＋七组）');
+  assert.match(dump, /字段壳 `dsafm_field`＝35（全部字段共用一种外壳，数字字段外套 `\.dsafm_numhost` 承载官方输入组件；design §10\.2）/u, '字段壳应 35 个（一种外壳：首屏三项＋七组）');
   // 退役字段标签零回潮：这些曾是 55 字段清单的成员，现已进 RETIRED_FIELDS。
   for (const retired of ['会话上下文总字节预算', '允许审查使用会话历史工具', '允许沿用跨轮次任务授权', '按工作区的额外取证目录', '只读工具单次调用时限', '审查工具轮次上限', '取证工具调用上限', '发送给模型的文本语言', '自动审查等待上限（毫秒）']) {
     assert.equal(hasLine(retired), false, `退役字段标签不得回潮：${retired}`);
@@ -178,10 +178,10 @@ test('配置区容器无自绘卡片外壳（计算样式）', () => {
   assert.match(dump, /background=`rgba\(0, 0, 0, 0\)`/u, '不应有成片底色');
 });
 
-test('说明入口（§7.2.1）：35 个按钮带可见文字，aria 成对，展开文本承载 mode 帮助定稿', () => {
+test('说明入口（§10.2）：35 个按钮带可见文字，aria 成对，展开文本承载 mode 帮助定稿', () => {
   assert.match(dump, /说明按钮 35 个（全部位于字段外壳标签行的 `\.dsafm_labelgroup` 内，标签旁）/u, '说明按钮应 35 个（全部经字段外壳标签行；每个字段一个）');
   assert.match(dump, /按钮带可见文字「说明／收起说明」（`\.dsafm_helpbtn_text`）/u, '说明按钮应带可见文字');
-  assert.match(dump, /`aria-label`＝「字段名：说明」、Enter\/Space 键盘可达/u, '无障碍名格式与键盘可达应在档');
+  assert.match(dump, /`aria-label`＝「字段名：说明」、原生 button（Enter\/Space 可触发）/u, '无障碍名格式与键盘可触发性应在档');
   assert.match(dump, /点击 mode 字段后：aria-expanded=`true`、展开区在场=`true`、同屏展开区数量=1/u, '点击后应展开且仅展开一个');
   // 展开文本：首段逐字等于 requirements §6.4.1 第 443 行的定稿（与 client.test「mode 帮助按 §6.4.1
   // 定稿落库」同锚）。定稿把旧总开关长句（开态两义务＋关态四事实）缩短为三句，旧事实登记已随定稿删除——
@@ -231,9 +231,9 @@ test('交付 CSS 串失效令牌零命中（收窄到本包 style 元素）；�
   assert.equal(Number(claimed[2]), cssRules.length, `fixture 规则数应与实算一致（实算 ${cssRules.length}）`);
   assert.match(dump, /\.dsafm_form\{display:flex;flex-direction:column;/u, '外壳规则应无边框/圆角/底色');
   assert.match(dump, /\.dsafm_save\{[^}]*border-radius:8px;padding:5px 14px;/u, '保存按钮应取官方规格');
-  assert.match(dump, /\.dsafm_helpbtn\{[^}]*min-width:24px;min-height:24px;/u, '说明按钮应为 24×24 最小命中区（文字按钮，design §7.2.1）');
+  assert.match(dump, /\.dsafm_helpbtn\{[^}]*min-width:24px;min-height:24px;/u, '说明按钮应为 24×24 最小命中区（文字按钮，design §10.2）');
   assert.match(dump, /\.dsafm_input\{[^}]*height:34px;padding:0 12px;border:\.5px solid var\(--dsw-alias-border-l4\);border-radius:8px;/u, '输入应取官方规格');
-  // 数字字段承载规则（design §7.2.1）：两条 numhost 规则原文在档，且在实算注入串中原样在场（档案↔源码双向对账）；
+  // 数字字段承载规则（design §10.2）：两条 numhost 规则原文在档，且在实算注入串中原样在场（档案↔源码双向对账）；
   // 旧分隔线选择器组与 .dsafm_f_help 规则在档与实算串双零命中；字段间分隔线统一 .dsafm_field + .dsafm_field 在场。
   assert.match(dump, /\.dsafm_numhost > div\{padding:0\}/u, 'numhost 承载规则一（归零官方根内边距）应在档');
   assert.match(dump, /\.dsafm_numhost > div > div:first-child\{display:none\}/u, 'numhost 承载规则二（收起官方空标签行）应在档');
@@ -379,11 +379,11 @@ test('毫秒字段换算读数常驻（生效值＝控件值、样式与分隔�
     assert.ok(dump.includes(row), `换算读数行缺失或漂移：${row}`);
   }
   assert.equal(dump.includes('approve-for-me-sec-reviewer-toolTimeoutMs'), false, '已退役的 reviewer.toolTimeoutMs 不得再有读数行');
-  // 行样式与官方 .hint 同规格：12px／二级色（浅色对比度 5.8，取值与依据见 design §7.2.1）；负 margin 抵 numhost 与读数行之间的外壳 gap（贴住官方校验文案行）。
-  // 现行结构（design §7.2.1）：外壳 gap＝6px，负边距定值按真页实测同步（-6px）。
+  // 行样式与官方 .hint 同规格：12px／二级色；负 margin 抵 numhost 与读数行之间的外壳 gap（贴住官方校验文案行）。
+  // 现行结构（design §10.2）：外壳 gap＝6px，负边距定值按真页实测同步（-6px）。
   assert.match(dump, /fontSize=`12px`、color=`rgb\(97, 102, 107\)`、marginTop=`-6px`/u, '读数行应为 12px 二级色＋-6px 负边距（贴住官方校验文案行）');
-  // 现行结构（design §7.2.1）：数字字段进字段外壳后，收起态秒数行是字段外壳最后一个子节点（壳内无后继），
-  // 采集口径按 design 语义解析「下一个有意义元素」＝下一字段的 `.dsafm_field`；字段间分隔线统一
+  // 现行结构（design §10.2）：数字字段进字段外壳后，收起态秒数行是字段外壳最后一个子节点（壳内无后继），
+  // 采集口径解析「下一个有意义元素」＝下一字段的 `.dsafm_field`；字段间分隔线统一
   // .dsafm_field + .dsafm_field（规则原文在档见 §6，client.test 静态断言同锚）。本档按现行夹具
   // 实际承载的样式值逐字段精确断言。
   // 三条各锚定一个 ms 字段：行样式（12px／二级色／-6px 负边距）与「解析后继＝下一字段外壳」事实全套锁定，防整行漂移。

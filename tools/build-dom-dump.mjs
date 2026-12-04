@@ -61,21 +61,21 @@ function main() {
 	lines.push('## 2. 配置区容器计算样式（无自绘卡片外壳）', '');
 	lines.push(`\`.dsafm_form\` getComputedStyle：borderStyle=\`${dumpA.value.shell.borderStyle}\`、borderWidth=\`${dumpA.value.shell.borderWidth}\`、borderRadius=\`${dumpA.value.shell.borderRadius}\`、background=\`${dumpA.value.shell.background}\`（判据＝none/0 且 radius<12px）。`, '');
 	lines.push('## 3. 覆盖组与字段结构', '');
-	lines.push(`自绘覆盖组（\`.dsafm_badges\`＝Tag「已单独设置」＋文本按钮「恢复默认」）恰好 ${dumpA.value.overrideTags.length} 组：${dumpA.value.overrideTags.join('｜')}（组名按页面顺序如实列出，与 profile patch 用户层键一一对应；design §7.2.1）。`);
-	lines.push(`字段壳 \`dsafm_field\`＝${dumpA.value.fields}（七类字段统一外壳，数字字段外套 \`.dsafm_numhost\` 承载官方输入组件，design §7.2.1）。`, '');
-	lines.push('## 4. 说明入口点击展开（aria 成对；design §7.2.1）', '');
-	lines.push(`说明按钮 ${dumpA.value.helpButtons.length} 个（全部位于字段外壳标签行的 \`.dsafm_labelgroup\` 内，标签旁），按钮带可见文字「说明／收起说明」（\`.dsafm_helpbtn_text\`）、图标 \`IconInfoOutlineRegular\` size=12、\`aria-label\`＝「字段名：说明」、Enter/Space 键盘可达；全部带 aria-controls，初始 aria-expanded=false；点击 mode 字段后：aria-expanded=\`${dumpHelp.expanded}\`、展开区在场=\`${dumpHelp.regionPresent}\`、同屏展开区数量=${dumpHelp.openRegions}、展开文本首段＝「${dumpHelp.regionText}」；开合不触碰草稿/保存计划（纯展示状态）。`, '');
+	lines.push(`自绘覆盖组（\`.dsafm_badges\`＝Tag「已单独设置」＋文本按钮「恢复默认」）恰好 ${dumpA.value.overrideTags.length} 组：${dumpA.value.overrideTags.join('｜')}（组名按页面顺序如实列出，与 profile patch 用户层键一一对应；design §10.2）。`);
+	lines.push(`字段壳 \`dsafm_field\`＝${dumpA.value.fields}（全部字段共用一种外壳，数字字段外套 \`.dsafm_numhost\` 承载官方输入组件；design §10.2）。`, '');
+	lines.push('## 4. 说明入口点击展开（aria 成对；design §10.2）', '');
+	lines.push(`说明按钮 ${dumpA.value.helpButtons.length} 个（全部位于字段外壳标签行的 \`.dsafm_labelgroup\` 内，标签旁），按钮带可见文字「说明／收起说明」（\`.dsafm_helpbtn_text\`）、图标 \`IconInfoOutlineRegular\` size=12、\`aria-label\`＝「字段名：说明」、原生 button（Enter/Space 可触发）；全部带 aria-controls，初始 aria-expanded=false；点击 mode 字段后：aria-expanded=\`${dumpHelp.expanded}\`、展开区在场=\`${dumpHelp.regionPresent}\`、同屏展开区数量=${dumpHelp.openRegions}、展开文本首段＝「${dumpHelp.regionText}」；开合不触碰草稿/保存计划（纯展示状态）。`, '');
 	lines.push('## 5. 暂存语义：保存按钮三态与「只有保存才写」', '');
 	lines.push(`初始（无改动）：保存 disabled=\`${dumpA.value.save.disabled}\`。`);
 	lines.push(`点 language.ui「恢复默认」（只暂存）：控件值 \`${dumpStaged.value}\`、保存 disabled=\`${dumpStaged.saveDisabled}\`、该字段胶囊仍在（覆盖组仍 ${dumpStaged.overrideTags.length} 组——用户层键未移除，保存 unset 落库后才消失）。`);
 	lines.push(`重开页面（不保存）：控件值回到 \`${dumpReopened.value}\`、覆盖组仍 ${dumpReopened.overrideTags.length} 组、保存 disabled=\`${dumpReopened.saveDisabled}\`——暂存丢弃、写库没发生（胶囊全程未离开）。`);
 	lines.push(`再暂存＋点保存：控件值 \`${dumpSaved.value}\`、覆盖组 ${dumpSaved.overrideTags.length} 组、保存 disabled=\`${dumpSaved.saveDisabled}\`——unset 落库、该字段覆盖消失（胶囊此时才撤下）。`);
-	lines.push(`取证后复原（设回 zh＋保存）：控件值 \`${dumpRestored.value}\`、覆盖组 ${dumpRestored.overrideTags.length} 组——现场回到采集前（profile patch \`language: {agent: en, ui: zh}\` 复核过）。`, '');
+	lines.push(`取证后复原（设回 zh＋保存）：控件值 \`${dumpRestored.value}\`、覆盖组 ${dumpRestored.overrideTags.length} 组（页面读数回到与本节"初始"一致；profile 文件本身的复原由采集者在采后另行核验、不在本档）。`, '');
 	lines.push('## 6. 交付 CSS 串失效令牌零命中（收窄到本包 style 元素）', '');
 	const numhostNote =
 		cssScope.numhostPaddingRule === undefined
 			? ''
-			: `数字字段承载规则（design §7.2.1）：\`${cssScope.numhostPaddingRule}\` 与 \`${cssScope.numhostHeadRule ?? '（未捕获）'}\`；退役规则（旧分隔线选择器组与 \`.dsafm_f_help\`）零残留=\`${cssScope.retiredRulesClean}\`；字段间分隔线统一 \`.dsafm_field + .dsafm_field\` 在场=\`${cssScope.fieldDividerRule}\`。`;
+			: `数字字段承载规则（design §10.2）：\`${cssScope.numhostPaddingRule}\` 与 \`${cssScope.numhostHeadRule ?? '（未捕获）'}\`；退役规则（旧分隔线选择器组与 \`.dsafm_f_help\`）零残留=\`${cssScope.retiredRulesClean}\`；字段间分隔线统一 \`.dsafm_field + .dsafm_field\` 在场=\`${cssScope.fieldDividerRule}\`。`;
 	lines.push(`本包注入样式 ${cssScope.cssLength} 字符${cssScope.ruleCount ? `（${cssScope.ruleCount} 条规则）` : ''}：${cssScope.banned.map((b) => `\`${b.token}\`×${b.hits}`).join('、')}（页面级命中来自宿主/其它包样式，不属本包交付串）。`);
 	lines.push(`关键规则原文：\`${cssScope.formRule}\`；\`${cssScope.saveRule}\`；\`${cssScope.helpBtnRule}\`；\`${cssScope.inputRule}\`。${numhostNote === '' ? '' : `\n${numhostNote}`}`, '');
 	lines.push('## 7. 控件清单（input/select/textarea，按文档序）', '', '| # | tag | type | id | value |', '|---|-----|------|----|-------|');
@@ -86,14 +86,14 @@ function main() {
 	});
 	lines.push('', '接管预设为多选 picker（button + aria-expanded），不计入本表。', '');
 	lines.push('## 8. dsafm 类清单（容器内去重；退役类零残留）', '', [`dsafm_form`, ...dsafmClasses.filter((name) => name !== 'dsafm_form')].join(' / '), '');
-	lines.push('退役类零残留：无 dsafm_row、dsafm_label、dsafm_section、dsafm_divider、dsafm_actions、dsafm_help、dsafm_map_block、dsafm_f_help（数字字段进字段外壳后旧式说明行退役）。`dsafm_chevron` 在场属下拉 picker 箭头；`dsafm_helpbtn_text` 为说明按钮的可见文字 span；`dsafm_numhost` 为数字字段承载官方输入组件的外壳容器（design §7.2.1）。', '');
+	lines.push('退役类零残留：无 dsafm_row、dsafm_label、dsafm_section、dsafm_divider、dsafm_actions、dsafm_help、dsafm_map_block、dsafm_f_help（数字字段进字段外壳后旧式说明行退役）。`dsafm_chevron` 在场属下拉 picker 箭头；`dsafm_helpbtn_text` 为说明按钮的可见文字 span；`dsafm_numhost` 为数字字段承载官方输入组件的外壳容器（design §10.2）。', '');
 	lines.push('## 9. 失败登录计数', '');
 	const badBefore = arg('--badlogin-before');
 	const badAfter = arg('--badlogin-after');
 	const badLoginNote = badBefore === undefined || badAfter === undefined
 		? '计数实参未提供，如实留档未读'
 		: '两次计数按采集实参留档';
-	lines.push(`- 采集前 \`BadPasswordAttempts=${badBefore ?? '未读'}\`，采集后 \`=${badAfter ?? '未读'}\`（${badLoginNote}；无头 Edge 启动次数以 shots-manifest 记录表为准；窗口阈值 10/10min，纪律 ≤5 次/10min）。`, '');
+	lines.push(`- 采集前 \`BadPasswordAttempts=${badBefore ?? '未读'}\`，采集后 \`=${badAfter ?? '未读'}\`（${badLoginNote}；本次取证经 token 文件连接，不走登录）。`, '');
 	lines.push('## 10. 毫秒字段换算读数（.dsafm_f_sec，干净页＝无暂存）', '');
 	if (!Array.isArray(seconds) || seconds.length === 0) {
 		lines.push('（采集失败：seconds 段缺失——DUMP-A 未捕获换算读数行）', '');
@@ -108,7 +108,7 @@ function main() {
 		const names = seconds.map((s) => secFieldNames[String(s.id).replace(/^approve-for-me-sec-/, '')] ?? String(s.id));
 		lines.push(`读数行 ${seconds.length} 行（每个 ms 字段各一行——${names.join('、')}；字节/令牌字段不做换算）：`, '');
 		for (const s of seconds) {
-			lines.push(`- \`${s.id}\`：\`${s.text}\`（生效＝\`${s.resolvedText}\`、草稿＝\`${s.draftText}\`、draftInvalid=${String(s.draftInvalid)}）；行样式 fontSize=\`${s.fontSize}\`、color=\`${s.color}\`、marginTop=\`${s.marginTop}\`；后继节点 class=\`${s.nextSiblingClass}\`（design §7.2.1 新结构：秒数行的后继是展开说明区（展开时）或下一字段的 \`.dsafm_field\`；字段间分隔线统一 \`.dsafm_field + .dsafm_field\`）。`);
+			lines.push(`- \`${s.id}\`：\`${s.text}\`（生效＝\`${s.resolvedText}\`、草稿＝\`${s.draftText}\`、draftInvalid=${String(s.draftInvalid)}）；行样式 fontSize=\`${s.fontSize}\`、color=\`${s.color}\`、marginTop=\`${s.marginTop}\`；后继节点 class=\`${s.nextSiblingClass}\`（采集口径：秒数行是字段外壳的末子节点，收起态取下一字段的 \`.dsafm_field\`；字段间分隔线统一 \`.dsafm_field + .dsafm_field\`；design §10.2）。`);
 		}
 		lines.push('', '生效值读数与控件值一致（本档 §7 控件表同 id 行）；初始草稿＝生效值文本。实时行为（键入即换算、占位、非法、保存重开、en 档单位）的验证不在本档范围，由开发期工件承载、不随仓发布。', '');
 	}
