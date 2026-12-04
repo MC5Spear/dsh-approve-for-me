@@ -12344,6 +12344,53 @@ test('设置页恰七个折叠组，顺序与 requirements §6.1/design §9.1 �
   }
 });
 
+test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字段与分组身份（焦点错位缺陷的回归锁）', async () => {
+  // 背景：.dsafm_form 的子节点里，组外提示（outsideNotices）只在首组收起时渲染。展开首组后它消失，
+  // 其后兄弟整体前移一位——React 对无 key 的兄弟按位置复用 DOM 节点，被点的标题节点内容被换写成
+  // 下一组标题，document.activeElement 跟着错位；收起后焦点掉到 body（真页探针实证，修前/修后对照
+  // 见开发事实"设置页夹具重采与分组焦点缺陷"）。
+  // 本替身不做 React 协调，证明不了真浏览器的焦点行为；但能锁住修复的结构前提——.dsafm_form 的直接
+  // 子节点中，凡排在数量可变兄弟（组外提示）之后的都必须带稳定 key，且 key 在同一次渲染内唯一。
+  // 去掉 client.js 里 fieldShell 或 section 的 key，本用例即红（变异验证过）。
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx();
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const tree = await expandCard(card.component, { t: (key) => key, scope: env.scope, ...card.options.inject() });
+  const form = findAllByClass(tree, 'dsafm_form')[0];
+  assert.ok(form, '设置表单应在场');
+  // 组外提示（dsafm_out_*）是数量可变的兄弟；首屏字段、资料使用提醒、七个分组、页脚都排在它之后。
+  // 默认态（首组收起、无风险）组外提示本身可能为 0——本用例核的是"其后的兄弟都有 key"，与提示数无关。
+  // 逐个核：字段外壳（dsafm_field）与分组（dsafm_group）必须带 key，且 key 与其 id/面板 id 一致。
+  const fields = findAllByClass(tree, 'dsafm_field');
+  const groups = findAllByClass(tree, 'dsafm_group');
+  assert.equal(fields.length, 35, '字段外壳应 35 个');
+  assert.equal(groups.length, 7, '分组应 7 个');
+  for (const field of fields) {
+    const id = String(field.props.id ?? '');
+    assert.match(id, /^approve-for-me-field-(.+)$/u, `字段外壳应带 id（实得 ${JSON.stringify(id)}）`);
+    assert.equal(field.props.key, `field:${RegExp.$1}`, `字段外壳 key 应为 field:<路径>（与 id 同源；实得 ${JSON.stringify(field.props.key)}）`);
+  }
+  for (const group of groups) {
+    const panelId = String(group.props.children[0]?.props?.['aria-controls'] ?? group.props.children[1]?.props?.id ?? '');
+    assert.match(panelId, /^dsafm-group-(.+)$/u, `分组应带 aria-controls/id（实得 ${JSON.stringify(panelId)}）`);
+    assert.equal(group.props.key, `group:${RegExp.$1}`, `分组 key 应为 group:<组 id>（实得 ${JSON.stringify(group.props.key)}）`);
+  }
+  // 唯一性：同一次渲染内 key 不得重复（重复 key 在 React 里按位置退化，等于没加）。
+  const keys = [...fields, ...groups].map((node) => node.props.key);
+  assert.equal(new Set(keys).size, keys.length, '字段与分组的 key 不得重复');
+  // 表单直接子节点里的字段与分组：key 必须真的挂在传给 React 的 props 上（而不是只存在于嵌套层）。
+  const directChildren = form.props.children.flat(Infinity);
+  const directFields = directChildren.filter((child) => child?.props?.className === 'dsafm_field');
+  const directGroups = directChildren.filter((child) => child?.props?.className === 'dsafm_group');
+  assert.equal(directGroups.length, 7, '七个分组是表单的直接子节点');
+  assert.equal(directFields.length, 3, '首屏三个字段是表单的直接子节点');
+  for (const node of [...directFields, ...directGroups]) {
+    assert.equal(typeof node.props.key, 'string', `表单直接子节点 ${node.props.className} 必须带字符串 key（实得 ${JSON.stringify(node.props.key)}）`);
+  }
+});
+
 /**
  * requirements §6.4.3「确有不兼容变化时的升级标题、提示、退出选择」行的原句：直接读需求文件按 `<br>` 拆句，
  * 不在测试里转抄——需求改稿时这里先红。顺序：标题、提示句、「稍后决定」。
