@@ -14,7 +14,7 @@ dsh-approve-for-me 是 DeepSeek Harness（DSH）的自动审批插件。执行�
 | DSH 兼容线 | `0.2.1-rc` 声明准入 `0.2.1-rc.1` 至 `0.2.1-rc.5`；声明不代表五个版本均通过实际使用验收 |
 | Node.js | 插件声明 `>=20`，还须满足目标 DSH 的运行要求 |
 
-**本候选暂不公开，不要更新日常环境。** Windows 文件调查仍可能访问不在预期内的网络位置；长期任务、跨版本升级和全部目标宿主尚未通过验收。详见[当前问题](<docs/issues.md>)。日常工作请用未纳入插件接管的标准预设；无法确认时，关闭自动接管或通过 DSH 停用插件。
+**本版仅供 alpha 隔离试用，不要更新日常环境。** Windows 文件调查可能访问预期外的共享盘，本版没有共享盘读取开关。长期任务、跨版本升级和全部目标宿主尚未通过验收，详见[当前问题](<docs/issues.md>)。日常工作请用未纳入插件接管的标准预设；无法确认时，关闭自动接管或通过 DSH 停用插件。
 
 本版取消工具名单和自定义文本拒绝规则。接管范围内的升权不再按工具名筛选；原来被自定义文本规则拦下的操作现在可能由模型允许。H1—H3 专项危险拦截仍有效。升级发现这两项有非空旧值时，须分别确认；接受之前由 DSH 审批。
 
@@ -28,7 +28,7 @@ dsh-approve-for-me 是 DeepSeek Harness（DSH）的自动审批插件。执行�
 
 ## 安装
 
-[GitHub alpha 分支](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>) 仍提供已公开的 `alpha.5`，下列分支安装命令不会取得本地 `alpha.6` 候选。请按[已公开版本的说明](<https://github.com/MC5Spear/dsh-approve-for-me/blob/874735ba0cfd818b460f878fc721b254c0ddefe1/README.md>)操作并记录实际安装的提交或包校验信息。
+下列命令从 [GitHub alpha 分支](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>) 安装。分支会继续更新；安装后核对显示的版本，并记录实际提交或包校验信息。
 
 安装或更新前：
 

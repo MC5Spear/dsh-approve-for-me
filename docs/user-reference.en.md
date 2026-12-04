@@ -2,7 +2,7 @@
 
 [中文](<user-reference.md>) · [English home](<../README.en.md>)
 
-This reference describes `0.2.2-alpha.6+dsh.0.2.1-rc`. **Publication of this candidate is paused. Do not use it for everyday automatic approval.** Record the full revision or archive checksum for installation, reproduction, and rollback. Before enabling the plugin, read the [usage limits](<#known-issues>) and [current issues (Chinese)](<issues.md>). See the [changelog](<../CHANGELOG.en.md>) for version changes.
+This reference describes `0.2.2-alpha.6+dsh.0.2.1-rc`. **This alpha is for isolated testing only. Do not use it for everyday automatic approval.** Record the full revision or archive checksum for installation, reproduction, and rollback. Before enabling the plugin, read the [usage limits](<#known-issues>) and [current issues (Chinese)](<issues.md>). See the [changelog](<../CHANGELOG.en.md>) for version changes.
 
 | Task | Entry |
 | --- | --- |
@@ -22,7 +22,7 @@ The plugin handles sandbox-escalation requests only within its coverage and only
 
 **What information is used for review.** Commands, relevant conversations, and file contents needed for the decision are sent to the actual selected review model service. The plugin no longer redacts this material before sending it or asks for per-request permission to send raw text. It may include private information, passwords, or keys. Related paths outside the workspace may be read when the host permits it. Choose a provider suitable for that data and control host read permissions before enabling review. `fallback=ask` follows automatic review and cannot prevent a transfer that has already happened.
 
-When startup arguments matter, the plugin checks a single process against DSH’s running task terminals and compares its start time. A process change between queries can still cause unrelated arguments to be read. The plugin discards them if it detects the change. No such read or disclosure was observed. When ownership cannot be confirmed, the reviewer can use other evidence. On Windows, some local-looking paths can still make a file investigation reach a network location. No actual network access or disclosure was confirmed in acceptance. Test only with synthetic data in an environment that restricts file, process, and network access. A new session, working directory, or `DSH_HOME` is not enough. For everyday work, use a standard preset outside the plugin’s coverage. If you cannot verify that scope, set `mode=off` or [disable the plugin](<#uninstall>). See [current issues (Chinese)](<issues.md>).
+When startup arguments matter, the plugin checks a single process against DSH’s running task terminals and compares its start time. A process change between queries can still cause unrelated arguments to be read. The plugin discards them if it detects the change. No such read or disclosure was observed. When ownership cannot be confirmed, the reviewer can use other evidence. On Windows, the plugin rejects some network-share paths, but file investigation and automatic project-instruction lookup may still reach unintended shares through paths that look local. Relevant material they read may be sent to the selected review model. This version has no setting to control those reads. Source review confirmed the gap; actual access or disclosure was not tested on a real share. Test only with synthetic data in an environment that restricts file, process, and network access. A new session, working directory, or `DSH_HOME` is not enough. For everyday work, use a standard preset outside the plugin’s coverage. If you cannot verify that scope, set `mode=off` or [disable the plugin](<#uninstall>). See [current issues (Chinese)](<issues.md>).
 
 ### New messages and cancellation
 
@@ -49,7 +49,7 @@ Initial material is limited to what had entered the task context when DSH receiv
 
 ### 1.2 Install from GitHub
 
-The [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>) still provides the published `alpha.5`, not this local `alpha.6` candidate. The commands below install the branch’s current public commit. For the public build, use [its own reference](<https://github.com/MC5Spear/dsh-approve-for-me/blob/874735ba0cfd818b460f878fc721b254c0ddefe1/docs/user-reference.en.md>). Record the installed revision or archive checksum. This candidate has no tag or Release attachment.
+The commands below install the current build from the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>). Check the installed version and record the revision or archive checksum. This version is not distributed through a formal tag or Release attachment.
 
 **Restarting interrupts tasks.** Before updating, save `mode=off`, switch the default and active sessions to standard permission presets, wait for tasks to finish or stop safely, and back up configuration and needed records. Restart a service from a management terminal outside its process tree.
 

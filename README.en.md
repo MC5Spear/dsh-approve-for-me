@@ -14,7 +14,7 @@ The host sandbox remains in place. Each approval covers one operation only. This
 | DSH compatibility | The `0.2.1-rc` line declares `0.2.1-rc.1` through `0.2.1-rc.5`; this does not mean workflows have been verified on all five versions |
 | Node.js | Requires `>=20` and must also meet the target DSH runtime requirements |
 
-**This candidate is not being published. Do not upgrade an everyday installation.** Windows file investigation can still reach unintended network locations. Long-running tasks, upgrades, and the full set of target hosts have not passed acceptance. See [current issues (Chinese)](<docs/issues.md>). For everyday work, use a standard preset outside the plugin’s approval scope. If you cannot verify that scope, turn off automatic approval or disable the plugin through DSH.
+**This alpha is for isolated testing only. Do not upgrade an everyday installation.** Windows file investigation can reach unintended network shares, and this version has no setting to control access to them. Long-running tasks, upgrades, and the full set of target hosts have not passed acceptance. See [current issues (Chinese)](<docs/issues.md>). For everyday work, use a standard preset outside the plugin’s approval scope. If you cannot verify that scope, turn off automatic approval or disable the plugin through DSH.
 
 This release removes tool-name filtering and custom text denial rules. All tools that request an escalation within the plugin’s coverage are eligible for review. An action once blocked by a custom text rule may now be allowed by the model. The mandatory H1–H3 checks remain active. If either retired setting has a nonempty value, review and accept each affected choice; DSH handles approvals until acceptance.
 
@@ -28,7 +28,7 @@ Audit, notices, and records remain separate outputs with their own sensitive-con
 
 ## Installation
 
-The [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>) still provides the published `alpha.5`; the branch commands below do not install this local `alpha.6` candidate. Follow the [published version’s instructions](<https://github.com/MC5Spear/dsh-approve-for-me/blob/874735ba0cfd818b460f878fc721b254c0ddefe1/README.en.md>) and record the installed revision or archive checksum.
+The commands below install from the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>). The branch can change; check the displayed version and record the installed revision or archive checksum.
 
 Before installing or updating:
 
