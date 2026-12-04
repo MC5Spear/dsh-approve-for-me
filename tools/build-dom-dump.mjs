@@ -61,7 +61,7 @@ function main() {
 	lines.push('## 2. 配置区容器计算样式（无自绘卡片外壳）', '');
 	lines.push(`\`.dsafm_form\` getComputedStyle：borderStyle=\`${dumpA.value.shell.borderStyle}\`、borderWidth=\`${dumpA.value.shell.borderWidth}\`、borderRadius=\`${dumpA.value.shell.borderRadius}\`、background=\`${dumpA.value.shell.background}\`（判据＝none/0 且 radius<12px）。`, '');
 	lines.push('## 3. 覆盖组与字段结构', '');
-	lines.push(`自绘覆盖组（\`.dsafm_badges\`＝Tag「已单独设置」＋文本按钮「恢复默认」）恰好 ${dumpA.value.overrideTags.length} 组：${dumpA.value.overrideTags.join('｜')}（默认审查模型、插件界面语言、发送给模型的文本语言、自动审查等待上限——与 profile patch 用户层键一一对应；数字字段第四组由字段外壳自绘，design §7.2.1）。`);
+	lines.push(`自绘覆盖组（\`.dsafm_badges\`＝Tag「已单独设置」＋文本按钮「恢复默认」）恰好 ${dumpA.value.overrideTags.length} 组：${dumpA.value.overrideTags.join('｜')}（组名按页面顺序如实列出，与 profile patch 用户层键一一对应；design §7.2.1）。`);
 	lines.push(`字段壳 \`dsafm_field\`＝${dumpA.value.fields}（七类字段统一外壳，数字字段外套 \`.dsafm_numhost\` 承载官方输入组件，design §7.2.1）。`, '');
 	lines.push('## 4. 说明入口点击展开（aria 成对；design §7.2.1）', '');
 	lines.push(`说明按钮 ${dumpA.value.helpButtons.length} 个（全部位于字段外壳标签行的 \`.dsafm_labelgroup\` 内，标签旁），按钮带可见文字「说明／收起说明」（\`.dsafm_helpbtn_text\`）、图标 \`IconInfoOutlineRegular\` size=12、\`aria-label\`＝「字段名：说明」、Enter/Space 键盘可达；全部带 aria-controls，初始 aria-expanded=false；点击 mode 字段后：aria-expanded=\`${dumpHelp.expanded}\`、展开区在场=\`${dumpHelp.regionPresent}\`、同屏展开区数量=${dumpHelp.openRegions}、展开文本首段＝「${dumpHelp.regionText}」；开合不触碰草稿/保存计划（纯展示状态）。`, '');
@@ -99,12 +99,11 @@ function main() {
 		lines.push('（采集失败：seconds 段缺失——DUMP-A 未捕获换算读数行）', '');
 	} else {
 		// 字段名从秒数行 id（approve-for-me-sec-<尾段>）按表回填，表外 id 原样上档——
-		// 新增 ms 字段不须改本模板，枚举与行数恒同源。
+		// 新增 ms 字段不须改本模板，枚举与行数恒同源。已退役字段（reviewer.toolTimeoutMs）不列。
 		const secFieldNames = {
-			'reviewer-timeoutMs': '自动审查等待',
-			'reviewer-toolTimeoutMs': '只读工具单次调用时限',
-			'human-timeoutMs': '人工作答等待',
-			'concurrency-queueTimeoutMs': '排队等待上限',
+			'reviewer-timeoutMs': '审查时限',
+			'human-timeoutMs': '人工等待时限',
+			'concurrency-queueTimeoutMs': '最长排队时间',
 		};
 		const names = seconds.map((s) => secFieldNames[String(s.id).replace(/^approve-for-me-sec-/, '')] ?? String(s.id));
 		lines.push(`读数行 ${seconds.length} 行（每个 ms 字段各一行——${names.join('、')}；字节/令牌字段不做换算）：`, '');

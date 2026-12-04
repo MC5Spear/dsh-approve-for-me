@@ -7079,6 +7079,10 @@ window.__ModuleLoader__.load({
 				const describedby = [hint === null ? "" : hintId, open ? helpId : ""].filter(Boolean).join(" ");
 			const [helpButton, helpRegion] = helpToggleOf({ label, helpId, open, setOpen, helpText });
 				return jsxRuntime.jsxs("div", {
+					// 稳定 key（React 协调按 key 对位）：.dsafm_form 的兄弟里组外提示（outsideNotices）随首组
+					// 开合增减，无 key 时其后的字段与分组整体按位置前移一位，React 复用 DOM 节点——展开首组后
+					// 焦点所在的标题节点会被换写成下一组标题（再按 Enter 展开错组）、收起后焦点掉到 body（真页探针实证）。
+					key: `field:${suffix}`,
 					className: "dsafm_field",
 					id: `${NS}-field-${suffix}`,
 					// 组外定位（design B「校验、故障与风险」）：外壳可编程聚焦；-1 不入 Tab 顺序，
@@ -8579,6 +8583,8 @@ window.__ModuleLoader__.load({
 						const panelId = `dsafm-group-${group.id}`;
 						const specialOf = { presets: presetsRow, map: mapRow, concurrencyModels: concurrencyModelsRow };
 						return jsxRuntime.jsxs("section", {
+							// 稳定 key：组外提示增减不改变分组身份，标题按钮节点不被位置复用（见 fieldShell 注）。
+							key: `group:${group.id}`,
 							className: "dsafm_group",
 							children: [
 								jsxRuntime.jsx("button", {
