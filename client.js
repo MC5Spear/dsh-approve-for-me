@@ -8570,6 +8570,7 @@ window.__ModuleLoader__.load({
 					// requirements §6.4：默认模型与启用说明附近常驻资料使用提醒标题与正文；
 					// 不逐次弹确认。
 					jsxRuntime.jsxs("div", {
+						key: "datause",
 						className: "dsafm_datause",
 						children: [
 							jsxRuntime.jsx("div", { className: "dsafm_datause_title", children: t("datause.title") }),
@@ -8611,6 +8612,7 @@ window.__ModuleLoader__.load({
 						});
 					}),
 					jsxRuntime.jsxs("div", {
+						key: "footer",
 						className: "dsafm_footer",
 						children: [
 							phase === "failed"

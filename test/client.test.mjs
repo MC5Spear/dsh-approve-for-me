@@ -12350,8 +12350,8 @@ test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字�
   // 下一组标题，document.activeElement 跟着错位；收起后焦点掉到 body（真页探针实证，修前/修后对照
   // 见开发事实"设置页夹具重采与分组焦点缺陷"）。
   // 本替身不做 React 协调，证明不了真浏览器的焦点行为；但能锁住修复的结构前提——.dsafm_form 的直接
-  // 子节点中，凡排在数量可变兄弟（组外提示）之后的都必须带稳定 key，且 key 在同一次渲染内唯一。
-  // 去掉 client.js 里 fieldShell 或 section 的 key，本用例即红（变异验证过）。
+  // 子节点中，凡不属于"数量可变的提示行"的都必须带稳定 key（首屏三字段、资料使用提醒、七分组、页脚），
+  // 且 key 在同一次渲染内唯一。去掉 client.js 里任一固定兄弟的 key，本用例即红（变异验证过）。
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
@@ -12380,14 +12380,39 @@ test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字�
   // 唯一性：同一次渲染内 key 不得重复（重复 key 在 React 里按位置退化，等于没加）。
   const keys = [...fields, ...groups].map((node) => node.props.key);
   assert.equal(new Set(keys).size, keys.length, '字段与分组的 key 不得重复');
-  // 表单直接子节点里的字段与分组：key 必须真的挂在传给 React 的 props 上（而不是只存在于嵌套层）。
-  const directChildren = form.props.children.flat(Infinity);
-  const directFields = directChildren.filter((child) => child?.props?.className === 'dsafm_field');
-  const directGroups = directChildren.filter((child) => child?.props?.className === 'dsafm_group');
-  assert.equal(directGroups.length, 7, '七个分组是表单的直接子节点');
-  assert.equal(directFields.length, 3, '首屏三个字段是表单的直接子节点');
-  for (const node of [...directFields, ...directGroups]) {
+  // 不变量（与注释一致）：.dsafm_form 的每个直接子节点，除了自身就是"数量可变"的提示行（只读横幅、
+  // 全局模型警告、迁移块、组外提示——它们各自有按索引的 key 或互为同类），都必须带稳定 key。
+  // 这样无论哪条提示增减，其余兄弟都按 key 对位，不按位置复用 DOM。
+  const directChildren = form.props.children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false);
+  const VARIABLE_PREFIXES = ['dsafm_readonly', 'dsafm_warn', 'dsafm_native_notice', 'dsafm_out_'];
+  const fixed = [];
+  const variable = [];
+  for (const child of directChildren) {
+    const cls = typeof child?.props?.className === 'string' ? child.props.className : '';
+    assert.ok(cls.length > 0, `表单直接子节点应带 className（实得 ${JSON.stringify(child)}）`);
+    (VARIABLE_PREFIXES.some((prefix) => cls.startsWith(prefix)) ? variable : fixed).push(child);
+  }
+  const classCounts = {};
+  for (const child of fixed) classCounts[child.props.className] = (classCounts[child.props.className] ?? 0) + 1;
+  assert.deepEqual(
+    classCounts,
+    { dsafm_field: 3, dsafm_datause: 1, dsafm_group: 7, dsafm_footer: 1 },
+    '固定兄弟的类别与数量：首屏三字段、资料使用提醒、七分组、页脚',
+  );
+  for (const node of fixed) {
     assert.equal(typeof node.props.key, 'string', `表单直接子节点 ${node.props.className} 必须带字符串 key（实得 ${JSON.stringify(node.props.key)}）`);
+    assert.ok(node.props.key.length > 0, `表单直接子节点 ${node.props.className} 的 key 不得为空串`);
+  }
+  assert.equal(fixed.find((node) => node.props.className === 'dsafm_datause')?.props.key, 'datause', '资料使用提醒 key');
+  assert.equal(fixed.find((node) => node.props.className === 'dsafm_footer')?.props.key, 'footer', '页脚 key');
+  // 固定兄弟的 key 与字段/分组 key 同处一个 key 空间，一并核唯一。
+  const allKeys = fixed.map((node) => node.props.key);
+  assert.equal(new Set(allKeys).size, allKeys.length, '表单全部固定子节点的 key 不得重复');
+  // 默认态下数量可变的提示可以为 0；不为 0 时它们的 key 由各自实现按索引给出（这里只核不与固定 key 冲突）。
+  for (const node of variable) {
+    if (typeof node.props.key === 'string') {
+      assert.equal(allKeys.includes(node.props.key), false, `可变提示的 key 不得与固定兄弟冲突：${node.props.key}`);
+    }
   }
 });
 
