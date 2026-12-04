@@ -476,6 +476,26 @@ async function run() {
           results.push({ index, step: `shot ${step.shot}`, ok: true, file });
           continue;
         }
+        if (step.key !== undefined) {
+          // 真实按键（CDP Input.dispatchKeyEvent，可信事件）：button 的 Enter/Space 激活与 Tab 焦点移动
+          // 只对可信事件生效，页面内合成的 KeyboardEvent 不触发默认行为，所以键盘可达性取证必须走这里。
+          // 支持的键：Enter、Space、Tab（含 Shift 修饰）。每键发 keyDown（带 text 的另发 char）＋ keyUp。
+          const KEYS = {
+            Enter: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' },
+            Space: { key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' },
+            Tab: { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 },
+          };
+          const shift = step.shift === true;
+          const spec = typeof step.key === 'string' ? { ...KEYS[step.key], shift } : { ...KEYS[step.key.key], shift: step.key.shift === true };
+          if (!spec || spec.key === undefined) throw new Error(`key 步骤不支持的键：${JSON.stringify(step.key)}`);
+          const base = { key: spec.key, code: spec.code, windowsVirtualKeyCode: spec.windowsVirtualKeyCode, modifiers: shift ? 8 : 0 };
+          await session.send('Input.dispatchKeyEvent', { type: spec.text === undefined ? 'rawKeyDown' : 'keyDown', ...base, ...(spec.text === undefined ? {} : { text: spec.text, unmodifiedText: spec.text }) });
+          await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+          await sleep(120);
+          const value = await session.evaluate('(() => { const a = document.activeElement; return { tag: a?.tagName ?? null, id: a?.id ?? null, text: (a?.textContent || "").trim().slice(0, 60), cls: typeof a?.className === "string" ? a.className.slice(0, 60) : null, ariaControls: a?.getAttribute?.("aria-controls") ?? null }; })()');
+          results.push({ index, step: `key ${step.key}${shift ? '+Shift' : ''}`, ok: true, value });
+          continue;
+        }
         if (step.shotClip !== undefined) {
           /**
            * 元素级裁切截图 + 可见性探针。
