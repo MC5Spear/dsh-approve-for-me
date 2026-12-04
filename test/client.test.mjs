@@ -8905,12 +8905,14 @@ test('审查视图：旧自定义文本规则拒绝的记录显示「自定义�
     'User deny rule denyPatterns[2] matched "format c:" at arguments.command.',
     '命令命中规则强制拒绝清单：键 "arguments.command" 命中模式 format\\s+[a-z]:',
   ];
-  // 反例：现行专项规则拒绝（中英）、模型拒绝、人工拒绝——决定来源同为 rule/model/human，不得标成自定义规则。
+  // 反例：现行专项规则拒绝（中英）、模型拒绝、人工拒绝——不得标成自定义规则。
+  // 模型反例的理由故意以旧自定义规则句式开头（模型引用旧句式、或人工粘贴），锁定 decisionSource==="rule" 守卫：
+  // 只看前缀不看来源会把模型拒绝误标成自定义规则。
   const NOT_CUSTOM = [
     ['rule', '专项规则 H1 命中：带 -Recurse 的删除命令。'],
     ['rule', 'Hard rule H1 matched: a delete verb with the -Recurse flag.'],
-    ['model', '命令会删除用户主目录，风险高。'],
-    ['human', ''],
+    ['model', '用户拒绝规则 denyPatterns[0] 曾命中这条命令，现在由模型判断：会删除用户主目录，风险高。'],
+    ['human', '命令命中规则强制拒绝清单：这是人工答复里引用的旧句式，不是规则拒绝。'],
   ];
   const rows = [...LEGACY_CUSTOM, ...NOT_CUSTOM].map(([index], i) => traceRow({
     approvalId: `legacy-${i}`, callId: `call_legacy_${i}`, toolName: 'pwsh', origin: 'main', escalation: 'danger-full-access',

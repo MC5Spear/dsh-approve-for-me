@@ -29,9 +29,10 @@ window.__ModuleLoader__.load({
 		 * 升级前由用户自设文本拒绝规则（已退役的 `denyPatterns`）拒绝的旧记录，其决定来源与专项规则
 		 * 拒绝同存为 `rule`，记录里没有单独的判定类别（design §5.4）。这两类只能按当时写入的理由句区分：
 		 * 理由句是插件自产的固定机器句，前缀不随用户配置、模型输出或命令内容变化。只认串首，不做子串匹配；
-		 * 模型给出的理由或人工填写的文字不可能以这些前缀开头，因此不会把专项规则拒绝或模型拒绝误标成自定义规则。
-		 * 前缀与写入这些句子的历史版本逐字一致，由测试锁定（`lib/core/decision-texts.js` 退役前、0.2.0 的
-		 * `lib/policy.js`）。
+		 * 专项规则现行理由句、模型理由与人工文字都不以这些前缀开头，再叠加 `decisionSource === "rule"` 守卫，
+		 * 模型拒绝与人工拒绝不会被误标（守卫由用例锁定：理由以旧前缀开头但来源为 model 的仍显示"审查模型"）。
+		 * 前缀与历史版本写入这些句子时的串首逐字一致，由测试锁定：alpha 退役前 `lib/core/decision-texts.js`
+		 * 与 `lib/core/deny-patterns.js` 的中英两句、0.2.0 `lib/policy.js` 一句。
 		 */
 		const LEGACY_CUSTOM_RULE_PREFIXES = Object.freeze([
 			"用户拒绝规则 denyPatterns[",
