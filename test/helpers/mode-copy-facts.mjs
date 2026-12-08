@@ -84,15 +84,18 @@ const modeClauses = (text) => clausesOf(text).flatMap((part) => part.split(/(?=(
 const PARTS = { rule: /规则(?:检查|筛查|审查)?|rule(?: check| screen)?/iu, llm: /LLM(?:\s*审查|\s*review)?|模型(?:独立)?审查|model review|review by the (?:LLM|model)/iu };
 
 /**
- * 分析前归一：把选项标签（「完全不接管」／"Do not take over"）替换为中性关闭标记
- * （「关闭档」／off）——标签自身含“接管／take over”字样，会为关态子句制造一个
- * 否定接管实例，掩盖“新请求仍被接管”一类反转。
+ * 分析前归一：把选项标签（现行「不接管审批」／"Leave approvals to DSH"，requirements §6.4.2 第 498 行；
+ * 旧标签「完全不接管」／"Do not take over" 仍见于旧改写稿）替换为中性关闭标记（「关闭档」／off）——
+ * 标签自身含“接管／take over”字样，会为关态子句制造一个否定接管实例，掩盖“新请求仍被接管”一类反转；
+ * 新标签不含“关闭”字样，不归一则关态子句根本不会被识别为关态。
  * @param {string} text - 待检文本。
  * @returns {string} 归一后的文本。
  */
 const normalizeModeText = (text) => String(text ?? '')
   .replaceAll('完全不接管', '关闭档')
-  .replace(/\bdo not take over\b/giu, 'off');
+  .replaceAll('不接管审批', '关闭档')
+  .replace(/\bdo not take over\b/giu, 'off')
+  .replace(/\bleave approvals to dsh\b/giu, 'off');
 
 /**
  * 检查一段 mode 帮助文本是否承载总开关全部关键事实。

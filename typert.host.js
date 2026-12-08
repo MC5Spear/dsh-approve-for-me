@@ -28,6 +28,20 @@ export const modelIssueSchema = z.object({
   effectiveModel: z.string(),
 });
 
+/**
+ * `getState` 结果中的盘符类型查询健康快照（design §10.2“盘符类型查询不可用的提示”）：设置页据此在共享盘读取
+ * 开关下就地说明。`unavailable` 为 true 表示最近连续几次审查的盘符查询都没有成功（关闭态下本机路径也查不了）；
+ * `reason` 是最近一次失败的原因类别，null 表示没有失败记录或已恢复。
+ */
+export const driveTypesHealthSchema = z.object({
+  unavailable: z.boolean(),
+  /** 连续失败的次数；查询成功一次即清零。 */
+  failures: z.number(),
+  reason: z.enum(['start-failed', 'timeout', 'bad-result']).nullable(),
+  /** 盘符查询的时限（毫秒），提示里写明。 */
+  timeoutMs: z.number(),
+});
+
 /** `getState` 结果（design §10.3）：会话值、全局默认、生效层、诊断、接管判定与记录开关。 */
 export const getStateResultSchema = z.object({
   found: z.boolean(),
@@ -62,6 +76,8 @@ export const getStateResultSchema = z.object({
   trace: z.object({ capture: z.string(), ownView: z.boolean(), turnSummary: z.boolean(), legacyRow: z.boolean() }),
   /** 配置读取降级原因；正常读取时不出现。 */
   configError: z.string().optional(),
+  /** 盘符类型查询的健康快照（design §10.2）；服务没有记录器时也下发“没有失败记录”的快照。 */
+  driveTypes: driveTypesHealthSchema.optional(),
 });
 
 /** `setSessionModel` 结果：失败时 `error` 为稳定错误码；损坏文件备份成功时附备份文件名。 */
@@ -348,6 +364,8 @@ export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
   schemaVersion: z.number().nullable().optional(),
   cwd: z.string().nullable().optional(),
   cwdKnown: z.boolean().nullable().optional(),
+  /** 本次审查读到的 `reviewer.allowShareReads`（design §8.4）：两种设置都记，配置读不到时为 null；不进入清单就会在 RPC 边界被剥掉。 */
+  shareReads: z.boolean().nullable().optional(),
   requestReason: z.string().nullable().optional(),
   toolArgsSummary: z.string().nullable().optional(),
   callId: z.string().nullable().optional(),
@@ -512,6 +530,7 @@ export const TYPERT = {
   schemas: [
     { name: 'GetStateResult', create: () => getStateResultSchema },
     { name: 'ModelIssue', create: () => modelIssueSchema },
+    { name: 'DriveTypesHealth', create: () => driveTypesHealthSchema },
     { name: 'SetSessionModelResult', create: () => setSessionModelResultSchema },
     { name: 'ModelEfforts', create: () => modelEffortsResultSchema },
     { name: 'ModelCatalog', create: () => modelCatalogResultSchema },
@@ -568,7 +587,7 @@ export const TYPERT = {
             signature: '@Remote("getState") getState(args: { sessionId: string }): Promise<GetStateResult>',
             summary: 'Read the effective reviewer model, its layer and model diagnostics for one session.',
             jsDoc:
-              '/**\n * Read one session reviewer model state.\n * @param args - session id.\n * @returns session value, global default, the effective layer, modelIssues rows (scope/ruleProvider/ruleModel/configured/reason/effectiveLayer/effectiveModel), storeCorrupt for a corrupt local selection file, the takeover preset/active flag and the trace view switches. `effective` is resolved by the same route function the approval path uses (including the in-process tool-support table): when the selected route is skipped, the row that explains the fallback carries the actual receiver and reason, so the page never names a route the approval will not call. A degraded config read reports configError instead of throwing.\n */',
+              '/**\n * Read one session reviewer model state.\n * @param args - session id.\n * @returns session value, global default, the effective layer, modelIssues rows (scope/ruleProvider/ruleModel/configured/reason/effectiveLayer/effectiveModel), storeCorrupt for a corrupt local selection file, the takeover preset/active flag and the trace view switches. `effective` is resolved by the same route function the approval path uses (including the in-process tool-support table): when the selected route is skipped, the row that explains the fallback carries the actual receiver and reason, so the page never names a route the approval will not call. A degraded config read reports configError instead of throwing. `driveTypes` carries the drive-type query health snapshot (unavailable, failures, reason, timeoutMs) for the settings page notice under the network-share switch (design 10.2); it is present even when no query has run.\n */',
           },
           {
             kind: 'method',
@@ -665,7 +684,8 @@ export const TYPERT = {
           },
         ],
         types: [
-          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionModel: string | null; sessionEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "migration-pending" | "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string }' },
+          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionModel: string | null; sessionEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "migration-pending" | "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; driveTypes?: DriveTypesHealth }' },
+          { name: 'DriveTypesHealth', declaration: 'export interface DriveTypesHealth { unavailable: boolean; failures: number; reason: "start-failed" | "timeout" | "bad-result" | null; timeoutMs: number }' },
           { name: 'ModelIssue', declaration: 'export interface ModelIssue { scope: string; ruleProvider: string | null; ruleModel: string; configured: string; reason: string; effectiveLayer: string; effectiveModel: string }' },
           { name: 'SetSessionModelResult', declaration: 'export interface SetSessionModelResult { ok: boolean; error?: string; backupFile?: string }' },
           { name: 'ModelEfforts', declaration: 'export interface ModelEfforts { efforts: { id: string }[]; defaultEffort: string }' },

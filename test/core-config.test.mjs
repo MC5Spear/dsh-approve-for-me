@@ -41,7 +41,7 @@ import { memFs } from './helpers/core-ctx.mjs';
 const VOLATILE_PATHS = [
   'mode', 'allowEscalationTo', 'unknownSubject', 'fallback',
   'trigger.presets', 'trigger.unknown', 'trigger.subagents', 'trigger.auditEverySkip',
-  'reviewer.model', 'reviewer.parentModelRules', 'reviewer.byParentModel', 'reviewer.timeoutMs', 'reviewer.maxTokens', 'reviewer.temperature', 'reviewer.interpreterHints',
+  'reviewer.model', 'reviewer.parentModelRules', 'reviewer.byParentModel', 'reviewer.timeoutMs', 'reviewer.maxTokens', 'reviewer.temperature', 'reviewer.interpreterHints', 'reviewer.allowShareReads',
   'human.timeoutMs', 'human.timeoutFrom',
   'concurrency.max', 'concurrency.perSession', 'concurrency.models', 'concurrency.queueMax', 'concurrency.queueTimeoutMs', 'concurrency.queueCountsTowardReview',
   'ui.humanCardDuringReview', 'ui.inject', 'ui.injectMaxBytes',
@@ -73,6 +73,7 @@ test('默认值：§5.3 全部字段按设计落值，temperature 缺省为 unde
   assert.equal(cfg.reviewer.temperature, undefined);
   assert.equal('temperature' in cfg.reviewer, true, 'volatile 字段恒建引用：键在场、值为 undefined');
   assert.equal(cfg.reviewer.interpreterHints, true);
+  assert.equal(cfg.reviewer.allowShareReads, false, '共享盘读取默认关闭：新装与从没有此设置的版本升级都是关闭（需求 3.2.2）');
   assert.deepEqual(cfg.human, { timeoutMs: 300000, timeoutFrom: 'request' });
   assert.deepEqual(cfg.concurrency, { max: 2, perSession: 1, models: [], queueMax: 8, queueTimeoutMs: 30000, queueCountsTowardReview: false });
   assert.deepEqual(cfg.ui.trace, { ownView: true, capture: 'summary', turnSummary: true, legacyRow: false, maxRecords: 200, maxBytes: 8192, diskKeepSessions: 0, diskMaxBytes: 0 }, '磁盘清扫默认关闭：0 = 不自动清扫（design §5.3）');
@@ -112,6 +113,28 @@ test('热改生效：宿主原地替换 volatile 引用后，下一次读取取�
   // 嵌套 volatile 对象（parentModelRules）同样按引用解包。
   raw.reviewer.parentModelRules = Config({ reviewer: { parentModelRules: [{ match: { model: 'p/m' }, target: { provider: 'q', model: 'n' } }] } }).reviewer.parentModelRules;
   assert.equal(normalizeConfig(raw).reviewer.parentModelRules.length, 1);
+});
+
+test('共享盘读取开关 reviewer.allowShareReads：默认关闭、只有严格 true 开启、非布尔拒绝、不参与迁移检测、热改后下一次读取得到新值', () => {
+  assert.equal(normalizeConfig(Config({})).reviewer.allowShareReads, false, '缺席即关闭');
+  assert.equal(normalizeConfig(Config({ reviewer: { allowShareReads: true } })).reviewer.allowShareReads, true);
+  assert.equal(normalizeConfig(Config({ reviewer: { allowShareReads: false } })).reviewer.allowShareReads, false);
+  // 审查入口按 `=== true` 读数：非布尔值在装载与写通道都被拒绝，不会被当成开启；`null` 在装载时按缺席处理（默认关闭），
+  // 写通道仍拒绝它（在场键必须是布尔）。字符串 `"true"`、数字 `1`、`"yes"` 装载与写通道都拒绝。
+  for (const bad of ['true', 1, 'yes']) {
+    const value = { reviewer: { allowShareReads: bad } };
+    assert.throws(() => Config(value), undefined, `reviewer.allowShareReads=${JSON.stringify(bad)} 装载必须拒绝`);
+    assert.equal(validateConfigWrite(value).ok, false, `reviewer.allowShareReads=${JSON.stringify(bad)} 写通道必须拒绝`);
+  }
+  assert.equal(normalizeConfig(Config({ reviewer: { allowShareReads: null } })).reviewer.allowShareReads, false, 'null 装载按缺席：关闭');
+  assert.equal(validateConfigWrite({ reviewer: { allowShareReads: null } }).ok, false, 'null 写通道拒绝');
+  // 不参与迁移检测：带该字段的用户配置经 legacyChoicesOf 输出与不带时相同。
+  assert.deepEqual(legacyChoicesOf({ reviewer: { allowShareReads: true } }), legacyChoicesOf({}), '不产生旧选择条目');
+  // 经配置替身保存后下一次读取得到新值；另一份配置实例不随之改变（热改只作用于被替换的那份引用）。
+  const raw = Config({});
+  raw.reviewer.allowShareReads = Config({ reviewer: { allowShareReads: true } }).reviewer.allowShareReads;
+  assert.equal(normalizeConfig(raw).reviewer.allowShareReads, true, '热改生效');
+  assert.equal(normalizeConfig(Config({})).reviewer.allowShareReads, false, '另一份配置仍是默认关闭');
 });
 
 // ── 零值与范围（requirements §5.2；INV-11） ───────────────────────────────

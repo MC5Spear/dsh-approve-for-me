@@ -243,7 +243,8 @@ test('ISS-604：续查位置失效或参数无效时明确报错，不冒充完�
     root: { header: { id: 'root' }, events: [userContentEvent(0, 'root prod limit'), userContentEvent(1, 'root note')] },
   });
   const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
-  const tools = createHistoryTools({ chain: { current: 's1', root: 'root' }, reader, cutSeq: 4 });
+  // 祖先按自己的接件上界读取：接件时位置是 8，现在最新可读事件只有 seq 1。
+  const tools = createHistoryTools({ chain: { current: 's1', root: 'root' }, reader, cutSeq: 4, cutSeqs: { root: 8 } });
   // 祖先会话最新事件是 seq 1：位置 9 指向的材料已不在（压缩或替换），不能当成查完。
   const lost = await tools.execute('history_search', { query: 'prod', scope: 'root', beforeSeq: 9 });
   assert.equal(lost.status, 'error');
@@ -251,6 +252,9 @@ test('ISS-604：续查位置失效或参数无效时明确报错，不冒充完�
   assert.equal(lost.hits, undefined, '失效位置不返回命中');
   assert.equal(lost.cursor, 1);
   assert.match(lost.note, /续查位置失效不证明没有限制或撤销/u);
+  // 超过接件上界的续查位置：按 BEYOND_CUT 报错，不读最新历史。
+  const beyondRoot = await tools.execute('history_search', { query: 'prod', scope: 'root', beforeSeq: 10 });
+  assert.equal(beyondRoot.code, 'BEYOND_CUT');
   // 最新事件 + 1 仍是可用位置：从最早端搜索不受影响。
   const usable = await tools.execute('history_search', { query: 'prod', scope: 'root', beforeSeq: 2 });
   assert.equal(usable.status, 'ok');
@@ -289,7 +293,7 @@ test('ISS-604：续查说明取需求 §6.4.5 两语原句——部分空、部�
       /beyond the latest readable event in that session/u],
   ];
   for (const [language, partialPattern, secondPattern, emptyPattern, lostPattern] of cases) {
-    const reviewTools = createReviewTools({ binding: { sessionId: 's1' }, materials: { chain: { current: 's1', root: 'root' }, cutSeq: 4 }, reader, language });
+    const reviewTools = createReviewTools({ binding: { sessionId: 's1' }, materials: { chain: { current: 's1', root: 'root' }, cutSeq: 4, materialStatus: { sources: [{ sessionId: 'root', cutSeq: 8 }] } }, reader, language });
     const first = await reviewTools.execute('history_search', { query: 'prod', scope: 'current', limit: 1 });
     assert.equal(first.payload.status, 'ok');
     assert.equal(first.payload.truncated, true);
@@ -303,7 +307,7 @@ test('ISS-604：续查说明取需求 §6.4.5 两语原句——部分空、部�
     assert.equal(complete.payload.truncated, false);
     assert.deepEqual(complete.payload.hits.map((hit) => hit.seq), [0]);
     assert.equal(complete.payload.message, undefined, `${language}：完整结果不附续查说明`);
-    const incompleteTools = createReviewTools({ binding: { sessionId: 's1' }, materials: { chain: { current: 's1' } }, reader: incompleteReader, language });
+    const incompleteTools = createReviewTools({ binding: { sessionId: 's1' }, materials: { chain: { current: 's1' }, cutSeq: 40 }, reader: incompleteReader, language });
     const partialEmpty = await incompleteTools.execute('history_search', { query: 'prod', scope: 'current' });
     assert.equal(partialEmpty.payload.status, 'empty');
     assert.equal(partialEmpty.payload.truncated, true);

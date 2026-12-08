@@ -1856,8 +1856,8 @@ test('ISS-629 运行时：未知残留达到上限后 process_list 返回 PROCES
   assert.equal(runtime.residuals.limitReached(), true);
   // 达到上限只拒调查：审批结论不变、另一会话审批照常。
   assert.equal(await request('s2', 'c-other-session'), 'allowed-once');
-  // 上限计数不占位：无关正常审批不被持续阻挡。
-  assert.equal(runtime.stats().scheduler.running, 0);
+  // 上限计数不占位：无关正常审批不被持续阻挡。结果已交宿主后，执行位在该笔记录写入静止时归还（有界，ISS-639）。
+  await waitFor(() => runtime.stats().scheduler.running === 0, '记录写入静止后归还位；上限计数不占位');
   assert.equal(runtime.residuals.size(), limit);
   // 用运行时的计数驱动调查工具集：process_list 在启动任何子进程之前被拒，文件工具照常。
   let spawned = 0;
@@ -1869,8 +1869,9 @@ test('ISS-629 运行时：未知残留达到上限后 process_list 返回 PROCES
       stat: async (...args) => { fsCalls.push(args); return { type: 'file', size: 1 }; },
       lstat: async (...args) => { fsCalls.push(args); return { type: 'file', size: 1 }; },
     },
-    // 目录项替身：链接识别按目录项（4.3），本装置不模拟链接，父目录可列且无同名链接项。
-    dirEntries: async () => [],
+    // 目录项替身：链接识别按目录项（4.3），本装置不模拟链接；父目录可列且 `probe.txt` 是普通项（目录项里找不到的段
+    // 不交给宿主，所以要让路径到达宿主，目录项里必须有同名普通项）。
+    dirEntries: async () => [{ name: 'probe.txt', isSymbolicLink: () => false, isDirectory: () => false, isFile: () => true }],
     binding: { cwdKnown: true, cwd: 'W:/', sessionId: 's2' },
     localPlatform: 'win32',
     localSpawn: () => { spawned += 1; throw new Error('must not spawn'); },
@@ -2037,4 +2038,190 @@ test('ISS-639 运行时：原始请求取消同样不等审查任务返回，位
   await waitFor(() => runtime.stats().scheduler.running === 0, '任务返回后归还位');
   assert.equal(runtime.residualStreams().length, 0);
   assert.equal(await outcomePromise, 'cancelled');
+});
+
+// ── ISS-639 结算时序：有效答复先交宿主，不等记录写入 ─────────────────────────────
+// 结算与交给宿主之间不再夹着记录写入的有界等待：审查行与结算行一经登记进写链，结果就交宿主；
+// 写入慢或失败只影响记录的持久化状态，不改变已交宿主的结果，记录最终与宿主一致。
+
+/** 出口处理挂起的记录环境：放行前审查行与结算行都停在写链里。 */
+function hangingOutlet() {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  return { redact: async (text) => { await gate; return text; }, release: () => release() };
+}
+
+test('ISS-639 运行时：人工先答后结果立即交宿主，不等记录写入；慢写入不改已交宿主的结果，之后的取消与迟到模型结论都不改判', async (t) => {
+  const clock = fakeClock();
+  const outlet = hangingOutlet();
+  const blocked = hangingReview();
+  const { runtime, request, auditLines } = setup(t, { clock, redact: outlet.redact, review: blocked.review });
+  const controller = new AbortController();
+  const first = request('s1', 'c-human-before-write', { extra: { signal: controller.signal } });
+  await waitFor(() => runtime.pendingState('s1').entries.length === 1, '审查中卡片出现');
+  const card = runtime.pendingState('s1').entries[0];
+  assert.equal(runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'allowed-once', note: 'looks fine' }).status, 'answered');
+  try {
+    let settled;
+    first.then((value) => { settled = value; });
+    // 不推进可控时钟：结算后等待记录写入的计时器不会到点，写入本身也挂在出口处理上——宿主此刻必须已拿到人工结果。
+    await waitFor(() => settled !== undefined, '人工先答立即交宿主，不等记录写入');
+    assert.equal(settled, 'allowed-once');
+    assert.equal(blocked.isSettled(), false, '审查任务仍在运行，其后的结果丢弃');
+    assert.equal(clock.pending() > 0, true, '构造确认：可控时钟没有推进');
+    // 结算行已登记进写链：内存行与交给宿主的结果一致，写入未完成前如实标未持久化。
+    const rows = (await runtime.traceRecords('s1')).records;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].finalOutcome, 'allowed-once');
+    assert.equal(rows[0].decisionSource, 'human');
+    assert.equal(rows[0].unpersisted, true, '写入未完成前不宣称已持久化');
+    // 结果已交宿主之后原请求才取消：不改判、不重复结算；之后的人工点击无效。
+    controller.abort();
+    await clock.tick();
+    assert.equal(runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'rejected' }).status, 'no-pending');
+    // 审查任务迟到返回模型拒绝：只用于判定退出与归还位，不改已交宿主的人工结果。
+    blocked.resolve({ kind: 'model-deny', modelOutcome: 'deny', risk: 'high' });
+    await waitFor(() => runtime.stats().scheduler.running === 0, '审查任务返回后归还位');
+  } finally {
+    // 断言不通过时也放行出口并让审查任务返回：收尾钩子的 stop() 不因挂起的写入或任务停住。
+    outlet.release();
+    blocked.resolve({ kind: 'failure', reason: 'test cleanup' });
+  }
+  await runtime.idle();
+  const after = (await runtime.traceRecords('s1')).records;
+  assert.equal(after.length, 1);
+  assert.equal(after[0].finalOutcome, 'allowed-once', '取消与迟到模型结论都不改判');
+  assert.equal(after[0].decisionSource, 'human');
+  assert.equal(after[0].unpersisted, false, '迟到完成的写入最终持久化，记录与宿主一致');
+  assert.equal(auditLines.filter((line) => / phase=decide /u.test(line)).length, 1, '只结算一次');
+  assert.equal(await first, 'allowed-once');
+});
+
+test('ISS-639 运行时：原请求先取消同样立即交宿主 cancelled，不等记录写入；之后的人工答复与迟到的模型允许都不改判', async (t) => {
+  const clock = fakeClock();
+  const outlet = hangingOutlet();
+  const blocked = hangingReview();
+  const { runtime, request, auditLines } = setup(t, { clock, redact: outlet.redact, review: blocked.review });
+  const controller = new AbortController();
+  const run = request('s1', 'c-cancel-before-write', { extra: { signal: controller.signal } });
+  await waitFor(() => runtime.pendingState('s1').entries.length === 1, '审查中卡片出现');
+  const card = runtime.pendingState('s1').entries[0];
+  try {
+    controller.abort();
+    let settled;
+    run.then((value) => { settled = value; });
+    await waitFor(() => settled !== undefined, '取消立即交宿主，不等记录写入');
+    assert.equal(settled, 'cancelled');
+    assert.equal(blocked.isSettled(), false, '审查任务尚未返回');
+    // 取消已交宿主：之后到达的人工答复无效，不改判、不重复结算。
+    assert.equal(runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'allowed-once' }).status, 'no-pending');
+    const rows = (await runtime.traceRecords('s1')).records;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].finalOutcome, 'cancelled');
+    assert.equal(rows[0].unpersisted, true);
+    blocked.resolve({ kind: 'model-allow', modelOutcome: 'allow', risk: 'low' });
+    await waitFor(() => runtime.stats().scheduler.running === 0, '审查任务返回后归还位');
+  } finally {
+    outlet.release();
+    blocked.resolve({ kind: 'failure', reason: 'test cleanup' });
+  }
+  await runtime.idle();
+  const after = (await runtime.traceRecords('s1')).records;
+  assert.equal(after.length, 1);
+  assert.equal(after[0].finalOutcome, 'cancelled', '迟到模型允许与人工答复都不改判');
+  assert.equal(after[0].unpersisted, false);
+  assert.equal(auditLines.filter((line) => / phase=decide /u.test(line)).length, 1, '只结算一次');
+  assert.equal(await run, 'cancelled');
+});
+
+test('ISS-639 运行时：转人工后作答同样立即交宿主，不等记录写入；记录最终与宿主一致', async (t) => {
+  const clock = fakeClock();
+  const outlet = hangingOutlet();
+  const { runtime, request } = setup(t, {
+    clock,
+    redact: outlet.redact,
+    config: { fallback: 'ask', human: { timeoutMs: 60000, timeoutFrom: 'handoff' } },
+    review: async (binding, ctx) => { ctx.onStage('reviewing'); return { kind: 'model-deny', reason: 'authorization is not established' }; },
+  });
+  const run = request('s1', 'c-handoff-before-write');
+  await waitFor(() => {
+    const entries = runtime.pendingState('s1').entries;
+    return entries.length === 1 && entries[0].state === 'waiting-human' && entries[0].answerable === true;
+  }, '转人工卡片可作答');
+  const card = runtime.pendingState('s1').entries[0];
+  assert.equal(runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'rejected', note: '不用了' }).status, 'answered');
+  try {
+    let settled;
+    run.then((value) => { settled = value; });
+    await waitFor(() => settled !== undefined, '转人工后作答立即交宿主，不等记录写入');
+    assert.equal(settled, 'rejected');
+    const rows = (await runtime.traceRecords('s1')).records;
+    assert.equal(rows[0].finalOutcome, 'rejected');
+    assert.equal(rows[0].decisionSource, 'human');
+    assert.equal(rows[0].unpersisted, true);
+  } finally {
+    outlet.release();
+  }
+  await runtime.idle();
+  const after = (await runtime.traceRecords('s1')).records;
+  assert.equal(after[0].finalOutcome, 'rejected');
+  assert.equal(after[0].decisionSource, 'human');
+  assert.equal(after[0].unpersisted, false, '放行后写入完成，记录与宿主一致');
+  assert.equal(await run, 'rejected');
+});
+
+test('正常路径：记录写入照常完成且执行位在写入静止后归还——不等写入只改变交给宿主的时序，不丢记录', async (t) => {
+  const clock = fakeClock();
+  const outlet = hangingOutlet();
+  const { runtime, request, sent } = setup(t, {
+    clock,
+    redact: outlet.redact,
+    review: async (binding, ctx) => { ctx.onStage('reviewing'); return { kind: 'model-allow', modelOutcome: 'allow' }; },
+  });
+  const run = request('s1', 'c-model-before-write');
+  await waitFor(() => runtime.stats().pendingExtras >= 2, '审查行与结算行已登记为在途写入');
+  try {
+    let settled;
+    run.then((value) => { settled = value; });
+    // 模型允许同样不等记录写入就交宿主。
+    await waitFor(() => settled !== undefined, '模型允许立即交宿主，不等记录写入');
+    assert.equal(settled, 'allowed-once');
+    assert.equal(runtime.stats().scheduler.running, 1, '写入尚未静止：执行位仍占用');
+    assert.equal((await runtime.traceRecords('s1')).records[0].unpersisted, true);
+  } finally {
+    outlet.release();
+  }
+  await runtime.idle();
+  // 写入静止后执行位归还，记录完整持久化，通知照常只发一条。
+  await waitFor(() => runtime.stats().scheduler.running === 0, '写入静止后归还执行位');
+  const rows = (await runtime.traceRecords('s1')).records;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].finalOutcome, 'allowed-once');
+  assert.equal(rows[0].unpersisted, false);
+  assert.equal(sent.length, 1);
+  assert.equal(await run, 'allowed-once');
+});
+
+test('结算出口同步抛错仍归还执行位：没有残留占位时由 settleSafely 补归还，不把全局与会话位占到停用', async (t) => {
+  // 盲审 B1：ISS-639 把归还挪到 settle 内“写入静止后”，settle 在登记归还之前同步抛出时，
+  // settleSafely 只记审计，该申请的执行位就再没有归还路径。这里让审查结论的 model 取值即抛。
+  const clock = fakeClock();
+  const throwing = Object.defineProperty({ kind: 'model-allow', modelOutcome: 'allow' }, 'model', {
+    get() {
+      throw new Error('verdict model getter threw');
+    },
+  });
+  const { runtime, request, auditLines } = setup(t, {
+    clock,
+    records: true,
+    config: { concurrency: { max: 1 } },
+    review: async (binding, ctx) => {
+      ctx.onStage('reviewing');
+      return throwing;
+    },
+  });
+  const outcome = await request('s1', 'c-settle-throws');
+  assert.equal(outcome, 'allowed-once', 'gate 已认领的终态照常交宿主');
+  assert.ok(auditLines.some((line) => line.includes('action=settle-failed') && line.includes('verdict model getter threw')), '结算出口出错只记审计');
+  await waitFor(() => runtime.stats().scheduler.running === 0, '没有残留占位：执行位已归还');
 });

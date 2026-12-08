@@ -882,10 +882,10 @@ test('ISS-549：工具轮的截断、跳过类别与范围随审查结果进入�
   assert.equal(tools.length, 6);
   assert.deepEqual(tools[0], {
     name: 'search_files', status: 'ok', truncated: true,
-    skipped: { filesSkippedLarge: 1, filesBinary: 1, filesUnreadable: 1, symlinkDirsSkipped: 1, depthCuts: 1, dirErrors: 1 },
+    skipped: { filesSkippedLarge: 1, filesBinary: 1, filesUnreadable: 1, symlinksSkipped: 1, depthCuts: 1, dirErrors: 1 },
     // `files` 是工具实际尝试读取的文件数（二进制与不可读各占一次尝试），`bytes` 是读到的字节数。
     range: { bytes: 23, files: 3, total: 1 },
-  }, '搜索命中上限截断，且六类跳过各自计数');
+  }, '搜索命中上限截断，且六类跳过各自计数（跳过的链接统一记 symlinksSkipped）');
   assert.deepEqual(tools[1], { name: 'read_file', status: 'ok', truncated: true, range: { offset: 0, bytes: 16, size: 2000000, nextOffset: 16 } }, '文件窗口截断带续读偏移');
   // 目录列举的续列位置与新偏移是 ISS-610 的有意接口扩展：offset／nextOffset 沿用既有范围字段，旧 total／returned 语义不变。
   assert.deepEqual(tools[2], { name: 'list_dir', status: 'ok', truncated: true, hasMore: true, range: { offset: 0, total: 7, returned: 2, nextOffset: 2 } }, '目录列表截断带总数、已返回数与续列位置');
@@ -976,14 +976,13 @@ function fakeTreeFs() {
       return dirs[path] !== undefined ? { type: 'directory' } : files[path] === undefined ? undefined : { type: 'file', size: files[path].size };
     },
     dirents,
-    // 普通子项的大小与目录联结点的判定在 Node 侧取；替身按同一映射提供，不读真实磁盘。
+    // 普通子项的大小在 Node 侧取；替身按同一映射提供，不读真实磁盘。链接项不 readlink、不判定目标类型。
     nodeLstat: async (absolute) => {
       const key = normalize(absolute);
       const type = dirs[key] !== undefined ? 'directory' : files[key] === undefined ? undefined : 'file';
       if (type === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
       return { isSymbolicLink: () => false, isDirectory: () => type === 'directory', isFile: () => type === 'file', size: files[key]?.size };
     },
-    nodeReadlink: async () => { throw Object.assign(new Error('EINVAL'), { code: 'EINVAL' }); },
     listDir: async (target) => (pathOf(target) === 'C:/workspace/denied' ? fail('EACCES') : dirs[pathOf(target)] ?? fail('ENOTDIR')),
     readText: async (target) => {
       const file = files[pathOf(target)];
@@ -1599,7 +1598,8 @@ test('ISS-620 审查器：较早的历史搜索结果被省略或整轮删除时
   });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...historyServices, fs: fakeTreeFs(), localPlatform: 'linux' } } });
   // 窗口装得下材料加一轮结果，装不下两轮：较早的搜索结果必须被省略，最近的翻页结果保留。
-  const route = boundWindowRoute(26000);
+  // 窗口数值随工具定义的长度微调（定义随每次请求发送）；两轮结果相差上千 token，不影响“装得下一轮、装不下两轮”。
+  const route = boundWindowRoute(26100);
   const verdict = await reviewer.review(binding({ sessionInfo: { kind: 'subagent', parentSession: 'root', delegationDepth: 1 } }), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 3, '省略后仍以一次结论调用完成');

@@ -1,14 +1,17 @@
 // runtime-records.test.mjs — 审查记录存储（design §8.4—§8.6；需求 §7）。
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '../lib/core/constants.js';
 import { createLifecycle } from '../lib/core/lifecycle.js';
+import { createFsTools } from '../lib/core/fs-tools.js';
+import { investigationEntryOf } from '../lib/core/reviewer.js';
 import { clipText, createTraceStore, reviewIdOf } from '../lib/runtime/trace-store.js';
 import { createRuntime } from '../lib/runtime/runtime.js';
 import { fakeClock, harness } from './helpers/runtime-harness.mjs';
+import { memFs } from './helpers/core-fs.mjs';
 
 /** 建立临时记录根。 */
 function makeDir(t) {
@@ -104,6 +107,49 @@ test('部分可读：损坏行跳过并标 partial，有效行照常可读；缺
   const healthy = makeDir(t);
   const clean = createTraceStore({ dir: healthy });
   assert.equal((await clean.detail('s1', 'missing')).status, 'not-found', '干净文件里确认缺失');
+});
+
+test('跳过的链接计数落盘后原样读回：现行记录的合并字段与 alpha.6 记录的两个分类字段互不合并、不改写', async (t) => {
+  // 现行路径走一遍真实代码：search_files 遍历遇到一个目录链接与一个文件链接，按目录项识别后不跟随、
+  // 不探查目标，审查器只把合并计数 symlinksSkipped 写进调查摘要，再由存储落盘。
+  const dir = makeDir(t);
+  const fs = memFs(
+    { '/w/src/a.ts': 'needle here\n', '/w/dir/target.txt': 'needle dir\n' },
+    { symlinkDirs: { '/w/src/linkdir': '/w/dir' }, symlinkFiles: ['/w/src/link.txt'] },
+  );
+  // 普通子项的 type/size 在 Node 侧用 lstat 取；内存替身没有真实目录，按同一映射提供 Stats 形态。
+  const nodeLstat = async (absolute) => {
+    const info = await fs.lstat(absolute);
+    if (info === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    return { isSymbolicLink: () => false, isDirectory: () => info.type === 'directory', isFile: () => info.type === 'file', size: info.size };
+  };
+  const tools = createFsTools({ fs, platform: 'linux', cwd: { known: true, path: '/w' }, dirEntries: fs.dirents, nodeLstat });
+  const found = await tools.execute('search_files', { path: '/w/src', query: 'needle' });
+  assert.equal(found.symlinksSkipped, 2, '目录链接与文件链接各计一次');
+  const summaryEntry = investigationEntryOf('search_files', { isError: false, payload: found });
+  assert.deepEqual(summaryEntry.skipped, { symlinksSkipped: 2 });
+  const store = createTraceStore({ dir });
+  await store.init();
+  assert.equal(await store.record(entry({ approvalId: 'a1', capture: 'summary', investigation: { rounds: 1, calls: 1, failures: 0, tools: [summaryEntry] } })), true);
+  assert.equal(await store.record(entry({ kind: 'settle', approvalId: 'a1', endedAt: 2000, finalOutcome: 'allowed-once', decisionSource: 'model', capture: 'summary' })), true);
+  await store.flush();
+  // alpha.6 及更早版本写下的行：文件格式相同（schemaVersion 2），调查摘要的 skipped 分文件与目录两个计数，
+  // 键的先后是当时的写入顺序。按原样写入同一会话文件。
+  const oldSkipped = { filesSkippedLarge: 1, symlinkFilesSkipped: 2, symlinkDirsSkipped: 1 };
+  const oldBase = { sessionId: 's1', callId: 'c0', toolName: 'pwsh', origin: 'main', capture: 'summary', persisted: true, schemaVersion: 2 };
+  appendFileSync(join(dir, 's1.jsonl'), `${[
+    { ...oldBase, reviewId: 's1:c0:review:a0', kind: 'review', approvalId: 'a0', startedAt: 1000, stage: 'reviewing', modelOutcome: 'allow', risk: 'low', rationale: '范围内', investigation: { rounds: 1, calls: 1, failures: 0, tools: [{ name: 'search_files', status: 'ok', truncated: true, skipped: oldSkipped, range: { files: 12, total: 1 } }] } },
+    { ...oldBase, reviewId: 's1:c0:settle:a0', kind: 'settle', approvalId: 'a0', startedAt: 1000, endedAt: 1500, finalOutcome: 'allowed-once', decisionSource: 'model' },
+  ].map((row) => JSON.stringify(row)).join('\n')}\n`, 'utf8');
+  // 换一个新的存储实例从磁盘读回：读取器不解释 skipped 里的键，两种形态都原样交给记录视图。
+  const fresh = createTraceStore({ dir });
+  await fresh.init();
+  const current = (await fresh.detail('s1', 'a1')).record;
+  assert.equal(current.schemaVersion, SCHEMA_VERSION, '前置：现行记录与旧记录是同一格式版本，格式版本不区分这两种形态');
+  assert.deepEqual(current.investigation.tools[0].skipped, { symlinksSkipped: 2 }, '现行记录只有合并计数');
+  const old = (await fresh.detail('s1', 'a0')).record;
+  assert.deepEqual(old.investigation.tools[0].skipped, oldSkipped, 'alpha.6 记录的两个分类字段连同键序都保留');
+  assert.equal(Object.hasOwn(old.investigation.tools[0].skipped, 'symlinksSkipped'), false, '读取器不给旧记录补合并项');
 });
 
 // ── ISS-562：读取结果三态——已确证未记录／部分可读／完全读不到 ──────────────────

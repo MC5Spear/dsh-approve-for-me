@@ -1,6 +1,6 @@
 # 设置表单 DOM 证据档（结构判据＋毫秒字段秒数读数；机器可核留档）
 
-- 采集：2026-12-04，真实部署实例（loopback）。采集工具链随仓发布（`tools/browser-shot.mjs` 驱动取证、`tools/build-dom-dump.mjs` 汇编成档），本次采集的采集步骤脚本属开发期工件、不随仓发布。主取证步骤含暂存往返（暂存不保存→重开读旧值→保存 unset→复原）；换算读数（seconds 段）与 CSS 收窄扫描（scoped 段，只读本包注入的 `style[data-plugin-css="dsh-approve-for-me"]`）并入同一脚本。
+- 采集：2026-12-07，真实部署实例（loopback）。采集工具链随仓发布（`tools/browser-shot.mjs` 驱动取证、`tools/build-dom-dump.mjs` 汇编成档），本次采集的采集步骤脚本属开发期工件、不随仓发布。主取证步骤含暂存往返（暂存不保存→重开读旧值→保存 unset→复原）；换算读数（seconds 段）与 CSS 收窄扫描（scoped 段，只读本包注入的 `style[data-plugin-css="dsh-approve-for-me"]`）并入同一脚本。
 - 入口路径：侧栏「插件」→ `dsh-approve-for-me` → 本包详情页；页面身份 `[data-plugin-detail="dsh-approve-for-me"]`。
 - 常驻断言：`test/settings-dom-dump.test.mjs` 读本文件逐项核对（变异验证：篡改本文件对应断言变红）。
 
@@ -10,7 +10,7 @@
 插件
 卸载
 dsh-approve-for-me
-v0.2.2-alpha.5+dsh.0.2.1-rc
+v0.2.2-alpha.6+dsh.0.2.1-rc
 
 dsh-approve-for-me
 
@@ -21,6 +21,7 @@ Independent LLM review for DSH sandbox-escalation approvals.
 已单独设置
 恢复默认
 未设置
+zai/glm-5.3
 zai/glm-5.3-flash
 自动选择
 low
@@ -33,6 +34,14 @@ max
 
 审查会使用哪些资料
 自动审批会将判断所需的命令、相关对话和文件内容发送给所选的审查模型服务。这些资料可能包含项目中的私人信息、密码或密钥。启用前，请确认所选模型服务适合处理这些资料。
+允许自动审批读取共享盘
+说明
+未设置，沿用默认值
+开启
+关闭
+
+开启后，审查器可以按需读取 DSH 有权访问的共享盘资料，并把判断所需的内容发给所选审查模型。此设置不会给执行助手增加权限。
+
 审查时限
 说明
 已单独设置
@@ -44,7 +53,7 @@ max
 
 自动审查未允许时
 说明
-未设置（跟随默认）
+未设置，沿用默认值
 直接拒绝（reject）
 交给人工决定（ask）
 
@@ -53,9 +62,9 @@ max
 接管范围与审批规则
 自动审批模式
 说明
-未设置（跟随默认）
-规则检查 + LLM 审查（rules）
-完全不接管（off）
+未设置，沿用默认值
+规则检查和模型审查（rules）
+不接管审批（off）
 
 选择插件是否处理新的升权申请。
 
@@ -63,7 +72,7 @@ max
 
 可批准的最高权限
 说明
-未设置（跟随默认）
+未设置，沿用默认值
 工作区内修改（workspace-write）
 完全访问（danger-full-access）
 
@@ -71,7 +80,7 @@ max
 
 无法识别操作时
 说明
-未设置（跟随默认）
+未设置，沿用默认值
 直接拒绝（reject）
 标出缺失信息并继续审查（review）
 
@@ -86,7 +95,7 @@ max
 
 无法识别权限预设时
 说明
-未设置（跟随默认）
+未设置，沿用默认值
 保留 DSH 的审批方式（skip）
 继续自动审查（review）
 
@@ -94,7 +103,7 @@ max
 
 委派子代理的审批
 说明
-未设置（跟随默认）
+未设置，沿用默认值
 审查符合条件的申请（review）
 不接管子代理申请（skip）
 
@@ -102,17 +111,17 @@ max
 
 逐条记录因预设不匹配而跳过的申请
 说明
-未设置（跟随默认）
-开启（true）
-关闭（false）
+未设置，沿用默认值
+开启
+关闭
 
 默认合并同一会话里原因相同的跳过记录。
 
 提醒模型核对命令解释器
 说明
-未设置（跟随默认）
-开启（true）
-关闭（false）
+未设置，沿用默认值
+开启
+关闭
 
 默认提醒模型留意命令实际怎样执行。
 
@@ -131,9 +140,9 @@ max
 人工审批
 审查期间显示人工审批卡片
 说明
-未设置（跟随默认）
-开启（true）
-关闭（false）
+未设置，沿用默认值
+开启
+关闭
 
 主会话和分叉会话可在自动审查结束前作答。
 
@@ -146,9 +155,9 @@ max
 
 人工等待从何时起算
 说明
-未设置（跟随默认）
-从审批请求起算（request）
-从交人工起算（handoff）
+未设置，沿用默认值
+收到审批申请时（request）
+转交人工时（handoff）
 
 选择从收到申请或转交人工时开始计时。
 
@@ -186,9 +195,9 @@ max
 
 排队计入审查时限
 说明
-未设置（跟随默认）
-开启（true）
-关闭（false）
+未设置，沿用默认值
+开启
+关闭
 
 默认单独计算排队时间。
 
@@ -208,16 +217,16 @@ max
 审查记录
 显示审查记录
 说明
-未设置（跟随默认）
-开启（true）
-关闭（false）
+未设置，沿用默认值
+开启
+关闭
 
 在会话中查看插件的审批结果。
 
 记录内容
 说明
-未设置（跟随默认）
-不采详情（off）
+未设置，沿用默认值
+不采集详情（off）
 仅摘要（summary）
 全文（full）
 
@@ -225,17 +234,17 @@ max
 
 每轮耗时对照
 说明
-未设置（跟随默认）
-开启（true）
-关闭（false）
+未设置，沿用默认值
+开启
+关闭
 
 分别查看审批和业务工具执行所用的时间。
 
 在轨迹中显示审批摘要
 说明
-未设置（跟随默认）
-开启（true）
-关闭（false）
+未设置，沿用默认值
+开启
+关闭
 
 默认关闭。开启会额外显示一行插件摘要。
 
@@ -266,8 +275,8 @@ max
 说明
 已单独设置
 恢复默认
-未设置（跟随默认）
-跟随界面（auto）
+未设置，沿用默认值
+跟随 DSH（auto）
 中文（zh）
 英文（en）
 
@@ -275,9 +284,7 @@ max
 
 审查和通知语言
 说明
-已单独设置
-恢复默认
-未设置（跟随默认）
+未设置，沿用默认值
 中文（zh）
 英文（en）
 
@@ -285,7 +292,7 @@ max
 
 给执行助手的审批通知
 说明
-未设置（跟随默认）
+未设置，沿用默认值
 允许、拒绝、超时和故障（all）
 仅拒绝、超时和故障（reject）
 不发送（off）
@@ -306,9 +313,9 @@ approve-for-me
 运行中
 来源信息
 代码来源
-file:<本机临时打包路径>/dsh-approve-for-me-0.2.2-alpha.5+dsh.0.2.1-rc.tgz
+file:<本机装载路径>
 当前版本
-0.2.2-alpha.5+dsh.0.2.1-rc
+0.2.2-alpha.6+dsh.0.2.1-rc
 ```
 
 ## 2. 配置区容器计算样式（无自绘卡片外壳）
@@ -317,20 +324,20 @@ file:<本机临时打包路径>/dsh-approve-for-me-0.2.2-alpha.5+dsh.0.2.1-rc.tg
 
 ## 3. 覆盖组与字段结构
 
-自绘覆盖组（`.dsafm_badges`＝Tag「已单独设置」＋文本按钮「恢复默认」）恰好 4 组：默认审查模型｜审查时限｜插件界面语言｜审查和通知语言（组名按页面顺序如实列出，与 profile patch 用户层键一一对应；design §10.2）。
-字段壳 `dsafm_field`＝35（全部字段共用一种外壳，数字字段外套 `.dsafm_numhost` 承载官方输入组件；design §10.2）。
+自绘覆盖组（`.dsafm_badges`＝Tag「已单独设置」＋文本按钮「恢复默认」）恰好 3 组：默认审查模型｜审查时限｜插件界面语言（组名按页面顺序如实列出，与 profile patch 用户层键一一对应；design §10.2）。
+字段壳 `dsafm_field`＝36（全部字段共用一种外壳，数字字段外套 `.dsafm_numhost` 承载官方输入组件；design §10.2）。
 
 ## 4. 说明入口点击展开（aria 成对；design §10.2）
 
-说明按钮 35 个（全部位于字段外壳标签行的 `.dsafm_labelgroup` 内，标签旁），按钮带可见文字「说明／收起说明」（`.dsafm_helpbtn_text`）、图标 `IconInfoOutlineRegular` size=12、`aria-label`＝「字段名：说明」、原生 button（Enter/Space 可触发）；全部带 aria-controls，初始 aria-expanded=false；点击 mode 字段后：aria-expanded=`true`、展开区在场=`true`、同屏展开区数量=1、展开文本首段＝「关闭后由 DSH 处理新申请。更改模式不会撤回已作出的决定，也不会删除记录或会话的模型选择。」；开合不触碰草稿/保存计划（纯展示状态）。
+说明按钮 36 个（全部位于字段外壳标签行的 `.dsafm_labelgroup` 内，标签旁），按钮带可见文字「说明／收起说明」（`.dsafm_helpbtn_text`）、图标 `IconInfoOutlineRegular` size=12、`aria-label`＝「字段名：说明」、原生 button（Enter/Space 可触发）；全部带 aria-controls，初始 aria-expanded=false；点击 mode 字段后：aria-expanded=`true`、展开区在场=`true`、同屏展开区数量=1、展开文本首段＝「关闭后由 DSH 处理新申请。更改模式不会撤回已作出的决定，也不会删除记录或会话的模型选择。」；开合不触碰草稿/保存计划（纯展示状态）。
 
 ## 5. 暂存语义：保存按钮三态与「只有保存才写」
 
 初始（无改动）：保存 disabled=`true`。
-点 language.ui「恢复默认」（只暂存）：控件值 `auto`、保存 disabled=`false`、该字段胶囊仍在（覆盖组仍 4 组——用户层键未移除，保存 unset 落库后才消失）。
-重开页面（不保存）：控件值回到 `zh`、覆盖组仍 4 组、保存 disabled=`true`——暂存丢弃、写库没发生（胶囊全程未离开）。
-再暂存＋点保存：控件值 `auto`、覆盖组 3 组、保存 disabled=`true`——unset 落库、该字段覆盖消失（胶囊此时才撤下）。
-取证后复原（设回 zh＋保存）：控件值 `zh`、覆盖组 4 组（页面读数回到与本节"初始"一致；profile 文件本身的复原由采集者在采后另行核验、不在本档）。
+点 language.ui「恢复默认」（只暂存）：控件值 `auto`、保存 disabled=`false`、该字段胶囊仍在（覆盖组仍 3 组——用户层键未移除，保存 unset 落库后才消失）。
+重开页面（不保存）：控件值回到 `zh`、覆盖组仍 3 组、保存 disabled=`true`——暂存丢弃、写库没发生（胶囊全程未离开）。
+再暂存＋点保存：控件值 `auto`、覆盖组 2 组、保存 disabled=`true`——unset 落库、该字段覆盖消失（胶囊此时才撤下）。
+取证后复原（设回 zh＋保存）：控件值 `zh`、覆盖组 3 组（页面读数回到与本节"初始"一致；profile 文件本身的复原由采集者在采后另行核验、不在本档）。
 
 ## 6. 交付 CSS 串失效令牌零命中（收窄到本包 style 元素）
 
@@ -344,37 +351,38 @@ file:<本机临时打包路径>/dsh-approve-for-me-0.2.2-alpha.5+dsh.0.2.1-rc.tg
 |---|-----|------|----|-------|
 | 0 | select | select-one | approve-for-me-ctl-reviewer-model | zai/glm-5.3-flash |
 | 1 | select | select-one | （无） | high |
-| 2 | input | text | approve-for-me-ctl-reviewer-timeoutMs | 90000 |
-| 3 | select | select-one | approve-for-me-ctl-fallback | reject |
-| 4 | select | select-one | approve-for-me-ctl-mode | rules |
-| 5 | select | select-one | approve-for-me-ctl-allowEscalationTo | danger-full-access |
-| 6 | select | select-one | approve-for-me-ctl-unknownSubject | reject |
-| 7 | select | select-one | approve-for-me-ctl-trigger-unknown | skip |
-| 8 | select | select-one | approve-for-me-ctl-trigger-subagents | review |
-| 9 | select | select-one | approve-for-me-ctl-trigger-auditEverySkip | false |
-| 10 | select | select-one | approve-for-me-ctl-reviewer-interpreterHints | true |
-| 11 | select | select-one | approve-for-me-ctl-ui-humanCardDuringReview | true |
-| 12 | input | text | approve-for-me-ctl-human-timeoutMs | 300000 |
-| 13 | select | select-one | approve-for-me-ctl-human-timeoutFrom | request |
-| 14 | input | text | approve-for-me-ctl-concurrency-max | 2 |
-| 15 | input | text | approve-for-me-ctl-concurrency-perSession | 1 |
-| 16 | input | text | approve-for-me-ctl-concurrency-queueMax | 8 |
-| 17 | input | text | approve-for-me-ctl-concurrency-queueTimeoutMs | 30000 |
-| 18 | select | select-one | approve-for-me-ctl-concurrency-queueCountsTowardReview | false |
-| 19 | input | text | approve-for-me-ctl-reviewer-maxTokens | 0 |
-| 20 | select | select-one | approve-for-me-ctl-reviewer-temperature | unset |
-| 21 | select | select-one | approve-for-me-ctl-ui-trace-ownView | true |
-| 22 | select | select-one | approve-for-me-ctl-ui-trace-capture | summary |
-| 23 | select | select-one | approve-for-me-ctl-ui-trace-turnSummary | true |
-| 24 | select | select-one | approve-for-me-ctl-ui-trace-legacyRow | false |
-| 25 | input | text | approve-for-me-ctl-ui-trace-maxRecords | 200 |
-| 26 | input | text | approve-for-me-ctl-ui-trace-maxBytes | 8192 |
-| 27 | input | text | approve-for-me-ctl-ui-trace-diskKeepSessions | 0 |
-| 28 | input | text | approve-for-me-ctl-ui-trace-diskMaxBytes | 0 |
-| 29 | select | select-one | approve-for-me-ctl-language-ui | zh |
-| 30 | select | select-one | approve-for-me-ctl-language-agent | en |
-| 31 | select | select-one | approve-for-me-ctl-ui-inject | all |
-| 32 | input | text | approve-for-me-ctl-ui-injectMaxBytes | 2048 |
+| 2 | select | select-one | approve-for-me-ctl-reviewer-allowShareReads | false |
+| 3 | input | text | approve-for-me-ctl-reviewer-timeoutMs | 90000 |
+| 4 | select | select-one | approve-for-me-ctl-fallback | reject |
+| 5 | select | select-one | approve-for-me-ctl-mode | rules |
+| 6 | select | select-one | approve-for-me-ctl-allowEscalationTo | danger-full-access |
+| 7 | select | select-one | approve-for-me-ctl-unknownSubject | reject |
+| 8 | select | select-one | approve-for-me-ctl-trigger-unknown | skip |
+| 9 | select | select-one | approve-for-me-ctl-trigger-subagents | review |
+| 10 | select | select-one | approve-for-me-ctl-trigger-auditEverySkip | false |
+| 11 | select | select-one | approve-for-me-ctl-reviewer-interpreterHints | true |
+| 12 | select | select-one | approve-for-me-ctl-ui-humanCardDuringReview | true |
+| 13 | input | text | approve-for-me-ctl-human-timeoutMs | 300000 |
+| 14 | select | select-one | approve-for-me-ctl-human-timeoutFrom | request |
+| 15 | input | text | approve-for-me-ctl-concurrency-max | 2 |
+| 16 | input | text | approve-for-me-ctl-concurrency-perSession | 1 |
+| 17 | input | text | approve-for-me-ctl-concurrency-queueMax | 8 |
+| 18 | input | text | approve-for-me-ctl-concurrency-queueTimeoutMs | 30000 |
+| 19 | select | select-one | approve-for-me-ctl-concurrency-queueCountsTowardReview | false |
+| 20 | input | text | approve-for-me-ctl-reviewer-maxTokens | 0 |
+| 21 | select | select-one | approve-for-me-ctl-reviewer-temperature | unset |
+| 22 | select | select-one | approve-for-me-ctl-ui-trace-ownView | true |
+| 23 | select | select-one | approve-for-me-ctl-ui-trace-capture | summary |
+| 24 | select | select-one | approve-for-me-ctl-ui-trace-turnSummary | true |
+| 25 | select | select-one | approve-for-me-ctl-ui-trace-legacyRow | false |
+| 26 | input | text | approve-for-me-ctl-ui-trace-maxRecords | 200 |
+| 27 | input | text | approve-for-me-ctl-ui-trace-maxBytes | 8192 |
+| 28 | input | text | approve-for-me-ctl-ui-trace-diskKeepSessions | 0 |
+| 29 | input | text | approve-for-me-ctl-ui-trace-diskMaxBytes | 0 |
+| 30 | select | select-one | approve-for-me-ctl-language-ui | zh |
+| 31 | select | select-one | approve-for-me-ctl-language-agent | en |
+| 32 | select | select-one | approve-for-me-ctl-ui-inject | all |
+| 33 | input | text | approve-for-me-ctl-ui-injectMaxBytes | 2048 |
 
 接管预设为多选 picker（button + aria-expanded），不计入本表。
 
@@ -386,7 +394,7 @@ dsafm_form / dsafm_field / dsafm_f_head / dsafm_labelgroup / dsafm_f_label / dsa
 
 ## 9. 失败登录计数
 
-- 采集前 `BadPasswordAttempts=未读`，采集后 `=未读`（计数实参未提供，如实留档未读；连接方式：经 token 文件连接回环实例，不走登录）。
+- 采集前 `BadPasswordAttempts=21`，采集后 `=23`（两次计数按采集实参留档；连接方式：无头 Edge 经 CDP 连接本运行的回环 origin，用本运行启动 token 登录）。
 
 ## 10. 毫秒字段换算读数（.dsafm_f_sec，干净页＝无暂存）
 

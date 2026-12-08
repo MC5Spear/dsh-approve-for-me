@@ -78,13 +78,7 @@ export function memFs(files = {}, options = {}) {
       return { name: child.name, isSymbolicLink: () => link, isDirectory: () => !link && child.type === 'directory', isFile: () => !link && child.type === 'file' };
     });
   };
-  /** Node 侧辅助函数替身（与 POSIX 宿主一致）：`readlink` 给出链接目标；`lstat` 对普通路径取类型，悬空目标报 ENOENT。 */
-  const nodeReadlink = async (absolute) => {
-    const key = keyOf(normalize(absolute));
-    const target = symlinkDirs.get(key) ?? (symlinkFiles.has(key) ? files[key] : undefined);
-    if (target === undefined || typeof target !== 'string') throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
-    return target;
-  };
+  /** Node 侧辅助函数替身（与 POSIX 宿主一致）：`lstat` 对普通路径取类型，悬空目标报 ENOENT。 */
   const nodeLstat = async (absolute) => {
     const type = typeOf(normalize(absolute));
     if (type === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
@@ -95,7 +89,6 @@ export function memFs(files = {}, options = {}) {
   const api = {
     calls,
     dirents,
-    nodeReadlink,
     nodeLstat,
     resolve: async (p, opts = {}) => {
       calls.resolve += 1;

@@ -36,6 +36,8 @@ const RETAINED = [
   'core-investigation-boundary.test.mjs',
   'core-guard-lifecycle.test.mjs',
   'core-rules.test.mjs',
+  // 共享盘读取开关两态（需求 3.2.2；design §4.3、§4.4、§13.3）：关闭态在访问前拒绝、开启态经宿主读取、补读与记录。
+  'core-share-reads.test.mjs',
   'core-w2-bounded.test.mjs',
   'core-w4-output.test.mjs',
   'core-w4-prompt.test.mjs',
@@ -69,6 +71,8 @@ const RETAINED = [
   'check-public-surface.test.mjs',
   'check-docs.test.mjs',
   'build-dom-dump.test.mjs',
+  // DEV-4：真实页面探针在目标页未到达时报未验证并以非零码退出（纯判定与替身会话，不启动浏览器）。
+  'browser-shot.test.mjs',
   'client-primitives.test.mjs',
   'client-contract.test.mjs',
   'typert-manifest.test.mjs',

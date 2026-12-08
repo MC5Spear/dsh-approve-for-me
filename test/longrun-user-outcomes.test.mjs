@@ -3,6 +3,7 @@
 // 1) 长会话中正常申请继续；只有决定性来源不可核时才失败并说明缺项。
 // 2) 申请后出现的相关撤销阻止执行；无关新增消息不误拒。
 // 3) 审批等待期间用户消息被宿主接收，插件不阻塞、不消费，并进入复核材料。
+// 另验证 ISS-639：长会话的审查任务仍在按需续查时人工先答，结果立即交宿主、不等记录写入。
 //
 // 驱动入口是 gate + runtime + 真实审查器（真实 session-read、context-assembly、detectChanges），
 // 只替换宿主会话服务与模型流；不直接伪造 reviewer 的内部判定。长事件流经 createSessionReader
@@ -247,9 +248,10 @@ function makeReviewer({ world, llm, clock, recheckLog, liveAgents = [] }) {
  * 建立一次端到端环境：真实 gate + runtime + 真实审查器；没有 llm 时由调用方提供 review 端口。
  * `liveAgents` 列出按存活祖先处理的会话 id（经 `ctx.agents` 注册表替身暴露 inbox）。
  * `withIntake` 提供接件账本：宿主 `ctx.sessions.get` 按当前日志长度报告存活会话，测试在申请前记下 asked 事件。
+ * `records` 建立记录存储；`redact` 替换出口处理（用于让记录写入停在写链里）。
  * @returns {{clock: object, world: object, reviewer: object|undefined, llm: object|undefined, env: object, ledger: object|undefined}}
  */
-function setup(t, { specs, config = {}, llm, review, recheckLog, liveAgents = [], withIntake = false }) {
+function setup(t, { specs, config = {}, llm, review, recheckLog, liveAgents = [], withIntake = false, records = false, redact }) {
   const clock = fakeClock();
   const world = createWorld(specs);
   const reviewer = llm === undefined ? undefined : makeReviewer({ world, llm, clock, recheckLog, liveAgents });
@@ -269,6 +271,8 @@ function setup(t, { specs, config = {}, llm, review, recheckLog, liveAgents = []
     presets: new Map(ids.map((id) => [id, 'auto-approve'])),
     services: { sessionQuery: () => world.host, sessionController: () => world.controller, ...(ledger === undefined ? {} : { intake: () => ledger }) },
     review: reviewPort,
+    records,
+    ...(redact === undefined ? {} : { redact }),
   });
   t.after(async () => {
     await env.runtime.stop();
@@ -486,4 +490,70 @@ test('需求 H7/§4.1：转人工等待期间用户消息不被当成人工作�
   assert.equal(env.world.inbox('s1').nextStep[0].id, 'human-note');
   assert.equal(decisionFor(env.env, 'c1')?.source, 'human');
   assert.equal(decisionFor(env.env, 'c1')?.outcome, 'allowed-once');
+});
+
+// ── ISS-639：长会话的审查任务仍在按需续查时人工先答——结果立即交宿主，不等记录写入 ─────
+
+test('ISS-639/需求 §4.1：1.6 万事件长会话的审查任务续查中人工先答——结果立即交宿主、不等记录写入；迟到的审查结论丢弃，记录与宿主一致', async (t) => {
+  const specs = [{ id: 's1', header: { id: 's1' }, events: longSessionEvents() }];
+  // 模型流：首轮发起 history_search 续查早期委托（真实历史工具读长事件流）；第二轮挂在闸门上，
+  // 模拟人工作答到达时审查任务仍在运行。
+  let releaseModel;
+  const modelGate = new Promise((resolve) => { releaseModel = resolve; });
+  const llm = {
+    calls: [],
+    listProviders: () => [{ id: 'p' }],
+    resolveModelInfo: async (provider, model) => ({ ...MODEL_INFO, provider, id: model }),
+    stream: (options) => {
+      const call = { options, text: textOfMessages(options), number: llm.calls.length + 1 };
+      llm.calls.push(call);
+      if (llm.calls.length === 1) return chunked(toolRound('t1', 'history_search', { query: 'Long project', scope: 'current' }));
+      return (async function* () {
+        await modelGate;
+        yield* textStop(allowJson('late allow after the human answered'));
+      })();
+    },
+  };
+  // 出口处理挂起：审查行与结算行停在写链里，放行前写入不会完成。
+  let releaseOutlet;
+  const outletGate = new Promise((resolve) => { releaseOutlet = resolve; });
+  // 真实路径带接件依据：申请前记下 asked 事件，历史工具才按已核实的上界读当前会话（没有依据时不读最新历史）。
+  const { env, world, ledger } = setup(t, { specs, llm, withIntake: true, records: true, redact: async (text) => { await outletGate; return text; } });
+  ledger.onSessionEvent(world.agent('s1').session, { type: 'approval/asked', seq: world.nextSeq('s1'), data: { id: 'asked-1', toolName: 'pwsh', callId: 'c1' } });
+  const run = request(env, world, 's1', 'c1', { command: 'Get-ChildItem dist' });
+  // 审查任务完成首轮续查并挂在第二轮模型调用上；此时审查卡片已可作答。
+  await waitFor(() => llm.calls.length >= 2 && env.runtime.pendingState('s1').entries.length === 1, '审查任务续查后仍在运行，卡片可作答');
+  assert.equal(llm.calls[1].text.includes('Long project: maintain the repository'), true, '构造确认：续查已从长历史取得早期委托');
+  const card = env.runtime.pendingState('s1').entries[0];
+  assert.equal(card.answerable, true);
+  assert.equal(env.runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'allowed-once', note: 'go ahead' }).status, 'answered');
+  try {
+    let settled;
+    run.then((value) => { settled = value; });
+    // 可控时钟不推进、记录写入挂在出口处理上：宿主此刻必须已拿到人工结果。
+    await waitFor(() => settled !== undefined, '人工先答立即交宿主，不等记录写入');
+    assert.equal(settled, 'allowed-once');
+    assert.equal(env.runtime.stats().scheduler.running, 1, '审查任务未返回：执行位按 review-stream-pending 保留');
+    const rows = (await env.runtime.traceRecords('s1')).records;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].finalOutcome, 'allowed-once');
+    assert.equal(rows[0].decisionSource, 'human');
+    assert.equal(rows[0].unpersisted, true, '写入未完成前不宣称已持久化');
+    // 之后到达的点击无效；迟到的人工答复不改判。
+    assert.equal(env.runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'rejected' }).status, 'no-pending');
+  } finally {
+    // 断言不通过时也放行模型流与出口：收尾钩子的 stop() 不因挂起的任务或写入停住。
+    releaseOutlet();
+    releaseModel();
+  }
+  await waitFor(() => env.runtime.stats().scheduler.running === 0, '审查任务返回后归还执行位');
+  await env.runtime.idle();
+  const after = (await env.runtime.traceRecords('s1')).records;
+  assert.equal(after.length, 1);
+  assert.equal(after[0].finalOutcome, 'allowed-once', '迟到的模型允许不改判');
+  assert.equal(after[0].decisionSource, 'human');
+  assert.equal(after[0].unpersisted, false, '放行后写入完成，记录与宿主一致');
+  assert.equal(after[0].modelOutcome, null, '人工结果不伪造模型结论');
+  assert.equal(decisionFor(env, 'c1')?.outcome, 'allowed-once');
+  assert.equal(await run, 'allowed-once');
 });

@@ -18,6 +18,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { ApproveForMeService, RPC_METHODS, reconcileModelIssues } from '../lib/bridge.js';
+import { createDriveTypesHealth } from '../lib/core/drive-types.js';
 import { createToolSupportTable, resolveReviewerRoute } from '../lib/core/review-model.js';
 import { COMMAND_GRACE_MS } from '../lib/runtime/human-channel.js';
 import { Config, normalizeConfig } from '../lib/config.js';
@@ -160,6 +161,18 @@ test('运行时未注入／未就绪：13 个 RPC 都不抛异常，依赖运行
       }
     }
   }
+});
+
+test('getState 下发盘符类型查询的健康快照（design §10.2）：服务有记录器时取其快照，没有时下发“没有失败记录”，都过 strict schema', async () => {
+  const health = createDriveTypesHealth();
+  health.record({ status: 'timeout' });
+  health.record({ status: 'timeout' });
+  const reported = getStateResultSchema.parse(await makeService({ core: { state: 'constructing', runtime: null, driveTypesHealth: health } }).getState('s1'));
+  assert.deepEqual(reported.driveTypes, { unavailable: true, failures: 2, reason: 'timeout', timeoutMs: 3000 }, '连续两次失败的快照原样下发');
+  const bare = getStateResultSchema.parse(await makeService({ core: { state: 'constructing', runtime: null } }).getState('s1'));
+  assert.deepEqual(bare.driveTypes, { unavailable: false, failures: 0, reason: null, timeoutMs: 3000 }, '没有记录器时不缺失，也不冒充故障');
+  // 退役或未知的原因类别过不了 schema：原因闭集与设置页的文案键一致。
+  assert.throws(() => getStateResultSchema.parse({ ...bare, driveTypes: { ...bare.driveTypes, reason: 'spawn-error' } }));
 });
 
 test('运行时部分就绪：只有提供的端口可用，其余端点各自按 runtime-unavailable 返回', () => {

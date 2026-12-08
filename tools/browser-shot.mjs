@@ -29,7 +29,12 @@
  * `{"shot":"card-collapsed"}`、`{"shotClip":"选择器"}`（元素级裁切截图；也接受
  * `{"selector":"…","name":"…"}` 对象形式）、`{"html":"name"}`（存 HTML 不截图）、
  * `{"wait":800}`、`{"dump":true}`、`{"eval":"document.title"}`。
- * 每步失败只记录不中断，最后打印一份结果表。
+ * 每步失败只记录不中断，最后打印一份结果表（每步 OK／FAIL 与原因）。
+ *
+ * 目标页没有到达时不执行步骤（DEV-4）：导航报错、落在连接错误页、origin 与目标不符或页面在预算内
+ * 未就绪，都按“未验证”交回——结果表只有一行 `navigate`（`index: -1`、`verified: false`），不执行
+ * 任何步骤。退出码：0＝全部步骤成功；1＝目标页未到达或未能验证；2＝有步骤失败。
+ * `--result <path>` 落盘的仍是步骤结果数组（`tools/build-dom-dump.mjs` 按它取值），未验证时同样落盘。
  */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -81,6 +86,121 @@ function launchToken(file) {
 }
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** 页面到达探针：只取判断到达所需的事实，不读页面内容。 */
+const ARRIVAL_PROBE = '(() => ({ href: location.href, origin: location.origin, protocol: location.protocol, readyState: document.readyState, title: document.title }))()';
+
+/**
+ * 判断目标页是否真的到达（DEV-4）。`Page.navigate` 对连接失败也会正常返回，页面内容是浏览器的
+ * 连接错误页（`chrome-error://chromewebdata/`，标题如“127.0.0.1 拒绝了我们的连接请求”），
+ * 不核对就继续执行会把错误页上的“步骤”当成通过。
+ * @param {object | undefined} navigateResult - `Page.navigate` 的返回（可带 `errorText`）；省略表示只看页面状态。
+ * @param {object | undefined} pageState - `ARRIVAL_PROBE` 的结果。
+ * @param {string} targetUrl - 期望到达的地址。
+ * @returns {{ok: boolean, pending?: boolean, reason?: string}} `pending` 为真表示页面仍在加载，可在预算内再等。
+ */
+export function pageArrival(navigateResult, pageState, targetUrl) {
+  const errorText = navigateResult?.errorText;
+  if (typeof errorText === 'string' && errorText.length > 0) return { ok: false, reason: `Page.navigate 报错：${errorText}` };
+  if (pageState === undefined) return { ok: false, pending: true, reason: '页面状态未知' };
+  const href = String(pageState.href ?? '');
+  const title = String(pageState.title ?? '');
+  if (pageState.protocol === 'chrome-error:' || href.startsWith('chrome-error://')) {
+    return { ok: false, reason: `落在连接错误页：${title.length > 0 ? title : href}` };
+  }
+  // 浏览器连接错误页的标题与地址特征（中英文）；真实页面不会以这些为题。
+  if (/无法访问此网站|拒绝了我们的连接请求|未能找到该服务器|响应时间过长|can't be reached|refused to connect|ERR_CONNECTION|ERR_NAME_NOT_RESOLVED|ERR_TIMED_OUT|ERR_ADDRESS_UNREACHABLE|ERR_INTERNET_DISCONNECTED/iu.test(`${title} ${href}`)) {
+    return { ok: false, reason: `落在连接错误页：${title.length > 0 ? title : href}` };
+  }
+  let expected;
+  try {
+    expected = new URL(targetUrl).origin;
+  } catch {
+    return { ok: false, reason: `目标地址无法解析：${targetUrl}` };
+  }
+  if (pageState.origin !== expected) return { ok: false, reason: `页面 origin 与目标不符：${pageState.origin ?? '(空)'}，预期 ${expected}` };
+  if (pageState.readyState === 'loading') return { ok: false, pending: true, reason: '页面仍在加载' };
+  return { ok: true };
+}
+
+/**
+ * 认证并打开目标页，直到页面真的到达。
+ * @param {{send: Function, evaluate: Function}} session - CDP 会话。
+ * @param {object} options
+ * @param {string} options.url - 实例根地址。
+ * @param {string} [options.token] - 启动 token；空串表示不需要认证。
+ * @param {number} [options.authMs] - 带 token 访问后的等待毫秒数。
+ * @param {number} [options.loadMs] - 页面就绪的等待预算毫秒数。
+ * @param {Function} [options.pause] - 等待函数（测试注入）。
+ * @returns {Promise<{ok: boolean, reason?: string, state?: object, navigations: object[]}>}
+ */
+export async function navigateToPage(session, { url, token = '', authMs = 2500, loadMs = 4000, pause = sleep }) {
+  const navigations = [];
+  // `Page.navigate` 返回后页面状态还看不到：这里只看导航本身有没有报错（pending 表示继续看页面）。
+  const navigate = async (target) => {
+    let reply;
+    try {
+      reply = await session.send('Page.navigate', { url: target });
+    } catch (error) {
+      navigations.push({ url: target, errorText: String(error?.message ?? error) });
+      return { ok: false, reason: `Page.navigate 失败：${String(error?.message ?? error)}` };
+    }
+    navigations.push({ url: target, errorText: reply?.errorText ?? '' });
+    return pageArrival(reply, undefined, target);
+  };
+  if (token.length > 0) {
+    const auth = await navigate(`${url}/?token=${token}`);
+    if (!auth.ok && auth.pending !== true) return { ...auth, navigations };
+    await pause(authMs);
+  }
+  const opened = await navigate(`${url}/`);
+  if (!opened.ok && opened.pending !== true) return { ...opened, navigations };
+  const deadline = Date.now() + loadMs;
+  let state;
+  let verdict;
+  do {
+    state = await session.evaluate(ARRIVAL_PROBE);
+    verdict = pageArrival(undefined, state, `${url}/`);
+    if (verdict.ok) return { ok: true, state, navigations };
+    if (verdict.pending !== true) return { ok: false, reason: verdict.reason, state, navigations };
+    await pause(500);
+  } while (Date.now() <= deadline);
+  return { ok: false, reason: `页面在 ${loadMs} ms 内未就绪（readyState=${state?.readyState ?? '未知'}）`, state, navigations };
+}
+
+/** 未到达目标页时的结果表：只有一行导航结果，`--result` 落盘与控制台都用它。 */
+export const unverifiedResult = (arrival) => ({
+  index: -1,
+  step: 'navigate',
+  ok: false,
+  verified: false,
+  reason: arrival?.reason ?? '目标页未能验证',
+  ...(arrival?.state === undefined ? {} : { state: { origin: arrival.state.origin, href: arrival.state.href, readyState: arrival.state.readyState, title: arrival.state.title } }),
+});
+
+/**
+ * 结果表的结论与退出码：`pass`＝全部步骤成功（0）；`unverified`＝目标页未到达或未能验证（1）；
+ * `partial`＝有步骤失败（2）。没有可核对的步骤时不能算通过。
+ * @param {object[]} results - 步骤结果。
+ * @returns {{status: 'pass'|'partial'|'unverified', failed: number, line: string, exitCode: number}}
+ */
+export function summarize(results) {
+  if (!Array.isArray(results) || results.length === 0) {
+    return { status: 'unverified', failed: 0, exitCode: 1, line: 'RESULT: UNVERIFIED — 没有任何步骤结果，不能认定通过' };
+  }
+  if (results.some((entry) => entry?.verified === false)) {
+    const reason = results.find((entry) => entry?.verified === false)?.reason ?? '目标页未能验证';
+    return { status: 'unverified', failed: 0, exitCode: 1, line: `RESULT: UNVERIFIED — 目标页未能验证，步骤未执行：${reason}` };
+  }
+  const failed = results.filter((entry) => entry?.ok !== true).length;
+  if (failed > 0) return { status: 'partial', failed, exitCode: 2, line: `RESULT: PARTIAL — ${failed} 步失败` };
+  return { status: 'pass', failed: 0, exitCode: 0, line: 'RESULT: PASS — 全部步骤成功' };
+}
+
+/** 控制台结果表：每步一行（OK／FAIL、步骤、原因）。 */
+export function renderTable(results) {
+  return results.map((entry) => `  #${entry.index}  ${entry.ok === true ? 'OK  ' : 'FAIL'}  ${entry.step}${entry.ok === true || entry.reason === undefined ? '' : `  — ${entry.reason}`}`);
+}
 
 /** 轮询 `GET /json/version` 直到 CDP 端口可用。 */
 async function waitForCdp(budgetMs) {
@@ -333,15 +453,9 @@ async function run() {
       mobile: false,
     });
 
-    // 认证：带 token 访问一次换 cookie，再回到根路径。
+    // 认证：带 token 访问一次换 cookie，再回到根路径；页面真的到达后才执行步骤（DEV-4）。
     const token = launchToken(opts.tokenFile);
-    if (token.length > 0) {
-      await session.send('Page.navigate', { url: `${opts.url}/?token=${token}` });
-      await sleep(2500);
-    }
-    await session.send('Page.navigate', { url: `${opts.url}/` });
-    await sleep(4000);
-    await session.evaluate(HELPERS);
+    const arrival = await navigateToPage(session, { url: opts.url, token });
 
     const outDir = resolve(opts.out);
     mkdirSync(outDir, { recursive: true });
@@ -349,7 +463,48 @@ async function run() {
     const steps = opts.script.length > 0 ? JSON.parse(readFileSync(opts.script, 'utf8').replace(/^\uFEFF/u, '')) : [];
     if (opts.dump) steps.unshift({ dump: true });
 
-    const results = [];
+    let results;
+    if (arrival.ok !== true) {
+      // 目标页未到达：不执行任何步骤，结果表只有导航一行，结论按未验证交回。
+      process.stdout.write(`[browser] 目标页未能验证：${arrival.reason}\n`);
+      results = [unverifiedResult(arrival)];
+    } else {
+      await session.evaluate(HELPERS);
+      results = await executeSteps(session, steps, { shotDir: outDir });
+    }
+
+    process.stdout.write(`[browser] 结果：${JSON.stringify(results, null, 1)}\n`);
+    process.stdout.write(`[browser] 结果表：\n${renderTable(results).join('\n')}\n`);
+    const interesting = (session?.logs ?? []).filter((entry) => entry.kind === 'exception' || entry.kind === 'error' || entry.kind === 'warning');
+    if (interesting.length > 0) {
+      process.stdout.write(`[browser] 控制台异常/警告 ${interesting.length} 条：\n`);
+      for (const entry of interesting.slice(0, 20)) {
+        process.stdout.write(`  [${entry.kind}] ${entry.text.replace(/\s+/gu, ' ').slice(0, 600)}\n`);
+      }
+    } else {
+      process.stdout.write('[browser] 控制台异常/警告：0 条\n');
+    }
+    // --result <path>：把步骤结果 JSON 落盘，供 tools/build-dom-dump.mjs 生成证据档。
+    if (opts.result !== '') writeFileSync(opts.result, JSON.stringify(results, null, 2), 'utf8');
+    const summary = summarize(results);
+    process.stdout.write(`${summary.line}\n`);
+    return summary;
+  } finally {
+    await cleanup();
+  }
+}
+
+/**
+ * 按脚本逐步执行；每步失败只记录不中断。
+ * @param {{send: Function, evaluate: Function}} session - CDP 会话。
+ * @param {object[]} steps - 步骤。
+ * @param {object} deps
+ * @param {string} deps.shotDir - 截图输出目录。
+ * @returns {Promise<object[]>} 步骤结果。
+ */
+async function executeSteps(session, steps, { shotDir }) {
+  const outDir = shotDir;
+  const results = [];
     for (const [index, step] of steps.entries()) {
       process.stdout.write(`[browser] 步骤 ${index}：${JSON.stringify(step).slice(0, 80)}\n`);
       try {
@@ -550,24 +705,7 @@ async function run() {
         results.push({ index, step: JSON.stringify(step).slice(0, 60), ok: false, reason: String(error.message ?? error) });
       }
     }
-
-    process.stdout.write(`[browser] 结果：${JSON.stringify(results, null, 1)}\n`);
-    const interesting = (session?.logs ?? []).filter((entry) => entry.kind === 'exception' || entry.kind === 'error' || entry.kind === 'warning');
-    if (interesting.length > 0) {
-      process.stdout.write(`[browser] 控制台异常/警告 ${interesting.length} 条：\n`);
-      for (const entry of interesting.slice(0, 20)) {
-        process.stdout.write(`  [${entry.kind}] ${entry.text.replace(/\s+/gu, ' ').slice(0, 600)}\n`);
-      }
-    } else {
-      process.stdout.write('[browser] 控制台异常/警告：0 条\n');
-    }
-    const failed = results.filter((entry) => entry.ok !== true);
-    // --result <path>：把步骤结果 JSON 落盘，供 tools/build-dom-dump.mjs 生成证据档。
-    if (opts.result !== '') writeFileSync(opts.result, JSON.stringify(results, null, 2), 'utf8');
-    process.stdout.write(failed.length === 0 ? 'RESULT: PASS — 全部步骤成功\n' : `RESULT: PARTIAL — ${failed.length} 步失败\n`);
-  } finally {
-    await cleanup();
-  }
+  return results;
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -593,10 +731,13 @@ async function main() {
     process.exit(1);
   }, budget);
   watchdog.unref?.();
+  let summary;
   try {
-    await run();
+    summary = await run();
   } finally {
     clearTimeout(watchdog);
   }
-  process.exit(0);
+  // 退出码随结论：0＝全部步骤成功，1＝目标页未到达或未能验证，2＝有步骤失败；
+  // 没有结论（实例地址或浏览器缺失而未能开始）同样不能算通过，按未验证退出。
+  process.exit(summary?.exitCode ?? 1);
 }

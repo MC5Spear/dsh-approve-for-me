@@ -7,10 +7,12 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { z } from 'zod';
 
 import {
   TYPERT,
   acceptDataSendingResultSchema,
+  driveTypesHealthSchema,
   getStateResultSchema,
   investigationStopDetailSchema,
   investigationStopSchema,
@@ -411,4 +413,101 @@ test('ISS-629 清单：调查残留三态 status／tracking／checks／slotRelea
   assert.match(detailDecl, /slotReleased\?: boolean/u);
   assert.match(types.find((item) => item.name === 'InvestigationStop').declaration, /residual\?: number/u);
   assert.match(types.find((item) => item.name === 'InvestigationResidualLimitCode').declaration, /PROCESS_RESIDUAL_LIMIT/u);
+});
+
+/**
+ * 把类型声明（`export interface X { a: T; b?: U }`）解析成 `{ 字段: { 类型, 是否可选 } }`；
+ * 内联对象里的分号不属于顶层。
+ * @param {string} declaration - 清单里的类型声明。
+ * @returns {Record<string, {type: string, optional: boolean}>} 字段表。
+ */
+function declaredFieldsOf(declaration) {
+  const body = declaration.slice(declaration.indexOf('{') + 1, declaration.lastIndexOf('}'));
+  const parts = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of body) {
+    if (ch === '{') depth += 1;
+    if (ch === '}') depth -= 1;
+    if (ch === ';' && depth === 0) {
+      parts.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim() !== '') parts.push(current);
+  const fields = {};
+  for (const part of parts) {
+    const match = part.trim().match(/^(\w+)(\?)?:\s*(.+)$/su);
+    if (match !== null) fields[match[1]] = { type: match[3].trim(), optional: match[2] === '?' };
+  }
+  return fields;
+}
+
+/** zod 字段在类型声明里的写法；只覆盖 `GetStateResult` 与 `DriveTypesHealth` 用到的种类（数组、对象另按类别核对）。 */
+function declaredTypeOf(schema) {
+  const kind = schema._zod.def.type;
+  if (kind === 'boolean' || kind === 'number' || kind === 'string') return kind;
+  if (kind === 'enum') return schema.options.map((value) => JSON.stringify(value)).join(' | ');
+  return kind;
+}
+
+/**
+ * 逐字段核对“校验表 ↔ 类型声明”：strict 网关会剥掉未声明的字段，所以校验表里的每个字段都必须出现在声明里，
+ * 可选性与类型一致。命名对象类型递归核对；内联对象核对字段名。
+ * @param {string} name - 清单里的类型名。
+ * @param {object} schema - 对应的 zod 对象校验表。
+ * @returns {void}
+ */
+function assertDeclarationMatches(name, schema) {
+  const declared = TYPERT.model.services[0].types.find((item) => item.name === name);
+  assert.ok(declared !== undefined, `类型声明缺 ${name}`);
+  const fields = declaredFieldsOf(declared.declaration);
+  for (const [key, field] of Object.entries(schema.shape)) {
+    const optional = field._zod.def.type === 'optional';
+    const base = optional ? field.unwrap() : field;
+    const nullable = base._zod.def.type === 'nullable';
+    const inner = nullable ? base.unwrap() : base;
+    const kind = inner._zod.def.type;
+    const actual = fields[key];
+    assert.ok(actual !== undefined, `${name}.${key} 没有写进类型声明——strict 网关会剥掉它`);
+    assert.equal(actual.optional, optional, `${name}.${key} 的可选性：校验表里${optional ? '可选' : '必填'}`);
+    if (kind === 'array') {
+      assert.match(actual.type, /\[\]$/u, `${name}.${key} 应是数组`);
+    } else if (kind === 'object') {
+      if (/^\w+$/u.test(actual.type)) {
+        assertDeclarationMatches(actual.type, inner);
+      } else {
+        const nested = declaredFieldsOf(`export interface Nested ${actual.type}`);
+        for (const nestedKey of Object.keys(inner.shape)) assert.ok(nested[nestedKey] !== undefined, `${name}.${key}.${nestedKey} 没有写进内联声明`);
+      }
+    } else {
+      assert.equal(actual.type, nullable ? `${declaredTypeOf(inner)} | null` : declaredTypeOf(inner), `${name}.${key} 的类型`);
+    }
+  }
+}
+
+test('清单三处同步：GetStateResult 与 DriveTypesHealth 的校验表、类型声明与结果 codec 逐字段一致，成员说明提到 driveTypes', () => {
+  // 校验表清单：按名字取到的 codec 就是导出的校验表（strict 网关按它校验，服务端与测试用的是同一个对象）。
+  for (const [name, schema] of [['GetStateResult', getStateResultSchema], ['DriveTypesHealth', driveTypesHealthSchema]]) {
+    const entry = TYPERT.schemas.find((item) => item.name === name);
+    assert.ok(entry !== undefined, `schemas 清单登记 ${name}`);
+    assert.equal(entry.create(), schema, `${name} 的 codec 就是导出的校验表`);
+  }
+  // 类型声明：校验表里的每个字段都在声明里（含 driveTypes → DriveTypesHealth 及其四个字段）。
+  assertDeclarationMatches('GetStateResult', getStateResultSchema);
+  assertDeclarationMatches('DriveTypesHealth', driveTypesHealthSchema);
+  // 成员说明与结果 codec。
+  const member = TYPERT.model.services[0].members.find((item) => item.name === 'getState');
+  assert.match(member.jsDoc, /`driveTypes` carries the drive-type query health snapshot/u);
+  const invocation = TYPERT.invocations.find((item) => item.method === 'getState');
+  assert.equal(invocation.result.typeSymbol, 'dsh-approve-for-me/types#GetStateResult');
+  assert.equal(invocation.result.create(), getStateResultSchema);
+  // 核对本身有效：校验表多出一个声明里没有的字段，核对必须失败。
+  assert.throws(() => assertDeclarationMatches('DriveTypesHealth', driveTypesHealthSchema.extend({ probe: z.string() })), /DriveTypesHealth\.probe 没有写进类型声明/u);
+  // 服务端实际下发的快照过得了清单里的 codec（三类之外的原因被拒，不会被静默放行）。
+  const codec = TYPERT.schemas.find((item) => item.name === 'DriveTypesHealth').create();
+  assert.deepEqual(codec.parse({ unavailable: true, failures: 2, reason: 'timeout', timeoutMs: 3000 }), { unavailable: true, failures: 2, reason: 'timeout', timeoutMs: 3000 });
+  assert.throws(() => codec.parse({ unavailable: true, failures: 2, reason: 'spawn-error', timeoutMs: 3000 }));
 });

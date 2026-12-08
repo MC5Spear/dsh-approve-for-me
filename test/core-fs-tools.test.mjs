@@ -16,7 +16,7 @@ import { actionBlockOf } from '../lib/core/context-assembly.js';
 import { memFs, BINARY, realFs } from './helpers/core-fs.mjs';
 
 // 既有内存文件系统用例按 POSIX 平台运行：Windows 分类、盘符表与链接识别另有专门用例。
-// 目录项链接识别走 Node `fs.readdir`；内存替身没有真实目录，`memFs` 自带 `dirents`/`nodeLstat`/`nodeReadlink`
+// 目录项链接识别走 Node `fs.readdir`；内存替身没有真实目录，`memFs` 自带 `dirents`/`nodeLstat`
 // 按同一映射提供目录项与 Node 侧辅助函数，调查工具优先取宿主 fs 上的这些接口。
 const createFsToolsOnLinux = (input) => createFsTools({ platform: 'linux', ...input });
 const createReviewToolsOnLinux = (input) => createReviewTools({ localPlatform: 'linux', ...input });
@@ -193,10 +193,19 @@ test('search_files：固定字符串、默认忽略大小写、行号；跳过�
   const readBefore = fs.calls.readText;
   const cycle = await tools.execute('search_files', { path: 'loop', query: 'NEEDLE' });
   assert.equal(cycle.status, 'empty', '不跟随符号链接目录：环内文件不被扫描');
-  // POSIX：readlink 给出目标，对目标 lstat 取类型——符号链接目录计入 symlinkDirsSkipped；关键是目标没有被读取。
-  assert.equal(cycle.symlinkDirsSkipped, 1);
-  assert.equal(cycle.symlinkFilesSkipped, 0);
+  // POSIX 与 Windows 同一口径：跳过的链接统一计入 symlinksSkipped，不按目录／文件分解；关键是目标没有被读取。
+  assert.equal(cycle.symlinksSkipped, 1);
+  assert.equal(Object.hasOwn(cycle, 'symlinkDirsSkipped'), false);
+  assert.equal(Object.hasOwn(cycle, 'symlinkFilesSkipped'), false);
   assert.equal(fs.calls.readText, readBefore, '链接目标没有被读取');
+  // 工具描述里关于链接的一句按 design §4.3 的两语原文（两个遍历工具各一处）。
+  for (const name of ['search_files', 'find_files']) {
+    const definition = tools.tools.find((tool) => tool.name === name);
+    assert.ok(definition.description.includes('Symbolic links and directory junctions are not followed, and their targets are not read.'), `${name} 英文描述`);
+    assert.ok(definition.descriptionZh.includes('不跟随符号链接与目录联结点，也不读取它们的目标。'), `${name} 中文描述`);
+    assert.equal(definition.description.includes('Symbolic-link directories'), false);
+    assert.equal(definition.descriptionZh.includes('不跟随符号链接目录'), false);
+  }
   assert.equal((await tools.execute('search_files', { path: 'src', query: '' })).code, 'INVALID_QUERY');
   assert.equal((await tools.execute('search_files', { path: 'nope', query: 'x' })).code, 'FS_NOT_FOUND');
 });
@@ -470,12 +479,14 @@ test('路径中间段为文件：中性类型错误，不因错误建议列目�
   const error = new Error('cannot resolve "/w/file.txt/x": a parent path segment is not a directory');
   error.code = 'FS_NOT_FOUND';
   const fs = { resolve: async () => { throw error; } };
-  const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: '/w' } });
+  // 目录项替身：各段在父目录里都是普通项，路径到达宿主；宿主对“中间段不是目录”的报错按既有口径映射。
+  const dirEntries = async () => ['w', 'file.txt', 'x'].map((name) => ({ name, isSymbolicLink: () => false, isDirectory: () => name === 'w', isFile: () => name !== 'w' }));
+  const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: '/w' }, dirEntries });
   const result = await tools.execute('read_file', { path: '/w/file.txt/x' });
   assert.equal(result.code, 'FS_PATH_TYPE_MISMATCH', '中间段不是目录不能落成一般“不存在”');
   assert.match(result.message, /not a directory/u);
   assert.doesNotMatch(JSON.stringify(result), /list_dir|列目录/u, '未确证终段是目录时不得建议列目录');
-  const review = createReviewToolsOnLinux({ fs, binding: { cwdKnown: true, cwd: '/w', sessionId: 's1' }, language: 'zh' });
+  const review = createReviewToolsOnLinux({ fs, binding: { cwdKnown: true, cwd: '/w', sessionId: 's1' }, language: 'zh', dirEntries });
   const localized = await review.execute('read_file', { path: '/w/file.txt/x' });
   assert.equal(localized.payload.code, 'FS_PATH_TYPE_MISMATCH');
   assert.match(localized.payload.message, /目标或中间路径的类型不符合读取要求。/u);
@@ -518,7 +529,9 @@ test('不支持的工具、缺失的 ctx.fs 与异常都返回结构化错误，
   const none = createFsToolsOnLinux({ fs: undefined, cwd: { known: true, path: '/w' } });
   assert.equal((await none.execute('read_file', { path: '/x' })).code, 'FS_UNAVAILABLE');
   assert.equal(none.cwdKnown, true);
-  const throwing = createFsToolsOnLinux({ fs: { resolve: async () => ({ targetKey: 'k', displayPath: '/x' }), stat: async () => { throw new Error('boom'); }, lstat: async () => { throw new Error('boom'); }, listDir: async () => { throw new Error('boom'); }, readText: async () => { throw new Error('boom'); } }, cwd: { known: true, path: '/w' } });
+  // 目录项替身：`x` 在父目录里是普通项，路径到达会抛错的宿主；目录项里找不到的段不会交给宿主，测不到宿主异常。
+  const dirEntries = async () => [{ name: 'x', isSymbolicLink: () => false, isDirectory: () => false, isFile: () => true }];
+  const throwing = createFsToolsOnLinux({ fs: { resolve: async () => ({ targetKey: 'k', displayPath: '/x' }), stat: async () => { throw new Error('boom'); }, lstat: async () => { throw new Error('boom'); }, listDir: async () => { throw new Error('boom'); }, readText: async () => { throw new Error('boom'); } }, cwd: { known: true, path: '/w' }, dirEntries });
   const failed = await throwing.execute('file_info', { path: '/x' });
   assert.equal(failed.status, 'error');
   assert.equal(failed.code, 'FS_IO_ERROR');

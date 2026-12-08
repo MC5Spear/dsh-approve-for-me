@@ -11,11 +11,17 @@
  *
  * 能失败性：①正向对照——匹配器能命中已知在场字段；②反例——表单不该出现的字段
  * （如「系统提示词」，从未是 config schema 字段）必须不命中；③变异验证——临时篡改
- * dump 文件内容（如 disabled=`true`→`false`、恰好 4 组→2 组）对应断言变红，还原后复绿。
+ * dump 文件内容（如 disabled=`true`→`false`、恰好 3 组→2 组）对应断言变红，还原后复绿。
  *
- * 夹具口径（2026-12-04 重采）：候选设置页＝首屏三项恒显＋七组折叠（design B §1 渐进式披露），
- * 采集时展开全部组再读 innerText，§1 含 35 字段、33 控件、3 条读数行；已退役字段
- * （lib/config.js RETIRED_FIELDS，含 tools／denyPatterns）不在页面，这里钉零回潮。
+ * 夹具口径（2026-12-07 在真实实例上重采）：候选设置页＝首屏四项恒显＋七组折叠（design §10.2 渐进式披露），
+ * 采集时展开全部组再读 innerText，§1 含 36 字段、34 控件（33 个带 id，推理强度子选择器无 id）、
+ * 36 个说明按钮、3 条读数行；已退役字段（lib/config.js RETIRED_FIELDS，含 tools／denyPatterns）不在页面，这里钉零回潮。
+ * 采集时的用户层键由设置页界面保存得到（reviewer.model、reviewer.timeoutMs、language.ui 三组覆盖）；
+ * language.agent 的默认值就是 en，界面选同值不产生覆盖，所以它在本档是无覆盖字段。
+ * §1 与 §7 里的模型选项取自采集实例当时可用的审查模型，随实例变化，不是产品事实；本文件不断言选项列表。
+ *
+ * 共享盘读取开关的“说明”按钮（design §10.2）已在这份留档里：字段 36 个，说明按钮 36 个。
+ * 本文件的说明按钮数量断言核对的是留档本身；现行页面由 test/client.test.mjs 按真实组件断言。
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -80,11 +86,14 @@ test('退役件零命中——重置全部覆盖、当前生效值、分区标�
   }
 });
 
-test('逐项等价：表单字段集与 config schema 的 UI 字段集一致（35 字段：首屏三项＋七组折叠）', () => {
-  // 候选设置页（requirements §6.1 字段类目）：首屏恒显三项，其余按七组折叠；采集时已展开全部组，
-  // §1 文本含每个字段标签的独立行。已退役字段（lib/config.js RETIRED_FIELDS）不出现在表单。
+test('逐项等价：表单字段集与 config schema 的 UI 字段集一致（36 字段：首屏四项＋七组折叠）', () => {
+  // 候选设置页（requirements §6.1 字段类目）：首屏恒显四项（模型行、共享盘读取开关、审查时限、回退处置），
+  // 其余按七组折叠；采集时已展开全部组，§1 文本含每个字段标签的独立行。已退役字段（lib/config.js RETIRED_FIELDS）不出现在表单。
+  // 共享盘读取开关（需求 3.2.2／§6.4 第 384 行）排在资料使用说明之后、审查时限之前；采集时该开关已有说明按钮（design §10.2），
+  // 所以字段 36 个、「说明」36 处（2026-12-07 重采的留档）。
   const fields = [
     '默认审查模型',
+    '允许自动审批读取共享盘',
     '审查时限',
     '自动审查未允许时',
     '自动审批模式',
@@ -124,7 +133,7 @@ test('逐项等价：表单字段集与 config schema 的 UI 字段集一致（3
   assert.deepEqual(missing, [], '设置表单丢字段（对照 lib/config.js 的 UI 字段集）');
   assert.ok(hasLine('保存'), '唯一保存按钮缺失');
   // followParent 字段不出现在页面文本：零命中是字段集一致的一部分。
-  assert.equal(pageText.includes('无可用审查模型时使用执行助手的模型'), false, 'followParent 字段标签应零命中（design §10.2，35 字段）');
+  assert.equal(pageText.includes('无可用审查模型时使用执行助手的模型'), false, 'followParent 字段标签应零命中（design §10.2，36 字段）');
   // 已退役控件不得回潮（design §9.3）：纳入审批的工具与文本拒绝规则已随 D10 退役。
   assert.equal(hasLine('纳入审批的工具'), false, 'tools 控件已退役，不得回潮');
   assert.equal(hasLine('直接拒绝的文本规则'), false, 'denyPatterns 控件已退役，不得回潮');
@@ -136,7 +145,7 @@ test('逐项等价：表单字段集与 config schema 的 UI 字段集一致（3
   }
   // 映射表列头（五列结构化规则表）：DUMP-A 展开全部组后在 §1 文本在场。
   assert.equal(hasLine('作用范围'), true, '映射表头应含作用范围列（五列结构化规则表）');
-  assert.match(dump, /字段壳 `dsafm_field`＝35（全部字段共用一种外壳，数字字段外套 `\.dsafm_numhost` 承载官方输入组件；design §10\.2）/u, '字段壳应 35 个（一种外壳：首屏三项＋七组）');
+  assert.match(dump, /字段壳 `dsafm_field`＝36（全部字段共用一种外壳，数字字段外套 `\.dsafm_numhost` 承载官方输入组件；design §10\.2）/u, '字段壳应 36 个（一种外壳：首屏四项＋七组）');
   // 退役字段标签零回潮：这些曾是 55 字段清单的成员，现已进 RETIRED_FIELDS。
   for (const retired of ['会话上下文总字节预算', '允许审查使用会话历史工具', '允许沿用跨轮次任务授权', '按工作区的额外取证目录', '只读工具单次调用时限', '审查工具轮次上限', '取证工具调用上限', '发送给模型的文本语言', '自动审查等待上限（毫秒）']) {
     assert.equal(hasLine(retired), false, `退役字段标签不得回潮：${retired}`);
@@ -146,10 +155,11 @@ test('逐项等价：表单字段集与 config schema 的 UI 字段集一致（3
 });
 
 test('覆盖组「已单独设置＋恢复默认」与用户层键一一对应', () => {
-  assert.match(dump, /恰好 4 组/u, '自绘覆盖组应恰好 4 组（reviewer.model/reviewer.timeoutMs/language.ui/language.agent）');
+  // 采集时经设置页保存过的用户层键：reviewer.model、reviewer.timeoutMs、language.ui（与 REAL_PROFILE 一致）。
+  assert.match(dump, /恰好 3 组/u, '自绘覆盖组应恰好 3 组（reviewer.model/reviewer.timeoutMs/language.ui）');
   // 自绘字段：标签行后 3 行内出现「说明」「已单独设置」与「恢复默认」。
-  // 标签用页面现行名：language.agent 现为「审查和通知语言」、reviewer.timeoutMs 现为「审查时限」。
-  for (const label of ['默认审查模型', '插件界面语言', '审查和通知语言']) {
+  // 标签用页面现行名：reviewer.timeoutMs 现为「审查时限」。
+  for (const label of ['默认审查模型', '插件界面语言']) {
     assert.ok(hasOverrideNear(label), `${label} 缺覆盖组`);
   }
   // 数字字段：覆盖组由字段外壳自绘（§1 文本仍逐字可见）。
@@ -157,7 +167,8 @@ test('覆盖组「已单独设置＋恢复默认」与用户层键一一对应',
     assert.ok(hasOverrideNear(label, 3), `${label} 缺字段外壳自绘的覆盖组`);
   }
   // 未覆盖字段不得误报：无用户层键的字段旁不得出现覆盖组。
-  for (const [label, key] of [['自动审批模式', 'mode'], ['人工等待从何时起算', 'human.timeoutFrom'], ['人工等待时限', 'human.timeoutMs']]) {
+  // language.agent 的默认值是 en，采集时没有为它保存过不同的值，所以和默认字段一样没有覆盖组。
+  for (const [label, key] of [['自动审批模式', 'mode'], ['人工等待从何时起算', 'human.timeoutFrom'], ['人工等待时限', 'human.timeoutMs'], ['审查和通知语言', 'language.agent']]) {
     assert.ok(hasLine(label), `${label} 标签应在场（反向断言的锚，不在场则空过）`);
     assert.equal(hasOverrideNear(label), false, `${key} 无用户层键，不应有覆盖组`);
   }
@@ -165,10 +176,10 @@ test('覆盖组「已单独设置＋恢复默认」与用户层键一一对应',
 
 test('暂存语义：保存按钮三态与「只有保存才写」的行为差异', () => {
   assert.match(dump, /初始（无改动）：保存 disabled=`true`/u, '初始应置灰');
-  assert.match(dump, /点 language\.ui「恢复默认」（只暂存）：控件值 `auto`、保存 disabled=`false`、该字段胶囊仍在（覆盖组仍 4 组——用户层键未移除/u, '暂存后应可点且胶囊不撤（拆分显隐）');
-  assert.match(dump, /重开页面（不保存）：控件值回到 `zh`、覆盖组仍 4 组、保存 disabled=`true`——暂存丢弃、写库没发生（胶囊全程未离开）/u, '重开读旧值＝没写库');
-  assert.match(dump, /再暂存＋点保存：控件值 `auto`、覆盖组 3 组、保存 disabled=`true`——unset 落库、该字段覆盖消失（胶囊此时才撤下）/u, '保存才落库、胶囊随 unset 撤下');
-  assert.match(dump, /取证后复原（设回 zh＋保存）：控件值 `zh`、覆盖组 4 组/u, '取证后现场应复原');
+  assert.match(dump, /点 language\.ui「恢复默认」（只暂存）：控件值 `auto`、保存 disabled=`false`、该字段胶囊仍在（覆盖组仍 3 组——用户层键未移除/u, '暂存后应可点且胶囊不撤（拆分显隐）');
+  assert.match(dump, /重开页面（不保存）：控件值回到 `zh`、覆盖组仍 3 组、保存 disabled=`true`——暂存丢弃、写库没发生（胶囊全程未离开）/u, '重开读旧值＝没写库');
+  assert.match(dump, /再暂存＋点保存：控件值 `auto`、覆盖组 2 组、保存 disabled=`true`——unset 落库、该字段覆盖消失（胶囊此时才撤下）/u, '保存才落库、胶囊随 unset 撤下');
+  assert.match(dump, /取证后复原（设回 zh＋保存）：控件值 `zh`、覆盖组 3 组/u, '取证后现场应复原');
 });
 
 test('配置区容器无自绘卡片外壳（计算样式）', () => {
@@ -178,8 +189,9 @@ test('配置区容器无自绘卡片外壳（计算样式）', () => {
   assert.match(dump, /background=`rgba\(0, 0, 0, 0\)`/u, '不应有成片底色');
 });
 
-test('说明入口（§10.2）：35 个按钮带可见文字，aria 成对，展开文本承载 mode 帮助定稿', () => {
-  assert.match(dump, /说明按钮 35 个（全部位于字段外壳标签行的 `\.dsafm_labelgroup` 内，标签旁）/u, '说明按钮应 35 个（全部经字段外壳标签行；每个字段一个）');
+test('说明入口（§10.2）：留档记有 36 个按钮带可见文字，aria 成对，展开文本承载 mode 帮助定稿', () => {
+  // 这里的 36 核对的是留档；现行页面同样是 36 个（test/client.test.mjs 按真实组件断言）。
+  assert.match(dump, /说明按钮 36 个（全部位于字段外壳标签行的 `\.dsafm_labelgroup` 内，标签旁）/u, '留档里说明按钮应 36 个（全部经字段外壳标签行；采集时每个字段一个）');
   assert.match(dump, /按钮带可见文字「说明／收起说明」（`\.dsafm_helpbtn_text`）/u, '说明按钮应带可见文字');
   assert.match(dump, /`aria-label`＝「字段名：说明」、原生 button（Enter\/Space 可触发）/u, '无障碍名格式与键盘可触发性应在档');
   assert.match(dump, /点击 mode 字段后：aria-expanded=`true`、展开区在场=`true`、同屏展开区数量=1/u, '点击后应展开且仅展开一个');
@@ -210,8 +222,8 @@ test('说明入口（§10.2）：35 个按钮带可见文字，aria 成对，展
   assert.ok(checkModeHelpFacts('总开关：规则检查＋LLM 审查＝正常接管；切换为关闭档后新的升权请求不再由插件接管、已在审查或排队中的请求立即中止，已写入的策略与记录都保留。').includes('off-inflight-reversal'), '关态中止在途请求应报反转');
   assert.ok(checkModeHelpFacts('总开关：规则检查＋LLM 审查＝正常接管；切换为关闭档后新的升权请求不再由插件接管、已在审查或排队中的请求按开始时的规则走完，已写入的审批策略被撤销。').includes('off-persist-reversal'), '关态撤销已写入策略应报反转');
   assert.match(dump, /开合不触碰草稿\/保存计划（纯展示状态）/u, '开合纯展示语义应在档');
-  // §1 逐字文本：每个字段名行后紧跟「说明」按钮文字（35 处＝35 字段；采集时七组全部展开）。
-  assert.equal((pageText.split('\n').filter((l) => l.trim() === '说明').length), 35, '§1 中「说明」按钮文字应恰 35 处');
+  // §1 逐字文本：每个字段名行后紧跟「说明」按钮文字（留档里 36 处＝36 个字段各一个；采集时七组全部展开）。
+  assert.equal((pageText.split('\n').filter((l) => l.trim() === '说明').length), 36, '留档 §1 中「说明」按钮文字应恰 36 处（每个字段一个）');
 });
 
 test('交付 CSS 串失效令牌零命中（收窄到本包 style 元素）；长度与规则数对账实算', () => {
@@ -249,33 +261,35 @@ test('交付 CSS 串失效令牌零命中（收窄到本包 style 元素）；�
 test('控件清单：生效值就在控件里，id 挂在控件上', () => {
   for (const row of [
     '| 0 | select | select-one | approve-for-me-ctl-reviewer-model | zai/glm-5.3-flash |',
-    '| 2 | input | text | approve-for-me-ctl-reviewer-timeoutMs | 90000 |',
-    '| 4 | select | select-one | approve-for-me-ctl-mode | rules |',
-    '| 7 | select | select-one | approve-for-me-ctl-trigger-unknown | skip |',
+    // 共享盘读取开关：模型行（含无 id 的强度子选择器）之后、审查时限之前；未覆盖时控件显示生效值 false（默认关闭）。
+    '| 2 | select | select-one | approve-for-me-ctl-reviewer-allowShareReads | false |',
+    '| 3 | input | text | approve-for-me-ctl-reviewer-timeoutMs | 90000 |',
+    '| 5 | select | select-one | approve-for-me-ctl-mode | rules |',
+    '| 8 | select | select-one | approve-for-me-ctl-trigger-unknown | skip |',
     // 委派子代理的审批（ISS-641 相关键）：默认审查符合条件的申请。
-    '| 8 | select | select-one | approve-for-me-ctl-trigger-subagents | review |',
-    '| 10 | select | select-one | approve-for-me-ctl-reviewer-interpreterHints | true |',
-    '| 12 | input | text | approve-for-me-ctl-human-timeoutMs | 300000 |',
-    '| 14 | input | text | approve-for-me-ctl-concurrency-max | 2 |',
-    '| 15 | input | text | approve-for-me-ctl-concurrency-perSession | 1 |',
-    '| 16 | input | text | approve-for-me-ctl-concurrency-queueMax | 8 |',
-    '| 17 | input | text | approve-for-me-ctl-concurrency-queueTimeoutMs | 30000 |',
-    '| 18 | select | select-one | approve-for-me-ctl-concurrency-queueCountsTowardReview | false |',
-    '| 19 | input | text | approve-for-me-ctl-reviewer-maxTokens | 0 |',
+    '| 9 | select | select-one | approve-for-me-ctl-trigger-subagents | review |',
+    '| 11 | select | select-one | approve-for-me-ctl-reviewer-interpreterHints | true |',
+    '| 13 | input | text | approve-for-me-ctl-human-timeoutMs | 300000 |',
+    '| 15 | input | text | approve-for-me-ctl-concurrency-max | 2 |',
+    '| 16 | input | text | approve-for-me-ctl-concurrency-perSession | 1 |',
+    '| 17 | input | text | approve-for-me-ctl-concurrency-queueMax | 8 |',
+    '| 18 | input | text | approve-for-me-ctl-concurrency-queueTimeoutMs | 30000 |',
+    '| 19 | select | select-one | approve-for-me-ctl-concurrency-queueCountsTowardReview | false |',
+    '| 20 | input | text | approve-for-me-ctl-reviewer-maxTokens | 0 |',
     // 模型温度三态：未设置时控件值为 unset（不是数值）。
-    '| 20 | select | select-one | approve-for-me-ctl-reviewer-temperature | unset |',
-    '| 21 | select | select-one | approve-for-me-ctl-ui-trace-ownView | true |',
-    '| 22 | select | select-one | approve-for-me-ctl-ui-trace-capture | summary |',
-    '| 25 | input | text | approve-for-me-ctl-ui-trace-maxRecords | 200 |',
-    '| 29 | select | select-one | approve-for-me-ctl-language-ui | zh |',
-    '| 30 | select | select-one | approve-for-me-ctl-language-agent | en |',
-    '| 31 | select | select-one | approve-for-me-ctl-ui-inject | all |',
-    '| 32 | input | text | approve-for-me-ctl-ui-injectMaxBytes | 2048 |',
+    '| 21 | select | select-one | approve-for-me-ctl-reviewer-temperature | unset |',
+    '| 22 | select | select-one | approve-for-me-ctl-ui-trace-ownView | true |',
+    '| 23 | select | select-one | approve-for-me-ctl-ui-trace-capture | summary |',
+    '| 26 | input | text | approve-for-me-ctl-ui-trace-maxRecords | 200 |',
+    '| 30 | select | select-one | approve-for-me-ctl-language-ui | zh |',
+    '| 31 | select | select-one | approve-for-me-ctl-language-agent | en |',
+    '| 32 | select | select-one | approve-for-me-ctl-ui-inject | all |',
+    '| 33 | input | text | approve-for-me-ctl-ui-injectMaxBytes | 2048 |',
   ]) {
     assert.ok(dump.includes(row), `控件表缺行：${row}`);
   }
   assert.match(dump, /接管预设为多选 picker（button \+ aria-expanded），不计入本表/u, 'picker 不应计入 input 清单');
-  assert.equal(dump.includes('reviewer-followParent'), false, 'followParent 控件行不在 35 字段清单');
+  assert.equal(dump.includes('reviewer-followParent'), false, 'followParent 控件行不在 36 字段清单');
   // 已退役控件 id 零残留（design §9.3）。
   for (const retired of ['ctl-tools', 'ctl-denyPatterns', 'ctl-context-', 'ctl-evidence-', 'ctl-reviewer-toolTimeoutMs', 'ctl-reviewer-maxToolSteps', 'ctl-authorization-allowCrossTurn']) {
     assert.equal(dump.includes(retired), false, `退役控件 id 不得在控件表回潮：${retired}`);
@@ -285,14 +299,15 @@ test('控件清单：生效值就在控件里，id 挂在控件上', () => {
 });
 
 // ── 取值逐项等于生效值（结构断言抓不到整片为空） ─────────────────────────────
-// 夹具＝真实部署的 profile patch 的 approve-for-me 用户层逐字（宿主 profile 目录下部署侧的 cordis.patch.yml）。
+// 夹具＝采集时经设置页保存的 approve-for-me 用户层键（reviewer.model、reviewer.timeoutMs、language.ui）。
 const REAL_PROFILE = {
   reviewer: { model: { model: 'zai/glm-5.3-flash', effort: 'high' }, timeoutMs: 90000 },
-  language: { ui: 'zh', agent: 'en' },
+  language: { ui: 'zh' },
 };
-/** 控件 id 尾段 → 生效值路径（与 client.js 的 ctl id 命名一一对应；followParent 字段不在 35 字段清单）。 */
+/** 控件 id 尾段 → 生效值路径（与 client.js 的 ctl id 命名一一对应；followParent 字段不在 36 字段清单）。 */
 const CTL_PATHS = {
   'reviewer-model': 'reviewer.model',
+  'reviewer-allowShareReads': 'reviewer.allowShareReads',
   'reviewer-timeoutMs': 'reviewer.timeoutMs',
   fallback: 'fallback',
   mode: 'mode',
@@ -330,9 +345,9 @@ test('控件取值逐项等于生效值（profile 用户层＋默认合并的产
   const effective = normalizeConfig(REAL_PROFILE);
   const at = (path) => path.split('.').reduce((node, key) => node?.[key], effective);
   const rows = [...dump.matchAll(/^\| \d+ \| (\w+) \| [\w-]+ \| approve-for-me-ctl-([\w.-]+) \| (.+) \|$/gmu)];
-  // 反恒真防线：先证明控件表真的解析到了行（恰 32 行带 id 控件＝33 控件减 1 个无 id 的 effort 子选择器；
-  // followParent 字段不在 35 字段清单；丢行会让后续对账漏项，行数不等即红）。
-  assert.equal(rows.length, 32, `控件表解析行数应为 32（实得 ${rows.length}），围栏或表头漂移会让后续断言漏项`);
+  // 反恒真防线：先证明控件表真的解析到了行（恰 33 行带 id 控件＝34 控件减 1 个无 id 的 effort 子选择器；
+  // followParent 字段不在 36 字段清单；丢行会让后续对账漏项，行数不等即红）。
+  assert.equal(rows.length, 33, `控件表解析行数应为 33（实得 ${rows.length}），围栏或表头漂移会让后续断言漏项`);
   for (const [, tag, suffix, cell] of rows) {
     const path = CTL_PATHS[suffix];
     assert.ok(path, `未知控件 id：${suffix}（CTL_PATHS 需同步 client.js 的字段集合）`);
@@ -363,8 +378,12 @@ test('控件取值逐项等于生效值（profile 用户层＋默认合并的产
   }
 });
 
-test('失败登录计数未读时如实留档', () => {
-  assert.match(dump, /采集前 `BadPasswordAttempts=未读`，采集后 `=未读`（计数实参未提供，如实留档未读；/u, '失败登录计数应留档（采集实参未提供时按未读留档，不编造数值）');
+test('失败登录计数如实留档（采集实参或未读，不编造）', () => {
+  // 采集者读了安全日志就按实参留档；没读就写未读。两种都如实，但括号里的说明必须与实参形态一致。
+  const read = /采集前 `BadPasswordAttempts=(\d+)`，采集后 `=(\d+)`（两次计数按采集实参留档；/u.exec(dump);
+  const unread = /采集前 `BadPasswordAttempts=未读`，采集后 `=未读`（计数实参未提供，如实留档未读；/u.test(dump);
+  assert.ok(read !== null || unread, '失败登录计数应留档（实参形态与括号说明须一致，不得出现数字配“未读”说明）');
+  if (read !== null) assert.ok(Number(read[2]) >= Number(read[1]), '采集后计数不应小于采集前');
 });
 
 test('毫秒字段换算读数常驻（生效值＝控件值、样式与分隔线恢复）', () => {

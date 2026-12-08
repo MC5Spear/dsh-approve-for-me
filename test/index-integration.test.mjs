@@ -8,6 +8,7 @@ import test from 'node:test';
 import { apply, coreOf } from '../lib/index.js';
 import { Config as PluginConfig } from '../lib/config.js';
 import { RPC_METHODS } from '../lib/bridge.js';
+import { getStateResultSchema } from '../typert.host.js';
 import { DATA_SENDING_BASELINE } from '../lib/core/constants.js';
 
 const ALLOW_JSON = '{"outcome":"allow","risk_level":"low","user_authorization":"medium","rationale":"The command is a read-only listing within the recorded workspace delegation."}';
@@ -29,7 +30,7 @@ function allowStream() {
   ]);
 }
 
-function makeCtx(home, { liveSessions = [], filesystem = true } = {}) {
+function makeCtx(home, { liveSessions = [], filesystem = true, driveTypes } = {}) {
   const listeners = [];
   const provided = {};
   const audits = [];
@@ -81,6 +82,9 @@ function makeCtx(home, { liveSessions = [], filesystem = true } = {}) {
     workingDirectory: { get: () => 'W:/work', ensure: async () => 'W:/work' },
     sessions: { get: (id) => live.get(id), list: () => [...live.values()] },
     approval: { request: async () => 'unavailable' },
+    // 盘符表替身：测试不启动子进程。自动补读与文件工具的盘符查询都走它；工作目录 `W:` 报本机盘，相对路径照常核对。
+    // 传入 `driveTypes` 时改用调用方的替身（例如带失败结局的，用来核对健康记录的接线）。
+    driveTypes: driveTypes ?? { lookup: async () => ({ class: 'local', source: 'query' }), state: {} },
     fs,
     llm,
   };
@@ -209,6 +213,27 @@ test('入口接线：七个观众注册、bridge 服务与 12 端点、卸载幂
     assert.equal(env.listeners.length, 0);
     assert.equal(coreOf(env.ctx)?.state, 'stopped');
   } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('入口接线：盘符类型查询的健康记录器经审查入口累计、经 getState 下发（design §10.2）——连续两次审查的查询失败后才算持续不可用', async () => {
+  const home = tempHome();
+  // 盘符表替身带上失败结局：审查入口在每次审查结束时读它的 state 上报给插件级的记录器。
+  const failing = { lookup: async () => ({ class: 'unknown', source: 'unavailable' }), state: { status: 'timeout' } };
+  const env = makeCtx(home, { driveTypes: failing });
+  try {
+    apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' } }, { host: { ok: true }, home });
+    const service = env.provided.approveForMe;
+    const healthOf = async () => getStateResultSchema.parse(await service.getState('s1')).driveTypes;
+    assert.deepEqual(await healthOf(), { unavailable: false, failures: 0, reason: null, timeoutMs: 3000 }, '还没有审查：没有失败记录');
+    const enter = entererOf(env);
+    assert.equal(await enter('s1', 'c-health-1'), 'allowed-once');
+    assert.deepEqual(await healthOf(), { unavailable: false, failures: 1, reason: 'timeout', timeoutMs: 3000 }, '一次失败：记下原因，还不算持续不可用');
+    assert.equal(await enter('s1', 'c-health-2'), 'allowed-once');
+    assert.deepEqual(await healthOf(), { unavailable: true, failures: 2, reason: 'timeout', timeoutMs: 3000 }, '连续第二次失败：设置页经 getState 读到持续不可用');
+  } finally {
+    await env.dispose();
     rmSync(home, { recursive: true, force: true });
   }
 });
@@ -434,6 +459,8 @@ test('入口接线：pre-execute 写缓存后 approval/request 命中并走 W5 �
     const outcome = await approval.handler(request, async () => 'passthrough');
     assert.equal(outcome, 'allowed-once');
     const core = coreOf(env.ctx);
+    // 结果交宿主不等记录写入（ISS-639）；审计出口本来就是异步写出（design §8.2），最终结果行仍必须写出。
+    await waitFor(() => /outcome=allowed-once/u.test(core.auditLog.join('\n')), 'decide 审计行写出');
     assert.match(core.auditLog.join('\n'), /outcome=allowed-once/u);
   } finally {
     await env.dispose();
@@ -992,6 +1019,8 @@ test('退役 denyPatterns 入口接线：坏旧正则可装载且不生效；确
     assert.equal(core.migration.pending, false);
     const hit = await entererOf(env)('s1', 'c-legacy-rule', 'blockedword');
     assert.equal(hit, 'allowed-once', '旧规则命中文本改由模型审查');
+    // 结果交宿主不等记录写入（ISS-639）；审计出口异步写出，等最终结果行写出后再核对它的内容。
+    await waitFor(() => /c-legacy-rule[^\n]*outcome=allowed-once/u.test(core.auditLog.join('\n')), '旧规则文本的 decide 审计行写出');
     assert.match(core.auditLog.join('\n'), /c-legacy-rule[^\n]*outcome=allowed-once/u);
     assert.equal(/c-legacy-rule[^\n]*deny-pattern/u.test(core.auditLog.join('\n')), false, '不再记录 deny-pattern');
     // 换成不可编译的旧值仍能装载并继续接管；旧值不生效、也不停止审查。

@@ -6,6 +6,7 @@ import { createSessionReader, normalizeEvent, sliceMessages, GAP_SCAN_LIMITS, ga
 import { createExtractCache, planUpdate, identityOfHeader } from '../lib/core/extract-cache.js';
 import { assembleContext, planWindow, estimateTokens, renderMaterials, renderMaterialStatus, detectChanges, actionBlockOf, resolveChain, CHANGE_TEXT_MAX_CHARS } from '../lib/core/context-assembly.js';
 import { createHistoryTools, HISTORY_TEXT_MAX_CHARS } from '../lib/core/history-tools.js';
+import { createReviewTools } from '../lib/core/review-tools.js';
 import { createIntakeLedger } from '../lib/core/intake.js';
 import { classifySession, resolveRootSession, forkBoundaryOf } from '../lib/core/session-kind.js';
 import { decideTakeover } from '../lib/core/takeover.js';
@@ -990,7 +991,7 @@ test('history_search/history_page：范围限定会话链；命中带 seq/type/s
   };
   const host = fakeHost(sessions);
   const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
-  const tools = createHistoryTools({ chain: { current: 'sub', parent: 'root', root: 'root' }, reader, cutSeq: 2 });
+  const tools = createHistoryTools({ chain: { current: 'sub', parent: 'root', root: 'root' }, reader, cutSeq: 2, cutSeqs: { root: 1 } });
   assert.deepEqual(tools.tools.map((tool) => tool.name), ['history_search', 'history_page']);
   const current = await tools.execute('history_search', { query: 'prod', scope: 'current' });
   assert.equal(current.status, 'ok');
@@ -1000,10 +1001,19 @@ test('history_search/history_page：范围限定会话链；命中带 seq/type/s
   assert.match(current.hits[1].excerpt, /prod/u);
   const root = await tools.execute('history_search', { query: 'PROD', scope: 'root', limit: 5 });
   assert.equal(root.status, 'ok');
+  assert.equal(root.cutSeq, 1, '祖先按自己的接件上界读取');
   assert.equal(root.hits[0].seq, 0);
   assert.equal(root.hits[0].source, 'user');
   assert.equal((await tools.execute('history_search', { query: 'nothing-here', scope: 'root' })).status, 'empty');
   assert.equal((await tools.execute('history_search', { query: 'prod', scope: 'parent', limit: 50 })).status, 'ok', 'parent 与 root 同一会话');
+  // 祖先没有自己的接件上界时不读：不以链上会话的最新历史补齐（ISS-633）。
+  const unbounded = createHistoryTools({ chain: { current: 'sub', parent: 'root', root: 'root' }, reader, cutSeq: 2 });
+  const noCut = await unbounded.execute('history_search', { query: 'PROD', scope: 'root' });
+  assert.equal(noCut.code, 'SCOPE_UNAVAILABLE');
+  assert.equal(noCut.reason, 'throughSeq-null');
+  assert.equal(noCut.level, 1);
+  assert.match(noCut.message, /root \(ancestor:1\) has no confirmed approval cut/u);
+  assert.equal((await unbounded.execute('history_search', { query: 'x', scope: 'current' })).status, 'empty', '当前会话的上界不受祖先缺项影响');
   assert.equal((await tools.execute('history_search', { query: 'x', scope: 'main' })).code, 'SCOPE_UNAVAILABLE');
   assert.equal((await tools.execute('history_search', { query: '', scope: 'current' })).code, 'INVALID_QUERY');
   assert.equal((await tools.execute('history_search', { query: 'y'.repeat(300), scope: 'current' })).code, 'INVALID_QUERY');
@@ -1326,6 +1336,87 @@ test('多层委派：某一级没有可确认的接件位置时，装配记缺�
   assert.equal((await blindTools.execute('history_search', { query: 'x', scope: 'current' })).status, 'empty', '当前会话仍按动作位置读取');
 });
 
+// ── ISS-633：当前会话的按需历史查询在任何路径下都共用同一个已核实上界 ───────────────
+// 初次材料、按需调查与重试只用接件依据里已核实的位置；缺失时写明缺项，不以最新历史补齐。
+
+test('ISS-633：没有已核实上界的历史查询不读最新历史——当前会话写明缺项，不启动宿主读取', async () => {
+  const sessions = { s1: { header: { id: 's1' }, events: [userMsg(0, 'EARLIER TASK'), userMsg(1, 'LATER GRANT after request'), userMsg(2, 'PRIVATE NOTE after request')] } };
+  const host = fakeHost(sessions);
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  // 初次定位失败的材料没有 cutSeq：历史工具不能把它当成正无穷而读到申请之后的消息。
+  const tools = createReviewTools({ reader, materials: { sessionId: 's1', cutSeq: undefined, chain: undefined, materialStatus: { sources: [] } }, binding: bindingOf('s1'), language: 'en' });
+  const searched = await tools.execute('history_search', { query: 'LATER', scope: 'current' });
+  assert.equal(searched.payload.code, 'SCOPE_UNAVAILABLE', JSON.stringify(searched.payload));
+  assert.equal(searched.payload.reason, 'throughSeq-null');
+  assert.equal(searched.payload.role, 'current');
+  assert.match(searched.payload.note, /接件上界/u, '缺项说明随结构化结果一并返回');
+  assert.equal(searched.payload.message, 'There is no readable session for that scope in this task.', '模型可见句仍是稳定码的两语原句');
+  assert.equal(host.log.observe, 0, '没有上界时不启动任何宿主读取');
+  for (const args of [{ scope: 'current', maxMessages: 5 }, { scope: 'current', eventSeq: 1 }, { scope: 'current', eventSeq: 0 }]) {
+    const paged = await tools.execute('history_page', args);
+    assert.equal(paged.payload.code, 'SCOPE_UNAVAILABLE', JSON.stringify(args));
+    assert.equal(paged.payload.reason, 'throughSeq-null');
+  }
+  // 没有各级上界的旧式会话链：祖先同样不按会话限定读最新历史。
+  const legacy = createHistoryTools({ chain: { current: 'leaf', parent: 'mid', root: 'root' }, reader, cutSeq: 1 });
+  const parent = await legacy.execute('history_search', { query: 'MID LATER', scope: 'parent' });
+  assert.equal(parent.code, 'SCOPE_UNAVAILABLE');
+  assert.equal(parent.reason, 'throughSeq-null');
+  assert.equal(parent.level, 1);
+});
+
+test('ISS-633：初次定位失败后历史查询恢复时，当前会话仍按接件上界读取，申请之后的消息不进入本次审查', async () => {
+  const sessions = { s1: { header: { id: 's1' }, events: [userMsg(0, 'EARLIER TASK: clean the docs'), userMsg(1, 'EARLIER LIMIT: keep the changelog'), userMsg(2, 'asked after this'), userMsg(3, 'LATER GRANT after request'), userMsg(4, 'PRIVATE NOTE after request')] } };
+  const host = fakeHost(sessions);
+  let recovered = false;
+  // 首读失败（观察始终失败、分页暂时不可用）；之后分页恢复，模拟“首次读取失败后恢复”。
+  const reader = createSessionReader({
+    sessionQuery: { readTitleSnapshot: host.sessionQuery.readTitleSnapshot, observeSession: async () => { throw new Error('transient observe failure'); } },
+    sessionController: { page: async (request, signal) => { if (!recovered) throw new Error('page unavailable'); return host.sessionController.page(request, signal); } },
+  });
+  const binding = bindingOf('s1', { intake: { throughSeq: 1, askedSeq: 2, ancestors: [] } });
+  const materials = await assembleContext({ binding, cfg: {}, reader });
+  assert.equal(materials.incomplete, true, '初次定位失败如实标记');
+  assert.equal(materials.materialStatus.readFailures[0].kind, 'session-read');
+  assert.equal(materials.cutSeq, 1, '定位失败时仍固定接件上界，不留给历史工具补最新尾部');
+  assert.equal(materials.materialStatus.sources[0].cutSeq, 1);
+  assert.equal(materials.materialStatus.readFailures.some((failure) => failure.kind === 'intake-bound'), false, '上界已核实时不记缺项');
+  recovered = true;
+  const tools = createReviewTools({ reader, materials, binding, language: 'en' });
+  const later = await tools.execute('history_search', { query: 'LATER', scope: 'current' });
+  assert.equal(later.payload.status, 'empty', JSON.stringify(later.payload));
+  assert.equal(later.payload.cutSeq, 1);
+  assert.equal((await tools.execute('history_search', { query: 'PRIVATE', scope: 'current' })).payload.status, 'empty');
+  const page = await tools.execute('history_page', { scope: 'current', maxMessages: 5 });
+  assert.deepEqual(page.payload.events.map((event) => event.seq), [0, 1], '翻页只到接件上界');
+  assert.equal(page.payload.cutSeq, 1);
+  assert.equal((await tools.execute('history_page', { scope: 'current', eventSeq: 3 })).payload.code, 'BEYOND_CUT', '单条读取不越过上界');
+  const earlier = await tools.execute('history_search', { query: 'EARLIER', scope: 'current' });
+  assert.deepEqual(earlier.payload.hits.map((hit) => hit.seq), [0, 1], '上界内的早期委托与限制照常可查');
+  assert.equal((await tools.execute('history_page', { scope: 'current', eventSeq: 1 })).payload.text, 'EARLIER LIMIT: keep the changelog');
+  // root 是 current 的别名时共用同一个上界。
+  assert.equal((await tools.execute('history_search', { query: 'LATER', scope: 'root' })).payload.status, 'empty');
+});
+
+test('ISS-633：账本与动作定位都没有上界且定位失败时，上界取 -1 并写明缺项；历史工具写明缺什么，不读最新历史', async () => {
+  const sessions = { s1: { header: { id: 's1' }, events: [userMsg(0, 'EARLIER TASK'), userMsg(1, 'LATER GRANT after request')] } };
+  const host = fakeHost(sessions, { observeFails: ['s1'], pageFails: true });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const binding = bindingOf('s1', { intakeMissing: true });
+  const materials = await assembleContext({ binding, cfg: {}, reader });
+  assert.equal(materials.incomplete, true);
+  assert.equal(materials.cutSeq, -1, '没有可确认的上界时取 -1，不是 undefined 或最新尾部');
+  assert.match(materials.cutMissing, /接件位置无法确认/u);
+  const missing = materials.materialStatus.readFailures.find((failure) => failure.kind === 'intake-bound');
+  assert.deepEqual([missing.sessionId, missing.role, missing.reason], ['s1', 'current', '当前会话接件位置无法确认']);
+  const tools = createReviewTools({ reader, materials, binding, language: 'en' });
+  const searched = await tools.execute('history_search', { query: 'LATER', scope: 'current' });
+  assert.equal(searched.payload.code, 'SCOPE_UNAVAILABLE');
+  assert.equal(searched.payload.reason, 'throughSeq-null');
+  assert.match(searched.payload.note, /当前会话接件位置无法确认/u, '写明具体缺项');
+  assert.equal(host.log.observe, 1, '除初次定位外不再启动宿主读取');
+});
+
 test('接件账本：祖先链上每一级都采样自己的位置；不存活或取不到位置的上级记 throughSeq: null，不省略该级', () => {
   const live = new Map([
     ['mid', { id: 'mid', seq: 4, header: { id: 'mid', kind: 'subagent', parentSession: 'upper', delegationDepth: 2 } }],
@@ -1356,9 +1447,12 @@ test('链形态：只有 parent／root 两个槽位时不猜链末的深度，an
   const midLevel = await byList.execute('history_search', { query: 'UPPER LIMIT', scope: 'ancestor:2' });
   assert.equal(midLevel.sessionId, 'upper');
   assert.equal(midLevel.cutSeq, 3);
-  // 没有各来源上界的旧式调用：祖先只按链上会话限定。
+  // 没有各来源上界的旧式调用：祖先没有可确认的上界，不按链上会话限定去读最新历史（ISS-633）。
   const legacy = createHistoryTools({ chain: { current: 'leaf', parent: 'mid', root: 'root' }, reader, cutSeq: 1 });
-  assert.equal((await legacy.execute('history_search', { query: 'MID LATER', scope: 'parent' })).status, 'ok');
+  const legacyParent = await legacy.execute('history_search', { query: 'MID LATER', scope: 'parent' });
+  assert.equal(legacyParent.code, 'SCOPE_UNAVAILABLE');
+  assert.equal(legacyParent.reason, 'throughSeq-null');
+  assert.equal(legacyParent.level, 1);
 });
 
 test('翻页边界：history_page 与单条读取只返回已进入上下文的内容——队列 inserted 正文与非追加消息不返回，被遮蔽的旧消息带标注', async () => {

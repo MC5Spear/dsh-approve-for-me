@@ -247,15 +247,15 @@ window.__ModuleLoader__.load({
 			"preset.builtin.auto-approve.description": "默认使用与 `workspace-write` 相同的沙箱和审批策略。符合接管条件的升权请求先由插件审查。",
 			"card.valueUnset": "未设置",
 			"unit.bytes": "字节",
-			"card.bool.on": "开启（true）",
-			"card.bool.off": "关闭（false）",
-			"card.value.unset": "未设置（跟随默认）",
+			"card.bool.on": "开启",
+			"card.bool.off": "关闭",
+			"card.value.unset": "未设置，沿用默认值",
 			"option.trigger.unknown.skip": "保留 DSH 的审批方式",
 			"option.trigger.unknown.review": "继续自动审查",
-			"option.human.timeoutFrom.request": "从审批请求起算",
-			"option.human.timeoutFrom.handoff": "从交人工起算",
-			"option.mode.rules": "规则检查 + LLM 审查",
-			"option.mode.off": "完全不接管",
+			"option.human.timeoutFrom.request": "收到审批申请时",
+			"option.human.timeoutFrom.handoff": "转交人工时",
+			"option.mode.rules": "规则检查和模型审查",
+			"option.mode.off": "不接管审批",
 			"option.allowEscalationTo.workspace-write": "工作区内修改",
 			"option.allowEscalationTo.danger-full-access": "完全访问",
 			"option.unknownSubject.reject": "直接拒绝",
@@ -474,6 +474,13 @@ window.__ModuleLoader__.load({
 			"detail.requestReason": "申请理由",
 			"detail.cwd": "工作目录",
 			"detail.cwdUnknown": "工作目录未知",
+			// 共享盘读取设置在单条详情里的标签与三种取值（显示规则：design §10.5；字段：design §8.4；开关：需求 §3.2.2）：
+			// 显示这条记录保存的当次设置，不读当前开关；「是」只表示当时允许查，不表示审查器实际读过；
+			// 没有这个值显示「未记录」，不推断为关闭。
+			"detail.shareReads": "本次审查允许读取共享盘",
+			"shareReads.allowed": "是",
+			"shareReads.disallowed": "否",
+			"shareReads.notRecorded": "未记录",
 			"detail.callId": "调用标识",
 			"detail.reviewId": "记录标识",
 			"detail.prompt": "提示词",
@@ -491,7 +498,11 @@ window.__ModuleLoader__.load({
 			"invest.skip.filesSkippedLarge": "文件过大",
 			"invest.skip.filesBinary": "二进制或非文本文件",
 			"invest.skip.filesUnreadable": "文件不可读",
+			// 链接跳过的标签：新记录只带合并计数 symlinksSkipped，不探查被跳过的目标（design §4.3）。
+			// 后两个键只为 alpha.6 及更早版本写下的旧记录保留，显示原有的目录／文件分类，不并入合并项。
+			"invest.skip.symlinksSkipped": "跳过的链接（未检查目标）",
 			"invest.skip.symlinkDirsSkipped": "未跟随的链接目录",
+			"invest.skip.symlinkFilesSkipped": "未跟随的链接文件",
 			"invest.skip.depthCuts": "超出搜索深度的目录",
 			"invest.skip.dirErrors": "无法列举的目录",
 			"invest.range": "已查范围",
@@ -732,6 +743,7 @@ window.__ModuleLoader__.load({
 			"legacy.outcome.unavailable": "不可用",
 			"field.trigger.unknown": "无法识别权限预设时",
 			"field.trigger.auditEverySkip": "逐条记录因预设不匹配而跳过的申请",
+			"field.reviewer.allowShareReads": "允许自动审批读取共享盘",
 			"field.reviewer.timeoutMs": "审查时限",
 			"field.reviewer.maxTokens": "模型回复上限（token）",
 			"field.ui.humanCardDuringReview": "审查期间显示人工审批卡片",
@@ -758,7 +770,7 @@ window.__ModuleLoader__.load({
 			"field.ui.trace.maxBytes": "每个详情字段的显示上限（字节）",
 			"help.ui.trace.maxBytes": "上限只影响读取时显示的文字，不截短已保存的文件，也不限制送给审查模型的资料。",
 			"hint.ui.trace.maxBytes": "0 表示不裁剪详情。",
-			"option.ui.trace.capture.off": "不采详情",
+			"option.ui.trace.capture.off": "不采集详情",
 			"option.ui.trace.capture.summary": "仅摘要",
 			"option.ui.trace.capture.full": "全文",
 			"field.human.timeoutMs": "人工等待时限",
@@ -780,7 +792,7 @@ window.__ModuleLoader__.load({
 			"validate.number": "{label} 需要非负整数",
 			"validate.numberMs": "{label} 不能超过 2147483647",
 			"validate.option": "{label} 取值非法",
-			"option.language.ui.auto": "跟随界面",
+			"option.language.ui.auto": "跟随 DSH",
 			"option.language.ui.zh": "中文",
 			"option.language.ui.en": "英文",
 			"option.language.agent.zh": "中文",
@@ -800,7 +812,18 @@ window.__ModuleLoader__.load({
 			"hint.reviewer.parentModelRules": "会话选择优先；没有会话选择时才查这些规则。",
 			"hint.language.ui": "选择插件设置、审批卡和记录使用的语言。",
 			"hint.language.agent": "选择审查提示和发给执行助手的通知使用的语言。",
-			"hint.reviewer.timeoutMs": "从准备材料到最后核对共用这段时间。0 表示立即超时。",
+			"hint.reviewer.timeoutMs": "准备材料、调查和模型判断共用这段时间。0 表示立即超时。",
+			"hint.reviewer.allowShareReads": "开启后，审查器可以按需读取 DSH 有权访问的共享盘资料，并把判断所需的内容发给所选审查模型。此设置不会给执行助手增加权限。",
+			// 共享盘读取开关的展开说明（design §10.2）：不重复常驻短句，解释两个常见问题。问题来自 2026-12-06 验收答复；
+			// 这段说明的中英文都由开发按这两个问题写，两语都待需求负责人定稿（design §15.1 第 16 项）。
+			"help.reviewer.allowShareReads": "关闭只是让审查器不再主动去查共享盘，不会删除已经进入对话的内容，也不会收回已经发给审查模型的资料。DSH 给执行助手哪些权限、哪些操作需要审批，都不随这个开关改变。",
+			// 盘符类型查询持续不可用时的就地提示（design §10.2）：用平常话说明这一步是什么、坏的影响是什么，不显示错误码。
+			// 带原因与不写原因的两句、三条原因短语的中英文都由开发按验收答复的方向写，两语都待需求负责人定稿（design §15.1 第 14 项）。
+			"shareReads.driveTypesUnavailable": "审查器读文件前，要先确认路径在本机磁盘上还是在共享盘上，这一步用 Windows 自带的 PowerShell 查询；已经连续 {count} 次没有查到（{reason}）。共享盘读取关闭时，查不清的路径一律不读，C 盘、D 盘这类本机磁盘上的文件也读不了。查询时限 {limit} 秒；查询恢复后，这条提示会自动消失。",
+			"shareReads.driveTypesReason.start-failed": "Windows PowerShell 没能启动",
+			"shareReads.driveTypesReason.timeout": "查询超时",
+			"shareReads.driveTypesReason.bad-result": "查询没有返回可用的结果",
+			"shareReads.driveTypesUnavailableNoReason": "审查器读文件前，要先确认路径在本机磁盘上还是在共享盘上，这一步用 Windows 自带的 PowerShell 查询；已经连续 {count} 次没有查到。共享盘读取关闭时，查不清的路径一律不读，C 盘、D 盘这类本机磁盘上的文件也读不了。查询时限 {limit} 秒；查询恢复后，这条提示会自动消失。",
 			"hint.reviewer.interpreterHints": "默认提醒模型留意命令实际怎样执行。",
 			// 同 help.reviewer.maxTokens：「没有有效结论」内嵌 \u2060 词连接符防中文逐字换行拆词。
 			"hint.reviewer.maxTokens": "0 表示沿用模型服务的输出设置。",
@@ -1044,15 +1067,15 @@ window.__ModuleLoader__.load({
 			"preset.builtin.auto-approve.description": "By default, this preset uses the same sandbox and approval policy as `workspace-write`. The plugin reviews escalation requests within its configured scope.",
 			"card.valueUnset": "Not set",
 			"unit.bytes": "bytes",
-			"card.bool.on": "On (true)",
-			"card.bool.off": "Off (false)",
-			"card.value.unset": "Not set (follows the default)",
+			"card.bool.on": "On",
+			"card.bool.off": "Off",
+			"card.value.unset": "Not set; using the default",
 			"option.trigger.unknown.skip": "Use DSH approval",
 			"option.trigger.unknown.review": "Continue automatic review",
-			"option.human.timeoutFrom.request": "From the approval request",
-			"option.human.timeoutFrom.handoff": "From the handoff to the human",
-			"option.mode.rules": "Rule check + LLM review",
-			"option.mode.off": "Do not take over",
+			"option.human.timeoutFrom.request": "When the request arrives",
+			"option.human.timeoutFrom.handoff": "At manual handoff",
+			"option.mode.rules": "Check rules and review with a model",
+			"option.mode.off": "Leave approvals to DSH",
 			"option.allowEscalationTo.workspace-write": "Workspace write access",
 			"option.allowEscalationTo.danger-full-access": "Full access",
 			"option.unknownSubject.reject": "Reject",
@@ -1267,6 +1290,14 @@ window.__ModuleLoader__.load({
 			"detail.requestReason": "Request reason",
 			"detail.cwd": "Working directory",
 			"detail.cwdUnknown": "Working directory unknown",
+			// Share reads setting in the single-record detail (display rule: design §10.5; field: design §8.4;
+			// switch: requirements §3.2.2): the value saved with this record, not the current switch. "Yes" only means
+			// reads were allowed at the time, not that the reviewer actually read a share; a record without the value
+			// shows "Not recorded" and is not treated as "No".
+			"detail.shareReads": "Share reads allowed in this review",
+			"shareReads.allowed": "Yes",
+			"shareReads.disallowed": "No",
+			"shareReads.notRecorded": "Not recorded",
 			"detail.callId": "Call ID",
 			"detail.reviewId": "Record ID",
 			"detail.prompt": "Prompt",
@@ -1284,7 +1315,12 @@ window.__ModuleLoader__.load({
 			"invest.skip.filesSkippedLarge": "Oversized files",
 			"invest.skip.filesBinary": "Binary or non-text files",
 			"invest.skip.filesUnreadable": "Unreadable files",
+			// Link skip labels: new records carry only the merged count symlinksSkipped; the skipped targets are not
+			// examined (design §4.3). The last two keys serve records written by alpha.6 and earlier and keep their
+			// directory/file split.
+			"invest.skip.symlinksSkipped": "Skipped links (targets not checked)",
 			"invest.skip.symlinkDirsSkipped": "Linked directories not followed",
+			"invest.skip.symlinkFilesSkipped": "Linked files not followed",
 			"invest.skip.depthCuts": "Directories beyond the search depth",
 			"invest.skip.dirErrors": "Directories that could not be listed",
 			"invest.range": "Range checked",
@@ -1527,6 +1563,7 @@ window.__ModuleLoader__.load({
 			"legacy.outcome.unavailable": "Unavailable",
 			"field.trigger.unknown": "When the permission preset is unknown",
 			"field.trigger.auditEverySkip": "Log each request skipped because of its preset",
+			"field.reviewer.allowShareReads": "Allow automatic approval to read network shares",
 			"field.reviewer.timeoutMs": "Review time limit",
 			"field.reviewer.maxTokens": "Model output limit (tokens)",
 			"field.ui.humanCardDuringReview": "Show the approval card during review",
@@ -1552,7 +1589,7 @@ window.__ModuleLoader__.load({
 			"field.ui.trace.maxBytes": "Display limit per detail field (bytes)",
 			"help.ui.trace.maxBytes": "This limit affects text shown on read. It does not shorten saved files or limit material sent for review.",
 			"hint.ui.trace.maxBytes": "Zero leaves the field untrimmed.",
-			"option.ui.trace.capture.off": "Details off",
+			"option.ui.trace.capture.off": "No detail capture",
 			"option.ui.trace.capture.summary": "Summary only",
 			"option.ui.trace.capture.full": "Full text",
 			"field.human.timeoutMs": "Manual approval time limit",
@@ -1575,7 +1612,7 @@ window.__ModuleLoader__.load({
 			"validate.number": "{label} requires a non-negative integer",
 			"validate.numberMs": "{label} cannot exceed 2147483647",
 			"validate.option": "{label} has an invalid value",
-			"option.language.ui.auto": "Follow UI",
+			"option.language.ui.auto": "Follow DSH",
 			"option.language.ui.zh": "Chinese",
 			"option.language.ui.en": "English",
 			"option.language.agent.zh": "Chinese",
@@ -1595,7 +1632,14 @@ window.__ModuleLoader__.load({
 			"hint.reviewer.parentModelRules": "A session choice takes precedence over these rules.",
 			"hint.language.ui": "Choose the language for settings, approval cards, and records.",
 			"hint.language.agent": "Choose the language for review prompts and notices sent to the assistant.",
-			"hint.reviewer.timeoutMs": "This time covers the review from preparing materials through final checks. A value of 0 times out immediately.",
+			"hint.reviewer.timeoutMs": "Preparing material, investigating, and reaching a model decision share this time limit. A value of 0 times out immediately.",
+			"hint.reviewer.allowShareReads": "When enabled, the reviewer can read relevant material from network shares that DSH can access and send what it needs for the decision to the selected review model. This setting does not grant the acting assistant additional permissions.",
+			"help.reviewer.allowShareReads": "When off, the reviewer simply stops querying network shares on its own. Content that has already entered the conversation is not deleted, and material already sent to the review model is not withdrawn. The permissions DSH grants to the acting assistant, and which actions need approval, do not change with this setting.",
+			"shareReads.driveTypesUnavailable": "Before reading a file, the reviewer checks whether its path is on a local disk or a network share. It runs this check with the built-in Windows PowerShell, and the last {count} checks in a row failed ({reason}). While reading network shares is off, any path that cannot be checked is not read, so files on local drives such as C: and D: cannot be read either. The check has a {limit}-second limit; this notice disappears on its own once the check works again.",
+			"shareReads.driveTypesReason.start-failed": "Windows PowerShell could not be started",
+			"shareReads.driveTypesReason.timeout": "the query timed out",
+			"shareReads.driveTypesReason.bad-result": "the query returned no usable result",
+			"shareReads.driveTypesUnavailableNoReason": "Before reading a file, the reviewer checks whether its path is on a local disk or a network share. It runs this check with the built-in Windows PowerShell, and the last {count} checks in a row failed. While reading network shares is off, any path that cannot be checked is not read, so files on local drives such as C: and D: cannot be read either. The check has a {limit}-second limit; this notice disappears on its own once the check works again.",
 			"hint.reviewer.interpreterHints": "By default, the model gets a reminder about how the command will actually run.",
 			"hint.reviewer.maxTokens": "Zero uses the model service’s output setting.",
 			"hint.ui.humanCardDuringReview": "Main and forked sessions can accept a manual answer before automatic review finishes.",
@@ -1757,13 +1801,16 @@ window.__ModuleLoader__.load({
 			{ section: "language", path: ["language", "agent"], labelKey: "field.language.agent", kind: "select", options: ["zh", "en"] },
 			{ section: "language", path: ["ui", "inject"], labelKey: "field.ui.inject", kind: "select", options: ["all", "reject", "off"] },
 			{ section: "language", path: ["ui", "injectMaxBytes"], labelKey: "field.ui.injectMaxBytes", kind: "number" },
-			// 首屏恒显字段（模型行由专用控件渲染）。
+			// 首屏恒显字段（模型行由专用控件渲染）。共享盘读取开关紧随资料使用说明、排在审查时限之前（requirements §6.1／§6.4）：
+			// 布尔下拉，常驻说明按 §6.4.2 原文；展开说明解释两个常见问题（design §10.2），盘符类型查询持续不可用时
+			// 在常驻说明之后就地提示（同一处渲染，见 `driveTypesNotice`）。
+			{ section: "advanced", path: ["reviewer", "allowShareReads"], labelKey: "field.reviewer.allowShareReads", kind: "bool" },
 			{ section: "advanced", path: ["reviewer", "timeoutMs"], labelKey: "field.reviewer.timeoutMs", kind: "number", unit: "ms" },
 			{ section: "advanced", path: ["fallback"], labelKey: "field.fallback", kind: "select", options: ["reject", "ask"] },
 		];
 
 		/**
-		 * 设置页分组（design §9.1 渐进式披露）：首屏三项（默认审查模型的模型与强度两控件、
+		 * 设置页分组（design §9.1 渐进式披露）：首屏四项（默认审查模型的模型与强度两控件、共享盘读取开关、
 		 * `reviewer.timeoutMs`、`fallback`）恒显；其余字段按七组折叠。每项 `paths` 按设计表
 		 * 显示顺序列字段路径（FIELDS 按路径寻位），`special` 是挂进该组的专用行（渲染函数名）；
 		 * 首屏专用行是模型行（模型＋强度）。折叠组用 `hidden` 保持挂载——fieldShell 含钩子，
@@ -1860,9 +1907,10 @@ window.__ModuleLoader__.load({
 				]),
 			),
 		);
-		/** 表单字段序（首屏三行在前，其后按组序）：组外提示按此顺序列出。 */
+		/** 表单字段序（首屏四行在前，其后按组序）：组外提示按此顺序列出。 */
 		const FORM_FIELD_ORDER = [
 			"reviewer.model",
+			"reviewer.allowShareReads",
 			"reviewer.timeoutMs",
 			"fallback",
 			...GROUPS.flatMap((group) =>
@@ -5865,6 +5913,14 @@ window.__ModuleLoader__.load({
 				metaOf("detail.toolArgsSummary", detail?.toolArgsSummary);
 				metaOf("detail.requestReason", detail?.requestReason);
 				metaOf("detail.cwd", detail?.cwd ?? (detail?.cwdKnown === false ? t("detail.cwdUnknown") : null));
+				// 本次审查的共享盘读取设置（显示规则：design §10.5；字段：design §8.4；开关：需求 §3.2.2）：只读这条
+				// 记录保存的当次取值，不读当前开关，列表不带这一项。记录里严格 true／false 才分别显示「是」「否」；
+				// 没有这个值（旧记录，或当时配置读不到而记 null）和任何异常取值都显示「未记录」，不推断为关闭，
+				// 也不影响其余字段的显示。
+				const shareReadsKey = detail?.shareReads === true
+					? "shareReads.allowed"
+					: detail?.shareReads === false ? "shareReads.disallowed" : "shareReads.notRecorded";
+				metaOf("detail.shareReads", shareReadsKey, (key) => t(key));
 				metaOf("detail.callId", detail?.callId);
 				metaOf("detail.reviewId", detail?.reviewId);
 				// 是否已存盘按布尔格式化（requirements §6.4.5）：缺值不猜 true／false，写「未知」。
@@ -6316,6 +6372,9 @@ window.__ModuleLoader__.load({
 			// 审查模型不可用诊断（design §7.2.0）：设置页以无会话状态求值，取 global 与 rule 两类条目；
 			// 求值失败或旧宿主无 modelIssues 字段时不渲染提示，不影响表单本身。
 			const [issues, setIssues] = react.useState(null);
+			// 盘符类型查询的健康快照（design §10.2“盘符类型查询不可用的提示”）：随配置修订与定时重取 getState；
+			// 旧服务端没有该字段时保持 null，不渲染提示。只在查询持续不可用、且共享盘读取实际关闭时显示。
+			const [driveTypes, setDriveTypes] = react.useState(null);
 			// 迁移/数据发送接受状态（requirements §5.3.1／design §9.5.1）：只读最小状态；只呈现数据发送版本，
 			// 不呈现内部路径、证据明细、配置/状态读取值等其他敏感内容。
 			// 旧服务端无该 RPC 时读取失败按未投影处理（不渲染、不冒充待接受）。
@@ -6346,6 +6405,28 @@ window.__ModuleLoader__.load({
 				};
 			}, []);
 
+			/**
+			 * 判断 getState 下发的盘符类型查询健康快照是否完整（design §10.2）：四项的类型都对才算数。
+			 * @param {unknown} state - `getState` 结果里的 `driveTypes`。
+			 * @returns {boolean} 是否可用。
+			 */
+			const isDriveTypesSnapshot = (state) => {
+				if (state === null || typeof state !== "object") return false;
+				return typeof state.unavailable === "boolean" && typeof state.failures === "number"
+					&& (state.reason === null || typeof state.reason === "string")
+					&& typeof state.timeoutMs === "number" && state.timeoutMs > 0;
+			};
+
+			/**
+			 * 取 getState 下发的盘符类型查询健康快照（design §10.2）；旧服务端没有该字段或形状不对时保持原值。
+			 * @param {unknown} state - `getState` 结果里的 `driveTypes`。
+			 * @returns {void}
+			 */
+			const applyDriveTypes = (state) => {
+				if (!isDriveTypesSnapshot(state)) return;
+				setDriveTypes(state);
+			};
+
 			// 诊断状态随配置修订重取：保存落库后提示与生效配置同步，不长期显示旧选择（design §6.2）。
 			react.useEffect(() => {
 				if (rpcCall === null) return undefined;
@@ -6355,6 +6436,7 @@ window.__ModuleLoader__.load({
 					.then((response) => {
 						if (alive !== true || response?.ok !== true) return;
 						if (Array.isArray(response.value?.modelIssues)) setIssues(response.value.modelIssues);
+						applyDriveTypes(response.value?.driveTypes);
 					})
 					.catch(() => {});
 				return () => {
@@ -7064,11 +7146,13 @@ window.__ModuleLoader__.load({
 		 * 覆盖组＝`Tag`「已单独设置」＋文本按钮「恢复默认」（只暂存 `{clear}`，不写库）。
 		 * `hint` 允许 `null`：数字字段不渲染外壳自己的常驻短句（官方 message 行承载，design §7.2.1），
 		 * 此时无 `dsafm_f_hint` 段、`describedby` 不含 `hintId`；其余六类传参不变、行为不变。
-		 * @param {object} options - `label`/`path`/`hint`/`helpText`/`onReset` 与 `control(controlId, describedby)`。
+		 * 每个字段都有折叠帮助按钮（requirements §6.4、§6.5），`helpText` 不为空。`note` 是常驻说明之后的就地提示
+		 * （固定槽位：提示增减不改变其后兄弟节点的位置）。
+		 * @param {object} options - `label`/`path`/`hint`/`helpText`/`note`/`onReset` 与 `control(controlId, describedby)`。
 		 * @returns {object} 元素。
 		 */
 		const fieldShell = (options) => {
-				const { label, path, hint, helpText, onReset, control, warn } = options;
+				const { label, path, hint, helpText, note, onReset, control, warn } = options;
 				// 直接调用（非组件引用）：钩子顺序＝字段固定次序，真 React 与测试替身都稳定。
 				const [open, setOpen] = react.useState(false);
 				const suffix = path.join("-");
@@ -7077,7 +7161,7 @@ window.__ModuleLoader__.load({
 				const helpId = `${NS}-help-${suffix}`;
 				// hint 为 null（数字字段）时无外壳常驻短句段：describedby 不含 hintId，input 关联走官方原生通路。
 				const describedby = [hint === null ? "" : hintId, open ? helpId : ""].filter(Boolean).join(" ");
-			const [helpButton, helpRegion] = helpToggleOf({ label, helpId, open, setOpen, helpText });
+				const [helpButton, helpRegion] = helpToggleOf({ label, helpId, open, setOpen, helpText });
 				return jsxRuntime.jsxs("div", {
 					// 稳定 key（React 协调按 key 对位）：.dsafm_form 的兄弟里组外提示（outsideNotices）随首组
 					// 开合增减，无 key 时其后的字段与分组整体按位置前移一位，React 复用 DOM 节点——展开首组后
@@ -7124,6 +7208,8 @@ window.__ModuleLoader__.load({
 						}),
 						control(controlId, describedby),
 						hint === null ? null : jsxRuntime.jsx("p", { id: hintId, className: "dsafm_f_hint", children: hint }),
+						// 就地提示（design §10.2“盘符类型查询不可用的提示”）：紧随常驻说明，固定槽位。
+						note ?? null,
 						// requirements §6.4「暂存清除覆盖，尚未保存」：只在用户本次暂存了 clear 时出现，
 						// 说明保存后才取消该处的单独设置。
 						staged[path.join(".")]?.clear === true
@@ -7491,6 +7577,56 @@ window.__ModuleLoader__.load({
 				return risks === undefined ? "" : joinRiskLines(risks);
 			};
 			/**
+			 * 盘符类型查询持续不可用的提示按实际生效的开关判断：共享盘读取开启时盘符表不参与调查，不提示；
+			 * 暂存未保存的选择不算。查询是否恢复只会在之后的审查里体现，配置修订不变，所以提示留在页面上期间
+			 * 每 10 秒重取一次 getState；提示消失或页面卸载即停止。
+			 */
+			const driveTypesNoticeVisible = driveTypes?.unavailable === true && getPath(value, ["reviewer", "allowShareReads"]) !== true;
+			react.useEffect(() => {
+				if (rpcCall === null || driveTypesNoticeVisible !== true) return undefined;
+				let alive = true;
+				const timer = setInterval(() => {
+					Promise.resolve()
+						.then(() => rpcCall("approveForMe/getState", { sessionId: "" }))
+						.then((response) => {
+							if (alive !== true || response?.ok !== true) return;
+							if (Array.isArray(response.value?.modelIssues)) setIssues(response.value.modelIssues);
+							applyDriveTypes(response.value?.driveTypes);
+						})
+						.catch(() => {});
+				}, 10000);
+				return () => {
+					alive = false;
+					clearInterval(timer);
+				};
+			}, [driveTypesNoticeVisible]);
+			/**
+			 * 盘符类型查询持续不可用的就地提示（design §10.2）：紧随共享盘读取开关的常驻说明，用平常话说明这一步
+			 * 是什么、坏的影响是什么，不显示错误码；`role="status"` 让读屏软件在它出现或文字变化时播报，不抢焦点。
+			 * @returns {object | null} 提示元素。
+			 */
+			const driveTypesNotice = () => {
+				if (driveTypesNoticeVisible !== true) return null;
+				// 原因类别与服务端 `DriveTypesHealth.reason` 的闭集一致；不在这三类里的原因（例如服务端比客户端新）
+				// 不显示键名，改用不写原因的那一句（两语成对，见字典）。
+				const knownReason = ["start-failed", "timeout", "bad-result"].includes(driveTypes.reason);
+				const template = t(knownReason ? "shareReads.driveTypesUnavailable" : "shareReads.driveTypesUnavailableNoReason");
+				const limit = Number(driveTypes.timeoutMs);
+				const seconds = Number.isFinite(limit) && limit > 0 ? (limit % 1000 === 0 ? String(limit / 1000) : String(Math.round(limit / 100) / 10)) : "";
+				const text = fillLiteral(
+					fillLiteral(
+						fillLiteral(template, "{count}", String(driveTypes.failures)),
+						"{reason}", knownReason ? t(`shareReads.driveTypesReason.${driveTypes.reason}`) : "",
+					),
+					"{limit}", seconds,
+				);
+				return jsxRuntime.jsx("div", {
+					className: "dsafm_native_notice dsafm_share_notice",
+					role: "status",
+					children: jsxRuntime.jsxs("div", { className: "dsafm_warnline", children: [warningIcon(), jsxRuntime.jsx("span", { children: text })] }),
+				});
+			};
+			/**
 			 * @param {object} field - 字段定义。
 			 * @returns {object} 行元素；数字字段用官方 `SettingsValueField`，其余走字段外壳自绘。
 			 */
@@ -7513,6 +7649,8 @@ window.__ModuleLoader__.load({
 					path: field.path,
 					hint: t(`hint.${key}`),
 					helpText: t(`help.${key}`),
+					// 共享盘读取开关是盘符类型查询提示的座位（design §10.2）：其余字段没有就地提示。
+					note: key === "reviewer.allowShareReads" ? driveTypesNotice() : null,
 					warn: warnLineOf(field),
 					onReset: () => stageClear(field.path),
 					control: (controlId, describedby) =>
@@ -8572,12 +8710,12 @@ window.__ModuleLoader__.load({
 					...globalWarns,
 					migrationNotice,
 					...outsideNotices,
-					// 渐进式披露（design B §1）：首屏恒显（模型行＝模型＋强度两控件、审查时限、回退处置）；
+					// 渐进式披露（design B §1）：首屏恒显（模型行＝模型＋强度两控件、共享盘读取开关、审查时限、回退处置）；
 					// 其余按七组折叠——标题原生 button、aria-expanded/aria-controls 关联具名面板，面板 hidden
 					// 保持挂载（fieldShell 钩子调用序列不变；开合是纯展示状态，不保存、不清草稿与行表编辑）。
 					modelRow(),
 					// requirements §6.4：默认模型与启用说明附近常驻资料使用提醒标题与正文；
-					// 不逐次弹确认。
+					// 不逐次弹确认。共享盘读取开关紧随其后（需求 §6.1 顺序），排在审查时限之前。
 					jsxRuntime.jsxs("div", {
 						key: "datause",
 						className: "dsafm_datause",
@@ -8586,7 +8724,7 @@ window.__ModuleLoader__.load({
 							jsxRuntime.jsx("div", { className: "dsafm_datause_body", children: t("datause.body") }),
 						],
 					}),
-					...[["reviewer", "timeoutMs"], ["fallback"]].map((path) =>
+					...[["reviewer", "allowShareReads"], ["reviewer", "timeoutMs"], ["fallback"]].map((path) =>
 						fieldRow(FIELDS.find((field) => field.path.join(".") === path.join("."))),
 					),
 					...GROUPS.map((group) => {
