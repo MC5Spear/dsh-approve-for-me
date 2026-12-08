@@ -6,7 +6,15 @@ Read [known issues and verification gaps (Chinese)](<docs/issues.md>) at the exa
 
 This file explains version changes, their impact, and upgrade actions. See the [user reference](<docs/user-reference.en.md>) for installation and current usage. Historical entries describe their own versions only.
 
-## 0.2.2-alpha.6+dsh.0.2.1-rc — isolated alpha testing; stable acceptance not passed
+## 0.2.2-alpha.6+dsh.0.2.1-rc — network-share update for isolated Windows testing
+
+- Adds **Allow automatic approval to read network shares**, off by default. On Windows, if review needs to look up shared files, read the data-use notice in plugin settings, turn the setting on, and save. New requests use the saved value; the acting assistant’s permissions do not change. Upgrading from a version without the setting leaves it off without another migration decision. See [network shares](<docs/user-reference.en.md#shared-drive-reads>).
+- Each review’s details show whether the reviewer was allowed to look up shares, not whether it did. Windows investigation does not follow local links to their targets. Project instructions already in the conversation can still be sent for review. The setting does not restrict network mounts on other platforms.
+- If the request-time position cannot be verified, history lookups no longer fill the gap with later messages. The plugin no longer waits for records to be written before returning a human decision to DSH; check separately whether the record was saved.
+
+This candidate retains the alpha.6 package version. The earlier build with the same version number has no network-share setting. Use the commit or archive checksum to distinguish the builds. See [current issues (Chinese)](<docs/issues.md>) for the candidate’s limitations.
+
+## 0.2.2-alpha.6+dsh.0.2.1-rc — earlier public alpha build; stable acceptance not passed
 
 - Removes the tool list and custom text denial rules. All tools can be reviewed when they meet the other coverage conditions, and the model may allow actions previously denied by a custom rule. H1–H3 remain. Confirm each nonempty legacy choice separately. Until then, DSH handles approvals, the plugin sends no review material, and DSH does not apply the old rules. See [upgrade steps](<docs/user-reference.en.md#migration>).
 - Initial assembly uses request-time material with a cutoff for each related ancestor and excludes messages still in the queue. If the first lookup fails, later history queries can still pick up newer material. A human decision can be accepted before investigation ends, but record writes may delay the final result reaching DSH.

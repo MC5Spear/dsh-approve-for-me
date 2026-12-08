@@ -2,7 +2,7 @@
 
 [中文](<user-reference.md>) · [English home](<../README.en.md>)
 
-This reference describes `0.2.2-alpha.6+dsh.0.2.1-rc`. **This alpha is for isolated testing only. Do not use it for everyday automatic approval.** Record the full revision or archive checksum for installation, reproduction, and rollback. Before enabling the plugin, read the [usage limits](<#known-issues>) and [current issues (Chinese)](<issues.md>). See the [changelog](<../CHANGELOG.en.md>) for version changes.
+This reference describes `0.2.2-alpha.6+dsh.0.2.1-rc`. **This alpha is for isolated testing on Windows only. Do not use it for everyday automatic approval.** Record the full revision or archive checksum for installation, reproduction, and rollback. Before enabling the plugin, read the [usage limits](<#known-issues>) and [current issues (Chinese)](<issues.md>). See the [changelog](<../CHANGELOG.en.md>) for version changes.
 
 | Task | Entry |
 | --- | --- |
@@ -22,11 +22,13 @@ The plugin handles sandbox-escalation requests only within its coverage and only
 
 **What information is used for review.** Commands, relevant conversations, and file contents needed for the decision are sent to the actual selected review model service. The plugin no longer redacts this material before sending it or asks for per-request permission to send raw text. It may include private information, passwords, or keys. Related paths outside the workspace may be read when the host permits it. Choose a provider suitable for that data and control host read permissions before enabling review. `fallback=ask` follows automatic review and cannot prevent a transfer that has already happened.
 
-When startup arguments matter, the plugin checks a single process against DSH’s running task terminals and compares its start time. A process change between queries can still cause unrelated arguments to be read. The plugin discards them if it detects the change. No such read or disclosure was observed. When ownership cannot be confirmed, the reviewer can use other evidence. On Windows, the plugin rejects some network-share paths, but file investigation and automatic project-instruction lookup may still reach unintended shares through paths that look local. Relevant material they read may be sent to the selected review model. This version has no setting to control those reads. Source review confirmed the gap; actual access or disclosure was not tested on a real share. Test only with synthetic data in an environment that restricts file, process, and network access. A new session, working directory, or `DSH_HOME` is not enough. For everyday work, use a standard preset outside the plugin’s coverage. If you cannot verify that scope, set `mode=off` or [disable the plugin](<#uninstall>). See [current issues (Chinese)](<issues.md>).
+The [network-share setting](<#shared-drive-reads>) controls the reviewer's own file lookups, not what DSH loads into the conversation. If DSH has already loaded project instructions from a share, relevant passages may still be sent to the review model. If that material must not reach the selected model, use a workspace that does not load those instructions or a standard preset outside the plugin’s approval scope. On non-Windows platforms, the setting does not yet prevent the reviewer from reading mounted network directories.
+
+Use synthetic data in an isolated environment that restricts file, process, and network access. Creating a new session or changing `DSH_HOME` does not change the host's read permissions. See [current issues (Chinese)](<issues.md>) for other limits and pending checks.
 
 ### New messages and cancellation
 
-Initial material is limited to what had entered the task context when DSH received the escalation request. A message still in the queue is not review material. After DSH processes a later message, its restrictions apply to relevant subsequent requests, not this one. Initial material is limited to the request-time cutoff. If the initial lookup fails and a later query recovers, that query can still return messages added after the request. See ISS-633 in [current issues (Chinese)](<issues.md>). Review can still check the current state of files and processes. Do not use a countdown alone to infer that a request has stopped.
+Review uses conversation material that had entered the task context when DSH received the escalation request. If the request-time position cannot be verified, the reviewer reports the missing history rather than filling it with newer messages. Queued messages are not used for the current review. After DSH processes a later message, its restrictions apply to relevant subsequent requests. The reviewer can still check the current state of files and processes.
 
 **Sending a message is not an emergency stop.** To stop an unsettled approval, select Reject on a card that still accepts answers, or use a host action that actually cancels the original tool request and confirm cancellation. Closing or refreshing the page, or disconnecting, does not cancel server-side approval. A late message cannot retract an already settled allow. Keep actions that require a human decision every time outside this plugin's coverage, using a host flow with an actual human answerer.
 
@@ -38,7 +40,7 @@ Initial material is limited to what had entered the task context when DSH receiv
 | Component | Current requirement |
 | --- | --- |
 | Plugin | `0.2.2-alpha.6+dsh.0.2.1-rc` |
-| Host | Declared range: DSH `0.2.1-rc.1` through `0.2.1-rc.5`. Acceptance checked isolated installation and selected workflows on rc.5. Cross-version upgrades and the other RCs still need separate verification |
+| Host | Declared range: DSH `0.2.1-rc.1` through `0.2.1-rc.5`. Web loading and basic review were observed on all five RCs. The real-model comparison of share reads on and off was on rc.5 only; see [current issues (Chinese)](<issues.md>) |
 | Node.js | Plugin declaration: `>=20`; host dependency requirements also apply |
 | Installer | pnpm; check with `corepack pnpm --version` |
 | Local file investigation | Uses the host file service, not a plugin-specific Windows handle layer or `koffi` |
@@ -49,7 +51,7 @@ Initial material is limited to what had entered the task context when DSH receiv
 
 ### 1.2 Install from GitHub
 
-The commands below install the current build from the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>). Check the installed version and record the revision or archive checksum. This version is not distributed through a formal tag or Release attachment.
+In an isolated Windows environment, use the commands below to install from the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>). On other platforms, the reviewer can still read mounted network directories and send relevant content to the selected review model even when share reads are off. The earlier build with the same version number has no network-share setting; use the installed commit or archive checksum to distinguish the builds.
 
 **Restarting interrupts tasks.** Before updating, save `mode=off`, switch the default and active sessions to standard permission presets, wait for tasks to finish or stop safely, and back up configuration and needed records. Restart a service from a management terminal outside its process tree.
 
@@ -229,6 +231,7 @@ Defaults apply to omitted fields only. Integers are non-negative safe integers, 
 | `reviewer.maxTokens` | integer | `0` | Output-token override; `0` sends no approval-specific cap, leaving host adapter/provider defaults | Save |
 | `reviewer.temperature` | number | Unspecified | Finite `[0,2]`; omitted means not sent, and `0` is valid | Save |
 | `reviewer.interpreterHints` | boolean | `true` | `false` removes extra interpreter hints, not base judgment or H1–H3 | Save |
+| `reviewer.allowShareReads` | boolean | `false` | `true` lets the Windows reviewer look up shares DSH can read when needed; see [network shares](<#shared-drive-reads>) | Save |
 
 Preparation, investigation, model calls, and at most one retry share the overall deadline. The plugin still checks cancellation and the deadline before allowing an action; see [new messages and cancellation](<#new-messages-and-cancellation>). There is no separate tool-round cap or uniform five-second tool deadline. Recoverable network/stream failures may retry within the remainder. Clear configuration errors, known truncation, actual quota exhaustion, and parse failure do not add attempts. Internal retries do not switch providers after binding.
 
@@ -336,7 +339,17 @@ Actual arguments are submitted separately from sampled context. Relevant user/de
 
 The reviewer may use `history_search` and `history_page` for the current session and related delegation sources. Use `nextBeforeSeq` as `beforeSeq` to continue a search; no matches and an unfinished search are different. To read part of a long event, use `eventSeq`, `offset`, and `maxChars`, then continue at `nextOffset`. Preview text can contain labels or omitted lines, so its character positions are not raw offsets. Initial material tries to retain early delegation and middle restrictions, but a newer compaction summary may displace an older one that is still useful. An empty result does not establish that no restrictions apply. Forks use host-inherited records; real forks and long tasks are not fully verified.
 
-File investigation uses DSH’s read permissions; workspace location does not grant permission. The plugin does not provide Git status inspection. See [Before use](<#known-issues>) for network and startup-argument limits.
+File investigation uses DSH’s read permissions. A path’s location inside or outside the workspace does not change those permissions. The plugin does not provide Git status inspection.
+
+<a id="shared-drive-reads"></a>
+#### Reading network shares
+
+On Windows, find **Allow automatic approval to read network shares** in plugin settings. It is off on new installs and when upgrading from a version without it. Turn it on and save if the reviewer needs shared files and the selected model service can receive them. Shared content needed for a decision may be sent to that service. No restart is required: new requests use the saved value, and submitted requests keep their earlier value. To turn it off again, restore the default and save.
+
+- **Off on Windows:** The reviewer skips direct share paths, mapped drives, and drives it cannot confirm are local. The same applies when it looks up project instructions. A skipped lookup does not by itself cause denial; the reviewer can still use other evidence.
+- **On on Windows:** The reviewer can look up direct share paths and mapped drives that DSH can access, when needed. This build also requires permission to list parent directories, so a lookup can fail even if the file itself can be opened directly. Include a trailing separator when specifying the share root itself. The plugin does not follow local links to their targets in either setting.
+
+The setting does not change the acting assistant’s permissions or retract material already sent. Relevant project instructions that DSH has loaded into the conversation can still be sent for review. On non-Windows platforms, the reviewer can still read mounted network directories when the setting is off. Already connected Windows mapped drives and other path cases still need verification; see [ISS-646 (Chinese)](<issues.md#share-verification>).
 
 | Tool | Current fixed boundary |
 | --- | --- |
@@ -345,14 +358,14 @@ File investigation uses DSH’s read permissions; workspace location does not gr
 | `list_dir` | One level, at most 200 entries in name order; continue the same directory by passing `nextOffset` as `offset` |
 | `search_files` | Literal, case-insensitive by default; per call: depth 8, 500 files, 1 MiB/file, 16 MiB total, 200 hits; pass `nextAfterPath` / `nextAfterLine` as `afterPath` / `afterLine` to continue |
 | `find_files` | Simple wildcard; per call: depth 16, 200 results, 20000 traversed entries; continue using the returned position |
-| `process_list` | Read-only query, up to 50 processes per call. It first returns status such as name and start time, without reading startup arguments by default. For relevant startup arguments, it checks the registered task terminal and start time before reading a single process. If ownership cannot be confirmed it returns metadata only; see [Before use](<#known-issues>) for the remaining risk if the process changes |
+| `process_list` | Read-only query, up to 50 processes per call. It first returns status such as name and start time, without reading startup arguments by default. For relevant startup arguments, it checks the host’s registered task terminal. On Windows, one system query requests the start time and startup arguments together. Arguments are not used for review if the time does not match. The query can still request arguments from a replacement process; see ISS-626 in [current issues (Chinese)](<issues.md>). Process status remains available when ownership cannot be confirmed |
 | `action_arguments` | Serialized arguments of this bound action only; at most 32768 characters per call, continued by passing `nextOffset` as `offset`; cannot read another action or session |
 
-These limits apply to individual calls. Windows checks directory entries before resolving many paths and skips links it recognizes; this does not cover all path forms. See ISS-627 in [current issues (Chinese)](<issues.md>). Relative paths require a known working directory for the operation. Check what a truncated, failed, or cancelled call actually returned. Non-Windows platforms and real 8.3 aliases remain unverified.
+These limits apply to individual calls. Relative paths use the working directory of the requested operation. If that directory is unknown, the reviewer reports the missing information rather than substituting the plugin’s directory. If a lookup was truncated, failed, or was cancelled, check what was actually searched. See [current issues (Chinese)](<issues.md>) for platform and path limitations.
 
 ### 7.2 Read records correctly
 
-Open Review records in the session that produced the approval. Check final outcome before model conclusion, source, reason, and actual model. A model allow is not final approval; do not infer a final outcome missing from an old record. Missing risk, authorization, or rationale should be marked not provided, never inferred from the result.
+Open **Review records** in the session that produced the approval. Check the final outcome before the model’s decision, its source and reason, and the model used. A model allow is not final approval. **Share reads allowed in this review** shows the setting for that request, not whether the reviewer used a network share. **Not recorded** means the record has no usable value for that setting. The investigation summary shows recorded lookups, but it may omit automatic project-instruction lookups or the reasons they were skipped.
 
 Records show preparation, queue, model, investigation, and human wait separately. `toolMs` counts investigation inside approval, not execution of the approved tool. The page can estimate execution time by subtracting approval time from the total for the same call. It only shows that estimate if the complete approval interval falls inside the observed tool interval. Check the actual timestamps before comparing performance; live trajectory timing still needs verification. Usage is recorded when available; check the provider for cost.
 
