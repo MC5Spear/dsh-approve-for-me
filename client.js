@@ -186,6 +186,22 @@ window.__ModuleLoader__.load({
 			"group.records.hint": "选择在本机保存哪些内容、每次显示多少条记录，以及何时清理旧记录。",
 			"group.language": "语言与通知",
 			"group.language.hint": "分别选择界面和审查使用的语言，设置哪些结果要通知执行助手。",
+			"summary.takeover.on": "自动审批已开启",
+			"summary.takeover.off": "自动审批已关闭",
+			"summary.takeover.blocked": "插件配置无效，暂由 DSH 审批。",
+			"summary.takeover.unknown": "暂时无法确认生效设置。",
+			"summary.takeover.onDetail": "插件会审查符合条件的升权申请。自动批准后，DSH 可以直接执行，不再等待人工确认。",
+			"summary.takeover.scope": "查看接管范围",
+			"summary.share.on": "共享盘读取已开启",
+			"summary.share.off": "共享盘读取已关闭",
+			"summary.manual.early": "允许提前作答",
+			"summary.manual.off": "不允许提前作答",
+			"summary.manual.zero": "人工等待时限为 0，不等待人工答复。",
+			"summary.concurrency.limit": "全局并发上限：{count}",
+			"summary.concurrency.zero": "不启动新审查",
+			"summary.records.capture": "记录内容：{value}",
+			"summary.records.cleanupSet": "已设置自动清理上限",
+			"summary.records.cleanupNone": "不自动清理",
 			"card.resetField": "恢复默认",
 			"card.resetField.aria": "{field}：恢复默认",
 			"card.save": "保存",
@@ -1037,6 +1053,22 @@ window.__ModuleLoader__.load({
 			"group.records.hint": "Choose what to save locally, how many records to show at a time, and when to clean up older records.",
 			"group.language": "Language and notifications",
 			"group.language.hint": "Choose interface and review languages separately and decide which outcomes to send to the assistant.",
+			"summary.takeover.on": "Automatic approval is on",
+			"summary.takeover.off": "Automatic approval is off",
+			"summary.takeover.blocked": "The plugin configuration is invalid. DSH is handling approvals.",
+			"summary.takeover.unknown": "Could not confirm which settings are in effect.",
+			"summary.takeover.onDetail": "The plugin reviews eligible escalation requests. Once it approves a request, DSH can proceed without waiting for human confirmation.",
+			"summary.takeover.scope": "View approval scope",
+			"summary.share.on": "Network share reads on",
+			"summary.share.off": "Network share reads off",
+			"summary.manual.early": "Early answers allowed",
+			"summary.manual.off": "Early answers off",
+			"summary.manual.zero": "The manual time limit is zero. There is no time to answer.",
+			"summary.concurrency.limit": "Global review limit: {count} at a time",
+			"summary.concurrency.zero": "No new reviews will start",
+			"summary.records.capture": "Record contents: {value}",
+			"summary.records.cleanupSet": "Cleanup limits set",
+			"summary.records.cleanupNone": "No automatic cleanup",
 			"card.resetField": "Restore default",
 			"card.resetField.aria": "Restore the default for {field}",
 			"card.save": "Save",
@@ -2013,6 +2045,15 @@ window.__ModuleLoader__.load({
 			".dsafm_group{margin-top:8px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px}",
 			".dsafm_group_head{display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;padding:10px 0;border:none;background:none;font-family:inherit;font-size:13px;font-weight:500;line-height:1.5;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left}",
 			".dsafm_group_hint{margin:0 0 8px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
+			".dsafm_group_bar{display:flex;align-items:center;gap:8px}",
+			".dsafm_group_bar .dsafm_group_head{flex:1;min-width:0}",
+			".dsafm_group_help{justify-content:center;min-width:24px;min-height:24px;padding:0;border-radius:50%;font-size:13px;line-height:1;color:var(--dsw-alias-label-secondary)}",
+			".dsafm_group_summary{margin:0 0 8px;display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",
+			".dsafm_group_helpregion{margin:0 0 8px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-2)}",
+			".dsafm_group_helpitem{margin:0 0 6px}",
+			".dsafm_group_helpitem:last-child{margin-bottom:0}",
+			".dsafm_group_helpname{font-weight:500;color:var(--dsw-alias-label-primary)}",
+			".dsafm_group_helpitem p{margin:2px 0 0}",
 			".dsafm_group_head:hover:not(:disabled){color:var(--dsw-alias-label-primary)}",
 			".dsafm_group_head::before{content:'▼';flex:none;font-size:10px;line-height:1;color:var(--dsw-alias-label-tertiary);transition:transform .15s ease}",
 			".dsafm_group_head[aria-expanded='false']::before{transform:rotate(-90deg)}",
@@ -2139,7 +2180,7 @@ window.__ModuleLoader__.load({
 			// 模型并发映射。目录列承载一目录一控件的子控件列（每个目录一个输入＋删除键，
 			// 行尾「添加目录」追加空白子控件，纵向堆叠占较宽的 2fr）。
 			// 字段级常驻醒目行（design §7.2）：跨轮持续授权开启的常驻风险提示、历史工具字段
-			// 的旧补取零值覆盖提示——条件出现即常驻，不藏折叠帮助；取色沿用行级错误别名。
+			// 的旧补取零值覆盖提示——条件出现即常驻，不藏进组详情；取色沿用行级错误别名。
 			".dsafm_f_warn{margin:0;font-size:12px;line-height:1.6;font-weight:600;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}",
 			".dsafm_out_notice{margin:4px 0 0;font-size:12px;line-height:1.6;color:var(--dsw-alias-state-error-primary);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;overflow-wrap:anywhere}",
 			".dsafm_locate{appearance:none;border:1px solid var(--dsw-alias-border-l4);border-radius:6px;padding:1px 8px;font-family:inherit;font-size:12px;line-height:1.5;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);cursor:pointer}",
@@ -6667,6 +6708,8 @@ window.__ModuleLoader__.load({
 			// 不动暂存恢复默认与两张行表的编辑状态。关闭组用 `hidden` 保持字段挂载。
 			// 初次打开只展开基本设置（requirements §6.1）；其余组收起，开合不改值、不丢草稿。
 			const [openGroups, setOpenGroups] = react.useState({ basic: true });
+			// 组详情开合（requirements §6.1、design §10.2）：右侧问号独立于组表单开合，不保存、不清草稿。
+			const [openGroupHelp, setOpenGroupHelp] = react.useState({});
 			const [catalog, setCatalog] = react.useState(null);
 			// 预设目录副本（design B §1「预设故障不随闭组消失」）：PresetPicker 拉取成功后上抛，
 			// 组外故障提示与行内提示同一数据源；null＝尚未取得（不判故障）。
@@ -7430,66 +7473,57 @@ window.__ModuleLoader__.load({
 			};
 
 			/**
-		 * 说明开关（design §7.2）：图标与可见文字「说明／收起说明」同置按钮内，Enter 与 Space
-		 * 键盘路径承载同一开合动作（`preventDefault` 防 Space 滚动与双触发）；展开区 `role="region"`、
-		 * 无障碍名与按钮一致。七类字段的字段外壳共用同一实现。
-		 * @param {object} options - `label`/`helpId`/`open`/`setOpen`/`helpText`。
-		 * @returns {object[]} 二元组 `[按钮, 展开区]`（收起时展开区为 null）。
-		 */
-		const helpToggleOf = (options) => {
-			const { label, helpId, open, setOpen, helpText } = options;
-			const toggle = () => setOpen((state) => !state);
-			// 无障碍名取 requirements §6.4.2：中文「字段名：说明／收起说明」；英文「Help for 字段名」
-			// 「Hide help for 字段名」。可见文字不足以区分字段，故补字段名，不直接复用按钮短词。
-			const nameOf = (isOpen) => {
-				const word = t(isOpen ? "help.collapse" : "help.expand");
-				return /[\u3400-\u9fff]/u.test(word) ? `${label}\uFF1A${word}` : `${word} for ${label}`;
+			 * 组详情开关（requirements §6.1、design §10.2）：右侧问号独立于左侧表单开合，Enter 与 Space
+			 * 承载同一动作（`preventDefault` 防 Space 滚动与双触发）；展开区 `role="region"`、
+			 * 无障碍名按 requirements §6.4.2 取「{group}：说明／收起说明」。
+			 * @param {object} options - `label`/`helpId`/`open`/`setOpen`/`helpText`。
+			 * @returns {object[]} 二元组 `[按钮, 展开区]`（收起时展开区为 null）。
+			 */
+			const helpToggleOf = (options) => {
+				const { label, helpId, open, setOpen, helpText } = options;
+				const toggle = () => setOpen((state) => !state);
+				const nameOf = (isOpen) => {
+					const word = t(isOpen ? "help.collapse" : "help.expand");
+					return /[\u3400-\u9fff]/u.test(word) ? `${label}\uFF1A${word}` : `${word} for ${label}`;
+				};
+				const button = jsxRuntime.jsx("button", {
+					type: "button",
+					className: "dsafm_helpbtn dsafm_group_help",
+					"aria-label": nameOf(open),
+					"aria-expanded": open,
+					"aria-controls": helpId,
+					onClick: toggle,
+					onKeyDown: (event) => {
+						if (event.key !== "Enter" && event.key !== " ") return;
+						event.preventDefault();
+						toggle();
+					},
+					children: "?",
+				});
+				const region = open
+					? jsxRuntime.jsx("div", { id: helpId, className: "dsafm_helpregion dsafm_group_helpregion", role: "region", "aria-label": nameOf(true), children: helpText })
+					: null;
+				return [button, region];
 			};
-			const button = jsxRuntime.jsxs("button", {
-				type: "button",
-				className: "dsafm_helpbtn",
-				"aria-label": nameOf(open),
-				"aria-expanded": open,
-				"aria-controls": helpId,
-				onClick: toggle,
-				onKeyDown: (event) => {
-					if (event.key !== "Enter" && event.key !== " ") return;
-					event.preventDefault();
-					toggle();
-				},
-				children: [
-					jsxRuntime.jsx(primitives.IconInfoOutlineRegular, { size: 12 }),
-					jsxRuntime.jsx("span", { className: "dsafm_helpbtn_text", children: open ? t("help.collapse") : t("help.expand") }),
-				],
-			});
-			const region = open
-				? jsxRuntime.jsx("div", { id: helpId, className: "dsafm_helpregion", role: "region", "aria-label": nameOf(true), children: helpText })
-				: null;
-			return [button, region];
-		};
 
 		/**
-		 * 字段外壳（design §7.2）：标签行（label ＋帮助按钮 ＋覆盖组）→ 控件 → 常驻说明 →（展开的）帮助区。
-		 * 帮助按钮 24×24、`IconInfoOutlineRegular`（12px）、`aria-expanded`/`aria-controls` 成对、键盘可达；
+		 * 字段外壳（requirements §6.1、design §7.2）：标签行（label ＋覆盖组）→ 控件 → 常驻说明。
+		 * 详细说明统一由本组右侧问号的组详情提供，字段行不再各挂帮助按钮；
 		 * 覆盖组＝`Tag`「已单独设置」＋文本按钮「恢复默认」（只暂存 `{clear}`，不写库）。
 		 * `hint` 允许 `null`：数字字段不渲染外壳自己的常驻短句（官方 message 行承载，design §7.2），
 		 * 此时无 `dsafm_f_hint` 段、`describedby` 不含 `hintId`；其余六类传参不变、行为不变。
-		 * 每个字段都有折叠帮助按钮（requirements §6.4、§6.5），`helpText` 不为空。`note` 是常驻说明之后的就地提示
-		 * （固定槽位：提示增减不改变其后兄弟节点的位置）。
-		 * @param {object} options - `label`/`path`/`hint`/`helpText`/`note`/`onReset` 与 `control(controlId, describedby)`。
+		 * `note` 是常驻说明之后的就地提示（固定槽位：提示增减不改变其后兄弟节点的位置）。
+		 * @param {object} options - `label`/`path`/`hint`/`note`/`onReset` 与 `control(controlId, describedby)`。
 		 * @returns {object} 元素。
 		 */
 		const fieldShell = (options) => {
-				const { label, path, hint, helpText, note, onReset, control, warn, after } = options;
-				// 直接调用（非组件引用）：钩子顺序＝字段固定次序，真 React 与测试替身都稳定。
-				const [open, setOpen] = react.useState(false);
+				const { label, path, hint, note, onReset, control, warn, after } = options;
 				const suffix = path.join("-");
 				const controlId = `${NS}-ctl-${suffix}`;
 				const hintId = `${NS}-hint-${suffix}`;
-				const helpId = `${NS}-help-${suffix}`;
 				// hint 为 null（数字字段）时无外壳常驻短句段：describedby 不含 hintId，input 关联走官方原生通路。
-				const describedby = [hint === null ? "" : hintId, open ? helpId : ""].filter(Boolean).join(" ");
-				const [helpButton, helpRegion] = helpToggleOf({ label, helpId, open, setOpen, helpText });
+				// 详细说明统一放在本组右侧问号的详情区（requirements §6.1、§6.4），字段行不再各挂帮助按钮。
+				const describedby = hint === null ? "" : hintId;
 				return jsxRuntime.jsxs("div", {
 					// 稳定 key（React 协调按 key 对位）：.dsafm_form 的兄弟里组外提示（outsideNotices）随首组
 					// 开合增减，无 key 时其后的字段与分组整体按位置前移一位，React 复用 DOM 节点——展开首组后
@@ -7508,7 +7542,6 @@ window.__ModuleLoader__.load({
 									className: "dsafm_labelgroup",
 									children: [
 										jsxRuntime.jsx("label", { className: "dsafm_f_label", htmlFor: controlId, children: label }),
-										helpButton,
 									],
 								}),
 								// 只读字段（onReset null，design B L22-25）：保留覆盖标记展示，不渲染重置按钮——
@@ -7544,12 +7577,11 @@ window.__ModuleLoader__.load({
 						staged[path.join(".")]?.clear === true
 							? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: t("card.clearStagedNote") })
 							: null,
-					// 条件常驻醒目行（design §7.2）：风险句只在条件
-					// 成立时出现；与常驻说明同序（控件 → 常驻说明 → 醒目行 → 折叠帮助）。
+					// 条件常驻醒目行（design §7.2）：风险句只在条件成立时出现；
+					// 与常驻说明同序（控件 → 常驻说明 → 醒目行）。
 					typeof warn === "string" && warn.length > 0
 						? jsxRuntime.jsx("p", { className: "dsafm_f_warn", children: warn })
 						: null,
-					helpRegion,
 					after ?? null,
 					],
 				});
@@ -7557,8 +7589,8 @@ window.__ModuleLoader__.load({
 
 			/**
 			 * 纯数字字段的输入与校验文案走官方 `SettingsValueField`（其 CSS 无失效令牌）；标签行与覆盖组外置到字段外壳——
-			 * 官方组件不传 label/help/overridden（标签行内部插不进文字按钮，纯图标按钮不满足 §6.5，design §7.2），
-			 * 说明按钮随外壳标签行、覆盖组由外壳自绘。不传 label 时官方组件残留的空标签行由 `.dsafm_numhost` 收行选择器收起。
+			 * 官方组件不传 label/help/overridden（标签行由外壳自绘，详细说明归本组右侧问号，design §7.2），
+			 * 覆盖组由外壳自绘。不传 label 时官方组件残留的空标签行由 `.dsafm_numhost` 收行选择器收起。
 			 * 读数自绘在官方组件之外——官方 hint 在字段非法时被非法文案整段顶掉，拼进去会让生效值读数消失。
 			 * @param {object} field - 字段定义。
 			 * @returns {object} 元素。
@@ -7898,7 +7930,7 @@ window.__ModuleLoader__.load({
 				return text;
 			};
 			/**
-			 * 字段级常驻醒目行（design §7.2）：字段旁常驻风险句与折叠帮助分开渲染，不藏进帮助。
+			 * 字段级常驻醒目行（design §7.2）：字段旁常驻风险句与组详情分开渲染，不藏进帮助。
 			 * 生效值口径＝暂存草稿优先、空草稿回落快照生效值。
 			 * @param {object} field - 字段定义。
 			 * @returns {string} 提示文案（无条件时空串）。
@@ -8304,20 +8336,11 @@ window.__ModuleLoader__.load({
 
 			/**
 			 * 默认审查模型行：模型/档位选择即暂存，保存才写库。requirements §6.4.1 第 453–454 行给出
-			 * 两控件各自的名称、常驻短句与展开说明：模型行使用外壳说明入口，推理强度在同外壳内
-			 * 单独渲染标签行、独立说明按钮（字段级 aria-label）、下拉框、常驻短句与展开说明区。
+			 * 两控件各自的名称、常驻短句与展开说明：模型行与推理强度共用一个外壳，详细说明归入本组
+			 * 右侧问号。推理强度在同外壳内单独渲染标签行、下拉框与常驻短句。
 			 */
-			const [effortHelpOpen, setEffortHelpOpen] = react.useState(false);
 			const effortHintId = `${NS}-hint-reviewer-effort`;
-			const effortHelpId = `${NS}-help-reviewer-effort`;
-			const effortDescribedby = [effortHintId, effortHelpOpen ? effortHelpId : ""].filter(Boolean).join(" ");
-			const [effortHelpButton, effortHelpRegion] = helpToggleOf({
-				label: t("card.map.col.effort"),
-				helpId: effortHelpId,
-				open: effortHelpOpen,
-				setOpen: setEffortHelpOpen,
-				helpText: t("help.effort"),
-			});
+			const effortDescribedby = effortHintId;
 			const modelRow = () =>
 				fieldShell({
 					label: t("card.field.defaultModel"),
@@ -8341,7 +8364,6 @@ window.__ModuleLoader__.load({
 									className: "dsafm_labelgroup",
 									children: [
 										jsxRuntime.jsx("span", { className: "dsafm_effort_label", children: t("card.map.col.effort") }),
-										effortHelpButton,
 									],
 								}),
 							}),
@@ -8350,7 +8372,6 @@ window.__ModuleLoader__.load({
 								children: effortSelect(displayChoice.model, displayChoice.effort, chooseDefaultEffort, undefined, effortDescribedby),
 							}),
 							jsxRuntime.jsx("p", { id: effortHintId, className: "dsafm_f_hint", children: t("hint.effort") }),
-							effortHelpRegion,
 						],
 					}),
 				});
@@ -8779,6 +8800,88 @@ window.__ModuleLoader__.load({
 					}, 0);
 				};
 			};
+			// 组详情（requirements §6.1、§6.4、design §10.2）：按本组字段名称组织完整说明；字段行不再各挂说明按钮。
+			const groupHelpEntriesOf = (group) => {
+				const entries = [];
+				for (const item of group.items) {
+					if (item.special === "model") {
+						entries.push([t("card.field.defaultModel"), t("help.reviewer.model")]);
+						entries.push([t("card.map.col.effort"), t("help.effort")]);
+						continue;
+					}
+					const fieldId = item.special !== undefined ? SPECIAL_FIELD_PATHS[item.special] : item.path.join(".");
+					const labelKey = FIELD_LABEL_KEY_OF.get(fieldId);
+					if (labelKey === undefined) continue;
+					entries.push([t(labelKey), t(`help.${fieldId}`)]);
+				}
+				return entries;
+			};
+			// 组摘要（requirements §6.1“收起时仍能核对”）：只取已确认的生效值与运行状态，
+			// 不取草稿；展开后由字段本身承接，摘要不再显示。文案取 requirements §6.4.2 摘要行。
+			const groupSummaryOf = (group) => {
+				if (openGroups[group.id] === true) return null;
+				const effective = value ?? {};
+				const unknown = t("summary.takeover.unknown");
+				if (group.id === "basic") {
+					const mode = getPath(effective, ["mode"]);
+					const health = migrationState?.configHealth?.takeover;
+					const pending = migrationState?.pending === true;
+					if (mode === undefined) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
+					if (mode === "off") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t("summary.takeover.off") });
+					if (health === "blocked") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t("summary.takeover.blocked") });
+					if (pending) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t("summary.takeover.off") });
+					if (mode !== "rules") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
+					const locate = locateOf("mode");
+					return jsxRuntime.jsxs("p", {
+						className: "dsafm_group_summary",
+						children: [
+							jsxRuntime.jsx("span", { children: t("summary.takeover.on") }),
+							jsxRuntime.jsx("span", { children: t("summary.takeover.onDetail") }),
+							jsxRuntime.jsx("button", {
+								type: "button",
+								className: "dsafm_locate",
+								onClick: locate,
+								children: t("summary.takeover.scope"),
+							}),
+						],
+					});
+				}
+				if (group.id === "privacy") {
+					const reads = getPath(effective, ["reviewer", "allowShareReads"]) === true;
+					return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t(reads ? "summary.share.on" : "summary.share.off") });
+				}
+				if (group.id === "manual") {
+					const timeout = getPath(effective, ["human", "timeoutMs"]);
+					if (timeout === 0) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t("summary.manual.zero") });
+					if (timeout === undefined) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
+					const early = getPath(effective, ["ui", "humanCardDuringReview"]) === true;
+					return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t(early ? "summary.manual.early" : "summary.manual.off") });
+				}
+				if (group.id === "queue") {
+					const max = getPath(effective, ["concurrency", "max"]);
+					if (typeof max !== "number") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
+					return jsxRuntime.jsx("p", {
+						className: "dsafm_group_summary",
+						children: max > 0 ? fillLiteral(t("summary.concurrency.limit"), "{count}", String(max)) : t("summary.concurrency.zero"),
+					});
+				}
+				if (group.id === "records") {
+					const capture = getPath(effective, ["ui", "trace", "capture"]);
+					const captureKey = capture === "off" ? "option.ui.trace.capture.off" : capture === "summary" ? "option.ui.trace.capture.summary" : capture === "full" ? "option.ui.trace.capture.full" : null;
+					const keep = getPath(effective, ["ui", "trace", "diskKeepSessions"]);
+					const bytes = getPath(effective, ["ui", "trace", "diskMaxBytes"]);
+					const cleanupKnown = typeof keep === "number" && typeof bytes === "number";
+					if (captureKey === null && !cleanupKnown) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
+					const parts = [];
+					if (captureKey !== null) parts.push(fillLiteral(t("summary.records.capture"), "{value}", t(captureKey)));
+					if (cleanupKnown) parts.push(t(keep > 0 || bytes > 0 ? "summary.records.cleanupSet" : "summary.records.cleanupNone"));
+					return jsxRuntime.jsx("p", {
+						className: "dsafm_group_summary",
+						children: parts.map((text, index) => jsxRuntime.jsx("span", { children: text }, `summary:${index}`)),
+					});
+				}
+				return null;
+			};
 			// 「查看「{field}」设置」的定位请求（ISS-606）：接管卡／记录详情经插件级登记后打开本页；挂载时取走请求，
 			// 展开所在组并定位到字段。只展开与聚焦，不改草稿、不保存。
 			react.useEffect(() => {
@@ -9125,20 +9228,48 @@ window.__ModuleLoader__.load({
 					...GROUPS.map((group) => {
 						const panelId = `dsafm-group-${group.id}`;
 						const specialOf = { model: modelRow, presets: presetsRow, map: mapRow, concurrencyModels: concurrencyModelsRow };
+						const groupHelpId = `dsafm-group-help-${group.id}`;
+						const groupHelpOpen = openGroupHelp[group.id] === true;
+						const [groupHelpButton, groupHelpRegion] = helpToggleOf({
+							label: t(group.titleKey),
+							helpId: groupHelpId,
+							open: groupHelpOpen,
+							setOpen: (updater) => setOpenGroupHelp((state) => ({
+								...state,
+								[group.id]: typeof updater === "function" ? updater(state[group.id] === true) : updater,
+							})),
+							helpText: jsxRuntime.jsx("div", {
+								className: "dsafm_group_helplist",
+								children: groupHelpEntriesOf(group).map(([label, text], index) =>
+									jsxRuntime.jsxs("div", { className: "dsafm_group_helpitem", children: [
+										jsxRuntime.jsx("div", { className: "dsafm_group_helpname", children: label }),
+										jsxRuntime.jsx("p", { children: text }),
+									] }, `help:${index}`),
+								),
+							}),
+						});
 						return jsxRuntime.jsxs("section", {
 							// 稳定 key：组外提示增减不改变分组身份，标题按钮节点不被位置复用（见 fieldShell 注）。
 							key: `group:${group.id}`,
 							className: "dsafm_group",
 							children: [
-								jsxRuntime.jsx("button", {
-									type: "button",
-									className: "dsafm_group_head",
-									"aria-expanded": openGroups[group.id] === true,
-									"aria-controls": panelId,
-									onClick: () => setOpenGroups((state) => ({ ...state, [group.id]: state[group.id] !== true })),
-									children: t(group.titleKey),
+								jsxRuntime.jsxs("div", {
+									className: "dsafm_group_bar",
+									children: [
+										jsxRuntime.jsx("button", {
+											type: "button",
+											className: "dsafm_group_head",
+											"aria-expanded": openGroups[group.id] === true,
+											"aria-controls": panelId,
+											onClick: () => setOpenGroups((state) => ({ ...state, [group.id]: state[group.id] !== true })),
+											children: t(group.titleKey),
+										}),
+										groupHelpButton,
+									],
 								}),
+								groupHelpRegion,
 								jsxRuntime.jsx("p", { className: "dsafm_group_hint", children: t(group.hintKey) }),
+								groupSummaryOf(group),
 								// 资料用途是 INV-10 的常驻说明：放在隐私组标题下，组收起时也可见；
 								// 不逐次弹确认，也不把“已了解”当作可保存状态。
 								group.id === "privacy"
