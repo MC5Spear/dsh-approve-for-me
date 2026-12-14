@@ -858,16 +858,15 @@ window.__ModuleLoader__.load({
 			"hint.reviewer.timeoutMs": "准备材料、调查和模型判断共用这段时间。0 表示立即超时。",
 			"hint.reviewer.allowShareReads": "开启后，审查器可以按需读取 DSH 有权访问的共享盘资料，并把判断所需的内容发给所选审查模型。此设置不会给执行助手增加权限。",
 			// 共享盘读取开关的展开说明（design §10.2）：不重复常驻短句，解释关闭开关对已有资料和执行助手权限的影响。
-			// 中英文都待需求负责人定稿（design §15.1 第 16 项）。
 			"help.reviewer.allowShareReads": "关闭后，审查器不再主动查询共享盘。已进入会话的资料仍可能用于审查，已发送的内容也不会收回。此开关不改变执行助手的权限或哪些操作需要审批。",
 			"shareReads.platformLimit": "此平台无法识别已挂载的网络目录。即使关闭共享盘读取，审查器也可能读取其中的文件并将有关内容发给所选模型。",
-			// 盘符类型查询持续不可用时的就地提示（design §10.2）：用平常话说明这一步是什么、坏的影响是什么，不显示错误码。
-			// 两种提示（带原因、不带原因）和三条原因短语的中英文都待需求负责人定稿（design §15.1 第 14 项）。
-			"shareReads.driveTypesUnavailable": "审查器读文件前，要先确认路径在本机磁盘上还是在共享盘上，这一步用 Windows 自带的 PowerShell 查询；已经连续 {count} 次没有查到（{reason}）。共享盘读取关闭时，查不清的路径一律不读，C 盘、D 盘这类本机磁盘上的文件也读不了。查询时限 {limit} 秒；查询恢复后，这条提示会自动消失。",
+			// 盘符类型查询持续不可用时的就地提示（requirements §6.4 第 443—444 行、design §10.2）：用平常话说明原因、影响和处理办法，不显示错误码。
+			"shareReads.driveTypesUnavailable": "审查器连续 {count} 次未能确认磁盘类型：{reason}。",
 			"shareReads.driveTypesReason.start-failed": "Windows PowerShell 没能启动",
 			"shareReads.driveTypesReason.timeout": "查询超时",
 			"shareReads.driveTypesReason.bad-result": "查询没有返回可用的结果",
-			"shareReads.driveTypesUnavailableNoReason": "审查器读文件前，要先确认路径在本机磁盘上还是在共享盘上，这一步用 Windows 自带的 PowerShell 查询；已经连续 {count} 次没有查到。共享盘读取关闭时，查不清的路径一律不读，C 盘、D 盘这类本机磁盘上的文件也读不了。查询时限 {limit} 秒；查询恢复后，这条提示会自动消失。",
+			"shareReads.driveTypesUnavailableNoReason": "审查器连续 {count} 次未能确认磁盘类型。",
+			"shareReads.driveTypesImpact": "审查器会跳过这些路径，可能也查不到本机文件。其他资料足够时，审查仍可继续。请联系 DSH 管理员检查磁盘查询，不必为此开启共享盘读取。",
 			"hint.reviewer.interpreterHints": "默认提醒模型留意命令实际怎样执行。",
 			// 同 help.reviewer.maxTokens：「没有有效结论」内嵌 \u2060 词连接符防中文逐字换行拆词。
 			"hint.reviewer.maxTokens": "0 表示沿用模型服务的输出设置。",
@@ -1722,11 +1721,12 @@ window.__ModuleLoader__.load({
 			"hint.reviewer.allowShareReads": "When enabled, the reviewer can read relevant material from network shares that DSH can access and send what it needs for the decision to the selected review model. This setting does not grant the acting assistant additional permissions.",
 			"help.reviewer.allowShareReads": "When this is off, the reviewer does not look up network shares. Material already in the session may still be used for review. Turning this off cannot recall anything already sent. It does not change the assistant’s permissions or which actions need approval.",
 			"shareReads.platformLimit": "This platform cannot identify mounted network directories. Even with network share reads off, the reviewer may read files there and send relevant content to the selected model.",
-			"shareReads.driveTypesUnavailable": "Before reading a file, the reviewer checks whether its path is on a local disk or a network share. It runs this check with the built-in Windows PowerShell, and the last {count} checks in a row failed ({reason}). While reading network shares is off, any path that cannot be checked is not read, so files on local drives such as C: and D: cannot be read either. The check has a {limit}-second limit; this notice disappears on its own once the check works again.",
+			"shareReads.driveTypesUnavailable": "The reviewer could not identify the drive type in the last {count} checks: {reason}.",
 			"shareReads.driveTypesReason.start-failed": "Windows PowerShell could not be started",
-			"shareReads.driveTypesReason.timeout": "the query timed out",
-			"shareReads.driveTypesReason.bad-result": "the query returned no usable result",
-			"shareReads.driveTypesUnavailableNoReason": "Before reading a file, the reviewer checks whether its path is on a local disk or a network share. It runs this check with the built-in Windows PowerShell, and the last {count} checks in a row failed. While reading network shares is off, any path that cannot be checked is not read, so files on local drives such as C: and D: cannot be read either. The check has a {limit}-second limit; this notice disappears on its own once the check works again.",
+			"shareReads.driveTypesReason.timeout": "the check timed out",
+			"shareReads.driveTypesReason.bad-result": "the check returned no usable result",
+			"shareReads.driveTypesUnavailableNoReason": "The reviewer could not identify the drive type in the last {count} checks.",
+			"shareReads.driveTypesImpact": "The reviewer skips these paths and may miss local files. Review can continue if other evidence is sufficient. Ask your DSH administrator to check the drive lookup. You do not need to enable network shares for this.",
 			"hint.reviewer.interpreterHints": "By default, the model gets a reminder about how the command will actually run.",
 			"hint.reviewer.maxTokens": "Zero uses the model service’s output setting.",
 			"hint.ui.humanCardDuringReview": "Main and forked sessions can accept a manual answer before automatic review finishes.",
@@ -6728,9 +6728,12 @@ window.__ModuleLoader__.load({
 			// 盘符类型查询的健康快照（design §10.2“盘符类型查询不可用的提示”）：随配置修订与定时重取 getState；
 			// 旧服务端没有该字段时保持 null，不渲染提示。只在查询持续不可用、且共享盘读取实际关闭时显示。
 			const [driveTypes, setDriveTypes] = react.useState(null);
-			// 生效接管状态（getState 的 active/blockedBy）：组摘要据此区分已接管、配置受阻与无法确认；
-			// 不把模式开关当作已接管。读取失败或旧服务端无字段时保持 null。
+			// 全局接管状态（getState.takeover，design §10 RPC 边界）：配置健康与生效状态，不按默认预设折算。
+			// 组摘要据此区分已接管、配置受阻与无法确认；不把模式开关当作已接管。读取失败或旧服务端无字段时保持 null。
 			const [configState, setConfigState] = react.useState(null);
+			// 插件所在宿主平台（getState.platform）：非 Windows 才显示共享盘平台限制（requirements 第 442 行）；
+			// 旧服务端不下发或读取失败时保持 null，不凭猜测显示该限制。
+			const [hostPlatform, setHostPlatform] = react.useState(null);
 			// 迁移/数据发送接受状态（requirements §5.3.1／design §9.5）：只读最小状态；只呈现数据发送版本，
 			// 不呈现内部路径、证据明细、配置/状态读取值等其他敏感内容。
 			// 旧服务端无该 RPC 时读取失败按未投影处理（不渲染、不冒充待接受）。
@@ -6793,16 +6796,23 @@ window.__ModuleLoader__.load({
 						if (alive !== true) return;
 						if (response?.ok !== true) {
 							setConfigState(null);
+							setHostPlatform(null);
 							return;
 						}
 						if (Array.isArray(response.value?.modelIssues)) setIssues(response.value.modelIssues);
 						applyDriveTypes(response.value?.driveTypes);
-						setConfigState(typeof response.value?.active === "boolean"
-							? { active: response.value.active, blockedBy: typeof response.value.blockedBy === "string" ? response.value.blockedBy : null }
+						const takeover = response.value?.takeover;
+						setConfigState(takeover !== null && typeof takeover === "object"
+							&& typeof takeover.active === "boolean" && typeof takeover.blocked === "boolean"
+							? { active: takeover.active, blocked: takeover.blocked, reason: typeof takeover.reason === "string" ? takeover.reason : null }
 							: null);
+						setHostPlatform(typeof response.value?.platform === "string" ? response.value.platform : null);
 					})
 					.catch(() => {
-						if (alive === true) setConfigState(null);
+						if (alive === true) {
+							setConfigState(null);
+							setHostPlatform(null);
+						}
 					});
 				return () => {
 					alive = false;
@@ -7997,15 +8007,11 @@ window.__ModuleLoader__.load({
 				// 不显示键名，改用不写原因的那一句（两语成对，见字典）。
 				const knownReason = ["start-failed", "timeout", "bad-result"].includes(driveTypes.reason);
 				const template = t(knownReason ? "shareReads.driveTypesUnavailable" : "shareReads.driveTypesUnavailableNoReason");
-				const limit = Number(driveTypes.timeoutMs);
-				const seconds = Number.isFinite(limit) && limit > 0 ? (limit % 1000 === 0 ? String(limit / 1000) : String(Math.round(limit / 100) / 10)) : "";
-				return fillLiteral(
-					fillLiteral(
-						fillLiteral(template, "{count}", String(driveTypes.failures)),
-						"{reason}", knownReason ? t(`shareReads.driveTypesReason.${driveTypes.reason}`) : "",
-					),
-					"{limit}", seconds,
+				const sentence = fillLiteral(
+					fillLiteral(template, "{count}", String(driveTypes.failures)),
+					"{reason}", knownReason ? t(`shareReads.driveTypesReason.${driveTypes.reason}`) : "",
 				);
+				return joinRiskLines([sentence, t("shareReads.driveTypesImpact")]);
 			};
 			const driveTypesNotice = () => {
 				const text = driveTypesNoticeText();
@@ -8040,11 +8046,13 @@ window.__ModuleLoader__.load({
 					hint: t(`hint.${key}`),
 					helpText: t(`help.${key}`),
 					// 共享盘读取开关是平台限制与盘符类型查询提示的座位（requirements 第 442 行、design §10.2）：
-					// 平台限制始终与开关同处可见；查询故障按实际生效值就地提示。
+					// 已知当前平台不能识别已挂载的网络目录时（非 Windows）才显示平台限制；查询故障按实际生效值就地提示。
 					note: key === "reviewer.allowShareReads"
 						? jsxRuntime.jsxs(react.Fragment, {
 							children: [
-								jsxRuntime.jsx("div", { className: "dsafm_noteline dsafm_platform_notice", children: t("shareReads.platformLimit") }),
+								hostPlatform !== null && hostPlatform !== "win32"
+									? jsxRuntime.jsx("div", { className: "dsafm_noteline dsafm_platform_notice", children: t("shareReads.platformLimit") })
+									: null,
 								driveTypesNotice(),
 							],
 						})
@@ -8855,7 +8863,9 @@ window.__ModuleLoader__.load({
 				...[...riskLinesByField.entries()].flatMap(([fieldId, lines]) =>
 					lines.map((text) => ({ severity: "risk", fieldId, node: text })),
 				),
-				{ severity: "risk", fieldId: "reviewer.allowShareReads", node: t("shareReads.platformLimit") },
+				...(hostPlatform !== null && hostPlatform !== "win32"
+					? [{ severity: "risk", fieldId: "reviewer.allowShareReads", node: t("shareReads.platformLimit") }]
+					: []),
 			];
 			const formOrderIndex = new Map(FORM_FIELD_ORDER.map((fieldId, index) => [fieldId, index]));
 			const closedNotices = [...errorNotices, ...faultNotices, ...riskNotices]
@@ -8910,7 +8920,7 @@ window.__ModuleLoader__.load({
 				if (group.id === "basic") {
 					const mode = snapshotReady ? getPath(value, ["mode"]) : undefined;
 					if (mode === undefined) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
-					if (configState?.blockedBy === "config-blocked") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t("summary.takeover.blocked") });
+					if (configState?.blocked === true || configState?.reason === "config-blocked") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t("summary.takeover.blocked") });
 					if (mode === "off") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t("summary.takeover.off") });
 					if (mode !== "rules" || configState === null) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
 					if (configState.active !== true) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });

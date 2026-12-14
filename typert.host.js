@@ -78,6 +78,14 @@ export const getStateResultSchema = z.object({
   ]).nullable(),
   /** 记录视图开关与采集档（design §8.5）；只做插件自有呈现。 */
   trace: z.object({ capture: z.string(), ownView: z.boolean(), turnSummary: z.boolean(), legacyRow: z.boolean() }),
+  /** 全局接管状态（design §10 RPC 边界）：配置健康为 active/blocked；不按默认预设折算。 */
+  takeover: z.object({
+    active: z.boolean(),
+    blocked: z.boolean(),
+    reason: z.enum(['config-blocked']).nullable(),
+  }),
+  /** 插件所在宿主平台（requirements 第 442 行）：设置页据此决定是否显示共享盘平台限制。 */
+  platform: z.string(),
   /** 配置读取降级原因；正常读取时不出现。 */
   configError: z.string().optional(),
   /** 盘符类型查询的健康快照（design §10.2）；服务没有记录器时也下发“没有失败记录”的快照。 */
@@ -608,7 +616,7 @@ export const TYPERT = {
           },
         ],
         types: [
-          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; driveTypes?: DriveTypesHealth }' },
+          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; platform: string; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; driveTypes?: DriveTypesHealth }' },
           { name: 'DriveTypesHealth', declaration: 'export interface DriveTypesHealth { unavailable: boolean; failures: number; reason: "start-failed" | "timeout" | "bad-result" | null; timeoutMs: number }' },
           { name: 'ModelIssue', declaration: 'export interface ModelIssue { scope: string; ruleProvider: string | null; ruleModel: string; configured: string; reason: string; effectiveLayer: string; effectiveModel: string }' },
           { name: 'SetSessionModelResult', declaration: 'export interface SetSessionModelResult { ok: boolean; error?: string; backupFile?: string }' },

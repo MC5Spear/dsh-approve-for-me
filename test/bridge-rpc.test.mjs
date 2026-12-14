@@ -451,6 +451,16 @@ test('ISS-636 getState.active 不越过全局阻断：blockedBy 明示原因，�
   const ready = await makeService({ core: { state: 'accepting', runtime: null }, ctx, config: configGate({ trigger: { presets: ['auto-approve'] } }) }).getState('s1');
   assert.equal(ready.blockedBy, null);
   assert.equal(ready.active, true);
+  assert.deepEqual(ready.takeover, { active: true, blocked: false, reason: null }, '全局接管状态只看配置健康');
+  assert.equal(ready.platform, process.platform, '下发改写平台信息供设置页决定是否显示平台限制');
+  // 空会话按默认预设判定为 preset-not-listed 时，全局 takeover 仍是已启用：设置页摘要不因此显示未知。
+  {
+    const emptyCtx = makeCtx({ sessions: { get: () => undefined, list: () => [] }, permissionPresets: { current: () => 'workspace-write', defaultPreset: 'workspace-write', presets: {}, names: ['auto-approve', 'workspace-write'] } });
+    const empty = getStateResultSchema.parse(await makeService({ core: { state: 'accepting', runtime: null }, ctx: emptyCtx, config: configGate({ trigger: { presets: ['auto-approve'] } }) }).getState(''));
+    assert.equal(empty.active, false);
+    assert.equal(empty.blockedBy, 'preset-not-listed');
+    assert.deepEqual(empty.takeover, { active: true, blocked: false, reason: null });
+  }
   // 生效配置整体无效（config-blocked）：同样不得声称已接管，blockedBy 给客户端说明原因。
   for (const takeover of ['blocked']) {
     const cfg = normalizeConfig(Config({ trigger: { presets: ['auto-approve'] } }));
@@ -458,6 +468,7 @@ test('ISS-636 getState.active 不越过全局阻断：blockedBy 明示原因，�
     const state = await makeService({ core: { state: 'accepting', runtime: null }, ctx, config }).getState('s1');
     assert.equal(state.blockedBy, `config-${takeover}`, `${takeover} 的原因为 config-${takeover}`);
     assert.equal(state.active, false, `${takeover} 时 gate 不接管`);
+    assert.deepEqual(state.takeover, { active: false, blocked: true, reason: 'config-blocked' }, '全局状态显示配置受阻');
   }
   // 已退役的 rule-only 状态不再被接受：不在 blockedBy 闭集内，客户端按未知值处理也不自称已接管。
   const ruleOnlyCfg = normalizeConfig(Config({ trigger: { presets: ['auto-approve'] } }));

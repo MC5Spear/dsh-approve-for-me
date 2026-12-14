@@ -878,11 +878,12 @@ test('盘符类型查询持续不可用：共享盘读取关闭时在开关下�
   };
   try {
     let driveTypes;
+    let platform = 'linux';
     let getStateCalls = 0;
     const call = async (endpoint) => {
       if (endpoint === 'approveForMe/getState') {
         getStateCalls += 1;
-        return { ok: true, value: { modelIssues: [], ...(driveTypes === undefined ? {} : { driveTypes }) } };
+        return { ok: true, value: { modelIssues: [], platform, ...(driveTypes === undefined ? {} : { driveTypes }) } };
       }
       if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
       return { ok: true, value: { state: 'unknown', terminal: true } };
@@ -906,10 +907,10 @@ test('盘符类型查询持续不可用：共享盘读取关闭时在开关下�
     };
     const down = (reason, failures = 2) => ({ unavailable: failures >= 2, failures, reason, timeoutMs: 3000 });
     const polls = () => timers.filter((entry) => entry.ms === 10000);
-    // 查询超时的完整提示，中英文都待需求负责人定稿（design §15.1 第 14 项）。
+    // 查询超时的完整提示按 requirements §6.4 第 443—444 行原文拼出。
     const EXPECTED = {
-      zh: '审查器读文件前，要先确认路径在本机磁盘上还是在共享盘上，这一步用 Windows 自带的 PowerShell 查询；已经连续 2 次没有查到（查询超时）。共享盘读取关闭时，查不清的路径一律不读，C 盘、D 盘这类本机磁盘上的文件也读不了。查询时限 3 秒；查询恢复后，这条提示会自动消失。',
-      en: 'Before reading a file, the reviewer checks whether its path is on a local disk or a network share. It runs this check with the built-in Windows PowerShell, and the last 2 checks in a row failed (the query timed out). While reading network shares is off, any path that cannot be checked is not read, so files on local drives such as C: and D: cannot be read either. The check has a 3-second limit; this notice disappears on its own once the check works again.',
+      zh: '审查器连续 2 次未能确认磁盘类型：查询超时。审查器会跳过这些路径，可能也查不到本机文件。其他资料足够时，审查仍可继续。请联系 DSH 管理员检查磁盘查询，不必为此开启共享盘读取。',
+      en: 'The reviewer could not identify the drive type in the last 2 checks: the check timed out. The reviewer skips these paths and may miss local files. Review can continue if other evidence is sufficient. Ask your DSH administrator to check the drive lookup. You do not need to enable network shares for this.',
     };
     // 关闭态＋查询持续不可用：提示出现，文字是填好占位符的整句。
     driveTypes = down('timeout');
@@ -921,7 +922,7 @@ test('盘符类型查询持续不可用：共享盘读取关闭时在开关下�
     // 位置：常驻说明之后；控件的无障碍描述仍只关联常驻说明。
     const field = shareFieldOf(view.tree);
     const platformNotice = findByClass(field, 'dsafm_platform_notice');
-    assert.ok(platformNotice, '平台限制与共享盘开关同处可见');
+    assert.ok(platformNotice, '非 Windows 平台限制与共享盘开关同处可见');
     assert.equal(flatText(platformNotice), zh['shareReads.platformLimit']);
     const fieldText = flatText(field);
     assert.ok(fieldText.indexOf(zh['hint.reviewer.allowShareReads']) < fieldText.indexOf(EXPECTED.zh), '提示在常驻说明之后');
@@ -956,7 +957,7 @@ test('盘符类型查询持续不可用：共享盘读取关闭时在开关下�
       driveTypes = down(reason);
       view = await mount('zh', false);
       const text = flatText(view.noticeOf(view.tree));
-      assert.ok(text.includes(`（${phrase}）`), `${reason}：原因用平常话说出`);
+      assert.ok(text.includes(`审查器连续 2 次未能确认磁盘类型：${phrase}。`), `${reason}：原因用平常话说出`);
       for (const raw of ['timeout', 'start-failed', 'bad-result', 'PATH_DRIVE', 'spawn', 'Win32_']) {
         assert.equal(text.includes(raw), false, `${reason}：不出现错误码 ${raw}`);
       }
@@ -975,12 +976,14 @@ test('盘符类型查询持续不可用：共享盘读取关闭时在开关下�
     view = await mount('zh', false);
     assert.ok(getStateCalls > before, '只失败一次：场景确实取到了快照');
     assert.equal(view.noticeOf(view.tree), undefined, '只失败一次不提示');
-    // 旧服务端没有该字段：不提示，也不报错。
+    // 旧服务端没有该字段：不提示，也不报错；Windows 上不下发平台限制。
     driveTypes = undefined;
+    platform = 'win32';
     before = getStateCalls;
     view = await mount('zh', false);
     assert.ok(getStateCalls > before, '旧服务端：场景确实取过 getState');
     assert.equal(view.noticeOf(view.tree), undefined, '旧服务端没有 driveTypes 字段时不提示');
+    assert.equal(findByClass(shareFieldOf(view.tree), 'dsafm_platform_notice'), undefined, 'Windows 上不显示非 Windows 平台限制');
   } finally {
     globalThis.setInterval = realSetInterval;
     globalThis.clearInterval = realClearInterval;
@@ -1074,11 +1077,15 @@ test('盘符类型查询提示遇到三类之外的原因时不显示键名，�
     return { tree, props, component: scopedCard.component, noticeOf: (node) => findByClass(shareFieldOf(node), 'dsafm_share_notice') };
   };
   try {
-    const NO_REASON = {
-      zh: '审查器读文件前，要先确认路径在本机磁盘上还是在共享盘上，这一步用 Windows 自带的 PowerShell 查询；已经连续 2 次没有查到。共享盘读取关闭时，查不清的路径一律不读，C 盘、D 盘这类本机磁盘上的文件也读不了。查询时限 3 秒；查询恢复后，这条提示会自动消失。',
-      en: 'Before reading a file, the reviewer checks whether its path is on a local disk or a network share. It runs this check with the built-in Windows PowerShell, and the last 2 checks in a row failed. While reading network shares is off, any path that cannot be checked is not read, so files on local drives such as C: and D: cannot be read either. The check has a 3-second limit; this notice disappears on its own once the check works again.',
+    const IMPACT = {
+      zh: '审查器会跳过这些路径，可能也查不到本机文件。其他资料足够时，审查仍可继续。请联系 DSH 管理员检查磁盘查询，不必为此开启共享盘读取。',
+      en: 'The reviewer skips these paths and may miss local files. Review can continue if other evidence is sufficient. Ask your DSH administrator to check the drive lookup. You do not need to enable network shares for this.',
     };
-    for (const [lang, clause] of [['zh', '（{reason}）'], ['en', ' ({reason})']]) {
+    const NO_REASON = {
+      zh: `审查器连续 2 次未能确认磁盘类型。${IMPACT.zh}`,
+      en: `The reviewer could not identify the drive type in the last 2 checks. ${IMPACT.en}`,
+    };
+    for (const [lang, clause] of [['zh', '：{reason}'], ['en', ': {reason}']]) {
       // 不写原因的那一句与带原因的那一句只差原因这一处，两条字典不会各改各的。
       assert.equal({ zh, en }[lang]['shareReads.driveTypesUnavailable'].replace(clause, ''), { zh, en }[lang]['shareReads.driveTypesUnavailableNoReason'], `${lang}：两句只差原因`);
       // 服务端给出三类之外的原因（例如服务端比客户端新）：不显示键名。
@@ -1176,7 +1183,7 @@ test('生效值里没有 reviewer.allowShareReads（读不到生效配置）时�
     const notice = findByClass(field, 'dsafm_share_notice');
     assert.ok(notice, '生效值里没有这个键：按默认关闭，提示在场');
     const text = flatText(notice);
-    assert.equal(text.includes('（查询超时）'), true, '带原因的整句');
+    assert.equal(text.includes('审查器连续 2 次未能确认磁盘类型：查询超时。'), true, '带原因的整句');
     assert.equal(text.includes('{'), false, '占位符都已填实');
   } finally {
     globalThis.setInterval = realSetInterval;
@@ -1254,7 +1261,7 @@ test('设置页分置提示（§7.2.0）：global 渲染在表单顶部，rule �
   const warns = findAllByClass(tree, 'dsafm_warnline');
   // 映射组默认收起，rule 故障在组外回显一条（与行内同文案，
   // 定位按钮携带）；session 条目仍不在此渲染。
-  assert.equal(warns.length, 3, '设置页消费 global＋rule 条目：global 行内一条＋闭组组外回显两条（rule 与平台限制，平台限制不是 warning 行）');
+  assert.equal(warns.length, 3, '设置页消费 global＋rule 条目：global 行内一条＋闭组组外回显一条＋rule 行内一条');
   // global 在表单顶部：位于第一个分组（基本设置）之前（design §7.2.0 位置表）。
   const form = findByClass(tree, 'dsafm_form');
   const topLevel = form.props.children.filter(Boolean);
@@ -1267,9 +1274,8 @@ test('设置页分置提示（§7.2.0）：global 渲染在表单顶部，rule �
   assert.doesNotMatch(globalText, /实际使用/, '没有回退模型时不拼「实际使用」句');
   assert.ok(topLevel[1].props.className.startsWith('dsafm_out_notice'), '顶层第二个节点是闭组组外回显（rule 故障）');
   assert.ok(findAllByClass(topLevel[1], 'dsafm_locate').length === 1, '组外回显带定位按钮（以字段标签命名）');
-  assert.ok(topLevel[2].props.className.startsWith('dsafm_out_notice'), '顶层第三个节点是闭组隐私组的平台限制回显');
-  assert.equal(topLevel[3].props.className, 'dsafm_group', '其后的顶层节点应是第一个分组');
-  assert.equal(flatText(findByClass(topLevel[3], 'dsafm_group_head')), dicts.zh['group.basic'], '第一个分组是基本设置');
+  assert.equal(topLevel[2].props.className, 'dsafm_group', '其后的顶层节点应是第一个分组');
+  assert.equal(flatText(findByClass(topLevel[2], 'dsafm_group_head')), dicts.zh['group.basic'], '第一个分组是基本设置');
   // 提示行视觉：官方 IconWarningOutlineRegular（12px）；文字/图标分主题取色（浅色深琥珀、深色 warn-label，design §7.2.0；背景由样式令牌承担）。
   const warnIcons = findAllNodes(topLevel[0], (node) => node.type === primitivesStub.IconWarningOutlineRegular);
   assert.equal(warnIcons.length, 1, '提示行应带一个警告图标');
@@ -1351,7 +1357,6 @@ test('设置页空全局默认提示（§7.2.0）：globalUnset 键渲染在表�
   assert.equal(warns.length, 0, '空全局默认不再占用表单顶部警告框');
   const notes = findAllByClass(tree, 'dsafm_noteline');
   assert.ok(notes.some((note) => flatText(note) === warningText(dicts.zh, 'warn.modelIssue.globalUnset', { layer: 'follow-parent' })), '说明渲染在默认审查模型字段内');
-  assert.equal(notes.filter((note) => flatText(note).includes(dicts.zh['shareReads.platformLimit'])).length, 1, '平台限制与共享盘开关同处可见');
   const text = flatText(notes[0]);
   assert.equal(text, warningText(dicts.zh, 'warn.modelIssue.globalUnset', { layer: 'follow-parent' }), '空 configured 选择 globalUnset');
   assert.doesNotMatch(JSON.stringify(notes[0]), /不可用|故障/, '状态语义：空默认说明不写成故障');
@@ -1385,8 +1390,61 @@ test('设置页空全局默认提示（§7.2.0）：旧宿主无 modelIssues 字
   const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
   const tree = await expandCard(card.component, props);
   assert.equal(findAllByClass(tree, 'dsafm_warnline').length, 0, '旧宿主无模型诊断时不渲染模型提示');
-  assert.ok(flatText(findByClass(tree, 'dsafm_out_risk')).includes('shareReads.platformLimit'), '闭组隐私组的平台限制仍在组外可见');
+  assert.equal(findByClass(tree, 'dsafm_out_risk'), undefined, '旧宿主不下发平台信息时不显示非 Windows 平台限制');
   assert.equal(findAllByClass(tree, 'dsafm_field').length, 36, '表单本体不受影响（36 个字段壳）');
+});
+
+test('设置页组外提示：非 Windows 平台限制与盘符查询故障在隐私组收起时可见并可定位（requirements §6.1、§10.2）', async () => {
+  const mountWith = async ({ platform, driveTypes }) => {
+    resetHooks();
+    const client = loadClient();
+    const env = makeCtx({
+      snapshot: { status: 'ready', value: { reviewer: { allowShareReads: false } }, base: {}, user: {}, revision: 1, writable: true },
+      call: async (endpoint) => {
+        if (endpoint === 'approveForMe/getState') return { ok: true, value: { modelIssues: [], platform, driveTypes } };
+        if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
+        return { ok: true, value: { state: 'unknown', terminal: true } };
+      },
+    });
+    client.apply(env.ctx);
+    const dicts = env.dictionaries[0].dicts.zh;
+    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const props = { t: (key) => dicts[key] ?? key, scope: env.scope, ...card.options.inject() };
+    const tree = await expandCard(card.component, props);
+    return { tree, dicts, card, props };
+  };
+  const healthy = { unavailable: false, failures: 0, reason: null, timeoutMs: 3000 };
+  // 非 Windows 且查询正常：隐私组收起，平台限制在组外可见，定位按钮打开隐私组。
+  let view = await mountWith({ platform: 'linux', driveTypes: healthy });
+  let risk = findAllByClass(view.tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['shareReads.platformLimit']));
+  assert.ok(risk, '非 Windows 平台限制在隐私组收起时于组外显示');
+  let locate = findByClass(risk, 'dsafm_locate');
+  assert.equal(flatText(locate), view.dicts['field.reviewer.allowShareReads'], '组外平台限制带对应字段的定位按钮');
+  locate.props.onClick();
+  hookIndex = 0;
+  let tree = render(view.card.component, view.props);
+  let privacy = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-privacy');
+  assert.equal(findByClass(privacy, 'dsafm_group_panel').props.hidden, false, '点击定位打开隐私组');
+  assert.ok(flatText(privacy).includes(view.dicts['shareReads.platformLimit']), '展开后字段内仍显示平台限制');
+  // Windows 下不显示平台限制；盘符查询持续故障在组外显示为故障提示，文案取需求原文，定位按钮打开隐私组。
+  view = await mountWith({ platform: 'win32', driveTypes: { unavailable: true, failures: 2, reason: 'timeout', timeoutMs: 3000 } });
+  assert.equal(findAllByClass(view.tree, 'dsafm_out_risk').some((node) => flatText(node).includes(view.dicts['shareReads.platformLimit'])), false, 'Windows 不声称平台无法识别网络目录');
+  const fault = findAllByClass(view.tree, 'dsafm_out_fault').find((node) => flatText(node).includes('磁盘类型'));
+  assert.ok(fault, '盘符查询故障在隐私组收起时于组外显示');
+  const faultText = flatText(fault);
+  assert.ok(faultText.includes('审查器连续 2 次未能确认磁盘类型：查询超时。'), '组外故障提示写明次数与原因');
+  assert.ok(faultText.includes(view.dicts['shareReads.driveTypesImpact']), '组外故障提示写明影响和处理办法');
+  locate = findByClass(fault, 'dsafm_locate');
+  assert.equal(flatText(locate), view.dicts['field.reviewer.allowShareReads'], '组外故障带对应字段的定位按钮');
+  locate.props.onClick();
+  hookIndex = 0;
+  tree = render(view.card.component, view.props);
+  assert.equal(findAllByClass(tree, 'dsafm_out_fault').some((node) => flatText(node).includes('磁盘类型')), false, '隐私组展开后组外故障提示撤下');
+  privacy = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-privacy');
+  assert.equal(findByClass(privacy, 'dsafm_group_panel').props.hidden, false, '故障提示的定位按钮打开隐私组');
+  // 旧服务端不提供平台：不凭猜测声称平台无法识别网络目录。
+  view = await mountWith({ platform: undefined, driveTypes: healthy });
+  assert.equal(findAllByClass(view.tree, 'dsafm_out_risk').some((node) => flatText(node).includes(view.dicts['shareReads.platformLimit'])), false, '平台未知时不显示平台限制');
 });
 
 test('说明入口（§6.1、§10.2）：九组右侧问号打开本组全部字段说明，字段行不挂帮助按钮，aria 成对，键盘 Enter/Space 可达', async () => {
@@ -14427,7 +14485,7 @@ test('设置页收起摘要（requirements §6.1）：只取生效值显示接�
       },
       call: async (endpoint) => {
         if (endpoint === 'approveForMe/getState') {
-          return { ok: true, value: { active: true, blockedBy: null, modelIssues: [] } };
+          return { ok: true, value: { active: true, blockedBy: null, takeover: { active: true, blocked: false, reason: null }, platform: 'win32', modelIssues: [] } };
         }
         if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
         return { ok: true, value: { state: 'unknown', terminal: true } };
@@ -14511,13 +14569,13 @@ test('设置页组详情在强制中文与英文下完整渲染：温度详细�
 });
 
 test('设置页摘要不把未知当默认：生效值缺失时显示无法确认，配置受阻时显示插件配置无效（requirements §6.1）', async () => {
-  const setup = async ({ value, getState, mode = 'rules' }) => {
+  const setup = async ({ value, getState, getStateFailure = false, mode = 'rules' }) => {
     resetHooks();
     const client = loadClient();
     const env = makeCtx({
       snapshot: { status: 'ready', value: { mode, ...value }, base: {}, user: {}, revision: 1, writable: true },
       call: async (endpoint) => {
-        if (endpoint === 'approveForMe/getState') return { ok: true, value: getState };
+        if (endpoint === 'approveForMe/getState') return getStateFailure ? { ok: false, error: 'failed' } : { ok: true, value: getState };
         if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
         return { ok: true, value: { state: 'unknown', terminal: true } };
       },
@@ -14535,8 +14593,8 @@ test('设置页摘要不把未知当默认：生效值缺失时显示无法确�
     };
     return { dicts, summaryOf, groupOf, tree, card, props };
   };
-  // 基本组：模式为 rules 但 getState 尚未确认 active，不显示「已开启」。
-  let view = await setup({ value: {}, getState: { active: false, blockedBy: null, modelIssues: [] } });
+  // 基本组：模式为 rules 但 getState 尚未确认全局接管，不显示「已开启」。
+  let view = await setup({ value: {}, getState: { takeover: { active: false, blocked: false, reason: null }, modelIssues: [] } });
   findByClass(view.groupOf('basic'), 'dsafm_group_head').props.onClick();
   hookIndex = 0;
   let tree = render(view.card.component, view.props);
@@ -14551,17 +14609,42 @@ test('设置页摘要不把未知当默认：生效值缺失时显示无法确�
   assert.equal(summaryOf(tree, 'queue'), view.dicts['summary.takeover.unknown'], '并发组生效值缺失时显示无法确认');
   assert.equal(summaryOf(tree, 'records'), view.dicts['summary.takeover.unknown'], '记录组部分缺失时不只显示已知部分');
   // 配置受阻：显示 blocked，不显示已开启。
-  view = await setup({ value: { reviewer: { allowShareReads: false }, human: { timeoutMs: 300000 }, concurrency: { max: 2 }, ui: { humanCardDuringReview: true, trace: { capture: 'summary', diskKeepSessions: 0, diskMaxBytes: 0 } } }, getState: { active: false, blockedBy: 'config-blocked', modelIssues: [] } });
+  view = await setup({ value: { reviewer: { allowShareReads: false }, human: { timeoutMs: 300000 }, concurrency: { max: 2 }, ui: { humanCardDuringReview: true, trace: { capture: 'summary', diskKeepSessions: 0, diskMaxBytes: 0 } } }, getState: { active: false, blockedBy: 'config-blocked', takeover: { active: false, blocked: true, reason: 'config-blocked' }, modelIssues: [] } });
   findByClass(view.groupOf('basic'), 'dsafm_group_head').props.onClick();
   hookIndex = 0;
   tree = render(view.card.component, view.props);
   assert.equal(summaryOf(tree, 'basic'), view.dicts['summary.takeover.blocked'], '配置受阻时显示插件配置无效');
-  // 模式为关闭：即使 getState 未确认 active 也显示关闭。
-  view = await setup({ mode: 'off', value: {}, getState: { active: false, blockedBy: null, modelIssues: [] } });
+  // 默认预设不在接管名单（会话级 blockedBy=preset-not-listed）但全局接管正常：摘要仍显示已开启。
+  view = await setup({ value: {}, getState: { active: false, blockedBy: 'preset-not-listed', takeover: { active: true, blocked: false, reason: null }, modelIssues: [] } });
+  findByClass(view.groupOf('basic'), 'dsafm_group_head').props.onClick();
+  hookIndex = 0;
+  tree = render(view.card.component, view.props);
+  const onByGlobal = summaryOf(tree, 'basic');
+  assert.ok(onByGlobal.includes(view.dicts['summary.takeover.on']), '会话级预设未命中不把全局已开启显示成未知');
+  assert.ok(onByGlobal.includes(view.dicts['summary.takeover.scope']), '正常开启仍提供查看接管范围按钮');
+  // 配置受阻同时默认预设不在名单：全局阻断优先，不因会话级原因盖成未知。
+  view = await setup({ value: {}, getState: { active: false, blockedBy: 'preset-not-listed', takeover: { active: false, blocked: true, reason: 'config-blocked' }, modelIssues: [] } });
+  findByClass(view.groupOf('basic'), 'dsafm_group_head').props.onClick();
+  hookIndex = 0;
+  tree = render(view.card.component, view.props);
+  assert.equal(summaryOf(tree, 'basic'), view.dicts['summary.takeover.blocked'], '会话级原因不掩盖配置受阻');
+  // 模式为关闭：即使 getState 未确认全局接管也显示关闭。
+  view = await setup({ mode: 'off', value: {}, getState: { takeover: { active: false, blocked: false, reason: null }, modelIssues: [] } });
   findByClass(view.groupOf('basic'), 'dsafm_group_head').props.onClick();
   hookIndex = 0;
   tree = render(view.card.component, view.props);
   assert.equal(summaryOf(tree, 'basic'), view.dicts['summary.takeover.off'], '模式关闭时显示自动审批已关闭');
+  // getState 失败或旧服务端没有 takeover：不显示已开启。
+  view = await setup({ value: {}, getState: undefined, getStateFailure: true });
+  findByClass(view.groupOf('basic'), 'dsafm_group_head').props.onClick();
+  hookIndex = 0;
+  tree = render(view.card.component, view.props);
+  assert.equal(summaryOf(tree, 'basic'), view.dicts['summary.takeover.unknown'], 'getState 读取失败时显示无法确认');
+  view = await setup({ value: {}, getState: { active: true, blockedBy: null, modelIssues: [] } });
+  findByClass(view.groupOf('basic'), 'dsafm_group_head').props.onClick();
+  hookIndex = 0;
+  tree = render(view.card.component, view.props);
+  assert.equal(summaryOf(tree, 'basic'), view.dicts['summary.takeover.unknown'], '旧服务端没有 takeover 时显示无法确认');
 });
 
 test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字段与分组身份（焦点错位缺陷的回归锁）', async () => {

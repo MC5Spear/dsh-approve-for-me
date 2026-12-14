@@ -163,6 +163,8 @@ export const getStateResult = (overrides = {}) => ({
   preset: "auto-approve",
   active: true,
   blockedBy: null,
+  takeover: { active: true, blocked: false, reason: null },
+  platform: "win32",
   trace: { capture: "summary", ownView: true, turnSummary: true, legacyRow: false },
   ...overrides,
 });
