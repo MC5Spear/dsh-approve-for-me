@@ -871,9 +871,10 @@ test('ISS-590 委派子代理：跟随停止后状态句与请求一致，不再
     'auto-approve': { sandbox: 'workspace-write', approval: 'ask' },
     'read-only-ask': { sandbox: 'read-only', approval: 'ask' },
   };
+  const presets = new Map([['root', 'auto-approve'], ['sub', 'auto-approve']]);
   const h = harness({
     headers,
-    presets: new Map([['root', 'auto-approve'], ['sub', 'auto-approve']]),
+    presets,
     sessions: ['root', 'sub'],
     config: Config({ trigger: { presets: ['auto-approve', 'read-only-ask'] } }),
     catalog,
@@ -894,6 +895,16 @@ test('ISS-590 委派子代理：跟随停止后状态句与请求一致，不再
   assert.equal(outcome, 'passthrough');
   assert.match(String(h.gate.stats.lastDecision), /^passthrough:follow-stopped:/u);
   assert.equal(h.gate.stats.taken, 0);
+  // 根切回名单内同沙箱候选：跟随重新覆盖，请求恢复接管（不能永久卡在透传）。
+  catalog['auto-approve'] = { sandbox: 'workspace-write', approval: 'ask' };
+  presets.set('root', 'auto-approve');
+  h.presetWrites.length = 0;
+  await h.gate.onSessionEventForPresets(h.live[0], { type: 'permission/preset', data: { preset: 'auto-approve' } });
+  assert.deepEqual(h.presetWrites, [['sub', 'auto-approve']]);
+  assert.equal(h.gate.promptStateOf('sub')?.status, 'covered');
+  h.gate.cache.put('sub', 'c-follow-recovered', { name: 'pwsh', arguments: { command: 'Write-Output x' } });
+  assert.equal(await h.gate.onApprovalRequest(escalationReq(h.live[1], 'c-follow-recovered'), async () => 'passthrough'), 'allowed-once');
+  assert.equal(h.gate.stats.taken, 1);
 });
 
 test('ISS-590 委派子代理：清空接管名单后旧子代理停止接管；用户单独改身份不覆盖；根读取失败按登记根预设恢复；停止接管优先', async () => {
