@@ -6,9 +6,9 @@ Read [known issues and verification gaps (Chinese)](<docs/issues.md>) at the exa
 
 This file explains version changes, their impact, and upgrade actions. See the [user reference](<docs/user-reference.en.md>) for installation and current usage. Historical entries describe their own versions only.
 
-## 0.2.2-alpha.7+dsh.0.2.1-rc — candidate for isolated Windows testing
+## 0.2.2-alpha.7+dsh.0.2.1-rc — isolated Windows testing
 
-**Not published.** Local alpha.7 builds differ. Identify the build by its commit or archive checksum. Manual decisions no longer overwrite the model’s stated reason for denial. Do not use it for everyday automatic approval. See [current issues (Chinese)](<docs/issues.md>).
+**For isolated testing only. Do not use this alpha for everyday automatic approval.** After upgrading from alpha.6, manual decisions no longer overwrite the model’s stated reason for denial. Existing records are not rewritten. See [current issues (Chinese)](<docs/issues.md>).
 
 - The reviewer is now told that automatic approval can let DSH run the action immediately. If you only authorize submitting a request, it should explain that execution is not authorized, without urging you to approve it manually. Chat does not change the [approval mode](<docs/user-reference.en.md#results>).
 - Fixed missed recursive and force switches when PowerShell calculates a deletion target using a pipeline or conditional expression. Mandatory denials do not go to the model or a human for a decision.

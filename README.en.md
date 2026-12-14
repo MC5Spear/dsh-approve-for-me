@@ -10,11 +10,11 @@ The DSH sandbox remains in place. Each approval covers one operation. The plugin
 
 | Component | Requirement |
 | --- | --- |
-| Plugin | `0.2.2-alpha.7+dsh.0.2.1-rc`, runtime code `75f13fc`. The revised prompt has not yet been tested with a live model. |
+| Plugin | `0.2.2-alpha.7+dsh.0.2.1-rc`, runtime code `75f13fc` |
 | DSH compatibility | The `0.2.1-rc` line declares `0.2.1-rc.1` through `0.2.1-rc.5`; this does not mean workflows have been verified on all five versions |
 | Node.js | Requires `>=20` and must also meet the target DSH runtime requirements |
 
-**This unpublished candidate is for isolated Windows testing only. Do not use it for everyday automatic approval.** Keep important files and real accounts out of the test environment.
+**This alpha is for isolated Windows testing only. Do not use it for everyday automatic approval.** Keep important files and real accounts out of the test environment.
 
 **Need to approve an action yourself?** Before requesting it, choose a standard preset outside the plugin’s coverage and make sure a human can answer. You can answer while automatic review is in progress. Once the plugin approves an action, DSH can run it without waiting for human confirmation. Saying “wait for my approval” in chat does not switch approval modes. See [usage limits](<docs/user-reference.en.md#known-issues>) and [current issues (Chinese)](<docs/issues.md>).
 
@@ -32,7 +32,7 @@ Records default to summaries. Masking can miss private information and does not 
 
 ## Installation
 
-The commands below install the published version on the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>), **not this candidate**. The published alpha.6 can miss dangerous commands inside script blocks. Do not use it for important tasks. Local builds can differ even if both say alpha.7. For verified source or an archive, see [local installation](<docs/user-reference.en.md#install-script-approval>). Record the installed revision or archive checksum.
+The steps below install the latest version on the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>). The branch changes over time. Record the installed revision or archive checksum. For verified source or an archive, see [local installation](<docs/user-reference.en.md#install-script-approval>).
 
 Before installing or updating:
 
@@ -57,9 +57,7 @@ dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-
 
 Restart DSH safely, then reload the page. See [installation reference](<docs/user-reference.en.md#installation>) for source directories, local packaging, pinned revisions, and troubleshooting. This version no longer requires a plugin-owned `koffi` dependency or install-script permission. Do not install another native component to resolve an old warning.
 
-### Try an alpha.7 archive you have verified
-
-These steps are for this candidate, not for the older build on the branch above.
+### Verify and try alpha.7
 
 1. Open Plugins → Installed → `dsh-approve-for-me`. Check the full version and settings form.
 2. Find the plugin's Auto approval preset (`auto-approve`, displayed as “自动审批” in the host menu), but keep a standard preset selected initially. It is different from the host's experimental Auto review (`auto`).

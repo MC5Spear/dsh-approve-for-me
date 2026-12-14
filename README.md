@@ -10,11 +10,11 @@ dsh-approve-for-me 是 DeepSeek Harness（DSH）的第三方自动审批插件�
 
 | 项目 | 条件 |
 | --- | --- |
-| 插件版本 | `0.2.2-alpha.7+dsh.0.2.1-rc`，运行代码 `75f13fc`。本次提示调整尚未用真实模型验证 |
+| 插件版本 | `0.2.2-alpha.7+dsh.0.2.1-rc`，运行代码 `75f13fc` |
 | DSH 兼容线 | `0.2.1-rc` 声明准入 `0.2.1-rc.1` 至 `0.2.1-rc.5`；声明不代表五个版本均通过实际使用验收 |
 | Node.js | 插件声明 `>=20`，还须满足目标 DSH 的运行要求 |
 
-**本候选未公开，只供 Windows 隔离验证。请勿用于日常自动审批。** 不要让测试实例接触重要文件或真实账号。
+**本版只供 Windows 隔离试用。请勿用于日常自动审批。** 不要让测试实例接触重要文件或真实账号。
 
 **需要亲自批准某项操作？** 请在发起操作前，选用不由插件接管、且能人工作答的标准预设。自动审批与人工抢答可以同时进行。插件一旦自动批准，DSH 就可以执行，不会再等一次人工确认。在聊天里写“等我同意”不能切换审批模式。见[使用限制](<docs/user-reference.md#known-issues>)和[当前问题](<docs/issues.md>)。
 
@@ -32,7 +32,7 @@ dsh-approve-for-me 是 DeepSeek Harness（DSH）的第三方自动审批插件�
 
 ## 安装
 
-下列命令安装 [GitHub alpha 分支](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>)的公开版，**不是本候选**。已公开的 alpha.6 也可能漏拦脚本块中的危险命令，请勿用于重要任务。同为 alpha.7 的本地安装件可能不同。使用已核对的源码或包时，见[本地安装](<docs/user-reference.md#install-script-approval>)，请记录实际提交或归档校验信息。
+下列步骤安装 [GitHub alpha 分支](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>)的最新版本。分支会更新，请记录实际提交或安装包校验信息。已有核对过的源码或包时，见[本地安装](<docs/user-reference.md#install-script-approval>)。
 
 安装或更新前：
 
@@ -57,9 +57,7 @@ dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-
 
 安全重启 DSH，再重新加载页面。源码目录、本地打包、固定提交安装及故障处置见[安装参考](<docs/user-reference.md#installation>)。本版不再要求插件自己的 `koffi` 依赖或安装脚本许可；不要为解决旧提示自行补装另一份原生组件。
 
-### 用已核对的 alpha.7 安装件试用
-
-以下步骤针对本候选，不是上述分支旧版的说明。
+### 核对并试用 alpha.7
 
 1. 打开“插件”→“已安装”→ `dsh-approve-for-me`，核对完整版本和设置表单。
 2. 检查“自动审批”（`auto-approve`）预设存在，但先保持标准权限档。它不是宿主实验性的“自动审查”（`auto`）。

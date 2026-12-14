@@ -44,7 +44,7 @@ Review uses material that had entered the task context when DSH received the esc
 | Component | Current requirement |
 | --- | --- |
 | Plugin | `0.2.2-alpha.7+dsh.0.2.1-rc`, runtime code `75f13fc`. If you only have a version number, check the source revision and archive checksum with the supplier first. |
-| Host | Declared range: DSH `0.2.1-rc.1` through `0.2.1-rc.5`. On rc.5, Web started after an upgrade from alpha.6. The reviewer model and manual fallback settings were preserved. The revised prompt has only been tested offline. See [current issues (Chinese)](<issues.md>) |
+| Host | Declared range: DSH `0.2.1-rc.1` through `0.2.1-rc.5`. In a Windows Web test on rc.5, upgrading from alpha.6 preserved the reviewer model and manual fallback settings. An authorized write completed automatically. When only submission was authorized, the request went to a human. Rejecting it left the file unwritten. See [current issues (Chinese)](<issues.md>) |
 | Node.js | Plugin declaration: `>=20`; host dependency requirements also apply |
 | Installer | pnpm; check with `corepack pnpm --version` |
 | Local file investigation | Uses the host file service, not a plugin-specific Windows handle layer or `koffi` |
@@ -55,7 +55,7 @@ Review uses material that had entered the task context when DSH received the esc
 
 ### 1.2 Install from GitHub
 
-The commands below install the published version from the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>). Neither the branch installation nor the clone command below retrieves this unpublished alpha.7 candidate. The published alpha.6 can also miss dangerous scripts. Test only in isolation. If you already have verified source or an archive, follow [local installation](<#install-script-approval>).
+The commands below install the latest version on the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>). If you still see alpha.6, check the installation source first. That version can miss dangerous scripts. If you already have verified source or an archive, follow [local installation](<#install-script-approval>).
 
 **Restarting interrupts tasks.** Before updating, save `mode=off`, switch the default and active sessions to standard permission presets, wait for tasks to finish or stop safely, and back up configuration and needed records. Restart a service from a management terminal outside its process tree.
 
@@ -314,7 +314,7 @@ The command text does not include a working directory supplied separately to the
 
 **Seeing a card does not mean the action will wait for you.** In main and forked sessions, you can answer during automatic review by default. If your valid answer arrives first, it determines the outcome. If the plugin approves first, DSH can run the action immediately. **Ask for a manual decision** (`fallback=ask`) sends eligible requests to a human only when automatic review does not approve them. The default is to reject them. Delegated agents have no manual fallback. A person cannot override an H1–H3 denial.
 
-“Only submit a request; wait for my approval before acting” limits what you authorize but does not change the approval mode. The review model should decline to approve the action automatically, but it can misunderstand. If you must decide in person, choose a preset outside the plugin’s coverage that accepts human answers before starting the task. If the assistant reports that automatic approval was withheld, check the request, rationale, and final decision in **Review records**. Do not relax safeguards or approve an action just because the assistant suggests it.
+“Only submit a request; wait for my approval before acting” limits what you authorize but does not change the approval mode. The review model should decline to approve the action automatically, but it can misunderstand. If you must decide in person, choose a preset outside the plugin’s coverage that accepts human answers before starting the task. If the assistant reports that automatic approval was withheld, check the request, rationale, and final decision in **Review records**. A high authorization rating on the card does not mean you have consented to execution. Do not relax safeguards or approve an action based on that rating or the assistant’s suggestion alone.
 
 Enter activates a focused button; elsewhere on the card outside inputs/buttons it means Allow once, and Esc means Reject. Enter in the composer still follows host sending behavior. The message queue differs from the review-request queue. The plugin does not change queue/steer preference. Cards should preserve drafts and focus; full H7 interaction remains incompletely verified.
 
