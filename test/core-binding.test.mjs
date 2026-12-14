@@ -350,6 +350,9 @@ test('接管判定：顺序为接收状态→mode→升权→预设（子代理�
   assert.equal(subRootUnknown.why, 'subagent-identity-unresolved:parent-header-unavailable', '根不可判定时不按 trigger.unknown 覆盖委派子代理');
   assert.equal(decideTakeover({ accepting: true, cfg: normalizeConfig({ trigger: { unknown: 'review' } }), escalation: esc, sessionInfo: { kind: 'subagent' }, preset: { source: 'subagent-identity' }, toolName: 'pwsh' }).take, false);
   assert.equal(decideTakeover({ accepting: true, cfg, escalation: esc, sessionInfo: { kind: 'subagent' }, preset: { name: 'workspace-write', source: 'subagent-identity', registeredMatch: true }, toolName: 'pwsh' }).take, true, '等于已登记身份即可继续覆盖，不要求在名单内');
+  // 跟随停止且状态句已改口时，请求必须同样交宿主，不能只改状态句而继续接管。
+  assert.equal(decideTakeover({ accepting: true, cfg, escalation: esc, sessionInfo: { kind: 'subagent' }, preset: { name: 'workspace-write', source: 'subagent-identity', registeredMatch: true, stopTakeover: true, stopReason: 'sandbox-mismatch' }, toolName: 'pwsh' }).why, 'follow-stopped:sandbox-mismatch');
+  assert.equal(decideTakeover({ accepting: true, cfg, escalation: esc, sessionInfo: { kind: 'subagent' }, preset: { name: 'workspace-write', source: 'subagent-identity', registeredMatch: true }, toolName: 'pwsh' }).take, true);
   // ISS-590：名单为空时不匹配任何已知预设，登记身份不再延续覆盖；根当前预设已切出名单时按根退出并报告宿主策略。
   assert.equal(decideTakeover({ accepting: true, cfg: normalizeConfig({ trigger: { presets: [] } }), escalation: esc, sessionInfo: { kind: 'subagent' }, preset: { name: 'workspace-write', source: 'subagent-identity', registeredMatch: true }, toolName: 'pwsh' }).why, 'preset-not-listed:workspace-write', '名单为空时不因登记身份继续覆盖');
   const rootOut = decideTakeover({ accepting: true, cfg, escalation: esc, sessionInfo: { kind: 'subagent' }, preset: { name: 'auto-approve', source: 'subagent-identity', registeredMatch: true, rootPreset: 'danger-full-access', hostPolicy: { sandbox: 'workspace-write', approval: 'ask' } }, toolName: 'pwsh' });
@@ -859,6 +862,38 @@ test('ISS-590 委派子代理：跟随根预设前校验候选等值与审批方
   assert.equal(await directionChange.gate.onApprovalRequest(escalationReq(directionChange.live[1], 'c2'), async () => 'passthrough'), 'passthrough');
   assert.equal(String(directionChange.gate.stats.lastDecision), 'passthrough:subagent-identity-unresolved:registered-identity-not-equivalent:strict-never:approval-direction-changed:never!=ask');
   assert.deepEqual(directionChange.presetWrites, []);
+});
+
+test('ISS-590 委派子代理：跟随停止后状态句与请求一致，不再只改状态却继续审查', async () => {
+  const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1 }]]);
+  const allow = async () => ({ kind: 'model-allow', modelOutcome: 'allow' });
+  const catalog = {
+    'auto-approve': { sandbox: 'workspace-write', approval: 'ask' },
+    'read-only-ask': { sandbox: 'read-only', approval: 'ask' },
+  };
+  const h = harness({
+    headers,
+    presets: new Map([['root', 'auto-approve'], ['sub', 'auto-approve']]),
+    sessions: ['root', 'sub'],
+    config: Config({ trigger: { presets: ['auto-approve', 'read-only-ask'] } }),
+    catalog,
+    review: allow,
+  });
+  const root = { id: 'root', session: h.live[0] };
+  h.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' }, root);
+  assert.equal(h.gate.promptStateOf('sub')?.status, 'covered');
+  // 根切到名单内但沙箱不同的 read-only；删掉 child 可用的等值 ask 候选，模拟跟随无法写候选。
+  delete catalog['auto-approve'];
+  h.presetWrites.length = 0;
+  await h.gate.onSessionEventForPresets(h.live[0], { type: 'permission/preset', data: { preset: 'read-only-ask' } });
+  assert.equal(h.gate.promptStateOf('sub')?.status, 'uncovered');
+  assert.deepEqual(h.presetWrites, []);
+  // 同一子会话随后升权：插件已宣布不接管，必须交宿主，不能继续审查并拒绝。
+  h.gate.cache.put('sub', 'c-follow-stopped', { name: 'pwsh', arguments: { command: 'Write-Output x' } });
+  const outcome = await h.gate.onApprovalRequest(escalationReq(h.live[1], 'c-follow-stopped'), async () => 'passthrough');
+  assert.equal(outcome, 'passthrough');
+  assert.match(String(h.gate.stats.lastDecision), /^passthrough:follow-stopped:/u);
+  assert.equal(h.gate.stats.taken, 0);
 });
 
 test('ISS-590 委派子代理：清空接管名单后旧子代理停止接管；用户单独改身份不覆盖；根读取失败按登记根预设恢复；停止接管优先', async () => {

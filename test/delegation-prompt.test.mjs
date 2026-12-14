@@ -50,6 +50,33 @@ test('委派句：同一装配幂等，不重复插入状态句或根说明', ()
   assert.equal(presentation.contexts.find((row) => row.name === GUIDANCE_NAME).text, guidanceTextOf('zh'));
 });
 
+test('委派句：mode=off 或 subagents=skip 时根侧不声称子任务由独立审查决定', () => {
+  for (const cfg of [
+    { mode: 'off', trigger: { presets: ['auto-approve'], subagents: 'review' } },
+    { mode: 'rules', trigger: { presets: ['auto-approve'], subagents: 'skip' } },
+  ]) {
+    const presentation = { contexts: [] };
+    const changed = adaptPresentation(presentation, {
+      session: root,
+      gate: gateOf(undefined),
+      cfg,
+      currentPreset: 'auto-approve',
+      classify: () => ({ kind: 'main' }),
+    });
+    assert.equal(changed, false);
+    assert.equal(presentation.contexts.some((row) => row.name === GUIDANCE_NAME), false);
+  }
+  const reviewed = { contexts: [] };
+  assert.equal(adaptPresentation(reviewed, {
+    session: root,
+    gate: gateOf(undefined),
+    cfg: { mode: 'rules', trigger: { presets: ['auto-approve'], subagents: 'review' } },
+    currentPreset: 'auto-approve',
+    classify: () => ({ kind: 'main' }),
+  }), true);
+  assert.ok(reviewed.contexts.some((row) => row.name === GUIDANCE_NAME));
+});
+
 test('委派句：未登记的子会话、未命中名单的根、没有宿主固定句时都不改写', () => {
   const unknown = { contexts: baseContexts() };
   assert.equal(adaptPresentation(unknown, { session: { id: 'other', header: { id: 'other', origin: 'subagent' } }, gate: gateOf('covered'), cfg: {}, classify: () => ({ kind: 'subagent' }) }), false);
