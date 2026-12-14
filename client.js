@@ -199,7 +199,6 @@ window.__ModuleLoader__.load({
 			"summary.manual.zero": "人工等待时限为 0，不等待人工答复。",
 			"summary.concurrency.limit": "全局并发上限：{count}",
 			"summary.concurrency.zero": "不启动新审查",
-			"summary.records.capture": "记录内容：{value}",
 			"summary.records.cleanupSet": "已设置自动清理上限",
 			"summary.records.cleanupNone": "不自动清理",
 			"card.resetField": "恢复默认",
@@ -221,11 +220,11 @@ window.__ModuleLoader__.load({
 			"card.readonly": "当前页面不可写入设置：保存须从本机回环地址（如 127.0.0.1 或 localhost）访问；要改配置，请编辑本实例的用户配置（profile patch）。",
 			"help.expand": "说明",
 			"help.collapse": "收起说明",
-			"help.trigger.presets": "空清单不匹配任何已知预设。读不到预设时，使用「无法识别权限预设时」的设置。",
+			"help.trigger.presets": "官方自动审查（auto）不由本插件接管。空清单不匹配任何已知预设。读不到预设时，使用「无法识别权限预设时」的设置。",
 			"help.trigger.unknown": "选择继续自动审查后，插件仍会检查工具范围和申请的权限。",
 			"help.trigger.auditEverySkip": "此项只改变审计记录的数量，不改变哪些请求需要审查。",
 			"help.reviewer.parentModelRules": "先匹配指定供应商和模型，再匹配任意供应商下的同名模型。每个条件只能有一条规则。",
-			"help.reviewer.model": "插件依次检查会话选择、模型选择规则和全局默认。会话或规则选定的模型不可用时，插件直接尝试全局默认。",
+			"help.reviewer.model": "插件先看本会话的选择。委派子代理未单独选择时，再看根会话的选择。之后才查执行模型规则。选定的模型不可用时，直接尝试全局默认。",
 			"help.effort": "模型不支持低强度时使用供应商默认值。插件只向模型发送它支持的强度。",
 			"help.reviewer.timeoutMs": "排队通常单独计时。开启「排队计入审查时限」后，排队也占用这段时间。重试不会重新计时。",
 			// 「没有有效结论」内嵌 \u2060 词连接符：中文逐字换行会把「有效」拆开（如「没有有／效结论」），
@@ -238,7 +237,7 @@ window.__ModuleLoader__.load({
 			"help.unknownSubject": "也可以让模型根据已知参数继续判断。看不到的目标或参数会标为缺失。",
 			"help.fallback": "分叉会话可像主会话一样转给人工。这两类会话能否在审查结束前作答，由「审查期间显示人工审批卡片」另行设置。",
 			"help.ui.inject": "可以不通知允许结果，也可以关闭通知。审查记录另行设置。",
-			"help.ui.injectMaxBytes": "较长的通知会标出省略。此项不限制审批材料和审查记录。",
+			"help.ui.injectMaxBytes": "通知会标出省略的内容。命令等摘录仍可能缩短。此项不限制审批材料和审查记录。",
 			"composer.label": "审查模型",
 			"composer.migrationPending": "升级设置待确认，暂由 DSH 审批。",
 			"composer.openSettings": "打开插件设置",
@@ -851,16 +850,17 @@ window.__ModuleLoader__.load({
 			"option.trigger.subagents.skip": "不接管子代理申请",
 			"hint.trigger.subagents": "插件按根会话的权限预设决定是否审查。",
 			"help.trigger.subagents": "插件不会扩大子代理的沙箱。插件接管的子代理不能转人工；不接管时由 DSH 处理。",
-			"hint.reviewer.model": "会话没有另选模型，也没有匹配规则时使用。",
+			"hint.reviewer.model": "没有适用的会话选择或匹配规则时使用。",
 			"hint.effort": "自动选择时优先使用低强度。",
-			"hint.reviewer.parentModelRules": "会话选择优先；没有会话选择时才查这些规则。",
+			"hint.reviewer.parentModelRules": "本会话和委派根会话都没选审查模型时，才按当前执行助手的模型匹配。",
 			"hint.language.ui": "选择插件设置、审批卡和记录使用的语言。",
 			"hint.language.agent": "选择审查提示和发给执行助手的通知使用的语言。",
 			"hint.reviewer.timeoutMs": "准备材料、调查和模型判断共用这段时间。0 表示立即超时。",
 			"hint.reviewer.allowShareReads": "开启后，审查器可以按需读取 DSH 有权访问的共享盘资料，并把判断所需的内容发给所选审查模型。此设置不会给执行助手增加权限。",
 			// 共享盘读取开关的展开说明（design §10.2）：不重复常驻短句，解释关闭开关对已有资料和执行助手权限的影响。
 			// 中英文都待需求负责人定稿（design §15.1 第 16 项）。
-			"help.reviewer.allowShareReads": "关闭只是让审查器不再主动去查共享盘，不会删除已经进入对话的内容，也不会收回已经发给审查模型的资料。DSH 给执行助手哪些权限、哪些操作需要审批，都不随这个开关改变。",
+			"help.reviewer.allowShareReads": "关闭后，审查器不再主动查询共享盘。已进入会话的资料仍可能用于审查，已发送的内容也不会收回。此开关不改变执行助手的权限或哪些操作需要审批。",
+			"shareReads.platformLimit": "此平台无法识别已挂载的网络目录。即使关闭共享盘读取，审查器也可能读取其中的文件并将有关内容发给所选模型。",
 			// 盘符类型查询持续不可用时的就地提示（design §10.2）：用平常话说明这一步是什么、坏的影响是什么，不显示错误码。
 			// 两种提示（带原因、不带原因）和三条原因短语的中英文都待需求负责人定稿（design §15.1 第 14 项）。
 			"shareReads.driveTypesUnavailable": "审查器读文件前，要先确认路径在本机磁盘上还是在共享盘上，这一步用 Windows 自带的 PowerShell 查询；已经连续 {count} 次没有查到（{reason}）。共享盘读取关闭时，查不清的路径一律不读，C 盘、D 盘这类本机磁盘上的文件也读不了。查询时限 {limit} 秒；查询恢复后，这条提示会自动消失。",
@@ -879,7 +879,7 @@ window.__ModuleLoader__.load({
 			"hint.unknownSubject": "默认直接拒绝无法辨认的操作。",
 			"hint.fallback": "有些请求会直接拒绝，例如命中拒绝规则。这些请求不会转给人工。由插件接管的委派子代理请求也不会转给人工。",
 			"hint.ui.inject": "选择哪些结果要通知发起操作的助手。",
-			"hint.ui.injectMaxBytes": "0 表示不裁剪通知。",
+			"hint.ui.injectMaxBytes": "0 表示不限制整条通知的长度。",
 			"hint.concurrency.models": "每行设置一个审查模型。未列出的模型不受额外限制。",
 			"hint.concurrency.max": "0 表示不启动新的审查。",
 			"hint.concurrency.perSession": "默认一次审查一个申请。0 表示不启动该会话的新审查。",
@@ -1066,7 +1066,6 @@ window.__ModuleLoader__.load({
 			"summary.manual.zero": "The manual time limit is zero. There is no time to answer.",
 			"summary.concurrency.limit": "Global review limit: {count} at a time",
 			"summary.concurrency.zero": "No new reviews will start",
-			"summary.records.capture": "Record contents: {value}",
 			"summary.records.cleanupSet": "Cleanup limits set",
 			"summary.records.cleanupNone": "No automatic cleanup",
 			"card.resetField": "Restore default",
@@ -1088,11 +1087,11 @@ window.__ModuleLoader__.load({
 			"card.readonly": "Settings are read-only on this page: saving requires visiting it from a host-local loopback address such as 127.0.0.1 or localhost; to change settings, edit this profile's user configuration (the profile patch).",
 			"help.expand": "Help",
 			"help.collapse": "Hide help",
-			"help.trigger.presets": "An empty list matches no known preset. When a preset cannot be read, the “When the permission preset is unknown” setting applies.",
+			"help.trigger.presets": "The plugin never handles the official Auto preset (auto). An empty list matches no known preset. When a preset cannot be read, the “When the permission preset is unknown” setting applies.",
 			"help.trigger.unknown": "If you choose to continue automatic review, the plugin still checks the tool and the requested permission.",
 			"help.trigger.auditEverySkip": "This changes the number of audit entries, not which requests are reviewed.",
 			"help.reviewer.parentModelRules": "The plugin first matches the exact provider and model, then the same model from any provider. Each condition can have only one rule.",
-			"help.reviewer.model": "The plugin checks the session choice, model selection rules, and the global default in that order. If a model chosen by the session or a rule is unavailable, it tries the global default directly.",
+			"help.reviewer.model": "The plugin checks this session first. For a delegated agent with no choice, it checks the root session next. It then checks the rules for the acting model. If the selected model is unavailable, it tries the global default directly.",
 			"help.effort": "If the model does not support low effort, the provider's default applies. The plugin sends only an effort level the model supports.",
 			"help.reviewer.timeoutMs": "Queueing is timed separately by default. If you turn on “Count queue time toward review,” time in the queue also counts toward this limit. A retry does not reset the timer.",
 			"help.reviewer.maxTokens": "A token is a unit used to measure model text. Reasoning can use the output allowance and leave too little room for a decision.",
@@ -1103,7 +1102,7 @@ window.__ModuleLoader__.load({
 			"help.unknownSubject": "You can instead let the model review the known arguments. Missing targets or arguments are identified as such.",
 			"help.fallback": "Forked sessions can go to manual approval just like main sessions. In both, the separate “Show the approval card during review” setting controls whether you can answer before review finishes.",
 			"help.ui.inject": "You can omit approvals or turn off notices entirely. Review records are configured separately.",
-			"help.ui.injectMaxBytes": "A longer notice identifies omitted text. This setting does not limit review material or review records.",
+			"help.ui.injectMaxBytes": "Notices indicate omissions. Excerpts such as commands may still be shortened. This setting does not limit review material or review records.",
 			"composer.label": "Review model",
 			"composer.migrationPending": "DSH is handling approvals until you accept the upgrade changes.",
 			"composer.openSettings": "Open plugin settings",
@@ -1714,14 +1713,15 @@ window.__ModuleLoader__.load({
 			"option.trigger.subagents.skip": "Leave delegated requests to DSH",
 			"hint.trigger.subagents": "The root session’s permission preset determines eligibility.",
 			"help.trigger.subagents": "The plugin does not expand a delegated agent’s sandbox. Delegated requests handled by the plugin have no manual fallback; DSH handles requests outside that scope.",
-			"hint.reviewer.model": "Used when the session has no model choice and no rule matches.",
+			"hint.reviewer.model": "Used when neither a session choice nor a rule applies.",
 			"hint.effort": "Automatic selection prefers low effort.",
-			"hint.reviewer.parentModelRules": "A session choice takes precedence over these rules.",
+			"hint.reviewer.parentModelRules": "Rules use the acting assistant’s model only if neither this session nor its delegation root has a review model choice.",
 			"hint.language.ui": "Choose the language for settings, approval cards, and records.",
 			"hint.language.agent": "Choose the language for review prompts and notices sent to the assistant.",
 			"hint.reviewer.timeoutMs": "Preparing material, investigating, and reaching a model decision share this time limit. A value of 0 times out immediately.",
 			"hint.reviewer.allowShareReads": "When enabled, the reviewer can read relevant material from network shares that DSH can access and send what it needs for the decision to the selected review model. This setting does not grant the acting assistant additional permissions.",
-			"help.reviewer.allowShareReads": "When off, the reviewer simply stops querying network shares on its own. Content that has already entered the conversation is not deleted, and material already sent to the review model is not withdrawn. The permissions DSH grants to the acting assistant, and which actions need approval, do not change with this setting.",
+			"help.reviewer.allowShareReads": "When this is off, the reviewer does not look up network shares. Material already in the session may still be used for review. Turning this off cannot recall anything already sent. It does not change the assistant’s permissions or which actions need approval.",
+			"shareReads.platformLimit": "This platform cannot identify mounted network directories. Even with network share reads off, the reviewer may read files there and send relevant content to the selected model.",
 			"shareReads.driveTypesUnavailable": "Before reading a file, the reviewer checks whether its path is on a local disk or a network share. It runs this check with the built-in Windows PowerShell, and the last {count} checks in a row failed ({reason}). While reading network shares is off, any path that cannot be checked is not read, so files on local drives such as C: and D: cannot be read either. The check has a {limit}-second limit; this notice disappears on its own once the check works again.",
 			"shareReads.driveTypesReason.start-failed": "Windows PowerShell could not be started",
 			"shareReads.driveTypesReason.timeout": "the query timed out",
@@ -1737,7 +1737,7 @@ window.__ModuleLoader__.load({
 			"hint.unknownSubject": "By default, an unidentified action is denied directly.",
 			"hint.fallback": "Some requests are denied directly, for example when they match a denial rule. Those requests don’t go to manual approval, and neither do requests the plugin handles for delegated agents.",
 			"hint.ui.inject": "Choose which outcomes to report to the assistant that requested the action.",
-			"hint.ui.injectMaxBytes": "Zero leaves notices untrimmed.",
+			"hint.ui.injectMaxBytes": "Zero removes the overall length limit.",
 			"hint.concurrency.models": "Set one review model per row. Unlisted models have no extra limit.",
 			"hint.concurrency.max": "Zero prevents new reviews from starting.",
 			"hint.concurrency.perSession": "The default is one at a time. Zero prevents new reviews in that session.",
@@ -2100,6 +2100,8 @@ window.__ModuleLoader__.load({
 			".dsafm_helpbtn:hover,.dsafm_helpbtn[aria-expanded='true']{color:var(--dsw-alias-label-primary)}",
 			".dsafm_helpbtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",
 			".dsafm_helpregion{padding:10px 0 0;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
+			// 问号按钮在基础帮助样式之后覆盖为 24px 圆形（同特异性以靠后为准）。
+			".dsafm_helpbtn.dsafm_group_help,.dsafm_helpbtn.dsafm_datause_help{justify-content:center;min-width:24px;min-height:24px;padding:0;border-radius:50%;font-size:13px;line-height:1;color:var(--dsw-alias-label-secondary)}",
 			// 覆盖组：胶囊「已单独设置」（primitives.Tag 自带样式）＋「恢复默认」文本按钮。
 			".dsafm_badges{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}",
 			// 重置按钮整词不拆（ISS-648）：窄栏里「恢复默认」逐字换行不可读；放不下时整块换到下一行。
@@ -6726,6 +6728,9 @@ window.__ModuleLoader__.load({
 			// 盘符类型查询的健康快照（design §10.2“盘符类型查询不可用的提示”）：随配置修订与定时重取 getState；
 			// 旧服务端没有该字段时保持 null，不渲染提示。只在查询持续不可用、且共享盘读取实际关闭时显示。
 			const [driveTypes, setDriveTypes] = react.useState(null);
+			// 生效接管状态（getState 的 active/blockedBy）：组摘要据此区分已接管、配置受阻与无法确认；
+			// 不把模式开关当作已接管。读取失败或旧服务端无字段时保持 null。
+			const [configState, setConfigState] = react.useState(null);
 			// 迁移/数据发送接受状态（requirements §5.3.1／design §9.5）：只读最小状态；只呈现数据发送版本，
 			// 不呈现内部路径、证据明细、配置/状态读取值等其他敏感内容。
 			// 旧服务端无该 RPC 时读取失败按未投影处理（不渲染、不冒充待接受）。
@@ -6785,11 +6790,20 @@ window.__ModuleLoader__.load({
 				Promise.resolve()
 					.then(() => rpcCall("approveForMe/getState", { sessionId: "" }))
 					.then((response) => {
-						if (alive !== true || response?.ok !== true) return;
+						if (alive !== true) return;
+						if (response?.ok !== true) {
+							setConfigState(null);
+							return;
+						}
 						if (Array.isArray(response.value?.modelIssues)) setIssues(response.value.modelIssues);
 						applyDriveTypes(response.value?.driveTypes);
+						setConfigState(typeof response.value?.active === "boolean"
+							? { active: response.value.active, blockedBy: typeof response.value.blockedBy === "string" ? response.value.blockedBy : null }
+							: null);
 					})
-					.catch(() => {});
+					.catch(() => {
+						if (alive === true) setConfigState(null);
+					});
 				return () => {
 					alive = false;
 				};
@@ -7977,7 +7991,7 @@ window.__ModuleLoader__.load({
 			 * 是什么、坏的影响是什么，不显示错误码；`role="status"` 让读屏软件在它出现或文字变化时播报，不抢焦点。
 			 * @returns {object | null} 提示元素。
 			 */
-			const driveTypesNotice = () => {
+			const driveTypesNoticeText = () => {
 				if (driveTypesNoticeVisible !== true) return null;
 				// 原因类别与服务端 `DriveTypesHealth.reason` 的闭集一致；不在这三类里的原因（例如服务端比客户端新）
 				// 不显示键名，改用不写原因的那一句（两语成对，见字典）。
@@ -7985,13 +7999,17 @@ window.__ModuleLoader__.load({
 				const template = t(knownReason ? "shareReads.driveTypesUnavailable" : "shareReads.driveTypesUnavailableNoReason");
 				const limit = Number(driveTypes.timeoutMs);
 				const seconds = Number.isFinite(limit) && limit > 0 ? (limit % 1000 === 0 ? String(limit / 1000) : String(Math.round(limit / 100) / 10)) : "";
-				const text = fillLiteral(
+				return fillLiteral(
 					fillLiteral(
 						fillLiteral(template, "{count}", String(driveTypes.failures)),
 						"{reason}", knownReason ? t(`shareReads.driveTypesReason.${driveTypes.reason}`) : "",
 					),
 					"{limit}", seconds,
 				);
+			};
+			const driveTypesNotice = () => {
+				const text = driveTypesNoticeText();
+				if (text === null) return null;
 				return jsxRuntime.jsx("div", {
 					className: "dsafm_native_notice dsafm_share_notice",
 					role: "status",
@@ -8021,8 +8039,16 @@ window.__ModuleLoader__.load({
 					path: field.path,
 					hint: t(`hint.${key}`),
 					helpText: t(`help.${key}`),
-					// 共享盘读取开关是盘符类型查询提示的座位（design §10.2）：其余字段没有就地提示。
-					note: key === "reviewer.allowShareReads" ? driveTypesNotice() : null,
+					// 共享盘读取开关是平台限制与盘符类型查询提示的座位（requirements 第 442 行、design §10.2）：
+					// 平台限制始终与开关同处可见；查询故障按实际生效值就地提示。
+					note: key === "reviewer.allowShareReads"
+						? jsxRuntime.jsxs(react.Fragment, {
+							children: [
+								jsxRuntime.jsx("div", { className: "dsafm_noteline dsafm_platform_notice", children: t("shareReads.platformLimit") }),
+								driveTypesNotice(),
+							],
+						})
+						: null,
 					warn: warnLineOf(field),
 					onReset: () => stageClear(field.path),
 					control: (controlId, describedby) =>
@@ -8816,9 +8842,21 @@ window.__ModuleLoader__.load({
 					});
 				}
 			}
-			const riskNotices = [...riskLinesByField.entries()].flatMap(([fieldId, lines]) =>
-				lines.map((text) => ({ severity: "risk", fieldId, node: text })),
-			);
+			// 平台限制是共享盘开关无法消除的后果（requirements 第 442 行）：组收起时在组外与可定位处可见，
+			// 组展开时由字段下的常驻提示承接。盘符查询持续故障同样在组收起时进入组外故障提示。
+			if (driveTypesNoticeVisible === true) {
+				faultNotices.push({
+					severity: "fault",
+					fieldId: "reviewer.allowShareReads",
+					node: driveTypesNoticeText(),
+				});
+			}
+			const riskNotices = [
+				...[...riskLinesByField.entries()].flatMap(([fieldId, lines]) =>
+					lines.map((text) => ({ severity: "risk", fieldId, node: text })),
+				),
+				{ severity: "risk", fieldId: "reviewer.allowShareReads", node: t("shareReads.platformLimit") },
+			];
 			const formOrderIndex = new Map(FORM_FIELD_ORDER.map((fieldId, index) => [fieldId, index]));
 			const closedNotices = [...errorNotices, ...faultNotices, ...riskNotices]
 				.filter((notice) => {
@@ -8858,7 +8896,8 @@ window.__ModuleLoader__.load({
 					const fieldId = item.special !== undefined ? SPECIAL_FIELD_PATHS[item.special] : item.path.join(".");
 					const labelKey = FIELD_LABEL_KEY_OF.get(fieldId);
 					if (labelKey === undefined) continue;
-					entries.push([t(labelKey), t(`help.${fieldId}`)]);
+					const helpKey = fieldId === "reviewer.temperature" ? "todo.temperature.help" : `help.${fieldId}`;
+					entries.push([t(labelKey), t(helpKey)]);
 				}
 				return entries;
 			};
@@ -8866,17 +8905,15 @@ window.__ModuleLoader__.load({
 			// 不取草稿；展开后由字段本身承接，摘要不再显示。文案取 requirements §6.4.2 摘要行。
 			const groupSummaryOf = (group) => {
 				if (openGroups[group.id] === true) return null;
-				const effective = value ?? {};
 				const unknown = t("summary.takeover.unknown");
+				const snapshotReady = snapshot?.status === "ready" && value !== null && typeof value === "object";
 				if (group.id === "basic") {
-					const mode = getPath(effective, ["mode"]);
-					const health = migrationState?.configHealth?.takeover;
-					const pending = migrationState?.pending === true;
+					const mode = snapshotReady ? getPath(value, ["mode"]) : undefined;
 					if (mode === undefined) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
+					if (configState?.blockedBy === "config-blocked") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t("summary.takeover.blocked") });
 					if (mode === "off") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t("summary.takeover.off") });
-					if (health === "blocked") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t("summary.takeover.blocked") });
-					if (pending) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t("summary.takeover.off") });
-					if (mode !== "rules") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
+					if (mode !== "rules" || configState === null) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
+					if (configState.active !== true) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
 					const locate = locateOf("mode");
 					return jsxRuntime.jsxs("p", {
 						className: "dsafm_group_summary",
@@ -8893,34 +8930,37 @@ window.__ModuleLoader__.load({
 					});
 				}
 				if (group.id === "privacy") {
-					const reads = getPath(effective, ["reviewer", "allowShareReads"]) === true;
+					if (!snapshotReady) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
+					const reads = getPath(value, ["reviewer", "allowShareReads"]);
+					if (typeof reads !== "boolean") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
 					return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t(reads ? "summary.share.on" : "summary.share.off") });
 				}
 				if (group.id === "manual") {
-					const timeout = getPath(effective, ["human", "timeoutMs"]);
+					if (!snapshotReady) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
+					const timeout = getPath(value, ["human", "timeoutMs"]);
+					if (typeof timeout !== "number") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
 					if (timeout === 0) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t("summary.manual.zero") });
-					if (timeout === undefined) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
-					const early = getPath(effective, ["ui", "humanCardDuringReview"]) === true;
+					const early = getPath(value, ["ui", "humanCardDuringReview"]);
+					if (typeof early !== "boolean") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
 					return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t(early ? "summary.manual.early" : "summary.manual.off") });
 				}
 				if (group.id === "queue") {
-					const max = getPath(effective, ["concurrency", "max"]);
-					if (typeof max !== "number") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
+					if (!snapshotReady) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
+					const max = getPath(value, ["concurrency", "max"]);
+					if (typeof max !== "number" || !Number.isFinite(max)) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
 					return jsxRuntime.jsx("p", {
 						className: "dsafm_group_summary",
 						children: max > 0 ? fillLiteral(t("summary.concurrency.limit"), "{count}", String(max)) : t("summary.concurrency.zero"),
 					});
 				}
 				if (group.id === "records") {
-					const capture = getPath(effective, ["ui", "trace", "capture"]);
+					if (!snapshotReady) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
+					const capture = getPath(value, ["ui", "trace", "capture"]);
 					const captureKey = capture === "off" ? "option.ui.trace.capture.off" : capture === "summary" ? "option.ui.trace.capture.summary" : capture === "full" ? "option.ui.trace.capture.full" : null;
-					const keep = getPath(effective, ["ui", "trace", "diskKeepSessions"]);
-					const bytes = getPath(effective, ["ui", "trace", "diskMaxBytes"]);
-					const cleanupKnown = typeof keep === "number" && typeof bytes === "number";
-					if (captureKey === null && !cleanupKnown) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
-					const parts = [];
-					if (captureKey !== null) parts.push(fillLiteral(t("summary.records.capture"), "{value}", t(captureKey)));
-					if (cleanupKnown) parts.push(t(keep > 0 || bytes > 0 ? "summary.records.cleanupSet" : "summary.records.cleanupNone"));
+					const keep = getPath(value, ["ui", "trace", "diskKeepSessions"]);
+					const bytes = getPath(value, ["ui", "trace", "diskMaxBytes"]);
+					if (captureKey === null || typeof keep !== "number" || typeof bytes !== "number") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
+					const parts = [t(captureKey), t(keep > 0 || bytes > 0 ? "summary.records.cleanupSet" : "summary.records.cleanupNone")];
 					return jsxRuntime.jsx("p", {
 						className: "dsafm_group_summary",
 						children: parts.map((text, index) => jsxRuntime.jsx("span", { children: text }, `summary:${index}`)),
