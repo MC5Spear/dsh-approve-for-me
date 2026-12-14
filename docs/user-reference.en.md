@@ -204,6 +204,10 @@ Administrators manage fields without controls through the target profile's user 
 <a id="models"></a>
 ### 4.2 Select a reviewer
 
+**Check how well the model understands the scope of permission before comparing speed and cost.** Even with the full instructions, a model can miss a restriction, approve an unauthorized action, or block a valid one. For long sessions, nested delegations, and complex scripts, choose a model that follows instructions, finds earlier decisions, uses investigation tools, and reasons about the actual consequences. Try the same write twice with synthetic data in an isolated environment: first authorize the write, then in a separate test authorize only submitting the request. Check the model’s rationale, the final decision, and whether the file was actually written.
+
+If even one mistaken approval could cause unacceptable harm, choose a permission preset outside the plugin’s coverage that actually requires a human decision before starting the operation. Neither a visible approval card nor a manual fallback after denial guarantees a chance to confirm an automatic approval.
+
 Open the reviewer control next to the permission menu below the message box. It may say **Not specified**. With a covered preset, you can select a reviewer before sending the first message. The choice is saved for this session automatically. **Not specified does not mean no data will be sent.** A new session can indicate that it follows the acting model while the actual reviewer is still unknown. If you restrict who can receive data, check the session choice, mappings, and global default before sending the task.
 
 Selection follows **session choice → acting-model mapping → global default**. **Follow global (clear this session)** removes the session choice but still checks mappings first. An unavailable selection goes directly to the global default, not another mapping. Save the global default in settings. Leaving it empty makes an independent call to the acting assistant’s model. A configured but unavailable global default causes a failure.
