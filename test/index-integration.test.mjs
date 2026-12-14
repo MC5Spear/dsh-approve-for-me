@@ -177,7 +177,7 @@ function gatedStreams(calls) {
   };
 }
 
-test('入口接线：十一个监听器注册、bridge 服务与 11 端点、卸载幂等', async () => {
+test('入口接线：十二个监听器注册（含子会话提示作用域钩子）、bridge 服务与 11 端点、卸载幂等', async () => {
   const home = tempHome();
   const env = makeCtx(home);
   try {
@@ -188,6 +188,7 @@ test('入口接线：十一个监听器注册、bridge 服务与 11 端点、卸
       'tools/pre-execute',
       'tools/result',
       'agent/created',
+      'subagent/start',
       'subagent/start',
       'system-prompt/assemble',
       'agent/disposed',
