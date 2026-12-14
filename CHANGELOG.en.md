@@ -8,8 +8,9 @@ This file explains version changes, their impact, and upgrade actions. See the [
 
 ## 0.2.2-alpha.7+dsh.0.2.1-rc — candidate for isolated Windows testing
 
-**Not published.** Local alpha.7 builds differ. Identify the build by its commit or archive checksum. This candidate uses runtime code `6c3e08d`. Do not use it for everyday automatic approval. See [current issues (Chinese)](<docs/issues.md>).
+**Not published.** Local alpha.7 builds differ. Identify the build by its commit or archive checksum. Manual decisions no longer overwrite the model’s stated reason for denial. Do not use it for everyday automatic approval. See [current issues (Chinese)](<docs/issues.md>).
 
+- The reviewer is now told that automatic approval can let DSH run the action immediately. If you only authorize submitting a request, it should explain that execution is not authorized, without urging you to approve it manually. Chat does not change the [approval mode](<docs/user-reference.en.md#results>).
 - Fixed missed recursive and force switches when PowerShell calculates a deletion target using a pipeline or conditional expression. Mandatory denials do not go to the model or a human for a decision.
 - Permission checks now consider the question, the selected option’s description, and custom answers. They distinguish similar directory names and one-time versus ongoing authorization. Agreeing to read a log does not authorize a permission change.
 - If paging fails, the reviewer keeps revocations it has already read. In long sessions, it can recheck whether earlier calls used a grant and make room for new investigation results.

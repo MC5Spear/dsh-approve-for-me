@@ -10,11 +10,13 @@ The DSH sandbox remains in place. Each approval covers one operation. The plugin
 
 | Component | Requirement |
 | --- | --- |
-| Plugin | `0.2.2-alpha.7+dsh.0.2.1-rc`, runtime code `6c3e08d`. Tested offline with simulated approvals, not in the Web app. |
+| Plugin | `0.2.2-alpha.7+dsh.0.2.1-rc`, runtime code `75f13fc`. The revised prompt has not yet been tested with a live model. |
 | DSH compatibility | The `0.2.1-rc` line declares `0.2.1-rc.1` through `0.2.1-rc.5`; this does not mean workflows have been verified on all five versions |
 | Node.js | Requires `>=20` and must also meet the target DSH runtime requirements |
 
-**This unpublished candidate is for isolated Windows testing only. Do not use it for everyday automatic approval.** Approval after upgrading to this build has not been verified in a live session. Looking up an earlier answer can lose the link to its question, and a record may lose the model’s original rationale after a manual decision. Keep important files and real accounts out of the test environment. If every request needs a human decision, choose a standard preset outside the plugin’s coverage and make sure a human can answer. See [usage limits](<docs/user-reference.en.md#known-issues>) and [current issues (Chinese)](<docs/issues.md>).
+**This unpublished candidate is for isolated Windows testing only. Do not use it for everyday automatic approval.** Keep important files and real accounts out of the test environment.
+
+**Need to approve an action yourself?** Before requesting it, choose a standard preset outside the plugin’s coverage and make sure a human can answer. You can answer while automatic review is in progress. Once the plugin approves an action, DSH can run it without waiting for human confirmation. Saying “wait for my approval” in chat does not switch approval modes. See [usage limits](<docs/user-reference.en.md#known-issues>) and [current issues (Chinese)](<docs/issues.md>).
 
 **Allow automatic approval to read network shares** is off by default. On Windows, the plugin then skips direct share paths and mapped drives. It no longer asks DSH to access the working directory to verify its location when review starts. This setting does not limit DSH’s own file access or exclude material already in the session. It does not control network mounts on other platforms. Test from a local working directory. See [network shares](<docs/user-reference.en.md#shared-drive-reads>).
 

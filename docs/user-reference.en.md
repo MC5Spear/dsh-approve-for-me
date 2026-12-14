@@ -43,8 +43,8 @@ Review uses material that had entered the task context when DSH received the esc
 
 | Component | Current requirement |
 | --- | --- |
-| Plugin | `0.2.2-alpha.7+dsh.0.2.1-rc`, runtime code `6c3e08d`. If you only have a version number, check the source revision and archive checksum with the supplier first. |
-| Host | Declared range: DSH `0.2.1-rc.1` through `0.2.1-rc.5`. An offline upgrade from alpha.6 using the rc.5 CLI preserved the two settings checked. Approval tests used simulated sessions. Web and live model tests used earlier builds. See [current issues (Chinese)](<issues.md>) |
+| Plugin | `0.2.2-alpha.7+dsh.0.2.1-rc`, runtime code `75f13fc`. If you only have a version number, check the source revision and archive checksum with the supplier first. |
+| Host | Declared range: DSH `0.2.1-rc.1` through `0.2.1-rc.5`. On rc.5, Web started after an upgrade from alpha.6. The reviewer model and manual fallback settings were preserved. The revised prompt has only been tested offline. See [current issues (Chinese)](<issues.md>) |
 | Node.js | Plugin declaration: `>=20`; host dependency requirements also apply |
 | Installer | pnpm; check with `corepack pnpm --version` |
 | Local file investigation | Uses the host file service, not a plugin-specific Windows handle layer or `koffi` |
@@ -312,7 +312,9 @@ The card appears above the composer with the request reason, stage, countdown, a
 
 The command text does not include a working directory supplied separately to the tool. Two identical cards can refer to different files if a relative path is used in different directories. If you cannot distinguish them, do not guess. Reject or cancel the request and check the full tool call and working directory in the session.
 
-Main and forked sessions can answer during review by default. Without an early answer, the default is to reject requests that do not get automatic approval. Select **Ask for a manual decision** (`fallback=ask`) to send eligible requests to a human in this situation. This is not mandatory human confirmation before every automatic approval. Delegated agents have no fallback. H1–H3 rule hits precede answerable cards and cannot be overridden by a human.
+**Seeing a card does not mean the action will wait for you.** In main and forked sessions, you can answer during automatic review by default. If your valid answer arrives first, it determines the outcome. If the plugin approves first, DSH can run the action immediately. **Ask for a manual decision** (`fallback=ask`) sends eligible requests to a human only when automatic review does not approve them. The default is to reject them. Delegated agents have no manual fallback. A person cannot override an H1–H3 denial.
+
+“Only submit a request; wait for my approval before acting” limits what you authorize but does not change the approval mode. The review model should decline to approve the action automatically, but it can misunderstand. If you must decide in person, choose a preset outside the plugin’s coverage that accepts human answers before starting the task. If the assistant reports that automatic approval was withheld, check the request, rationale, and final decision in **Review records**. Do not relax safeguards or approve an action just because the assistant suggests it.
 
 Enter activates a focused button; elsewhere on the card outside inputs/buttons it means Allow once, and Esc means Reject. Enter in the composer still follows host sending behavior. The message queue differs from the review-request queue. The plugin does not change queue/steer preference. Cards should preserve drafts and focus; full H7 interaction remains incompletely verified.
 
@@ -346,7 +348,7 @@ Open **Review records** in the requesting session. Find the request by tool and 
 
 1. Start with **Final approval outcome**. If it says **Rejected**, the action was not approved even if **Model review result** says **Allow**.
 2. Check **Decision made by**. For a **Rule check**, read **Reason for the rule decision**. The model can also recommend denial while the plugin separately identifies a revocation. If a person answered, their decision takes precedence.
-3. **Rationale source** refers to the text below it, not the rule explanation above. **Take care after a manual decision.** A manual rejection can leave the model’s reason blank. An early manual approval can be described as model approval. Check **Decision made by**, the actual response, and the tool result.
+3. **Rationale source** refers to the text below it, not the rule explanation above. After a denial goes to a human, any rationale from the model still describes the model’s view. If a person answers first, the model may not have reached a conclusion. Older records may omit a rationale or describe manual approval as model approval. Check **Decision made by**, the actual response, and the tool result.
 
 **Check the new target when switching directories.** Permission to change `proj-old` does not apply to `proj`. Saying “do the same for the other directory” may leave the plugin unable to identify the permissions. If you intend to authorize the change, specify the new directory, affected user or group, permissions, and scope. You do not need to copy the command. Do not broaden access just to dismiss the warning.
 
