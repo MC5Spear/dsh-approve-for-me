@@ -80,7 +80,7 @@ const RETAINED = [
   // DEV-4：真实页面探针在目标页未到达时报未验证并以非零码退出（纯判定与替身会话，不启动浏览器）。
   'browser-shot.test.mjs',
   'client-primitives.test.mjs',
-  // 'client-contract.test.mjs'：Phase 3 九组设置页完成后恢复（当前客户端仍是旧七组）。
+  // 'client-contract.test.mjs'：仍断言已退役的 MigrationState 等 schema；九组已完成，恢复需按 0.3.0 现行 RPC 重写，不是简单开启。
   'typert-manifest.test.mjs',
   'path-encoding.test.mjs',
   'local-config.test.mjs',

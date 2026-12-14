@@ -1829,7 +1829,7 @@ window.__ModuleLoader__.load({
 			{ section: "scope", path: ["trigger", "subagents"], labelKey: "field.trigger.subagents", kind: "select", options: ["review", "skip"] },
 			{ section: "scope", path: ["trigger", "auditEverySkip"], labelKey: "field.trigger.auditEverySkip", kind: "bool" },
 			{ section: "scope", path: ["reviewer", "interpreterHints"], labelKey: "field.reviewer.interpreterHints", kind: "bool" },
-			// 人工审批：fallback 留在首屏恒显（requirements §6.1），不在本组重复渲染。
+			// 人工审批：fallback 归基本设置（requirements §6.1），不在本组重复渲染。
 			{ section: "manual", path: ["ui", "humanCardDuringReview"], labelKey: "field.ui.humanCardDuringReview", kind: "bool" },
 			{ section: "manual", path: ["human", "timeoutMs"], labelKey: "field.human.timeoutMs", kind: "number", unit: "ms" },
 			{ section: "manual", path: ["human", "timeoutFrom"], labelKey: "field.human.timeoutFrom", kind: "select", options: ["request", "handoff"] },
@@ -1856,20 +1856,20 @@ window.__ModuleLoader__.load({
 			{ section: "language", path: ["language", "agent"], labelKey: "field.language.agent", kind: "select", options: ["zh", "en"] },
 			{ section: "language", path: ["ui", "inject"], labelKey: "field.ui.inject", kind: "select", options: ["all", "reject", "off"] },
 			{ section: "language", path: ["ui", "injectMaxBytes"], labelKey: "field.ui.injectMaxBytes", kind: "number" },
-			// 首屏恒显字段（模型行由专用控件渲染）。共享盘读取开关紧随资料使用说明、排在审查时限之前（requirements §6.1／§6.4）：
-			// 布尔下拉，常驻说明按 §6.4.2 原文；展开说明解释两个常见问题（design §10.2），盘符类型查询持续不可用时
-			// 在常驻说明之后就地提示（同一处渲染，见 `driveTypesNotice`）。
+			// 基本设置与隐私组字段（模型行由专用控件渲染）。共享盘读取开关在隐私组，资料说明是组内常驻块
+			// （requirements §6.1／§6.4）；布尔下拉的展开说明解释两个常见问题（design §10.2），盘符类型查询
+			// 持续不可用时在常驻说明之后就地提示（同一处渲染，见 `driveTypesNotice`）。
 			{ section: "advanced", path: ["reviewer", "allowShareReads"], labelKey: "field.reviewer.allowShareReads", kind: "bool" },
 			{ section: "advanced", path: ["reviewer", "timeoutMs"], labelKey: "field.reviewer.timeoutMs", kind: "number", unit: "ms" },
 			{ section: "advanced", path: ["fallback"], labelKey: "field.fallback", kind: "select", options: ["reject", "ask"] },
 		];
 
 		/**
-		 * 设置页分组（design §9.1 渐进式披露）：首屏四项（默认审查模型的模型与强度两控件、共享盘读取开关、
-		 * `reviewer.timeoutMs`、`fallback`）恒显；其余字段按七组折叠。每项 `paths` 按设计表
-		 * 显示顺序列字段路径（FIELDS 按路径寻位），`special` 是挂进该组的专用行（渲染函数名）；
-		 * 首屏专用行是模型行（模型＋强度）。折叠组用 `hidden` 保持挂载——fieldShell 含钩子，
-		 * 关闭只隐藏不卸载，调用数量及顺序在任何渲染中不变（design B §1 挂载不变量）。
+		 * 设置页分组（requirements §6.1、design §9.1）：按 6.4 总表顺序九组，初次只展开基本设置。
+		 * 每项 `paths` 按设计表显示顺序列字段路径（FIELDS 按路径寻位），`special` 是挂进该组的
+		 * 专用行（渲染函数名）；基本设置专用行是模型行（模型＋强度）。资料用途块在隐私组标题下常驻，
+		 * 保证组收起时仍可见。折叠组用 `hidden` 保持挂载——fieldShell 含钩子，关闭只隐藏不卸载，
+		 * 调用数量及顺序在任何渲染中不变（design B §1 挂载不变量）。
 		 * `records` 组（ui.trace 八键：两项呈现开关组＋两项近似行开关＋读窗＋单字段字节上限＋
 		 * 文件数上限与总占用上限；design B §3 三项热生效记录设置在列）。
 		 */
@@ -2008,7 +2008,7 @@ window.__ModuleLoader__.load({
 			// 外壳：无卡片边框/圆角/底色，只做纵向布局。
 			// 表单本身是宽度容器（ISS-648）：侧栏展开时窗口可能不窄，内容区却已很窄——按容器宽度而不是视口宽度切换布局。
 			".dsafm_form{display:flex;flex-direction:column;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);container-type:inline-size;container-name:dsafm}",
-			// 渐进式披露七组的折叠头（design B §1）：原生 button 保持 Tab/Enter 行为，外观做成整行标签；
+			// 渐进式披露九组的折叠头（requirements §6.1）：原生 button 保持 Tab/Enter 行为，外观做成整行标签；
 			// 收起/展开状态经 ::after 的 ▼ 旋转指示，不只靠颜色；键盘聚焦用品牌色轮廓。
 			".dsafm_group{margin-top:8px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px}",
 			".dsafm_group_head{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:10px 0;border:none;background:none;font-family:inherit;font-size:13px;font-weight:500;line-height:1.5;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left}",
@@ -6663,7 +6663,7 @@ window.__ModuleLoader__.load({
 				}
 				return getPath(reference?.value, op.path) !== undefined ? "mismatch" : "ignore";
 			};
-			// 分组开合（design B §1）：七组默认收起；开合是纯展示状态，不保存、不清草稿、
+			// 分组开合（requirements §6.1）：仅基本设置默认展开；开合是纯展示状态，不保存、不清草稿、
 			// 不动暂存恢复默认与两张行表的编辑状态。关闭组用 `hidden` 保持字段挂载。
 			// 初次打开只展开基本设置（requirements §6.1）；其余组收起，开合不改值、不丢草稿。
 			const [openGroups, setOpenGroups] = react.useState({ basic: true });
@@ -8614,7 +8614,8 @@ window.__ModuleLoader__.load({
 				});
 
 			// 打开即见＋字段顺序（requirements §6.1 字段类目；FIELDS 与三个专用控件逐行竖排，无分区标题）：
-			// 首屏：默认审查模型行、审查时限、自动审查未允许时的处置；其后七组按 design §9.1 排列。
+			// 九组按 design §9.1 排列：基本设置含默认审查模型行、审查时限、自动审查未允许时的处置；
+			// 隐私组含资料用途常驻块与共享盘读取开关。
 			// 插件标题/描述由宿主页面自己画。
 			// global 作用域的醒目提示渲染在表单顶部、第一个字段之前（design §7.2）；
 			// 空全局默认不是警告：移到「默认审查模型」字段内作中性说明；顶部只留真正的不可用条目。
