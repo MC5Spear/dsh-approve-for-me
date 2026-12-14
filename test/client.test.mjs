@@ -146,6 +146,13 @@ const primitivesStub = {
   IconWarningOutlineRegular: function IconWarningOutlineRegular(props) {
     return { type: 'IconWarningOutlineRegular', props };
   },
+  // 风险、错误与故障分级的图标（requirements §6.1 第 390 行）。
+  IconWarningTriangleOutlineRegular: function IconWarningTriangleOutlineRegular(props) {
+    return { type: 'IconWarningTriangleOutlineRegular', props };
+  },
+  IconCloseCircleFillRegular: function IconCloseCircleFillRegular(props) {
+    return { type: 'IconCloseCircleFillRegular', props };
+  },
 };
 
 /**
@@ -1418,12 +1425,32 @@ test('设置页组外提示：非 Windows 平台限制与盘符查询故障在�
   let view = await mountWith({ platform: 'linux', driveTypes: healthy });
   let risk = findAllByClass(view.tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['shareReads.platformLimit']));
   assert.ok(risk, '非 Windows 平台限制在隐私组收起时于组外显示');
+  assert.equal(
+    findAllNodes(risk, (node) => node.type === primitivesStub.IconWarningTriangleOutlineRegular).length,
+    1,
+    '组外风险提示使用黄色警示三角图标，不只靠颜色区分',
+  );
   let locate = findByClass(risk, 'dsafm_locate');
-  assert.equal(flatText(locate), view.dicts['field.reviewer.allowShareReads'], '组外平台限制带对应字段的定位按钮');
-  locate.props.onClick();
+  assert.equal(
+    flatText(locate),
+    view.dicts['risk.locate'].replace('{field}', view.dicts['field.reviewer.allowShareReads']),
+    '组外平台限制带对应字段的定位按钮',
+  );
+  // 非 Windows 组详情不写“关闭后不再查询共享盘”，改用平台限制原文，避免与平台事实矛盾。
+  let privacy = findAllByClass(view.tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-privacy');
+  findByClass(privacy, 'dsafm_group_help').props.onClick();
   hookIndex = 0;
   let tree = render(view.card.component, view.props);
-  let privacy = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-privacy');
+  privacy = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-privacy');
+  const privacyHelpText = flatText(findByClass(privacy, 'dsafm_group_helpregion'));
+  assert.ok(privacyHelpText.includes(view.dicts['shareReads.platformLimit']), '非 Windows 隐私组详情显示平台限制原文');
+  assert.equal(privacyHelpText.includes(view.dicts['help.reviewer.allowShareReads']), false, '非 Windows 隐私组详情不声称关闭后不再查询共享盘');
+  risk = findAllByClass(tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['shareReads.platformLimit']));
+  locate = findByClass(risk, 'dsafm_locate');
+  locate.props.onClick();
+  hookIndex = 0;
+  tree = render(view.card.component, view.props);
+  privacy = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-privacy');
   assert.equal(findByClass(privacy, 'dsafm_group_panel').props.hidden, false, '点击定位打开隐私组');
   assert.ok(flatText(privacy).includes(view.dicts['shareReads.platformLimit']), '展开后字段内仍显示平台限制');
   // Windows 下不显示平台限制；盘符查询持续故障在组外显示为故障提示，文案取需求原文，定位按钮打开隐私组。
@@ -1431,17 +1458,32 @@ test('设置页组外提示：非 Windows 平台限制与盘符查询故障在�
   assert.equal(findAllByClass(view.tree, 'dsafm_out_risk').some((node) => flatText(node).includes(view.dicts['shareReads.platformLimit'])), false, 'Windows 不声称平台无法识别网络目录');
   const fault = findAllByClass(view.tree, 'dsafm_out_fault').find((node) => flatText(node).includes('磁盘类型'));
   assert.ok(fault, '盘符查询故障在隐私组收起时于组外显示');
+  assert.equal(
+    findAllNodes(fault, (node) => node.type === primitivesStub.IconInfoOutlineRegular).length,
+    1,
+    '组外故障使用信息图标而不是错误图标',
+  );
   const faultText = flatText(fault);
   assert.ok(faultText.includes('审查器连续 2 次未能确认磁盘类型：查询超时。'), '组外故障提示写明次数与原因');
   assert.ok(faultText.includes(view.dicts['shareReads.driveTypesImpact']), '组外故障提示写明影响和处理办法');
   locate = findByClass(fault, 'dsafm_locate');
-  assert.equal(flatText(locate), view.dicts['field.reviewer.allowShareReads'], '组外故障带对应字段的定位按钮');
+  assert.equal(
+    flatText(locate),
+    view.dicts['risk.locate'].replace('{field}', view.dicts['field.reviewer.allowShareReads']),
+    '组外故障带对应字段的定位按钮',
+  );
   locate.props.onClick();
   hookIndex = 0;
   tree = render(view.card.component, view.props);
   assert.equal(findAllByClass(tree, 'dsafm_out_fault').some((node) => flatText(node).includes('磁盘类型')), false, '隐私组展开后组外故障提示撤下');
   privacy = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-privacy');
   assert.equal(findByClass(privacy, 'dsafm_group_panel').props.hidden, false, '故障提示的定位按钮打开隐私组');
+  // Windows 组详情保留共享盘读取的展开说明。
+  findByClass(privacy, 'dsafm_group_help').props.onClick();
+  hookIndex = 0;
+  tree = render(view.card.component, view.props);
+  privacy = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-privacy');
+  assert.ok(flatText(findByClass(privacy, 'dsafm_group_helpregion')).includes(view.dicts['help.reviewer.allowShareReads']), 'Windows 组详情显示关闭后不再查询的说明');
   // 旧服务端不提供平台：不凭猜测声称平台无法识别网络目录。
   view = await mountWith({ platform: undefined, driveTypes: healthy });
   assert.equal(findAllByClass(view.tree, 'dsafm_out_risk').some((node) => flatText(node).includes(view.dicts['shareReads.platformLimit'])), false, '平台未知时不显示平台限制');
@@ -11540,7 +11582,6 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ["field.trigger.subagents", "委派子代理的审批", "Approval for delegated agents"],
     ["option.trigger.subagents.review", "审查符合条件的申请", "Review eligible requests"],
     ["option.trigger.subagents.skip", "不接管子代理申请", "Leave delegated requests to DSH"],
-    ["hint.ui.trace.diskBothZero", "两个磁盘保留上限均为 0。记录不会自动删除，磁盘占用会继续增长。", "Both disk retention limits are zero. Records will not be deleted automatically, so disk use will keep growing."],
     ["migration.acceptedVia", "接受来源：{v}", "Accepted via: {v}"],
     ["migration.acceptedVia.state-file", "插件设置页", "Plugin settings"],
     ["migration.acceptedVia.config", "部署配置", "Deployment configuration"],
@@ -15307,103 +15348,92 @@ test('磁盘保留为 0 时保持需求常驻短句，不显示不保留/不设�
   }
 });
 
-test('设置风险句按语言分隔：英文三处组合补空格、中文保留句号直连', async () => {
-  // 当前接管＋全文采集：覆盖 risk.takeover.current+risk 与 risk.capture.current+risk 两处。
-  resetHooks();
-  const client = loadClient();
-  const env = makeCtx({
-    snapshot: {
-      status: 'ready',
-      value: { mode: 'rules', ui: { trace: { capture: 'full' } } },
-      base: {},
-      user: {},
-      revision: 1,
-      writable: true,
-    },
-  });
-  client.apply(env.ctx);
-  const dicts = env.dictionaries[0].dicts;
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => dicts.en[key] ?? key, scope: env.scope, ...card.options.inject() };
-  const tree = await expandCard(card.component, props);
-  const warns = findAllByClass(tree, 'dsafm_f_warn').map((node) => flatText(node));
-  assert.ok(
-    warns.some((text) => text === 'The current settings send eligible escalation requests to automatic review.'),
-    `英文接管风险句应为定稿句：${warns.join(' | ')}`,
-  );
-  assert.ok(
-    warns.some((text) => text.includes('Full capture is currently on. Full capture writes complete prompts')),
-    `英文采集风险句应有空格：${warns.join(' | ')}`,
-  );
-  for (const text of warns) {
-    assert.equal(/\.(?:The|Full|Command|Saving)/u.test(text), false, `英文风险句不得粘连：${text}`);
-  }
+test('设置风险提示逐字取 §6.4.2 原文：状态短语与共同后果分行，风险图标与背景/侧边线，接管与记录定位（中英）', async () => {
+  assert.ok(SOURCE.includes('.dsafm_f_warn.dsafm_riskline{'), '字段内风险行有独立样式');
+  assert.ok(SOURCE.includes('border-left:3px solid var(--dsw-alias-state-warn-secondary)'), '风险行有侧边强调线');
+  assert.ok(SOURCE.includes('background:var(--dsw-alias-state-warn-tertiary)'), '风险行有随主题调整的淡色背景');
+  assert.ok(SOURCE.includes('.dsafm_out_risk{'), '组外风险有独立样式');
+  assert.ok(SOURCE.includes('.dsafm_out_fault{'), '组外故障有独立样式而非错误样式');
+  assert.ok(SOURCE.includes('.dsafm_out_error svg{'), '组外错误有独立错误图标取色');
+  const mount = async (lang, value) => {
+    resetHooks();
+    const client = loadClient();
+    const env = makeCtx({
+      snapshot: { status: 'ready', value, base: {}, user: {}, revision: 1, writable: true },
+      call: async () => ({ ok: true, value: {} }),
+    });
+    client.apply(env.ctx);
+    const dicts = env.dictionaries[0].dicts;
+    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const props = { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() };
+    const tree = await expandCard(card.component, props);
+    return { tree, dicts: dicts[lang], card, props };
+  };
+  const fieldOfId = (root, id) => findAllByClass(root, 'dsafm_field')
+    .find((field) => JSON.stringify(field).includes(`"${id}"`));
+  const renderWith = (view) => {
+    hookIndex = 0;
+    return render(view.card.component, view.props);
+  };
+  const locateOf = (dicts, fieldKey) => dicts['risk.locate'].replace('{field}', dicts[fieldKey]);
+  for (const lang of ['zh', 'en']) {
+    // 当前全文记录：状态短语与共同后果是两个分行文本，组外风险带“查看记录设置”定位。
+    let view = await mount(lang, { mode: 'off', ui: { trace: { capture: 'full' } } });
+    let notice = findAllByClass(view.tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['risk.capture.current']));
+    assert.ok(notice, `${lang} 当前全文记录风险在记录组收起时于组外可见`);
+    assert.equal(findAllNodes(notice, (node) => node.type === primitivesStub.IconWarningTriangleOutlineRegular).length, 1, `${lang} 风险使用黄色警示三角图标`);
+    const runningParts = findAllByClass(notice, 'dsafm_riskpart').map((part) => flatText(part));
+    assert.deepEqual(runningParts, [view.dicts['risk.capture.current'], view.dicts['risk.capture.risk']], `${lang} 当前全文记录的两句分行逐字显示`);
+    assert.equal(flatText(findByClass(notice, 'dsafm_locate')), view.dicts['risk.records.view'], `${lang} 记录风险定位按钮原文`);
+    // 展开记录组后风险移到字段旁，仍有风险样式与图标，且组外不重复。
+    const recordsGroup = findAllByClass(view.tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-records');
+    findByClass(recordsGroup, 'dsafm_group_head').props.onClick();
+    let tree = renderWith(view);
+    const captureField = fieldOfId(tree, 'approve-for-me-ctl-ui-trace-capture');
+    const fieldWarn = findAllByClass(captureField, 'dsafm_f_warn')[0];
+    assert.ok(fieldWarn && String(fieldWarn.props.className).includes('dsafm_riskline'), `${lang} 字段旁风险行沿用风险样式`);
+    assert.equal(findAllNodes(fieldWarn, (node) => node.type === primitivesStub.IconWarningTriangleOutlineRegular).length, 1, `${lang} 字段旁风险行带警示图标`);
+    assert.equal(findAllByClass(tree, 'dsafm_out_risk').some((node) => flatText(node).includes(view.dicts['risk.capture.current'])), false, `${lang} 展开后组外不重复当前全文记录风险`);
 
-  // 保存后由摘要转全文：覆盖 risk.capture.full+risk 这一处。
-  resetHooks();
-  const stagedClient = loadClient();
-  const stagedEnv = makeCtx({
-    snapshot: {
-      status: 'ready',
-      value: { ui: { trace: { capture: 'summary' } } },
-      base: {},
-      user: {},
-      revision: 1,
-      writable: true,
-    },
-  });
-  stagedClient.apply(stagedEnv.ctx);
-  const stagedDicts = stagedEnv.dictionaries[0].dicts;
-  const stagedCard = stagedEnv.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const stagedProps = { t: (key) => stagedDicts.en[key] ?? key, scope: stagedEnv.scope, ...stagedCard.options.inject() };
-  let stagedTree = await expandCard(stagedCard.component, stagedProps);
-  const captureField = findAllByClass(stagedTree, 'dsafm_field')
-    .find((node) => JSON.stringify(node).includes('"approve-for-me-ctl-ui-trace-capture"'));
-  assert.ok(captureField, '全文采集字段应在场');
-  const captureSelect = findAllByClass(captureField, 'dsafm_input').find((node) => node.type === 'select');
-  assert.ok(captureSelect, '全文采集字段应有下拉控件');
-  captureSelect.props.onChange({ target: { value: 'full' } });
-  await tick();
-  hookIndex = 0;
-  stagedTree = render(stagedCard.component, stagedProps);
-  const stagedWarns = findAllByClass(stagedTree, 'dsafm_f_warn').map((node) => flatText(node));
-  assert.ok(
-    stagedWarns.some((text) => text.includes('After saving, review details will be captured in full. Full capture writes complete prompts')),
-    `保存后转全文的英文风险句应有空格：${stagedWarns.join(' | ')}`,
-  );
-  assert.equal(stagedWarns.some((text) => text.includes('.Full')), false, '英文风险句不得拼成 .Full');
-});
+    // 保存后改为全文：显示“保存后将开始保存全文记录。”与共同后果。
+    view = await mount(lang, { mode: 'off', ui: { trace: { capture: 'summary' } } });
+    let captureFieldNode = fieldOfId(view.tree, 'approve-for-me-ctl-ui-trace-capture');
+    const captureSelect = findAllByClass(captureFieldNode, 'dsafm_input').find((node) => node.type === 'select');
+    captureSelect.props.onChange({ target: { value: 'full' } });
+    await tick();
+    tree = renderWith(view);
+    notice = findAllByClass(tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['risk.capture.full']));
+    assert.ok(notice, `${lang} 保存后将开始全文记录的风险可见`);
+    assert.deepEqual(findAllByClass(notice, 'dsafm_riskpart').map((part) => flatText(part)), [view.dicts['risk.capture.full'], view.dicts['risk.capture.risk']], `${lang} 保存后全文记录的两句分行逐字显示`);
 
-test('设置风险句中文保持句号直连，不插入半角空格', async () => {
-  resetHooks();
-  const client = loadClient();
-  const env = makeCtx({
-    snapshot: {
-      status: 'ready',
-      value: { mode: 'rules', ui: { trace: { capture: 'full' } } },
-      base: {},
-      user: {},
-      revision: 1,
-      writable: true,
-    },
-  });
-  client.apply(env.ctx);
-  const dicts = env.dictionaries[0].dicts;
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
-  const tree = await expandCard(card.component, props);
-  const warns = findAllByClass(tree, 'dsafm_f_warn').map((node) => flatText(node));
-  assert.ok(
-    warns.some((text) => text === '当前设置会自动审查符合条件的升权申请。'),
-    `中文接管风险句应为定稿句：${warns.join(' | ')}`,
-  );
-  assert.ok(
-    warns.some((text) => text.includes('全文采集当前开启。全文采集会把')),
-    `中文采集风险句应保留句号直连：${warns.join(' | ')}`,
-  );
-  for (const text of warns) {
-    assert.equal(text.includes('. '), false, `中文风险句不得出现半角句点加空格：${text}`);
-    assert.ok(text.includes('。'), `中文风险句应保留句号：${text}`);
+    // 保存后扩大接管范围：显示需求原文与“查看接管范围”定位。
+    view = await mount(lang, { mode: 'off', ui: { trace: { capture: 'summary' } } });
+    const modeField = fieldOfId(view.tree, 'approve-for-me-ctl-mode');
+    const modeSelect = findAllByClass(modeField, 'dsafm_input').find((node) => node.type === 'select');
+    modeSelect.props.onChange({ target: { value: 'rules' } });
+    await tick();
+    tree = renderWith(view);
+    notice = findAllByClass(tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['risk.takeover.expanded']));
+    assert.ok(notice, `${lang} 保存后扩大接管范围的风险可见`);
+    assert.equal(flatText(findByClass(notice, 'dsafm_locate')), view.dicts['summary.takeover.scope'], `${lang} 接管风险带查看接管范围定位`);
+
+    // 磁盘保留两项生效值为 0：显示当前不自动清理风险，定位到具体字段。
+    view = await mount(lang, { ui: { trace: { capture: 'off', diskKeepSessions: 0, diskMaxBytes: 0 } } });
+    notice = findAllByClass(view.tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['risk.disk.none']));
+    assert.ok(notice, `${lang} 磁盘两项为 0 的当前风险可见`);
+    assert.equal(flatText(findByClass(notice, 'dsafm_locate')), locateOf(view.dicts, 'field.ui.trace.diskMaxBytes'), `${lang} 磁盘风险定位按钮用检查字段原文`);
+    // 当前两项非 0、草稿保存后均为 0：只在草稿两项都暂存为 0 时预告保存后不再自动清理。
+    view = await mount(lang, { ui: { trace: { capture: 'off', diskKeepSessions: 5, diskMaxBytes: 1024 } } });
+    for (const id of ['approve-for-me-ctl-ui-trace-diskKeepSessions', 'approve-for-me-ctl-ui-trace-diskMaxBytes']) {
+      const field = fieldOfId(view.tree, id);
+      findAllNodes(field, (node) => node.type === primitivesStub.SettingsValueField)[0].props.onEdit('0');
+      await tick();
+      hookIndex = 0;
+      view.tree = render(view.card.component, view.props);
+    }
+    notice = findAllByClass(view.tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['risk.disk.afterSave']));
+    assert.ok(notice, `${lang} 草稿两项都为 0 时显示保存后不再自动清理风险`);
+    assert.equal(flatText(findByClass(notice, 'dsafm_locate')), locateOf(view.dicts, 'field.ui.trace.diskMaxBytes'), `${lang} 保存后磁盘风险定位按钮用检查字段原文`);
   }
 });
 
@@ -16206,7 +16236,7 @@ test('委派子代理接管方式设置（trigger.subagents）：两种取值成
   assert.equal(written[0].value, 'skip', '保存新取值');
 });
 
-test('记录保留两个磁盘上限都为 0 时显示磁盘增长提示（仅一个 0 或非零不显示，中英两语按 §6.4.2 原文）', async () => {
+test('记录保留两个磁盘上限都为 0 时显示磁盘增长风险提示（仅一个 0 或非零不显示，中英两语按 §6.4.2 原文）', async () => {
   const renderWith = async (lang, trace) => {
     resetHooks();
     const client = loadClient();
@@ -16218,19 +16248,19 @@ test('记录保留两个磁盘上限都为 0 时显示磁盘增长提示（仅�
     const dicts = env.dictionaries[0].dicts;
     const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
     const tree = await expandCard(card.component, { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() });
-    return { text: JSON.stringify(tree), hint: dicts[lang]['hint.ui.trace.diskBothZero'] };
+    return { text: JSON.stringify(tree), expected: dicts[lang]['risk.disk.none'] };
   };
   for (const [lang, expected] of [
-    ['zh', '两个磁盘保留上限均为 0。记录不会自动删除，磁盘占用会继续增长。'],
-    ['en', 'Both disk retention limits are zero. Records will not be deleted automatically, so disk use will keep growing.'],
+    ['zh', '记录不会自动删除，磁盘占用会继续增长。'],
+    ['en', 'Records are not deleted automatically. Disk use will keep growing.'],
   ]) {
     const both = await renderWith(lang, { diskKeepSessions: 0, diskMaxBytes: 0 });
-    assert.equal(both.hint, expected, `${lang} 双零提示逐字取 §6.4.2 第 522 行原文`);
-    assert.ok(both.text.includes(expected), `${lang} 两个维度都为 0：显示双零提示`);
+    assert.equal(both.expected, expected, `${lang} 磁盘增长风险句逐字取 §6.4.2 第 589 行原文`);
+    assert.ok(both.text.includes(expected), `${lang} 两个维度都为 0：显示磁盘增长风险`);
     const one = await renderWith(lang, { diskKeepSessions: 0, diskMaxBytes: 1048576 });
-    assert.ok(!one.text.includes(expected), `${lang} 仅一个维度为 0 时不显示双零提示`);
+    assert.ok(!one.text.includes(expected), `${lang} 仅一个维度为 0 时不显示双零风险`);
     const none = await renderWith(lang, { diskKeepSessions: 10, diskMaxBytes: 1048576 });
-    assert.ok(!none.text.includes(expected), `${lang} 两维度非零时不显示双零提示`);
+    assert.ok(!none.text.includes(expected), `${lang} 两维度非零时不显示双零风险`);
   }
 });
 

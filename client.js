@@ -89,6 +89,12 @@ window.__ModuleLoader__.load({
 		 * 渲染时按次构造，不在模块加载期调用 jsxRuntime：样式抽取等夹具以空依赖装载本文件。
 		 */
 		const warningIcon = () => jsxRuntime.jsx(primitives.IconWarningOutlineRegular, { size: 12 });
+		/** 风险提示图标（黄色三角）；与故障的信息图标、错误的红色圆形叉图标区分，不只靠颜色。 */
+		const riskIcon = () => jsxRuntime.jsx(primitives.IconWarningTriangleOutlineRegular, { size: 12 });
+		/** 故障提示图标（中性信息）；说明受影响的功能，不按输入错误渲染。 */
+		const faultIcon = () => jsxRuntime.jsx(primitives.IconInfoOutlineRegular, { size: 12 });
+		/** 阻止保存的错误图标（红色圆形叉）。 */
+		const errorIcon = () => jsxRuntime.jsx(primitives.IconCloseCircleFillRegular, { size: 12 });
 		/** 包名；Plugins 页 keyed 槽的键＝包名（design §7.1；行级槽才是 `<包名>#<行id>`）。 */
 		const PACKAGE_NAME = "dsh-approve-for-me";
 		/** RPC 端点前缀；全部 RPC 共用同一份 TYPERT 清单（design §7.1）。 */
@@ -901,14 +907,18 @@ window.__ModuleLoader__.load({
 			"auth.risk": "开启后，由审查模型核对旧授权是否仍适用于本次操作。如果模型判断错误，可能允许不该执行的操作。只有在模型能可靠核对时才开启。",
 			// 四类风险双分支（design B 风险表）：当前生效句与「本次保存将开启或扩大」句各自按适用
 			// 事实出现，共同风险句两分支同时适用时不重复。
-			"risk.takeover.current": "当前设置会自动审查符合条件的升权申请。",
+			// 风险两分支（requirements §6.4.2 第 588—589 行）：当前生效与「保存后」分别按适用事实出现；
+			// 状态短语与共同后果分行显示，不用旧线风险句代替原文。
 			"risk.takeover.migrationPending": "升级设置尚未接受，申请仍由 DSH 审批。",
 			"risk.takeover.configBlocked": "插件配置无效，当前不接管审批，申请由 DSH 审批。",
-			"risk.takeover.expanded": "本次保存将开启或扩大命令接管范围。",
-			"risk.takeover.risk": "接管范围越大，由插件自动审查的命令越多。",
-			"risk.capture.current": "全文采集当前开启。",
-			"risk.capture.full": "本次保存后将按全文档采集审查详情。",
-			"risk.capture.risk": "全文采集会把提示词与模型回复的完整文本写入本地审查记录。",
+			"risk.takeover.expanded": "保存后，更多升权申请将交给插件审查。",
+			"risk.capture.current": "正在保存全文记录",
+			"risk.capture.full": "保存后将开始保存全文记录。",
+			"risk.capture.risk": "本机记录可能包含私人对话、命令和模型回复。",
+			"risk.records.view": "查看记录设置",
+			"risk.disk.none": "记录不会自动删除，磁盘占用会继续增长。",
+			"risk.disk.afterSave": "保存后，记录将不再自动删除，磁盘占用会继续增长。",
+			"risk.locate": "检查「{field}」",
 			// 送审内容分组（requirements §6.4.3「选择发给审查模型的内容」原文；三态迁移状态行与
 			// 草稿态单类句为待验收撰稿，语义按 design §7.2 送审内容分组）。
 			"native.missing": "缺少 {component}，暂时不能读取本地文件来审查。请联系 DSH 管理员核对安装。",
@@ -987,7 +997,6 @@ window.__ModuleLoader__.load({
 			"field.ui.trace.diskMaxBytes": "记录总占用上限（字节）",
 			"help.ui.trace.diskMaxBytes": "插件优先清理最久没有写入的已结束会话。会话数上限仍单独生效。",
 			"hint.ui.trace.diskMaxBytes": "超过上限会清理已结束会话的记录。0 关闭这项清理。",
-			"hint.ui.trace.diskBothZero": "两个磁盘保留上限均为 0。记录不会自动删除，磁盘占用会继续增长。",
 		};
 		const en = {
 			"card.unset": "Not set",
@@ -1767,14 +1776,16 @@ window.__ModuleLoader__.load({
 			"native.unknown": "Local files can't be read for review right now. The cause is unclear; ask your DSH administrator to investigate.",
 			"native.impact": "Local file checks are unavailable. Review can continue if other evidence establishes the facts needed for this action. If necessary evidence is still missing, the action will not be approved automatically.",
 			// 四类风险双分支（design B 风险表）——英文档与中档案同键齐备。
-			"risk.takeover.current": "The current settings send eligible escalation requests to automatic review.",
 			"risk.takeover.migrationPending": "The upgrade settings have not been accepted, so DSH still handles approvals.",
 			"risk.takeover.configBlocked": "The plugin configuration is invalid. The plugin does not handle approvals; DSH does.",
-			"risk.takeover.expanded": "Saving will enable or widen command takeover.",
-			"risk.takeover.risk": "The wider the takeover scope, the more commands are auto-reviewed by the plugin.",
-			"risk.capture.current": "Full capture is currently on.",
-			"risk.capture.full": "After saving, review details will be captured in full.",
-			"risk.capture.risk": "Full capture writes complete prompts and model replies into local review records.",
+			"risk.takeover.expanded": "Saving will send more escalation requests to the plugin for review.",
+			"risk.capture.current": "Full-text recording is on",
+			"risk.capture.full": "Saving will turn on full-text recording.",
+			"risk.capture.risk": "Local records may contain private conversations, commands, and model replies.",
+			"risk.records.view": "View record settings",
+			"risk.disk.none": "Records are not deleted automatically. Disk use will keep growing.",
+			"risk.disk.afterSave": "After saving, records will no longer be deleted automatically. Disk use will keep growing.",
+			"risk.locate": "Check “{field}”",
 			"view.approvalEnded": "This approval has ended. Changing settings won’t change its outcome.",
 			"view.stillAnswerable": "You can still decide on this approval card.",
 			"datause.title": "What information is used for review",
@@ -1842,7 +1853,6 @@ window.__ModuleLoader__.load({
 			"field.ui.trace.diskMaxBytes": "Total record size limit (bytes)",
 			"help.ui.trace.diskMaxBytes": "The plugin removes the oldest inactive finished-session records first. The session count limit still applies separately.",
 			"hint.ui.trace.diskMaxBytes": "Above the limit, records of finished sessions are removed. Zero disables this limit.",
-			"hint.ui.trace.diskBothZero": "Both disk retention limits are zero. Records will not be deleted automatically, so disk use will keep growing.",
 		};
 
 		/** 字段按 FIELDS 的 section 标记（trigger/concurrency/context/evidence/advanced）分组排序；触发区「接管预设」、审查模型两行（默认模型、映射）、并发区模型并发映射表与取证区额外目录行表共五个专用控件；不渲染分区标题（requirements §6.1）。 */
@@ -2185,9 +2195,24 @@ window.__ModuleLoader__.load({
 			// 模型并发映射。目录列承载一目录一控件的子控件列（每个目录一个输入＋删除键，
 			// 行尾「添加目录」追加空白子控件，纵向堆叠占较宽的 2fr）。
 			// 字段级常驻醒目行（design §7.2）：跨轮持续授权开启的常驻风险提示、历史工具字段
-			// 的旧补取零值覆盖提示——条件出现即常驻，不藏进组详情；取色沿用行级错误别名。
+			// 的旧补取零值覆盖提示——条件出现即常驻，不藏进组详情。风险行按 requirements §6.1
+			// 用黄色警示图标、随主题调整的淡色背景和侧边强调线；`dsafm_f_warn` 仍供迁移/配置故障使用。
 			".dsafm_f_warn{margin:0;font-size:12px;line-height:1.6;font-weight:600;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}",
-			".dsafm_out_notice{margin:4px 0 0;font-size:12px;line-height:1.6;color:var(--dsw-alias-state-error-primary);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;overflow-wrap:anywhere}",
+			".dsafm_f_warn.dsafm_riskline{display:flex;align-items:flex-start;gap:6px;margin:4px 0 0;padding:6px 10px;border-left:3px solid var(--dsw-alias-state-warn-secondary);border-radius:6px;background:var(--dsw-alias-state-warn-tertiary);font-weight:400;line-height:1.6;color:#92400e}",
+			".dsafm_riskline svg{flex:none;margin-top:2px;color:#92400e}",
+			"body[data-ds-dark-theme] .dsafm_f_warn.dsafm_riskline,body[data-ds-dark-theme] .dsafm_riskline svg{color:var(--dsw-alias-state-warn-label)}",
+			".dsafm_riskparts{display:flex;flex-direction:column;gap:2px;min-width:0}",
+			".dsafm_out_notice{margin:4px 0 0;font-size:12px;line-height:1.6;color:var(--dsw-alias-state-error-primary);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:flex-start;overflow-wrap:anywhere}",
+			".dsafm_out_notice svg{flex:none;margin-top:2px}",
+			".dsafm_out_text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}",
+			".dsafm_out_risk{padding:6px 10px;border-left:3px solid var(--dsw-alias-state-warn-secondary);border-radius:6px;background:var(--dsw-alias-state-warn-tertiary);color:#92400e}",
+			".dsafm_out_risk svg{color:#92400e}",
+			"body[data-ds-dark-theme] .dsafm_out_risk,body[data-ds-dark-theme] .dsafm_out_risk svg{color:var(--dsw-alias-state-warn-label)}",
+			".dsafm_out_fault{padding:6px 10px;border-left:3px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary)}",
+			".dsafm_out_fault svg{color:var(--dsw-alias-label-secondary)}",
+			".dsafm_out_error svg{color:var(--dsw-alias-state-error-primary)}",
+			".dsafm_faultline{display:flex;align-items:flex-start;gap:6px;padding:6px 10px;border-left:3px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;overflow-wrap:anywhere}",
+			".dsafm_faultline svg{flex:none;margin-top:2px;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_locate{appearance:none;border:1px solid var(--dsw-alias-border-l4);border-radius:6px;padding:1px 8px;font-family:inherit;font-size:12px;line-height:1.5;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);cursor:pointer}",
 			// 冷却徽标（需求增补 H5，design §7.3）：输入区座位旁的告警胶囊，与模型控件同一挂点、
 			// 同一显隐依据。取色沿用分置醒目提示的两主题对比度方案（浅色深琥珀、深色 warn-label、背景 warn-tertiary）。
@@ -6806,7 +6831,7 @@ window.__ModuleLoader__.load({
 							&& typeof takeover.active === "boolean" && typeof takeover.blocked === "boolean"
 							? { active: takeover.active, blocked: takeover.blocked, reason: typeof takeover.reason === "string" ? takeover.reason : null }
 							: null);
-						setHostPlatform(typeof response.value?.platform === "string" ? response.value.platform : null);
+						setHostPlatform(typeof response.value?.platform === "string" && response.value.platform.length > 0 ? response.value.platform : null);
 					})
 					.catch(() => {
 						if (alive === true) {
@@ -7607,8 +7632,21 @@ window.__ModuleLoader__.load({
 							: null,
 					// 条件常驻醒目行（design §7.2）：风险句只在条件成立时出现；
 					// 与常驻说明同序（控件 → 常驻说明 → 醒目行）。
-					typeof warn === "string" && warn.length > 0
-						? jsxRuntime.jsx("p", { className: "dsafm_f_warn", children: warn })
+					Array.isArray(warn) && warn.length > 0
+						? jsxRuntime.jsxs("div", {
+							className: "dsafm_f_warn dsafm_riskline",
+							children: [
+								riskIcon(),
+								jsxRuntime.jsx("span", {
+									className: "dsafm_riskparts",
+									children: warn.flatMap((group, groupIndex) =>
+										group.parts.map((part, partIndex) =>
+											jsxRuntime.jsx("span", { className: "dsafm_riskpart", children: part }, `risk:${groupIndex}:${partIndex}`),
+										),
+									),
+								}),
+							],
+						})
 						: null,
 					after ?? null,
 					],
@@ -7656,13 +7694,6 @@ window.__ModuleLoader__.load({
 									}),
 								}),
 								field.unit === "ms" ? secondsLine(field) : null,
-								// 两个磁盘保留维度都为 0 时的合并提示（design §10.2）：单独字段的「关闭」
-								// 说明不足以表达「记录永不自动清理、磁盘会增长」的合并后果。
-								key === "ui.trace.diskMaxBytes"
-									&& getPath(value, ["ui", "trace", "diskKeepSessions"]) === 0
-									&& getPath(value, ["ui", "trace", "diskMaxBytes"]) === 0
-									? jsxRuntime.jsx("p", { className: "dsafm_f_hint dsafm_warn", children: t("hint.ui.trace.diskBothZero") })
-									: null,
 							],
 						}),
 				});
@@ -7961,11 +7992,11 @@ window.__ModuleLoader__.load({
 			 * 字段级常驻醒目行（design §7.2）：字段旁常驻风险句与组详情分开渲染，不藏进帮助。
 			 * 生效值口径＝暂存草稿优先、空草稿回落快照生效值。
 			 * @param {object} field - 字段定义。
-			 * @returns {string} 提示文案（无条件时空串）。
+			 * @returns {Array<{parts: string[], button: string}>} 风险组（无条件时为空）。
 			 */
 			const warnLineOf = (field) => {
 				const risks = riskLinesByField.get(field.path.join("."));
-				return risks === undefined ? "" : joinRiskLines(risks);
+				return risks === undefined ? [] : risks;
 			};
 			/**
 			 * 盘符类型查询持续不可用的提示按实际生效的开关判断：共享盘读取开启时盘符表不参与调查，不提示；
@@ -8019,7 +8050,7 @@ window.__ModuleLoader__.load({
 				return jsxRuntime.jsx("div", {
 					className: "dsafm_native_notice dsafm_share_notice",
 					role: "status",
-					children: jsxRuntime.jsxs("div", { className: "dsafm_warnline", children: [warningIcon(), jsxRuntime.jsx("span", { children: text })] }),
+					children: jsxRuntime.jsxs("div", { className: "dsafm_faultline", children: [faultIcon(), jsxRuntime.jsx("span", { children: text })] }),
 				});
 			};
 			/**
@@ -8736,16 +8767,16 @@ window.__ModuleLoader__.load({
 			};
 			const validDraft = planNow.invalid !== true;
 			const riskLinesByField = new Map();
-			const addRisk = (fieldId, ...keys) => {
-				const text = joinRiskLines(keys.map((key) => t(key)));
-				if (text.length === 0) return;
+			const addRisk = (fieldId, keys, button = "field") => {
+				const parts = keys.map((key) => t(key)).filter((part) => part.length > 0);
+				if (parts.length === 0) return;
 				const list = riskLinesByField.get(fieldId) ?? [];
-				list.push(text);
+				list.push({ parts, button });
 				riskLinesByField.set(fieldId, list);
 			};
 			{
 				// 接管扩大：开启接管、增列预设、未知预设改为审查或权限上限扩大；
-				// 当前接管开启另提当前句（不把接管范围写成额外授权）。
+				// 当前正常开启由基本设置摘要用中性状态标签展示，不再作为风险提示。
 				const rank = { "workspace-write": 1, "danger-full-access": 2 };
 				const modeEff = getPath(value, ["mode"]);
 				const presetsEffRaw = getPath(value, ["trigger", "presets"]);
@@ -8758,25 +8789,47 @@ window.__ModuleLoader__.load({
 				const escDraft = validDraft ? draftEffective(["allowEscalationTo"]) : escEff;
 				const unknownDraft = validDraft ? draftEffective(["trigger", "unknown"]) : unknownEff;
 				const migrationPendingNow = migrationState?.pending === true;
-				const healthNow = migrationState?.configHealth?.takeover;
-				// 只有实际接管时才说「当前开启」；迁移待接受或生效配置无效时按实际状态说明。
-				const currentOn = modeEff === "rules" && !migrationPendingNow && healthNow !== "blocked";
+				const healthNow = configState?.blocked === true ? "blocked" : migrationState?.configHealth?.takeover;
+				if (modeEff === "rules" && migrationPendingNow) addRisk("mode", ["risk.takeover.migrationPending"], "scope");
+				else if (modeEff === "rules" && healthNow === "blocked") addRisk("mode", ["risk.takeover.configBlocked"], "scope");
 				const expanded =
 					(modeEff !== "rules" && modeDraft === "rules") ||
 					presetList.some((name) => !presetsEff.includes(name)) ||
 					(unknownEff === "skip" && unknownDraft === "review") ||
 					(rank[escDraft] ?? 0) > (rank[escEff] ?? 0);
-				if (currentOn) addRisk("mode", "risk.takeover.current");
-				else if (modeEff === "rules" && migrationPendingNow) addRisk("mode", "risk.takeover.migrationPending");
-				else if (modeEff === "rules" && healthNow === "blocked") addRisk("mode", "risk.takeover.configBlocked");
-				if (expanded) addRisk("mode", "risk.takeover.expanded", ...(currentOn ? [] : ["risk.takeover.risk"]));
+				if (expanded) addRisk("mode", ["risk.takeover.expanded"], "scope");
 			}
 			{
 				// 全文采集：当前 full（拟关不撤）；有效草稿由非 full 变 full 才提「保存后采集全文」。
 				const captureEff = getPath(value, ["ui", "trace", "capture"]);
 				const captureDraft = validDraft ? draftEffective(["ui", "trace", "capture"]) : captureEff;
-				if (captureEff === "full") addRisk("ui.trace.capture", "risk.capture.current", "risk.capture.risk");
-				if (captureEff !== "full" && captureDraft === "full") addRisk("ui.trace.capture", "risk.capture.full", "risk.capture.risk");
+				if (captureEff === "full") addRisk("ui.trace.capture", ["risk.capture.current", "risk.capture.risk"], "records");
+				if (captureEff !== "full" && captureDraft === "full") addRisk("ui.trace.capture", ["risk.capture.full", "risk.capture.risk"], "records");
+			}
+			{
+				// 磁盘保留：两项生效上限都为 0 时提示当前不自动清理；当前并非 0/0、但有效草稿保存后为 0/0 时提示保存后后果。
+				// 数量键的生效值与草稿分开取；空草稿按继承的默认层计算，非法草稿不预告保存后结果。
+				const draftNumber = (path) => {
+					const entry = staged[path.join(".")];
+					if (entry === undefined) return getPath(value, path);
+					if (entry.clear === true) return getPath(base, path);
+					if (typeof entry.text === "string") {
+						const trimmed = entry.text.trim();
+						if (trimmed.length === 0) return getPath(base, path);
+						const number = Number(trimmed);
+						return Number.isSafeInteger(number) && number >= 0 ? number : getPath(value, path);
+					}
+					return getPath(base, path);
+				};
+				const keepEff = getPath(value, ["ui", "trace", "diskKeepSessions"]);
+				const bytesEff = getPath(value, ["ui", "trace", "diskMaxBytes"]);
+				const keepDraft = validDraft ? draftNumber(["ui", "trace", "diskKeepSessions"]) : keepEff;
+				const bytesDraft = validDraft ? draftNumber(["ui", "trace", "diskMaxBytes"]) : bytesEff;
+				if (keepEff === 0 && bytesEff === 0) {
+					addRisk("ui.trace.diskMaxBytes", ["risk.disk.none"]);
+				} else if (validDraft && keepDraft === 0 && bytesDraft === 0) {
+					addRisk("ui.trace.diskMaxBytes", ["risk.disk.afterSave"]);
+				}
 			}
 			// 组外提示与定位（design B）：闭组时按字段顺序列出阻止保存的错误、需处理的故障与必要
 			// 风险；展开后由字段/行旁提示承接，不重复显示。定位按钮以已有字段标签命名，显式点击才
@@ -8860,11 +8913,11 @@ window.__ModuleLoader__.load({
 				});
 			}
 			const riskNotices = [
-				...[...riskLinesByField.entries()].flatMap(([fieldId, lines]) =>
-					lines.map((text) => ({ severity: "risk", fieldId, node: text })),
+				...[...riskLinesByField.entries()].flatMap(([fieldId, groups]) =>
+					groups.map((group) => ({ severity: "risk", fieldId, node: group.parts, button: group.button })),
 				),
 				...(hostPlatform !== null && hostPlatform !== "win32"
-					? [{ severity: "risk", fieldId: "reviewer.allowShareReads", node: t("shareReads.platformLimit") }]
+					? [{ severity: "risk", fieldId: "reviewer.allowShareReads", node: [t("shareReads.platformLimit")] }]
 					: []),
 			];
 			const formOrderIndex = new Map(FORM_FIELD_ORDER.map((fieldId, index) => [fieldId, index]));
@@ -8906,6 +8959,12 @@ window.__ModuleLoader__.load({
 					const fieldId = item.special !== undefined ? SPECIAL_FIELD_PATHS[item.special] : item.path.join(".");
 					const labelKey = FIELD_LABEL_KEY_OF.get(fieldId);
 					if (labelKey === undefined) continue;
+					// 非 Windows 上共享盘开关不限制主动读取（requirements 第 441—442 行）：组详情不写“关闭后不再查询”，
+					// 改为同处可见的平台限制原文，避免与平台事实矛盾；平台未知时保持旧服务端的原有说明。
+					if (fieldId === "reviewer.allowShareReads" && hostPlatform !== null && hostPlatform !== "win32") {
+						entries.push([t(labelKey), t("shareReads.platformLimit")]);
+						continue;
+					}
 					const helpKey = fieldId === "reviewer.temperature" ? "todo.temperature.help" : `help.${fieldId}`;
 					entries.push([t(labelKey), t(helpKey)]);
 				}
@@ -8989,6 +9048,14 @@ window.__ModuleLoader__.load({
 			const outsideNotices = closedNotices.map((notice, index) => {
 				const labelKey = FIELD_LABEL_KEY_OF.get(notice.fieldId);
 				const locate = labelKey === undefined ? undefined : locateOf(notice.fieldId);
+				const locateLabel = labelKey === undefined
+					? null
+					: notice.button === "records"
+						? t("risk.records.view")
+						: notice.button === "scope"
+							? t("summary.takeover.scope")
+							: fillLiteral(t("risk.locate"), "{field}", t(labelKey));
+				const parts = Array.isArray(notice.node) ? notice.node : [notice.node];
 				// key 带字段 id：同一字段的多条提示按字段内序号稳定；别的字段的提示增减不会让这一条的
 				// DOM 被顶替重建（纯序号时前一条消失会让后一条的定位按钮被删、焦点掉 body）。
 				const sameFieldIndex = closedNotices.slice(0, index).filter((other) => other.fieldId === notice.fieldId).length;
@@ -8996,8 +9063,14 @@ window.__ModuleLoader__.load({
 					key: `notice:${notice.fieldId}:${notice.severity}:${sameFieldIndex}`,
 					className: `dsafm_out_notice dsafm_out_${notice.severity}`,
 					children: [
-						notice.node,
-						locate === undefined ? null : jsxRuntime.jsx("button", { type: "button", className: "dsafm_locate", onClick: locate, children: t(labelKey) }),
+						notice.severity === "risk" ? riskIcon() : notice.severity === "fault" ? faultIcon() : errorIcon(),
+						jsxRuntime.jsx("span", {
+							className: "dsafm_out_text",
+							children: parts.map((part, partIndex) => jsxRuntime.jsx("span", { className: "dsafm_riskpart", children: part }, `part:${partIndex}`)),
+						}),
+						locate === undefined || locateLabel === null
+							? null
+							: jsxRuntime.jsx("button", { type: "button", className: "dsafm_locate", onClick: locate, children: locateLabel }),
 					],
 				});
 			});
