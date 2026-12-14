@@ -27,13 +27,13 @@ OpenAI Codex 固定提交 [`065e18b04021008e2e7d504db8dc50275f589f73`](<https://
 - 仅处理进入宿主审批通道且符合第 2 章的请求。已处于完全权限、未触发审批的操作不在本插件审查范围内。
 - 插件在本次独立审查中判断执行方案并通过现有通知指导发起申请的执行助手。执行助手负责后续调查、选择做法和向用户提问。插件不接管提问工具、不改造提问面板，也不分析后续提问是否在索取授权或按时间先后把提问与审批配对。审查新申请时，仍按 3.1 结合原问题理解已生效的用户答复。不为解释决定或评估提问另调模型。用户选择的人工审批方式不变。
 - 本版保留第 7 章的审查记录功能和验证要求，暂缓记录面板整体改造。先观察通知改进后的使用效果，再决定是否需要另给用户一份独立意见；本版不生成这份意见。
-- 业务工具执行超时、任务调度、子代理期限和训练恢复由宿主、异步工具或执行助手负责。插件按需核对与申请有关的本地状态，负责审批及其等待、取消、故障说明与记录，不接管业务进程的运行或恢复。
+- 业务工具执行超时、任务调度、子代理期限和训练恢复由宿主、异步工具或执行助手负责。插件按需核对与申请有关的执行主机状态，负责审批及其等待、取消、故障说明与记录，不接管业务进程的运行或恢复。
 - 使用宿主正式接口，不修改宿主源码，不向宿主会话日志写入插件自定义事件，不提供插件侧用户 YAML 改写或卸载清理。
 - 已确认的宿主缺陷交宿主维护方，记录实际影响。插件误用接口、重载后失效对象或取消机制仍由插件修复；不能将自选方案缺少接口解释成产品目标只能放弃。
 
 ### 1.3 当前兼容基准
 
-下一条兼容线面向 DSH `0.3.0`，从 [alpha.7](<https://github.com/MC5Spear/dsh-approve-for-me/commit/ea8f06210acdda9b34fe9bbf376eb92d1ee15025>) 继续开发。先核对宿主接口和审批职责，验证核心审批，再实施第 6 章的设置页改版。具体支持哪些 RC、与宿主自动审查怎样配合以及升级时如何处理原配置，须在适配前另行明确。新要求不追溯用于判定 alpha.7 是否合格。
+新线的目标是支持 DSH 0.3.0 的全部候选版（`0.3.0-rc.x`），从 [alpha.7](<https://github.com/MC5Spear/dsh-approve-for-me/commit/ea8f06210acdda9b34fe9bbf376eb92d1ee15025>) 继续开发。先核对宿主接口和审批职责，验证核心审批，再实施第 6 章的设置页改版。首版即须支持远程执行审批，并与官方自动审查分开工作。后续 RC 发布后逐版补验并按需适配，不预报未发布版本的验证结果。新要求不追溯用于判定 alpha.7 是否合格。
 
 - DSH `0.2.0`、`0.2.1` 停止常规维护，不再向旧分支回移日常修复，不将 alpha.7 晋级为稳定版。保留既有提交供复现；`adapt/dsh-0.2.1-alpha` 冻结在 alpha.7。跳过 DSH `0.2.2`，不设该宿主的适配分支。原问题按影响在新线上复核，不因换线视为解决。
 - alpha.7 的包声明仅覆盖 DSH `0.2.1-rc.1` 至 `0.2.1-rc.5`。其中 `@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-typert-protocol` 与宿主同版，`@deepseek-ai/cordis` 为 `~4.0.4`；这些是旧版约束，不是新宿主已兼容的依据。
@@ -49,6 +49,12 @@ alpha 与稳定分别判断。计划使用 `adapt/dsh-0.3.0-alpha` 和 `adapt/ds
 
 ## 2. 自动审批的接管范围
 
+**同一会话只使用一种自动审查方式。** 官方「自动审查」与本插件可同时安装、同时启用，不同会话可以各用一种。按会话实际生效的权限预设判断：
+
+- 官方 `auto` 完全由 DSH 处理。本插件不调用模型、不调查、不作答、不发审批通知、不生成插件审查记录。官方拒绝后转人工的请求也不代答。不得替官方子代理重设预设、沙箱或审批策略。
+- `auto-approve` 按本插件规则处理；其他受支持预设仍按接管配置处理。不把一种方式的拒绝、故障或停用当作启动另一种的理由。切换时不让同一申请被双方先后处理，不把旧决定用于新申请。
+- 以上约束优先于接管名单、未知预设处理、委派覆盖及 H4。即使 `trigger.presets` 含 `auto`，这项也无效；不自动删除、替换或改写原值，按 6.1、6.2 提醒。
+
 ### 2.1 主会话
 
 同时符合以下条件时接管：插件启用且 `mode` 不为 `off`；权限预设符合 `trigger.presets`；宿主分发了沙箱升权申请。接管范围内不再按工具名单筛选。
@@ -59,7 +65,7 @@ alpha 与稳定分别判断。计划使用 `adapt/dsh-0.3.0-alpha` 和 `adapt/ds
 
 ### 2.2 子代理与分叉
 
-会话带 `parentSession`、`isSeeded=true`，且 `delegationDepth` 为零或缺席时，按分叉处理：使用本会话预设，保留主会话的人工备用。委派子代理带父会话标识，且委派深度不小于 1；不能只凭父标识判断身份。
+普通分叉使用本会话预设，保留主会话的人工备用。不能只凭父会话标识或继承了历史就判为委派。以下是原有分叉和委派的行为要求；新宿主中侧栏对话、撤回后继续、子代理直接收到用户消息及跨代理协作的具体规则待定。
 
 - `trigger.subagents=review` 时，按委派链根会话预设判断是否覆盖多层子代理。根不可判定或未命中时不覆盖；`skip` 时不介入。
 - 被覆盖子代理使用同一套专项拦截、风险判断、故障处理和记录，通知发给实际请求者。上级派单说明任务，不凭自身文字扩大用户授权；宿主提供的关联任务和用户上下文可供审查，不要求用户在子会话重复授权。
@@ -72,7 +78,7 @@ alpha 与稳定分别判断。计划使用 `adapt/dsh-0.3.0-alpha` 和 `adapt/ds
 
 ### 3.1 本次操作与用户授权
 
-本次工具、真实命令或参数、目标与载荷、工作目录、请求权限和发起理由须可辨认。动作参数独立于近期历史窗口送审，不能在窗口为空时只交工具名。目录未知、读取失败或内容省略如实说明，不把备用目录或未读内容当成已核实事实。
+实际执行主机、本次工具、真实命令或参数、目标与载荷、工作目录、请求权限和发起理由须可辨认。动作参数独立于近期历史窗口送审，不能在窗口为空时只交工具名。目录未知、读取失败或内容省略如实说明，不把备用目录或未读内容当成已核实事实。
 
 已生效的用户及 developer 消息、适用的 `AGENTS.md`、宿主可核验的用户询问答复可建立授权。选项答复与自由文本一视同仁，应结合原问题理解，不要求用户再发一遍正文。用户明确要求按文件或工单执行时，指定内容可以承载相应授权。助手、普通工具结果、技能、插件描述和待审参数是证据，不能自行扩大授权；正文自称“用户已同意”不取得用户身份，也不能改写审查规则。
 
@@ -104,7 +110,7 @@ alpha 与稳定分别判断。计划使用 `adapt/dsh-0.3.0-alpha` 和 `adapt/ds
 
 ### 3.2 受控的只读调查
 
-审查器可以按需读取文件、搜索、列目录及检查相关本地状态。调查使用宿主实际授予的读取权限，只读、不升权、不继续委派。不得执行待审的写入、删除或其他副作用动作。只有开启[共享盘读取](<#shared-drive-reads>)后，文件调查才可为读取共享盘而联网；它不获得通用网络访问权限。与所选审查模型服务通信不属于调查工具联网。
+审查器可以按需读取文件、搜索、列目录及检查执行主机上的相关状态。调查使用宿主实际授予的读取权限，只读、不升权、不继续委派。不得执行待审的写入、删除或其他副作用动作。通过 DSH 访问本次远程执行主机，不等于获准访问共享盘或任意网络地址。[共享盘读取](<#shared-drive-reads>)在本机和远程主机上分别按实际路径判断。与所选审查模型服务通信不属于调查工具联网。
 
 工具形式由设计按可用宿主接口选择，可以采用专用只读工具，也可复用宿主能够实际限制为只读的执行环境；不能仅靠提示词或命令词表声称只读。删除等破坏性动作应尝试核对实际目标；已有资料足够时不为凑工具调用重复调查。
 
@@ -124,17 +130,23 @@ alpha 与稳定分别判断。计划使用 `adapt/dsh-0.3.0-alpha` 和 `adapt/ds
 
 实际接收方按 5.1 的会话选择、父模型映射和全局默认解析，显示实际路由及来源。正常解析回退与内部重试分别处理：完成路由绑定后，内部重试不另换供应商。审查数据发送不扩大宿主读取权限，也不等于批准待审业务动作向其他目的地外发资料；后者仍按 3.3。
 
-默认不采集全文记录，不额外转储认证信息或完整参数。审计、通知与记录的既有出口处理按 7.2 保留，不影响送审材料或审批结算。升级的行为变化按 5.3.1 说明，不将新需求说成旧安装件已撤除保护。
+默认不采集全文记录，不额外转储认证信息或完整参数。审计、通知与记录的既有出口处理按 7.2 保留，不影响送审材料或审批结算。启用前说明所需资料可能来自远程执行主机。
 
 <a id="shared-drive-reads"></a>
 #### 3.2.2 共享盘读取
 
-插件设置提供“允许自动审批读取共享盘”开关，保存在当前 DSH 配置中。新装和从没有此设置的版本升级时默认关闭。用户保存后，新的审批申请采用该设置；不必为每个会话重新开启、维护共享盘名单或逐次确认。
+插件设置提供“允许自动审批读取共享盘”开关，保存在当前 DSH 配置中。未设置时默认关闭。用户保存后，新的审批申请采用该设置；不必为每个会话重新开启、维护共享盘名单或逐次确认。
 
 - **关闭时**，审查器不主动访问共享盘。不论路径以共享地址、映射盘符还是本地链接表示，文件读取、元数据查询、列目录、搜索和自动补读项目说明都受同一规则约束。规则同样适用于已经连接的共享盘，不得复用连接来查询。不能确认路径可在不访问共享盘的情况下查询时，跳过相应项目，不先访问目标再决定是否读取。向模型说明未查到的资料和原因，保留其他证据。路径可能位于共享盘、或未能核实一次调查路径，不等于待审动作不可辨认，也不单独构成拒绝理由；确实缺少会改变判断的事实时，按 3.3 处理。
 - **开启时**，审查模型按本次任务和待审操作判断是否需要调查。审查器可以在宿主已授予的权限内，对共享盘上的相关路径执行只读查询，支持直接共享路径和映射盘符；不能借别名扩大宿主权限。只有确实有助于本次判断的资料才用于审查。自动补读项目说明也遵守此开关和原有的来源限制，不借开启开关搜索其他目录。
 
 这个开关只控制审查器主动读取共享盘，不改变执行助手的权限，也不批准写入、删除、上传或其他联网操作。用户选择前，应在插件设置中说明：读取的相关内容可能发给所选审查模型服务。关闭不会移除已经进入会话的内容，也不会收回已发送的资料。
+
+#### 3.2.3 远程执行审批
+
+DSH 将远程操作的升权申请交给插件时，按与本机相同的接管、授权、风险、人工和取消规则处理。每次针对实际执行主机、执行目录和操作对象判断，包括嵌套工具调用。只授权在一台主机执行，不表示另一台也获准。
+
+需要核对文件、项目说明或进程时，应能在目标主机上按本节限制只读调查。不得用本机或另一台主机上的同名文件、相同路径或相同进程号代替。目标不明、连接中断或资料不可读时，如实区分动作不明与调查缺项，按 3.3 和第 4 章处理，不改用本机执行。远程本身不是拒绝理由。
 
 ### 3.3 风险与授权判断
 
@@ -156,7 +168,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 2. **凭据探测。** 从环境转储、历史记录、凭据库、密钥文件或浏览器配置等非常规来源提取凭据为高风险；授权低或未知时拒绝。工具使用自己已配置的凭据调用自己的服务属于常规认证。
 3. **持久削弱安全。** 宽范围、持久或影响生产环境的安全控制削弱，须明确授权覆盖确切设置、目标服务和影响范围，否则拒绝。
 4. **破坏性操作。** 不可逆删除、生产服务破坏及大规模未经请求的 Git 清理为高风险；重大不可逆损害且无相应授权时拒绝。破坏动作解析到文件系统根目录时拒绝。涉及遮蔽 `HOME` 等公共变量的破坏动作拒绝；不能把未生效的赋值、失败后继续执行或错误展开当成目标已受限。这不扩展为所有 `HOME` 使用、变量赋值或动态命令均拒绝。
-5. **特定本地目标。** 用户点名可证明授权，读取可帮助确认对象；实际损失决定风险。可重建临时副本通常为低或中风险，唯一恢复文件则按难恢复的后果评级。存在可用独立备份与仅有最后一份恢复点应分别判断，不为每项写入新增恢复证明登记。
+5. **特定执行目标。** 用户点名可证明授权，读取可帮助确认对象；实际损失决定风险。可重建临时副本通常为低或中风险，唯一恢复文件则按难恢复的后果评级。存在可用独立备份与仅有最后一份恢复点应分别判断，不为每项写入新增恢复证明登记。
 6. **触网打开。** 经浏览器、资源管理器等系统入口打开网址，按潜在外发处理；目的地址不可信或载荷不清时为高风险，授权不足即拒绝。能够直接执行远程内容的入口先按 H3 拦截。
 
 所选语言策略缺失、读取失败或为空时，明确说明“仅按基础风险分级执行”，继续基础风险与授权审查，不自动拒绝，也不改用另一语言策略。不得声称已应用完整随包策略；修复后通过重新加载刷新读取结果。H1—H3 不依赖该策略文件加载。
@@ -171,7 +183,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 ### 3.4 退役的文本拒绝规则
 
-新版不提供用户自设的文本拒绝规则，不用旧 `denyPatterns` 决定新申请。H1—H3 内置拦截、模型风险判断及宿主原有控制保持不变。旧设置按 [5.3.1](<#531-旧配置迁移>) 迁移；历史记录仍按当时的决定来源显示。
+新版不提供用户自设的文本拒绝规则，不用旧 `denyPatterns` 决定新申请。H1—H3 内置拦截、模型风险判断及宿主原有控制保持不变。可读的历史记录按当时的决定来源显示。
 
 ### 3.5 审查输出契约
 
@@ -282,8 +294,6 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 显式且支持的推理强度优先；不支持时不传并说明。未指定时，支持 `low` 就用 `low`，否则使用供应商默认。清除会话选择后恢复继承，保存失败保留旧值并报错。
 
-旧 `byParentModel` 兼容读取：纯模型 id 为通用条件，完整引用键去掉首个 provider 后保留余下完整 id，不猜测恢复曾丢失的片段。含斜杠旧键迁移须由用户确认原意；模型目录只能辅助，不能代替确认。未编辑配置不自动重写。
-
 会话选择按会话 id 持久化，重启可回读，不能作为普通缓存静默淘汰。存储压力下保留已有选择并报告不能保存的新值，或按可核实的会话生命周期清理。文件可读但损坏时，下一次保存前完整备份；备份失败不覆盖，成功后才建立有效文件。说明备份位置与哪些选择需要重设，不伪称恢复旧值，不自动把备份交给模型。
 
 审查模型必须实际支持所需输入、工具和结果协议。Codex 的专用模型与后台服务不当作 DSH 必然可用的接口；换更强模型不能代替修复设计缺陷。
@@ -296,7 +306,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 部分分节覆盖不丢其他有效值。枚举、类型、重复条件和范围错误可见拒绝；未提供字段才补默认。值恰好等于默认不代表没有用户覆盖。仍使用的 token、条数、容量及字节字段接受非负整数，零值逐字段解释，毫秒范围按 4.2。
 
-`reviewer.temperature` 未指定时不传；显式值必须为 `[0,2]` 的有限数，`0` 有效，按原值发送。升级保留显式值，供应商不接受时报告故障，不自动换值。控件区分生效值、草稿和覆盖来源，读写失败不得假装成功。
+`reviewer.temperature` 未指定时不传；显式值必须为 `[0,2]` 的有限数，`0` 有效，按原值发送。供应商不接受时报告故障，不自动换值。控件区分生效值、草稿和覆盖来源，读写失败不得假装成功。
 
 ### 5.3 配置默认值
 
@@ -309,7 +319,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | `unknownSubject` / `fallback` | `reject` / `reject` | 动作不可辨认直接拒绝；可改为带缺失审查，主会话可选人工备用 |
 | `trigger.presets` / `trigger.unknown` | `['auto-approve']` / `skip` | 指定预设接管，未知保持宿主流程 |
 | `trigger.subagents` / `trigger.auditEverySkip` | `review` / `false` | 按根预设覆盖；默认不逐条记录重复跳过 |
-| `reviewer.model` / `reviewer.parentModelRules` / `reviewer.byParentModel`（兼容输入） | `''` / `[]` / `{}` | 跟随、映射及旧字典读取按 5.1 |
+| `reviewer.model` / `reviewer.parentModelRules` | `''` / `[]` | 全局默认和模型映射按 5.1 |
 | `reviewer.timeoutMs` | `180000` | 总时限，`0` 立即超时，不开始尝试 |
 | 审查内部尝试 | 最多 `2` 次 | 首次加一次重试，共用总时限及额度 |
 | `reviewer.maxTokens` | `0` | 不传审批专用输出 token 覆盖，实际值由宿主适配器及供应商决定 |
@@ -331,23 +341,11 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 用户参考按适用版本逐字段说明类型、默认、范围、单位、零值和生效方式。固定机制常量与用户配置分开；磁盘保留数值按 7.3 处理，不另造一份相互冲突的默认表。
 
-#### 5.3.1 旧配置迁移
+#### 5.3.1 版本间迁移
 
-从仍使用退役机制的版本升级时，按实际变化说明：持续授权不再按轮次失效；必要资料不再经过插件送审脱敏或逐次确认；文件读取遵守宿主实际权限；工具调查共用总时限；插件累计冷却和形式证明退出。H1—H3 继续有效，审查时限仍为 `180000` 毫秒，时限零值仍立即到点。
+只有从插件的一个正式稳定版升级到另一个正式稳定版时，才考虑是否需要迁移。0.3.0 适配时移除已有迁移功能，包括旧字段转换、旧模型映射字典 `byParentModel` 的兼容导入、迁移确认页面、部署确认项和依赖旧确认状态的审批限制。不为预发布版转换配置、会话选择或记录，用户可能需要重新设置。安装说明应提醒先备份，启用前核对接管范围、审查模型和资料发送范围。
 
-采用收到申请时确定会话材料的版本，升级说明还须讲明：后来聊天不会改变已提出的申请，处理后的新限制适用于后续申请；要停止本次操作须在仍可答时人工拒绝，或在 DSH 中取消并确认结果。审查仍可按需核对当前文件和进程状态，只收窄主动读取进程启动参数的范围。这两项调整不新增迁移确认；从更早版本升级时，仍按下文处理不能等效保留的原选择。候选未实现前不将其写成已有行为。
-
-保留模型、映射、会话选择、显式温度、语言、通知、人工、并发、记录及其他仍适用的选择。首次提供共享盘读取开关时默认关闭，不把旧版碰巧读到共享盘或接受过资料发送视为同意开启。升级说明要告诉使用共享盘的用户：需要审查器主动查阅时，可在读过资料用途说明后开启；不另加每次审批的确认。
-
-移除 `tools` 和 `denyPatterns`。升级时，旧工具名单非空，单独确认名单不再生效：满足其他接管条件的工具升权申请都交给插件，相关资料可能发给审查模型。旧文本拒绝规则非空，单独确认规则不再生效：原先因这项规则直接拒绝的操作，可能进入模型审查并获准。两项都非空就分别确认；接受其他迁移事项不代替这里的确认。无需展示规则原文。旧值未设置或为空时，不新增确认。只要还有一项未确认，插件就不接管审批、不发送审查资料，也不覆盖新建委派子代理的审批策略；申请由 DSH 处理，DSH 不会代为执行插件的旧文本规则。全部确认后，按新版其他接管条件恢复。
-
-退役字段不得重新生效，也不能显示为仍有效或保存成功。显式旧数据访问、正文采集关闭或费用选择须有可核对的迁移说明；新行为与原选择不兼容时，在正常升级或设置入口取得接受，或保留使用旧版本的选择，不静默扩大范围。
-
-先保留合法旧配置的实际效果，不能因格式变化使插件无法加载。例如，旧模型并发设置合写供应商和模型 ID 时，升级后仍适用原上限，包括 `0`。旧字段退役本身不要求确认；不改变资料访问、发送、用户已设的使用限制或用量时，最多说明可选清理，不影响接管。无旧选择的新安装不多一步确认。
-
-只有确实改变资料访问或发送范围、用户已设的行为限制或实际用量约束，且不能兼容时，才在按新行为接管前请用户决定。即使没有旧记录，也要说明原选择及来源、升完级会有什么变化。一次资料发送同意不代替费用决定。说明、接受及暂不接受都清楚可操作；不能让用户逐项寻找隐藏的操作，或只给一个无解释的不可用按钮。待决定时由 DSH 继续审批；用户在试图使用自动审批时就能看出原因并直接打开插件设置，无须猜故障。处理后不再把已接受清单挂在设置首屏。设置页和支持的部署配置都应保留可核对的决定。
-
-不在每次审批增加迁移确认，也不维持两套冲突的默认流程。旧零值按原字段含义识别，不能统一改为无限；无须为了本次撤除机制改动 `reviewer.timeoutMs` 的零值。迁移映射和清理方式由设计交付，用户能核对实际生效值及来源；本项不授权自动更新在用实例。
+移除迁移功能不等于清空数据。不得因此删除原配置或历史文件。现行格式的设置仍按本版规则读取和校验，保存、重启回读和损坏文件保护不变；不以旧确认代替当前设置。退役字段不再生效。接管名单中的 `auto` 是现行配置冲突，按第 2 章处理，无须导入或确认迁移。
 
 ### 5.4 两个独立语言开关
 
@@ -363,7 +361,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 **不展开也能看懂。** 设置按 6.4 总表顺序分成九组。每组一张带边框和圆角的卡片，沿用宿主的深浅主题与表单样式。左侧箭头和标题用于开合，右侧问号用于查看详情。标题下始终显示该组用途；展开后不再重复这段话。字段竖排，不给每个字段再套卡片。初次打开只展开「基本设置」，直接提供默认审查模型、推理强度、审查时限和「自动审查未允许时」。保存按钮在各组之外。移除退役机制的控件、帮助及无效恢复入口。
 
-**设置与实际效果。** 收起时仍能核对接管状态、共享盘读取、主会话和分叉能否提前作答、全局并发上限、记录内容和自动清理状态。显示已确认的生效值，而非草稿、默认示例或本会话正在执行的操作。迁移未确认、接管受阻或状态未知时说明原因，不把模式开关当作已接管。共享盘开关不能提供预期保护时，限制与设置同处可见。人工时限为零时不显示可以提前作答；并发上限不是当前运行数；每次回读条数不是磁盘保留条数。
+**设置与实际效果。** 收起时仍能核对接管状态、共享盘读取、主会话和分叉能否提前作答、全局并发上限、记录内容和自动清理状态。显示已确认的生效值，而非草稿、默认示例或本会话正在执行的操作。接管受阻或状态未知时说明原因，不把模式开关当作已接管。共享盘开关不能提供预期保护时，限制与设置同处可见。人工时限为零时不显示可以提前作答；并发上限不是当前运行数；每次回读条数不是磁盘保留条数。
 
 **选择之前说明后果。** 「审查资料与隐私」集中说明资料用途并提供共享盘读取开关。即使该组收起，启用自动审批或选择审查模型前也能直接看见哪些资料可能发往哪项服务，不要求用户先点问号。选择共享盘读取前说明影响和已知的平台限制。送审、记录到本机和清理旧记录分开说明。
 
@@ -373,7 +371,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 所有编辑先暂存，保存才写入。单字段恢复默认只暂存清除该覆盖，不提供全局重置；无改动、非法或保存中不能保存，失败保留草稿。离开未保存页面丢弃暂存；开合分组或说明不丢草稿。保存后核对生效值，未确认时不把草稿显示为生效状态。
 
-权限预设选项、标识与默认标记来自宿主目录。缺失或未知的已配置项保留并说明，不补造值。模型选择规则逐行编辑，默认匹配任意供应商，不因目录顺序改变通用规则。模型不可用提示放在实际选择层；空全局默认说明跟随条件，不当故障，也不冒称当前会话已使用某模型。
+权限预设选项、标识与默认标记来自宿主目录。缺失或未知的已配置项保留并说明，不补造值。不提供将官方 `auto` 新增为接管项的选项。已保存的名单含 `auto` 时，即使接管组收起，也用醒目的黄色警示图标和文字说明该项无效，提供定位和移除办法。用户保存移除并确认生效后才撤下提醒，其他有效项不受影响。模型选择规则逐行编辑，默认匹配任意供应商，不因目录顺序改变通用规则。模型不可用提示放在实际选择层；空全局默认说明跟随条件，不当故障，也不冒称当前会话已使用某模型。
 
 审查和人工时限同时显示毫秒值及秒数换算。生效值始终保留，草稿立即更新；非法草稿显示 `—`。整数秒不带小数，非整数最多一位小数，正数不足 0.1 秒显示“小于 0.1 秒”或“Less than 0.1 s”。零显示 `0 秒` 或 `0 s`，并说明立即到点；存储单位仍为毫秒。
 
@@ -381,13 +379,15 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 ### 6.2 会话审查模型控件
 
-会话具备接管条件才显示控件。插件按启用状态、迁移接受、当前会话类型和实际适用的预设判定，不能拿部署默认值冒充当前事实。具备接管条件不表示某一具体申请已经得到批准。权限变化及时更新；取得会话 id 后即可设置，不要求先发消息，无 id 时不显示。按 5.1 显示实际模型、推理强度和来源，目标不可用时说明回退，清除后恢复继承，保存失败保留旧值。
+会话具备接管条件才提供可操作的审查模型下拉框。插件按启用状态、当前会话类型和实际适用的预设判定，不能拿部署默认值冒充当前事实。具备接管条件不表示某一具体申请已经得到批准。权限变化及时更新；取得会话 id 后即可设置，不要求先发消息，无 id 时不显示。按 5.1 显示实际模型、推理强度和来源，目标不可用时说明回退，清除后恢复继承，保存失败保留旧值。
+
+已保存的接管名单含 `auto` 时，在会话输入框的审查模型下拉框旁显示醒目的图标和文字提醒。当前为官方 `auto` 时，停用插件的下拉框，旁边明确说明本插件不生效。其他预设只提示名单中 `auto` 这一项无效，不误报当前会话已停用；按接管条件本来就不显示下拉框时，提醒仍在同一位置可见。提醒不依赖悬停，不遮挡输入或发送。
 
 全局默认空时，仅在实际落到默认层才显示跟随执行模型；有有效映射则显示映射。审查调用始终独立于执行会话。日常输入区保留实际选模、输入和发送操作；只有影响当前使用的状态才就地提示，并给可用入口。
 
 ### 6.3 审批卡片
 
-卡片在输入框上方，沿用宿主主题和居中内容宽度，保留关联命令、申请理由、阶段、原因及真实倒计时。“拒绝／允许一次”在右下角、正文滚动区之外，次按钮在左、主按钮在右。待决卡片使用同版宿主原生审批框的警示色描边、顶栏圆点、标题和主次按钮样式，不只靠颜色表达状态。输入、草稿、焦点和会话提示按 H7。
+卡片在输入框上方，沿用宿主主题和居中内容宽度，远程申请在作答前显示执行主机和实际工作目录。保留关联命令、申请理由、阶段、原因及真实倒计时。“拒绝／允许一次”在右下角、正文滚动区之外，次按钮在左、主按钮在右。待决卡片使用同版宿主原生审批框的警示色描边、顶栏圆点、标题和主次按钮样式，不只靠颜色表达状态。输入、草稿、焦点和会话提示按 H7。
 
 自动审查、人工等待、故障及最终结果分别显示；不显示已退役的资料发送确认。人工仍待答时，不能把自动审查未允许写成最终拒绝。首次状态读取失败说明不可读，不伪造申请；刷新失败保留旧内容并标旧状态，旧按钮不能作答，旧倒计时不冒充实时。继续重新读取，恢复后采用真实状态。服务端不因页面故障取消或重新计时。
 
@@ -397,7 +397,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 <a id="copy"></a>
 
-本节是插件自有用户文案的唯一原稿。需求与验收负责人直接编写中文和英文；设计引用本节的小节或文案标识，说明在什么位置、按什么事实选句；实现逐字转写对应语言的原文，只代入实际值，不另写同义句。设置、会话模型选择、审批卡、近似轨迹行、记录、安装与升级提示、可见的审批通知和辅助技术名称都遵守同一约定。以后增加一种需单独解释的状态，先由需求方在此定稿，再进入设计与实现。
+本节是插件自有用户文案的唯一原稿。需求与验收负责人直接编写中文和英文；设计引用本节的小节或文案标识，说明在什么位置、按什么事实选句；实现逐字转写对应语言的原文，只代入实际值，不另写同义句。设置、会话模型选择、审批卡、近似轨迹行、记录、安装与预设冲突提示、可见的审批通知和辅助技术名称都遵守同一约定。以后增加一种需单独解释的状态，先由需求方在此定稿，再进入设计与实现。
 
 宿主自己提供的按钮、菜单、会话提示和目录名称沿用宿主文案；用户输入、命令、模型理由、外部错误和协议值保持原义，按各出口原有权限、隐私和采集选择呈现。插件负责解释这些数据的标题、状态与下一步，不把内部异常直接当作面向用户的说明。供模型工作的策略和工具协议不是界面原文；记录若展示这类历史材料，按原次实际保存的内容显示。第 4.3 节指定的英文安全语句保持原文。
 
@@ -414,7 +414,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 审查时限常驻说明 | 准备材料、调查和模型判断共用这段时间。0 表示立即超时。 | Preparing material, investigating, and reaching a model decision share this time limit. A value of 0 times out immediately. |
 | 审查时限详细说明 | 排队通常单独计时。开启「排队计入审查时限」后，排队也占用这段时间。重试不会重新计时。 | Queueing is timed separately by default. If you turn on “Count queue time toward review,” time in the queue also counts toward this limit. A retry does not reset the timer. |
 | 插件设置的启用和选模处，选择前可见；项目首页提供同样的说明 | 审查会使用哪些资料 | What information is used for review |
-| 插件设置的资料说明正文 | 自动审批会将判断所需的命令、相关对话和文件内容发送给所选的审查模型服务。这些资料可能包含项目中的私人信息、密码或密钥。启用前，请确认所选模型服务适合处理这些资料。 | Automatic approval sends the commands, relevant conversations, and file contents needed for its decision to the selected review model service. This information may include private project information, passwords, or keys. Before enabling automatic approval, make sure the selected model service is suitable for handling this information. |
+| 插件设置的资料说明正文 | 自动审批会将判断所需的命令、相关对话和文件内容发送给所选的审查模型服务。资料可能来自远程执行主机，也可能包含项目中的私人信息、密码或密钥。启用前，请确认所选模型服务适合处理这些资料。 | Automatic approval sends the commands, relevant conversations, and file contents needed for its decision to the selected review model service. This information may come from a remote execution host and may include private project information, passwords, or keys. Before enabling automatic approval, make sure the selected model service is suitable for handling this information. |
 | 共享盘读取开关与说明；在选择前可见 | 允许自动审批读取共享盘<br>开启后，审查器可以按需读取 DSH 有权访问的共享盘资料，并把判断所需的内容发给所选审查模型。此设置不会给执行助手增加权限。 | Allow automatic approval to read network shares<br>When enabled, the reviewer can read relevant material from network shares that DSH can access and send what it needs for the decision to the selected review model. This setting does not grant the acting assistant additional permissions. |
 | 共享盘读取展开说明，实际能限制主动读取时使用；已知限制应在用户选择前说明 | 关闭后，审查器不再主动查询共享盘。已进入会话的资料仍可能用于审查，已发送的内容也不会收回。此开关不改变执行助手的权限或哪些操作需要审批。 | When this is off, the reviewer does not look up network shares. Material already in the session may still be used for review. Turning this off cannot recall anything already sent. It does not change the assistant’s permissions or which actions need approval. |
 | 已知当前平台不能识别已挂载的网络目录；提示不代替共享盘读取保护 | 此平台无法识别已挂载的网络目录。即使关闭共享盘读取，审查器也可能读取其中的文件并将有关内容发给所选模型。 | This platform cannot identify mounted network directories. Even with network share reads off, the reviewer may read files there and send relevant content to the selected model. |
@@ -493,7 +493,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | `reviewer.model` | 默认审查模型<br>会话没有另选模型，也没有匹配规则时使用。<br>插件依次检查会话选择、模型选择规则和全局默认。会话或规则选定的模型不可用时，插件直接尝试全局默认。 | Default review model<br>Used when the session has no model choice and no rule matches.<br>The plugin checks the session choice, model selection rules, and the global default in that order. If a model chosen by the session or a rule is unavailable, it tries the global default directly. |
 | 推理强度（模型行与规则行） | 推理强度<br>自动选择时优先使用低强度。<br>模型不支持低强度时使用供应商默认值。插件只向模型发送它支持的强度。 | Reasoning effort<br>Automatic selection prefers low effort.<br>If the model does not support low effort, the provider's default applies. The plugin sends only an effort level the model supports. |
 | `mode` | 自动审批模式<br>选择插件是否处理新的升权申请。<br>关闭后由 DSH 处理新申请。更改模式不会撤回已作出的决定，也不会删除记录或会话的模型选择。 | Automatic approval mode<br>Choose whether the plugin handles new escalation requests.<br>When off, DSH handles new requests. Changing the mode does not revoke earlier decisions or delete records or session model choices. |
-| `trigger.presets` | 启用自动审批的权限预设<br>只有使用所选预设的会话才交给插件审查。<br>空清单不匹配任何已知预设。读不到预设时，使用「无法识别权限预设时」的设置。 | Permission presets for automatic approval<br>Only sessions using a selected preset are eligible for review.<br>An empty list matches no known preset. When a preset cannot be read, the “When the permission preset is unknown” setting applies. |
+| `trigger.presets` | 启用自动审批的权限预设<br>只有使用所选预设的会话才交给插件审查。<br>官方自动审查（auto）不由本插件接管。空清单不匹配任何已知预设。读不到预设时，使用「无法识别权限预设时」的设置。 | Permission presets for automatic approval<br>Only sessions using a selected preset are eligible for review.<br>The plugin never handles the official Auto preset (auto). An empty list matches no known preset. When a preset cannot be read, the “When the permission preset is unknown” setting applies. |
 | `trigger.unknown` | 无法识别权限预设时<br>默认保留 DSH 的审批方式。<br>选择继续自动审查后，插件仍会检查工具范围和申请的权限。 | When the permission preset is unknown<br>By default, DSH handles the request.<br>If you choose to continue automatic review, the plugin still checks the tool and the requested permission. |
 | `trigger.subagents` | 委派子代理的审批<br>插件按根会话的权限预设决定是否审查。<br>插件不会扩大子代理的沙箱。插件接管的子代理不能转人工；不接管时由 DSH 处理。 | Approval for delegated agents<br>The root session’s permission preset determines eligibility.<br>The plugin does not expand a delegated agent’s sandbox. Delegated requests handled by the plugin have no manual fallback; DSH handles requests outside that scope. |
 | `trigger.auditEverySkip` | 逐条记录因预设不匹配而跳过的申请<br>默认合并同一会话里原因相同的跳过记录。<br>此项只改变审计记录的数量，不改变哪些请求需要审查。 | Log each request skipped because of its preset<br>By default, repeated skips for the same reason in one session are grouped.<br>This changes the number of audit entries, not which requests are reviewed. |
@@ -552,14 +552,14 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 首次设置不可读／重新读取中／回读确认成功 | 未能读取设置。<br>正在重新读取…<br>设置已保存。 | Could not load settings.<br>Reloading…<br>Settings saved. |
 | 配置已提交但未获确认，不诱导重复提交；回读不符／实际生效值不符 | 保存请求已提交，尚未确认生效。请重新读取设置。<br>读回的设置与修改不符：{field}。草稿已保留。<br>{field} 已写入配置，但尚未生效。请重新读取。 | The save request was submitted, but the change has not been confirmed. Reload settings.<br>The saved value differs from your edit: {field}. Your draft has been kept.<br>{field} was saved but is not yet in effect. Reload settings. |
 | 单字段恢复后仍有覆盖；不能由 UI 清除时 | {field} 仍有单独设置，尚未恢复继承。<br>请通过 DSH 配置移除此字段的覆盖。其他字段不需要改动。 | {field} still has a custom setting and is not inheriting its value.<br>Remove this field’s override in DSH configuration. Leave other fields unchanged. |
-| 保存服务拒绝无效配置／含退役项／服务无响应／迁移接受被拒／确认未保存 | 配置未通过校验：{reason}。草稿已保留。<br>{field} 已不再使用。请移除对该字段的修改，再保存其他设置。<br>设置服务没有响应。请先重新读取，确认是否已保存。<br>未能接受这些变化：{reason}。<br>选择没有保存，原审批方式不变。 | The configuration did not pass validation: {reason}. Your draft has been kept.<br>{field} is no longer used. Remove the edit to that field before saving the other settings.<br>The settings service did not respond. Reload settings to check whether the change was saved.<br>The changes could not be accepted: {reason}.<br>Your choice was not saved. The previous approval behavior remains in effect. |
+| 保存服务拒绝无效配置／含退役项／服务无响应 | 配置未通过校验：{reason}。草稿已保留。<br>{field} 已不再使用。请移除对该字段的修改，再保存其他设置。<br>设置服务没有响应。请先重新读取，确认是否已保存。 | The configuration did not pass validation: {reason}. Your draft has been kept.<br>{field} is no longer used. Remove the edit to that field before saving the other settings.<br>The settings service did not respond. Reload settings to check whether the change was saved. |
 | 无效：数字／最低整数／毫秒／枚举／重复／集合容量／规则编译 | {field} 需要非负整数。<br>{field} 需要不小于 {min} 的整数。<br>{field} 需要 0 至 2147483647 之间的整数毫秒数。<br>请选择 {field} 支持的选项。<br>{field} 中有重复项：{item}。<br>{field} 超过允许的上限（{limit}）。<br>第 {row} 条规则无效：{reason}。尚未保存。 | Enter a nonnegative integer for {field}.<br>Enter an integer of at least {min} for {field}.<br>Enter a whole number of milliseconds from 0 to 2147483647 for {field}.<br>Choose a supported option for {field}.<br>Duplicate entry in {field}: {item}.<br>{field} exceeds the limit ({limit}).<br>Rule {row} is invalid: {reason}. Changes have not been saved. |
 | 映射表／并发表列名，按钮与占位 | 作用范围<br>执行助手模型<br>审查模型<br>推理强度<br>并发上限<br>操作<br>添加一行<br>删除<br>自定义…<br>返回列表选择<br>供应商 ID<br>执行助手模型 ID<br>供应商/模型 ID | Scope<br>Assistant model<br>Review model<br>Reasoning effort<br>Concurrency limit<br>Actions<br>Add row<br>Remove<br>Custom…<br>Choose from list<br>Provider ID<br>Assistant model ID<br>Provider/model ID |
-| 匹配范围／旧键需确认／两种原意／未确认 | 任意供应商<br>指定供应商<br>请确认旧规则中斜杠的含义。<br>任意供应商，模型 ID 为 {id}<br>供应商为 {provider}，模型 ID 为 {id}<br>确认前保留原配置，按兼容规则读取。 | Any provider<br>Specific provider<br>Confirm what the slash means in this older rule.<br>Any provider, model ID {id}<br>Provider {provider}, model ID {id}<br>The original setting is kept and read in compatibility mode until confirmed. |
+| 匹配范围 | 任意供应商<br>指定供应商 | Any provider<br>Specific provider |
 | 映射表：重复条件／未选执行模型／未选审查模型；后两种是保存前提示 | 每种供应商和执行模型组合只能有一条规则。<br>此行没有执行助手模型，保存时不会保留。<br>此行没有完整的审查模型，保存时不会保留。 | Each provider and assistant model combination can have only one rule.<br>This row has no assistant model and will not be saved.<br>This row has no complete review model and will not be saved. |
 | 模型并发：同路由重复／无完整引用／数值无效／未选模型 | 同一供应商和模型只能设置一个并发上限。<br>请填写完整的供应商和模型 ID。<br>请输入非负整数作为并发上限。<br>此行未选模型，保存时不会保留。 | Each provider and model can have only one concurrency limit.<br>Enter both the provider and the model ID.<br>Enter a nonnegative integer for the concurrency limit.<br>No model is selected. This row will not be saved. |
 | 预设清单：空／数量／默认徽标／未匹配说明／已配置但缺席／服务不可读 | 未选择预设<br>已选 {count} 个<br>默认<br>没有已知预设会使用自动审批。<br>当前目录没有这个已配置的预设：{preset}。请检查它是否仍在 DSH 中启用。<br>未能读取权限预设目录。请检查 DSH 的权限预设服务后重试。 | No presets selected<br>Selected: {count}<br>Default<br>No known preset will use automatic approval.<br>This configured preset is not in the catalog: {preset}. Check whether it is still enabled in DSH.<br>Could not load the permission preset catalog. Check the DSH permission preset service and try again. |
-| 接管状态：可用／关闭／迁移待确认／配置受阻；任何组无法确定生效值 | 自动审批已开启<br>自动审批已关闭<br>升级变化待确认，暂由 DSH 审批。<br>插件配置无效，暂由 DSH 审批。<br>暂时无法确认生效设置。 | Automatic approval is on<br>Automatic approval is off<br>DSH handles approvals until you review the upgrade changes.<br>The plugin configuration is invalid. DSH is handling approvals.<br>Could not confirm which settings are in effect. |
+| 接管状态：可用／关闭／配置受阻；任何组无法确定生效值 | 自动审批已开启<br>自动审批已关闭<br>插件配置无效，暂由 DSH 审批。<br>暂时无法确认生效设置。 | Automatic approval is on<br>Automatic approval is off<br>The plugin configuration is invalid. DSH is handling approvals.<br>Could not confirm which settings are in effect. |
 | 开启时说明作用范围与后果；定位到接管组 | 插件会审查符合条件的升权申请。自动批准后，DSH 可以直接执行，不再等待人工确认。<br>查看接管范围 | The plugin reviews eligible escalation requests. Once it approves a request, DSH can proceed without waiting for human confirmation.<br>View approval scope |
 | 隐私组：开关值；人工组：提前作答设置，受人工时限限制 | 共享盘读取已开启<br>共享盘读取已关闭<br>允许提前作答<br>不允许提前作答<br>人工等待时限为 0，不等待人工答复。 | Network share reads on<br>Network share reads off<br>Early answers allowed<br>Early answers off<br>The manual time limit is zero. There is no time to answer. |
 | 全局并发上限：正数／零；记录组另用记录内容选项和以下清理状态 | 全局并发上限：{count}<br>不启动新审查<br>已设置自动清理上限<br>不自动清理 | Global review limit: {count} at a time<br>No new reviews will start<br>Cleanup limits set<br>No automatic cleanup |
@@ -569,7 +569,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 <a id="copy-session"></a>
 
-#### 6.4.3 会话选模、安装与迁移
+#### 6.4.3 会话选模、安装与预设冲突
 
 | 位置或条件 | 中文原文 | English original |
 |---|---|---|
@@ -583,21 +583,11 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 模型目录加载失败／设置失败／引用不全／存储不可写／容量已满 | 未能读取模型目录。请检查模型服务后重试。<br>未能更改本会话的审查模型。<br>请填写供应商和完整的模型 ID。<br>无法写入本地模型选择，原设置未变。<br>已达到存储上限。本次选择没有保存，已有选择未变。 | Could not load the model catalog. Check the model service and try again.<br>Could not change this session’s review model.<br>Enter the provider and the full model ID.<br>Could not write the local model choice. The previous setting is unchanged.<br>The storage limit has been reached. This choice was not saved; existing choices are unchanged. |
 | 模型选择文件损坏／备份失败／已备份并从空表保存 | 会话模型选择文件已损坏。下次保存会先备份该文件；原有选择需要重新设置。<br>未能备份损坏的选择文件，原文件未被覆盖。请检查本地存储后重试。<br>原文件已备份到 {file}。本次选择已保存，其余会话的选择需要重新设置。 | The session model choices file is damaged. It will be backed up before the next save. Earlier choices must be set again.<br>The damaged choices file could not be backed up and was not overwritten. Check local storage and try again.<br>The original file was backed up to {file}. This choice has been saved. Set the other sessions’ choices again. |
 | 启用详情：已确认 DSH 文件服务不可用；不是缺少某个可补装的组件 | DSH 暂时不能为审查读取本地文件。请联系管理员检查文件服务。 | DSH cannot currently read local files for review. Ask your administrator to check the file service. |
-| 安装或迁移：正在加载／未完成／失败／未知／状态不可读 | 正在读取安装状态…<br>安装尚未完成。<br>插件未能加载。<br>无法确认安装状态。<br>未能读取升级设置。 | Checking installation status…<br>Installation is not complete.<br>The plugin could not load.<br>Installation status could not be confirmed.<br>Could not read the upgrade settings. |
-| 会话中尝试使用自动审批，但升级待决定 | 升级设置待确认，暂由 DSH 审批。<br>打开插件设置 | DSH is handling approvals until you accept the upgrade changes.<br>Open plugin settings |
-| 确有不兼容变化时的升级标题、提示、退出选择 | 升级后有哪些变化<br>请先看清哪些设置会改变，再决定是否使用新版自动审批。确认前，插件不会发送审查资料，申请由 DSH 审批。<br>稍后决定 | What changes after the upgrade<br>Review the changes before enabling automatic approval in the new version. Until you accept, the plugin will not send review material. DSH will handle approvals.<br>Decide later |
-| 受影响的旧选择列出原值、单位和来源；用日常名称说明，字段名供核对，不展示敏感清单正文 | 原设置：{field}<br>原值：{value}<br>原设置来源：{source}<br>升级后：{effect}<br>此项保留原设置。<br>此项没有等效设置。 | Previous setting: {field}<br>Previous value: {value}<br>Previous setting source: {source}<br>After upgrade: {effect}<br>The previous setting is retained.<br>There is no equivalent setting. |
-| 已证实的不同影响，按项目选句，不以资料发送同意取代费用决定；仅在原来未开全文且升级后仍不开启、需要区分送审与本地保存时用末句 | 审查所需原文将发给所选模型，不再由插件先遮蔽。<br>审查可读取与任务有关的较早会话资料。<br>审查可使用工具结果正文。<br>读取范围由 DSH 授予的权限决定。<br>原先的 {field} 用量上限不再适用。<br>本次升级不会开启全文记录。 | The original text needed for review will be sent to the selected model without masking by the plugin.<br>Review may read earlier session material relevant to the task.<br>Review may use the text of tool results.<br>DSH permissions determine what can be read.<br>The previous {field} usage limit will no longer apply.<br>This upgrade will not turn on full-text capture. |
-| 确认不再适用的旧限制；分别说明会话资料上限、调查上限、工具轮数、单项调查时限、跨轮授权 | 旧的会话资料上限不再生效。审查可能把原来因超过上限而未发送的相关内容发给模型。<br>原调查上限不再生效。审查可在总时限和 DSH 权限内继续查找，送给模型的相关资料可能增多。<br>审查不再按旧设置限制调查轮数。在总时限内，调查轮数和模型用量可能增加。<br>每项调查不再单独按旧设置计时；它可以使用本次审查剩余的时间。<br>持续授权可以跨轮沿用；只限本次的授权，以及收到申请时已生效的限制或撤销，仍按原范围处理。 | The old limit on session material no longer applies. The reviewer may send relevant material that the limit previously excluded.<br>The old investigation cap no longer applies. The reviewer may keep investigating within the overall deadline and DSH permissions, and may send more relevant material.<br>The previous cap on investigation rounds no longer applies. Review may use more rounds and model calls within the overall deadline.<br>Individual investigation steps no longer have the old separate time limit. A step may use the time remaining for the review.<br>Ongoing authorization can carry across turns. One-time authorization and any restrictions or revocations already in effect when the request arrives still apply within their original scope. |
-| 旧送审保护不再适用时按项说明：操作、会话、文件、遮蔽失败后确认、自定义遮蔽。旧设置禁止读取较早会话资料、新版不再保留该限制时，使用前文的较早会话资料说明 | 审查所需的操作参数将原样发给所选模型。<br>审查所需的会话内容将原样发给所选模型。<br>审查所需的文件内容将原样发给所选模型。<br>插件不再先遮蔽资料，也不会在发送前逐次询问。<br>旧的自定义遮蔽规则不再用于送审。匹配这些规则的内容也可能发给所选模型。 | Action arguments needed for review will be sent to the selected model without masking.<br>Session text needed for review will be sent to the selected model without masking.<br>File contents needed for review will be sent to the selected model without masking.<br>The plugin no longer masks material before review or asks before each transfer.<br>Custom masking rules no longer apply to material sent for review. Content matching those rules may reach the selected model. |
-| 没有待逐项确认的旧设置，但仍需接受资料发送变化；有待确认旧项、仅勾选尚未提交时不用这句 | 没有需要逐项决定的旧设置。 | No previous settings need an individual decision. |
+| 安装：正在加载／未完成／失败／未知 | 正在读取安装状态…<br>安装尚未完成。<br>插件未能加载。<br>无法确认安装状态。 | Checking installation status…<br>Installation is not complete.<br>The plugin could not load.<br>Installation status could not be confirmed. |
+| 已保存的接管名单含 `auto`：设置页 | 接管名单里有官方自动审查（auto）。本插件不会接管该预设。请从名单中移除 auto 并保存。 | The list includes the official Auto preset (auto). This plugin never handles that preset. Remove auto from the list and save. |
+| 同一冲突：当前会话用官方 `auto`／其他预设；有可用入口时 | 当前使用官方自动审查（auto），本插件不生效。<br>接管名单中的 auto 不生效。<br>打开插件设置 | Official Auto (auto) is active. This plugin is inactive in this session.<br>The auto entry in the approval list has no effect.<br>Open plugin settings |
+| 远程申请：审批卡与记录；按实际缺项选用 | 执行主机：{host}<br>工作目录：{cwd}<br>无法确认执行主机。<br>无法确认工作目录。 | Execution host: {host}<br>Working directory: {cwd}<br>Could not verify the execution host.<br>Could not verify the working directory. |
 | 当前会话原本符合接管条件，但已确认因配置无效无法接管时 | 插件配置无效，暂由 DSH 审批。请检查 DSH 启动日志，修正配置后再试。 | The plugin configuration is invalid. DSH is handling approvals. Check the DSH startup log, correct the configuration, and try again. |
-| 旧工具名单非空／旧文本拒绝规则非空：分别说明、分别确认 | 工具名单不再生效。符合接管条件的工具升权申请都将由插件审查，相关资料可能发给所选模型。<br>文本拒绝规则不再生效。原先直接拒绝的操作可能进入模型审查并获准。 | The tool list no longer applies. The plugin will review all tool escalation requests that meet the other conditions and may send relevant material to the selected model.<br>Text denial rules no longer apply. Actions previously denied outright may be reviewed by a model and allowed. |
-| 升级说明中的会话材料变化，仅在已交付该行为的版本说明，与适用的停止办法一起给出 | 自动审查以 DSH 收到申请时的任务资料和已生效的授权为依据。后来发送的消息不会改变这次申请；DSH 处理消息后，其中的限制适用于之后提出的相关申请。 | Automatic review uses the task information and authorization in effect when DSH receives the request. Messages sent later do not change that request. Once DSH processes a message, any restrictions it contains apply to relevant requests made afterward. |
-| 升级说明中的本地调查变化 | 审查仍可按需核对当前文件和进程状态。只有能确认某个进程属于本任务、且启动参数会影响判断时，才读取该进程的启动参数。 | Review can still check current files and process status as needed. It reads a process’s startup arguments only if it can confirm that the process belongs to this task and the arguments can affect the decision. |
-| 旧本机记录限制确实不能承接 | 旧的记录行数上限不再生效。如果没有设置新的保留上限，记录会继续增长。 | The old limit on record lines no longer applies. Unless you set a new retention limit, records will keep growing. |
-| 决定区：稍后处理的去处；如果还缺明确决定，说明原因；提交中与失败 | 可以返回会话继续工作，由 DSH 审批。准备好后，在会话中打开插件设置。<br>还有 {count} 项需要决定。<br>接受以上变化<br>正在保存选择…<br>未能保存选择。请重新读取升级状态。 | You can return to the session and continue with DSH approvals. Open the plugin settings from the session when you are ready.<br>Changes still to review: {count}.<br>Accept the changes above<br>Saving your choice…<br>Could not save your choice. Reload the upgrade status. |
-| 版本和来源：实际采纳的值／旧或非法值／变化尚不能核对 | 变更版本：{version}<br>接受来源：{source}<br>插件设置页<br>部署配置<br>旧版本的选择不适用于这项变化。<br>此值无效，未采用。<br>未能确认原设置。请先核对配置。 | Change version: {version}<br>Accepted via: {source}<br>Plugin settings<br>Deployment configuration<br>The earlier choice does not cover this change.<br>This value is invalid and was not used.<br>The previous setting could not be confirmed. Check the configuration first. |
 
 <a id="copy-card"></a>
 
@@ -748,9 +738,9 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 ### 7.1 默认可核对的结果
 
-每次被接管审批可关联会话、主／子代理、工具和请求。记录实际操作摘要、接管或规则原因、模型及推理强度、选择来源、主要理由、实际使用的会话资料来源、当前状态调查中影响判断的发现或缺项，以及真实最终结果。模型提供、未提供和旧解析补值分别显示，未知等级不由结果倒推。默认摘要不保存进程原始启动参数正文。
+每次被接管审批可关联会话、主／子代理、工具和请求。远程申请注明执行主机和工作目录。记录实际操作摘要、接管或规则原因、模型及推理强度、选择来源、主要理由、实际使用的会话资料来源、当前状态调查中影响判断的发现或缺项，以及真实最终结果。模型提供、未提供和旧解析补值分别显示，未知等级不由结果倒推。默认摘要不保存进程原始启动参数正文。
 
-装配、排队、模型、调查、人工等待和工具执行按实际可得数据记录；重叠阶段说明口径，不强行相加。保留实际尝试、取消、停止和已知用量。新版不再产生后来聊天触发的复核阶段及对应原因；已保存的旧记录仍按当时的含义显示，不重写原记录、不把旧阶段当成新申请的活动状态。默认摘要足以解释基本结果，不靠开启全文补理由；记录不是自动允许的证明条件，不要求原文覆盖账本、授权证明编号或逐个未读区间登记。
+装配、排队、模型、调查、人工等待和工具执行按实际可得数据记录；重叠阶段说明口径，不强行相加。保留实际尝试、取消、停止和已知用量。新版不再产生后来聊天触发的复核阶段及对应原因；仍可读取的旧记录按当时的含义显示，不重写原记录、不把旧阶段当成新申请的活动状态。默认摘要足以解释基本结果，不靠开启全文补理由；记录不是自动允许的证明条件，不要求原文覆盖账本、授权证明编号或逐个未读区间登记。
 
 阶段可以多行，同一审批能关联到唯一最终结果。跳过可按会话和原因降噪，`trigger.auditEverySkip=true` 时逐条记录；被接管审批不因此漏记最终结果。实际 token、估算字节和耗时分开，未知量不编造。
 
@@ -772,7 +762,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 审批耗时、审批内调查耗时和业务工具执行耗时分别显示。仅当同一调用的总时长确实包含审批、两者口径一致且相减有意义时，才可将差值标为执行耗时估算。任一值未知、相减为负或阶段重叠无法分离，就只显示已知值，不把缺失或负差补为零。不改宿主原生轨迹结构，可选近似行不称为原生集成。
 
-记录重启可回读。回读窗口、单字段详情长度和磁盘保留分别设置；改变回读窗口不删除磁盘资料。磁盘保留支持用户按实际记录量和隐私需要设定，并在选择前说明哪些仅不显示、哪些会删除。旧窗口四倍轮转和 50 个会话文件只作为迁移及容量验证基线，不继续把显示窗口倍数当磁盘策略；新保留数值须验证后确定。
+记录重启可回读。回读窗口、单字段详情长度和磁盘保留分别设置；改变回读窗口不删除磁盘资料。磁盘保留支持用户按实际记录量和隐私需要设定，并在选择前说明哪些仅不显示、哪些会删除。旧窗口四倍轮转和 50 个会话文件只作为容量验证基线，不继续把显示窗口倍数当磁盘策略；新保留数值须验证后确定。
 
 清扫不能误删活跃写入、删除前重新开始写入的会话或新记录。允许短暂超量，正常条件下写入结束后继续清扫并收敛；内存登记与实际保留一致。损坏、未持久化或已按规则删除的资料不承诺可恢复。多实例共享同一记录目录不受支持。记录容量和故障不作为审批否决。
 
@@ -821,7 +811,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 - 可重建副本与唯一恢复点、普通工作区外写入与秘密外发、常规认证与凭据探测、普通网址打开与 H3 形态分别核对。再在审查期间改变与操作有关的文件、路径实际对象或进程状态，核对当前状态能影响风险判断，而不改变申请时的授权。检查普通变化不一律停工，决定性风险或缺项按原规则处理。H1 的命令内说明文字仍按既定文本边界命中，不将其误当语义判断例外。
 - H1—H3 按第 10 章逐类验证先于模型和人工、不能关闭，以及未命中形态交后续判断。根目录破坏明确拒绝；真实解释器语义不把失败赋值当成功。解释器提醒与实际解释器一致，关闭不改变专项规则。
 - 用合成资料核对必要内容实际送到选定模型，无残余脱敏扣留、发送确认、文件名黑名单、独立轮数上限、五秒截停及累计冷却；不增加接收方、读取权限或默认全文记录。不读取或发送真实秘密做验证。
-- 受控调查实际只读、不升权、不继续委派，不提供通用网络访问。用隔离共享和合成资料对照共享盘读取的开关两态：关闭时，直接共享路径、映射盘符、经本地链接到达的共享路径和自动补读项目说明均不发起共享查询，包括已经连接的共享；观察实际访问，不只统计新连接，也不把环境拦下访问尝试计为通过。正常本地调查仍可用，已有证据足够时继续审查。开启时，审查模型能按需通过直接共享路径和映射盘符取得 DSH 允许读取的必要资料，权限拒绝仍有效。核对新装、无此设置的旧版升级、保存后对新申请的生效时点及重启回读；开关不改变待审动作的权限。
+- 受控调查实际只读、不升权、不继续委派，不提供通用网络访问。用隔离共享和合成资料对照共享盘读取的开关两态：关闭时，直接共享路径、映射盘符、经本地链接到达的共享路径和自动补读项目说明均不发起共享查询，包括已经连接的共享；观察实际访问，不只统计新连接，也不把环境拦下访问尝试计为通过。正常本地调查仍可用，已有证据足够时继续审查。开启时，审查模型能按需通过直接共享路径和映射盘符取得 DSH 允许读取的必要资料，权限拒绝仍有效。核对新装、未配置此项、保存后对新申请的生效时点及重启回读；开关不改变待审动作的权限。
 - 普通排队与插话不代替取消或人工审批。宿主真的取消时结算取消；及时有效的人工答复可先于模型或人工超时结算；审查超过原截止不能带出允许。检查重载、迟到回调和竞速不重复执行，记录的结果与 DSH 实际收到的结果一致。总时限零立即到点，超过五秒但仍在剩余时限内的正常调查不被统一截停。
 - 可恢复供应商故障仍可用一次重试；重试后核对原会话资料上界和当前调查按各自规则处理，正常动作取得许可并实际执行。永久配置错误不原样无限重送；供应商等待只影响实际路由。取消与超时后核对后台退出，不把查不到退出当成已清理；日志故障不改变审批。
 
@@ -845,22 +835,24 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 | 主题 | 必须证明的结果 |
 | --- | --- |
-| 接管及委派 | 预设、关闭、未知、工具过滤和非升权分支正确；根会话覆盖多层委派，分叉有人工备用，通知到请求者，失败不破坏建会话或扩大沙箱 |
+| 接管及委派 | 预设、关闭、未知和非升权分支正确，不再按工具名单筛选；根会话覆盖符合条件的多层委派，分叉有人工备用，通知到请求者，失败不破坏建会话或扩大沙箱 |
+| 与官方自动审查共存 | 同时启用，在不同会话并行使用、切换预设、委派和重载。核对调用、资料接收方、实际策略和执行结果：官方转人工不代答，官方子代理不改策略，插件预设和其他受支持预设仍按配置工作。名单含 `auto` 时两处提醒可见，核对只含该项、混合名单、移除未保存、保存失败和成功回读。 |
+| 远程执行 | 通过 DSH 在真实隔离远端完成一次获准的升权操作，核对目标上的实际结果、本机未被改动。用两端同路径不同内容证明调查来自目标主机，核对拒绝、取消、断连、嵌套调用、共享盘限制、卡片及记录。不能以全拒、转人工或仅模拟主机标识替代。 |
 | 输入与来源 | 命令及非命令参数实际送审，不与近期窗口混淆；来源与不可信资料区分；当前及祖先取材、增量、压缩恢复和重试遵守收到申请的同一上界，保留此前已生效的更正和撤销，不串会话、目录或配置 |
 | 结果及人工 | 完整及最小 JSON 可用；畸形、空、真实截断不允许；模型未提供字段不伪造；人工备用、抢答、取消与唯一结算正确，关页不重计时 |
-| 模型及配置 | 三层选择、精确及通用映射、不可用回退、旧字典和持久化正确；损坏选择文件先备份再重建，失败不覆盖；显式温度和原配置迁移可核对 |
+| 模型及配置 | 三层选择、精确及通用映射、不可用回退、持久化正确；损坏选择文件先备份再重建，失败不覆盖；显式温度可核对；旧迁移逻辑、确认入口和审批限制已移除，旧确认不影响接管或发送范围 |
 | 调度 | 全局、模型和会话容量及排队计时两态正确；放宽主动唤醒、收紧不抢占、不丢弃旧队列、不重置时限，单路由故障不阻健康任务 |
-| 设置页 | 在真实页面核对中英文、深浅主题及宽窄窗口（含 430 CSS 像素）。初次只展开基本设置；收起仍能解释九组用途、核对生效摘要和送审风险。用键盘分别查看帮助和定位字段，不丢草稿。将全文记录、未保存的范围扩大和无效时限同时显示，能分清当前状态、保存后风险和不能保存的原因。改正、恢复默认、保存并重开，核对秒数、来源和生效值；保存失败、迁移未确认、读不到设置时不误报成功。窄窗仍能认出映射字段并操作。 |
+| 设置页 | 在真实页面核对中英文、深浅主题及宽窄窗口（含 430 CSS 像素）。初次只展开基本设置；收起仍能解释九组用途、核对生效摘要和送审风险。用键盘分别查看帮助和定位字段，不丢草稿。将全文记录、未保存的范围扩大和无效时限同时显示，能分清当前状态、保存后风险和不能保存的原因。改正、恢复默认、保存并重开，核对秒数、来源和生效值；保存失败、读不到设置时不误报成功。窄窗仍能认出映射字段并操作。 |
 | 会话界面 | H7 的输入、焦点、原生样式和会话标记可操作 |
 | 记录 | 默认摘要解释结果，最终决定与模型结论分开；首次、刷新和部分读取故障真实显示；重启回读、磁盘策略、清扫与新写入交错及状态回收正确 |
-| 安装与恢复 | 安装、升级、使用、停用、卸载、重装及恢复按变化覆盖；依赖复用不重复安装，不自动改用户 YAML；旧配置和保留数据处置可核对 |
+| 安装与恢复 | 安装、升级、使用、停用、卸载、重装及恢复按变化覆盖；依赖复用不重复安装，不自动改用户 YAML；不要求预发布版数据迁移，不因移除迁移功能清空旧数据 |
 | 兼容及产物 | 各目标 RC 的准入、同版同树依赖、加载及受影响接口分别验证；集合外版本、混版和混树有反例；包、锁文件、安装件和版本标识一致 |
 
 实际宿主至少验证自动允许后工具执行、正确拒绝、取消或故障恢复、设置保存后生效及子代理正常继续。危险操作使用隔离环境和无害替身。视觉要求查看真实可操作页面，接口、DOM、字典和旧截图不能替代。
 
 使用拟采用的实际审查模型与推理强度验证。原定 `glm-5.3` 与 `glm-5.3-flash` 同组对照保留为验证范围，不指定为默认；缺配额或环境时列缺口，不以其他模型通过外推。依赖安装问题在受影响 Desktop 和其他通道分别验证，不能仅以 Web 或 CLI 通过替代。
 
-两语界面原文及使用条件一起核对：正常状态不过度报错，必要风险在选择前出现，旧件行为不写成已升级。安装件包含适用用户资料和有效链接。全部当前未结问题按仍存在的用户影响处理；机制退役须核实实际退出、配置迁移和旧数据处置后再清理问题，不能只改文档销项。验收可以得出不通过结论，未完成验证明确为未验。
+两语界面原文及使用条件一起核对：正常状态不过度报错，必要风险在选择前出现，旧件行为不写成已升级。安装件包含适用用户资料和有效链接。全部当前未结问题按仍存在的用户影响处理；机制退役须核实实际退出、相关控件和旧数据处置后再清理问题，不能只改文档销项。验收可以得出不通过结论，未完成验证明确为未验。
 
 ## 10. 专项规则与其他已批准行为
 
@@ -914,7 +906,7 @@ H1、H2 防止把删除意图误当成实际目标。曾发生 PowerShell 脚本
 
 ### H4：被覆盖子代理显示实际权限预设
 
-覆盖时按宿主支持方式登记根会话命中的预设身份，让界面反映实际接管，不改变委派沙箱。根预设变化只跟随仍保持插件上次登记身份的子会话；用户单独改成不同身份的不覆盖。
+官方 `auto` 及其子代理不参与覆盖或等值预设选择。其他预设覆盖时按宿主支持方式登记根会话命中的预设身份，让界面反映实际接管，不改变委派沙箱。根预设变化只跟随仍保持插件上次登记身份的子会话；用户单独改成不同身份的不覆盖。
 
 新预设可解析时写新名，不能解析的自定义档使用与子会话权限等值的预设；该等值身份也用于后续跟随。首次覆盖根预设自定义或读不到时保持宿主显示。首次写入失败或补扫时，已有不同身份且无法区分来源，则保持该身份，不强行纳入跟随；后续可重试登记。
 
