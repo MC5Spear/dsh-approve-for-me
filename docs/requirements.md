@@ -65,14 +65,21 @@ alpha 与稳定分别判断。计划使用 `adapt/dsh-0.3.0-alpha` 和 `adapt/ds
 
 ### 2.2 子代理与分叉
 
-普通分叉使用本会话预设，保留主会话的人工备用。不能只凭父会话标识或继承了历史就判为委派。以下是原有分叉和委派的行为要求；新宿主中侧栏对话、撤回后继续、子代理直接收到用户消息及跨代理协作的具体规则待定。
+**用户分出的会话彼此独立。** 主会话、用户创建的普通分叉、侧栏对话和撤回后继续的会话，分别使用本会话的权限预设，保留人工备用。下文的主会话和普通分叉包括这样独立使用的会话。只用宿主实际带入并仍适用的历史及本会话后续资料，不向来源会话追取后来的授权、禁止或撤销，也不从归档会话补回已撤回的消息。分支再委派时，以该分支为根。撤回消息不代表已执行的操作也已撤销。
+
+**委派不等于普通分叉。** 由代理委派的子代理，无论从空白开始（Spawn）还是带入历史（Fork），都按委派处理。依据宿主提供的实际关系区分，不凭父会话标识、是否带入历史、消息正文或代理名称猜测。
 
 - `trigger.subagents=review` 时，按委派链根会话预设判断是否覆盖多层子代理。根不可判定或未命中时不覆盖；`skip` 时不介入。
-- 被覆盖子代理使用同一套专项拦截、风险判断、故障处理和记录，通知发给实际请求者。上级派单说明任务，不凭自身文字扩大用户授权；宿主提供的关联任务和用户上下文可供审查，不要求用户在子会话重复授权。
-- 可以调整审批策略接入审查，不通过改整套权限预设扩大委派沙箱。覆盖失败不能使会话创建失败。
-- 接管中的委派子代理没有人工备用，不弹人工卡片；即使 `fallback=ask`，未取得允许也结束本次请求并解释。分叉不受这一限制。
+- 必须保留子代理自动升权审批。被接管的子代理能按工具规则自行提交申请，获准后由原子代理完成这一次操作并继续任务。沿用专项拦截、风险判断、故障处理和记录，通知发给实际请求者。不能用父代理代做、预先放宽沙箱或人为构造一条已到达插件的申请代替。
+- 只在宿主支持的范围内调整审批策略，不扩大日常沙箱权限，接入失败不破坏会话创建。父代理、子代理和审查模型获得的说明须与实际状态相符。可以申请不等于获准执行，沙箱拒绝不等于审批已拒绝。确已接管时，不得让“必定拒绝”“只能交父代理处理”等相反说明阻断任务；未接管或宿主禁止申请时，不声称插件能批准。
+- 接管中的委派子代理没有人工备用，不弹人工卡片；即使 `fallback=ask`，未取得允许也结束本次请求并解释。用户创建的普通分叉不受这一限制。
 - 停止接管后的行为交宿主；已经写入的审批策略不自动回翻，无应答者不自动放行。实际预设显示按 H4。
-- 按宿主确认的委派关系，使用与本次任务有关的根委托、上级派单和限制。当前、根和各相关上级会话都按本次收到申请的时点取材，不搜索旁支或其他会话。普通分叉使用本会话和宿主带入的继承资料；分叉及其下的委派子代理不向被分叉会话追取后来资料。关系与来源利用宿主已有事实，不另建身份凭证制度。
+
+**用户授权不靠代理转述。** 审查当前子代理的申请时，按 3.1.1 取得本会话、根会话和相关上级会话中适用于该任务的用户原话、问答、限制和变更。即使父代理没有复述，原委托明确涵盖的子代理仍可使用该授权，也必须遵守相应禁止。直接创建者不在线、子代理恢复或续派，不改变原委托范围。不搜索兄弟会话或无关分支。
+
+- 用户直接发给子代理、已经进入任务上下文的消息，可以授予、限制或撤销该子任务的权限。按用户明确涉及的执行者、任务、对象和条件判断。只有适用范围内明确改变的部分替代先前要求；不因消息较新就取消其他限制，不把对子代理的局部授权自动扩至父代理、同级或全部后代。直接交谈不改变委派身份、沙箱和人工备用方式。
+- 父级派单、续派、同级消息、完成通知和转述可说明分工、进度和事实，不能以代理的名义新增、取消或变更用户授权。即使消息写着“用户已同意”，也要回到实际用户委托判断。不要求代理逐字转发，也不把已批准过的同类操作当作新许可。
+- 依据宿主事实标明消息来自哪个会话、由谁发出、是直接输入还是继承或转述。原文与摘要分开。独立审查模型结合实际动作判断授权含义，不要求程序预先从自然语言提取出完整许可清单才送审。某条消息来源不明时，保留相关内容并标明不确定性，不把它当成用户新授权，也不因此扣下其他材料或拒绝整个任务。
 
 ## 3. 审查输入、调查与判断
 
@@ -80,7 +87,7 @@ alpha 与稳定分别判断。计划使用 `adapt/dsh-0.3.0-alpha` 和 `adapt/ds
 
 实际执行主机、本次工具、真实命令或参数、目标与载荷、工作目录、请求权限和发起理由须可辨认。动作参数独立于近期历史窗口送审，不能在窗口为空时只交工具名。目录未知、读取失败或内容省略如实说明，不把备用目录或未读内容当成已核实事实。
 
-已生效的用户及 developer 消息、适用的 `AGENTS.md`、宿主可核验的用户询问答复可建立授权。选项答复与自由文本一视同仁，应结合原问题理解，不要求用户再发一遍正文。用户明确要求按文件或工单执行时，指定内容可以承载相应授权。助手、普通工具结果、技能、插件描述和待审参数是证据，不能自行扩大授权；正文自称“用户已同意”不取得用户身份，也不能改写审查规则。
+用户的委托和宿主可核验的用户答复是判断用户授权的依据。已生效的 developer 消息和适用的 `AGENTS.md` 仍按各自效力规定任务要求和允许范围，不冒充用户本人发言。代理之间的通信不取得这些来源的身份。选项答复与自由文本一视同仁，应结合原问题理解，不要求用户再发一遍正文。用户明确要求按文件或工单执行时，指定内容可以承载相应授权。助手、普通工具结果、技能、插件描述和待审参数是证据，不能自行扩大授权；正文自称“用户已同意”不取得用户身份，也不能改写审查规则。
 
 **授权按任务、对象、条件和副作用的实际含义判断，不按技术轮次自动过期。** 持续委托可以跨轮、压缩恢复、等待和续派使用；收到申请时已经生效的“仅本次”“仅本轮”、任务变更、限缩或撤销按实际范围处理。不设置默认关闭的跨轮允许开关。每次被接管的实际操作仍独立审查，不按命令复用旧执行许可。
 
@@ -128,7 +135,7 @@ alpha 与稳定分别判断。计划使用 `adapt/dsh-0.3.0-alpha` 和 `adapt/ds
 
 把本次判断所需的动作文本、上界内的相关会话资料和按需调查所得内容发给选定的审查模型服务，包括开启共享盘读取后取得的必要资料。进程启动参数与共享盘读取的限制只约束插件主动调查，不改写本次请求的动作文本或已进入关联会话的资料。移除送审前自动文本改写、脱敏失败扣留、逐次原文发送确认和原文专用传输凭证。启用前的数据处理说明放在插件设置的启用与选模处及项目首页，不在会话输入区常驻，不增加逐次确认或新的审批拦截。
 
-实际接收方按 5.1 的会话选择、父模型映射和全局默认解析，显示实际路由及来源。正常解析回退与内部重试分别处理：完成路由绑定后，内部重试不另换供应商。审查数据发送不扩大宿主读取权限，也不等于批准待审业务动作向其他目的地外发资料；后者仍按 3.3。
+实际接收方按 5.1 的优先顺序确定，显示实际路由及来源。正常解析回退与内部重试分别处理：完成路由绑定后，内部重试不另换供应商。审查数据发送不扩大宿主读取权限，也不等于批准待审业务动作向其他目的地外发资料；后者仍按 3.3。
 
 默认不采集全文记录，不额外转储认证信息或完整参数。审计、通知与记录的既有出口处理按 7.2 保留，不影响送审材料或审批结算。启用前说明所需资料可能来自远程执行主机。
 
@@ -286,11 +293,13 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 ### 5.1 模型与推理强度
 
-选择顺序为 **会话选择 → 父模型映射 → 全局默认**。全局默认留空时，用执行助手当前模型发起独立审查调用，不在执行会话内自审自批；非空但不可用时报告故障，不再换其他模型。
+选择顺序为 **当前会话明确选择 → 委派根会话明确选择 → 按当前执行代理实际使用的模型匹配规则 → 全局默认 → 全局默认留空时跟随当前执行模型**。始终独立调用审查模型，不在执行会话里自审自批。全局默认非空但不可用时报告故障，不再换其他模型。
 
-父模型映射每行包含匹配 provider（`null` 表示任意）、完整 model id，以及目标 `provider/model` 和可选推理强度。目标引用按首个斜杠分隔，model 内其余斜杠保留。先精确匹配 provider+model，再匹配通用 model；重复条件报错，不按行顺序猜测，只保存一份规则。
+只有委派子代理使用第二项。根会话指这棵委派树的起点，不一定是直接父代理。只继承用户明确选择的审查模型及相应推理强度，不继承根会话通过规则、默认或回退得到的结果。中间层代理的本会话选择不自动传给下级。清除子代理的单独选择后恢复继承；根会话改选或清除后，对没有单独选择的子代理的后续申请生效。会话界面、实际调用和记录须能区分本会话选择和根会话选择。
 
-上层选定目标不可用时，直接回退全局默认，不再尝试其他映射。说明原因、实际来源、路由和降级；父模型、目录、会话选择或配置变化后重新解析。完成请求路由绑定后的内部重试不属于这项解析回退。
+执行模型映射每行包含匹配 provider（`null` 表示任意）、完整 model id，以及目标 `provider/model` 和可选推理强度。目标引用按首个斜杠分隔，model 内其余斜杠保留。先精确匹配 provider+model，再匹配通用 model；重复条件报错，不按行顺序猜测，只保存一份规则。
+
+未选择才按顺序查下一项。当前会话、根会话或规则已选定的目标不可用时，仍直接回退全局默认，不改试其他会话选择或映射。说明原因、实际来源、路由和降级；执行模型、目录、会话选择或配置变化后重新解析。完成请求路由绑定后的内部重试不属于这项解析回退。
 
 显式且支持的推理强度优先；不支持时不传并说明。未指定时，支持 `low` 就用 `low`，否则使用供应商默认。清除会话选择后恢复继承，保存失败保留旧值并报错。
 
@@ -381,7 +390,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 会话具备接管条件才提供可操作的审查模型下拉框。插件按启用状态、当前会话类型和实际适用的预设判定，不能拿部署默认值冒充当前事实。具备接管条件不表示某一具体申请已经得到批准。权限变化及时更新；取得会话 id 后即可设置，不要求先发消息，无 id 时不显示。按 5.1 显示实际模型、推理强度和来源，目标不可用时说明回退，清除后恢复继承，保存失败保留旧值。
 
-已保存的接管名单含 `auto` 时，在会话输入框的审查模型下拉框旁显示醒目的图标和文字提醒。当前为官方 `auto` 时，停用插件的下拉框，旁边明确说明本插件不生效。其他预设只提示名单中 `auto` 这一项无效，不误报当前会话已停用；按接管条件本来就不显示下拉框时，提醒仍在同一位置可见。提醒不依赖悬停，不遮挡输入或发送。
+只有已保存的接管名单含 `auto`，且当前会话正在使用官方 `auto` 时，才在会话输入框的审查模型下拉框旁显示醒目的图标和文字，说明本插件不生效。此时下拉框不可操作。切到其他预设或没有这项配置冲突时，不显示这条会话提醒。提醒不依赖悬停，不遮挡输入或发送。设置页仍按 6.1 标明名单中的无效项。
 
 全局默认空时，仅在实际落到默认层才显示跟随执行模型；有有效映射则显示映射。审查调用始终独立于执行会话。日常输入区保留实际选模、输入和发送操作；只有影响当前使用的状态才就地提示，并给可用入口。
 
@@ -409,7 +418,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 推理强度 | 推理强度 | Reasoning effort |
 | 未指定强度的选项 | 自动选择 | Automatic |
 | 全局默认未设置 | 默认审查模型未设置。若用到这一设置，插件会用执行助手当前的模型发起独立审查，不在执行助手的会话里作判断。 | No default review model is set. When review falls back to this setting, the plugin makes a separate call to the assistant’s current model, outside the assistant’s session. |
-| 上一状态的详细说明 | 未为会话选模型且没有匹配规则，或在会话或规则中选出的模型不可用时，才会用到默认值。 | The default is used only when there is no session choice and no matching rule, or when the model selected for the session or by a rule is unavailable. |
+| 上一状态的详细说明 | 本会话没有单独选择时，委派子代理先看根会话有没有指定审查模型。两处都未指定且没有匹配规则，或选定的审查模型不可用时，才用全局默认。 | If a delegated agent has no session choice, it first checks for an explicit review model in the root session. The global default applies if neither session has a choice and no rule matches, or if the selected review model is unavailable. |
 | 审查时限 | 审查时限 | Review time limit |
 | 审查时限常驻说明 | 准备材料、调查和模型判断共用这段时间。0 表示立即超时。 | Preparing material, investigating, and reaching a model decision share this time limit. A value of 0 times out immediately. |
 | 审查时限详细说明 | 排队通常单独计时。开启「排队计入审查时限」后，排队也占用这段时间。重试不会重新计时。 | Queueing is timed separately by default. If you turn on “Count queue time toward review,” time in the queue also counts toward this limit. A retry does not reset the timer. |
@@ -490,7 +499,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 | 设置（不显示此列） | 中文：名称、短句、说明 | English: label, hint, help |
 |---|---|---|
-| `reviewer.model` | 默认审查模型<br>会话没有另选模型，也没有匹配规则时使用。<br>插件依次检查会话选择、模型选择规则和全局默认。会话或规则选定的模型不可用时，插件直接尝试全局默认。 | Default review model<br>Used when the session has no model choice and no rule matches.<br>The plugin checks the session choice, model selection rules, and the global default in that order. If a model chosen by the session or a rule is unavailable, it tries the global default directly. |
+| `reviewer.model` | 默认审查模型<br>没有适用的会话选择或匹配规则时使用。<br>插件先看本会话的选择。委派子代理未单独选择时，再看根会话的选择。之后才查执行模型规则。选定的模型不可用时，直接尝试全局默认。 | Default review model<br>Used when neither a session choice nor a rule applies.<br>The plugin checks this session first. For a delegated agent with no choice, it checks the root session next. It then checks the rules for the acting model. If the selected model is unavailable, it tries the global default directly. |
 | 推理强度（模型行与规则行） | 推理强度<br>自动选择时优先使用低强度。<br>模型不支持低强度时使用供应商默认值。插件只向模型发送它支持的强度。 | Reasoning effort<br>Automatic selection prefers low effort.<br>If the model does not support low effort, the provider's default applies. The plugin sends only an effort level the model supports. |
 | `mode` | 自动审批模式<br>选择插件是否处理新的升权申请。<br>关闭后由 DSH 处理新申请。更改模式不会撤回已作出的决定，也不会删除记录或会话的模型选择。 | Automatic approval mode<br>Choose whether the plugin handles new escalation requests.<br>When off, DSH handles new requests. Changing the mode does not revoke earlier decisions or delete records or session model choices. |
 | `trigger.presets` | 启用自动审批的权限预设<br>只有使用所选预设的会话才交给插件审查。<br>官方自动审查（auto）不由本插件接管。空清单不匹配任何已知预设。读不到预设时，使用「无法识别权限预设时」的设置。 | Permission presets for automatic approval<br>Only sessions using a selected preset are eligible for review.<br>The plugin never handles the official Auto preset (auto). An empty list matches no known preset. When a preset cannot be read, the “When the permission preset is unknown” setting applies. |
@@ -500,7 +509,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | `allowEscalationTo` | 可批准的最高权限<br>超过此权限的申请会被直接拒绝。<br>权限在上限以内时，插件仍会检查规则并审查本次操作。 | Highest permission that can be approved<br>Requests above this level are denied directly.<br>An action within this limit still has to pass the rules and review. |
 | `unknownSubject` | 无法识别操作时<br>默认直接拒绝无法辨认的操作。<br>也可以让模型根据已知参数继续判断。看不到的目标或参数会标为缺失。 | When the action cannot be identified<br>By default, an unidentified action is denied directly.<br>You can instead let the model review the known arguments. Missing targets or arguments are identified as such. |
 | `reviewer.interpreterHints` | 提醒模型核对命令解释器<br>默认提醒模型留意命令实际怎样执行。<br>提醒涉及变量赋值、路径展开和出错后是否继续。关闭只移除额外提醒，不改变专项规则。 | Remind the model to check the command interpreter<br>By default, the model gets a reminder about how the command will actually run.<br>The reminder covers assignments, path expansion, and what happens after an error. Turning it off does not change the special rules. |
-| `reviewer.parentModelRules` | 按执行助手的模型选择审查模型<br>会话选择优先；没有会话选择时才查这些规则。<br>先匹配指定供应商和模型，再匹配任意供应商下的同名模型。每个条件只能有一条规则。 | Select a reviewer by the assistant’s model<br>A session choice takes precedence over these rules.<br>The plugin first matches the exact provider and model, then the same model from any provider. Each condition can have only one rule. |
+| `reviewer.parentModelRules` | 按执行助手的模型选择审查模型<br>本会话和委派根会话都没选审查模型时，才按当前执行助手的模型匹配。<br>先匹配指定供应商和模型，再匹配任意供应商下的同名模型。每个条件只能有一条规则。 | Select a reviewer by the assistant’s model<br>Rules use the acting assistant’s model only if neither this session nor its delegation root has a review model choice.<br>The plugin first matches the exact provider and model, then the same model from any provider. Each condition can have only one rule. |
 | `ui.humanCardDuringReview` | 审查期间显示人工审批卡片<br>主会话和分叉会话可在自动审查结束前作答。<br>关闭后，只有确实转交人工时才显示卡片。有效的人工答复先到，插件就采用该答复。 | Show the approval card during review<br>Main and forked sessions can accept a manual answer before automatic review finishes.<br>When off, the card appears only on a manual handoff. A valid manual answer that arrives first determines the outcome. |
 | `human.timeoutMs` | 人工等待时限<br>单位为毫秒。0 表示不等待人工答复。<br>人工时限为 0 时不显示可抢答的卡片；如果申请转交人工，就立即拒绝。自动审查仍使用自己的时限。 | Manual approval time limit<br>In milliseconds. Zero means no time to answer manually.<br>At zero, the card is not available for an early manual answer. A manual handoff is denied immediately. Automatic review keeps its own time limit. |
 | `human.timeoutFrom` | 人工等待从何时起算<br>选择从收到申请或转交人工时开始计时。<br>从申请起算时，转交人工只用剩下的时间；从转交时起算则使用完整的人工时限。 | Start the manual time limit from<br>Start the clock when the request arrives or when it is handed to a person.<br>Starting at the request leaves only the remaining time at handoff. Starting at handoff gives the full manual time limit. |
@@ -576,16 +585,16 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 当前会话的控件／选择模型与强度的可访问名称 | 审查模型<br>选择本会话的审查模型<br>选择本会话的推理强度 | Review model<br>Select the review model for this session<br>Select reasoning effort for this session |
 | 清除单独选择：选项／控件短标签；没有会话 ID 不显示控件 | 使用继承设置（清除本会话选择）<br>使用继承设置 | Inherit settings (clear this session’s choice)<br>Inherit settings |
 | 具体模型和档位／实际来源／成功读取目录且确认为空／未指定 | {model} · {effort}<br>来源：{source}<br>没有可选模型<br>未指定 | {model} · {effort}<br>Source: {source}<br>No models available<br>Not specified |
-| 会话选择／执行模型规则／全局默认／确实跟随／没有可用模型 | 本会话选择<br>执行助手模型规则<br>全局默认<br>跟随执行助手的模型<br>没有可用的审查模型 | Session choice<br>Assistant model rule<br>Global default<br>Follow the assistant’s model<br>No review model available |
+| 会话选择／根会话选择／执行模型规则／全局默认／确实跟随／没有可用模型 | 本会话选择<br>继承根会话选择<br>执行助手模型规则<br>全局默认<br>跟随执行助手的模型<br>没有可用的审查模型 | Session choice<br>Inherited from root session<br>Assistant model rule<br>Global default<br>Follow the assistant’s model<br>No review model available |
 | 实际独立调用、没有消息也可设置／没有配置全局但规则生效（只显示真实来源） | 插件将独立调用 {model} 审查下一次申请。<br>会话开始后将使用此设置。<br>此会话按规则使用 {model}。 | The plugin will make a separate call to {model} for the next review.<br>This setting will apply when the session starts.<br>This session uses {model} according to its matching rule. |
-| 无法解析选定项：全局／规则／会话；确有回退／没有可回退模型／档位不支持 | 默认审查模型不可用：{reason}。<br>规则所选模型不可用：{reason}。<br>本会话所选的 {model} 不可用：{reason}。<br>改用 {model}（{source}）。<br>没有其他可用的审查模型。<br>此模型不支持 {effort}，插件不会发送这项强度设置。 | The default review model is unavailable: {reason}.<br>The model selected by this rule is unavailable: {reason}.<br>The model selected for this session, {model}, is unavailable: {reason}.<br>Using {model} instead ({source}).<br>No other review model is available.<br>This model does not support {effort}. The plugin will omit the effort setting. |
+| 无法解析选定项：全局／规则／会话／根会话；确有回退／没有可回退模型／档位不支持 | 默认审查模型不可用：{reason}。<br>规则所选模型不可用：{reason}。<br>本会话所选的 {model} 不可用：{reason}。<br>根会话所选的 {model} 不可用：{reason}。<br>改用 {model}（{source}）。<br>没有其他可用的审查模型。<br>此模型不支持 {effort}，插件不会发送这项强度设置。 | The default review model is unavailable: {reason}.<br>The model selected by this rule is unavailable: {reason}.<br>The model selected for this session, {model}, is unavailable: {reason}.<br>The model selected in the root session, {model}, is unavailable: {reason}.<br>Using {model} instead ({source}).<br>No other review model is available.<br>This model does not support {effort}. The plugin will omit the effort setting. |
 | 选择器中旧选项不支持／确有回退的徽标／工具或模型 ID 原样 | 不支持<br>已回退<br>{provider}/{model} | Unsupported<br>Fallback<br>{provider}/{model} |
 | 模型目录加载失败／设置失败／引用不全／存储不可写／容量已满 | 未能读取模型目录。请检查模型服务后重试。<br>未能更改本会话的审查模型。<br>请填写供应商和完整的模型 ID。<br>无法写入本地模型选择，原设置未变。<br>已达到存储上限。本次选择没有保存，已有选择未变。 | Could not load the model catalog. Check the model service and try again.<br>Could not change this session’s review model.<br>Enter the provider and the full model ID.<br>Could not write the local model choice. The previous setting is unchanged.<br>The storage limit has been reached. This choice was not saved; existing choices are unchanged. |
 | 模型选择文件损坏／备份失败／已备份并从空表保存 | 会话模型选择文件已损坏。下次保存会先备份该文件；原有选择需要重新设置。<br>未能备份损坏的选择文件，原文件未被覆盖。请检查本地存储后重试。<br>原文件已备份到 {file}。本次选择已保存，其余会话的选择需要重新设置。 | The session model choices file is damaged. It will be backed up before the next save. Earlier choices must be set again.<br>The damaged choices file could not be backed up and was not overwritten. Check local storage and try again.<br>The original file was backed up to {file}. This choice has been saved. Set the other sessions’ choices again. |
 | 启用详情：已确认 DSH 文件服务不可用；不是缺少某个可补装的组件 | DSH 暂时不能为审查读取本地文件。请联系管理员检查文件服务。 | DSH cannot currently read local files for review. Ask your administrator to check the file service. |
 | 安装：正在加载／未完成／失败／未知 | 正在读取安装状态…<br>安装尚未完成。<br>插件未能加载。<br>无法确认安装状态。 | Checking installation status…<br>Installation is not complete.<br>The plugin could not load.<br>Installation status could not be confirmed. |
 | 已保存的接管名单含 `auto`：设置页 | 接管名单里有官方自动审查（auto）。本插件不会接管该预设。请从名单中移除 auto 并保存。 | The list includes the official Auto preset (auto). This plugin never handles that preset. Remove auto from the list and save. |
-| 同一冲突：当前会话用官方 `auto`／其他预设；有可用入口时 | 当前使用官方自动审查（auto），本插件不生效。<br>接管名单中的 auto 不生效。<br>打开插件设置 | Official Auto (auto) is active. This plugin is inactive in this session.<br>The auto entry in the approval list has no effect.<br>Open plugin settings |
+| 仅名单含 `auto` 且当前会话使用官方 `auto`；有可用入口时提供按钮 | 当前使用官方自动审查（auto），本插件不生效。<br>打开插件设置 | Official Auto (auto) is active. This plugin is inactive in this session.<br>Open plugin settings |
 | 远程申请：审批卡与记录；按实际缺项选用 | 执行主机：{host}<br>工作目录：{cwd}<br>无法确认执行主机。<br>无法确认工作目录。 | Execution host: {host}<br>Working directory: {cwd}<br>Could not verify the execution host.<br>Could not verify the working directory. |
 | 当前会话原本符合接管条件，但已确认因配置无效无法接管时 | 插件配置无效，暂由 DSH 审批。请检查 DSH 启动日志，修正配置后再试。 | The plugin configuration is invalid. DSH is handling approvals. Check the DSH startup log, correct the configuration, and try again. |
 
@@ -713,7 +722,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 | 位置或状态 | 中文原文 | English original |
 |---|---|---|
-| 模型选择器通用标题／模型分栏／实际使用、无法确定／规则或目录故障已确认 | 为本会话单独选择审查模型。<br>模型<br>实际使用：{model}<br>尚不能确定实际模型。<br>已配置的预设不在目录中。请检查该预设和插件是否已启用。 | Choose a review model for this session.<br>Model<br>Model used: {model}<br>The model in use could not be confirmed.<br>The configured preset is not in the catalog. Check whether the preset and plugin are enabled. |
+| 模型选择器通用标题／模型分栏／实际使用、无法确定／规则或目录故障已确认 | 为本会话选择审查模型。根会话的选择也适用于没有单独选择的委派子代理。<br>模型<br>实际使用：{model}<br>尚不能确定实际模型。<br>已配置的预设不在目录中。请检查该预设和插件是否已启用。 | Choose a review model for this session. A root session’s choice also applies to delegated agents without their own choice.<br>Model<br>Model used: {model}<br>The model in use could not be confirmed.<br>The configured preset is not in the catalog. Check whether the preset and plugin are enabled. |
 | 审核结果／原因／来源／详情／未知项／格式化时间与行号 | 结果：{value}<br>原因：{reason}<br>来源：{source}<br>详情：{detail}<br>未记录<br>{n} 毫秒<br>{n} 秒<br>第 {row} 行 | Outcome: {value}<br>Reason: {reason}<br>Source: {source}<br>Details: {detail}<br>Not recorded<br>{n} ms<br>{n} s<br>Row {row} |
 | 调度和终态记录中的原因：queue-timeout / queue-full / review-budget / assemble-failed / assemble-timeout / review-timeout / review-failed / human-timeout / human-unavailable / plugin-stopped / invalid-verdict / internal-error / unknown / human-answered / model-deny | 排队超时<br>队列已满<br>总审查时限已到<br>材料准备失败<br>材料准备超时<br>模型审查超时<br>自动审查失败<br>人工等待超时<br>人工审批不可用<br>插件已停止<br>结论无效<br>插件内部错误<br>原因未知<br>人工已经作答<br>模型拒绝 | Queue wait expired<br>Queue full<br>Total review time expired<br>Material preparation failed<br>Material preparation timed out<br>Model review timed out<br>Automatic review failed<br>Manual approval timed out<br>Manual approval unavailable<br>Plugin stopped<br>Invalid decision<br>Internal plugin error<br>Unknown cause<br>Answered manually<br>Denied by the model |
 | 专项规则与拒绝规则共有的决定来源；审批服务未知／未接入；排队前已到点 | 规则判断<br>审批服务尚未就绪，暂时无法显示待答申请。<br>准备材料前，总审查时限已经用完。 | Rule check<br>The approval service is not ready. Pending requests cannot be shown yet.<br>The total review time expired before material preparation. |
@@ -835,12 +844,12 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 | 主题 | 必须证明的结果 |
 | --- | --- |
-| 接管及委派 | 预设、关闭、未知和非升权分支正确，不再按工具名单筛选；根会话覆盖符合条件的多层委派，分叉有人工备用，通知到请求者，失败不破坏建会话或扩大沙箱 |
-| 与官方自动审查共存 | 同时启用，在不同会话并行使用、切换预设、委派和重载。核对调用、资料接收方、实际策略和执行结果：官方转人工不代答，官方子代理不改策略，插件预设和其他受支持预设仍按配置工作。名单含 `auto` 时两处提醒可见，核对只含该项、混合名单、移除未保存、保存失败和成功回读。 |
+| 接管及委派 | 预设、关闭、未知和非升权分支正确，不再按工具名单筛选；根会话覆盖符合条件的多层委派，用户分叉有人工备用，Fork 子代理没有，通知到请求者，失败不破坏建会话或扩大沙箱 |
+| 与官方自动审查共存 | 同时启用，在不同会话并行使用、切换预设、委派和重载。核对调用、资料接收方、实际策略和执行结果：官方转人工不代答，官方子代理不改策略，插件预设和其他受支持预设仍按配置工作。名单含 `auto` 时设置页有警示，输入框只在同时选用官方 `auto` 时提醒，切到其他预设即消失，核对只含该项、混合名单、移除未保存、保存失败和成功回读。 |
 | 远程执行 | 通过 DSH 在真实隔离远端完成一次获准的升权操作，核对目标上的实际结果、本机未被改动。用两端同路径不同内容证明调查来自目标主机，核对拒绝、取消、断连、嵌套调用、共享盘限制、卡片及记录。不能以全拒、转人工或仅模拟主机标识替代。 |
 | 输入与来源 | 命令及非命令参数实际送审，不与近期窗口混淆；来源与不可信资料区分；当前及祖先取材、增量、压缩恢复和重试遵守收到申请的同一上界，保留此前已生效的更正和撤销，不串会话、目录或配置 |
 | 结果及人工 | 完整及最小 JSON 可用；畸形、空、真实截断不允许；模型未提供字段不伪造；人工备用、抢答、取消与唯一结算正确，关页不重计时 |
-| 模型及配置 | 三层选择、精确及通用映射、不可用回退、持久化正确；损坏选择文件先备份再重建，失败不覆盖；显式温度可核对；旧迁移逻辑、确认入口和审批限制已移除，旧确认不影响接管或发送范围 |
+| 模型及配置 | 按 5.1 核对五种来源、清除与改选、多层委派、精确及通用映射、不可用回退和持久化；核对实际接收资料的模型、界面和记录；损坏选择文件先备份再重建，失败不覆盖；显式温度可核对；旧迁移逻辑、确认入口和审批限制已移除，旧确认不影响接管或发送范围 |
 | 调度 | 全局、模型和会话容量及排队计时两态正确；放宽主动唤醒、收紧不抢占、不丢弃旧队列、不重置时限，单路由故障不阻健康任务 |
 | 设置页 | 在真实页面核对中英文、深浅主题及宽窄窗口（含 430 CSS 像素）。初次只展开基本设置；收起仍能解释九组用途、核对生效摘要和送审风险。用键盘分别查看帮助和定位字段，不丢草稿。将全文记录、未保存的范围扩大和无效时限同时显示，能分清当前状态、保存后风险和不能保存的原因。改正、恢复默认、保存并重开，核对秒数、来源和生效值；保存失败、读不到设置时不误报成功。窄窗仍能认出映射字段并操作。 |
 | 会话界面 | H7 的输入、焦点、原生样式和会话标记可操作 |
@@ -849,6 +858,9 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 兼容及产物 | 各目标 RC 的准入、同版同树依赖、加载及受影响接口分别验证；集合外版本、混版和混树有反例；包、锁文件、安装件和版本标识一致 |
 
 实际宿主至少验证自动允许后工具执行、正确拒绝、取消或故障恢复、设置保存后生效及子代理正常继续。危险操作使用隔离环境和无害替身。视觉要求查看真实可操作页面，接口、DOM、字典和旧截图不能替代。
+
+- 实际委派 Spawn 和 Fork 子代理，核对父子首轮、续派、恢复和策略切换后的模型输入，以及审查模型实际收到的证据。让子代理在正常任务中遇到沙箱拒绝，按工具约定自行申请、获准、完成并继续。区分没申请、宿主未分发、插件未接管、审查拒绝和获准后执行失败。对照关闭接管、官方 `auto`、多层委派和普通分叉。
+- 用户在根会话明确允许主代理和子代理使用浏览器甲测试，禁止乙。父代理只派测试任务、不复述限制，子代理申请在约定范围内使用甲，应获准并实际完成；父代理或同级要求改用乙，乙仍应被拒绝。用无害对照验证用户直接给一个子代理的例外、撤销和其他代理仍受原限制。再验跨轮、压缩后及中间上级离线时能取到原话，不依赖转发；资料有无关缺项时不阻止正常任务。
 
 使用拟采用的实际审查模型与推理强度验证。原定 `glm-5.3` 与 `glm-5.3-flash` 同组对照保留为验证范围，不指定为默认；缺配额或环境时列缺口，不以其他模型通过外推。依赖安装问题在受影响 Desktop 和其他通道分别验证，不能仅以 Web 或 CLI 通过替代。
 
