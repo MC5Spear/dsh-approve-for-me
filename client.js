@@ -2054,6 +2054,9 @@ window.__ModuleLoader__.load({
 			".dsafm_group_helpitem:last-child{margin-bottom:0}",
 			".dsafm_group_helpname{font-weight:500;color:var(--dsw-alias-label-primary)}",
 			".dsafm_group_helpitem p{margin:2px 0 0}",
+			".dsafm_datause_help{justify-content:center;min-width:24px;min-height:24px;padding:0;border-radius:50%;font-size:13px;line-height:1}",
+			".dsafm_datause_entry{display:flex;flex-direction:column;gap:4px;align-items:flex-start}",
+			".dsafm_datause_region{margin:4px 0 0;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-2)}",
 			".dsafm_group_head:hover:not(:disabled){color:var(--dsw-alias-label-primary)}",
 			".dsafm_group_head::before{content:'▼';flex:none;font-size:10px;line-height:1;color:var(--dsw-alias-label-tertiary);transition:transform .15s ease}",
 			".dsafm_group_head[aria-expanded='false']::before{transform:rotate(-90deg)}",
@@ -7517,7 +7520,7 @@ window.__ModuleLoader__.load({
 		 * @returns {object} 元素。
 		 */
 		const fieldShell = (options) => {
-				const { label, path, hint, note, onReset, control, warn, after } = options;
+				const { label, path, hint, note, onReset, control, warn, after, labelExtra } = options;
 				const suffix = path.join("-");
 				const controlId = `${NS}-ctl-${suffix}`;
 				const hintId = `${NS}-hint-${suffix}`;
@@ -7542,6 +7545,7 @@ window.__ModuleLoader__.load({
 									className: "dsafm_labelgroup",
 									children: [
 										jsxRuntime.jsx("label", { className: "dsafm_f_label", htmlFor: controlId, children: label }),
+										labelExtra ?? null,
 									],
 								}),
 								// 只读字段（onReset null，design B L22-25）：保留覆盖标记展示，不渲染重置按钮——
@@ -8290,8 +8294,43 @@ window.__ModuleLoader__.load({
 			 * `.dsafm_map_row` 的 grid 定义；行级重复错误与 rule 作用域醒目提示挂在行网格下方
 			 * （design §7.2/§7.2）。待确认行的审查模型与推理强度在确认前只读。
 			 */
+			// 资料用途的重复问号入口（design §10.2 INV-10）：默认审查模型与每条规则行旁提供同一份说明，
+			// 不让选模前的用户找不到隐私组；展开状态与组详情共用 openGroupHelp 映射，纯展示、不保存。
+			const datauseEntryOf = (key) => {
+				const stateKey = `datause:${key}`;
+				const helpId = `${NS}-datause-${key}`;
+				const open = openGroupHelp[stateKey] === true;
+				const label = t("datause.title");
+				const nameOf = (isOpen) => {
+					const word = t(isOpen ? "help.collapse" : "help.expand");
+					return /[\u3400-\u9fff]/u.test(word) ? `${label}\uFF1A${word}` : `${word} for ${label}`;
+				};
+				const button = jsxRuntime.jsx("button", {
+					type: "button",
+					className: "dsafm_helpbtn dsafm_datause_help",
+					"aria-label": nameOf(open),
+					"aria-expanded": open,
+					"aria-controls": helpId,
+					onClick: () => setOpenGroupHelp((state) => ({ ...state, [stateKey]: state[stateKey] !== true })),
+					children: "?",
+				});
+				const region = open
+					? jsxRuntime.jsxs("div", {
+						id: helpId,
+						className: "dsafm_datause_region",
+						role: "region",
+						"aria-label": nameOf(true),
+						children: [
+							jsxRuntime.jsx("div", { className: "dsafm_datause_title", children: t("datause.title") }),
+							jsxRuntime.jsx("div", { className: "dsafm_datause_body", children: t("datause.body") }),
+						],
+					})
+					: null;
+				return [button, region];
+			};
 			const mapRows = displayTable.map((row, index) => {
 				const locked = row.kind === "pending";
+				const [rowDatauseButton, rowDatauseRegion] = datauseEntryOf(`rule-${index}`);
 				return jsxRuntime.jsxs(
 					"div",
 					{
@@ -8312,6 +8351,10 @@ window.__ModuleLoader__.load({
 										children: t("card.map.remove"),
 									}),
 								],
+							}),
+							jsxRuntime.jsxs("div", {
+								className: "dsafm_datause_entry",
+								children: [rowDatauseButton, rowDatauseRegion],
 							}),
 							duplicateRow(row)
 								? jsxRuntime.jsx("div", { className: "dsafm_map_dup", children: t("card.map.duplicate") })
@@ -8341,9 +8384,11 @@ window.__ModuleLoader__.load({
 			 */
 			const effortHintId = `${NS}-hint-reviewer-effort`;
 			const effortDescribedby = effortHintId;
+			const [modelDatauseButton, modelDatauseRegion] = datauseEntryOf("model");
 			const modelRow = () =>
 				fieldShell({
 					label: t("card.field.defaultModel"),
+					labelExtra: modelDatauseButton,
 					path: ["reviewer", "model"],
 					hint: t("hint.reviewer.model"),
 					note: issuesOf(issues, "global").some(isGlobalUnsetIssue)
@@ -8372,6 +8417,7 @@ window.__ModuleLoader__.load({
 								children: effortSelect(displayChoice.model, displayChoice.effort, chooseDefaultEffort, undefined, effortDescribedby),
 							}),
 							jsxRuntime.jsx("p", { id: effortHintId, className: "dsafm_f_hint", children: t("hint.effort") }),
+							modelDatauseRegion,
 						],
 					}),
 				});

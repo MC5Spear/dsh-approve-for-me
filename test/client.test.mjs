@@ -1391,10 +1391,15 @@ test('说明入口（§6.1、§10.2）：九组右侧问号打开本组全部字
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
   const props = { t: (key) => key, scope: env.scope };
   const first = render(card.component, props);
-  // 说明入口归组：每组右侧一个问号；字段行不再各挂说明按钮（requirements §6.1“详细说明归入本组问号入口”）。
+  // 说明入口归组：每组右侧一个问号；字段行不再各挂帮助按钮；模型行另有资料用途问号（design §10.2 INV-10）。
   const buttons = findAllByClass(first, 'dsafm_helpbtn');
-  assert.equal(buttons.length, 9, `说明按钮应 9 个（每组一个），实际 ${buttons.length}`);
-  assert.equal(findAllByClass(first, 'dsafm_labelgroup').reduce((sum, group) => sum + findAllByClass(group, 'dsafm_helpbtn').length, 0), 0, '字段标签行不再有说明按钮');
+  assert.equal(buttons.length, 10, `说明按钮应 10 个（9 组＋模型行资料用途），实际 ${buttons.length}`);
+  const datauseButton = buttons.find((button) => button.props['aria-controls'] === 'approve-for-me-datause-model');
+  assert.ok(datauseButton, '默认审查模型行旁有资料用途问号入口');
+  assert.equal(findAllByClass(first, 'dsafm_datause_region').length, 0, '资料用途区初始收起');
+  const labelHelpButtons = findAllByClass(first, 'dsafm_labelgroup').flatMap((group) => findAllByClass(group, 'dsafm_helpbtn'));
+  assert.equal(labelHelpButtons.filter((button) => String(button.props.className).includes('dsafm_datause_help')).length, 1, '标签行只保留模型行的资料用途问号');
+  assert.equal(labelHelpButtons.filter((button) => !String(button.props.className).includes('dsafm_datause_help')).length, 0, '字段标签行不再有字段说明按钮');
   assert.equal(JSON.stringify(first).includes('Tooltip'), false, '设置界面不用 Tooltip');
   const groupIds = ['basic', 'scope', 'modelRules', 'privacy', 'manual', 'queue', 'modelUsage', 'records', 'language'];
   for (const groupId of groupIds) {
@@ -1430,6 +1435,32 @@ test('说明入口（§6.1、§10.2）：九组右侧问号打开本组全部字
   closedButton.props.onKeyDown({ key: 'Enter', preventDefault: () => {} });
   hookIndex = 0;
   assert.equal(findAllByClass(render(card.component, props), 'dsafm_helpregion').length, 1, 'Enter 应再次展开');
+});
+
+test('资料用途问号入口（design §10.2 INV-10）：默认审查模型行旁可展开同一份资料说明，开合不改草稿', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx();
+  client.apply(env.ctx);
+  const dicts = env.dictionaries[0].dicts;
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  for (const lang of ['zh', 'en']) {
+    const props = { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() };
+    resetHooks();
+    let tree = await expandCard(card.component, props);
+    const button = findAllByClass(tree, 'dsafm_datause_help').find((node) => node.props['aria-controls'] === 'approve-for-me-datause-model');
+    assert.ok(button, `${lang} 模型行资料用途问号在场`);
+    assert.equal(button.props['aria-expanded'], false);
+    assert.match(button.props['aria-label'], lang === 'zh' ? /：说明$/ : /^Help for /, `${lang} 无障碍名按分组/说明约定`);
+    assert.equal(findAllByClass(tree, 'dsafm_datause_region').length, 0, `${lang} 初始收起`);
+    button.props.onClick();
+    hookIndex = 0;
+    tree = render(card.component, props);
+    const region = findAllByClass(tree, 'dsafm_datause_region').find((node) => node.props.id === 'approve-for-me-datause-model');
+    assert.ok(region, `${lang} 点击后资料用途区在场`);
+    assert.equal(flatText(region).includes(dicts[lang]['datause.body']), true, `${lang} 显示同一份资料说明正文`);
+    assert.equal(findByClass(tree, 'dsafm_save').props.disabled, true, `${lang} 开合不改变草稿/保存状态`);
+  }
 });
 
 test('说明入口辅助名称按 requirements §6.4.2：英文 Help for 分组／Hide help for 分组，中文 分组：说明', async () => {
@@ -16347,7 +16378,9 @@ test('推理强度独立名称、常驻短句与组详情入口（requirements �
     const modelFieldOf = (root) => findAllByClass(root, 'dsafm_field').find((node) => node.props.id === 'approve-for-me-field-reviewer-model');
     assert.equal(findByClass(modelFieldOf(tree), 'dsafm_effort_label').props.children, effortName);
     assert.equal(findByClass(modelFieldOf(tree), 'dsafm_effort').props['aria-describedby'], 'approve-for-me-hint-reviewer-effort');
-    assert.equal(findAllByClass(modelFieldOf(tree), 'dsafm_helpbtn').length, 0, `${lang} 模型行与推理强度行不再各挂说明按钮`);
+    const modelHelpButtons = findAllByClass(modelFieldOf(tree), 'dsafm_helpbtn');
+    assert.equal(modelHelpButtons.length, 1, `${lang} 模型行不再挂字段帮助按钮，只保留资料用途问号入口`);
+    assert.equal(modelHelpButtons[0].props['aria-controls'], 'approve-for-me-datause-model');
 
     // 组详情同时容纳默认审查模型与推理强度两条说明，按字段名称排列。
     const basicGroupOf = (root) => findAllByClass(root, 'dsafm_group').find((group) => JSON.stringify(group).includes('dsafm-group-basic'));
