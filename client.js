@@ -2008,17 +2008,17 @@ window.__ModuleLoader__.load({
 			// 外壳：无卡片边框/圆角/底色，只做纵向布局。
 			// 表单本身是宽度容器（ISS-648）：侧栏展开时窗口可能不窄，内容区却已很窄——按容器宽度而不是视口宽度切换布局。
 			".dsafm_form{display:flex;flex-direction:column;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);container-type:inline-size;container-name:dsafm}",
-			// 渐进式披露九组的折叠头（requirements §6.1）：原生 button 保持 Tab/Enter 行为，外观做成整行标签；
-			// 收起/展开状态经 ::after 的 ▼ 旋转指示，不只靠颜色；键盘聚焦用品牌色轮廓。
+			// 渐进式披露九组的折叠头（requirements §6.1）：左侧箭头和标题用于开合，原生 button 保持 Tab/Enter 行为；
+			// 收起/展开状态经 ::before 的 ▼ 旋转指示，不只靠颜色；键盘聚焦用品牌色轮廓。
 			".dsafm_group{margin-top:8px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px}",
-			".dsafm_group_head{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:10px 0;border:none;background:none;font-family:inherit;font-size:13px;font-weight:500;line-height:1.5;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left}",
+			".dsafm_group_head{display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;padding:10px 0;border:none;background:none;font-family:inherit;font-size:13px;font-weight:500;line-height:1.5;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left}",
 			".dsafm_group_hint{margin:0 0 8px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			".dsafm_group_head:hover:not(:disabled){color:var(--dsw-alias-label-primary)}",
-			".dsafm_group_head::after{content:'▼';flex:none;font-size:10px;line-height:1;color:var(--dsw-alias-label-tertiary);transition:transform .15s ease}",
-			".dsafm_group_head[aria-expanded='false']::after{transform:rotate(-90deg)}",
+			".dsafm_group_head::before{content:'▼';flex:none;font-size:10px;line-height:1;color:var(--dsw-alias-label-tertiary);transition:transform .15s ease}",
+			".dsafm_group_head[aria-expanded='false']::before{transform:rotate(-90deg)}",
 			".dsafm_group_head:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px;border-radius:6px}",
 			".dsafm_group_panel{padding:0 0 6px}",
-			// 资料使用提醒（requirements §6.4）：设置页模型行与会话模型控件附近常驻，不逐次弹确认。
+			// 资料使用提醒（requirements §6.4、design §10.2 INV-10）：在隐私组标题下常驻，不逐次弹确认；
 			".dsafm_datause{margin:4px 0 8px;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-bg-module-platform);font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_datause_title{font-weight:600;color:var(--dsw-alias-label-primary);margin-bottom:2px}",
 			".dsafm_readonly{margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}",
@@ -8613,7 +8613,7 @@ window.__ModuleLoader__.load({
 						}),
 				});
 
-			// 打开即见＋字段顺序（requirements §6.1 字段类目；FIELDS 与三个专用控件逐行竖排，无分区标题）：
+			// 字段顺序（requirements §6.1 字段类目；FIELDS 与专用控件按九组放置）：
 			// 九组按 design §9.1 排列：基本设置含默认审查模型行、审查时限、自动审查未允许时的处置；
 			// 隐私组含资料用途常驻块与共享盘读取开关。
 			// 插件标题/描述由宿主页面自己画。
@@ -8761,7 +8761,7 @@ window.__ModuleLoader__.load({
 				.sort((left, right) => (formOrderIndex.get(left.fieldId) ?? 0) - (formOrderIndex.get(right.fieldId) ?? 0));
 			const locateOf = (fieldId) => {
 				const groupId = FIELD_GROUP_OF.get(fieldId);
-				// 首屏字段（审查模型／审查时限／回退处置）不在折叠组内：表单里存在即可定位，只滚动聚焦、不开组。
+				// 字段都可定位：字段属于某组时先展开该组；模型行、时限与回退处置已归基本设置。
 				if (groupId === undefined && FORM_FIELD_ORDER.includes(fieldId) !== true) return undefined;
 				return () => {
 					if (groupId !== undefined) setOpenGroups((state) => ({ ...state, [groupId]: true }));

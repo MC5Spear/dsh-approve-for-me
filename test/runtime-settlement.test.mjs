@@ -1373,6 +1373,42 @@ test('ISS-599 运行时：端口报告流退出未确认时执行位持续占用
   assert.ok(stopped.residuals[0].waitedMs >= 70);
 });
 
+test('现状复现（待设计决定）：流永不退出时执行位持续占用，同会话后续申请排队到超时', async (t) => {
+  // 已知高风险缺口：holdStreamResidualSlot 没有上界；此用例固定当前可观察结果，供设计决定后改写为恢复断言。
+  async function* stuckStream() {
+    yield { type: 'block-start', index: 0, blockType: 'text' };
+    await new Promise(() => {});
+  }
+  const calls = [];
+  const actual = createReviewer({
+    llm: {
+      listProviders: () => [{ id: 'p' }],
+      resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model, context: { contextWindow: 100000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }] } }),
+      stream: (options) => { calls.push(`${options.provider}/${options.model}`); return stuckStream(); },
+    },
+    services: { sessionQuery: { observeSession: async (id) => ({ header: { id }, events: [], cursor: -1 }) }, sessionController: { page: async () => ({ records: [], hasMore: false }) } },
+    policyStore: { load: () => ({ status: 'applied', language: 'en', text: 'POLICY', digest: 'd' }) },
+    log: { warn: () => {} },
+    streamExitWaitMs: 80,
+  });
+  const { runtime, request } = setupReal(t, {
+    config: { reviewer: { model: 'p/reviewer', timeoutMs: 30 }, concurrency: { max: 1, queueTimeoutMs: 80 } },
+    review: actual.review,
+  });
+  assert.equal(await withBoundedWait(() => request('s1', 'c-stuck')), 'rejected', '首请求超时后按默认 fallback=reject 结束');
+  await runtime.idle();
+  assert.equal(runtime.stats().scheduler.running, 1, '流未退出，执行位仍被首请求占用');
+  assert.equal(runtime.residualStreams().length, 1, '首请求登记为残留流');
+  assert.equal(runtime.pendingState('s1').entries.length, 0, '首请求结算后卡片不再可答');
+  const secondStart = Date.now();
+  assert.equal(await withBoundedWait(() => request('s1', 'c-next-after-stuck')), 'rejected', '同会话第二请求无法进入审查，按默认策略拒绝');
+  const secondMs = Date.now() - secondStart;
+  assert.ok(secondMs >= 70 && secondMs < 1500, `第二请求等待到排队超时而不是获得执行位（实际 ${secondMs}ms）`);
+  assert.deepEqual(calls, ['p/reviewer'], '期间没有启动第二个模型调用');
+  assert.equal(runtime.stats().scheduler.running, 1, '执行位仍由残留流占用');
+  await withBoundedWait(() => runtime.stop(), 5000);
+});
+
 test('ISS-599 运行时：流在记录写定后实际退出，执行位此时才归还并追加 exited-late 更新行；期间同会话新请求继续等待', async (t) => {
   const exitState = { at: 0, closed: false };
   /** 中止后要等 180ms 才真正退出的生成器：`return()` 的 promise 在生成器结束后才结算。 */

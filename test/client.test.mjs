@@ -645,6 +645,18 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
   assert.equal(panels.length, 9);
   assert.equal(panels[0].props.hidden, false, '基本设置面板展开');
   assert.ok(panels.slice(1).every((panel) => panel.props.hidden === true), '其余面板 hidden（挂载不变量：不卸载字段）');
+  // 组常驻用途与隐私组资料用途块必须留在面板外：面板收起（hidden）时用户仍能读到。
+  const sections = findAllByClass(form, 'dsafm_group');
+  assert.equal(sections.length, 9);
+  for (const section of sections) {
+    assert.ok(findByClass(section, 'dsafm_group_hint'), '每组标题下应有常驻用途');
+    const panel = findByClass(section, 'dsafm_group_panel');
+    assert.equal(findAllByClass(panel, 'dsafm_group_hint').length, 0, '用途句不得放进隐藏面板');
+    assert.equal(findAllByClass(panel, 'dsafm_datause').length, 0, '资料用途块不得放进隐藏面板');
+  }
+  const privacy = sections[3];
+  assert.equal(findAllByClass(privacy, 'dsafm_datause').length, 1, '资料用途块只在隐私组标题下出现一次');
+  assert.equal(findAllByClass(privacy, 'dsafm_datause')[0].props.key, 'datause', '资料用途块使用稳定 key');
   // 顺序（design §9.1）：basic（模型行→审查时限→回退处置）→ scope → modelRules → privacy（共享盘开关）→
   // manual → queue → modelUsage → records → language；资料用途块在 privacy 组内常驻。
   const labels = fields.map((field) => {
@@ -12432,7 +12444,9 @@ test('静态扫描：退役文案与失效令牌零命中、外壳类退役', as
   assert.ok(groupHeadRule.length > 0, '应有 .dsafm_group_head 规则');
   assert.equal(groupHeadRule.includes('width:100%'), true, '组头占满整行');
   assert.equal(groupHeadRule.includes('cursor:pointer'), true, '组头呈可点击形态');
-  assert.ok(SOURCE.includes(".dsafm_group_head[aria-expanded='false']::after{transform:rotate(-90deg)}"), '收起状态有方向指示');
+  assert.equal(groupHeadRule.includes('justify-content:flex-start'), true, '箭头和标题靠左（requirements §6.1）');
+  assert.ok(SOURCE.includes(".dsafm_group_head::before{content:'▼'"), '方向指示在标题左侧');
+  assert.ok(SOURCE.includes(".dsafm_group_head[aria-expanded='false']::before{transform:rotate(-90deg)}"), '收起状态有方向指示');
   assert.ok(SOURCE.includes('.dsafm_group_head:focus-visible{outline:2px solid var(--dsw-alias-brand-primary)'), '组头键盘焦点环用品牌色');
   // 数字字段承载规则（design §7.2.1）：归零官方根内边距＋收起空标签行两条 numhost 规则在场；
   // 旧分隔线选择器组与 .dsafm_f_help 规则零命中；字段间分隔线回归统一 .dsafm_field + .dsafm_field。
