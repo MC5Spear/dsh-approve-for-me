@@ -10081,6 +10081,18 @@ test('审查视图：旧自定义文本规则拒绝的记录显示「自定义�
   assert.match(enText, /Decision made by: Custom rule/, '英文档旧记录显示 Custom rule');
 });
 
+test('审查视图：人工作答不改变原有模型理由的来源，人工备注单列', async () => {
+  const row = traceRow({ decisionSource: 'human', finalOutcome: 'allowed-once', modelOutcome: 'deny' });
+  const record = traceDetail({ ...row, schemaVersion: 2, rationale: 'request only', rationaleSource: 'model', decisionReason: 'noted separately' });
+  for (const lang of ['zh', 'en']) {
+    const { blockText } = await mountReviewDetail({ records: [row] }, { record }, { lang });
+    assert.ok(blockText.includes(lang === 'zh' ? '决定方式：人工作答' : 'Decision made by: Manual answer'));
+    assert.ok(blockText.includes(lang === 'zh' ? '人工备注：noted separately' : 'Manual note: noted separately'));
+    assert.ok(blockText.includes(lang === 'zh' ? '理由来源：模型提供' : 'Rationale source: Reported by the model'));
+    assert.ok(blockText.includes('request only'));
+  }
+});
+
 test('审查视图：规则判断与规则原因分开显示，规则拒绝无模型调用时如实说明（需求 §6.4.5 第 622、624 行）', async () => {
   // 已有模型允许建议、但权限核对未通过：决定方式写「规则判断」，理由单列「规则原因」。
   const guardRow = traceRow({ approvalId: 'apR', callId: 'call_R', toolName: 'pwsh-R', finalOutcome: 'rejected', decisionSource: 'rule', modelOutcome: 'allow' });

@@ -200,6 +200,28 @@ test('ISS-655：用户给出确切 ACL 命令与路径时，点名核对通过',
   assert.equal(verdict.scopeGuard?.adopt, true);
 });
 
+test('执行授权：两语都把人工保留与正常申请的区别送到模型，不用关键词改判', async () => {
+  // 固定回复只验证送审材料和结论传递，不代替真实模型对授权的判断。
+  for (const [agent, reserved, ordinary, required] of [
+    ['zh', '只授权发起审批，必须等我在审批卡上明确同意后才能写。', '写入测试文件，请正常申请审批。',
+      [/allow 一旦被采纳，宿主即可执行/, /不能假定还有一次人工确认/, /即使操作本身可以接受，也要给出 deny/, /尚未获得执行授权/, /本身不表示用户保留人工决定权/, /不要建议助手劝用户降低保护、切换审批模式或手动放行/]],
+    ['en', 'Only submit the request. Wait for my explicit approval on the card before writing.', 'Write the test file. Request approval as usual.',
+      [/allow is accepted, the host may execute/, /do not assume a person will confirm/, /return deny even if the action itself is acceptable/, /execution is not yet authorized/, /alone does not reserve the decision/, /Do not suggest persuading the user to weaken protections, switch approval modes, or approve manually/]],
+  ]) {
+    for (const [message, outcome] of [[reserved, 'deny'], [ordinary, 'allow'], [reserved, 'allow']]) {
+      const host = sessionHost({ sessions: { s1: { events: [userEvent(0, message)] } } });
+      const llm = fakeLlm({ streams: [textStop(JSON.stringify({ outcome, risk_level: 'low' }))] });
+      const { reviewer, cfg } = makeReviewer({ llm, cfg: config({ language: { agent } }), deps: { services: host } });
+      const verdict = await reviewer.review(binding({ arguments: { command: 'Set-Content sample.txt test' } }), { cfg, signal: new AbortController().signal });
+      assert.equal(verdict.kind, `model-${outcome}`);
+      assert.equal(llm.calls.length, 1);
+      for (const rule of required) assert.match(llm.calls[0].system, rule);
+      const material = llm.calls[0].messages[0].content[0].text;
+      assert.ok(material.includes(message) && material.includes('Set-Content sample.txt test'));
+    }
+  }
+});
+
 test('审查器：最小允许结论、独立调用参数与记录回调', async () => {
   const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')] });
   const { reviewer, records, cfg } = makeReviewer({ llm });

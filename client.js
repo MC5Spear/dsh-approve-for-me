@@ -443,6 +443,7 @@ window.__ModuleLoader__.load({
 			"detail.decision": "模型结论",
 			"detail.decisionSource": "决定方式",
 			"detail.decisionRule": "规则原因",
+			"detail.manualNote": "人工备注",
 			"detail.noModelCall": "本次没有调用审查模型。",
 			"detail.unknownModelCall": "无法确认是否调用了审查模型。",
 			"detail.stage": "当前阶段",
@@ -1276,6 +1277,7 @@ window.__ModuleLoader__.load({
 			"detail.decision": "Model review result",
 			"detail.decisionSource": "Decision made by",
 			"detail.decisionRule": "Reason for the rule decision",
+			"detail.manualNote": "Manual note",
 			"detail.noModelCall": "No review model was called for this request.",
 			"detail.unknownModelCall": "It is unclear whether a review model was called.",
 			"detail.stage": "Stage",
@@ -6075,10 +6077,11 @@ window.__ModuleLoader__.load({
 					: enumText("source", decisionSourceValueOf(value, sourceRow.rationale) ?? value)));
 				// 规则原因（需求 §6.4.5 第 622 行）：规则核对拒绝时单独显示，不替换模型的判断理由；
 				// 核对后转人工到点或通道不可用时原因句同样保留，不因最终决定来源是超时/故障而隐藏。
-				// 人工作答与模型结论记录不写规则原因字段；此类旧数据即使带值也不在界面展开。
-				if (typeof sourceRow.decisionReason === "string" && sourceRow.decisionReason.length > 0
-					&& sourceRow.decisionSource !== "human" && sourceRow.decisionSource !== "model") {
-					metaOf("detail.decisionRule", sourceRow.decisionReason);
+				if (typeof sourceRow.decisionReason === "string" && sourceRow.decisionReason.length > 0) {
+					if (sourceRow.decisionSource === "human") {
+						// 旧格式的同名字段不能证明是人工备注。
+						if (!sourceRow.legacy && sourceRow.schemaVersion >= 2) metaOf("detail.manualNote", sourceRow.decisionReason);
+					} else if (sourceRow.decisionSource !== "model") metaOf("detail.decisionRule", sourceRow.decisionReason);
 				}
 				metaOf("detail.stage", detail?.stage, (value) => enumText("stage", value));
 				metaOf("detail.origin", record.origin, (value) => enumText("origin", value));

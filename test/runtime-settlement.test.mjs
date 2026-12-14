@@ -284,6 +284,53 @@ test('ISS-549：调查摘要的截断、跳过类别与范围经结算行落盘�
   assert.deepEqual(reread.record.investigation, investigation, '重启后回读的调查摘要不丢截断与范围');
 });
 
+test('执行授权：模型拒绝时只传达缺少执行授权的理由，转人工后仍可分别查到模型意见和人工结果', async (t) => {
+  for (const [agent, reason] of [
+    ['zh', '用户只允许发起申请，尚未授权执行写入。'],
+    ['en', 'The user authorized only the request, not the write.'],
+  ]) {
+    for (const [outcome, note, capture] of [
+      [undefined, undefined, 'summary'], ['allowed-once', undefined, 'summary'], ['rejected', 'manual note', 'summary'], ['allowed-once', 'manual note', 'off'],
+    ]) {
+      let calls = 0;
+      const { runtime, request, sent, recordsDir } = setup(t, {
+        config: { fallback: outcome ? 'ask' : 'reject', language: { agent }, ui: { trace: { capture } } },
+        review: async () => {
+          calls += 1;
+          return { kind: 'model-deny', risk: 'low', authorization: 'low', rationale: reason, rationaleSource: 'model', reason: reviewConclusionDetail(agent, { risk_level: 'low', user_authorization: 'low', rationale: reason }) };
+        },
+      });
+      const result = request('s1', 'c-reserved', { command: 'Set-Content sample.txt test' });
+      if (outcome) {
+        await waitFor(() => runtime.pendingState('s1').entries[0]?.state === 'waiting-human', '等待人工决定');
+        const { approvalId, conclusion } = runtime.pendingState('s1').entries[0];
+        assert.equal(conclusion.rationale, reason);
+        assert.equal(runtime.answerPending({ sessionId: 's1', approvalId, outcome, note }).status, 'answered');
+      }
+      assert.equal(await result, outcome ?? 'rejected');
+      await runtime.idle();
+      assert.equal(calls, 1);
+      assert.equal(sent.length, 1);
+      assert.doesNotMatch(sent[0].text, /手动放行|切换审批|危险|approve manually|switch approval|policy circumvention/u);
+      if (!outcome) assert.ok(sent[0].text.includes(reason));
+      const [row] = (await runtime.traceRecords('s1')).records;
+      const current = await runtime.traceRecord('s1', row.approvalId);
+      await runtime.stop();
+      const reopened = await createTraceStore({ dir: recordsDir }).detail('s1', row.approvalId);
+      for (const { record } of [current, reopened]) {
+        assert.equal(record.finalOutcome, outcome ?? 'rejected');
+        assert.equal(record.decisionSource, outcome ? 'human' : 'model');
+        assert.equal(record.modelOutcome, 'deny');
+        assert.equal(record.rationaleSource, 'model');
+        if (capture === 'off') assert.equal(record.rationale, undefined);
+        else if (outcome) assert.equal(record.rationale, reason);
+        else assert.ok(record.rationale.includes(reason));
+        assert.equal(record.decisionReason, capture === 'off' ? undefined : note);
+      }
+    }
+  }
+});
+
 test('模型拒绝 + fallback=ask：转人工后人工拒绝按 human-deny 结算，来源为人工', async (t) => {
   const { runtime, sent, request } = setup(t, {
     config: { fallback: 'ask' },
