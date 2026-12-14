@@ -1041,13 +1041,13 @@ test('入口接线：委派子会话解析根 header 优先 sessions.get，不�
   assert.equal(deliveredEvents, 0, '不得把 10 万事件交付给 header 解析');
 });
 
-test('入口接线：apply 登记接件监听与十二个监听器（approval/request 与 pre-execute 前插）并在停用后清空缓存', async () => {
+test('入口接线：apply 登记接件监听与十一个审批监听器（approval/request 与 pre-execute 前插）并在停用后清空缓存', async () => {
   const HOST_OK = { ok: true, members: ['0.3.0-rc.2'], packages: [] };
   const env = makeCtx({ sessionQuery: { observeSession: async () => ({ header: {}, events: [] }) }, workingDirectory: { get: () => 'W:/', ensure: async () => 'W:/' }, permissionPresets: { current: () => 'auto-approve' } }, { approval: {}, sessions: { list: () => [] }, llm: {} });
   await withoutUncaught(async () => {
     apply(env.ctx, Config({}), { host: HOST_OK, home: 'C:/empty', fs: { existsSync: () => false, readFileSync: () => { throw new Error('x'); }, readdirSync: () => [] } });
     // 登记顺序：prepend 的监听器按后注册在前插队（internal/config 最后注册、排最前），其余按注册顺序。
-    assert.deepEqual(env.listeners.map((entry) => entry.event), ['internal/config', 'system-prompt/assemble', 'subagent/start', 'subagent/start', 'tools/pre-execute', 'approval/request', 'session/event', 'tools/result', 'agent/created', 'agent/disposed', 'session/event', 'loader/volatile-update']);
+    assert.deepEqual(env.listeners.map((entry) => entry.event), ['internal/config', 'system-prompt/assemble', 'subagent/start', 'tools/pre-execute', 'approval/request', 'session/event', 'tools/result', 'agent/created', 'agent/disposed', 'session/event', 'loader/volatile-update']);
     const configGuard = env.listeners.find((entry) => entry.event === 'internal/config');
     assert.equal(configGuard.options?.prepend, true, 'internal/config 校验前插');
     const assemble = env.listeners.find((entry) => entry.event === 'system-prompt/assemble');
@@ -1058,7 +1058,7 @@ test('入口接线：apply 登记接件监听与十二个监听器（approval/re
     assert.equal(approval.options?.prepend, true);
     const [result] = await env.emit('tools/pre-execute', { name: 'pwsh', arguments: { command: 'ls' }, callId: 'c1', agent: { session: session('s1') } }, async () => 'allow');
     assert.equal(result, 'allow');
-    assert.equal(env.listeners.length, 12);
+    assert.equal(env.listeners.length, 11);
     await env.unload();
     assert.equal(coreOf(env.ctx).state, 'stopped');
   });

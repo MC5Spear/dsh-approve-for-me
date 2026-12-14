@@ -177,7 +177,25 @@ function gatedStreams(calls) {
   };
 }
 
-test('入口接线：十二个监听器注册（含子会话提示作用域钩子）、bridge 服务与 11 端点、卸载幂等', async () => {
+test('入口接线：装配 waterfall 读取归一后的当前配置并追加根侧委派说明', async () => {
+  const home = tempHome();
+  const env = makeCtx(home);
+  try {
+    const config = PluginConfig({ enabled: true, trigger: { presets: ['auto-approve'] } });
+    apply(env.ctx, config, { host: { ok: true }, home });
+    const assemble = env.listeners.find((entry) => entry.event === 'system-prompt/assemble');
+    assert.equal(assemble.options?.global, true, '装配监听器须跨作用域接收子会话装配');
+    const session = { id: 's1', header: { id: 's1', cwd: 'W:/work', agentPreset: 'auto-approve' } };
+    const assembly = { sections: [], contexts: [{ name: 'approval:policy', order: 115, text: 'x' }], variables: {} };
+    const result = await assemble.handler(assembly, { session }, async () => assembly);
+    assert.ok(result.contexts.some((item) => item.name === 'approve-for-me:delegation-guidance'), '根侧说明进入装配');
+  } finally {
+    await env.dispose();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('入口接线：十一个监听器注册、bridge 服务与 11 端点、卸载幂等', async () => {
   const home = tempHome();
   const env = makeCtx(home);
   try {
@@ -188,7 +206,6 @@ test('入口接线：十二个监听器注册（含子会话提示作用域钩�
       'tools/pre-execute',
       'tools/result',
       'agent/created',
-      'subagent/start',
       'subagent/start',
       'system-prompt/assemble',
       'agent/disposed',
