@@ -168,13 +168,24 @@ window.__ModuleLoader__.load({
 			"card.effort.unsupported": "不支持",
 			"effort.default": "自动选择",
 			"card.override": "已单独设置",
+			"group.basic": "基本设置",
+			"group.basic.hint": "选择默认审查模型和推理强度，设置审查时限，以及自动审查未允许时如何处理。",
 			"group.scope": "接管范围与审批规则",
+			"group.scope.hint": "选择哪些权限预设使用自动审批，设置可批准的最高权限。命中强制拒绝规则的申请不会交给模型或人工。",
 			"group.modelRules": "模型选择规则",
+			"group.modelRules.hint": "根据执行助手使用的模型选择审查模型和推理强度。会话里单独选择的模型优先。",
+			"group.privacy": "审查资料与隐私",
+			"group.privacy.hint": "了解哪些资料会发给审查模型，选择是否允许审查器读取共享盘。",
 			"group.manual": "人工审批",
+			"group.manual.hint": "设置主会话和分叉会话能否在审查期间提前作答，以及等待人工答复的时限。",
 			"group.queue": "排队与并发",
+			"group.queue.hint": "限制同时审查的申请数，设置有多少申请可以排队、最多等多久。",
 			"group.modelUsage": "模型用量",
+			"group.modelUsage.hint": "设置每次模型回复的长度上限和温度。回复上限不限制总费用。",
 			"group.records": "审查记录",
+			"group.records.hint": "选择在本机保存哪些内容、每次显示多少条记录，以及何时清理旧记录。",
 			"group.language": "语言与通知",
+			"group.language.hint": "分别选择界面和审查使用的语言，设置哪些结果要通知执行助手。",
 			"card.resetField": "恢复默认",
 			"card.resetField.aria": "{field}：恢复默认",
 			"card.save": "保存",
@@ -1008,13 +1019,24 @@ window.__ModuleLoader__.load({
 			"card.effort.unsupported": "Unsupported",
 			"effort.default": "Automatic",
 			"card.override": "Custom setting",
+			"group.basic": "Basic settings",
+			"group.basic.hint": "Choose the default review model and reasoning effort, set a time limit, and decide what happens if automatic review does not approve.",
 			"group.scope": "Approval scope and rules",
+			"group.scope.hint": "Choose which permission presets use automatic approval and the highest permission it can grant. Mandatory denials go to neither a model nor a person.",
 			"group.modelRules": "Model selection rules",
+			"group.modelRules.hint": "Choose a review model and reasoning effort based on the assistant’s model. A model selected for the session takes priority.",
+			"group.privacy": "Review data and privacy",
+			"group.privacy.hint": "See what goes to the review model and choose whether the reviewer may read network shares.",
 			"group.manual": "Manual approval",
+			"group.manual.hint": "Choose whether you can answer during review in main and forked sessions, and set the time limit for a manual answer.",
 			"group.queue": "Queue and concurrency",
+			"group.queue.hint": "Limit simultaneous reviews and set how many requests can queue and how long they can wait.",
 			"group.modelUsage": "Model usage",
+			"group.modelUsage.hint": "Set the output limit per model response and the temperature. The output limit does not cap total cost.",
 			"group.records": "Review records",
+			"group.records.hint": "Choose what to save locally, how many records to show at a time, and when to clean up older records.",
 			"group.language": "Language and notifications",
+			"group.language.hint": "Choose interface and review languages separately and decide which outcomes to send to the assistant.",
 			"card.resetField": "Restore default",
 			"card.resetField.aria": "Restore the default for {field}",
 			"card.save": "Save",
@@ -1853,8 +1875,19 @@ window.__ModuleLoader__.load({
 		 */
 		const GROUPS = [
 			{
+				id: "basic",
+				titleKey: "group.basic",
+				hintKey: "group.basic.hint",
+				items: [
+					{ special: "model" },
+					{ path: ["reviewer", "timeoutMs"] },
+					{ path: ["fallback"] },
+				],
+			},
+			{
 				id: "scope",
 				titleKey: "group.scope",
+				hintKey: "group.scope.hint",
 				items: [
 					{ path: ["mode"] },
 					{ path: ["allowEscalationTo"] },
@@ -1866,10 +1899,17 @@ window.__ModuleLoader__.load({
 					{ path: ["reviewer", "interpreterHints"] },
 				],
 			},
-			{ id: "modelRules", titleKey: "group.modelRules", items: [{ special: "map" }] },
+			{ id: "modelRules", titleKey: "group.modelRules", hintKey: "group.modelRules.hint", items: [{ special: "map" }] },
+			{
+				id: "privacy",
+				titleKey: "group.privacy",
+				hintKey: "group.privacy.hint",
+				items: [{ path: ["reviewer", "allowShareReads"] }],
+			},
 			{
 				id: "manual",
 				titleKey: "group.manual",
+				hintKey: "group.manual.hint",
 				items: [
 					{ path: ["ui", "humanCardDuringReview"] },
 					{ path: ["human", "timeoutMs"] },
@@ -1879,6 +1919,7 @@ window.__ModuleLoader__.load({
 			{
 				id: "queue",
 				titleKey: "group.queue",
+				hintKey: "group.queue.hint",
 				items: [
 					{ path: ["concurrency", "max"] },
 					{ path: ["concurrency", "perSession"] },
@@ -1891,6 +1932,7 @@ window.__ModuleLoader__.load({
 			{
 				id: "modelUsage",
 				titleKey: "group.modelUsage",
+				hintKey: "group.modelUsage.hint",
 				items: [
 					{ path: ["reviewer", "maxTokens"] },
 					{ path: ["reviewer", "temperature"] },
@@ -1899,6 +1941,7 @@ window.__ModuleLoader__.load({
 			{
 				id: "records",
 				titleKey: "group.records",
+				hintKey: "group.records.hint",
 				items: [
 					{ path: ["ui", "trace", "ownView"] },
 					{ path: ["ui", "trace", "capture"] },
@@ -1913,6 +1956,7 @@ window.__ModuleLoader__.load({
 			{
 				id: "language",
 				titleKey: "group.language",
+				hintKey: "group.language.hint",
 				items: [
 					{ path: ["language", "ui"] },
 					{ path: ["language", "agent"] },
@@ -1923,10 +1967,11 @@ window.__ModuleLoader__.load({
 		];
 
 		/**
-		 * 字段 → 所属折叠组（design B「校验、故障与风险」）：专用控件的字段身份以其 fieldShell
-		 * 路径为准；首屏恒显字段（模型行、审查时限、回退处置）不属任何组。
+		 * 字段 → 所属折叠组（design §9.1）：专用控件的字段身份以其 fieldShell 路径为准；
+		 * 所有可编辑字段都有组，模型行的推理强度与模型同组。
 		 */
 		const SPECIAL_FIELD_PATHS = {
+			model: "reviewer.model",
 			presets: "trigger.presets",
 			map: "reviewer.parentModelRules",
 			concurrencyModels: "concurrency.models",
@@ -1940,19 +1985,17 @@ window.__ModuleLoader__.load({
 				]),
 			),
 		);
-		/** 表单字段序（首屏四行在前，其后按组序）：组外提示按此顺序列出。 */
-		const FORM_FIELD_ORDER = [
-			"reviewer.model",
-			"reviewer.allowShareReads",
-			"reviewer.timeoutMs",
-			"fallback",
-			...GROUPS.flatMap((group) =>
-				group.items.map((item) => (item.special !== undefined ? SPECIAL_FIELD_PATHS[item.special] : item.path.join("."))),
-			),
-		];
+		// 推理强度与模型共用一个外壳，不是独立渲染项；定位错误时仍归基本设置。
+		FIELD_GROUP_OF.set("reviewer.effort", "basic");
+		/** 表单字段序（按组序，推理强度紧随模型）：组外提示按此顺序列出。 */
+		const FORM_FIELD_ORDER = GROUPS.flatMap((group) =>
+			group.items.map((item) => (item.special !== undefined ? SPECIAL_FIELD_PATHS[item.special] : item.path.join("."))),
+		);
+		FORM_FIELD_ORDER.splice(FORM_FIELD_ORDER.indexOf("reviewer.model") + 1, 0, "reviewer.effort");
 		/** 字段 → 标签字典键：定位按钮以已有字段标签命名（design B）。 */
 		const FIELD_LABEL_KEY_OF = new Map([
 			...FIELDS.map((field) => [field.path.join("."), field.labelKey]),
+			["reviewer.effort", "card.map.col.effort"],
 			["trigger.presets", "card.presets.label"],
 			["reviewer.parentModelRules", "card.field.parentModelRules"],
 			["concurrency.models", "card.field.concurrencyModels"],
@@ -1967,8 +2010,9 @@ window.__ModuleLoader__.load({
 			".dsafm_form{display:flex;flex-direction:column;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);container-type:inline-size;container-name:dsafm}",
 			// 渐进式披露七组的折叠头（design B §1）：原生 button 保持 Tab/Enter 行为，外观做成整行标签；
 			// 收起/展开状态经 ::after 的 ▼ 旋转指示，不只靠颜色；键盘聚焦用品牌色轮廓。
-			".dsafm_group{margin-top:8px;border-top:.5px solid var(--dsw-alias-border-l2)}",
+			".dsafm_group{margin-top:8px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px}",
 			".dsafm_group_head{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:10px 0;border:none;background:none;font-family:inherit;font-size:13px;font-weight:500;line-height:1.5;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left}",
+			".dsafm_group_hint{margin:0 0 8px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			".dsafm_group_head:hover:not(:disabled){color:var(--dsw-alias-label-primary)}",
 			".dsafm_group_head::after{content:'▼';flex:none;font-size:10px;line-height:1;color:var(--dsw-alias-label-tertiary);transition:transform .15s ease}",
 			".dsafm_group_head[aria-expanded='false']::after{transform:rotate(-90deg)}",
@@ -6621,7 +6665,8 @@ window.__ModuleLoader__.load({
 			};
 			// 分组开合（design B §1）：七组默认收起；开合是纯展示状态，不保存、不清草稿、
 			// 不动暂存恢复默认与两张行表的编辑状态。关闭组用 `hidden` 保持字段挂载。
-			const [openGroups, setOpenGroups] = react.useState({});
+			// 初次打开只展开基本设置（requirements §6.1）；其余组收起，开合不改值、不丢草稿。
+			const [openGroups, setOpenGroups] = react.useState({ basic: true });
 			const [catalog, setCatalog] = react.useState(null);
 			// 预设目录副本（design B §1「预设故障不随闭组消失」）：PresetPicker 拉取成功后上抛，
 			// 组外故障提示与行内提示同一数据源；null＝尚未取得（不判故障）。
@@ -9073,26 +9118,12 @@ window.__ModuleLoader__.load({
 					...globalWarns,
 					migrationNotice,
 					...outsideNotices,
-					// 渐进式披露（design B §1）：首屏恒显（模型行＝模型＋强度两控件、共享盘读取开关、审查时限、回退处置）；
-					// 其余按七组折叠——标题原生 button、aria-expanded/aria-controls 关联具名面板，面板 hidden
+					// 渐进式披露（requirements §6.1、design §9.1）：九组卡片按 6.4 顺序排列，初次只展开
+					// 基本设置。组头是原生 button，aria-expanded/aria-controls 关联具名面板；面板 hidden
 					// 保持挂载（fieldShell 钩子调用序列不变；开合是纯展示状态，不保存、不清草稿与行表编辑）。
-					modelRow(),
-					// requirements §6.4：默认模型与启用说明附近常驻资料使用提醒标题与正文；
-					// 不逐次弹确认。共享盘读取开关紧随其后（需求 §6.1 顺序），排在审查时限之前。
-					jsxRuntime.jsxs("div", {
-						key: "datause",
-						className: "dsafm_datause",
-						children: [
-							jsxRuntime.jsx("div", { className: "dsafm_datause_title", children: t("datause.title") }),
-							jsxRuntime.jsx("div", { className: "dsafm_datause_body", children: t("datause.body") }),
-						],
-					}),
-					...[["reviewer", "allowShareReads"], ["reviewer", "timeoutMs"], ["fallback"]].map((path) =>
-						fieldRow(FIELDS.find((field) => field.path.join(".") === path.join("."))),
-					),
 					...GROUPS.map((group) => {
 						const panelId = `dsafm-group-${group.id}`;
-						const specialOf = { presets: presetsRow, map: mapRow, concurrencyModels: concurrencyModelsRow };
+						const specialOf = { model: modelRow, presets: presetsRow, map: mapRow, concurrencyModels: concurrencyModelsRow };
 						return jsxRuntime.jsxs("section", {
 							// 稳定 key：组外提示增减不改变分组身份，标题按钮节点不被位置复用（见 fieldShell 注）。
 							key: `group:${group.id}`,
@@ -9106,6 +9137,19 @@ window.__ModuleLoader__.load({
 									onClick: () => setOpenGroups((state) => ({ ...state, [group.id]: state[group.id] !== true })),
 									children: t(group.titleKey),
 								}),
+								jsxRuntime.jsx("p", { className: "dsafm_group_hint", children: t(group.hintKey) }),
+								// 资料用途是 INV-10 的常驻说明：放在隐私组标题下，组收起时也可见；
+								// 不逐次弹确认，也不把“已了解”当作可保存状态。
+								group.id === "privacy"
+									? jsxRuntime.jsxs("div", {
+										key: "datause",
+										className: "dsafm_datause",
+										children: [
+											jsxRuntime.jsx("div", { className: "dsafm_datause_title", children: t("datause.title") }),
+											jsxRuntime.jsx("div", { className: "dsafm_datause_body", children: t("datause.body") }),
+										],
+									})
+									: null,
 								jsxRuntime.jsx("div", {
 									id: panelId,
 									className: "dsafm_group_panel",

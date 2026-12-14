@@ -609,7 +609,7 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
   assert.equal(serialized.includes('card.resetAll'), false, '不得出现「重置全部覆盖」');
   assert.equal(serialized.includes('card.section.'), false, '不得出现分区标题');
   assert.equal(serialized.includes('card.resolved'), false, '不得出现「当前生效值」灰字行');
-  // 字段竖排：每个字段各一个 dsafm_field 壳——client.js FIELDS 的普通行（design §9.1 七组字段＋首屏共享盘读取开关）
+  // 字段竖排：每个字段各一个 dsafm_field 壳——client.js FIELDS 的普通行（design §9.1 九组字段）
   // ＋接管预设、默认模型行、父模型映射、模型并发映射表 4 个专用控件；合计 36（由下方断言钉住）。
   // 数字字段的输入仍走官方组件（外套标签行外置的外壳）；覆盖字段有「已单独设置」＋「恢复默认」。
   const fields = findAllByClass(form, 'dsafm_field');
@@ -630,28 +630,33 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
   assert.equal(findAllByClass(form, 'dsafm_save').length, 1, '只有一个保存按钮');
   assert.match(save.props.children, /card\.save/);
   assert.doesNotMatch(serialized, /card\.readonly/);
-  // 渐进式披露（design B §1／requirements §6.1）：首屏恒显；七个折叠组默认收起——组头原生 button、
-  // aria-expanded=false、面板 hidden 但字段照常挂载（fieldShell 钩子序列不变，字段计数仍成立）。
+  // 渐进式披露（requirements §6.1／design §9.1）：九组，仅基本设置初次展开——组头原生 button、
+  // aria-expanded 如实反映开合、面板 hidden 但字段照常挂载（fieldShell 钩子序列不变，字段计数仍成立）。
   const groupHeads = findAllByClass(form, 'dsafm_group_head');
-  assert.equal(groupHeads.length, 7, `折叠组应恰 7 个，实际 ${groupHeads.length}`);
+  assert.equal(groupHeads.length, 9, `折叠组应恰 9 个，实际 ${groupHeads.length}`);
+  assert.equal(groupHeads[0].props['aria-expanded'], true, '初次只展开基本设置');
+  for (const head of groupHeads.slice(1)) {
+    assert.equal(head.props['aria-expanded'], false, '其余组默认收起');
+  }
   for (const head of groupHeads) {
-    assert.equal(head.props['aria-expanded'], false, '默认收起');
     assert.equal(typeof head.props['aria-controls'], 'string', '组头关联具名面板');
   }
   const panels = findAllByClass(form, 'dsafm_group_panel');
-  assert.equal(panels.length, 7);
-  assert.ok(panels.every((panel) => panel.props.hidden === true), '默认面板全部 hidden（挂载不变量：不卸载字段）');
-  // 顺序（design §9.1）：首屏（模型行→共享盘读取开关→审查时限→回退处置）→ scope → modelRules → manual →
-  // queue → modelUsage → records → language。
+  assert.equal(panels.length, 9);
+  assert.equal(panels[0].props.hidden, false, '基本设置面板展开');
+  assert.ok(panels.slice(1).every((panel) => panel.props.hidden === true), '其余面板 hidden（挂载不变量：不卸载字段）');
+  // 顺序（design §9.1）：basic（模型行→审查时限→回退处置）→ scope → modelRules → privacy（共享盘开关）→
+  // manual → queue → modelUsage → records → language；资料用途块在 privacy 组内常驻。
   const labels = fields.map((field) => {
     const label = findByClass(field, 'dsafm_f_label');
     return label === null ? '' : String(label.props.children ?? '');
   });
   const ordered = [
-    'card.field.defaultModel', 'field.reviewer.allowShareReads', 'field.reviewer.timeoutMs', 'field.fallback',
+    'card.field.defaultModel', 'field.reviewer.timeoutMs', 'field.fallback',
     'field.mode', 'field.allowEscalationTo', 'field.unknownSubject',
     'card.presets.label', 'field.trigger.unknown', 'field.trigger.auditEverySkip', 'field.reviewer.interpreterHints',
-    'card.field.parentModelRules', 'field.ui.humanCardDuringReview', 'field.human.timeoutMs', 'field.human.timeoutFrom',
+    'card.field.parentModelRules', 'field.reviewer.allowShareReads',
+    'field.ui.humanCardDuringReview', 'field.human.timeoutMs', 'field.human.timeoutFrom',
     'field.concurrency.max', 'field.concurrency.perSession', 'card.field.concurrencyModels',
     'field.concurrency.queueMax', 'field.concurrency.queueTimeoutMs', 'field.concurrency.queueCountsTowardReview',
     'field.reviewer.maxTokens', 'todo.temperature.label',
@@ -691,7 +696,7 @@ test('设置页：ui.trace.maxRecords=0 时控件显示「关闭」而不是普�
   assert.ok(env.dictionaries[0].dicts.zh['hint.ui.trace.maxRecords'].includes('0 表示不读取历史列表'), 'hint 说明 0 = 不读历史列表');
 });
 
-test('设置页：共享盘读取开关紧随资料使用说明、排在审查时限之前；布尔下拉两语取 §6.4.2 原文，常驻说明经 aria-describedby 关联，带折叠说明按钮；暂存与恢复默认同其他布尔字段', async () => {
+test('设置页：隐私组常驻资料说明与共享盘读取开关，基本设置含审查时限；布尔下拉两语取 §6.4.2 原文，常驻说明经 aria-describedby 关联，带折叠说明按钮；暂存与恢复默认同其他布尔字段', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({ snapshot: { status: 'ready', value: {}, base: {}, user: {}, revision: 1, writable: true } });
@@ -699,16 +704,16 @@ test('设置页：共享盘读取开关紧随资料使用说明、排在审查�
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
   const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
   let tree = await expandCard(card.component, props);
-  const siblings = findByClass(tree, 'dsafm_form').props.children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false);
-  const classOf = (node) => String(node?.props?.className ?? '');
-  const atOf = (predicate) => siblings.findIndex(predicate);
-  const datauseAt = atOf((node) => classOf(node) === 'dsafm_datause');
-  const shareAt = atOf((node) => classOf(node) === 'dsafm_field' && node.props.id === 'approve-for-me-field-reviewer-allowShareReads');
-  const timeoutAt = atOf((node) => classOf(node) === 'dsafm_field' && node.props.id === 'approve-for-me-field-reviewer-timeoutMs');
-  const groupAt = atOf((node) => classOf(node) === 'dsafm_group');
-  assert.ok(datauseAt >= 0 && shareAt >= 0 && timeoutAt >= 0 && groupAt >= 0, '首屏各节点在场');
-  assert.ok(datauseAt < shareAt && shareAt < timeoutAt && timeoutAt < groupAt, '首屏顺序：资料使用说明 → 共享盘读取开关 → 审查时限 → 折叠分组（开关不折叠）');
-  let field = siblings[shareAt];
+  const groups = findAllByClass(tree, 'dsafm_group');
+  const groupOf = (id) => groups.find((group) => JSON.stringify(group).includes(`dsafm-group-${id}`));
+  const basicGroup = groupOf('basic');
+  const privacyGroup = groupOf('privacy');
+  assert.ok(basicGroup && privacyGroup, '基本设置与审查资料隐私组在场');
+  assert.equal(findAllByClass(basicGroup, 'dsafm_field').some((node) => node.props.id === 'approve-for-me-field-reviewer-timeoutMs'), true, '审查时限在基本设置组');
+  assert.equal(findAllByClass(privacyGroup, 'dsafm_datause').length, 1, '资料说明在隐私组内常驻');
+  assert.equal(findAllByClass(privacyGroup, 'dsafm_field').some((node) => node.props.id === 'approve-for-me-field-reviewer-allowShareReads'), true, '共享盘开关在隐私组');
+  assert.ok(groups.indexOf(basicGroup) < groups.indexOf(privacyGroup), '基本设置排在隐私组之前（requirements §6.4 顺序）');
+  let field = findAllByClass(tree, 'dsafm_field').find((node) => node.props.id === 'approve-for-me-field-reviewer-allowShareReads');
   assert.equal(flatText(findByClass(field, 'dsafm_f_label')), 'field.reviewer.allowShareReads');
   const hint = findByClass(field, 'dsafm_f_hint');
   assert.match(hint.props.id, /^approve-for-me-hint-reviewer-allowShareReads-?\w*$/u, '常驻说明的 id 随字段路径命名');
@@ -1233,7 +1238,7 @@ test('设置页分置提示（§7.2.0）：global 渲染在表单顶部，rule �
   // 映射组默认收起，rule 故障在组外回显一条（与行内同文案，
   // 定位按钮携带）；session 条目仍不在此渲染。
   assert.equal(warns.length, 3, '设置页消费 global＋rule 条目：行内一条＋闭组组外回显一条（session 不渲染）');
-  // global 在表单顶部：位于第一个字段（接管预设）之前（design §7.2.0 位置表）。
+  // global 在表单顶部：位于第一个分组（基本设置）之前（design §7.2.0 位置表）。
   const form = findByClass(tree, 'dsafm_form');
   const topLevel = form.props.children.filter(Boolean);
   assert.equal(topLevel[0].props.className, 'dsafm_warnline', '表单顶层第一个节点应是 global 提示');
@@ -1245,7 +1250,8 @@ test('设置页分置提示（§7.2.0）：global 渲染在表单顶部，rule �
   assert.doesNotMatch(globalText, /实际使用/, '没有回退模型时不拼「实际使用」句');
   assert.ok(topLevel[1].props.className.startsWith('dsafm_out_notice'), '顶层第二个节点是闭组组外回显（rule 故障）');
   assert.ok(findAllByClass(topLevel[1], 'dsafm_locate').length === 1, '组外回显带定位按钮（以字段标签命名）');
-  assert.equal(topLevel[2].props.className, 'dsafm_field', '其后的顶层节点应是字段（接管预设）');
+  assert.equal(topLevel[2].props.className, 'dsafm_group', '其后的顶层节点应是第一个分组');
+  assert.equal(flatText(findByClass(topLevel[2], 'dsafm_group_head')), dicts.zh['group.basic'], '第一个分组是基本设置');
   // 提示行视觉：官方 IconWarningOutlineRegular（12px）；文字/图标分主题取色（浅色深琥珀、深色 warn-label，design §7.2.0；背景由样式令牌承担）。
   const warnIcons = findAllNodes(topLevel[0], (node) => node.type === primitivesStub.IconWarningOutlineRegular);
   assert.equal(warnIcons.length, 1, '提示行应带一个警告图标');
@@ -7004,12 +7010,15 @@ test('ISS-606「查看「{field}」设置」定位：设置页挂载时取走请
   assert.equal(groupHead.props['aria-expanded'], true, '所在组已展开');
   assert.equal(card.options.inject().takeLocateField(), null, '请求一次性取走');
   assert.equal(env.writes.length, 0, '定位不触发保存');
-  // 首屏字段（审查时限）不在折叠组内也可定位：只滚动聚焦、不开组，不报错。先把上一步展开的组收起。
+  // 基本设置字段（审查时限）在默认展开的组内，定位不需要额外开组，也不报错。
   hookIndex = 0;
   findAllByClass(render(card.component, { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() }), 'dsafm_group_head').find((node) => node.props['aria-controls'] === 'dsafm-group-queue').props.onClick();
   dock.options.inject().openSettings('reviewer.timeoutMs');
   const tree2 = await expandCard(card.component, { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() });
-  assert.equal(findAllByClass(tree2, 'dsafm_group_head').some((node) => node.props['aria-expanded'] === true), false, '首屏字段定位不开组');
+  const basicHead = findAllByClass(tree2, 'dsafm_group_head').find((node) => node.props['aria-controls'] === 'dsafm-group-basic');
+  assert.equal(basicHead.props['aria-expanded'], true, '基本设置保持展开');
+  assert.equal(findAllByClass(tree2, 'dsafm_group_head').find((node) => node.props['aria-controls'] === 'dsafm-group-queue').props['aria-expanded'], false, '定位基本设置字段不会展开排队组');
+  assert.ok(findAllByClass(tree2, 'dsafm_field').some((node) => node.props.id === 'approve-for-me-field-reviewer-timeoutMs'), '审查时限字段在场并可聚焦');
 });
 
 test('接管审批卡：按钮点击与键盘应答（Enter=允许一次、Esc=拒绝），RPC 按 approvalId 寻址', async () => {
@@ -11707,7 +11716,7 @@ test('设置分组开合（design B §1）：点击组头展开对应面板、�
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
   const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
   let tree = await expandCard(card.component, props);
-  // 默认全收起（首屏测试已断言）；点开 language 组：仅该组面板解除 hidden。
+  // 默认仅基本设置展开（首屏测试已断言）；点开 language 组：该组面板解除 hidden，基本设置仍展开。
   const heads = findAllByClass(tree, 'dsafm_group_head');
   const langHead = heads.find((node) => node.props.children === 'group.language');
   assert.ok(langHead, 'language 组头应在场');
@@ -11720,7 +11729,7 @@ test('设置分组开合（design B §1）：点击组头展开对应面板、�
   tree = render(card.component, props);
   assert.equal(findAllByClass(tree, 'dsafm_group_head').find((node) => node.props.children === 'group.language').props['aria-expanded'], true, 'aria-expanded 随开合');
   assert.equal(langPanel().props.hidden, false, '展开后面板可见');
-  assert.equal(findAllByClass(tree, 'dsafm_group_panel').filter((node) => node.props.hidden !== false).length, 6, '其余六组仍收起');
+  assert.equal(findAllByClass(tree, 'dsafm_group_panel').filter((node) => node.props.hidden !== false).length, 7, '其余七组仍收起（基本设置默认展开）');
   // 组内字段在场且可编辑：language.ui 切到 en 只暂存，保存可点。
   const uiField = findAllByClass(tree, 'dsafm_field').find((field) => JSON.stringify(field).includes('"approve-for-me-ctl-language-ui"'));
   assert.ok(uiField, '组内字段在展开树中');
@@ -14350,9 +14359,9 @@ test('审查视图首读状态（审查视图读取状态/requirements §7.3:788
   assert.ok(!empty.text.includes(empty.zh['view.readFailedEmpty']), '成功空列表不得显示读取失败');
 });
 
-// ── W8：设置七组、§6.4 定稿文案、温度三态与退役面 ─────────────────────────────
+// ── W8：设置九组、§6.4 定稿文案、温度三态与退役面 ─────────────────────────────
 
-test('设置页恰七个折叠组，顺序与 requirements §6.1/design §9.1 一致且无退役组', async () => {
+test('设置页恰九个折叠组，顺序与 requirements §6.1/design §9.1 一致且无退役组', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
@@ -14362,8 +14371,8 @@ test('设置页恰七个折叠组，顺序与 requirements §6.1/design §9.1 �
   const heads = findAllByClass(tree, 'dsafm_group_head');
   assert.deepEqual(
     heads.map((head) => head.props.children),
-    ['group.scope', 'group.modelRules', 'group.manual', 'group.queue', 'group.modelUsage', 'group.records', 'group.language'],
-    '七组顺序固定；evidence 与 reviewProtection 不再存在',
+    ['group.basic', 'group.scope', 'group.modelRules', 'group.privacy', 'group.manual', 'group.queue', 'group.modelUsage', 'group.records', 'group.language'],
+    '九组顺序固定；evidence 与 reviewProtection 不再存在',
   );
   const serialized = JSON.stringify(tree);
   for (const retired of ['group.evidence', 'group.reviewProtection', 'card.field.extraDirectories', 'field.reviewProtection', 'field.evidence', 'field.authorization', 'field.reviewer.toolTimeoutMs']) {
@@ -14376,8 +14385,8 @@ test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字�
   // 其后兄弟整体前移一位——React 对无 key 的兄弟按位置复用 DOM 节点，被点的标题节点内容被换写成
   // 下一组标题，document.activeElement 跟着错位；收起后焦点掉到 body。
   // 本替身不做 React 协调，证明不了真浏览器的焦点行为；但能锁住修复的结构前提——.dsafm_form 的直接
-  // 子节点中，凡不属于"数量可变的提示行"的都必须带稳定 key（首屏三字段、资料使用提醒、七分组、页脚，
-  // 以及在场时的迁移块），且 key 在同一次渲染内唯一；组外提示的 key 按字段命名。
+  // 子节点中，凡不属于"数量可变的提示行"的都必须带稳定 key（九个分组、页脚，以及在场时的迁移块），
+  // 且 key 在同一次渲染内唯一；组外提示的 key 按字段命名。
   // 去掉 client.js 里任一固定兄弟的 key，本用例即红（变异验证过）。
   resetHooks();
   const client = loadClient();
@@ -14387,13 +14396,13 @@ test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字�
   const tree = await expandCard(card.component, { t: (key) => key, scope: env.scope, ...card.options.inject() });
   const form = findAllByClass(tree, 'dsafm_form')[0];
   assert.ok(form, '设置表单应在场');
-  // 组外提示（dsafm_out_*）是数量可变的兄弟；首屏字段、资料使用提醒、七个分组、页脚都排在它之后。
-  // 默认态（首组收起、无风险）组外提示本身可能为 0——本用例核的是"其后的兄弟都有 key"，与提示数无关。
+  // 组外提示（dsafm_out_*）是数量可变的兄弟；九个分组与页脚都排在它之后。
+  // 默认态（无风险）组外提示本身可能为 0——本用例核的是"其后的兄弟都有 key"，与提示数无关。
   // 逐个核：字段外壳（dsafm_field）与分组（dsafm_group）必须带 key，且 key 与其 id/面板 id 一致。
   const fields = findAllByClass(tree, 'dsafm_field');
   const groups = findAllByClass(tree, 'dsafm_group');
   assert.equal(fields.length, 36, '字段外壳应 36 个');
-  assert.equal(groups.length, 7, '分组应 7 个');
+  assert.equal(groups.length, 9, '分组应 9 个');
   for (const field of fields) {
     const id = String(field.props.id ?? '');
     assert.match(id, /^approve-for-me-field-(.+)$/u, `字段外壳应带 id（实得 ${JSON.stringify(id)}）`);
@@ -14440,10 +14449,11 @@ test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字�
   const quiet = audit('默认态', form);
   assert.deepEqual(
     quiet.classCounts,
-    { dsafm_field: 4, dsafm_datause: 1, dsafm_group: 7, dsafm_footer: 1 },
-    '默认态固定兄弟的类别与数量：首屏四字段（模型行、共享盘读取开关、审查时限、回退处置）、资料使用提醒、七分组、页脚',
+    { dsafm_group: 9, dsafm_footer: 1 },
+    '默认态固定兄弟的类别与数量：九分组、页脚',
   );
-  assert.equal(quiet.fixed.find((node) => node.props.className === 'dsafm_datause')?.props.key, 'datause', '资料使用提醒 key');
+  const quietPrivacy = findAllByClass(form, 'dsafm_group').find((group) => JSON.stringify(group).includes('dsafm-group-privacy'));
+  assert.equal(findByClass(quietPrivacy, 'dsafm_datause')?.props.key, 'datause', '资料使用提醒在隐私组内且带 key');
   assert.equal(quiet.fixed.find((node) => node.props.className === 'dsafm_footer')?.props.key, 'footer', '页脚 key');
   // 迁移待接受时：迁移块在场，是固定兄弟、必须带 key，且不与页脚等冲突。
   resetHooks();
@@ -14504,7 +14514,9 @@ function migrationUpgradeCopyOf() {
   return { zh: split(cells[1]), en: split(cells[2]) };
 }
 
-test('升级块的标题、提示句与「稍后决定」逐字等于 requirements §6.4.3 原文（中英，直接比对需求文件）', () => {
+const MIGRATION_RETIRED = !readFileSync(new URL('../docs/requirements.md', import.meta.url), 'utf8')
+  .includes('| 确有不兼容变化时的升级标题');
+test('升级块的标题、提示句与「稍后决定」逐字等于 requirements §6.4.3 原文（中英，直接比对需求文件）', { skip: MIGRATION_RETIRED ? '0.3.0 已退役迁移块' : false }, () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
@@ -14559,13 +14571,24 @@ test('requirements §6.4 定稿文案逐项落库（中英，动态占位符只�
     // 这里只保留人工等待时限的常驻说明。
     ['hint.human.timeoutMs', '单位为毫秒。0 表示不等待人工答复。', 'In milliseconds. Zero means no time to answer manually.'],
     ['help.human.timeoutMs', '人工时限为 0 时不显示可抢答的卡片；如果申请转交人工，就立即拒绝。自动审查仍使用自己的时限。', 'At zero, the card is not available for an early manual answer. A manual handoff is denied immediately. Automatic review keeps its own time limit.'],
+    ['group.basic', '基本设置', 'Basic settings'],
+    ['group.basic.hint', '选择默认审查模型和推理强度，设置审查时限，以及自动审查未允许时如何处理。', 'Choose the default review model and reasoning effort, set a time limit, and decide what happens if automatic review does not approve.'],
     ['group.scope', '接管范围与审批规则', 'Approval scope and rules'],
+    ['group.scope.hint', '选择哪些权限预设使用自动审批，设置可批准的最高权限。命中强制拒绝规则的申请不会交给模型或人工。', 'Choose which permission presets use automatic approval and the highest permission it can grant. Mandatory denials go to neither a model nor a person.'],
     ['group.modelRules', '模型选择规则', 'Model selection rules'],
+    ['group.modelRules.hint', '根据执行助手使用的模型选择审查模型和推理强度。会话里单独选择的模型优先。', 'Choose a review model and reasoning effort based on the assistant’s model. A model selected for the session takes priority.'],
+    ['group.privacy', '审查资料与隐私', 'Review data and privacy'],
+    ['group.privacy.hint', '了解哪些资料会发给审查模型，选择是否允许审查器读取共享盘。', 'See what goes to the review model and choose whether the reviewer may read network shares.'],
     ['group.manual', '人工审批', 'Manual approval'],
+    ['group.manual.hint', '设置主会话和分叉会话能否在审查期间提前作答，以及等待人工答复的时限。', 'Choose whether you can answer during review in main and forked sessions, and set the time limit for a manual answer.'],
     ['group.queue', '排队与并发', 'Queue and concurrency'],
+    ['group.queue.hint', '限制同时审查的申请数，设置有多少申请可以排队、最多等多久。', 'Limit simultaneous reviews and set how many requests can queue and how long they can wait.'],
     ['group.modelUsage', '模型用量', 'Model usage'],
+    ['group.modelUsage.hint', '设置每次模型回复的长度上限和温度。回复上限不限制总费用。', 'Set the output limit per model response and the temperature. The output limit does not cap total cost.'],
     ['group.records', '审查记录', 'Review records'],
+    ['group.records.hint', '选择在本机保存哪些内容、每次显示多少条记录，以及何时清理旧记录。', 'Choose what to save locally, how many records to show at a time, and when to clean up older records.'],
     ['group.language', '语言与通知', 'Language and notifications'],
+    ['group.language.hint', '分别选择界面和审查使用的语言，设置哪些结果要通知执行助手。', 'Choose interface and review languages separately and decide which outcomes to send to the assistant.'],
     ['countdown.review', '正在审查，还剩 {n} 秒', 'Reviewing · {n} s left'],
     ['countdown.seconds', '等待你决定。若未作答，{n} 秒后自动拒绝。', 'Waiting for your decision. If you do not answer, the request will be denied in {n} s.'],
     ['cardstate.waiting.error', '自动审查未能完成。这不是操作危险的判定。', 'Automatic review could not finish. This is not a determination that the action is unsafe.'],
