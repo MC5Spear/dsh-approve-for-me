@@ -228,12 +228,12 @@ export function dedicatedControlsEditable(clientSource) {
   return out;
 }
 
-/** 旧字典行可在映射控件内确认、移除；存在真实保存路径才算兼容入口。 */
-export function compatMappingEditable(clientSource) {
-  return dedicatedControlsEditable(clientSource).includes('reviewer.parentModelRules')
-    && new RegExp(`const LEGACY_PATH = ${pathArray('reviewer.byParentModel')};`).test(clientSource)
-    && /ops\.push\(\{ op: "set", path: LEGACY_PATH, value: projection\.legacy \}\)/u.test(clientSource)
-    ? ['reviewer.byParentModel'] : [];
+/**
+ * 旧字典行的兼容入口已随 0.3.0 线退役（design §6.2、§12.2）：`reviewer.byParentModel` 不再读取、不再显示，
+ * 设置页没有它的编辑入口。保留函数名供调用方；始终返回空表。
+ */
+export function compatMappingEditable() {
+  return [];
 }
 
 /** 从 client.js 源文本解析 FIELDS 的字段路径（浏览器模块不可 import，只读源码抽路径）。 */
@@ -286,7 +286,6 @@ const CAPACITY_FACTS = Object.freeze({
   denyPatterns: { items: 64, chars: 256, bytes: 16384 },
   'trigger.presets': { items: 64 },
   'reviewer.parentModelRules': { items: 64 },
-  'reviewer.byParentModel': { items: 64 },
   'concurrency.models': { items: 32 },
   'context.redactPatterns': { items: 64, chars: 256, bytes: 16384 },
 });

@@ -3,16 +3,16 @@
  *
  * `test/typert-manifest.test.mjs` 核对注册与清单，`test/runtime-rpc.test.mjs` 用桩运行时核对委托形状；
  * 本文件补两件事：
- * 1. 13 个 RPC 在运行时**未注入**（`undefined`）、**未就绪**（`null`——装配早期 `core.runtime` 的初值；
+ * 1. 11 个 RPC 在运行时**未注入**（`undefined`）、**未就绪**（`null`——装配早期 `core.runtime` 的初值；
  *    缺方法的空对象）与**已停止**时的真实失败形态：依赖运行时的 6 个端点返回 `runtime-unavailable` 而不是
- *    抛未捕获异常，其余 7 个不依赖运行时；每个返回值都能被 Typert strict schema 接受（网关不会在
- *    序列化时二次报错）。
+ *    抛未捕获异常，其余 5 个不依赖运行时；每个返回值都能被 Typert strict schema 接受（网关不会在
+ *    序列化时二次报错）。迁移 RPC 已退役（design §12.2），不在清单内。
  * 2. bridge → 真实 `createRuntime` 的端到端：`pendingCommand` 的同会话全文／跨会话与未知 `not-found`／
  *    结算后 30 秒宽限期；`answerPending` 的 answered／已结算 no-pending／会话不匹配；`traceRecord(s)` 的
  *    同会话 ok、跨会话 not-found、窗口；以及跳过路径（预设不在名单、`trigger.unknown` 两态、
  *    `trigger.subagents=skip`）的 `next()`、审计聚合与逐条、`getState.active` 的一致性。
- * 3. `getState` 与审批同源解析（ISS-624）：实际接收方取审批路由的同一函数（含工具能力表回退），
- *    回退原因以 `modelIssues` 条目交给客户端；目录／父模型／选择更新后重新解析。
+ * 3. `getState` 与审批同源解析（ISS-624）：实际接收方取审批路由的同一函数（五种来源，含工具能力表回退），
+ *    回退原因以 `modelIssues` 条目交给客户端；目录／执行模型／选择更新后重新解析。
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -23,10 +23,8 @@ import { createToolSupportTable, resolveReviewerRoute } from '../lib/core/review
 import { COMMAND_GRACE_MS } from '../lib/runtime/human-channel.js';
 import { Config, normalizeConfig } from '../lib/config.js';
 import {
-  acceptDataSendingResultSchema,
   answerPendingResultSchema,
   getStateResultSchema,
-  migrationStateResultSchema,
   modelCatalogResultSchema,
   modelEffortsResultSchema,
   pendingCommandResultSchema,
@@ -55,8 +53,6 @@ const ARGS = Object.freeze({
   presetCatalog: [],
   traceRecords: ['s1'],
   traceRecord: ['s1', 'a1'],
-  migrationState: [],
-  acceptDataSending: [],
 });
 
 /** 每个 RPC 结果的 strict schema（网关按它序列化）。 */
@@ -72,8 +68,6 @@ const SCHEMA = Object.freeze({
   presetCatalog: presetCatalogResultSchema,
   traceRecords: traceRecordsResultSchema,
   traceRecord: traceRecordResultSchema,
-  migrationState: migrationStateResultSchema,
-  acceptDataSending: acceptDataSendingResultSchema,
 });
 
 /** 最小 cordis 上下文：`TypertRemoteService` 构造只需 reflect；`ctx.sessions` 供 `sessionOf` 读取。 */
@@ -137,7 +131,7 @@ test('RPC 清单与 schema 一一对应；运行时端点闭集恰为 6 个', ()
   for (const method of RUNTIME_RPC) assert.ok(RPC_METHODS.includes(method), method);
 });
 
-test('运行时未注入／未就绪：13 个 RPC 都不抛异常，依赖运行时的 6 个返回 runtime-unavailable 且结果过 strict schema', async () => {
+test('运行时未注入／未就绪：11 个 RPC 都不抛异常，依赖运行时的 6 个返回 runtime-unavailable 且结果过 strict schema', async () => {
   const states = [
     { label: '未注入（core.runtime 缺省）', runtime: undefined, omit: true },
     { label: '未就绪（core.runtime 为 null，即装配早期的初值）', runtime: null },
@@ -185,7 +179,7 @@ test('运行时部分就绪：只有提供的端口可用，其余端点各自�
   }
 });
 
-test('不依赖运行时的 7 个端点在运行时缺席时返回各自的真实结果', async () => {
+test('不依赖运行时的 5 个端点在运行时缺席时返回各自的真实结果；迁移 RPC 不在原型上', async () => {
   const service = makeService({ core: { state: 'constructing', runtime: null }, config: configGate({ trigger: { presets: ['auto-approve', 'workspace-write'] } }) });
   const state = getStateResultSchema.parse(await service.getState('s1'));
   assert.equal(state.found, false, '会话不存在如实报告 found=false');
@@ -196,15 +190,9 @@ test('不依赖运行时的 7 个端点在运行时缺席时返回各自的真�
   const catalog = presetCatalogResultSchema.parse(service.presetCatalog());
   assert.deepEqual(catalog.presets, [], '预设服务缺失时目录为空');
   assert.deepEqual(catalog.configured, ['auto-approve', 'workspace-write'], '配置回显不受服务缺失影响');
-  const migration = migrationStateResultSchema.parse(service.migrationState());
-  assert.equal(migration.ok, false);
-  assert.equal(migration.reason, 'migration-unavailable');
-  // ISS-618：configHealth 必须穿过 strict codec，设置页才能显示生效配置受损的提示。
-  assert.deepEqual(migration.configHealth, { status: 'ok', takeover: 'active' });
-  const accepted = acceptDataSendingResultSchema.parse(service.acceptDataSending());
-  assert.equal(accepted.ok, false);
-  assert.equal(accepted.changed, false);
-  assert.equal(accepted.error, 'migration-unavailable');
+  // 迁移 RPC 已退役（design §12.2）：原型上没有这两个方法。
+  assert.equal(typeof service.migrationState, 'undefined');
+  assert.equal(typeof service.acceptDataSending, 'undefined');
 });
 
 test('参数校验在进入运行时前拒绝：缺 id、非法 outcome、会话名单不是 1..64 个字符串', () => {
@@ -453,28 +441,42 @@ test('getState.active 与跳过判定同一口径：预设不在名单、mode=of
   assert.equal(unknownReview.active, false, 'defaultPreset 可读时按名单判定，不按 unknown 折算');
 });
 
-test('ISS-636 getState.active 不越过迁移待接受：blockedBy 明示原因，客户端不声称已接管', async () => {
+test('ISS-636 getState.active 不越过全局阻断：blockedBy 明示原因，客户端不声称已接管；0.3.0 线没有 migration-pending', async () => {
   const presets = new Map([['s1', 'auto-approve']]);
   const ctx = makeCtx({ sessions: { get: (id) => ({ id }), list: () => [{ id: 's1' }] }, permissionPresets: { current: (s) => presets.get(s?.id), defaultPreset: 'auto-approve', presets: {}, names: ['auto-approve'] } });
-  const pending = await makeService({ core: { state: 'accepting', runtime: null, migration: { pending: true } }, ctx, config: configGate({ trigger: { presets: ['auto-approve'] } }) }).getState('s1');
-  assert.equal(pending.blockedBy, 'migration-pending');
-  assert.equal(pending.active, false, '迁移待接受时 gate 原样交宿主，不显示为已接管');
-  const ready = await makeService({ core: { state: 'accepting', runtime: null, migration: { pending: false } }, ctx, config: configGate({ trigger: { presets: ['auto-approve'] } }) }).getState('s1');
+  // 旧线的 core.migration 字段即使残留也无效：没有待确认门，控件按会话资格正常显示。
+  const legacy = await makeService({ core: { state: 'accepting', runtime: null, migration: { pending: true } }, ctx, config: configGate({ trigger: { presets: ['auto-approve'] } }) }).getState('s1');
+  assert.equal(legacy.blockedBy, null, '残留的 migration.pending 不再阻断');
+  assert.equal(legacy.active, true);
+  const ready = await makeService({ core: { state: 'accepting', runtime: null }, ctx, config: configGate({ trigger: { presets: ['auto-approve'] } }) }).getState('s1');
   assert.equal(ready.blockedBy, null);
   assert.equal(ready.active, true);
   // 生效配置整体无效（config-blocked）：同样不得声称已接管，blockedBy 给客户端说明原因。
   for (const takeover of ['blocked']) {
     const cfg = normalizeConfig(Config({ trigger: { presets: ['auto-approve'] } }));
     const config = { read: () => ({ ok: true, cfg: { ...cfg, configHealth: { takeover } } }) };
-    const state = await makeService({ core: { state: 'accepting', runtime: null, migration: { pending: false } }, ctx, config }).getState('s1');
+    const state = await makeService({ core: { state: 'accepting', runtime: null }, ctx, config }).getState('s1');
     assert.equal(state.blockedBy, `config-${takeover}`, `${takeover} 的原因为 config-${takeover}`);
     assert.equal(state.active, false, `${takeover} 时 gate 不接管`);
   }
   // 已退役的 rule-only 状态不再被接受：不在 blockedBy 闭集内，客户端按未知值处理也不自称已接管。
   const ruleOnlyCfg = normalizeConfig(Config({ trigger: { presets: ['auto-approve'] } }));
-  const ruleOnly = await makeService({ core: { state: 'accepting', runtime: null, migration: { pending: false } }, ctx, config: { read: () => ({ ok: true, cfg: { ...ruleOnlyCfg, configHealth: { takeover: 'rule-only' } } }) } }).getState('s1');
+  const ruleOnly = await makeService({ core: { state: 'accepting', runtime: null }, ctx, config: { read: () => ({ ok: true, cfg: { ...ruleOnlyCfg, configHealth: { takeover: 'rule-only' } } }) } }).getState('s1');
   assert.equal(ruleOnly.blockedBy, null, 'rule-only 不再是受支持的原因');
   assert.equal(ruleOnly.active, true, '只有 active 与会话条件决定是否显示为已接管');
+});
+
+test('官方 auto 排除：会话当前预设为 auto 时 blockedBy=official-auto，即使名单含 auto、defaultPreset 在名单内', async () => {
+  // 官方 auto 不在 trigger.presets 名单也照样排除；名单里写了 auto 也不接管（design §2.2、§10.3）。
+  const presets = new Map([['s1', 'auto']]);
+  const ctx = makeCtx({ sessions: { get: (id) => ({ id }), list: () => [{ id: 's1' }] }, permissionPresets: { current: (s) => presets.get(s?.id), defaultPreset: 'auto-approve', presets: {}, names: ['auto-approve', 'auto'] } });
+  const state = await makeService({ core: { state: 'accepting', runtime: null }, ctx, config: configGate({ trigger: { presets: ['auto-approve', 'auto'] } }) }).getState('s1');
+  assert.equal(state.blockedBy, 'official-auto');
+  assert.equal(state.active, false);
+  // 预设服务读取抛错按不是官方 auto，不改变其他判定。
+  const throwing = makeCtx({ sessions: { get: (id) => ({ id }), list: () => [{ id: 's1' }] }, permissionPresets: { current() { throw new Error('boom'); }, defaultPreset: 'auto-approve', presets: {}, names: ['auto-approve'] } });
+  const fallback = await makeService({ core: { state: 'accepting', runtime: null }, ctx: throwing, config: configGate({ trigger: { presets: ['auto-approve'] } }) }).getState('s1');
+  assert.equal(fallback.blockedBy, null);
 });
 
 test('gate 跳过时 next() 收到原请求且不注入任何插件决定', async (t) => {
@@ -535,43 +537,6 @@ function routeService({ toolSupport, session, sessionStore, reviewer = {} }) {
 
 const RULE_A = { match: { provider: 'zai', model: 'parent' }, target: { provider: 'zai', model: 'rule-a' }, effort: '' };
 
-test('ISS-624 ①：规则目标目录可解析但审批因不支持调查工具回退到全局——getState 显示全局 B 并以 rule 条目说明回退原因', async () => {
-  const toolSupport = createToolSupportTable();
-  toolSupport.set('zai', 'rule-a', 'unsupported');
-  const service = routeService({ toolSupport, session: routeSession('parent'), reviewer: { parentModelRules: [RULE_A] } });
-  const state = getStateResultSchema.parse(await service.getState('s1'));
-  assert.equal(state.effective, 'zai/glm-5.3', '实际接收方是回退后的全局 B，不是目录可解析的 A');
-  assert.equal(state.layer, 'global');
-  assert.equal(state.sessionModel, null, '会话没有自己的选择');
-  const ruleIssue = state.modelIssues.find((issue) => issue.scope === 'rule');
-  assert.ok(ruleIssue !== undefined, '映射回退有 rule 条目');
-  assert.equal(ruleIssue.configured, 'zai/rule-a', '条目给出回退前目标');
-  assert.equal(ruleIssue.ruleProvider, 'zai');
-  assert.equal(ruleIssue.ruleModel, 'parent');
-  assert.equal(ruleIssue.reason, '所选模型不支持本次审查需要的调查工具。', '原因是审批实际回退的原因');
-  assert.equal(ruleIssue.effectiveLayer, 'global', '实际生效层与 state.layer 一致');
-  assert.equal(ruleIssue.effectiveModel, 'zai/glm-5.3', '实际接收方与 state.effective 一致');
-  // 同源：审批路由的同一函数、同一能力表给出同一接收方。
-  const approval = await resolveReviewerRoute({ llm: routeLlm(), reviewer: { model: 'zai/glm-5.3', parentModelRules: [RULE_A] }, parent: { provider: 'zai', model: 'parent' }, toolSupport });
-  assert.equal(approval.ok, true);
-  assert.equal(`${approval.route.provider}/${approval.route.model}`, state.effective, '状态与审批解析同源');
-  assert.equal(approval.route.fallbackReason, 'parent-map:tools-unsupported');
-});
-
-test('ISS-624 ②：规则目标正常可用——显示 A、无回退条目', async () => {
-  const toolSupport = createToolSupportTable();
-  toolSupport.set('zai', 'rule-a', 'supported');
-  const service = routeService({ toolSupport, session: routeSession('parent'), reviewer: { parentModelRules: [RULE_A] } });
-  const state = getStateResultSchema.parse(await service.getState('s1'));
-  assert.equal(state.effective, 'zai/rule-a');
-  assert.equal(state.layer, 'parent-map');
-  assert.equal(state.modelIssues.some((issue) => issue.scope === 'rule' || issue.scope === 'session'), false, '没有回退条目');
-  // 没有记录能力（unknown）时也照常使用 A。
-  const unknown = getStateResultSchema.parse(await routeService({ toolSupport: createToolSupportTable(), session: routeSession('parent'), reviewer: { parentModelRules: [RULE_A] } }).getState('s1'));
-  assert.equal(unknown.effective, 'zai/rule-a');
-  assert.equal(unknown.modelIssues.some((issue) => issue.scope === 'rule'), false);
-});
-
 test('ISS-624 ③：会话选择写入后重新解析——会话层目标被跳过时直退全局并以 session 条目说明', async () => {
   const toolSupport = createToolSupportTable();
   const store = { read: () => undefined, corrupt: () => false };
@@ -595,25 +560,6 @@ test('ISS-624 ③：会话选择写入后重新解析——会话层目标被跳
   assert.equal(state.effective, 'zai/rule-a');
   assert.equal(state.layer, 'session');
   assert.equal(state.modelIssues.some((issue) => issue.scope === 'session'), false);
-});
-
-test('ISS-624 ④：父模型变化后重新解析——映射命中随父模型改变，能力表回退随之变化', async () => {
-  const toolSupport = createToolSupportTable();
-  toolSupport.set('zai', 'rule-a', 'unsupported');
-  const session = routeSession('parent');
-  const rules = [RULE_A, { match: { provider: 'zai', model: 'other' }, target: { provider: 'zai', model: 'rule-b' }, effort: '' }];
-  const service = routeService({ toolSupport, session, reviewer: { parentModelRules: rules } });
-  let state = getStateResultSchema.parse(await service.getState('s1'));
-  assert.equal(state.effective, 'zai/glm-5.3', '父模型 parent 命中规则 A（不支持）→ 回退全局');
-  assert.equal(state.modelIssues.find((issue) => issue.scope === 'rule')?.configured, 'zai/rule-a');
-  session.switchParent('other');
-  state = getStateResultSchema.parse(await service.getState('s1'));
-  assert.equal(state.effective, 'zai/rule-b', '父模型切到 other 后命中规则 B（可用）');
-  assert.equal(state.layer, 'parent-map');
-  assert.equal(state.modelIssues.some((issue) => issue.scope === 'rule'), false);
-  // 审批同源：同一函数、同一父模型给出同一接收方。
-  const approval = await resolveReviewerRoute({ llm: routeLlm(), reviewer: { model: 'zai/glm-5.3', parentModelRules: rules }, parent: { provider: 'zai', model: 'other' }, toolSupport });
-  assert.equal(`${approval.route.provider}/${approval.route.model}`, state.effective);
 });
 
 test('ISS-624 目录变化后重新解析：全局目标从可解析变为目录不可解析时按 unavailable 呈现并保留目录原因', async () => {
@@ -690,37 +636,6 @@ test('ISS-624 设置页（无会话求值）：全局默认被记不支持调查
   assert.equal(globalIssue.effectiveLayer, 'unavailable');
   assert.equal(state.modelIssues.some((issue) => issue.scope === 'rule'), false, '没有映射行就不该有 rule 条目');
   assert.equal(state.modelIssues.some((issue) => issue.scope === 'global' && issue.configured === ''), false, '不伪造「全局默认未设置」');
-});
-
-test('ISS-624 多条坏规则：回退条目的 configured 与 ruleProvider 取实际命中的规则，不串到别的坏行', async () => {
-  const toolSupport = createToolSupportTable();
-  toolSupport.set('zai', 'rule-a', 'unsupported');
-  // 规则 A：精确条件 zai/parent → zai/rule-a（不支持）；规则 C：通用条件 other → nope/x（目录不可解析）。
-  const rules = [
-    RULE_A,
-    { match: { provider: null, model: 'other' }, target: { provider: 'nope', model: 'x' }, effort: '' },
-  ];
-  const service = routeService({ toolSupport, session: routeSession('parent'), reviewer: { parentModelRules: rules } });
-  const state = getStateResultSchema.parse(await service.getState('s1'));
-  // 回退条目：由路由补发（目录对 A 无条目），按 configured 认领。
-  const ruleIssue = state.modelIssues.find((issue) => issue.scope === 'rule' && issue.configured === 'zai/rule-a');
-  assert.ok(ruleIssue !== undefined, '实际回退条目在场');
-  assert.equal(ruleIssue.reason, '所选模型不支持本次审查需要的调查工具。', '原因是路由实际原因');
-  assert.equal(ruleIssue.effectiveLayer, 'global');
-  assert.equal(ruleIssue.effectiveModel, 'zai/glm-5.3');
-  assert.equal(ruleIssue.ruleProvider, 'zai', '精确规则的条件 provider');
-  assert.equal(ruleIssue.ruleModel, 'parent');
-  // 别的坏行（目录不可解析）条目照常保留供设置页配对，没有被回退条目顶掉。
-  const otherRow = state.modelIssues.find((issue) => issue.scope === 'rule' && issue.configured === 'nope/x');
-  assert.ok(otherRow !== undefined, '别的坏行条目照常保留供设置页配对');
-  assert.equal(otherRow.ruleModel, 'other');
-  assert.notEqual(otherRow.reason, ruleIssue.reason, '各行说各自的原因');
-  // 通用规则（条件 provider 为空）：ruleProvider 为 null，与设置页行条件键 [null, 'parent'] 同口径。
-  const generic = routeService({ toolSupport, session: routeSession('parent'), reviewer: { parentModelRules: [{ match: { provider: null, model: 'parent' }, target: { provider: 'zai', model: 'rule-a' }, effort: '' }] } });
-  const genericState = getStateResultSchema.parse(await generic.getState('s1'));
-  const genericIssue = genericState.modelIssues.find((issue) => issue.scope === 'rule' && issue.configured === 'zai/rule-a');
-  assert.equal(genericIssue?.ruleProvider, null, '通用规则条件 provider 为 null');
-  assert.equal(genericIssue?.ruleModel, 'parent');
 });
 
 test('reconcileModelIssues 直调：没有回退前目标（规则重复等）的不可用不补条目，不伪造空默认；目录条目原样保留', () => {

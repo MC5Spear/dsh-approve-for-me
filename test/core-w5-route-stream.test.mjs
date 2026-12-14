@@ -3,7 +3,6 @@ import test from 'node:test';
 import {
   createModelLimiter,
   createToolSupportTable,
-  lookupLegacyByParentModel,
   matchParentModelRules,
   normalizeModelChoice,
   parentModelOf,
@@ -40,7 +39,6 @@ function fakeLlm({ providers = [{ id: 'p' }, { id: 'q' }], info = baseInfo(), un
 const reviewerBase = {
   model: 'p/reviewer',
   parentModelRules: [],
-  byParentModel: {},
   maxTokens: 0,
 };
 
@@ -85,13 +83,6 @@ test('路由：精确匹配优先于通用匹配，未命中走旧字典且新�
   ], parent);
   assert.equal(generic.choice.model, 'generic');
   assert.deepEqual(matchParentModelRules([{ match: { provider: 'p', model: 'exec' }, target: { provider: 'p', model: 'a' }, effort: '' }, { match: { provider: 'p', model: 'exec' }, target: { provider: 'p', model: 'b' }, effort: '' }], parent).error, 'duplicate-parent-rule');
-});
-
-test('路由：旧 byParentModel 纯 id 与全引用键兼容，冲突不猜赢家', () => {
-  assert.equal(lookupLegacyByParentModel({ exec: 'q/legacy' }, parent).choice.model, 'legacy');
-  assert.equal(lookupLegacyByParentModel({ 'old/exec': 'q/legacy' }, parent).choice.model, 'legacy');
-  assert.equal(lookupLegacyByParentModel({ 'old/exec': 'q/a', 'older/exec': 'q/b' }, parent).conflict, true);
-  assert.equal(lookupLegacyByParentModel({ 'old/exec': 'q/a', 'older/exec': 'q/a' }, parent).choice.model, 'a');
 });
 
 test('路由：会话目标不可用直退全局，不落入父映射；全局不可用直接失败', async () => {
@@ -267,9 +258,6 @@ test('ISS-589 各选择层：含内部斜杠的 model id 在会话、映射、�
   assert.equal(followLayer.route.layer, 'follow-parent');
   assert.equal(followLayer.route.provider, 'openrouter');
   assert.equal(followLayer.route.model, slashed);
-
-  // 旧字典的值同样保留完整 id。
-  assert.equal(lookupLegacyByParentModel({ exec: `openrouter/${slashed}` }, parent).choice.model, slashed);
 });
 
 test('ISS-589 非法引用与真实缺失：失败码不写成供应商不支持，detail 保留完整 id', async () => {

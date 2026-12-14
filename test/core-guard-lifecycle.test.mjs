@@ -4,18 +4,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { DATA_SENDING_BASELINE, GUARD_PACKAGES, STOP_WAIT_MS } from '../lib/core/constants.js';
+import { GUARD_PACKAGES, SCHEMA_VERSION, STOP_WAIT_MS } from '../lib/core/constants.js';
 import { admissionOf, checkHostTree, locatePackage, normalizeDeclaration, treeRootOf } from '../lib/core/host-guard.js';
+import { admits } from '../tools/host-admission.mjs';
 import { createLifecycle } from '../lib/core/lifecycle.js';
 import { Config, normalizeConfig } from '../lib/config.js';
 import { apply, coreOf, createConfigGate, rawUserConfigOf } from '../lib/index.js';
 import { makeCtx, memFs, withoutUncaught } from './helpers/core-ctx.mjs';
 
-const SET = '0.2.1-rc.1 || 0.2.1-rc.2 || 0.2.1-rc.3 || 0.2.1-rc.4 || 0.2.1-rc.5';
-const pkgOf = (engines = SET, llm = SET, typert = SET) => ({ engines: { dsh: engines }, peerDependencies: { '@deepseek-ai/dsh-llm': llm, '@deepseek-ai/dsh-typert-protocol': typert } });
+// 准入集合按 0.3.0 适配线（design §11.1）：engines.dsh 与五项宿主 peer 枚举 rc.1 与 rc.2。
+const SET = '0.3.0-rc.1 || 0.3.0-rc.2';
+const PEERS = ['@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-typert-protocol', '@deepseek-ai/dsh-user-approval', '@deepseek-ai/dsh-sandbox-policy', '@deepseek-ai/dsh-permission-presets'];
+const pkgOf = (engines = SET, ...rest) => ({
+  engines: { dsh: engines },
+  peerDependencies: Object.fromEntries(PEERS.map((name, index) => [name, rest[index] ?? SET])),
+});
+const LATEST = '0.3.0-rc.2';
 
 /** 假宿主树：每个包一个物理目录，可指定版本与树名。 */
-function fakeTree({ version = '0.2.1-rc.5', trees = {}, names = {}, missing = [] } = {}) {
+function fakeTree({ version = LATEST, trees = {}, names = {}, missing = [] } = {}) {
   const roots = {};
   const resolve = (specifier) => {
     const short = specifier.split('/').at(-1);
@@ -35,16 +42,21 @@ function fakeTree({ version = '0.2.1-rc.5', trees = {}, names = {}, missing = []
 // ── 宿主守卫 ───────────────────────────────────────────────────────────
 
 test('准入声明归一：精确版本以 || 连接；缺席、范围、前导 v、构建元数据都拒绝', () => {
-  assert.deepEqual(normalizeDeclaration(SET, 'x'), { ok: true, versions: ['0.2.1-rc.1', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.4', '0.2.1-rc.5'] });
-  for (const bad of [undefined, null, 7, '', '^0.2.1-rc.2', 'v0.2.1-rc.2', '>=0.2.1', '0.2.1-rc.2+build', '0.2.1-rc.2 ||', '0.2.x']) {
+  assert.deepEqual(normalizeDeclaration(SET, 'x'), { ok: true, versions: ['0.3.0-rc.1', '0.3.0-rc.2'] });
+  for (const bad of [undefined, null, 7, '', '^0.3.0-rc.2', 'v0.3.0-rc.2', '>=0.3.0', '0.3.0-rc.2+build', '0.3.0-rc.2 ||', '0.3.x']) {
     assert.equal(normalizeDeclaration(bad, 'x').ok, false, `${String(bad)} 应拒绝`);
   }
-  assert.deepEqual(admissionOf(pkgOf()), { ok: true, members: ['0.2.1-rc.1', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.4', '0.2.1-rc.5'] });
-  const diverged = admissionOf(pkgOf(`${SET} || 0.2.1-rc.6`));
+  assert.deepEqual(admissionOf(pkgOf()), { ok: true, members: ['0.3.0-rc.1', '0.3.0-rc.2'] });
+  const diverged = admissionOf(pkgOf(`${SET} || 0.3.0-rc.3`));
   assert.equal(diverged.ok, false);
-  assert.match(diverged.errors.join('；'), /仅 engines\.dsh 有 0\.2\.1-rc\.6/u);
+  assert.match(diverged.errors.join('；'), /仅 engines\.dsh 有 0\.3\.0-rc\.3/u);
+  // 五项 peer 逐项声明；缺任一项都按该项「未声明任何版本」拒绝，不取并集补齐。
   const missing = { engines: { dsh: SET }, peerDependencies: { '@deepseek-ai/dsh-llm': SET } };
   assert.equal(admissionOf(missing).errors[0], 'peerDependencies.@deepseek-ai/dsh-typert-protocol 未声明任何版本');
+  const onlyFour = { engines: { dsh: SET }, peerDependencies: Object.fromEntries(PEERS.slice(0, 4).map((name) => [name, SET])) };
+  assert.equal(admissionOf(onlyFour).errors[0], 'peerDependencies.@deepseek-ai/dsh-permission-presets 未声明任何版本');
+  // 0.2.x 声明不再保留：旧线成员不在准入集合内。
+  assert.equal(admits(admissionOf(pkgOf()).members, '0.2.1-rc.5'), false);
 });
 
 test('包目录定位：按 node_modules/@deepseek-ai/<name>/ 段定位，不逐级向上误命中外层 manifest', () => {
@@ -56,32 +68,32 @@ test('包目录定位：按 node_modules/@deepseek-ai/<name>/ 段定位，不逐
 });
 
 test('树根推导（独立反例）：rc 与 pnpm 布局通过；符号链接指向不同发布目录判混树；realpath 失败退回字面路径', () => {
-  assert.equal(treeRootOf('/releases/dsh-0.2.1-rc.5/node_modules/@deepseek-ai/dsh-llm'), '/releases/dsh-0.2.1-rc.5');
-  assert.equal(treeRootOf('D:\\releases\\dsh-0.2.1-rc.5\\node_modules\\@deepseek-ai\\dsh-llm\\'), 'D:/releases/dsh-0.2.1-rc.5');
-  assert.equal(treeRootOf('/app/node_modules/.pnpm/@deepseek-ai+dsh-llm@0.2.1-rc.5/node_modules/@deepseek-ai/dsh-llm'), '/app/node_modules', 'pnpm 各包展开后落在同一 node_modules 下');
+  assert.equal(treeRootOf('/releases/dsh-0.3.0-rc.2/node_modules/@deepseek-ai/dsh-llm'), '/releases/dsh-0.3.0-rc.2');
+  assert.equal(treeRootOf('D:\\releases\\dsh-0.3.0-rc.2\\node_modules\\@deepseek-ai\\dsh-llm\\'), 'D:/releases/dsh-0.3.0-rc.2');
+  assert.equal(treeRootOf('/app/node_modules/.pnpm/@deepseek-ai+dsh-llm@0.3.0-rc.2/node_modules/@deepseek-ai/dsh-llm'), '/app/node_modules', 'pnpm 各包展开后落在同一 node_modules 下');
   assert.equal(treeRootOf('/no/modules/here'), '/no/modules/here');
-  const readManifest = (packageDir) => ({ name: `@deepseek-ai/${String(packageDir.replace(/\\/g, '/')).split('/').at(-1)}`, version: '0.2.1-rc.5' });
+  const readManifest = (packageDir) => ({ name: `@deepseek-ai/${String(packageDir.replace(/\\/g, '/')).split('/').at(-1)}`, version: LATEST });
   const resolve = (name) => `file:///app/node_modules/${name}/lib/index.js`;
   // pnpm 布局：解析结果是符号链接，realpath 落到同一 .pnpm 下 → 同树通过（旧法按字面 treeDir 比较也能过，这里核对物理路径比较不放行错树）。
-  const pnpm = checkHostTree({ pkg: pkgOf(), resolve, readManifest, realpath: (p) => `/app/node_modules/.pnpm/@deepseek-ai+${String(p).split('/').at(-1)}@0.2.1-rc.5/node_modules/@deepseek-ai/${String(p).split('/').at(-1)}` });
+  const pnpm = checkHostTree({ pkg: pkgOf(), resolve, readManifest, realpath: (p) => `/app/node_modules/.pnpm/@deepseek-ai+${String(p).split('/').at(-1)}@${LATEST}/node_modules/@deepseek-ai/${String(p).split('/').at(-1)}` });
   assert.equal(pnpm.ok, true);
   assert.equal(pnpm.packages[0].tree, '/app/node_modules');
-  // 同一字面 node_modules，但两个包的符号链接指向 rc.2 发布目录、另两个指向 rc.5：版本相同也必须判混树。
+  // 同一字面 node_modules，但部分包的符号链接指向 rc.1 发布目录、另一些指向 rc.2：版本相同也必须判混树。
   const shortOf = (p) => String(p).split('/').at(-1);
   const split = checkHostTree({
     pkg: pkgOf(),
     resolve,
     readManifest,
-    realpath: (p) => `/releases/${['dsh-llm', 'dsh-typert-protocol'].includes(shortOf(p)) ? 'rc.2' : 'rc.5'}/node_modules/@deepseek-ai/${shortOf(p)}`,
+    realpath: (p) => `/releases/${['dsh-llm', 'dsh-typert-protocol'].includes(shortOf(p)) ? 'rc.1' : 'rc.2'}/node_modules/@deepseek-ai/${shortOf(p)}`,
   });
   assert.equal(split.ok, false);
   assert.match(split.reason, /混树/u);
-  assert.match(split.reason, /rc\.2 ≠ \/releases\/rc\.5|rc\.5 ≠ \/releases\/rc\.2/u, '原因写明两个物理树');
+  assert.match(split.reason, /rc\.1 ≠ \/releases\/rc\.2|rc\.2 ≠ \/releases\/rc\.1/u, '原因写明两个物理树');
   // realpath 抛错：退回字面路径，不因此放行或误拒同树。
   const fallback = checkHostTree({ pkg: pkgOf(), resolve, readManifest, realpath: () => { throw new Error('EPERM'); } });
   assert.equal(fallback.ok, true);
   // 混版仍先于混树报告（按包序逐项核对）。
-  const mixed = checkHostTree({ pkg: pkgOf(), resolve, readManifest: (packageDir) => ({ name: readManifest(packageDir).name, version: shortOf(packageDir) === 'dsh-llm' ? '0.2.1-rc.2' : '0.2.1-rc.5' }), realpath: (p) => `/releases/${shortOf(p) === 'dsh-llm' ? 'rc.2' : 'rc.5'}/node_modules/@deepseek-ai/${shortOf(p)}` });
+  const mixed = checkHostTree({ pkg: pkgOf(), resolve, readManifest: (packageDir) => ({ name: readManifest(packageDir).name, version: shortOf(packageDir) === 'dsh-llm' ? '0.3.0-rc.1' : LATEST }), realpath: (p) => `/releases/${shortOf(p) === 'dsh-llm' ? 'rc.1' : 'rc.2'}/node_modules/@deepseek-ai/${shortOf(p)}` });
   assert.equal(mixed.ok, false);
   assert.match(mixed.reason, /混版/u);
 });
@@ -90,23 +102,26 @@ test('守卫判定：同版同树通过；混版、混树、不在集合、解�
   const ok = checkHostTree({ pkg: pkgOf(), ...fakeTree() });
   assert.equal(ok.ok, true);
   assert.equal(ok.packages.length, GUARD_PACKAGES.length);
-  assert.equal(ok.packages[0].version, '0.2.1-rc.5');
+  assert.equal(ok.packages.length, 5, 'dsh 与五项 peer 之外的旧 0.2.x 守卫包不再核对');
+  assert.equal(ok.packages[0].version, LATEST);
+  for (const name of PEERS) assert.ok(GUARD_PACKAGES.includes(name), `${name} 在守卫集合内`);
+  for (const gone of ['@deepseek-ai/dsh-llm-deepseek', '@deepseek-ai/dsh-launch-environment']) assert.equal(GUARD_PACKAGES.includes(gone), false, `${gone} 已随 0.2.x 退出守卫集合`);
 
-  const mixedVersion = checkHostTree({ pkg: pkgOf(), ...fakeTree({ version: { '@deepseek-ai/dsh-llm': '0.2.1-rc.4', '@deepseek-ai/dsh-typert-protocol': '0.2.1-rc.5', '@deepseek-ai/dsh-llm-deepseek': '0.2.1-rc.5', '@deepseek-ai/dsh-launch-environment': '0.2.1-rc.5' } }) });
+  const mixedVersion = checkHostTree({ pkg: pkgOf(), ...fakeTree({ version: { '@deepseek-ai/dsh-llm': '0.3.0-rc.1', '@deepseek-ai/dsh-typert-protocol': LATEST, '@deepseek-ai/dsh-user-approval': LATEST, '@deepseek-ai/dsh-sandbox-policy': LATEST, '@deepseek-ai/dsh-permission-presets': LATEST } }) });
   assert.equal(mixedVersion.ok, false);
   assert.match(mixedVersion.reason, /混版/u);
   assert.equal(mixedVersion.packages.length, GUARD_PACKAGES.length, '先核对全部实体再判定，失败时仍返回每个包的实际版本与来源');
 
-  const mixedTree = checkHostTree({ pkg: pkgOf(), ...fakeTree({ trees: { '@deepseek-ai/dsh-llm-deepseek': 'other' } }) });
+  const mixedTree = checkHostTree({ pkg: pkgOf(), ...fakeTree({ trees: { '@deepseek-ai/dsh-user-approval': 'other' } }) });
   assert.equal(mixedTree.ok, false);
   assert.match(mixedTree.reason, /混树/u);
 
-  const outside = checkHostTree({ pkg: pkgOf(), ...fakeTree({ version: '0.2.1-rc.6' }) });
+  const outside = checkHostTree({ pkg: pkgOf(), ...fakeTree({ version: '0.3.0-rc.3' }) });
   assert.equal(outside.ok, false);
   assert.match(outside.reason, /不在准入集合/u);
-  assert.equal(outside.members.includes('0.2.1-rc.6'), false);
+  assert.equal(outside.members.includes('0.3.0-rc.3'), false);
 
-  const unresolved = checkHostTree({ pkg: pkgOf(), ...fakeTree({ missing: ['@deepseek-ai/dsh-llm-deepseek'] }) });
+  const unresolved = checkHostTree({ pkg: pkgOf(), ...fakeTree({ missing: ['@deepseek-ai/dsh-permission-presets'] }) });
   assert.equal(unresolved.ok, false);
   assert.match(unresolved.reason, /无法解析/u);
 
@@ -114,21 +129,24 @@ test('守卫判定：同版同树通过；混版、混树、不在集合、解�
   assert.equal(renamed.ok, false);
   assert.match(renamed.reason, /包名为/u);
 
-  const badAdmission = checkHostTree({ pkg: pkgOf(SET, '^0.2.1-rc.5', SET), ...fakeTree() });
+  const badAdmission = checkHostTree({ pkg: pkgOf(SET, '^0.3.0-rc.2', SET, SET, SET, SET), ...fakeTree() });
   assert.equal(badAdmission.ok, false);
   assert.match(badAdmission.reason, /准入声明不可解析/u);
 });
 
 test('守卫判定（真实解析树）：判定与实际解析到的版本、树一致；混版环境必须被拒绝', async (t) => {
   let resolvable = true;
-  try {
-    import.meta.resolve('@deepseek-ai/dsh-llm');
-  } catch {
-    resolvable = false;
+  for (const name of GUARD_PACKAGES) {
+    try {
+      import.meta.resolve(name);
+    } catch {
+      resolvable = false;
+      break;
+    }
   }
   if (!resolvable) {
-    t.diagnostic('宿主包不可解析：离线环境，跳过真实树核对');
-    t.skip('host packages not resolvable');
+    t.diagnostic('五项宿主 peer 未全部解析：离线/旧宿主环境，跳过真实树核对');
+    t.skip('host peer packages not all resolvable');
     return;
   }
   const { readFileSync, realpathSync } = await import('node:fs');
@@ -270,7 +288,7 @@ test('原始用户层：fiber._config 在场且与入口值不同源时取它，
 });
 
 /** 通过守卫的注入结果与空数据目录：入口测试不依赖本机解析树是否为合法准入环境。 */
-const HOST_OK = { ok: true, members: ['0.2.1-rc.5'], packages: [{ name: '@deepseek-ai/dsh-llm', version: '0.2.1-rc.5', tree: 'X:/node_modules' }] };
+const HOST_OK = { ok: true, members: ['0.3.0-rc.2'], packages: [{ name: '@deepseek-ai/dsh-llm', version: LATEST, tree: 'X:/node_modules' }] };
 const OVERRIDES = { host: HOST_OK, home: 'C:/empty-home', fs: memFs() };
 
 test('apply：enabled=false 时不注册监听（先于守卫）；配置无效时不接管；守卫失败时不接管', async () => {
@@ -315,38 +333,20 @@ test('apply：正常接管时登记 lifecycle effect，卸载后状态 stopped�
   });
 });
 
-test('apply：运行状态快照暴露守卫结果、配置读取门与迁移状态，供记录/RPC 读取', () => {
+test('apply：运行状态快照暴露守卫结果与配置读取门，供记录/RPC 读取；迁移状态机已退役', () => {
   const env = makeCtx({}, { fiber: { _config: { reviewProtection: { enabled: true } } } });
   const fs = memFs({ 'C:/h/approve-for-me/reviews/old.jsonl': '{"kind":"review"}\n' });
   apply(env.ctx, Config({}), { host: HOST_OK, home: 'C:/h', fs });
   const core = coreOf(env.ctx);
   assert.equal(typeof core.pluginVersion, 'string');
-  assert.equal(core.schemaVersion, 2);
+  assert.equal(core.schemaVersion, SCHEMA_VERSION);
   assert.equal(core.host.ok, true);
-  assert.equal(core.dataSendingBaseline, DATA_SENDING_BASELINE);
   assert.equal(core.config.servedFrom, 'live');
-  assert.equal(core.migration.pending, true, '退役保护曾启用且无接受记录 → 迁移待确认');
-  assert.deepEqual(core.migration.items.map((item) => item.kind), ['retired-protection-enabled', 'legacy-records']);
-  assert.equal(core.migration.statePath.replace(/\\/g, '/'), 'C:/h/approve-for-me/install-state.json');
+  assert.equal(core.migration, undefined, '新线没有迁移状态（design §12.2）');
+  assert.equal(core.dataSendingBaseline, undefined, '数据发送基线随迁移功能退出');
   assert.equal(typeof core.config.retiredFields, 'function');
   assert.equal(coreOf({}), undefined);
-  assert.ok(env.warnings.some((line) => /迁移待确认/u.test(line)), '待确认原因写日志');
-  // 配置键接受路径（无头部署）：migration.dataSendingAccepted 精确等于当前基线即不再待确认。
-  const accepted = makeCtx({}, { fiber: { _config: { reviewProtection: { enabled: true } } } });
-  apply(accepted.ctx, Config({ migration: { dataSendingAccepted: DATA_SENDING_BASELINE } }), { host: HOST_OK, home: 'C:/h', fs });
-  assert.equal(coreOf(accepted.ctx).migration.pending, false);
-  assert.equal(coreOf(accepted.ctx).migration.acceptedVia, 'config');
-  // 状态文件接受路径（设置页写入）。
-  const acceptedFs = memFs({ 'C:/h/approve-for-me/install-state.json': JSON.stringify({ schemaVersion: 2, dataSendingAccepted: DATA_SENDING_BASELINE, source: 'settings', pluginVersion: 'x', requirementsBaseline: 'y', acceptedAt: 't' }) });
-  const viaState = makeCtx({}, { fiber: { _config: { reviewProtection: { enabled: true } } } });
-  apply(viaState.ctx, Config({}), { host: HOST_OK, home: 'C:/h', fs: acceptedFs });
-  assert.equal(coreOf(viaState.ctx).migration.pending, false);
-  assert.equal(coreOf(viaState.ctx).migration.acceptedVia, 'state-file');
-  // 基线变了：旧接受只算已忽略，重新待确认。
-  const stale = makeCtx({}, { fiber: { _config: { reviewProtection: { enabled: true } } } });
-  apply(stale.ctx, Config({ migration: { dataSendingAccepted: '0000000:data-sending-v0' } }), { host: HOST_OK, home: 'C:/h', fs });
-  assert.equal(coreOf(stale.ctx).migration.pending, true);
-  assert.equal(coreOf(stale.ctx).migration.ignored.config, 'stale-baseline');
+  assert.equal(env.warnings.some((line) => /迁移待确认/u.test(line)), false, '不再有迁移待确认日志');
 });
 
 /** 可接管的宿主服务替身（与矩阵夹具同一口径）：主会话、auto-approve 预设、审批 ask。 */
@@ -361,66 +361,31 @@ const SERVICES = {
 };
 const mainRequest = (callId) => ({ agent: { session: { id: 's1', header: { id: 's1' } } }, toolName: 'pwsh', callId, reason: 'escalate sandbox to workspace-write: probe', signal: new AbortController().signal });
 
-test('apply：迁移待确认时不接管审批——请求原样下传、不进入绑定/审查；接受后恢复接管', async () => {
-  const legacy = { fiber: { _config: { reviewProtection: { enabled: true } } } };
-  const fs = memFs({ 'C:/h/approve-for-me/reviews/old.jsonl': '{"kind":"review"}\n' });
-  const request = mainRequest('c1');
-  const pending = makeCtx(SERVICES, legacy);
-  apply(pending.ctx, Config({}), { host: HOST_OK, home: 'C:/h', fs });
-  assert.equal(coreOf(pending.ctx).state, 'accepting', '插件本身正常运行，只是不接管');
+test('apply：迁移字段与旧证据不再生效——有退役保护、旧记录、migration.* 键或状态文件迁移条目时都直接接管', async () => {
+  // 旧状态文件里的迁移条目原样保留但不读（design §9.5 第 7 条、§12.4）。
+  const legacyFs = memFs({
+    'C:/h/approve-for-me/reviews/old.jsonl': '{"kind":"review"}\n',
+    'C:/h/approve-for-me/install-state.json': JSON.stringify({ schemaVersion: 1, dataSendingAccepted: '0000000:data-sending-v0', acceptedChoices: ['tools'] }),
+  });
+  const legacy = { fiber: { _config: { reviewProtection: { enabled: true }, migration: { dataSendingAccepted: 'stale' }, reviewer: { byParentModel: { 'p/m': 'x/y' } } } } };
+  const env = makeCtx(SERVICES, legacy);
+  apply(env.ctx, Config({}), { host: HOST_OK, home: 'C:/h', fs: legacyFs });
+  const core = coreOf(env.ctx);
+  assert.equal(core.state, 'accepting');
   let nextCalls = 0;
-  const outcome = await pending.handlersOf('approval/request')[0](request, async () => {
+  const outcome = await env.handlersOf('approval/request')[0](mainRequest('c1'), async () => {
     nextCalls += 1;
     return 'unavailable';
   });
-  assert.equal(nextCalls, 1, '迁移待确认：原样交宿主流程');
-  assert.equal(outcome, 'unavailable');
-  assert.match(coreOf(pending.ctx).gate.stats.lastDecision, /passthrough:migration-pending/u);
-  assert.equal(coreOf(pending.ctx).gate.stats.taken, 0, '没有接管任何请求');
-  await coreOf(pending.ctx).runtime.audit.flush();
-  assert.ok(coreOf(pending.ctx).auditLog.some((line) => /migration-pending/u.test(line)), '不接管原因进审计');
-  // 接受后（配置键）：恢复接管。
-  const accepted = makeCtx(SERVICES, legacy);
-  apply(accepted.ctx, Config({ migration: { dataSendingAccepted: DATA_SENDING_BASELINE } }), { host: HOST_OK, home: 'C:/h', fs });
-  await accepted.handlersOf('approval/request')[0](request, async () => 'unavailable');
-  assert.equal(coreOf(accepted.ctx).gate.stats.taken, 1, '接受后按正常流程接管');
-  // 测试可关闭门控（仅供隔离验证）。
-  const ungated = makeCtx(SERVICES, legacy);
-  apply(ungated.ctx, Config({}), { host: HOST_OK, home: 'C:/h', fs, migrationGate: false });
-  await ungated.handlersOf('approval/request')[0](request, async () => 'unavailable');
-  assert.equal(coreOf(ungated.ctx).gate.stats.taken, 1);
-});
-
-test('apply：迁移待确认期间不做委派覆盖——新建子代理保持宿主默认审批策略；接受后对此后新建的子代理恢复覆盖', async () => {
-  const legacy = { fiber: { _config: { reviewProtection: { enabled: true } } } };
-  const fs = memFs({ 'C:/h/approve-for-me/reviews/old.jsonl': '{"kind":"review"}\n' });
-  const writes = [];
-  const services = {
-    ...SERVICES,
-    sessionQuery: { observeSession: async () => ({ header: { id: 'root' }, events: [] }), readTitleSnapshot: async (id) => ({ session: { id } }) },
-    permissionPresets: { current: (s) => (s?.id === 'root' ? 'auto-approve' : undefined), resolve: () => ({ sandbox: 'workspace-write', approval: 'ask' }), catalog: () => ['auto-approve'], set: (s, name) => writes.push([s.id, name]) },
-    sessions: { list: () => [{ id: 'root', header: { id: 'root' } }] },
-    approval: { config: { policy: 'ask' }, setPolicy() { writes.push(['setPolicy', 'called']); } },
-  };
-  const subagentPayload = { agent: { session: { id: 'sub', header: { id: 'sub', parentSession: 'root', delegationDepth: 1, origin: 'subagent' } } } };
-  const pending = makeCtx(services, legacy);
-  apply(pending.ctx, Config({}), { host: HOST_OK, home: 'C:/h', fs });
-  const core = coreOf(pending.ctx);
-  assert.equal(core.migration.pending, true);
-  await pending.handlersOf('agent/created')[0](subagentPayload, async () => 'unavailable');
-  assert.deepEqual(writes, [], '待确认期间不改写子代理审批策略、不写预设身份');
-  assert.equal(core.gate.stats.coverageAttempts, 0, '不计覆盖尝试');
-  assert.equal(core.gate.registeredRootPreset.has('sub'), false);
+  assert.equal(nextCalls, 0, '没有迁移待确认门：升权请求由插件接手判定，不原样交宿主');
+  assert.notEqual(core.gate.stats.lastDecision, undefined);
+  assert.doesNotMatch(String(core.gate.stats.lastDecision), /migration-pending/u, '没有迁移待确认的 passthrough');
   await core.runtime.audit.flush();
-  assert.ok(core.auditLog.some((line) => /subagent-coverage-skip: takeover-gate migration-pending/u.test(line)), '跳过与原因进审计');
-  // 接受后（配置键）：同样的负载恢复覆盖；只对此后新建的子代理生效，不回补此前已创建的。
-  const accepted = makeCtx(services, legacy);
-  apply(accepted.ctx, Config({ migration: { dataSendingAccepted: DATA_SENDING_BASELINE } }), { host: HOST_OK, home: 'C:/h', fs });
-  assert.equal(coreOf(accepted.ctx).migration.pending, false);
-  await accepted.handlersOf('agent/created')[0](subagentPayload, async () => 'unavailable');
-  assert.deepEqual(writes, [['sub', 'auto-approve']], '接受后新子代理恢复覆盖');
-  assert.equal(coreOf(accepted.ctx).gate.stats.coverageAttempts, 1);
-  assert.equal(coreOf(accepted.ctx).gate.registeredRootPreset.get('sub'), 'auto-approve');
+  assert.equal(core.auditLog.some((line) => /migration-pending/u.test(line)), false, '审计里没有迁移门');
+  // 状态文件里的迁移条目不被改写、不删除。
+  const kept = JSON.parse(legacyFs.readFileSync('C:/h/approve-for-me/install-state.json', 'utf8'));
+  assert.equal(kept.dataSendingAccepted, '0000000:data-sending-v0');
+  assert.deepEqual(kept.acceptedChoices, ['tools']);
 });
 
 test('apply：审计内存日志有界，只保留最近行；通知出口接到结构化结论', async () => {
@@ -447,12 +412,12 @@ test('apply：审计内存日志有界，只保留最近行；通知出口接到
   assert.equal(notices[0].language, 'en', '默认 language.agent=en：理由是英文文案');
   assert.match(notices[0].reason, /Hard rule H1 matched/u);
   assert.equal(notices[0].binding.callId, 'c2');
-  // 有界入口：经出口写入的审计行超过上限时淘汰最旧的行（用迁移待确认的逐次审计触发）。
-  const many = makeCtx(SERVICES, { fiber: { _config: { reviewProtection: { enabled: true } } } });
+  // 有界入口：经出口写入的审计行超过上限时淘汰最旧的行（用名单外预设的逐次跳过审计触发）。
+  const many = makeCtx({ ...SERVICES, permissionPresets: { ...SERVICES.permissionPresets, current: () => 'read-only' } });
   apply(many.ctx, Config({ trigger: { auditEverySkip: true } }), { host: HOST_OK, home: 'C:/h', fs: memFs(), stderrWrite: () => {} });
   for (let i = 0; i < 520; i += 1) await many.handlersOf('approval/request')[0](mainRequest(`skip-${i}`), async () => 'unavailable');
   await coreOf(many.ctx).runtime.audit.flush();
   assert.ok(coreOf(many.ctx).auditLog.length <= 512, `审计行有界：${coreOf(many.ctx).auditLog.length}`);
   assert.ok(coreOf(many.ctx).auditLog.length > 0);
-  assert.match(coreOf(many.ctx).auditLog.at(-1), /skip-519|migration-pending/u, '保留的是最近的行');
+  assert.match(coreOf(many.ctx).auditLog.at(-1), /skip-519|preset-not-listed/u, '保留的是最近的行');
 });

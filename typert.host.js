@@ -4,11 +4,11 @@
  * `dsh-typert-loader` 通过包 `exports['./typert']` 找到本文件并注册进 `ctx.typert`；网关把
  * `approveForMe/<method>` 路由到 `lib/bridge.js` 的 `ApproveForMeService`。
  *
- * 端点只保留 design §10 的 11 个保留 RPC（含卡片全文 `pendingCommand`），另加迁移接受读取/
- * 动作两个最小命名端点
- * （`migrationState`、`acceptDataSending`，design §9.5）。已退役的 7 个 RPC
+ * 端点只保留 design §10 的 11 个保留 RPC（含卡片全文 `pendingCommand`）。迁移接受读取/动作
+ * （`migrationState`、`acceptDataSending`）随迁移状态机退役（design §12.2）。已退役的 9 个 RPC
  * （`reviewProtectionState`、`answerReviewEvidence`、`reviewEvidenceState`、`reviewEvidenceWatch`、
- * `subscribeReviewEvidence`、`breakerState`、`clearBreaker`）不出现在本清单，也不出现在服务原型标记里。
+ * `subscribeReviewEvidence`、`breakerState`、`clearBreaker`、`migrationState`、`acceptDataSending`）不出现在本清单，
+ * 也不出现在服务原型标记里。
  *
  * schema 必须是 zod v4 实例（`tools/typert-contract.mjs` 以 `_zod` 判定）；loader 只要求 `create`
  * 是函数。schema、类型声明与成员描述三处必须同步——strict 网关会剥掉未声明的字段。
@@ -18,7 +18,7 @@ import { z } from 'zod';
 
 /** `getState` 结果中的审查模型不可用诊断（design §10.3）。 */
 export const modelIssueSchema = z.object({
-  /** `global` 全局默认／`rule` 映射行／`session` 会话选择。 */
+  /** `global` 全局默认／`rule` 执行模型匹配规则行／`session` 会话选择。 */
   scope: z.string(),
   ruleProvider: z.string().nullable(),
   ruleModel: z.string(),
@@ -49,6 +49,9 @@ export const getStateResultSchema = z.object({
   storeCorrupt: z.boolean(),
   sessionModel: z.string().nullable(),
   sessionEffort: z.string(),
+  /** 实际委派根的显式选择（design §10.3、§6.1）：只在根有显式选择、本会话未单独选择时非空。 */
+  rootChoiceModel: z.string().nullable(),
+  rootChoiceEffort: z.string(),
   globalDefault: z.string(),
   globalEffort: z.string(),
   modelIssues: z.array(modelIssueSchema),
@@ -58,12 +61,12 @@ export const getStateResultSchema = z.object({
   preset: z.string().nullable(),
   active: z.boolean(),
   /**
-   * 实际不接管的原因（design §10.3）：会话自身的接管资格先于全局原因。`migration-pending` 与
-   * `config-blocked` 是全局原因，客户端在原座位说明并给出设置入口；其余六种是会话可接管性原因，
-   * 客户端只隐藏控件。null 表示没有原因（可接管，或服务端取不到委派事实交客户端推导）。
+   * 实际不接管的原因（design §10.3）：会话自身的接管资格先于全局原因。`config-blocked` 是全局原因，
+   * 客户端在原座位说明并给出设置入口；其余七种是会话可接管性原因，客户端只隐藏控件（`official-auto`
+   * 表示本会话或其根正在用宿主官方自动审查）。null 表示没有原因（可接管，或服务端取不到委派事实交客户端推导）。
+   * 0.3.0 线没有 `migration-pending`。
    */
   blockedBy: z.enum([
-    'migration-pending',
     'config-blocked',
     'mode-off',
     'preset-unknown',
@@ -71,6 +74,7 @@ export const getStateResultSchema = z.object({
     'root-not-takeover',
     'subagents-skip',
     'subagents-unknown',
+    'official-auto',
   ]).nullable(),
   /** 记录视图开关与采集档（design §8.5）；只做插件自有呈现。 */
   trace: z.object({ capture: z.string(), ownView: z.boolean(), turnSummary: z.boolean(), legacyRow: z.boolean() }),
@@ -78,6 +82,20 @@ export const getStateResultSchema = z.object({
   configError: z.string().optional(),
   /** 盘符类型查询的健康快照（design §10.2）；服务没有记录器时也下发“没有失败记录”的快照。 */
   driveTypes: driveTypesHealthSchema.optional(),
+  /**
+   * 安装视图（design §10.3、§4.7）：文件服务单列三态；不可用时带 `FS_UNAVAILABLE`，不据此把安装判为失败。
+   * 省略时客户端按未知呈现，不冒充可用。
+   */
+  install: z.object({
+    status: z.string(),
+    reason: z.string().optional(),
+    fileService: z.object({
+      status: z.enum(['available', 'unavailable', 'unknown']),
+      code: z.literal('FS_UNAVAILABLE').optional(),
+    }).optional(),
+    stateFile: z.object({ exists: z.boolean(), corrupt: z.boolean().optional(), error: z.string().optional() }).optional(),
+    probeFailed: z.boolean().optional(),
+  }).optional(),
 });
 
 /** `setSessionModel` 结果：失败时 `error` 为稳定错误码；损坏文件备份成功时附备份文件名。 */
@@ -416,101 +434,6 @@ export const traceRecordResultSchema = z.object({
   missing: z.array(z.enum(['review', 'settle'])).optional(),
 });
 
-/** 数据发送配置侧的读取状态（design §9.5）。 */
-export const dataSendingValueStateSchema = z.enum(['current', 'stale-baseline', 'empty', 'invalid', 'absent', 'corrupt']);
-
-/**
- * 配置里逐项识别的旧选择（design §9.5）。`value` 对敏感清单只放条数并标 `redacted`；
- * `effect` 是效果码，客户端按需求原文取当前语言；`equivalent` 项保留原设置，`incompatible` 项须逐项确认。
- * `acceptedVia` 说明该条已由哪条入口确认（状态文件＝插件设置页，config＝部署配置）；未确认或等效项为 null。
- */
-export const migrationChoiceSchema = z.object({
-  field: z.string(),
-  value: z.unknown(),
-  unit: z.string(),
-  source: z.string(),
-  effect: z.string(),
-  /** `data-sending` 属于原资料发送范围（接受基线即覆盖）；`item` 是须逐项确认的费用／资料变化。 */
-  scope: z.enum(['data-sending', 'item', 'preserved']),
-  equivalent: z.boolean(),
-  incompatible: z.boolean(),
-  redacted: z.boolean().optional(),
-  confirmed: z.boolean(),
-  acceptedVia: z.enum(['state-file', 'config']).nullable().optional(),
-});
-
-/** 迁移/安装状态（design §9.5、§11.5；客户端迁移入口按此显示）。 */
-export const migrationStateResultSchema = z.object({
-  ok: z.boolean(),
-  reason: z.string().optional(),
-  schemaVersion: z.number().int().optional(),
-  /** 状态文件保存的 schema 版本；无状态文件为 null（不是数据发送基线）。 */
-  acceptedSchemaVersion: z.number().int().nullable(),
-  hasPendingChange: z.boolean(),
-  pending: z.boolean(),
-  /** 没有待确认变化时为 true；不兼容旧选择未逐项确认时保持 false。 */
-  complete: z.boolean().default(false),
-  dataSending: z.object({
-    accepted: z.boolean(),
-    baseline: z.string(),
-    acceptedVia: z.enum(['state-file', 'config']).nullable(),
-    acceptedValue: z.string(),
-    source: z.string(),
-    acceptedAt: z.union([z.string(), z.number()]).nullable(),
-    pluginVersion: z.string().nullable(),
-    requirementsBaseline: z.string().nullable(),
-    configValue: z.string(),
-    configState: dataSendingValueStateSchema,
-    stateValue: z.string(),
-    stateState: dataSendingValueStateSchema,
-  }),
-  /** 配置里逐项写明的旧选择；等效项也列出供回看，不兼容项须逐项确认（状态文件或部署配置任一列出字段名即算确认）。 */
-  choices: z.array(migrationChoiceSchema).default([]),
-  /** 已在状态文件里逐项确认的旧选择字段名（设置页接受路径）。 */
-  acceptedChoices: z.array(z.string()).default([]),
-  /** 经部署配置 `migration.acceptedChoices` 逐项确认的旧选择字段名（只含已识别的不兼容选择）；与 acceptedChoices 分列以回看来源。 */
-  configAcceptedChoices: z.array(z.string()).default([]),
-  /** 尚未确认的不兼容旧选择字段名；非空时接受动作必须逐项确认后才写盘。 */
-  unconfirmed: z.array(z.string()).default([]),
-  requiresConfirmation: z.boolean().default(false),
-  /** 无效值只标已忽略：`config` 对应资料发送基线键，`configChoices` 对应部署配置逐项接受键不是字符串数组（此时一项也不接受）。 */
-  ignored: z.object({ stateFile: z.string().optional(), config: z.string().optional(), configChoices: z.string().optional() }),
-  evidence: z.array(z.object({ kind: z.string(), detail: z.string() })),
-  legacyEvidencePresent: z.boolean(),
-  /**
-   * 安装结论与本地文件读取服务状态分列：安装完成不代表审查能读取本地文件（design §4.7、ISS-612）。
-   * `fileService.status='unavailable'` 与调查工具失败码 `code:'FS_UNAVAILABLE'` 同源，表示只影响本地文件调查。
-   */
-  install: z.object({
-    status: z.enum(['complete', 'incomplete', 'failed', 'unknown']),
-    reason: z.string().optional(),
-    fileService: z.object({
-      status: z.enum(['available', 'unavailable', 'unknown']),
-      code: z.literal('FS_UNAVAILABLE').optional(),
-    }).optional(),
-  }),
-  statePath: z.string().optional(),
-  /**
-   * 配置健康（bridge.migrationState 附带）：生效配置整体无效时，设置页按
-   * status='invalid' 与 takeover='blocked' 显示对应说明；正常读取为 `ok`/`active`。
-   * strict 网关必须声明此字段，否则会被 codec 剥掉、页面永远看不到；其余诊断字段透传保留。
-   */
-  configHealth: z.object({
-    status: z.enum(['ok', 'invalid']),
-    takeover: z.enum(['active', 'blocked']).optional(),
-    reason: z.string().optional(),
-  }).passthrough().nullable().optional(),
-});
-
-/** `acceptDataSending` 结果：幂等；写失败如实返回并保留当前状态。 */
-export const acceptDataSendingResultSchema = z.object({
-  ok: z.boolean(),
-  changed: z.boolean(),
-  state: migrationStateResultSchema,
-  error: z.string().optional(),
-  corruptDiscarded: z.boolean().optional(),
-});
-
 /**
  * 组装一个端点的参数声明。网关把载荷里的 `args` 对象按 `wire` 名字逐字段对应，
  * 因此这里直接列出字段，不再包一层 `args`。
@@ -562,8 +485,6 @@ export const TYPERT = {
     { name: 'PresetCatalog', create: () => presetCatalogResultSchema },
     { name: 'TraceRecordsResult', create: () => traceRecordsResultSchema },
     { name: 'TraceRecordResult', create: () => traceRecordResultSchema },
-    { name: 'MigrationState', create: () => migrationStateResultSchema },
-    { name: 'AcceptDataSendingResult', create: () => acceptDataSendingResultSchema },
   ],
   invocations: [
     invocationOf('getState', params([{ name: 'sessionId', schema: z.string() }]), 'GetStateResult', getStateResultSchema),
@@ -588,19 +509,17 @@ export const TYPERT = {
     invocationOf('presetCatalog', params([]), 'PresetCatalog', presetCatalogResultSchema),
     invocationOf('traceRecords', params([{ name: 'sessionId', schema: z.string() }]), 'TraceRecordsResult', traceRecordsResultSchema),
     invocationOf('traceRecord', params([{ name: 'sessionId', schema: z.string() }, { name: 'approvalId', schema: z.string() }]), 'TraceRecordResult', traceRecordResultSchema),
-    invocationOf('migrationState', params([]), 'MigrationState', migrationStateResultSchema),
-    invocationOf('acceptDataSending', params([{ name: 'confirmations', schema: z.array(z.string()), optional: true }]), 'AcceptDataSendingResult', acceptDataSendingResultSchema),
   ],
   model: {
     services: [
       {
         key: 'approveForMe',
         exportName: 'ApproveForMeService',
-        description: 'Read and write the per-session reviewer model, approval cards, review records and installation migration state.',
+        description: 'Read and write the per-session reviewer model, approval cards and review records.',
         summary: 'Automatic approval control plane for the web client.',
         tags: [],
         jsDoc:
-          '/**\n * Control-plane RPC for automatic approval: reviewer model selection, pending approval cards, one-shot human answers, review records and the one-time data-sending migration acceptance.\n */',
+          '/**\n * Control-plane RPC for automatic approval: reviewer model selection, pending approval cards, one-shot human answers and review records.\n */',
         members: [
           {
             kind: 'method',
@@ -608,7 +527,7 @@ export const TYPERT = {
             signature: '@Remote("getState") getState(args: { sessionId: string }): Promise<GetStateResult>',
             summary: 'Read the effective reviewer model, its layer and model diagnostics for one session.',
             jsDoc:
-              '/**\n * Read one session reviewer model state.\n * @param args - session id.\n * @returns session value, global default, the effective layer, modelIssues rows (scope/ruleProvider/ruleModel/configured/reason/effectiveLayer/effectiveModel), storeCorrupt for a corrupt local selection file, the takeover preset/active flag and the trace view switches. `effective` is resolved by the same route function the approval path uses (including the in-process tool-support table): when the selected route is skipped, the row that explains the fallback carries the actual receiver and reason, so the page never names a route the approval will not call. A degraded config read reports configError instead of throwing. `driveTypes` carries the drive-type query health snapshot (unavailable, failures, reason, timeoutMs) for the settings page notice under the network-share switch (design 10.2); it is present even when no query has run.\n */',
+              '/**\n * Read one session reviewer model state.\n * @param args - session id.\n * @returns session value, the delegated root explicit choice (rootChoiceModel/rootChoiceEffort, only for a subagent session whose root has an explicit choice and that has no own choice), global default, the effective layer, modelIssues rows (scope/ruleProvider/ruleModel/configured/reason/effectiveLayer/effectiveModel), storeCorrupt for a corrupt local selection file, the takeover preset/active flag and the trace view switches. `effective` is resolved by the same route function the approval path uses (five sources: session choice, delegated root explicit choice, execution-model rules, global default, execution model; including the in-process tool-support table): when the selected route is skipped, the row that explains the fallback carries the actual receiver and reason, so the page never names a route the approval will not call. `blockedBy="official-auto"` means the session (or its root) is on the host official auto preset and the control stays hidden. A degraded config read reports configError instead of throwing. `driveTypes` carries the drive-type query health snapshot (unavailable, failures, reason, timeoutMs) for the settings page notice under the network-share switch (design 10.2); it is present even when no query has run.\n */',
           },
           {
             kind: 'method',
@@ -687,25 +606,9 @@ export const TYPERT = {
             jsDoc:
               '/**\n * Read one approval merged detail by approvalId.\n * @param args - session id and approvalId from a traceRecords row.\n * @returns status ok/partial/failed/not-found; a confirmed absent record is not-found with record null, read failure is failed with reason, partial means the file is partly corrupt (incompleteness never confirms absence). readState (ISS-562) is complete/partial/unreadable as for traceRecords, with damagedLines and tornLastLine only for the first two; when record is present, missing lists the parts of this approval that are absent and cannot be confirmed as never recorded because the read was incomplete (review/settle; always empty when complete, so finalOutcome null then means confirmed not recorded). not-found and the invalid-arguments fallback keep their original shape without these fields. record.capture is the capture tier at write time (off/summary/full), record.persisted is false when any row is unpersisted, and full-text fields exist only when capture=full captured them. Legacy rows expose known fields only; retired fields are not projected.\n */',
           },
-          {
-            kind: 'method',
-            name: 'migrationState',
-            signature: '@Remote("migrationState") migrationState(args: {}): MigrationState',
-            summary: 'Read the installation and data-sending migration state for the client migration entry.',
-            jsDoc:
-              '/**\n * Read the installation/migration state (design 9.5.1).\n * @returns acceptedSchemaVersion (state-file schema version), hasPendingChange/complete, dataSending acceptance with source/config/state values, choices (per explicit old data or usage setting: field/value/unit/source/effect/equivalent/incompatible/confirmed plus acceptedVia = state-file | config | null telling which entry confirmed it; sensitive lists are counts marked redacted), acceptedChoices (state file), configAcceptedChoices (deployment key migration.acceptedChoices), unconfirmed, requiresConfirmation, ignored invalid values (configChoices marks a malformed deployment list that accepted nothing), legacy evidence, installed status and both acceptance paths (state file or config key) without claiming a default value as a user choice. A plain data-sending acceptance never confirms incompatible cost/data choices; a headless deployment confirms them by listing field names under migration.acceptedChoices.\n */',
-          },
-          {
-            kind: 'method',
-            name: 'acceptDataSending',
-            signature: '@Remote("acceptDataSending") acceptDataSending(args: { confirmations?: string[] }): AcceptDataSendingResult',
-            summary: 'One-time idempotent acceptance of the current data-sending scope from the settings page.',
-            jsDoc:
-              '/**\n * Accept the current data-sending baseline through the settings-page path, writing install-state.json with source=settings and the acceptance record. Incompatible explicit old choices must be confirmed item by item first: the server action takes the confirmed field names (confirmations: string[]); until every unconfirmed field of state.unconfirmed is included it returns ok=false, error="confirmation-required" and writes nothing, so a general data-sending consent never stands in for a cost/data choice. Equivalent choices need no confirmation, and choices already confirmed through the deployment key migration.acceptedChoices are not in unconfirmed and are not re-attributed to the settings page. Idempotent: a state with no pending change returns changed=false without writing. A write failure reports ok=false with the read-back state; it never pretends success.\n * @returns ok, changed, the read-back state and an optional error/corruptDiscarded marker.\n */',
-          },
         ],
         types: [
-          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionModel: string | null; sessionEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "migration-pending" | "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; driveTypes?: DriveTypesHealth }' },
+          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; driveTypes?: DriveTypesHealth }' },
           { name: 'DriveTypesHealth', declaration: 'export interface DriveTypesHealth { unavailable: boolean; failures: number; reason: "start-failed" | "timeout" | "bad-result" | null; timeoutMs: number }' },
           { name: 'ModelIssue', declaration: 'export interface ModelIssue { scope: string; ruleProvider: string | null; ruleModel: string; configured: string; reason: string; effectiveLayer: string; effectiveModel: string }' },
           { name: 'SetSessionModelResult', declaration: 'export interface SetSessionModelResult { ok: boolean; error?: string; backupFile?: string }' },
@@ -728,9 +631,6 @@ export const TYPERT = {
           { name: 'InvestigationStopDetail', declaration: 'export interface InvestigationStopDetail { tool?: string; reason?: string; method?: string; direct?: string; descendants?: string; outcome?: "exited" | "still-running" | "untracked-descendant" | "identity-unverified" | "permission-denied" | "recheck-failed" | "pid-reused" | "root-exited" | "unverified"; waitedMs?: number; exitCode?: number; pids?: number[]; status?: "residual" | "unconfirmed" | "exited-late"; tracking?: "expired"; checks?: number; slotReleased?: boolean }' },
           { name: 'InvestigationStop', declaration: 'export interface InvestigationStop { occurrences?: number; unconfirmed?: number; residual?: number; waitedMs?: number; details?: InvestigationStopDetail[]; detailsOmitted?: number }' },
           { name: 'InvestigationResidualLimitCode', declaration: '/** design 7.4: process_list returns PROCESS_RESIDUAL_LIMIT when the unknown-residual count is at its limit; the tool call is refused before any child process starts and no approval outcome changes. */ export type InvestigationResidualLimitCode = "PROCESS_RESIDUAL_LIMIT"' },
-          { name: 'MigrationState', declaration: 'export interface MigrationState { ok: boolean; reason?: string; schemaVersion?: number; acceptedSchemaVersion: number | null; hasPendingChange: boolean; pending: boolean; complete: boolean; configHealth?: { status: "ok" | "invalid"; takeover?: "active" | "blocked"; reason?: string; [key: string]: unknown } | null; dataSending: { accepted: boolean; baseline: string; acceptedVia: "state-file" | "config" | null; acceptedValue: string; source: string; acceptedAt: string | number | null; pluginVersion: string | null; requirementsBaseline: string | null; configValue: string; configState: string; stateValue: string; stateState: string }; choices: MigrationChoice[]; acceptedChoices: string[]; configAcceptedChoices: string[]; unconfirmed: string[]; requiresConfirmation: boolean; ignored: { stateFile?: string; config?: string; configChoices?: string }; evidence: { kind: string; detail: string }[]; legacyEvidencePresent: boolean; install: { status: "complete" | "incomplete" | "failed" | "unknown"; reason?: string; fileService?: { status: "available" | "unavailable" | "unknown"; code?: "FS_UNAVAILABLE" } }; statePath?: string }' },
-          { name: 'MigrationChoice', declaration: 'export interface MigrationChoice { field: string; value: unknown; unit: string; source: string; effect: string; scope: "data-sending" | "item" | "preserved"; equivalent: boolean; incompatible: boolean; redacted?: boolean; confirmed: boolean; acceptedVia?: "state-file" | "config" | null }' },
-          { name: 'AcceptDataSendingResult', declaration: 'export interface AcceptDataSendingResult { ok: boolean; changed: boolean; state: MigrationState; error?: string; corruptDiscarded?: boolean }' },
         ],
       },
     ],

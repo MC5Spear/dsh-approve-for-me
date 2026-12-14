@@ -388,7 +388,8 @@ function harness({ config = Config({}), headers = new Map(), presets = new Map()
   };
   const workingDirectory = { get: () => cwd, ensure: async () => cwd };
   const projections = { stateOf: (session, key) => (key === 'permissions' ? { sandbox: effectiveSandbox ?? 'workspace-write', approval: 'ask' } : undefined) };
-  const base = { sessionQuery: () => sessionQuery, workingDirectory: () => workingDirectory, permissionPresets: () => permissionPresets, approval: () => approval, sessions: () => ({ list: () => live }), shell: () => ({ sandboxMode: effectiveSandbox ?? 'workspace-write' }), sessionProjections: () => projections, ...services };
+  const agents = { get: (id) => { const found = live.find((item) => item.id === id); return found === undefined ? undefined : { id, session: found }; }, list: () => live.map((item) => ({ id: item.id, session: item })) };
+  const base = { sessionQuery: () => sessionQuery, workingDirectory: () => workingDirectory, permissionPresets: () => permissionPresets, approval: () => approval, agents: () => agents, sessions: () => ({ list: () => live, get: (id) => live.find((item) => item.id === id) }), shell: () => ({ sandboxMode: effectiveSandbox ?? 'workspace-write' }), sessionProjections: () => projections, ...services };
   const env = makeCtx();
   /** 通知出口收到的结构化结论（与 logger 警告分开收集）。 */
   const notices = [];
@@ -930,270 +931,70 @@ test('ISS-590 委派子代理：清空接管名单后旧子代理停止接管；
   assert.equal(String(stopping.gate.stats.lastDecision), 'passthrough:plugin-stopping');
 });
 
-test('agent/created：子代理覆盖用 permissionPresets.set 写等值 ask 预设、不改沙箱；无 set 才退化为 setPolicy；失败不抛', async () => {
-  await withoutUncaught(async () => {
-    const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }], ['fork', { id: 'fork', parentSession: 'root', isSeeded: true }]]);
-    const identities = [];
-    const { gate, approval, live, presetWrites } = harness({ headers, presets: new Map([['root', 'auto-approve'], ['fork', 'auto-approve']]), sessions: ['root', 'sub', 'fork'], registerIdentity: (agent, info) => identities.push([agent.session.id, info.identity]) });
-    await gate.onAgentCreated({ agent: { session: live[1] } });
-    assert.deepEqual(presetWrites, [['sub', 'auto-approve']], '用预设写，不经 setPolicy');
-    assert.deepEqual(approval.policies, [], '有 permissionPresets.set 时不调用 approval.setPolicy');
-    assert.deepEqual(identities, [['sub', 'auto-approve']]);
-    assert.equal(gate.registeredRootPreset.get('sub'), 'auto-approve');
-    await gate.onAgentCreated({ agent: { session: live[2] } });
-    assert.equal(presetWrites.length, 1, '分叉不是委派子代理，不覆盖');
-    assert.equal(gate.registeredRootPreset.get('fork'), 'auto-approve', '分叉登记自身预设供子会话沿链回退');
-    // 根预设是 custom：不是切换目标，不覆盖。
-    const customRoot = harness({ headers, presets: new Map([['root', 'custom']]), sessions: ['root', 'sub'], config: Config({ trigger: { presets: ['auto-approve', 'custom'] } }) });
-    await customRoot.gate.onAgentCreated({ agent: { session: customRoot.live[1] } });
-    assert.equal(customRoot.presetWrites.length, 0);
-    assert.equal(customRoot.gate.stats.coverageAttempts, 0);
-    // 根预设不在清单：不覆盖。
-    const other = harness({ headers, presets: new Map([['root', 'danger-full-access']]), sessions: ['root', 'sub'] });
-    await other.gate.onAgentCreated({ agent: { session: other.live[1] } });
-    assert.equal(other.presetWrites.length, 0);
-    assert.equal(other.gate.stats.coverageAttempts, 0);
-    // 根不可判定：不覆盖，不交人工，不抛。
-    const unknown = harness({ headers, presets: new Map(), sessions: ['sub'] });
-    await unknown.gate.onAgentCreated({ agent: { session: unknown.live[0] } });
-    assert.equal(unknown.presetWrites.length, 0);
-    assert.equal(unknown.gate.stats.coverageAttempts, 0);
-    // 根预设的沙箱与子会话有效沙箱不等值：改用同一沙箱的 ask 预设，记录显示身份与根名不同，不改沙箱。
-    const differs = harness({ headers, presets: new Map([['root', 'read-only-ask']]), sessions: ['root', 'sub'], config: Config({ trigger: { presets: ['read-only-ask'] } }), catalog: { 'read-only-ask': { sandbox: 'read-only', approval: 'ask' }, 'workspace-write': { sandbox: 'workspace-write', approval: 'ask' } }, effectiveSandbox: 'workspace-write' });
-    await differs.gate.onAgentCreated({ agent: { session: differs.live[1] } });
-    assert.deepEqual(differs.presetWrites, [['sub', 'workspace-write']]);
-    assert.ok(differs.env.infos.some((line) => /displayed identity workspace-write differs from root preset read-only-ask/u.test(line)));
-    // 没有与有效沙箱等值的 ask 预设：不覆盖，记录不可用，绝不为凑身份改沙箱。
-    const noCandidate = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], effectiveSandbox: 'danger-full-access', catalog: { 'auto-approve': { sandbox: 'danger-full-access', approval: 'never' } } });
-    await noCandidate.gate.onAgentCreated({ agent: { session: noCandidate.live[1] } });
-    assert.equal(noCandidate.presetWrites.length, 0);
-    assert.equal(noCandidate.gate.stats.coverageAttempts, 1);
-    assert.equal(noCandidate.gate.stats.coverageFailures, 1);
-    assert.ok(noCandidate.env.infos.some((line) => /no ask preset for sandbox danger-full-access/u.test(line)));
-    // 宿主没有 permissionPresets.set：退化为 approval.setPolicy 只改审批策略，并记录降级。
-    const degraded = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], services: { permissionPresets: () => ({ current: (s) => (s.id === 'root' ? 'auto-approve' : undefined), resolve: () => ({ sandbox: 'workspace-write', approval: 'ask' }) }) } });
-    await degraded.gate.onAgentCreated({ agent: { session: degraded.live[1] } });
-    assert.deepEqual(degraded.approval.policies, [['sub', 'ask']]);
-    assert.ok(degraded.env.infos.some((line) => /subagent-coverage-degraded/u.test(line)));
-    assert.equal(degraded.gate.registeredRootPreset.get('sub'), 'auto-approve');
-    // set 抛错：记录失败，不向宿主抛出。
-    const failing = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], services: { permissionPresets: () => ({ current: () => 'auto-approve', resolve: () => ({ sandbox: 'workspace-write', approval: 'ask' }), set() { throw new Error('not allowed'); } }) } });
-    await failing.gate.onAgentCreated({ agent: { session: failing.live[1] } });
-    assert.equal(failing.gate.stats.coverageAttempts, 1);
-    assert.equal(failing.gate.stats.coverageFailures, 1);
-    // 两个写入口都没有：记录不可用。
-    const missing = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], services: { permissionPresets: () => ({ current: () => 'auto-approve', resolve: () => ({ sandbox: 'workspace-write', approval: 'ask' }) }), approval: () => undefined } });
-    await missing.gate.onAgentCreated({ agent: { session: missing.live[1] } });
-    assert.equal(missing.gate.stats.coverageFailures, 1);
-    assert.ok(missing.env.infos.some((line) => /permissionPresets\.set and approval\.setPolicy missing/u.test(line)));
-    // 无身份登记端口：降级记录。
-    const noPort = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'] });
-    await noPort.gate.onAgentCreated({ agent: { session: noPort.live[1] } });
-    assert.ok(noPort.env.infos.some((line) => /h4-identity-registration-unavailable/u.test(line)));
-    await gate.onAgentCreated(undefined);
-    await gate.onAgentCreated({});
+test('subagent/start：同步写与子会话沙箱等值的 ask 预设，不改沙箱；官方 auto、danger-full-access、无 set、mode off 不写', () => {
+  const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }]]);
+  const h = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'] });
+  const root = { id: 'root', session: h.live[0] };
+  h.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' }, root);
+  assert.deepEqual(h.presetWrites, [['sub', 'auto-approve']], '同步写入等值 ask 预设');
+  // 真实宿主不给根 Agent：只凭 parentSessionId 的 header 链也要在同一次同步调用里写入。
+  const chained = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'] });
+  chained.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
+  assert.deepEqual(chained.presetWrites, [['sub', 'auto-approve']], 'header 链上溯根并同步写入');
+  assert.equal(chained.gate.registeredRootOf.get('sub'), 'auto-approve');
+  assert.deepEqual(h.approval.policies, [], '不退化 setPolicy');
+  assert.equal(h.gate.registeredRootPreset.get('sub'), 'auto-approve');
+  // 官方 auto 根：不覆盖。
+  const auto = harness({ headers, presets: new Map([['root', 'auto']]), sessions: ['root', 'sub'] });
+  auto.gate.onSubagentStart({ id: 'sub' }, { id: 'root', session: auto.live[0] });
+  assert.deepEqual(auto.presetWrites, []);
+  assert.ok(auto.env.infos.some((line) => /official-auto/u.test(line)));
+  // danger-full-access 子会话：不覆盖、不收窄。
+  const danger = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], effectiveSandbox: 'danger-full-access' });
+  danger.gate.onSubagentStart({ id: 'sub' }, { id: 'root', session: danger.live[0] });
+  assert.deepEqual(danger.presetWrites, []);
+  assert.ok(danger.env.infos.some((line) => /coverage-not-needed/u.test(line)));
+  // 没有 set：不写、不退化 setPolicy。
+  const noSet = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], services: { permissionPresets: () => ({ current: (s) => (s.id === 'root' ? 'auto-approve' : undefined), resolve: () => ({ sandbox: 'workspace-write', approval: 'ask' }), catalog: () => ['auto-approve'] }) } });
+  noSet.gate.onSubagentStart({ id: 'sub' }, { id: 'root', session: noSet.live[0] });
+  assert.deepEqual(noSet.presetWrites, []);
+  assert.deepEqual(noSet.approval.policies, []);
+  // mode=off：不写。
+  const off = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], config: Config({ mode: 'off' }) });
+  off.gate.onSubagentStart({ id: 'sub' }, { id: 'root', session: off.live[0] });
+  assert.deepEqual(off.presetWrites, []);
+  // custom 根：不覆盖。
+  const custom = harness({ headers, presets: new Map([['root', 'custom']]), sessions: ['root', 'sub'] });
+  custom.gate.onSubagentStart({ id: 'sub' }, { id: 'root', session: custom.live[0] });
+  assert.deepEqual(custom.presetWrites, []);
+  h.gate.onSubagentStart(undefined);
+  h.gate.onSubagentStart({});
+  // 首次装配前的兜底：同步写同一候选；已登记模型可见状态后不重复写。
+  const assembly = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'] });
+  assert.equal(assembly.gate.coverAtAssembly(assembly.live[1]), true);
+  assert.deepEqual(assembly.presetWrites, [['sub', 'auto-approve']]);
+  assert.equal(assembly.gate.promptStateOf('sub')?.status, 'covered');
+  assert.equal(assembly.gate.coverAtAssembly(assembly.live[1]), false);
+  assert.deepEqual(assembly.presetWrites, [['sub', 'auto-approve']]);
+  assert.equal(assembly.gate.coverAtAssembly(assembly.live[0]), false, '根会话不覆盖');
+  // rc.2 投影 view 只有 currentValue：子会话当前预设 custom 时，用 permissionState 读回沙箱/审批再判候选。
+  let statefulWrites = [];
+  const stateful = harness({
+    headers,
+    presets: new Map([['root', 'auto-approve']]),
+    sessions: ['root', 'sub'],
+    services: {
+      permissionPresets: () => ({
+        current: (session) => (session.id === 'root' ? 'auto-approve' : 'custom'),
+        resolve: (name) => (name === 'auto-approve' ? { sandbox: 'workspace-write', approval: 'ask' } : undefined),
+        permissionState: (session) => ({ sandbox: 'workspace-write', approval: session.id === 'sub' ? 'never' : 'ask' }),
+        set: (session, name) => statefulWrites.push([session.id, name]),
+        names: ['auto-approve'],
+      }),
+    },
   });
-});
-
-test('ISS-590 agent/created：权限投影不可用时不得用全局 shell/approval 伪造有效权限，也不写身份', async () => {
-  await withoutUncaught(async () => {
-    const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }]]);
-    const noProjection = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], effectiveSandbox: 'workspace-write', services: { sessionProjections: () => undefined } });
-    await noProjection.gate.onAgentCreated({ agent: { session: noProjection.live[1] } });
-    assert.deepEqual(noProjection.presetWrites, [], '投影缺失时不写预设身份');
-    assert.equal(noProjection.gate.stats.coverageAttempts, 1);
-    assert.equal(noProjection.gate.stats.coverageFailures, 1);
-    assert.ok(noProjection.env.infos.some((line) => /no ask preset for sandbox undefined/u.test(line)));
-    // stateOf 抛错同样不可读；不得退回 shell/approval。
-    const throws = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], effectiveSandbox: 'workspace-write', services: { sessionProjections: () => ({ stateOf: () => { throw new Error('projection unavailable'); } }) } });
-    await throws.gate.onAgentCreated({ agent: { session: throws.live[1] } });
-    assert.deepEqual(throws.presetWrites, []);
-    assert.equal(throws.gate.stats.coverageFailures, 1);
-    // 字段显式 null 才回落宿主 shell/approval；undefined/空对象不可读，不得伪造。
-    const nulls = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], effectiveSandbox: 'workspace-write', services: { sessionProjections: () => ({ stateOf: () => ({ sandbox: null, approval: null }) }) } });
-    await nulls.gate.onAgentCreated({ agent: { session: nulls.live[1] } });
-    assert.deepEqual(nulls.presetWrites, [['sub', 'auto-approve']], 'null 字段按宿主回落');
-    const undefinedFields = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], effectiveSandbox: 'workspace-write', services: { sessionProjections: () => ({ stateOf: () => ({ sandbox: undefined, approval: undefined }) }) } });
-    await undefinedFields.gate.onAgentCreated({ agent: { session: undefinedFields.live[1] } });
-    assert.deepEqual(undefinedFields.presetWrites, [], 'undefined 字段不可读');
-    const empty = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], effectiveSandbox: 'workspace-write', services: { sessionProjections: () => ({ stateOf: () => ({}) }) } });
-    await empty.gate.onAgentCreated({ agent: { session: empty.live[1] } });
-    assert.deepEqual(empty.presetWrites, [], '空对象字段不可读');
-  });
-});
-
-test('agent/created：接管门未放行（迁移待确认）时不做委派覆盖、不登记子会话身份，审计带原因；放行后新子代理恢复覆盖', async () => {
-  await withoutUncaught(async () => {
-    const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }], ['fork', { id: 'fork', parentSession: 'root', isSeeded: true }]]);
-    const identities = [];
-    const roots = [];
-    const gateStates = [{ ok: false, why: 'migration-pending' }];
-    const { gate, approval, live, presetWrites, auditEntries } = harness({
-      headers,
-      presets: new Map([['root', 'auto-approve'], ['fork', 'auto-approve']]),
-      sessions: ['root', 'sub', 'fork'],
-      registerIdentity: (agent, info) => identities.push([agent.session.id, info.identity]),
-      rememberRoot: (info) => roots.push([info.sessionId, info.identity]),
-      takeoverGate: () => gateStates[0],
-    });
-    // 待确认期间：子代理保持宿主默认审批策略，不写预设、不 setPolicy、不计覆盖尝试，不登记子会话身份。
-    await gate.onAgentCreated({ agent: { session: live[1] } });
-    assert.deepEqual(presetWrites, [], '不写预设');
-    assert.deepEqual(approval.policies, [], '不 setPolicy');
-    assert.deepEqual(identities, [], '不登记子会话身份');
-    assert.equal(gate.stats.coverageAttempts, 0);
-    assert.equal(gate.registeredRootPreset.has('sub'), false);
-    const skip = auditEntries.find((entry) => entry.action === 'skip' && /subagent-coverage-skip: takeover-gate migration-pending/u.test(entry.reason ?? ''));
-    assert.ok(skip, '审计记录跳过与原因');
-    assert.equal(skip.phase, 'screen');
-    assert.equal(skip.sid, 'sub', '审计行带子会话 sid');
-    // 根/分叉的身份登记不受接管门限制（只写插件自身状态文件）。
-    await gate.onAgentCreated({ agent: { session: live[2] } });
-    assert.deepEqual(roots, [['fork', 'auto-approve']], '分叉身份照常登记');
-    assert.equal(gate.registeredRootPreset.get('fork'), 'auto-approve');
-    // 接受迁移后：此前新建的子代理不补写，此后新建的子代理恢复覆盖。
-    gateStates[0] = { ok: true };
-    await gate.onAgentCreated({ agent: { session: live[1] } });
-    assert.deepEqual(presetWrites, [['sub', 'auto-approve']], '放行后覆盖恢复');
-    assert.equal(gate.stats.coverageAttempts, 1);
-    assert.deepEqual(identities.at(-1), ['sub', 'auto-approve']);
-    // 门抛错按不覆盖处理，不向宿主抛出。
-    const throwing = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], takeoverGate: () => { throw new Error('gate exploded'); } });
-    await throwing.gate.onAgentCreated({ agent: { session: throwing.live[1] } });
-    assert.deepEqual(throwing.presetWrites, []);
-    assert.equal(throwing.gate.stats.coverageAttempts, 0);
-    assert.ok(throwing.auditEntries.some((entry) => /subagent-coverage-skip: takeover-gate takeover-gate-error/u.test(entry.reason ?? '')));
-    // 门结果缺 why：审计原因仍可读。
-    const odd = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], takeoverGate: () => ({ ok: false }) });
-    await odd.gate.onAgentCreated({ agent: { session: odd.live[1] } });
-    assert.ok(odd.auditEntries.some((entry) => /subagent-coverage-skip: takeover-gate unknown/u.test(entry.reason ?? '')));
-  });
-});
-
-test('ISS-617 agent/created：mode=off 时不给新子代理写身份或审批策略——permissionPresets.set 与 setPolicy 都不调用、宿主策略保持原值；重新启用后新建子代理恢复覆盖，关闭前的写入不回翻', async () => {
-  await withoutUncaught(async () => {
-    const headers = new Map([
-      ['root', { id: 'root' }],
-      ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }],
-      ['sub2', { id: 'sub2', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }],
-      ['sub3', { id: 'sub3', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }],
-      ['fork', { id: 'fork', parentSession: 'root', isSeeded: true }],
-    ]);
-    const identities = [];
-    const roots = [];
-    const catalog = { 'auto-approve': { sandbox: 'workspace-write', approval: 'ask' }, 'workspace-write': { sandbox: 'workspace-write', approval: 'ask' }, never: { sandbox: 'workspace-write', approval: 'never' } };
-    // 可变配置替身：读取门每次 read() 重新归一，改 mode 即模拟 volatile 热切换（design §6.1）。
-    const config = { mode: 'rules' };
-    const presets = new Map([['root', 'auto-approve'], ['sub', 'never'], ['sub2', 'never'], ['sub3', 'never'], ['fork', 'auto-approve']]);
-    const h = harness({ headers, presets, sessions: ['root', 'sub', 'sub2', 'sub3', 'fork'], config, catalog, review: async () => ({ kind: 'model-allow', modelOutcome: 'allow' }), registerIdentity: (agent, info) => identities.push([agent.session.id, info.identity]), rememberRoot: (info) => roots.push([info.sessionId, info.identity]) });
-    // 对照（启用）：宿主给新子代理的 never 被覆盖为等值 ask 预设并登记身份，原有接管不变。
-    await h.gate.onAgentCreated({ agent: { session: h.live[1] } });
-    assert.deepEqual(h.presetWrites, [['sub', 'auto-approve']], '启用时正常覆盖');
-    assert.deepEqual(identities, [['sub', 'auto-approve']]);
-    // 热切换到关闭：新建子代理两个写入口都不写、不登记身份，宿主原值 never 保持。
-    config.mode = 'off';
-    await h.gate.onAgentCreated({ agent: { session: h.live[2] } });
-    assert.deepEqual(h.presetWrites, [['sub', 'auto-approve']], 'mode=off 不调用 permissionPresets.set');
-    assert.deepEqual(h.approval.policies, [], 'mode=off 不调用 approval.setPolicy');
-    assert.deepEqual(identities, [['sub', 'auto-approve']], 'mode=off 不登记子会话身份');
-    assert.equal(presets.get('sub2'), 'never', '关闭期间新建的子代理保持宿主原有策略');
-    assert.equal(presets.get('sub'), 'auto-approve', '关闭前已写入的策略不回翻');
-    assert.equal(h.gate.registeredRootPreset.has('sub2'), false);
-    assert.equal(h.gate.registeredRootOf.has('sub2'), false);
-    assert.equal(h.gate.stats.coverageAttempts, 1, '不计覆盖尝试');
-    assert.equal(h.gate.stats.coverageFailures, 0, '关闭跳过不是失败');
-    const skip = h.auditEntries.find((entry) => entry.action === 'skip' && /subagent-coverage-skip: mode-off/u.test(entry.reason ?? ''));
-    assert.ok(skip, '审计记录跳过与原因');
-    assert.equal(skip.phase, 'screen');
-    assert.equal(skip.sid, 'sub2', '审计行带子会话 sid');
-    // 分叉只登记插件自身状态文件，不受关闭影响。
-    await h.gate.onAgentCreated({ agent: { session: h.live[4] } });
-    assert.deepEqual(roots, [['fork', 'auto-approve']], '分叉身份照常登记');
-    // 关闭期间的审批请求仍原样 next()：不接管，也不是插件拒绝。
-    h.gate.cache.put('sub2', 'c-off', { name: 'pwsh', arguments: { command: 'ls' } });
-    assert.equal(await h.gate.onApprovalRequest(escalationReq(h.live[2], 'c-off'), async () => 'passthrough'), 'passthrough');
-    assert.equal(String(h.gate.stats.lastDecision), 'passthrough:mode-off');
-    assert.equal(h.gate.stats.taken, 0);
-    assert.deepEqual(h.presetWrites, [['sub', 'auto-approve']], '请求期也不写身份');
-    // 重新启用：关闭期间创建的子代理不补写，此后新建的子代理恢复覆盖并正常接管。
-    config.mode = 'rules';
-    await h.gate.onAgentCreated({ agent: { session: h.live[3] } });
-    assert.deepEqual(h.presetWrites, [['sub', 'auto-approve'], ['sub3', 'auto-approve']], '重新启用后恢复覆盖');
-    assert.equal(presets.get('sub2'), 'never', '关闭期间创建的子代理不补写');
-    assert.deepEqual(identities.at(-1), ['sub3', 'auto-approve']);
-    assert.equal(h.gate.stats.coverageAttempts, 2);
-    h.gate.cache.put('sub3', 'c-on', { name: 'pwsh', arguments: { command: 'ls' } });
-    assert.equal(await h.gate.onApprovalRequest(escalationReq(h.live[3], 'c-on'), async () => 'passthrough'), 'allowed-once', '重新启用后新子代理的审批正常接管');
-    assert.equal(String(h.gate.stats.lastDecision).split(':')[1], 'model-allow');
-  });
-});
-
-test('ISS-617 agent/created：mode=off 且宿主没有 permissionPresets.set 时也不走 setPolicy 退化路径；启用后同一装置才退化为 setPolicy', async () => {
-  await withoutUncaught(async () => {
-    const headers = new Map([['root', { id: 'root' }], ['sub3', { id: 'sub3', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }]]);
-    const noSet = { current: (s) => (s.id === 'root' ? 'auto-approve' : undefined), resolve: () => ({ sandbox: 'workspace-write', approval: 'ask' }), catalog: () => ['auto-approve'] };
-    const config = { mode: 'off' };
-    const h = harness({ headers, sessions: ['root', 'sub3'], config, services: { permissionPresets: () => noSet } });
-    await h.gate.onAgentCreated({ agent: { session: h.live[1] } });
-    assert.deepEqual(h.approval.policies, [], 'mode=off 不调用 setPolicy');
-    assert.equal(h.gate.registeredRootPreset.has('sub3'), false, '不登记子会话身份');
-    assert.equal(h.gate.stats.coverageAttempts, 0, '不计覆盖尝试');
-    assert.equal(h.gate.stats.coverageFailures, 0, '关闭跳过不是失败');
-    const skip = h.auditEntries.find((entry) => entry.action === 'skip' && /subagent-coverage-skip: mode-off/u.test(entry.reason ?? ''));
-    assert.ok(skip, '审计记录跳过与原因');
-    assert.equal(skip.sid, 'sub3');
-    assert.ok(!h.auditEntries.some((entry) => /subagent-coverage-degraded/u.test(entry.reason ?? '')), '没有降级写入记录');
-    // 对照：同一装置启用后，没有 set 才退化为 approval.setPolicy('ask')，原有行为不变。
-    config.mode = 'rules';
-    await h.gate.onAgentCreated({ agent: { session: h.live[1] } });
-    assert.deepEqual(h.approval.policies, [['sub3', 'ask']], '启用时无 set 才退化为 setPolicy');
-    assert.ok(h.auditEntries.some((entry) => /subagent-coverage-degraded/u.test(entry.reason ?? '')));
-  });
-});
-
-// ── 自旧 lib/subagents.js 迁入、仍保护用户结果的反例（ISS-526；需求 H4 失败处理）────────
-
-test('身份登记失败只审计、不影响覆盖与接管：子会话身份未登记成功时，下次审批按候选重试登记（registered-identity-retry）', async () => {
-  await withoutUncaught(async () => {
-    const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }]]);
-    const attempts = [];
-    let failNext = true;
-    // 宿主没有把身份落到可读位置（重载后只有状态文件记得）：set 只记录写入，不改变 current()。
-    const written = [];
-    const readable = new Map([['root', 'auto-approve']]);
-    const permissionPresets = {
-      current: (session) => readable.get(session?.id),
-      resolve: () => ({ sandbox: 'workspace-write', approval: 'ask' }),
-      set: (session, name) => { written.push([session.id, name]); },
-      catalog: () => ['auto-approve'],
-    };
-    const h = harness({
-      headers,
-      sessions: ['root', 'sub'],
-      review: async () => ({ kind: 'model-allow', modelOutcome: 'allow' }),
-      registerIdentity: (agent, info) => {
-        attempts.push([agent.session.id, info.identity, info.reason]);
-        if (failNext) {
-          failNext = false;
-          return { ok: false, error: 'EACCES' };
-        }
-        return { ok: true };
-      },
-      services: { permissionPresets: () => permissionPresets },
-    });
-    await h.gate.onAgentCreated({ agent: { session: h.live[1] } });
-    assert.deepEqual(written, [['sub', 'auto-approve']], '覆盖（策略翻写）不受登记失败影响');
-    assert.equal(attempts.length, 1);
-    assert.ok(h.env.infos.some((line) => /h4-identity-registration-failed: EACCES/u.test(line)), '登记失败只审计');
-    assert.equal(h.gate.registeredRootPreset.get('sub'), 'auto-approve', '内存登记照常保留，供下次重试');
-    assert.equal(h.gate.stats.coverageFailures, 0, '登记失败不计为覆盖失败');
-    // 下次审批：自身身份不可读、根命中 → 按根预设覆盖，并按候选重试登记身份。
-    h.gate.cache.put('sub', 'c1', { name: 'pwsh', arguments: { command: 'ls' } });
-    assert.equal(await h.gate.onApprovalRequest(escalationReq(h.live[1], 'c1'), async () => 'rejected'), 'allowed-once', '登记失败不影响接管');
-    assert.deepEqual(written, [['sub', 'auto-approve'], ['sub', 'auto-approve']], '请求时用预设重写同一身份（宿主只写与当前值不同的旋钮）');
-    assert.equal(attempts.length, 2, '请求时重试登记一次');
-    assert.deepEqual(attempts[1].slice(0, 2), ['sub', 'auto-approve'], '按候选身份重试登记');
-  });
+  assert.equal(stateful.gate.coverAtAssembly(stateful.live[1]), true);
+  assert.deepEqual(statefulWrites, [['sub', 'auto-approve']]);
 });
 
 test('入口接线：委派子会话解析根 header 优先 sessions.get，不触发 observeSession 全量读取', async () => {
@@ -1232,22 +1033,24 @@ test('入口接线：委派子会话解析根 header 优先 sessions.get，不�
   assert.equal(deliveredEvents, 0, '不得把 10 万事件交付给 header 解析');
 });
 
-test('入口接线：apply 登记接件监听与六个审批监听器（approval/request 与 pre-execute 前插）并在停用后清空缓存', async () => {
-  const HOST_OK = { ok: true, members: ['0.2.1-rc.5'], packages: [] };
+test('入口接线：apply 登记接件监听与十一个审批监听器（approval/request 与 pre-execute 前插）并在停用后清空缓存', async () => {
+  const HOST_OK = { ok: true, members: ['0.3.0-rc.2'], packages: [] };
   const env = makeCtx({ sessionQuery: { observeSession: async () => ({ header: {}, events: [] }) }, workingDirectory: { get: () => 'W:/', ensure: async () => 'W:/' }, permissionPresets: { current: () => 'auto-approve' } }, { approval: {}, sessions: { list: () => [] }, llm: {} });
   await withoutUncaught(async () => {
     apply(env.ctx, Config({}), { host: HOST_OK, home: 'C:/empty', fs: { existsSync: () => false, readFileSync: () => { throw new Error('x'); }, readdirSync: () => [] } });
     // 登记顺序：prepend 的监听器按后注册在前插队（internal/config 最后注册、排最前），其余按注册顺序。
-    assert.deepEqual(env.listeners.map((entry) => entry.event), ['internal/config', 'tools/pre-execute', 'approval/request', 'session/event', 'tools/result', 'agent/created', 'agent/disposed', 'loader/volatile-update']);
+    assert.deepEqual(env.listeners.map((entry) => entry.event), ['internal/config', 'system-prompt/assemble', 'subagent/start', 'tools/pre-execute', 'approval/request', 'session/event', 'tools/result', 'agent/created', 'agent/disposed', 'session/event', 'loader/volatile-update']);
     const configGuard = env.listeners.find((entry) => entry.event === 'internal/config');
     assert.equal(configGuard.options?.prepend, true, 'internal/config 校验前插');
+    const assemble = env.listeners.find((entry) => entry.event === 'system-prompt/assemble');
+    assert.equal(assemble.options?.prepend, true, '装配前覆盖复核须在宿主上下文提供者之前');
     const pre = env.listeners.find((entry) => entry.event === 'tools/pre-execute');
     const approval = env.listeners.find((entry) => entry.event === 'approval/request');
     assert.equal(pre.options?.prepend, true);
     assert.equal(approval.options?.prepend, true);
     const [result] = await env.emit('tools/pre-execute', { name: 'pwsh', arguments: { command: 'ls' }, callId: 'c1', agent: { session: session('s1') } }, async () => 'allow');
     assert.equal(result, 'allow');
-    assert.equal(env.listeners.length, 8);
+    assert.equal(env.listeners.length, 11);
     await env.unload();
     assert.equal(coreOf(env.ctx).state, 'stopped');
   });
