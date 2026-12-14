@@ -3,7 +3,7 @@
 // 只测纯判定与以替身会话驱动的导航／步骤编排，不启动浏览器、不连实例（示例端口是任意回环端口，不指任何实例）。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { navigateToPage, pageArrival, renderTable, summarize, unverifiedResult } from '../tools/browser-shot.mjs';
+import { arrivalStateOf, navigateToPage, pageArrival, renderTable, summarize, unverifiedResult } from '../tools/browser-shot.mjs';
 
 const TARGET = 'http://127.0.0.1:39400/';
 const arrived = { href: TARGET, origin: 'http://127.0.0.1:39400', protocol: 'http:', readyState: 'complete', title: 'DSH' };
@@ -18,6 +18,34 @@ test('pageArrival：导航报错、连接错误页、origin 不符都判未到�
   assert.equal(pageArrival(undefined, { ...arrived, readyState: 'interactive' }, TARGET).ok, true, 'interactive 也算到达（应用已可交互）');
   assert.deepEqual(pageArrival(undefined, undefined, TARGET), { ok: false, pending: true, reason: '页面状态未知' });
   assert.equal(pageArrival({}, arrived, 'not a url').ok, false, '目标地址无法解析时不能判通过');
+});
+
+test('arrivalStateOf：预览版“探索未至之境”欢迎层（#root inert + 继续）也算开始使用提示（DEV-4）', () => {
+  const rootInert = { childElementCount: 1, getAttribute: (name) => (name === 'inert' ? '' : null), style: { opacity: '' } };
+  const rootReady = { childElementCount: 1, getAttribute: () => null, style: { opacity: '' } };
+  const documentOf = (root, buttons = []) => ({
+    location: { href: TARGET, origin: 'http://127.0.0.1:39400', protocol: 'http:' },
+    readyState: 'complete',
+    title: 'DSH',
+    getElementById: () => root,
+    querySelector: () => null,
+    querySelectorAll: (selector) => (selector === 'button' ? buttons : []),
+  });
+  const welcome = arrivalStateOf(documentOf(rootInert, [{ textContent: '继续' }]));
+  assert.equal(welcome.loginPrompt, true, '欢迎层不能被当成应用已到达');
+  assert.equal(welcome.welcomeNotice, true);
+  assert.equal(welcome.appReady, false, '#root 为 inert 时应用不可用');
+  const ready = arrivalStateOf(documentOf(rootReady, [{ textContent: '继续' }]));
+  assert.equal(ready.loginPrompt, false, '没有 inert 覆盖层时普通“继续”按钮不误判');
+  assert.equal(ready.welcomeNotice, false);
+  assert.equal(ready.appReady, true);
+});
+
+test('pageArrival：同 origin 的登录／开始使用提示与应用界面未出现都不是到达（DEV-4）', () => {
+  assert.deepEqual(pageArrival(undefined, { ...arrived, loginPrompt: true }, TARGET), { ok: false, reason: '页面停在登录／开始使用提示，未进入应用；请先完成登录或跳过提示，再重试' });
+  assert.deepEqual(pageArrival(undefined, { ...arrived, loginPrompt: false, appReady: false }, TARGET), { ok: false, pending: true, reason: '应用界面尚未出现' });
+  assert.equal(pageArrival(undefined, { ...arrived, loginPrompt: false, appReady: true }, TARGET).ok, true, '应用可见且无登录提示才算到达');
+  assert.equal(pageArrival(undefined, { ...arrived, loginPrompt: true, appReady: true }, TARGET).ok, false, '登录提示优先于应用可见判断');
 });
 
 /** 会话替身：记录调用；`send('Page.navigate')` 按脚本返回，`evaluate` 按序给出页面状态。 */
@@ -75,6 +103,19 @@ test('navigateToPage：Page.navigate 报 errorText 或抛错时不再求值页�
   assert.deepEqual(slowArrival.navigations.map((entry) => entry.url), ['http://127.0.0.1:39400/?token=tok123', TARGET], '先带 token 访问再回根路径');
   assert.equal(slow.calls.filter((call) => call.method === 'evaluate').length, 3, '每 500 ms 看一次页面状态');
 
+  // 登录／开始使用提示：文档已就绪也不是目标页，立即判未验证并带回原因（DEV-4）。
+  const prompt = fakeSession({ states: [{ ...arrived, loginPrompt: true, appReady: false }] });
+  const promptArrival = await navigateToPage(prompt, { url: 'http://127.0.0.1:39400', pause: noWait });
+  assert.equal(promptArrival.ok, false);
+  assert.match(promptArrival.reason, /^页面停在登录／开始使用提示/u);
+  assert.equal(prompt.calls.filter((call) => call.method === 'evaluate').length, 1, '看到登录提示后不再等待');
+
+  // 应用界面稍后才挂载：继续等到出现，不把尚未挂载当成登录失败。
+  const mounting = fakeSession({ states: [{ ...arrived, appReady: false }, { ...arrived, appReady: false }, { ...arrived, appReady: true }] });
+  const mountingArrival = await navigateToPage(mounting, { url: 'http://127.0.0.1:39400', pause: noWait });
+  assert.equal(mountingArrival.ok, true);
+  assert.equal(mounting.calls.filter((call) => call.method === 'evaluate').length, 3);
+
   // 页面一直停在加载中：预算用尽后判未到达，不无限等。
   let now = 0;
   const realNow = Date.now;
@@ -84,6 +125,11 @@ test('navigateToPage：Page.navigate 报 errorText 或抛错时不再求值页�
     const stuckArrival = await navigateToPage(stuck, { url: 'http://127.0.0.1:39400', loadMs: 1000, pause: async () => { now += 600; } });
     assert.equal(stuckArrival.ok, false);
     assert.match(stuckArrival.reason, /^页面在 1000 ms 内未就绪（readyState=loading）$/u);
+    // 同 origin 的空白页：应用界面始终不出现，预算用尽后也要在原因里说清，不能只报“未就绪”。
+    const noApp = fakeSession({ states: [{ ...arrived, appReady: false }] });
+    const noAppArrival = await navigateToPage(noApp, { url: 'http://127.0.0.1:39400', loadMs: 1000, pause: async () => { now += 600; } });
+    assert.equal(noAppArrival.ok, false);
+    assert.match(noAppArrival.reason, /页面在 1000 ms 内未就绪（readyState=complete，应用界面未出现）$/u);
   } finally {
     Date.now = realNow;
   }

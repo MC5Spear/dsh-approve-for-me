@@ -25,6 +25,7 @@ import {
   auditExempt,
   checkStructure,
   enumerateTracked,
+  publicIssueIdsOf,
   runCheck,
   scanText,
 } from '../tools/check-public-surface.mjs';
@@ -60,13 +61,22 @@ const VIOLATIONS = new Map([
   ['evidence', j('证据 ', 'docs', '/evidence/r55-x.txt')],
   ['scratch', j('工作区 ', '.', 'tmp/oss-scan.mjs')],
   ['deploy-log', j('部署记录 ', 'deploy', '-', '381', '14-r27.md')],
+  ['alpha8-design-doc', j('依据 ', 'design', '-alpha8-guard', ' §3 与 ', 'design', '-alpha9-guard')],
+  ['issue-id-code', j('见 ', 'ISS', '-999999')],
+  // 短码只在注释里报（代码里同形的是错误码、编码字与分组名，见下方反例），所以样本写成注释。
+  ['case-id-code', j('// 绕过核对（', 'G', '1-C', '1）；对照 ', 'G', '2-新-', '3')],
+  ['case-id-annotation', j('// 审查编号 ', 'B', '-1、', 'R', '-7、', 'N', '4、', 'T', '9、', 'C', '123、', 'E', '10；', '盲', '审⑧修复')],
+  ['round-id-code', j('依据 §4.2 ', 'r', '11')],
+  ['round-id-annotation', j('// ', 'r', '42 修复；§4.2，', 'r', '9 修复')],
+  ['jargon-error-code', j('通用', '兜', '底', '句；', '收', '口')],
 ]);
 
 test('变异：每条判据都能抓到自己的已知违规样本', () => {
   for (const rule of [...FINGERPRINTS, ...INTERNAL_REFS]) {
     const sample = VIOLATIONS.get(rule.id);
     assert.notEqual(sample, undefined, `判据 ${rule.id} 没有配变异样本——新判据必须带样本，否则它能否报警无人知晓`);
-    const hits = scanText(sample, { file: 'sample.md' });
+    // 新增判据按源码文件类型生效；指纹与文档类判据不受影响。
+    const hits = scanText(sample, { file: 'lib/sample.js' });
     const matched = hits.filter((h) => h.rule === rule.id);
     assert.ok(matched.length > 0, `判据 ${rule.id} 没抓到样本「${sample}」——检查器对该类违规失效`);
   }
@@ -301,7 +311,7 @@ test('反例：锁文件 integrity 哈希值里的判据形态不报（生成数
 });
 
 test('变异：超过单文件上限的文本不被静默跳过——skipped-oversize 计入结果且退出码非零', async () => {
-  // 盲审反例：把本机开发根标记放在略超 4 MiB 的公开候选文本后，旧实现只静默跳过该文件，
+  // 反例：把本机开发根标记放在略超 4 MiB 的公开候选文本后，旧实现只静默跳过该文件，
   // 违规零命中且读数只显示扫描数——检查器覆盖缺口不可见。超限文件必须显式登记原因与字节数，
   // 其余文件照常扫描，覆盖缺口不得以退出码 0 静默。
   const { MAX_SCAN_BYTES, exitCodeOf } = await import('../tools/check-public-surface.mjs');
@@ -349,6 +359,92 @@ test('变异：同一文件里 integrity 行之外的 R 锚照报（归一化不
     const hits = runCheck(root).violations.filter((v) => v.rule === 'retired-req-id');
     assert.equal(hits.length, 1, `integrity 归一化后人写的 R 锚也不报了：${JSON.stringify(hits)}`);
     assert.equal(hits[0].line, 2, '行号应指向 integrity 行之外的那一行');
+  } finally {
+    rmTree(root);
+  }
+});
+
+test('反例：合法的错误码、编码字与分组名不误报——短码只在注释里报', () => {
+  // 这些字母数字组合在代码里各有本义：错误码、容量编码、分组名、rpcId。按短码全量匹配的
+  // 写法会把它们一并报红，后来者只能放宽判据，真泄漏随之漏过。
+  const code = [
+    'const code = "E10";',
+    'const limit = "C100";',
+    'const group = "G1-0";',
+    'const rpcId = `r${seq}`;',
+    'const value = a / b / c; // 连续的除号不是注释起点，这一句是',
+  ].join('\n');
+  assert.deepEqual(scanText(code, { file: 'lib/legal.js' }), [], '合法代码被短码判据误报');
+  // 同一行的注释里出现才算内部编号：列号指向注释里的那个编号。
+  const text = ['const a = 1;', j('const b = "E10"; // 边界 ', 'C', '123'), 'const c = "C100";'].join('\n');
+  const hits = scanText(text, { file: 'lib/legal.js' });
+  assert.equal(hits.length, 1, `只应报出注释里的一处，实际 ${JSON.stringify(hits)}`);
+  assert.equal(hits[0].rule, 'case-id-annotation');
+  assert.equal(hits[0].line, 2);
+  assert.equal(hits[0].match, j('C', '123'));
+  assert.equal(text.split('\n')[1].slice(hits[0].column - 1), j('C', '123'), '列号没有指向注释里的编号');
+});
+
+test('随包的提示稿与说明稿同样受源码判据约束：.md 不是代码，但随包发布', () => {
+  const text = [
+    j('参考 ', 'design', '-alpha8-guard'),
+    j('问题 ', 'ISS', '-999999'),
+    j('找不到时用', '兜', '底', '句'),
+  ].join('\n');
+  for (const file of ['policy/zh.md', 'assets/skills/demo/SKILL.md']) {
+    const rules = scanText(text, { file }).map((h) => h.rule);
+    for (const rule of ['alpha8-design-doc', 'issue-id-code', 'jargon-error-code']) {
+      assert.ok(rules.includes(rule), `${file} 漏报判据 ${rule}：${JSON.stringify(rules)}`);
+    }
+  }
+  // 仓库文档不是随包文件：问题编号是公开清单的正常引用，这几条判据不施加在文档上。
+  assert.deepEqual(scanText(text, { file: 'docs/notes.md' }), [], '仓库文档被源码判据误报');
+});
+
+test('按判据豁免：词表样本文件只跳过黑话判据，本机指纹与其余引用照常检查', () => {
+  // 整文件豁免会把样本文件的本机指纹也一并放过；样本文件只因为一条判据必须承载禁用形态，
+  // 没有理由连指纹都不查。
+  const root = mkdtempSync(join(tmpdir(), 'dsafm-surface-scoped-'));
+  try {
+    writeFileSync(join(root, '.gitignore'), `${LOCAL_LINE}\n`, 'utf8');
+    mkdirSync(join(root, 'test'), { recursive: true });
+    writeFileSync(
+      join(root, 'test', 'text-hygiene.test.mjs'),
+      [
+        j('const marker = ', 'D:', BS, 'P', BS, 'x', ';'),
+        j('// 通用', '兜', '底', '句'),
+        j('// 见 ', 'facts', '.md'),
+      ].join('\n'),
+      'utf8',
+    );
+    const rules = runCheck(root).violations.map((v) => v.rule);
+    assert.ok(rules.includes('dev-root'), `豁免文件里的本机指纹没被报出来：${JSON.stringify(rules)}`);
+    assert.ok(rules.includes('ledger-md'), `豁免文件里的内部引用没被报出来：${JSON.stringify(rules)}`);
+    assert.equal(rules.includes('jargon-error-code'), false, '词表样本里的黑话被误报');
+  } finally {
+    rmTree(root);
+  }
+});
+
+test('可引用的公开问题编号按待检根的文档现算，不沿用本仓清单', () => {
+  // 编号白名单若在模块加载时固定，检查别的目录时会拿本仓文档去豁免那边的悬空引用。
+  const root = mkdtempSync(join(tmpdir(), 'dsafm-surface-issues-'));
+  try {
+    writeFileSync(join(root, '.gitignore'), `${LOCAL_LINE}\n`, 'utf8');
+    mkdirSync(join(root, 'docs'), { recursive: true });
+    mkdirSync(join(root, 'lib'), { recursive: true });
+    writeFileSync(join(root, 'docs', 'issues.md'), `| ${j('ISS', '-424242')} | 示例条目 |\n`, 'utf8');
+    writeFileSync(
+      join(root, 'lib', 'x.js'),
+      [j('// 见 ', 'ISS', '-424242'), j('// 见 ', 'ISS', '-999998'), j('// 见 ', 'ISS', '-655')].join('\n'),
+      'utf8',
+    );
+    const hits = runCheck(root).violations.filter((v) => v.rule === 'issue-id-code').map((v) => v.line);
+    assert.deepEqual(hits, [2, 3], `只放行待检根文档里列出的编号，实际报在行 ${JSON.stringify(hits)}`);
+    // 带字母的变体不在公开清单的编号形态内，文档里列没列过都算未公开引用。
+    assert.ok(scanText(j('// 见 ', 'ISS', '-D9'), { file: 'lib/x.js' }).some((h) => h.rule === 'issue-id-code'), '带字母的内部编号变体漏报');
+    assert.equal(publicIssueIdsOf(root).has(j('ISS', '-424242')), true);
+    assert.equal(publicIssueIdsOf(root).has(j('ISS', '-999998')), false);
   } finally {
     rmTree(root);
   }

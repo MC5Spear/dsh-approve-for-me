@@ -106,6 +106,41 @@ test('file_info：类型、大小、符号链接标记；不存在与读取失�
   assert.equal(missing.code, 'FS_NOT_FOUND');
 });
 
+test('ISS-644：resolve 返回后已取消/到点，不再发起后续 stat；POSIX 链接报告同样在 resolve 后停下', async () => {
+  const makeTools = (files, controller, options = {}) => {
+    const fs = memFs(files, options);
+    const originalResolve = fs.resolve.bind(fs);
+    const originalStat = fs.stat.bind(fs);
+    let statCalls = 0;
+    const resolveArgs = [];
+    fs.resolve = async (...args) => {
+      resolveArgs.push(String(args[0]));
+      const target = await originalResolve(...args);
+      controller.abort();
+      return target;
+    };
+    fs.stat = async (...args) => {
+      statCalls += 1;
+      return originalStat(...args);
+    };
+    return { tools: createFsToolsOnLinux({ fs, cwd: { known: true, path: '/w' }, signal: controller.signal }), statCalls: () => statCalls, resolveArgs };
+  };
+
+  const readController = new AbortController();
+  const read = makeTools({ '/w/a.txt': 'a' }, readController);
+  const readResult = await read.tools.execute('read_file', { path: 'a.txt' });
+  assert.equal(readResult.code, 'CANCELLED', `resolve 后取消，读取调用不再继续（实际 ${JSON.stringify(readResult)}）`);
+  assert.equal(read.statCalls(), 0, '取消后不再调用宿主 stat');
+
+  const infoController = new AbortController();
+  // 必须把 /w/link 声明成目录链接，file_info 才会进入 POSIX 链接目标分支；否则走普通 resolvePath，测不到目标分支。
+  const info = makeTools({ '/w/d': { dir: true }, '/w/link': { dir: true } }, infoController, { symlinkDirs: { '/w/link': '/w/d' } });
+  const infoResult = await info.tools.execute('file_info', { path: 'link' });
+  assert.equal(infoResult.code, 'CANCELLED', 'POSIX 链接目标解析后取消，不再继续 stat');
+  assert.deepEqual(info.resolveArgs, ['link'], '确实进入 file_info 的 POSIX 链接目标分支（用原始路径解析）');
+  assert.equal(info.statCalls(), 0, '取消后不再跟随链接目标');
+});
+
 test('list_dir：稳定名称顺序、默认 200 项上限并标 truncated；不是目录返回状态', async () => {
   const files = { '/w/dir': { dir: true } };
   for (let index = 0; index < 205; index += 1) files[`/w/dir/f${String(index).padStart(3, '0')}`] = 'x';
@@ -322,6 +357,64 @@ test('ISS-610：600 文件对照——目标在第 550 个，前 500 个无命�
   assert.equal(complete.status, 'empty');
   assert.equal(complete.truncated, false);
   assert.equal(complete.nextAfterPath, undefined);
+});
+
+test('ISS-564／ISS-610：续查游标在较深文件时，游标前已排队的子目录仍会入队，续页不漏查', async () => {
+  // 复现：根下 a（较浅）与 b（较深）两棵子树；y 在深度 2 先命中，x 在深度 3。
+  // 首批在 y 停下后，续查若把游标前的 a/b 目录直接跳过，就会永远拿不到 a/sub/x.txt。
+  const searchFs = memFs({
+    '/w/a/sub/x.txt': 'needle in a\n',
+    '/w/b/y.txt': 'needle in b\n',
+  });
+  const search = createFsToolsOnLinux({ fs: searchFs, cwd: { known: true, path: '/w' } });
+  const first = await search.execute('search_files', { path: '.', query: 'needle', maxResults: 1 });
+  assert.equal(first.status, 'ok');
+  assert.deepEqual(first.hits.map((hit) => hit.path), ['/w/b/y.txt']);
+  assert.equal(first.nextAfterPath, '/w/b/y.txt');
+  assert.equal(first.nextAfterLine, 2);
+  const second = await search.execute('search_files', {
+    path: '.',
+    query: 'needle',
+    afterPath: first.nextAfterPath,
+    afterLine: first.nextAfterLine,
+  });
+  assert.equal(second.status, 'ok', '续查位置在较深的 y，遍历应继续到 a/sub/x');
+  assert.deepEqual(second.hits.map((hit) => hit.path), ['/w/a/sub/x.txt']);
+  assert.equal(second.truncated, false);
+
+  // find_files 同样：首批在根文件 m 停下，游标前的 a/b 子目录不得被丢弃。
+  const findFs = memFs({
+    '/w/a/sub/x.txt': 'x',
+    '/w/m.txt': 'x',
+    '/w/b/y.txt': 'x',
+  });
+  const find = createFsToolsOnLinux({ fs: findFs, cwd: { known: true, path: '/w' } });
+  const findFirst = await find.execute('find_files', { path: '.', pattern: '**/*.txt', maxResults: 1 });
+  assert.equal(findFirst.status, 'ok');
+  assert.deepEqual(findFirst.results.map((item) => item.path), ['/w/m.txt']);
+  assert.equal(findFirst.nextAfterPath, '/w/m.txt');
+  const findSecond = await find.execute('find_files', {
+    path: '.',
+    pattern: '**/*.txt',
+    afterPath: findFirst.nextAfterPath,
+  });
+  assert.equal(findSecond.status, 'ok', JSON.stringify(findSecond));
+  assert.deepEqual(findSecond.results.map((item) => item.path).sort(), ['/w/a/sub/x.txt', '/w/b/y.txt']);
+});
+
+test('ISS-564／ISS-610：续查在到达游标前被取消时交回取消状态，不误报续查位置丢失', async () => {
+  const files = { '/w/dir/a.txt': 'x', '/w/dir/b.txt': 'x' };
+  const controller = new AbortController();
+  const fs = memFs(files);
+  const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: '/w' }, signal: controller.signal });
+  controller.abort();
+  const cancelled = await tools.execute('search_files', { path: 'dir', query: 'x', afterPath: '/w/dir/b.txt', afterLine: 1 });
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal(cancelled.code, 'CANCELLED');
+  assert.notEqual(cancelled.code, 'CONTINUE_POSITION_LOST');
+  const findCancelled = await tools.execute('find_files', { path: 'dir', pattern: '*.txt', afterPath: '/w/dir/b.txt' });
+  assert.equal(findCancelled.status, 'cancelled');
+  assert.notEqual(findCancelled.code, 'CONTINUE_POSITION_LOST');
 });
 
 test('ISS-610：同词搜索首批末尾——命中上限停下给出文件与行，续查命中同一文件后面的匹配；长行中段的关键文字留在摘录内', async () => {

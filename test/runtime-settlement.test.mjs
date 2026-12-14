@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { reviewConclusionDetail } from '../lib/core/decision-texts.js';
 import { createReviewer, investigationEntryOf, STREAM_EXIT_WAIT_MS } from '../lib/core/reviewer.js';
 import { createReviewTools } from '../lib/core/review-tools.js';
+import { createModelLimiter } from '../lib/core/review-model.js';
 import { UNCONFIRMED_RESIDUAL_MAX, defaultStopBudgets } from '../lib/core/local-exec.js';
 import { createTraceStore } from '../lib/runtime/trace-store.js';
 import { REVIEW_STREAM_PENDING_HOLD_MS } from '../lib/runtime/runtime.js';
@@ -165,9 +166,11 @@ test('模型拒绝（fallback=reject）：直接 rejected，通知含安全约�
   assert.equal(outcome, 'rejected');
   await runtime.idle();
   assert.equal(sent.length, 1);
-  // 需求 §6.4.6「模型判危险」行：The review model denied {action}. Risk: {risk}.
-  assert.match(sent[0].text, /The review model denied pwsh \(requested workspace-write\)\. Risk: High\./u);
-  assert.equal(sent[0].text.includes('越权写入'), false, '理由不进入风险槽');
+  // 需求 §6.4.6「模型判危险」行：denied {action} → 理由 → Risk: {risk}（ISS-656：等级不挤掉理由）。
+  assert.match(sent[0].text, /The review model denied pwsh \(requested workspace-write\)\./u);
+  assert.match(sent[0].text, /Risk: High\./u);
+  assert.match(sent[0].text, /Reviewer’s reason: 越权写入/u, '理由随拒绝一起传达');
+  assert.doesNotMatch(sent[0].text, /Risk: 越权写入/u, '理由不进入风险槽');
   assert.match(sent[0].text, /must not attempt to achieve the same outcome/u, '安全拒绝附英文约束原文');
   const listed = await runtime.traceRecords('s1');
   assert.equal(listed.records[0].finalOutcome, 'rejected');
@@ -196,6 +199,38 @@ test('审查中抢答：人工作答优先，自动审查中止，迟到模型�
   assert.equal(row.risk, null, '未取得模型风险时不倒推等级');
 });
 
+test('转交消息在人工结算后才到达，两语均以本次最终结果为准', async (t) => {
+  for (const language of ['zh', 'en']) {
+    for (const outcome of ['allowed-once', 'rejected']) {
+      const delivered = [];
+      const delivery = Promise.withResolvers();
+      let started = 0;
+      let reviews = 0;
+      const { runtime, request } = setup(t, {
+        config: { fallback: 'ask', language: { agent: language } },
+        review: async () => { reviews += 1; return { kind: 'failure', failureCategory: 'review-failed' }; },
+        deliver: async (_agent, text) => { started += 1; await delivery.promise; delivered.push(text); },
+      });
+      const result = request('s1', `late-${language}-${outcome}`);
+      try {
+        await waitFor(() => started === 1, '已转交，消息尚未到达');
+        const card = runtime.pendingState('s1').entries[0];
+        assert.equal(runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome }).status, 'answered');
+        assert.equal(await result, outcome);
+        assert.equal(delivered.length, 0);
+      } finally {
+        delivery.resolve();
+      }
+      await runtime.idle();
+      assert.equal(reviews, 1);
+      assert.equal(delivered.length, 1);
+      assert.ok(delivered[0].includes(language === 'zh' ? '已转交人工决定。如已收到这次申请的最终结果，请以该结果为准。' : 'was referred for a manual decision. If you have already received the final outcome for this request, use that outcome.'));
+      assert.doesNotMatch(delivered[0], /仍可|正在等待|still decide|is waiting/u);
+      assert.equal(runtime.pendingState('s1').entries.length, 0);
+    }
+  }
+});
+
 test('fallback=ask：模型故障转人工，人工作答生效；人工待决通知不写成最终拒绝', async (t) => {
   const { runtime, sent, request } = setup(t, {
     config: { fallback: 'ask' },
@@ -207,9 +242,8 @@ test('fallback=ask：模型故障转人工，人工作答生效；人工待决�
   assert.equal(card.cause, 'error');
   await runtime.idle();
   assert.equal(sent.length, 1, '卡片出现后发送人工待决通知');
-  // 需求 §6.4.6「状态」「处置」行：{action} is waiting for a manual decision./You can still decide on this approval card.
-  assert.match(sent[0].text, /is waiting for a manual decision\./u);
-  assert.match(sent[0].text, /You can still decide on this approval card\./u, '人工待决附卡片仍可决定句');
+  assert.ok(sent[0].text.includes('was referred for a manual decision. If you have already received the final outcome for this request, use that outcome.'));
+  assert.doesNotMatch(sent[0].text, /still decide|is waiting/u);
   assert.equal(runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'allowed-once' }).status, 'answered');
   assert.equal(await outcomePromise, 'allowed-once');
   const row = (await runtime.traceRecords('s1')).records[0];
@@ -264,9 +298,8 @@ test('模型拒绝 + fallback=ask：转人工后人工拒绝按 human-deny 结�
   await runtime.idle();
   // 卡片出现时发送一次「人工待决」通知；人工直接作答后不再发送最终判定通知。
   assert.equal(sent.length, 1, '只有人工待决通知');
-  // 需求 §6.4.6「状态」「处置」行：{action} is waiting for a manual decision./You can still decide on this approval card.
-  assert.match(sent[0].text, /is waiting for a manual decision\./u);
-  assert.match(sent[0].text, /You can still decide on this approval card\./u, '人工待决附卡片仍可决定句');
+  assert.ok(sent[0].text.includes('was referred for a manual decision. If you have already received the final outcome for this request, use that outcome.'));
+  assert.doesNotMatch(sent[0].text, /still decide|is waiting/u);
   assert.doesNotMatch(sent[0].text, /must not attempt/u);
   const row = (await runtime.traceRecords('s1')).records[0];
   assert.equal(row.decisionSource, 'human');
@@ -286,7 +319,7 @@ test('委派子代理：即使 fallback=ask 也无人工备用，不显示插件
   assert.equal(runtime.pendingState('s1').entries.length, 0, '子代理不显示插件人工卡片');
   await runtime.idle();
   assert.equal(sent.length, 1, '不通知人工待决，只通知故障');
-  assert.doesNotMatch(sent[0].text, /is waiting for a manual decision/u);
+  assert.doesNotMatch(sent[0].text, /was referred for a manual decision/u);
   const row = (await runtime.traceRecords('s1')).records[0];
   assert.equal(row.decisionSource, 'failure');
   assert.equal(row.finalOutcome, 'rejected');
@@ -383,6 +416,14 @@ test('规则直拒：仍发送结构化拒绝通知并写入 review/settle 记�
   assert.equal(listed.records.length, 1, '规则直拒的 review 与 settle 合并为一条记录');
   assert.equal(listed.records[0].finalOutcome, 'rejected');
   assert.equal(listed.records[0].decisionSource, 'rule');
+  // 需求 §6.4.5 第 622 行：H1—H3 是「专项规则」，不能与权限修改核对的「规则判断」混标。
+  assert.equal(listed.records[0].decisionRuleKind, 'hard');
+  // 需求 §6.4.5 第 617 行：规则句的来源是专项规则，不能记成「模型未提供」；理由仍是该规则句。
+  const detail = await runtime.traceRecord('s1', listed.records[0].approvalId);
+  assert.equal(detail.record.rationaleSource, 'rule');
+  assert.match(detail.record.rationale, /^Hard rule H1 matched: a delete verb with the -Recurse or -r flag \(command key "command"\)\./u);
+  // 需求 §6.4.5 第 624 行：规则拒绝没有调用模型时不把请求的模型写成实际调用者。
+  assert.equal(listed.records[0].actualModel, null);
 });
 
 test('规则直拒：超过获准档位与无法辨认动作分别按需求原句通知，不共用专项规则句', async (t) => {
@@ -393,6 +434,11 @@ test('规则直拒：超过获准档位与无法辨认动作分别按需求原�
   assert.equal(ceilingEnv.sent.length, 1);
   assert.match(ceilingEnv.sent[0].text, /^\[auto-approve\] The requested permission, danger-full-access, exceeds the approval limit, workspace-write\.$/mu);
   assert.doesNotMatch(ceilingEnv.sent[0].text, /Special rule|must not attempt/u);
+  // 超过获准档位的判断来自规则核对，不是 H1—H3 专项规则；理由句来自规则而非模型。
+  const ceilingRow = (await ceilingEnv.runtime.traceRecords('s1')).records[0];
+  const ceilingDetail = await ceilingEnv.runtime.traceRecord('s1', ceilingRow.approvalId);
+  assert.equal(ceilingDetail.record.decisionRuleKind, 'guard', '超过档位不标成专项规则');
+  assert.equal(ceilingDetail.record.rationaleSource, 'rule', '规则句来源是规则，不写成模型未提供');
 
   const unknownEnv = setup(t, { config: { unknownSubject: 'reject' } });
   const unknownOutcome = await unknownEnv.request('s1', 'c-unknown-notice', { extra: { reason: 'escalate sandbox to bogus-mode: 写入构建产物' } });
@@ -401,6 +447,10 @@ test('规则直拒：超过获准档位与无法辨认动作分别按需求原�
   assert.equal(unknownEnv.sent.length, 1);
   assert.match(unknownEnv.sent[0].text, /^\[auto-approve\] This action could not be identified: /u);
   assert.doesNotMatch(unknownEnv.sent[0].text, /Special rule|exceeds the approval limit|must not attempt/u);
+  const unknownRow = (await unknownEnv.runtime.traceRecords('s1')).records[0];
+  const unknownDetail = await unknownEnv.runtime.traceRecord('s1', unknownRow.approvalId);
+  assert.equal(unknownDetail.record.decisionRuleKind, 'guard', '无法辨认动作不标成专项规则');
+  assert.equal(unknownDetail.record.rationaleSource, 'rule', '规则句来源是规则，不写成模型未提供');
 });
 
 test('默认跳过按 sid+reason 聚合为一行，不因 auditEverySkip=false 丢失', async (t) => {
@@ -446,6 +496,61 @@ test('真实 reviewer 超时结论的 finishReason 进入 runtime 记录', async
   const cancelRow = (await second.runtime.traceRecords('s1')).records[0];
   const cancelDetail = await second.runtime.traceRecord('s1', cancelRow.approvalId);
   assert.equal(cancelDetail.record.finishReason, 'cancelled', 'runtime→store 保留取消停止原因');
+});
+
+test('0 次调用的装配超时记录不把计划路由写成实际调用的模型', async (t) => {
+  // 真实 reviewer 在装配阶段因等模型执行位到点（尚未发起任何模型请求）：端口不得写 meta.provider/model，
+  // 运行时的记录也不得把进入时选定的路由列成「实际调用的模型」（需求 §6.4.5 第 624 行）。
+  const llm = {
+    listProviders: () => [{ id: 'p' }],
+    async resolveModelInfo(provider, model) {
+      return { provider, id: model, name: model, context: { contextWindow: 100000 }, defaultMaxTokens: 2048 };
+    },
+    stream: () => { throw new Error('model must not be called'); },
+  };
+  const limiter = createModelLimiter();
+  const actual = createReviewer({
+    llm,
+    services: {},
+    policyStore: { load: () => ({ status: 'applied', language: 'en', text: 'POLICY', digest: 'd' }) },
+    log: { warn: () => {} },
+    modelLimiter: limiter,
+  });
+  const cfg = {
+    language: { agent: 'en' },
+    reviewer: { model: 'p/reviewer', timeoutMs: 30, maxTokens: 0, parentModelRules: [], byParentModel: {} },
+    concurrency: { models: [{ provider: 'p', model: 'reviewer', max: 1 }] },
+  };
+  const hold = await limiter.acquire({ provider: 'p', model: 'reviewer' });
+  let verdict;
+  try {
+    verdict = await actual.review({ approvalId: 'a-zero', callId: 'c-zero', sessionId: 's1', toolName: 'pwsh', startedAt: Date.now(), cwdKnown: false }, { cfg, signal: new AbortController().signal });
+  } finally {
+    hold();
+  }
+  assert.equal(verdict.kind, 'timeout');
+  assert.equal(verdict.attempts.length, 0, '本次没有发起模型请求');
+  assert.equal(verdict.provider, undefined, '0 次调用不写实际 provider');
+  assert.equal(verdict.model, undefined, '0 次调用不写实际 model');
+  const { runtime, request } = setup(t, { review: async () => verdict });
+  assert.equal(await request('s1', 'c-zero-record'), 'rejected');
+  await runtime.idle();
+  const row = (await runtime.traceRecords('s1')).records[0];
+  assert.equal(row.actualModel ?? null, null, '记录不把计划路由列成实际调用者');
+  assert.equal(row.actualProvider ?? null, null);
+  assert.equal(row.modelOutcome ?? null, null, '0 次调用没有模型结论，不写 timeout');
+  const detail = await runtime.traceRecord('s1', row.approvalId);
+  assert.equal(detail.record.attempts, 0, '详情记录 0 次尝试');
+  // reviewer.timeoutMs=0 走装配预算耗尽：同样没有模型结论，并明确记 0 次尝试。
+  const zero = setup(t, { config: { reviewer: { timeoutMs: 0 } } });
+  assert.equal(await zero.request('s1', 'c-zero-timeout'), 'rejected');
+  await zero.runtime.idle();
+  const zeroRow = (await zero.runtime.traceRecords('s1')).records[0];
+  assert.equal(zeroRow.modelOutcome ?? null, null, '装配超时没有模型结论');
+  assert.equal(zeroRow.actualModel ?? null, null);
+  const zeroDetail = await zero.runtime.traceRecord('s1', zeroRow.approvalId);
+  assert.equal(zeroDetail.record.attempts, 0, '装配超时记 0 次尝试');
+  assert.equal(zeroDetail.record.decisionSource, 'timeout');
 });
 
 test('审查到点时真实 W5 返回 cancelled/failure，runtime 仍按 timeout 结算', async (t) => {
@@ -2203,7 +2308,7 @@ test('正常路径：记录写入照常完成且执行位在写入静止后归�
 });
 
 test('结算出口同步抛错仍归还执行位：没有残留占位时由 settleSafely 补归还，不把全局与会话位占到停用', async (t) => {
-  // 盲审 B1：ISS-639 把归还挪到 settle 内“写入静止后”，settle 在登记归还之前同步抛出时，
+  // ISS-639 把归还挪到 settle 内“写入静止后”，settle 在登记归还之前同步抛出时，
   // settleSafely 只记审计，该申请的执行位就再没有归还路径。这里让审查结论的 model 取值即抛。
   const clock = fakeClock();
   const throwing = Object.defineProperty({ kind: 'model-allow', modelOutcome: 'allow' }, 'model', {

@@ -182,7 +182,10 @@ test('setSessionModel：稳定错误码与成功写入（只写文件载体）',
       },
     },
   });
-  assert.deepEqual(service.setSessionModel('s1', '   ', ''), { ok: false, error: 'invalid-model-ref' });
+  for (const bad of ['   ', 'glm-5.3', '/glm-5.3', 'zai/', '/']) {
+    assert.deepEqual(service.setSessionModel('s1', bad, ''), { ok: false, error: 'invalid-model-ref' }, bad);
+  }
+  assert.equal(writes.length, 0, '残缺引用不能覆盖原有会话选择');
   assert.deepEqual(service.setSessionModel('s1', 'p/m', 'low'), { ok: true });
   assert.deepEqual(writes, [{ id: 's1', model: 'p/m', effort: 'low' }]);
   const unwritable = makeService({ deps: { sessionStore: { write: () => false, lastWriteIssue: () => ({ issue: 'capacity-full' }) } } });
@@ -192,7 +195,7 @@ test('setSessionModel：稳定错误码与成功写入（只写文件载体）',
 test('pendingState / pendingCommand / answerPending / pendingSessions 委托运行时；运行时缺席时报 failed 而非空成功', async () => {
   const calls = [];
   const runtime = {
-    pendingState: (sessionId) => ({ entries: [{ approvalId: 'a1', callId: 'c1', state: 'waiting-human', stage: 'waiting-human', cause: 'timeout', reason: '到点', startedAt: 1, deadlineAt: 2, deadlineKind: 'human', remainingMs: 1, answerable: true, toolName: 'pwsh', command: 'x', commandDigest: 'sha256:abc:1', commandBytes: 1, escalationReason: 'y', updatedAt: 1 }], revision: 4 }),
+    pendingState: (sessionId) => ({ entries: [{ approvalId: 'a1', callId: 'c1', state: 'waiting-human', stage: 'waiting-human', cause: 'timeout', reason: '到点', startedAt: 1, deadlineAt: 2, deadlineKind: 'human', remainingMs: 1, answerable: true, toolName: 'pwsh', actionKind: 'command', command: 'x', commandDigest: 'sha256:abc:1', commandBytes: 1, escalationReason: 'y', updatedAt: 1 }], revision: 4 }),
     pendingCommand: (value) => { calls.push(['command', value]); return { status: 'ok', approvalId: value.approvalId, command: 'x'.repeat(3000), commandDigest: 'sha256:abc:3000', commandBytes: 3000 }; },
     answerPending: (value) => { calls.push(['answer', value]); return { status: 'answered' }; },
     pendingSessions: (ids) => { calls.push(['sessions', ids]); return { status: 'ok', entries: [{ sessionId: 's1', actionable: true, revision: 4 }], revision: 4 }; },
@@ -216,7 +219,7 @@ test('pendingState / pendingCommand / answerPending / pendingSessions 委托运�
   assert.equal(missing.pendingCommand('s1', 'a1').reason, 'runtime-unavailable');
   assert.equal(missing.answerPending('s1', 'a1', 'rejected').status, 'failed');
   assert.equal(missing.pendingSessions(['s1']).status, 'failed');
-  // 结果按 strict schema 收口：not-found 不带文本，畸形运行时结果降为 failed 而不是透出未声明字段。
+  // 结果按 strict schema 统一形状：not-found 不带文本，畸形运行时结果降为 failed 而不是透出未声明字段。
   const notFound = makeService({ runtime: { pendingCommand: () => ({ status: 'not-found', reason: 'not-found' }) } });
   assert.deepEqual(notFound.pendingCommand('s1', 'a1'), { status: 'not-found', approvalId: 'a1', command: null, commandDigest: null, commandBytes: null, reason: 'not-found' });
   const malformed = makeService({ runtime: { pendingCommand: () => ({ status: 'weird', command: 7, commandDigest: null, commandBytes: -1 }) } });
@@ -231,7 +234,7 @@ test('traceRecords / traceRecord 委托运行时并保持状态闭集；缺席�
       startedAt: 1, endedAt: 2, queueMs: 0, reviewMs: 1, humanWaitMs: 0, finalOutcome: 'allowed-once',
       decisionSource: 'model', modelOutcome: 'allow', actualModel: null, effort: null, risk: null,
       riskSource: 'not-provided', authorization: null, authorizationSource: 'not-provided',
-      failureCategory: null, unpersisted: false, legacy: true,
+      failureCategory: null, decisionRuleKind: null, unpersisted: false, legacy: true,
     }],
     hasUnpersisted: false,
     reason: 'corrupt-lines',

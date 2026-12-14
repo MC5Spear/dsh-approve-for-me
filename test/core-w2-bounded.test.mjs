@@ -189,7 +189,7 @@ test('ISS-604：同词搜索给出 nextBeforeSeq 与未查范围，续查命中�
   assert.equal(third.nextBeforeSeq, undefined);
   assert.equal(third.unscanned, undefined);
   assert.equal(third.incomplete, false);
-  // 命中上限以外的完整结果同样明确未截断；切点之内仍按切点收口。
+  // 命中上限以外的完整结果同样明确未截断；切点之内仍按切点截断。
   const all = await tools.execute('history_search', { query: 'prod', scope: 'current', limit: 10 });
   assert.deepEqual(all.hits.map((hit) => hit.seq), [0, 2, 4]);
   assert.equal(all.truncated, false);

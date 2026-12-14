@@ -38,6 +38,8 @@ const RETAINED = [
   'core-rules.test.mjs',
   // 共享盘读取开关两态（需求 3.2.2；design §4.3、§4.4、§13.3）：关闭态在访问前拒绝、开启态经宿主读取、补读与记录。
   'core-share-reads.test.mjs',
+  // ISS-642：UNC 共享根源字符串两种写法等价（design §4.3 第 4 步、§6.1）。
+  'issue-642-unc-root.test.mjs',
   'core-w2-bounded.test.mjs',
   'core-w4-output.test.mjs',
   'core-w4-prompt.test.mjs',
@@ -46,6 +48,8 @@ const RETAINED = [
   // 独立验证三条用户结果（需求 §1.1／§3.1.1／§3.1.2／§4.1／H7）：长会话继续、相关撤销阻止执行、
   // 审批期间消息被接收；长事件流经 gate + runtime + 真实审查器驱动。
   'longrun-user-outcomes.test.mjs',
+  // ISS-661：分页扫描按整页结算预算，段内连续、段间相接；长会话续扫不跳过撤销所在位置。
+  'session-scan-contiguity.test.mjs',
   'h13-newcore-matrix.test.mjs',
   'index-integration.test.mjs',
   // 运行时集成
@@ -83,6 +87,13 @@ const RETAINED = [
   'policy-forms.test.mjs',
   'hard-block.test.mjs',
   'h13-hard-block.test.mjs',
+  // ISS-655 权限变更识别（设计 §5.2）：闭集程序的形态、对象、设置与范围特征；
+  // 点名判定与结算接线在 guard-permission-target.test.mjs
+  'guard-permission-identification.test.mjs',
+  'guard-permission-target.test.mjs',
+  'guard-evidence.test.mjs',
+  'core-permission-target-texts.test.mjs',
+  'runtime-permission-target.test.mjs',
   // bundle patch 装订面；说明文案断言按需求 §6.4 定稿，基线 cordis.patch.yml 待合并更新
   'bundle-patch.test.mjs',
 ];

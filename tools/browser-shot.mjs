@@ -31,9 +31,10 @@
  * `{"wait":800}`、`{"dump":true}`、`{"eval":"document.title"}`。
  * 每步失败只记录不中断，最后打印一份结果表（每步 OK／FAIL 与原因）。
  *
- * 目标页没有到达时不执行步骤（DEV-4）：导航报错、落在连接错误页、origin 与目标不符或页面在预算内
- * 未就绪，都按“未验证”交回——结果表只有一行 `navigate`（`index: -1`、`verified: false`），不执行
- * 任何步骤。退出码：0＝全部步骤成功；1＝目标页未到达或未能验证；2＝有步骤失败。
+ * 目标页没有到达时不执行步骤（DEV-4）：导航报错、落在连接错误页、origin 与目标不符、页面在预算内
+ * 未就绪、应用界面未出现，或页面停在登录／开始使用提示，都按“未验证”交回——结果表只有一行
+ * `navigate`（`index: -1`、`verified: false`），不执行任何步骤。退出码：0＝全部步骤成功；
+ * 1＝目标页未到达或未能验证；2＝有步骤失败。
  * `--result <path>` 落盘的仍是步骤结果数组（`tools/build-dom-dump.mjs` 按它取值），未验证时同样落盘。
  */
 import { spawn } from 'node:child_process';
@@ -87,8 +88,39 @@ function launchToken(file) {
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-/** 页面到达探针：只取判断到达所需的事实，不读页面内容。 */
-const ARRIVAL_PROBE = '(() => ({ href: location.href, origin: location.origin, protocol: location.protocol, readyState: document.readyState, title: document.title }))()';
+/**
+ * 页面到达探针：除地址与就绪状态外，只取“应用是否真的出现、是否停在登录／开始使用提示”所需的事实（DEV-4）。
+ * DSH 在未登录／新 HOME 首开会把“开始使用”（登录 DeepSeek 账号或添加 API Key）浮层盖在应用上，
+ * 同时把 `#root` 设为 inert、透明度 0；只核 origin 与 readyState 会把这张提示当成目标页。
+ * 登录浮层的三种形态：模板里的 onboardingOverlay 全屏层、带登录说明的对话框，或预览版的
+ * “探索未至之境”欢迎层（`#root` 为 inert，提示层里只有一个“继续”按钮，既没有登录字样）。
+ * 应用界面按 `#root` 有子节点、未被 inert、未被隐藏判断；探针只读这些状态、标记与按钮文字，
+ * 不读命令或页面正文。
+ * @param {Document} document - 页面文档；导出为纯函数便于用最小替身测试，浏览器内由 `ARRIVAL_PROBE` 调用。
+ */
+export function arrivalStateOf(document) {
+  const root = document.getElementById('root');
+  const overlay = document.querySelector('[class*="onboardingOverlay"]:not([data-exiting])');
+  const loginDialog = [...document.querySelectorAll('[role="dialog"],[aria-modal="true"]')].some((node) => {
+    const text = (node.innerText || '').replace(/\s+/gu, ' ');
+    return /开始使用|Get started/u.test(text) && /登录 DeepSeek 账号|Sign in to your DeepSeek account/u.test(text);
+  });
+  const welcomeNotice = root !== null && root.getAttribute('inert') !== null
+    && [...document.querySelectorAll('button')].some((node) => String(node.textContent ?? '').trim() === '继续');
+  const appReady = root !== null && root.childElementCount > 0 && root.getAttribute('inert') === null && root.style.opacity !== '0';
+  return {
+    href: document.location.href,
+    origin: document.location.origin,
+    protocol: document.location.protocol,
+    readyState: document.readyState,
+    title: document.title,
+    loginPrompt: overlay !== null || loginDialog || welcomeNotice,
+    welcomeNotice,
+    appReady,
+  };
+}
+
+const ARRIVAL_PROBE = `(${arrivalStateOf.toString()})(document)`;
 
 /**
  * 判断目标页是否真的到达（DEV-4）。`Page.navigate` 对连接失败也会正常返回，页面内容是浏览器的
@@ -120,6 +152,10 @@ export function pageArrival(navigateResult, pageState, targetUrl) {
   }
   if (pageState.origin !== expected) return { ok: false, reason: `页面 origin 与目标不符：${pageState.origin ?? '(空)'}，预期 ${expected}` };
   if (pageState.readyState === 'loading') return { ok: false, pending: true, reason: '页面仍在加载' };
+  // 登录／开始使用提示盖住应用：同 origin、文档已就绪，但不是目标页面，等待与截图步骤都不能算通过（DEV-4）。
+  if (pageState.loginPrompt === true) return { ok: false, reason: '页面停在登录／开始使用提示，未进入应用；请先完成登录或跳过提示，再重试' };
+  // 探针能判断应用界面但还没出现（脚本尚未挂载）：可在预算内继续等；旧探针不带该字段时不据此判失败。
+  if (pageState.appReady === false) return { ok: false, pending: true, reason: '应用界面尚未出现' };
   return { ok: true };
 }
 
@@ -155,17 +191,29 @@ export async function navigateToPage(session, { url, token = '', authMs = 2500, 
   }
   const opened = await navigate(`${url}/`);
   if (!opened.ok && opened.pending !== true) return { ...opened, navigations };
+  return { ...(await settlePage(session, `${url}/`, { loadMs, pause })), navigations };
+}
+
+/**
+ * 等页面稳定到“应用已出现且没有登录提示”。导航后与执行步骤前各用一次：账户状态是异步载入的，
+ * 首屏通过后仍可能补出登录／开始使用提示；进入步骤前再看一次，避免在提示上执行步骤并报成功（DEV-4）。
+ * @param {{evaluate: Function}} session - CDP 会话。
+ * @param {string} targetUrl - 期望到达的地址。
+ * @param {{loadMs?: number, pause?: Function}} [options] - 等待预算与等待函数（测试注入）。
+ * @returns {Promise<{ok: boolean, reason?: string, state?: object}>}
+ */
+export async function settlePage(session, targetUrl, { loadMs = 4000, pause = sleep } = {}) {
   const deadline = Date.now() + loadMs;
   let state;
   let verdict;
   do {
     state = await session.evaluate(ARRIVAL_PROBE);
-    verdict = pageArrival(undefined, state, `${url}/`);
-    if (verdict.ok) return { ok: true, state, navigations };
-    if (verdict.pending !== true) return { ok: false, reason: verdict.reason, state, navigations };
+    verdict = pageArrival(undefined, state, targetUrl);
+    if (verdict.ok) return { ok: true, state };
+    if (verdict.pending !== true) return { ok: false, reason: verdict.reason, state };
     await pause(500);
   } while (Date.now() <= deadline);
-  return { ok: false, reason: `页面在 ${loadMs} ms 内未就绪（readyState=${state?.readyState ?? '未知'}）`, state, navigations };
+  return { ok: false, reason: `页面在 ${loadMs} ms 内未就绪（readyState=${state?.readyState ?? '未知'}${state?.appReady === false ? '，应用界面未出现' : ''}）`, state };
 }
 
 /** 未到达目标页时的结果表：只有一行导航结果，`--result` 落盘与控制台都用它。 */
@@ -469,8 +517,16 @@ async function run() {
       process.stdout.write(`[browser] 目标页未能验证：${arrival.reason}\n`);
       results = [unverifiedResult(arrival)];
     } else {
-      await session.evaluate(HELPERS);
-      results = await executeSteps(session, steps, { shotDir: outDir });
+      // 账户状态异步载入：首屏之后仍可能补出登录提示。给应用 600 ms 稳定，再核一次，仍未通过就不执行步骤。
+      await sleep(600);
+      const rechecked = await settlePage(session, `${opts.url}/`, { loadMs: 2000 });
+      if (rechecked.ok !== true) {
+        process.stdout.write(`[browser] 目标页未能验证：${rechecked.reason}\n`);
+        results = [unverifiedResult(rechecked)];
+      } else {
+        await session.evaluate(HELPERS);
+        results = await executeSteps(session, steps, { shotDir: outDir });
+      }
     }
 
     process.stdout.write(`[browser] 结果：${JSON.stringify(results, null, 1)}\n`);

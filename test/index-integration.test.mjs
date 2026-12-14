@@ -5,6 +5,7 @@ import * as fsp from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { createVolatile, updateVolatile, volatileEntries } from '@deepseek-ai/cosmokit';
 import { apply, coreOf } from '../lib/index.js';
 import { Config as PluginConfig } from '../lib/config.js';
 import { RPC_METHODS } from '../lib/bridge.js';
@@ -462,6 +463,43 @@ test('入口接线：pre-execute 写缓存后 approval/request 命中并走 W5 �
     // 结果交宿主不等记录写入（ISS-639）；审计出口本来就是异步写出（design §8.2），最终结果行仍必须写出。
     await waitFor(() => /outcome=allowed-once/u.test(core.auditLog.join('\n')), 'decide 审计行写出');
     assert.match(core.auditLog.join('\n'), /outcome=allowed-once/u);
+  } finally {
+    await env.dispose();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('通知语言：设置页把 language.agent 改成 zh 后（宿主原地更新 volatile 引用并派发 loader/volatile-update，插件不重启），下一次申请的通知即改用中文', async () => {
+  const home = tempHome();
+  const env = makeCtx(home);
+  try {
+    // 与宿主装载相同的配置形态：经 schemastery 解析，语言字段是 volatile 引用。
+    const config = PluginConfig({ enabled: true, reviewer: { model: 'p/reviewer' }, trigger: { presets: ['auto-approve'] } });
+    apply(env.ctx, config, { host: { ok: true }, home });
+    const pre = env.listeners.find((entry) => entry.event === 'tools/pre-execute');
+    const approval = env.listeners.find((entry) => entry.event === 'approval/request');
+    const volatile = env.listeners.find((entry) => entry.event === 'loader/volatile-update');
+    const injected = [];
+    const enter = async (callId) => {
+      const request = requestOf('s1', callId);
+      request.agent.inject = (message) => {
+        injected.push(message.content[0].text);
+        return message;
+      };
+      await pre.handler({ name: 'pwsh', arguments: { command: 'Get-ChildItem' }, callId, agent: { session: request.agent.session } }, async () => 'next');
+      return approval.handler(request, async () => 'passthrough');
+    };
+    // 没有设置语言时是默认档 en（requirements §6.1）。通知在结算后异步注入，等它送达再核对。
+    assert.equal(await enter('c-lang-default'), 'allowed-once');
+    await waitFor(() => injected.length === 1, '默认档通知注入');
+    assert.match(injected[0], /^\[auto-approve\] Approved for this call: pwsh \(requested workspace-write\)\. You can proceed\./u, '默认档通知是英文');
+    const entry = volatileEntries(config).find((item) => item.path.join('.') === 'language.agent');
+    assert.ok(entry !== undefined, 'language.agent 是 volatile 字段');
+    updateVolatile(entry.ref, createVolatile('zh'));
+    await volatile.handler([['language', 'agent']]);
+    assert.equal(await enter('c-lang-zh'), 'allowed-once');
+    await waitFor(() => injected.length === 2, '中文通知注入');
+    assert.match(injected[1], /^\[自动审批\] 本次已允许：pwsh（请求 workspace-write）。可以继续执行。/u, '设置保存后的下一次申请即用中文');
   } finally {
     await env.dispose();
     rmSync(home, { recursive: true, force: true });

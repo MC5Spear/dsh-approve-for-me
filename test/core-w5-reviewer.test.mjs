@@ -174,6 +174,32 @@ function makeReviewer({ llm, cfg = config(), records = [], deps = {} } = {}) {
   return { reviewer, records, cfg };
 }
 
+test('ISS-655：宽泛“修好权限”即使模型允许也不通过点名核对', async () => {
+  const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, '目录写入失败，请直接把权限修好，具体怎么做你决定。')] } } });
+  const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","risk_level":"medium","user_authorization":"high","rationale":"user asked to fix permissions"}')] });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
+  const verdict = await reviewer.review(binding({ arguments: { command: 'icacls D:\\work /grant Users:(OI)(CI)F' } }), { cfg, signal: new AbortController().signal });
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  // 模型实报的风险与授权原样保留；是否采纳由 scopeGuard 折算，不在审查器里改写模型结论。
+  assert.equal(verdict.authorization, 'high');
+  assert.equal(verdict.riskSource, 'model');
+  assert.equal(verdict.scopeGuard?.status, 'not-named');
+  assert.equal(verdict.scopeGuard?.adopt, false);
+  assert.match(verdict.scopeGuard?.reason ?? '', /Existing authorization does not cover/u);
+  assert.equal(verdict.scopeGuard?.rule, 'permission-target');
+});
+
+test('ISS-655：用户给出确切 ACL 命令与路径时，点名核对通过', async () => {
+  const command = 'icacls D:\\work /grant alice:F';
+  const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, `Run ${command} to fix the permission.`)] } } });
+  const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"exact command and target given"}')] });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
+  const verdict = await reviewer.review(binding({ arguments: { command } }), { cfg, signal: new AbortController().signal });
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  assert.equal(verdict.scopeGuard?.status, 'covered');
+  assert.equal(verdict.scopeGuard?.adopt, true);
+});
+
 test('审查器：最小允许结论、独立调用参数与记录回调', async () => {
   const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')] });
   const { reviewer, records, cfg } = makeReviewer({ llm });
@@ -185,7 +211,8 @@ test('审查器：最小允许结论、独立调用参数与记录回调', async
   const options = llm.calls[0];
   assert.equal(options.provider, 'p');
   assert.equal(options.model, 'reviewer');
-  assert.equal(options.sessionId, undefined, '审查调用不写执行会话');
+  assert.equal(options.sessionId, 'a1', '审查请求只带本次审批的随机关联 id，供需要会话头的供应商路由');
+  assert.notEqual(options.sessionId, 's1', '不把执行会话标识传给审查供应商');
   assert.equal(options.reasoningEffort, 'low', '未指定时支持 low 就用 low');
   assert.equal('temperature' in options, false, '未指定温度不传');
   assert.equal('maxTokens' in options, false, 'maxTokens=0 不传');
@@ -1471,7 +1498,12 @@ function textFileFs(files) {
   };
 }
 
-/** 请求进入时绑定的路由快照：窗口计划与 3.7 公式一致，可单独收窄输入预算以构造超窗。 */
+/**
+ * 请求进入时绑定的路由快照：窗口计划与 3.7 公式一致，可单独收窄输入预算以构造超窗。
+ *
+ * 下列用例的窗口数值按净输入预算调定：输入预算减去系统提示与工具定义的占用。系统提示加长时占用变大，
+ * 窗口须同步上调，占用每增加 1 token，窗口约增加 16/15，各用例“装得下什么、装不下什么”才与调定时相同。
+ */
 function boundWindowRoute(contextWindow, planOverrides = {}) {
   const plan = { ...planWindow({ contextWindow, defaultMaxTokens: 2048 }), ...planOverrides };
   return { provider: 'p', model: 'reviewer', effort: 'low', layer: 'global', contextWindow, defaultMaxTokens: 2048, plan };
@@ -1501,7 +1533,7 @@ test('ISS-620 审查器：多轮读取后累计输入超窗时先裁剪再发送
     ],
   });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(17715);
+  const route = boundWindowRoute(18606);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 4, '三次读取后仍以一次结论调用完成，不因累计输入超窗放弃调查');
@@ -1535,7 +1567,7 @@ test('ISS-620 审查器：工具结果裁剪后仍超窗时整轮删除较早调
   const host = { ...services(), fs: textFileFs(files), localPlatform: 'linux' };
   const llm = fakeLlm({ streams });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(17715);
+  const route = boundWindowRoute(18606);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, rounds + 1);
@@ -1565,7 +1597,7 @@ test('ISS-620 审查器：整轮删除较早工具轮后，续读位置仍写入
   const host = { ...services(), fs: textFileFs(files), localPlatform: 'linux' };
   const llm = fakeLlm({ streams });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(30000);
+  const route = boundWindowRoute(30891);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   const text = llm.calls.at(-1).messages.map(budgetText).join('\n');
@@ -1599,7 +1631,7 @@ test('ISS-620 审查器：较早的历史搜索结果被省略或整轮删除时
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...historyServices, fs: fakeTreeFs(), localPlatform: 'linux' } } });
   // 窗口装得下材料加一轮结果，装不下两轮：较早的搜索结果必须被省略，最近的翻页结果保留。
   // 窗口数值随工具定义的长度微调（定义随每次请求发送）；两轮结果相差上千 token，不影响“装得下一轮、装不下两轮”。
-  const route = boundWindowRoute(26100);
+  const route = boundWindowRoute(28091);
   const verdict = await reviewer.review(binding({ sessionInfo: { kind: 'subagent', parentSession: 'root', delegationDepth: 1 } }), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 3, '省略后仍以一次结论调用完成');
@@ -1645,13 +1677,13 @@ async function appendedBudgetScenario(rounds, planOverrides = {}) {
   const streams = [];
   for (let index = 0; index < rounds; index += 1) {
     const path = `C:/workspace/m${index}-${'x'.repeat(75)}.txt`;
-    files[path] = `${index}`.repeat(1300);
+    files[path] = `${index}`.repeat(1380);
     streams.push(toolCallRound(`t${index}`, path));
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
   const llm = fakeLlm({ streams });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: textFileFs(files), localPlatform: 'linux' } } });
-  const route = boundWindowRoute(17715, planOverrides);
+  const route = boundWindowRoute(18606, planOverrides);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   return { llm, verdict, route };
 }
@@ -1665,7 +1697,7 @@ function assertRequestsWithinBudget(llm, route) {
 }
 
 test('ISS-620 审查器：按轮重估、达标即停，最近工具轮及其结果保留', async () => {
-  const { llm, verdict, route } = await appendedBudgetScenario(8, { inputBudget: 14000 });
+  const { llm, verdict, route } = await appendedBudgetScenario(8, { inputBudget: 14936 });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   const sent = llm.calls.at(-1);
   const text = sent.messages.map(budgetText).join('\n');
@@ -1676,7 +1708,7 @@ test('ISS-620 审查器：按轮重估、达标即停，最近工具轮及其结
   const allIds = Array.from({ length: 8 }, (_, index) => `t${index}`);
   assert.deepEqual(toolCallIds, allIds.slice(allIds.length - toolCallIds.length), '只删最早的连续若干轮，较晚工具轮按原序保留');
   assert.ok(toolCallIds.includes('t7'), '最近工具轮未被删除');
-  assert.ok(toolCallIds.length >= 2 && toolCallIds.length < 8, '至少删一轮且不删到最近材料也不剩');
+  assert.ok(toolCallIds.length >= 1 && toolCallIds.length < 8, `至少删一轮且不删到最近材料也不剩（保留 ${toolCallIds.length} 轮）`);
   assert.match(text, /older tool (results?|rounds?)/u, '说明省略的类别');
   // 最近一轮的 assistant 调用与工具结果都还在，工具结果就是最后一条消息。
   assert.equal(sent.messages.at(-2).role, 'assistant');

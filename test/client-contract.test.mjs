@@ -7,7 +7,7 @@
  *
  * 旧字段读取（readFailed/writeFailed、materialFixed/materialStage、localFileEvidence、
  * record.outcome/decision/subject、detail.reason/tools/tokens/layer/answerable 等）在客户端
- * 零命中——接口面按服务端真实形状收口，防止两端各测一套契约。
+ * 零命中——接口面按服务端真实形状统一，防止两端各测一套契约。
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -115,7 +115,7 @@ test('记录视图读取的字段全部存在于 typert 记录 schema', () => {
   for (const field of accessedFields(review, 'detail')) {
     assert.ok(DETAIL_KEYS.includes(field), `客户端读取 detail.${field}，但 traceRecordDetailSchema 未声明`);
   }
-  // 旧字段读取不得回潮（B2/B3）。
+  // 旧字段读取不得回潮。
   for (const retired of [/record\.outcome\b/u, /record\.decision\b/u, /record\.subject\b/u, /detail\.reason\b/u, /detail\.tools\b/u, /detail\.tokens\b/u, /detail\.layer\b/u, /detail\.answerable\b/u, /detail\.stopCause\b/u, /detail\.fieldsDefaulted\b/u, /detail\.configTag\b/u, /detail\.policyTag\b/u, /detail\.reportedOutcome\b/u, /detail\.nonChannelVeto\b/u, /detail\.modelReason\b/u]) {
     assert.equal(retired.test(CLIENT), false, `客户端仍读取退役字段：${retired}`);
   }
@@ -139,7 +139,7 @@ test('pendingCommand 结果 schema 与客户端展开取全文一致（design §
   commandSchema.parse({ status: 'not-found', approvalId: 'a1', command: null, commandDigest: null, commandBytes: null, reason: 'not-found' });
   commandSchema.parse({ status: 'failed', approvalId: 'a1', command: null, commandDigest: null, commandBytes: null, reason: 'runtime-unavailable' });
   const dock = sectionOf('function ApprovalDockCard', 'function ReviewView(');
-  for (const marker of ['approveForMe/pendingCommand', 'entry.commandDigest', 'entry.commandBytes', 'value.commandDigest', 'fullCommandByKey', 'previewTruncated', 'dock.commandMissing', 'dock.commandEnded', 'dock.commandUnavailable', 'dock.reloadFull', 'approveForMe/pendingState']) {
+  for (const marker of ['approveForMe/pendingCommand', 'entry.commandDigest', 'entry.commandBytes', 'entry.actionKind', 'value.commandDigest', 'fullCommandByKey', 'previewTruncated', 'dock.commandMissing', 'dock.commandEnded', 'dock.commandUnavailable', 'dock.reloadFull', 'approveForMe/pendingState']) {
     assert.ok(dock.includes(marker), `客户端审批卡必须消费：${marker}`);
   }
   // 展开态显示取回的全文，收起恢复预览；读取失败／暂不可取／已确证结束分别成句，不用预览冒充全文。
@@ -217,7 +217,7 @@ test('设置页写出的父模型规则与并发映射行直接通过服务端 s
   const writeRules = sectionOf('function persistableOf(', 'function splitRef(');
   assert.match(writeRules, /match: \{/u, 'persistableOf 写 match');
   assert.match(writeRules, /target: \{ provider: target\.provider, model: target\.model \}/u, 'persistableOf 把目标引用拆成 target.provider/model');
-  assert.match(writeRules, /const target = ruleTargetOf\(row\.ref\);\s*if \(target === null\) continue;/u, 'persistableOf 丢弃审查模型引用为空的规则行（N-1）');
+  assert.match(writeRules, /const target = ruleTargetOf\(row\.ref\);\s*if \(target === null\) continue;/u, 'persistableOf 丢弃审查模型引用为空的规则行');
   const writeConc = sectionOf('const concPersistableOf =', 'const concSeedPersistable');
   assert.match(writeConc, /provider: parsed\?\.provider/u, '并发映射写 provider');
   assert.match(writeConc, /model: parsed\?\.model/u, '并发映射写 model');

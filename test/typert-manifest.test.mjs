@@ -20,10 +20,12 @@ import {
   pendingCommandResultSchema,
   pendingStateResultSchema,
   traceRecordDetailSchema,
+  traceRecordListRowSchema,
   traceRecordResultSchema,
 } from '../typert.host.js';
 import { ApproveForMeService, RETIRED_RPC_METHODS, RPC_METHODS } from '../lib/bridge.js';
 import { checkCodec, checkInvocation } from '../tools/typert-contract.mjs';
+import { traceRow } from './fixtures/server-shapes.mjs';
 
 /** 保留端点（顺序即清单顺序）。 */
 const KEPT = [
@@ -279,6 +281,7 @@ test('待决卡片与记录 schema：状态闭集把失败、部分可读与确�
     remainingMs: 1,
     answerable: true,
     toolName: 'pwsh',
+    actionKind: 'command',
     command: 'npm test',
     commandDigest: 'sha256:0123456789abcdef:8',
     commandBytes: 8,
@@ -305,11 +308,16 @@ test('待决卡片与记录 schema：状态闭集把失败、部分可读与确�
   assert.throws(() => pendingStateResultSchema.parse(pendingResult({ failureCode: 1 })), '故障码类型不符被拒');
   assert.throws(() => pendingStateResultSchema.parse(pendingResult({ conclusion: { unverifiedFact: 'x' } })), '缺项必须是数组');
   assert.throws(() => pendingStateResultSchema.parse(pendingResult({ conclusion: { continueFrom: [{ sessionId: 's0', fromSeq: -1, toSeq: 1 }] } })), '续核序号必须非负');
+  // 已核实撤销标记（卡片据此显示撤销原因，不写仍需核对）：布尔值、可选。
+  const revokedEntry = pendingStateResultSchema.parse(pendingResult({ conclusion: { revoked: true } })).entries[0];
+  assert.equal(revokedEntry.conclusion.revoked, true);
+  assert.throws(() => pendingStateResultSchema.parse(pendingResult({ conclusion: { revoked: 'yes' } })), '撤销标记必须是布尔值');
   // 清单类型声明同步新增字段。
   const types = TYPERT.model.services[0].types;
   assert.match(types.find((item) => item.name === 'PendingEntry').declaration, /failureCode\?: string \| null/u);
   assert.match(types.find((item) => item.name === 'Conclusion').declaration, /unverifiedFact\?: UnverifiedFact\[\]/u);
   assert.match(types.find((item) => item.name === 'Conclusion').declaration, /continueFrom\?: ContinueFrom\[\]/u);
+  assert.match(types.find((item) => item.name === 'Conclusion').declaration, /revoked\?: boolean/u);
   assert.ok(types.some((item) => item.name === 'UnverifiedFact'));
   assert.ok(types.some((item) => item.name === 'ContinueFrom'));
   // 预览/摘要/字节（design §10.4）：无文本时摘要为 null、字节为 0；缺摘要字段的旧形状被 strict 拒绝。
@@ -351,6 +359,7 @@ test('待决卡片与记录 schema：状态闭集把失败、部分可读与确�
     authorization: 'high',
     authorizationSource: 'model',
     failureCategory: null,
+    decisionRuleKind: null,
     unpersisted: false,
     legacy: true,
   };
@@ -365,7 +374,7 @@ test('ISS-629 清单：调查残留三态 status／tracking／checks／slotRelea
     approvalId: 'a1', sessionId: 's1', toolName: 'pwsh', origin: 'main', escalation: 'workspace-write',
     startedAt: 1, endedAt: 2, queueMs: 0, reviewMs: 1, humanWaitMs: 0, finalOutcome: 'rejected', decisionSource: 'model',
     modelOutcome: 'deny', actualModel: 'p/m', effort: 'low', risk: 'high', riskSource: 'model', authorization: 'none',
-    authorizationSource: 'model', failureCategory: null, unpersisted: false,
+    authorizationSource: 'model', failureCategory: null, decisionRuleKind: null, unpersisted: false,
   };
   const detail = traceRecordDetailSchema.parse({
     ...base,
@@ -407,6 +416,11 @@ test('ISS-629 清单：调查残留三态 status／tracking／checks／slotRelea
     assert.ok(names.includes(name), `类型声明缺 ${name}`);
   }
   const detailDecl = types.find((item) => item.name === 'InvestigationStopDetail').declaration;
+  // 停止核对的结局（design §4.5）：清单与 zod 校验都只接受闭集内的可选取值。
+  assert.match(detailDecl, /outcome\?: "exited" \| "still-running" \| "untracked-descendant" \| "identity-unverified" \| "permission-denied" \| "recheck-failed" \| "pid-reused" \| "root-exited" \| "unverified"/u);
+  assert.equal(investigationStopSchema.parse({ occurrences: 1, details: [{ tool: 'process_list', descendants: 'unconfirmed', outcome: 'pid-reused' }] }).details[0].outcome, 'pid-reused');
+  assert.equal(investigationStopSchema.safeParse({ details: [{ outcome: 'exited-ish' }] }).success, false, '闭集外的结局被拒绝');
+  assert.equal(investigationStopSchema.safeParse({ details: [{ tool: 'process_list' }] }).success, true, '结局可缺省（旧记录与 POSIX 停止不带）');
   assert.match(detailDecl, /status\?: "residual" \| "unconfirmed" \| "exited-late"/u);
   assert.match(detailDecl, /tracking\?: "expired"/u);
   assert.match(detailDecl, /checks\?: number/u);
@@ -487,6 +501,17 @@ function assertDeclarationMatches(name, schema) {
     }
   }
 }
+
+test('记录行声明包含 decisionRuleKind：strict 网关不得剥掉规则判断类别', () => {
+  // 真实宿主网关按类型声明校验并剥掉未声明字段；只加校验表会让列表与详情始终缺这个字段。
+  assertDeclarationMatches('TraceRecordRow', traceRecordListRowSchema);
+  const declaration = TYPERT.model.services[0].types.find((item) => item.name === 'TraceRecordRow')?.declaration ?? '';
+  assert.match(declaration, /decisionRuleKind: string \| null;/u);
+  // 旧记录没有此字段时校验表允许 null，客户端按旧标签逻辑处理。
+  const valid = traceRow();
+  assert.equal(traceRecordListRowSchema.safeParse({ ...valid, decisionRuleKind: null }).success, true);
+  assert.equal(traceRecordListRowSchema.safeParse({ ...valid, decisionRuleKind: undefined }).success, false);
+});
 
 test('清单三处同步：GetStateResult 与 DriveTypesHealth 的校验表、类型声明与结果 codec 逐字段一致，成员说明提到 driveTypes', () => {
   // 校验表清单：按名字取到的 codec 就是导出的校验表（strict 网关按它校验，服务端与测试用的是同一个对象）。

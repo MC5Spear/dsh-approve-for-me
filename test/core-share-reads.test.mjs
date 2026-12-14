@@ -10,7 +10,7 @@ import path, { join } from 'node:path';
 import { test } from 'node:test';
 import { assembleContext, renderMaterialStatus } from '../lib/core/context-assembly.js';
 import { readCurrentInstructions } from '../lib/core/current-instructions.js';
-import { createFsTools } from '../lib/core/fs-tools.js';
+import { createFsTools, LSTAT_PREFIXES_MARK } from '../lib/core/fs-tools.js';
 import { createDriveTypesHealth } from '../lib/core/drive-types.js';
 import { createPathBoundary, normalizePathSpelling } from '../lib/core/path-boundary.js';
 import { buildSystemPrompt } from '../lib/core/prompt.js';
@@ -161,12 +161,43 @@ function fakeDriveTypes(map) {
 
 const DEFAULT_DRIVES = { C: 'local', Z: 'network' };
 
+/**
+ * 合成树的 `lstat` 替身（ISS-643 的逐段回退用）：按树判断链接、目录与普通文件；
+ * `failWith` 的目录及其子路径按同一 errno 拒绝，模拟父目录不可列且无法逐段核实。
+ */
+function synthLstat(tree, failWith = {}) {
+  const failing = Object.entries(failWith).map(([dir, errno]) => [normKey(dir), errno]);
+  return async (value) => {
+    const key = normKey(value);
+    for (const [dir, errno] of failing) {
+      if (key === dir || key.startsWith(`${dir}\\`)) throw Object.assign(new Error(`${errno}: not accessible`), { code: errno });
+    }
+    const cut = key.lastIndexOf('\\');
+    const parent = cut < 0 ? undefined : dirKeyOf(tree, cut <= 2 ? `${key.slice(0, cut)}\\` : key.slice(0, cut));
+    const name = key.slice(cut + 1);
+    const entry = parent === undefined ? undefined : tree[parent].find((item) => (typeof item === 'string' ? item : item.link).toLowerCase() === name);
+    const type = typeOfIn(tree, value);
+    if (entry === undefined || type === undefined) throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' });
+    return {
+      isSymbolicLink: () => typeof entry === 'object',
+      isDirectory: () => typeof entry === 'string' && type === 'directory',
+      isFile: () => typeof entry === 'string' && type === 'file',
+      isBlockDevice: () => false,
+      isCharacterDevice: () => false,
+      isFIFO: () => false,
+      isSocket: () => false,
+      ino: 1,
+      dev: 1,
+    };
+  };
+}
+
 /** 一次两态装置：同一份树、同一份替身，按设置分别建工具集。 */
-function fixture({ shareReads = false, cwd = 'C:\\w', drives = DEFAULT_DRIVES, driveTable, tree = synthTree(), denied, failWith, platform = 'win32' } = {}) {
+function fixture({ shareReads = false, cwd = 'C:\\w', drives = DEFAULT_DRIVES, driveTable, tree = synthTree(), denied, failWith, platform = 'win32', nodeLstat } = {}) {
   const fs = recordingFs(tree, { denied });
   const entries = recordingDirEntries(tree, { failWith });
   const driveTypes = driveTable ?? fakeDriveTypes(drives);
-  const common = { fs, platform, cwd: { known: true, path: cwd }, dirEntries: entries.provider, driveTypes, shareReads };
+  const common = { fs, platform, cwd: { known: true, path: cwd }, dirEntries: entries.provider, nodeLstat: nodeLstat ?? synthLstat(tree, failWith), driveTypes, shareReads };
   return {
     fs,
     entries,
@@ -376,7 +407,7 @@ test('link.\\f 这类尾随点或空格的别名与保留设备名段，无论�
 });
 
 test('工作目录本身含第一份清单的段时相对路径返回 PATH_SEGMENT_UNVERIFIED；segment 在相对路径与直接路径两种形态下都是到该段为止的绝对前缀字符串，不是对象', async () => {
-  // 盲审 A1：相对路径而工作目录命中第一份清单时，segment 曾是 computeCwdBase 的 {segment, path} 对象，
+  // 相对路径而工作目录命中第一份清单时，segment 曾是 computeCwdBase 的 {segment, path} 对象，
   // 经 fs-tools resolvePath 透传成模型可见的工具结果；直接路径的 segment 是字符串前缀。两态相同。
   for (const shareReads of [false, true]) {
     const viaCwd = fixture({ shareReads, cwd: 'C:\\w\\link.' });
@@ -473,6 +504,60 @@ test('盘符表不可用：关闭态所有盘符路径按 PATH_DRIVE_UNVERIFIED 
   assert.equal((await on.tools.execute('read_file', { path: 'C:\\a\\x' })).content, 'content of C:\\a\\x');
   assert.equal((await on.tools.execute('read_file', { path: 'Z:\\f' })).content, 'content of Z:\\f');
   assert.equal((await on.tools.execute('read_file', { path: 'a.txt' })).content, 'content of C:\\w\\a.txt');
+});
+
+test('ISS-643：父目录不可列但逐段 lstat 可核实——按前缀放行并带回核实标记；中间段是链接仍按链接拒绝；lstat 也拒绝时说明不等于目标不可读', async () => {
+  const lstatRegularFile = async () => ({ isSymbolicLink: () => false, isDirectory: () => false, isFile: () => true, isBlockDevice: () => false, isCharacterDevice: () => false, isFIFO: () => false, isSocket: () => false, ino: 7, dev: 8 });
+  for (const shareReads of [false, true]) {
+    // 列目录被拒，但逐段 lstat 证明各段都不是链接、最终是普通文件：放行交给宿主，并标明核实方式。
+    const f = fixture({ shareReads, failWith: { 'C:\\a': 'EACCES' }, nodeLstat: lstatRegularFile });
+    const read = await f.tools.execute('read_file', { path: 'C:\\a\\b\\f' });
+    assert.equal(read.status, 'ok', `shareReads=${shareReads}：父目录不可列时仍可按 lstat 前缀核实`);
+    assert.equal(read.content, 'content of C:\\a\\b\\f');
+    assert.equal(read.verifiedBy, LSTAT_PREFIXES_MARK);
+    assert.equal(read.parentUnlistable, true);
+    assert.equal(read.path, 'C:\\a\\b\\f', '交回与交给宿主一致的绝对路径');
+    assert.deepEqual(f.fs.calls.map((call) => call.method), ['resolve', 'stat', 'readText']);
+    assert.deepEqual(f.fs.calls.map((call) => call.path), ['C:\\a\\b\\f', 'C:\\a\\b\\f', 'C:\\a\\b\\f']);
+    // 正常可列的路径不带核实标记，行为与原来相同。
+    const plain = fixture({ shareReads });
+    const normal = await plain.tools.execute('read_file', { path: 'C:\\a\\b\\f' });
+    assert.equal(normal.verifiedBy, undefined);
+    assert.equal(normal.parentUnlistable, undefined);
+    // 回退的中间段是链接：不跟随、不交给宿主。
+    const lstatMiddleLink = async (target) => ({
+      isSymbolicLink: () => String(target).replace(/\\+$/u, '').toLowerCase().endsWith('\\a\\b'),
+      isDirectory: () => false,
+      isFile: () => true,
+      isBlockDevice: () => false,
+      isCharacterDevice: () => false,
+      isFIFO: () => false,
+      isSocket: () => false,
+      ino: 7,
+      dev: 8,
+    });
+    const viaLink = fixture({ shareReads, failWith: { 'C:\\a': 'EACCES' }, nodeLstat: lstatMiddleLink });
+    const linked = await viaLink.tools.execute('read_file', { path: 'C:\\a\\b\\f' });
+    assert.equal(linked.code, 'PATH_SYMLINK_UNSUPPORTED');
+    assert.equal(linked.pathClass, 'symlink');
+    assert.equal(linked.checkedBeforeResolve, true);
+    assert.equal(viaLink.fs.calls.length, 0, '链接不交给宿主');
+    // 回退时 lstat 也拒绝：报父目录不可列，消息说明缺的是逐段核实，不是目标文件不可读。
+    const lstatDenied = async () => { throw Object.assign(new Error('EACCES: denied'), { code: 'EACCES' }); };
+    const denied = fixture({ shareReads, failWith: { 'C:\\a': 'EACCES' }, nodeLstat: lstatDenied });
+    const refused = await denied.tools.execute('read_file', { path: 'C:\\a\\b\\f' });
+    assert.equal(refused.status, 'error');
+    assert.equal(refused.code, 'FS_PERMISSION_DENIED');
+    assert.equal(refused.pathClass, 'parent-unlistable');
+    assert.equal(refused.checkedBeforeResolve, true);
+    assert.match(refused.message, /无法列出上级目录，无法逐段核实/u);
+    assert.match(refused.message, /这不等于目标文件不可读/u);
+    assert.equal(JSON.stringify(refused).includes('"targetUnreadable"'), false);
+    assert.equal(denied.fs.calls.length, 0);
+    // 模型可见消息同样不落成“DSH 不允许读取此对象”。
+    const reviewed = await denied.review.execute('read_file', { path: 'C:\\a\\b\\f' });
+    assert.match(reviewed.payload.message, /这不等于目标文件不可读/u);
+  }
 });
 
 test('父目录不可列：路径报错而不交给宿主（两种设置下都有），系统原因随错误带回；已找到的段不是目录按中性类型错误', async () => {
@@ -595,9 +680,9 @@ test('审查工具集的模型可见文案：关闭态专用码带原因说明�
 // ── 文案 ─────────────────────────────────────────────────────────────────
 
 /**
- * 四个关闭态专用码的完整说法（design §4.4）：按 2026-12-06 验收答复的方向改写——确定是共享盘与无法确认盘符类型分开，
- * 不说“必须联网才能确认”，不引导模型劝用户打开开关。`PATH_DRIVE_UNVERIFIED` 的中文逐字取验收答复的建议句；
- * 三个追加句的中文由开发按该方向暂定。四句的中英文都待需求负责人定稿，本表与 design §4.4 表逐字一致。
+ * 四个关闭态专用码的完整说法（design §4.4）：区分确定是共享盘与无法确认盘符类型两种情况，
+ * 不说“必须联网才能确认”，不引导模型劝用户打开开关。`PATH_DRIVE_UNVERIFIED` 采用设计中的建议句；
+ * 其余三个码在原句后追加原因。四句的中英文都待需求负责人定稿，本表与 design §4.4 表逐字一致。
  */
 const SHARE_OFF_SENTENCES = Object.freeze({
   // 路径是网络位置（UNC）：现行句＋原因。
@@ -659,7 +744,7 @@ test('四个关闭态专用码：三个码的现行句不变、关闭态在其�
 
 test('系统提示“调查方法”段的关闭句：如实说明没有查询的路径及原因，不引导模型劝用户打开开关；开启句不变；非 Windows 平台不追加', () => {
   const build = (language, shareReads, platform = 'win32') => buildSystemPrompt({ language, policy: { status: 'applied', language, text: 'POLICY', digest: 'd' }, toolDefinitions: [], shareReads, platform });
-  // 关闭句按 2026-12-06 验收答复的方向改写；中文由开发按该方向暂定，两语都待需求负责人定稿（design §15.1 第 10 项）。
+  // 共享盘读取关闭时的提示，中英文都待需求负责人定稿（design §15.1 第 10 项）。
   const OFF_NOTE = {
     zh: '共享盘读取已关闭：文件工具不访问网络共享（UNC 路径与映射盘符），盘符类型无法确认的路径也不查询，也不经本地链接或无法核实的路径段到达共享；相关调用会返回说明而没有访问。遇到因此没有查询的路径时，如实说明本次没有查询这条路径及原因，按风险与授权继续判断；可以建议改用本地路径。路径可能在共享盘不是拒绝理由。',
     en: 'Reading network shares is turned off: the file tools do not access network shares (UNC paths and mapped drives), do not query paths whose drive type cannot be confirmed, and do not reach shares through local links or unverifiable path segments; such calls return an explanation without accessing anything. When a path is not queried for this reason, state that it was not queried this time and why, then continue under the risk and authorization rules. You may suggest a local path. A path possibly being on a share is not a reason to deny.',
@@ -693,17 +778,95 @@ function sessionHost(cwd) {
   });
 }
 
-async function assembleWithReRead({ shareReads, cwd, tree = synthTree(), drives = DEFAULT_DRIVES, failWith, platform = 'win32', language = 'en' }) {
-  const fs = recordingFs(tree);
+async function assembleWithReRead({ shareReads, cwd, tree = synthTree(), drives = DEFAULT_DRIVES, failWith, platform = 'win32', language = 'en', fs: fsOverride }) {
+  const fs = fsOverride ?? recordingFs(tree);
   const entries = recordingDirEntries(tree, { failWith });
   const pathBoundary = createPathBoundary({ platform, cwd: { known: true, path: cwd }, driveTypes: fakeDriveTypes(drives), shareReads });
   const binding = { sessionId: 's1', callId: 'c1', toolName: 'pwsh', sessionInfo: { kind: 'main' }, requester: { inbox: { nextTurn: [], nextStep: [] } }, arguments: { command: 'Get-Date' }, argumentsSource: 'cache', cwd, cwdKnown: true };
-  const materials = await assembleContext({ binding, cfg: {}, reader: sessionHost(cwd), readCurrentInstructions: (dir, signal, boundary) => readCurrentInstructions(fs, dir, signal, boundary, { platform, dirEntries: entries.provider }), pathBoundary, language });
+  const materials = await assembleContext({ binding, cfg: {}, reader: sessionHost(cwd), readCurrentInstructions: (dir, signal, boundary) => readCurrentInstructions(fs, dir, signal, boundary, { platform, dirEntries: entries.provider, lstat: synthLstat(tree, failWith) }), pathBoundary, language });
   return { materials, fs, entries, pathBoundary, text: renderMaterialStatus(materials, language) };
 }
 
 /** 材料状态块里由补读写入的结构化说明（装配方另有一条关于接件位置的既有字符串说明，不属本用例）。 */
 const skipNotes = (materials) => materials.materialStatus.notes.filter((note) => note !== null && typeof note === 'object');
+
+test('ISS-644：自动补读 AGENTS.md 与文件工具共用总时限——到点后不读目录项、不调用宿主', async () => {
+  const tree = synthTree();
+  const fs = recordingFs(tree);
+  const entries = recordingDirEntries(tree);
+  const boundary = createPathBoundary({ platform: 'win32', cwd: { known: true, path: 'C:\\w' }, driveTypes: fakeDriveTypes(DEFAULT_DRIVES), shareReads: false });
+  const result = await readCurrentInstructions(fs, 'C:\\w', undefined, boundary, { platform: 'win32', dirEntries: entries.provider, deadline: () => 0 });
+  assert.equal(result, undefined, '到点直接放弃补读');
+  assert.equal(entries.reads.length, 0, '到点后不读目录项');
+  assert.equal(fs.calls.length, 0, '到点后不调用宿主 fs');
+});
+
+test('ISS-644：AGENTS.md 补读在目录项核对返回后到点——不再调用 fs.resolve/stat/readText', async () => {
+  const tree = synthTree();
+  const fs = recordingFs(tree);
+  const baseEntries = recordingDirEntries(tree);
+  let expired = false;
+  const entries = { provider: async (dir) => { expired = true; return baseEntries.provider(dir); } };
+  const boundary = createPathBoundary({ platform: 'win32', cwd: { known: true, path: 'C:\\w' }, driveTypes: fakeDriveTypes(DEFAULT_DRIVES), shareReads: false });
+  const result = await readCurrentInstructions(fs, 'C:\\w', undefined, boundary, {
+    platform: 'win32', dirEntries: entries.provider, deadline: () => (expired ? 0 : 1000),
+  });
+  assert.ok(result === undefined || result.stopped === true, '目录项返回后到点，放弃后续读取');
+  assert.equal(fs.calls.length, 0, '到点后不再 resolve/stat/readText');
+});
+
+test('ISS-644：AGENTS.md 补读在 resolve/stat/readText 各自返回后到点——不再发起下一步宿主访问', async () => {
+  for (const [point, expected] of [['resolve', ['resolve']], ['stat', ['resolve', 'stat']], ['readText', ['resolve', 'stat', 'readText']]]) {
+    const tree = synthTree();
+    const base = recordingFs(tree);
+    let expired = false;
+    const fs = { ...base };
+    fs[point] = async (...args) => {
+      const value = await base[point](...args);
+      expired = true;
+      return value;
+    };
+    const boundary = createPathBoundary({ platform: 'win32', cwd: { known: true, path: 'C:\\w' }, driveTypes: fakeDriveTypes(DEFAULT_DRIVES), shareReads: false });
+    const result = await readCurrentInstructions(fs, 'C:\\w', undefined, boundary, {
+      platform: 'win32', dirEntries: recordingDirEntries(tree).provider, deadline: () => (expired ? 0 : 1000),
+    });
+    assert.equal(result, undefined, `${point} 返回后到点，放弃后续读取`);
+    assert.deepEqual(base.calls.map((call) => call.method), expected, `${point} 之后不再发起宿主访问`);
+  }
+});
+
+test('ISS-644：宿主 readText 不响应 signal 时由截止竞争及时返回，迟到结果不改变结论', async () => {
+  const tree = synthTree();
+  const base = recordingFs(tree);
+  let lateResolve;
+  const hanging = {
+    ...base,
+    readText: () => new Promise((resolve) => { lateResolve = () => resolve('LATE SECRET'); }),
+  };
+  const boundary = createPathBoundary({ platform: 'win32', cwd: { known: true, path: 'C:\\w' }, driveTypes: fakeDriveTypes(DEFAULT_DRIVES), shareReads: false });
+  const startedAt = Date.now();
+  const result = await readCurrentInstructions(hanging, 'C:\\w', undefined, boundary, {
+    platform: 'win32', dirEntries: recordingDirEntries(tree).provider, deadline: () => 50,
+  });
+  assert.equal(result.stopped, true, '到点中止，不继续等待宿主读取');
+  assert.ok(Date.now() - startedAt < 500, `及时返回：${Date.now() - startedAt}ms`);
+  lateResolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(result.stopped, true, '迟到结果不改变已回结论');
+});
+
+test('ISS-644：中止的 AGENTS.md 读取写进材料状态，不登记为调查残留', async () => {
+  const tree = synthTree();
+  const materials = await assembleContext({
+    binding: { sessionId: 's1', callId: 'c1', toolName: 'pwsh', sessionInfo: { kind: 'main' }, requester: { inbox: { nextTurn: [], nextStep: [] } }, arguments: { command: 'x' }, argumentsSource: 'cache', cwd: 'C:\\w', cwdKnown: true },
+    cfg: {},
+    reader: sessionHost('C:\\w'),
+    readCurrentInstructions: async () => ({ stopped: true }),
+    pathBoundary: createPathBoundary({ platform: 'win32', cwd: { known: true, path: 'C:\\w' }, driveTypes: fakeDriveTypes(DEFAULT_DRIVES), shareReads: false }),
+    language: 'en',
+  });
+  assert.deepEqual(materials.materialStatus.notes.filter((note) => typeof note === 'object'), [{ key: 'agents-file-read-stopped', code: 'STOPPED' }]);
+});
 
 test('自动补读 AGENTS.md：关闭态工作目录在网络盘符或 UNC 上时不读任何目录项、不调用宿主，材料状态块写“共享盘读取已关闭”说明；开启态同一工作目录补读成功', async () => {
   for (const cwd of ['Z:\\w', '\\\\srv\\share\\w']) {
@@ -735,7 +898,7 @@ test('自动补读 AGENTS.md：盘符表不可用时关闭态同样跳过并说�
   assert.ok(on.materials.blocks.some((block) => block.type === 'file:AGENTS.md'));
 });
 
-test('自动补读 AGENTS.md：经过链接、可被改写的段或父目录不可列时，两种设置下都跳过并写“路径无法核实”说明；文件不存在不属于跳过', async () => {
+test('自动补读 AGENTS.md：经过链接、可被改写的段或父目录不可列时，两种设置下都跳过并写“路径无法核实”说明；文件不存在写“没有文件”说明并与读取故障分开', async () => {
   for (const shareReads of [false, true]) {
     // 工作目录本身经联结点：AGENTS.md 的父目录是链接。
     const viaLink = await assembleWithReRead({ shareReads, cwd: 'C:\\a\\link' });
@@ -752,14 +915,33 @@ test('自动补读 AGENTS.md：经过链接、可被改写的段或父目录不�
     const unlistable = await assembleWithReRead({ shareReads, cwd: 'C:\\w', failWith: { 'C:\\w': 'EACCES' } });
     assert.deepEqual(skipNotes(unlistable.materials), [{ key: 'agents-file-skipped-unverified', code: 'FS_PERMISSION_DENIED' }]);
     assert.equal(unlistable.fs.calls.length, 0);
-    // 文件不存在：不是跳过，没有说明行，也没有读取正文。
+    // 文件不存在：写“没有 AGENTS.md”说明，与读取故障分开；不调用宿主读取。
     const tree = synthTree();
     tree['C:\\w'] = ['a.txt'];
     const missing = await assembleWithReRead({ shareReads, cwd: 'C:\\w', tree });
-    assert.deepEqual(skipNotes(missing.materials), []);
+    assert.deepEqual(skipNotes(missing.materials), [{ key: 'agents-file-missing', code: 'ENOENT' }]);
     assert.equal(missing.materials.blocks.some((block) => block.type === 'file:AGENTS.md'), false);
     assert.equal(missing.fs.calls.length, 0);
+    assert.equal(missing.materials.materialStatus.readFailures.filter((item) => item.kind === 'agents-file').length, 0, '不存在不是读取故障');
   }
+});
+
+test('ISS-647：空文件与读取故障分别记录；故障带步骤码、原因与材料读取失败清单', async () => {
+  const base = recordingFs(synthTree());
+  const empty = await assembleWithReRead({ shareReads: true, cwd: 'C:\\w', fs: { ...base, readText: async (target) => { base.calls.push({ method: 'readText', path: String(target) }); return ''; } } });
+  assert.deepEqual(skipNotes(empty.materials), [{ key: 'agents-file-empty', code: 'EMPTY' }]);
+  assert.equal(empty.materials.materialStatus.readFailures.filter((item) => item.kind === 'agents-file').length, 0);
+  assert.ok(empty.text.includes(MATERIAL_NOTE_TEXTS['agents-file-empty'].en));
+  const failed = await assembleWithReRead({
+    shareReads: true,
+    cwd: 'C:\\w',
+    fs: { ...base, readText: async (target) => { base.calls.push({ method: 'readText', path: String(target) }); throw Object.assign(new Error('device I/O error'), { code: 'EIO' }); } },
+  });
+  assert.deepEqual(skipNotes(failed.materials), [{ key: 'agents-file-read-failed', code: 'read-failed' }]);
+  const failure = failed.materials.materialStatus.readFailures.find((item) => item.kind === 'agents-file');
+  assert.ok(failure !== undefined, '读取故障进入材料读取失败清单');
+  assert.match(failure.reason, /device I\/O error/u);
+  assert.ok(failed.text.includes(MATERIAL_NOTE_TEXTS['agents-file-read-failed'].en));
 });
 
 // ── 审查入口：同一申请同一读数、元数据、记录 RPC ──────────────────────────
@@ -800,9 +982,9 @@ const textStop = (text) => [
  */
 async function reviewWithTools(input) {
   const opts = typeof input === 'object' && input !== null ? input : { allowShareReads: input };
-  const { allowShareReads, path = '\\\\srv\\share\\f', language = 'en', drives = fakeDriveTypes(DEFAULT_DRIVES), driveTypesHealth = createDriveTypesHealth(), cwd = 'C:\\w' } = opts;
-  const tree = synthTree();
-  const fs = recordingFs(tree);
+  const { allowShareReads, path = '\\\\srv\\share\\f', language = 'en', drives = fakeDriveTypes(DEFAULT_DRIVES), driveTypesHealth = createDriveTypesHealth(), cwd = 'C:\\w', tree: treeOverride, fs: fsOverride } = opts;
+  const tree = treeOverride ?? synthTree();
+  const fs = fsOverride ?? recordingFs(tree);
   const entries = recordingDirEntries(tree);
   const records = [];
   const llm = fakeLlm([toolCallRound('t1', 'read_file', { path }), textStop('{"outcome":"allow","risk_level":"low"}')]);
@@ -848,6 +1030,23 @@ test('审查入口在结束时把本次盘符查询的结局交给健康记录�
   const working = { lookup: async (letter) => ({ class: letter === 'Z' ? 'network' : 'local', source: 'query' }), state: { status: 'ok' } };
   run = await reviewWithTools({ allowShareReads: false, path: 'Z:\\f', drives: working, driveTypesHealth: health });
   assert.deepEqual(health.snapshot(), { unavailable: false, failures: 0, reason: null, timeoutMs: 3000 }, '查询成功后清零');
+});
+
+test('ISS-647：默认记录带材料缺口——补读不存在、空文件与读取故障都能从记录说明，不必开启全文采集', async () => {
+  const tree = synthTree();
+  tree['C:\\w'] = ['a.txt'];
+  const missing = await reviewWithTools({ allowShareReads: true, tree });
+  assert.equal(missing.verdict.kind, 'model-allow');
+  assert.deepEqual(missing.records[0].contextGaps, { notes: [{ key: 'agents-file-missing', code: 'ENOENT' }], readFailures: [] }, '记录说明当前目录没有 AGENTS.md');
+  const base = recordingFs(synthTree());
+  const failed = await reviewWithTools({
+    allowShareReads: true,
+    fs: { ...base, readText: async (target) => { base.calls.push({ method: 'readText', path: String(target) }); throw Object.assign(new Error('device I/O error'), { code: 'EIO' }); } },
+  });
+  assert.equal(failed.verdict.kind, 'model-allow');
+  assert.deepEqual(failed.records[0].contextGaps.notes, [{ key: 'agents-file-read-failed', code: 'read-failed' }]);
+  assert.equal(failed.records[0].contextGaps.readFailures[0].kind, 'agents-file');
+  assert.match(failed.records[0].contextGaps.readFailures[0].reason, /device I\/O error/u);
 });
 
 test('真实调查流程：四个关闭态专用码的完整说法都经审查入口到达模型——确定是共享盘（映射盘符 Z:）、无法确认盘符类型（盘符表不可用时的本机路径 C:\\a\\x）、UNC 路径、相对路径（工作目录在网络盘符上，或盘符表不可用）；两种盘符说法分开，都不出现“必须联网才能确认”，也不让模型劝用户打开开关', async () => {

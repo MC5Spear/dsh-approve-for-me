@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createActionCache } from '../lib/core/action-cache.js';
+import path from 'node:path';
 import { bindAction, readToolCallFromLog, resolveWorkingDirectory, parseToolCallArguments } from '../lib/core/binding.js';
+import { workdirRequestOf } from '../lib/core/execution-directory.js';
 import { classifySession, humanFallbackAllowed, resolveRootSession } from '../lib/core/session-kind.js';
 import { decideTakeover } from '../lib/core/takeover.js';
 import { createLifecycle } from '../lib/core/lifecycle.js';
@@ -121,13 +123,36 @@ test('回退读取：observeSession 按 callId 读 tool/call；多候选歧义�
   assert.equal(parseToolCallArguments('   ').arguments && Object.keys(parseToolCallArguments('   ').arguments).length, 0);
 });
 
-test('工作目录：宿主核实优先，失败用会话头 cwd 并标来源，都没有则未知；不拿进程 cwd 顶替', async () => {
-  const ok = await resolveWorkingDirectory({ agent: {}, header: { cwd: 'H:/header' }, workingDirectory: { ensure: async () => 'W:/live' } });
-  assert.deepEqual(ok, { cwd: 'W:/live', cwdKnown: true, cwdSource: 'working-directory' });
-  const fallback = await resolveWorkingDirectory({ agent: {}, header: { cwd: 'H:/header' }, workingDirectory: { ensure: async () => { throw new Error('no session'); } } });
-  assert.equal(fallback.cwd, 'H:/header');
-  assert.equal(fallback.cwdSource, 'header');
-  assert.match(fallback.note, /ensure-failed/u);
+test('工作目录：开启共享盘读取才 ensure；关闭态只读 get/header，失败不访问文件系统', async () => {
+  let ensureCalls = 0;
+  let getCalls = 0;
+  const service = {
+    ensure: async () => { ensureCalls += 1; return 'W:/live'; },
+    get: async () => { getCalls += 1; return 'G:/committed'; },
+  };
+  const on = await resolveWorkingDirectory({ agent: { session: { id: 's' } }, header: { cwd: 'H:/header' }, workingDirectory: service, shareReads: true });
+  assert.deepEqual(on, { cwd: 'W:/live', cwdKnown: true, cwdSource: 'working-directory' });
+  assert.equal(ensureCalls, 1);
+  assert.equal(getCalls, 0);
+  const off = await resolveWorkingDirectory({ agent: { session: { id: 's' } }, header: { cwd: 'H:/header' }, workingDirectory: service });
+  assert.deepEqual(off, { cwd: 'G:/committed', cwdKnown: true, cwdSource: 'working-directory.get' });
+  assert.equal(ensureCalls, 1, '关闭态没有调用 ensure');
+  assert.equal(getCalls, 1);
+  const ensureFailed = await resolveWorkingDirectory({
+    agent: { session: { id: 's' } }, header: { cwd: 'H:/header' },
+    workingDirectory: { ensure: async () => { throw new Error('no session'); }, get: async () => 'G:/committed' },
+    shareReads: true,
+  });
+  assert.equal(ensureFailed.cwd, 'G:/committed');
+  assert.equal(ensureFailed.cwdSource, 'working-directory.get');
+  assert.match(ensureFailed.note, /ensure-failed/u);
+  const getFailed = await resolveWorkingDirectory({
+    agent: {}, header: { cwd: 'H:/header' },
+    workingDirectory: { get: async () => { throw new Error('no projection'); } },
+  });
+  assert.equal(getFailed.cwd, 'H:/header');
+  assert.equal(getFailed.cwdSource, 'header');
+  assert.match(getFailed.note, /get-unavailable/u);
   const none = await resolveWorkingDirectory({ agent: {}, header: {}, workingDirectory: { ensure: async () => { throw new Error('x'); } } });
   assert.equal(none.cwdKnown, false);
   assert.equal(none.cwd, undefined);
@@ -140,7 +165,7 @@ test('工作目录：宿主核实优先，失败用会话头 cwd 并标来源，
 test('绑定：缓存命中直接用完整参数；未命中回退日志；缺会话/调用 id/参数时绑定不完整；目录未知不是缺失项', async () => {
   const cache = createActionCache();
   cache.put('s1', 'c1', { name: 'pwsh', arguments: { command: 'rm -rf /' }, schema: { type: 'object' }, rootCallId: 'r1', parentToken: { x: 1 }, header: { id: 's1' }, cwdHint: { cwd: 'W:/' }, toolCallSeq: 7 });
-  const hit = await bindAction({ req: escalationReq(session('s1', { cwd: 'H:/' }), 'c1'), cache, workingDirectory: { ensure: async () => 'W:/' } });
+  const hit = await bindAction({ req: escalationReq(session('s1', { cwd: 'H:/' }), 'c1'), cache, workingDirectory: { ensure: async () => 'W:/', get: async () => 'W:/' }, shareReads: true });
   assert.equal(hit.ok, true);
   assert.equal(hit.binding.argumentsSource, 'cache');
   assert.equal(hit.binding.cache, 'hit');
@@ -155,21 +180,21 @@ test('绑定：缓存命中直接用完整参数；未命中回退日志；缺�
     req: escalationReq(session('s1'), 'c-log'),
     cache,
     sessionQuery: { observeSession: async () => ({ header: {}, events: [{ type: 'tool/call', seq: 1, data: { callId: 'c-log', name: 'pwsh', arguments: '{"command":"ls"}' } }] }) },
-    workingDirectory: { ensure: async () => 'W:/' },
+    workingDirectory: { ensure: async () => 'W:/', get: async () => 'W:/' }, shareReads: true,
   });
   assert.equal(miss.ok, true);
   assert.equal(miss.binding.argumentsSource, 'log');
   assert.equal(miss.binding.cache, 'miss');
   assert.equal(miss.binding.logRead, 'found');
-  const none = await bindAction({ req: escalationReq(session('s1'), 'nope'), cache, workingDirectory: { ensure: async () => 'W:/' } });
+  const none = await bindAction({ req: escalationReq(session('s1'), 'nope'), cache, workingDirectory: { ensure: async () => 'W:/', get: async () => 'W:/' }, shareReads: true });
   assert.equal(none.ok, false);
   assert.deepEqual(none.missing, ['arguments']);
   assert.equal(none.binding.missingDetail, 'sessionQuery-missing', '缺失原因写明是宿主服务不可用，不是日志里找不到');
-  const noSession = await bindAction({ req: { toolName: 'pwsh', callId: 'c1' }, cache, workingDirectory: { ensure: async () => 'W:/' } });
+  const noSession = await bindAction({ req: { toolName: 'pwsh', callId: 'c1' }, cache, workingDirectory: { ensure: async () => 'W:/', get: async () => 'W:/' }, shareReads: true });
   assert.equal(noSession.ok, false);
   assert.ok(noSession.missing.includes('sessionId'));
   // 工作目录未知：绑定仍完整，`cwdKnown=false` 交审查如实说明（design §2.6），相对路径调查由 W3 返回明确错误。
-  const noCwd = await bindAction({ req: escalationReq(session('s1'), 'c1'), cache, workingDirectory: { ensure: async () => { throw new Error('x'); } } });
+  const noCwd = await bindAction({ req: escalationReq(session('s1'), 'c1'), cache, workingDirectory: { ensure: async () => { throw new Error('x'); } }, shareReads: true });
   assert.equal(noCwd.ok, true);
   assert.deepEqual(noCwd.missing, []);
   assert.equal(noCwd.binding.cwdKnown, false);
@@ -179,7 +204,7 @@ test('绑定：缓存命中直接用完整参数；未命中回退日志；缺�
     req: escalationReq(session('s1'), 'c-raw'),
     cache,
     sessionQuery: { observeSession: async () => ({ header: {}, events: [{ type: 'tool/call', seq: 1, data: { callId: 'c-raw', name: 'pwsh', arguments: 'Remove-Item -Recurse -Force C:\\x' } }] }) },
-    workingDirectory: { ensure: async () => 'W:/' },
+    workingDirectory: { ensure: async () => 'W:/', get: async () => 'W:/' }, shareReads: true,
   });
   assert.equal(unparsed.ok, false);
   assert.deepEqual(unparsed.missing, ['arguments']);
@@ -190,7 +215,7 @@ test('绑定：缓存命中直接用完整参数；未命中回退日志；缺�
     req: escalationReq(session('s1'), 'c-num'),
     cache,
     sessionQuery: { observeSession: async () => ({ header: {}, events: [{ type: 'tool/call', seq: 1, data: { callId: 'c-num', name: 'pwsh', arguments: '42' } }] }) },
-    workingDirectory: { ensure: async () => 'W:/' },
+    workingDirectory: { ensure: async () => 'W:/', get: async () => 'W:/' }, shareReads: true,
   });
   assert.equal(notObject.ok, false);
   assert.equal(notObject.binding.missingDetail, 'arguments-not-object');
@@ -199,10 +224,77 @@ test('绑定：缓存命中直接用完整参数；未命中回退日志；缺�
     req: escalationReq(session('s1'), 'c-arr'),
     cache,
     sessionQuery: { observeSession: async () => ({ header: {}, events: [{ type: 'tool/call', seq: 1, data: { callId: 'c-arr', name: 'pwsh', arguments: '["powershell","-Command","ls"]' } }] }) },
-    workingDirectory: { ensure: async () => 'W:/' },
+    workingDirectory: { ensure: async () => 'W:/', get: async () => 'W:/' }, shareReads: true,
   });
   assert.equal(arrayRoot.ok, true);
   assert.deepEqual(arrayRoot.binding.arguments, ['powershell', '-Command', 'ls']);
+});
+
+test('ISS-652：pwsh/bash/async_run 的 workdir 决定执行目录；未登记目录参数与非法参数不静默退回', async () => {
+  assert.deepEqual(workdirRequestOf('write', { workdir: 'sub' }), { applies: false });
+  assert.deepEqual(workdirRequestOf('pwsh', {}), { applies: true, kind: 'session' });
+  assert.deepEqual(workdirRequestOf('pwsh', { workdir: 'sub' }), { applies: true, kind: 'relative', raw: 'sub' });
+  assert.deepEqual(workdirRequestOf('pwsh', { workdir: 'W:\\sub' }), { applies: true, kind: 'absolute', path: 'W:\\sub' });
+  assert.deepEqual(workdirRequestOf('bash', { workdir: '' }), { applies: true, kind: 'invalid', reason: 'blank' });
+  assert.deepEqual(workdirRequestOf('bash', { workdir: 123 }), { applies: true, kind: 'invalid', reason: 'not-a-string' });
+  // 命令类工具按实参识别，不依赖工具名白名单；未登记的目录参数使执行目录未知。
+  assert.deepEqual(workdirRequestOf('async_run', { command: 'x', workdir: 'sub' }), { applies: true, kind: 'relative', raw: 'sub' });
+  assert.deepEqual(workdirRequestOf('pwsh', { command: 'x', cwd: 'W:/other' }), { applies: true, kind: 'unregistered', key: 'cwd' });
+  assert.deepEqual(workdirRequestOf('async_run', { cmd: 'x', workingDirectory: 'W:/other' }), { applies: true, kind: 'unregistered', key: 'workingDirectory' });
+  assert.deepEqual(workdirRequestOf('write', { file_path: 'x', cwd: 'W:/other' }), { applies: false });
+  const cache = createActionCache();
+  const bind = async (toolName, args, cwd = 'W:/w') => {
+    cache.put('s1', `c-${toolName}-${JSON.stringify(args)}`, { name: toolName, arguments: args });
+    const bound = await bindAction({
+      req: escalationReq(session('s1', { cwd }), `c-${toolName}-${JSON.stringify(args)}`, toolName),
+      cache,
+      workingDirectory: { get: async () => cwd },
+    });
+    return bound.binding;
+  };
+  const relative = await bind('pwsh', { command: 'x', workdir: 'sub' });
+  assert.equal(relative.cwd, path.resolve('W:/w', 'sub'));
+  assert.equal(relative.cwdKnown, true);
+  assert.equal(relative.cwdSource, 'argument-relative');
+  assert.equal(relative.sessionCwd, 'W:/w', '会话目录另存，供映像路径判据使用');
+  const absolute = await bind('pwsh', { command: 'x', workdir: 'W:/w/sub' });
+  assert.equal(absolute.cwd, 'W:/w/sub');
+  assert.equal(absolute.cwdSource, 'argument-absolute');
+  const noWorkdir = await bind('pwsh', { command: 'x' });
+  assert.equal(noWorkdir.cwd, 'W:/w');
+  assert.equal(noWorkdir.cwdSource, 'working-directory.get');
+  // async_run 与服务插件也按 workdir 解析。
+  const asyncAbsolute = await bind('async_run', { command: 'x', workdir: 'W:/other' });
+  assert.equal(asyncAbsolute.cwd, 'W:/other');
+  assert.equal(asyncAbsolute.cwdSource, 'argument-absolute');
+  const asyncUnregistered = await bind('async_run', { command: 'x', cwd: 'W:/other' });
+  assert.equal(asyncUnregistered.cwd, undefined);
+  assert.equal(asyncUnregistered.cwdKnown, false);
+  assert.equal(asyncUnregistered.cwdSource, 'unknown');
+  assert.match(asyncUnregistered.cwdNote, /cwd/u);
+  const pwshUnregistered = await bind('pwsh', { command: 'x', directory: 'W:/other' });
+  assert.equal(pwshUnregistered.cwdKnown, false);
+  assert.equal(pwshUnregistered.cwdSource, 'unknown');
+  const ignored = await bind('write', { file_path: 'x', workdir: 'sub' });
+  assert.equal(ignored.cwd, 'W:/w', '非 workdir 工具忽略同名参数');
+  const blank = await bind('pwsh', { command: 'x', workdir: '' });
+  assert.equal(blank.cwdKnown, false);
+  assert.equal(blank.cwd, undefined);
+  assert.equal(blank.cwdSource, 'argument-invalid');
+  assert.match(blank.cwdNote, /workdir-blank/u);
+  const invalid = await bind('bash', { command: 'x', workdir: 123 });
+  assert.equal(invalid.cwd, undefined, '参数非法不能静默留下会话目录');
+  assert.equal(invalid.cwdSource, 'argument-invalid');
+  assert.match(invalid.cwdNote, /not-a-string/u);
+  const noSessionCwd = await bindAction({
+    req: escalationReq(session('s1', { cwd: undefined }), 'c-rel', 'pwsh'),
+    cache: { take: () => ({ status: 'hit', record: { arguments: { command: 'x', workdir: 'sub' }, schema: undefined } }) },
+    workingDirectory: { get: async () => undefined },
+  });
+  assert.equal(noSessionCwd.binding.cwdKnown, false);
+  assert.equal(noSessionCwd.binding.cwd, undefined, '相对 workdir 无法解析时不得留下会话目录');
+  assert.equal(noSessionCwd.binding.cwdSource, 'argument-relative-unresolved');
+  assert.match(noSessionCwd.binding.cwdNote, /session-cwd-unknown/u);
 });
 
 // ── 会话类别与接管判定 ───────────────────────────────────────────────────
@@ -479,7 +571,11 @@ test('审批入口：升权目标上限、unknownSubject、审查端口缺失与
     { config: Config({ fallback: 'ask' }), review: async () => ({ kind: 'timeout' }), humanHandoff: async () => ({ kind: 'human-deny', reason: 'no' }), expect: 'rejected', decision: 'human-deny', notify: en('human-deny', 'human', 'waiting-human', /Human denied: no/u) },
     { config: Config({ fallback: 'ask' }), review: async () => ({ kind: 'timeout' }), humanHandoff: async () => undefined, expect: 'rejected', decision: 'timeout', notify: en('timeout', 'timeout', 'waiting-human', /no human channel/u) },
     { config: Config({ fallback: 'ask', language: { agent: 'zh' } }), review: async () => ({ kind: 'timeout' }), humanHandoff: async () => undefined, expect: 'rejected', decision: 'timeout', notify: zh('timeout', 'timeout', 'waiting-human', /没有可用的人工通道/u) },
+    { config: Config({ fallback: 'ask' }), review: async () => ({ kind: 'permission-target', reason: 'not named', scopeGuard: { status: 'not-named', reason: 'not named' } }), expect: 'rejected', decision: 'permission-target', notify: en('permission-target', 'rule', 'waiting-human', /human handoff not wired/u), humanUnavailable: true },
+    { config: Config({ fallback: 'ask' }), review: async () => ({ kind: 'permission-target', reason: 'not named', scopeGuard: { status: 'not-named', reason: 'not named' } }), humanHandoff: async () => ({ kind: 'timeout', reason: 'human-timeout', failureCategory: 'human-timeout' }), expect: 'rejected', decision: 'permission-target', notify: en('permission-target', 'rule', 'waiting-human', /human-timeout/u), humanExpired: true },
+    { config: Config({ fallback: 'ask' }), review: async () => ({ kind: 'permission-target', reason: 'not named', scopeGuard: { status: 'not-named', reason: 'not named' } }), humanHandoff: async () => { throw new Error('handoff channel down'); }, expect: 'rejected', decision: 'permission-target', notify: en('permission-target', 'rule', 'waiting-human', /human handoff threw/u), humanUnavailable: true },
     { config: Config({ fallback: 'reject' }), review: async () => ({ kind: 'timeout' }), humanHandoff: async () => ({ kind: 'human-allow' }), expect: 'rejected', decision: 'timeout', notify: en('timeout', 'timeout', 'reviewing', /timed out/u), noHuman: true },
+
   ];
   for (const item of cases) {
     let humanCalls = 0;
@@ -506,6 +602,14 @@ test('审批入口：升权目标上限、unknownSubject、审查端口缺失与
     assert.equal(notice.stage, item.notify.stage, '阶段闭集');
     assert.equal(notice.language, item.notify.language, '理由语言 = language.agent');
     assert.match(notice.reason, item.notify.reason, JSON.stringify(notice));
+    if (item.humanUnavailable) {
+      assert.equal(notice.humanUnavailable, true, JSON.stringify(notice));
+      assert.equal(notice.humanExpired, undefined, '人工不可用不能同时写成到点');
+    }
+    if (item.humanExpired) {
+      assert.equal(notice.humanExpired, true, JSON.stringify(notice));
+      assert.equal(notice.humanUnavailable, undefined, '人工到点不能同时写成不可用');
+    }
     // ISS-513：英文结论理由是纯英文——插件自产片段按语言取词；端口的 reason 作为 {detail} 数据出现时也不夹带中文。
     if (item.notify.language === 'en') assert.doesNotMatch(notice.reason, /[\u3400-\u9fff]/u, `英文结论理由不含中文：${notice.reason}`);
     assert.equal(notice.binding.callId, callId, '通知带绑定记录');
@@ -1049,7 +1153,7 @@ test('ISS-617 agent/created：mode=off 且宿主没有 permissionPresets.set 时
 
 // ── 自旧 lib/subagents.js 迁入、仍保护用户结果的反例（ISS-526；需求 H4 失败处理）────────
 
-test('身份登记失败只审计、不影响覆盖与接管：子会话身份未落地时，下次审批按候选重试登记（registered-identity-retry）', async () => {
+test('身份登记失败只审计、不影响覆盖与接管：子会话身份未登记成功时，下次审批按候选重试登记（registered-identity-retry）', async () => {
   await withoutUncaught(async () => {
     const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }]]);
     const attempts = [];

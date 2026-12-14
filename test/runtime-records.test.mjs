@@ -9,7 +9,7 @@ import { createLifecycle } from '../lib/core/lifecycle.js';
 import { createFsTools } from '../lib/core/fs-tools.js';
 import { investigationEntryOf } from '../lib/core/reviewer.js';
 import { clipText, createTraceStore, reviewIdOf } from '../lib/runtime/trace-store.js';
-import { createRuntime } from '../lib/runtime/runtime.js';
+import { createRuntime, argsSummaryOf } from '../lib/runtime/runtime.js';
 import { fakeClock, harness } from './helpers/runtime-harness.mjs';
 import { memFs } from './helpers/core-fs.mjs';
 
@@ -150,6 +150,26 @@ test('跳过的链接计数落盘后原样读回：现行记录的合并字段�
   const old = (await fresh.detail('s1', 'a0')).record;
   assert.deepEqual(old.investigation.tools[0].skipped, oldSkipped, 'alpha.6 记录的两个分类字段连同键序都保留');
   assert.equal(Object.hasOwn(old.investigation.tools[0].skipped, 'symlinksSkipped'), false, '读取器不给旧记录补合并项');
+});
+
+test('ISS-647：材料缺口随记录落盘并原样读回；旧记录没有该字段时不补', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir });
+  await store.init();
+  const contextGaps = {
+    notes: [{ key: 'agents-file-missing', code: 'ENOENT' }],
+    readFailures: [{ kind: 'session-read', role: 'root', reason: 'window-failed' }],
+  };
+  assert.equal(await store.record(entry({ contextGaps })), true);
+  assert.equal(await store.record(entry({ kind: 'settle', endedAt: 2000, finalOutcome: 'allowed-once', decisionSource: 'model', contextGaps: undefined })), true);
+  await store.flush();
+  const fresh = createTraceStore({ dir });
+  await fresh.init();
+  assert.deepEqual((await fresh.detail('s1', 'a1')).record.contextGaps, contextGaps, '缺口的说明与读取失败原样保存');
+  // 旧记录没有这个字段：读取器不补空对象，详情里保持缺席。
+  appendFileSync(join(dir, 's1.jsonl'), `${JSON.stringify(diskReview('a-old'))}\n${JSON.stringify(diskSettle('a-old'))}\n`, 'utf8');
+  const old = await fresh.detail('s1', 'a-old');
+  assert.equal(Object.hasOwn(old.record, 'contextGaps'), false, '旧记录不补材料缺口');
 });
 
 // ── ISS-562：读取结果三态——已确证未记录／部分可读／完全读不到 ──────────────────
@@ -665,6 +685,115 @@ test('ISS-595：内存行在出口处理完成前不持有原文，处理后与�
   // 同一审批重复登记不生效，也不改动已登记的内存行。
   assert.equal(await store.record(entry({ requestReason: 'again SECRET' })), false);
   assert.equal((await store.detail('s1', 'a1')).record.requestReason, 'deploy with *** token');
+});
+
+test('ISS-668：参数摘要不在构成时截短，完整命令文本交给记录出口先处理后裁剪', () => {
+  const secret = 'password=s3cretpw';
+  const command = `${'A'.repeat(235)}${secret}`;
+  const summary = argsSummaryOf({ command });
+  assert.ok(summary.startsWith(command), '命令文本不在构成摘要时截短');
+  assert.ok(summary.includes(secret), '完整敏感值留给出口规则匹配');
+  assert.equal(argsSummaryOf({ command: 'npm run build' }), 'npm run build [command]', '短命令仍带键名');
+  assert.equal(argsSummaryOf('raw text'), 'raw text', '非对象参数原样交给出口');
+});
+
+test('ISS-668：参数摘要与工作目录先按出口规则处理再裁剪，跨边界敏感值不残留原文前缀', async () => {
+  const fs = memStoreFs();
+  const secret = 'password=s3cretpw';
+  const store = createTraceStore({ dir: 'mem', fs, redact: async (text) => text.replaceAll(secret, '[redacted]') });
+  await store.init();
+  // 敏感值起点落在旧摘要上限（240 字符）之前 5 个字符处：先截短再处理会留下 "password=s3c" 一类前缀。
+  const command = `${'A'.repeat(235)}${secret}`;
+  await store.record(entry({ toolArgsSummary: command, cwd: `C:\\work\\${secret}` }));
+  const detail = await store.detail('s1', 'a1');
+  assert.equal(detail.status, 'ok');
+  assert.equal(detail.record.toolArgsSummary.includes('password'), false, `摘要残留敏感前缀：${detail.record.toolArgsSummary}`);
+  assert.match(detail.record.toolArgsSummary, /^A{235}/u, '敏感值之前的内容保留');
+  assert.ok(detail.record.toolArgsSummary.length <= 241, '摘要仍按显示长度裁剪');
+  assert.equal(detail.record.cwd, 'C:\\work\\[redacted]', '工作目录同样经过出口规则');
+  const diskLine = fs.files.get('mem/s1.jsonl').content.trim();
+  assert.equal(diskLine.includes('password'), false, '磁盘记录同样先处理后裁剪');
+  assert.equal(JSON.parse(diskLine).cwd, 'C:\\work\\[redacted]');
+});
+
+test('ISS-651：contextGaps 等对象字段的字符串叶子也按出口规则处理，内存先行留空、落盘与回读一致', async () => {
+  const fs = memStoreFs();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const store = createTraceStore({ dir: 'mem', fs, redact: async (text) => { await gate; return mask(text); } });
+  await store.init();
+  const contextGaps = {
+    notes: [{ key: 'agents-file-read-failed', code: 'READ-FAILED' }],
+    readFailures: [{ kind: 'agents-file', reason: 'AGENTS.md: SECRET in path' }],
+    unknown: 7,
+  };
+  const investigation = [{ tool: 'process_list', code: 'OK', stop: { reason: 'SECRET stop', waitedMs: 3 } }];
+  const pending = store.record(entry({ contextGaps, investigation, limit: { field: 'context', detail: 'SECRET limit' } }));
+  await ticks();
+  const before = await store.detail('s1', 'a1');
+  assert.equal(before.record.contextGaps, undefined, '出口处理完成前内存行不持有对象原文');
+  assert.equal(before.record.investigation, undefined);
+  assert.equal(JSON.stringify(before.record).includes('SECRET'), false);
+  release();
+  assert.equal(await pending, true);
+  const after = await store.detail('s1', 'a1');
+  assert.deepEqual(after.record.contextGaps.notes, [{ key: 'agents-file-read-failed', code: 'READ-FAILED' }], '稳定键名与码不变');
+  assert.equal(after.record.contextGaps.readFailures[0].reason, 'AGENTS.md: *** in path');
+  assert.equal(after.record.contextGaps.unknown, 7, '数字不变');
+  assert.equal(after.record.investigation[0].stop.reason, '*** stop');
+  assert.equal(after.record.investigation[0].stop.waitedMs, 3);
+  assert.equal(after.record.limit.detail, '*** limit');
+  const diskLine = fs.files.get('mem/s1.jsonl').content.trim();
+  assert.equal(diskLine.includes('SECRET'), false, '磁盘已遮蔽');
+  const fresh = createTraceStore({ dir: 'mem', fs, redact: mask });
+  const reread = await fresh.detail('s1', 'a1');
+  assert.equal(reread.record.contextGaps.readFailures[0].reason, 'AGENTS.md: *** in path', '回读同样处理旧行');
+  assert.equal(reread.record.investigation[0].stop.reason, '*** stop');
+  // 叶子处理失败只替换该叶子，其他叶子照常处理。
+  const partial = createTraceStore({ dir: 'mem2', fs: memStoreFs(), redact: async (text) => { if (text.includes('BOOM')) throw new Error('bad'); return mask(text); } });
+  await partial.record(entry({ approvalId: 'a2', contextGaps: { readFailures: [{ reason: 'BOOM' }, { reason: 'SECRET ok' }] } }));
+  const partialDetail = await partial.detail('s1', 'a2');
+  assert.equal(partialDetail.record.contextGaps.readFailures[0].reason, '[redaction-unavailable]');
+  assert.equal(partialDetail.record.contextGaps.readFailures[1].reason, '*** ok');
+});
+
+test('ISS-651：稳定码/枚举不被脱敏改写；对象字段遍历失败时删除字段而不是换成字符串', async () => {
+  const stable = createTraceStore({
+    dir: 'mem3',
+    fs: memStoreFs(),
+    redact: async (text) => text.replace(/[A-Za-z]+/gu, 'X'),
+  });
+  await stable.record(entry({
+    approvalId: 'a3',
+    contextGaps: {
+      notes: [{ key: 'agents-file-read-failed', code: 'READ-FAILED' }],
+      readFailures: [{ kind: 'agents-file', reason: 'Secret free text' }],
+    },
+    streamExit: { status: 'exited-late', waitedMs: 1 },
+    limit: { field: 'context', detail: 'Secret limit', adjustable: 'plugin' },
+    investigation: [{ name: 'process_list', status: 'ok', stop: { reason: 'Secret stop', method: 'verified-handle-tree', direct: 'exited', descendants: 'exited', outcome: 'pid-reused', waitedMs: 1 } }],
+  }));
+  const stableDetail = await stable.detail('s1', 'a3');
+  assert.deepEqual(stableDetail.record.contextGaps.notes, [{ key: 'agents-file-read-failed', code: 'READ-FAILED' }], '稳定键/码保持原值，Typert 枚举仍合法');
+  assert.equal(stableDetail.record.contextGaps.readFailures[0].kind, 'agents-file');
+  assert.equal(stableDetail.record.contextGaps.readFailures[0].reason, 'X X X', '自由文本仍脱敏');
+  assert.equal(stableDetail.record.streamExit.status, 'exited-late');
+  assert.equal(stableDetail.record.limit.adjustable, 'plugin');
+  const stop = stableDetail.record.investigation[0].stop;
+  assert.deepEqual(
+    { method: stop.method, direct: stop.direct, descendants: stop.descendants, outcome: stop.outcome },
+    { method: 'verified-handle-tree', direct: 'exited', descendants: 'exited', outcome: 'pid-reused' },
+    '停止摘要的闭集码保持原值，枚举校验不被脱敏改写破坏',
+  );
+  assert.equal(stop.reason, 'X X', '停止原因按自由文本处理');
+
+  const cyclic = { notes: [] };
+  cyclic.self = cyclic;
+  const broken = createTraceStore({ dir: 'mem4', fs: memStoreFs(), redact: mask });
+  await broken.record(entry({ approvalId: 'a4', contextGaps: cyclic }));
+  const brokenDetail = await broken.detail('s1', 'a4');
+  assert.equal(Object.hasOwn(brokenDetail.record, 'contextGaps'), false, '遍历失败字段删除，不写字符串占位破坏严格对象');
+  assert.equal(brokenDetail.record.approvalId, 'a4', '其余基础结果保留');
 });
 
 test('ISS-595：写失败的内存暂存行同样遮蔽；旧代落盘的原文在回读时按当前规则处理且不改写磁盘', async () => {
@@ -1737,7 +1866,7 @@ test('ISS-513：请求进入后把全局语言从 zh 改成 en，本条申请的
   assert.equal(env.configInput.language.agent, 'en', '申请期间全局语言已改为 en');
   releaseReview();
   await until(() => env.sent.length === 1, '待决通知');
-  assert.match(env.sent[0].text, /^\[自动审批\] pwsh（请求 workspace-write） 正在等待人工决定。/u, '待决通知用进入时的中文');
+  assert.match(env.sent[0].text, /^\[自动审批\] pwsh（请求 workspace-write） 已转交人工决定。如已收到这次申请的最终结果，请以该结果为准。/u, '待决通知用进入时的中文');
   // 人工到点：结算通知与记录理由仍用进入时的中文。
   clock.advance(1000);
   assert.equal(await outcome, 'rejected');
@@ -1755,6 +1884,27 @@ test('ISS-513：请求进入后把全局语言从 zh 改成 en，本条申请的
   await env.runtime.idle();
   await until(() => env.sent.length === 3, '后续请求的通知');
   assert.match(env.sent[2].text, /^\[auto-approve\] Approved for this call: pwsh \(requested workspace-write\)\. You can proceed\./u, '后续请求用英文');
+});
+
+test('ISS-647：审查端口交回的材料缺口进入记录详情，记录列表不带全文', async (t) => {
+  const contextGaps = {
+    notes: [{ key: 'agents-file-read-failed', code: 'read-failed' }],
+    readFailures: [{ kind: 'agents-file', role: 'current', reason: 'AGENTS.md: device I/O error' }],
+  };
+  const env = harness({
+    records: true,
+    review: async (binding, ctx) => {
+      ctx.onStage?.('reviewing');
+      return { kind: 'model-allow', risk: 'low', authorization: 'high', rationale: 'ok', contextGaps };
+    },
+  });
+  t.after(async () => { await env.runtime.stop(); env.cleanup(); });
+  assert.equal(await env.request('s1', 'c-gaps'), 'allowed-once');
+  await env.runtime.idle();
+  const row = (await env.runtime.traceRecords('s1')).records[0];
+  assert.equal(Object.hasOwn(row, 'contextGaps'), false, '列表投影不带材料缺口');
+  const detail = await env.runtime.traceRecord('s1', row.approvalId);
+  assert.deepEqual(detail.record.contextGaps, contextGaps, '审查端口的材料缺口进入详情');
 });
 
 test('ISS-513：英文记录的 settle 行理由是纯英文——端口自产的超时原因按请求语言取词，不再把中文 detail 混进英文外框；通知与审计行同语', async (t) => {

@@ -11,7 +11,10 @@
  *            实例端口、服务名、主机名……）。
  *   引用  —— 全部跟踪文本文件零命中未随仓公开的内部引用（事实登记簿指针、
  *            事实/问题编号引用形态、退役需求编号（R 锚）、过程稿文件名、
- *            证据与临时区指针）。
+ *            证据与临时区指针）。其中只在源码里才有意义的几条（未公开的过程稿文件名、
+ *            未公开的问题编号、内部用例与审查编号、制作轮次编号、error 级黑话）按随包
+ *            文件与全部代码文件检查，含随包的 `.md` 提示稿；短码与轮次编号只在注释里报，
+ *            代码里同形的是错误码、编码字与变量名。
  *
  * 用法：
  *   node tools/check-public-surface.mjs              # 全绿退出 0，有违规退出 1
@@ -31,6 +34,32 @@ import { fileURLToPath } from 'node:url';
 
 /** 仓库根（本文件位于 tools/ 下）。 */
 export const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+/**
+ * 随包文档里列出的 ISS 编号。随包代码可以引用这些条目，未知编号仍是悬空引用。
+ *
+ * 按待检根现算，不随模块加载固定：`runCheck(其他目录)` 必须按那个目录的文档判断，
+ * 否则会拿本仓的编号去豁免别的目录。
+ * @param {string} root - 仓库根。
+ * @returns {Set<string>} 文档里出现过的 ISS 编号。
+ */
+export function publicIssueIdsOf(root = ROOT) {
+  const ids = new Set();
+  for (const file of ['docs/issues.md', 'docs/requirements.md', 'docs/design.md', 'docs/verification.md', 'CHANGELOG.md', 'CHANGELOG.en.md', 'README.md', 'docs/user-reference.md']) {
+    try {
+      const text = readFileSync(join(root, file), 'utf8');
+      for (const hit of text.matchAll(/\bISS-\d+\b/gu)) ids.add(hit[0]);
+    } catch {
+      /* 文档缺失时该文件不贡献可解析编号；其他文件继续。 */
+    }
+  }
+  return ids;
+}
+
+/** 随包源码的路径范围（与 package.json 的 files 对齐）。 */
+function isPackageSource(file) {
+  return file.startsWith('lib/') || file.startsWith('policy/') || file.startsWith('assets/') || file === 'client.js' || /^typert\.[^/]+\.js$/u.test(file);
+}
 
 /**
  * 本机指纹。命中即违规——这些串只会出现在本机环境，公开范围出现必是漏网。
@@ -75,17 +104,50 @@ export const INTERNAL_REFS = [
   { id: 'evidence', label: '证据区指针', re: /docs[\\/]evidence/gu },
   { id: 'scratch', label: '临时工作区指针', re: /\.tmp[\\/]/gu },
   { id: 'deploy-log', label: '本机部署记录', re: /deploy-38114-r\d+/gu },
+  // 代码注释同样受检（见本表上方说明）。这些形态按文件类型限定在源码内：
+  // 公开问题清单与中英文变更记录本来就要引用 ISS 编号，文档里不是悬空引用。
+  { id: 'alpha8-design-doc', label: '未公开的过程稿文件名', re: /\bdesign-alpha\d+-(?:guard|core|ui)\b/gu, codeOnly: true },
+  // 问题编号：随包源码只能引用随包文档里列出的编号；带字母的变体（如 ISS-D9）不在公开清单的形态内。
+  { id: 'issue-id-code', label: '随包代码里未公开的问题编号引用', re: /\bISS-[A-Z]*\d+\b/gu, codeOnly: true, packageOnly: true, publicIssueIds: true },
+  // 用例与审查编号分两层。`G1-C1`、`G1-新-2` 这类形态只会是内部编号，在全部代码里都报；
+  // 短码（`C123`、`E10`、`N4`、`T9`、`B-1`）与「盲审」「复审⑧」只在注释里报——同样的字母数字
+  // 组合在代码里是合法的错误码、编码字与分组名（`"E10"`、`"C100"`、`"G1-0"`）。
+  { id: 'case-id-code', label: '代码里的内部用例编号', re: /\bG\d+-C\d+\b|\bG\d+-新-\d+\b|§C\?/gu, codeOnly: true },
+  {
+    id: 'case-id-annotation',
+    label: '代码注释里的内部用例、审查编号与审查轮次',
+    re: /\b(?:[BENRTZ]-?\d{1,2}|G\d+(?!-(?:C\d+|新-\d+)\b)|(?<!G\d+-)C-?\d{1,3})\b|盲审|复审[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳\d]|§C\?/gu,
+    codeOnly: true,
+    annotation: true,
+  },
+  // 轮次编号同样分两层。紧跟章节号的双位数轮次（`§4.2 r11`）在全部代码里都报；其余 `r9`、
+  // `r42` 只在注释里报——测试里的 rpcId（`r20`）、变量名与文件名不是轮次。
+  { id: 'round-id-code', label: '代码里的批次或轮次编号', re: /(?:§\s*\d+(?:\.\d+)*\s+)r\d{2,}\b/gu, codeOnly: true },
+  { id: 'round-id-annotation', label: '代码注释里的制作轮次编号', re: /(?<![A-Za-z0-9_.])r\d{1,3}(?![A-Za-z0-9_])/gu, codeOnly: true, annotation: true },
+  // 术语表通用黑话表的 error 级整词；「验收口径」是复合词，不算。
+  {
+    id: 'jargon-error-code',
+    label: '代码里的 error 级黑话',
+    re: /赋能|抓手|打通|拉通|颗粒度|沉淀|落地|底层逻辑|心智负担|底座|中台|飞轮|叙事|张力|闭环|台账|铁律|兜底|跑通|卡点|链路|(?<!验)收口/gu,
+    codeOnly: true,
+  },
 ];
 
 /**
  * 豁免清单。豁免是**逐文件具名**的，不按模式——模式豁免会悄悄放大到新文件上。
+ *
+ * `rules` 写明豁免哪些判据：`'all'` 是整文件不扫，数组是只跳过列出的判据、其余照常检查。
+ * 能按判据豁免的不整文件豁免：样本文件只因为某一条判据必须承载禁用形态，没有理由连
+ * 本机指纹也不查。
  *
  * `audit` 决定该文件是否进「发布前待办」段：判据自身按设计承载禁用形态（它的规则表就是
  * 那些正则源码），**不是**泄漏，故 `audit: false`。这个区分不是洁癖：把规则表与真泄漏
  * 混在一起报，真待办会被定义性噪声淹掉。
  */
 export const EXEMPT = new Map([
-  ['tools/check-public-surface.mjs', { reason: '判据自身必然承载禁用形态（规则表即正则源码）', audit: false }],
+  ['tools/check-public-surface.mjs', { reason: '判据自身必然承载禁用形态（规则表即正则源码）', rules: 'all', audit: false }],
+  // 文本防回潮测试必须保存 error 级黑话才能测试别处是否出现；只豁免这一条判据。
+  ['test/text-hygiene.test.mjs', { reason: 'error 级黑话词表即测试样本，不是公开文案', rules: ['jargon-error-code'], audit: false }],
 ]);
 
 /** 允许出现 `.local/` 字面的源码：配置加载器、其示例、判据自身与判据单测（样本必然承载禁用形态）。 */
@@ -101,6 +163,95 @@ const CODE_EXT = /\.(?:mjs|cjs|js|ts|mts|cts|ya?ml|ps1|sh|json)$/iu;
 
 /** 单文件扫描上限（字节）。超过只做路径级判据，不做内容判据；超限事实显式登记。 */
 export const MAX_SCAN_BYTES = 4 * 1024 * 1024;
+
+/** 注释语法：`c` 是 C 家族（行注释与块注释），`powershell` 是 `<# #>` 与 `#`，`hash` 是 `#`；`none` 没有注释。 */
+function commentStyleOf(file) {
+  if (/\.(?:js|mjs|cjs|ts|mts|cts)$/iu.test(file)) return 'c';
+  if (/\.ps1$/iu.test(file)) return 'powershell';
+  if (/\.(?:ya?ml|sh)$/iu.test(file)) return 'hash';
+  return 'none';
+}
+
+/**
+ * 只保留注释的文本视图：非注释字符换成空格，行数与列号不变，注释里的判据照常报位置。
+ *
+ * 字符串字面量里的 `//`、`#` 不算注释起点；块注释与反引号模板字符串跨行延续。正则字面量
+ * 不单独识别——里面有引号的那一行，其后的注释会被当成字符串而不进视图；这种行只会少报，
+ * 不会把代码误当注释。
+ * @param {string} text - 原始文本。
+ * @param {string} file - 相对路径（决定注释语法）。
+ * @returns {string} 只含注释的文本；没有注释语法的文件返回空串。
+ */
+function commentView(text, file) {
+  const style = commentStyleOf(file);
+  if (style === 'none') return '';
+  const cStyle = style === 'c';
+  const psStyle = style === 'powershell';
+  const out = [];
+  let block = false;
+  let template = false;
+  for (const line of text.split(/\r?\n/)) {
+    const kept = new Array(line.length).fill(' ');
+    let index = 0;
+    while (index < line.length) {
+      const ch = line[index];
+      const next = line[index + 1];
+      if (block) {
+        if ((cStyle && ch === '*' && next === '/') || (psStyle && ch === '#' && next === '>')) {
+          block = false;
+          index += 2;
+        } else {
+          kept[index] = ch;
+          index += 1;
+        }
+        continue;
+      }
+      if (cStyle && template) {
+        if (ch === '\\') index += 2;
+        else {
+          if (ch === '`') template = false;
+          index += 1;
+        }
+        continue;
+      }
+      if (cStyle && (ch === "'" || ch === '"')) {
+        index += 1;
+        while (index < line.length && line[index] !== ch) index += line[index] === '\\' ? 2 : 1;
+        index += 1;
+        continue;
+      }
+      if (cStyle && (ch === '/' && next === '/')) {
+        for (let at = index; at < line.length; at += 1) kept[at] = line[at];
+        break;
+      }
+      if (cStyle && (ch === '/' && next === '*')) {
+        block = true;
+        index += 2;
+        continue;
+      }
+      if (psStyle && ch === '<' && next === '#') {
+        block = true;
+        index += 2;
+        continue;
+      }
+      if (!cStyle && ch === '#' && (index === 0 || /\s/u.test(line[index - 1]))) {
+        for (let at = index; at < line.length; at += 1) kept[at] = line[at];
+        break;
+      }
+      if (cStyle && ch === '`') template = true;
+      index += 1;
+    }
+    out.push(kept.join(''));
+  }
+  return out.join('\n');
+}
+
+/** 一条判据在某个文件上是否生效：源码判据覆盖全部代码文件与随包文件（含随包的 `.md` 提示稿）。 */
+function ruleAppliesTo(rule, file) {
+  if (rule.codeOnly === true && !CODE_EXT.test(file) && !isPackageSource(file)) return false;
+  if (rule.packageOnly === true && !isPackageSource(file)) return false;
+  return true;
+}
 
 /**
  * 列出应当受检的文件（仓库相对路径，正斜杠）。
@@ -223,20 +374,29 @@ function normalizeIntegrity(text) {
  * 本函数必须报出来——「检查器恒绿」与「公开范围干净」是两件事，必须能区分。
  * @param {string} text - 待扫文本。
  * @param {object} [options] - 选项。
- * @param {string} [options.file] - 相对路径（写进违规记录）。
+ * @param {string} [options.file] - 相对路径（写进违规记录，也决定哪些判据生效、按哪种注释语法取注释）。
  * @param {boolean} [options.skipReferences] - 跳过内部引用判据（结构检查用）。
+ * @param {Set<string>} [options.publicIssueIds] - 随包文档列出的 ISS 编号；缺省按本仓文档取。
+ * @param {string[]} [options.skipRules] - 本次跳过的判据（逐文件的按判据豁免）。
  * @returns {Array<{rule: string, label: string, file: string, line: number, column: number, match: string}>} 违规列表。
  */
 export function scanText(text, options = {}) {
   const file = options.file ?? '<text>';
   const violations = [];
   const lines = text.split(/\r?\n/);
+  // 只在注释里报的判据看注释视图：代码里的同形字符串、错误码与变量名不受这条判据约束。
+  const annotationLines = commentView(text, file).split('\n');
+  const publicIssueIds = options.publicIssueIds ?? publicIssueIdsOf(ROOT);
   const rules = [...FINGERPRINTS, ...(options.skipReferences === true ? [] : INTERNAL_REFS)];
   for (const rule of rules) {
-    for (let index = 0; index < lines.length; index++) {
+    if (options.skipRules?.includes(rule.id)) continue;
+    if (!ruleAppliesTo(rule, file)) continue;
+    const target = rule.annotation === true ? annotationLines : lines;
+    for (let index = 0; index < target.length; index++) {
       const re = new RegExp(rule.re.source, rule.re.flags);
       let hit;
-      while ((hit = re.exec(lines[index])) !== null) {
+      while ((hit = re.exec(target[index])) !== null) {
+        if (rule.publicIssueIds === true && publicIssueIds.has(hit[0])) continue;
         violations.push({
           rule: rule.id,
           label: rule.label,
@@ -332,10 +492,13 @@ function fileSizeOf(full) {
 export function runCheck(root = ROOT) {
   const { files, source } = enumerateTracked(root);
   const violations = checkStructure(root, files);
+  // 可引用的公开问题编号按待检根的文档现算，不沿用本仓的清单。
+  const publicIssueIds = publicIssueIdsOf(root);
   const skipped = [];
   let scanned = 0;
   for (const file of files) {
-    if (EXEMPT.has(file)) continue;
+    const exempt = EXEMPT.get(file);
+    if (exempt?.rules === 'all') continue;
     const full = join(root, file);
     const size = fileSizeOf(full);
     if (size !== undefined && size > MAX_SCAN_BYTES) {
@@ -345,7 +508,11 @@ export function runCheck(root = ROOT) {
     const text = readText(full);
     if (text === undefined) continue;
     scanned++;
-    violations.push(...scanText(normalizeIntegrity(text), { file }));
+    violations.push(...scanText(normalizeIntegrity(text), {
+      file,
+      publicIssueIds,
+      skipRules: Array.isArray(exempt?.rules) ? exempt.rules : undefined,
+    }));
   }
   return { files: files.length, scanned, skipped, source, violations };
 }
@@ -427,7 +594,10 @@ export function main(argv = process.argv) {
 
   console.log(`公开范围边界检查：受检文件 ${result.files} 个（扫描内容 ${result.scanned} 个，超限未扫 ${result.skipped.length} 个），豁免 ${EXEMPT.size} 个`);
   console.log(`文件枚举：${result.source}`);
-  for (const [file, entry] of EXEMPT) console.log(`  豁免：${file} —— ${entry.reason}`);
+  for (const [file, entry] of EXEMPT) {
+    const scope = Array.isArray(entry.rules) ? `（只豁免：${entry.rules.join('、')}）` : '（整文件）';
+    console.log(`  豁免：${file} ${scope} —— ${entry.reason}`);
+  }
   if (result.violations.length === 0 && result.skipped.length === 0) {
     console.log('全绿：结构判据通过；本机指纹零命中；内部引用零命中。');
   } else if (result.violations.length > 0) {

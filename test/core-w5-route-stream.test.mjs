@@ -205,7 +205,7 @@ test('路由：推理强度显式支持/不支持与未指定时 low 优先', as
   assert.equal(noLow.route.effort, 'none');
 });
 
-test('路由：模型选择归一与父模型读取（请求头优先，agent.options 兜底）', () => {
+test('路由：模型选择归一与父模型读取（请求头优先，agent.options 备用来源）', () => {
   assert.equal(normalizeModelChoice({ model: 'p/m', effort: 'high' }).provider, 'p');
   assert.equal(normalizeModelChoice({ provider: 'p', model: 'm' }).model, 'm');
   assert.equal(normalizeModelChoice({ kind: 'clear' }), undefined);

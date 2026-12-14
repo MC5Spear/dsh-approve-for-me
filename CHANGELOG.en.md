@@ -6,6 +6,25 @@ Read [known issues and verification gaps (Chinese)](<docs/issues.md>) at the exa
 
 This file explains version changes, their impact, and upgrade actions. See the [user reference](<docs/user-reference.en.md>) for installation and current usage. Historical entries describe their own versions only.
 
+## 0.2.2-alpha.7+dsh.0.2.1-rc — candidate for isolated Windows testing
+
+**Not published.** Local alpha.7 builds differ. Identify the build by its commit or archive checksum. This candidate uses runtime code `6c3e08d`. Do not use it for everyday automatic approval. See [current issues (Chinese)](<docs/issues.md>).
+
+- Fixed missed recursive and force switches when PowerShell calculates a deletion target using a pipeline or conditional expression. Mandatory denials do not go to the model or a human for a decision.
+- Permission checks now consider the question, the selected option’s description, and custom answers. They distinguish similar directory names and one-time versus ongoing authorization. Agreeing to read a log does not authorize a permission change.
+- If paging fails, the reviewer keeps revocations it has already read. In long sessions, it can recheck whether earlier calls used a grant and make room for new investigation results.
+
+- Permission to edit one file does not authorize a change to its entire directory’s permissions. A new check can reject a permission change or refer it to a human even after the model recommends approval. It looks beyond long message previews and no longer stops after a fixed number of history segments. See [permission checks](<docs/user-reference.en.md#permission-check>).
+- A request may already be settled by the time the assistant sees “was referred for a manual decision.” Check the final decision and whether the tool ran. The notice does not call for a second answer.
+- Denial notices generally include an excerpt from the model’s rationale. It can be cut short even without an overall length limit. If the model denies an action and the plugin also detects a revocation, the assistant may still receive only the revocation and command. Open **Review records** for the model’s advice.
+- Approval cards for actions such as writing a file now offer an argument summary and an option to expand it. Following the acting model normally gets a short explanation. Settings distinguish confirmed saves, pending confirmation, and mismatched values. Reset buttons identify the field for assistive technology, and reasoning effort has its own help.
+- **Allow automatic approval to read network shares** remains off by default. When it is off, the plugin no longer asks DSH to access the working directory to verify its location. A PowerShell command’s `workdir` now determines the reviewer’s lookup directory. The setting does not control DSH’s own reads or network mounts on other platforms. See [network shares](<docs/user-reference.en.md#shared-drive-reads>).
+- Share roots no longer require a trailing separator. If a parent directory cannot be listed, the plugin tries to verify the known path one segment at a time. If it cannot verify the path, it distinguishes that from the host denying a read. Real permission cases still need verification (ISS-642, ISS-643).
+- The default summary now includes **Material gaps**, distinguishing missing, empty, skipped, and unreadable project instructions without full capture. When settings have less room, model and other side-by-side controls can stack, long labels can wrap, and **Save** and **Restore default** keep their button text intact.
+- Masking has improved for command summaries, working directories, and excerpts in notices. Long errors when reading review material and long model rationales can still leave sensitive fragments in saved records where the text is cut off. Existing files are not rewritten. Cancellation and deadlines no longer wait for a slow project-instruction read to finish. A settled request does not prove all background work has stopped.
+- On Windows, the plugin checks process identity when stopping investigation work and distinguishes confirmed exits from uncertain ones. On other platforms it checks identity before reading startup arguments, but the process can still change between queries.
+- Back up settings and records before upgrading. Some older data protections and usage limits no longer apply. Do not assume an unexplained setting is unchanged. See [upgrade steps](<docs/user-reference.en.md#migration>).
+
 ## 0.2.2-alpha.6+dsh.0.2.1-rc — network-share update for isolated Windows testing
 
 - Adds **Allow automatic approval to read network shares**, off by default. On Windows, if review needs to look up shared files, read the data-use notice in plugin settings, turn the setting on, and save. New requests use the saved value; the acting assistant’s permissions do not change. Upgrading from a version without the setting leaves it off without another migration decision. See [network shares](<docs/user-reference.en.md#shared-drive-reads>).

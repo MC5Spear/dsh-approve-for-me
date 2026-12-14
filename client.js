@@ -84,7 +84,7 @@ window.__ModuleLoader__.load({
 		const NS = "approve-for-me";
 
 		/**
-		 * 官方警告图标（12px；design §7.2.0 宿主连接指示器同款）：分置醒目提示行与本地文件
+		 * 官方警告图标（12px；design §7.2 宿主连接指示器同款）：分置醒目提示行与本地文件
 		 * 取证不可用提示共用同一构造——同一宿主图标只引用一次，导出名有变时只改这一处。
 		 * 渲染时按次构造，不在模块加载期调用 jsxRuntime：样式抽取等夹具以空依赖装载本文件。
 		 */
@@ -152,15 +152,14 @@ window.__ModuleLoader__.load({
 			"warn.modelIssue.fallback": "改用 {model}（{source}）。",
 			"warn.modelIssue.noFallback": "没有其他可用的审查模型。",
 			"warn.modelIssue.globalUnset": "默认审查模型未设置。若用到这一设置，插件会用执行助手当前的模型发起独立审查，不在执行助手的会话里作判断。",
-			"warn.modelIssue.followParent": "本会话未单独选择审查模型，按未设置的全局默认跟随执行助手的当前模型，独立于执行助手会话发起审查调用。实际使用：{effective}。",
-			"warn.modelIssue.globalUnsetShadowed": "默认审查模型未设置：仅当解析落到全局默认层时，审查才跟随执行助手的当前模型，独立于执行助手会话发起审查调用。实际使用：{effective}。",
-			"warn.modelIssue.layer": "当前生效：{layer}。",
+			"warn.modelIssue.followFailed": "无法用执行助手当前的模型发起独立审查。",
+			"composer.ruleNext": "此会话按规则使用 {model}。",
 			"card.field.defaultModel": "默认审查模型",
 			"card.field.parentModelRules": "按执行助手的模型选择审查模型",
 			"card.field.concurrencyModels": "模型并发上限",
 			"card.cmap.unset": "未选择",
 			"card.cmap.col.model": "审查模型",
-			"card.cmap.col.max": "上限",
+			"card.cmap.col.max": "并发上限",
 			"card.cmap.placeholder": "provider/model",
 			"card.cmap.duplicate": "模型路由重复：同一路由只能有一行，不能保存。",
 			"card.cmap.badRoute": "模型须为完整路由 provider/模型 id；无 provider 段的行不能保存。",
@@ -177,16 +176,17 @@ window.__ModuleLoader__.load({
 			"group.records": "审查记录",
 			"group.language": "语言与通知",
 			"card.resetField": "恢复默认",
+			"card.resetField.aria": "{field}：恢复默认",
 			"card.save": "保存",
 			"card.saving": "保存中…",
 			"card.failed": "未能保存。修改内容已保留，可以重试。",
-			"card.confirmTimeout": "保存已提交，但 5 秒内未收到宿主回推的配置快照，暂不能确认已生效。请勿重复提交；可点「重新读取」核对，或稍后重新打开设置页核对用户层标记与生效值。",
-			"card.reread": "重新读取",
-			"card.unresetNote": "恢复默认未完全生效：该字段仍留在用户配置层（宿主把单个字段的 unset 改写为继承值），原继承值被固定、不随基础层变化；同节其他覆盖保持不变。逐字段删除待宿主提供等价接口。",
-			"card.verifyMismatch": "保存已提交，但回读与写入不符（字段：{v}）；草稿已保留，可重试。",
-			// 【设置保存生效层核对】生效层核对：用户层已相符但生效值未应用（宿主物化滞后或改写）。
-			"card.verifyEffectiveMismatch": "保存已写入用户层，但生效值与写入不符（字段：{v}）；可点「重新读取」核对或稍后重试。",
-			"card.invalidNumber": "请填数字；留空表示使用默认值。",
+			"save.status.saved": "设置已保存。",
+			"save.status.unconfirmed": "保存请求已提交，尚未确认生效。请重新读取设置。",
+			"save.status.mismatch": "读回的设置与修改不符：{field}。草稿已保留。",
+			"save.status.effectiveMismatch": "{field} 已写入配置，但尚未生效。请重新读取。",
+			"save.status.unreset": "{field} 仍有单独设置，尚未恢复继承。",
+			"save.status.unresetNext": "请通过 DSH 配置移除此字段的覆盖。其他字段不需要改动。",
+			"save.reread": "重新读取",
 			"seconds.resolved": "生效：{v}",
 			"seconds.draft": "草稿：{v}",
 			"seconds.unit": "秒",
@@ -289,6 +289,7 @@ window.__ModuleLoader__.load({
 			// 缺事实与续核位置（requirements §6.4.4 第 542 行「仍需核对：{fact}」、
 			// §6.4.7 第 611 行「可从{source}继续核对。」及服务端同源角色词）。
 			"conclusion.unverifiedFact": "仍需核对：{fact}",
+			"conclusion.permissionTarget": "已有授权是否覆盖本次权限变更",
 			"conclusion.continueFrom": "可从{source}继续核对。",
 			"conclusion.continueFrom.source": "{source} 事件序号 {from} 起",
 			"conclusion.unverified.session-material": "{source} 在审查材料固定后新增的会话材料",
@@ -341,7 +342,7 @@ window.__ModuleLoader__.load({
 			"dock.statusUnknown": "未能确认审批状态。",
 			"dock.answerInvalid": "这次申请已不能作答。",
 			"dock.answerFailed": "答复未能提交。请先确认申请仍待答，再重试。",
-			// 发送确认挑战面板（发送确认暂停恢复浏览器接线，design §7.1/§4.1.1）：面板只呈现服务端
+			// 发送确认挑战面板（发送确认暂停恢复浏览器接线，design §7.1/§4.1）：面板只呈现服务端
 			// 投影（类别/安全位置/区间/用途/接收方），无正文；「发送」不等于操作授权——人工
 			// 批准仍走上方应答按钮（若随后进入等待人工相）。标题、说明句（含风险）、主次
 			// 按钮与取证原因均取 requirements 6.4.3 的批准原文。
@@ -441,6 +442,9 @@ window.__ModuleLoader__.load({
 			"detail.outcome": "最终审批结果",
 			"detail.decision": "模型结论",
 			"detail.decisionSource": "决定方式",
+			"detail.decisionRule": "规则原因",
+			"detail.noModelCall": "本次没有调用审查模型。",
+			"detail.unknownModelCall": "无法确认是否调用了审查模型。",
 			"detail.stage": "当前阶段",
 			"detail.actualModel": "实际调用的模型",
 			"detail.requestedModel": "请求的模型",
@@ -458,6 +462,15 @@ window.__ModuleLoader__.load({
 			"detail.rationale": "判断理由",
 			"detail.rationaleSource": "理由来源",
 			"detail.investigation": "调查摘要",
+			"detail.contextGaps": "材料缺口",
+			"gaps.note.agents-file-skipped-share-off": "当前目录的 AGENTS.md 没有补读：执行目录位于共享盘或其盘符类型无法确认，而共享盘读取已关闭，没有访问该路径。",
+			"gaps.note.agents-file-skipped-unverified": "当前目录的 AGENTS.md 没有补读：到该文件的路径经过符号链接、目录联结点或无法核实的路径段，没有访问该路径。",
+			"gaps.note.agents-file-missing": "当前目录没有 AGENTS.md，没有补读。",
+			"gaps.note.agents-file-empty": "当前目录的 AGENTS.md 是空文件，没有可补读的内容。",
+			"gaps.note.agents-file-read-failed": "当前目录的 AGENTS.md 读取失败，没有取得内容。",
+			"gaps.agentsFileReadFailureReason": "读取失败原因：{reason}",
+			"gaps.otherReadFailures": "另有 {n} 项材料未能读取。",
+			"gaps.otherReadFailuresReason": "另有 {n} 项材料未能读取；首项原因：{reason}。",
 			"detail.finishReason": "停止原因",
 			"detail.failureCategory": "未能完成的原因",
 			"detail.failureStage": "发生问题的阶段",
@@ -605,7 +618,7 @@ window.__ModuleLoader__.load({
 			"degraded.trusted-disabled": "旧版按当时的设置关闭了这项读取。",
 			"degraded.backfill-failed": "旧版补读历史失败。",
 			"degraded.legacy-history-disabled": "旧版按当时的设置关闭了这项读取。",
-			// §8.2/§8.5.1 状态词——专用历史工具与旧补取迁移（§6.1）：旧键零值迁移为历史关闭、
+			// §8.2/§8.5 状态词——专用历史工具与旧补取迁移（§6.1）：旧键零值迁移为历史关闭、
 			// 事实面不可用、旧返回事件上限到界与共享账本到界（budget-exhausted:〈项〉前缀族）。
 			"degraded.ref-bindings-omitted": "旧记录省略了部分{item}。",
 			"degraded.evidence-queries-omitted": "旧记录省略了部分{item}。",
@@ -663,7 +676,7 @@ window.__ModuleLoader__.load({
 			// 四种已知委派边形态（lib/history-sources.js proveEdge 的闭集；origin 生成处
 			// lib/review-arguments.js）：含义先给出、原码随括号保留；未登记来源仍走 unknownEnumText。
 			// 授权引文（design §4.6）：摘记与核对结果码；新格式记录无 quote 字段按「未保存、原因未知」说明，
-			// 不据缺席断言记录版本（design §7.4.1）。
+			// 不据缺席断言记录版本（design §7.4）。
 			// quote-not-in-segment：§8.2 前瞻枚举成员——当前该失败不落记录面，未来落盘按本键
 			// 成词，不走 unknownEnumText 原值回显；quote-no-granting-wording 已退役（仅旧记录兼容）。
 			// 跳过分族逐类别两语标签（协议码不改名）：超长行按行计、其余按文件计；
@@ -699,6 +712,9 @@ window.__ModuleLoader__.load({
 			"level.auth.medium": "中",
 			"level.auth.high": "高",
 			"source.rule": "专项规则",
+			// 已有模型允许建议、规则核对未通过时按「规则判断」显示（requirements §6.4.5 第 622 行）；
+			// H1—H3 仍是「专项规则」，两者不能混标。
+			"source.ruleCheck": "规则判断",
 			// 「自定义规则」只用于升级前被用户自设文本拒绝规则拒绝的旧记录（requirements §6.4.5、§3.4；
 			// design §5.4）：记录只存 decisionSource=rule，由 LEGACY_CUSTOM_RULE_PREFIXES 按当时的理由句识别。
 			"source.custom": "自定义规则",
@@ -766,7 +782,7 @@ window.__ModuleLoader__.load({
 			"field.ui.trace.diskKeepSessions": "最多保留多少个已结束会话的记录",
 			"help.ui.trace.diskKeepSessions": "总占用上限仍单独生效。需要长期保留的记录请先备份。",
 			"hint.ui.trace.diskKeepSessions": "超过上限会删除最久没有写入的已结束会话记录。0 关闭这项清理。",
-			"validate.min": "{label} 必须是不小于 {min} 的整数。",
+			"validate.min": "{label} 需要不小于 {min} 的整数。",
 			"field.ui.trace.maxBytes": "每个详情字段的显示上限（字节）",
 			"help.ui.trace.maxBytes": "上限只影响读取时显示的文字，不截短已保存的文件，也不限制送给审查模型的资料。",
 			"hint.ui.trace.maxBytes": "0 表示不裁剪详情。",
@@ -789,8 +805,8 @@ window.__ModuleLoader__.load({
 			"field.reviewer.interpreterHints": "提醒模型核对命令解释器",
 			"field.language.ui": "插件界面语言",
 			"field.language.agent": "审查和通知语言",
-			"validate.number": "{label} 需要非负整数",
-			"validate.numberMs": "{label} 不能超过 2147483647",
+			"validate.number": "{label} 需要非负整数。",
+			"validate.numberMs": "{label} 需要 0 至 2147483647 之间的整数毫秒数。",
 			"validate.option": "{label} 取值非法",
 			"option.language.ui.auto": "跟随 DSH",
 			"option.language.ui.zh": "中文",
@@ -814,11 +830,11 @@ window.__ModuleLoader__.load({
 			"hint.language.agent": "选择审查提示和发给执行助手的通知使用的语言。",
 			"hint.reviewer.timeoutMs": "准备材料、调查和模型判断共用这段时间。0 表示立即超时。",
 			"hint.reviewer.allowShareReads": "开启后，审查器可以按需读取 DSH 有权访问的共享盘资料，并把判断所需的内容发给所选审查模型。此设置不会给执行助手增加权限。",
-			// 共享盘读取开关的展开说明（design §10.2）：不重复常驻短句，解释两个常见问题。问题来自 2026-12-06 验收答复；
-			// 这段说明的中英文都由开发按这两个问题写，两语都待需求负责人定稿（design §15.1 第 16 项）。
+			// 共享盘读取开关的展开说明（design §10.2）：不重复常驻短句，解释关闭开关对已有资料和执行助手权限的影响。
+			// 中英文都待需求负责人定稿（design §15.1 第 16 项）。
 			"help.reviewer.allowShareReads": "关闭只是让审查器不再主动去查共享盘，不会删除已经进入对话的内容，也不会收回已经发给审查模型的资料。DSH 给执行助手哪些权限、哪些操作需要审批，都不随这个开关改变。",
 			// 盘符类型查询持续不可用时的就地提示（design §10.2）：用平常话说明这一步是什么、坏的影响是什么，不显示错误码。
-			// 带原因与不写原因的两句、三条原因短语的中英文都由开发按验收答复的方向写，两语都待需求负责人定稿（design §15.1 第 14 项）。
+			// 两种提示（带原因、不带原因）和三条原因短语的中英文都待需求负责人定稿（design §15.1 第 14 项）。
 			"shareReads.driveTypesUnavailable": "审查器读文件前，要先确认路径在本机磁盘上还是在共享盘上，这一步用 Windows 自带的 PowerShell 查询；已经连续 {count} 次没有查到（{reason}）。共享盘读取关闭时，查不清的路径一律不读，C 盘、D 盘这类本机磁盘上的文件也读不了。查询时限 {limit} 秒；查询恢复后，这条提示会自动消失。",
 			"shareReads.driveTypesReason.start-failed": "Windows PowerShell 没能启动",
 			"shareReads.driveTypesReason.timeout": "查询超时",
@@ -858,7 +874,7 @@ window.__ModuleLoader__.load({
 			"auth.risk": "开启后，由审查模型核对旧授权是否仍适用于本次操作。如果模型判断错误，可能允许不该执行的操作。只有在模型能可靠核对时才开启。",
 			// 四类风险双分支（design B 风险表）：当前生效句与「本次保存将开启或扩大」句各自按适用
 			// 事实出现，共同风险句两分支同时适用时不重复。
-			"risk.takeover.current": "命令接管当前开启。",
+			"risk.takeover.current": "当前设置会自动审查符合条件的升权申请。",
 			"risk.takeover.migrationPending": "升级设置尚未接受，申请仍由 DSH 审批。",
 			"risk.takeover.configBlocked": "插件配置无效，当前不接管审批，申请由 DSH 审批。",
 			"risk.takeover.expanded": "本次保存将开启或扩大命令接管范围。",
@@ -944,7 +960,7 @@ window.__ModuleLoader__.load({
 			"field.ui.trace.diskMaxBytes": "记录总占用上限（字节）",
 			"help.ui.trace.diskMaxBytes": "插件优先清理最久没有写入的已结束会话。会话数上限仍单独生效。",
 			"hint.ui.trace.diskMaxBytes": "超过上限会清理已结束会话的记录。0 关闭这项清理。",
-			"hint.ui.trace.diskBothZero": "两个磁盘维度都为 0：不会自动删除记录，磁盘会增长。",
+			"hint.ui.trace.diskBothZero": "两个磁盘保留上限均为 0。记录不会自动删除，磁盘占用会继续增长。",
 		};
 		const en = {
 			"card.unset": "Not set",
@@ -975,15 +991,14 @@ window.__ModuleLoader__.load({
 			"warn.modelIssue.fallback": "Using {model} instead ({source}).",
 			"warn.modelIssue.noFallback": "No other review model is available.",
 			"warn.modelIssue.globalUnset": "No default review model is set. When review falls back to this setting, the plugin makes a separate call to the assistant’s current model, outside the assistant’s session.",
-			"warn.modelIssue.followParent": "This session has no reviewer of its own and the global default is unset, so reviews follow the agent's current model in an independent call, separate from the agent's session. Currently using: {effective}.",
-			"warn.modelIssue.globalUnsetShadowed": "The default reviewer model is not set: only when resolution falls through to the global default do reviews follow the agent's current model in an independent call, separate from the agent's session. Currently using: {effective}.",
-			"warn.modelIssue.layer": "Currently effective: {layer}.",
+			"warn.modelIssue.followFailed": "A separate review call could not be made with the assistant’s current model.",
+			"composer.ruleNext": "This session uses {model} according to its matching rule.",
 			"card.field.defaultModel": "Default review model",
 			"card.field.parentModelRules": "Select a reviewer by the assistant’s model",
 			"card.field.concurrencyModels": "Concurrency limits by model",
 			"card.cmap.unset": "Not selected",
 			"card.cmap.col.model": "Review model",
-			"card.cmap.col.max": "Limit",
+			"card.cmap.col.max": "Concurrency limit",
 			"card.cmap.placeholder": "provider/model",
 			"card.cmap.duplicate": "Duplicate model route: one row per route; duplicates cannot be saved.",
 			"card.cmap.badRoute": "The model must be a full route provider/model-id; rows without a provider part cannot be saved.",
@@ -1000,15 +1015,17 @@ window.__ModuleLoader__.load({
 			"group.records": "Review records",
 			"group.language": "Language and notifications",
 			"card.resetField": "Restore default",
+			"card.resetField.aria": "Restore the default for {field}",
 			"card.save": "Save",
 			"card.saving": "Saving…",
 			"card.failed": "Could not save. Your edits are still here. Try again.",
-			"card.confirmTimeout": "The save was submitted, but no refreshed config snapshot arrived from the host within 5 seconds, so it cannot be confirmed as applied yet. Do not submit again; use \"Read again\" to re-check, or reopen the settings page later and compare the user-layer markers and effective values.",
-			"card.reread": "Read again",
-			"card.unresetNote": "Reset did not fully take effect: the field is still in the user configuration layer (the host rewrote the single field's unset as the inherited value), so the former inherited value is pinned and will not follow the base layer; other overrides in the same section are kept. Per-field removal awaits an equivalent host interface.",
-			"card.verifyMismatch": "The save was submitted, but the read-back does not match what was written (fields: {v}); the draft is kept and you can retry.",
-			"card.verifyEffectiveMismatch": "The save reached the user layer, but the effective value does not match what was written (fields: {v}); use “Reread” to verify or retry later.",
-			"card.invalidNumber": "Enter a number, or leave blank to use the default.",
+			"save.status.saved": "Settings saved.",
+			"save.status.unconfirmed": "The save request was submitted, but the change has not been confirmed. Reload settings.",
+			"save.status.mismatch": "The saved value differs from your edit: {field}. Your draft has been kept.",
+			"save.status.effectiveMismatch": "{field} was saved but is not yet in effect. Reload settings.",
+			"save.status.unreset": "{field} still has a custom setting and is not inheriting its value.",
+			"save.status.unresetNext": "Remove this field’s override in DSH configuration. Leave other fields unchanged.",
+			"save.reread": "Reload",
 			"seconds.resolved": "In effect: {v}",
 			"seconds.draft": "Draft: {v}",
 			"seconds.unit": "s",
@@ -1108,6 +1125,7 @@ window.__ModuleLoader__.load({
 			// Unverified facts and remaining checks (requirements 6.4.4 line 542 "Still to be checked: {fact}",
 			// 6.4.7 line 611 "You can continue checking {source}.", with the same role words as the server).
 			"conclusion.unverifiedFact": "Still to be checked: {fact}",
+			"conclusion.permissionTarget": "whether the existing authorization covers this permission change",
 			"conclusion.continueFrom": "You can continue checking {source}.",
 			"conclusion.continueFrom.source": "{source} from event number {from}",
 			"conclusion.unverified.session-material": "new session material in {source} since the review material was captured",
@@ -1257,6 +1275,9 @@ window.__ModuleLoader__.load({
 			"detail.outcome": "Final approval outcome",
 			"detail.decision": "Model review result",
 			"detail.decisionSource": "Decision made by",
+			"detail.decisionRule": "Reason for the rule decision",
+			"detail.noModelCall": "No review model was called for this request.",
+			"detail.unknownModelCall": "It is unclear whether a review model was called.",
 			"detail.stage": "Stage",
 			"detail.actualModel": "Model actually used",
 			"detail.requestedModel": "Requested model",
@@ -1274,6 +1295,15 @@ window.__ModuleLoader__.load({
 			"detail.rationale": "Rationale",
 			"detail.rationaleSource": "Rationale source",
 			"detail.investigation": "Investigation summary",
+			"detail.contextGaps": "Material gaps",
+			"gaps.note.agents-file-skipped-share-off": "The current directory’s AGENTS.md was not read: the working directory is on a network share or its drive type cannot be confirmed, and reading network shares is turned off, so the path was not accessed.",
+			"gaps.note.agents-file-skipped-unverified": "The current directory’s AGENTS.md was not read: the path to it passes through a symbolic link, a directory junction, or a segment that could not be verified, so the path was not accessed.",
+			"gaps.note.agents-file-missing": "There is no AGENTS.md in the current directory, so nothing was read.",
+			"gaps.note.agents-file-empty": "The current directory’s AGENTS.md is empty, so there was nothing to read.",
+			"gaps.note.agents-file-read-failed": "Reading the current directory’s AGENTS.md failed, so its content was not obtained.",
+			"gaps.agentsFileReadFailureReason": "Read failure: {reason}",
+			"gaps.otherReadFailures": "{n} other material reads failed.",
+			"gaps.otherReadFailuresReason": "{n} other material reads failed; first reason: {reason}.",
 			"detail.finishReason": "Finish reason",
 			"detail.failureCategory": "Reason review did not finish",
 			"detail.failureStage": "Affected stage",
@@ -1423,7 +1453,7 @@ window.__ModuleLoader__.load({
 			"degraded.trusted-disabled": "The older version’s settings disabled this read.",
 			"degraded.backfill-failed": "The older version could not retrieve earlier history.",
 			"degraded.legacy-history-disabled": "The older version’s settings disabled this read.",
-			// §8.2/§8.5.1 status tokens — dedicated history tools and legacy backfill migration (§6.1).
+			// §8.2/§8.5 status tokens — dedicated history tools and legacy backfill migration (§6.1).
 			"degraded.ref-bindings-omitted": "Some {item} are omitted in the older record.",
 			"degraded.evidence-queries-omitted": "Some {item} are omitted in the older record.",
 			"degraded.budget-exhausted": "The older version reached its limit for {item}.",
@@ -1482,7 +1512,7 @@ window.__ModuleLoader__.load({
 			// origins are minted in lib/review-arguments.js): meaning first, code kept in
 			// parentheses; unregistered origins still fall back to unknownEnumText.
 			// 授权引文（design §4.6）：摘记与核对结果码；新格式记录无 quote 字段按「未保存、原因未知」说明，
-			// 不据缺席断言记录版本（design §7.4.1）。
+			// 不据缺席断言记录版本（design §7.4）。
 			// quote-not-in-segment: forward-looking §8.2 enum member — the failure does not reach
 			// records today; when it does, this key renders it instead of the unknown fallback.
 			// quote-no-granting-wording is retired (legacy rows only).
@@ -1521,6 +1551,7 @@ window.__ModuleLoader__.load({
 			"level.auth.medium": "Medium",
 			"level.auth.high": "High",
 			"source.rule": "Special rule",
+			"source.ruleCheck": "Rule check",
 			"source.custom": "Custom rule",
 			"source.hard": "Special rule",
 			"source.llm": "Review model",
@@ -1585,7 +1616,7 @@ window.__ModuleLoader__.load({
 			"field.ui.trace.diskKeepSessions": "Finished sessions to keep",
 			"help.ui.trace.diskKeepSessions": "The total size limit still applies separately. Back up records you want to keep.",
 			"hint.ui.trace.diskKeepSessions": "Above the limit, the oldest inactive finished-session records are deleted. Zero disables this limit.",
-			"validate.min": "{label} must be an integer of at least {min}.",
+			"validate.min": "Enter an integer of at least {min} for {label}.",
 			"field.ui.trace.maxBytes": "Display limit per detail field (bytes)",
 			"help.ui.trace.maxBytes": "This limit affects text shown on read. It does not shorten saved files or limit material sent for review.",
 			"hint.ui.trace.maxBytes": "Zero leaves the field untrimmed.",
@@ -1605,12 +1636,12 @@ window.__ModuleLoader__.load({
 			"field.concurrency.queueMax": "Maximum queued requests",
 			"field.concurrency.queueTimeoutMs": "Maximum queue wait",
 			"field.concurrency.queueCountsTowardReview": "Count queue time toward review",
-			// Trusted context & limited history backfill (design §3.2.2); wording mirrors the zh pair.
+			// Trusted context & limited history backfill (design §3.2); wording mirrors the zh pair.
 			"field.reviewer.interpreterHints": "Remind the model to check the command interpreter",
 			"field.language.ui": "Plugin interface language",
 			"field.language.agent": "Review and notification language",
-			"validate.number": "{label} requires a non-negative integer",
-			"validate.numberMs": "{label} cannot exceed 2147483647",
+			"validate.number": "Enter a nonnegative integer for {label}.",
+			"validate.numberMs": "Enter a whole number of milliseconds from 0 to 2147483647 for {label}.",
 			"validate.option": "{label} has an invalid value",
 			"option.language.ui.auto": "Follow DSH",
 			"option.language.ui.zh": "Chinese",
@@ -1670,7 +1701,7 @@ window.__ModuleLoader__.load({
 			// ms keys capped at 2147483647), zero-value semantics and on-limit consequences; help
 			// states only the current default, explicit override, reset, and next-request effect.
 			"help.reviewer.interpreterHints": "The reminder covers assignments, path expansion, and what happens after an error. Turning it off does not change the special rules.",
-			// Evidence & authorization fields (design §3.2.4/§6.1/§7.2.1); wording mirrors the zh pair.
+			// Evidence & authorization fields (design §3.2/§6.1/§7.2); wording mirrors the zh pair.
 			"auth.risk": "When enabled, the review model checks whether earlier permission still covers this action. A mistaken judgment could allow an action that should not run. Enable this only if the model can make the check reliably.",
 			// Review-data group (requirements 6.4.3 originals; the migration status row and the
 			// draft-category sentence are pending-acceptance copy per design 7.2).
@@ -1680,7 +1711,7 @@ window.__ModuleLoader__.load({
 			"native.unknown": "Local files can't be read for review right now. The cause is unclear; ask your DSH administrator to investigate.",
 			"native.impact": "Local file checks are unavailable. Review can continue if other evidence establishes the facts needed for this action. If necessary evidence is still missing, the action will not be approved automatically.",
 			// 四类风险双分支（design B 风险表）——英文档与中档案同键齐备。
-			"risk.takeover.current": "Command takeover is currently on.",
+			"risk.takeover.current": "The current settings send eligible escalation requests to automatic review.",
 			"risk.takeover.migrationPending": "The upgrade settings have not been accepted, so DSH still handles approvals.",
 			"risk.takeover.configBlocked": "The plugin configuration is invalid. The plugin does not handle approvals; DSH does.",
 			"risk.takeover.expanded": "Saving will enable or widen command takeover.",
@@ -1755,7 +1786,7 @@ window.__ModuleLoader__.load({
 			"field.ui.trace.diskMaxBytes": "Total record size limit (bytes)",
 			"help.ui.trace.diskMaxBytes": "The plugin removes the oldest inactive finished-session records first. The session count limit still applies separately.",
 			"hint.ui.trace.diskMaxBytes": "Above the limit, records of finished sessions are removed. Zero disables this limit.",
-			"hint.ui.trace.diskBothZero": "Both disk limits are 0: records are not deleted automatically and disk use will keep growing.",
+			"hint.ui.trace.diskBothZero": "Both disk retention limits are zero. Records will not be deleted automatically, so disk use will keep growing.",
 		};
 
 		/** 字段按 FIELDS 的 section 标记（trigger/concurrency/context/evidence/advanced）分组排序；触发区「接管预设」、审查模型两行（默认模型、映射）、并发区模型并发映射表与取证区额外目录行表共五个专用控件；不渲染分区标题（requirements §6.1）。 */
@@ -1930,7 +1961,8 @@ window.__ModuleLoader__.load({
 			// 设置界面按官方设置表单规格实现（规格来源见 docs/design.md）；失效令牌的零命中
 			// 由测试的负向样本钉住，取色理由见各规则注释。
 			// 外壳：无卡片边框/圆角/底色，只做纵向布局。
-			".dsafm_form{display:flex;flex-direction:column;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary)}",
+			// 表单本身是宽度容器（ISS-648）：侧栏展开时窗口可能不窄，内容区却已很窄——按容器宽度而不是视口宽度切换布局。
+			".dsafm_form{display:flex;flex-direction:column;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);container-type:inline-size;container-name:dsafm}",
 			// 渐进式披露七组的折叠头（design B §1）：原生 button 保持 Tab/Enter 行为，外观做成整行标签；
 			// 收起/展开状态经 ::after 的 ▼ 旋转指示，不只靠颜色；键盘聚焦用品牌色轮廓。
 			".dsafm_group{margin-top:8px;border-top:.5px solid var(--dsw-alias-border-l2)}",
@@ -1969,18 +2001,19 @@ window.__ModuleLoader__.load({
 			// 字段：竖排，标签行 → 控件 → 常驻说明；相邻字段 0.5px 分隔线（见官方 fields.module.css）。
 			".dsafm_field{display:flex;flex-direction:column;gap:6px;padding:12px 0}",
 			".dsafm_field + .dsafm_field{border-top:.5px solid var(--dsw-alias-border-l2)}",
-			".dsafm_f_head{display:flex;align-items:center;gap:8px}",
+			".dsafm_f_head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
 			".dsafm_labelgroup{display:flex;align-items:center;gap:4px;flex:1;min-width:0}",
 			".dsafm_f_label{font-size:13px;font-weight:500;line-height:1.5;color:var(--dsw-alias-label-primary)}",
-			// 说明按钮（design §7.2.1）：图标＋可见文字「说明／收起说明」，命中区不小于 24×24，
+			// 说明按钮（design §7.2）：图标＋可见文字「说明／收起说明」，命中区不小于 24×24，
 			// 依 label-secondary→primary 取色（官方 .helpButton:hover 引用的底色别名在现行宿主令牌表不存在，不得照抄）。
 			".dsafm_helpbtn{display:inline-flex;align-items:center;gap:4px;justify-content:center;flex:none;min-width:24px;min-height:24px;padding:0 8px;border:0;border-radius:6px;background:none;color:var(--dsw-alias-label-secondary);cursor:pointer;font-family:inherit;font-size:12px;line-height:1.5}",
 			".dsafm_helpbtn:hover,.dsafm_helpbtn[aria-expanded='true']{color:var(--dsw-alias-label-primary)}",
 			".dsafm_helpbtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",
 			".dsafm_helpregion{padding:10px 0 0;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			// 覆盖组：胶囊「已单独设置」（primitives.Tag 自带样式）＋「恢复默认」文本按钮。
-			".dsafm_badges{display:inline-flex;align-items:center;gap:8px}",
-			".dsafm_reset{border:none;background:none;padding:0;font:inherit;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);cursor:pointer}",
+			".dsafm_badges{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}",
+			// 重置按钮整词不拆（ISS-648）：窄栏里「恢复默认」逐字换行不可读；放不下时整块换到下一行。
+			".dsafm_reset{border:none;background:none;padding:0;font:inherit;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);cursor:pointer;white-space:nowrap}",
 			".dsafm_reset:hover:not(:disabled){color:var(--dsw-alias-label-primary)}",
 			".dsafm_reset:disabled{cursor:default}",
 			// 正文类小字一律 secondary 色阶：tertiary 在浅色主题实测对比度 3.71:1（< AA 4.5），
@@ -1989,7 +2022,7 @@ window.__ModuleLoader__.load({
 			// 毫秒字段的秒数读数行——自绘在官方组件之外（官方 hint 在字段非法时被非法文案顶掉）。
 			// 负 margin 抵 numhost 与读数行之间的外壳 gap（6px），使读数行紧贴官方校验文案行（视觉归属该字段）。
 			".dsafm_f_sec{margin:-6px 0 0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
-			// 数字字段承载规则（design §7.2.1）之一：官方根容器内边距归零——官方 .field 自带 padding:12px 0
+			// 数字字段承载规则（design §7.2）之一：官方根容器内边距归零——官方 .field 自带 padding:12px 0
 			//（与插件外壳同规格），嵌进外壳后不归零会使「标签行→输入框」间距 18px 且每字段加高约 24px；
 			// 归零后官方根内部 gap:6px 保留，纵向间距回到外壳节奏。
 			".dsafm_numhost > div{padding:0}",
@@ -2011,20 +2044,25 @@ window.__ModuleLoader__.load({
 			".dsafm_input:disabled{color:var(--dsw-alias-label-tertiary);cursor:default}",
 			".dsafm_area{min-height:64px;height:auto;padding:8px 12px;white-space:pre;overflow:auto;box-sizing:border-box}",
 			// 底部：唯一「保存」（实心，不可保存置灰）；失败文案用现行错误别名（官方 .failed 笔误不照抄）。
-			".dsafm_footer{display:flex;align-items:center;gap:8px;padding-top:16px}",
+			".dsafm_footer{display:flex;align-items:center;gap:8px;padding-top:16px;flex-wrap:wrap}",
+			".dsafm_savestat{display:flex;flex-direction:column;gap:2px;margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
+			".dsafm_savestat_primary{color:var(--dsw-alias-label-primary)}",
+			".dsafm_savestat_line{display:block}",
 			".dsafm_failed{flex:1;min-width:0;margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-state-error-primary)}",
 			".dsafm_save{appearance:none;border:1px solid transparent;border-radius:8px;padding:5px 14px;font-family:inherit;font-size:13px;line-height:1.5;cursor:pointer;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-layer-3)}",
+			".dsafm_save{white-space:nowrap}",
 			".dsafm_save:disabled{opacity:.4;cursor:default}",
 			".dsafm_save:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",
 			".dsafm_chevron{flex:0 0 auto;color:var(--dsw-alias-label-tertiary)}",
 			".dsafm_ctl{display:flex;gap:6px;min-width:0}",
-			// 分置醒目提示行（design §7.2.0）：行背景取 warn-tertiary（宿主连接指示器同款），圆角与内边距沿用字段说明区规格。
-			// 文字与图标分主题取色（design §7.2.0 分主题定稿）：requirements §6.5 的两主题 ≥4.5:1 优先于
+			// 分置醒目提示行（design §7.2）：行背景取 warn-tertiary（宿主连接指示器同款），圆角与内边距沿用字段说明区规格。
+			// 文字与图标分主题取色（design §7.2 分主题定稿）：requirements §6.5 的两主题 ≥4.5:1 优先于
 			// 宿主别名令牌取值——浅色下 warn-label 解析为 amber-600 #dd8629，对 warn-tertiary 浅色值 #fef5e7
 			// 仅 2.585:1，改取插件内声明的深琥珀 #92400e（约 6.6:1；宿主静态令牌族无 amber-800，amber 序列为
 			// 100/400/500/600/900）；深色按宿主主题机制（body[data-ds-dark-theme] 属性选择器）回到 warn-label
 			// （约 5.5:1）。背景两主题均维持 warn-tertiary 不动。
 			".dsafm_warnline{display:flex;align-items:flex-start;gap:6px;padding:6px 10px;border-radius:8px;background:var(--dsw-alias-state-warn-tertiary);color:#92400e;font-size:12px;line-height:1.5;overflow-wrap:anywhere}",
+			".dsafm_noteline{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			".dsafm_warnline svg{flex:none;color:#92400e}",
 			"body[data-ds-dark-theme] .dsafm_warnline,body[data-ds-dark-theme] .dsafm_warnline svg{color:var(--dsw-alias-state-warn-label)}",
 			// 结构化规则表（design §7.2）：作用范围／执行助手模型／审查模型／推理强度／操作五列；
@@ -2054,17 +2092,17 @@ window.__ModuleLoader__.load({
 			// 额外取证目录行表（design §7.2）：工作区／额外目录／操作三列；轨道与行编辑规格沿用
 			// 模型并发映射。目录列承载一目录一控件的子控件列（每个目录一个输入＋删除键，
 			// 行尾「添加目录」追加空白子控件，纵向堆叠占较宽的 2fr）。
-			// 字段级常驻醒目行（design §7.2/§7.2.1）：跨轮持续授权开启的常驻风险提示、历史工具字段
+			// 字段级常驻醒目行（design §7.2）：跨轮持续授权开启的常驻风险提示、历史工具字段
 			// 的旧补取零值覆盖提示——条件出现即常驻，不藏折叠帮助；取色沿用行级错误别名。
 			".dsafm_f_warn{margin:0;font-size:12px;line-height:1.6;font-weight:600;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}",
 			".dsafm_out_notice{margin:4px 0 0;font-size:12px;line-height:1.6;color:var(--dsw-alias-state-error-primary);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;overflow-wrap:anywhere}",
 			".dsafm_locate{appearance:none;border:1px solid var(--dsw-alias-border-l4);border-radius:6px;padding:1px 8px;font-family:inherit;font-size:12px;line-height:1.5;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);cursor:pointer}",
-			// 冷却徽标（需求增补 H5，design §7.3.3）：输入区座位旁的告警胶囊，与模型控件同一挂点、
+			// 冷却徽标（需求增补 H5，design §7.3）：输入区座位旁的告警胶囊，与模型控件同一挂点、
 			// 同一显隐依据。取色沿用分置醒目提示的两主题对比度方案（浅色深琥珀、深色 warn-label、背景 warn-tertiary）。
 			// 挂点行允许换行：分置提示行（未单独选模型等长句）的基准宽远大于徽标，不换行的行按基准宽
 			// 比例收缩时徽标只分到约 130px——范围句缩到零、「立即解除」被胶囊 overflow:hidden 裁掉（1416
 			// 解除路由后仅剩全局行的实测）。换行后放不下的徽标整体落到下一行，不与模型控件块抢宽度。
-			// 分范围徽标容器：路由冷却与全局冷却同时生效时逐项显示、逐项解除（design §7.3.3）。
+			// 分范围徽标容器：路由冷却与全局冷却同时生效时逐项显示、逐项解除（design §7.3）。
 			// 项间允许换行，窄挂点不把两项挤成一团。容器不参与收缩（flex:0 0 auto）：与模型控件同行时
 			// 取足自身宽度才不会被压缩，放不下则由挂点行换行；上限仍是挂点行宽，不外溢输入卡。
 			// 冷却徽标：三段各不逐字断行（white-space:nowrap 继承到各段），胶囊内允许按段换行。不用
@@ -2090,6 +2128,8 @@ window.__ModuleLoader__.load({
 			".dsafm_dock_reason{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);word-break:normal;overflow-wrap:break-word}",
 			".dsafm_dock_cmdwrap{display:flex;flex-direction:column;gap:2px;min-width:0}",
 			".dsafm_dock_cmdlabel{font-size:11px;color:var(--dsw-alias-label-tertiary)}",
+			".dsafm_dock_cmdhead{display:flex;justify-content:space-between;align-items:baseline;gap:8px}",
+			".dsafm_dock_tool{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:11px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			// 命令块行高 1.5×12px＝18px、上下内边距 6px；pre 浏览器默认 content-box（实测
 			// clientHeight 108＝96+12）——显式 border-box 归一后，折叠限高 84px＝整 4 行不露半行；
 			// 折叠态 overflow:hidden 真正裁切（预览不可滚到尾行，design §12.5 审批卡命令折叠）；展开上限
@@ -2142,26 +2182,27 @@ window.__ModuleLoader__.load({
 			// 「视口宽减 156（左邻接约 124 与右缘留白约 32 的预算）」的较小值，模型段随省略号收缩、档位段保持完整。
 			// 宿主布局变化时重核该预算。
 			".dsafm_seat{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 8px;border:none;border-radius:14px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;cursor:pointer;min-width:0;max-width:min(100%, calc(100vw - 156px))}",
-			// 触发器两段（design §7.3.2）：模型段可收缩并省略自身文本，档位段不参与省略。
+			// 触发器两段（design §7.3）：模型段可收缩并省略自身文本，档位段不参与省略。
 			".dsafm_seat_model{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
 			".dsafm_seat_effort{flex:none;white-space:nowrap}",
+			".dsafm_effort_label{flex:none;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}",
 			".dsafm_item{display:flex;flex-direction:column}",
 			".dsafm_item_group{font-size:11px;color:var(--dsw-alias-label-tertiary)}",
 			".dsafm_seat_pending{flex:0 1 auto;min-width:0;font-size:11px;color:#92400e;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
 			"body[data-ds-dark-theme] .dsafm_seat_pending{color:var(--dsw-alias-state-warn-primary)}",
-			// 会话控件的分置提示挂在座位下方（design §7.2.0/§7.3）：纵向堆叠，不挤压输入行高度。
+			// 会话控件的分置提示挂在座位下方（design §7.2/§7.3）：纵向堆叠，不挤压输入行高度。
 			".dsafm_seatwrap{display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}",
 			// 带提示时宿主在包裹层里再套一层锚点（min-width:auto），其内容宽度可超出包裹层；
 			// 允许包裹层的直接子元素收缩，座位才按包裹层宽度收窄（否则 375 下座位会越过宿主容器右缘）。
 			// 按位置命中宿主锚点根，不依赖宿主类名；包裹层之外的元素不受影响。
 			".dsafm_seatwrap>*{min-width:0;max-width:100%}",
-			// 前置宿主控件避让（design §7.3.2 避让条，全视口恒定）：窄视口宿主把模式行压缩后其预设
+			// 前置宿主控件避让（design §7.3 避让条，全视口恒定）：窄视口宿主把模式行压缩后其预设
 			// 触发器向右溢出、叠在提示行上（量测帧：触发器盒右缘 198、提示行左缘 140.44）；宽视口
 			//（1416 量测帧）宿主模式标签延伸到 x≈640，提示行左缘 587 仍压其上（en 侵入 52.3px、
 			// zh 33.8px）。缩进 78＝74（198−最左座位左缘 124）＋4px 间隙，同时覆盖窄带触发器与
 			// 宽带模式标签两种形态、任意视口宽度下生效。只加插件自身左边距：不提升层级、不改宿主
 			// 布局；提示行收窄后按 anywhere 断行吸收。
-			".dsafm_seatwrap .dsafm_warnline{margin-left:78px}",
+			".dsafm_seatwrap .dsafm_warnline,.dsafm_seatwrap .dsafm_noteline{margin-left:78px}",
 			".dsafm_stack{display:flex;flex-direction:column;gap:6px;min-width:0}",
 			".dsafm_picker{display:flex;align-items:center;gap:8px;width:100%;text-align:left;cursor:pointer}",
 			".dsafm_picker_text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
@@ -2210,11 +2251,16 @@ window.__ModuleLoader__.load({
 			".dsafm_review_section{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_review_text{font-family:var(--ds-font-family-code);font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:var(--dsw-alias-bg-module-platform);border-radius:8px;padding:8px 10px;color:var(--dsw-alias-label-primary)}",
 			".dsafm_review_absent{color:var(--dsw-alias-label-tertiary);font-size:12px}",
+			".dsafm_review_source{color:var(--dsw-alias-label-secondary);font-size:12px;margin:-2px 0 4px;overflow-wrap:anywhere}",
 			".dsafm_review_hint{color:var(--dsw-alias-label-tertiary);font-size:12px;overflow-wrap:anywhere}",
 			// 窄窗（≤520px）：规则表收单列、表头隐藏（五列放不下）；标签行整体换行——标签组独占一行，
 			// 「① 说明／已单独设置／恢复默认」右组换行到下一行（右组不收缩会把长标签挤成两三行、
 			// 断点落在括号内，如「自动审查等待上限（毫秒）」折三行）。
 			"@media (max-width:520px){.dsafm_map_head{display:none}.dsafm_map_row{grid-template-columns:minmax(0,1fr)}.dsafm_f_head{flex-wrap:wrap}.dsafm_labelgroup{min-width:100%}}",
+			// 容器窄于 440px（ISS-648：430px 窗口且侧栏展开时内容区远窄于窗口）：模型与档位下拉改为上下排列，
+			// 规则表收单列、表头隐藏；标签组独占一行，「已单独设置／恢复默认」整块换行。同一断点在视口窄时
+			// 由上面的媒体查询覆盖旧宿主（不支持容器查询时仍按视口收窄）。
+			"@container dsafm (max-width:440px){.dsafm_ctl{flex-direction:column}.dsafm_ctl>*{width:100%}.dsafm_f_head{flex-wrap:wrap}.dsafm_labelgroup{min-width:100%}.dsafm_footer{flex-wrap:wrap}.dsafm_map_head,.dsafm_cmap_head{display:none}.dsafm_map_row,.dsafm_cmap_row{grid-template-columns:minmax(0,1fr)}}",
 		].join("");
 		if (typeof document !== "undefined" && document.querySelector('style[data-plugin-css="dsh-approve-for-me"]') === null) {
 			const tag = document.createElement("style");
@@ -2300,18 +2346,30 @@ window.__ModuleLoader__.load({
 			if (field.kind === "number") {
 				if (raw.trim().length === 0) return { ok: true, value: undefined };
 				const value = Number(raw);
+				// 毫秒字段（0–2147483647 整数，requirements §6.4.2 第 516 行）：非整数、负值或超界一律报毫秒范围句。
+				if (field.unit === "ms") {
+					if (!Number.isSafeInteger(value) || value < 0 || value > 2147483647) {
+						return { ok: false, error: fillLiteral(t("validate.numberMs"), "{label}", label) };
+					}
+					if (Number.isFinite(field.min) && value < field.min) {
+						return { ok: false, error: fillLiteral(fillLiteral(t("validate.min"), "{label}", label), "{min}", String(field.min)) };
+					}
+					return { ok: true, value };
+				}
+				// 声明正下限的整数字段（requirements §6.4.2 第 516 行）：能区分最低值约束时报最低整数句。
+				if (Number.isFinite(field.min) && field.min > 0) {
+					if (!Number.isSafeInteger(value) || value < field.min) {
+						return { ok: false, error: fillLiteral(fillLiteral(t("validate.min"), "{label}", label), "{min}", String(field.min)) };
+					}
+					return { ok: true, value };
+				}
 				// 可精确表示的非负整数（design B §3 三端一致）：非有限、负值、小数与超出
 				// 安全整数范围的值一律可见拒绝，不静默取整或改默认。
-				if (!Number.isFinite(value) || value < 0 || !Number.isSafeInteger(value)) {
-					return { ok: false, error: t("validate.number").replace("{label}", label) };
+				if (!Number.isSafeInteger(value) || value < 0) {
+					return { ok: false, error: fillLiteral(t("validate.number"), "{label}", label) };
 				}
-				if (field.unit === "ms" && value > 2147483647) {
-					return { ok: false, error: t("validate.numberMs").replace("{label}", label) };
-				}
-				// 字段声明下限（如 ui.trace.fileMaxLines 须严格大于轮转保留常量 200，design B §3）：
-				// 非法显式值可见拒绝，不静默改成默认。
 				if (Number.isFinite(field.min) && value < field.min) {
-					return { ok: false, error: t("validate.min").replace("{label}", label).replace("{min}", String(field.min)) };
+					return { ok: false, error: fillLiteral(fillLiteral(t("validate.min"), "{label}", label), "{min}", String(field.min)) };
 				}
 				return { ok: true, value };
 			}
@@ -2583,10 +2641,10 @@ window.__ModuleLoader__.load({
 		}
 
 		/** 以「不可用原因＋回退结果」两句呈现的键（requirements §6.4.3）：回退句只在确有回退时出现。 */
-		const MODEL_ISSUE_FALLBACK_KEYS = new Set(["warn.modelIssue.global", "warn.modelIssue.rule", "warn.modelIssue.session", "warn.modelIssue.globalUnsetShadowed"]);
+		const MODEL_ISSUE_FALLBACK_KEYS = new Set(["warn.modelIssue.global", "warn.modelIssue.rule", "warn.modelIssue.session"]);
 
 		/**
-		 * 审查模型分置醒目提示行（design §7.2.0）：警告图标＋不可用原因；确有回退时另起一句
+		 * 审查模型分置醒目提示行（design §7.2）：警告图标＋不可用原因；确有回退时另起一句
 		 * 「改用 {model}（{source}）」，没有其他可用模型时写「没有其他可用的审查模型。」。
 		 * 回退句与实际使用分开，不把实际模型拼进不可用句（requirements §6.4.3）；
 		 * 空全局默认键（`globalUnset`／`followParent`）不是不可用提示，保持原句与既有层含义承接。
@@ -2614,9 +2672,7 @@ window.__ModuleLoader__.load({
 				const base = template.replace(/\s*(?:实际使用：|Currently using:)\s*\{effective\}[。.]\s*$/u, "");
 				const fallback = model.length > 0
 					? fillLiteral(fillLiteral(t("warn.modelIssue.fallback"), "{model}", model), "{source}", layerText)
-					: issue?.effectiveLayer === "unavailable"
-						? t("warn.modelIssue.noFallback")
-						: fillLiteral(t("warn.modelIssue.layer"), "{layer}", layerText);
+					: t("warn.modelIssue.noFallback");
 				return jsxRuntime.jsxs("div", {
 					className: "dsafm_warnline",
 					children: [warningIcon(), jsxRuntime.jsx("span", { children: joinSentence(base, fallback) })],
@@ -2634,7 +2690,7 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * `modelIssues` 里按作用域取条目（design §7.2.0）；结果缺字段或非数组时不产生条目。
+		 * `modelIssues` 里按作用域取条目（design §7.2）；结果缺字段或非数组时不产生条目。
 		 * @param {unknown} issues - `getState` 的 `modelIssues`。
 		 * @param {"global" | "rule" | "session"} scope - 作用域。
 		 * @returns {object[]} 条目。
@@ -2645,7 +2701,7 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 条目是否为空全局默认条目（design §7.2.0/§10.2 判据）：`configured` 为空串
+		 * 条目是否为空全局默认条目（design §7.2/§10.2 判据）：`configured` 为空串
 		 * （区别于不可用条目的非空配置目标）。宿主按 `reviewer.model` 为空追加，中英与位置无关。
 		 * @param {object} issue - `modelIssues` 条目。
 		 * @returns {boolean} 是否空全局默认条目。
@@ -2655,7 +2711,7 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 详情字段是否只显示了一部分（ISS-623；requirements §6.4.5 第 564 行「字段已裁剪」）：
+		 * 详情字段是否只显示了一部分（相关缺陷；requirements §6.4.5 第 564 行「字段已裁剪」）：
 		 * 服务端按 `ui.trace.maxBytes` 裁短后追加省略号（字节上限小于 3 时是等量 ASCII 点）。
 		 * 结尾省略号只说明字段不全、不能当全文，**不是**模型生成截断；完整生成也可能显示不全。
 		 * @param {unknown} value - 字段值。
@@ -2667,13 +2723,18 @@ window.__ModuleLoader__.load({
 
 		/**
 		 * 把毫秒时长格式化成短文本：一秒内用整数毫秒，否则秒带一位小数（与记录表「21.3 s」口径一致）。
+		 * 单位取插件界面语言字典（requirements §6.4.2 第 508 行）；不读 `document.lang`——宿主页面
+		 * 语言与插件《界面语言》设置可以不同（requirements §5.4）。
 		 * @param {unknown} ms - 毫秒数。
+		 * @param {(key: string) => string} t - 插件界面语言取词。
 		 * @returns {string} 文本；不可用时 `-`。
 		 */
-		function formatMillis(ms) {
+		function formatMillis(ms, t) {
 			if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "-";
-			if (ms < 1000) return `${Math.round(ms)} ms`;
-			return `${(ms / 1000).toFixed(1)} s`;
+			const unitMs = typeof t === "function" ? t("limit.unit.ms") : "ms";
+			const unitS = typeof t === "function" ? t("seconds.unit") : "s";
+			if (ms < 1000) return `${Math.round(ms)} ${unitMs}`;
+			return `${(ms / 1000).toFixed(1)} ${unitS}`;
 		}
 
 		/**
@@ -2704,14 +2765,15 @@ window.__ModuleLoader__.load({
 		/**
 		 * 分段耗时的展示文本：缺失段显示 `—`，不按 0 计（design §8.5；缺失不是测量值 0）。
 		 * @param {unknown} ms - 分段毫秒数。
+		 * @param {(key: string) => string} t - 插件界面语言取词。
 		 * @returns {string} 文本。
 		 */
-		function segmentText(ms) {
-			return typeof ms === "number" && Number.isFinite(ms) ? formatMillis(ms) : "—";
+		function segmentText(ms, t) {
+			return typeof ms === "number" && Number.isFinite(ms) ? formatMillis(ms, t) : "—";
 		}
 
 		/**
-		 * 审批耗时 Z（design §8.5；ISS-D9）：只有记录同时带有起止时间时，才以起止之差作为审批跨度
+		 * 审批耗时 Z（design §8.5）：只有记录同时带有起止时间时，才以起止之差作为审批跨度
 		 * （含装配差值——装配段不落独立分段字段，其耗时按「起止差−在场分段之和」归入审批一侧）。
 		 * 起止缺失（旧记录）时审批跨度未知：不把 queue/review/human 的阶段之和冒充完整审批时长，
 		 * 那些分段仍在各自行显示。两者都无事实时返回 `null`（未知），不补 0 冒充测量值。
@@ -2731,7 +2793,7 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 耗时对照里的实测总时长 X 与起止时刻（design §10.5；ISS-D9）：按同一 `callId` 在记录表
+		 * 耗时对照里的实测总时长 X 与起止时刻（design §10.5）：按同一 `callId` 在记录表
 		 * 快照里取结算行，`totalMs = time − callTime`（复刻宿主轨迹口径，下限 0）。仍一并返回两个
 		 * 时刻，供调用方核对「总时长确含审批」；`callTime` 缺失（窗口截断）或调用在飞时返回 `null`
 		 * ——不猜 X，也不用轨迹里的其他行代替。
@@ -2794,7 +2856,7 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 双标注方向谓词（design §8.5.1）：allow 系（allow/allowed-once）与 deny 系（deny/rejected）同向；
+		 * 双标注方向谓词（design §8.5）：allow 系（allow/allowed-once）与 deny 系（deny/rejected）同向；
 		 * error、cancelled 与其余取值没有方向。同向的模型结论与最终审批不并列标注。
 		 * @param {unknown} decision - 判定值。
 		 * @returns {"allow" | "deny" | undefined} 方向。
@@ -2879,7 +2941,7 @@ window.__ModuleLoader__.load({
 						].join("|");
 			const lastSignatureRef = react.useRef(null);
 			const aliveRef = react.useRef(true);
-			// 会话最新值 ref（盲审竞态类守卫）：aliveRef 是组件级，换会话重跑 effect 即置回 true，
+			// 会话最新值 ref（竞态类守卫）：aliveRef 是组件级，换会话重跑 effect 即置回 true，
 			// 拦不住旧会话的迟到响应——由请求时快照与最新会话比对代次（与列表刷新同范式）。
 			const sessionRefOf = react.useRef(sessionId);
 			sessionRefOf.current = sessionId;
@@ -2958,7 +3020,7 @@ window.__ModuleLoader__.load({
 						if (response?.ok === true) {
 							setCatalog(response.value);
 							setCatalogError(false);
-							// 目录更新后重新解析（ISS-624）：目录是状态服务求值的输入之一，取得新目录后
+							// 目录更新后重新解析（相关缺陷）：目录是状态服务求值的输入之一，取得新目录后
 							// 再拉一次状态，让控件的实际接收方与回退原因跟审批侧的同一次求值对齐。
 							refreshState();
 							return;
@@ -3097,14 +3159,14 @@ window.__ModuleLoader__.load({
 			// 会话开始后生效（requirements §6.2）。
 			const pendingSession = state.found === false;
 			const model = typeof state.effective === "string" ? state.effective : "";
-			// 档位随生效层取值（design §7.3.2）：会话层生效（`layer === 'session'`，即会话选择被实际采用）
+			// 档位随生效层取值（design §7.3）：会话层生效（`layer === 'session'`，即会话选择被实际采用）
 			// 取会话档位原值——未指定即「自动选择」，显式不被支持仍显示所选原值；回退与未单独选择形态
 			// 取生效档位原值（解析器实际采用的档位：未指定且模型支持 low 即 low，空串即「自动选择」）。
 			// 档位段显隐跟随所取来源：所取来源为 undefined 即不显示档位段（另一字段有值不补显）；
 			// 旧宿主无 `layer` 字段按生效档位。
 			const effortSource = state.layer === "session" ? state.sessionEffort : state.effectiveEffort;
 			const effort = typeof effortSource === "string" ? effortSource : undefined;
-			// 触发器两段（design §7.3.2）：模型段承载 `composer.label` 与模型引用，档位段承载
+			// 触发器两段（design §7.3）：模型段承载 `composer.label` 与模型引用，档位段承载
 			// 分隔符与档位文案。两段文本直接相连必须与单段写法逐字相同；没有可确认的生效模型时
 			// 模型段显示「未指定」，不把继承动作冒充当前值。模型引用不改写取值，只由样式省略。
 			// 拼接冒号随界面语言（design §7.5）：按同源本地化片段的汉字字符类判定，不新增字典键。
@@ -3117,7 +3179,7 @@ window.__ModuleLoader__.load({
 					? null
 					: ` · ${effort.length === 0 ? t("effort.default") : effort}`;
 			const visibleLabel = labelModel + (labelEffort ?? "");
-			// 分隔符随界面语言取中文「；」或英文「; 」（design §7.3.2 无障碍）：不新增字典键，
+			// 分隔符随界面语言取中文「；」或英文「; 」（design §7.3 无障碍）：不新增字典键，
 			// 按渲染语言的标签文本判定——中文标签含汉字，英文标签不含。
 			const labelSeparator = /[\u3400-\u9fff]/u.test(t("composer.label")) ? "；" : "; ";
 			const failedSeparator = /[\u3400-\u9fff]/u.test(t("composer.failed")) ? "" : " ";
@@ -3214,13 +3276,13 @@ window.__ModuleLoader__.load({
 				});
 			};
 
-			// 回退形态（design §7.3.2）：会话已单独选择且 `modelIssues` 含 `scope='session'` 条目
-			// （与 §7.2.0 会话指定不可用提示同一数据源，外加 `sessionModel` 非空的条件）。座位在档位段
+			// 回退形态（design §7.3）：会话已单独选择且 `modelIssues` 含 `scope='session'` 条目
+			// （与 §7.2 会话指定不可用提示同一数据源，外加 `sessionModel` 非空的条件）。座位在档位段
 			// 之后追加回退标识段；会话层生效与未单独选择两种形态都不得出现，不常挂「已回退」。
 			const sessionModelRef = typeof state?.sessionModel === "string" ? state.sessionModel : "";
 			const sessionIssues = issuesOf(state?.modelIssues, "session");
 			const fallback = sessionModelRef.length > 0 && sessionIssues.length > 0;
-			// 触发器（design §7.3.2）：无障碍名＝完整当前选择＋（回退形态时）空格与回退标识＋分号＋现行说明句，
+			// 触发器（design §7.3）：无障碍名＝完整当前选择＋（回退形态时）空格与回退标识＋分号＋现行说明句，
 			// 视觉可见文案只承担模型段与档位段（回退标识段只表达「当前显示的是回退结果」）；
 			// `title` 保持现行说明句，不追加当前值。
 			const seat = jsxRuntime.jsxs("button", {
@@ -3242,14 +3304,15 @@ window.__ModuleLoader__.load({
 				],
 			});
 
-			// 会话作用域的分置醒目提示（design §7.2.0/§7.3.1）：空全局默认条目在「全局默认为空且
-			// 会话未单独选择审查模型」时渲染，按 `effectiveLayer` 选键——`follow-parent` 用
-			// followParent 键声称当前跟随（此时为真）；被有效映射截住或父模型引用不可用（`unavailable`）
-			// 用 globalUnsetShadowed 键，实际生效按真实解析呈现，不声称当前跟随。它与 session 不可用
-			// 条目条件互斥（选择空 vs 已选择且不可用），控件附近至多一条；求值失败或旧宿主无
-			// modelIssues 字段时不产生条目。
+			// 会话作用域的分置提示（design §7.2/§7.3）：空全局默认条目在「全局默认为空且
+			// 会话未单独选择审查模型」时渲染，按 `effectiveLayer` 选句——`follow-parent` 用中性
+			// 来源行说明正跟随执行助手；`parent-map` 用「此会话按规则使用 {model}」说明规则生效
+			// （模型缺席时退回中性来源行，不拼残句）；`unavailable` 用警告说明没有可用审查模型；
+			// 其余未知/缺失值也用中性来源行写明不可判定的来源，不冒充跟随或不可用。它与 session
+			// 不可用条目条件互斥（选择空 vs 已选择且不可用），控件附近至多一条；求值失败或旧宿主
+			// 无 modelIssues 字段时不产生条目。
 			const unsetIssue = issuesOf(state?.modelIssues, "global").find(isGlobalUnsetIssue) ?? null;
-			// 映射层回退（ISS-624）：本会话没有自己的选择、生效值正是某条执行助手模型规则
+			// 映射层回退（相关缺陷）：本会话没有自己的选择、生效值正是某条执行助手模型规则
 			// 回退后的结果时，把该规则的不可用原因与实际接收方放在控件旁。只取生效层与引用都与
 			// 当前状态一致的条目，不罗列全部规则行；目录或父模型变化后由状态重解析刷新。
 			const explainingRuleIssue =
@@ -3262,6 +3325,35 @@ window.__ModuleLoader__.load({
 					: null;
 			const followParentIssue =
 				sessionModelRef.length === 0 && sessionIssues.length === 0 && explainingRuleIssue === null && unsetIssue !== null ? unsetIssue : null;
+			// 空全局默认按真实解析分语气（ISS-654）：跟随成功、规则生效与来源不可判定都用中性说明，
+			// 只有不可用才是警告。
+			const followLayer = followParentIssue?.effectiveLayer;
+			const followModel = typeof followParentIssue?.effectiveModel === "string" ? followParentIssue.effectiveModel : "";
+			const sessionNotes = [];
+			if (followParentIssue !== null) {
+				if (followLayer === "follow-parent") {
+					sessionNotes.push(jsxRuntime.jsx("div", {
+						className: "dsafm_noteline",
+						children: fillLiteral(t("composer.source"), "{source}", t("layer.follow-parent")),
+					}));
+				} else if (followLayer === "parent-map") {
+					sessionNotes.push(jsxRuntime.jsx("div", {
+						className: "dsafm_noteline",
+						children: followModel.length > 0
+							? fillLiteral(t("composer.ruleNext"), "{model}", followModel)
+							: fillLiteral(t("composer.source"), "{source}", t("layer.parent-map")),
+					}));
+				} else if (followLayer !== "unavailable") {
+					// 未知或缺失的生效层：用中性来源行写明「未知」，不留空行、不拼「按规则使用 。」之类残句。
+					const layerText = typeof followLayer === "string" && followLayer.length > 0
+						? fillLiteral(t("enum.unknown"), "{v}", followLayer)
+						: t("source.unknown");
+					sessionNotes.push(jsxRuntime.jsx("div", {
+						className: "dsafm_noteline",
+						children: fillLiteral(t("composer.source"), "{source}", layerText),
+					}));
+				}
+			}
 			const sessionWarns = [
 				// 载体损坏与恢复提示行（requirements §5.1）在最前，随后是模型提示行——损坏期间
 				// 座位仍显示旧事件折叠或全局层来源的模型，「文件损坏」与「暂时读不到」同屏时按此序叠放。
@@ -3275,12 +3367,13 @@ window.__ModuleLoader__.load({
 				...(catalogError
 					? [jsxRuntime.jsx("div", { className: "dsafm_warnline", children: t("composer.catalogFailed") })]
 					: []),
-				...(followParentIssue !== null
-					? [modelIssueLine(
-						t,
-						followParentIssue.effectiveLayer === "follow-parent" ? "warn.modelIssue.followParent" : "warn.modelIssue.globalUnsetShadowed",
-						followParentIssue,
-					)]
+				...(followLayer === "unavailable"
+					? [jsxRuntime.jsxs("div", {
+						className: "dsafm_warnline",
+						children: [warningIcon(), jsxRuntime.jsx("span", {
+							children: `${t("warn.modelIssue.followFailed")}${/[\u3400-\u9fff]/u.test(t("warn.modelIssue.followFailed")) ? "" : " "}${t("warn.modelIssue.noFallback")}`,
+						})],
+					})]
 					: []),
 				...(explainingRuleIssue !== null
 					? [modelIssueLine(t, "warn.modelIssue.rule", explainingRuleIssue)]
@@ -3324,9 +3417,9 @@ window.__ModuleLoader__.load({
 				portal: true,
 				anchor: seat,
 			});
-			const composerCore = sessionWarns.length === 0
+			const composerCore = sessionWarns.length === 0 && sessionNotes.length === 0
 				? menu
-				: jsxRuntime.jsxs("div", { className: "dsafm_seatwrap", children: [menu, ...sessionWarns] });
+				: jsxRuntime.jsxs("div", { className: "dsafm_seatwrap", children: [menu, ...sessionNotes, ...sessionWarns] });
 			return composerCore;
 		}
 
@@ -3733,11 +3826,13 @@ window.__ModuleLoader__.load({
 		 * 等级值按 §6.4.5 第 570 行本地化；目录外的协议值按原值作数据，不冒充未知枚举。
 		 * 缺事实（仍需核对）只按服务端 `conclusion.unverifiedFact`／`continueFrom` 的结构化项渲染；
 		 * 没有字段或项都认不出时不补造。来源角色认不出时按通用「会话」写，不夸大来源。
+		 * 已核实的撤销（`conclusion.revoked`）把服务端给出的撤销原因作为一行，不写「仍需核对」。
 		 * @param {(key: string) => string} t - 取词函数。
 		 * @param {unknown} conclusion - 服务端下发的结构化模型结论。
+		 * @param {unknown} [reason] - 本次结论原因句（已核实的撤销原因）。
 		 * @returns {string[]} 逐行文本（标签：值）。
 		 */
-		const conclusionLinesOf = (t, conclusion) => {
+		const conclusionLinesOf = (t, conclusion, reason) => {
 			if (conclusion === null || conclusion === undefined || typeof conclusion !== "object") return [];
 			const trusted = (source) => source === undefined || source === null || source === "" || source === "model";
 			const levelText = (group, value) => {
@@ -3746,6 +3841,10 @@ window.__ModuleLoader__.load({
 				return text === key ? value : text;
 			};
 			const lines = [];
+			// 已核实的撤销是确定事实：直接显示服务端原因句，不再显示「仍需核对」行。
+			if (conclusion.revoked === true && typeof reason === "string" && reason.trim().length > 0 && reason.trim() !== REASON_DEFAULTED) {
+				lines.push(reason.trim());
+			}
 			const add = (labelKey, group, value, source) => {
 				if (typeof value !== "string" || value.length === 0 || trusted(source) !== true) return;
 				lines.push(fillLiteral(
@@ -3756,30 +3855,37 @@ window.__ModuleLoader__.load({
 			};
 			add("conclusion.riskLevel", "risk", conclusion.risk, conclusion.riskSource);
 			add("conclusion.authorizationLevel", "authorization", conclusion.authorization, conclusion.authorizationSource);
-			// 缺事实：同一来源的多条同义事实只写一次，未知 role 用通用说明（与服务端 unverifiedFactText 一致）。
-			const factParts = [];
-			for (const item of conclusionItemsOf(conclusion.unverifiedFact)) {
-				const role = item.role === "session-material" || item.role === "pending-input" || item.role === "other" ? item.role : "other";
-				const text = fillLiteral(t(`conclusion.unverified.${role}`), "{source}", conclusionSourceLabelOf(t, item));
-				if (!factParts.includes(text)) factParts.push(text);
+			// 已核实的撤销是确定事实：服务端即使还带着旧缺项，也不再显示「仍需核对」。
+			if (conclusion.revoked !== true) {
+				// 缺事实：同一来源的多条同义事实只写一次，未知 role 用通用说明（与服务端 unverifiedFactText 一致）。
+				const factParts = [];
+				for (const item of conclusionItemsOf(conclusion.unverifiedFact)) {
+					const role = item.role === "session-material" || item.role === "pending-input" || item.role === "other" ? item.role : "other";
+					// 点名核对留下的缺项按需求 §6.4.5 第 623 行原句说明「已有授权是否覆盖本次权限变更」，
+					// 不落成笼统的「复核本次结论所需的审查材料」；其余来源仍按角色说明。
+					const text = item.permissionTarget === true
+						? t("conclusion.permissionTarget")
+						: fillLiteral(t(`conclusion.unverified.${role}`), "{source}", conclusionSourceLabelOf(t, item));
+					if (!factParts.includes(text)) factParts.push(text);
+				}
+				if (factParts.length > 0) {
+					lines.push(fillLiteral(t("conclusion.unverifiedFact"), "{fact}", conclusionJoinOf(t, factParts)));
+				}
+				// 续核位置：只认服务端给出会话与事件序号的位置；没有合格位置时不写继续句。
+				const fromParts = [];
+				for (const item of conclusionItemsOf(conclusion.continueFrom)) {
+					if (typeof item.sessionId !== "string" || item.sessionId.length === 0) continue;
+					if (!Number.isSafeInteger(item.fromSeq) || item.fromSeq < 0) continue;
+					const source = fillLiteral(
+						fillLiteral(t("conclusion.continueFrom.source"), "{source}", conclusionSourceLabelOf(t, item)),
+						"{from}",
+						String(item.fromSeq),
+					);
+					const text = fillLiteral(t("conclusion.continueFrom"), "{source}", source);
+					if (!fromParts.includes(text)) fromParts.push(text);
+				}
+				if (fromParts.length > 0) lines.push(conclusionJoinOf(t, fromParts));
 			}
-			if (factParts.length > 0) {
-				lines.push(fillLiteral(t("conclusion.unverifiedFact"), "{fact}", conclusionJoinOf(t, factParts)));
-			}
-			// 续核位置：只认服务端给出会话与事件序号的位置；没有合格位置时不写继续句。
-			const fromParts = [];
-			for (const item of conclusionItemsOf(conclusion.continueFrom)) {
-				if (typeof item.sessionId !== "string" || item.sessionId.length === 0) continue;
-				if (!Number.isSafeInteger(item.fromSeq) || item.fromSeq < 0) continue;
-				const source = fillLiteral(
-					fillLiteral(t("conclusion.continueFrom.source"), "{source}", conclusionSourceLabelOf(t, item)),
-					"{from}",
-					String(item.fromSeq),
-				);
-				const text = fillLiteral(t("conclusion.continueFrom"), "{source}", source);
-				if (!fromParts.includes(text)) fromParts.push(text);
-			}
-			if (fromParts.length > 0) lines.push(conclusionJoinOf(t, fromParts));
 			return lines;
 		};
 
@@ -3802,7 +3908,7 @@ window.__ModuleLoader__.load({
 			// 据此分开选句，不折成排队超时。
 			const queueDisabled = limitCategory === "queue-timeout" && entry.limit?.field === "concurrency.queueMax";
 			const cause =
-				rawCause === "deny" || rawCause === "timeout" || rawCause === "queue-timeout" || rawCause === "queue-full" || rawCause === "assemble-timeout"
+				rawCause === "deny" || rawCause === "authorization" || rawCause === "timeout" || rawCause === "queue-timeout" || rawCause === "queue-full" || rawCause === "assemble-timeout"
 					? rawCause
 					: "error";
 			let causeText = null;
@@ -3818,6 +3924,19 @@ window.__ModuleLoader__.load({
 							: t("cardstate.waiting.queueTimeout");
 				} else if (cause === "queue-full") causeText = t("cardstate.waiting.queueFull");
 				else if (cause === "assemble-timeout") causeText = t("cardstate.waiting.assembleTimeout");
+				else if (cause === "authorization") {
+					// 授权没有覆盖（设计 §10.4）：结构化的 scope 与通知同一句；没有 scope 时退回本次
+					// 结论理由。已核实的撤销优先显示撤销原因句，不能拿工具名或档位代填的 scope
+					// 盖过它，也不能把「已撤销」写成「授权没有覆盖」。
+					const revoked = entry.conclusion !== null && typeof entry.conclusion === "object" && entry.conclusion.revoked === true;
+					const scope = entry.conclusion !== null && typeof entry.conclusion === "object" && typeof entry.conclusion.scope === "string" ? entry.conclusion.scope.trim() : "";
+					const reason = entry.reason === REASON_DEFAULTED ? "" : (typeof entry.reason === "string" ? entry.reason.trim() : "");
+					causeText = revoked && reason.length > 0
+						? reason
+						: scope.length > 0
+							? fillLiteral(t("cardstate.waiting.authorization"), "{scope}", scope)
+							: (reason.length > 0 ? reason : null);
+				}
 				else if (cause === "deny") {
 					// 转人工且结论可分类时先给风险／授权原因句（requirements §6.4.4）；结论没有
 					// 可分类事实时仍用中立拒绝句，不从等级或理由文本倒推。
@@ -3857,8 +3976,8 @@ window.__ModuleLoader__.load({
 							? t("cardstate.reviewingAssembling")
 							: t("cardstate.reviewing"),
 				causeText,
-				// 色阶取拒绝警示色与弱警示色：cause=deny 用拒绝警示色，其余交人工态用弱警示色（等待你行动）。
-				cls: entry.state === "waiting-human" && cause === "deny"
+				// 色阶取拒绝警示色与弱警示色：cause=deny 与 authorization 用拒绝警示色，其余交人工态用弱警示色（等待你行动）。
+				cls: entry.state === "waiting-human" && (cause === "deny" || cause === "authorization")
 					? "dsafm_state dsafm_state_deny"
 					: entry.state === "waiting-human"
 						? "dsafm_state dsafm_state_warn"
@@ -4376,7 +4495,7 @@ window.__ModuleLoader__.load({
 				return () => {
 					alive = false;
 					clearInterval(timer);
-					// 会话切换重置（盲审竞态类）：effect 依赖 sessionId 重跑时清旧会话待决残留——
+					// 会话切换重置（竞态类守卫）：effect 依赖 sessionId 重跑时清旧会话待决残留——
 					// 新会话首轮轮询返回前不显示旧会话条目（旧条目 approvalId 在新会话查无，无数据
 					// 危害，纯观感）；卸载同路。轮询失败保留旧卡的 stale 语义不走这里。
 					setEntries([]);
@@ -4553,6 +4672,12 @@ window.__ModuleLoader__.load({
 					if (typeof entry.commandDigest !== "string" || entry.commandDigest.length === 0) continue;
 					const stateKey = entryStateKey(entry);
 					if (expandedKeys.has(stateKey) !== true) continue;
+					// 完整 command/program 的展开只是视觉显示，不再请求全文；否则完整的全文会被
+					// 当成失败预览。
+					const kind = entry.actionKind === "arguments" ? "arguments" : "command";
+					const preview = typeof entry.command === "string" ? entry.command : "";
+					const truncated = kind !== "arguments" && Number.isFinite(entry.commandBytes) && entry.commandBytes > utf8LengthOf(preview);
+					if (kind !== "arguments" && !truncated) continue;
 					const issueKey = `${sessionId}\u0000${entry.approvalId}\u0000${entry.commandDigest}`;
 					if (commandIssuesByKey.has(issueKey) || fullCommandPendingRef.current.has(issueKey)) continue;
 					requestFullCommand(entry);
@@ -4784,6 +4909,7 @@ window.__ModuleLoader__.load({
 			 * @returns {void}
 			 */
 			const toggleExpanded = (entry, stateKey) => {
+				if (endedKeys.has(stateKey)) return;
 				const digest = typeof entry.commandDigest === "string" && entry.commandDigest.length > 0 ? entry.commandDigest : null;
 				if (digest === null) return;
 				if (expandedKeys.has(stateKey) !== true) {
@@ -4864,33 +4990,42 @@ window.__ModuleLoader__.load({
 					openSettings: typeof props.openSettings === "function" ? props.openSettings : undefined,
 				});
 				// 结构化结论分行（ISS-513／D6）：只按服务端实报的可信等级取行；空清单不渲染。
-				const conclusionLines = conclusionLinesOf(t, entry.conclusion);
+				const conclusionLines = conclusionLinesOf(t, entry.conclusion, entry.reason);
 				// 完整动作文本与展开（design §10.4）：摘要标识缺席＝参数无可展示文本，不显示展开；
 				// 预览被服务端按 2048 字节截断或当前宽度放不下时出现展开键。展开态用已取得的全文，
 				// 收起恢复预览；未取得全文时仍显示预览，读取失败／暂不可取／终态分别成句，不冒充完整动作。
 				const digest = typeof entry.commandDigest === "string" && entry.commandDigest.length > 0 ? entry.commandDigest : null;
 				const previewText = typeof entry.command === "string" ? entry.command : "";
+				// 动作种类（design §1）：服务端 `actionKind` 优先；旧宿主缺该字段时按工具名还原改前语义——
+				// `run_code` 的载荷是程序内容，其余（含缺 toolName）按关联命令。
+				const declaredActionKind = entry.actionKind === "program" || entry.actionKind === "arguments" || entry.actionKind === "none" || entry.actionKind === "command" ? entry.actionKind : null;
+				const actionKind = declaredActionKind ?? (entry.toolName === "run_code" ? "program" : "command");
+				const argumentsKind = actionKind === "arguments";
 				const noCommandText = previewText.length === 0 && digest === null;
 				const commandCacheKey = digest === null ? null : `${sessionId}\u0000${digest}`;
 				const commandIssueKey = digest === null ? null : `${sessionId}\u0000${entry.approvalId}\u0000${digest}`;
 				const fullCommandText = commandCacheKey !== null && fullCommandByKey.has(commandCacheKey) ? fullCommandByKey.get(commandCacheKey) : undefined;
 				const storedIssue = commandIssueKey !== null && typeof fullCommandText !== "string" ? commandIssuesByKey.get(commandIssueKey) : undefined;
 				const commandIssue = expanded ? storedIssue : undefined;
-				const previewTruncated = digest !== null && Number.isFinite(entry.commandBytes) && entry.commandBytes > utf8LengthOf(previewText);
-				const canExpand = digest !== null && (expanded || overflowKeys.has(stateKey) || previewTruncated);
+				const previewTruncated = !argumentsKind && digest !== null && Number.isFinite(entry.commandBytes) && entry.commandBytes > utf8LengthOf(previewText);
+				// 已确证结束是终态：不再提供展开入口（已缓存的全文只读展示）；完整文本仅因当前宽度
+				// 放不下时仍可展开，但不请求全文。
+				const canExpand = ended !== true && digest !== null && (argumentsKind || expanded || overflowKeys.has(stateKey) || previewTruncated);
 				const shownCommand = expanded && typeof fullCommandText === "string" ? fullCommandText : previewText;
 				// 无文本（摘要标识缺席或服务端确认无文本）不渲染空命令块；已确证结束时问题行改为终态句。
 				const noDisplayableText = noCommandText || commandIssue === "no-text";
 				const fullTextShown = expanded && typeof fullCommandText === "string";
-				const loadingFullText = expanded && digest !== null && fullTextShown !== true && commandIssue === undefined;
+				// 只有还需要向服务端取全文时才显示读取中：完整 command/program 的展开只是显示
+				// 参数预览始终可能需要取全文。
+				const loadingFullText = expanded && digest !== null && fullTextShown !== true && commandIssue === undefined && (argumentsKind || previewTruncated);
 				const canRetryFullText = ended !== true && (commandIssue === "read-failed" || commandIssue === "unavailable");
-				// 「命令预览」只用于长文本只有预览的情形（服务端截短、实测放不下或正在展开取全文）；
-				// 完整短命令与已取得的全文按动作种类标「关联命令／程序内容／操作参数」
+				// 「命令预览」只用于服务端按字节截短、手里确实只有预览的情形；当前宽度放不下属于
+				// 视觉溢出，全文已完整取得，仍按动作种类标「关联命令／程序内容／操作参数」
 				// （requirements §6.4.4）。
-				const previewOnly = digest !== null && fullTextShown !== true && (expanded || previewTruncated || overflowKeys.has(stateKey));
-				const actionTypeLabel = noDisplayableText
+				const previewOnly = !argumentsKind && digest !== null && fullTextShown !== true && previewTruncated;
+				const actionTypeLabel = argumentsKind || noDisplayableText
 					? t("dock.action.arguments")
-					: entry.toolName === "run_code"
+					: actionKind === "program"
 						? t("dock.action.program")
 						: t("dock.command");
 				const commandLabel = previewOnly ? t("dock.commandPreview") : actionTypeLabel;
@@ -4958,7 +5093,12 @@ window.__ModuleLoader__.load({
 								? jsxRuntime.jsxs("div", {
 										className: "dsafm_dock_cmdwrap",
 										children: [
-											jsxRuntime.jsx("div", { className: "dsafm_dock_cmdlabel", children: t("dock.action.arguments") }),
+											jsxRuntime.jsxs("div", { className: "dsafm_dock_cmdhead", children: [
+												jsxRuntime.jsx("div", { className: "dsafm_dock_cmdlabel", children: t("dock.action.arguments") }),
+												typeof entry.toolName === "string" && entry.toolName.length > 0
+													? jsxRuntime.jsx("div", { className: "dsafm_dock_tool", children: entry.toolName })
+													: null,
+											] }),
 											// 无 command/cmd/code，或服务端确认这次动作没有可展示文本：显示定稿缺失句。
 											jsxRuntime.jsx("div", { className: "dsafm_dock_cmdmissing", children: t("dock.commandMissing") }),
 										],
@@ -4968,19 +5108,26 @@ window.__ModuleLoader__.load({
 											className: "dsafm_dock_cmdwrap",
 											children: [
 												// 长文本只有预览时标「命令预览」；取得全文后恢复「关联命令」。
-												jsxRuntime.jsx("div", { className: "dsafm_dock_cmdlabel", children: commandLabel }),
-												jsxRuntime.jsx("pre", {
-													id: `dsafm_cmd_${stateKey}`,
-													tabIndex: -1,
-													// 折叠节点经 ref 回调入卡级测量表（命令折叠实测溢出；ref 回调
-													// 不是钩子，条目循环内可用）；卸载/null 时移除，防陈旧节点误测。
-													ref: (node) => {
-														if (node === null) cmdNodes.current.delete(stateKey);
-														else cmdNodes.current.set(stateKey, node);
-													},
-													className: expanded ? "dsafm_dock_cmd dsafm_dock_cmd_open" : "dsafm_dock_cmd",
-													children: shownCommand,
-												}),
+												jsxRuntime.jsxs("div", { className: "dsafm_dock_cmdhead", children: [
+													jsxRuntime.jsx("div", { className: "dsafm_dock_cmdlabel", children: commandLabel }),
+													typeof entry.toolName === "string" && entry.toolName.length > 0
+														? jsxRuntime.jsx("div", { className: "dsafm_dock_tool", children: entry.toolName })
+														: null,
+												] }),
+												previewText.length > 0 || fullTextShown
+													? jsxRuntime.jsx("pre", {
+														id: `dsafm_cmd_${stateKey}`,
+														tabIndex: -1,
+														// 折叠节点经 ref 回调入卡级测量表（命令折叠实测溢出；ref 回调
+														// 不是钩子，条目循环内可用）；卸载/null 时移除，防陈旧节点误测。
+														ref: (node) => {
+															if (node === null) cmdNodes.current.delete(stateKey);
+															else cmdNodes.current.set(stateKey, node);
+														},
+														className: expanded ? "dsafm_dock_cmd dsafm_dock_cmd_open" : "dsafm_dock_cmd",
+														children: shownCommand,
+													})
+													: null,
 											// 展开键按实测溢出或服务端预览截断出现（design §10.4）；参数无可展示
 											// 文本或没有摘要标识时不出现；展开态常驻（收起动作必须可达）。开合只改
 											// 显示，不触发审批、不动输入与焦点。
@@ -5002,7 +5149,7 @@ window.__ModuleLoader__.load({
 												: commandIssue === "ended"
 													? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue dsafm_dock_cmdissue_ended", children: t("dock.commandEnded") })
 													: commandIssue === "read-failed"
-														? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue", children: t("dock.commandReadFailed") })
+														? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue", children: t(argumentsKind ? "dock.commandUnavailable" : "dock.commandReadFailed") })
 														: commandIssue === "unavailable"
 															? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue", children: t("dock.commandUnavailable") })
 															: null,
@@ -5167,12 +5314,12 @@ window.__ModuleLoader__.load({
 			// 是渲染时快照，异步应答应用时以 ref 的最新值为准。
 			const recordsRef = react.useRef(null);
 			recordsRef.current = records;
-			// 列表请求代次（盲审列表竞态）：每次刷新取单调代次，只有不早于「已应用结论」的应答
+			// 列表请求代次（列表竞态守卫）：每次刷新取单调代次，只有不早于「已应用结论」的应答
 			// 才生效——新成功优先，迟到的旧成功不得覆盖新成功；已应用新成功后，旧失败同样不得
 			// 把列表改回错误/标旧态。失败仍按最新一轮保留旧列表并标旧（见 refresh）。
 			const listGenRef = react.useRef(0);
 			const listAppliedRef = react.useRef({ epoch: -1, gen: 0 });
-			// 会话访问代次（盲审会话重进）：A→B→A 回到同一会话 id 不是同一次访问——旧访问
+			// 会话访问代次（会话重进守卫）：A→B→A 回到同一会话 id 不是同一次访问——旧访问
 			// 发起、尚未返回的列表/详情应答不得落入新访问（仅比较当前 id 与已应用代次会把
 			// 旧 A 的迟到结果当成新 A 的结果）。渲染期按 id 变化抬升，请求发起时捕获 epoch，
 			// 生效前要求仍相等；列表代次键同时含 epoch，旧 epoch 的一律丢弃。
@@ -5196,9 +5343,9 @@ window.__ModuleLoader__.load({
 			}, []);
 
 			/**
-			 * 拉一次列表；失败保留旧列表并提示。会话与访问代次守卫（盲审竞态类）：换会话或
+			 * 拉一次列表；失败保留旧列表并提示。会话与访问代次守卫（竞态类）：换会话或
 			 * A→B→A 重进后，旧访问的在途响应——成功与失败一样——不得覆盖新访问的列表状态
-			 *（详情路径 detailGenRef 同范式）。列表请求另带逐请求代次（盲审列表竞态）：
+			 *（详情路径 detailGenRef 同范式）。列表请求另带逐请求代次（列表竞态）：
 			 * 晚到的旧成功不得覆盖较新的成功，已应用新成功之后到达的旧失败也不得清掉列表或
 			 * 改回错误态；最新一轮失败照旧保留旧列表并标旧。
 			 * @returns {void}
@@ -5506,7 +5653,7 @@ window.__ModuleLoader__.load({
 					jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: refresh, children: t("view.refresh") }),
 				],
 			});
-			// 保留范围说明（design §8.5.1）：列表条数行下方常驻，不因列表为空或读取降级消失。
+			// 保留范围说明（design §8.5）：列表条数行下方常驻，不因列表为空或读取降级消失。
 			const retentionLine = jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.retention") });
 			if (records === null) return jsxRuntime.jsxs("div", { className: "dsafm_review", children: [bar, retentionLine] });
 			if (records.length === 0) {
@@ -5527,7 +5674,7 @@ window.__ModuleLoader__.load({
 			}
 
 			/**
-			 * 展开行的耗时对照（requirements §6.4.5 第 576 行；design §10.5；ISS-D9）：
+			 * 展开行的耗时对照（requirements §6.4.5 第 576 行；design §10.5）：
 			 * 只有同一 `callId` 的轨迹总时长**确实覆盖本次审批**且相减有意义（X ≥ Z）时，才把差值
 			 * 标「业务工具执行（估算）」；负差、总时长不覆盖审批、只能关联一半或全部未知时只列
 			 * 已知项并写「无法确认业务工具的执行时长。」，不把差值归零冒充执行耗时。
@@ -5536,7 +5683,7 @@ window.__ModuleLoader__.load({
 			 */
 			const equationOf = (source) => {
 				const zMs = approvalMsOf(source);
-				const approvalText = zMs === null ? null : t("time.approvalOnly").replace("{duration}", formatMillis(zMs));
+				const approvalText = zMs === null ? null : t("time.approvalOnly").replace("{duration}", formatMillis(zMs, t));
 				const timing = trajectoryTimingOf(trajectorySnapshot, source?.callId);
 				const startedMs = source?.startedAt;
 				const endedMs = source?.endedAt;
@@ -5554,14 +5701,14 @@ window.__ModuleLoader__.load({
 					return jsxRuntime.jsx("div", {
 						className: "dsafm_review_equation",
 						children: [
-							t("time.total").replace("{duration}", formatMillis(timing.totalMs)),
-							t("time.execEstimated").replace("{duration}", formatMillis(execMs)),
+							t("time.total").replace("{duration}", formatMillis(timing.totalMs, t)),
+							t("time.execEstimated").replace("{duration}", formatMillis(execMs, t)),
 							approvalText,
 						].join(" · "),
 					});
 				}
 				const known = [];
-				if (timing !== null) known.push(t("time.total").replace("{duration}", formatMillis(timing.totalMs)));
+				if (timing !== null) known.push(t("time.total").replace("{duration}", formatMillis(timing.totalMs, t)));
 				if (approvalText !== null) known.push(approvalText);
 				if (known.length === 0) return null;
 				return jsxRuntime.jsx("div", {
@@ -5572,14 +5719,15 @@ window.__ModuleLoader__.load({
 
 			/**
 			 * 详情的一段全文：缺段按分派出的 absent 键显示说明而不是空白；字段本身被显示上限裁短
-			 * （结尾省略号）时标「仅显示部分内容。」。生成截断另在详情顶部整条说明（ISS-623），
+			 * （结尾省略号）时标「仅显示部分内容。」。生成截断另在详情顶部整条说明（相关缺陷），
 			 * 不按段贴「已截断」——完整生成的提示不能被说成截断。
 			 * @param {string} titleKey - 段标题的字典键。
 			 * @param {string} absentKey - 缺段说明的字典键（由 `absentKeyOf` 按事实分派）。
 			 * @param {unknown} value - 字段值（只有字符串算采到了）。
+			 * @param {string | null} [note] - 紧跟标题的出处注记；没有可注记的事实时为 null。
 			 * @returns {object} 段元素。
 			 */
-			const sectionOf = (titleKey, absentKey, value) => {
+			const sectionOf = (titleKey, absentKey, value, note = null) => {
 				const present = typeof value === "string";
 				return jsxRuntime.jsxs("div", {
 					children: [
@@ -5590,6 +5738,7 @@ window.__ModuleLoader__.load({
 								present && clippedTextOf(value) ? jsxRuntime.jsx("span", { className: "dsafm_tag", children: t("detail.partialText") }) : null,
 							],
 						}),
+						note === null ? null : jsxRuntime.jsx("div", { className: "dsafm_review_source", children: note }),
 						present
 							? jsxRuntime.jsx("div", { className: "dsafm_review_text", children: value })
 							: jsxRuntime.jsx("div", { className: "dsafm_review_absent", children: t(absentKey) }),
@@ -5600,7 +5749,7 @@ window.__ModuleLoader__.load({
 			// 旧在后 → 新在前展示。
 			const rows = [...records].reverse().map((record) => {
 				const open = record.approvalId === openId;
-				// 双标注方向谓词（design §8.5.1）：allow 系（allow/allowed-once）与 deny 系（deny/rejected）同向；
+				// 双标注方向谓词（design §8.5）：allow 系（allow/allowed-once）与 deny 系（deny/rejected）同向；
 				// error/cancelled 或两值方向相反 → 并列；模型结论缺失不渲染次级标注。
 				const hasOutcome = typeof record.finalOutcome === "string" && record.finalOutcome.length > 0;
 				const hasDecision = typeof record.modelOutcome === "string" && record.modelOutcome.length > 0;
@@ -5624,7 +5773,7 @@ window.__ModuleLoader__.load({
 							? "dsafm_review_decision dsafm_review_decision_deny"
 							: "dsafm_review_decision";
 				/**
-				 * 缺段说明（design §8.6／§10.5；requirements §6.4.5 第 564 行；ISS-622）：按事实分句——
+				 * 缺段说明（design §8.6／§10.5；requirements §6.4.5 第 564 行；相关缺陷）：按事实分句——
 				 * 完整读取且承载该字段的行在场时，缺席才写「本次未记录此项。」；部分可读、坏行、刷新保留
 				 * 的旧详情，或承载该字段的 review/settle 行缺席时只能写「未能读取此项。」。已读到的原因
 				 * （模型未提供、未开启全文采集）本身是记录事实，部分读取不改变它。
@@ -5642,7 +5791,7 @@ window.__ModuleLoader__.load({
 					return "absent.unknown";
 				};
 				/**
-				 * 枚举字段的文案（design §8.5.1 探测式取词）：键在字典则取，不在则用 `enum.unknown` 按
+				 * 枚举字段的文案（design §8.5 探测式取词）：键在字典则取，不在则用 `enum.unknown` 按
 				 * 原值展示——强制语言档缺键会抛错使整条视图失败，先经 try/catch 探测，缺键不得外抛。
 				 * @param {string} prefix - 字典键前缀（如 `layer`）。
 				 * @param {unknown} value - 字段值。
@@ -5661,7 +5810,7 @@ window.__ModuleLoader__.load({
 					return text ?? fillLiteral(t("enum.unknown"), "{v}", value);
 				};
 				/**
-				 * 多值枚举串（design §8.5.1）：存储为逗号连接（与 inject-fail 组合用 `+` 连接），
+				 * 多值枚举串（design §8.5）：存储为逗号连接（与 inject-fail 组合用 `+` 连接），
 				 * 逐项按探测式取词后以顿号连接；`entry:`／`trusted-entry:`／`pending-entry:` 是
 				 * 前缀族，按前缀映射为「这条材料只保留了一部分」并保留完整原值。已知码按
 				 * requirements §6.4.5 的 `{label}（{code}）` 形式附在句后作技术信息；未知码仍走
@@ -5855,6 +6004,41 @@ window.__ModuleLoader__.load({
 					}
 					return parts.length === 0 ? null : parts.join(zh ? "。" : ". ");
 				};
+				/**
+				 * 材料缺口（ISS-647）：默认记录列出会改变判断的资料为何没取得——补读的结构化说明与材料读取失败。
+				 * 说明按稳定键取两语原句；自动补读失败的原因另接在对应句后，其他读取失败只报数量与首项原因。
+				 * @param {unknown} gaps - 记录的 contextGaps。
+				 * @returns {string | null} 摘要。
+				 */
+				const contextGapsTextOf = (gaps) => {
+					if (gaps === null || typeof gaps !== "object" || Array.isArray(gaps)) return null;
+					const zh = /[\u3400-\u9fff]/u.test(t("detail.contextGaps"));
+					const sep = zh ? "；" : "; ";
+					const notes = Array.isArray(gaps.notes) ? gaps.notes : [];
+					const failures = Array.isArray(gaps.readFailures) ? gaps.readFailures : [];
+					const agentFailure = failures.find((item) => item !== null && typeof item === "object" && item.kind === "agents-file");
+					const parts = [];
+					for (const note of notes) {
+						if (note === null || typeof note !== "object" || typeof note.key !== "string") continue;
+						// 原文尚未定稿（设计 §15.1）：`agents-file-read-stopped` 只有实现方自写句，
+						// requirements §6.4.5 的定稿清单里没有对应句——不显示这条说明，待需求方定稿后补映射；
+						// 服务端仍照常写字段，记录本身不丢事实。
+						if (note.key === "agents-file-read-stopped") continue;
+						let text = labelOr(`gaps.note.${note.key}`, note.key);
+						if (note.key === "agents-file-read-failed" && typeof agentFailure?.reason === "string" && agentFailure.reason.length > 0) {
+							text += (zh ? "" : " ") + fillLiteral(t("gaps.agentsFileReadFailureReason"), "{reason}", agentFailure.reason);
+						}
+						parts.push(text);
+					}
+					const others = failures.filter((item) => item !== null && typeof item === "object" && item.kind !== "agents-file");
+					if (others.length > 0) {
+						const reason = typeof others[0].reason === "string" && others[0].reason.length > 0 ? others[0].reason : null;
+						parts.push(reason === null
+							? fillLiteral(t("gaps.otherReadFailures"), "{n}", String(others.length))
+							: fillLiteral(fillLiteral(t("gaps.otherReadFailuresReason"), "{n}", String(others.length)), "{reason}", reason));
+					}
+					return parts.length === 0 ? null : parts.join(sep);
+				};
 				// 详情元信息段：只列在场字段（design §8.4「取不到明确缺失」——缺失段不显示假占位）。
 				const metaParts = [];
 				const metaOf = (titleKey, value, formatter) => {
@@ -5871,6 +6055,11 @@ window.__ModuleLoader__.load({
 				};
 				// 合并详情优先于列表行：详情含同一行的列表字段与补充字段。
 				const sourceRow = detail ?? record;
+				// 规则判断的识别：新记录按 decisionRuleKind；旧记录没有这个字段（或网关回成 null），
+				// 带规则原因句的权限核对记录同样按「规则判断」显示，其余旧记录保持原有标签映射。
+				const ruleCheckOf = (row) => row.decisionRuleKind === "guard"
+					|| ((row.decisionRuleKind === undefined || row.decisionRuleKind === null) && row.decisionSource === "rule"
+						&& typeof row.decisionReason === "string" && row.decisionReason.length > 0);
 				const outcomeMissing = sourceRow.finalOutcome === undefined || sourceRow.finalOutcome === null || sourceRow.finalOutcome === "";
 				// 有模型结论但无最终结算：显式说明未记录最终结果，不静默跳过；有最终结果时照常显示。
 				if (outcomeMissing && hasDecision) {
@@ -5879,17 +6068,48 @@ window.__ModuleLoader__.load({
 					metaOf("detail.outcome", sourceRow.finalOutcome, (value) => (decisionKeyOf(value) === null ? String(value) : t(decisionKeyOf(value))));
 				}
 				metaOf("detail.decision", sourceRow.modelOutcome, (value) => (recommendationKeyOf(value) === null ? String(value) : t(recommendationKeyOf(value))));
-				// 决定方式：旧记录被已退役的自定义文本规则拒绝的，按理由句识别为「自定义规则」（design §5.4）。
-				metaOf("detail.decisionSource", sourceRow.decisionSource, (value) => enumText("source", decisionSourceValueOf(value, sourceRow.rationale) ?? value));
+				// 决定方式：旧记录被已退役的自定义文本规则拒绝的，按理由句识别为「自定义规则」（design §5.4）；
+				// 已有模型允许建议、规则核对未通过时显示「规则判断」，不标成 H1—H3（需求 §6.4.5 第 622 行）。
+				metaOf("detail.decisionSource", sourceRow.decisionSource, (value) => (ruleCheckOf(sourceRow)
+					? t("source.ruleCheck")
+					: enumText("source", decisionSourceValueOf(value, sourceRow.rationale) ?? value)));
+				// 规则原因（需求 §6.4.5 第 622 行）：规则核对拒绝时单独显示，不替换模型的判断理由；
+				// 核对后转人工到点或通道不可用时原因句同样保留，不因最终决定来源是超时/故障而隐藏。
+				// 人工作答与模型结论记录不写规则原因字段；此类旧数据即使带值也不在界面展开。
+				if (typeof sourceRow.decisionReason === "string" && sourceRow.decisionReason.length > 0
+					&& sourceRow.decisionSource !== "human" && sourceRow.decisionSource !== "model") {
+					metaOf("detail.decisionRule", sourceRow.decisionReason);
+				}
 				metaOf("detail.stage", detail?.stage, (value) => enumText("stage", value));
 				metaOf("detail.origin", record.origin, (value) => enumText("origin", value));
-				metaOf("detail.escalation", record.escalation);
-				metaOf("detail.preset", detail?.preset);
+				metaOf("detail.escalation", record.escalation, (value) => {
+					const key = `option.allowEscalationTo.${value}`;
+					const text = t(key);
+					if (text === key) return String(value);
+					// 需求 §6.4.5 第 579 行：已知码在详情技术信息中按 `{label}（{code}）` 显示。
+					return /[\u3400-\u9fff]/u.test(text) ? `${text}\uFF08${String(value)}\uFF09` : `${text} (${String(value)})`;
+				});
+				metaOf("detail.preset", detail?.preset, (value) => (value === "auto-approve" ? labelOr("preset.builtin.auto-approve.label", value) : String(value)));
 				const requestedRoute = typeof detail?.requestedProvider === "string" && typeof detail?.requestedModel === "string"
 					? `${detail.requestedProvider}/${detail.requestedModel}`
 					: detail?.requestedModel;
 				metaOf("detail.requestedModel", requestedRoute);
-				metaOf("detail.actualModel", sourceRow.actualModel);
+				// 实际调用的模型（需求 §6.4.5 第 624 行）：确认没有调用时如实说明，不把请求的模型
+				// 列成实际调用者；0 次尝试、或规则直拒且没有模型结论可以确认没有调用。缺少实际
+				// 路由但已有模型结论（例如旧权限核对记录）时只能说无法确认，不能谎称未调用。
+				const actualRoute = typeof sourceRow.actualProvider === "string" && typeof sourceRow.actualModel === "string"
+					? (sourceRow.actualModel.startsWith(`${sourceRow.actualProvider}/`)
+						? sourceRow.actualModel
+						: `${sourceRow.actualProvider}/${sourceRow.actualModel}`)
+					: sourceRow.actualModel;
+				const attemptCount = typeof sourceRow.attempts === "number" && Number.isFinite(sourceRow.attempts) ? sourceRow.attempts : undefined;
+				const hasModelOutcome = typeof sourceRow.modelOutcome === "string" && sourceRow.modelOutcome.length > 0;
+				const noCallConfirmed = attemptCount === 0 || (sourceRow.decisionSource === "rule" && !hasModelOutcome);
+				if (actualRoute === undefined || actualRoute === null || actualRoute === "") {
+					metaOf("detail.actualModel", t(noCallConfirmed ? "detail.noModelCall" : "detail.unknownModelCall"));
+				} else {
+					metaOf("detail.actualModel", actualRoute);
+				}
 				metaOf("detail.effort", sourceRow.effort);
 				metaOf("detail.routeLayer", detail?.routeLayer, (value) => enumText("layer", value));
 				metaOf("detail.fallbackReason", detail?.fallbackReason);
@@ -5898,15 +6118,17 @@ window.__ModuleLoader__.load({
 				metaOf("detail.failureStage", detail?.failureStage, (value) => enumText("stage", value));
 				// 失败代码（ISS-606／ISS-608）：服务端 W5 失败码按技术值原样显示，不翻译、不从低授权等级推断原因。
 				metaOf("detail.failureCode", detail?.failureCode);
-				// 风险／授权／理由的来源注记（design §8.4）：模型实报、未提供、非法与插件补写可区分。
+				// 风险／授权的来源注记（design §8.4）：模型实报、未提供、非法与插件补写可区分。
 				metaOf("detail.risk", sourceRow.risk, (value) => withSourceOf(value, sourceRow.riskSource, levelTextOf("risk")));
 				metaOf("detail.authorization", sourceRow.authorization, (value) => withSourceOf(value, sourceRow.authorizationSource, levelTextOf("auth")));
-				metaOf("detail.rationaleSource", sourceRow.rationaleSource, (value) => fieldSourceTextOf(value));
+				// 「理由来源」说的是判断理由的出处（requirements §6.4.5），随下方的判断理由段显示（见 `rationaleSourceNote`）。
+				// 不写进这一行：规则核对拒绝时这一行有「规则原因」，其后跟一条「理由来源：模型提供」会被读成规则原因出自模型。
 				metaOf("detail.finishReason", detail?.finishReason, (value) => enumText("finishReason", value));
 				metaOf("detail.usage", detail?.usage, usageTextOf);
 				metaOf("detail.estimatedInput", detail?.estimatedInput, jsonValueTextOf);
-				metaOf("detail.providerWaitMs", detail?.providerWaitMs, (value) => formatMillis(value));
+				metaOf("detail.providerWaitMs", detail?.providerWaitMs, (value) => formatMillis(value, t));
 				metaOf("detail.investigation", detail?.investigation, investigationTextOf);
+				metaOf("detail.contextGaps", detail?.contextGaps, contextGapsTextOf);
 				metaOf("detail.capture", detail?.capture, (value) => enumText("capture", value));
 				metaOf("detail.schemaVersion", detail?.schemaVersion);
 				metaOf("detail.recordedAt", detail?.recordedAt, (value) => formatClock(value));
@@ -5934,6 +6156,13 @@ window.__ModuleLoader__.load({
 					: typeof detailRead.reason === "string" ? detailRead.reason : "";
 				metaOf("detail.degraded", detailDegraded === "" ? undefined : detailDegraded, (value) => (value === "none" ? null : multiEnumText("degraded", value)));
 				metaOf("detail.writeError", detail?.writeError);
+				// 理由来源随判断理由段显示：规则判断的规则句写「规则判断」，其余按来源码成词；没有来源码时不注记。
+				const rationaleSourceText = typeof sourceRow.rationaleSource === "string" && sourceRow.rationaleSource.length > 0
+					? (ruleCheckOf(sourceRow) && sourceRow.rationaleSource === "rule" ? t("source.ruleCheck") : fieldSourceTextOf(sourceRow.rationaleSource))
+					: null;
+				const rationaleSourceNote = rationaleSourceText === null
+					? null
+					: `${t("detail.rationaleSource")}${/[\u3400-\u9fff]/u.test(t("detail.rationaleSource")) ? "：" : ": "}${rationaleSourceText}`;
 				return jsxRuntime.jsxs(
 					"div",
 					{
@@ -5950,7 +6179,7 @@ window.__ModuleLoader__.load({
 										className: decisionClass,
 										children: primaryText,
 									}),
-									// 双标注（design §8.5.1）：模型结论与最终审批方向不一致（人工推翻、超时、取消、
+									// 双标注（design §8.5）：模型结论与最终审批方向不一致（人工推翻、超时、取消、
 									// 模型故障）时并列可分辨；同向（allow→allowed-once、deny→rejected）不重复标注。
 									hasOutcome && hasDecision && !(decisionDir !== undefined && decisionDir === outcomeDir)
 										? jsxRuntime.jsx("span", {
@@ -5968,7 +6197,7 @@ window.__ModuleLoader__.load({
 									jsxRuntime.jsx("span", { className: "dsafm_review_meta", children: formatClock(record.startedAt) }),
 									approvalMsOf(record) === null
 										? null
-										: jsxRuntime.jsx("span", { className: "dsafm_review_z", children: t("time.approvalOnly").replace("{duration}", formatMillis(approvalMsOf(record))) }),
+										: jsxRuntime.jsx("span", { className: "dsafm_review_z", children: t("time.approvalOnly").replace("{duration}", formatMillis(approvalMsOf(record), t)) }),
 								],
 							}),
 							open
@@ -6043,13 +6272,13 @@ window.__ModuleLoader__.load({
 															// 业务工具执行的实测句（time.exec）是预留键：记录不带该字段，业务工具耗时目前只有
 															// 轨迹区间给出的估算（time.execEstimated，见 equationOf），不要在此处把估算写成实测。
 															const segments = [
-																t("time.queue").replace("{n}", segmentText(detail.queueMs)),
-																Number.isFinite(detail.assembleMs) ? t("time.prepare").replace("{duration}", formatMillis(detail.assembleMs)) : null,
-																t("time.review").replace("{n}", segmentText(detail.reviewMs)),
-																t("time.human").replace("{n}", segmentText(detail.humanWaitMs)),
+																t("time.queue").replace("{n}", segmentText(detail.queueMs, t)),
+																Number.isFinite(detail.assembleMs) ? t("time.prepare").replace("{duration}", formatMillis(detail.assembleMs, t)) : null,
+																t("time.review").replace("{n}", segmentText(detail.reviewMs, t)),
+																t("time.human").replace("{n}", segmentText(detail.humanWaitMs, t)),
 																// 调查工具段取审批内调查耗时（记录字段 toolMs）；业务工具执行耗时不在记录里，
 																// 不在此处显示（requirements §6.4.5 两句并列，各自有数据来源才显示）。
-																Number.isFinite(detail.toolMs) ? t("time.investigation").replace("{duration}", formatMillis(detail.toolMs)) : null,
+																Number.isFinite(detail.toolMs) ? t("time.investigation").replace("{duration}", formatMillis(detail.toolMs, t)) : null,
 															].filter((part) => part !== null);
 															return segments.join(" · ");
 														})(),
@@ -6094,14 +6323,14 @@ window.__ModuleLoader__.load({
 													detail.legacy === true || record.legacy === true
 														? jsxRuntime.jsx("div", { className: "dsafm_review_degraded", children: t("view.legacyRow") })
 														: null,
-													// 生成截断（ISS-623；requirements §6.4.5 第 591 行）：`truncated` 是模型输出
+													// 生成截断（相关缺陷；requirements §6.4.5 第 591 行）：`truncated` 是模型输出
 													// 达到生成上限的记录级事实，整条说明一次；不把它当作每个全文段的状态，
 													// 完整显示的提示词不因此被说成截断。
 													detail.truncated === true
 														? jsxRuntime.jsx("div", { className: "dsafm_review_degraded dsafm_review_generation_truncated", children: t("detail.generationTruncated") })
 														: null,
 													// 协议回落值按界面语言改写，中文界面不出现英文行。
-													sectionOf("detail.rationale", absentKeyOf("rationale"), detail.rationale === REASON_DEFAULTED ? t("view.reasonDefaulted") : detail.rationale),
+													sectionOf("detail.rationale", absentKeyOf("rationale"), detail.rationale === REASON_DEFAULTED ? t("view.reasonDefaulted") : detail.rationale, rationaleSourceNote),
 													sectionOf("detail.prompt", absentKeyOf("prompt"), detail.prompt),
 													sectionOf("detail.input", absentKeyOf("input"), detail.input),
 													sectionOf("detail.reasoning", absentKeyOf("reasoning"), detail.reasoning),
@@ -6165,7 +6394,7 @@ window.__ModuleLoader__.load({
 					const outcome = typeof decided.data?.outcome === "string" && decided.data.outcome.length > 0 ? decided.data.outcome : "-";
 					const duration =
 						Number.isFinite(decided.time) && Number.isFinite(asked.time)
-							? formatMillis(Math.max(0, decided.time - asked.time))
+							? formatMillis(Math.max(0, decided.time - asked.time), translate)
 							: "-";
 				const text = fillLiteral(fillLiteral(fillLiteral(translate("legacy.row"), "{tool}", toolName), "{outcome}", outcomeLabel(outcome)), "{duration}", duration);
 					// 与宿主 `trajectoryNode` 同形的 target 包裹：data 是 `node` 贡献，节点本身是 ContextMessageNode 形状。
@@ -6317,23 +6546,26 @@ window.__ModuleLoader__.load({
 			const concEnterRef = react.useRef(-1);
 			const [phase, setPhase] = react.useState("idle");
 			const [error, setError] = react.useState("");
-			// 确认等待超时专用标记（盲审低-1）：超时说明是「已提交待确认」而非保存失败——
-			// 失败区渲染跳过 card.failed 前缀，避免「保存失败：…请勿重复提交」自相矛盾。
-			const [confirmTimedOut, setConfirmTimedOut] = react.useState(false);
 			// 保存确认（design B §7「接受不等于确认」）：`accepted` 只表示宿主收单；暂存与行表副本在
 			// 控制器推送的新快照回读核对通过后才清空。`confirming` 携带本批 ops 与保存时的快照对象
 			// （对象身份判定「新快照」——revision 相同不证明未写入也不证明成功，以回读内容为准）。
 			const [confirming, setConfirming] = react.useState(null);
-			// 生效层待复核（盲审⑧修复）：用户层相符而生效值不符（宿主物化滞后）时保留本批
+			// 保存后的唯一状态行（ISS-561）：saved／unconfirmed／mismatch／effectiveMismatch／unreset。
+			// 一次回读可能同时命中多类事实（设计 §10.2 保存确认要求按固定顺序各显示自己的句子），
+			// 因此保存为事实数组；失败由 phase==='failed' + error 承接，不另造第二条 role=status。
+			const [notices, setNotices] = react.useState([]);
+			// 生效层待复核：用户层相符而生效值不符（宿主物化滞后）时保留本批
 			// ops——晚到的后续快照自动重核，通过即转入成功清理；「重新读取」按钮同场。用户层
 			// 不符或 unset 未恢复＝写入未落，不自动重核（重试是正路）。
 			const [pendingVerify, setPendingVerify] = react.useState(null);
-			// 草稿代次戳（复审⑧：晚到回读不抹掉用户后续编辑）：渲染期比对字段暂存与两张
+			// 草稿代次戳（晚到回读不抹掉用户后续编辑）：渲染期比对字段暂存与两张
 			// 行表的状态对象身份——任何编辑都会替换状态对象，身份一变即自增。保存提交时
 			// 记下当时的代次；确认/自动重核的成功清理只在代次未变（用户没有在等待期间
 			// 继续编辑）时清空草稿，晚到的旧批成功不抹掉新编辑。渲染期比对（非 effect）
 			// 在异步回包应用时同样可得最新代次。
 			const draftsStampRef = react.useRef({ staged: null, table: null, conc: null, stamp: 0 });
+			// 成功确认会以程序方式清空草稿，代次同样变化；这不是用户编辑，不能把刚显示的成功提示清掉。
+			const clearingSavedDraftRef = react.useRef(false);
 			const draftsSeen = draftsStampRef.current;
 			if (draftsSeen.staged !== staged || draftsSeen.table !== tableState || draftsSeen.conc !== concTableState) {
 				draftsSeen.staged = staged;
@@ -6341,8 +6573,36 @@ window.__ModuleLoader__.load({
 				draftsSeen.conc = concTableState;
 				draftsSeen.stamp += 1;
 			}
+			// 编辑作废旧确认：确认/自动重核针对旧草稿；用户一改字段，
+			// 旧票据立即失效，保存按钮恢复可点，下一次保存写入新草稿。晚到的旧快照不再匹配新编辑。
+			const draftStampAtEditRef = react.useRef(draftsStampRef.current.stamp);
+			const draftStamp = draftsStampRef.current.stamp;
+			react.useEffect(() => {
+				if (draftStampAtEditRef.current === draftStamp) return;
+				draftStampAtEditRef.current = draftStamp;
+				if (clearingSavedDraftRef.current === true) {
+					clearingSavedDraftRef.current = false;
+					return;
+				}
+				setConfirming(null);
+				setPendingVerify(null);
+				// 编辑作废旧确认：saved、unconfirmed、effectiveMismatch 都针对旧草稿
+				// （未确认与生效层不符也由旧票据承接）。本次编辑作废掉这些事实后，phase 必须同步退出
+				// failed——否则页脚落入 card.failed 失败状态，把「已提交未确认／已写入未生效」说成保存失败。
+				// 只有**已收单进入确认等待**（confirming 非空）才退出 saving：mutate RPC 仍在途时
+				// 编辑不解除保存中，避免并发提交与旧批回包串台；该在途回包由
+				// save() 的代次守卫丢弃。
+				// mismatch、unreset、failed 仍对当前草稿成立，保留到下次保存。
+				const kept = notices.filter((fact) => fact.kind === "mismatch" || fact.kind === "unreset");
+				const dropped = kept.length !== notices.length;
+				if (dropped) setNotices(kept);
+				if ((phase === "saving" && confirming !== null) || (dropped && kept.length === 0)) {
+					setPhase("idle");
+					setError("");
+				}
+			}, [draftStamp, notices, phase, confirming]);
 			const draftStampAtSaveRef = react.useRef(-1);
-			// 生效层回读统一判定（复审⑧定向复核：确认路径与自动重核**同一 helper**，按参照
+			// 生效层回读统一判定（确认路径与自动重核用**同一个 helper**，按参照
 			// 快照区分「曾物化」与「从未物化」）：参照＝保存时快照（confirming/pendingVerify
 			// 票据携带）。生效值在场→与写入比对；缺席→参照快照该路径在场＝曾物化而后缺席
 			//（回退/移除＝未追上），参照亦缺席＝从未物化的派生/归一化字段（设置保存生效层核对既有语义，
@@ -6356,9 +6616,6 @@ window.__ModuleLoader__.load({
 				}
 				return getPath(reference?.value, op.path) !== undefined ? "mismatch" : "ignore";
 			};
-			// 未完全恢复清单（design B §7 unset 失败语义）：确认是宿主写回继承值的字段路径；
-			// 非空时失败区追加 card.unresetNote，覆盖标记与草稿保留。
-			const [unresetPaths, setUnresetPaths] = react.useState([]);
 			// 分组开合（design B §1）：七组默认收起；开合是纯展示状态，不保存、不清草稿、
 			// 不动暂存恢复默认与两张行表的编辑状态。关闭组用 `hidden` 保持字段挂载。
 			const [openGroups, setOpenGroups] = react.useState({});
@@ -6369,13 +6626,13 @@ window.__ModuleLoader__.load({
 			// null＝RPC 拒绝或传输异常（目录不可得，闭组组外显示故障）；对象＝取得成功。
 			const [presetCatalogState, setPresetCatalogState] = react.useState(undefined);
 			const [efforts, setEfforts] = react.useState({});
-			// 审查模型不可用诊断（design §7.2.0）：设置页以无会话状态求值，取 global 与 rule 两类条目；
+			// 审查模型不可用诊断（design §7.2）：设置页以无会话状态求值，取 global 与 rule 两类条目；
 			// 求值失败或旧宿主无 modelIssues 字段时不渲染提示，不影响表单本身。
 			const [issues, setIssues] = react.useState(null);
 			// 盘符类型查询的健康快照（design §10.2“盘符类型查询不可用的提示”）：随配置修订与定时重取 getState；
 			// 旧服务端没有该字段时保持 null，不渲染提示。只在查询持续不可用、且共享盘读取实际关闭时显示。
 			const [driveTypes, setDriveTypes] = react.useState(null);
-			// 迁移/数据发送接受状态（requirements §5.3.1／design §9.5.1）：只读最小状态；只呈现数据发送版本，
+			// 迁移/数据发送接受状态（requirements §5.3.1／design §9.5）：只读最小状态；只呈现数据发送版本，
 			// 不呈现内部路径、证据明细、配置/状态读取值等其他敏感内容。
 			// 旧服务端无该 RPC 时读取失败按未投影处理（不渲染、不冒充待接受）。
 			const [migrationState, setMigrationState] = react.useState(null);
@@ -6444,7 +6701,7 @@ window.__ModuleLoader__.load({
 				};
 			}, [snapshot?.revision]);
 
-			// 迁移状态（design §9.5.1）：保存后配置也可能改变接受来源，随修订重取；旧服务端报错时不渲染，
+			// 迁移状态（design §9.5）：保存后配置也可能改变接受来源，随修订重取；旧服务端报错时不渲染，
 			// 不能把「读不到」写成「不需要接受」。只取显示所需字段，路径、证据与读取值不进入投影。
 			react.useEffect(() => {
 				if (rpcCall === null) return undefined;
@@ -6553,20 +6810,25 @@ window.__ModuleLoader__.load({
 				setPendingVerify(null);
 				setPhase("idle");
 				setError("");
+				// 确认期间用户继续编辑：草稿代次已变时，本批成功只退出确认，
+				// 不得显示「设置已保存。」——屏幕上还有未保存的新修改（设计 §10.2 提示的清除时机）。
+				// 代次未变才显示已保存并清草稿。
 				if (draftsStampRef.current.stamp === draftStampAtSaveRef.current) {
+					setNotices([{ kind: "saved", fields: [] }]);
+					clearingSavedDraftRef.current = true;
 					setStaged({});
 					// 行状态由新快照重建（design §7.2）：工作副本清空，编辑形态标记随之不在、回到列表形态。
 					setTableState(null);
 					// 并发映射同套重建（design §12.4 复用父映射行编辑模式）。
 					setConcTableState(null);
-					setUnresetPaths([]);
+				} else {
+					setNotices([]);
 				}
 				return;
 			}
 			setPhase("failed");
-			setUnresetPaths(unreset);
 			// 生效层单独不符（用户层已落）＝宿主物化滞后可能：保留本批 ops 供晚到快照自动
-			// 重核（盲审⑧），「重新读取」按钮同场；用户层不符/unset 未恢复不自动重核。
+			// 重核，「重新读取」按钮同场；用户层不符/unset 未恢复不自动重核。
 			// **观察面随票据**（定向复核·多轮反例收敛）：本批确认回读时**见过生效层物化**
 			// 的路径（无论正确与否）记入 effObservedPaths——重核对它们恒按严格口径（曾物化
 			// 而后又缺席＝回退，不因「保存时参照缺席」误判从未物化）；未见物化的路径仍按
@@ -6574,20 +6836,17 @@ window.__ModuleLoader__.load({
 			setPendingVerify(mismatched.length === 0 && unreset.length === 0 && effMismatched.length > 0
 				? { ...pending, effObservedPaths: [...effMaterialized] }
 				: null);
-			if (mismatched.length > 0) {
-				const sentence = t("card.verifyMismatch");
-				setError(sentence.replace("{v}", mismatched.join(/[\u3400-\u9fff]/u.test(sentence) ? "、" : ", ")));
-			} else if (effMismatched.length > 0) {
-				const effSentence = t("card.verifyEffectiveMismatch");
-				setError(effSentence.replace("{v}", effMismatched.join(/[\u3400-\u9fff]/u.test(effSentence) ? "、" : ", ")));
-			} else {
-				setError("");
-			}
-			// 回读核对已落定：超时专用标记随之清除（失败区恢复常规前缀语义）。
-			setConfirmTimedOut(false);
+			// 同一批次可能同时命中多类回读事实：按设计顺序逐条保留，
+			// 不因 if/else-if 丢掉未恢复继承等事实；页脚按固定顺序各显示自己的一句。
+			const facts = [];
+			if (mismatched.length > 0) facts.push({ kind: "mismatch", fields: mismatched });
+			if (effMismatched.length > 0) facts.push({ kind: "effectiveMismatch", fields: effMismatched });
+			if (unreset.length > 0) facts.push({ kind: "unreset", fields: unreset });
+			setNotices(facts);
+			setError("");
 		}, [snapshot, confirming]);
 
-		// 生效层自动重核（盲审⑧修复＋复审＋定向复核）：pendingVerify 在场时，每个新快照
+		// 生效层自动重核：pendingVerify 在场时，每个新快照
 		//（对象身份变化）重跑**与确认路径同一套**回读核对（同一 effectiveReadbackOf helper，
 		// 同以保存时快照为参照）——unset 同样核对（用户层键再出现＝宿主把 unset 改写为继承值，
 		// 未追上，不复判成功）。生效层缺席按**参照快照**定宽严：确认时在场＝曾物化，后来缺席
@@ -6638,18 +6897,21 @@ window.__ModuleLoader__.load({
 			}
 			if (mismatched.length === 0 && unreset.length === 0 && effMismatched.length === 0) {
 				// 生效值已追上：按成功清理（与确认路径同套），并退出待复核；草稿清理带
-				// 代次守卫（复审⑧）——等待期间用户继续编辑过则保留草稿。
+				// 代次守卫——等待期间用户继续编辑过则保留草稿。
 				setPendingVerify(null);
 				setPhase("idle");
 				setError("");
-				// 草稿清理带代次守卫（复审⑧）——等待期间用户继续编辑过则保留草稿。
+				// 确认期间用户继续编辑：代次已变时不显示「设置已保存。」，
+				// 也不清草稿；晚到的旧批成功只退出确认。
 				if (draftsStampRef.current.stamp === draftStampAtSaveRef.current) {
+					setNotices([{ kind: "saved", fields: [] }]);
+					clearingSavedDraftRef.current = true;
 					setStaged({});
 					setTableState(null);
 					setConcTableState(null);
-					setUnresetPaths([]);
+				} else {
+					setNotices([]);
 				}
-				setConfirmTimedOut(false);
 			}
 		}, [snapshot, pendingVerify]);
 
@@ -6661,8 +6923,8 @@ window.__ModuleLoader__.load({
 			if (confirming === null) return undefined;
 			const timer = setTimeout(() => {
 				setPhase("failed");
-				setError(t("card.confirmTimeout"));
-				setConfirmTimedOut(true);
+				setError("");
+				setNotices([{ kind: "unconfirmed", fields: [] }]);
 			}, 5000);
 			return () => clearTimeout(timer);
 		}, [confirming]);
@@ -6727,7 +6989,7 @@ window.__ModuleLoader__.load({
 				const key = rowConditionKeyOf(row);
 				return key !== null && conditionCounts.get(key) > 1;
 			};
-			// rule 作用域的醒目提示按行条件配对（design §7.2.0）：条件键同一比较口径。
+			// rule 作用域的醒目提示按行条件配对（design §7.2）：条件键同一比较口径。
 			const ruleIssues = issuesOf(issues, "rule");
 			/**
 			 * @param {object} row - 行状态。
@@ -7066,6 +7328,22 @@ window.__ModuleLoader__.load({
 			const blocked = planNow.ops.length === 0 || planNow.invalid || phase === "saving" || confirming !== null;
 
 			/**
+			 * 丢弃已被编辑作废的旧批回包：回包前草稿代次已变，本批确认不再
+			 * 对应当前屏幕上的草稿——不建立确认、不写 saved、不清新草稿，并退出 saving 让新草稿
+			 * 可再次保存。返回 true 表示调用方应停止处理该回包。
+			 * @returns {boolean} 是否已丢弃。
+			 */
+			const droppedStaleSave = () => {
+				if (draftsStampRef.current.stamp === draftStampAtSaveRef.current) return false;
+				setConfirming(null);
+				setPendingVerify(null);
+				setNotices([]);
+				setPhase("idle");
+				setError("");
+				return true;
+			};
+
+			/**
 			 * 保存：一次 `mutate` 写入全部暂存；`accepted` 只表示宿主收单（design B §7 接受不等于确认）——
 			 * 暂存与行表副本保留到新快照回读核对通过（见确认 effect）；`false` 或传输失败立即失败态并
 			 * 保留暂存（官方语义）。宿主控制器对「宿主拒绝」解析 false 而不抛错。
@@ -7074,27 +7352,29 @@ window.__ModuleLoader__.load({
 			const save = () => {
 				const current = plan();
 				if (current.ops.length === 0 || current.invalid || phase === "saving" || confirming !== null) return;
-			// 记下草稿代次（复审⑧＋双盲审交叉确认）：必须在**发出时**（本批 ops 生成、收单
+			// 记下草稿代次：必须在**发出时**（本批 ops 生成、收单
 			// 回包之前）捕获——保存中控件仍可编辑（仅 !writable 禁用），宿主收单回包后再取
 			// 会把回包前的新编辑并入「本批代次」，本批晚到的成功就会清掉这些新编辑。
 			draftStampAtSaveRef.current = draftsStampRef.current.stamp;
 				setPhase("saving");
 				setError("");
-				setConfirmTimedOut(false);
-				setUnresetPaths([]);
+				setNotices([]);
 				scope.mutate(current.ops).then(
 					(accepted) => {
+						// 回包前草稿已变：旧批不建立确认、不弹未确认、不写 saved。
+						if (droppedStaleSave()) return;
 						if (accepted === false) {
 							setPhase("failed");
 							setError("");
 						} else {
 							// 进入确认：等订阅推送新快照后核对回读（快照对象不变则继续等）。
 							setConfirming({ ops: current.ops, snapshot });
-							// 新批提交替代旧复核（盲审⑧）：旧批的生效层待复核不再保留。
+							// 新批提交替代旧复核：旧批的生效层待复核不再保留。
 							setPendingVerify(null);
 						}
 					},
 					(failure) => {
+						if (droppedStaleSave()) return;
 						setPhase("failed");
 						setError(failure instanceof Error ? failure.message : String(failure));
 					},
@@ -7102,7 +7382,7 @@ window.__ModuleLoader__.load({
 			};
 
 			/**
-		 * 说明开关（design §7.2.1）：图标与可见文字「说明／收起说明」同置按钮内，Enter 与 Space
+		 * 说明开关（design §7.2）：图标与可见文字「说明／收起说明」同置按钮内，Enter 与 Space
 		 * 键盘路径承载同一开合动作（`preventDefault` 防 Space 滚动与双触发）；展开区 `role="region"`、
 		 * 无障碍名与按钮一致。七类字段的字段外壳共用同一实现。
 		 * @param {object} options - `label`/`helpId`/`open`/`setOpen`/`helpText`。
@@ -7144,7 +7424,7 @@ window.__ModuleLoader__.load({
 		 * 字段外壳（design §7.2）：标签行（label ＋帮助按钮 ＋覆盖组）→ 控件 → 常驻说明 →（展开的）帮助区。
 		 * 帮助按钮 24×24、`IconInfoOutlineRegular`（12px）、`aria-expanded`/`aria-controls` 成对、键盘可达；
 		 * 覆盖组＝`Tag`「已单独设置」＋文本按钮「恢复默认」（只暂存 `{clear}`，不写库）。
-		 * `hint` 允许 `null`：数字字段不渲染外壳自己的常驻短句（官方 message 行承载，design §7.2.1），
+		 * `hint` 允许 `null`：数字字段不渲染外壳自己的常驻短句（官方 message 行承载，design §7.2），
 		 * 此时无 `dsafm_f_hint` 段、`describedby` 不含 `hintId`；其余六类传参不变、行为不变。
 		 * 每个字段都有折叠帮助按钮（requirements §6.4、§6.5），`helpText` 不为空。`note` 是常驻说明之后的就地提示
 		 * （固定槽位：提示增减不改变其后兄弟节点的位置）。
@@ -7152,7 +7432,7 @@ window.__ModuleLoader__.load({
 		 * @returns {object} 元素。
 		 */
 		const fieldShell = (options) => {
-				const { label, path, hint, helpText, note, onReset, control, warn } = options;
+				const { label, path, hint, helpText, note, onReset, control, warn, after } = options;
 				// 直接调用（非组件引用）：钩子顺序＝字段固定次序，真 React 与测试替身都稳定。
 				const [open, setOpen] = react.useState(false);
 				const suffix = path.join("-");
@@ -7196,6 +7476,7 @@ window.__ModuleLoader__.load({
 												? jsxRuntime.jsx("button", {
 													type: "button",
 													className: "dsafm_reset",
+													"aria-label": fillLiteral(t("card.resetField.aria"), "{field}", label),
 													disabled: !writable,
 													onClick: onReset,
 													children: t("card.resetField"),
@@ -7215,19 +7496,20 @@ window.__ModuleLoader__.load({
 						staged[path.join(".")]?.clear === true
 							? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: t("card.clearStagedNote") })
 							: null,
-					// 条件常驻醒目行（design §7.2/§7.2.1）：风险句只在条件
+					// 条件常驻醒目行（design §7.2）：风险句只在条件
 					// 成立时出现；与常驻说明同序（控件 → 常驻说明 → 醒目行 → 折叠帮助）。
 					typeof warn === "string" && warn.length > 0
 						? jsxRuntime.jsx("p", { className: "dsafm_f_warn", children: warn })
 						: null,
 					helpRegion,
+					after ?? null,
 					],
 				});
 			};
 
 			/**
 			 * 纯数字字段的输入与校验文案走官方 `SettingsValueField`（其 CSS 无失效令牌）；标签行与覆盖组外置到字段外壳——
-			 * 官方组件不传 label/help/overridden（标签行内部插不进文字按钮，纯图标按钮不满足 §6.5，design §7.2.1），
+			 * 官方组件不传 label/help/overridden（标签行内部插不进文字按钮，纯图标按钮不满足 §6.5，design §7.2），
 			 * 说明按钮随外壳标签行、覆盖组由外壳自绘。不传 label 时官方组件残留的空标签行由 `.dsafm_numhost` 收行选择器收起。
 			 * 读数自绘在官方组件之外——官方 hint 在字段非法时被非法文案整段顶掉，拼进去会让生效值读数消失。
 			 * @param {object} field - 字段定义。
@@ -7236,10 +7518,11 @@ window.__ModuleLoader__.load({
 			const numberField = (field) => {
 				const key = field.path.join(".");
 				const entry = staged[key];
-				const invalid = entry !== undefined && entry.clear !== true && fromDraft(entry.text, field, t).ok !== true;
-				// 磁盘保留两维度的 0 是「关闭自动清扫」，不是数值 0 的说明文字；生效值为 0 时只显示关闭标签。
-				const diskOff = (key === "ui.trace.diskKeepSessions" || key === "ui.trace.diskMaxBytes") && getPath(value, field.path) === 0;
-				// `ui.trace.maxRecords=0` 是「不读历史列表」（design §10.2 零值就近说明），同样显示关闭标签。
+				const parsed = entry !== undefined && entry.clear !== true ? fromDraft(entry.text, field, t) : null;
+				const invalid = parsed !== null && parsed.ok !== true;
+				const invalidLabel = parsed !== null && parsed.ok === false ? parsed.error : fromDraft("invalid", field, t).error;
+				// 磁盘保留两维度（requirements §6.4.1 第 481–482 行）的常驻短句已明示 0 关闭清理，
+				// 生效值为 0 时不再以「关闭」覆盖常驻短句；`ui.trace.maxRecords=0` 仍保持既有关闭标签。
 				const maxRecordsOff = key === "ui.trace.maxRecords" && getPath(value, field.path) === 0;
 				return fieldShell({
 					label: t(field.labelKey),
@@ -7250,13 +7533,13 @@ window.__ModuleLoader__.load({
 					control: (controlId) =>
 						jsxRuntime.jsxs(react.Fragment, {
 							children: [
-								// 官方组件只承载输入与校验文案（design §7.2.1）；空标签行与内边距由两条 numhost 承载规则处置。
+								// 官方组件只承载输入与校验文案（design §7.2）；空标签行与内边距由两条 numhost 承载规则处置。
 								jsxRuntime.jsx("div", {
 									className: "dsafm_numhost",
 									children: jsxRuntime.jsx(primitives.SettingsValueField, {
 										id: controlId,
-										hint: diskOff || maxRecordsOff ? t("value.off") : t(`hint.${key}`),
-										invalidLabel: t("card.invalidNumber"),
+										hint: maxRecordsOff ? t("value.off") : t(`hint.${key}`),
+										invalidLabel,
 										numeric: true,
 										disabled: !writable,
 										invalid,
@@ -7358,7 +7641,7 @@ window.__ModuleLoader__.load({
 				const draftRaw = draftOf(field).trim();
 				const draftMs = draftRaw.length === 0 ? null : Number(draftRaw);
 				const draftNumber = draftRaw.length === 0 ? null : secondsNumberText(draftMs);
-				// 正时限不足 0.1 秒（§6.1.3）：显示「小于 0.1 秒」而非四舍五入成 0.0——区分正时限、
+				// 正时限不足 0.1 秒（需求 §6.1）：显示「小于 0.1 秒」而非四舍五入成 0.0——区分正时限、
 				// 真正的零与越界草稿；非法毫秒（非整数/越界）不落入「小于」分支，仍按占位。
 				const fill = (ms, number) => {
 					if (number !== null && ms > 0 && ms < 100) return below;
@@ -7578,12 +7861,16 @@ window.__ModuleLoader__.load({
 			};
 			/**
 			 * 盘符类型查询持续不可用的提示按实际生效的开关判断：共享盘读取开启时盘符表不参与调查，不提示；
-			 * 暂存未保存的选择不算。查询是否恢复只会在之后的审查里体现，配置修订不变，所以提示留在页面上期间
-			 * 每 10 秒重取一次 getState；提示消失或页面卸载即停止。
+			 * 暂存未保存的选择不算。查询是否恢复只能在之后的审查里体现，配置修订不变；设置页打开期间每 10 秒
+			 * 重取一次 getState，这样连续故障出现时不必重新打开设置页，恢复后提示也能撤除（ISS-645）。
+			 * 提示是否显示仍按实际生效的开关判断；页面卸载即停止。
 			 */
 			const driveTypesNoticeVisible = driveTypes?.unavailable === true && getPath(value, ["reviewer", "allowShareReads"]) !== true;
+			// 重渲染不重复登记定时器：设置页打开期间只要一个 10 秒重取（ISS-645）。
+			const driveTypesPollStarted = react.useRef(false);
 			react.useEffect(() => {
-				if (rpcCall === null || driveTypesNoticeVisible !== true) return undefined;
+				if (rpcCall === null || driveTypesPollStarted.current === true) return undefined;
+				driveTypesPollStarted.current = true;
 				let alive = true;
 				const timer = setInterval(() => {
 					Promise.resolve()
@@ -7597,9 +7884,10 @@ window.__ModuleLoader__.load({
 				}, 10000);
 				return () => {
 					alive = false;
+					driveTypesPollStarted.current = false;
 					clearInterval(timer);
 				};
-			}, [driveTypesNoticeVisible]);
+			}, []);
 			/**
 			 * 盘符类型查询持续不可用的就地提示（design §10.2）：紧随共享盘读取开关的常驻说明，用平常话说明这一步
 			 * 是什么、坏的影响是什么，不显示错误码；`role="status"` 让读屏软件在它出现或文字变化时播报，不抢焦点。
@@ -7641,8 +7929,8 @@ window.__ModuleLoader__.load({
 				 */
 				const label = (option) => {
 					const text = t(`option.${key}.${option}`);
-					// 后缀括号随界面语言（design §7.5）：中文全角括号、英文半角括号加前导空格；原值不改写。
-					return text === `option.${key}.${option}` ? option : `${text}${/[\u3400-\u9fff]/u.test(text) ? `（${option}）` : ` (${option})`}`;
+					// 选项文案按字典原文显示；技术取值仍保存在设置里，不追加到标签（requirements §6.4.2）。
+					return text === `option.${key}.${option}` ? option : text;
 				};
 				return fieldShell({
 					label: t(field.labelKey),
@@ -7920,7 +8208,7 @@ window.__ModuleLoader__.load({
 			/**
 			 * 映射行：作用范围 → 执行助手模型 → 审查模型 → 推理强度 → 删除，五列布局由
 			 * `.dsafm_map_row` 的 grid 定义；行级重复错误与 rule 作用域醒目提示挂在行网格下方
-			 * （design §7.2/§7.2.0）。待确认行的审查模型与推理强度在确认前只读。
+			 * （design §7.2/§7.2）。待确认行的审查模型与推理强度在确认前只读。
 			 */
 			const mapRows = displayTable.map((row, index) => {
 				const locked = row.kind === "pending";
@@ -7967,35 +8255,56 @@ window.__ModuleLoader__.load({
 			});
 
 			/**
-			 * 默认审查模型行：模型/档位选择即暂存，保存才写库。需求 §6.4.1 第 432／433 行给出
-			 * 两控件的名称、常驻短句与展开说明：模型行短句说明取用条件，推理强度按同一行内
-			 * 第二个控件就近显示自己的短句与展开说明（档位名称由列头与无障碍名承载）。
+			 * 默认审查模型行：模型/档位选择即暂存，保存才写库。requirements §6.4.1 第 453–454 行给出
+			 * 两控件各自的名称、常驻短句与展开说明：模型行使用外壳说明入口，推理强度在同外壳内
+			 * 单独渲染标签行、独立说明按钮（字段级 aria-label）、下拉框、常驻短句与展开说明区。
 			 */
+			const [effortHelpOpen, setEffortHelpOpen] = react.useState(false);
+			const effortHintId = `${NS}-hint-reviewer-effort`;
+			const effortHelpId = `${NS}-help-reviewer-effort`;
+			const effortDescribedby = [effortHintId, effortHelpOpen ? effortHelpId : ""].filter(Boolean).join(" ");
+			const [effortHelpButton, effortHelpRegion] = helpToggleOf({
+				label: t("card.map.col.effort"),
+				helpId: effortHelpId,
+				open: effortHelpOpen,
+				setOpen: setEffortHelpOpen,
+				helpText: t("help.effort"),
+			});
 			const modelRow = () =>
 				fieldShell({
 					label: t("card.field.defaultModel"),
 					path: ["reviewer", "model"],
 					hint: t("hint.reviewer.model"),
-					helpText: jsxRuntime.jsxs(react.Fragment, {
-						children: [
-							jsxRuntime.jsx("p", { children: t("help.reviewer.model") }),
-							jsxRuntime.jsx("p", { children: t("help.effort") }),
-						],
-					}),
+					note: issuesOf(issues, "global").some(isGlobalUnsetIssue)
+						? jsxRuntime.jsx("p", { className: "dsafm_noteline", children: t("warn.modelIssue.globalUnset") })
+						: null,
+					helpText: t("help.reviewer.model"),
 					onReset: () => stageClear(["reviewer", "model"]),
 					control: (controlId, describedby) =>
-						jsxRuntime.jsxs(react.Fragment, {
-							children: [
-								jsxRuntime.jsxs("div", {
-									className: "dsafm_ctl",
+						jsxRuntime.jsx("div", {
+							className: "dsafm_ctl",
+							children: modelSelect(displayChoice.model, chooseDefaultModel, controlId, describedby),
+						}),
+					after: jsxRuntime.jsxs(react.Fragment, {
+						children: [
+							jsxRuntime.jsx("div", {
+								className: "dsafm_f_head",
+								children: jsxRuntime.jsxs("div", {
+									className: "dsafm_labelgroup",
 									children: [
-										modelSelect(displayChoice.model, chooseDefaultModel, controlId, describedby),
-										effortSelect(displayChoice.model, displayChoice.effort, chooseDefaultEffort, undefined, `${NS}-hint-reviewer-effort`),
+										jsxRuntime.jsx("span", { className: "dsafm_effort_label", children: t("card.map.col.effort") }),
+										effortHelpButton,
 									],
 								}),
-								jsxRuntime.jsx("p", { id: `${NS}-hint-reviewer-effort`, className: "dsafm_f_hint", children: t("hint.effort") }),
-							],
-						}),
+							}),
+							jsxRuntime.jsx("div", {
+								className: "dsafm_ctl",
+								children: effortSelect(displayChoice.model, displayChoice.effort, chooseDefaultEffort, undefined, effortDescribedby),
+							}),
+							jsxRuntime.jsx("p", { id: effortHintId, className: "dsafm_f_hint", children: t("hint.effort") }),
+							effortHelpRegion,
+						],
+					}),
 				});
 
 			/** 按执行助手模型映射行：全宽五列规则表，增删改只暂存、保存才写库。 */
@@ -8259,12 +8568,12 @@ window.__ModuleLoader__.load({
 			// 打开即见＋字段顺序（requirements §6.1 字段类目；FIELDS 与三个专用控件逐行竖排，无分区标题）：
 			// 首屏：默认审查模型行、审查时限、自动审查未允许时的处置；其后七组按 design §9.1 排列。
 			// 插件标题/描述由宿主页面自己画。
-			// global 作用域的醒目提示渲染在表单顶部、第一个字段之前（design §7.2.0）；
-			// 空全局默认条目（configured 空串）用 globalUnset 键，与不可用条目互斥、至多一条。
-			const globalWarns = issuesOf(issues, "global").map((issue, index) =>
-				modelIssueLine(t, isGlobalUnsetIssue(issue) ? "warn.modelIssue.globalUnset" : "warn.modelIssue.global", issue),
-			);
-			// B-2 结构化结果（design B「校验、故障与风险」）：同一份结果驱动保存置灰（plan().invalid
+			// global 作用域的醒目提示渲染在表单顶部、第一个字段之前（design §7.2）；
+			// 空全局默认不是警告：移到「默认审查模型」字段内作中性说明；顶部只留真正的不可用条目。
+			const globalWarns = issuesOf(issues, "global")
+				.filter((issue) => !isGlobalUnsetIssue(issue))
+				.map((issue) => modelIssueLine(t, "warn.modelIssue.global", issue));
+			// 结构化校验结果：同一份结果驱动保存置灰（plan().invalid
 			// 已并入 blocked）、字段/行旁提示（表内行级错误与 dsafm_f_warn 行）与组外提示＋定位。
 			// 风险四类按「当前生效快照」与「本次可提交的变更」双分支计算：拟关不提前撤掉当前提示、
 			// 非法草稿不表述为将生效、unset 经 draftEffective 折算为组合层默认再比较；共同风险句在
@@ -8307,7 +8616,7 @@ window.__ModuleLoader__.load({
 					presetList.some((name) => !presetsEff.includes(name)) ||
 					(unknownEff === "skip" && unknownDraft === "review") ||
 					(rank[escDraft] ?? 0) > (rank[escEff] ?? 0);
-				if (currentOn) addRisk("mode", "risk.takeover.current", "risk.takeover.risk");
+				if (currentOn) addRisk("mode", "risk.takeover.current");
 				else if (modeEff === "rules" && migrationPendingNow) addRisk("mode", "risk.takeover.migrationPending");
 				else if (modeEff === "rules" && healthNow === "blocked") addRisk("mode", "risk.takeover.configBlocked");
 				if (expanded) addRisk("mode", "risk.takeover.expanded", ...(currentOn ? [] : ["risk.takeover.risk"]));
@@ -8330,11 +8639,12 @@ window.__ModuleLoader__.load({
 				const entry = staged[field.path.join(".")];
 				if (entry === undefined || entry.clear === true) continue;
 				const emptyExplicit = field.kind === "temperature" && entry.explicit === true && String(entry.text ?? "").trim().length === 0;
-				if (emptyExplicit || fromDraft(entry.text, field, t).ok !== true) {
+				const parsed = emptyExplicit ? { ok: false, error: t("todo.temperature.invalid") } : fromDraft(entry.text, field, t);
+				if (parsed.ok !== true) {
 					errorNotices.push({
 						severity: "error",
 						fieldId: field.path.join("."),
-						node: field.kind === "temperature" ? t("todo.temperature.invalid") : t("card.invalidNumber"),
+						node: field.kind === "temperature" ? t("todo.temperature.invalid") : parsed.error,
 					});
 				}
 			}
@@ -8443,7 +8753,7 @@ window.__ModuleLoader__.load({
 					],
 				});
 			});
-			// 迁移接受入口（requirements §5.3.1／design §9.5.1）：待接受时显示一次，接受后隐藏；
+			// 迁移接受入口（requirements §5.3.1／design §9.5）：待接受时显示一次，接受后隐藏；
 			// 安装未完成/失败/未知时显示最小失败说明。版本行只显示数据发送基线，不显示路径、证据与读取值。
 			// 本地文件服务（ISS-612；requirements §6.4.3「启用详情」行）：安装完成不代表审查能读取本地文件——
 			// 服务端已确认 `install.fileService.status='unavailable'` 时显示实际影响原句，`install.status` 仍可为
@@ -8635,7 +8945,7 @@ window.__ModuleLoader__.load({
 						versionValue.length > 0 ? versionValue : t("migration.versionUnknown"),
 					)
 					: "";
-				// 实际采用的接受来源（design §9.5.1）：设置页接受与部署配置接受可区分，来源与值同时显示。
+				// 实际采用的接受来源（design §9.5）：设置页接受与部署配置接受可区分，来源与值同时显示。
 				const acceptedViaText = pending && (state.dataSending?.acceptedVia === "state-file" || state.dataSending?.acceptedVia === "config")
 					? fillLiteral(t("migration.acceptedVia"), "{v}", t(`migration.acceptedVia.${state.dataSending.acceptedVia}`))
 					: "";
@@ -8703,6 +9013,56 @@ window.__ModuleLoader__.load({
 					],
 				});
 			})();
+			const fieldNamesOf = (paths) => {
+				const sep = /[\u3400-\u9fff]/u.test(t("save.status.mismatch")) ? "、" : ", ";
+				// 专用户段不在 FIELDS（例如 reviewer.model 由模型行单独渲染），但 {field} 仍须显示
+				// 可见名称而不是内部路径。
+				const extraLabelKeyOf = new Map([["reviewer.model", "card.field.defaultModel"]]);
+				return paths.map((pathKey) => {
+					const field = FIELDS.find((item) => item.path.join(".") === pathKey);
+					if (field !== undefined) return t(field.labelKey);
+					const extra = extraLabelKeyOf.get(pathKey);
+					return extra === undefined ? pathKey : t(extra);
+				}).join(sep);
+			};
+			const saveStatusParts = [];
+			const saveStatusTone = (() => {
+				const kinds = new Set(notices.map((fact) => fact.kind));
+				if (kinds.has("mismatch") || kinds.has("unreset") || (phase === "failed" && notices.length === 0)) {
+					return "dsafm_savestat dsafm_failed";
+				}
+				if (kinds.has("unconfirmed") || kinds.has("effectiveMismatch")) return "dsafm_savestat dsafm_savestat_primary";
+				return "dsafm_savestat";
+			})();
+			// 固定顺序（设计 §10.2）：多类回读事实同时在场时各显示自己的句子。
+			const NOTICE_ORDER = ["mismatch", "effectiveMismatch", "unreset", "unconfirmed", "saved"];
+			const orderedNotices = notices
+				.map((fact, index) => ({ fact, index }))
+				.sort((left, right) => NOTICE_ORDER.indexOf(left.fact.kind) - NOTICE_ORDER.indexOf(right.fact.kind) || left.index - right.index)
+				.map((entry) => entry.fact);
+			for (const fact of orderedNotices) {
+				if (fact.kind === "mismatch") {
+					saveStatusParts.push(fillLiteral(t("save.status.mismatch"), "{field}", fieldNamesOf(fact.fields)));
+				} else if (fact.kind === "effectiveMismatch") {
+					saveStatusParts.push(fillLiteral(t("save.status.effectiveMismatch"), "{field}", fieldNamesOf(fact.fields)));
+				} else if (fact.kind === "unreset") {
+					saveStatusParts.push(fillLiteral(t("save.status.unreset"), "{field}", fieldNamesOf(fact.fields)));
+					saveStatusParts.push(t("save.status.unresetNext"));
+				} else if (fact.kind === "unconfirmed") {
+					saveStatusParts.push(t("save.status.unconfirmed"));
+				} else if (fact.kind === "saved") {
+					saveStatusParts.push(t("save.status.saved"));
+				}
+			}
+			if (saveStatusParts.length === 0 && phase === "failed") {
+				saveStatusParts.push(error === ""
+					? t("card.failed")
+					: `${t("card.failed")}${/[\u3400-\u9fff]/u.test(t("card.failed")) ? "：" : ": "}${error}`);
+			}
+			// 重新读取只在确有可复核票据时提供：确认中超时（confirming 仍在）或仅生效层不符的待复核
+			// （pendingVerify 在场）。混合批同时有用户层不符／unset 未恢复时没有可自动重核的票据，
+			// 不显示按钮，避免点了没有任何效果。
+			const showReread = phase === "failed" && (confirming !== null || pendingVerify !== null);
 			return jsxRuntime.jsxs("div", {
 				className: "dsafm_form",
 				children: [
@@ -8762,33 +9122,28 @@ window.__ModuleLoader__.load({
 						key: "footer",
 						className: "dsafm_footer",
 						children: [
-							phase === "failed"
-								? jsxRuntime.jsxs(jsxRuntime.Fragment, {
-										children: [
-											jsxRuntime.jsx("p", {
-												className: "dsafm_failed",
-												role: "status",
-												children: error === ""
-												? t("card.failed")
-												// 确认等待超时是「已提交待确认」，不是保存失败——不加前缀（盲审低-1）。
-												: confirmTimedOut === true ? error
-													: `${t("card.failed")}${/[\u3400-\u9fff]/u.test(t("card.failed")) ? "：" : ": "}${error}`,
-											}),
-											// 未完全恢复说明（design B §7 unset 失败语义）：宿主写回继承值时
-											// 原句照显，另列可核实的限制说明；覆盖标记与草稿保留。
-											unresetPaths.length > 0
-												? jsxRuntime.jsx("p", { className: "dsafm_failed", role: "status", children: t("card.unresetNote") })
-												: null,
-											// 确认等待超时（设置保存生效层核对「能重新读取」）：确认仍在等待时提供重新读取——
-											// 直接拉控制器当前快照触发回读核对，不重复提交保存。
-											confirming !== null || pendingVerify !== null
-												? jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: reread, children: t("card.reread") })
-												: null,
-										],
-									})
+							// 唯一实时状态行（ISS-561）：内容为空时仍挂载，不出现第二个 role=status。
+							jsxRuntime.jsx("p", {
+								key: "status",
+								id: `${NS}-save-status`,
+								className: saveStatusTone,
+								role: "status",
+								children: saveStatusParts.length === 0
+									? null
+									: saveStatusParts.map((text, index) => jsxRuntime.jsx("span", { className: "dsafm_savestat_line", children: text }, `status:${index}`)),
+							}),
+							showReread
+								? jsxRuntime.jsx("button", {
+									key: "reread",
+									type: "button",
+									className: "dsafm_button",
+									onClick: reread,
+									children: t("save.reread"),
+								})
 								: null,
-							// 唯一「保存」：无改动/有非法值/保存中置灰（requirements §6.1；置灰条件与官方 blocked 字段同款）。
+							// 唯一「保存」：无改动/有非法值/保存中/确认中置灰（requirements §6.1；置灰条件与官方 blocked 字段同款）。
 							jsxRuntime.jsx("button", {
+								key: "save",
 								type: "button",
 								className: "dsafm_save",
 								disabled: !writable || blocked,

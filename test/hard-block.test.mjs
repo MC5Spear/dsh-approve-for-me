@@ -404,8 +404,9 @@ test('包装内层多语句逐句判定、首个命中即拒；两层包装逐�
 });
 
 test('包装内层引号内的分号不拆：重拆保持引号感知边界', () => {
-  // 反例：分号在引号内——naive 按 `;` 拆会把 `rm -rf /not-real'` 拆成第二条语句造成误拦。
-  assert.equal(hardCmd("bash -c \"echo 'x;rm -rf /not-real'\""), undefined, '引号内的分号不产生第二条语句');
+  // 命令说明另作检查，不能把它的开关移给外层。
+  assert.equal(hardCmd("bash -c \"echo 'x;rm -rf /not-real'\"")?.code, 'hard-h1-posix');
+  assert.equal(hardCmd("bash -c \"echo 'x;rm /not-real' -rf\""), undefined);
   // 引号内路径分号：重拆后仍单语句，命中来自该语句自身的删除动词（非拆散产物）。
   const quotedPath = hardCmd('bash -c "Remove-Item \'C:\\a;b\' -Recurse"');
   assert.equal(quotedPath?.code, 'hard-h1-powershell', '单语句按动词＋-Recurse 命中');
@@ -434,8 +435,8 @@ test('包装剥层：深度上限与无法提取的回落', () => {
   assert.equal(hardCmd('powershell -Command powershell -Command powershell -Command powershell -Command rm -rf /probe'), undefined);
   // 执行标志后无内层文本：无法提取。
   assert.equal(hardCmd('powershell -Command'), undefined);
-  // 解释器无执行标志：无法归一，不猜。
-  assert.equal(hardCmd('powershell -NoProfile rm -rf /probe'), undefined);
+  // 包装选项后的隐式命令可直接提取。
+  assert.equal(hardCmd('powershell -NoProfile rm -rf /probe')?.code, 'hard-h1-posix');
 });
 
 test('混淆写法不命中（无法归一＝回落审查层，不是安全证据）', () => {

@@ -11,6 +11,7 @@ import { createIntakeLedger } from '../lib/core/intake.js';
 import { classifySession, resolveRootSession, forkBoundaryOf } from '../lib/core/session-kind.js';
 import { decideTakeover } from '../lib/core/takeover.js';
 import { normalizeConfig } from '../lib/config.js';
+import { checkPermissionTarget, GUARD_STATUS } from '../lib/core/permission-target-guard.js';
 
 // ── 合成事件 ─────────────────────────────────────────────────────────────
 
@@ -426,7 +427,7 @@ test('ISS-584 分叉谱系：普通分叉是谱系根，分叉下子代理的根
   const asked = [];
   await resolveRootSession({ header: await headerOf('C'), headerOf, presetOf: ({ id }) => { asked.push(id); return 'auto-approve'; } });
   assert.deepEqual(asked, ['F']);
-  // 递归分叉（分叉的分叉）：C2 的根取最近的分叉 nestedFork，不越过它取 F 或 A。
+  // 递归分叉（分叉的分叉）：根取最近的分叉 nestedFork，不越过它取更早的会话。
   const nested = await resolveRootSession({ header: await headerOf('C2'), headerOf, presetOf: ({ id }) => ({ A: 'auto-approve', F: 'auto-approve', nestedFork: 'workspace-write' })[id] });
   assert.equal(nested.rootSessionId, 'nestedFork');
   assert.equal(nested.rootPreset, 'workspace-write');
@@ -532,7 +533,7 @@ test('ISS-584 分叉谱系：变化复核不扫描 A；递归分叉沿最近分�
   assert.deepEqual(changes.relevant.map((entry) => `${entry.sessionId}:${entry.seq}`), ['F:2']);
   assert.equal(host.reads.observe.slice(before).includes('A'), false, '复核没有观察 A');
   reader.release();
-  // 递归分叉：nestedFork 是 F 的分叉（继承 F 的 seq 0–1），C2 的根与父都是 nestedFork，F 与 A 都不读。
+  // 递归分叉：nestedFork 是 F 的分叉（继承 F 的 seq 0–1），当前会话的根与父都是 nestedFork，F 与 A 都不读。
   const nested = forkHost({
     ...sessions,
     nestedFork: { header: { id: 'nestedFork', parentSession: 'F', isSeeded: true }, inheritedEventCount: 2, events: [userMsg(0, FORK_BASE), userMsg(1, 'F own follow-up'), userMsg(2, 'nestedFork own')] },
@@ -546,7 +547,7 @@ test('ISS-584 分叉谱系：变化复核不扫描 A；递归分叉沿最近分�
   assert.equal(nested.reads.observe.includes('A') || nested.reads.page.includes('A'), false);
   assert.equal(textsOf(nestedMaterials).includes(FORK_MARKER), false);
   nestedReader.release();
-  // 对照：C1 直接委派自主会话 A（链上没有分叉），根仍是 A，A 的材料照常进入。
+  // 对照：直接委派自主会话 A 的子会话（链上没有分叉），根仍是 A，A 的材料照常进入。
   const plain = forkHost({ ...sessions, C1: { header: { id: 'C1', parentSession: 'A', delegationDepth: 1, origin: 'subagent' }, events: [agentMessage(0, 'subtask under A', 'A')] } });
   const plainReader = createSessionReader({ sessionQuery: plain.sessionQuery, sessionController: plain.sessionController });
   const plainMaterials = await assembleContext({ binding: bindingOf('C1', { sessionInfo: { kind: 'subagent', parentSession: 'A', delegationDepth: 1 } }), cfg: {}, reader: plainReader, agent: noInbox });
@@ -1977,7 +1978,7 @@ test('ISS-587：根→父→子复核覆盖根新增撤销、存活祖先 inbox 
   assert.equal(unchanged.incomplete, false);
 
   // 死祖先的观察投影 inbox：初装配已含空快照，之后新增撤销条目才算变化。
-  fixture.sessions.root.inbox = { 'next-turn': [{ id: 'v1', role: 'user', content: [{ type: 'text', text: 'revoke: do not delete the build' }], source: { kind: 'user', rpcId: 'r20' } }], 'next-step': [] };
+  fixture.sessions.root.inbox = { 'next-turn': [{ id: 'v1', role: 'user', content: [{ type: 'text', text: 'revoke: do not delete the build' }], source: { kind: 'user', rpcId: 'rpc-20' } }], 'next-step': [] };
   const projected = await detectChanges({ materials: fixture.materials, reader: createSessionReader({ sessionQuery: fixture.host.sessionQuery, sessionController: fixture.host.sessionController }), agent: fixture.childAgent });
   assert.equal(projected.changed, true);
   assert.ok(projected.inbox.some((item) => item.sessionId === 'root' && item.id === 'v1' && item.category === 'user-authority'));
@@ -1987,7 +1988,7 @@ test('ISS-587：根→父→子复核覆盖根新增撤销、存活祖先 inbox 
 test('ISS-587：存活祖先的 inbox 撤销触发重判；根新增撤销事件也触发；观察失败记不完整且不以旧结论放行', async () => {
   const fixture = await delegationFixture({ withAgents: true });
   // 存活祖先 inbox 新增撤销。
-  fixture.rootAgent.inbox.nextStep.push({ id: 'p1', role: 'user', content: [{ type: 'text', text: 'stop: root user revoked the cleanup' }], source: { kind: 'user', rpcId: 'r21' } });
+  fixture.rootAgent.inbox.nextStep.push({ id: 'p1', role: 'user', content: [{ type: 'text', text: 'stop: root user revoked the cleanup' }], source: { kind: 'user', rpcId: 'rpc-21' } });
   const alive = await detectChanges({ materials: fixture.materials, reader: createSessionReader({ sessionQuery: fixture.host.sessionQuery, sessionController: fixture.host.sessionController }), agent: fixture.childAgent, agents: fixture.agents });
   assert.equal(alive.changed, true);
   assert.ok(alive.inbox.some((item) => item.sessionId === 'root' && item.target === 'nextStep'));
@@ -2344,7 +2345,10 @@ test('ISS-587/603：候选事件超过补扫预算时按复核不完整处理，
   assert.equal(changes.unscanned.length >= 1, true);
   const [scan] = changes.gapScan;
   assert.ok(scan.candidates > 0 && scan.candidates <= GAP_SCAN_LIMITS.maxExamined, `候选事件数受补扫预算约束：${scan.candidates}`);
-  assert.ok(scan.covered[1] - scan.covered[0] + 1 >= scan.candidates, `覆盖区间含全部已检查候选：${scan.covered.join('–')} / ${scan.candidates}`);
+  // 页中耗尽预算时，未读的半页不能并进 covered；未查区间与已覆盖区间必须分离。
+  for (const gap of changes.unscanned) {
+    assert.ok(gap.range[1] < scan.covered[0] || gap.range[0] > scan.covered[1], `未查区间 ${gap.range.join('–')} 不在覆盖区间 ${scan.covered.join('–')} 内`);
+  }
   assert.match(changes.reason, /gap-scan-budget/u);
 });
 
@@ -2433,6 +2437,25 @@ test('ISS-604：600 条简短结果之后首次材料仍含最早委托，中段
   assert.deepEqual(source.seqRange, [0, windowSource.seqRange[0] - 1]);
   assert.equal(source.hasMore, false);
   assert.ok(windowSource.seqRange[0] > 0, '近端流水确实把最早委托挤出了窗口');
+});
+
+test('ISS-655：窗口的 hasMore 与锚点扫描互补时，点名核对来源仍算完整', async () => {
+  const events = [userMsg(0, 'delegation: you may clean the build directory')];
+  appendStream(events, 600, 1);
+  const host = streamHost(events);
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({
+    binding: bindingOf('s1', { arguments: { command: 'chmod 777 /etc/secret' } }),
+    cfg: {},
+    reader,
+    agent: { inbox: { nextTurn: [], nextStep: [] } },
+  });
+  const status = materials.materialStatus.sources;
+  const windowSource = status.find((source) => source.via === 'page');
+  const anchorSource = status.find((source) => source.via === 'anchor-scan');
+  assert.ok(windowSource?.hasMore !== false, '近端窗口本身没有到达会话起点');
+  assert.ok(anchorSource !== undefined && anchorSource.seqRange[1] >= windowSource.seqRange[0] - 1, '锚点扫描补到窗口之前');
+  assert.equal(materials.guardEvidence.complete, true);
 });
 
 test('ISS-604：撤销使旧委托不再适用的情形——中段撤销进入首次材料，模型可据此拒绝', async () => {
@@ -2666,4 +2689,141 @@ test('ISS-604 端到端：600 条结果之间出现撤销时首次材料包含�
   const { verdict } = await reviewWithStream({ scripts, events });
   assert.equal(sawRevocation, true, '首次材料包含中段撤销');
   assert.equal(verdict.kind, 'model-deny', JSON.stringify(verdict));
+});
+
+// ── 点名核对的取材完整性（design §3.4、§5.2）────────────────────────────
+
+/** 点名核对用的合成事件流：seq 0 是用户委托，其余是助手消息；`extra` 按序号替换。 */
+const guardStreamEvents = (count, extra = {}) => Array.from({ length: count }, (_, seq) => {
+  if (extra[seq] !== undefined) return extra[seq];
+  return seq === 0 ? userMsg(0, '初始委托') : assistant(seq, `msg-${seq}`);
+});
+
+/** 当前会话申请 `icacls D:\proj /grant Users:F` 的动作绑定。 */
+const guardBinding = (sessionId, sessionInfo = {}) => ({
+  sessionId,
+  sessionInfo: { id: sessionId, ...sessionInfo },
+  toolName: 'pwsh',
+  arguments: { command: 'icacls D:\\proj /grant Users:F' },
+  cwd: 'D:\\proj',
+  sessionCwd: 'D:\\proj',
+  cwdKnown: true,
+  sessionCwdKnown: true,
+});
+
+/** 用装配出的点名核对证据跑一次点名核对。 */
+const guardStatusOf = (materials, sessionId) => checkPermissionTarget({
+  changes: materials.guardChanges,
+  evidence: materials.guardEvidence,
+  binding: guardBinding(sessionId),
+  platform: 'win32',
+}).status;
+
+test('点名核对取材：各会话的覆盖区间分别判断，子会话读全不能替根会话补上没读到的区间', async () => {
+  const childEvents = guardStreamEvents(51, { 50: userMsg(50, '给 D:\\proj 授予 Users:F') });
+  const rootEvents = guardStreamEvents(201, { 10: userMsg(10, '禁止给 D:\\proj 授权，撤销之前所有权限改动') });
+  // 根会话的窗口只覆盖 40–200，读取器没有续扫能力：0–39（含第 10 条撤销）没有读到。
+  const reader = {
+    locate: async (id) => (id === 's-child'
+      ? { ok: true, cursor: 50, header: { id: 's-child', parentSession: 's-root', delegationDepth: 1, createdAt: 2 } }
+      : { ok: true, cursor: 200, header: { id: 's-root', createdAt: 1 } }),
+    window: async (id) => (id === 's-child'
+      ? { ok: true, via: 'page', pages: 1, hasMore: false, events: childEvents }
+      : { ok: true, via: 'page', pages: 4, hasMore: true, events: rootEvents.slice(40) }),
+  };
+  const materials = await assembleContext({
+    binding: guardBinding('s-child', { parentSession: 's-root', delegationDepth: 1 }),
+    cfg: {},
+    reader,
+  });
+  const evidence = materials.guardEvidence;
+  const child = evidence.sources.find((source) => source.sessionId === 's-child');
+  const root = evidence.sources.find((source) => source.sessionId === 's-root');
+  assert.deepEqual([child.seqRange, child.complete], [[0, 50], true]);
+  assert.deepEqual([root.seqRange, root.complete], [[40, 200], false]);
+  assert.equal(evidence.complete, false);
+  assert.ok(evidence.missing.some((gap) => gap.sessionId === 's-root' && gap.fromSeq === 0 && gap.toSeq === 39), JSON.stringify(evidence.missing));
+  assert.equal(guardStatusOf(materials, 's-child'), GUARD_STATUS.unverified);
+});
+
+test('点名核对取材：首次续扫超时留下的缺口，提取缓存复用时仍然保留', async () => {
+  const events = guardStreamEvents(101, {
+    10: userMsg(10, '禁止给 D:\\proj 授权'),
+    99: userMsg(99, '给 D:\\proj 授予 Users:F'),
+  });
+  let timeLeft = 0;
+  const reader = {
+    locate: async () => ({ ok: true, cursor: 100, header: { id: 's-cache', createdAt: 1 } }),
+    window: async () => ({ ok: true, via: 'page', pages: 1, hasMore: true, events: events.slice(50) }),
+    scan: async () => ({ ok: false, error: { message: 'timeout' }, pages: 0, events: [] }),
+  };
+  const cache = createExtractCache();
+  const first = await assembleContext({ binding: guardBinding('s-cache'), cfg: {}, reader, cache, deadline: () => timeLeft });
+  timeLeft = 10000;
+  const second = await assembleContext({ binding: guardBinding('s-cache'), cfg: {}, reader, cache, deadline: () => timeLeft });
+  assert.equal(first.guardEvidence.complete, false);
+  assert.equal(second.cacheAction, 'reuse');
+  // 复用的索引带着未覆盖的 0–49：不能因为本次没有再续扫就当作读全。
+  assert.equal(second.guardEvidence.complete, false);
+  assert.deepEqual(second.guardEvidence.sources.map((source) => [source.seqRange, source.complete]), [[[50, 100], false]]);
+  assert.ok(second.guardEvidence.missing.some((gap) => gap.fromSeq === 0 && gap.toSeq === 49), JSON.stringify(second.guardEvidence.missing));
+  assert.equal(guardStatusOf(second, 's-cache'), GUARD_STATUS.unverified);
+  // 对照：续扫读到了缺口时取材完整，点名核对照常通过。
+  const complete = await assembleContext({
+    binding: guardBinding('s-cache'),
+    cfg: {},
+    cache: createExtractCache(),
+    deadline: () => 10000,
+    reader: { ...reader, scan: async (_id, { beforeSeq }) => ({ ok: true, pages: 1, complete: true, events: events.slice(0, beforeSeq) }) },
+  });
+  assert.equal(complete.guardEvidence.complete, true);
+  assert.equal(guardStatusOf(complete, 's-cache'), GUARD_STATUS.covered);
+});
+
+test('点名核对取材：增量读取的起点 101 不能当成会话起点而丢掉 0–100', async () => {
+  const events = guardStreamEvents(102, {
+    10: userMsg(10, '禁止给 D:\\proj 授权，撤销之前所有权限改动'),
+    99: userMsg(99, '给 D:\\proj 授予 Users:F'),
+  });
+  const cache = createExtractCache();
+  const firstReader = {
+    locate: async () => ({ ok: true, cursor: 100, header: { id: 's-incremental', createdAt: 1 } }),
+    window: async () => ({ ok: true, via: 'page', pages: 1, hasMore: true, events: events.slice(50, 101) }),
+    scan: async () => ({ ok: false, error: { message: 'timeout' }, pages: 0, events: [] }),
+  };
+  const first = await assembleContext({ binding: guardBinding('s-incremental'), cfg: {}, reader: firstReader, cache, deadline: () => 10000 });
+  assert.equal(first.guardEvidence.complete, false);
+  // 第二次窗口覆盖上次组装点，但新事件只有 101；增量不能借此确认会话起点。
+  const secondReader = {
+    locate: async () => ({ ok: true, cursor: 101, header: { id: 's-incremental', createdAt: 1 } }),
+    window: async () => ({ ok: true, via: 'page', pages: 1, hasMore: false, events: events.slice(50) }),
+    scan: async () => ({ ok: false, error: { message: 'timeout' }, pages: 0, events: [] }),
+  };
+  const second = await assembleContext({ binding: guardBinding('s-incremental'), cfg: {}, reader: secondReader, cache, deadline: () => 10000 });
+  assert.equal(second.cacheAction, 'incremental');
+  assert.equal(second.guardEvidence.complete, false);
+  assert.ok(second.guardEvidence.missing.some((gap) => gap.fromSeq === 0 && gap.toSeq === 49), JSON.stringify(second.guardEvidence.missing));
+  assert.notEqual(guardStatusOf(second, 's-incremental'), GUARD_STATUS.covered);
+});
+
+test('点名核对取材：无点名索引的旧缓存不能走增量，必须用完整窗口重建', async () => {
+  const events = guardStreamEvents(102, { 10: userMsg(10, '给 D:\\proj 授予 Users:F') });
+  const cache = createExtractCache();
+  let cursor = 100;
+  const reader = {
+    locate: async () => ({ ok: true, cursor, header: { id: 's-cache-no-guard', createdAt: 1 } }),
+    window: async () => ({ ok: true, via: 'page', pages: 1, hasMore: false, events: events.slice(0, cursor + 1) }),
+  };
+  await assembleContext({
+    binding: { ...guardBinding('s-cache-no-guard'), arguments: { command: 'ls' } },
+    cfg: {},
+    reader,
+    cache,
+  });
+  cursor = 101;
+  const materials = await assembleContext({ binding: guardBinding('s-cache-no-guard'), cfg: {}, reader, cache });
+  assert.equal(materials.cacheAction, 'rebuild');
+  assert.equal(materials.guardEvidence.complete, true);
+  assert.deepEqual(materials.guardEvidence.sources.map((source) => source.seqRange), [[0, 101]]);
+  assert.equal(guardStatusOf(materials, 's-cache-no-guard'), GUARD_STATUS.covered);
 });

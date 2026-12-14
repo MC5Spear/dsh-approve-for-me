@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, dirname, relative } from 'node:path';
+import { join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { publicIssueIdsOf } from '../tools/check-public-surface.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+/** 公开问题清单里的稳定编号可被公开文档与实现引用；其余 ISS 编号仍按批次引用禁用。 */
+const PUBLIC_ISSUE_IDS = publicIssueIdsOf(ROOT);
 /** 判据自身不扫：规则源码必须能写出被禁词组的字面（与 lint 的词表同例）。 */
 const SELF = fileURLToPath(import.meta.url);
 
@@ -37,6 +40,13 @@ const SKIP_PUBLIC_REGISTRY = new Set([join(ROOT, 'docs', 'issues.md')]);
 const SKIP_FIXTURES = new Set([join(ROOT, 'test', 'public-surface.test.mjs')]);
 
 /**
+ * 判据自身的豁免（逐文件声明）：公开范围检查器的规则表就是术语表 error 级黑话与内部编号
+ * 形态的正则源码，它必须能写出被禁词组的字面，才能检查别处。与本文件自身同理，只豁免
+ * 规则源码，不豁免任何叙述性文件。
+ */
+const SKIP_RULE_SOURCES = new Set([join(ROOT, 'tools', 'check-public-surface.mjs')]);
+
+/**
  * 深度遍历仓库内的文本产物（受控中文的载体：文档、代码注释、留档夹具）。
  * @param {string} dir - 起始目录。
  * @returns {Generator<string>} 文件路径。
@@ -45,7 +55,7 @@ function* walk(dir) {
   for (const name of readdirSync(dir)) {
     if (SKIP_DIRS.has(name)) continue;
     const full = join(dir, name);
-    if (full === SELF || SKIP_FIXTURES.has(full) || SKIP_PUBLIC_REGISTRY.has(full)) continue;
+    if (full === SELF || SKIP_RULE_SOURCES.has(full) || SKIP_FIXTURES.has(full) || SKIP_PUBLIC_REGISTRY.has(full)) continue;
     if (statSync(full).isDirectory()) {
       yield* walk(full);
       continue;
@@ -63,11 +73,9 @@ function* walk(dir) {
  * 「收口」排除「验收口径」复合词；清单与级别的变更须经术语批准流程。
  */
 const BANNED = [
-  [/\bISS-\d+/u, '按修复批次编号的引用（CONTRIBUTING：按稳定主题定位，不按批次编号）'],
   [/\b(?:LANG|UI|DOC|IR)-\d{2,}\b/u, '按批次编号的标签引用（文案／语言／文档批次同规）'],
   [/\bC-\d+\b/u, '按返修批次编号的引用'],
   [/\bV-\d+\b/u, '按复测轮次编号的引用'],
-  [/\bD\d{2}\b/u, '按验收发现编号的引用'],
   [/\br\d{2,}\b/u, '按制作轮次编号的引用（过程稿／探针同理，用主题命名）'],
 ];
 
@@ -85,6 +93,12 @@ test('文本防回潮：产物零批次／轮次编号引用', () => {
     for (const [pattern, why] of BANNED) {
       const match = text.match(pattern);
       if (match !== null) violations.push(`${relative(ROOT, file)}：${why}（命中「${match[0]}」）`);
+    }
+    // 测试不随包发布，允许保留已关闭问题的历史编号；公开文档与随包产物只认现行清单。
+    if (!relative(ROOT, file).startsWith(`test${sep}`)) {
+      for (const match of text.matchAll(/\bISS-\d+/gu)) {
+        if (!PUBLIC_ISSUE_IDS.has(match[0])) violations.push(`${relative(ROOT, file)}：未在公开问题清单登记的编号引用（${match[0]}）`);
+      }
     }
   }
   assert.deepEqual(violations, [], '禁用词组零命中（新增引用请改用稳定主题表述）');

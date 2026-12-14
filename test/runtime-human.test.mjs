@@ -1,7 +1,7 @@
 // runtime-human.test.mjs — 人工卡片通道（design §7.2、§7.3、§7.5；需求 §4.1）。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createHumanChannel, commandTextOf, commandDigestOf, COMMAND_GRACE_MS } from '../lib/runtime/human-channel.js';
+import { createHumanChannel, commandTextOf, commandDigestOf, actionTextOf, actionSummaryOf, COMMAND_GRACE_MS } from '../lib/runtime/human-channel.js';
 import { fakeClock, session, harness } from './helpers/runtime-harness.mjs';
 
 const tick = async () => {
@@ -254,7 +254,7 @@ test('pendingCommand：未结算返回完整动作与摘要；只服务同一会
   const full = `${'pwsh -File long-step.ps1 --target workspace\n'.repeat(80)}done`;
   human.open({ ...base, approvalId: 'long', binding: { ...base.binding, arguments: { command: full } }, t0Mono: clock.mono(), timeoutMs: 10000, timeoutFrom: 'handoff' });
   human.open({ ...base, approvalId: 'code', binding: { ...base.binding, toolName: 'run_code', arguments: { code: 'const x = 1;' } }, t0Mono: clock.mono(), timeoutMs: 10000, timeoutFrom: 'handoff' });
-  human.open({ ...base, approvalId: 'notext', binding: { ...base.binding, toolName: 'read_file', arguments: { path: 'README.md' } }, t0Mono: clock.mono(), timeoutMs: 10000, timeoutFrom: 'handoff' });
+  human.open({ ...base, approvalId: 'notext', binding: { ...base.binding, toolName: 'read_file', arguments: {} }, t0Mono: clock.mono(), timeoutMs: 10000, timeoutFrom: 'handoff' });
   const card = human.pendingState('s1').entries.find((entry) => entry.approvalId === 'long');
   assert.ok(card.command.length > 0 && card.command.endsWith('…'), '轮询只带截断预览');
   assert.ok(card.commandBytes > Buffer.byteLength(card.command, 'utf8'), '预览字节数小于完整文本');
@@ -272,6 +272,37 @@ test('pendingCommand：未结算返回完整动作与摘要；只服务同一会
   assert.equal(human.pendingCommand('s1', '').status, 'not-found');
   assert.equal(human.pendingState('s1').entries.find((entry) => entry.approvalId === 'notext').commandDigest, null, '无文本没有摘要标识（客户端不显示展开）');
   human.stopAll('plugin-stopped');
+});
+
+test('ISS-653：动作种类与参数摘要——run_code 只取 code，正文键不默认显示，字符串转义且长度按码点', () => {
+  assert.deepEqual(actionTextOf({ command: 'ls' }, 'pwsh'), { kind: 'command', text: 'ls', summary: '' });
+  assert.deepEqual(actionTextOf({ command: 'echo', code: 'print(1)' }, 'run_code'), { kind: 'program', text: 'print(1)', summary: '' });
+  assert.deepEqual(actionTextOf({ command: 'echo' }, 'run_code'), { kind: 'none', text: '', summary: '' }, 'run_code 不回退到同名 command');
+  const args = { path: 'a.txt', content: 'short secret', count: 2 };
+  const argument = actionTextOf(args, 'read_file');
+  assert.equal(argument.kind, 'arguments');
+  assert.match(argument.summary, /^path="a\.txt"$/mu);
+  assert.equal(argument.summary.includes('content'), false, '正文键即使很短也不进入默认摘要');
+  assert.equal(argument.summary.includes('secret'), false);
+  assert.equal(argument.summary.includes('count=2'), true);
+  assert.equal(argument.text.includes('short secret'), true, '全文仍可展开');
+  assert.deepEqual(actionTextOf({}, 'read_file'), { kind: 'none', text: '', summary: '' });
+  const array = actionTextOf(['a', 'b'], 'pwsh');
+  assert.equal(array.kind, 'arguments');
+  assert.equal(array.summary, '', '数组根没有摘要，只有全文');
+  assert.deepEqual(actionTextOf({ raw: 'not json' }, 'read_file', { unparsed: true }), { kind: 'arguments', text: 'not json', summary: '' });
+  const escaped = actionSummaryOf({ note: 'a=b\nc' });
+  assert.equal(escaped.includes('\n'), false, '摘要值是单行');
+  assert.match(escaped, /note="a\\u003db\\nc"/u);
+  const atLimit = 'x'.repeat(200);
+  const overLimit = 'x'.repeat(201);
+  assert.match(actionSummaryOf({ atLimit }), /atLimit=/u);
+  assert.equal(actionSummaryOf({ overLimit }).includes('overLimit'), false, '201 码点不进入摘要');
+  const astral = '😀'.repeat(200);
+  assert.match(actionSummaryOf({ astral }), /astral=/u, '按码点而不是 UTF-16 单元计数');
+  assert.equal(actionSummaryOf({ content: '短正文' }), '', '只有被排除的键时摘要为空');
+  const reason = 'escaped reason';
+  assert.equal(actionSummaryOf({ justification: reason }, reason), '', '与申请理由相同的值不重复显示');
 });
 
 test('pendingCommand：结算后 30 秒宽限期内可取，之后 not-found 并回收保留项', () => {

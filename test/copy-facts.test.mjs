@@ -14,13 +14,13 @@ import { checkModeHelpFacts, checkEmptyGlobalReasonFacts } from './helpers/mode-
 
 const fails = (key, lang, text) => copyFactFailures(key, lang, text);
 
-test('登记事实职责完整：50 不同事实恰好各属一个主类', () => {
+test('登记事实职责完整：49 不同事实恰好各属一个主类', () => {
   // requirements §6.4.1 定稿缩短设置文案后，旧自写长句里 67 条补充事实随登记一并删除
-  // （仍成立的保留）；退役的 tools/denyPatterns 文案事实随后移除；当前登记 50 条，
+  // （仍成立的保留）；退役的 tools/denyPatterns 文案事实随后移除；当前登记 49 条，
   // 逐字定稿由 client.test.mjs 的 §6.4.1 全表用例接管。
   const actual = [...new Set(Object.values(COPY_FACTS).flatMap((facts) => facts.map((fact) => fact.id)))].sort();
   const classified = Object.values(FACT_KINDS).flat();
-  assert.equal(actual.length, 50);
+  assert.equal(actual.length, 49);
   assert.equal(new Set(classified).size, classified.length, '分类不能重复占位');
   assert.deepEqual(classified.sort(), actual, '所有当前事实都须显式分类，不以分类代替行为反例');
 });

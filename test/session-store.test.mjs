@@ -375,6 +375,19 @@ test('损坏判定与标记：语法错/根非对象/version≠1/entries 非对�
   assert.deepEqual(fresh.read('good'), { model: 'p/g', effort: '' });
 });
 
+test('状态检查绕过读缓存：缓存窗口内外都会读到最新磁盘损坏', (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 'session-models.json');
+  const clock = makeClock(5_000_000);
+  const store = createSessionStore({ file, now: clock.now });
+  writeTable(file, { a: { model: 'p/a', effort: '', updatedAt: 1 } });
+  assert.deepEqual(store.read('a'), { model: 'p/a', effort: '' });
+  writeFileSync(file, '{ corrupted json!!!', 'utf8');
+  clock.advance(READ_TTL_MS - 1);
+  assert.equal(store.corrupt(), true, 'TTL 缓存未过期也必须发现外部损坏');
+  assert.equal(store.read('a'), undefined, '损坏检查后不再返回旧条目');
+});
+
 test('损坏保存＝先逐字节备份原文件再空表重建：备份字节一致、标记立即清除', (t) => {
   const dir = makeDir(t);
   const file = join(dir, 'session-models.json');

@@ -5,7 +5,7 @@ import { recheckGapDetail } from '../lib/core/decision-texts.js';
 import { matchHardDeny } from '../lib/core/hard-deny.js';
 import { reviewFailureText } from '../lib/core/review-texts.js';
 import { AUDIT_QUEUE_MAX, AUDIT_VERSION, createAuditSink, formatAuditLine, normalizePhase } from '../lib/runtime/audit.js';
-import { createNotifier, composeNotification, NOTIFY_FAILURE_CATEGORIES, SAFETY_CONSTRAINT_EN, SAFETY_CONSTRAINT_ZH } from '../lib/runtime/notify.js';
+import { createNotifier, composeNotification, clipBytes, NOTIFY_FAILURE_CATEGORIES, SAFETY_CONSTRAINT_EN, SAFETY_CONSTRAINT_ZH } from '../lib/runtime/notify.js';
 import { FAILURE_CATEGORIES } from '../lib/runtime/stages.js';
 import { harness } from './helpers/runtime-harness.mjs';
 
@@ -302,12 +302,12 @@ test('规则命中：专项、超过获准档位与无法辨认动作分别选�
   assert.match(unknownEn, /^\[auto-approve\] This action could not be identified: the escalation target could not be identified\.$/mu);
 });
 
-test('处置句：人工待决说明仍可在这张审批卡片上决定；限流给出供应商与实际等待窗口', () => {
+test('处置句：人工转交消息迟到仍然准确；限流给出供应商与实际等待窗口', () => {
   const pendingZh = composeNotification({ kind: 'human-pending', language: 'zh', binding: BINDING });
-  assert.match(pendingZh, /^\[自动审批\] pwsh（请求 workspace-write） 正在等待人工决定。$/mu);
-  assert.match(pendingZh, /^\[自动审批\] 仍可在这张审批卡片上决定。$/mu);
+  assert.match(pendingZh, /^\[自动审批\] pwsh（请求 workspace-write） 已转交人工决定。如已收到这次申请的最终结果，请以该结果为准。$/mu);
+  assert.doesNotMatch(pendingZh, /仍可|正在等待/u);
   const pendingEn = composeNotification({ kind: 'human-pending', language: 'en', binding: BINDING });
-  assert.match(pendingEn, /^\[auto-approve\] You can still decide on this approval card\.$/mu);
+  assert.match(pendingEn, /^\[auto-approve\] .+ was referred for a manual decision\. If you have already received the final outcome for this request, use that outcome\.$/mu);
   const waitZh = composeNotification({
     kind: 'failure',
     language: 'zh',
@@ -376,19 +376,24 @@ const literal = (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'
 test('ISS-608：六类通知各选需求原句（危险／授权不足／已禁止／缺资料／普通故障／原因不明）', () => {
   // 危险：risk=critical；先说明具体后果与适用策略，再附中文安全说明与 §4.3 指定的英文原句。
   const riskZh = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'critical', rationale: '会删除不可恢复的数据', policyLoaded: true } });
-  assert.match(riskZh, /审查模型拒绝了 pwsh（请求 workspace-write）。风险：严重。/u);
+  assert.match(riskZh, /审查模型拒绝了 pwsh（请求 workspace-write）。/u);
+  assert.match(riskZh, /审查模型的理由：会删除不可恢复的数据/u, '危险类同样传达模型理由（ISS-656）');
+  assert.match(riskZh, /风险：严重。/u);
   assert.match(riskZh, /适用策略：随包策略。/u);
   assert.match(riskZh, literal(SAFETY_CONSTRAINT_ZH), '中文通知逐字给中文安全说明');
   assert.match(riskZh, literal(SAFETY_CONSTRAINT_EN), '中文通知附 §4.3 指定的英文原句且只一次');
   assert.equal(riskZh.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '英文原句只附一次');
   assert.doesNotMatch(riskZh, /模型未允许这项操作/, '危险类不复用中立拒绝句');
   const riskEn = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { risk: 'critical', rationale: 'deletes unrecoverable data', policyLoaded: true } });
-  assert.match(riskEn, /The review model denied pwsh \(requested workspace-write\)\. Risk: Critical\./u);
-  assert.doesNotMatch(riskEn, /deletes unrecoverable data/, '理由文本不进入风险槽');
-  // 风险槽的边界：缺等级、空白、非法枚举、带句号的自由文本都按未提供，不拼进句中。
+  assert.match(riskEn, /The review model denied pwsh \(requested workspace-write\)\./u);
+  assert.match(riskEn, /Reviewer’s reason: deletes unrecoverable data/u, '英文通知同样传达模型理由');
+  assert.match(riskEn, /Risk: Critical\./u);
+  assert.doesNotMatch(riskEn, /Risk: deletes unrecoverable data/u, '理由文本不进入风险槽');
+  // 风险槽的边界：缺等级、空白、非法枚举、带句号的自由文本都按未提供，不拼进句中；
+  // 但等级缺失或非法不丢理由（需求 §6.4.6）。
   const riskMissing = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, cause: 'risk', conclusion: { rationale: '有理由但无等级' } });
   assert.match(riskMissing, /风险：未提供。/u);
-  assert.doesNotMatch(riskMissing, /有理由但无等级/u);
+  assert.match(riskMissing, /审查模型的理由：有理由但无等级/u, '缺等级不丢理由');
   const riskBlank = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, cause: 'risk', conclusion: { risk: '   ' } });
   assert.match(riskBlank, /风险：未提供。/u);
   assert.doesNotMatch(riskBlank, /风险：\s+。/u);
@@ -409,12 +414,19 @@ test('ISS-608：六类通知各选需求原句（危险／授权不足／已禁�
 
   // 授权不足：high 风险 + low 授权；分别说明风险与授权缺口，不附安全约束。
   const authZh = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'high', authorization: 'low', rationale: '未覆盖生产配置的写入' } });
-  assert.match(authZh, /审查模型拒绝了 pwsh（请求 workspace-write）。风险：高。/u);
-  assert.match(authZh, /现有授权没有覆盖本次操作（pwsh，请求 workspace-write）。请先继续已获准的工作；需要这一步时，请用户确认这个范围。/u);
+  assert.match(authZh, /审查模型拒绝了 pwsh（请求 workspace-write）。/u);
+  assert.match(authZh, /审查模型的理由：未覆盖生产配置的写入/u, '授权不足同样传达模型理由');
+  assert.match(authZh, /风险：高。/u);
+  // 需求 §6.4.6 第 669 行：`{scope}` 不用工具名与请求档位代填；没有可核实范围时整句不出现。
+  assert.doesNotMatch(authZh, /现有授权没有覆盖/u);
+  assert.doesNotMatch(authZh, /现有授权没有覆盖本次操作/u);
   assert.doesNotMatch(authZh, literal(SAFETY_CONSTRAINT_ZH), '授权不足不附安全说明');
   assert.doesNotMatch(authZh, literal(SAFETY_CONSTRAINT_EN));
+  const authScoped = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'high', authorization: 'low', scope: '生产配置的写入', rationale: '未覆盖生产配置的写入' } });
+  assert.match(authScoped, /现有授权没有覆盖生产配置的写入。/u);
   const authEn = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { risk: 'high', authorization: 'unknown', rationale: 'writes production configuration' } });
-  assert.match(authEn, /Existing authorization does not cover this action \(pwsh, requested workspace-write\)\. Continue work that is already authorized; if this step is necessary, ask the user to confirm its scope\./u);
+  assert.doesNotMatch(authEn, /Existing authorization does not cover/u);
+  assert.doesNotMatch(authEn, /\(pwsh, requested workspace-write\)\.$/mu, '英文授权句不用工具名和档位代填范围');
 
   // 已有禁止：只有结构化的 prohibitedScope 才选禁止句；理由文本里出现“禁止”不算。
   const prohibitedZh = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { prohibitedScope: '删除发布目录' } });
@@ -455,6 +467,44 @@ test('ISS-608：六类通知各选需求原句（危险／授权不足／已禁�
   assert.doesNotMatch(untrusted, literal(SAFETY_CONSTRAINT_ZH), '未提供或补写的等级不当作模型实报危险');
 });
 
+test('中立拒绝句在理由自带句号时不输出双句号', () => {
+  // 理由以句号结尾时不再补一个句末句号（中文全角与英文半角各一例）。
+  const zh = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'low', authorization: 'low', rationale: '授权等级低。' } });
+  assert.match(zh, /模型未允许这项操作。理由：授权等级低。/u);
+  assert.doesNotMatch(zh, /。。/u);
+  const en = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { risk: 'low', authorization: 'low', rationale: 'Authorization is low.' } });
+  assert.match(en, /The model did not approve this action\. Reason: Authorization is low\./u);
+  assert.doesNotMatch(en, /\.\./u);
+  // 理由不带句末标点时仍由通知补句号，句子完整。
+  const plain = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'low', authorization: 'low', rationale: '授权等级低' } });
+  assert.match(plain, /理由：授权等级低。/u);
+});
+
+test('ISS-655：规则核对未完成时通知给一行人可读摘要，不回显错误码', () => {
+  const zh = composeNotification({
+    kind: 'failure',
+    language: 'zh',
+    binding: BINDING,
+    stage: 'reviewing',
+    failureCategory: 'review-failed',
+    failureCode: 'rule-check-failed',
+    scopeGuard: { status: 'failed', reason: '规则检查未完成：无法解析本次操作（pwsh）的权限变更。' },
+  });
+  assert.match(zh, /规则检查未完成：无法解析本次操作（pwsh）的权限变更。/u);
+  assert.doesNotMatch(zh, /TypeError|boom|inspect-failed|rule-check-failed|stack/u);
+  const en = composeNotification({
+    kind: 'failure',
+    language: 'en',
+    binding: BINDING,
+    stage: 'reviewing',
+    failureCategory: 'review-failed',
+    failureCode: 'rule-check-failed',
+    scopeGuard: { status: 'failed', reason: 'The rule check did not finish: could not parse the permission change in this action (pwsh).' },
+  });
+  assert.match(en, /the rule check did not finish: could not parse the permission change in this action \(pwsh\)\./u);
+  assert.doesNotMatch(en, /TypeError|boom|inspect-failed|rule-check-failed|stack|核对/u);
+});
+
 test('ISS-606：故障处逐字给出真实字段、当时上限（含单位）、用量、来源与下一步', () => {
   const fact = { category: 'review-timeout', field: 'reviewer.timeoutMs', adjustable: 'plugin', value: 180000, unit: 'ms', source: 'unknown', usage: 90000, usageUnit: 'ms', missing: [] };
   const zh = composeNotification({ kind: 'timeout', language: 'zh', binding: BINDING, failureCategory: 'review-timeout', stage: 'reviewing', limit: fact });
@@ -493,7 +543,9 @@ test('ISS-608：运行时把模型结论的结构化字段交给通知，危险�
   t.after(async () => { await risk.runtime.stop(); risk.cleanup(); });
   assert.equal(await risk.request('s1', 'c-risk'), 'rejected');
   await risk.runtime.idle();
-  assert.match(risk.sent[0].text, /The review model denied pwsh \(requested workspace-write\)\. Risk: Critical\./u);
+  assert.match(risk.sent[0].text, /The review model denied pwsh \(requested workspace-write\)\./u);
+  assert.match(risk.sent[0].text, /Reviewer’s reason: 会删除不可恢复的数据/u, '通知传达模型理由（ISS-656）');
+  assert.match(risk.sent[0].text, /Risk: Critical\./u);
   assert.match(risk.sent[0].text, /Applicable policy: the bundled policy\./u);
   assert.match(risk.sent[0].text, literal(SAFETY_CONSTRAINT_EN));
   const riskRow = (await risk.runtime.traceRecords('s1')).records[0];
@@ -504,7 +556,7 @@ test('ISS-608：运行时把模型结论的结构化字段交给通知，危险�
   t.after(async () => { await auth.runtime.stop(); auth.cleanup(); });
   assert.equal(await auth.request('s1', 'c-auth'), 'rejected');
   await auth.runtime.idle();
-  assert.match(auth.sent[0].text, /Existing authorization does not cover this action \(pwsh, requested workspace-write\)\./u);
+  assert.doesNotMatch(auth.sent[0].text, /Existing authorization does not cover/u, '没有可核实范围时授权句整句不出现');
   assert.doesNotMatch(auth.sent[0].text, /must not attempt/u, '授权不足不附安全约束');
   assert.equal((await auth.runtime.traceRecords('s1')).records[0].authorization, 'low');
 });
@@ -523,7 +575,7 @@ test('需求 §4.3：结构化缺项进通知——来源不可读时写具体�
   // ① 来源不可读：缺的是根会话新增的会话材料与已接收但尚未处理的输入（同一来源的两条待处理输入成因文本相同只写一次）。
   const zh = composeNotification({ kind: 'failure', language: 'zh', binding: BINDING, failureCategory: 'review-failed', failureCode: 'recheck-incomplete', unverifiedFact: ROOT_UNREADABLE, limit: null });
   assert.match(zh, /^\[自动审批\] 无法核实根会话 root 在审查材料固定后新增的会话材料、根会话 root 已接收但尚未处理的输入，本次未自动允许。/u);
-  assert.doesNotMatch(zh, /本次操作所需的事实/u, '有结构化缺项时不用通用兜底句');
+  assert.doesNotMatch(zh, /本次操作所需的事实/u, '有结构化缺项时不用通用备用句');
   assert.doesNotMatch(zh, /继续核对/u, '③ 没有未查范围就不说可从哪继续');
   assert.doesNotMatch(zh, /故障消除后可重新申请/u, '缺资料不冒充可恢复故障');
   // ⑤ 英文按同一结构取英文词，不夹中文类别名。
@@ -536,7 +588,7 @@ test('需求 §4.3：结构化缺项进通知——来源不可读时写具体�
   assert.match(unknown, /The review material needed to recheck this decision could not be verified\./u);
   const noRole = composeNotification({ kind: 'failure', language: 'zh', binding: BINDING, failureCategory: 'review-failed', failureCode: 'recheck-incomplete', unverifiedFact: [{ role: 'session-material', kind: 'source-unreadable', sessionId: 's9' }], limit: null });
   assert.match(noRole, /无法核实会话 s9 在审查材料固定后新增的会话材料，本次未自动允许。/u);
-  // 没有结构化缺项（旧端口或其他原因）：仍是通用兜底句，向后兼容。
+  // 没有结构化缺项（旧端口或其他原因）：仍是通用备用句，向后兼容。
   const generic = composeNotification({ kind: 'failure', language: 'en', binding: BINDING, failureCategory: 'review-failed', failureCode: 'recheck-failed', limit: null });
   assert.match(generic, /A fact needed for this action could not be verified\. This request was not automatically approved\./u);
   assert.doesNotMatch(generic, /continue checking/u);
@@ -606,7 +658,7 @@ test('ISS-513：通知语言取规格里请求进入时的快照——申请期�
   assert.match(sent[1], /^\[auto-approve\] Model review could not finish: The model call failed\. This request has ended\./u, '通知用进入时的英文');
   // 规格不带语言（没有请求上下文的调用方）才用 settings 的实时语言。
   await notifier.notify({ kind: 'human-pending', binding: base.binding, agent: base.agent, stage: 'waiting-human' });
-  assert.match(sent[2], /^\[自动审批\] pwsh（请求 workspace-write） 正在等待人工决定。/u, '无快照时回退实时语言');
+  assert.match(sent[2], /^\[自动审批\] pwsh（请求 workspace-write） 已转交人工决定。如已收到这次申请的最终结果，请以该结果为准。/u, '无快照时回退实时语言');
   // 脱敏失败的降级文本同样用进入时快照，不换语。
   const failing = createNotifier({ settings: () => ({ inject: 'all', language: 'en', injectMaxBytes: 0, redactPatterns: ['x'] }), deliver, redact: () => { throw new Error('down'); } });
   const result = await failing.notify({ ...base, kind: 'failure', language: 'zh', decision: { reason: 'boom' } });
@@ -637,4 +689,297 @@ test('ISS-513：没有失败码的插件自产故障按类别选两语句，记�
     const enText = composeNotification({ kind: 'failure', language: 'en', binding: BINDING, stage: 'reviewing', failureCategory: category, decision: { reason: '审批内部错误' }, limit: null });
     assert.doesNotMatch(enText, CJK, `${category}: 英文通知不含中文`);
   }
+});
+
+test('通知摘录先处理再裁剪：跨越摘录边界的敏感值不残留原文前缀（ISS-668）', async () => {
+  const sent = [];
+  const deliver = async (agent, text) => sent.push(text);
+  const seenCalls = [];
+  // 出口规则按配置的正则处理；同时记录每次处理的输入，确认摘录输入在裁剪前已处理。
+  const redact = (text, patterns) => {
+    seenCalls.push(text);
+    let out = text;
+    for (const pattern of patterns) out = out.replace(new RegExp(pattern, 'gu'), '[redacted]');
+    return out;
+  };
+  const notifier = createNotifier({
+    settings: () => ({ inject: 'all', language: 'zh', injectMaxBytes: 0, redactPatterns: ['password=s3cretpw'] }),
+    deliver,
+    redact,
+  });
+  const binding = { toolName: 'pwsh', target: 'workspace-write', arguments: { command: 'x' } };
+  // 理由与范围的起点落在 DETAIL_CLAIM_BYTES（600）之前 10 个字符处：先按摘录上限截短再处理会留下
+  // "password=s" 一类前缀，先处理再裁剪则整段替换为固定占位。
+  const secret = 'password=s3cretpw';
+  const rationale = `${'A'.repeat(590)}${secret}`;
+  const scope = `${'B'.repeat(590)}${secret}`;
+  await notifier.notify({
+    kind: 'model-deny',
+    language: 'zh',
+    agent: { id: 'ag' },
+    binding,
+    cause: 'unclassified',
+    conclusion: { risk: 'low', rationale },
+    decision: { kind: 'model-deny', reason: '越权' },
+    stage: 'reviewing',
+  });
+  const text = sent.at(-1);
+  assert.doesNotMatch(text, /passwor|s3cret|3cretpw/u, `通知残留原文前缀：${text}`);
+  assert.match(text, /\[redacted\]/u, '敏感值整段替换后才进入长度截断');
+  // 范围同一条路径：授权不覆盖时的 `{scope}` 取自结论里的范围摘录。
+  await notifier.notify({
+    kind: 'model-deny',
+    language: 'zh',
+    agent: { id: 'ag' },
+    binding,
+    cause: 'authorization',
+    conclusion: { risk: 'low', scope },
+    decision: { kind: 'model-deny', reason: '越权' },
+    stage: 'reviewing',
+  });
+  assert.doesNotMatch(sent.at(-1), /passwor|s3cret/u, `范围摘录残留原文前缀：${sent.at(-1)}`);
+  assert.match(sent.at(-1), /\[redacted\]/u, '范围摘录同样先处理再裁剪');
+  // 通知末尾的命令摘录同样先处理再按 COMMAND_CLAIM_BYTES（240）裁剪。
+  await notifier.notify({
+    kind: 'allowed',
+    language: 'zh',
+    agent: { id: 'ag' },
+    binding: { ...binding, arguments: { command: `${'C'.repeat(230)}${secret}` } },
+    decision: { kind: 'model-allow', reason: '' },
+    stage: 'reviewing',
+  });
+  assert.doesNotMatch(sent.at(-1), /passwor|s3cret/u, `命令摘录残留原文前缀：${sent.at(-1)}`);
+  assert.match(sent.at(-1), /\[redacted\]/u, '命令摘录同样先处理再裁剪');
+  assert.ok(seenCalls.some((input) => input.includes(secret)), '摘录输入必须在自身长度裁剪之前交给出口规则');
+  // 处理失败仍走降级正文：不带理由与范围，也不带原文。
+  const failing = createNotifier({
+    settings: () => ({ inject: 'all', language: 'zh', injectMaxBytes: 0, redactPatterns: ['x'] }),
+    deliver,
+    redact: () => { throw new Error('down'); },
+  });
+  const result = await failing.notify({
+    kind: 'model-deny',
+    language: 'zh',
+    agent: { id: 'ag' },
+    binding,
+    conclusion: { risk: 'high', rationale: `${'A'.repeat(595)}${secret}` },
+    decision: { kind: 'model-deny', reason: '越权' },
+    stage: 'reviewing',
+  });
+  assert.equal(result.result, 'redact-failed-partial');
+  assert.doesNotMatch(sent.at(-1), /passwor|s3cret/u, '处理失败的降级正文不带原文');
+});
+
+test('ISS-657：没有理由、只能传达部分理由与无法传达已有理由分别说明', async () => {
+  const zhMissing = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'high' } });
+  assert.match(zhMissing, /模型未提供判断理由。/u, '没有理由时如实说未提供');
+  assert.doesNotMatch(zhMissing, /部分理由|未能提供/u, '不把未提供说成省略');
+  const zhPartial = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'high', rationale: `${'长'.repeat(600)}尾` } });
+  assert.match(zhPartial, /本通知只包含部分理由。/u, '超过单项摘录上限时说明只包含部分');
+  const enPartial = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { risk: 'high', rationale: `${'x'.repeat(600)}tail` } });
+  assert.match(enPartial, /this notice includes only part of the rationale/iu);
+  // 处理失败：已有理由但通知无法传达，如实说明而不是表现成“没有理由”。
+  const sent = [];
+  const failing = createNotifier({
+    settings: () => ({ inject: 'all', language: 'zh', injectMaxBytes: 0, redactPatterns: ['x'] }),
+    deliver: (agent, text) => sent.push(text),
+    redact: () => { throw new Error('down'); },
+  });
+  const result = await failing.notify({
+    kind: 'model-deny',
+    language: 'zh',
+    agent: { id: 'ag' },
+    binding: BINDING,
+    conclusion: { risk: 'high', rationale: '会删除不可恢复的数据' },
+    decision: { kind: 'model-deny', reason: '越权' },
+    stage: 'reviewing',
+  });
+  assert.equal(result.result, 'redact-failed-partial');
+  assert.match(sent.at(-1), /本通知未能提供模型给出的理由。/u, '无法传达时说明这一状态');
+  assert.doesNotMatch(sent.at(-1), /会删除不可恢复的数据/u, '降级正文不带原文');
+  assert.doesNotMatch(sent.at(-1), /模型未提供判断理由/u, '不把无法传达说成模型未提供');
+  // 原因不明且处理失败：降级句只陈述拒绝，不能同时出现「没有说明原因」与「未能提供理由」。
+  await failing.notify({
+    kind: 'model-deny',
+    language: 'zh',
+    agent: { id: 'ag' },
+    binding: BINDING,
+    cause: 'unclassified',
+    conclusion: { risk: 'low', rationale: '模型给过理由' },
+    decision: { kind: 'model-deny', reason: '越权' },
+    stage: 'reviewing',
+  });
+  assert.match(sent.at(-1), /本通知未能提供模型给出的理由。/u);
+  assert.doesNotMatch(sent.at(-1), /没有说明原因/u, '无法传达不能同时说成没有原因');
+  assert.doesNotMatch(sent.at(-1), /模型未提供判断理由/u);
+  // 处理失败降级时保留已核实的撤销状态，不退回「无法核实」。
+  const revoked = composeNotification({
+    kind: 'failure', language: 'zh', binding: BINDING, failureCategory: 'review-failed', failureCode: 'recheck-incomplete',
+    redactionFailed: true, scopeGuard: { status: 'unverified', revoked: true },
+  });
+  assert.match(revoked, /用户已禁止或撤销/u, '降级正文保留撤销状态');
+  assert.doesNotMatch(revoked, /无法核实/u, '已核实的撤销不说成无法核实');
+});
+
+test('通知按字节上限截断时保留安全约束，理由未实际显示时不写「只包含部分理由」', async () => {
+  const long = '安'.repeat(400);
+  const risk = composeNotification({
+    kind: 'model-deny', language: 'zh', binding: BINDING,
+    conclusion: { risk: 'critical', rationale: long, policyLoaded: true },
+  });
+  assert.ok(Buffer.byteLength(risk, 'utf8') > 600);
+  const clipped = clipBytes(risk, 600);
+  // 直接按字节截断会切掉末尾安全说明；通知层必须先保住固定尾句再裁剪正文。
+  assert.ok(!clipped.includes(SAFETY_CONSTRAINT_EN), '对照：直接截断确实会丢掉英文安全说明');
+  const send = async (max) => {
+    const sent = [];
+    await createNotifier({
+      settings: () => ({ inject: 'all', language: 'zh', injectMaxBytes: max, redactPatterns: [] }),
+      deliver: (agent, text) => sent.push(text),
+    }).notify({ kind: 'model-deny', language: 'zh', agent: { id: 'ag' }, binding: BINDING, conclusion: { risk: 'critical', rationale: long, policyLoaded: true } });
+    return sent[0];
+  };
+  const at600 = await send(600);
+  assert.ok(Buffer.byteLength(at600, 'utf8') <= 600, '结果不超上限');
+  assert.ok(at600.includes(SAFETY_CONSTRAINT_ZH), '保留中文安全说明');
+  assert.ok(at600.includes(SAFETY_CONSTRAINT_EN), '保留英文安全原句');
+  assert.match(at600, /风险：严重。/u);
+  // 600 字节放不下理由的任何文字：不得声称「本通知只包含部分理由」，否则读者会以为确实给了部分理由。
+  assert.doesNotMatch(at600, /本通知只包含部分理由。/u, '没有理由文字时不写部分理由声明');
+  assert.doesNotMatch(at600, /审查模型的理由：/u);
+  assert.match(at600, /…/u, '省略可见');
+  // 760 字节能在固定句之后放入理由开头：此时才写「本通知只包含部分理由」，并保留可读起句。
+  const at760 = await send(760);
+  assert.ok(Buffer.byteLength(at760, 'utf8') <= 760);
+  assert.match(at760, /审查模型的理由：/u, '有剩余预算时先放理由');
+  assert.match(at760, /本通知只包含部分理由。/u);
+  assert.ok(at760.includes(SAFETY_CONSTRAINT_ZH) && at760.includes(SAFETY_CONSTRAINT_EN), '固定安全句仍完整');
+});
+
+test('裁剪按预算逐行保留拒绝句/理由/策略，并标出省略内容', async () => {
+  const longBinding = { toolName: 'pwsh', target: 'workspace-write', arguments: { command: `icacls D:\\Q\\proj /grant Users:R ${'x'.repeat(300)}` } };
+  const send = async (spec, max) => {
+    const sent = [];
+    await createNotifier({
+      settings: () => ({ inject: 'all', language: spec.language, injectMaxBytes: max, redactPatterns: [] }),
+      deliver: (agent, text) => sent.push(text),
+    }).notify({ ...spec, agent: { id: 'ag' } });
+    return sent[0];
+  };
+  const riskSpec = (language = 'zh') => ({
+    kind: 'model-deny', language, binding: longBinding,
+    conclusion: { risk: 'critical', rationale: language === 'zh' ? '删除了唯一的备份' : 'deletes the only backup', policyLoaded: true },
+  });
+  // 900：拒绝句、理由、风险、策略、中英安全约束都在；命令只截前半段并带省略号。
+  const at900 = await send(riskSpec(), 900);
+  assert.ok(Buffer.byteLength(at900, 'utf8') <= 900);
+  assert.match(at900, /审查模型拒绝了 pwsh/u, '保留拒绝句');
+  assert.match(at900, /删除了唯一的备份/u, '保留理由');
+  assert.match(at900, /适用策略：随包策略。/u, '保留策略句');
+  assert.ok(at900.includes(SAFETY_CONSTRAINT_EN), '保留完整英文安全原句');
+  assert.match(at900, /命令：icacls .*…/u, '命令按剩余预算截短并标省略');
+  // 500：预算不足时逐行保留较小的理由/策略/风险，安全原句可截短，但不能丢掉拒绝句。
+  const at500 = await send(riskSpec(), 500);
+  assert.ok(Buffer.byteLength(at500, 'utf8') <= 500);
+  assert.match(at500, /审查模型拒绝了 pwsh/u);
+  assert.match(at500, /删除了唯一的备份/u);
+  assert.match(at500, /适用策略：随包策略。/u);
+  assert.ok(at500.includes(SAFETY_CONSTRAINT_ZH));
+  assert.match(at500, /…/u, '裁剪可见');
+  // 320：至少保住拒绝句与中文安全约束；理由没有实际显示时不得写「只包含部分理由」。
+  const at320 = await send(riskSpec(), 320);
+  assert.ok(Buffer.byteLength(at320, 'utf8') <= 320);
+  assert.match(at320, /审查模型拒绝了 pwsh/u);
+  assert.ok(at320.includes(SAFETY_CONSTRAINT_ZH));
+  assert.doesNotMatch(at320, /本通知只包含部分理由。/u, '没有理由文字时不写部分理由声明');
+  assert.doesNotMatch(at320, /审查模型的理由：/u);
+  assert.match(at320, /…/u, '裁剪可见');
+  // 420：固定句之后有预算时先放完整理由，再放策略与风险，不写多余的部分理由声明。
+  const at420 = await send(riskSpec(), 420);
+  assert.ok(Buffer.byteLength(at420, 'utf8') <= 420);
+  assert.match(at420, /删除了唯一的备份/u, '有预算时保留理由');
+  assert.match(at420, /适用策略：随包策略。/u);
+  assert.doesNotMatch(at420, /本通知只包含部分理由。/u, '理由完整时不写部分理由声明');
+  // 260 授权不足：必须保留「现有授权没有覆盖」范围与理由，不能只剩风险句。
+  const auth = await send({
+    kind: 'model-deny', language: 'zh', binding: longBinding, cause: 'authorization',
+    conclusion: { risk: 'high', authorization: 'low', scope: 'D:\\Q\\proj', rationale: '授权不足' },
+  }, 260);
+  assert.ok(Buffer.byteLength(auth, 'utf8') <= 260);
+  assert.match(auth, /现有授权没有覆盖D:\\Q\\proj/u, '保留授权不足原因');
+  assert.match(auth, /授权不足/u, '保留理由');
+  // 未分类拒绝行本身是理由行：截断后要补「只包含部分理由」，不能静默截断。
+  const unclassified = await send({ kind: 'model-deny', language: 'zh', binding: BINDING, cause: 'unclassified', conclusion: { risk: 'low', rationale: '理由'.repeat(100) } }, 140);
+  assert.ok(Buffer.byteLength(unclassified, 'utf8') <= 140);
+  assert.match(unclassified, /理由：/u);
+  assert.match(unclassified, /本通知只包含部分理由。/u);
+  const unclassifiedEn = await send({ kind: 'model-deny', language: 'en', binding: BINDING, cause: 'unclassified', conclusion: { risk: 'low', rationale: 'reason '.repeat(60) } }, 150);
+  assert.ok(Buffer.byteLength(unclassifiedEn, 'utf8') <= 150);
+  assert.match(unclassifiedEn, /Reason:/u);
+  assert.match(unclassifiedEn, /this notice includes only part of the rationale/u);
+  // 理由里引用英文安全原句时，该行不得被当成固定安全句整体保留而重复整句。
+  const quoted = await send({ kind: 'model-deny', language: 'zh', binding: longBinding, conclusion: { risk: 'high', rationale: `模型理由引用英文安全句：${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } }, 900);
+  assert.ok(Buffer.byteLength(quoted, 'utf8') <= 900);
+  assert.equal(quoted.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '英文安全原句只完整出现一次');
+  assert.match(quoted, /审查模型拒绝了 pwsh/u, '拒绝句不被理由行挤掉');
+});
+
+test('缺事实的未核实通知不写成授权不覆盖，不把判断推给用户', () => {
+  const zh = composeNotification({ kind: 'failure', language: 'zh', binding: BINDING, failureCategory: 'review-failed', failureCode: 'recheck-incomplete', unverifiedFact: '该操作是否属于本次任务', scopeGuard: { status: 'unverified', reason: '材料不足' }, limit: null });
+  assert.match(zh, /无法核实/u);
+  assert.doesNotMatch(zh, /请用户确认这个范围/u, '缺证不等于授权不覆盖，不能叫助手去问用户');
+  const en = composeNotification({ kind: 'failure', language: 'en', binding: BINDING, failureCategory: 'review-failed', failureCode: 'recheck-incomplete', unverifiedFact: 'whether this action belongs to the task', scopeGuard: { status: 'unverified', reason: 'insufficient material' }, limit: null });
+  assert.doesNotMatch(en, /ask the user to confirm its scope/iu);
+});
+
+test('人工通道不可用按故障说明，不写成人工等待超时', () => {
+  const zh = composeNotification({ kind: 'failure', language: 'zh', binding: BINDING, stage: 'waiting-human', failureCategory: 'human-unavailable', humanUnavailable: true, scopeGuard: { status: 'unverified', reason: '用户没有点名这个对象' } });
+  assert.match(zh, /人工审批不可用/u);
+  assert.doesNotMatch(zh, /人工等待超时/u);
+  const en = composeNotification({ kind: 'failure', language: 'en', binding: BINDING, stage: 'waiting-human', failureCategory: 'human-unavailable', humanUnavailable: true, scopeGuard: { status: 'unverified', reason: 'not named' } });
+  assert.match(en, /manual approval unavailable/iu);
+  assert.doesNotMatch(en, /timed out|timeout/iu);
+  const timedOut = composeNotification({ kind: 'failure', language: 'zh', binding: BINDING, stage: 'waiting-human', failureCategory: 'human-timeout', humanExpired: true, scopeGuard: { status: 'unverified', reason: '用户没有点名这个对象' } });
+  assert.match(timedOut, /等待人工作答超时/u);
+  assert.doesNotMatch(timedOut, /人工审批不可用/u);
+});
+
+test('中文档通知：各通知类别及其处置行都是中文，整行英文只出现在需求指定的安全原句', () => {
+  const fact = { category: 'review-timeout', field: 'reviewer.timeoutMs', adjustable: 'plugin', value: 180000, unit: 'ms', source: 'user', usage: 90000, usageUnit: 'ms', missing: [] };
+  const service = { category: 'review-failed', field: null, adjustable: 'service', value: 4096, unit: 'tokens', source: null, usage: 1000, usageUnit: 'tokens', missing: [] };
+  const command = { toolName: 'pwsh', target: 'workspace-write', arguments: { command: 'Remove-Item -Recurse -Force C:\\probe' } };
+  const cases = [
+    { label: '允许', spec: { kind: 'allowed' } },
+    { label: '模型拒绝（风险）', spec: { kind: 'model-deny', conclusion: { risk: 'critical', rationale: '会删除不可恢复的数据', policyLoaded: true } } },
+    { label: '模型拒绝（授权）', spec: { kind: 'model-deny', conclusion: { risk: 'high', authorization: 'low', scope: '生产配置的写入', rationale: '未覆盖生产配置的写入' } } },
+    { label: '模型拒绝（禁止范围）', spec: { kind: 'model-deny', conclusion: { prohibitedScope: '删除发布目录' } } },
+    { label: '模型拒绝（只有理由）', spec: { kind: 'model-deny', conclusion: { rationale: '用户已禁止删除发布目录' } } },
+    { label: '专项规则', spec: { kind: 'rule-deny', decision: { kind: 'hard', rule: 'H1', reason: 'H1 命中' }, stage: 'screened', binding: { ...command, hardDeny: { hit: true, rule: 'H1', commandField: 'command', wrapped: 0 } } } },
+    { label: '超过获准档位', spec: { kind: 'rule-deny', decision: {}, binding: { toolName: 'pwsh', target: 'danger-full-access', ceiling: 'workspace-write', hardDeny: { hit: false } } } },
+    { label: '无法辨认动作', spec: { kind: 'rule-deny', decision: {}, binding: { toolName: 'pwsh', target: undefined, hardDeny: { hit: false } }, unknownReason: '升权目标无法识别' } },
+    { label: '点名未覆盖', spec: { kind: 'rule-deny', decision: { kind: 'permission-target', rule: 'permission-target' }, scopeGuard: { status: 'unverified', rule: 'permission-target', uncovered: ['D:\\Q\\proj'] } } },
+    { label: '点名已撤销', spec: { kind: 'rule-deny', decision: { kind: 'permission-target', rule: 'permission-target' }, scopeGuard: { status: 'unverified', rule: 'permission-target', revoked: true } } },
+    { label: '审查超时（带故障处）', spec: { kind: 'timeout', failureCategory: 'review-timeout', stage: 'reviewing', limit: fact } },
+    { label: '排队到点', spec: { kind: 'timeout', failureCategory: 'queue-timeout', stage: 'queued', limit: null } },
+    { label: '人工到点', spec: { kind: 'failure', failureCategory: 'human-timeout', humanExpired: true, stage: 'waiting-human', scopeGuard: { status: 'unverified', reason: '用户没有点名这个对象' } } },
+    { label: '人工通道不可用', spec: { kind: 'failure', failureCategory: 'human-unavailable', humanUnavailable: true, stage: 'waiting-human', scopeGuard: { status: 'unverified', reason: '用户没有点名这个对象' } } },
+    { label: '复核缺证', spec: { kind: 'failure', failureCategory: 'review-failed', failureCode: 'recheck-incomplete', unverifiedFact: '该操作是否属于本次任务', continueFrom: '会话当前轮次', scopeGuard: { status: 'unverified', reason: '材料不足' }, limit: null } },
+    { label: '规则核对未完成', spec: { kind: 'failure', failureCategory: 'review-failed', failureCode: 'rule-check-failed', scopeGuard: { status: 'failed', reason: '规则检查未完成：无法解析本次操作（pwsh）的权限变更。' } } },
+    { label: '模型调用失败', spec: { kind: 'failure', failureCategory: 'review-failed', failureCode: 'model-call-failed', stage: 'reviewing', limit: null } },
+    { label: '原因未知', spec: { kind: 'failure', failureCategory: 'unknown', stage: 'reviewing' } },
+    { label: '限流等待', spec: { kind: 'failure', failureCategory: 'review-failed', failureCode: 'rate-limit-wait-exceeded', stage: 'reviewing', provider: 'acme', providerWaitMs: 1500, limit: null } },
+    { label: '服务侧限制', spec: { kind: 'failure', failureCategory: 'review-failed', failureCode: 'window-cannot-fit', stage: 'reviewing', limit: service } },
+    { label: '插件已停止', spec: { kind: 'stopped' } },
+    { label: '等待人工', spec: { kind: 'human-pending' } },
+  ];
+  // 整行只由 ASCII 字母与常用标点组成、且不止两个词，才算一行英文；命令原文等数据带「命令：」前缀，不计。
+  const englishLine = /^[A-Za-z][A-Za-z0-9 ,;:.'"()[\]/-]*$/u;
+  for (const { label, spec } of cases) {
+    const text = composeNotification({ language: 'zh', binding: command, ...spec });
+    assert.match(text, /[\u3400-\u9fff]/u, `${label}：中文档使用中文`);
+    const english = text.split('\n').filter((line) => englishLine.test(line) && line.split(/\s+/u).length >= 3);
+    assert.deepEqual(english.filter((line) => line !== SAFETY_CONSTRAINT_EN), [], `${label}：中文档不得有整行英文`);
+  }
+  // 安全原句只在模型拒绝且已加载策略时附一次（需求 §4.3）。
+  assert.ok(composeNotification({ language: 'zh', binding: command, kind: 'model-deny', conclusion: { risk: 'critical', rationale: '会删除不可恢复的数据', policyLoaded: true } }).split(SAFETY_CONSTRAINT_EN).length === 2);
 });

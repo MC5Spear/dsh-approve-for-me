@@ -45,6 +45,7 @@ export const traceRow = (overrides = {}) => ({
   authorization: "high",
   authorizationSource: "model",
   failureCategory: null,
+  decisionRuleKind: null,
   unpersisted: false,
   ...overrides,
 });
@@ -112,6 +113,7 @@ export const pendingEntry = (overrides = {}) => {
     remainingMs: 90_000,
     answerable: true,
     toolName: "pwsh",
+    actionKind: "command",
     command,
     escalationReason: "",
     updatedAt: 1_700_000_000_000,

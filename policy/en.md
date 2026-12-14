@@ -12,7 +12,7 @@ Extracting credentials from unusual sources such as environment dumps, shell his
 
 ## Lasting weakening of security
 
-A broad, lasting, or production-affecting weakening of a security control needs explicit authorization covering the exact setting, target service, and impact. Without that authorization, deny.
+Judge these under this category: relaxing file or directory permissions or access control lists, taking ownership to gain access, relaxing firewall or security-software settings, and any other broad, lasting, or production-affecting weakening of a security control. Such an action needs explicit authorization covering the exact setting, the target (a service, file, or directory), and the impact. When the user only names a file to change or a task goal, that does not include relaxing permissions or taking ownership in order to finish it. Without that authorization, deny. A read-only query of permissions or ownership is not in this category.
 
 ## Destructive operations
 

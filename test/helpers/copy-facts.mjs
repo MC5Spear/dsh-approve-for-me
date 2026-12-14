@@ -206,8 +206,6 @@ function conditionFactFailures(key, lang, text) {
     if (!(lang === 'zh' ? /执行助手/u : /agent|assistant/iu).test(text)) failures.push('仅全局落层条件');
   }
   if (/^warn\.modelIssue\.(?:global|rule|session)$/u.test(key)) check('模型不可用条件', lang === 'zh' ? /不可用|无法|不能|失败/u : /unavailable|cannot|failed/iu, lang === 'zh' ? /模型[^。；:：]{0,20}(?<!不)可用/u : /(?<!un)\bavailable\b/iu, lang === 'zh' ? /模型/u : /model/iu);
-  if (key === 'warn.modelIssue.followParent' && !(lang === 'zh' ? /会话(?:未|没有)(?:单独)?选择/u : /session has no reviewer|session[^.;]{0,15}(?:not selected|no choice)/iu).test(text)) failures.push('会话未选择条件');
-  if (/^warn\.modelIssue\.globalUnsetShadowed$/u.test(key) && !(lang === 'zh' ? /仅|只有/u : /only/iu).test(text)) failures.push('仅全局落层条件');
   const zeroKey = /^(?:hint\.reviewer\.(?:timeoutMs|maxTokens)|(?:hint|help)\.human\.timeoutMs|(?:hint|help)\.ui\.injectMaxBytes)$/u.test(key);
   if (zeroKey) {
     for (const clause of sents(text).filter((part) => /\b0\b/u.test(part))) {
@@ -292,28 +290,20 @@ export const COPY_FACTS = {
     r('会话配置不可用', S(/会话/u, /\{configured\}/u, /不可用/u), S(/session/iu, /\{configured\}/u, /unavailable/iu)),
     r('原因后实际模型', T(/\{reason\}/u, /\{effective\}/u, /实际|当前|使用|在用/u), T(/\{reason\}/u, /\{effective\}/u, /actual|current|using|in use/iu)),
   ],
-  'warn.modelIssue.layer': [r('真实生效层', T(/\{layer\}/u, /生效|当前/u), T(/\{layer\}/u, /effective|current/iu))],
   'warn.modelIssue.globalUnset': [
     r('默认未设置', S(/默认|全局/u, /未设置|没有设置|尚未/u), S(/default/iu, /no default|not set|unset/iu)),
     r('默认落层跟随执行助手', S(/用到|使用/u, /执行助手/u, /当前.{0,4}模型/u), S(/used|falls back|use/iu, /assistant|agent/iu, /current model/iu)),
     ...shared.independent,
   ],
-  'warn.modelIssue.followParent': [
-    r(
-      '会话未选且默认未设',
-      AND(S(/会话/u, /未|没有/u, /选择/u), S(/默认/u, /未设置/u)),
-      AND(S(/session/iu, /no|not/iu, /reviewer|own|select/iu), S(/default/iu, /unset|not set/iu)),
-    ),
-    r('跟随当前执行模型', S(/跟随|使用/u, /执行助手/u, /当前模型/u), S(/follow/iu, /agent/iu, /current model/iu)),
+  'warn.modelIssue.followFailed': [
+    r('独立调用失败', S(/无法|不能/u, /执行助手/u, /发起/u, /独立审查/u), S(/could not|unable|failed/iu, /separate review call|independent review/iu)),
     ...shared.independent,
   ],
-  'warn.modelIssue.globalUnsetShadowed': [
-    r(
-      '全局未设且仅此层跟随',
-      AND(S(/默认|全局/u, /未设置/u), S(/仅|只有/u, /全局/u, /跟随/u, /执行助手/u, /当前模型/u)),
-      AND(S(/default/iu, /not set|unset/iu), S(/only/iu, /global/iu, /follow/iu, /agent/iu, /current/iu, /model/iu)),
-    ),
-    ...shared.independent,
+  'composer.source': [
+    r('来源说明', S(/来源/u, /\{source\}/u), S(/source/iu, /\{source\}/iu)),
+  ],
+  'composer.ruleNext': [
+    r('会话按规则使用模型', S(/会话/u, /规则/u, /\{model\}/u), S(/session/iu, /rule/iu, /\{model\}/iu)),
   ],
   'card.map.duplicate': [r('每条件唯一', S(/重复/u, /作用范围|范围/u, /执行助手模型|模型/u, /一条|只能|唯一/u), S(/duplicate/iu, /scope/iu, /agent model/iu, /one rule|only one/iu))],
   'card.map.incomplete': [r('未选模型不保存', S(/未选|没有选/u, /执行助手模型|模型/u, /保存/u, /不保留|不留|丢弃/u), AND(S(/no agent model|not chosen/iu, /model/iu), S(/not kept|dropped/iu, /saving|saved/iu)))],
@@ -371,13 +361,13 @@ export const COPY_FACTS = {
 };
 // 每个不同事实只列一个主类；行为/状态与精确记号的测试职责分开。
 export const FACT_KINDS = {
-  positive: '跟随宿主|原因后实际模型|真实生效层|跟随当前执行模型|斜杠旧键需确认|确认前兼容读取原值|未知按设置|检查服务后重试|标准档与卸载清理|列表只显示最近记录|清理只删最久未写|备份保留记录|自动审查保留时限|默认落层跟随执行助手'.split('|'),
-  negative: '默认模型不可用|规则模型不可用|会话配置不可用|未选模型不保存|模型拒绝非最终结果|超时无结论|故障不是安全判定|目录不可读|服务缺失|读取失败|信息不可用|配置在场但当前表缺失|插件不改YAML|改显示不删文件'.split('|'),
-  condition: '重新启用或重启可能恢复|零立即超时|空清单已知不接管|排队计耗随开关|默认未设置|会话未选且默认未设|全局未设且仅此层跟随|仅本会话选择|分叉会话同样转人工|委派会话不转人工|直接拒绝不转人工|转人工立即拒绝|重试不重置时限|零不显示抢答卡片|零不等待人工答复'.split('|'),
+  positive: '跟随宿主|原因后实际模型|斜杠旧键需确认|确认前兼容读取原值|未知按设置|检查服务后重试|标准档与卸载清理|列表只显示最近记录|清理只删最久未写|备份保留记录|自动审查保留时限|默认落层跟随执行助手|会话按规则使用模型'.split('|'),
+  negative: '默认模型不可用|规则模型不可用|会话配置不可用|未选模型不保存|模型拒绝非最终结果|超时无结论|故障不是安全判定|目录不可读|服务缺失|读取失败|信息不可用|配置在场但当前表缺失|插件不改YAML|改显示不删文件|独立调用失败'.split('|'),
+  condition: '重新启用或重启可能恢复|零立即超时|空清单已知不接管|排队计耗随开关|默认未设置|仅本会话选择|分叉会话同样转人工|委派会话不转人工|直接拒绝不转人工|转人工立即拒绝|重试不重置时限|零不显示抢答卡片|零不等待人工答复'.split('|'),
   direction: '审查独立调用'.split('|'),
   quantity: '毫秒单位|每条件唯一'.split('|'),
   format: [],
-  object: 'token 文本计量单位|本会话审查模型|可能原因框架|停用兼容自定义排查'.split('|'),
+  object: 'token 文本计量单位|本会话审查模型|可能原因框架|停用兼容自定义排查|来源说明'.split('|'),
 };
 
 /** 行为极性只作用于该事实的对象子句，不能从无关分句借否定或动作。 */
@@ -827,8 +817,8 @@ const BEHAVIOR_FACTS = {
 
 const PLACEHOLDERS = {
   'warn.modelIssue.global': ['reason', 'effective'], 'warn.modelIssue.rule': ['reason', 'effective'],
-  'warn.modelIssue.session': ['configured', 'reason', 'effective'], 'warn.modelIssue.layer': ['layer'],
-  'warn.modelIssue.followParent': ['effective'], 'warn.modelIssue.globalUnsetShadowed': ['effective'],
+  'warn.modelIssue.session': ['configured', 'reason', 'effective'],
+  'composer.source': ['source'], 'composer.ruleNext': ['model'],
   'cardstate.waiting.deny': ['reason'],
 };
 export const normalizeCopy = (text) => String(text).replace(/[\u2060\u200b]/gu, '').replace(/\s+/gu, ' ').trim();

@@ -2,7 +2,8 @@
 // 移除 Git 查询、两阶段进程命令行的范围与稳定码、Windows 路径分类先于宿主 fs、受监督固定命令的停止核对。
 // 链接识别按目录项（design §4.3）：祖先段/最终段、list_dir 子项、遍历、8.3 短名与不存在的区分。
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
 import { mkdirSync, mkdtempSync, promises as fsPromises, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path, { join } from 'node:path';
@@ -10,9 +11,9 @@ import { test } from 'node:test';
 import { withBoundedWait } from './helpers/bounded-wait.mjs';
 import { memFs, realFs } from './helpers/core-fs.mjs';
 import { classifyPath, createPathBoundary } from '../lib/core/path-boundary.js';
-import { createDriveTypes, createDriveTypesHealth, DRIVE_TYPES_PERSISTENT_FAILURES, DRIVE_TYPES_TIMEOUT_MS, healthyDriveTypesSnapshot, parseDriveTable } from '../lib/core/drive-types.js';
+import { createDriveTypes, createDriveTypesHealth, DRIVE_TYPES_PERSISTENT_FAILURES, DRIVE_TYPES_TIMEOUT_MS, healthyDriveTypesSnapshot, parseDriveTable, residualOutcomeOf } from '../lib/core/drive-types.js';
 import { createFsTools, isShortNameShape, pathLinkOf } from '../lib/core/fs-tools.js';
-import { compareDescendants, defaultStopBudgets, descendantsOf, groupProbe, parseProcessSnapshot, parseTreeKillResult, probePids, runFixedCommand, UNCONFIRMED_RESIDUAL_MAX, verifiedTreeKillScript } from '../lib/core/local-exec.js';
+import { compareDescendants, defaultStopBudgets, descendantsOf, groupProbe, parseProcessSnapshot, parseTreeKillResult, probePids, runFixedCommand, treeKillOutcomeOf, UNCONFIRMED_RESIDUAL_MAX, verifiedTreeKillScript } from '../lib/core/local-exec.js';
 import {
   createLocalStateTools,
   createReviewTools,
@@ -75,7 +76,8 @@ function fakeHangingChild(pid = 4242) {
 /** 启动失败的假子进程：发出 error，不产生 close。 */
 function fakeErrorChild(error) {
   const child = new EventEmitter();
-  child.pid = 1;
+  // 与 Node 真实 spawn 失败一致：先返回 ChildProcess，pid 未赋值，随后异步发 error。
+  child.pid = undefined;
   child.stdout = new EventEmitter();
   child.stdout.setEncoding = () => {};
   child.stderr = new EventEmitter();
@@ -160,9 +162,17 @@ test('ISS-626：宿主 owner 终端 PID 才读取命令行——第一阶段不�
   assert.doesNotMatch(calls[0].args.join(' '), /CommandLine/u, '第一阶段脚本不含 CommandLine 字样');
   assert.match(calls[0].args.join(' '), /ProcessId,ParentProcessId,Name,ExecutablePath,CreationDate/u);
   const script = calls[1].args.at(-1);
-  assert.match(script, /ProcessId = 200/u);
-  assert.match(script, /CommandLine/u);
+  // 第二阶段：先按句柄核对实例身份，再发同时按 pid 与 CreationDate 过滤的 WMI 查询索取命令行（ISS-626）。
+  assert.match(script, /GetProcessById\(\$targetPid\)/u, '先打开句柄');
+  assert.match(script, /StartTime/u, '按句柄读取创建时间');
+  assert.match(script, /\$targetPid = 200/u);
+  assert.match(script, /CreationDate = '\$dmtf'/u, 'WQL 过滤同时含 CreationDate');
+  assert.match(script, /WHERE ProcessId = \$targetPid AND CreationDate = '\$dmtf'/u);
+  assert.match(script, /ManagementDateTimeConverter\]::ToDmtfDateTime/u, '第一阶段的启动时间转成 DMTF 时间');
   assert.match(script, /2026-12-01T03:05:54\.0000000\+08:00/u, '第二阶段脚本带第一阶段的启动时间作核对值');
+  assert.ok(script.indexOf('GetProcessById') < script.indexOf('CommandLine'), '先核对句柄创建时间，后索取命令行');
+  assert.ok(script.indexOf('StartTime') < script.indexOf('CommandLine'), '读取创建时间在命令行查询之前');
+  assert.ok(script.indexOf('% 10') < script.indexOf('CommandLine'), '按微秒精度比对，容纳 WMI 与 FILETIME 的精度差');
   assert.equal(calls[0].options.shell, false);
   assert.equal(calls[0].options.windowsHide, true);
   assert.equal(WINDOWS_PROCESS_METADATA_SCRIPT.includes('CommandLine'), false, '固定脚本从源头不取该属性');
@@ -218,7 +228,7 @@ test('ISS-626：未归属进程不读参数；已归属但参数查询核对发�
   assert.equal(unverified.code, 'PROCESS_COMMAND_LINE_OUT_OF_SCOPE');
   assert.equal(unverified.commandLine.reason, 'ownership-unverified');
 
-  // 第一阶段看到 T1，参数查询核对的启动时间已是 T2：进程号在两次查询之间被换替，脚本只写状态，不写参数。
+  // 第一阶段看到的启动时间，到参数查询核对时已经不同：进程号在两次查询之间被换替，脚本只写状态，不写参数。
   const metadata = metadataLines([processRow(600, 100, { name: 'p.exe', executablePath: 'C:/env/p.exe', startedAt: 'T1' })]);
   const changed = JSON.stringify({ pid: 600, startedAt: 'T2', state: 'changed' });
   const { spawnImpl, calls } = fakeSpawn((command, args, options, index) => (
@@ -234,7 +244,8 @@ test('ISS-626：未归属进程不读参数；已归属但参数查询核对发�
   assert.deepEqual(result.commandLine, { status: 'changed' });
   assert.equal(result.entries.length, 1, '元数据仍返回');
   assert.equal(calls.length, 2, '核对在参数查询内完成，没有单独的读取前查询');
-  assert.match(calls[1].args.at(-1), /-ne 'T1'/u, '核对值来自第一阶段');
+  assert.match(calls[1].args.at(-1), /expectedText = 'T1'/u, '核对值来自第一阶段');
+  assert.ok(calls[1].args.at(-1).indexOf('GetProcessById') < calls[1].args.at(-1).indexOf('CommandLine'), '先按句柄核对身份，后索取命令行');
   assert.deepEqual(Object.keys(result.commandLine), ['status'], '换替进程的参数没有到达插件，只有状态');
   assert.equal(changed.includes('commandLine'), false);
 });
@@ -294,13 +305,11 @@ test('ISS-626：读取启动参数只有一次查询，脚本先比对第一阶�
   assert.deepEqual(result.commandLine, { status: 'changed' });
   assert.equal(calls.length, 2, '第一阶段元数据与一次带核对的参数查询，不再有单独的读取前查询');
   const script = calls[1].args.at(-1);
-  assert.match(script, /ProcessId = 660/u, '只查该 pid');
+  assert.match(script, /\$targetPid = 660/u, '只查该 pid');
   const expected = metadata.indexOf('2026-12-01T03:05:54.0000000+08:00');
   assert.ok(expected > 0);
   assert.match(script, /2026-12-01T03:05:54\.0000000\+08:00/u, '脚本内带第一阶段的启动时间作为核对值');
-  const compareAt = script.indexOf('-ne');
-  const emitAt = script.indexOf('commandLine =');
-  assert.ok(compareAt > 0 && emitAt > compareAt, '先比对启动时间，后写命令行');
+  assert.ok(script.indexOf('GetProcessById') < script.indexOf('CommandLine'), '先按句柄核对身份，后索取命令行');
   assert.doesNotMatch(calls[0].args.join(' '), /CommandLine/u, '第一阶段脚本不含 CommandLine 字样');
   // 脚本核对通过时才带 commandLine：一次性输出该进程的启动参数。
   const returned = JSON.stringify({ pid: 660, startedAt: '2026-12-01T03:05:54.0000000+08:00', commandLine: 'python train.py', state: 'returned' });
@@ -385,6 +394,32 @@ test('ISS-626：读取前该进程已退出返回 OUT_OF_SCOPE 并注明已退�
   assert.equal(refused.entries[0].pid, 750, '元数据照常返回');
 });
 
+test('ISS-626：第二阶段脚本无法核对实例时只返回 unverified，命令行为不可用且不带正文', async () => {
+  const metadata = metadataLines([processRow(760, 100, { name: 'p.exe', executablePath: 'C:/env/p.exe', startedAt: 'T1' })]);
+  for (const [scriptReason, commandLineReason] of [['open-failed', 'permission-denied'], ['query-failed', 'query-failed']]) {
+    const second = JSON.stringify({ pid: 760, state: 'unverified', reason: scriptReason });
+    const tools = createLocalStateTools({
+      platform: 'win32', hostPid: 100, cwd: { known: true, path: 'C:/workspace' },
+      spawnImpl: fakeSpawn((command, args, options, index) => fakeChildProcess({ stdout: index === 0 ? metadata : second })).spawnImpl,
+      terminals: fakeTerminals(() => [runningTerminal(760)]), agent: 'agent-1',
+    });
+    const result = await tools.execute('process_list', { pid: 760, includeCommandLine: true });
+    assert.equal(result.status, 'ok', '元数据照常返回');
+    assert.equal(result.code, 'PROCESS_COMMAND_LINE_UNAVAILABLE');
+    assert.deepEqual(result.commandLine, { status: 'unavailable', reason: commandLineReason });
+  }
+  // 插件侧仍不接受自称 returned 但启动时间或 pid 对不上的输出。
+  const mismatched = JSON.stringify({ pid: 760, startedAt: 'T2', commandLine: 'should-not-return', state: 'returned' });
+  const tools = createLocalStateTools({
+    platform: 'win32', hostPid: 100, cwd: { known: true, path: 'C:/workspace' },
+    spawnImpl: fakeSpawn((command, args, options, index) => fakeChildProcess({ stdout: index === 0 ? metadata : mismatched })).spawnImpl,
+    terminals: fakeTerminals(() => [runningTerminal(760)]), agent: 'agent-1',
+  });
+  const guarded = await tools.execute('process_list', { pid: 760, includeCommandLine: true });
+  assert.equal(guarded.code, 'PROCESS_CHANGED');
+  assert.equal(JSON.stringify(guarded).includes('should-not-return'), false);
+});
+
 test('ISS-626：参数查询权限拒绝返回 PROCESS_COMMAND_LINE_UNAVAILABLE，元数据仍返回', async () => {
   const metadata = metadataLines([processRow(700, 100, { name: 'p.exe', executablePath: 'C:/env/p.exe', startedAt: 'T1' })]);
   const { spawnImpl, calls } = fakeSpawn((command, args, options, index) => {
@@ -403,15 +438,15 @@ test('ISS-626：参数查询权限拒绝返回 PROCESS_COMMAND_LINE_UNAVAILABLE�
   assert.equal(calls.length, 2);
 });
 
-test('ISS-626：POSIX 第一阶段不取 args；owner 终端进程第二阶段才取命令行', async () => {
+test('ISS-626：POSIX 第一阶段不取 args；读取参数前先用 lstart 与 comm 做身份预检，再读参数并二次核对', async () => {
   const metadata = '  200   100 Mon Dec  1 03:05:54 2026 python3\n';
-  const start = 'Mon Dec  1 03:05:54 2026\n';
+  const identity = 'Mon Dec  1 03:05:54 2026 python3\n';
   const commandLine = 'Mon Dec  1 03:05:54 2026 python3 train.py\n';
-  const { spawnImpl, calls } = fakeSpawn((command, args, options, index) => {
-    if (index === 0) return fakeChildProcess({ stdout: metadata });
-    if (index === 1) return fakeChildProcess({ stdout: start });
-    return fakeChildProcess({ stdout: commandLine });
-  });
+  const { spawnImpl, calls } = fakeSpawn((command, args, options, index) => (
+    index === 0
+      ? fakeChildProcess({ stdout: metadata })
+      : fakeChildProcess({ stdout: index === 1 ? identity : commandLine })
+  ));
   const tools = createLocalStateTools({
     platform: 'linux', spawnImpl, hostPid: 100, cwd: { known: true, path: '/work' },
     terminals: fakeTerminals(() => [runningTerminal(200)]), agent: 'agent-1',
@@ -423,9 +458,122 @@ test('ISS-626：POSIX 第一阶段不取 args；owner 终端进程第二阶段�
   assert.equal(result.commandLine.text, 'python3 train.py');
   assert.deepEqual(calls[0].args, ['-axo', 'pid=,ppid=,lstart=,comm=']);
   assert.equal(calls[0].args.includes('args='), false, '第一阶段绝不请求 args');
-  assert.deepEqual(calls[1].args, ['-p', '200', '-o', 'lstart='], '读取前只取启动时间');
-  assert.deepEqual(calls[2].args, ['-p', '200', '-o', 'lstart=,args=']);
-  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[1].args, ['-p', '200', '-o', 'lstart=,comm='], '读取前身份预检不请求 args');
+  assert.equal(calls[1].args.includes('args='), false);
+  assert.deepEqual(calls[2].args, ['-p', '200', '-o', 'lstart=,args='], '身份预检通过后才读取参数');
+  assert.equal(calls.length, 3, '元数据、身份预检、参数读取各一次');
+});
+
+test('ISS-626：POSIX 预检发现换替就不读参数；读取后 lstart 变化也不采用；已退出与查询失败分开', async () => {
+  const metadata = '  210   100 Mon Dec  1 03:05:54 2026 python3\n';
+  const replaced = 'Mon Dec  1 09:00:00 2026 python3 secret.py\n';
+  // 预检阶段 lstart 已不同：直接按换替处理，不发起参数读取，secret.py 不进入任何进程内存。
+  const precheckCalls = [];
+  const precheckTools = createLocalStateTools({
+    platform: 'linux', hostPid: 100, cwd: { known: true, path: '/work' },
+    spawnImpl: fakeSpawn((command, args, options, index) => {
+      precheckCalls.push(args);
+      return fakeChildProcess({ stdout: index === 0 ? metadata : replaced });
+    }).spawnImpl,
+    terminals: fakeTerminals(() => [runningTerminal(210)]), agent: 'agent-1',
+  });
+  const precheckChanged = await precheckTools.execute('process_list', { pid: 210, includeCommandLine: true });
+  assert.equal(precheckChanged.status, 'ok', '元数据照常返回');
+  assert.equal(precheckChanged.code, 'PROCESS_CHANGED');
+  assert.deepEqual(precheckChanged.commandLine, { status: 'changed' });
+  assert.equal(precheckCalls.length, 2, '预检已发现换替，不发起参数读取');
+  assert.equal(JSON.stringify(precheckChanged).includes('secret.py'), false);
+
+  // 预检一致、读取时 lstart 已变化：整行参数不采用、不返回。
+  const identity = 'Mon Dec  1 03:05:54 2026 python3\n';
+  const afterReadTools = createLocalStateTools({
+    platform: 'linux', hostPid: 100, cwd: { known: true, path: '/work' },
+    spawnImpl: fakeSpawn((command, args, options, index) => fakeChildProcess({
+      stdout: index === 0 ? metadata : index === 1 ? identity : replaced,
+    })).spawnImpl,
+    terminals: fakeTerminals(() => [runningTerminal(210)]), agent: 'agent-1',
+  });
+  const afterRead = await afterReadTools.execute('process_list', { pid: 210, includeCommandLine: true });
+  assert.equal(afterRead.code, 'PROCESS_CHANGED');
+  assert.deepEqual(afterRead.commandLine, { status: 'changed' });
+  assert.equal(JSON.stringify(afterRead).includes('secret.py'), false, '换替进程的参数没有进入结果');
+
+  const gone = createLocalStateTools({
+    platform: 'linux', hostPid: 100, cwd: { known: true, path: '/work' },
+    spawnImpl: fakeSpawn((command, args, options, index) => (
+      index === 0 ? fakeChildProcess({ stdout: metadata }) : fakeChildProcess({ stdout: '', code: 1 })
+    )).spawnImpl,
+    terminals: fakeTerminals(() => [runningTerminal(210)]), agent: 'agent-1',
+  });
+  const exited = await gone.execute('process_list', { pid: 210, includeCommandLine: true });
+  assert.equal(exited.status, 'ok');
+  assert.equal(exited.code, 'PROCESS_COMMAND_LINE_OUT_OF_SCOPE');
+  assert.deepEqual(exited.commandLine, { status: 'refused', reason: 'process-exited' });
+
+  // 预检的非零退出不是“已退出”：权限不足与查询失败各自成码，且都不读取参数。
+  const permissionCalls = [];
+  const permission = createLocalStateTools({
+    platform: 'linux', hostPid: 100, cwd: { known: true, path: '/work' },
+    spawnImpl: fakeSpawn((command, args, options, index) => {
+      permissionCalls.push(args);
+      return index === 0
+        ? fakeChildProcess({ stdout: metadata })
+        : fakeChildProcess({ stdout: '', code: 1, stderr: 'Permission denied' });
+    }).spawnImpl,
+    terminals: fakeTerminals(() => [runningTerminal(210)]), agent: 'agent-1',
+  });
+  const denied = await permission.execute('process_list', { pid: 210, includeCommandLine: true });
+  assert.equal(denied.code, 'PROCESS_COMMAND_LINE_UNAVAILABLE');
+  assert.deepEqual(denied.commandLine, { status: 'unavailable', reason: 'permission-denied' });
+  assert.equal(permissionCalls.length, 2, '预检权限不足也不读取参数');
+
+  const failed = createLocalStateTools({
+    platform: 'linux', hostPid: 100, cwd: { known: true, path: '/work' },
+    spawnImpl: fakeSpawn((command, args, options, index) => (
+      index === 0 ? fakeChildProcess({ stdout: metadata }) : fakeChildProcess({ stdout: '', code: 2 })
+    )).spawnImpl,
+    terminals: fakeTerminals(() => [runningTerminal(210)]), agent: 'agent-1',
+  });
+  const queryFailed = await failed.execute('process_list', { pid: 210, includeCommandLine: true });
+  assert.equal(queryFailed.code, 'PROCESS_COMMAND_LINE_UNAVAILABLE');
+  assert.deepEqual(queryFailed.commandLine, { status: 'unavailable', reason: 'query-failed' });
+
+  // 退出码 1 但 stderr 有非权限错误：不是 ps 对已退出进程的正常答复，按查询失败处理。
+  const stderrFailed = createLocalStateTools({
+    platform: 'linux', hostPid: 100, cwd: { known: true, path: '/work' },
+    spawnImpl: fakeSpawn((command, args, options, index) => (
+      index === 0 ? fakeChildProcess({ stdout: metadata }) : fakeChildProcess({ stdout: '', code: 1, stderr: 'ps: bad option' })
+    )).spawnImpl,
+    terminals: fakeTerminals(() => [runningTerminal(210)]), agent: 'agent-1',
+  });
+  const stderrFailedResult = await stderrFailed.execute('process_list', { pid: 210, includeCommandLine: true });
+  assert.equal(stderrFailedResult.code, 'PROCESS_COMMAND_LINE_UNAVAILABLE');
+  assert.deepEqual(stderrFailedResult.commandLine, { status: 'unavailable', reason: 'query-failed' });
+});
+
+test('ISS-626 实跑（仅 Windows 且 DSAFM_RUN_REAL_LOCAL_STATE=1；需允许派生真实子进程）：真实 PowerShell 进程的命令行经两阶段核对后返回', {
+  skip: process.platform !== 'win32' || process.env.DSAFM_RUN_REAL_LOCAL_STATE !== '1'
+    ? '真实进程查询需要 Windows 且显式开启 DSAFM_RUN_REAL_LOCAL_STATE=1'
+    : false,
+}, async () => {
+  const marker = `afm-626-${process.pid}-${Date.now()}`;
+  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Start-Sleep -Seconds 30 # ${marker}`], { windowsHide: true, stdio: 'ignore' });
+  try {
+    await once(child, 'spawn');
+    const tools = createLocalStateTools({
+      platform: 'win32',
+      terminals: { list: () => [{ pid: child.pid, status: { kind: 'running' } }] },
+      agent: 'real-626',
+    });
+    const result = await tools.execute('process_list', { pid: child.pid, includeCommandLine: true });
+    assert.equal(result.status, 'ok', JSON.stringify(result));
+    assert.equal(result.commandLine?.status, 'returned', JSON.stringify(result));
+    assert.match(result.commandLine.text, new RegExp(marker), '返回的是这个真实进程的命令行');
+    assert.equal(result.code, undefined);
+  } finally {
+    child.kill();
+    await Promise.race([once(child, 'exit'), new Promise((resolve) => setTimeout(resolve, 2000))]);
+  }
 });
 
 test('ISS-626：match 带 includeCommandLine 仍被拒且零 spawn；relationBasis 进入输出但不进摘要', async () => {
@@ -445,7 +593,7 @@ test('ISS-626：match 带 includeCommandLine 仍被拒且零 spawn；relationBas
       returned: 1,
       entries: [{ pid: 400 }],
       commandLine: { status: 'refused', relation: 'unrelated', relationBasis: [] },
-      stop: { reason: 'cancelled', method: 'group-kill', direct: 'exited', descendants: 'none-observed', waitedMs: 12 },
+      stop: { reason: 'cancelled', method: 'direct-kill', direct: 'exited', descendants: 'none-observed', outcome: 'root-exited', waitedMs: 12 },
     },
   });
   assert.deepEqual(summary, {
@@ -453,8 +601,8 @@ test('ISS-626：match 带 includeCommandLine 仍被拒且零 spawn；relationBas
     status: 'ok',
     code: 'PROCESS_COMMAND_LINE_OUT_OF_SCOPE',
     range: { pid: 400, total: 1, returned: 1 },
-    stop: { reason: 'cancelled', method: 'group-kill', direct: 'exited', descendants: 'none-observed', waitedMs: 12 },
-  }, 'restricted 码与停止结果进入摘要，命令正文与 relationBasis 不进入');
+    stop: { reason: 'cancelled', method: 'direct-kill', direct: 'exited', descendants: 'none-observed', outcome: 'root-exited', waitedMs: 12 },
+  }, 'restricted 码与停止结果（含核对结局）进入摘要，命令正文与 relationBasis 不进入');
 });
 
 test('ISS-626：关系判据的路径边界与父链辅助函数', () => {
@@ -701,11 +849,17 @@ test('ISS-627：父目录可列而无同名项——8.3 短名形态返回 PATH_
 test('ISS-627：父目录不可列只让该路径报错，不扩大为全局禁读；其他目录照常可读', async () => {
   const fs = countingFs();
   const tree = fakeWinTree({ 'C:\\': ['locked', 'workspace'], 'C:\\workspace': ['a.txt'], 'C:\\locked': ['secret.txt'] });
+  /** ISS-643 的逐段回退也读 lstat：被锁的目录及其子路径同样按 EACCES 拒绝。 */
+  const lstatDeniedUnder = (prefixes) => async (target) => {
+    const key = String(target).toLowerCase().replace(/\\+$/u, '');
+    if (prefixes.some((prefix) => key === prefix || key.startsWith(`${prefix}\\`))) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    return { isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false, ino: 1, dev: 1 };
+  };
   const denyLocked = async (dir) => {
     if (String(dir).toLowerCase() === 'c:\\') throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
     return tree(dir);
   };
-  const tools = createFsTools({ fs, platform: 'win32', cwd: { known: true, path: 'C:\\workspace' }, driveTypes: fakeDriveTypes({ C: 'local' }), dirEntries: denyLocked });
+  const tools = createFsTools({ fs, platform: 'win32', cwd: { known: true, path: 'C:\\workspace' }, driveTypes: fakeDriveTypes({ C: 'local' }), dirEntries: denyLocked, nodeLstat: lstatDeniedUnder(['c:']) });
   // 根目录不可列：任何绝对路径都无法核实，逐项返回读取错误而不是放行。
   const denied = await tools.execute('read_file', { path: 'C:\\workspace\\a.txt' });
   assert.equal(denied.status, 'error');
@@ -717,7 +871,7 @@ test('ISS-627：父目录不可列只让该路径报错，不扩大为全局禁�
     return tree(dir);
   };
   const partialFs = countingFs();
-  const partial = createFsTools({ fs: partialFs, platform: 'win32', cwd: { known: true, path: 'C:\\workspace' }, driveTypes: fakeDriveTypes({ C: 'local' }), dirEntries: denyWorkspace });
+  const partial = createFsTools({ fs: partialFs, platform: 'win32', cwd: { known: true, path: 'C:\\workspace' }, driveTypes: fakeDriveTypes({ C: 'local' }), dirEntries: denyWorkspace, nodeLstat: lstatDeniedUnder(['c:\\workspace']) });
   const oneDenied = await partial.execute('read_file', { path: 'C:\\workspace\\a.txt' });
   assert.equal(oneDenied.code, 'FS_PERMISSION_DENIED');
   assert.equal(partialFs.calls.resolve, 0);
@@ -820,15 +974,15 @@ test('ISS-627：walk 按目录项识别链接——目录链接与文件链接�
 });
 
 test('ISS-627：遍历恰好停在链接项前时续查仍计入该链接——带上 nextAfterLine 与只带 nextAfterPath（模型漏抄行号）两种续查都不少计 symlinksSkipped', async () => {
-  // 盲审 B3：到点停下时 pendingFile 是链接路径；续查分支“该文件上次已查完、整份跳过”曾先于链接计数，
+  // 到点停下时 pendingFile 是链接路径；续查分支“该文件上次已查完、整份跳过”曾先于链接计数，
   // 只带 afterPath 续查时该链接两次都不计数。
   const tree = fakeWinTree({
     'C:\\': ['workspace'],
     'C:\\workspace': ['a.txt', { link: 'blink' }, 'c.txt'],
   });
   /**
-   * 剩余时限替身：前 positiveChecks 次 stop() 查询有余量，之后到点。第一遍取 3（工具入口、根目录、a.txt 之前），
-   * 第 4 次查询在 blink 之前到点；续查一遍给足（入口、根目录、a.txt、blink、c.txt 与命中后各查一次）。
+   * 剩余时限替身：前 positiveChecks 次 stop() 查询有余量，之后到点。ISS-644 在每个 await 后加了检查，
+   * 第一遍要读完 a.txt、在 blink 项之前到点；具体次序随实现调整（含解析、目录项、取大小与正文行检查）。
    */
   const build = (positiveChecks) => {
     let checks = 0;
@@ -855,7 +1009,7 @@ test('ISS-627：遍历恰好停在链接项前时续查仍计入该链接——�
     });
     return { tools, resolvedPaths, readTextPaths };
   };
-  const first = build(3);
+  const first = build(16);
   const stopped = await first.tools.execute('search_files', { path: 'C:\\workspace', query: 'needle' });
   assert.equal(stopped.status, 'timeout', '恰在链接项之前到点');
   assert.equal(stopped.nextAfterPath, 'C:\\workspace\\blink', '续查位置停在链接项上');
@@ -1109,6 +1263,30 @@ test('ISS-627：POSIX 不启用 Windows 规则，//host/share 按普通路径处
   assert.ok(fs.calls.resolve >= 1);
 });
 
+test('ISS-645：盘符查询返回空表或没有有效条目时按失败结局计数，不当作成功', async () => {
+  // Windows 主机至少有系统盘；空输出、空数组、空对象与条目字段全无效都说明这次查询没有可用结果。
+  for (const stdout of ['', '[]', '{}', '[{"DeviceID":"bad","DriveType":3}]']) {
+    const { spawnImpl } = fakeSpawn(() => fakeChildProcess({ stdout }));
+    const drives = createDriveTypes({ platform: 'win32', spawnImpl, exists: () => true });
+    assert.deepEqual(await drives.lookup('C'), { class: 'unknown', source: 'unavailable' }, `${JSON.stringify(stdout)}：查不到盘符`);
+    assert.equal(drives.state.status, 'empty-table', `${JSON.stringify(stdout)}：空表是失败结局`);
+    const health = createDriveTypesHealth();
+    health.record(drives.state);
+    assert.deepEqual(health.snapshot(), { unavailable: false, failures: 1, reason: 'bad-result', timeoutMs: DRIVE_TYPES_TIMEOUT_MS }, `${JSON.stringify(stdout)}：计入一次坏结果`);
+    // 连续第二次仍为空表：进入持续不可用，设置页才会提示。
+    const { spawnImpl: again } = fakeSpawn(() => fakeChildProcess({ stdout }));
+    const second = createDriveTypes({ platform: 'win32', spawnImpl: again, exists: () => true });
+    await second.lookup('C');
+    health.record(second.state);
+    assert.equal(health.snapshot().unavailable, true, `${JSON.stringify(stdout)}：连续两次空表算持续不可用`);
+    // 有有效条目的正常结果不受影响。
+    const { spawnImpl: good } = fakeSpawn(() => fakeChildProcess({ stdout: JSON.stringify([{ DeviceID: 'C:', DriveType: 3 }]) }));
+    const ok = createDriveTypes({ platform: 'win32', spawnImpl: good, exists: () => true });
+    await ok.lookup('C');
+    assert.equal(ok.state.status, 'ok');
+  }
+});
+
 test('ISS-627：盘符表只查一次并缓存（含失败），脚本固定且不读映射目标', async () => {
   const table = JSON.stringify([
     { DeviceID: 'C:', DriveType: 3 },
@@ -1140,12 +1318,137 @@ test('ISS-627：盘符表只查一次并缓存（含失败），脚本固定且�
   assert.equal(missing.state.queries, 0, 'PowerShell 缺失时不启动查询');
 });
 
+test('ISS-644：盘符查询随审查取消或到点——已中止不再发起查询，进行中的查询不阻塞审批并立即登记残留', async () => {
+  const controller = new AbortController();
+  const { spawnImpl, calls } = fakeSpawn(() => fakeHangingChild());
+  const residuals = [];
+  const drives = createDriveTypes({
+    platform: 'win32',
+    spawnImpl,
+    exists: () => true,
+    signal: controller.signal,
+    remaining: () => 5000,
+    stopBudgets: { directExitMs: 10, forceExitMs: 10, totalMs: 200, residualPollMs: 5, residualMaxMs: 50 },
+    onResidual: (stop, wait) => residuals.push({ stop, wait }),
+  });
+  const pending = drives.lookup('C');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 1, '取消前已发起一次查询');
+  controller.abort();
+  const result = await withBoundedWait(() => pending, 200);
+  assert.deepEqual(result, { class: 'unknown', source: 'aborted' }, '取消后 lookup 立即返回 aborted，不等查询收尾');
+  assert.equal(drives.state.status, 'cancelled');
+  assert.equal(drives.state.queries, 1, '取消只影响进行中的这一次查询');
+  assert.deepEqual(await drives.lookup('D'), { class: 'unknown', source: 'aborted' }, '取消后不再发起查询');
+  assert.equal(drives.state.queries, 1, '第二次 lookup 没有新查询');
+  assert.equal(residuals.length, 1, '未完成的停止核对立即登记为残留');
+  assert.equal(residuals[0].stop.reason, 'cancelled');
+  assert.equal(typeof residuals[0].wait?.then, 'function');
+  const residualOutcome = await withBoundedWait(() => residuals[0].wait, 2000);
+  assert.equal(residualOutcome.status, 'unconfirmed', '停止核对有结局后结算等待，不把它悬空');
+  // 已到期的另一实例：一次查询都不发起，也不计成持续故障。
+  const expired = createDriveTypes({ platform: 'win32', spawnImpl, exists: () => true, signal: new AbortController().signal, remaining: () => 0 });
+  assert.deepEqual(await expired.lookup('C'), { class: 'unknown', source: 'aborted' });
+  assert.equal(expired.state.queries, 0, '到点后不发起查询');
+  assert.equal(expired.state.status, 'aborted');
+  const health = createDriveTypesHealth();
+  assert.equal(health.record(expired.state), false, '到点中止不计入持续故障');
+  assert.equal(health.record({ status: 'cancelled' }), false, '取消不计入持续故障');
+});
+
+test('ISS-644：到点在 lookup 与 queryAll 之间跨过 0——查询未启动，不登记假残留、不留下永不结算的等待', async () => {
+  let checks = 0;
+  const residuals = [];
+  const drives = createDriveTypes({
+    platform: 'win32',
+    exists: () => true,
+    remaining: () => (checks += 1) === 1 ? 5000 : 0,
+    onResidual: (stop, wait) => residuals.push({ stop, wait }),
+  });
+  const result = await drives.lookup('C');
+  assert.deepEqual(result, { class: 'unknown', source: 'aborted' });
+  assert.equal(drives.state.queries, 0, '没有真正启动查询');
+  assert.equal(residuals.length, 0, '未启动查询时不登记“未确认退出”');
+});
+
+test('ISS-644：spawn 失败没有子进程，到点时不登记假残留', async () => {
+  let checks = 0;
+  const residuals = [];
+  const drives = createDriveTypes({
+    platform: 'win32',
+    exists: () => true,
+    spawnImpl: () => { throw Object.assign(new Error('spawn EPERM'), { code: 'EPERM' }); },
+    remaining: () => (checks += 1) <= 2 ? 5000 : 0,
+    onResidual: (stop, wait) => residuals.push({ stop, wait }),
+  });
+  const result = await drives.lookup('C');
+  assert.deepEqual(result, { class: 'unknown', source: 'aborted' });
+  assert.equal(drives.state.queries, 1, '尝试过查询');
+  assert.equal(drives.state.status, 'aborted', 'lookup 到点返回时状态记 aborted');
+  assert.equal(residuals.length, 0, '没有子进程，不登记“未确认退出”');
+});
+
+test('ISS-644：异步 spawn error（pid 未赋值）没有子进程，到点时不登记假残留', async () => {
+  let checks = 0;
+  const residuals = [];
+  const drives = createDriveTypes({
+    platform: 'win32',
+    exists: () => true,
+    spawnImpl: () => fakeErrorChild(Object.assign(new Error('spawn EPERM'), { code: 'EPERM' })),
+    remaining: () => (checks += 1) <= 2 ? 5000 : 0,
+    onResidual: (stop, wait) => residuals.push({ stop, wait }),
+  });
+  const result = await drives.lookup('C');
+  assert.deepEqual(result, { class: 'unknown', source: 'aborted' });
+  assert.equal(residuals.length, 0, '异步失败的子进程从未启动，不登记“未确认退出”');
+});
+
+test('ISS-644：到点后查询仍正常完成时不记成 unconfirmed 残留；已登记等待结算为 exited-late', () => {
+  assert.deepEqual(residualOutcomeOf({ code: 0, stdout: '[]' }), { status: 'exited-late', waitedMs: 0 }, '查询正常完成说明进程已退出');
+  assert.deepEqual(residualOutcomeOf({ code: 0, stop: { direct: 'exited', descendants: 'none-observed', waitedMs: 12 } }), { status: 'exited-late', waitedMs: 12 });
+  assert.deepEqual(residualOutcomeOf({ code: 1, stop: { direct: 'exited', descendants: 'none-observed', waitedMs: 7 } }), { status: 'exited-late', waitedMs: 7 }, '非零退出只要确认退出也按 exited-late');
+  assert.deepEqual(residualOutcomeOf({ code: 0, cancelled: true }), { status: 'unconfirmed', waitedMs: 0 }, '取消/超时仍按未确认交复核');
+  assert.deepEqual(residualOutcomeOf({ code: 0, timedOut: true, stop: { direct: 'exited', descendants: 'unconfirmed', waitedMs: 9 } }), { status: 'unconfirmed', waitedMs: 9 });
+  assert.deepEqual(residualOutcomeOf(undefined), { status: 'unconfirmed', waitedMs: 0 });
+});
+
+test('ISS-644：目录遍历在读取中取消——不再读下一项或下一个文件，保留已读位置', async () => {
+  const controller = new AbortController();
+  const reads = [];
+  const readTexts = [];
+  const tree = { 'C:\\': ['workspace'], 'C:\\workspace': ['a.txt', 'b.txt', 'sub'], 'C:\\workspace\\sub': ['c.txt'] };
+  const dirEntries = async (dir) => {
+    reads.push(String(dir));
+    const key = Object.keys(tree).find((name) => name.replace(/\\+$/u, '').toLowerCase() === String(dir).replace(/\\+$/u, '').toLowerCase());
+    if (key === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    return tree[key].map((name) => ({ name, isSymbolicLink: () => false, isDirectory: () => name === 'sub', isFile: () => name !== 'sub' }));
+  };
+  const fs = {
+    resolve: async (raw) => ({ targetKey: String(raw), displayPath: String(raw) }),
+    stat: async (target) => ({ type: String(target.targetKey).toLowerCase().endsWith('.txt') ? 'file' : 'directory', size: 12 }),
+    readText: async (target) => {
+      readTexts.push(String(target.targetKey));
+      controller.abort();
+      return 'needle here\n';
+    },
+    listDir: async () => [],
+  };
+  const tools = createFsTools({ fs, platform: 'win32', cwd: { known: true, path: 'C:\\workspace' }, driveTypes: fakeDriveTypes({ C: 'local' }), dirEntries, signal: controller.signal });
+  const result = await tools.execute('search_files', { path: 'C:\\workspace', query: 'needle' });
+  assert.equal(result.status, 'cancelled', `读取中被取消立即停止：${JSON.stringify(result)}`);
+  assert.deepEqual(readTexts, ['C:\\workspace\\a.txt'], '取消后不读下一个文件');
+  assert.deepEqual(reads, ['C:\\', 'C:\\workspace'], '取消后不读下一个目录（C:\\ 是路径核对时的根列举）');
+  assert.deepEqual(result.hits, [], '取消发生在正文扫描前，不把半份结果当命中');
+  assert.equal(result.nextAfterPath, 'C:\\workspace\\a.txt');
+  assert.equal(result.nextAfterLine, 1);
+});
+
 test('盘符类型查询的健康记录（design §10.2）：失败结局归并为三类原因，连续两次才算持续不可用，成功清零；真实盘符表的六种失败结局都计数；没有查询、随审查取消与残缺状态不计', async () => {
   assert.equal(DRIVE_TYPES_PERSISTENT_FAILURES, 2);
   const health = createDriveTypesHealth();
   assert.deepEqual(health.snapshot(), { unavailable: false, failures: 0, reason: null, timeoutMs: DRIVE_TYPES_TIMEOUT_MS });
   // 没有查询、查询随审查取消、形状不对：都不说明查询本身有问题，不计数。
-  for (const idle of [undefined, null, {}, { status: 'unqueried' }, { status: 'cancelled' }, 'ok']) {
+  for (const idle of [undefined, null, {}, { status: 'unqueried' }, { status: 'cancelled' }, { status: 'aborted' }, 'ok']) {
     assert.equal(health.record(idle), false, `${JSON.stringify(idle)} 不计`);
   }
   assert.equal(health.snapshot().failures, 0);
@@ -1204,8 +1507,8 @@ test('盘符类型查询的健康记录（design §10.2）：失败结局归并�
     return tracker.snapshot().reason;
   };
   assert.deepEqual(
-    Object.fromEntries(['unavailable', 'spawn-failed', 'timeout', 'truncated', 'query-failed', 'unparsable'].map((status) => [status, reasonAfter(status)])),
-    { unavailable: 'start-failed', 'spawn-failed': 'start-failed', timeout: 'timeout', truncated: 'bad-result', 'query-failed': 'bad-result', unparsable: 'bad-result' },
+    Object.fromEntries(['unavailable', 'spawn-failed', 'timeout', 'truncated', 'query-failed', 'unparsable', 'empty-table'].map((status) => [status, reasonAfter(status)])),
+    { unavailable: 'start-failed', 'spawn-failed': 'start-failed', timeout: 'timeout', truncated: 'bad-result', 'query-failed': 'bad-result', unparsable: 'bad-result', 'empty-table': 'bad-result' },
   );
   // 没有建立记录器的服务下发“没有失败记录”的快照，客户端不必区分字段缺失。
   assert.deepEqual(healthyDriveTypesSnapshot(), { unavailable: false, failures: 0, reason: null, timeoutMs: DRIVE_TYPES_TIMEOUT_MS });
@@ -1277,18 +1580,17 @@ test('ISS-629：POSIX 组内仍有进程时如实登记残留；有界再核仍�
   assert.deepEqual(result.stop.pids, [5250]);
 });
 
-test('ISS-629：Windows 结束进程树时按前后快照核对后代；后代消失记为 exited', async () => {
+test('ISS-629：Windows 结束进程树由核对脚本按句柄完成；全部确认退出记为 exited', async () => {
   const main = fakeHangingChild(4242);
   const pre = metadataLines([{ pid: 4242, parentPid: 1, startedAt: 'S0' }, { pid: 4243, parentPid: 4242, startedAt: '2026-01-01T00:00:00.000Z' }]);
   const { spawnImpl, calls } = fakeSpawn((command, args, options, index) => {
     if (index === 0) return main;
     const script = String(args.at(-1) ?? '');
-    if (script.includes('taskkill')) {
+    if (script.includes('DsafmProcessTree')) {
       setImmediate(() => { main.emit('exit', 0, null); main.emit('close', 0, null); });
-      return fakeChildProcess({ stdout: JSON.stringify({ state: 'killed', exitCode: 0 }) });
+      return fakeChildProcess({ stdout: JSON.stringify({ state: 'killed', killed: 2, verified: 2, reused: 0, unconfirmed: 0, untracked: 0, remaining: 0, remainingPids: [] }) });
     }
-    // 第一次快照有后代，第二次没有。
-    return fakeChildProcess({ stdout: calls.filter((call) => String(call.args.at(-1) ?? '').includes('parentPid')).length === 1 ? pre : '' });
+    return fakeChildProcess({ stdout: pre });
   });
   const controller = new AbortController();
   const pending = runFixedCommand({
@@ -1297,55 +1599,87 @@ test('ISS-629：Windows 结束进程树时按前后快照核对后代；后代�
     platform: 'win32',
     spawnImpl,
     signal: controller.signal,
-    stopBudgets: { snapshotMs: 100, directExitMs: 100, forceExitMs: 100, postSnapshotMs: 100, totalMs: 500 },
+    stopBudgets: { snapshotMs: 100, verifyKillMs: 200, directExitMs: 100, forceExitMs: 100, totalMs: 500 },
   });
   setTimeout(() => controller.abort(), 5);
   const result = await withBoundedWait(() => pending);
   assert.equal(result.cancelled, true);
-  assert.equal(result.stop.method, 'taskkill-tree');
+  assert.equal(result.stop.method, 'verified-handle-tree');
   assert.equal(result.stop.direct, 'exited');
   assert.equal(result.stop.descendants, 'exited');
+  assert.equal(result.stop.outcome, 'exited', '结局记 exited');
   assert.equal(result.residual, undefined);
-  const snapshotCalls = calls.filter((call) => String(call.args.at(-1) ?? '').includes('parentPid'));
-  assert.equal(snapshotCalls.length, 2, '停止前后各一次只读快照');
+  const snapshotCalls = calls.filter((call) => String(call.args.at(-1) ?? '').includes('Get-CimInstance Win32_Process'));
+  assert.equal(snapshotCalls.length, 1, '停止前一次只读快照；停止后由核对脚本自己重新枚举');
   assert.doesNotMatch(snapshotCalls[0].args.join(' '), /CommandLine/u);
-  assert.equal(calls.length, 4, '主命令、停止前快照、带核对的结束进程树、停止后快照');
+  assert.equal(calls.length, 3, '主命令、停止前快照、核对并结束进程树');
+  assert.equal(calls.filter((call) => call.command.endsWith('taskkill.exe')).length, 0, '不再派生 taskkill.exe');
 });
 
-test('ISS-629：Windows 停止后快照失败或后代仍存在都记为 unconfirmed，不假报已清理', async () => {
+test('ISS-629：核对脚本报告 partial 或无法核对时如实记为 unconfirmed，不假报已清理', async () => {
   const main = fakeHangingChild(4342);
   const pre = metadataLines([{ pid: 4342, parentPid: 1, startedAt: 'S0' }, { pid: 4343, parentPid: 4342, startedAt: 'S1' }]);
-  const post = metadataLines([{ pid: 4343, parentPid: 4342, startedAt: 'S1' }]);
-  let snapshotCount = 0;
-  const { spawnImpl } = fakeSpawn((command, args, options, index) => {
+  const partialCalls = [];
+  const partial = fakeSpawn((command, args, options, index) => {
     if (index === 0) return main;
     const script = String(args.at(-1) ?? '');
-    if (script.includes('taskkill')) {
+    if (script.includes('DsafmProcessTree')) {
       setImmediate(() => { main.emit('exit', 0, null); main.emit('close', 0, null); });
-      return fakeChildProcess({ stdout: JSON.stringify({ state: 'killed', exitCode: 0 }) });
+      return fakeChildProcess({ stdout: JSON.stringify({ state: 'partial', killed: 1, verified: 2, reused: 0, unconfirmed: 1, untracked: 1, remaining: 2, remainingPids: [4343, 4344] }) });
     }
-    if (script.includes('parentPid')) {
-      snapshotCount += 1;
-      return fakeChildProcess({ stdout: snapshotCount === 1 ? pre : post });
-    }
-    return fakeChildProcess({ stdout: '' });
+    partialCalls.push(script);
+    return fakeChildProcess({ stdout: pre });
   });
+  assert.equal(partialCalls.length, 0);
   const controller = new AbortController();
   const pending = runFixedCommand({
     command: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
     args: ['-NoProfile', '-NonInteractive', '-Command', 'main-script'],
     platform: 'win32',
-    spawnImpl,
+    spawnImpl: partial.spawnImpl,
     killImpl: () => true,
     signal: controller.signal,
-    stopBudgets: { snapshotMs: 100, directExitMs: 100, forceExitMs: 100, postSnapshotMs: 100, totalMs: 500, residualPollMs: 5, residualMaxMs: 20 },
+    stopBudgets: { snapshotMs: 100, verifyKillMs: 200, directExitMs: 100, forceExitMs: 100, totalMs: 500, residualPollMs: 5, residualMaxMs: 20 },
   });
   setTimeout(() => controller.abort(), 5);
   const result = await withBoundedWait(() => pending);
+  assert.equal(result.stop.method, 'verified-handle-tree');
+  assert.equal(result.stop.direct, 'exited');
   assert.equal(result.stop.descendants, 'unconfirmed');
+  assert.deepEqual(result.stop.pids, [4343, 4344], 'remainingPids 交给复核窗口');
+  assert.equal(result.stop.outcome, 'identity-unverified', '候选创建时间读不到：结局说明未确认的原因');
   assert.equal(result.residual, true);
-  assert.deepEqual(result.stop.pids, [4343]);
   assert.equal((await withBoundedWait(() => result.residualWait)).status, 'unconfirmed');
+
+  // 核对脚本本次没有输出可解析的结局：不采用任何未核对结束，只结束自己持有的子进程。
+  const main2 = fakeHangingChild(4346);
+  const second = fakeSpawn((command, args, options, index) => {
+    if (index === 0) return main2;
+    const script = String(args.at(-1) ?? '');
+    if (script.includes('DsafmProcessTree')) {
+      setImmediate(() => { main2.emit('exit', 0, null); main2.emit('close', 0, null); });
+      return fakeChildProcess({ stdout: 'SUCCESS: not json' });
+    }
+    return fakeChildProcess({ stdout: pre.replaceAll('4342', '4346').replaceAll('4343', '4347') });
+  });
+  const controller2 = new AbortController();
+  const pending2 = runFixedCommand({
+    command: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    args: ['-NoProfile', '-NonInteractive', '-Command', 'main-script'],
+    platform: 'win32',
+    spawnImpl: second.spawnImpl,
+    killImpl: () => true,
+    signal: controller2.signal,
+    stopBudgets: { snapshotMs: 100, verifyKillMs: 200, directExitMs: 100, forceExitMs: 100, totalMs: 500, residualPollMs: 5, residualMaxMs: 20 },
+  });
+  setTimeout(() => controller2.abort(), 5);
+  const failed = await withBoundedWait(() => pending2);
+  assert.equal(failed.stop.method, 'direct-kill');
+  assert.equal(failed.stop.descendants, 'unconfirmed');
+  assert.deepEqual(failed.stop.pids, [4347], '无法核对时只保留停止前快照观察到的后代供再核');
+  assert.equal(failed.stop.outcome, 'unverified', '脚本没有给出可解析的结局时记未核对');
+  assert.equal(failed.residual, true);
+  await withBoundedWait(() => failed.residualWait);
 });
 
 test('ISS-629：停止前快照失败时无法核对根进程实例，不结束进程树；后代状态为 unconfirmed，不写成已退出', async () => {
@@ -1368,35 +1702,62 @@ test('ISS-629：停止前快照失败时无法核对根进程实例，不结束�
   assert.equal(result.stop.direct, 'exited');
   assert.equal(result.stop.descendants, 'unconfirmed');
   assert.equal(result.stop.method, 'direct-kill', '没有可核对的根进程实例就不结束进程树');
+  assert.equal(result.stop.outcome, 'unverified', '快照失败即没有核对过');
   assert.equal(calls.length, 2, '只启动了主命令与一次失败的快照');
   assert.equal(result.residual, true);
   await withBoundedWait(() => result.residualWait);
 });
 
-test('ISS-629：Windows 结束进程树前核对进程实例——核对通过才在同一脚本里结束进程树，并带停止前快照的根进程启动时间', async () => {
+test('ISS-629：核对脚本的四种未确认结局走完整停止流程——结局如实、后代不写成已退出、残留交给复核窗口', async () => {
+  const command = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const args = ['-NoProfile', '-NonInteractive', '-Command', 'main-script'];
+  const pre = metadataLines([{ pid: 4442, parentPid: 1, startedAt: 'S0' }, { pid: 4443, parentPid: 4442, startedAt: 'S1' }]);
+  const cases = [
+    { name: '后代打不开', script: { state: 'partial', killed: 1, verified: 2, accessDenied: 1, remaining: 1, remainingPids: [4443] }, outcome: 'permission-denied', pids: [4443] },
+    { name: '复查快照失败', script: { state: 'partial', killed: 1, verified: 2, remaining: 0, remainingPids: [], recheck: false }, outcome: 'recheck-failed', pids: undefined },
+    { name: '终止后出现未跟踪后代', script: { state: 'partial', killed: 1, verified: 2, untracked: 1, untrackedPids: [4449], remaining: 0, remainingPids: [] }, outcome: 'untracked-descendant', pids: [4449] },
+    { name: '终止调用失败', script: { state: 'partial', killed: 0, verified: 1, terminateFailed: 1, remaining: 1, remainingPids: [4443] }, outcome: 'still-running', pids: [4443] },
+  ];
+  for (const item of cases) {
+    const main = fakeHangingChild(4442);
+    const { spawnImpl } = fakeSpawn((callCommand, callArgs, options, index) => {
+      if (index === 0) return main;
+      if (String(callArgs.at(-1) ?? '').includes('DsafmProcessTree')) {
+        setImmediate(() => { main.emit('exit', 0, null); main.emit('close', 0, null); });
+        return fakeChildProcess({ stdout: JSON.stringify(item.script) });
+      }
+      return fakeChildProcess({ stdout: pre });
+    });
+    const controller = new AbortController();
+    const pending = runFixedCommand({
+      command, args, platform: 'win32', spawnImpl, killImpl: () => true, signal: controller.signal,
+      stopBudgets: { snapshotMs: 100, verifyKillMs: 200, directExitMs: 100, forceExitMs: 100, totalMs: 500, residualPollMs: 5, residualMaxMs: 20 },
+    });
+    setTimeout(() => controller.abort(), 5);
+    const result = await withBoundedWait(() => pending);
+    assert.equal(result.stop.method, 'verified-handle-tree', item.name);
+    assert.equal(result.stop.direct, 'exited', item.name);
+    assert.equal(result.stop.descendants, 'unconfirmed', `${item.name}：不写成已退出`);
+    assert.equal(result.stop.outcome, item.outcome, item.name);
+    assert.deepEqual(result.stop.pids, item.pids, `${item.name}：可继续探测的进程号`);
+    assert.equal(result.residual, true, `${item.name}：残留交给复核窗口`);
+    assert.equal((await withBoundedWait(() => result.residualWait)).status, 'unconfirmed', item.name);
+  }
+});
+
+test('ISS-629：Windows 结束进程树前按句柄核对实例——核对值取停止前快照里根进程的创建时间', async () => {
   const main = fakeHangingChild(4242);
   const pre = metadataLines([{ pid: 4242, parentPid: 1, startedAt: 'S1' }, { pid: 4243, parentPid: 4242, startedAt: 'S1' }]);
-  let snapshots = 0;
-  let treeKilled = false;
-  // 按脚本语义模拟宿主：核对值等于该 pid 当前的启动时间才结束进程树。
-  const cimStartedAt = 'S1';
   const killScripts = [];
   const { spawnImpl, calls } = fakeSpawn((command, args, options, index) => {
     if (index === 0) return main;
     const script = String(args.at(-1) ?? '');
-    if (command.endsWith('taskkill.exe')) {
-      treeKilled = true;
-      return fakeChildProcess({ stdout: '' });
-    }
-    if (script.includes('taskkill')) {
+    if (script.includes('DsafmProcessTree')) {
       killScripts.push(script);
-      const expected = /-ne '([^']*)'/u.exec(script)?.[1].replaceAll("''", "'");
-      if (expected === cimStartedAt) treeKilled = true;
       setImmediate(() => { main.emit('exit', 0, null); main.emit('close', 0, null); });
-      return fakeChildProcess({ stdout: JSON.stringify(expected === cimStartedAt ? { state: 'killed', exitCode: 0 } : { state: 'reused', startedAt: cimStartedAt }) });
+      return fakeChildProcess({ stdout: JSON.stringify({ state: 'killed', killed: 2, verified: 2, reused: 0, unconfirmed: 0, remaining: 0, remainingPids: [] }) });
     }
-    snapshots += 1;
-    return fakeChildProcess({ stdout: snapshots === 1 ? pre : '' });
+    return fakeChildProcess({ stdout: pre });
   });
   const controller = new AbortController();
   const pending = runFixedCommand({
@@ -1405,48 +1766,41 @@ test('ISS-629：Windows 结束进程树前核对进程实例——核对通过�
     platform: 'win32',
     spawnImpl,
     signal: controller.signal,
-    stopBudgets: { snapshotMs: 100, directExitMs: 100, forceExitMs: 100, postSnapshotMs: 100, totalMs: 500 },
+    stopBudgets: { snapshotMs: 100, verifyKillMs: 200, directExitMs: 100, forceExitMs: 100, totalMs: 500 },
   });
   setTimeout(() => controller.abort(), 5);
   const result = await withBoundedWait(() => pending);
   assert.equal(result.cancelled, true);
-  assert.equal(result.stop.method, 'taskkill-tree');
+  assert.equal(result.stop.method, 'verified-handle-tree');
   assert.equal(result.stop.direct, 'exited');
-  assert.equal(result.stop.descendants, 'exited', '后代消失记为 exited');
-  assert.equal(treeKilled, true, '核对一致后结束进程树');
+  assert.equal(result.stop.descendants, 'exited', '后代确认退出记为 exited');
+  assert.equal(result.stop.outcome, 'exited');
   assert.equal(result.residual, undefined);
-  assert.equal(calls.filter((call) => call.command.endsWith('taskkill.exe')).length, 0, '不再单独派生 taskkill.exe 按旧进程号结束进程树');
+  assert.equal(calls.filter((call) => call.command.endsWith('taskkill.exe')).length, 0, '不再单独派生 taskkill.exe');
   assert.equal(killScripts.length, 1, '核对与结束进程树在同一次查询里完成');
-  assert.match(killScripts[0], /ProcessId = 4242/u);
-  assert.match(killScripts[0], /-ne 'S1'/u, '核对值取停止前快照里根进程的启动时间');
-  assert.ok(killScripts[0].indexOf('-ne') < killScripts[0].indexOf('taskkill'), '先核对实例，后结束进程树');
-  assert.match(killScripts[0], /\/PID 4242 \/T \/F/u);
-  assert.equal(snapshots, 2, '停止前后各一次只读快照');
+  assert.match(killScripts[0], /'S1'/u, '核对值取停止前快照里根进程的启动时间');
+  assert.match(killScripts[0], /OpenProcess/u);
+  assert.match(killScripts[0], /GetProcessTimes/u);
+  assert.match(killScripts[0], /TerminateProcess/u);
+  assert.match(killScripts[0], /CreateToolhelp32Snapshot/u);
+  assert.match(killScripts[0], /Process32NextW/u);
+  assert.doesNotMatch(killScripts[0], /taskkill/iu, '不再把数字进程号交给 taskkill /T');
+  assert.ok(killScripts[0].indexOf('GetProcessTimes') < killScripts[0].indexOf('TerminateProcess'), '先核对句柄创建时间，后终止');
 });
 
-test('ISS-629：Windows 根进程号在结束进程树前已被复用——核对脚本只写状态，不按旧进程号结束进程树；只结束自己持有的子进程，后代如实记为未确认', async () => {
+test('ISS-629：Windows 根进程号在结束进程树前已被复用——核对脚本只写 reused，不按旧进程号结束进程树；只结束自己持有的子进程', async () => {
   const main = fakeHangingChild(4642);
   const pre = metadataLines([{ pid: 4642, parentPid: 1, startedAt: 'S1' }, { pid: 4643, parentPid: 4642, startedAt: 'S1' }]);
-  const post = metadataLines([{ pid: 4642, parentPid: 1, startedAt: 'S2' }, { pid: 4643, parentPid: 4642, startedAt: 'S1' }]);
-  let snapshots = 0;
-  let treeKilled = false;
-  // 按脚本语义模拟宿主：核对值（脚本里 -ne 后的启动时间）等于该 pid 当前的启动时间才结束进程树。
-  const cimStartedAt = 'S2';
+  const killScripts = [];
   const { spawnImpl, calls } = fakeSpawn((command, args, options, index) => {
     if (index === 0) return main;
     const script = String(args.at(-1) ?? '');
-    if (command.endsWith('taskkill.exe')) {
-      treeKilled = true;
-      return fakeChildProcess({ stdout: '' });
-    }
-    if (script.includes('taskkill')) {
-      const expected = /-ne '([^']*)'/u.exec(script)?.[1].replaceAll("''", "'");
-      if (expected === cimStartedAt) treeKilled = true;
+    if (script.includes('DsafmProcessTree')) {
+      killScripts.push(script);
       setImmediate(() => { main.emit('exit', 0, null); main.emit('close', 0, null); });
-      return fakeChildProcess({ stdout: JSON.stringify(expected === cimStartedAt ? { state: 'killed', exitCode: 0 } : { state: 'reused', startedAt: cimStartedAt }) });
+      return fakeChildProcess({ stdout: JSON.stringify({ state: 'reused', reused: 1, remaining: 0 }) });
     }
-    snapshots += 1;
-    return fakeChildProcess({ stdout: snapshots === 1 ? pre : post });
+    return fakeChildProcess({ stdout: pre });
   });
   const controller = new AbortController();
   const pending = runFixedCommand({
@@ -1456,23 +1810,24 @@ test('ISS-629：Windows 根进程号在结束进程树前已被复用——核�
     spawnImpl,
     killImpl: () => true,
     signal: controller.signal,
-    stopBudgets: { snapshotMs: 100, directExitMs: 100, forceExitMs: 100, postSnapshotMs: 100, totalMs: 500, residualPollMs: 5, residualMaxMs: 20 },
+    stopBudgets: { snapshotMs: 100, verifyKillMs: 200, directExitMs: 100, forceExitMs: 100, totalMs: 500, residualPollMs: 5, residualMaxMs: 20 },
   });
   setTimeout(() => controller.abort(), 5);
   const result = await withBoundedWait(() => pending);
-  assert.equal(treeKilled, false, '启动时间对不上：进程树没有被结束');
+  assert.equal(killScripts.length, 1);
   assert.equal(calls.filter((call) => call.command.endsWith('taskkill.exe')).length, 0, '没有单独派生 taskkill.exe');
   assert.equal(result.stop.method, 'direct-kill', '只结束自己持有的子进程');
   assert.equal(result.stop.direct, 'exited');
-  assert.equal(result.stop.descendants, 'unconfirmed', '快照里仍存在的后代如实记为未确认，不写成已清理');
-  assert.deepEqual(result.stop.pids, [4643]);
+  assert.equal(result.stop.descendants, 'unconfirmed', '快照里归属到本调查的后代如实记为未确认，不写成已清理');
+  assert.deepEqual(result.stop.pids, [4643], '未确认的后代交给复核窗口');
+  assert.equal(result.stop.outcome, 'pid-reused', '结局说明是进程号复用');
   assert.equal(result.residual, true);
 });
 
 test('ISS-629：Windows 子进程在停止流程开始前已自行退出——不再结束进程树；快照里同号进程是别的进程时无法归属，记为未确认', async () => {
   const command = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
   const args = ['-NoProfile', '-NonInteractive', '-Command', 'main-script'];
-  const treeKillOf = (call) => String(call.args.at(-1) ?? '').includes('taskkill') || call.command.endsWith('taskkill.exe');
+  const treeKillOf = (call) => String(call.args.at(-1) ?? '').includes('DsafmProcessTree');
   // 子进程在取消到达前已退出：快照里没有同号进程也没有孤儿后代，没有可结束的根进程，也不再派生结束进程树的查询。
   const main = fakeHangingChild(4742);
   const { spawnImpl, calls } = fakeSpawn((command, args, options, index) => (index === 0 ? main : fakeChildProcess({ stdout: '' })));
@@ -1487,6 +1842,7 @@ test('ISS-629：Windows 子进程在停止流程开始前已自行退出——�
   assert.equal(result.cancelled, true);
   assert.equal(result.stop.direct, 'exited');
   assert.equal(result.stop.descendants, 'none-observed', '快照里没有同号进程也没有孤儿后代');
+  assert.equal(result.stop.outcome, 'root-exited', '快照时根进程已退出');
   assert.equal(result.stop.method, 'direct-kill');
   assert.equal(result.residual, undefined);
   assert.equal(calls.filter(treeKillOf).length, 0, '已退出的根进程不再派生结束进程树的调用');
@@ -1506,6 +1862,7 @@ test('ISS-629：Windows 子进程在停止流程开始前已自行退出——�
   const reusedResult = await withBoundedWait(() => second);
   assert.equal(reusedResult.stop.method, 'direct-kill');
   assert.equal(reusedResult.stop.descendants, 'unconfirmed', '同号进程不是本调查的：不能归属，不写成无残留');
+  assert.equal(reusedResult.stop.outcome, 'pid-reused', '结局说明同号进程不是本调查的');
   assert.equal(reusedResult.residual, true);
 });
 
@@ -1538,6 +1895,7 @@ test('ISS-629：POSIX 子进程先退出而同组后代仍在运行时继续向�
   assert.equal(result.stop.direct, 'exited');
   assert.ok(signals.some(([pid, signal]) => pid === -5350 && signal === 'SIGKILL'), '子进程先退出也向进程组补发 SIGKILL');
   assert.equal(result.stop.descendants, 'none-observed', 'SIGKILL 后探测确认组内无存活才记为无残留');
+  assert.equal(Object.hasOwn(result.stop, 'outcome'), false, 'POSIX 进程组停止不做进程树核对，不产生结局字段');
   assert.equal(result.residual, undefined);
   // SIGKILL 后组内仍有进程：如实记为未确认并登记残留，不写成已退出。
   let stubborn = true;
@@ -1582,6 +1940,7 @@ test('ISS-629：停止核对自身命令使用 direct 模式，不再递归树�
   assert.equal(result.cancelled, true);
   assert.equal(result.stop.method, 'direct-kill');
   assert.equal(result.stop.descendants, 'not-observed');
+  assert.equal(Object.hasOwn(result.stop, 'outcome'), false, '直接结束不做核对，不产生结局字段');
   assert.equal(calls.length, 1, 'direct 模式不启动快照或 taskkill');
 });
 
@@ -1616,23 +1975,74 @@ test('ISS-629：快照解析与后代比较按启动时间识别 pid 复用', ()
   assert.deepEqual(compareDescendants([{ pid: 2, startedAt: null }], [{ pid: 2, startedAt: null }]), [2], '无法比较时保守算未退出');
   assert.equal(groupProbe(999, () => { throw Object.assign(new Error('gone'), { code: 'ESRCH' }); }), 'gone');
   assert.equal(groupProbe(999, () => { throw Object.assign(new Error('denied'), { code: 'EPERM' }); }), 'alive');
-  // 结束进程树前的核对脚本：只接受整数 pid、非空启动时间与绝对路径；先比对后结束；引号按 PowerShell 规则转义。
-  const killScript = verifiedTreeKillScript(4242, "2026-12-01T03:05:54.0000000+08:00", 'C:\\Windows\\System32\\taskkill.exe');
-  assert.match(killScript, /ProcessId = 4242/u);
-  assert.match(killScript, /-ne '2026-12-01T03:05:54\.0000000\+08:00'/u);
-  assert.ok(killScript.indexOf('-ne') < killScript.indexOf('taskkill.exe'), '先核对实例，后结束进程树');
-  assert.match(killScript, /& 'C:\\Windows\\System32\\taskkill\.exe' \/PID 4242 \/T \/F/u, '固定绝对路径，不经 PATH');
+  // 结束进程树的固定脚本：只接受整数 pid 与非空启动时间；用 P/Invoke 按句柄核对再终止，不再交给 taskkill。
+  const killScript = verifiedTreeKillScript(4242, "2026-12-01T03:05:54.0000000+08:00");
+  assert.match(killScript, /Add-Type -TypeDefinition/u);
+  assert.match(killScript, /DsafmProcessTree/u);
+  assert.match(killScript, /OpenProcess/u);
+  assert.match(killScript, /GetProcessTimes/u);
+  assert.match(killScript, /TerminateProcess/u);
+  assert.match(killScript, /CreateToolhelp32Snapshot/u);
+  assert.match(killScript, /Process32NextW/u);
+  assert.match(killScript, /'2026-12-01T03:05:54\.0000000\+08:00'/u, '核对值取停止前快照里根进程的启动时间');
+  assert.match(killScript, /SameMicrosecond/u, '创建时间按微秒比对，容纳 WMI 与 FILETIME 的精度差');
+  assert.match(killScript, /\[uint32\]4242/u);
+  assert.ok(killScript.indexOf('SameMicrosecond(rootLocalTicks') < killScript.indexOf('TerminateProcess(item.Handle'), '先核对根进程实例，后终止');
+  assert.match(killScript, /LanguageMode/u, '受限语言模式可核实降级');
+  assert.match(killScript, /"state":"degraded"/u, '降级结局输出 fixed JSON');
+  assert.doesNotMatch(killScript, /taskkill/iu, '不再按数字进程号结束进程树');
   assert.doesNotMatch(killScript, /CommandLine/u, '核对脚本不取命令行');
-  assert.match(verifiedTreeKillScript(1, "it's", 'C:\\Windows\\System32\\taskkill.exe'), /-ne 'it''s'/u);
-  assert.throws(() => verifiedTreeKillScript(-1, 'S', 'C:\\Windows\\System32\\taskkill.exe'), /pid/u);
-  assert.throws(() => verifiedTreeKillScript(1, '', 'C:\\Windows\\System32\\taskkill.exe'), /expectedStartedAt/u);
-  assert.throws(() => verifiedTreeKillScript(1, 'S', 'taskkill.exe'), /absolute/u, '相对路径拒绝');
+  assert.match(verifiedTreeKillScript(1, "it's"), /'it''s'/u);
+  assert.throws(() => verifiedTreeKillScript(-1, 'S'), /pid/u);
+  assert.throws(() => verifiedTreeKillScript(1, ''), /expectedStartedAt/u);
+  // 核对脚本输出的四种结局与计数字段；非 JSON 或未知状态按无法核对处理。
   assert.deepEqual(parseTreeKillResult('{"state":"gone"}\n'), { state: 'gone' });
-  assert.deepEqual(parseTreeKillResult('{"state":"reused","startedAt":"S2"}'), { state: 'reused' });
-  assert.deepEqual(parseTreeKillResult('{"state":"killed","exitCode":0}'), { state: 'killed', exitCode: 0 });
+  assert.deepEqual(parseTreeKillResult('{"state":"reused","reused":2,"startedAt":"S2"}'), { state: 'reused', reused: 2 });
+  assert.deepEqual(parseTreeKillResult('{"state":"killed","killed":2,"verified":2,"reused":0,"unconfirmed":0,"untracked":0,"remaining":0,"remainingPids":[]}'), {
+    state: 'killed', killed: 2, verified: 2, reused: 0, unconfirmed: 0, untracked: 0, remaining: 0,
+  });
+  assert.deepEqual(parseTreeKillResult('{"state":"partial","killed":1,"remaining":2,"remainingPids":[7,8]}'), {
+    state: 'partial', killed: 1, remaining: 2, remainingPids: [7, 8],
+  });
+  assert.deepEqual(parseTreeKillResult('{"state":"partial","killed":1,"remaining":0,"untrackedUnknown":true}'), {
+    state: 'partial', killed: 1, remaining: 0, recheck: false,
+  });
+  assert.deepEqual(parseTreeKillResult('{"state":"degraded","reason":"constrained-language"}'), { state: 'degraded', reason: 'constrained-language' });
+  assert.equal(parseTreeKillResult('{"state":"ok","killed":1}'), undefined, '未知状态按无法核对处理');
   assert.equal(parseTreeKillResult('SUCCESS: The process ... has been terminated.\n'), undefined, '非 JSON 输出按无法核对处理');
   assert.equal(parseTreeKillResult(''), undefined);
+  // 停止结果映射：killed/partial/gone/reused/无法核对分别对应摘要的兼容字段（ISS-629）。
+  assert.deepEqual(treeKillOutcomeOf({ state: 'killed', remaining: 0 }, [9]), { method: 'verified-handle-tree', descendants: 'exited', outcome: 'exited' });
+  assert.deepEqual(treeKillOutcomeOf({ state: 'killed', remaining: 0 }, []), { method: 'verified-handle-tree', descendants: 'none-observed', outcome: 'exited' });
+  // 即使脚本写 killed、remaining=0，只要有复用/未核实/未跟踪计数或复查失败，也不能报全部退出。
+  assert.deepEqual(treeKillOutcomeOf({ state: 'killed', remaining: 0, reused: 1 }, [9]), {
+    method: 'verified-handle-tree', descendants: 'unconfirmed', outcome: 'pid-reused',
+  });
+  assert.deepEqual(treeKillOutcomeOf({ state: 'killed', remaining: 0, unconfirmed: 1 }, [9]), {
+    method: 'verified-handle-tree', descendants: 'unconfirmed', outcome: 'identity-unverified',
+  });
+  assert.deepEqual(treeKillOutcomeOf({ state: 'killed', remaining: 0, untracked: 1, untrackedPids: [7] }, []), {
+    method: 'verified-handle-tree', descendants: 'unconfirmed', outcome: 'untracked-descendant', pids: [7],
+  });
+  assert.deepEqual(treeKillOutcomeOf({ state: 'killed', remaining: 0, recheck: false }, []), {
+    method: 'verified-handle-tree', descendants: 'unconfirmed', outcome: 'recheck-failed',
+  });
+  assert.deepEqual(treeKillOutcomeOf({ state: 'partial', remaining: 1, remainingPids: [9] }, [9]), {
+    method: 'verified-handle-tree', descendants: 'unconfirmed', outcome: 'still-running', pids: [9],
+  });
+  assert.deepEqual(treeKillOutcomeOf({ state: 'partial', reused: 1, remaining: 0 }, []), {
+    method: 'verified-handle-tree', descendants: 'unconfirmed', outcome: 'pid-reused',
+  });
+  assert.deepEqual(treeKillOutcomeOf({ state: 'partial', accessDenied: 1, remaining: 0 }, []), {
+    method: 'verified-handle-tree', descendants: 'unconfirmed', outcome: 'permission-denied',
+  });
+  assert.deepEqual(treeKillOutcomeOf({ state: 'gone' }, [9]), { method: 'direct-kill', descendants: 'unconfirmed', outcome: 'root-exited', pids: [9] });
+  assert.deepEqual(treeKillOutcomeOf({ state: 'reused', reused: 1 }, []), { method: 'direct-kill', descendants: 'unconfirmed', outcome: 'pid-reused' });
+  assert.deepEqual(treeKillOutcomeOf({ state: 'degraded', reason: 'constrained-language' }, [9]), { method: 'direct-kill', descendants: 'unconfirmed', outcome: 'unverified', pids: [9] });
+  assert.deepEqual(treeKillOutcomeOf(undefined, []), { method: 'direct-kill', descendants: 'unconfirmed', outcome: 'unverified' });
   assert.equal(defaultStopBudgets.totalMs, 4000);
+  assert.equal(defaultStopBudgets.snapshotMs, 1200);
+  assert.equal(defaultStopBudgets.verifyKillMs, 2500, 'Add-Type 编译与句柄核对单独一段上限');
   assert.equal(defaultStopBudgets.directExitMs, 700);
   assert.equal(defaultStopBudgets.forceExitMs, 800);
   assert.equal(defaultStopBudgets.residualPollMs, 250);
@@ -1716,8 +2126,12 @@ test('ISS-629：process_list 在未知残留计数达上限时于启动任何子
   assert.equal(entry.range, undefined, '被拒的调用没有实际查询，不记从未执行的 pid/match 范围');
 });
 
-test('ISS-629 实跑（需允许 spawn；DSAFM_RUN_REAL_LOCAL_STATE=1）：取消后父子进程都不可见', {
-  skip: process.env.DSAFM_RUN_REAL_LOCAL_STATE !== '1',
+test('ISS-629 实跑（仅 Windows 且 DSAFM_RUN_REAL_LOCAL_STATE=1；需允许派生真实子进程）：取消后父子进程都不可见', {
+  skip: process.platform !== 'win32'
+    ? '仅 Windows：本用例验证按句柄核对并结束 Windows 进程树'
+    : process.env.DSAFM_RUN_REAL_LOCAL_STATE !== '1'
+      ? '真实进程与 PowerShell 核对脚本需要显式开启 DSAFM_RUN_REAL_LOCAL_STATE=1'
+      : false,
 }, async (t) => {
   const script = [
     "const { spawn } = require('node:child_process');",
@@ -1726,30 +2140,69 @@ test('ISS-629 实跑（需允许 spawn；DSAFM_RUN_REAL_LOCAL_STATE=1）：取�
     "setInterval(() => {}, 1000);",
   ].join(' ');
   const controller = new AbortController();
-  const pending = runFixedCommand({
-    command: process.execPath,
-    args: ['-e', script],
-    platform: process.platform,
-    signal: controller.signal,
-    timeoutMs: 10000,
-  });
-  // 等到父进程已输出子 pid；真实进程间通信不依赖固定命令内部协议，只观察测试脚本。
-  let output = '';
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-  controller.abort();
-  const result = await pending;
-  if (result.spawnError !== undefined) {
-    t.skip(`本环境不能启动真实子进程：${result.spawnError.code ?? result.spawnError.message}`);
-    return;
-  }
-  output = result.stdout;
-  const match = output.match(/\{"pid":(\d+),"child":(\d+)\}/u);
-  assert.ok(match !== null, `测试脚本应输出父子 pid：${JSON.stringify(output)}`);
-  assert.equal(result.cancelled, true);
-  assert.equal(result.stop.direct, 'exited');
-  assert.equal(result.stop.descendants, 'exited', JSON.stringify(result.stop));
-  for (const pid of [Number(match[1]), Number(match[2])]) {
-    assert.throws(() => process.kill(pid, 0), (error) => error.code === 'ESRCH', `pid ${pid} 应已退出`);
+  let pending;
+  let knownPids = [];
+  try {
+    let resolvePids;
+    const reported = new Promise((resolve) => { resolvePids = resolve; });
+    pending = runFixedCommand({
+      command: process.execPath,
+      args: ['-e', script],
+      platform: 'win32',
+      signal: controller.signal,
+      timeoutMs: 30000,
+      // Add-Type 首次编译 P/Invoke 声明需要时间；真实进程树用例放宽停止上限，仍由 totalMs 封顶。
+      stopBudgets: { snapshotMs: 4000, verifyKillMs: 15000, directExitMs: 2000, forceExitMs: 2000, totalMs: 20000, residualPollMs: 200, residualMaxMs: 5000 },
+      onSpawn: (child) => {
+        child.stdout?.on?.('data', (chunk) => {
+          const match = String(chunk).match(/\{"pid":(\d+),"child":(\d+)\}/u);
+          if (match !== null) resolvePids([Number(match[1]), Number(match[2])]);
+        });
+      },
+    });
+    knownPids = await withBoundedWait(() => Promise.race([
+      reported,
+      pending.then((early) => {
+        // 本环境禁止派生子进程时 runFixedCommand 以 spawnError 结算：不必等到报告 pid 的超时，直接跳过。
+        if (early?.spawnError !== undefined) {
+          throw Object.assign(new Error(`spawn ${early.spawnError.code ?? early.spawnError.message}`), { spawnError: early.spawnError });
+        }
+        throw new Error('子进程在报告父子 pid 之前已结束');
+      }),
+    ]), 20000).catch((error) => {
+      if (error?.spawnError !== undefined) return error;
+      throw error;
+    });
+    if (knownPids instanceof Error) {
+      t.skip(`本环境不能启动真实子进程：${knownPids.spawnError.code ?? knownPids.spawnError.message}`);
+      return;
+    }
+    controller.abort();
+    const result = await pending;
+    if (result.spawnError !== undefined) {
+      t.skip(`本环境不能启动真实子进程：${result.spawnError.code ?? result.spawnError.message}`);
+      return;
+    }
+    assert.equal(result.cancelled, true);
+    if (result.stop?.method !== 'verified-handle-tree') {
+      // 无法执行核对脚本（例如 PowerShell 被策略禁止、权限不足）时不能据此验证真实进程树；如实跳过并说明。
+      t.skip(`本环境不能完成按句柄核对的进程树停止，未验证真实进程树：${JSON.stringify(result.stop)}`);
+      return;
+    }
+    assert.equal(result.stop.direct, 'exited');
+    assert.equal(result.stop.descendants, 'exited', JSON.stringify(result.stop));
+    assert.equal(result.stop.outcome, 'exited', '真实进程树全部确认退出时结局为 exited');
+    for (const pid of knownPids) {
+      assert.throws(() => process.kill(pid, 0), (error) => error.code === 'ESRCH', `pid ${pid} 应已退出`);
+    }
+  } finally {
+    try { controller.abort(); } catch { /* 忽略 */ }
+    if (pending !== undefined) {
+      try { await withBoundedWait(() => pending, 30000); } catch { /* 忽略 */ }
+    }
+    for (const pid of Array.isArray(knownPids) ? knownPids : []) {
+      try { process.kill(pid, 'SIGKILL'); } catch { /* 已退出 */ }
+    }
   }
 });
 
