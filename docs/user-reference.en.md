@@ -49,23 +49,31 @@ Review uses material that had entered the task context when DSH received the esc
 | Installer | pnpm; check with `corepack pnpm --version` |
 | Local file investigation | Uses the host file service, not a plugin-specific Windows handle layer or `koffi` |
 
-`+dsh.0.2.1-rc` identifies the compatibility line. It is build metadata, not another prerelease suffix, and does not affect normal semver precedence. Later RCs need updated declarations and separate verification; version exemptions do not replace adaptation. This candidate does not declare support for `0.2.0`, final `0.2.1`, or `0.2.2`.
+`+dsh.0.2.1-rc` identifies the compatibility line and does not affect SemVer precedence. The leading `0.2.2` is the plugin version, not the host version. Routine maintenance has ended for this line. Alpha.7 does not support DSH `0.2.0`, final `0.2.1`, `0.2.2`, or `0.3.0`. Do not bypass version checks.
 
 `@deepseek-ai/dsh-llm`, `@deepseek-ai/dsh-typert-protocol`, `@deepseek-ai/dsh-llm-deepseek`, and `@deepseek-ai/dsh-launch-environment` must match the host RC and come from the same installation tree. The package also declares `@deepseek-ai/dsh-anonymous-user-id` for the same RC range and `@deepseek-ai/cordis` for `~4.0.4`. Do not install a second, mismatched set of host interfaces. Normal loading does not establish Desktop, non-Windows, or complete path-alias verification.
 
 ### 1.2 Install from GitHub
 
-The commands below install the latest version on the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>). If you still see alpha.6, check the installation source first. That version can miss dangerous scripts. If you already have verified source or an archive, follow [local installation](<#install-script-approval>).
+For DSH `0.2.1-rc.5` Web, follow the [installation and update instructions](<../README.en.md#install-web>). To update a third-party plugin, uninstall the old version and reinstall from one address. A commit pins the source; a branch selects its tip at installation time and does not enable automatic updates. If you still see alpha.6, check the installation source first. That version can miss dangerous scripts. For verified source or an archive, see [local installation](<#install-script-approval>).
 
 **Restarting interrupts tasks.** Before updating, save `mode=off`, switch the default and active sessions to standard permission presets, wait for tasks to finish or stop safely, and back up configuration and needed records. Restart a service from a management terminal outside its process tree.
 
-Confirm the target profile (the named configuration loaded by the instance), Git, pnpm, and registry access. The example uses `web`; replace it for another profile:
+For the CLI, confirm the target profile (the named configuration loaded by the instance), Git, pnpm, and access to the package source. Replace `web` if using another profile. **Run only one command.**
+
+Pin alpha.7 by full commit hash:
+
+```powershell
+dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#ea8f06210acdda9b34fe9bbf376eb92d1ee15025
+```
+
+Or install from the frozen alpha branch:
 
 ```powershell
 dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha
 ```
 
-Branches advance. Keep the installed full revision or archive checksum for reproduction and rollback.
+Keep the installed full revision or archive checksum for reproduction and rollback.
 
 <a id="install-script-approval"></a>
 ### 1.3 Source directories, local packages, and installation failures
@@ -147,6 +155,8 @@ The default `reviewer.timeoutMs` is `180000` ms; valid explicit values stay in e
 
 Defaults are `enabled=true`, `mode=rules`, and `trigger.presets=['auto-approve']`. Installation does not select that preset as the host default. Its default sandbox and `ask` policy match `workspace-write`; the plugin handles matching escalations.
 
+**Auto approval and Auto review are different permission presets.** In DSH `0.2.1-rc.5`, the experimental **Auto review** preset (`auto`) reviews tools before execution and runs approved calls with full access. This plugin’s **Auto approval** preset (`auto-approve`) keeps the workspace sandbox by default and reviews escalation requests only. Adding `auto` to the plugin’s preset list does not add a second confirmation to each host review. It may change the approval policy of delegated agents. Keep the presets separate. If you added `auto`, remove it from the plugin’s list, save, and check existing delegated tasks before starting a new session.
+
 - All tools that request a sandbox escalation within the other coverage conditions are eligible for review.
 - `trigger.presets=[]` matches no known preset.
 - Unknown presets default to `trigger.unknown=skip`, leaving them to the host; `review` continues review.
@@ -169,6 +179,8 @@ Stopping coverage does not undo an approval policy already written to a child. O
 ### 4.1 Edit, save, and reset
 
 Open **Plugins** → **Installed** → this package’s details. The data-use notice, default review model, reasoning effort, network-share setting, review time limit, and what happens when review does not approve are visible without expanding a group. Other settings are grouped. **Save** is outside the groups. Open **Help** next to a field with the mouse or keyboard without changing your draft.
+
+**Red text at the top does not always indicate an error.** When a group is collapsed, alpha.7 shows approval status, full-text recording warnings, and input errors in the same red text. Select **Automatic approval mode** or **Record contents** to open the group and locate the setting without changing it. Full-text records may contain private information. Saving **Summary only** affects future records and does not remove old files.
 
 Saving requires host-local loopback access (`127.0.0.1` or `localhost`). Use local management or administrator configuration if a remote page is read-only. Check for field errors and verify the time limits in seconds before choosing **Save**. You cannot submit an unchanged or invalid draft, or save again while a save is in progress.
 

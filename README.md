@@ -6,7 +6,9 @@ dsh-approve-for-me 是 DeepSeek Harness（DSH）的第三方自动审批插件�
 
 插件保留 DSH 沙箱；允许一次只对当前操作有效。插件与 DeepSeek 官方无隶属关系。
 
-## 当前版本与适用范围
+## 可取得的版本与适用范围
+
+**DSH 0.2.0 和 0.2.1 已停止常规维护。** alpha.7 是 0.2.1 RC 线的最后一个试用版，不再晋级。旧稳定分支保留供查阅，不建议安装。后续开发面向 DSH 0.3.0，跳过 DSH 0.2.2。下列安装说明仅适用于旧版复现，不能用于这两个新宿主。
 
 | 项目 | 条件 |
 | --- | --- |
@@ -32,7 +34,7 @@ dsh-approve-for-me 是 DeepSeek Harness（DSH）的第三方自动审批插件�
 
 ## 安装
 
-下列步骤安装 [GitHub alpha 分支](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>)的最新版本。分支会更新，请记录实际提交或安装包校验信息。已有核对过的源码或包时，见[本地安装](<docs/user-reference.md#install-script-approval>)。
+以下以 DSH `0.2.1-rc.5` Web 为例。若已经有核对过的源码或安装包，见[本地安装](<docs/user-reference.md#install-script-approval>)。
 
 安装或更新前：
 
@@ -41,18 +43,34 @@ dsh-approve-for-me 是 DeepSeek Harness（DSH）的第三方自动审批插件�
 3. 确认目标宿主的 profile 名称、Git 和 pnpm 可用。可用 `corepack pnpm --version` 检查 pnpm；以下以 `web` profile 为例。
 
 <a id="install-web"></a>
-### 在 DSH Web 界面安装
+### 在 DSH Web 界面安装或更新
 
-更新第三方插件时，先按[停用与卸载说明](<docs/user-reference.md#uninstall>)备份并保留配置和记录，再通过宿主卸载旧版，不做手工清理。
+**更新旧版时**，请先按[停用与卸载说明](<docs/user-reference.md#uninstall>)在「插件」中卸载旧版，保留配置和记录。此版本的 DSH 不为第三方插件提供一键「更新」。首次安装跳过卸载。
 
-1. 打开「插件」→「添加插件」，或选「安装第三方插件」。
-2. 在「包名或地址」粘贴 `github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha` 并安装。
-3. 如 DSH 提示重载或重启，先等运行中的任务结束或安全停止。检查版本期间保持标准权限预设，不启用自动接管。
+1. 打开「插件」，点击「添加插件」，或从旁边的下拉菜单选择「安装第三方插件」。两个入口打开同一个窗口。
+2. 在「包名或地址」中粘贴下面**一个**地址，不要粘贴命令行。
+
+   **按提交号安装**，精确复现 [alpha.7](<https://github.com/MC5Spear/dsh-approve-for-me/commit/ea8f06210acdda9b34fe9bbf376eb92d1ee15025>)：
+
+   ```text
+   github:MC5Spear/dsh-approve-for-me#ea8f06210acdda9b34fe9bbf376eb92d1ee15025
+   ```
+
+   **按分支安装**，使用安装时[分支](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>)指向的版本。该分支已冻结在 alpha.7；这种方式不会自动更新：
+
+   ```text
+   github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha
+   ```
+
+3. 核对仓库地址和分支或提交号，点击「安装」。若有确认页，检查所列来源再继续。安装完成后，若显示「立即启用」，先核对版本再启用。启用插件会加载已有配置；不要假定接管已关闭。保持标准预设，先检查自动审批模式、接管范围和升级提示。
+4. 按 DSH 提示安全重启或重新加载页面，再按下文核对实际加载的版本。若来源或版本不符，先不要使用自动审批。
 
 ### 从命令行安装
 
+已经通过 Web 安装的用户无需重复执行。以下命令固定到 alpha.7；按分支安装时，将最后一个参数换成上面的分支地址。
+
 ```powershell
-dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha
+dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#ea8f06210acdda9b34fe9bbf376eb92d1ee15025
 ```
 
 安全重启 DSH，再重新加载页面。源码目录、本地打包、固定提交安装及故障处置见[安装参考](<docs/user-reference.md#installation>)。本版不再要求插件自己的 `koffi` 依赖或安装脚本许可；不要为解决旧提示自行补装另一份原生组件。

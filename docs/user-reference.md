@@ -49,23 +49,31 @@
 | 安装通道 | pnpm；可用 `corepack pnpm --version` 检查 |
 | 本地文件调查 | 使用宿主文件服务，不再依赖插件专用 Windows 句柄层或 `koffi` |
 
-`+dsh.0.2.1-rc` 标识兼容维护线，不是另一项预发布后缀，也不参与普通 semver 优先级比较。新增 RC 需要更新准入并分别验证，不能用版本豁免代替适配。本候选不声明支持 `0.2.0`、正式 `0.2.1` 或 `0.2.2`。
+`+dsh.0.2.1-rc` 标识兼容线，不参与普通 SemVer 优先级比较。插件版本开头的 `0.2.2` 不是 DSH 版本。旧线已停止常规维护；alpha.7 不支持 DSH `0.2.0`、正式 `0.2.1`、`0.2.2` 或 `0.3.0`。不要跳过版本检查强行安装。
 
 `@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-typert-protocol`、`@deepseek-ai/dsh-llm-deepseek`、`@deepseek-ai/dsh-launch-environment` 须与宿主同版并来自同一安装树；包还声明 `@deepseek-ai/dsh-anonymous-user-id` 须是同一兼容范围，`@deepseek-ai/cordis` 须满足 `~4.0.4`。不要为插件补装一套不同 RC 的宿主接口。正常加载不能外推 Desktop、非 Windows 或全部路径别名已验。
 
 ### 1.2 从 GitHub 安装
 
-下列命令安装 [GitHub alpha 分支](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>)的最新版本。若安装后仍显示 alpha.6，请先核对安装来源；该版可能漏拦危险脚本。已有核对过的源码或安装件时，可按[本地安装](<#install-script-approval>)操作。
+使用 DSH `0.2.1-rc.5` Web 时，按[界面安装与更新步骤](<../README.md#install-web>)操作。第三方插件更新要先卸载旧版，再选一个地址重装。按提交号可复现指定版本；按分支安装取该分支指向的提交，不会自动更新。若仍显示 alpha.6，请先核对安装来源；该版可能漏拦危险脚本。已有核对过的源码或安装件时，可按[本地安装](<#install-script-approval>)操作。
 
 **重启会中断任务。** 更新前先保存 `mode=off`，将默认权限预设和活动会话改回标准档，等待任务结束或安全停止，备份用户配置与所需记录。服务部署从服务进程树之外安全重启。
 
-确认目标 profile（实例加载的一组具名配置）、Git、pnpm 和包源网络可用后执行。以下使用 `web`，其他 profile 须替换：
+使用命令行时，先确认目标 profile（实例加载的一组具名配置）、Git、pnpm 和包源网络可用。以下以 `web` 为例，其他 profile 须替换。**只执行一条命令。**
+
+按完整提交号安装 alpha.7：
+
+```powershell
+dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#ea8f06210acdda9b34fe9bbf376eb92d1ee15025
+```
+
+或按已冻结的 alpha 分支安装：
 
 ```powershell
 dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha
 ```
 
-分支会更新。保留安装来源的完整提交或归档校验信息，便于重现和回退。
+保留安装来源的完整提交或归档校验信息，便于重现和回退。
 
 <a id="install-script-approval"></a>
 ### 1.3 源码、本地包与安装故障
@@ -147,6 +155,8 @@ migration:
 
 默认 `enabled=true`、`mode=rules`，只接管 `trigger.presets=['auto-approve']` 的沙箱升权。安装不会把它设为宿主默认预设；它与 `workspace-write` 默认都是工作区沙箱加 `ask`，不同之处是插件处理命中的升权。
 
+**「自动审批」和「自动审查」不是同一种权限。** DSH `0.2.1-rc.5` 的实验性「自动审查」（`auto`）在工具执行前审查，获准的调用以完全访问权限运行。本插件的「自动审批」（`auto-approve`）默认保留工作区沙箱，只审查升权申请。把 `auto` 加入插件的接管名单不会为每次官方审查再加一道确认，反而可能改变委派子代理的审批策略。请将两者分开使用。如果已经添加，请从接管名单移除 `auto` 并保存，核对已有子任务的权限和结果，再新建会话。见 [ISS-688](<issues.md>)。
+
 - 不再设工具名单，满足其他接管条件的工具升权都会交给插件。
 - `trigger.presets=[]` 不接管任何已知预设。
 - 预设未知默认 `trigger.unknown=skip`，交宿主；`review` 才继续。
@@ -169,6 +179,8 @@ migration:
 ### 4.1 编辑、保存与恢复
 
 从“插件”→“已安装”→本包详情进入。资料用途、默认审查模型、推理强度、共享盘读取、审查时限和“自动审查未允许时”直接显示；其他设置按组展开。“保存”在分组之外。字段旁的“说明”可用鼠标或键盘展开，不改变草稿。
+
+**顶部红字不一定表示出错。** alpha.7 在相关组收起时，把接管状态、全文记录提醒和输入错误都显示为红色。点「自动审批模式」或「记录内容」会展开并定位，不会更改设置。若提示已开启全文记录，本机记录可能包含私人资料；改为「仅摘要」并保存只影响后续记录，不删除旧文件。
 
 本机回环入口（`127.0.0.1` 或 `localhost`）可写；远程入口只读时使用本机管理入口或管理员配置。先检查字段错误和时限的秒数，再点“保存”。没有改动、输入无效或正在保存时不能提交。
 

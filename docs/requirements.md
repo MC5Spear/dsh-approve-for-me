@@ -33,19 +33,19 @@ OpenAI Codex 固定提交 [`065e18b04021008e2e7d504db8dc50275f589f73`](<https://
 
 ### 1.3 当前兼容基准
 
-兼容目标为 DSH `0.2.1` RC 维护线，覆盖 `0.2.1-rc.1` 至 `0.2.1-rc.5`；后续 `0.2.1-rc.N` 发布后纳入相应适配和验收，不扩大为全部 `0.2.x`。
+下一条兼容线面向 DSH `0.3.0`，从 [alpha.7](<https://github.com/MC5Spear/dsh-approve-for-me/commit/ea8f06210acdda9b34fe9bbf376eb92d1ee15025>) 继续开发。先核对宿主接口和审批职责，验证核心审批，再实施第 6 章的设置页改版。具体支持哪些 RC、与宿主自动审查怎样配合以及升级时如何处理原配置，须在适配前另行明确。新要求不追溯用于判定 alpha.7 是否合格。
 
-- `engines.dsh` 与保留的 `@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-typert-protocol` peer 范围表达同一已支持 RC 集合，排除 `0.2.0`、正式 `0.2.1`、`0.2.2` 及其他预发布序列。可以显式枚举已发布 RC，不以无上界范围或版本豁免代替适配。
-- 同次运行的两项宿主接口依赖来自同一目标 RC、同一宿主依赖树。混版或混树是无效环境，不算兼容通过；依赖段由设计确定。`@deepseek-ai/cordis` 的 peer 约束保持 `~4.0.4`。
-- 各实际发布目标 RC 分别核对审批、取消、配置、模型目录、客户端挂点和加载。未验证的版本不借用其他版本的通过结论；服务或客户端缺失不能报告为正常可用。
+- DSH `0.2.0`、`0.2.1` 停止常规维护，不再向旧分支回移日常修复，不将 alpha.7 晋级为稳定版。保留既有提交供复现；`adapt/dsh-0.2.1-alpha` 冻结在 alpha.7。跳过 DSH `0.2.2`，不设该宿主的适配分支。原问题按影响在新线上复核，不因换线视为解决。
+- alpha.7 的包声明仅覆盖 DSH `0.2.1-rc.1` 至 `0.2.1-rc.5`。其中 `@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-typert-protocol` 与宿主同版，`@deepseek-ai/cordis` 为 `~4.0.4`；这些是旧版约束，不是新宿主已兼容的依据。
+- 新包的 `engines.dsh` 和随宿主发布的接口依赖须指向同一组受支持版本。实际运行使用同一目标版本、同一宿主依赖树，不通过放宽检查或混装接口绕过适配。各目标版本分别核对安装加载、审批、取消、配置、模型目录和客户端入口；未验证的版本不借用其他版本的结论。
 
 ### 1.4 插件版本与发布标识
 
-包版本采用 `<插件版本>+dsh.<兼容线标识>`，alpha 为 `X.Y.Z-alpha.N+dsh.<兼容线标识>`。兼容线标识表达整个 `0.2.1` RC 维护线；每个可安装候选可区分。`+` 后是构建元数据，不决定宿主兼容性或普通 semver 优先级。
+包版本采用 `<插件版本>+dsh.<兼容线标识>`，alpha 为 `X.Y.Z-alpha.N+dsh.<兼容线标识>`。新线计划从插件版本 `0.3.0-alpha.1` 起步，适配 DSH 0.3.0 的 RC 时兼容线标识为 `0.3.0-rc`。不同交付候选递增版本，`+` 后的构建元数据不决定宿主兼容性或普通 SemVer 优先级。
 
-Git 标签为 `v<package.json.version>`。Release 标题先写 `dsh 0.2.1 RC`，再写插件名和版本，并列出实际验证的完整宿主版本。包、锁文件顶层及根版本、安装件和管理界面显示一致；未创建的标签或 Release 不写成已发布，不改写已有发布历史。
+Git 标签为 `v<package.json.version>`。Release 标题先写目标 DSH 兼容线，再写插件名和版本，并列出实际验证的完整宿主版本。包、锁文件顶层及根版本、安装件和管理界面显示一致；未创建的标签或 Release 不写成已发布，不改写已有发布历史。
 
-alpha 与稳定分别判断。目标 alpha 分支为 `adapt/dsh-0.2.1-alpha`，完成对应验收、用户文档和问题登记后，按有效用户授权普通、非强制推送固定候选。问题清单中的高严重程度不直接等同于阻断 alpha；是否达到停止公开的风险，须结合实际后果和已批准的本次交付决定判断。一般缺陷或验证缺口不自动阻断 alpha；真实凭据泄漏、达到停止公开条件的安全问题或尚未清理的不宜公开内容，须先处理其公开风险。稳定晋级须通过产品验收，并另有稳定分支、标签及 Release 的发布权限。最终候选须绑定准确提交、包版本和安装件；文档修订不等于产品通过或已经发布。
+alpha 与稳定分别判断。计划使用 `adapt/dsh-0.3.0-alpha` 和 `adapt/dsh-0.3.0`，仓库默认入口和安装说明应指向实际可取得的版本，不能将停止维护的版本列为推荐版本。alpha 完成对应验收、用户文档和问题登记后，按有效用户授权普通、非强制推送固定候选。问题清单中的高严重程度不直接等同于阻断 alpha；是否达到停止公开的风险，须结合实际后果和已批准的本次交付决定判断。不影响任务完成的一般问题可公开说明后随 alpha 交付。安装异常、正常用法失效、必交结果未取得或缺少必要成功证据时，停止该线推送。真实凭据泄漏、不可接受的安全风险或尚未清理的不宜公开内容，须先处理其公开风险。稳定晋级须通过产品验收，并另有稳定分支、标签及 Release 的发布权限。最终候选须绑定准确提交、包版本和安装件；文档修订不等于产品通过或已经发布。
 
 ## 2. 自动审批的接管范围
 
@@ -361,11 +361,19 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 从宿主插件面板进入已安装插件详情即可设置，不再进入另一配置页。仅在宿主支持的本机回环入口写入；不可写或读不到配置时说明原因和可用入口，不把未知值显示成默认值，也不影响审批。
 
-首屏直接提供默认审查模型、推理强度、审查时限和“自动审查未允许时”。保存按钮不藏入折叠分组。其余设置按接管范围、模型映射、人工审批、排队并发、模型用量、记录、语言通知分组，初次打开默认收起，标题可见。移除退役机制的控件、帮助及无效恢复入口。
+**不展开也能看懂。** 设置按 6.4 总表顺序分成九组。每组一张带边框和圆角的卡片，沿用宿主的深浅主题与表单样式。左侧箭头和标题用于开合，右侧问号用于查看详情。标题下始终显示该组用途；展开后不再重复这段话。字段竖排，不给每个字段再套卡片。初次打开只展开「基本设置」，直接提供默认审查模型、推理强度、审查时限和「自动审查未允许时」。保存按钮在各组之外。移除退役机制的控件、帮助及无效恢复入口。
 
-所有编辑先暂存，保存才写入。单字段恢复默认只暂存清除该覆盖，不提供全局重置；无改动、非法或保存中不能保存，失败保留草稿。离开未保存页面丢弃暂存；开合分组或说明不保存、不丢草稿。当前风险、保存将产生的风险及阻止保存的错误，即使分组收起也能发现并定位。字段竖排，沿用宿主表单外观，不为每项套独立卡片。
+**设置与实际效果。** 收起时仍能核对接管状态、共享盘读取、主会话和分叉能否提前作答、全局并发上限、记录内容和自动清理状态。显示已确认的生效值，而非草稿、默认示例或本会话正在执行的操作。迁移未确认、接管受阻或状态未知时说明原因，不把模式开关当作已接管。共享盘开关不能提供预期保护时，限制与设置同处可见。人工时限为零时不显示可以提前作答；并发上限不是当前运行数；每次回读条数不是磁盘保留条数。
 
-权限预设选项、标识与默认标记来自宿主目录。缺失或未知的已配置项保留并说明，不补造值。父模型映射逐行编辑，默认任意 provider，不因目录顺序改变通用规则。模型不可用提示放在实际选择层；空全局默认说明跟随条件，不当故障，也不冒称当前会话已使用某模型。
+**选择之前说明后果。** 「审查资料与隐私」集中说明资料用途并提供共享盘读取开关。即使该组收起，启用自动审批或选择审查模型前也能直接看见哪些资料可能发往哪项服务，不要求用户先点问号。选择共享盘读取前说明影响和已知的平台限制。送审、记录到本机和清理旧记录分开说明。
+
+**状态、风险和错误分开。** 正常开启接管用中性状态标签，紧邻说明自动批准可能直接执行。全文记录、扩大接管范围和不自动清理等风险用黄色警示图标、随主题调整的淡色背景和侧边强调线；阻止保存的错误用红色错误图标和文字说明，明确指出哪一项需要改。既有故障说明受影响的功能，不误报为输入错误。不能只靠颜色区分。当前风险和保存后才会产生的风险分别标明，尚未保存的关闭操作不能撤下当前提醒。
+
+分组收起时，页面上方仍显示需要用户注意的后果和可操作的定位按钮。展开后在对应字段旁承接，不重复提示。定位时展开、滚动并聚焦对应项；不能编辑时说明原因。开合、查看说明和定位都不改值、不保存、不重试审批。错误修正后只移除已消除的错误。两语窄窗中，模型映射和并发设置换行后仍能辨认行、字段名及对应值。
+
+所有编辑先暂存，保存才写入。单字段恢复默认只暂存清除该覆盖，不提供全局重置；无改动、非法或保存中不能保存，失败保留草稿。离开未保存页面丢弃暂存；开合分组或说明不丢草稿。保存后核对生效值，未确认时不把草稿显示为生效状态。
+
+权限预设选项、标识与默认标记来自宿主目录。缺失或未知的已配置项保留并说明，不补造值。模型选择规则逐行编辑，默认匹配任意供应商，不因目录顺序改变通用规则。模型不可用提示放在实际选择层；空全局默认说明跟随条件，不当故障，也不冒称当前会话已使用某模型。
 
 审查和人工时限同时显示毫秒值及秒数换算。生效值始终保留，草稿立即更新；非法草稿显示 `—`。整数秒不带小数，非整数最多一位小数，正数不足 0.1 秒显示“小于 0.1 秒”或“Less than 0.1 s”。零显示 `0 秒` 或 `0 s`，并说明立即到点；存储单位仍为毫秒。
 
@@ -420,16 +428,18 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 人工卡片开关 | 审查期间显示人工审批卡片 | Show the approval card during review |
 | 人工等待字段 | 人工等待时限 | Manual approval time limit |
 | 排队计时选项 | 排队计入审查时限 | Count queue time toward review |
-| 设置分组标题 | 接管范围与审批规则 | Approval scope and rules |
-| 设置分组标题 | 模型选择规则 | Model selection rules |
-| 设置分组标题 | 人工审批 | Manual approval |
-| 设置分组标题 | 排队与并发 | Queue and concurrency |
-| 设置分组标题 | 模型用量 | Model usage |
-| 设置分组标题 | 审查记录 | Review records |
-| 设置分组标题 | 语言与通知 | Language and notifications |
+| 分组标题与常驻说明：基本设置 | 基本设置<br>选择默认审查模型和推理强度，设置审查时限，以及自动审查未允许时如何处理。 | Basic settings<br>Choose the default review model and reasoning effort, set a time limit, and decide what happens if automatic review does not approve. |
+| 分组标题与常驻说明：接管 | 接管范围与审批规则<br>选择哪些权限预设使用自动审批，设置可批准的最高权限。命中强制拒绝规则的申请不会交给模型或人工。 | Approval scope and rules<br>Choose which permission presets use automatic approval and the highest permission it can grant. Mandatory denials go to neither a model nor a person. |
+| 分组标题与常驻说明：选模 | 模型选择规则<br>根据执行助手使用的模型选择审查模型和推理强度。会话里单独选择的模型优先。 | Model selection rules<br>Choose a review model and reasoning effort based on the assistant’s model. A model selected for the session takes priority. |
+| 分组标题与常驻说明：隐私 | 审查资料与隐私<br>了解哪些资料会发给审查模型，选择是否允许审查器读取共享盘。 | Review data and privacy<br>See what goes to the review model and choose whether the reviewer may read network shares. |
+| 分组标题与常驻说明：人工 | 人工审批<br>设置主会话和分叉会话能否在审查期间提前作答，以及等待人工答复的时限。 | Manual approval<br>Choose whether you can answer during review in main and forked sessions, and set the time limit for a manual answer. |
+| 分组标题与常驻说明：排队 | 排队与并发<br>限制同时审查的申请数，设置有多少申请可以排队、最多等多久。 | Queue and concurrency<br>Limit simultaneous reviews and set how many requests can queue and how long they can wait. |
+| 分组标题与常驻说明：用量 | 模型用量<br>设置每次模型回复的长度上限和温度。回复上限不限制总费用。 | Model usage<br>Set the output limit per model response and the temperature. The output limit does not cap total cost. |
+| 分组标题与常驻说明：记录 | 审查记录<br>选择在本机保存哪些内容、每次显示多少条记录，以及何时清理旧记录。 | Review records<br>Choose what to save locally, how many records to show at a time, and when to clean up older records. |
+| 分组标题与常驻说明：语言 | 语言与通知<br>分别选择界面和审查使用的语言，设置哪些结果要通知执行助手。 | Language and notifications<br>Choose interface and review languages separately and decide which outcomes to send to the assistant. |
 | 默认预设名，用户未自定义时 | 自动审批 | Auto approval |
 | 同一预设默认说明，用户未覆盖时 | 默认使用与 `workspace-write` 相同的沙箱和审批策略。符合接管条件的升权请求先由插件审查。 | By default, this preset uses the same sandbox and approval policy as `workspace-write`. The plugin reviews escalation requests within its configured scope. |
-| 字段说明开合 | 说明／收起说明 | Help / Hide help |
+| 审批卡等文字说明入口；设置分组用 6.4.2 的问号名称 | 说明／收起说明 | Help / Hide help |
 | 保存／保存中 | 保存／保存中… | Save / Saving… |
 | 字段显式覆盖 | 已单独设置 | Custom setting |
 | 单字段清除覆盖 | 恢复默认 | Restore default |
@@ -472,7 +482,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 两语的 `{剩余秒数}` / `{remainingSeconds}` 取同一阶段的真实剩余时间。资料说明在插件设置和项目首页，不在日常会话输入区显示，也不在每次审批时弹出。
 
-总表中用“／”分隔的文字是不同的按钮或状态，不显示分隔符。每个字段都有名称、常驻短句和展开说明；一组原文中的 `<br>` 分隔三个位置，不上屏。首屏的审查时限与人工备用按上面总表逐字使用；不可编辑的部署字段不在设置页补造控件。
+总表中用“／”分隔的文字是不同的按钮或状态，不显示分隔符。每个字段都有名称、常驻短句和详细说明；一组原文中的 `<br>` 分隔三个位置，不上屏。详细说明归入本组问号入口。基本设置的审查时限与人工备用按上面总表逐字使用；不可编辑的部署字段不在设置页补造控件。
 
 <a id="copy-fields"></a>
 
@@ -549,7 +559,12 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 映射表：重复条件／未选执行模型／未选审查模型；后两种是保存前提示 | 每种供应商和执行模型组合只能有一条规则。<br>此行没有执行助手模型，保存时不会保留。<br>此行没有完整的审查模型，保存时不会保留。 | Each provider and assistant model combination can have only one rule.<br>This row has no assistant model and will not be saved.<br>This row has no complete review model and will not be saved. |
 | 模型并发：同路由重复／无完整引用／数值无效／未选模型 | 同一供应商和模型只能设置一个并发上限。<br>请填写完整的供应商和模型 ID。<br>请输入非负整数作为并发上限。<br>此行未选模型，保存时不会保留。 | Each provider and model can have only one concurrency limit.<br>Enter both the provider and the model ID.<br>Enter a nonnegative integer for the concurrency limit.<br>No model is selected. This row will not be saved. |
 | 预设清单：空／数量／默认徽标／未匹配说明／已配置但缺席／服务不可读 | 未选择预设<br>已选 {count} 个<br>默认<br>没有已知预设会使用自动审批。<br>当前目录没有这个已配置的预设：{preset}。请检查它是否仍在 DSH 中启用。<br>未能读取权限预设目录。请检查 DSH 的权限预设服务后重试。 | No presets selected<br>Selected: {count}<br>Default<br>No known preset will use automatic approval.<br>This configured preset is not in the catalog: {preset}. Check whether it is still enabled in DSH.<br>Could not load the permission preset catalog. Check the DSH permission preset service and try again. |
-| 当前与保存后风险（分别显示，风险后果同处只写一次） | 当前设置会自动审查符合条件的升权申请。<br>保存后，更多升权申请将交给插件审查。<br>当前正在保存全文记录。<br>保存后将开始保存全文记录。<br>本机记录可能包含私人对话、命令和模型回复。<br>两个磁盘保留上限均为 0。记录不会自动删除，磁盘占用会继续增长。 | The current settings send eligible escalation requests to automatic review.<br>Saving will send more escalation requests to the plugin for review.<br>Full text is currently being saved.<br>Saving will turn on full-text capture.<br>Local records may contain private conversations, commands, and model replies.<br>Both disk retention limits are zero. Records will not be deleted automatically, so disk use will keep growing. |
+| 接管状态：可用／关闭／迁移待确认／配置受阻；任何组无法确定生效值 | 自动审批已开启<br>自动审批已关闭<br>升级变化待确认，暂由 DSH 审批。<br>插件配置无效，暂由 DSH 审批。<br>暂时无法确认生效设置。 | Automatic approval is on<br>Automatic approval is off<br>DSH handles approvals until you review the upgrade changes.<br>The plugin configuration is invalid. DSH is handling approvals.<br>Could not confirm which settings are in effect. |
+| 开启时说明作用范围与后果；定位到接管组 | 插件会审查符合条件的升权申请。自动批准后，DSH 可以直接执行，不再等待人工确认。<br>查看接管范围 | The plugin reviews eligible escalation requests. Once it approves a request, DSH can proceed without waiting for human confirmation.<br>View approval scope |
+| 隐私组：开关值；人工组：提前作答设置，受人工时限限制 | 共享盘读取已开启<br>共享盘读取已关闭<br>允许提前作答<br>不允许提前作答<br>人工等待时限为 0，不等待人工答复。 | Network share reads on<br>Network share reads off<br>Early answers allowed<br>Early answers off<br>The manual time limit is zero. There is no time to answer. |
+| 全局并发上限：正数／零；记录组另用记录内容选项和以下清理状态 | 全局并发上限：{count}<br>不启动新审查<br>已设置自动清理上限<br>不自动清理 | Global review limit: {count} at a time<br>No new reviews will start<br>Cleanup limits set<br>No automatic cleanup |
+| 保存才扩大接管范围；当前全文／保存后改为全文；共同后果及定位 | 保存后，更多升权申请将交给插件审查。<br>正在保存全文记录<br>保存后将开始保存全文记录。<br>本机记录可能包含私人对话、命令和模型回复。<br>查看记录设置 | Saving will send more escalation requests to the plugin for review.<br>Full-text recording is on<br>Saving will turn on full-text recording.<br>Local records may contain private conversations, commands, and model replies.<br>View record settings |
+| 磁盘两项上限均为 0／保存后才均为 0；错误定位和问号按钮 | 记录不会自动删除，磁盘占用会继续增长。<br>保存后，记录将不再自动删除，磁盘占用会继续增长。<br>检查「{field}」<br>{group}：说明<br>{group}：收起说明 | Records are not deleted automatically. Disk use will keep growing.<br>After saving, records will no longer be deleted automatically. Disk use will keep growing.<br>Check “{field}”<br>Help for {group}<br>Hide help for {group} |
 | 通用辅助技术名称：字段、分组、映射行、无文本图标；可见文字足够时不多读一遍 | {field}：说明<br>{field}：收起说明<br>{field}：恢复默认<br>展开{group}<br>收起{group}<br>第 {row} 行：{field}<br>删除第 {row} 行<br>查看{field} | Help for {field}<br>Hide help for {field}<br>Restore the default for {field}<br>Expand {group}<br>Collapse {group}<br>Row {row}: {field}<br>Remove row {row}<br>View {field} |
 
 <a id="copy-session"></a>
@@ -725,9 +740,9 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 ### 6.5 容易发现的说明入口
 
-每个设置字段提供常驻“说明”文字按钮，详细说明默认收起，点击在本字段内展开。数字、下拉、多选、布尔、模型与映射等控件一致，不只使用悬停才显眼的图标。
+分组收起时也显示用途和右侧问号。问号单独开合本组详细说明，不连带切换表单，也不把说明限制在悬停提示里。按字段名称组织详细说明，用户不必猜每段在解释哪个控件。展开表单后，字段旁保留常驻短句；不再逐项重复放置「说明」文字按钮。必要默认、零值、选择前应了解的后果和限制仍在相关操作旁直接可见。
 
-可用键盘聚焦，以 Enter 或空格切换，焦点清晰，辅助技术可辨认所属字段和展开状态。浅深主题文字对比度至少 4.5:1，点击区域至少 24×24 CSS 像素。按钮保持次要操作样式；开合不改变草稿或保存。必要默认、零值和风险就近常驻，不藏在帮助中。
+开合、问号和定位按钮可用键盘聚焦，以 Enter 或空格操作，焦点清晰。辅助技术能辨认所属组或字段、操作用途及展开状态。浅深主题文字对比度至少 4.5:1，点击区域至少 24×24 CSS 像素。开合不改变草稿或保存状态。
 
 ## 7. 审计与审查记录
 
@@ -835,7 +850,8 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 结果及人工 | 完整及最小 JSON 可用；畸形、空、真实截断不允许；模型未提供字段不伪造；人工备用、抢答、取消与唯一结算正确，关页不重计时 |
 | 模型及配置 | 三层选择、精确及通用映射、不可用回退、旧字典和持久化正确；损坏选择文件先备份再重建，失败不覆盖；显式温度和原配置迁移可核对 |
 | 调度 | 全局、模型和会话容量及排队计时两态正确；放宽主动唤醒、收紧不抢占、不丢弃旧队列、不重置时限，单路由故障不阻健康任务 |
-| 页面 | 真实页面中常用设置直接可见，其他组默认收起；草稿、恢复默认、保存、错误定位、秒数、两语和说明入口正确；H7 的输入、焦点、原生样式和会话标记可操作 |
+| 设置页 | 在真实页面核对中英文、深浅主题及宽窄窗口（含 430 CSS 像素）。初次只展开基本设置；收起仍能解释九组用途、核对生效摘要和送审风险。用键盘分别查看帮助和定位字段，不丢草稿。将全文记录、未保存的范围扩大和无效时限同时显示，能分清当前状态、保存后风险和不能保存的原因。改正、恢复默认、保存并重开，核对秒数、来源和生效值；保存失败、迁移未确认、读不到设置时不误报成功。窄窗仍能认出映射字段并操作。 |
+| 会话界面 | H7 的输入、焦点、原生样式和会话标记可操作 |
 | 记录 | 默认摘要解释结果，最终决定与模型结论分开；首次、刷新和部分读取故障真实显示；重启回读、磁盘策略、清扫与新写入交错及状态回收正确 |
 | 安装与恢复 | 安装、升级、使用、停用、卸载、重装及恢复按变化覆盖；依赖复用不重复安装，不自动改用户 YAML；旧配置和保留数据处置可核对 |
 | 兼容及产物 | 各目标 RC 的准入、同版同树依赖、加载及受影响接口分别验证；集合外版本、混版和混树有反例；包、锁文件、安装件和版本标识一致 |

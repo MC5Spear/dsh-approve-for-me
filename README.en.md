@@ -6,7 +6,9 @@ dsh-approve-for-me is a third-party automatic approval plugin for long-running D
 
 The DSH sandbox remains in place. Each approval covers one operation. The plugin is not affiliated with DeepSeek.
 
-## Current version and scope
+## Available version and scope
+
+**Routine maintenance has ended for DSH 0.2.0 and 0.2.1.** Alpha.7 is the last test build for the 0.2.1 RC line. It will not be promoted to stable. The old stable branch is for reference only. Development is moving directly to DSH 0.3.0, skipping DSH 0.2.2. The instructions below reproduce the old build and do not apply to either newer host.
 
 | Component | Requirement |
 | --- | --- |
@@ -32,7 +34,7 @@ Records default to summaries. Masking can miss private information and does not 
 
 ## Installation
 
-The steps below install the latest version on the [GitHub alpha branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>). The branch changes over time. Record the installed revision or archive checksum. For verified source or an archive, see [local installation](<docs/user-reference.en.md#install-script-approval>).
+These instructions use DSH `0.2.1-rc.5` Web. For verified source or an archive, see [local installation](<docs/user-reference.en.md#install-script-approval>).
 
 Before installing or updating:
 
@@ -41,18 +43,34 @@ Before installing or updating:
 3. Confirm the target profile, Git, and pnpm. Check pnpm with `corepack pnpm --version`. The example uses profile `web`.
 
 <a id="install-web"></a>
-### Install in DSH Web
+### Install or update in DSH Web
 
-To update a third-party plugin, [disable it and back up its configuration and records](<docs/user-reference.en.md#uninstall>), then uninstall the old version through DSH without manually deleting its data.
+**Updating an existing installation?** Follow the [removal instructions](<docs/user-reference.en.md#uninstall>) and uninstall the old version in **Plugins**, keeping your configuration and records. This DSH version has no one-click **Update** for third-party plugins. Skip removal for a new installation.
 
-1. Open **Plugins** → **Add plugin**, or choose **Install a third-party plugin**.
-2. Paste `github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha` into **Package name or address** and install it.
-3. If DSH asks you to reload or restart, finish or safely stop running tasks first. Keep a standard preset and leave automatic approval off while checking the version.
+1. Open **Plugins** and select **Add plugin**, or choose **Install a third-party plugin** from the adjacent menu. Both open the same dialog.
+2. Paste **one** of these addresses into **Package name or address**, not a shell command.
+
+   **By commit** to reproduce [alpha.7](<https://github.com/MC5Spear/dsh-approve-for-me/commit/ea8f06210acdda9b34fe9bbf376eb92d1ee15025>) exactly:
+
+   ```text
+   github:MC5Spear/dsh-approve-for-me#ea8f06210acdda9b34fe9bbf376eb92d1ee15025
+   ```
+
+   **By branch** to install the revision the [branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>) points to at installation time. It is frozen at alpha.7. This does not enable automatic updates:
+
+   ```text
+   github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha
+   ```
+
+3. Check the repository and branch or commit, then select **Install**. If a confirmation appears, check the source before proceeding. If **Enable now** appears after installation, check the version before enabling. Enabling loads existing settings. Do not assume automatic approval is off. Keep a standard preset selected and check the approval mode, scope, and upgrade notices.
+4. Restart safely or reload the page if prompted, then verify the loaded version as described below. If the source or version differs, do not use automatic approval.
 
 ### Install from the command line
 
+Skip this if you installed through Web. This command pins alpha.7. To use the branch instead, replace the last argument with the branch address above.
+
 ```powershell
-dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha
+dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#ea8f06210acdda9b34fe9bbf376eb92d1ee15025
 ```
 
 Restart DSH safely, then reload the page. See [installation reference](<docs/user-reference.en.md#installation>) for source directories, local packaging, pinned revisions, and troubleshooting. This version no longer requires a plugin-owned `koffi` dependency or install-script permission. Do not install another native component to resolve an old warning.
