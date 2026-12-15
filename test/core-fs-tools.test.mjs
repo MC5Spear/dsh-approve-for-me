@@ -18,8 +18,18 @@ import { memFs, BINARY, realFs } from './helpers/core-fs.mjs';
 // 既有内存文件系统用例按 POSIX 平台运行：Windows 分类、盘符表与链接识别另有专门用例。
 // 目录项链接识别走 Node `fs.readdir`；内存替身没有真实目录，`memFs` 自带 `dirents`/`nodeLstat`
 // 按同一映射提供目录项与 Node 侧辅助函数，调查工具优先取宿主 fs 上的这些接口。
-const createFsToolsOnLinux = (input) => createFsTools({ platform: 'linux', ...input });
-const createReviewToolsOnLinux = (input) => createReviewTools({ localPlatform: 'linux', ...input });
+// POSIX 平台默认有本机挂载表（design §4.4）：测试夹具按本机挂载（local）注入；挂载表缺失的跳过行为在
+// core-share-reads.test.mjs 单独覆盖。
+const linuxDriveTypes = () => ({
+  lookup: async () => ({ class: 'local', source: 'injected' }),
+  mountLookup: async () => ({ class: 'local', source: 'injected' }),
+  state: { status: 'ok', failures: 0 },
+  mountState: { status: 'ok' },
+});
+const createFsToolsOnLinux = (input) => createFsTools({ platform: 'linux', driveTypes: linuxDriveTypes(), ...input });
+const createReviewToolsOnLinux = (input) => createReviewTools({ localPlatform: 'linux', driveTypes: linuxDriveTypes(), ...input });
+// 真实临时目录使用宿主平台路径形态（Windows 上是 C:\…，POSIX 上是 /…）；盘符/挂载查询用本机替身。
+const createFsToolsOnHost = (input) => createFsTools({ platform: process.platform, driveTypes: linuxDriveTypes(), ...input });
 
 const bigText = (lines) => Array.from({ length: lines }, (_, index) => `line ${index + 1}: ${'x'.repeat(60)}`).join('\n');
 
@@ -254,7 +264,7 @@ test('ISS-549：真实临时目录 501 文件、无命中但扫描被文件上�
   mkdirSync(join(dir, 'small'));
   writeFileSync(join(dir, 'small', 'a.txt'), 'x', 'utf8');
   const fs = realFs();
-  const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: dir } });
+  const tools = createFsToolsOnHost({ fs, cwd: { known: true, path: dir } });
   // 501 个文件全部不含 needle：扫描 500 个后达到 maxFiles，无命中但扫描不完整。
   const found = await tools.execute('search_files', { path: '.', query: 'needle' });
   assert.equal(found.status, 'empty');
@@ -262,8 +272,7 @@ test('ISS-549：真实临时目录 501 文件、无命中但扫描被文件上�
   assert.equal(found.files, 500);
   assert.equal(found.bytes, 500);
   // 摘要直接取工具载荷：empty 也要带截断与范围，不能只写 name/status。
-  const reviewTools = createReviewToolsOnLinux({
-    fs,
+  const reviewTools = createReviewTools({ localPlatform: process.platform, driveTypes: linuxDriveTypes(), fs,
     binding: { sessionId: 's1', cwdKnown: true, cwd: dir },
     materials: { chain: { current: 's1' } },
   });
@@ -334,7 +343,7 @@ test('ISS-610：600 文件对照——目标在第 550 个，前 500 个无命�
   const host = realFs();
   let reads = 0;
   const fs = { ...host, readText: async (target) => { reads += 1; return host.readText(target); } };
-  const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: dir } });
+  const tools = createFsToolsOnHost({ fs, cwd: { known: true, path: dir } });
   // 公开版的对照：前 500 个无命中即返回空，模型无从继续。维护版：empty 仍返回，但标截断并给出续查位置。
   const first = await tools.execute('search_files', { path: '.', query: 'needle' });
   assert.equal(first.status, 'empty', '前 500 个文件无命中');

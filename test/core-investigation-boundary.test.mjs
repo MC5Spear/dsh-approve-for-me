@@ -1046,7 +1046,7 @@ test('ISS-627：POSIX 符号链接走同一目录项识别——祖先段/最终
     if (info === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
     return { isSymbolicLink: () => false, isDirectory: () => info.type === 'directory', isFile: () => info.type === 'file', size: info.size };
   };
-  const tools = createFsTools({ fs, platform: 'linux', cwd: { known: true, path: '/w' }, dirEntries: fs.dirents, nodeLstat });
+  const tools = createFsTools({ fs, platform: 'linux', driveTypes: { mountLookup: async () => ({ class: 'local', source: 'injected' }) }, cwd: { known: true, path: '/w' }, dirEntries: fs.dirents, nodeLstat });
   // 祖先段是符号链接。
   const ancestor = await tools.execute('read_file', { path: '/w/rootlink/target.txt' });
   assert.equal(ancestor.code, 'PATH_SYMLINK_UNSUPPORTED');
@@ -1257,7 +1257,7 @@ test('ISS-627：POSIX 不启用 Windows 规则，//host/share 按普通路径处
   const fs = countingFs();
   // 目录项替身：各段在父目录里都是普通项，路径到达宿主；本用例核对的是 Windows 规则不在 POSIX 启用，不是链接识别。
   const dirEntries = async () => ['host', 'share', 'a.txt'].map((name) => ({ name, isSymbolicLink: () => false, isDirectory: () => name !== 'a.txt', isFile: () => name === 'a.txt' }));
-  const tools = createFsTools({ fs, platform: 'linux', cwd: { known: true, path: '/work' }, dirEntries });
+  const tools = createFsTools({ fs, platform: 'linux', driveTypes: { mountLookup: async () => ({ class: 'local', source: 'injected' }) }, cwd: { known: true, path: '/work' }, dirEntries });
   const result = await tools.execute('read_file', { path: '//host/share/a.txt' });
   assert.equal(result.status, 'ok', `按普通路径处理；实际 ${result.code ?? result.status}`);
   assert.ok(fs.calls.resolve >= 1);

@@ -8,7 +8,7 @@ import test from 'node:test';
 import { createVolatile, updateVolatile, volatileEntries } from '@deepseek-ai/cosmokit';
 import { apply, coreOf } from '../lib/index.js';
 import { Config as PluginConfig } from '../lib/config.js';
-import { RPC_METHODS } from '../lib/bridge.js';
+import { RPC_METHODS, ReadOnlyApproveForMeService } from '../lib/bridge.js';
 import { getStateResultSchema } from '../typert.host.js';
 
 const ALLOW_JSON = '{"outcome":"allow","risk_level":"low","user_authorization":"medium","rationale":"The command is a read-only listing within the recorded workspace delegation."}';
@@ -775,13 +775,18 @@ test('会话级模型选择持久化：设置后重建入口仍读回；损坏�
     try {
       apply(corruptEnv.ctx, { enabled: true, reviewer: { model: 'p/reviewer' } }, { host: { ok: true }, home: corruptHome });
       const service = corruptEnv.provided.approveForMe;
-      assert.equal(service.choiceFor('s1').choice, undefined, '损坏文件按空选择降级');
+      assert.deepEqual(service.choiceFor('s1').choice, { kind: 'unreadable', state: 'corrupt' }, '损坏文件按选择不可读降级');
       const state = await service.getState('s1');
       assert.equal(state.storeCorrupt, true);
+      assert.equal(state.sessionStoreState, 'corrupt');
+      assert.equal(state.fallbackReason, 'session-choice-damaged');
+      assert.ok(state.modelIssues.some((issue) => issue.scope === 'session'
+        && issue.reason === '会话模型选择文件已损坏。下次保存会先备份该文件；原有选择需要重新设置。'), '控件故障行说明整文件损坏');
       assert.ok(corruptEnv.audits.some((line) => /损坏/.test(line)), '降级原因写入日志');
       const recovered = service.setSessionModel('s1', 'p/reviewer', 'high');
       assert.equal(recovered.ok, true, '损坏文件不阻断后续保存');
       assert.equal(typeof recovered.backupFile, 'string', '写前备份损坏载体');
+      assert.equal(recovered.backupKind, 'corrupt');
       assert.deepEqual(service.choiceFor('s1').choice, { kind: 'set', model: 'p/reviewer', effort: 'high' });
     } finally {
       await corruptEnv.dispose();
@@ -993,6 +998,119 @@ test('ISS-618 入口接线：宿主三处写入口的 internal/config 校验拒�
       { reviewProtection: { enabled: true }, tools: ['bash'], denyPatterns: ['['] },
     );
   } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('入口接线：接管设置 volatile 变化即时刷新子会话状态句（design §2.8 第 11 步、§9.3）——不改权限预设、不唤醒会话、旧消息不动', async () => {
+  const home = tempHome();
+  const subHeader = { id: 'sub', cwd: 'W:/work', agentPreset: 'auto-approve', parentSession: 's1', delegationDepth: 1, origin: 'subagent' };
+  const env = makeCtx(home, { liveSessions: [{ id: 'sub', header: subHeader }] });
+  try {
+    const config = { enabled: true, mode: 'rules', trigger: { presets: ['auto-approve'], subagents: 'review' } };
+    apply(env.ctx, config, { host: { ok: true }, home });
+    const core = coreOf(env.ctx);
+    const subagentStart = env.listeners.find((entry) => entry.event === 'subagent/start');
+    const volatile = env.listeners.find((entry) => entry.event === 'loader/volatile-update');
+    const assemble = env.listeners.find((entry) => entry.event === 'system-prompt/assemble');
+    subagentStart.handler({ id: 'sub', parentSessionId: 's1' }, { id: 's1', session: { id: 's1', header: { id: 's1', cwd: 'W:/work', agentPreset: 'auto-approve' } } });
+    assert.equal(core.gate.statusOf('sub'), 'covered', '初始：子会话由独立审查覆盖');
+    assert.equal(core.gate.promptStateOf('sub').status, 'covered');
+    const writesBefore = JSON.parse(JSON.stringify(env.presetWrites));
+    const statusTextOf = async () => {
+      const assembly = { sections: [], contexts: [{ name: 'approval:policy', order: 115, text: 'x' }], variables: {} };
+      const result = await assemble.handler(assembly, { session: { id: 'sub', header: subHeader } }, async () => assembly);
+      return result.contexts.find((item) => item.name === 'approve-for-me:status')?.text ?? '';
+    };
+    assert.match(await statusTextOf(), /independent approve-for-me review/u, '初始装配状态句写明独立审查');
+
+    config.mode = 'off';
+    volatile.handler([['mode']]);
+    assert.equal(core.gate.statusOf('sub'), 'uncovered', 'mode=off 立即改口');
+    assert.equal(core.gate.promptStateOf('sub').status, 'uncovered', 'promptStates 同步更新');
+    assert.deepEqual(env.presetWrites, writesBefore, '不调用 permissionPresets.set 写身份');
+    assert.doesNotMatch(await statusTextOf(), /independent approve-for-me review/u, '下一次装配用新状态句');
+
+    config.mode = 'rules';
+    volatile.handler([['mode']]);
+    assert.equal(core.gate.statusOf('sub'), 'covered', '恢复 mode 后已登记子会话回到 covered');
+    config.trigger.subagents = 'skip';
+    volatile.handler([['trigger', 'subagents']]);
+    assert.equal(core.gate.statusOf('sub'), 'uncovered', 'trigger.subagents=skip 立即改口');
+    config.trigger.subagents = 'review';
+    volatile.handler([['trigger', 'subagents']]);
+    assert.equal(core.gate.statusOf('sub'), 'covered');
+    config.trigger.presets = ['other'];
+    volatile.handler([['trigger', 'presets']]);
+    assert.equal(core.gate.statusOf('sub'), 'uncovered', '根预设移出名单立即改口');
+    config.trigger.presets = ['auto-approve'];
+    volatile.handler([['trigger', 'presets']]);
+    assert.equal(core.gate.statusOf('sub'), 'covered', '根预设恢复名单后回到 covered');
+    assert.deepEqual(env.presetWrites, writesBefore, '全程没有新增权限预设写入或身份写入');
+
+    // 无关键不触发刷新：配置对象变化但未收到相关路径时不改状态句。
+    config.mode = 'off';
+    volatile.handler([['ui', 'trace', 'diskKeepSessions']]);
+    assert.equal(core.gate.statusOf('sub'), 'covered', '非接管设置键不刷新状态句');
+  } finally {
+    await env.dispose();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('ISS-632 入口接线：配置无效时只读 getState 可达——安装/接管/阻断/文件服务/并发/名单字段齐全，写与目录端点不注册、零落盘', async () => {
+  const home = tempHome();
+  const env = makeCtx(home, { filesystem: false });
+  try {
+    apply(env.ctx, { enabled: true, reviewer: { timeoutMs: -1 } }, { host: { ok: true }, home });
+    const core = coreOf(env.ctx);
+    assert.equal(core.state, 'unavailable');
+    assert.equal(core.reasonCode, 'config-invalid');
+    assert.equal(env.listeners.length, 0, '配置无效不注册任何监听器/审批入口');
+    assert.equal(env.presetWrites.length, 0, '不写任何权限预设');
+    assert.equal(existsSync(join(home, 'approve-for-me')), false, '不建记录、状态或身份文件');
+    const service = env.provided.approveForMe;
+    assert.ok(service instanceof ReadOnlyApproveForMeService);
+    for (const method of RPC_METHODS) {
+      if (method === 'getState') continue;
+      assert.equal(typeof service[method], 'undefined', `${method} 端点不注册`);
+    }
+    const state = await service.getState('s1');
+    assert.equal(state.install.status, 'failed');
+    assert.equal(state.install.reason, 'config-invalid');
+    assert.match(state.install.detail, /timeoutMs/u, '安装详情带校验原因');
+    assert.deepEqual(state.install.fileService, { status: 'unavailable', code: 'FS_UNAVAILABLE' });
+    assert.equal(state.takeover.active, false);
+    assert.equal(state.takeover.blocked, true);
+    assert.equal(state.takeover.reason, 'config-blocked');
+    assert.deepEqual(state.configHealth, { takeover: 'blocked', reason: 'config-invalid', detail: state.install.detail });
+    assert.equal(state.blockedBy, 'config-blocked');
+    assert.equal(state.triggerPresets, null, '配置无效不下发不可信名单');
+    assert.equal(state.found, true);
+    assert.equal(state.concurrency.unconfirmedStreams, 0);
+    assert.equal(state.concurrency.unconfirmedStreamsOverflowed, 0);
+    assert.deepEqual(state.concurrency.routeSuspended, []);
+    assert.equal(state.concurrency.streamSuspendThreshold, 2);
+    assert.equal(Array.isArray(state.modelIssues), true);
+    assert.equal(state.sessionModel, null);
+    assert.equal(getStateResultSchema.parse(state).install.reason, 'config-invalid', '返回形状通过 Typert strict schema');
+
+    // 官方 auto 仍由宿主 current() 核实，不依赖名单：只对该会话返回 official-auto，其余 config-blocked。
+    env.ctx.permissionPresets.current = () => 'auto';
+    const autoState = await service.getState('s1');
+    assert.equal(autoState.blockedBy, 'official-auto');
+    assert.equal(autoState.takeover.blocked, true);
+    assert.equal(autoState.takeover.reason, 'config-blocked');
+    env.ctx.permissionPresets.current = () => 'auto-approve';
+
+    // detail 缺失时用固定“未提供原因。”。
+    const bare = makeCtx(home);
+    const missing = new ReadOnlyApproveForMeService(bare.ctx, {});
+    const bareState = await missing.getState('s1');
+    assert.equal(bareState.install.detail, '未提供原因。');
+    assert.equal(bareState.configHealth.detail, '未提供原因。');
+  } finally {
+    await env.dispose();
     rmSync(home, { recursive: true, force: true });
   }
 });

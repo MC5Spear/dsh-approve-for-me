@@ -219,7 +219,17 @@ function makeReviewer({ world, llm, clock, recheckLog, liveAgents = [], fileServ
     services: {
       sessionQuery: world.host,
       sessionController: world.controller,
-      ...(fileService && { fs: fileService, localPlatform: 'linux' }),
+      // 夹具路径为 Windows 形态（C:/workspace），盘符表与挂载表都按本机处理，不启动真实查询。
+      ...(fileService && {
+        fs: fileService,
+        localPlatform: 'win32',
+        driveTypes: {
+          lookup: async () => ({ class: 'local', source: 'injected' }),
+          mountLookup: async () => ({ class: 'local', source: 'injected' }),
+          state: { status: 'ok', failures: 0 },
+          mountState: { status: 'ok' },
+        },
+      }),
       // `ctx.agents` 注册表替身：列在 liveAgents 里的会话按存活祖先处理（复核读该代理的 inbox 并走分页通道）。
       agents: { get: (id) => (liveAgents.includes(id) ? world.agent(id) : undefined) },
     },
@@ -653,12 +663,18 @@ for (const size of [1000, 1600]) {
     const reads = [];
     const bodies = paths.map((path, index) => `${index}`.repeat(size - 6) + `END-${index}!`);
     const fileService = {
-      resolve: async (raw) => ({ displayPath: raw }),
+      resolve: async (raw) => ({ displayPath: String(raw).replace(/\\/gu, '/') }),
       stat: async (file) => ({ type: 'file', size: paths.includes(file.displayPath) ? size : 0 }),
       readText: async (file) => {
         if (!paths.includes(file.displayPath)) return '';
         reads.push(file.displayPath);
         return bodies[paths.indexOf(file.displayPath)];
+      },
+      dirents: async (dir) => {
+        const key = String(dir).replace(/\\/gu, '/').replace(/\/+$/u, '');
+        if (key === 'C:') return [{ name: 'workspace', isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false }];
+        if (key === 'C:/workspace') return paths.map((item) => ({ name: item.split('/').pop(), isSymbolicLink: () => false, isDirectory: () => false, isFile: () => true }));
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
       },
     };
     const events = [userEvent(0, 'EARLY-TASK: 处理项目目录。')];

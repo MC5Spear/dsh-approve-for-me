@@ -106,6 +106,42 @@ function services() {
   };
 }
 
+/** Windows 平台夹具的盘符表替身：C:/workspace 相关用例都按本机盘处理，不启动真实查询。 */
+const localDriveTypes = () => ({
+  lookup: async () => ({ class: 'local', source: 'injected' }),
+  mountLookup: async () => ({ class: 'local', source: 'injected' }),
+  state: { status: 'ok', failures: 0 },
+  mountState: { status: 'ok' },
+});
+
+/** 按文件路径集合生成 Windows 目录项替身：根目录含 workspace，逐级目录含其文件和子目录。 */
+function direntsForFiles(files) {
+  const dirs = new Map();
+  const add = (dirKey, name, isDirectory) => {
+    const entries = dirs.get(dirKey) ?? new Map();
+    const previous = entries.get(name);
+    entries.set(name, { name, isDirectory: previous?.isDirectory === true || isDirectory });
+    dirs.set(dirKey, entries);
+  };
+  for (const rawPath of Object.keys(files)) {
+    const parts = String(rawPath).replace(/\\/gu, '/').split('/').filter((part) => part.length > 0);
+    for (let index = 1; index < parts.length; index += 1) {
+      add(parts.slice(0, index).join('/'), parts[index], index < parts.length - 1);
+    }
+  }
+  return async (dir) => {
+    const key = String(dir).replace(/\\/gu, '/').replace(/\/+$/u, '');
+    const entries = dirs.get(key);
+    if (entries === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    return [...entries.values()].map((item) => ({
+      name: item.name,
+      isSymbolicLink: () => false,
+      isDirectory: () => item.isDirectory,
+      isFile: () => !item.isDirectory,
+    }));
+  };
+}
+
 /** 合成 user/message（data 本身是消息体）。 */
 const userEvent = (seq, text, source = { kind: 'user', rpcId: `r${seq}` }) => ({ type: 'user/message', seq, time: seq, surfaceOp: 'append', data: { id: `m${seq}`, role: 'user', content: [{ type: 'text', text }], source } });
 const delegateEvent = (seq, text, senderSessionId) => userEvent(seq, text, { kind: 'agent-message', senderSessionId, form: 'relay' });
@@ -512,8 +548,9 @@ test('审查器：调查工具耗时按实际调用累计，注入延迟时为�
       await new Promise((resolve) => setTimeout(resolve, 30));
       throw Object.assign(new Error('slow disk'), { code: 'EIO' });
     },
+    dirents: direntsForFiles({ 'C:/workspace/slow.txt': '' }),
   };
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: delayedFs, localPlatform: 'linux' } } });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: delayedFs, localPlatform: 'win32', driveTypes: localDriveTypes() } } });
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.ok(verdict.toolMs >= 20, `实际工具耗时应有下限，得到 ${verdict.toolMs}`);
@@ -580,8 +617,9 @@ test('ISS-602 审查器：工具轮后的第二次调用按当轮真实剩余替
   const slowFs = {
     resolve: async (raw) => { clock += 4200; return { displayPath: raw }; },
     stat: async () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); },
+    dirents: direntsForFiles({ 'C:/workspace/a.txt': '' }),
   };
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { now: () => clock, services: { ...services(), fs: slowFs, localPlatform: 'linux' } } });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { now: () => clock, services: { ...services(), fs: slowFs, localPlatform: 'win32', driveTypes: localDriveTypes() } } });
   const verdict = await reviewer.review(binding({ startedAt: 1000 }), { cfg, signal: new AbortController().signal });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 2);
@@ -921,7 +959,7 @@ test('ISS-549：工具轮的截断、跳过类别与范围随审查结果进入�
     sessionQuery: { observeSession: async (id) => ({ header: { id }, events, cursor: 7 }) },
     sessionController: { page: async ({ beforeSeq }) => ({ records: events.filter((event) => beforeSeq === undefined || event.seq < beforeSeq).map((event) => ({ type: 'event', event })), hasMore: true }) },
   };
-  const { reviewer, cfg, records } = makeReviewer({ llm, deps: { services: { ...historyServices, fs: fakeTreeFs(), localPlatform: 'linux' } } });
+  const { reviewer, cfg, records } = makeReviewer({ llm, deps: { services: { ...historyServices, fs: fakeTreeFs(), localPlatform: 'win32', driveTypes: localDriveTypes() } } });
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   const tools = verdict.investigation.tools;
@@ -961,7 +999,7 @@ test('ISS-549：无命中但扫描被上限截断时，审查器记录保留 emp
   });
   const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, 'inspect the workspace')] } } });
   const records = [];
-  const { reviewer, cfg } = makeReviewer({ llm, records, deps: { services: { ...host, fs: realFs(), localPlatform: 'linux' } } });
+  const { reviewer, cfg } = makeReviewer({ llm, records, deps: { services: { ...host, fs: realFs(), localPlatform: 'win32', driveTypes: localDriveTypes() } } });
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   const tool = verdict.investigation.tools[0];
@@ -987,7 +1025,11 @@ function fakeTreeFs() {
     'C:/workspace/locked.txt': { size: 10, readError: 'EACCES' },
     'C:/workspace/ok/hit.txt': { size: 23, content: 'needle here\nsecond line' },
   };
+  // 路径边界会把 Windows 路径归一为反斜杠形态；夹具按斜杠键保存，显示路径统一回斜杠。
+  const normalize = (dir) => String(dir).replace(/\\/gu, '/').replace(/\/+$/u, '');
+  const links = new Set(['C:/workspace/link']);
   const handle = (path) => ({ handle: path, displayPath: path });
+  const pathOf = (target) => normalize(typeof target === 'string' ? target : target?.handle);
   const entry = (name, type, extra = {}) => ({ name, type, target: handle(`C:/workspace/${name}`), ...extra });
   const dirs = {
     'C:/workspace': [
@@ -999,12 +1041,10 @@ function fakeTreeFs() {
     'C:/workspace/denied': [],
     'C:/workspace/ok': [entry('ok/hit.txt', 'file', { size: 23 })],
   };
-  const links = new Set(['C:/workspace/link']);
   const fail = (code) => Promise.reject(Object.assign(new Error(code), { code }));
-  const pathOf = (target) => (typeof target === 'string' ? target : target?.handle);
-  const normalize = (dir) => String(dir).replace(/\\/gu, '/').replace(/\/+$/u, '');
   const dirents = async (dir) => {
     const key = normalize(dir);
+    if (key === 'C:') return [{ name: 'workspace', isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false }];
     if (key === 'C:/workspace/denied') throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
     const entries = dirs[key];
     if (entries === undefined) throw Object.assign(new Error('ENOTDIR'), { code: 'ENOTDIR' });
@@ -1510,10 +1550,11 @@ test('接收边界（ISS-633）审查器：排队事件里的 inserted 正文不
 function textFileFs(files) {
   const bytesOf = (target) => Buffer.from(files[target?.displayPath] ?? '', 'utf8');
   return {
-    resolve: async (raw) => ({ displayPath: raw }),
+    resolve: async (raw) => ({ displayPath: String(raw).replace(/\\/gu, '/') }),
     stat: async (target) => ({ type: 'file', size: bytesOf(target).byteLength }),
     readText: async (target) => files[target?.displayPath] ?? '',
     readByteRange: async (target, { offset, length }) => new Uint8Array(bytesOf(target).subarray(offset, offset + length)),
+    dirents: direntsForFiles(files),
   };
 }
 
@@ -1542,7 +1583,7 @@ test('ISS-620 审查器：多轮读取后累计输入超窗时先裁剪再发送
     'C:/workspace/b.txt': 'b'.repeat(120),
     'C:/workspace/big.txt': 'x'.repeat(60000),
   };
-  const host = { ...services(), fs: textFileFs(files), localPlatform: 'linux' };
+  const host = { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() };
   const llm = fakeLlm({
     streams: [
       toolCallRound('t1', 'C:/workspace/a.txt'),
@@ -1583,7 +1624,7 @@ test('ISS-620 审查器：工具结果裁剪后仍超窗时整轮删除较早调
     streams.push(toolCallRound(`t${index}`, path));
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
-  const host = { ...services(), fs: textFileFs(files), localPlatform: 'linux' };
+  const host = { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() };
   const llm = fakeLlm({ streams });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
   const route = boundWindowRoute(18606);
@@ -1613,7 +1654,7 @@ test('ISS-620 审查器：整轮删除较早工具轮后，续读位置仍写入
   files['C:/workspace/small.txt'] = 'S'.repeat(1000);
   streams.push(toolCallRound('t-small', 'C:/workspace/small.txt'));
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
-  const host = { ...services(), fs: textFileFs(files), localPlatform: 'linux' };
+  const host = { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() };
   const llm = fakeLlm({ streams });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
   const route = boundWindowRoute(30891);
@@ -1647,7 +1688,7 @@ test('ISS-620 审查器：较早的历史搜索结果被省略或整轮删除时
       textStop('{"outcome":"allow","risk_level":"low"}'),
     ],
   });
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...historyServices, fs: fakeTreeFs(), localPlatform: 'linux' } } });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...historyServices, fs: fakeTreeFs(), localPlatform: 'win32', driveTypes: localDriveTypes() } } });
   // 窗口装得下材料加一轮结果，装不下两轮：较早的搜索结果必须被省略，最近的翻页结果保留。
   // 窗口数值随工具定义的长度微调（定义随每次请求发送）；两轮结果相差上千 token，不影响“装得下一轮、装不下两轮”。
   const route = boundWindowRoute(28091);
@@ -1701,7 +1742,7 @@ async function appendedBudgetScenario(rounds, planOverrides = {}) {
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
   const llm = fakeLlm({ streams });
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: textFileFs(files), localPlatform: 'linux' } } });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() } } });
   const route = boundWindowRoute(18606, planOverrides);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   return { llm, verdict, route };
@@ -1716,7 +1757,8 @@ function assertRequestsWithinBudget(llm, route) {
 }
 
 test('ISS-620 审查器：按轮重估、达标即停，最近工具轮及其结果保留', async () => {
-  const { llm, verdict, route } = await appendedBudgetScenario(8, { inputBudget: 14936 });
+  // 预算按当前系统提示与工具定义的占用调定：只留最近一轮时估算约 15070，须高于它并低于 8 轮总量。
+  const { llm, verdict, route } = await appendedBudgetScenario(8, { inputBudget: 15136 });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   const sent = llm.calls.at(-1);
   const text = sent.messages.map(budgetText).join('\n');

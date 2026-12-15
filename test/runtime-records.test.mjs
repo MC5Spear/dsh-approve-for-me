@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { SCHEMA_VERSION } from '../lib/core/constants.js';
 import { createLifecycle } from '../lib/core/lifecycle.js';
 import { createFsTools } from '../lib/core/fs-tools.js';
+import { createPathBoundary } from '../lib/core/path-boundary.js';
 import { investigationEntryOf } from '../lib/core/reviewer.js';
 import { clipText, createTraceStore, reviewIdOf } from '../lib/runtime/trace-store.js';
 import { createRuntime, argsSummaryOf } from '../lib/runtime/runtime.js';
@@ -123,7 +124,9 @@ test('跳过的链接计数落盘后原样读回：现行记录的合并字段�
     if (info === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
     return { isSymbolicLink: () => false, isDirectory: () => info.type === 'directory', isFile: () => info.type === 'file', size: info.size };
   };
-  const tools = createFsTools({ fs, platform: 'linux', cwd: { known: true, path: '/w' }, dirEntries: fs.dirents, nodeLstat });
+  // POSIX 路径按设计 §4.4 先判挂载类别；测试注入本机根挂载，避免测试宿主不是 Linux 时读不到挂载表。
+  const pathBoundary = createPathBoundary({ platform: 'linux', cwd: { known: true, path: '/w' }, mountTable: new Map([['/', 'ext4']]) });
+  const tools = createFsTools({ fs, platform: 'linux', cwd: { known: true, path: '/w' }, dirEntries: fs.dirents, nodeLstat, pathBoundary });
   const found = await tools.execute('search_files', { path: '/w/src', query: 'needle' });
   assert.equal(found.symlinksSkipped, 2, '目录链接与文件链接各计一次');
   const summaryEntry = investigationEntryOf('search_files', { isError: false, payload: found });
@@ -259,12 +262,13 @@ test('ISS-562 中间行损坏：损坏行跳过、其余可读内容保留，rea
   assert.equal(listed.damagedLines, 1);
   assert.equal(listed.tornLastLine, false);
   assert.deepEqual(listed.records.map((row) => row.approvalId), ['a1', 'a2'], '损坏行不挡其余可读行');
-  // maxRecords=0 时列表为空是配置所致，不是「没有记录」：文件级三态照报。
+  // maxRecords=0 时不读文件，只返回内存里尚未持久化的行，完整度按“没有读失败”报 complete（ISS-666）。
   const noWindow = createTraceStore({ dir, maxRecords: 0 });
   const empty = await noWindow.list('s1');
   assert.deepEqual(empty.records, []);
-  assert.equal(empty.readState, 'partial');
-  assert.equal(empty.damagedLines, 1);
+  assert.equal(empty.readState, 'complete');
+  assert.equal(empty.damagedLines, 0);
+  assert.equal(empty.tornLastLine, false);
 });
 
 test('ISS-562 完全读不到：readState=unreadable，不带 damagedLines／tornLastLine；磁盘不可读期间内存行的事实保留，缺席结算列为无法确认', async (t) => {
@@ -493,6 +497,125 @@ test('回读窗口 maxRecords=0 不读历史条目，也不删除磁盘；maxByt
   assert.equal(detail.record.finalOutcome, 'allowed-once');
 });
 
+test('ISS-680 首次追加先读取实际文件：末行无换行时先补换行，新行不粘进残行；重启后两行都可读', async (t) => {
+  const dir = makeDir(t);
+  const file = join(dir, 's1.jsonl');
+  const prior = JSON.stringify({
+    sessionId: 's1', reviewId: 's1:c0:review:a0', kind: 'review', approvalId: 'a0', callId: 'c0',
+    toolName: 'pwsh', origin: 'main', startedAt: 1000, stage: 'reviewing', modelOutcome: 'allow',
+    risk: 'low', rationale: '旧行', schemaVersion: SCHEMA_VERSION,
+  });
+  writeFileSync(file, prior, 'utf8'); // 旧行完整但没有结尾换行（末行残迹形态）。
+  const store = createTraceStore({ dir });
+  await store.init();
+  assert.equal(await store.record(entry({ approvalId: 'a1' })), true);
+  const text = readFileSync(file, 'utf8');
+  assert.ok(text.startsWith(`${prior}\n`), '追加前补换行，不把新行粘到旧行末尾');
+  const lines = text.trimEnd().split('\n');
+  assert.equal(lines.length, 2);
+  assert.equal(JSON.parse(lines[0]).approvalId, 'a0');
+  assert.equal(JSON.parse(lines[1]).approvalId, 'a1');
+  const reopened = createTraceStore({ dir });
+  const listed = await reopened.list('s1');
+  assert.equal(listed.readState, 'complete');
+  assert.deepEqual(listed.records.map((row) => row.approvalId), ['a0', 'a1']);
+});
+
+test('ISS-680 首次读取失败（非 ENOENT）不盲目追加：行留在内存缓冲；读取恢复后下一次写入按顺序补写', async () => {
+  const base = memStoreFs();
+  let readFail = true;
+  const fs = {
+    ...base,
+    async readFile(path) {
+      if (readFail && path.endsWith('/s1.jsonl')) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      return base.readFile(path);
+    },
+  };
+  const store = createTraceStore({ dir: 'mem', fs });
+  await store.init();
+  assert.equal(await store.record(entry({ approvalId: 'a1', rationale: '第一条' })), false);
+  assert.equal(base.calls.appendFile, 0, '读失败时不盲目追加');
+  assert.equal(store.hasUnpersisted('s1'), true, '未写出的事实如实保留');
+  const pending = await store.list('s1');
+  assert.equal(pending.status, 'failed');
+  assert.equal(pending.readState, 'unreadable');
+  readFail = false;
+  assert.equal(await store.record(entry({ approvalId: 'a2', rationale: '第二条' })), true);
+  await store.flush();
+  const listed = await store.list('s1');
+  assert.equal(listed.status, 'ok');
+  assert.deepEqual(listed.records.map((row) => row.approvalId), ['a1', 'a2'], '恢复后先补写旧缓冲，再写新行');
+});
+
+test('ISS-666 maxRecords=0 的 list 不读记录文件；未持久化行仍在内存返回且 readState=complete', async () => {
+  const base = memStoreFs();
+  let reads = 0;
+  const fs = {
+    ...base,
+    async readFile(path) {
+      if (path.endsWith('.jsonl')) reads += 1;
+      return base.readFile(path);
+    },
+  };
+  const store = createTraceStore({ dir: 'mem', fs, maxRecords: 0 });
+  await store.init();
+  base.setAppendError(Object.assign(new Error('disk full'), { code: 'ENOSPC' }));
+  assert.equal(await store.record(entry({ approvalId: 'a1', rationale: '未落盘' })), false);
+  const readsAfterRecord = reads;
+  const listed = await store.list('s1');
+  assert.equal(reads, readsAfterRecord, 'list 在窗口 0 时不读文件');
+  assert.equal(listed.status, 'ok');
+  assert.equal(listed.readState, 'complete');
+  assert.equal(listed.damagedLines, 0);
+  assert.equal(listed.tornLastLine, false);
+  assert.equal(listed.hasUnpersisted, true);
+  assert.equal(listed.records.length, 1);
+  assert.equal(listed.records[0].approvalId, 'a1');
+  assert.equal(listed.records[0].unpersisted, true);
+  // 已落盘的行不读盘也不在窗口 0 返回。
+  base.setAppendError(null);
+  assert.equal(await store.record(entry({ approvalId: 'a2' })), true);
+  await store.flush();
+  const readsBeforeList = reads;
+  const again = await store.list('s1');
+  assert.equal(reads, readsBeforeList, '再次 list 同样不读盘');
+  assert.equal(again.records.length, 0);
+  assert.equal(again.hasUnpersisted, false);
+});
+
+test('新记录字段 modelSource/fallbackRecovery/rationaleTruncated/executionTimeMs/fallbackReason/shareReads 落盘并进详情', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir });
+  await store.init();
+  assert.equal(await store.record(entry({
+    approvalId: 'a1',
+    capture: 'summary',
+    fallbackReason: 'route-suspended',
+    fallbackRecovery: 'unconfirmed-exit-or-host-restart',
+    modelSource: 'session',
+    rationaleTruncated: true,
+    executionTimeMs: 42,
+    shareReads: true,
+    streamExit: { status: 'exited-late', waitedMs: 1500 },
+    missingScope: '对 D:\\Q\\proj 及其子目录授予 Users 完全控制',
+    unverifiedFact: '已有授权是否覆盖本次权限变更',
+  })), true);
+  assert.equal(await store.record(entry({
+    kind: 'settle', approvalId: 'a1', endedAt: 2000, finalOutcome: 'allowed-once', decisionSource: 'model',
+    capture: 'summary', executionTimeMs: 42, shareReads: true,
+  })), true);
+  const detail = await store.detail('s1', 'a1');
+  assert.equal(detail.record.fallbackReason, 'route-suspended');
+  assert.equal(detail.record.fallbackRecovery, 'unconfirmed-exit-or-host-restart');
+  assert.equal(detail.record.modelSource, 'session');
+  assert.equal(detail.record.rationaleTruncated, true);
+  assert.equal(detail.record.executionTimeMs, 42);
+  assert.equal(detail.record.shareReads, true);
+  assert.deepEqual(detail.record.streamExit, { status: 'exited-late', waitedMs: 1500 });
+  assert.equal(detail.record.missingScope, '对 D:\\Q\\proj 及其子目录授予 Users 完全控制', '模型范围字段随记录落盘并可回读');
+  assert.equal(detail.record.unverifiedFact, '已有授权是否覆盖本次权限变更', '模型未核实事实随记录落盘并可回读');
+});
+
 test('ISS-601／design §9.2：读取类设置热改后下一次读取即生效——maxBytes 为 0 或放大不裁剪详情、磁盘不变；maxRecords 缩窗只影响列表；写入档仍按行上的请求快照', async (t) => {
   const dir = makeDir(t);
   // 设置页保存后的热改：只改 config 读取器的返回值，不调用 runtime.reconfigure()（生产里设置保存也不经过它）。
@@ -656,6 +779,87 @@ async function until(predicate, label, timeoutMs = 2000) {
 }
 
 const mask = async (text) => text.replaceAll('SECRET', '***');
+
+// ── design v7 §7.4、§8.4：残留更新行按 (residualId, eventKind) 摄取去重 ────────
+
+test('v7 残留更新行：同一 (residualId, eventKind) 只摄取一次，初始 unconfirmed 与 exited-late 各一条并按最新读取', async () => {
+  const fs = memStoreFs();
+  const store = createTraceStore({ dir: 'mem', fs });
+  await store.init();
+  await store.record(entry({ kind: 'settle', finalOutcome: 'allowed-once', decisionSource: 'model' }));
+  const base = { sessionId: 's1', approvalId: 'a1', callId: 'c1', kind: 'settle', finalOutcome: 'allowed-once', decisionSource: 'model', update: true };
+  const unconfirmed = { ...base, residualId: 'r1', streamExit: { status: 'unconfirmed', waitedMs: 20, exitPath: 'window-elapsed' } };
+  assert.equal(await store.record(unconfirmed), true);
+  assert.equal(await store.record(unconfirmed), true, '重复的初始更新行已交付，返回成功不重写');
+  const exited = { ...base, residualId: 'r1', streamExit: { status: 'exited-late', waitedMs: 40, lateChunksDropped: 1 } };
+  assert.equal(await store.record(exited), true);
+  assert.equal(await store.record(exited), true, '重复的 exited-late 更新行同样按幂等交付');
+  assert.equal(await store.record({ ...base, residualId: 'r1', streamExit: { status: 'exited-late', waitedMs: 99, lateChunksDropped: 0 } }), true);
+  const lines = fs.files.get('mem/s1.jsonl').content.trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(lines.length, 3, 'settle 行 + 一条初始行 + 一条退出更新行，重复不追加');
+  assert.deepEqual(lines.slice(1).map((line) => line.streamExit.status), ['unconfirmed', 'exited-late']);
+  const detail = await store.detail('s1', 'a1');
+  assert.equal(detail.record.streamExit.status, 'exited-late', '读取以最新更新行为准');
+  assert.equal(detail.record.residualId, 'r1');
+  // 重启后从磁盘重放：磁盘上重复的同一事件行也只摄取一次。
+  const content = fs.files.get('mem/s1.jsonl').content;
+  fs.files.get('mem/s1.jsonl').content = `${content}${JSON.stringify(lines[2])}\n`;
+  const restarted = createTraceStore({ dir: 'mem', fs });
+  const listed = await restarted.list('s1');
+  assert.equal(listed.records.length, 1);
+  const loaded = await restarted.detail('s1', 'a1');
+  assert.equal(loaded.record.residualId, 'r1');
+  assert.equal(loaded.record.streamExit.status, 'exited-late');
+});
+
+test('v7 残留更新行写失败：登记表重试同一事件不新增内存行，恢复后只落一条', async () => {
+  const fs = memStoreFs();
+  let fail = false;
+  const append = fs.appendFile.bind(fs);
+  fs.appendFile = async (path, data) => {
+    if (fail) throw new Error('disk full');
+    return append(path, data);
+  };
+  const store = createTraceStore({ dir: 'mem', fs });
+  await store.init();
+  await store.record(entry({ kind: 'settle', finalOutcome: 'allowed-once', decisionSource: 'model' }));
+  fail = true;
+  const update = { sessionId: 's1', approvalId: 'a1', callId: 'c1', kind: 'settle', finalOutcome: 'allowed-once', decisionSource: 'model', update: true, residualId: 'r2', streamExit: { status: 'unconfirmed', waitedMs: 5, exitPath: 'window-elapsed' } };
+  assert.equal(await store.record(update), false);
+  const failedDetail = await store.detail('s1', 'a1');
+  assert.equal(failedDetail.record.persisted, false);
+  assert.equal(store.hasUnpersisted('s1'), true);
+  fail = false;
+  assert.equal(await store.record(update), true, '同一事件重试成功');
+  const lines = fs.files.get('mem/s1.jsonl').content.trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(lines.length, 2, '只有 settle 与一条更新行');
+  assert.equal(lines[1].residualId, 'r2');
+  assert.equal((await store.detail('s1', 'a1')).record.persisted, true);
+});
+
+test('v7 同文件新旧存储实例：新实例的普通写入等待旧实例已认领的残留写入结束，不交错', async () => {
+  const fs = memStoreFs();
+  let hold = false;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const oldStore = createTraceStore({ dir: 'mem', fs, redact: async (text) => { if (hold) await gate; return text; } });
+  await oldStore.init();
+  await oldStore.record(entry({ kind: 'settle', approvalId: 'old-a1', callId: 'old-a1', finalOutcome: 'allowed-once', decisionSource: 'model' }));
+  hold = true;
+  const claim = oldStore.record(entry({ kind: 'settle', approvalId: 'old-a1', callId: 'old-a1', finalOutcome: 'allowed-once', decisionSource: 'model', update: true, residualId: 'r3', streamExit: { status: 'exited-late', waitedMs: 10 } }));
+  await ticks();
+  const newStore = createTraceStore({ dir: 'mem', fs });
+  let newDone = false;
+  const fresh = newStore.record(entry({ approvalId: 'new-a2', callId: 'new-a2', kind: 'settle', finalOutcome: 'allowed-once', decisionSource: 'model' })).then((value) => { newDone = true; return value; });
+  await ticks();
+  assert.equal(newDone, false, '旧实例写入未结清时新实例不写同一文件');
+  assert.equal(fs.files.get('mem/s1.jsonl').content.includes('new-a2'), false);
+  release();
+  assert.equal(await claim, true);
+  assert.equal(await fresh, true);
+  const lines = fs.files.get('mem/s1.jsonl').content.trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(lines.map((line) => line.approvalId), ['old-a1', 'old-a1', 'new-a2'], '旧更新行先落盘，新记录随后追加');
+});
 
 // ── ISS-595：内存、回读与失败暂存都遵守记录出口规则 ────────────────────────
 

@@ -68,6 +68,10 @@ export const getStateResultSchema = z.object({
   found: z.boolean(),
   /** 本地会话选择文件损坏（保存时先备份再按空表重建）。 */
   storeCorrupt: z.boolean(),
+  /** 本会话会话选择读取态（design §6.2）：none/set/unreadable/corrupt/damaged。 */
+  sessionStoreState: z.enum(['none', 'set', 'unreadable', 'corrupt', 'damaged']).optional(),
+  /** 会话选择不可读/损坏导致回退到全局默认时的稳定原因码（design §6.2）。 */
+  fallbackReason: z.string().optional(),
   sessionModel: z.string().nullable(),
   sessionEffort: z.string(),
   /** 实际委派根的显式选择（design §10.3、§6.1）：只在根有显式选择、本会话未单独选择时非空。 */
@@ -107,19 +111,44 @@ export const getStateResultSchema = z.object({
   }),
   /** 插件所在宿主平台（requirements 第 442 行）：设置页据此决定是否显示共享盘平台限制。 */
   platform: z.string(),
-  /** 生效层接管名单与宿主预设目录快照（design §10.2）：名单含 `auto` 时的黄色警示按此判定。 */
-  triggerPresets: triggerPresetsSchema.optional(),
+  /** 生效层接管名单与宿主预设目录快照（design §10.2）：名单含 `auto` 时的黄色警示按此判定；配置无效时为 null。 */
+  triggerPresets: triggerPresetsSchema.nullable().optional(),
   /** 配置读取降级原因；正常读取时不出现。 */
   configError: z.string().optional(),
   /** 盘符类型查询的健康快照（design §10.2）；服务没有记录器时也下发“没有失败记录”的快照。 */
   driveTypes: driveTypesHealthSchema.optional(),
   /**
+   * 配置健康（design §6.6、§10.2）：正常 `takeover='active'`；配置无效 `takeover='blocked'`、
+   * `reason='config-invalid'` 并带校验原因 `detail`。
+   */
+  configHealth: z.object({
+    status: z.string().optional(),
+    takeover: z.enum(['active', 'blocked']),
+    reason: z.string().optional(),
+    detail: z.string().optional(),
+  }).nullable().optional(),
+  /**
+   * 未确认模型流与路由熔断读数（design §7.4、§10.1）：从进程级残留登记表实时读取，
+   * `routeSuspended` 只列达到阈值的路由。
+   */
+  concurrency: z.object({
+    unconfirmedStreams: z.number(),
+    unconfirmedStreamsOverflowed: z.number(),
+    routeSuspended: z.array(z.object({
+      provider: z.string(),
+      model: z.string(),
+      unconfirmedOutstanding: z.number(),
+    })),
+    streamSuspendThreshold: z.number(),
+  }).optional(),
+  /**
    * 安装视图（design §10.3、§4.7）：文件服务单列三态；不可用时带 `FS_UNAVAILABLE`，不据此把安装判为失败。
-   * 省略时客户端按未知呈现，不冒充可用。
+   * `detail` 是失败原因详情（缺失时客户端显示“未提供原因。”）；省略时客户端按未知呈现，不冒充可用。
    */
   install: z.object({
     status: z.string(),
     reason: z.string().optional(),
+    detail: z.string().optional(),
     fileService: z.object({
       status: z.enum(['available', 'unavailable', 'unknown']),
       code: z.literal('FS_UNAVAILABLE').optional(),
@@ -129,11 +158,12 @@ export const getStateResultSchema = z.object({
   }).optional(),
 });
 
-/** `setSessionModel` 结果：失败时 `error` 为稳定错误码；损坏文件备份成功时附备份文件名。 */
+/** `setSessionModel` 结果：失败时 `error` 为稳定错误码；损坏文件备份成功时附备份文件名与备份类型。 */
 export const setSessionModelResultSchema = z.object({
   ok: z.boolean(),
   error: z.string().optional(),
   backupFile: z.string().optional(),
+  backupKind: z.enum(['corrupt', 'damaged']).optional(),
 });
 
 /** `modelEfforts` 结果。 */
@@ -200,8 +230,14 @@ export const conclusionSchema = z.object({
   scope: z.string().nullable().optional(),
   /** 已核实用户撤销：卡片用它显示撤销原因，不写「仍需核对」缺项。 */
   revoked: z.boolean().optional(),
-  /** 没能核实的事实与续核位置（只在端口给出时出现；没有缺项时不带该键）。 */
-  unverifiedFact: z.array(unverifiedFactSchema).optional(),
+  /** 模型拒绝时给出的未覆盖范围与未能核实的事实（design §5.2、§5.5）：普通字符串，只用于通知与卡片选句。 */
+  missingScope: z.string().nullable().optional(),
+  /**
+   * 模型给出的未能核实的事实（字符串，design §5.5）与旧复核缺项（结构化数组，design §8.6 旧记录回读）：
+   * 两者同名，网关按实际类型保留。
+   */
+  unverifiedFact: z.union([z.string(), z.array(unverifiedFactSchema)]).optional(),
+  /** 旧复核缺项的续核位置（只在端口给出时出现；没有缺项时不带该键）。 */
   continueFrom: z.array(continueFromSchema).optional(),
 });
 
@@ -213,8 +249,7 @@ export const pendingEntrySchema = z.object({
   state: z.enum(['reviewing', 'waiting-human']),
   stage: z.string(),
   /** 人工卡片原因：拒绝、授权未覆盖、故障、超时、排队超时、队列已满、装配超时。 */
-  cause: z.string(),
-  reason: z.string(),
+  cause: z.string(),  reason: z.string(),
   startedAt: z.number(),
   deadlineAt: z.number().nullable(),
   /** 倒计时归属：审查阶段的审查预算（`review`）或转人工后的人工等待（`human`）；未知为 null。 */
@@ -343,6 +378,12 @@ export const streamExitSchema = z.object({
   status: z.enum(['unconfirmed', 'exited-late']),
   waitedMs: z.number().optional(),
   error: z.string().optional(),
+  /** 登记时的退出路径（design §7.4）：window-elapsed / unavailable。 */
+  exitPath: z.string().optional(),
+  /** 结算后丢弃的迟到块计数（至多 1，纯观测；design §8.4）。 */
+  lateChunksDropped: z.number().int().min(0).max(1).optional(),
+  /** 执行位是否已归还；残留登记后为 true（design §7.4）。 */
+  slotReleased: z.boolean().optional(),
 });
 
 /**
@@ -387,6 +428,8 @@ export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
   failureCode: z.string().nullable().optional(),
   /** 审查流在请求结束后的退出状态（design §8.4）：未确认退出与事后确认退出分开记录。 */
   streamExit: streamExitSchema.nullable().optional(),
+  /** 残留更新行的进程唯一标识（design §7.4、§8.4）：摄取端按它与事件种类去重。 */
+  residualId: z.string().nullable().optional(),
   /** 本次故障的定位事实（ISS-606）：字段、当时上限（含单位）、用量、来源与缺失项。 */
   limit: limitFactSchema.nullable().optional(),
   preset: z.string().nullable().optional(),
@@ -395,6 +438,9 @@ export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
   stages: z.array(z.object({ stage: z.string(), startedAt: z.number(), endedAt: z.number(), ms: z.number() })).optional(),
   attempts: z.number().nullable().optional(),
   failureStage: z.string().nullable().optional(),
+  /** 模型给出的范围与事实（design §5.5、§10.5）：只在模型填写时出现，旧记录或没有填写时缺失。 */
+  missingScope: z.string().nullable().optional(),
+  unverifiedFact: z.union([z.string(), z.array(unverifiedFactSchema)]).nullable().optional(),
   rationale: z.string().nullable().optional(),
   rationaleSource: z.string().nullable().optional(),
   /** 规则原因句（设计 §10.5）：决定出自规则时与通知同一句；模型实报理由仍在 rationale。 */
@@ -404,6 +450,14 @@ export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
   actualProvider: z.string().nullable().optional(),
   routeLayer: z.string().nullable().optional(),
   fallbackReason: z.string().nullable().optional(),
+  /** 路由来源标签（design §8.4）。 */
+  modelSource: z.string().nullable().optional(),
+  /** 回退恢复条件键（design §8.4、§7.4）：未确认模型流确认退出或宿主重启后自动恢复原选择。 */
+  fallbackRecovery: z.string().nullable().optional(),
+  /** 理由被裁剪（design §8.4、§6.4）：只保存了部分判断理由。 */
+  rationaleTruncated: z.boolean().nullable().optional(),
+  /** 审批获准后宿主处理工具的执行耗时（design §8.4、§7.3；D9 只在 allowed-once 时估算）。 */
+  executionTimeMs: z.number().nullable().optional(),
   contextSources: z.unknown().optional(),
   contextOmissions: z.unknown().optional(),
   /**
@@ -588,7 +642,7 @@ export const TYPERT = {
             signature: '@Remote("pendingState") pendingState(args: { sessionId: string }): PendingState',
             summary: 'List the in-flight auto-approval cards of one session.',
             jsDoc:
-              '/**\n * List the in-flight auto-approval cards of one session.\n * @param args - session id.\n * @returns status ok/failed (runtime unavailable reports failed, never a fake empty success), a server revision, and entries with approvalId for answering, stage, cause (deny/authorization/error/timeout/queue-timeout/queue-full/assemble-timeout), the action kind (command/program/arguments/none), the action preview or argument summary in command (2048-byte preview for command/program, empty when there is no displayable text), commandDigest (sha256 digest identifier of the full action text, null when no text so the client shows no expand control) and commandBytes (full text size in bytes), escalation reason, a per-phase real deadline (deadlineKind review/human, null when unknown) and answerable flag, optional limit and failureCode (this failure locating facts and port code, same source and value as traceRecord), and optional conclusion (structured model risk/authorization/rationale plus scope, unverifiedFact/continueFrom when the review could not verify them). During review the countdown is the review budget; after handoff it is the human wait. Material-fixed state is a record field (traceRecord), not a card field.\n */',
+              '/**\n * List the in-flight auto-approval cards of one session.\n * @param args - session id.\n * @returns status ok/failed (runtime unavailable reports failed, never a fake empty success), a server revision, and entries with approvalId for answering, stage, cause (deny/error/timeout/queue-timeout/queue-full/assemble-timeout; 旧记录回读按原值), the action kind (command/program/arguments/none), the action preview or argument summary in command (2048-byte preview for command/program, empty when there is no displayable text), commandDigest (sha256 digest identifier of the full action text, null when no text so the client shows no expand control) and commandBytes (full text size in bytes), escalation reason, a per-phase real deadline (deadlineKind review/human, null when unknown) and answerable flag, optional limit and failureCode (this failure locating facts and port code, same source and value as traceRecord), and optional conclusion (structured model risk/authorization/rationale plus model-given missingScope/unverifiedFact and legacy scope/unverifiedFact/continueFrom when present). During review the countdown is the review budget; after handoff it is the human wait. Material-fixed state is a record field (traceRecord), not a card field.\n */',
           },
           {
             kind: 'method',
@@ -639,13 +693,16 @@ export const TYPERT = {
           },
         ],
         types: [
-          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; platform: string; triggerPresets?: TriggerPresets; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; driveTypes?: DriveTypesHealth; install?: InstallView }' },
+          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionStoreState?: "none" | "set" | "unreadable" | "corrupt" | "damaged"; fallbackReason?: string; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; configHealth?: ConfigHealth | null; platform: string; triggerPresets?: TriggerPresets | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; driveTypes?: DriveTypesHealth; concurrency?: ConcurrencyView; install?: InstallView }' },
+          { name: 'ConfigHealth', declaration: 'export interface ConfigHealth { status?: string; takeover: "active" | "blocked"; reason?: string; detail?: string }' },
+          { name: 'SuspendedRoute', declaration: 'export interface SuspendedRoute { provider: string; model: string; unconfirmedOutstanding: number }' },
+          { name: 'ConcurrencyView', declaration: 'export interface ConcurrencyView { unconfirmedStreams: number; unconfirmedStreamsOverflowed: number; routeSuspended: SuspendedRoute[]; streamSuspendThreshold: number }' },
           { name: 'TriggerPresets', declaration: 'export interface TriggerPresets { list: string[]; readable: boolean; catalog: { names: string[]; presets: PresetRow[] } | null }' },
           { name: 'PresetRow', declaration: 'export interface PresetRow { id: string; label: string; description: string; isDefault: boolean; isAuto: boolean; sandbox?: string; approval?: string }' },
           { name: 'DriveTypesHealth', declaration: 'export interface DriveTypesHealth { unavailable: boolean; failures: number; reason: "start-failed" | "timeout" | "bad-result" | null; timeoutMs: number }' },
-          { name: 'InstallView', declaration: 'export interface InstallView { status: string; reason?: string; fileService?: { status: "available" | "unavailable" | "unknown"; code?: "FS_UNAVAILABLE" }; stateFile?: { exists: boolean; corrupt?: boolean; error?: string }; probeFailed?: boolean }' },
+          { name: 'InstallView', declaration: 'export interface InstallView { status: string; reason?: string; detail?: string; fileService?: { status: "available" | "unavailable" | "unknown"; code?: "FS_UNAVAILABLE" }; stateFile?: { exists: boolean; corrupt?: boolean; error?: string }; probeFailed?: boolean }' },
           { name: 'ModelIssue', declaration: 'export interface ModelIssue { scope: string; ruleProvider: string | null; ruleModel: string; configured: string; reason: string; effectiveLayer: string; effectiveModel: string }' },
-          { name: 'SetSessionModelResult', declaration: 'export interface SetSessionModelResult { ok: boolean; error?: string; backupFile?: string }' },
+          { name: 'SetSessionModelResult', declaration: 'export interface SetSessionModelResult { ok: boolean; error?: string; backupFile?: string; backupKind?: "corrupt" | "damaged" }' },
           { name: 'ModelEfforts', declaration: 'export interface ModelEfforts { efforts: { id: string }[]; defaultEffort: string }' },
           { name: 'ModelCatalog', declaration: 'export interface ModelCatalog { providers: { id: string; models: { id: string }[] }[] }' },
           { name: 'PendingState', declaration: 'export interface PendingState { status: "ok" | "failed"; revision: number; entries: PendingEntry[]; reason?: string }' },
@@ -653,7 +710,7 @@ export const TYPERT = {
           { name: 'LimitFact', declaration: 'export interface LimitFact { category: string; field: string | null; fieldRow?: string; adjustable: "plugin" | "service" | "none"; value: number | null; unit: string | null; source: string | null; usage: number | null; usageUnit: string | null; missing: ("limit" | "usage")[] }' },
           { name: 'UnverifiedFact', declaration: 'export interface UnverifiedFact { role: string; kind: string; sessionId?: string; sourceRole?: string; detail?: string; permissionTarget?: boolean }' },
           { name: 'ContinueFrom', declaration: 'export interface ContinueFrom { sessionId: string; sourceRole?: string; fromSeq: number; toSeq: number }' },
-          { name: 'Conclusion', declaration: 'export interface Conclusion { risk?: string | null; authorization?: string | null; rationale?: string | null; riskSource?: string | null; authorizationSource?: string | null; rationaleSource?: string | null; policyLoaded?: boolean; prohibitedScope?: string | null; scope?: string | null; revoked?: boolean; unverifiedFact?: UnverifiedFact[]; continueFrom?: ContinueFrom[] }' },
+          { name: 'Conclusion', declaration: 'export interface Conclusion { risk?: string | null; authorization?: string | null; rationale?: string | null; riskSource?: string | null; authorizationSource?: string | null; rationaleSource?: string | null; policyLoaded?: boolean; prohibitedScope?: string | null; scope?: string | null; revoked?: boolean; missingScope?: string | null; unverifiedFact?: string | UnverifiedFact[]; continueFrom?: ContinueFrom[] }' },
           { name: 'PendingCommandResult', declaration: 'export interface PendingCommandResult { status: "ok" | "not-found" | "failed"; approvalId: string; command: string | null; commandDigest: string | null; commandBytes: number | null; reason?: string }' },
           { name: 'AnswerPendingResult', declaration: 'export interface AnswerPendingResult { status: "answered" | "no-pending" | "not-answerable" | "failed"; late?: boolean; reason?: string }' },
           { name: 'PendingSessionsResult', declaration: 'export interface PendingSessionsResult { status: "ok" | "failed"; revision: number; entries: { sessionId: string; actionable: boolean; revision: number }[]; reason?: string }' },
@@ -661,7 +718,7 @@ export const TYPERT = {
           { name: 'TraceRecordsResult', declaration: 'export interface TraceRecordsResult { status: "ok" | "partial" | "failed"; records: TraceRecordRow[]; hasUnpersisted: boolean; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean }' },
           { name: 'TraceRecordRow', declaration: 'export interface TraceRecordRow { approvalId: string; sessionId: string | null; toolName: string | null; origin: string | null; escalation: string | null; startedAt: number | null; endedAt: number | null; queueMs: number | null; assembleMs?: number | null; reviewMs: number | null; toolMs?: number | null; humanWaitMs: number | null; finalOutcome: string | null; decisionSource: string | null; modelOutcome: string | null; actualModel: string | null; effort: string | null; risk: string | null; riskSource: string | null; authorization: string | null; authorizationSource: string | null; failureCategory: string | null; decisionRuleKind: string | null; unpersisted: boolean; legacy?: boolean }' },
           { name: 'TraceRecordResult', declaration: 'export interface TraceRecordResult { status: "ok" | "partial" | "failed" | "not-found"; record: Record<string, unknown> | null; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean; missing?: ("review" | "settle")[] }' },
-          { name: 'StreamExit', declaration: 'export interface StreamExit { status: "unconfirmed" | "exited-late"; waitedMs?: number; error?: string }' },
+          { name: 'StreamExit', declaration: 'export interface StreamExit { status: "unconfirmed" | "exited-late"; waitedMs?: number; error?: string; exitPath?: string; lateChunksDropped?: number; slotReleased?: boolean }' },
           { name: 'InvestigationStopDetail', declaration: 'export interface InvestigationStopDetail { tool?: string; reason?: string; method?: string; direct?: string; descendants?: string; outcome?: "exited" | "still-running" | "untracked-descendant" | "identity-unverified" | "permission-denied" | "recheck-failed" | "pid-reused" | "root-exited" | "unverified"; waitedMs?: number; exitCode?: number; pids?: number[]; status?: "residual" | "unconfirmed" | "exited-late"; tracking?: "expired"; checks?: number; slotReleased?: boolean }' },
           { name: 'InvestigationStop', declaration: 'export interface InvestigationStop { occurrences?: number; unconfirmed?: number; residual?: number; waitedMs?: number; details?: InvestigationStopDetail[]; detailsOmitted?: number }' },
           { name: 'InvestigationResidualLimitCode', declaration: '/** design 7.4: process_list returns PROCESS_RESIDUAL_LIMIT when the unknown-residual count is at its limit; the tool call is refused before any child process starts and no approval outcome changes. */ export type InvestigationResidualLimitCode = "PROCESS_RESIDUAL_LIMIT"' },

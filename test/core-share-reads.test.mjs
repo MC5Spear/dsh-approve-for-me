@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import { assembleContext, renderMaterialStatus } from '../lib/core/context-assembly.js';
 import { readCurrentInstructions } from '../lib/core/current-instructions.js';
 import { createFsTools, LSTAT_PREFIXES_MARK } from '../lib/core/fs-tools.js';
-import { createDriveTypesHealth } from '../lib/core/drive-types.js';
+import { createDriveTypes, createDriveTypesHealth, mountClassOfType, parseMacMountOutput, parseMountInfo } from '../lib/core/drive-types.js';
 import { createPathBoundary, normalizePathSpelling } from '../lib/core/path-boundary.js';
 import { buildSystemPrompt } from '../lib/core/prompt.js';
 import { createReviewTools } from '../lib/core/review-tools.js';
@@ -762,6 +762,279 @@ test('系统提示“调查方法”段的关闭句：如实说明没有查询�
   assert.ok(on.text.includes(on.shareReadsNote));
   assert.equal(build('zh', true, 'linux').shareReadsNote, undefined, 'POSIX 没有盘符表与 UNC 分类，不追加');
   assert.equal(build('zh', undefined).shareReadsNote.includes('已关闭'), true, '读不到设置按关闭处理');
+});
+
+// ── 非 Windows 平台的挂载表识别（design §4.4） ─────────────────────────────
+
+const LINUX_MOUNTINFO = [
+  '36 29 0:32 / / rw,relatime shared:1 - ext4 /dev/sda1 rw',
+  '104 36 0:55 / /mnt/my\\040share rw,nosuid - nfs4 server:/export rw',
+  '105 36 0:56 / /mnt/odd\\040fuse rw - fuse.raw rw',
+  '106 36 0:57 / /mnt/ssh\\134x rw - fuse.sshfs sshfs rw',
+  '107 36 0:58 / /mnt/smb rw - cifs //server/share rw',
+].join('\n');
+
+const MAC_MOUNT_OUTPUT = [
+  '/dev/disk3s1 on /Volumes/My Disk (apfs, local, nodev, nosuid, journaled, noowners)',
+  'map auto_home on /home (autofs, automounted, nobrowse)',
+  'server:/export on /Volumes/Net Share (nfs, nodev, nosuid, mounted by user)',
+  '//user@server/share on /Volumes/SMB (smbfs, nodev, nosuid, mounted by user)',
+  '/dev/disk4 on /Volumes/Unknown (foo, local)',
+].join('\n');
+
+/** 最小 POSIX 路径工具装置：记录宿主与目录项/Node lstat 调用次数。 */
+function posixFixture({ mountTable, cwd = '/home/u/project', shareReads = false, mountLookup } = {}) {
+  const calls = [];
+  const state = { dirReads: 0, lstatCalls: 0 };
+  const fs = {
+    async resolve(target) {
+      const value = typeof target === 'string' ? target : String(target?.targetKey ?? target);
+      calls.push({ method: 'resolve', path: value });
+      return { targetKey: value, displayPath: value };
+    },
+    async stat(target) {
+      const value = typeof target === 'string' ? target : String(target?.targetKey ?? target);
+      calls.push({ method: 'stat', path: value });
+      return { type: value.endsWith('/') ? 'directory' : 'file', size: 1 };
+    },
+    async readText(target) {
+      calls.push({ method: 'readText', path: String(target?.targetKey ?? target) });
+      return 'content';
+    },
+    processPath: (target) => String(target?.displayPath ?? target),
+  };
+  const childrenOf = (dir) => {
+    const child = (name, directory) => ({
+      name,
+      isSymbolicLink: () => false,
+      isDirectory: () => directory,
+      isFile: () => directory !== true,
+    });
+    const table = {
+      '/': [child('home', true), child('mnt', true)],
+      '/home': [child('u', true)],
+      '/home/u': [child('project', true)],
+      '/home/u/project': [child('a.txt', false)],
+      '/mnt': [child('share', true), child('odd', true)],
+      '/mnt/share': [child('proj', true), child('a.txt', false)],
+      '/mnt/share/proj': [child('a.txt', false)],
+      '/mnt/odd': [child('proj', true), child('a.txt', false)],
+      '/mnt/odd/proj': [child('a.txt', false)],
+    };
+    return table[dir] ?? [];
+  };
+  const dirEntries = async (dir) => {
+    state.dirReads += 1;
+    calls.push({ method: 'dirEntries', path: String(dir) });
+    return childrenOf(String(dir));
+  };
+  const nodeLstat = async (target) => {
+    state.lstatCalls += 1;
+    calls.push({ method: 'lstat', path: String(target) });
+    return { isSymbolicLink: () => false, isDirectory: () => false, isFile: () => true, size: 1 };
+  };
+  const boundary = createPathBoundary({
+    platform: 'linux',
+    cwd: { known: true, path: cwd },
+    shareReads,
+    ...(mountLookup === undefined ? {} : { mountLookup }),
+    ...(mountTable === undefined ? {} : { mountTable }),
+  });
+  const tools = createFsTools({ fs, platform: 'linux', cwd: { known: true, path: cwd }, shareReads, dirEntries, nodeLstat, pathBoundary: boundary });
+  return { fs, calls, state, boundary, tools };
+}
+
+test('POSIX 挂载表解析：Linux mountinfo 八进制转义与空格、macOS mount 输出空格与括号；最长挂载点分类', () => {
+  const linux = parseMountInfo(LINUX_MOUNTINFO);
+  assert.equal(linux.get('/'), 'ext4');
+  assert.equal(linux.get('/mnt/my share'), 'nfs4', '\\040 解为空格');
+  assert.equal(linux.get('/mnt/odd fuse'), 'fuse.raw');
+  assert.equal(linux.get('/mnt/ssh\\x'), 'fuse.sshfs', '\\134 解为反斜杠');
+  assert.equal(linux.get('/mnt/smb'), 'cifs');
+
+  const mac = parseMacMountOutput(MAC_MOUNT_OUTPUT);
+  assert.equal(mac.get('/Volumes/My Disk'), 'apfs', '挂载点里的空格按最后一个“ (”切分保留');
+  assert.equal(mac.get('/home'), 'autofs');
+  assert.equal(mac.get('/Volumes/Net Share'), 'nfs');
+  assert.equal(mac.get('/Volumes/SMB'), 'smbfs');
+  assert.equal(mac.get('/Volumes/Unknown'), 'foo');
+
+  assert.equal(mountClassOfType('nfs4', { platform: 'linux', mountPoint: '/mnt/my share' }), 'network');
+  assert.equal(mountClassOfType('cifs', { platform: 'linux' }), 'network');
+  assert.equal(mountClassOfType('fuse.sshfs', { platform: 'linux' }), 'network');
+  assert.equal(mountClassOfType('fuse.raw', { platform: 'linux' }), 'unknown', '裸 fuse 按无法确认');
+  assert.equal(mountClassOfType('ext4', { platform: 'linux' }), 'local');
+  assert.equal(mountClassOfType('apfs', { platform: 'darwin' }), 'local');
+  assert.equal(mountClassOfType('autofs', { platform: 'darwin', mountPoint: '/home' }), 'network', 'autofs /home 与 /net 按网络');
+  assert.equal(mountClassOfType('autofs', { platform: 'darwin', mountPoint: '/Volumes/Other' }), 'unknown');
+});
+
+test('POSIX 挂载查询：Linux 挂载表只读一次并按最长挂载点分类；空表/不可读按 unknown', async () => {
+  let reads = 0;
+  const drive = createDriveTypes({ platform: 'linux', mountInfo: () => { reads += 1; return LINUX_MOUNTINFO; } });
+  assert.equal(drive.mountState.status, 'unqueried', '未查询前不预读挂载表');
+  assert.equal((await drive.mountLookup('/mnt/my share/sub')).class, 'network');
+  assert.equal((await drive.mountLookup('/home/u/file')).class, 'local');
+  assert.equal((await drive.mountLookup('/mnt/odd fuse/file')).class, 'unknown');
+  assert.equal(reads, 1, '同一实例只读一次挂载表');
+  assert.equal(drive.mountState.cacheHits, 2);
+
+  const empty = createDriveTypes({ platform: 'linux', mountInfo: '' });
+  const lookup = await empty.mountLookup('/anything');
+  assert.equal(lookup.class, 'unknown');
+  assert.equal(empty.mountState.status, 'empty-table');
+  const noTable = createDriveTypes({ platform: 'linux', mountInfo: () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); } });
+  assert.equal((await noTable.mountLookup('/x')).class, 'unknown');
+  assert.equal(noTable.mountState.status, 'unavailable');
+});
+
+test('POSIX 关闭态：network 拒绝、unknown 两次设置都跳过、local 才进入目录项并访问宿主；全程零越界访问', async () => {
+  const mounts = new Map([['/', 'ext4'], ['/mnt/share', 'nfs4'], ['/mnt/odd', 'fuse.raw']]);
+
+  // 直接网络路径：关闭态 PATH_NETWORK_UNSUPPORTED，零目录项/宿主/Node 侧调用。
+  let fx = posixFixture({ mountTable: mounts, shareReads: false });
+  for (const tool of ['read_file', 'file_info', 'list_dir']) {
+    const result = await fx.tools.execute(tool, { path: '/mnt/share/a.txt' });
+    assert.equal(result.status, 'error', tool);
+    assert.equal(result.code, 'PATH_NETWORK_UNSUPPORTED', tool);
+    assert.equal(result.checkedBeforeResolve, true, tool);
+  }
+  assert.equal(fx.calls.length, 0, 'network 不调用 ctx.fs、dirEntries 或 lstat');
+  assert.equal(fx.state.dirReads, 0);
+  assert.equal(fx.state.lstatCalls, 0);
+
+  // unknown 挂载类别：关闭与开启态都跳过，零访问。
+  for (const shareReads of [false, true]) {
+    fx = posixFixture({ mountTable: mounts, shareReads });
+    const unknown = await fx.tools.execute('read_file', { path: '/mnt/odd/a.txt' });
+    assert.equal(unknown.status, 'error');
+    assert.equal(unknown.code, 'PATH_MOUNT_UNVERIFIED');
+    assert.equal(unknown.checkedBeforeResolve, true);
+    assert.equal(fx.calls.length, 0, `unknown 零访问（shareReads=${shareReads}）`);
+    assert.equal(fx.state.dirReads, 0);
+    assert.equal(fx.state.lstatCalls, 0);
+  }
+
+  // 相对路径的执行目录在 network 或 unknown 上：不解析，零访问。
+  for (const [cwd, expected] of [['/mnt/share/proj', 'CWD_PATH_UNSUPPORTED'], ['/mnt/odd/proj', 'CWD_PATH_UNSUPPORTED']]) {
+    const lookups = [];
+    fx = posixFixture({ cwd, shareReads: false, mountLookup: async (p) => {
+      lookups.push(p);
+      const mountPoint = p.startsWith('/mnt/share') ? '/mnt/share' : p.startsWith('/mnt/odd') ? '/mnt/odd' : '/';
+      return { class: mountClassOfType(mounts.get(mountPoint), { platform: 'linux' }) };
+    } });
+    const result = await fx.tools.execute('read_file', { path: 'a.txt' });
+    assert.equal(result.status, 'error');
+    assert.equal(result.code, expected);
+    assert.deepEqual(lookups, [cwd], '只查执行目录挂载类别，不解析、不查目标路径');
+    assert.equal(fx.calls.length, 0);
+    assert.equal(fx.state.dirReads, 0);
+    assert.equal(fx.state.lstatCalls, 0);
+  }
+
+  // 本地路径对照正例：只有 local 进入第 6 步并读到宿主内容。
+  fx = posixFixture({ mountTable: mounts, shareReads: false });
+  const local = await fx.tools.execute('read_file', { path: '/home/u/project/a.txt' });
+  assert.equal(local.status, 'ok', JSON.stringify(local));
+  assert.ok(fx.calls.some((call) => call.method === 'resolve'), 'local 路径调用宿主解析');
+  assert.ok(fx.calls.some((call) => call.method === 'readText'), 'local 路径读取内容');
+});
+
+test('POSIX 开启态：network 路径按普通本地路径进入宿主；执行目录在共享上的相对路径也可解析', async () => {
+  const mounts = new Map([['/', 'ext4'], ['/mnt/share', 'nfs4']]);
+  let fx = posixFixture({ mountTable: mounts, shareReads: true });
+  const direct = await fx.tools.execute('read_file', { path: '/mnt/share/a.txt' });
+  assert.equal(direct.status, 'ok', JSON.stringify(direct));
+  assert.ok(fx.calls.some((call) => call.method === 'resolve'));
+  fx = posixFixture({ mountTable: mounts, cwd: '/mnt/share/proj', shareReads: true });
+  const relative = await fx.tools.execute('read_file', { path: 'a.txt' });
+  assert.equal(relative.status, 'ok', JSON.stringify(relative));
+  // 但 unknown 在开启态同样跳过（不因开关放行）。
+  fx = posixFixture({ mountTable: new Map([['/', 'ext4']]), shareReads: true, mountLookup: async () => ({ class: 'unknown' }) });
+  const unknown = await fx.tools.execute('read_file', { path: '/x/a.txt' });
+  assert.equal(unknown.code, 'PATH_MOUNT_UNVERIFIED');
+  assert.equal(fx.calls.length, 0);
+});
+
+test('POSIX 无挂载表（读取失败/空表）：相对路径 CWD_PATH_UNSUPPORTED、绝对路径 PATH_MOUNT_UNVERIFIED；开启态同样跳过', async () => {
+  const emptyDrive = createDriveTypes({ platform: 'linux', mountInfo: '' });
+  for (const shareReads of [false, true]) {
+    const boundary = createPathBoundary({
+      platform: 'linux',
+      cwd: { known: true, path: '/home/u' },
+      shareReads,
+      driveTypes: emptyDrive,
+    });
+    const relative = await boundary.check('/home/u/a.txt');
+    // 绝对路径没有执行目录步骤，按目标挂载类别 unknown 跳过。
+    assert.equal(relative.ok, false);
+    assert.equal(relative.error.code, 'PATH_MOUNT_UNVERIFIED');
+    const fx = posixFixture({ cwd: '/home/u', shareReads, mountLookup: async () => ({ class: 'unknown' }) });
+    const rel = await fx.tools.execute('read_file', { path: 'a.txt' });
+    assert.equal(rel.status, 'error');
+    assert.equal(rel.code, 'CWD_PATH_UNSUPPORTED', '执行目录 unknown 时相对路径不解析');
+    assert.equal(fx.calls.length, 0);
+    assert.equal(fx.state.dirReads, 0);
+    assert.equal(fx.state.lstatCalls, 0);
+  }
+});
+
+test('POSIX 缺挂载表的相对路径先返回 CWD_PATH_UNSUPPORTED，且不读取目标目录', async () => {
+  const grants = [];
+  const boundary = createPathBoundary({
+    platform: 'linux',
+    cwd: { known: true, path: '/home/u' },
+    mountLookup: async (absolute) => { grants.push(absolute); return { class: 'unknown' }; },
+  });
+  const checked = await boundary.check('a.txt');
+  assert.equal(checked.ok, false);
+  assert.equal(checked.error.code, 'CWD_PATH_UNSUPPORTED');
+  assert.deepEqual(grants, ['/home/u'], '只查执行目录，不查未解析的目标');
+});
+
+test('POSIX 共享挂载上的执行目录与目标路径：关闭态只在目录项之前判定，宿主与 Node 侧零调用', async () => {
+  const mountInfo = LINUX_MOUNTINFO;
+  const drive = createDriveTypes({ platform: 'linux', mountInfo });
+  const fx = posixFixture({ cwd: '/mnt/smb/proj', shareReads: false, mountLookup: (absolute) => drive.mountLookup(absolute) });
+  const result = await fx.tools.execute('search_files', { path: '.', query: 'needle' });
+  assert.equal(result.status, 'error');
+  assert.equal(result.code, 'CWD_PATH_UNSUPPORTED');
+  assert.equal(fx.calls.length, 0);
+  assert.equal(fx.state.dirReads, 0);
+  assert.equal(fx.state.lstatCalls, 0);
+});
+
+test('POSIX macOS 挂载输出按夹具分类：固定路径 /sbin/mount、无 shell；带空格挂载点保留', async () => {
+  const calls = [];
+  const mac = createDriveTypes({
+    platform: 'darwin',
+    mountCommand: '/sbin/mount',
+    exists: () => true,
+    spawnImpl: (command, args, options) => {
+      calls.push({ command, args: [...args], options });
+      const child = new EventEmitter();
+      child.pid = 4242;
+      child.stdout = new EventEmitter();
+      child.stdout.setEncoding = () => {};
+      child.stderr = new EventEmitter();
+      child.stderr.setEncoding = () => {};
+      child.kill = () => true;
+      setImmediate(() => {
+        child.stdout.emit('data', MAC_MOUNT_OUTPUT);
+        child.emit('close', 0, null);
+      });
+      return child;
+    },
+  });
+  assert.equal((await mac.mountLookup('/Volumes/Net Share/sub')).class, 'network');
+  assert.equal((await mac.mountLookup('/Volumes/My Disk/file')).class, 'local');
+  assert.equal((await mac.mountLookup('/Volumes/Unknown/file')).class, 'unknown');
+  assert.equal((await mac.mountLookup('/home/u')).class, 'network', 'autofs /home 按网络');
+  assert.equal(calls.length, 1, '一次查询后复用同一张挂载表');
+  assert.equal(calls[0].command, '/sbin/mount');
+  assert.deepEqual(calls[0].args, []);
+  assert.equal(calls[0].options.shell, false);
+  assert.equal(mac.mountState.status, 'ok');
 });
 
 // ── 自动补读 AGENTS.md ─────────────────────────────────────────────────────

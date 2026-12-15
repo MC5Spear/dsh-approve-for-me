@@ -141,6 +141,49 @@ test('setSessionModel：稳定错误码与成功写入（只写文件载体）',
   assert.deepEqual(writes, [{ id: 's1', model: 'p/m', effort: 'low' }]);
   const unwritable = makeService({ deps: { sessionStore: { write: () => false, lastWriteIssue: () => ({ issue: 'capacity-full' }) } } });
   assert.deepEqual(unwritable.setSessionModel('s1', 'p/m', ''), { ok: false, error: 'session-store-capacity-full' });
+  // 损坏选择文件备份成功时返回备份文件名与类型；备份失败保留原文件并给出稳定码。
+  const backups = [];
+  const recovered = makeService({
+    deps: {
+      sessionStore: {
+        write: () => true,
+        clear: () => true,
+        lastBackupFile: () => 'session-models.corrupt-20250101T000000001.json',
+        lastBackupKind: () => 'damaged',
+      },
+    },
+  });
+  const recoveredResult = recovered.setSessionModel('s1', 'p/m', '');
+  backups.push(recoveredResult);
+  assert.deepEqual(recoveredResult, { ok: true, backupFile: 'session-models.corrupt-20250101T000000001.json', backupKind: 'damaged' });
+  assert.deepEqual(recovered.setSessionModel('s1', null, ''), { ok: true, backupFile: 'session-models.corrupt-20250101T000000001.json', backupKind: 'damaged' });
+  const backupFailed = makeService({ deps: { sessionStore: { write: () => false, lastWriteIssue: () => ({ issue: 'backup-failed', error: '备份目录不可创建' }) } } });
+  assert.deepEqual(backupFailed.setSessionModel('s1', 'p/m', ''), { ok: false, error: 'session-store-backup-failed' });
+});
+
+test('getState：五态会话选择读取与损坏/不可读回退原因及故障行通过 strict schema', async () => {
+  for (const state of ['unreadable', 'corrupt', 'damaged']) {
+    const storeState = state === 'damaged' ? { state, damagedKeys: ['s1', 'other'] } : { state };
+    const service = makeService({
+      deps: {
+        sessionStore: { read: () => storeState, corrupt: () => state === 'corrupt' },
+        resolver: { selectFor: async () => ({ provider: 'p', model: 'm', effort: 'low', layer: 'global' }) },
+        settingsSnapshot: () => ({ value: { trigger: { presets: ['auto-approve'] }, mode: 'rules', reviewer: { model: 'p/global' }, ui: {} } }),
+      },
+      ctx: {
+        get: (name) => (name === 'permissionPresets' ? { current: () => 'auto-approve', presets: {}, names: ['auto-approve'] } : undefined),
+        sessions: { get: () => ({ id: 's1', header: { id: 's1' } }), list: () => [{ id: 's1' }] },
+        llm: {},
+      },
+    });
+    const stateView = await service.getState('s1');
+    const parsed = getStateResultSchema.parse(stateView);
+    assert.equal(parsed.sessionStoreState, state);
+    assert.equal(parsed.sessionModel, null, '损坏/不可读时不声称有可用选择');
+    assert.equal(parsed.fallbackReason, state === 'unreadable' ? 'session-choice-unreadable' : 'session-choice-damaged');
+    assert.equal(parsed.modelIssues[0].scope, 'session');
+    assert.match(parsed.modelIssues[0].reason, state === 'unreadable' ? /未能读取会话/u : state === 'corrupt' ? /选择文件已损坏/u : /部分会话/u);
+  }
 });
 
 test('pendingState / pendingCommand / answerPending / pendingSessions 委托运行时；运行时缺席时报 failed 而非空成功', async () => {

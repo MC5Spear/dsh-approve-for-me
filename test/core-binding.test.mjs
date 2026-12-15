@@ -578,6 +578,9 @@ test('审批入口：升权目标上限、unknownSubject、审查端口缺失与
     { config: Config({ fallback: 'ask' }), review: async () => ({ kind: 'timeout', reason: 'review timeout' }), expect: 'rejected', decision: 'timeout', notify: en('timeout', 'timeout', 'waiting-human', /human handoff not wired/u), humanUnavailable: true },
     { config: Config({ fallback: 'ask' }), review: async () => ({ kind: 'timeout', reason: 'review timeout' }), humanHandoff: async () => ({ kind: 'timeout', reason: 'human-timeout', failureCategory: 'human-timeout' }), expect: 'rejected', decision: 'timeout', notify: en('timeout', 'timeout', 'waiting-human', /human-timeout/u), humanExpired: true },
     { config: Config({ fallback: 'ask' }), review: async () => ({ kind: 'timeout', reason: 'review timeout' }), humanHandoff: async () => { throw new Error('handoff channel down'); }, expect: 'rejected', decision: 'timeout', notify: en('timeout', 'timeout', 'waiting-human', /human handoff threw/u), humanUnavailable: true },
+    { config: Config({}), review: async () => ({ kind: 'model-deny', reason: 'risky', risk: 'high', missingScope: '对 D:\\Q\\proj 及其子目录授予 Users 完全控制', unverifiedFact: '已有授权是否覆盖本次权限变更' }), expect: 'rejected', decision: 'model-deny', notify: en('model-deny', 'model', 'reviewing', /risky/u), noticeFields: { risk: 'high', missingScope: '对 D:\\Q\\proj 及其子目录授予 Users 完全控制', unverifiedFact: '已有授权是否覆盖本次权限变更' } },
+    { config: Config({ fallback: 'ask' }), review: async () => ({ kind: 'model-deny', reason: 'risky', risk: 'high', missingScope: '对 D:\\Q\\proj 及其子目录授予 Users 完全控制' }), humanHandoff: async () => ({ kind: 'human-allow', reason: 'ok' }), expect: 'allowed-once', decision: 'human-allow', notify: en('human-allow', 'human', 'waiting-human', /Human allowed once/u) },
+    { config: Config({ fallback: 'ask' }), review: async () => ({ kind: 'model-deny', reason: 'risky', risk: 'high', missingScope: '对 D:\\Q\\proj 及其子目录授予 Users 完全控制', unverifiedFact: '已有授权是否覆盖本次权限变更' }), humanHandoff: async () => ({ kind: 'timeout', reason: 'human-timeout', failureCategory: 'human-timeout' }), expect: 'rejected', decision: 'model-deny', notify: en('model-deny', 'model', 'waiting-human', /human-timeout/u), humanExpired: true, noticeFields: { risk: 'high', missingScope: '对 D:\\Q\\proj 及其子目录授予 Users 完全控制', unverifiedFact: '已有授权是否覆盖本次权限变更' } },
     { config: Config({ fallback: 'reject' }), review: async () => ({ kind: 'timeout' }), humanHandoff: async () => ({ kind: 'human-allow' }), expect: 'rejected', decision: 'timeout', notify: en('timeout', 'timeout', 'reviewing', /timed out/u), noHuman: true },
 
   ];
@@ -606,6 +609,9 @@ test('审批入口：升权目标上限、unknownSubject、审查端口缺失与
     assert.equal(notice.stage, item.notify.stage, '阶段闭集');
     assert.equal(notice.language, item.notify.language, '理由语言 = language.agent');
     assert.match(notice.reason, item.notify.reason, JSON.stringify(notice));
+    if (item.noticeFields) {
+      for (const [key, value] of Object.entries(item.noticeFields)) assert.equal(notice[key], value, `通知带模型给出的 ${key}`);
+    }
     if (item.humanUnavailable) {
       assert.equal(notice.humanUnavailable, true, JSON.stringify(notice));
       assert.equal(notice.humanExpired, undefined, '人工不可用不能同时写成到点');
@@ -620,6 +626,9 @@ test('审批入口：升权目标上限、unknownSubject、审查端口缺失与
     assert.ok(STAGES.includes(notice.stage), '阶段在闭集内');
     if (item.reviewBinding) item.reviewBinding(reviewed[0]);
     assert.equal(gate.stats.taken, 1);
+    for (const retired of ['ruleRejected', 'ruleRejectedNotNamed', 'ruleRejectedUnverified', 'ruleCheckFailed']) {
+      assert.equal(Object.hasOwn(gate.stats, retired), false, `点名核对统计 ${retired} 不再输出`);
+    }
     assert.equal(gate.stats.settled, 1, '每个接管请求恰好结算一次');
   }
 });
