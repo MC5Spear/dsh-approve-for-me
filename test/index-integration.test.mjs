@@ -35,8 +35,16 @@ function makeCtx(home, { liveSessions = [], filesystem = true, driveTypes } = {}
   const provided = {};
   const audits = [];
   const sent = [];
+  /** permissionPresets.set 的调用记录（子会话覆盖时核对写入的会话与预设）。 */
+  const presetWrites = [];
   let cleanup;
-  const live = new Map([['s1', { id: 's1', header: { id: 's1', cwd: 'W:/work', agentPreset: 'auto-approve' } }], ...liveSessions.map((id) => [id, { id, header: { id, cwd: 'W:/work', agentPreset: 'auto-approve' } }])]);
+  // `liveSessions` 可传 id 字符串（根会话默认 header）或 `{ id, header }`（例如带 `parentSession`/`delegationDepth` 的委派子会话）。
+  const live = new Map([
+    ['s1', { id: 's1', header: { id: 's1', cwd: 'W:/work', agentPreset: 'auto-approve' } }],
+    ...liveSessions.map((entry) => (typeof entry === 'string'
+      ? [entry, { id: entry, header: { id: entry, cwd: 'W:/work', agentPreset: 'auto-approve' } }]
+      : [entry.id, { id: entry.id, header: entry.header }])),
+  ]);
   const llm = {
     listProviders: () => [{ id: 'p' }],
     resolveModelInfo: async (provider, model) => ({
@@ -75,6 +83,9 @@ function makeCtx(home, { liveSessions = [], filesystem = true, driveTypes } = {}
     permissionPresets: {
       current: (session) => (session?.header?.agentPreset === 'auto-approve' ? 'auto-approve' : undefined),
       resolve: (name) => (name === 'auto-approve' ? { sandbox: 'workspace-write', approval: 'ask' } : undefined),
+      // 委派子会话覆盖（design §2.4）要经 `set` 写入等值预设并经 `permissionState` 读回；桩直接回显写入值。
+      set: async (session, name) => { presetWrites.push([session?.id ?? String(session), name]); },
+      permissionState: (session) => ({ sandbox: 'workspace-write', approval: 'ask' }),
       catalog: () => ['auto-approve', 'workspace-write'],
       presets: { 'auto-approve': { name: '自动审批', description: '与 workspace-write 相同' } },
       names: ['auto-approve', 'workspace-write'],
@@ -121,7 +132,7 @@ function makeCtx(home, { liveSessions = [], filesystem = true, driveTypes } = {}
       return cleanup;
     },
   };
-  return { ctx, listeners, provided, audits, sent, home, cleanup: () => cleanup?.(), dispose: () => cleanup?.() };
+  return { ctx, listeners, provided, audits, sent, home, presetWrites, cleanup: () => cleanup?.(), dispose: () => cleanup?.() };
 }
 
 function requestOf(sessionId = 's1', callId = 'c1') {
@@ -189,6 +200,53 @@ test('入口接线：装配 waterfall 读取归一后的当前配置并追加根
     const assembly = { sections: [], contexts: [{ name: 'approval:policy', order: 115, text: 'x' }], variables: {} };
     const result = await assemble.handler(assembly, { session }, async () => assembly);
     assert.ok(result.contexts.some((item) => item.name === 'approve-for-me:delegation-guidance'), '根侧说明进入装配');
+  } finally {
+    await env.dispose();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('入口接线：委派子会话经 subagent/start 覆盖后，以子会话身份走装配 waterfall——替换宿主固定委派句并补状态句（design §2.8、§5.1）', async () => {
+  const home = tempHome();
+  const subHeader = { id: 'sub', cwd: 'W:/work', agentPreset: 'auto-approve', parentSession: 's1', delegationDepth: 1, origin: 'subagent' };
+  const env = makeCtx(home, { liveSessions: [{ id: 'sub', header: subHeader }] });
+  try {
+    const config = PluginConfig({ enabled: true, trigger: { presets: ['auto-approve'] } });
+    apply(env.ctx, config, { host: { ok: true }, home });
+    const assemble = env.listeners.find((entry) => entry.event === 'system-prompt/assemble');
+    const subagentStart = env.listeners.find((entry) => entry.event === 'subagent/start');
+    assert.equal(assemble.options?.global, true, '装配监听器须跨作用域接收子会话装配');
+    // 先经 subagent/start 登记覆盖：此时子会话已存在且可写，根为 s1、预设 auto-approve 在名单内。
+    subagentStart.handler({ id: 'sub', parentSessionId: 's1' }, { id: 's1', session: { id: 's1', header: { id: 's1', cwd: 'W:/work', agentPreset: 'auto-approve' } } });
+    const core = coreOf(env.ctx);
+    assert.equal(core.gate.promptStateOf('sub')?.managed, true, 'subagent/start 后子会话由插件管理状态句');
+    assert.deepEqual(env.presetWrites, [['sub', 'auto-approve']], '覆盖经 permissionPresets.set 写入等值预设');
+    // 以子会话身份走装配：宿主固定句 `subagent:delegation` 在场，`approval:policy` 在场。
+    const session = { id: 'sub', header: subHeader };
+    const assembly = {
+      sections: [],
+      contexts: [
+        { name: 'subagent:delegation', order: 120, text: '需要审批的操作会被自动拒绝。' },
+        { name: 'approval:policy', order: 115, text: 'x' },
+      ],
+      variables: {},
+    };
+    const result = await assemble.handler(assembly, { session }, async () => assembly);
+    const names = result.contexts.map((item) => item.name);
+    assert.equal(names.includes('subagent:delegation'), false, '宿主固定委派句被替换');
+    const delegation = result.contexts.find((item) => item.name === 'approve-for-me:delegation');
+    assert.ok(delegation, '插件委派说明接管固定句的位置');
+    assert.equal(delegation.order, 120, '沿用固定句的 order');
+    assert.equal(/approval answerer decides/u.test(delegation.text), true, '委派说明写明由本会话的审批应答者决定');
+    assert.equal(/sandbox_permissions/u.test(delegation.text), true, '委派说明给出升权重送的操作方式');
+    assert.equal(/rejected automatically|automatically rejected/u.test(delegation.text), false, '不再声称升权会被自动拒绝');
+    const status = result.contexts.find((item) => item.name === 'approve-for-me:status');
+    assert.ok(status, '状态句进入子会话装配');
+    assert.equal(/independent approve-for-me review/u.test(status.text), true, 'covered 状态句写明由独立审查作答');
+    assert.equal(result.contexts.indexOf(status), result.contexts.indexOf(result.contexts.find((item) => item.name === 'approval:policy')) + 1, '状态句紧跟 approval:policy');
+    assert.equal(names.includes('approve-for-me:delegation-guidance'), false, '子会话不追加根侧说明');
+    // 调用方对象不被原地改写。
+    assert.equal(assembly.contexts[0].name, 'subagent:delegation', '宿主装配对象保持原样');
   } finally {
     await env.dispose();
     rmSync(home, { recursive: true, force: true });
