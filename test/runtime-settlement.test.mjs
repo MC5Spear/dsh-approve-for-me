@@ -2413,3 +2413,41 @@ test('结算出口同步抛错仍归还执行位：没有残留占位时由 sett
   assert.ok(auditLines.some((line) => line.includes('action=settle-failed') && line.includes('verdict model getter threw')), '结算出口出错只记审计');
   await waitFor(() => runtime.stats().scheduler.running === 0, '没有残留占位：执行位已归还');
 });
+
+// 审查端口认领登记（runtime.js claimJob）：优先 callId 精确匹配，否则按会话先进先出。同一会话多笔请求
+// 并发时不得错配——端口收到的时间线、发起代理与排队起点必须属于它正在审查的那一笔。
+// 说明：宿主给每笔请求的 binding 都带它自己的 callId，正常运行路径上 FIFO 回落（callId 缺失或不在队列）
+// 不可达——把 claimJob 改成"总是取队首"本用例仍通过，因为队首恰好就是本笔（上一笔已被认领移出）。本用例
+// 锁住的是正常运行不错配；FIFO 回落本身只在宿主不传 callId 时触发，现有装置无法经端口构造该输入。
+test('claimJob：同一会话两笔并发请求按 callId 各认领自己的登记，排队中的登记不被提前取走', async (t) => {
+  const clock = fakeClock();
+  const seen = [];
+  const gates = [];
+  const { runtime, request } = setup(t, {
+    clock,
+    sessions: ['s1'],
+    config: { concurrency: { max: 1, queueTimeoutMs: 60000 } },
+    review: (binding, ctx) => {
+      seen.push({ callId: binding?.callId, at: clock.mono() });
+      ctx.onStage('reviewing');
+      return new Promise((resolve) => { gates.push(resolve); });
+    },
+  });
+  const firstOutcome = request('s1', 'c-first');
+  await waitFor(() => seen.length === 1, '第一笔进入审查');
+  assert.equal(seen[0].callId, 'c-first', '第一笔端口认领自己的登记');
+  const secondOutcome = request('s1', 'c-second');
+  await waitFor(() => runtime.pendingState('s1').entries.some((entry) => entry.stage === 'queued'), '第二笔排队');
+  assert.equal(seen.length, 1, '并发 1：第二笔尚未进入端口，登记仍在队列');
+  const queued = runtime.pendingState('s1').entries.find((entry) => entry.stage === 'queued');
+  assert.ok(queued, '排队卡片存在');
+  clock.advance(100);
+  gates[0]({ kind: 'model-allow', modelOutcome: 'allow' });
+  await firstOutcome;
+  await waitFor(() => seen.length === 2, '第二笔取得执行位进入审查');
+  assert.equal(seen[1].callId, 'c-second', '第二笔端口认领自己的登记，不是第一笔已结算的登记');
+  assert.ok(seen[1].at >= seen[0].at + 100, '第二笔的端口进入时间在第一笔之后（排队期间未被提前认领）');
+  gates[1]({ kind: 'model-allow', modelOutcome: 'allow' });
+  assert.equal(await secondOutcome, 'allowed-once');
+  await waitFor(() => runtime.stats().scheduler.running === 0, '执行位已归还');
+});
