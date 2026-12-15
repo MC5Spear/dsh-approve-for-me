@@ -1,13 +1,13 @@
 /**
- * 客户端 ↔ Typert 契约测试（design §8.6、§9.5.1、§10.5）。
+ * 客户端 ↔ Typert 契约测试（design §8.6、§10.2、§10.3）。
  *
  * 两层证据：
  * 1. 共享夹具必须通过 `typert.host.js` 的实际 zod 结果 schema，且键集不超出 schema；
- * 2. `client.js` 在记录视图、审批卡与迁移块里读取的字段，必须全部存在于对应结果 schema。
+ * 2. `client.js` 在记录视图、审批卡与设置页里读取的字段，必须全部存在于对应结果 schema。
  *
- * 旧字段读取（readFailed/writeFailed、materialFixed/materialStage、localFileEvidence、
- * record.outcome/decision/subject、detail.reason/tools/tokens/layer/answerable 等）在客户端
- * 零命中——接口面按服务端真实形状统一，防止两端各测一套契约。
+ * 迁移/数据发送接受机制已随 requirements §5.3.1 退役：没有 `MigrationState` schema、没有
+ * `migration-pending` 阻断原因，设置页不再读 `migrationState`。安装状态与本地文件服务不可用的
+ * 说明改由 `getState.install` 承载。接口面按服务端真实形状统一，防止两端各测一套契约。
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -23,7 +23,6 @@ import {
   traceRecordResult,
   pendingStateResult,
   getStateResult,
-  migrationStateResult,
   presetCatalogResult,
 } from './fixtures/server-shapes.mjs';
 
@@ -71,30 +70,39 @@ function accessedFields(source, name) {
 const recordsSchema = schemaOf('TraceRecordsResult');
 const recordResultSchema = schemaOf('TraceRecordResult');
 const pendingSchema = schemaOf('PendingState');
-const migrationSchema = schemaOf('MigrationState');
+const getStateSchema = schemaOf('GetStateResult');
+const presetCatalogSchema = schemaOf('PresetCatalog');
 const LIST_KEYS = Object.keys(recordsSchema.shape.records.element.shape);
 const DETAIL_KEYS = Object.keys(recordResultSchema.shape.record.unwrap().shape);
 const PENDING_KEYS = Object.keys(pendingSchema.shape.entries.element.shape);
-const MIGRATION_KEYS = Object.keys(migrationSchema.shape);
-const DATA_SENDING_KEYS = Object.keys(migrationSchema.shape.dataSending.shape);
+const GETSTATE_KEYS = Object.keys(getStateSchema.shape);
+const PRESET_ROW_KEYS = Object.keys(presetCatalogSchema.shape.presets.element.shape);
 
 test('共享夹具通过 typert 结果 schema 校验（真实服务端形状）', () => {
   recordsSchema.parse(traceRecordsResult());
   recordResultSchema.parse(traceRecordResult());
   pendingSchema.parse(pendingStateResult());
-  schemaOf('GetStateResult').parse(getStateResult());
-  migrationSchema.parse(migrationStateResult());
-  schemaOf('PresetCatalog').parse(presetCatalogResult());
+  getStateSchema.parse(getStateResult());
+  presetCatalogSchema.parse(presetCatalogResult());
 });
 
 test('共享夹具键集不超出 typert schema（新增字段必须先出现在服务端清单）', () => {
   for (const key of Object.keys(traceRow())) assert.ok(LIST_KEYS.includes(key), `列表夹具字段 ${key} 不在 TraceRecordRow schema`);
   for (const key of Object.keys(traceDetail())) assert.ok(DETAIL_KEYS.includes(key), `详情夹具字段 ${key} 不在 TraceRecordDetail schema`);
   for (const key of Object.keys(pendingEntry())) assert.ok(PENDING_KEYS.includes(key), `待决夹具字段 ${key} 不在 PendingEntry schema`);
-  for (const key of Object.keys(migrationStateResult())) assert.ok(MIGRATION_KEYS.includes(key), `迁移夹具字段 ${key} 不在 MigrationState schema`);
-  for (const key of Object.keys(migrationStateResult().dataSending)) {
-    assert.ok(DATA_SENDING_KEYS.includes(key), `迁移 dataSending.${key} 不在 schema`);
+  for (const key of Object.keys(getStateResult())) assert.ok(GETSTATE_KEYS.includes(key), `getState 夹具字段 ${key} 不在 GetStateResult schema`);
+  for (const row of presetCatalogResult().presets) {
+    for (const key of Object.keys(row)) assert.ok(PRESET_ROW_KEYS.includes(key), `预设目录行字段 ${key} 不在 PresetRow schema`);
   }
+});
+
+test('迁移机制已退役：清单没有 MigrationState schema，blockedBy 闭集不含 migration-pending，客户端不再读迁移端点', () => {
+  assert.equal(SCHEMAS.has('MigrationState'), false, 'typert.host.js 不得再导出 MigrationState 结果 schema');
+  assert.equal(/approveForMe\/migrationState/u.test(CLIENT), false, '客户端不得再调用 approveForMe/migrationState');
+  assert.equal(/approveForMe\/acceptDataSending/u.test(CLIENT), false, '客户端不得再调用 approveForMe/acceptDataSending');
+  const declaration = TYPERT.model.services.flatMap((service) => service.types ?? []).find((type) => type.name === 'GetStateResult')?.declaration ?? '';
+  assert.equal(declaration.includes('migration-pending'), false, 'GetStateResult 类型声明不得登记 migration-pending');
+  assert.throws(() => getStateSchema.parse(getStateResult({ blockedBy: 'migration-pending' })), '退役的 migration-pending 不在 blockedBy 闭集');
 });
 
 test('记录视图读取的字段全部存在于 typert 记录 schema', () => {
@@ -108,7 +116,6 @@ test('记录视图读取的字段全部存在于 typert 记录 schema', () => {
   }
   // 行/详情字段：从客户端实际属性访问反推，逐个对照 schema。`record` 是列表投影行，
   // 必须对照列表 schema（LIST_KEYS）；`detail` 才是 traceRecord 详情，对照 DETAIL_KEYS。
-  // 旧断言把 `record.*` 也对照 DETAIL_KEYS，列表行误读详情字段（如 record.callId）因此不会被检出。
   for (const field of accessedFields(review, 'record')) {
     assert.ok(LIST_KEYS.includes(field), `客户端读取列表行 record.${field}，但 TraceRecordRow schema 未声明`);
   }
@@ -145,7 +152,7 @@ test('pendingCommand 结果 schema 与客户端展开取全文一致（design §
   // 展开态显示取回的全文，收起恢复预览；读取失败／暂不可取／已确证结束分别成句，不用预览冒充全文。
   assert.ok(dock.includes('expanded && typeof fullCommandText === "string" ? fullCommandText : previewText'), '展开用全文、收起恢复预览');
   assert.ok(dock.includes('commandIssue === "read-failed"'), '读取失败显示对应句并保留预览');
-  assert.ok(dock.includes('commandIssue === "unavailable"'), '取不到全文（未证结束）显示暂不可取句');
+  assert.ok(dock.includes('commandIssue === "unavailable"'), '取不到全文（未证结束）写暂不可取句');
   assert.ok(dock.includes('value.reason === "no-command-text"'), '服务端确认无文本时不冒充读取失败或结束');
   assert.ok(dock.includes('fresh === undefined'), '全文取不到时独立核对待决集合，只在不含本审批时写结束');
   // 开合、取全文与收起只改显示状态：审批卡不移动焦点、不持有输入框、不派发应答。
@@ -159,17 +166,42 @@ test('pendingCommand 结果 schema 与客户端展开取全文一致（design §
   assert.ok(dock.includes('approveForMe/answerPending'), '应答只走按钮与键盘路径');
 });
 
-test('设置页迁移块与 getState 读取的字段存在于 typert schema', () => {
-  const migration = sectionOf('const migrationNotice =', 'return jsxRuntime.jsxs("div", {');
-  for (const field of accessedFields(migration, 'state')) {
-    assert.ok(MIGRATION_KEYS.includes(field), `客户端读取 migrationState.${field}，但 MigrationState schema 未声明`);
+test('设置页读取的 getState 字段存在于 typert schema：接管状态、平台、生效层名单、安装视图', () => {
+  // 设置页消费的全局状态字段（design §10.2、§10.3）：全部在 GetStateResult schema 内。
+  for (const field of ['takeover', 'platform', 'triggerPresets', 'install', 'driveTypes', 'modelIssues', 'configError']) {
+    assert.ok(GETSTATE_KEYS.includes(field), `客户端消费 getState.${field}，但 GetStateResult schema 未声明`);
   }
-  for (const field of ['accepted', 'acceptedVia', 'acceptedValue', 'source', 'baseline']) {
-    assert.ok(DATA_SENDING_KEYS.includes(field), `迁移块读取 dataSending.${field}，但 schema 未声明`);
+  for (const read of ['response.value?.takeover', 'response.value?.platform', 'response.value?.triggerPresets', 'response.value?.modelIssues', 'response.value?.driveTypes']) {
+    assert.ok(CLIENT.includes(read), `设置页必须消费 getState 字段：${read}`);
   }
+  // 生效层名单形状：list/readable/catalog；目录行带 isAuto/sandbox/approval（design §10.2“名单中的官方 auto”）。
+  const triggerPresets = getStateSchema.shape.triggerPresets.unwrap();
+  assert.deepEqual(Object.keys(triggerPresets.shape).sort(), ['catalog', 'list', 'readable'], 'triggerPresets 形状为 list/readable/catalog');
+  const row = triggerPresets.shape.catalog.unwrap().shape.presets.element;
+  for (const key of ['id', 'label', 'description', 'isDefault', 'isAuto']) assert.ok(key in row.shape, `目录行应声明 ${key}`);
+  assert.equal(getStateSchema.shape.triggerPresets.isOptional(), true, 'triggerPresets 对旧服务端可选');
+  // 安装视图（ISS-612）：状态三态与文件服务单列，不据此把安装判为失败；对旧服务端可选。
+  const install = getStateSchema.shape.install.unwrap();
+  assert.ok('status' in install.shape && 'fileService' in install.shape, 'getState.install 带 status 与 fileService');
   assert.equal(CLIENT.includes('localFileEvidence'), false, 'getState.localFileEvidence 已退役，客户端不得读取');
   assert.equal(/\breadFailed\b/u.test(CLIENT), false, '客户端仍读取 traceRecords.readFailed');
   assert.equal(/\bwriteFailed\b/u.test(CLIENT), false, '客户端仍读取 traceRecords.writeFailed');
+});
+
+test('presetCatalog 目录行带 isAuto：官方 auto 不作为可新增选项，已在名单中时可见并标“不接管”', () => {
+  const schema = schemaOf('PresetCatalog');
+  const parsed = schema.parse({
+    presets: [{ id: 'auto-approve', label: '自动审批', description: '', isDefault: true, isAuto: false, sandbox: 'workspace-write', approval: 'ask' }],
+    configured: ['auto-approve', 'auto'],
+  });
+  assert.equal(parsed.presets[0].isAuto, false);
+  assert.equal(parsed.configured.includes('auto'), true, '已配置的 auto 原样回显，不被过滤');
+  assert.ok(PRESET_ROW_KEYS.includes('isAuto'), 'PresetRow schema 声明 isAuto');
+  // 客户端：目录里的 auto 不作为可新增选项；已在暂存名单中时可见并带标记。
+  const picker = sectionOf('function PresetPicker(', 'const limitQuantityTextOf =');
+  assert.match(picker, /\.filter\(\(row\) => row\.id !== "auto"\)/u, '多选过滤掉目录里的 auto');
+  assert.match(picker, /selected\.includes\("auto"\)/u, '已在名单中时才列出 auto 行');
+  assert.match(picker, /row\.isAuto \? jsxRuntime\.jsx\("span", \{ className: "dsafm_tag dsafm_tag_auto"/u, 'auto 行带“官方自动审查，不接管”标记');
 });
 
 test('客户端确实消费新字段（契约测试不是只查缺席）', () => {
@@ -191,7 +223,6 @@ test('客户端确实消费新字段（契约测试不是只查缺席）', () =>
     'detail.capture',
     'value.hasUnpersisted',
     'entry?.stage',
-    'state.dataSending?.acceptedVia',
   ]) {
     assert.ok(CLIENT.includes(read), `客户端必须消费服务端字段/标记：${read}`);
   }
@@ -208,8 +239,6 @@ test('设置页写出的父模型规则与并发映射行直接通过服务端 s
   const rows = [{ provider: 'openrouter', model: 'a/b', max: 2 }];
   const cfg = normalizeConfig(Config({ reviewer: { parentModelRules: rules }, concurrency: { models: rows } }));
   assert.deepEqual(validateEffectiveConfig(cfg), [], '客户端写出的设置形状与 lib/config.js 生效校验同形');
-  // 源码契约：读取路径读服务端 `match`/`target`（旧 `parent`/`choice` 不得回潮），
-  // 写入路径按 target 分列 provider/model、并发按 provider/model/max 落库。
   const readTable = sectionOf('function tableOf(', 'function persistableOf(');
   assert.match(readTable, /rule\.match/u, 'tableOf 读服务端 match');
   assert.match(readTable, /rule\.target/u, 'tableOf 读服务端 target');
@@ -229,10 +258,8 @@ test('ISS-549：调查摘要在两语详情里按状态、错误码、截断、�
   for (const read of ['tool.truncated', 'tool.incomplete', 'tool.hasMore', 'tool.skipped', 'tool.range', 'tool.code', 'investigation.calls', 'investigation.failures']) {
     assert.ok(review.includes(read), `客户端必须读取调查摘要字段 ${read}`);
   }
-  // 完整结果不补推断：格式器只在对应标记为 true 时才输出截断／未查完。
   assert.match(review, /if \(tool\.truncated === true\) segments\.push\(t\("invest\.truncated"\)\)/u, '截断只在服务端标 true 时输出');
   assert.match(review, /if \(tool\.incomplete === true\) segments\.push\(t\("invest\.incomplete"\)\)/u, '未查完只在服务端标 true 时输出');
-  // 两语字典：zh 与 en 的 invest.* 键集合一致，缺一键即失败。
   const keysOf = (block) => new Set([...block.matchAll(/"(invest\.[^"]+)":/gu)].map((match) => match[1]));
   const zhStart = CLIENT.indexOf('const zh = {');
   const enStart = CLIENT.indexOf('const en = {');
@@ -246,10 +273,10 @@ test('ISS-549：调查摘要在两语详情里按状态、错误码、截断、�
   }
 });
 
-/** 会话控件不接管原因的闭集（design §10.3）：两种全局原因在前，六种会话可接管性原因在后。 */
+/** 会话控件不接管原因的闭集（design §10.3）：一种全局原因在前，六种会话可接管性原因在后；0.3.0 线没有 migration-pending。 */
 const BLOCKED_BY = Object.freeze([
-  'migration-pending', 'config-blocked',
-  'mode-off', 'preset-unknown', 'preset-not-listed', 'root-not-takeover', 'subagents-skip', 'subagents-unknown',
+  'config-blocked',
+  'mode-off', 'preset-unknown', 'preset-not-listed', 'root-not-takeover', 'subagents-skip', 'subagents-unknown', 'official-auto',
 ]);
 
 test('getState.blockedBy 闭集：八种原因与 null 都过 typert 结果 schema 与类型声明，退役值仍被拒绝', () => {
@@ -258,13 +285,15 @@ test('getState.blockedBy 闭集：八种原因与 null 都过 typert 结果 sche
     assert.equal(schema.parse(getStateResult({ blockedBy: reason })).blockedBy, reason, `blockedBy=${reason} 应通过 GetStateResult schema`);
   }
   assert.throws(() => schema.parse(getStateResult({ blockedBy: 'config-rule-only' })), '退役的 config-rule-only 不在闭集');
+  assert.throws(() => schema.parse(getStateResult({ blockedBy: 'migration-pending' })), '退役的 migration-pending 不在闭集');
   // 网关按类型声明序列化、客户端按声明取用：zod 枚举与手写声明必须同步。
   const declaration = TYPERT.model.services.flatMap((service) => service.types ?? []).find((type) => type.name === 'GetStateResult')?.declaration ?? '';
   assert.ok(declaration.length > 0, '清单应有 GetStateResult 类型声明');
   for (const reason of BLOCKED_BY) assert.ok(declaration.includes(`"${reason}"`), `GetStateResult 类型声明应登记 ${reason}`);
-  // 客户端只把两种全局原因渲染成提醒句键；会话可接管性原因只隐藏控件。
+  // 客户端只把全局原因渲染成提醒句键；会话可接管性原因只隐藏控件。
   const composer = sectionOf('function ComposerModelSelect', 'const seatDescription');
-  for (const key of ['composer.migrationPending', 'risk.takeover.configBlocked']) assert.ok(composer.includes(key), `会话控件应消费全局原因句键 ${key}`);
+  assert.ok(composer.includes('risk.takeover.configBlocked'), '会话控件应消费全局原因句键 risk.takeover.configBlocked');
+  assert.equal(composer.includes('composer.migrationPending'), false, '会话控件不再消费迁移待接受句键');
 });
 
 test('getState.blockedBy 按当前会话折算：会话自身的接管资格先于全局原因；委派链不可读时不下结论', async () => {
@@ -280,46 +309,84 @@ test('getState.blockedBy 按当前会话折算：会话自身的接管资格先�
     get: () => undefined,
     permissionPresets: { current: (session) => current[session?.id], defaultPreset, presets: {}, names: ['auto-approve', 'workspace-write'] },
   });
-  const configOf = (overrides) => ({ read: () => ({ ok: true, cfg: normalizeConfig(Config(overrides)) }) });
-  const stateOf = async (ctx, overrides, core = {}) =>
-    schemaOf('GetStateResult').parse(await new ApproveForMeService(ctx, { core: { state: 'accepting', runtime: null, ...core }, config: configOf(overrides) }).getState('sub'));
+  const configOf = (overrides, health) => ({
+    read: () => ({ ok: true, cfg: { ...normalizeConfig(Config(overrides)), ...(health ? { configHealth: health } : {}) } }),
+  });
+  const stateOf = async (ctx, overrides, core = {}, health) =>
+    getStateSchema.parse(await new ApproveForMeService(ctx, { core: { state: 'accepting', runtime: null, ...core }, config: configOf(overrides, health) }).getState('sub'));
   const listed = { trigger: { presets: ['auto-approve'] } };
   const both = (current, extra = {}) => ctxOf({ headers: { root: mainHeader, sub: subHeader }, current, ...extra });
-  const pending = { migration: { pending: true } };
+  // 全局阻断只有一个来源：生效配置整体无效（config-blocked）。
+  const blocked = { takeover: 'blocked' };
 
-  // 资格成立（子代理预设在名单内、覆盖开启、根在名单内）时才套全局原因：迁移待接受 → migration-pending，不显示为已接管。
-  let state = await stateOf(both({ root: 'auto-approve', sub: 'auto-approve' }), listed, pending);
-  assert.equal(state.blockedBy, 'migration-pending', '有接管资格的会话才收到升级待接受原因');
+  // 资格成立（子代理预设在名单内、覆盖开启、根在名单内）时才套全局原因：配置受阻 → config-blocked，不显示为已接管。
+  let state = await stateOf(both({ root: 'auto-approve', sub: 'auto-approve' }), listed, {}, blocked);
+  assert.equal(state.blockedBy, 'config-blocked', '有接管资格的会话才收到配置受阻原因');
   assert.equal(state.active, false);
   // 同一会话无全局原因：null，显示为已接管。
   state = await stateOf(both({ root: 'auto-approve', sub: 'auto-approve' }), listed);
   assert.equal(state.blockedBy, null);
   assert.equal(state.active, true);
-  // mode-off 先于预设折算：关闭模式不被套上升级提醒。
-  state = await stateOf(both({ root: 'auto-approve', sub: 'auto-approve' }), { ...listed, mode: 'off' }, pending);
+  // mode-off 先于预设折算：关闭模式不被套上配置受阻。
+  state = await stateOf(both({ root: 'auto-approve', sub: 'auto-approve' }), { ...listed, mode: 'off' }, {}, blocked);
   assert.equal(state.blockedBy, 'mode-off');
   assert.equal(state.preset, 'auto-approve', 'mode=off 时预设照常上报');
   // 已开始但预设读不到（连默认预设也读不到；null 不会触发参数默认值）：preset-unknown；
   // trigger.unknown=review 把 active 折为 true 也不改判。
-  state = await stateOf(both({}, { defaultPreset: null }), { trigger: { presets: ['auto-approve'], unknown: 'review' } }, pending);
+  state = await stateOf(both({}, { defaultPreset: null }), { trigger: { presets: ['auto-approve'], unknown: 'review' } }, {}, blocked);
   assert.equal(state.preset, null);
-  assert.equal(state.blockedBy, 'preset-unknown', '不以部署默认冒充实际预设，也不被套上升级提醒');
-  // 预设已给出但不在名单内：preset-not-listed，优先于迁移待接受。
-  state = await stateOf(both({ root: 'auto-approve', sub: 'workspace-write' }), listed, pending);
+  assert.equal(state.blockedBy, 'preset-unknown', '不以部署默认冒充实际预设，也不被套上配置受阻');
+  // 预设已给出但不在名单内：preset-not-listed，优先于配置受阻。
+  state = await stateOf(both({ root: 'auto-approve', sub: 'workspace-write' }), listed, {}, blocked);
   assert.equal(state.blockedBy, 'preset-not-listed');
   // 子代理覆盖不是 review：subagents-skip（与根预设无关）。
-  state = await stateOf(both({ root: 'auto-approve', sub: 'auto-approve' }), { trigger: { presets: ['auto-approve'], subagents: 'skip' } }, pending);
+  state = await stateOf(both({ root: 'auto-approve', sub: 'auto-approve' }), { trigger: { presets: ['auto-approve'], subagents: 'skip' } }, {}, blocked);
   assert.equal(state.blockedBy, 'subagents-skip');
-  // 覆盖开启但委派链根已切出名单：root-not-takeover，优先于迁移待接受。
-  state = await stateOf(both({ root: 'workspace-write', sub: 'auto-approve' }), { trigger: { presets: ['auto-approve'], subagents: 'review' } }, pending);
+  // 覆盖开启但委派链根已切出名单：root-not-takeover，优先于配置受阻。
+  state = await stateOf(both({ root: 'workspace-write', sub: 'auto-approve' }), { trigger: { presets: ['auto-approve'], subagents: 'review' } }, {}, blocked);
   assert.equal(state.blockedBy, 'root-not-takeover');
   // 委派链不可读（父会话头取不到）：服务端不下结论，仍是全局原因，由客户端按它掌握的委派事实继续推导。
-  state = await stateOf(ctxOf({ headers: { sub: subHeader }, current: { sub: 'auto-approve' } }), { trigger: { presets: ['auto-approve'], subagents: 'review' } }, pending);
-  assert.equal(state.blockedBy, 'migration-pending', '链不可读时不冒充 root-not-takeover，也不隐藏全局原因');
+  state = await stateOf(ctxOf({ headers: { sub: subHeader }, current: { sub: 'auto-approve' } }), { trigger: { presets: ['auto-approve'], subagents: 'review' } }, {}, blocked);
+  assert.equal(state.blockedBy, 'config-blocked', '链不可读时不冒充 root-not-takeover，也不隐藏全局原因');
   // 没有会话头（旧宿主、会话已结束）：不做委派判定。
-  state = await stateOf(ctxOf({ current: { sub: 'auto-approve' } }), { trigger: { presets: ['auto-approve'], subagents: 'skip' } }, pending);
-  assert.equal(state.blockedBy, 'migration-pending');
+  state = await stateOf(ctxOf({ current: { sub: 'auto-approve' } }), { trigger: { presets: ['auto-approve'], subagents: 'skip' } }, {}, blocked);
+  assert.equal(state.blockedBy, 'config-blocked');
   // 主会话不受子代理覆盖设置影响：仍是全局原因。
-  const mainState = schemaOf('GetStateResult').parse(await new ApproveForMeService(both({ root: 'auto-approve' }), { core: { state: 'accepting', runtime: null, ...pending }, config: configOf({ trigger: { presets: ['auto-approve'], subagents: 'skip' } }) }).getState('root'));
-  assert.equal(mainState.blockedBy, 'migration-pending', '主会话不看 trigger.subagents');
+  const mainState = getStateSchema.parse(await new ApproveForMeService(both({ root: 'auto-approve' }), { core: { state: 'accepting', runtime: null }, config: configOf({ trigger: { presets: ['auto-approve'], subagents: 'skip' } }, blocked) }).getState('root'));
+  assert.equal(mainState.blockedBy, 'config-blocked', '主会话不看 trigger.subagents');
+});
+
+test('getState.triggerPresets：只回显生效层名单，目录可读时带 names 与逐项快照，auto 标 isAuto', async () => {
+  const presets = { 'auto-approve': { sandbox: 'workspace-write', approval: 'ask', name: '自动审批' }, workspaceWrite: undefined };
+  const service = {
+    current: () => 'auto-approve',
+    defaultPreset: 'auto-approve',
+    presets: { 'auto-approve': { sandbox: 'workspace-write', approval: 'ask', name: '自动审批' } },
+    names: ['auto-approve', 'workspace-write', 'auto'],
+    resolve: (name) => (name === 'auto' ? { sandbox: 'danger-full-access', approval: 'ask' } : presets[name]),
+  };
+  const ctx = {
+    sessions: { get: () => undefined, list: () => [] },
+    reflect: { provide() {} },
+    get: () => undefined,
+    permissionPresets: service,
+  };
+  const config = { read: () => ({ ok: true, cfg: normalizeConfig(Config({ trigger: { presets: ['auto-approve', 'auto'] } })) }) };
+  const state = getStateSchema.parse(await new ApproveForMeService(ctx, { core: { state: 'accepting', runtime: null }, config }).getState('root'));
+  assert.equal(state.triggerPresets.readable, true, '宿主预设服务在场即可读');
+  assert.deepEqual(state.triggerPresets.list, ['auto-approve', 'auto'], '回显生效层名单，含无效的 auto');
+  assert.deepEqual(state.triggerPresets.catalog.names, ['auto-approve', 'workspace-write', 'auto']);
+  const autoRow = state.triggerPresets.catalog.presets.find((row) => row.id === 'auto');
+  assert.equal(autoRow.isAuto, true, '官方 auto 行标 isAuto');
+  assert.equal(autoRow.sandbox, 'danger-full-access');
+  assert.equal(autoRow.approval, 'ask');
+  assert.equal(state.triggerPresets.catalog.presets.find((row) => row.id === 'auto-approve').isAuto, false);
+  // 宿主没有预设服务：目录不可读，不猜。
+  const bare = getStateSchema.parse(await new ApproveForMeService(
+    { sessions: { get: () => undefined, list: () => [] }, reflect: { provide() {} }, get: () => undefined },
+    { core: { state: 'accepting', runtime: null }, config },
+  ).getState('root'));
+  assert.equal(bare.triggerPresets.readable, false);
+  assert.equal(bare.triggerPresets.catalog, null);
+  assert.deepEqual(bare.triggerPresets.list, ['auto-approve', 'auto'], '名单仍按生效配置回显');
 });

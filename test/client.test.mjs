@@ -11,7 +11,7 @@ import { checkModeHelpFacts } from './helpers/mode-copy-facts.mjs';
 import { Config, normalizeConfig, validateEffectiveConfig } from '../lib/config.js';
 // 记录视图的端到端用例读取真实记录存储（只依赖 Node 文件系统，不接触宿主），核对磁盘上的记录显示成什么。
 import { createTraceStore } from '../lib/runtime/trace-store.js';
-import { traceRow, traceDetail, pendingEntry, migrationStateResult, getStateResult } from './fixtures/server-shapes.mjs';
+import { traceRow, traceDetail, pendingEntry, getStateResult } from './fixtures/server-shapes.mjs';
 // 决定归属用例用真实运行时产出记录（只依赖 Node 文件系统），按 RPC 结果 schema 投影后交给界面渲染。
 import { harness } from './helpers/runtime-harness.mjs';
 import { traceRecordsResultSchema, traceRecordResultSchema } from '../typert.host.js';
@@ -803,6 +803,14 @@ test('共享盘读取开关的展开说明（design §10.2）：两语原文不�
   };
   assert.equal(zh['help.reviewer.allowShareReads'], HELP.zh);
   assert.equal(en['help.reviewer.allowShareReads'], HELP.en);
+  // 非 Windows 只删掉“关闭后不再主动查询共享盘”，平台限制与仍为真的后果都保留。
+  assert.ok(zh['help.reviewer.allowShareReads.platform'].startsWith(zh['shareReads.platformLimit']));
+  assert.ok(zh['help.reviewer.allowShareReads.platform'].includes('已进入会话的资料仍可能用于审查，已发送的内容也不会收回。'));
+  assert.ok(zh['help.reviewer.allowShareReads.platform'].includes('此开关不改变执行助手的权限或哪些操作需要审批。'));
+  assert.equal(zh['help.reviewer.allowShareReads.platform'].includes('关闭后，审查器不再主动查询共享盘。'), false);
+  assert.ok(en['help.reviewer.allowShareReads.platform'].startsWith(en['shareReads.platformLimit']));
+  assert.ok(en['help.reviewer.allowShareReads.platform'].includes('Material already in the session may still be used for review. Turning this off cannot recall anything already sent. It does not change the assistant’s permissions or which actions need approval.'));
+  assert.equal(en['help.reviewer.allowShareReads.platform'].includes('the reviewer does not look up network shares'), false);
   const sentencesOf = (text) => text.split(/(?<=[。])/u).flatMap((part) => part.split(/(?<=[.])\s+/u)).map((part) => part.trim()).filter((part) => part.length > 0);
   assert.ok(sentencesOf(zh['hint.reviewer.allowShareReads']).length >= 2 && sentencesOf(en['hint.reviewer.allowShareReads']).length >= 2, '常驻短句按句拆分有效');
   for (const [lang, dicts, points] of [
@@ -1443,8 +1451,10 @@ test('设置页组外提示：非 Windows 平台限制与盘符查询故障在�
   let tree = render(view.card.component, view.props);
   privacy = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-privacy');
   const privacyHelpText = flatText(findByClass(privacy, 'dsafm_group_helpregion'));
-  assert.ok(privacyHelpText.includes(view.dicts['shareReads.platformLimit']), '非 Windows 隐私组详情显示平台限制原文');
-  assert.equal(privacyHelpText.includes(view.dicts['help.reviewer.allowShareReads']), false, '非 Windows 隐私组详情不声称关闭后不再查询共享盘');
+  assert.ok(privacyHelpText.includes(view.dicts['help.reviewer.allowShareReads.platform']), '非 Windows 隐私组详情显示平台限制与仍为真的后果说明');
+  assert.ok(privacyHelpText.includes('已进入会话的资料仍可能用于审查，已发送的内容也不会收回。'), '非 Windows 仍说明已有会话资料与已发送内容');
+  assert.ok(privacyHelpText.includes('此开关不改变执行助手的权限或哪些操作需要审批。'), '非 Windows 仍说明开关不改变权限与审批范围');
+  assert.equal(privacyHelpText.includes('关闭后，审查器不再主动查询共享盘。'), false, '非 Windows 隐私组详情不声称关闭后不再查询共享盘');
   risk = findAllByClass(tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['shareReads.platformLimit']));
   locate = findByClass(risk, 'dsafm_locate');
   locate.props.onClick();
@@ -2368,8 +2378,8 @@ async function renderComposer(env, lang = 'zh') {
   return { tree, menu, seat: menu === undefined ? null : menu.props.anchor };
 }
 
-/** composer 接管条件用例共用：按会话状态、迁移状态、会话列表与配置快照挂插件。 */
-function mountComposer({ state = getStateResult(), migration = migrationStateOf({ hasPendingChange: false, pending: false, dataSending: { accepted: true } }), rootState = getStateResult(), sessionList, snapshot, currentSession = 's1' } = {}) {
+/** composer 接管条件用例共用：按会话状态、会话列表与配置快照挂插件。 */
+function mountComposer({ state = getStateResult(), rootState = getStateResult(), sessionList, snapshot, currentSession = 's1' } = {}) {
   const client = loadClient();
   const env = makeCtx({
     currentSession,
@@ -2377,7 +2387,6 @@ function mountComposer({ state = getStateResult(), migration = migrationStateOf(
     snapshot,
     call: async (endpoint, args) => {
       if (endpoint === 'approveForMe/getState') return { ok: true, value: args?.sessionId === 'root' ? rootState : state };
-      if (endpoint === 'approveForMe/migrationState') return { ok: true, value: migration };
       if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [{ id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
       return { ok: true, value: {} };
     },
@@ -2392,42 +2401,6 @@ function withoutBlockedBy(state) {
   delete next.blockedBy;
   return next;
 }
-
-test('会话选模控件按接管条件显示：升级尚未接受（迁移待接受）时不显示、不宣称自动审查；接受后显示并用定稿句', async () => {
-  // ① 升级尚未接受：设置可读（getState 正常、active=true）但插件不发送审查资料——控件不显示。
-  resetHooks();
-  let env = mountComposer({ state: { ...getStateResult(), active: false, blockedBy: 'migration-pending' }, migration: migrationStateOf({ hasPendingChange: true, pending: true }) });
-  let rendered = await renderComposer(env);
-  assert.equal(rendered.menu, undefined, '升级尚未接受时不显示会话选模控件');
-  assert.equal(JSON.stringify(rendered.tree).includes('插件将独立调用'), false, '不宣称自动审查');
-  // ② 同一设置下已接受（且无待确认变化）→ 显示，座位说明为「插件将独立调用 {model} 审查下一次申请。」。
-  resetHooks();
-  env = mountComposer({ migration: migrationStateOf({ hasPendingChange: false, pending: false, complete: true, dataSending: { accepted: true } }) });
-  rendered = await renderComposer(env);
-  assert.ok(rendered.seat !== null, '已接受时显示控件');
-  assert.equal(rendered.seat.props.title, '插件将独立调用 zai/glm-5.3 审查下一次申请。', '已有当前请求的会话用接管句（requirements §6.4.3）');
-  assert.ok(rendered.seat.props['aria-label'].includes('插件将独立调用 zai/glm-5.3 审查下一次申请。'), '无障碍名携带接管句');
-  assert.equal(JSON.stringify(rendered.tree).includes('会话开始后将使用此设置。'), false, '已开始的会话不用「尚未开始」句');
-  // 英文档同句。
-  resetHooks();
-  env = mountComposer({ migration: migrationStateOf({ hasPendingChange: false, pending: false, complete: true, dataSending: { accepted: true } }) });
-  rendered = await renderComposer(env, 'en');
-  assert.equal(rendered.seat.props.title, 'The plugin will make a separate call to zai/glm-5.3 for the next review.', 'en 定稿句');
-  // ③ 迁移状态读不到（旧宿主无端点）：按混合部署容错不拦，与 active 缺席同口径。
-  resetHooks();
-  const legacy = loadClient();
-  const legacyEnv = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint) => {
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: getStateResult() };
-      if (endpoint === 'approveForMe/migrationState') throw new Error('no such endpoint');
-      if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [{ id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
-      return { ok: true, value: {} };
-    },
-  });
-  legacy.apply(legacyEnv.ctx);
-  assert.ok((await renderComposer(legacyEnv)).seat !== null, '迁移状态读不到时照常显示');
-});
 
 test('会话选模控件不以部署默认冒充实际预设：尚未开始用「会话开始后将使用此设置。」；已开始但预设未知不显示', async () => {
   // ① 尚未开始（found=false，preset 只是未来会话的默认预设回退）：控件可设置，但说明是「尚未开始」句，不写接管句。
@@ -2517,22 +2490,21 @@ test('会话控件接管判定的次序：服务端 blockedBy 非空时以它为
     byId: { root: { id: 'root', running: true }, sub: { id: 'sub', origin: 'subagent', parentId: 'root', running: true } },
   };
   const skipConfig = { status: 'ready', value: { trigger: { subagents: 'skip' } }, base: {}, user: {}, revision: 1, writable: true };
-  const pendingMigration = migrationStateOf({ hasPendingChange: true, pending: true });
   // ① 新宿主：getState 带 blockedBy=null、active=true——服务端没给原因不等于可接管，控件不能凭 active 显示；
-  //    客户端按 trigger.subagents=skip 推导出不接管：无菜单。推导出的会话原因只隐藏控件，即使迁移待接受
-  //    也不在原座位显示升级提醒（提醒只随服务端给出的全局原因出现）。
+  //    客户端按 trigger.subagents=skip 推导出不接管：无菜单。推导出的会话原因只隐藏控件，不在原座位显示
+  //    全局提醒（提醒只随服务端给出的全局原因出现）。
   resetHooks();
-  let env = mountComposer({ state: getStateResult({ blockedBy: null, active: true }), currentSession: 'sub', sessionList: subagentList, snapshot: skipConfig, migration: pendingMigration });
+  let env = mountComposer({ state: getStateResult({ blockedBy: null, active: true }), currentSession: 'sub', sessionList: subagentList, snapshot: skipConfig });
   let rendered = await renderComposer(env);
   assert.equal(rendered.menu, undefined, 'blockedBy=null 时仍按子代理覆盖推导，不显示模型菜单');
   assert.equal(JSON.stringify(rendered.tree).includes('插件将独立调用'), false, '不宣称自动审查');
-  assert.equal(JSON.stringify(rendered.tree).includes('升级设置待确认'), false, '推导出的会话原因只隐藏控件，不显示升级提醒');
-  // ② 服务端给出非空原因时以它为先：全局原因在原座位显示提醒并给设置入口，客户端推导不再改写它。
+  assert.equal(JSON.stringify(rendered.tree).includes('插件配置无效'), false, '推导出的会话原因只隐藏控件，不显示全局提醒');
+  // ② 服务端给出非空原因时以它为先：全局原因（config-blocked）在原座位显示提醒并给设置入口，客户端推导不再改写它。
   resetHooks();
-  env = mountComposer({ state: getStateResult({ blockedBy: 'migration-pending', active: false }), currentSession: 'sub', sessionList: subagentList, snapshot: skipConfig, migration: pendingMigration });
+  env = mountComposer({ state: getStateResult({ blockedBy: 'config-blocked', active: false }), currentSession: 'sub', sessionList: subagentList, snapshot: skipConfig });
   rendered = await renderComposer(env);
   assert.equal(rendered.menu, undefined, '不显示模型菜单');
-  assert.ok(JSON.stringify(rendered.tree).includes('升级设置待确认'), '服务端全局原因优先：原座位显示升级提醒');
+  assert.ok(JSON.stringify(rendered.tree).includes('插件配置无效'), '服务端全局原因优先：原座位显示配置阻断提醒');
   assert.equal(JSON.stringify(rendered.tree).includes('插件将独立调用'), false, '提醒不冒充已接管');
 });
 
@@ -3585,53 +3557,6 @@ test('composer 分置提示（§7.2.0）：无 modelIssues 字段（旧宿主）
   assert.equal(JSON.stringify(tree).includes('datause.title'), false, '会话输入框不再显示资料提醒');
 });
 
-test('composer 升级待接受：自动审批模式在原模型按钮位置显示提醒，不显示模型菜单', async () => {
-  resetHooks();
-  const client = loadClient();
-  const env = makeCtx({
-    currentSession: 's1',
-    call: async (endpoint) => {
-      if (endpoint === 'approveForMe/getState') {
-        return {
-          ok: true,
-          value: {
-            found: true,
-            active: false,
-            blockedBy: 'migration-pending',
-            preset: 'auto-approve',
-            sessionModel: null,
-            sessionEffort: '',
-            globalDefault: 'zai/glm-5.3',
-            globalEffort: 'low',
-            byParentModel: {},
-            effective: 'zai/glm-5.3',
-            effectiveEffort: 'low',
-            layer: 'global',
-          },
-        };
-      }
-      if (endpoint === 'approveForMe/migrationState') {
-        return { ok: true, value: { ok: true, pending: true, hasPendingChange: false } };
-      }
-      if (endpoint === 'approveForMe/modelCatalog') {
-        return { ok: true, value: { providers: [{ id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
-      }
-      return { ok: true, value: { efforts: [{ id: 'low' }] } };
-    },
-  });
-  client.apply(env.ctx);
-  const dropdown = env.registrations.find((entry) => entry.options.name === 'conversation.input.left');
-  const props = { t: (key) => key, ...dropdown.options.inject() };
-  render(dropdown.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const tree = render(dropdown.component, props);
-  assert.ok(JSON.stringify(tree).includes('composer.migrationPending'), '显示升级待接受提醒');
-  assert.ok(JSON.stringify(tree).includes('composer.openSettings'), '提供打开插件设置入口');
-  assert.equal(findNode(tree, primitivesStub.Menu), undefined, '不显示会被误认为恢复的模型菜单');
-});
-
 test('composer 配置阻断：在原模型按钮位置说明插件配置无效、申请由 DSH 审批，并提供设置入口', async () => {
   resetHooks();
   const env = mountComposer({ state: { ...getStateResult(), active: false, blockedBy: 'config-blocked' } });
@@ -3652,8 +3577,9 @@ test('composer blockedBy 以服务端为准：会话可接管性原因隐藏提�
     ['root-not-takeover', false],
     ['subagents-skip', false],
     ['subagents-unknown', false],
-    ['migration-pending', true],
     ['config-blocked', true],
+    // 官方 auto 但已保存名单不含 auto（默认夹具 list=['auto-approve']）：与普通会话原因一样只隐藏（requirements §6.2 第 406 行）。
+    ['official-auto', false],
   ];
   for (const [blockedBy, reminder] of cases) {
     resetHooks();
@@ -3661,7 +3587,7 @@ test('composer blockedBy 以服务端为准：会话可接管性原因隐藏提�
     const rendered = await renderComposer(env);
     assert.equal(rendered.menu, undefined, `${blockedBy} 不显示模型菜单`);
     const text = JSON.stringify(rendered.tree);
-    const hasReminder = text.includes('升级设置待确认') || text.includes('插件配置无效');
+    const hasReminder = text.includes('插件配置无效');
     assert.equal(hasReminder, reminder, `${blockedBy} 提醒显隐与服务端原因一致`);
   }
 });
@@ -5613,7 +5539,6 @@ test('composer 下拉：blockedBy 进渲染签名——仅全局阻断原因变�
           };
         }
         if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [{ id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
-        if (endpoint === 'approveForMe/migrationState') return { ok: true, value: { ok: true, pending: false, complete: true, dataSending: { accepted: true } } };
         return { ok: true, value: {} };
       },
     });
@@ -5627,8 +5552,9 @@ test('composer 下拉：blockedBy 进渲染签名——仅全局阻断原因变�
     hookIndex = 0;
     assert.ok(JSON.stringify(render(dropdown.component, props)).includes('插件配置无效'), '初始显示 config-blocked 原因');
 
-    // 同一会话 active 仍为 false，仅 blockedBy 从 config-blocked 变为 migration-pending：轮询不得去重吞掉。
-    blockedBy = 'migration-pending';
+    // 同一会话 active 仍为 false，仅 blockedBy 从 config-blocked 变为会话原因 mode-off：轮询不得去重吞掉——
+    // 全局提醒随原因消失（会话原因只隐藏不提醒），不留旧原因。
+    blockedBy = 'mode-off';
     const poll = timers.find((entry) => entry.ms === 10000);
     assert.ok(poll, '应存在 10 s 回退轮询');
     hookIndex = 0;
@@ -5636,9 +5562,10 @@ test('composer 下拉：blockedBy 进渲染签名——仅全局阻断原因变�
     await tick();
     await tick();
     hookIndex = 0;
-    const tree = JSON.stringify(render(dropdown.component, props));
-    assert.ok(tree.includes('升级设置待确认'), 'migration-pending 原因替换 config-blocked');
-    assert.equal(tree.includes('插件配置无效'), false, '不保留旧原因');
+    const rerendered = render(dropdown.component, props);
+    const tree = JSON.stringify(rerendered);
+    assert.equal(tree.includes('插件配置无效'), false, 'mode-off 原因替换 config-blocked：全局提醒消失，不保留旧原因');
+    assert.equal(findNode(rerendered, primitivesStub.Menu), undefined, '会话原因同样不显示模型菜单');
   } finally {
     globalThis.setInterval = realSetInterval;
     globalThis.clearInterval = realClearInterval;
@@ -11582,9 +11509,6 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ["field.trigger.subagents", "委派子代理的审批", "Approval for delegated agents"],
     ["option.trigger.subagents.review", "审查符合条件的申请", "Review eligible requests"],
     ["option.trigger.subagents.skip", "不接管子代理申请", "Leave delegated requests to DSH"],
-    ["migration.acceptedVia", "接受来源：{v}", "Accepted via: {v}"],
-    ["migration.acceptedVia.state-file", "插件设置页", "Plugin settings"],
-    ["migration.acceptedVia.config", "部署配置", "Deployment configuration"],
     ["layer.session", "本会话选择", "Session choice"],
     ["layer.parent-map", "执行助手模型规则", "Assistant model rule"],
     ["layer.global", "全局默认", "Global default"],
@@ -14688,12 +14612,22 @@ test('设置页摘要不把未知当默认：生效值缺失时显示无法确�
   assert.equal(summaryOf(tree, 'basic'), view.dicts['summary.takeover.unknown'], '旧服务端没有 takeover 时显示无法确认');
 });
 
+/** 安装说明用例共用：按给定的 `approveForMe/getState` 结果挂设置卡（安装状态只经 `getState.install` 下发）。 */
+function mountInstallCard(getStateValue = {}) {
+  const client = loadClient();
+  const env = makeCtx({
+    call: async (endpoint) => (endpoint === 'approveForMe/getState' ? { ok: true, value: getStateValue } : { ok: true, value: {} }),
+  });
+  client.apply(env.ctx);
+  return { env, card: env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config') };
+}
+
 test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字段与分组身份（焦点错位缺陷的回归锁）', async () => {
   // 背景：.dsafm_form 的子节点里，组外提示（outsideNotices）只在首组收起时渲染。展开首组后它消失，
   // 其后兄弟整体前移一位——React 对无 key 的兄弟按位置复用 DOM 节点，被点的标题节点内容被换写成
   // 下一组标题，document.activeElement 跟着错位；收起后焦点掉到 body。
   // 本替身不做 React 协调，证明不了真浏览器的焦点行为；但能锁住修复的结构前提——.dsafm_form 的直接
-  // 子节点中，凡不属于"数量可变的提示行"的都必须带稳定 key（九个分组、页脚，以及在场时的迁移块），
+  // 子节点中，凡不属于"数量可变的提示行"的都必须带稳定 key（九个分组、页脚，以及在场时的安装说明块），
   // 且 key 在同一次渲染内唯一；组外提示的 key 按字段命名。
   // 去掉 client.js 里任一固定兄弟的 key，本用例即红（变异验证过）。
   resetHooks();
@@ -14727,8 +14661,8 @@ test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字�
   const keys = [...fields, ...groups].map((node) => node.props.key);
   assert.equal(new Set(keys).size, keys.length, '字段与分组的 key 不得重复');
   // 不变量（与注释一致）：.dsafm_form 的每个直接子节点，除了"数量可变"的提示行（只读横幅、
-  // 全局模型警告、组外提示），都必须带稳定 key——含迁移块（单例：在场时就是固定节点，内含可聚焦的
-  // 「接受／稍后决定」按钮）。可变提示自身的 key 另核：组外提示按「字段:级别:字段内序号」命名，
+  // 全局模型警告、组外提示），都必须带稳定 key——含安装说明块（单例：在场时就是固定节点）。
+  // 可变提示自身的 key 另核：组外提示按「字段:级别:字段内序号」命名，
   // 别的字段的提示增减不会让这一条的 DOM 被顶替；全局警告与只读横幅没有可聚焦子节点，不要求 key。
   const audit = (label, form) => {
     const directChildren = form.props.children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false);
@@ -14765,82 +14699,39 @@ test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字�
   const quietPrivacy = findAllByClass(form, 'dsafm_group').find((group) => JSON.stringify(group).includes('dsafm-group-privacy'));
   assert.equal(findByClass(quietPrivacy, 'dsafm_datause')?.props.key, 'datause', '资料使用提醒在隐私组内且带 key');
   assert.equal(quiet.fixed.find((node) => node.props.className === 'dsafm_footer')?.props.key, 'footer', '页脚 key');
-  // 迁移待接受时：迁移块在场，是固定兄弟、必须带 key，且不与页脚等冲突。
+  // 安装说明在场时（本地文件服务不可用）：安装块是固定兄弟、必须带 key，且不与页脚等冲突；
+  // 文件服务提示行在安装块内部，不另起固定兄弟。
   resetHooks();
-  const pending = mountMigrationCard(migrationStateOf({ hasPendingChange: true, pending: true }));
-  const withMigration = await expandCard(pending.card.component, { t: (key) => key, scope: pending.env.scope, ...pending.card.options.inject() });
-  const pendingForm = findAllByClass(withMigration, 'dsafm_form')[0];
-  assert.ok(pendingForm, '迁移待接受态设置表单应在场');
-  const migrated = audit('迁移待接受态', pendingForm);
-  const migrationBlock = migrated.fixed.find((node) => String(node.props.className).includes('dsafm_migration_notice'));
-  assert.ok(migrationBlock, '迁移待接受态应渲染迁移块，且归固定兄弟（不在可变白名单）');
-  assert.equal(migrationBlock.props.key, 'migration', '迁移块 key 应为 migration');
-  assert.ok(findAllByClass(migrationBlock, 'dsafm_migration_accept')[0], '迁移块内含可聚焦的「接受」按钮——这正是它必须有 key 的原因');
-  assert.equal(
-    new Set(migrated.fixed.map((node) => node.props.key)).size,
-    migrated.fixed.length,
-    '迁移待接受态全部固定子节点 key 唯一',
-  );
-  // 文件服务不可用态（第三个 dsafm_native_notice 返回点）：与迁移块互斥，用同一个 key，同样归固定兄弟。
-  resetHooks();
-  const fsDown = mountMigrationCard(migrationStateOf({ hasPendingChange: false, pending: false, dataSending: { accepted: true }, install: { status: 'complete', fileService: { status: 'unavailable', code: 'FS_UNAVAILABLE' } } }));
+  const fsDown = mountInstallCard({ install: { status: 'complete', fileService: { status: 'unavailable', code: 'FS_UNAVAILABLE' } } });
   const withFsDown = await expandCard(fsDown.card.component, { t: (key) => key, scope: fsDown.env.scope, ...fsDown.card.options.inject() });
   const fsDownForm = findAllByClass(withFsDown, 'dsafm_form')[0];
   assert.ok(fsDownForm, '文件服务不可用态设置表单应在场');
   const fsDownAudit = audit('文件服务不可用态', fsDownForm);
-  const fsNotice = fsDownAudit.fixed.find((node) => String(node.props.className).includes('dsafm_fileservice_notice'));
-  assert.ok(fsNotice, '文件服务不可用态应渲染提示块，且归固定兄弟');
-  assert.equal(fsNotice.props.key, 'migration', '文件服务提示块与迁移块互斥，共用 key migration');
+  const fsNotice = fsDownAudit.fixed.find((node) => String(node.props.className).includes('dsafm_install_notice'));
+  assert.ok(fsNotice, '文件服务不可用态应渲染安装说明块，且归固定兄弟');
+  assert.equal(fsNotice.props.key, 'install', '安装说明块 key 应为 install');
+  assert.deepEqual(
+    fsDownAudit.fixed.filter((node) => String(node.props.className).includes('dsafm_install_notice')).map((node) => node.props.key),
+    ['install'],
+    '文件服务提示行与安装状态块同在一个安装说明块内，不另起固定兄弟',
+  );
   assert.equal(
     new Set(fsDownAudit.fixed.map((node) => node.props.key)).size,
     fsDownAudit.fixed.length,
     '文件服务不可用态全部固定子节点 key 唯一',
   );
-  // 第四态（复审补）：迁移状态读取失败且安装未完成——第三个返回点，只有提示文字、没有接受按钮，
+  // 安装失败态：同一返回点、同一个 key，只有提示文字、没有可聚焦子节点——
   // 此前没有回归锁（去掉它的 key 全绿）。
   resetHooks();
-  const broken = mountMigrationCard(migrationStateOf({ ok: false, hasPendingChange: false, pending: false, install: { status: 'failed', reason: 'host guard failed' } }));
+  const broken = mountInstallCard({ install: { status: 'failed', reason: 'host guard failed' } });
   const withBroken = await expandCard(broken.card.component, { t: (key) => key, scope: broken.env.scope, ...broken.card.options.inject() });
   const brokenForm = findAllByClass(withBroken, 'dsafm_form')[0];
-  assert.ok(brokenForm, '迁移状态读取失败态设置表单应在场');
-  const brokenAudit = audit('迁移状态读取失败态', brokenForm);
-  const brokenNotice = brokenAudit.fixed.find((node) => String(node.props.className).includes('dsafm_migration_notice'));
-  assert.ok(brokenNotice, '迁移状态读取失败态应渲染迁移块，且归固定兄弟');
-  assert.equal(brokenNotice.props.key, 'migration', '迁移状态读取失败态的提示块 key 应为 migration');
-  assert.equal(findAllByClass(brokenNotice, 'dsafm_migration_accept')[0], undefined, '该态没有接受按钮——它需要 key 是因为它与全局警告相邻，不是因为有可聚焦子节点');
-});
-
-/**
- * requirements §6.4.3「确有不兼容变化时的升级标题、提示、退出选择」行的原句：直接读需求文件按 `<br>` 拆句，
- * 不在测试里转抄——需求改稿时这里先红。顺序：标题、提示句、「稍后决定」。
- * @returns {{zh: string[], en: string[]}} 中英两栏的原句。
- */
-function migrationUpgradeCopyOf() {
-  const requirements = readFileSync(new URL('../docs/requirements.md', import.meta.url), 'utf8');
-  const row = requirements.split('\n').find((line) => line.startsWith('| 确有不兼容变化时的升级标题'));
-  assert.ok(row, 'requirements.md §6.4.3 应有「确有不兼容变化时的升级标题、提示、退出选择」行');
-  const cells = row.split('|').slice(1, -1).map((cell) => cell.trim());
-  const split = (cell) => cell.split('<br>').map((sentence) => sentence.trim());
-  return { zh: split(cells[1]), en: split(cells[2]) };
-}
-
-const MIGRATION_RETIRED = !readFileSync(new URL('../docs/requirements.md', import.meta.url), 'utf8')
-  .includes('| 确有不兼容变化时的升级标题');
-test('升级块的标题、提示句与「稍后决定」逐字等于 requirements §6.4.3 原文（中英，直接比对需求文件）', { skip: MIGRATION_RETIRED ? '0.3.0 已退役迁移块' : false }, () => {
-  resetHooks();
-  const client = loadClient();
-  const env = makeCtx();
-  client.apply(env.ctx);
-  const { zh, en } = env.dictionaries[0].dicts;
-  const copy = migrationUpgradeCopyOf();
-  assert.equal(copy.zh.length, 3, '需求该行中文恰三句：标题、提示、稍后决定');
-  assert.equal(copy.en.length, 3, '需求该行英文恰三句');
-  assert.equal(zh['migration.title'], copy.zh[0], '中文标题逐字取需求原文');
-  assert.equal(zh['migration.prompt'], copy.zh[1], '中文提示句逐字取需求原文');
-  assert.equal(zh['migration.notNow'], copy.zh[2], '中文「稍后决定」逐字取需求原文');
-  assert.equal(en['migration.title'], copy.en[0], '英文标题逐字取需求原文');
-  assert.equal(en['migration.prompt'], copy.en[1], '英文提示句逐字取需求原文');
-  assert.equal(en['migration.notNow'], copy.en[2], '英文 Decide later 逐字取需求原文');
+  assert.ok(brokenForm, '安装失败态设置表单应在场');
+  const brokenAudit = audit('安装失败态', brokenForm);
+  const brokenNotice = brokenAudit.fixed.find((node) => String(node.props.className).includes('dsafm_install_notice'));
+  assert.ok(brokenNotice, '安装失败态应渲染安装说明块，且归固定兄弟');
+  assert.equal(brokenNotice.props.key, 'install', '安装失败态的安装说明块 key 应为 install');
+  assert.equal(findAllNodes(brokenNotice, (node) => node.type === 'button')[0], undefined, '该态没有按钮——它需要 key 是因为它与全局警告相邻，不是因为有可聚焦子节点');
 });
 
 test('requirements §6.4 定稿文案逐项落库（中英，动态占位符只换名字）', () => {
@@ -14934,7 +14825,7 @@ test('requirements §6.4 定稿文案逐项落库（中英，动态占位符只�
     ['view.approvalEnded', '这次审批已结束。更改设置不会改变本次结果。', 'This approval has ended. Changing settings won’t change its outcome.'],
     ['view.stillAnswerable', '仍可在这张审批卡片上决定。', 'You can still decide on this approval card.'],
     // 安装详情文件服务句（§6.4.3）、会话选模两句（§6.4.3）、故障定位事实与原位操作（§6.4.4）。
-    ['migration.fileServiceUnavailable', 'DSH 暂时不能为审查读取本地文件。请联系管理员检查文件服务。', 'DSH cannot currently read local files for review. Ask your administrator to check the file service.'],
+    ['install.fileServiceUnavailable', 'DSH 暂时不能为审查读取本地文件。请联系管理员检查文件服务。', 'DSH cannot currently read local files for review. Ask your administrator to check the file service.'],
     ['composer.takeoverNext', '插件将独立调用 {model} 审查下一次申请。', 'The plugin will make a separate call to {model} for the next review.'],
     ['composer.pendingSession', '会话开始后将使用此设置。', 'This setting will apply when the session starts.'],
     ['limit.field', '本次限制：{field}', 'Limit for this request: {field}'],
@@ -14948,37 +14839,6 @@ test('requirements §6.4 定稿文案逐项落库（中英，动态占位符只�
     ['limit.actionReadonly', '设置可查看，但此处不能修改。', 'You can view the setting but cannot change it here.'],
     ['limit.actionNone', '当前无法打开插件设置。', 'Plugin settings cannot be opened here.'],
     ['limit.actionService', '此限制由模型服务决定，不能在插件中修改。', 'The model service sets this limit. It cannot be changed in the plugin.'],
-    // 迁移逐项确认（§6.4.3「会话选模、安装与迁移」表）与会话提醒（§6.4.3「会话中尝试使用自动审批」行）；
-    // 升级标题与提示句另有直接比对需求文件的用例（见 migrationUpgradeCopyOf）。
-    ['migration.title', '升级后有哪些变化', 'What changes after the upgrade'],
-    ['migration.prompt', '请先看清哪些设置会改变，再决定是否使用新版自动审批。确认前，插件不会发送审查资料，申请由 DSH 审批。', 'Review the changes before enabling automatic approval in the new version. Until you accept, the plugin will not send review material. DSH will handle approvals.'],
-    ['migration.missingCount', '还有 {count} 项需要决定。', 'Changes still to review: {count}.'],
-    ['migration.noneRequired', '没有需要逐项决定的旧设置。', 'No previous settings need an individual decision.'],
-    ['migration.notNow', '稍后决定', 'Decide later'],
-    ['migration.notNowHint', '可以返回会话继续工作，由 DSH 审批。准备好后，在会话中打开插件设置。', 'You can return to the session and continue with DSH approvals. Open the plugin settings from the session when you are ready.'],
-    ['composer.migrationPending', '升级设置待确认，暂由 DSH 审批。', 'DSH is handling approvals until you accept the upgrade changes.'],
-    ['migration.choiceField', '原设置：{field}', 'Previous setting: {field}'],
-    ['migration.choiceValue', '原值：{value}', 'Previous value: {value}'],
-    ['migration.choiceSource', '原设置来源：{source}', 'Previous setting source: {source}'],
-    ['migration.choiceEffect', '升级后：{effect}', 'After upgrade: {effect}'],
-    ['migration.choiceKept', '此项保留原设置。', 'The previous setting is retained.'],
-    ['migration.choiceNoEquivalent', '此项没有等效设置。', 'There is no equivalent setting.'],
-    ['migration.choiceSource.config', '部署配置', 'Deployment configuration'],
-    ['migration.acceptedVia', '接受来源：{v}', 'Accepted via: {v}'],
-    ['migration.acceptedVia.state-file', '插件设置页', 'Plugin settings'],
-    ['migration.acceptedVia.config', '部署配置', 'Deployment configuration'],
-    ['migration.effect.review-material-unmasked', '审查所需原文将发给所选模型，不再由插件先遮蔽。', 'The original text needed for review will be sent to the selected model without masking by the plugin.'],
-    ['migration.effect.review-history-unmasked', '审查可读取与任务有关的较早会话资料。', 'Review may read earlier session material relevant to the task.'],
-    ['migration.effect.history-switch-removed', '审查可读取与任务有关的较早会话资料。', 'Review may read earlier session material relevant to the task.'],
-    ['migration.effect.tool-results-readable', '审查可使用工具结果正文。', 'Review may use the text of tool results.'],
-    ['migration.effect.extra-directories-removed', '读取范围由 DSH 授予的权限决定。', 'DSH permissions determine what can be read.'],
-    ['migration.effect.usage-limit-removed', '原先的 {field} 用量上限不再适用。', 'The previous {field} usage limit will no longer apply.'],
-    ['migration.effect.tool-list-removed', '工具名单不再生效。符合接管条件的工具升权申请都将由插件审查，相关资料可能发给所选模型。', 'The tool list no longer applies. The plugin will review all tool escalation requests that meet the other conditions and may send relevant material to the selected model.'],
-    ['migration.effect.deny-patterns-removed', '文本拒绝规则不再生效。原先直接拒绝的操作可能进入模型审查并获准。', 'Text denial rules no longer apply. Actions previously denied outright may be reviewed by a model and allowed.'],
-    ['migration.accept', '接受以上变化', 'Accept the changes above'],
-    ['migration.accepting', '正在保存选择…', 'Saving your choice…'],
-    ['migration.acceptFailed', '未能保存选择。请重新读取升级状态。', 'Could not save your choice. Reload the upgrade status.'],
-    ['migration.dataSendingVersion', '变更版本：{v}', 'Change version: {v}'],
     // ISS-562：读取完整度三态（§6.4 总表第 406 行、§6.4.5 第 592 行）与审查流退出状态（§6.4.5 第 584 行）。
     ['view.noOutcomeUnknown', '无法确认最终审批结果。', 'The final approval outcome could not be confirmed.'],
     ['view.damagedLines', '部分记录行已损坏，其余可读内容仍可查看。', 'Some record lines are damaged. The readable entries are still available.'],
@@ -15437,773 +15297,85 @@ test('设置风险提示逐字取 §6.4.2 原文：状态短语与共同后果�
   }
 });
 
-function migrationStateOf(overrides = {}) {
-  const { dataSending: dataSendingOverride, ...rest } = overrides;
-  return migrationStateResult({
-    ok: true,
-    acceptedSchemaVersion: 2,
-    hasPendingChange: true,
-    pending: true,
-    ignored: {},
-    evidence: [{ kind: 'legacy-records', detail: 'secret-evidence-detail' }],
-    legacyEvidencePresent: true,
-    install: { status: 'complete' },
-    ...rest,
-    dataSending: {
-      ...migrationStateResult().dataSending,
-      accepted: false,
-      baseline: 'baseline-secret-xyz',
-      acceptedVia: null,
-      acceptedValue: '',
-      source: 'none',
-      acceptedAt: null,
-      pluginVersion: null,
-      requirementsBaseline: null,
-      configValue: '',
-      configState: 'absent',
-      stateValue: '',
-      stateState: 'absent',
-      ...(dataSendingOverride ?? {}),
-    },
-  });
-}
-
-test('迁移接受：待接受状态显示一次最小事实，双击只提交一次，成功/幂等结果隐藏', async () => {
-  resetHooks();
-  const client = loadClient();
-  const pending = migrationStateOf({ install: { status: 'failed', reason: 'host guard failed' } });
-  const accepted = migrationStateOf({
-    hasPendingChange: false,
-    pending: false,
-    dataSending: { accepted: true, acceptedVia: 'state-file', source: 'settings', acceptedValue: 'baseline-secret-xyz' },
-  });
-  let acceptCalls = 0;
-  let acceptArgs;
-  let readArgs;
-  let resolveAccept;
-  let currentState = pending;
-  const env = makeCtx({
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/migrationState') {
-        readArgs = args;
-        return { ok: true, value: currentState };
-      }
-      if (endpoint === 'approveForMe/acceptDataSending') {
-        acceptCalls += 1;
-        acceptArgs = args;
-        return new Promise((resolve) => {
-          resolveAccept = resolve;
-        });
-      }
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const dicts = env.dictionaries[0].dicts;
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
-  let tree = await expandCard(card.component, props);
-  let text = JSON.stringify(tree);
-  assert.deepEqual(readArgs, {}, '读取迁移状态参数为空对象');
-  assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 1, '待接受时只显示一个迁移块');
-  assert.ok(text.includes('升级后有哪些变化'), '标题为 §6.4.3「确有不兼容变化时的升级标题」原句');
-  assert.ok(text.includes('没有需要逐项决定的旧设置。'), '没有待逐项确认项时说明这一点（设计建议句）');
-  assert.equal(findByClass(tree, 'dsafm_migration_count'), undefined, '没有待确认项时不显示计数句');
-  assert.ok(text.includes('变更版本：baseline-secret-xyz'), '显示当前变更版本（§6.4.3 第 527 行）');
-  assert.ok(text.includes('插件未能加载。') && text.includes('host guard failed'), '安装失败按 §6.4.3 原句显示并带可核对原因');
-  assert.ok(!text.includes('secret-evidence-detail'), '不显示证据明细');
-  const button = findByClass(tree, 'dsafm_migration_accept');
-  assert.equal(button.props.children, '接受以上变化', '接受按钮为 §6.4.3 第 526 行原句');
-  button.props.onClick();
-  button.props.onClick();
-  await tick();
-  hookIndex = 0;
-  tree = render(card.component, props);
-  assert.equal(acceptCalls, 1, '双击在重渲染前也只发一笔接受');
-  assert.deepEqual(acceptArgs, { confirmations: [] }, '接受 RPC 按数组传 confirmations；没有待逐项确认项时为空数组');
-  assert.equal(findByClass(tree, 'dsafm_migration_accept').props.disabled, true, '在途时按钮禁用');
-  assert.equal(findByClass(tree, 'dsafm_migration_accept').props.children, '正在保存选择…', '在途时按钮文案为 §6.4.3 第 526 行原句');
-  currentState = accepted;
-  resolveAccept({ ok: true, value: { ok: true, changed: false, state: accepted } });
-  await tick();
-  await tick();
-  hookIndex = 0;
-  tree = render(card.component, props);
-  assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 0, '接受成功后隐藏（幂等 changed=false 也不报错）');
-});
-
-test('ISS-609 迁移退出：有待接受旧选择时显示提示，「稍后决定」只隐藏本次提示并说明下一步', async () => {
-  resetHooks();
-  const client = loadClient();
-  const state = migrationStateOf({
-    choices: [{ field: 'reviewProtection.enabled', value: true, unit: '', effect: 'review-material-unmasked', scope: 'data-sending', incompatible: true, equivalent: false, confirmed: false }],
-    unconfirmed: [],
-  });
-  let acceptCalls = 0;
-  const env = makeCtx({
-    call: async (endpoint) => {
-      if (endpoint === 'approveForMe/migrationState') return { ok: true, value: state };
-      if (endpoint === 'approveForMe/acceptDataSending') acceptCalls += 1;
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const dicts = env.dictionaries[0].dicts;
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
-  let tree = await expandCard(card.component, props);
-  let text = JSON.stringify(tree);
-  assert.ok(text.includes('请先看清哪些设置会改变'), '有待接受旧选择时显示 §6.4.3 提示句');
-  // 次按钮是普通按钮，文案用需求定稿的「稍后决定」；说明行说明可以返回会话继续工作并给出后续入口。
-  const notNow = findByClass(tree, 'dsafm_migration_notnow');
-  assert.equal(notNow.props.children, '稍后决定', '次按钮文案为 §6.4.3 定稿句');
-  assert.ok(text.includes('可以返回会话继续工作，由 DSH 审批。准备好后，在会话中打开插件设置。'), '说明行为 §6.4.3 定稿句');
-  assert.ok(text.includes('也可以继续使用旧版本或卸载') === false, '未定稿的旧版本与卸载句不上线');
-  const nextStep = findByClass(tree, 'dsafm_migration_next');
-  assert.equal(nextStep.props.id, notNow.props['aria-describedby'], '次按钮 aria-describedby 指向紧随的说明行');
-  assert.equal(nextStep.props.id, 'approve-for-me-migration-hint');
-  findByClass(tree, 'dsafm_migration_notnow').props.onClick();
-  await tick();
-  hookIndex = 0;
-  tree = render(card.component, props);
-  assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 0, '稍后决定只隐藏本次提示');
-  assert.equal(acceptCalls, 0, '稍后决定不写状态文件、不提交接受');
-  // 重新打开设置页（新挂载）仍显示待接受，未被本地隐藏持久化。
-  resetHooks();
-  tree = await expandCard(card.component, props);
-  assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 1, '重新打开仍显示待接受');
-});
-
-test('迁移接受：已接受且安装完整时不显示；安装未完成/失败/未知显示对应标签', async () => {
-  const cases = [
-    ['complete', ''],
-    ['incomplete', '安装尚未完成。'],
-    ['pending', '安装尚未完成。'],
-    ['failed', '插件未能加载。'],
-    ['unknown', '无法确认安装状态。'],
-  ];
-  for (const [status, label] of cases) {
-    resetHooks();
-    const client = loadClient();
-    const state = migrationStateOf({
-      hasPendingChange: false,
-      pending: false,
-      dataSending: { accepted: true, acceptedVia: 'state-file', source: 'settings' },
-      install: { status, ...(status === 'failed' ? { reason: 'guard failed' } : {}) },
-    });
-    const env = makeCtx({
-      call: async (endpoint) => endpoint === 'approveForMe/migrationState' ? { ok: true, value: state } : { ok: true, value: {} },
-    });
-    client.apply(env.ctx);
-    const dicts = env.dictionaries[0].dicts;
-    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-    const tree = await expandCard(card.component, { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() });
-    const text = JSON.stringify(tree);
-    if (label === '') {
-      assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 0, '已接受且安装完整时隐藏');
-      continue;
-    }
-    assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 1, `${status} 显示安装状态块`);
-    assert.ok(text.includes(label), `${status} 显示 ${label}`);
-    assert.equal(text.includes('已接受'), false, `${status} 不显示已接受清单`);
-    assert.equal(text.includes('接受来源：'), false, `${status} 不显示接受来源`);
-    assert.equal(findByClass(tree, 'dsafm_migration_accept'), undefined, `${status} 不再提供接受按钮`);
-  }
-});
-
-test('迁移接受：失败显示原因并保留待接受，重试成功后隐藏', async () => {
-  resetHooks();
-  const client = loadClient();
-  const pending = migrationStateOf();
-  const accepted = migrationStateOf({ hasPendingChange: false, pending: false, dataSending: { accepted: true, source: 'settings' } });
-  let mode = 'fail';
-  let currentState = pending;
-  const env = makeCtx({
-    call: async (endpoint) => {
-      if (endpoint === 'approveForMe/migrationState') return { ok: true, value: currentState };
-      if (endpoint === 'approveForMe/acceptDataSending') {
-        return mode === 'fail'
-          ? { ok: true, value: { ok: false, changed: false, error: 'write-failed', state: pending } }
-          : { ok: true, value: { ok: true, changed: true, state: accepted } };
-      }
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const dicts = env.dictionaries[0].dicts;
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
-  let tree = await expandCard(card.component, props);
-  findByClass(tree, 'dsafm_migration_accept').props.onClick();
-  await tick();
-  await tick();
-  hookIndex = 0;
-  tree = render(card.component, props);
-  let text = JSON.stringify(tree);
-  assert.ok(text.includes('未能保存选择。请重新读取升级状态。') && text.includes('write-failed'), '失败显示 §6.4.3 第 526 行原句与原因');
-  assert.ok(text.includes('没有需要逐项决定的旧设置。'), '失败保留待接受状态');
-  assert.ok(findByClass(tree, 'dsafm_migration_accept'), '失败后按钮保留可重试');
-  mode = 'ok';
-  currentState = accepted;
-  findByClass(tree, 'dsafm_migration_accept').props.onClick();
-  await tick();
-  await tick();
-  hookIndex = 0;
-  tree = render(card.component, props);
-  assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 0, '重试成功后隐藏');
-});
-
-test('迁移接受：读取不可用时显示最小不可用标签与安装状态，不显示内部路径/基线', async () => {
-  resetHooks();
-  const client = loadClient();
-  const state = { ok: false, reason: 'migration-unavailable', install: { status: 'unknown' }, dataSending: { baseline: 'baseline-secret-xyz' }, statePath: 'C:/secret/path.json' };
-  const env = makeCtx({
-    call: async (endpoint) => endpoint === 'approveForMe/migrationState' ? { ok: true, value: state } : { ok: true, value: {} },
-  });
-  client.apply(env.ctx);
-  const dicts = env.dictionaries[0].dicts;
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const tree = await expandCard(card.component, { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() });
-  const text = JSON.stringify(tree);
-  assert.ok(text.includes('未能读取升级设置。'));
-  assert.ok(text.includes('无法确认安装状态。'));
-  assert.ok(!text.includes('baseline-secret-xyz'));
-  assert.ok(!text.includes('C:/secret/path.json'));
-  assert.equal(findByClass(tree, 'dsafm_migration_accept'), undefined);
-});
-
-test('迁移接受：英文档文案为 §6.4.3 英文原句', async () => {
-  resetHooks();
-  const client = loadClient();
-  const state = migrationStateOf({
-    install: { status: 'failed', reason: 'host guard failed' },
-    choices: [
-      { field: 'reviewer.maxToolSteps', value: 3, unit: '轮', effect: 'tool-round-limit-removed', scope: 'item', incompatible: true, equivalent: false, confirmed: false },
-      { field: 'context.maxEntries', value: 2, unit: '条', effect: 'capture-limit-removed', scope: 'item', incompatible: true, equivalent: false, confirmed: false },
-      { field: 'context.backfillMaxCalls', value: 3, unit: '次', effect: 'capture-limit-removed', scope: 'item', incompatible: true, equivalent: false, confirmed: false },
-      { field: 'context.backfillMaxScanEvents', value: 4, unit: '个事件', effect: 'capture-limit-removed', scope: 'item', incompatible: true, equivalent: false, confirmed: false },
-      { field: 'evidence.maxDirectories', value: 1, unit: '个', effect: 'data-limit-removed', scope: 'item', incompatible: true, equivalent: false, confirmed: false },
-    ],
-    unconfirmed: ['reviewer.maxToolSteps'],
-  });
-  const env = makeCtx({
-    call: async (endpoint) => endpoint === 'approveForMe/migrationState' ? { ok: true, value: state } : { ok: true, value: {} },
-  });
-  client.apply(env.ctx);
-  const dicts = env.dictionaries[0].dicts;
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const tree = await expandCard(card.component, { t: (key) => dicts.en[key] ?? key, scope: env.scope, ...card.options.inject() });
-  const text = JSON.stringify(tree);
-  assert.ok(text.includes('What changes after the upgrade'), '标题为 §6.4.3 英文原句');
-  assert.ok(text.includes('Changes still to review: 5.'), '剩余待决定数按未勾选的 item 项计数');
-  assert.ok(text.includes('Change version: baseline-secret-xyz'), '版本行为 §6.4.3 第 527 行英文原句');
-  assert.ok(text.includes('The plugin could not load.'));
-  assert.ok(text.includes('3 rounds') && !text.includes('3 轮'), '英文页单位本地化并按复数显示');
-  assert.ok(text.includes('2 entries') && text.includes('3 calls') && text.includes('4 events') && text.includes('1 item'), '条/次/个事件/个 都本地化');
-  assert.ok(!/2 条|3 次|4 个事件|1 个/u.test(text), '英文页不夹带中文单位');
-  assert.ok(text.includes('host guard failed'));
-  assert.equal(findByClass(tree, 'dsafm_migration_accept').props.children, 'Accept the changes above', '按钮为 §6.4.3 第 526 行英文原句');
-});
-
-test('ISS-609 非法接受列表：页面说明此值无效、未能确认原设置，不把任何项算作已接受', async () => {
-  for (const [lang, invalid, hint, accepted] of [
-    ['zh', '此值无效，未采用。', '未能确认原设置。请先核对配置。', '已接受'],
-    ['en', 'This value is invalid and was not used.', 'The previous setting could not be confirmed. Check the configuration first.', 'accepted'],
-  ]) {
-    resetHooks();
-    const client = loadClient();
-    const state = migrationStateOf({ hasPendingChange: false, pending: false, ignored: { configChoices: 'invalid' } });
-    const env = makeCtx({
-      call: async (endpoint) => endpoint === 'approveForMe/migrationState' ? { ok: true, value: state } : { ok: true, value: {} },
-    });
-    client.apply(env.ctx);
-    const dicts = env.dictionaries[0].dicts;
-    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-    const tree = await expandCard(card.component, { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() });
-    const text = JSON.stringify(tree);
-    assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 1, `${lang} 显示迁移块`);
-    assert.ok(text.includes(invalid) && text.includes(hint), `${lang} 显示 §6.4.3 第 527 行两句`);
-    assert.equal(text.includes(accepted), false, `${lang} 不显示已接受`);
-    assert.equal(findByClass(tree, 'dsafm_migration_accept'), undefined, `${lang} 不提供接受按钮`);
-  }
-});
-
 test('配置整体无效：设置页说明当前不接管审批，不静默降级', async () => {
-  for (const [lang, sentence] of [
-    ['zh', '插件配置无效，当前不接管审批，申请由 DSH 审批。请恢复有效配置后重新核对。'],
-    ['en', 'The plugin configuration is invalid. The plugin does not handle approvals; DSH does. Restore a valid configuration and check again.'],
-  ]) {
+  // 配置健康只经 `getState.takeover` 下发：生效 mode=rules 而配置整体无效时，接管范围风险在设置页
+  // （接管范围组默认收起，提示在组外）说明当前不接管审批；不改写成安装问题，也不提供任何接受按钮。
+  const sentence = {
+    zh: '插件配置无效，当前不接管审批，申请由 DSH 审批。',
+    en: 'The plugin configuration is invalid. The plugin does not handle approvals; DSH does.',
+  };
+  for (const lang of ['zh', 'en']) {
     resetHooks();
     const client = loadClient();
-    const state = migrationStateOf({ hasPendingChange: false, pending: false, configHealth: { status: 'invalid', takeover: 'blocked' } });
-    const env = makeCtx({ call: async (endpoint) => endpoint === 'approveForMe/migrationState' ? { ok: true, value: state } : { ok: true, value: {} } });
+    const env = makeCtx({
+      snapshot: { status: 'ready', value: { mode: 'rules' }, base: {}, user: {}, revision: 1, writable: true },
+      call: async (endpoint) => (endpoint === 'approveForMe/getState'
+        ? { ok: true, value: { takeover: { active: false, blocked: true, reason: 'config-blocked' } } }
+        : { ok: true, value: {} }),
+    });
     client.apply(env.ctx);
     const dicts = env.dictionaries[0].dicts;
     const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
     const tree = await expandCard(card.component, { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() });
-    const text = JSON.stringify(tree);
-    assert.equal(findAllByClass(tree, 'dsafm_config_health').length, 1, `${lang} 显示配置健康提示`);
-    assert.ok(text.includes(sentence), `${lang} 说明当前拦截范围`);
-    assert.equal(findByClass(tree, 'dsafm_migration_accept'), undefined, `${lang} 不提供接受按钮`);
+    const notice = findAllByClass(tree, 'dsafm_out_risk').find((node) => flatText(node).includes(dicts[lang]['risk.takeover.configBlocked']));
+    assert.ok(notice, `${lang} 显示配置整体无效的接管风险提示`);
+    assert.deepEqual(findAllByClass(notice, 'dsafm_riskpart').map((part) => flatText(part)), [sentence[lang]], `${lang} 说明当前拦截范围`);
+    assert.equal(flatText(findByClass(notice, 'dsafm_locate')), dicts[lang]['summary.takeover.scope'], `${lang} 带查看接管范围定位`);
+    assert.equal(findAllByClass(tree, 'dsafm_install_notice').length, 0, `${lang} 不把配置问题写成安装问题`);
   }
 });
-
-test('迁移已接受来源不再在页面显示，只保留安装状态', async () => {
-  for (const via of ['state-file', 'config']) {
-    resetHooks();
-    const client = loadClient();
-    const state = migrationStateOf({
-      hasPendingChange: false,
-      pending: false,
-      dataSending: { accepted: true, acceptedVia: via, source: via === 'config' ? 'config' : 'settings', baseline: '', acceptedValue: '' },
-      install: { status: 'incomplete' },
-    });
-    const env = makeCtx({ call: async (endpoint) => endpoint === 'approveForMe/migrationState' ? { ok: true, value: state } : { ok: true, value: {} } });
-    client.apply(env.ctx);
-    const dicts = env.dictionaries[0].dicts;
-    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-    const tree = await expandCard(card.component, { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() });
-    const text = JSON.stringify(tree);
-    assert.equal(text.includes('接受来源：'), false, `acceptedVia=${via} 不显示接受来源`);
-    assert.equal(text.includes('已接受'), false, '不显示已接受清单状态');
-    assert.ok(!text.includes('baseline-secret-xyz'), '不显示内部基线');
-  }
-});
-
-/** 迁移块用例共用：按语言渲染设置卡，返回树与 JSON 文本。 */
-async function renderMigrationCard(env, card, lang = 'zh') {
-  const dicts = env.dictionaries[0].dicts;
-  const tree = await expandCard(card.component, { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() });
-  return { tree, text: JSON.stringify(tree) };
-}
-
-/** 按给定迁移状态挂设置卡（迁移块用例共用）。 */
-function mountMigrationCard(state) {
-  const client = loadClient();
-  const env = makeCtx({ call: async (endpoint) => endpoint === 'approveForMe/migrationState' ? { ok: true, value: state } : { ok: true, value: {} } });
-  client.apply(env.ctx);
-  return { env, card: env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config') };
-}
 
 test('ISS-612 安装详情：本地文件服务不可用时显示需求原句，install.status 仍可为 complete，且不提供补装或恢复按钮', async () => {
   const sentence = 'DSH 暂时不能为审查读取本地文件。请联系管理员检查文件服务。';
   const sentenceEn = 'DSH cannot currently read local files for review. Ask your administrator to check the file service.';
   const unavailable = { status: 'complete', fileService: { status: 'unavailable', code: 'FS_UNAVAILABLE' } };
-  // ① 已接受＋安装完整＋文件服务不可用：单独一行实际影响，不套升级标题、不带接受按钮、不写成安装未完成。
+  /** 按语言渲染已挂载的安装说明设置卡，返回树、JSON 文本与安装说明块。 */
+  const renderInstallCard = async (mount, lang = 'zh') => {
+    const dicts = mount.env.dictionaries[0].dicts;
+    const tree = await expandCard(mount.card.component, { t: (key) => dicts[lang][key] ?? key, scope: mount.env.scope, ...mount.card.options.inject() });
+    return { tree, text: JSON.stringify(tree), notices: findAllByClass(tree, 'dsafm_install_notice') };
+  };
+  const hintLines = (notice) => findAllByClass(notice, 'dsafm_f_hint').map((node) => node.props.children);
+  // ① 安装完整＋文件服务不可用：只有一行实际影响，不带任何按钮、不写成安装未完成。
   resetHooks();
-  const settled = migrationStateOf({
-    hasPendingChange: false,
-    pending: false,
-    dataSending: { accepted: true, acceptedVia: 'state-file', source: 'settings' },
-    install: unavailable,
-    choices: [{ field: 'evidence.maxModelCalls', value: 20, unit: '次', source: 'config', effect: 'usage-limit-removed', scope: 'item', equivalent: false, incompatible: true }],
-  });
-  const { env, card } = mountMigrationCard(settled);
-  const { zh, en } = env.dictionaries[0].dicts;
-  assert.equal(zh['migration.fileServiceUnavailable'], sentence, 'zh 字典为需求 §6.4.3 原句');
-  assert.equal(en['migration.fileServiceUnavailable'], sentenceEn, 'en 字典为需求 §6.4.3 原句');
-  let rendered = await renderMigrationCard(env, card, 'zh');
-  assert.ok(rendered.text.includes(sentence), '安装完成但文件服务不可用时仍显示实际影响');
-  assert.equal(findAllByClass(rendered.tree, 'dsafm_fileservice_notice').length, 1, '文件服务提示单独成块');
-  assert.equal(findAllByClass(rendered.tree, 'dsafm_migration_notice').length, 0, '不套用升级块');
-  assert.equal(findByClass(rendered.tree, 'dsafm_migration_accept'), undefined, '不提供补装或恢复按钮');
-  assert.ok(!rendered.text.includes('安装未完成') && !rendered.text.includes('安装失败') && !rendered.text.includes('安装状态未知'), '不把 complete 写成安装未完成');
-  assert.ok(!rendered.text.includes('升级后有哪些变化') && !rendered.text.includes('逐项决定'), '不冒充升级待接受');
-  rendered = await renderMigrationCard(env, card, 'en');
+  const fsDown = mountInstallCard({ install: unavailable });
+  const { zh, en } = fsDown.env.dictionaries[0].dicts;
+  assert.equal(zh['install.fileServiceUnavailable'], sentence, 'zh 字典为需求 §6.4.3 原句');
+  assert.equal(en['install.fileServiceUnavailable'], sentenceEn, 'en 字典为需求 §6.4.3 英文原句');
+  let rendered = await renderInstallCard(fsDown, 'zh');
+  assert.equal(rendered.notices.length, 1, '安装说明块在场');
+  assert.deepEqual(hintLines(rendered.notices[0]), [sentence], '安装完成时只显示文件服务一行');
+  assert.equal(findAllByClass(rendered.notices[0], 'dsafm_fileservice_hint').length, 1, '文件服务提示单独成行');
+  assert.equal(findAllNodes(rendered.notices[0], (node) => node.type === 'button').length, 0, '不提供补装或恢复按钮');
+  assert.ok(!rendered.text.includes('安装尚未完成') && !rendered.text.includes('插件未能加载') && !rendered.text.includes('无法确认安装状态'), '不把 complete 写成安装未完成、失败或未知');
+  rendered = await renderInstallCard(fsDown, 'en');
   assert.ok(rendered.text.includes(sentenceEn), '英文档显示对应英文原句');
-  assert.ok(!rendered.text.includes('Install incomplete') && !rendered.text.includes('What changes after the upgrade') && !rendered.text.includes('individual decision'), '英文档同样不写成安装未完成或待接受');
-  // ② 待接受＋文件服务不可用：原句随迁移块显示；接受按钮只随待接受状态出现，不是文件服务的恢复动作。
+  assert.ok(!rendered.text.includes('Installation is not complete') && !rendered.text.includes('The plugin could not load'), '英文档同样不写成安装未完成或失败');
+  // ② 安装未完成：显示「安装尚未完成。」；带 reason 时以「原因：{v}」附在同一行。没有 reason 时只有状态句。
   resetHooks();
-  const pendingMount = mountMigrationCard(migrationStateOf({ install: unavailable }));
-  rendered = await renderMigrationCard(pendingMount.env, pendingMount.card, 'zh');
-  assert.equal(findAllByClass(rendered.tree, 'dsafm_migration_notice').length, 1, '待接受时迁移块在场');
-  assert.ok(rendered.text.includes(sentence), '原句随迁移块显示');
-  assert.ok(findByClass(rendered.tree, 'dsafm_fileservice_hint') !== undefined, '迁移块内的文件服务提示行');
-  assert.equal(findByClass(rendered.tree, 'dsafm_migration_accept').props.children, '接受以上变化', '接受按钮只随待接受状态（§6.4.3 第 526 行原句）');
-  // ③ available／unknown／缺席：正常环境不提示安装问题。
+  rendered = await renderInstallCard(mountInstallCard({ install: { status: 'incomplete', reason: 'host guard pending' } }));
+  assert.equal(rendered.notices.length, 1, 'incomplete 显示安装说明块');
+  assert.deepEqual(hintLines(rendered.notices[0]), ['安装尚未完成。 · 原因：host guard pending'], 'incomplete 状态句与原因同行');
+  assert.equal(findAllNodes(rendered.notices[0], (node) => node.type === 'button').length, 0, '不提供补装或恢复按钮');
+  resetHooks();
+  rendered = await renderInstallCard(mountInstallCard({ install: { status: 'incomplete' } }));
+  assert.deepEqual(hintLines(rendered.notices[0]), ['安装尚未完成。'], '没有 reason 时只显示状态句');
+  // ③ 安装失败：显示「插件未能加载。」。
+  resetHooks();
+  rendered = await renderInstallCard(mountInstallCard({ install: { status: 'failed', reason: 'host guard failed' } }));
+  assert.deepEqual(hintLines(rendered.notices[0]), ['插件未能加载。 · 原因：host guard failed'], 'failed 显示插件未能加载并带原因');
+  // ④ available／unknown／没有 fileService 字段：正常环境不提示文件服务问题。
   for (const install of [{ status: 'complete', fileService: { status: 'available' } }, { status: 'complete', fileService: { status: 'unknown' } }, { status: 'complete' }]) {
     resetHooks();
-    const quiet = mountMigrationCard(migrationStateOf({
-      hasPendingChange: false,
-      pending: false,
-      dataSending: { accepted: true, acceptedVia: 'state-file', source: 'settings' },
-      install,
-    }));
-    rendered = await renderMigrationCard(quiet.env, quiet.card, 'zh');
-    assert.equal(findAllByClass(rendered.tree, 'dsafm_fileservice_notice').length, 0, `install=${JSON.stringify(install)} 不显示文件服务提示`);
-    assert.equal(findAllByClass(rendered.tree, 'dsafm_fileservice_hint').length, 0, `install=${JSON.stringify(install)} 不显示文件服务提示行`);
-    assert.ok(!rendered.text.includes('DSH 暂时不能为审查读取本地文件'), `install=${JSON.stringify(install)} 不出现原句`);
-    assert.equal(findAllByClass(rendered.tree, 'dsafm_migration_notice').length, 0, `install=${JSON.stringify(install)} 已接受且安装完整时不显示迁移块`);
+    rendered = await renderInstallCard(mountInstallCard({ install }));
+    assert.equal(rendered.notices.length, 0, `install=${JSON.stringify(install)} 不显示安装说明`);
+    assert.equal(rendered.text.includes('DSH 暂时不能为审查读取本地文件'), false, `install=${JSON.stringify(install)} 不出现原句`);
   }
-  // ④ 迁移状态不可读但服务端已确认文件服务不可用：已确认的服务故障仍显示实际影响，仍无按钮。
+  // ⑤ getState 没有 install 字段（旧服务端）：什么都不显示。
   resetHooks();
-  const degraded = mountMigrationCard({ ok: false, reason: 'migration-unavailable', install: unavailable, dataSending: { baseline: '' } });
-  rendered = await renderMigrationCard(degraded.env, degraded.card, 'zh');
-  assert.ok(rendered.text.includes('未能读取升级设置。'), '不可用标签照常');
-  assert.ok(rendered.text.includes(sentence), '已确认的文件服务故障不因迁移状态不可读而消失');
-  assert.equal(findByClass(rendered.tree, 'dsafm_migration_accept'), undefined, '不提供按钮');
-});
-
-/** ISS-609 用例的一条旧选择。 */
-const legacyChoice = (overrides = {}) => ({
-  field: 'evidence.history.enabled', value: false, unit: '', source: 'config', effect: 'history-switch-removed',
-  scope: 'item', equivalent: false, incompatible: true, confirmed: false, ...overrides,
-});
-
-test('ISS-609 完整清单：按服务端 choices 列出全部旧选择（含 data-sending、等效与已确认项），接受后整块清理；item 未确认项全部勾选后按字段名数组提交', async () => {
-  resetHooks();
-  const client = loadClient();
-  const choices = [
-    // 等效保留项：照常列出，不勾选。
-    legacyChoice({ field: 'evidence.maxEntries', effect: 'preserved', scope: 'preserved', equivalent: true, incompatible: false, confirmed: true }),
-    // data-sending 范围的不兼容项：照常列出（原资料发送变化），由整体接受覆盖，不单独勾选。
-    legacyChoice({ field: 'reviewProtection.enabled', value: true, effect: 'review-material-unmasked', scope: 'data-sending', confirmed: false }),
-    legacyChoice(),
-    legacyChoice({ field: 'evidence.maxModelCalls', value: 20, unit: '次', effect: 'usage-limit-removed' }),
-    // 敏感清单：服务端只给条数并标 redacted。
-    legacyChoice({ field: 'reviewProtection.patterns', value: 3, unit: '条规则', effect: 'custom-masking-removed', redacted: true }),
-    legacyChoice({ field: 'context.includeToolResults', value: false, effect: 'tool-results-readable' }),
-  ];
-  const pending = migrationStateOf({
-    requiresConfirmation: true,
-    unconfirmed: ['evidence.history.enabled', 'evidence.maxModelCalls', 'reviewProtection.patterns', 'context.includeToolResults'],
-    choices,
-  });
-  // 接受后的服务端状态：同一清单全部标为已确认（回看用）；不兼容项带状态文件接受来源，
-  // 等效项自动保留、没有接受来源行。
-  const acceptedState = migrationStateOf({
-    hasPendingChange: false, pending: false, complete: true, requiresConfirmation: false, unconfirmed: [],
-    choices: choices.map((choice) => ({ ...choice, confirmed: true, acceptedVia: choice.incompatible === true ? 'state-file' : null })),
-    acceptedChoices: ['evidence.history.enabled', 'evidence.maxModelCalls', 'reviewProtection.patterns', 'context.includeToolResults'],
-    dataSending: { accepted: true, acceptedVia: 'state-file', source: 'settings' },
-  });
-  let acceptArgs = null;
-  const env = makeCtx({
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/migrationState') return { ok: true, value: pending };
-      if (endpoint === 'approveForMe/acceptDataSending') {
-        acceptArgs = args;
-        return { ok: true, value: { ok: true, changed: true, state: acceptedState } };
-      }
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const dicts = env.dictionaries[0].dicts;
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
-  let tree = await expandCard(card.component, props);
-  let text = JSON.stringify(tree);
-  // 提示与清单（第 523–525 行原句）。
-  assert.ok(text.includes('请先看清哪些设置会改变，再决定是否使用新版自动审批。确认前，插件不会发送审查资料，申请由 DSH 审批。'), '升级提示原句');
-  const items = findAllByClass(tree, 'dsafm_migration_choice');
-  assert.equal(items.length, 6, '检测到的显式旧选择全部列出（含 data-sending、等效与已确认项）');
-  assert.deepEqual(items.map((item) => findByClass(item, 'dsafm_migration_choice_field').props.children), [
-    '原设置：evidence.maxEntries',
-    '原设置：reviewProtection.enabled',
-    '原设置：evidence.history.enabled',
-    '原设置：evidence.maxModelCalls',
-    '原设置：reviewProtection.patterns',
-    '原设置：context.includeToolResults',
-  ], '按服务端顺序列字段名');
-  const linesOf = (item) => findAllByClass(item, 'dsafm_migration_choice_line').map((node) => node.props.children);
-  assert.deepEqual(linesOf(items[0]), ['原值：false', '原设置来源：部署配置', '此项保留原设置。'], '等效项保留原设置句（第 524 行）');
-  assert.deepEqual(linesOf(items[1]), ['原值：true', '原设置来源：部署配置', '升级后：审查所需原文将发给所选模型，不再由插件先遮蔽。', '此项没有等效设置。'], 'data-sending 项照常列原值、来源与效果句');
-  assert.deepEqual(linesOf(items[2]), ['原值：false', '原设置来源：部署配置', '升级后：审查可读取与任务有关的较早会话资料。', '此项没有等效设置。'], '布尔原值、来源、效果句（第 525 行）与无等效句');
-  assert.deepEqual(linesOf(items[3]), ['原值：20 次', '原设置来源：部署配置', '升级后：原先的 evidence.maxModelCalls 用量上限不再适用。', '此项没有等效设置。'], '数值带单位；用量上限句代入字段名');
-  assert.deepEqual(linesOf(items[4]), ['原值：3 条规则', '原设置来源：部署配置', '此项没有等效设置。'], 'redacted 只显示条数＋单位，不带正文；该效果码的原句需求未定稿，不渲染「升级后」行');
-  assert.deepEqual(linesOf(items[5]), ['原值：false', '原设置来源：部署配置', '升级后：审查可使用工具结果正文。', '此项没有等效设置。']);
-  assert.ok(text.includes('此项保留原设置。'), '等效项写保留句');
-  // 只有 item 范围未确认项需要勾选（4 项）；data-sending 与等效项没有勾选。
-  const checks = () => findAllByClass(tree, 'dsafm_migration_choice_check');
-  assert.equal(checks().length, 4, '仅 item 范围不兼容未确认项可勾选');
-  assert.deepEqual(checks().map((node) => node.props.checked), [false, false, false, false], '初始全部未勾选');
-  assert.equal(items[0].type, 'div', '等效保留项不是可勾选块');
-  assert.equal(items[1].type, 'div', 'data-sending 项不是可勾选块');
-  assert.equal(items[2].type, 'label', '未确认 item 项是带复选框的 label 块');
-  const button = () => findByClass(tree, 'dsafm_migration_accept');
-  assert.equal(button().props.disabled, true, '未勾选任何项时禁用');
-  // 剩余项数紧贴按钮行上方显示，并作为禁用原因的 aria 描述。
-  const countLine = () => findByClass(tree, 'dsafm_migration_count');
-  assert.equal(countLine().props.children, '还有 4 项需要决定。', '未勾选时显示剩余项数');
-  assert.equal(button().props['aria-describedby'], countLine().props.id, '接受按钮由计数句说明禁用原因');
-  const noticeChildren = [];
-  const collectNoticeChild = (node) => {
-    if (Array.isArray(node)) node.forEach(collectNoticeChild);
-    else if (node !== null && node !== undefined) noticeChildren.push(node);
-  };
-  collectNoticeChild(findByClass(tree, 'dsafm_migration_notice').props.children);
-  const countAt = noticeChildren.findIndex((node) => String(node.props?.className ?? '').includes('dsafm_migration_count'));
-  const actionsAt = noticeChildren.findIndex((node) => String(node.props?.className ?? '').includes('dsafm_migration_actions'));
-  assert.equal(actionsAt, countAt + 1, '计数句紧贴按钮行上方');
-  checks()[0].props.onChange();
-  await tick();
-  hookIndex = 0;
-  tree = render(card.component, props);
-  assert.equal(button().props.disabled, true, '只勾一项仍禁用');
-  assert.equal(findByClass(tree, 'dsafm_migration_count').props.children, '还有 3 项需要决定。', '计数随勾选减少');
-  assert.deepEqual(findAllByClass(tree, 'dsafm_migration_choice_check').map((node) => node.props.checked), [true, false, false, false], '勾选状态随交互更新');
-  // 全选后可提交；提交按字段名数组。
-  for (const node of findAllByClass(tree, 'dsafm_migration_choice_check').slice(1)) node.props.onChange();
-  await tick();
-  hookIndex = 0;
-  tree = render(card.component, props);
-  assert.equal(button().props.disabled, false, '全部勾选后启用');
-  assert.equal(findByClass(tree, 'dsafm_migration_count'), undefined, '没有剩余项时不显示计数句');
-  assert.ok(JSON.stringify(tree).includes('没有需要逐项决定的旧设置。'), '状态行改为没有需要逐项决定的旧设置（设计建议句）');
-  assert.equal(button().props['aria-describedby'], undefined, '按钮不再由计数句说明');
-  button().props.onClick();
-  await tick();
-  await tick();
-  assert.deepEqual(acceptArgs, { confirmations: ['evidence.history.enabled', 'evidence.maxModelCalls', 'reviewProtection.patterns', 'context.includeToolResults'] }, 'confirmations 为已勾选字段名数组');
-  hookIndex = 0;
-  tree = render(card.component, props);
-  text = JSON.stringify(tree);
-  // 接受后整块清理：无清单、无成功句、无接受来源、无按钮。
-  assert.equal(findAllByClass(tree, 'dsafm_migration_choice').length, 0, '接受后不保留清单');
-  assert.equal(findAllByClass(tree, 'dsafm_migration_notice').length, 0, '接受后不保留迁移块');
-  assert.equal(text.includes('已接受以上变化。'), false, '接受后不显示成功句');
-  assert.equal(findAllByClass(tree, 'dsafm_migration_accept').length, 0, '接受后无接受按钮');
-  // 英文档逐字。
-  resetHooks();
-  const enMount = mountMigrationCard(pending);
-  const rendered = await renderMigrationCard(enMount.env, enMount.card, 'en');
-  assert.ok(rendered.text.includes('Review the changes before enabling automatic approval in the new version. Until you accept, the plugin will not send review material. DSH will handle approvals.'), '英文提示原句');
-  assert.ok(rendered.text.includes('Previous setting: evidence.maxModelCalls') && rendered.text.includes('Previous value: 20 calls') && rendered.text.includes('After upgrade: The previous evidence.maxModelCalls usage limit will no longer apply.'), '英文清单原句（单位按界面语言本地化）');
-  assert.ok(rendered.text.includes('The previous setting is retained.'), '英文保留句');
-  assert.ok(rendered.text.includes('There is no equivalent setting.'), '英文无等效句');
-});
-
-test('ISS-609 部署配置逐项接受：未接受前列出待确认项；接受后整块清理、不重复提交', async () => {
-  resetHooks();
-  const choices = [
-    // data-sending 范围：照常列出，由资料发送基线覆盖，不单独勾选。
-    legacyChoice({ field: 'reviewProtection.enabled', value: true, effect: 'review-material-unmasked', scope: 'data-sending', confirmed: false }),
-    // 部署配置 migration.acceptedChoices 已逐项接受：confirmed=true，acceptedVia=config。
-    legacyChoice({ field: 'evidence.history.enabled', confirmed: true, acceptedVia: 'config' }),
-    legacyChoice({ field: 'context.includeToolResults' }),
-  ];
-  const pending = migrationStateOf({
-    requiresConfirmation: true,
-    unconfirmed: ['context.includeToolResults'],
-    acceptedChoices: [],
-    configAcceptedChoices: ['evidence.history.enabled'],
-    choices,
-  });
-  const acceptedState = migrationStateOf({
-    hasPendingChange: false, pending: false, complete: true, requiresConfirmation: false, unconfirmed: [],
-    acceptedChoices: ['context.includeToolResults'],
-    configAcceptedChoices: ['evidence.history.enabled'],
-    choices: choices.map((choice) => ({
-      ...choice,
-      confirmed: true,
-      acceptedVia: choice.field === 'evidence.history.enabled' ? 'config' : choice.incompatible === true ? 'state-file' : null,
-    })),
-    dataSending: { accepted: true, acceptedVia: 'state-file', source: 'settings' },
-  });
-  let acceptArgs = null;
-  const env = makeCtx({
-    call: async (endpoint, args) => {
-      if (endpoint === 'approveForMe/migrationState') return { ok: true, value: pending };
-      if (endpoint === 'approveForMe/acceptDataSending') {
-        acceptArgs = args;
-        return { ok: true, value: { ok: true, changed: true, state: acceptedState } };
-      }
-      return { ok: true, value: {} };
-    },
-  });
-  const client = loadClient();
-  client.apply(env.ctx);
-  const dicts = env.dictionaries[0].dicts;
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
-  let tree = await expandCard(card.component, props);
-  let text = JSON.stringify(tree);
-  // 已由部署配置接受的项：保留在清单并标明来源，不再要求页面重复确认。
-  assert.ok(text.includes('接受来源：部署配置'), '部署配置已接受项标明来源');
-  const checks = () => findAllByClass(tree, 'dsafm_migration_choice');
-  assert.equal(checks().length, 3, '全部旧选择照常列出');
-  assert.equal(checks()[1].type, 'div', '已由部署配置接受的项不再提供复选框');
-  assert.equal(checks()[2].type, 'label', '仍待确认的 item 项是带复选框的 label 块');
-  const checkboxes = () => findAllByClass(tree, 'dsafm_migration_choice_check');
-  assert.deepEqual(checkboxes().map((node) => [node.props.checked, node.props.disabled]), [[false, false]], '只余一项待确认，复选框只在这一项上');
-  assert.equal(findByClass(tree, 'dsafm_migration_count').props.children, '还有 1 项需要决定。', '剩余项数与唯一待确认项一致');
-  // 未接受前：不显示「已发送」，提示明确不会发送审查资料；接受按钮因待确认项未勾选而禁用。
-  assert.ok(!text.includes('已发送'), '未接受前不显示已发送');
-  assert.ok(text.includes('确认前，插件不会发送审查资料'), '提示未接受前不发送审查资料');
-  assert.equal(findByClass(tree, 'dsafm_migration_accept').props.disabled, true, '待确认项未勾选时禁用');
-  // 只勾选剩余项；提交的 confirmations 不含部署配置已接受项。
-  checkboxes()[0].props.onChange();
-  await tick();
-  hookIndex = 0;
-  tree = render(card.component, props);
-  findByClass(tree, 'dsafm_migration_accept').props.onClick();
-  await tick();
-  await tick();
-  assert.deepEqual(acceptArgs, { confirmations: ['context.includeToolResults'] }, '不要求页面重复确认部署配置已接受项');
-  hookIndex = 0;
-  tree = render(card.component, props);
-  text = JSON.stringify(tree);
-  // 接受后整块清理，不保留清单与接受来源。
-  assert.equal(findAllByClass(tree, 'dsafm_migration_choice').length, 0, '接受后不保留清单');
-  assert.equal(findAllByClass(tree, 'dsafm_migration_choice_accepted').length, 0, '接受后不保留接受来源');
-  assert.equal(findAllByClass(tree, 'dsafm_migration_accept').length, 0, '接受后无接受按钮');
-  assert.equal(text.includes('已接受以上变化。'), false, '接受后不显示成功句');
-});
-
-test('ISS-609 已定稿的旧限制效果句：逐项给出「升级后」影响，不只显示无等效句', async () => {
-  const effects = [
-    ['capture-limit-removed', 4096, '字节', '旧的会话资料上限不再生效。审查可能把原来因超过上限而未发送的相关内容发给模型。'],
-    ['data-limit-removed', 200, '次', '原调查上限不再生效。审查可在总时限和 DSH 权限内继续查找，送给模型的相关资料可能增多。'],
-    ['tool-round-limit-removed', 8, '轮', '审查不再按旧设置限制调查轮数。在总时限内，调查轮数和模型用量可能增加。'],
-    ['tool-deadline-removed', 5000, '毫秒', '每项调查不再单独按旧设置计时；它可以使用本次审查剩余的时间。'],
-    ['authorization-cross-turn', false, '', '持续授权可以跨轮沿用；只限本次的授权，以及收到申请时已生效的限制或撤销，仍按原范围处理。'],
-    ['tool-list-removed', 2, '条', '工具名单不再生效。符合接管条件的工具升权申请都将由插件审查，相关资料可能发给所选模型。'],
-    ['deny-patterns-removed', 1, '条', '文本拒绝规则不再生效。原先直接拒绝的操作可能进入模型审查并获准。'],
-  ];
-  const choices = effects.map(([effect, value, unit], index) =>
-    legacyChoice({ field: `legacy.copy.${index}`, value, unit, effect }),
-  );
-  const state = migrationStateOf({
-    requiresConfirmation: true,
-    unconfirmed: choices.map((choice) => choice.field),
-    choices,
-  });
-  const { env, card } = mountMigrationCard(state);
-  const rendered = await renderMigrationCard(env, card, 'zh');
-  assert.equal(findAllByClass(rendered.tree, 'dsafm_migration_choice').length, 7, '七项照常列出');
-  const lines = findAllByClass(rendered.tree, 'dsafm_migration_choice_line').map((node) => node.props.children);
-  for (const [, , , effectText] of effects) {
-    assert.ok(rendered.text.includes(`升级后：${effectText}`), `应显示已定稿的效果句：${effectText}`);
-    assert.ok(lines.includes(`升级后：${effectText}`), '效果句是独立一行');
-  }
-  assert.equal(lines.filter((line) => line === '此项没有等效设置。').length, 7, '同时保留无等效句');
-  assert.ok(lines.includes('原值：4096 字节') && lines.includes('原值：200 次') && lines.includes('原值：8 轮') && lines.includes('原值：5000 毫秒'), '原值与单位照常显示');
-  // 已退役的工具名单与文本拒绝规则：原值只显示条数，不显示工具名或规则正文。
-  assert.ok(lines.includes('原值：2 条') && lines.includes('原值：1 条'), '退役名单型旧值只显示条数');
-  // 对照：有定稿句的效果码仍产生「升级后」行。
-  const withCopy = mountMigrationCard(migrationStateOf({
-    requiresConfirmation: true,
-    unconfirmed: ['evidence.maxModelCalls'],
-    choices: [legacyChoice({ field: 'evidence.maxModelCalls', value: 20, unit: '次', effect: 'usage-limit-removed' })],
-  }));
-  const copied = await renderMigrationCard(withCopy.env, withCopy.card, 'zh');
-  assert.ok(copied.text.includes('升级后：原先的 evidence.maxModelCalls 用量上限不再适用。'), '有定稿句的效果码照常显示');
-});
-
-test('效果句待定稿的四个效果码不渲染「升级后」行：只列原设置、原值、来源与保留句，仍要求逐项确认', async () => {
-  // 操作参数、本地文件、发送确认与自定义遮蔽四项：需求 §6.4.3 尚无各自的效果句，定稿前不渲染效果行，
-  // 也不借用资料发送那一句（design §10.2）。各项照常列出、照常计入待决定数并带复选框。
-  const pendingCodes = ['review-action-unmasked', 'review-files-unmasked', 'send-confirmation-removed', 'custom-masking-removed'];
-  const choices = pendingCodes.map((effect, index) => legacyChoice({ field: `legacy.protection.${index}`, value: true, unit: '', effect }));
-  const state = migrationStateOf({ requiresConfirmation: true, unconfirmed: choices.map((choice) => choice.field), choices });
-  const { env, card } = mountMigrationCard(state);
-  const rendered = await renderMigrationCard(env, card, 'zh');
-  const items = findAllByClass(rendered.tree, 'dsafm_migration_choice');
-  assert.equal(items.length, 4, '四项照常列出');
-  assert.deepEqual(
-    items.map((item) => findByClass(item, 'dsafm_migration_choice_field').props.children),
-    choices.map((choice) => `原设置：${choice.field}`),
-    '原设置行照常显示',
-  );
-  for (const [index, item] of items.entries()) {
-    const lines = findAllByClass(item, 'dsafm_migration_choice_line').map((node) => node.props.children);
-    assert.equal(lines.some((line) => String(line).startsWith('升级后：')), false, `${pendingCodes[index]} 不渲染效果行`);
-    assert.deepEqual(lines, ['原值：true', '原设置来源：部署配置', '此项没有等效设置。'], `${pendingCodes[index]} 只列原值、来源与保留句`);
-  }
-  assert.equal(findAllByClass(rendered.tree, 'dsafm_migration_choice_check').length, 4, '四项仍带复选框、要求逐项确认');
-  assert.ok(findAllByClass(rendered.tree, 'dsafm_migration_choice_check').every((node) => node.type === 'input'), '复选框是真实 input');
-  assert.ok(rendered.text.includes('还有 4 项需要决定。'), '四项仍计入待决定数');
-  assert.equal(findByClass(rendered.tree, 'dsafm_migration_accept').props.disabled, true, '未勾选前接受按钮禁用');
-  assert.equal(rendered.text.includes('审查所需原文将发给所选模型'), false, '不借用资料发送效果句');
-  // 英文档同样省略效果行。
-  const enMount = mountMigrationCard(state);
-  const enRendered = await renderMigrationCard(enMount.env, enMount.card, 'en');
-  assert.equal(enRendered.text.includes('After upgrade:'), false, '英文档不渲染效果行');
-  assert.ok(enRendered.text.includes('There is no equivalent setting.'), '英文档保留句照常');
-  // 定稿前字典不留这四项的句键（不留死键，也不给借用句留入口）。
-  const dicts = env.dictionaries[0].dicts;
-  for (const code of pendingCodes) {
-    assert.equal(dicts.zh[`migration.effect.${code}`], undefined, `zh 不得有待定稿效果句键：${code}`);
-    assert.equal(dicts.en[`migration.effect.${code}`], undefined, `en 不得有待定稿效果句键：${code}`);
-  }
-});
-
-test('保留句按项选择：等效项写保留原设置；只说明而不要求确认的旧值只列效果句', async () => {
-  const state = migrationStateOf({
-    requiresConfirmation: false,
-    unconfirmed: [],
-    choices: [
-      legacyChoice({ field: 'ui.trace.fileMaxLines', value: 1000, unit: '行', effect: 'preserved', scope: 'preserved', equivalent: true, incompatible: false, confirmed: true }),
-      // 旧值本来不会先到、退役后行为无变化：列出效果句，但不要求确认、不计入计数、不写保留原设置。
-      legacyChoice({ field: 'reviewer.toolTimeoutMs', value: 180000, unit: '毫秒', effect: 'tool-deadline-removed', scope: 'item', equivalent: false, incompatible: false, confirmed: false }),
-    ],
-  });
-  const { env, card } = mountMigrationCard(state);
-  const rendered = await renderMigrationCard(env, card, 'zh');
-  const items = findAllByClass(rendered.tree, 'dsafm_migration_choice');
-  assert.equal(items.length, 2, '两项都照常列出');
-  const linesOf = (item) => findAllByClass(item, 'dsafm_migration_choice_line').map((node) => node.props.children);
-  assert.deepEqual(linesOf(items[0]), ['原值：1000 行', '原设置来源：部署配置', '此项保留原设置。'], '等效项只写保留句');
-  assert.deepEqual(linesOf(items[1]), ['原值：180000 毫秒', '原设置来源：部署配置', '升级后：每项调查不再单独按旧设置计时；它可以使用本次审查剩余的时间。'], '只说明项只列效果句，不写保留原设置');
-  assert.equal(findAllByClass(rendered.tree, 'dsafm_migration_choice_check').length, 0, '两项都不要求勾选');
-  assert.equal(findByClass(rendered.tree, 'dsafm_migration_count'), undefined, '只说明项不计入剩余待决数');
-  assert.ok(rendered.text.includes('没有需要逐项决定的旧设置。'), '没有待逐项确认项时的状态行');
-});
-
-
-test('ISS-609 逐项确认：服务端返回 confirmation-required 时保持清单与勾选、不显示成功；旧限制效果句在场；requiresConfirmation=false 时不列清单', async () => {
-  resetHooks();
-  const client = loadClient();
-  const pending = migrationStateOf({
-    requiresConfirmation: true,
-    unconfirmed: ['context.maxTranscriptBytes'],
-    choices: [legacyChoice({ field: 'context.maxTranscriptBytes', value: 4096, unit: '字节', effect: 'capture-limit-removed' })],
-  });
-  let mode = 'confirmation-required';
-  const env = makeCtx({
-    call: async (endpoint) => {
-      if (endpoint === 'approveForMe/migrationState') return { ok: true, value: pending };
-      if (endpoint === 'approveForMe/acceptDataSending') {
-        return mode === 'confirmation-required'
-          ? { ok: true, value: { ok: false, changed: false, error: 'confirmation-required', state: pending } }
-          : { ok: true, value: { ok: true, changed: true, state: pending } };
-      }
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const dicts = env.dictionaries[0].dicts;
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
-  let tree = await expandCard(card.component, props);
-  let text = JSON.stringify(tree);
-  assert.equal(findAllByClass(tree, 'dsafm_migration_choice').length, 1, '清单在场');
-  const lines = findAllByClass(tree, 'dsafm_migration_choice_line').map((node) => node.props.children);
-  assert.deepEqual(lines, ['原值：4096 字节', '原设置来源：部署配置', '升级后：旧的会话资料上限不再生效。审查可能把原来因超过上限而未发送的相关内容发给模型。', '此项没有等效设置。'], 'capture-limit-removed 显示已定稿的效果句');
-  findByClass(tree, 'dsafm_migration_choice_check').props.onChange();
-  await tick();
-  hookIndex = 0;
-  tree = render(card.component, props);
-  findByClass(tree, 'dsafm_migration_accept').props.onClick();
-  await tick();
-  await tick();
-  hookIndex = 0;
-  tree = render(card.component, props);
-  text = JSON.stringify(tree);
-  assert.ok(text.includes('未能保存选择。请重新读取升级状态。'), '失败显示 §6.4.3 第 526 行原句');
-  assert.ok(text.includes('confirmation-required'), '原因按服务端码原样附带');
-  assert.ok(!text.includes('已接受'), '不显示成功');
-  assert.equal(findAllByClass(tree, 'dsafm_migration_choice').length, 1, '清单保持');
-  assert.equal(findByClass(tree, 'dsafm_migration_choice_check').props.checked, true, '勾选保持');
-  assert.ok(text.includes('没有需要逐项决定的旧设置。'), '仍是待接受，已勾选项不再计入剩余数');
-  // 不需要逐项确认：没有清单，提示句不出现，按钮可用。
-  resetHooks();
-  const plain = mountMigrationCard(migrationStateOf({ requiresConfirmation: false, unconfirmed: [], choices: [] }));
-  const rendered = await renderMigrationCard(plain.env, plain.card, 'zh');
-  assert.equal(findAllByClass(rendered.tree, 'dsafm_migration_choice').length, 0, 'requiresConfirmation=false 不列清单');
-  assert.ok(!rendered.text.includes('请先看清哪些设置会改变'), '没有清单时不显示核对提示');
-  assert.equal(findByClass(rendered.tree, 'dsafm_migration_accept').props.disabled, false, '无待确认项时按钮可用');
+  rendered = await renderInstallCard(mountInstallCard({}));
+  assert.equal(rendered.notices.length, 0, '没有 install 字段时不显示安装说明');
+  assert.equal(rendered.text.includes('DSH 暂时不能为审查读取本地文件'), false, '没有 install 字段时不出现原句');
 });
 
 test('委派子代理接管方式设置（trigger.subagents）：两种取值成对显示并可保存', async () => {
@@ -16353,7 +15525,8 @@ test('审查视图 §10.5：审批仍可作答时指向审批卡，已结束才�
   assert.ok(!unknown.includes(REVIEW_TEXT['view.approvalEnded']), 'pendingState 读取失败且无最终结果时不得声称已结束');
 });
 
-test('七个退役 RPC 在客户端不再出现（design §12.3；不新造未定义端点）', () => {
+test('退役 RPC 在客户端不再出现（design §12.3；不新造未定义端点）', () => {
+  // 0.3.0 适配移除版本间迁移功能（requirements §5.3.1）：迁移状态与数据发送接受两个 RPC 一并退役。
   const retired = [
     'reviewProtectionState',
     'answerReviewEvidence',
@@ -16362,11 +15535,13 @@ test('七个退役 RPC 在客户端不再出现（design §12.3；不新造未�
     'subscribeReviewEvidence',
     'breakerState',
     'clearBreaker',
+    'migrationState',
+    'acceptDataSending',
   ];
   for (const endpoint of retired) {
     assert.equal(SOURCE.includes(`approveForMe/${endpoint}`), false, `退役 RPC 不得回潮：${endpoint}`);
   }
-  for (const endpoint of ['getState', 'setSessionModel', 'modelEfforts', 'modelCatalog', 'pendingState', 'answerPending', 'pendingSessions', 'presetCatalog', 'traceRecords', 'traceRecord', 'migrationState', 'acceptDataSending']) {
+  for (const endpoint of ['getState', 'setSessionModel', 'modelEfforts', 'modelCatalog', 'pendingState', 'answerPending', 'pendingSessions', 'presetCatalog', 'traceRecords', 'traceRecord', 'pendingCommand']) {
     assert.ok(SOURCE.includes(`approveForMe/${endpoint}`), `保留的 RPC 仍须使用：${endpoint}`);
   }
 });
@@ -16613,4 +15788,305 @@ test('推理强度独立名称、常驻短句与组详情入口（requirements �
     assert.ok(text.includes(dicts[lang]['card.field.defaultModel']) && text.includes(effortName), `${lang} 组详情按字段名称列出两条`);
     assert.equal(findByClass(tree, 'dsafm_save').props.disabled, true, `${lang} 开合组详情不影响保存状态`);
   }
+});
+
+// ───────── 名单含官方 `auto`（requirements §6.1 第 396 行、§6.2 第 406 行、§6.4 第 609–610 行；design §10.2） ─────────
+
+/** 已保存的接管名单含 auto 时的 getState 返回；readable=false 时目录不可读。 */
+function stateWithAutoInList({ readable = true, presets = ['auto-approve', 'auto'] } = {}) {
+  return {
+    active: false,
+    blockedBy: 'official-auto',
+    takeover: { active: false, blocked: true, reason: 'official-auto' },
+    platform: 'win32',
+    modelIssues: [],
+    triggerPresets: {
+      list: presets,
+      readable,
+      catalog: readable
+        ? {
+            names: ['auto-approve', 'workspace-write', 'auto'],
+            presets: [
+              { id: 'auto-approve', label: '自动审批', description: '', isDefault: true, isAuto: false, sandbox: 'workspace-write', approval: 'ask' },
+              { id: 'auto', label: 'auto', description: '', isDefault: false, isAuto: true, sandbox: 'danger-full-access', approval: 'ask' },
+            ],
+          }
+        : null,
+    },
+  };
+}
+
+/** 挂设置卡：快照 trigger.presets 与 getState.triggerPresets.list 同步，便于核对“只看生效层”。 */
+async function mountAutoCard({ saved = ['auto-approve', 'auto'], stateOverrides = {}, writable = true } = {}) {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    snapshot: {
+      status: 'ready',
+      value: { mode: 'rules', trigger: { presets: saved } },
+      base: {},
+      user: { trigger: { presets: saved } },
+      revision: 1,
+      writable,
+    },
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { ...stateWithAutoInList(), ...stateOverrides } };
+      if (endpoint === 'approveForMe/presetCatalog') {
+        return { ok: true, value: { presets: stateWithAutoInList().triggerPresets.catalog.presets, configured: saved } };
+      }
+      if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  return env;
+}
+
+test('名单含官方 auto：接管组收起时也在组标题下显示黄色警示与原句、定位与移除入口；两语取 §6.4 第 609 行原文', async () => {
+  for (const lang of ['zh', 'en']) {
+    const env = await mountAutoCard();
+    const dicts = env.dictionaries[0].dicts[lang];
+    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const props = { t: (key) => dicts[key] ?? key, scope: env.scope, rpcCall: env.rpcCall, ...card.options.inject() };
+    const tree = await expandCard(card.component, props);
+    const scopeGroup = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-scope');
+    assert.ok(scopeGroup, `${lang} 接管组应在场`);
+    const panel = scopeGroup.props.children.find((node) => node?.props?.id === 'dsafm-group-scope');
+    assert.equal(panel.props.hidden, true, `${lang} 接管组初始收起`);
+    const notice = findByClass(scopeGroup, 'dsafm_auto_notice');
+    assert.ok(notice, `${lang} 收起时警示仍在接管组标题下可见`);
+    assert.ok(notice.props.className.includes('dsafm_f_warn') && notice.props.className.includes('dsafm_riskline'), `${lang} 用黄色警示行样式`);
+    // 图标元素在替身树里是 {type: 基元函数, props}（JSON 会丢函数），直接比对 type 引用。
+    assert.equal(notice.props.children[0]?.type, primitivesStub.IconWarningTriangleOutlineRegular, `${lang} 带醒目警示图标`);
+    const parts = findAllByClass(notice, 'dsafm_riskpart').map((node) => flatText(node));
+    assert.deepEqual(parts, [dicts['risk.autoInList']], `${lang} 文字逐字等于 requirements §6.4 第 609 行`);
+    assert.equal(parts[0], lang === 'zh' ? '接管名单里有官方自动审查（auto）。本插件不会接管该预设。请从名单中移除 auto 并保存。' : 'The list includes the official Auto preset (auto). This plugin never handles that preset. Remove auto from the list and save.');
+    // 定位与移除两个入口。
+    const buttons = findAllByClass(notice, 'dsafm_locate');
+    assert.equal(buttons.length, 2, `${lang} 提供定位与移除两个按钮`);
+    assert.equal(flatText(buttons[0]), dicts['summary.takeover.scope'], `${lang} 定位按钮文案为“查看接管范围”`);
+    assert.equal(flatText(buttons[1]), dicts['risk.autoInList.remove'], `${lang} 移除按钮文案为“移除该项”`);
+    assert.equal(buttons[1].props.disabled, false, `${lang} 可写时移除可用`);
+    // 展开接管组后警示仍在同一位置，字段照常渲染。
+    findByClass(scopeGroup, 'dsafm_group_head').props.onClick();
+    hookIndex = 0;
+    const openTree = render(card.component, props);
+    const openGroup = findAllByClass(openTree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-scope');
+    assert.ok(findByClass(openGroup, 'dsafm_auto_notice'), `${lang} 展开后警示不消失`);
+    assert.equal(findByClass(openGroup, 'dsafm_auto_notice').props.className.includes('dsafm_riskline'), true);
+  }
+});
+
+test('名单不含 auto 时不显示警示；目录里有 auto 也不算（只看已保存的生效层名单）', async () => {
+  const env = await mountAutoCard({ saved: ['auto-approve'], stateOverrides: { triggerPresets: { list: ['auto-approve'], readable: true, catalog: { names: ['auto-approve', 'auto'], presets: [{ id: 'auto-approve', label: '自动审批', description: '', isDefault: true, isAuto: false }] } } } });
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  assert.equal(findAllByClass(tree, 'dsafm_auto_notice').length, 0, '名单不含 auto 时无警示');
+  assert.equal(JSON.stringify(tree).includes('risk.autoInList'), false, '不出现原句键');
+});
+
+test('“移除该项”只暂存从草稿里去掉 auto、其他项不动、不写库；保存并回读确认生效层不含 auto 后才撤下警示', async () => {
+  resetHooks();
+  const client = loadClient();
+  // 已保存的生效层名单（getState 的回答来源）：保存前含 auto，保存成功后按写入结果不含 auto。
+  let listNow = ['workspace-write', 'auto', 'auto-approve'];
+  const env = makeCtx({
+    snapshot: {
+      status: 'ready',
+      value: { mode: 'rules', trigger: { presets: listNow } },
+      base: {},
+      user: { trigger: { presets: listNow } },
+      revision: 1,
+      writable: true,
+    },
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { ...stateWithAutoInList({ presets: listNow }), blockedBy: listNow.includes('auto') ? 'official-auto' : null } };
+      if (endpoint === 'approveForMe/presetCatalog') return { ok: true, value: { presets: stateWithAutoInList().triggerPresets.catalog.presets, configured: listNow } };
+      if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const dicts = env.dictionaries[0].dicts.zh;
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => dicts[key] ?? key, scope: env.scope, rpcCall: env.rpcCall, ...card.options.inject() };
+  let tree = await expandCard(card.component, props);
+  const removeButton = findAllByClass(findByClass(tree, 'dsafm_auto_notice'), 'dsafm_locate')[1];
+  removeButton.props.onClick();
+  await tick();
+  assert.equal(env.writes.length, 0, '移除只暂存，不写库');
+  hookIndex = 0;
+  tree = render(card.component, props);
+  // 暂存后保存可点；警示仍在（尚未保存并回读确认）。
+  const save = findByClass(tree, 'dsafm_save');
+  assert.equal(save.props.disabled, false, '暂存移除后保存可点');
+  assert.ok(findByClass(tree, 'dsafm_auto_notice'), '尚未保存时警示不撤下');
+  // 多选控件里的暂存名单：auto 已去掉，其他两项保留。
+  const picker = findByClass(tree, 'dsafm_picker');
+  assert.ok(JSON.stringify(picker.props.children).includes('workspace-write') && JSON.stringify(picker.props.children).includes('自动审批'), '其他有效项保留');
+  assert.equal(JSON.stringify(picker.props.children).includes('官方自动审查'), false, '暂存名单里不再有 auto');
+  // 保存：写入去掉 auto 的名单；宿主推新快照（revision+1）后 getState 重取，回读不含 auto，警示撤下。
+  save.props.onClick();
+  await tick();
+  await tick();
+  const written = env.writes.filter((op) => op.path.join('.') === 'trigger.presets');
+  assert.equal(written.length, 1, '保存写一次 trigger.presets');
+  assert.deepEqual([...written[0].value].sort(), ['auto-approve', 'workspace-write'], '写入名单只去掉 auto，其他项原样');
+  // 生效层已按写入落地（服务端读的就是宿主生效配置）。
+  listNow = ['auto-approve', 'workspace-write'];
+  hookIndex = 0;
+  tree = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  assert.equal(findAllByClass(tree, 'dsafm_auto_notice').length, 0, '保存并回读确认生效层不含 auto 后撤下警示');
+});
+
+test('“查看接管范围”打开接管组并定位到名单字段；目录不可读时警示附带“未知名单”说明；不可写时移除置灰', async () => {
+  const env = await mountAutoCard({ writable: false, stateOverrides: { triggerPresets: { ...stateWithAutoInList({ readable: false }).triggerPresets } } });
+  const dicts = env.dictionaries[0].dicts.zh;
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => dicts[key] ?? key, scope: env.scope, rpcCall: env.rpcCall, ...card.options.inject() };
+  let tree = await expandCard(card.component, props);
+  const notice = findByClass(tree, 'dsafm_auto_notice');
+  const parts = findAllByClass(notice, 'dsafm_riskpart').map((node) => flatText(node));
+  assert.deepEqual(parts, [dicts['risk.autoInList'], dicts['risk.autoInList.catalogUnknown']], '目录不可读时多一句“未知名单”说明');
+  const [locate, remove] = findAllByClass(notice, 'dsafm_locate');
+  assert.equal(remove.props.disabled, true, '不可写时移除置灰');
+  locate.props.onClick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  const scopeGroup = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-scope');
+  const panel = scopeGroup.props.children.find((node) => node?.props?.id === 'dsafm-group-scope');
+  assert.equal(panel.props.hidden, false, '定位后接管组展开');
+  assert.ok(findByClass(panel, 'dsafm_picker'), '名单字段在场');
+  assert.equal(findByClass(panel, 'dsafm_picker').props.id, 'approve-for-me-ctl-trigger-presets', '定位目标就是名单字段的控件');
+});
+
+test('多选下拉：目录里的官方 auto 不作为可新增选项；已保存名单含 auto 时才列出该行并标“官方自动审查，不接管”，取消勾选即暂存移除', async () => {
+  const env = await mountAutoCard({ saved: ['auto'] });
+  const dicts = env.dictionaries[0].dicts.zh;
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => dicts[key] ?? key, scope: env.scope, rpcCall: env.rpcCall, ...card.options.inject() };
+  let tree = await expandCard(card.component, props);
+  const trigger = findByClass(tree, 'dsafm_picker');
+  trigger.props.onClick();
+  hookIndex = 0;
+  let open = render(card.component, props);
+  const options = findAllByClass(open, 'dsafm_option');
+  // 目录有 auto-approve 与 auto 两行，但 auto 只因已在名单里才列出：选项共 2 行，其中一行是 auto。
+  const autoOption = options.find((node) => JSON.stringify(node).includes('官方自动审查'));
+  assert.ok(autoOption, '已在名单里的 auto 可见并带标记');
+  assert.equal(JSON.stringify(autoOption).includes('不由本插件接管。'), true, '说明句');
+  assert.equal(flatText(findByClass(autoOption, 'dsafm_tag_auto')), '官方自动审查，不接管', '标签文字');
+  // 取消勾选 auto → 暂存空名单，不写库。
+  findByClass(autoOption, 'dsafm_check').props.onChange();
+  await tick();
+  assert.equal(env.writes.length, 0, '取消勾选只暂存');
+  hookIndex = 0;
+  open = render(card.component, props);
+  const after = findAllByClass(open, 'dsafm_option');
+  assert.equal(after.find((node) => JSON.stringify(node).includes('官方自动审查')), undefined, '暂存名单不含 auto 时不再列出 auto 行');
+  assert.equal(after.length, 1, '只剩目录里的 auto-approve 一行');
+  // 名单不含 auto 的新用户：目录里即使有 auto，也不作为可新增选项。
+  const env2 = await mountAutoCard({ saved: ['auto-approve'] });
+  const card2 = env2.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props2 = { t: (key) => dicts[key] ?? key, scope: env2.scope, rpcCall: env2.rpcCall, ...card2.options.inject() };
+  env2.ctx.rpcCall = async (endpoint) => {
+    if (endpoint === 'approveForMe/getState') return { ok: true, value: { ...stateWithAutoInList({ presets: ['auto-approve'] }), blockedBy: null } };
+    if (endpoint === 'approveForMe/presetCatalog') return { ok: true, value: { presets: stateWithAutoInList().triggerPresets.catalog.presets, configured: ['auto-approve'] } };
+    if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
+    return { ok: true, value: {} };
+  };
+  props2.rpcCall = env2.ctx.rpcCall;
+  let tree2 = await expandCard(card2.component, props2);
+  findByClass(tree2, 'dsafm_picker').props.onClick();
+  hookIndex = 0;
+  const open2 = render(card2.component, props2);
+  const options2 = findAllByClass(open2, 'dsafm_option');
+  assert.equal(options2.length, 1, '目录里的 auto 不作为可新增选项');
+  assert.equal(JSON.stringify(open2).includes('官方自动审查'), false, '没有 auto 标记');
+});
+
+test('composer：名单含 auto 且当前会话用官方 auto 时，在下拉框旁显示 §6.4 第 610 行原句与设置入口，下拉框禁用不可操作', async () => {
+  for (const lang of ['zh', 'en']) {
+    resetHooks();
+    const opened = [];
+    const env = mountComposer({ state: { ...getStateResult({ active: false, blockedBy: 'official-auto', preset: 'auto' }), triggerPresets: stateWithAutoInList().triggerPresets } });
+    const dropdown = env.registrations.find((entry) => entry.options.name === 'conversation.input.left');
+    const dicts = env.dictionaries[0].dicts;
+    const props = { t: (key) => dicts[lang][key] ?? key, ...dropdown.options.inject(), openSettings: () => opened.push(lang) };
+    render(dropdown.component, props);
+    await tick();
+    await tick();
+    hookIndex = 0;
+    const tree = render(dropdown.component, props);
+    const text = JSON.stringify(tree);
+    const expected = lang === 'zh' ? '当前使用官方自动审查（auto），本插件不生效。' : 'Official Auto (auto) is active. This plugin is inactive in this session.';
+    assert.ok(text.includes(expected), `${lang} 显示 §6.4 第 610 行原句`);
+    assert.equal(text.includes('插件配置无效'), false, `${lang} 不混入配置阻断句`);
+    const warnRow = findByClass(tree, 'dsafm_official_auto');
+    assert.ok(warnRow, `${lang} 提醒行在场`);
+    assert.equal(warnRow.props.role, 'status', `${lang} 提醒不依赖悬停`);
+    assert.equal(warnRow.props.children[0]?.type, primitivesStub.IconWarningOutlineRegular, `${lang} 带醒目图标`);
+    assert.equal(flatText(findAllByClass(warnRow, 'dsafm_riskpart')[0] ?? warnRow).includes(expected) || text.includes(expected), true);
+    // 下拉框在场但禁用，点击不打开菜单。座位是 Menu 的 anchor（替身不把 anchor 渲染进树）。
+    const menu = findNode(tree, primitivesStub.Menu);
+    const seat = menu?.props?.anchor;
+    assert.ok(seat, `${lang} 下拉框座位在场（不是隐藏）`);
+    assert.equal(seat.props.className, 'dsafm_seat');
+    assert.equal(seat.props.disabled, true, `${lang} 下拉框不可操作`);
+    assert.equal(seat.props['aria-expanded'], false, `${lang} 初始未展开`);
+    // 点击不改变 open：以“点击前后的 aria-expanded 一致”判定，不依赖替身里 open 的具体值
+    //（同文件其他用例留下的轮询定时器可能改写共享 hookStates）。
+    seat.props.onClick();
+    hookIndex = 0;
+    const afterClick = render(dropdown.component, props);
+    assert.equal(findNode(afterClick, primitivesStub.Menu)?.props?.anchor?.props?.['aria-expanded'], false, `${lang} 点击不打开菜单`);
+    // 设置入口按钮：有可用入口时提供。
+    const settings = findByClass(warnRow, 'dsafm_official_auto_settings');
+    assert.ok(settings, `${lang} 有可用入口时提供设置按钮`);
+    assert.equal(flatText(settings), dicts[lang]['composer.openSettings'], `${lang} 按钮文案`);
+    settings.props.onClick();
+    assert.deepEqual(opened, [lang], `${lang} 点击打开插件设置`);
+  }
+});
+
+test('composer：官方 auto 提醒只在名单同时含 auto 时显示——切到其他预设或名单不含 auto 即消失；没有 openSettings 时不显示按钮', async () => {
+  // ① 名单不含 auto：blockedBy=official-auto 也不显示提醒（只隐藏控件）。
+  resetHooks();
+  let env = mountComposer({ state: { ...getStateResult({ active: false, blockedBy: 'official-auto', preset: 'auto' }), triggerPresets: stateWithAutoInList({ presets: ['auto-approve'] }).triggerPresets } });
+  let rendered = await renderComposer(env);
+  assert.equal(JSON.stringify(rendered.tree).includes('当前使用官方自动审查'), false, '名单不含 auto 时不显示提醒');
+  assert.equal(rendered.menu, undefined, '仍隐藏控件');
+  // ② 名单含 auto 但当前会话用其他预设：正常显示控件，无提醒。
+  resetHooks();
+  env = mountComposer({ state: { ...getStateResult({ active: true, blockedBy: null, preset: 'auto-approve' }), triggerPresets: stateWithAutoInList().triggerPresets } });
+  rendered = await renderComposer(env);
+  assert.ok(rendered.seat, '其他预设照常显示控件');
+  assert.equal(JSON.stringify(rendered.tree).includes('当前使用官方自动审查'), false, '切到其他预设提醒消失');
+  assert.equal(rendered.seat.props.disabled, false, '下拉框可操作');
+  // ③ 旧服务端没有 triggerPresets 字段：不猜名单，不显示提醒。
+  resetHooks();
+  env = mountComposer({ state: { ...getStateResult({ active: false, blockedBy: 'official-auto', preset: 'auto' }), triggerPresets: undefined } });
+  rendered = await renderComposer(env);
+  assert.equal(JSON.stringify(rendered.tree).includes('当前使用官方自动审查'), false, '无 triggerPresets 时不猜名单');
+  // ④ 有提醒但没有 openSettings 入口：仍显示提醒句，不显示按钮。
+  resetHooks();
+  env = mountComposer({ state: { ...getStateResult({ active: false, blockedBy: 'official-auto', preset: 'auto' }), triggerPresets: stateWithAutoInList().triggerPresets } });
+  const dropdown = env.registrations.find((entry) => entry.options.name === 'conversation.input.left');
+  const dicts = env.dictionaries[0].dicts.zh;
+  const props = { t: (key) => dicts[key] ?? key, ...dropdown.options.inject() };
+  delete props.openSettings;
+  render(dropdown.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  const tree = render(dropdown.component, props);
+  assert.ok(JSON.stringify(tree).includes('当前使用官方自动审查'), '提醒句仍在');
+  assert.equal(findAllByClass(tree, 'dsafm_official_auto_settings').length, 0, '没有入口时不显示按钮');
 });

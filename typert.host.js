@@ -42,6 +42,27 @@ export const driveTypesHealthSchema = z.object({
   timeoutMs: z.number(),
 });
 
+/** 预设目录的一行（design §10.2“名单中的官方 `auto`”）：`isAuto` 标官方自动审查；沙箱与审批策略取宿主实际束，解析不到时省略。 */
+export const presetRowSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  description: z.string(),
+  isDefault: z.boolean(),
+  isAuto: z.boolean(),
+  sandbox: z.string().optional(),
+  approval: z.string().optional(),
+});
+
+/**
+ * `getState` 结果中的生效层接管名单与目录快照（design §10.2“名单中的官方 `auto`”）：设置页只按生效层
+ * `list` 判定名单是否含 `auto`，不看草稿；宿主预设目录不可读时 `readable=false`、`catalog=null`。
+ */
+export const triggerPresetsSchema = z.object({
+  list: z.array(z.string()),
+  readable: z.boolean(),
+  catalog: z.object({ names: z.array(z.string()), presets: z.array(presetRowSchema) }).nullable(),
+});
+
 /** `getState` 结果（design §10.3）：会话值、全局默认、生效层、诊断、接管判定与记录开关。 */
 export const getStateResultSchema = z.object({
   found: z.boolean(),
@@ -86,6 +107,8 @@ export const getStateResultSchema = z.object({
   }),
   /** 插件所在宿主平台（requirements 第 442 行）：设置页据此决定是否显示共享盘平台限制。 */
   platform: z.string(),
+  /** 生效层接管名单与宿主预设目录快照（design §10.2）：名单含 `auto` 时的黄色警示按此判定。 */
+  triggerPresets: triggerPresetsSchema.optional(),
   /** 配置读取降级原因；正常读取时不出现。 */
   configError: z.string().optional(),
   /** 盘符类型查询的健康快照（design §10.2）；服务没有记录器时也下发“没有失败记录”的快照。 */
@@ -254,9 +277,9 @@ export const pendingSessionsResultSchema = z.object({
   reason: z.string().optional(),
 });
 
-/** `presetCatalog` 结果（design §10.2）。 */
+/** `presetCatalog` 结果（design §10.2）：目录行带 `isAuto`，`auto` 不作为可新增选项但已在名单中时可见。 */
 export const presetCatalogResultSchema = z.object({
-  presets: z.array(z.object({ id: z.string(), label: z.string(), description: z.string(), isDefault: z.boolean() })),
+  presets: z.array(presetRowSchema),
   configured: z.array(z.string()),
 });
 
@@ -535,7 +558,7 @@ export const TYPERT = {
             signature: '@Remote("getState") getState(args: { sessionId: string }): Promise<GetStateResult>',
             summary: 'Read the effective reviewer model, its layer and model diagnostics for one session.',
             jsDoc:
-              '/**\n * Read one session reviewer model state.\n * @param args - session id.\n * @returns session value, the delegated root explicit choice (rootChoiceModel/rootChoiceEffort, only for a subagent session whose root has an explicit choice and that has no own choice), global default, the effective layer, modelIssues rows (scope/ruleProvider/ruleModel/configured/reason/effectiveLayer/effectiveModel), storeCorrupt for a corrupt local selection file, the global takeover state (`takeover`: active/blocked/reason from config health), the host platform (`platform`) used for the non-Windows network-share limit, and the trace view switches. `effective` is resolved by the same route function the approval path uses (five sources: session choice, delegated root explicit choice, execution-model rules, global default, execution model; including the in-process tool-support table): when the selected route is skipped, the row that explains the fallback carries the actual receiver and reason, so the page never names a route the approval will not call. `blockedBy="official-auto"` means the session (or its root) is on the host official auto preset and the control stays hidden. A degraded config read reports configError instead of throwing. `driveTypes` carries the drive-type query health snapshot (unavailable, failures, reason, timeoutMs) for the settings page notice under the network-share switch (design 10.2); it is present even when no query has run.\n */',
+              '/**\n * Read one session reviewer model state.\n * @param args - session id.\n * @returns session value, the delegated root explicit choice (rootChoiceModel/rootChoiceEffort, only for a subagent session whose root has an explicit choice and that has no own choice), global default, the effective layer, modelIssues rows (scope/ruleProvider/ruleModel/configured/reason/effectiveLayer/effectiveModel), storeCorrupt for a corrupt local selection file, the global takeover state (`takeover`: active/blocked/reason from config health), the host platform (`platform`) used for the non-Windows network-share limit, and the trace view switches. `triggerPresets` carries the effective-layer takeover list with the host preset catalog snapshot (design 10.2: the settings page warns in yellow only when the effective list contains the official `auto`; `readable=false` means the catalog could not be read and the client must not guess). `effective` is resolved by the same route function the approval path uses (five sources: session choice, delegated root explicit choice, execution-model rules, global default, execution model; including the in-process tool-support table): when the selected route is skipped, the row that explains the fallback carries the actual receiver and reason, so the page never names a route the approval will not call. `blockedBy="official-auto"` means the session (or its root) is on the host official auto preset and the control stays hidden. A degraded config read reports configError instead of throwing. `driveTypes` carries the drive-type query health snapshot (unavailable, failures, reason, timeoutMs) for the settings page notice under the network-share switch (design 10.2); it is present even when no query has run.\n */',
           },
           {
             kind: 'method',
@@ -596,7 +619,7 @@ export const TYPERT = {
             name: 'presetCatalog',
             signature: '@Remote("presetCatalog") presetCatalog(args: {}): PresetCatalog',
             summary: 'List host permission presets and the configured takeover preset ids.',
-            jsDoc: '/**\n * List host permission presets for the takeover preset multi-select.\n * @returns display rows and the configured ids (unknown configured ids are kept and shown, not fabricated).\n */',
+            jsDoc: '/**\n * List host permission presets for the takeover preset multi-select.\n * @returns display rows (each with `isAuto`; the official `auto` is never offered as a new choice but stays visible when already in the list) and the configured ids (unknown configured ids are kept and shown, not fabricated).\n */',
           },
           {
             kind: 'method',
@@ -616,7 +639,9 @@ export const TYPERT = {
           },
         ],
         types: [
-          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; platform: string; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; driveTypes?: DriveTypesHealth }' },
+          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; platform: string; triggerPresets?: TriggerPresets; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; driveTypes?: DriveTypesHealth }' },
+          { name: 'TriggerPresets', declaration: 'export interface TriggerPresets { list: string[]; readable: boolean; catalog: { names: string[]; presets: PresetRow[] } | null }' },
+          { name: 'PresetRow', declaration: 'export interface PresetRow { id: string; label: string; description: string; isDefault: boolean; isAuto: boolean; sandbox?: string; approval?: string }' },
           { name: 'DriveTypesHealth', declaration: 'export interface DriveTypesHealth { unavailable: boolean; failures: number; reason: "start-failed" | "timeout" | "bad-result" | null; timeoutMs: number }' },
           { name: 'ModelIssue', declaration: 'export interface ModelIssue { scope: string; ruleProvider: string | null; ruleModel: string; configured: string; reason: string; effectiveLayer: string; effectiveModel: string }' },
           { name: 'SetSessionModelResult', declaration: 'export interface SetSessionModelResult { ok: boolean; error?: string; backupFile?: string }' },
@@ -631,7 +656,7 @@ export const TYPERT = {
           { name: 'PendingCommandResult', declaration: 'export interface PendingCommandResult { status: "ok" | "not-found" | "failed"; approvalId: string; command: string | null; commandDigest: string | null; commandBytes: number | null; reason?: string }' },
           { name: 'AnswerPendingResult', declaration: 'export interface AnswerPendingResult { status: "answered" | "no-pending" | "not-answerable" | "failed"; late?: boolean; reason?: string }' },
           { name: 'PendingSessionsResult', declaration: 'export interface PendingSessionsResult { status: "ok" | "failed"; revision: number; entries: { sessionId: string; actionable: boolean; revision: number }[]; reason?: string }' },
-          { name: 'PresetCatalog', declaration: 'export interface PresetCatalog { presets: { id: string; label: string; description: string; isDefault: boolean }[]; configured: string[] }' },
+          { name: 'PresetCatalog', declaration: 'export interface PresetCatalog { presets: PresetRow[]; configured: string[] }' },
           { name: 'TraceRecordsResult', declaration: 'export interface TraceRecordsResult { status: "ok" | "partial" | "failed"; records: TraceRecordRow[]; hasUnpersisted: boolean; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean }' },
           { name: 'TraceRecordRow', declaration: 'export interface TraceRecordRow { approvalId: string; sessionId: string | null; toolName: string | null; origin: string | null; escalation: string | null; startedAt: number | null; endedAt: number | null; queueMs: number | null; assembleMs?: number | null; reviewMs: number | null; toolMs?: number | null; humanWaitMs: number | null; finalOutcome: string | null; decisionSource: string | null; modelOutcome: string | null; actualModel: string | null; effort: string | null; risk: string | null; riskSource: string | null; authorization: string | null; authorizationSource: string | null; failureCategory: string | null; decisionRuleKind: string | null; unpersisted: boolean; legacy?: boolean }' },
           { name: 'TraceRecordResult', declaration: 'export interface TraceRecordResult { status: "ok" | "partial" | "failed" | "not-found"; record: Record<string, unknown> | null; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean; missing?: ("review" | "settle")[] }' },

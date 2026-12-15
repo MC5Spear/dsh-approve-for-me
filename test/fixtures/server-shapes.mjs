@@ -154,6 +154,8 @@ export const getStateResult = (overrides = {}) => ({
   storeCorrupt: false,
   sessionModel: null,
   sessionEffort: "",
+  rootChoiceModel: null,
+  rootChoiceEffort: "",
   globalDefault: "zai/glm-5.3",
   globalEffort: "low",
   modelIssues: [],
@@ -165,6 +167,18 @@ export const getStateResult = (overrides = {}) => ({
   blockedBy: null,
   takeover: { active: true, blocked: false, reason: null },
   platform: "win32",
+  triggerPresets: {
+    list: ["auto-approve"],
+    readable: true,
+    catalog: {
+      names: ["auto-approve", "workspace-write"],
+      presets: [
+        { id: "auto-approve", label: "自动审批", description: "", isDefault: true, isAuto: false, sandbox: "workspace-write", approval: "ask" },
+        { id: "workspace-write", label: "workspace-write", description: "", isDefault: false, isAuto: false, sandbox: "workspace-write", approval: "ask" },
+      ],
+    },
+  },
+  install: { status: "complete", fileService: { status: "available" } },
   trace: { capture: "summary", ownView: true, turnSummary: true, legacyRow: false },
   ...overrides,
 });
@@ -202,7 +216,7 @@ export const migrationStateResult = (overrides = {}) => ({
   ...overrides,
 });
 
-/** `presetCatalog` 结果。 */
+/** `presetCatalog` 结果：目录行带 `isAuto`（design §10.2“名单中的官方 `auto`”）。 */
 export const presetCatalogResult = (overrides = {}) => ({
   presets: [
     {
@@ -210,8 +224,11 @@ export const presetCatalogResult = (overrides = {}) => ({
       label: "自动审批",
       description: "默认使用与 `workspace-write` 相同的沙箱和审批策略。符合接管条件的升权请求先由插件审查。",
       isDefault: false,
+      isAuto: false,
+      sandbox: "workspace-write",
+      approval: "ask",
     },
-    { id: "workspace-write", label: "workspace-write", description: "", isDefault: true },
+    { id: "workspace-write", label: "workspace-write", description: "", isDefault: true, isAuto: false, sandbox: "workspace-write", approval: "ask" },
   ],
   configured: ["auto-approve"],
   ...overrides,

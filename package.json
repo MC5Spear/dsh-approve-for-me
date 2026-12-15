@@ -1,6 +1,6 @@
 {
   "name": "dsh-approve-for-me",
-  "version": "0.3.0-alpha.15+dsh.0.3.0-rc",
+  "version": "0.3.0-alpha.16+dsh.0.3.0-rc",
   "description": "Independent LLM review for DSH sandbox-escalation approvals.",
   "license": "MIT",
   "author": "MC5Spear (https://github.com/MC5Spear)",

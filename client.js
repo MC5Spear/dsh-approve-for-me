@@ -245,8 +245,8 @@ window.__ModuleLoader__.load({
 			"help.ui.inject": "可以不通知允许结果，也可以关闭通知。审查记录另行设置。",
 			"help.ui.injectMaxBytes": "通知会标出省略的内容。命令等摘录仍可能缩短。此项不限制审批材料和审查记录。",
 			"composer.label": "审查模型",
-			"composer.migrationPending": "升级设置待确认，暂由 DSH 审批。",
 			"composer.openSettings": "打开插件设置",
+			"composer.officialAuto": "当前使用官方自动审查（auto），本插件不生效。",
 			"composer.followGlobal": "跟随全局（清除本会话选择）",
 			"composer.title": "为本会话单独选择审查模型。",
 			"composer.actualModel": "实际使用：{model}",
@@ -277,6 +277,10 @@ window.__ModuleLoader__.load({
 			"card.presets.unavailable": "读不到预设目录。可能原因：服务缺失、读取失败或没有可用预设信息；可确认权限预设服务可用后重试。",
 			"preset.builtin.auto-approve.label": "自动审批",
 			"preset.builtin.auto-approve.description": "默认使用与 `workspace-write` 相同的沙箱和审批策略。符合接管条件的升权请求先由插件审查。",
+			// 官方自动审查（auto）在多选里的标记（design §10.2）：不作为可新增选项，已在名单中时可见。
+			"preset.officialAuto.label": "官方自动审查（auto）",
+			"preset.officialAuto.description": "不由本插件接管。",
+			"preset.officialAuto.tag": "官方自动审查，不接管",
 			"card.valueUnset": "未设置",
 			"unit.bytes": "字节",
 			"card.bool.on": "开启",
@@ -865,6 +869,9 @@ window.__ModuleLoader__.load({
 			"hint.reviewer.allowShareReads": "开启后，审查器可以按需读取 DSH 有权访问的共享盘资料，并把判断所需的内容发给所选审查模型。此设置不会给执行助手增加权限。",
 			// 共享盘读取开关的展开说明（design §10.2）：不重复常驻短句，解释关闭开关对已有资料和执行助手权限的影响。
 			"help.reviewer.allowShareReads": "关闭后，审查器不再主动查询共享盘。已进入会话的资料仍可能用于审查，已发送的内容也不会收回。此开关不改变执行助手的权限或哪些操作需要审批。",
+			// 非 Windows 上开关不限制主动读取（requirements 第 441—442 行）：仍须说明已有会话资料、已发送内容与权限范围；
+			// 只删掉“关闭后不再主动查询共享盘”这一句，平台限制与仍为真的后果同处可见。
+			"help.reviewer.allowShareReads.platform": "此平台无法识别已挂载的网络目录。即使关闭共享盘读取，审查器也可能读取其中的文件并将有关内容发给所选模型。已进入会话的资料仍可能用于审查，已发送的内容也不会收回。此开关不改变执行助手的权限或哪些操作需要审批。",
 			"shareReads.platformLimit": "此平台无法识别已挂载的网络目录。即使关闭共享盘读取，审查器也可能读取其中的文件并将有关内容发给所选模型。",
 			// 盘符类型查询持续不可用时的就地提示（requirements §6.4 第 443—444 行、design §10.2）：用平常话说明原因、影响和处理办法，不显示错误码。
 			"shareReads.driveTypesUnavailable": "审查器连续 {count} 次未能确认磁盘类型：{reason}。",
@@ -909,8 +916,11 @@ window.__ModuleLoader__.load({
 			// 事实出现，共同风险句两分支同时适用时不重复。
 			// 风险两分支（requirements §6.4.2 第 588—589 行）：当前生效与「保存后」分别按适用事实出现；
 			// 状态短语与共同后果分行显示，不用旧线风险句代替原文。
-			"risk.takeover.migrationPending": "升级设置尚未接受，申请仍由 DSH 审批。",
 			"risk.takeover.configBlocked": "插件配置无效，当前不接管审批，申请由 DSH 审批。",
+			// 名单含官方 auto（requirements §6.4 第 609 行、§6.1 第 396 行）：该项无效，提供定位与移除办法。
+			"risk.autoInList": "接管名单里有官方自动审查（auto）。本插件不会接管该预设。请从名单中移除 auto 并保存。",
+			"risk.autoInList.remove": "移除该项",
+			"risk.autoInList.catalogUnknown": "读不到宿主的预设目录，无法核对名单里的 auto 是否仍为官方自动审查。",
 			"risk.takeover.expanded": "保存后，更多升权申请将交给插件审查。",
 			"risk.capture.current": "正在保存全文记录",
 			"risk.capture.full": "保存后将开始保存全文记录。",
@@ -933,57 +943,15 @@ window.__ModuleLoader__.load({
 			// 迁移／升级说明（requirements §6.4.3「会话选模、安装与迁移」表）：标题、提示、逐项清单四行、
 			// 保留／无等效两句、效果句、接受按钮与提交状态均逐字取需求原文；退役的最小事实标签
 			// （数据发送范围变化／需要接受／接受／接受中／接受失败）不再使用。
-			"migration.title": "升级后有哪些变化",
-			"migration.prompt": "请先看清哪些设置会改变，再决定是否使用新版自动审批。确认前，插件不会发送审查资料，申请由 DSH 审批。",
-			"migration.missingCount": "还有 {count} 项需要决定。",
-			"migration.noneRequired": "没有需要逐项决定的旧设置。",
-			"migration.sessionMaterialChange": "自动审查以 DSH 收到申请时的任务资料和已生效的授权为依据。后来发送的消息不会改变这次申请；DSH 处理消息后，其中的限制适用于之后提出的相关申请。",
-			"migration.localInvestigationChange": "审查仍可按需核对当前文件和进程状态。只有能确认某个进程属于本任务、且启动参数会影响判断时，才读取该进程的启动参数。",
-			"migration.notNow": "稍后决定",
-			"migration.notNowHint": "可以返回会话继续工作，由 DSH 审批。准备好后，在会话中打开插件设置。",
-			"migration.loading": "正在读取安装状态…",
-			"migration.invalidAcceptance": "此值无效，未采用。",
-			"migration.invalidAcceptanceHint": "未能确认原设置。请先核对配置。",
-			"migration.configHealthBlocked": "插件配置无效，当前不接管审批，申请由 DSH 审批。请恢复有效配置后重新核对。",
-			"migration.dataSendingVersion": "变更版本：{v}",
-			"migration.versionUnknown": "未记录",
-			"migration.acceptedVia": "接受来源：{v}",
-			"migration.acceptedVia.state-file": "插件设置页",
-			"migration.acceptedVia.config": "部署配置",
 			// 逐项清单（§6.4.3 第 524 行）：旧值／单位／来源作数据；敏感清单（redacted）只显示条数。
-			"migration.choiceField": "原设置：{field}",
-			"migration.choiceValue": "原值：{value}",
-			"migration.choiceSource": "原设置来源：{source}",
-			"migration.choiceEffect": "升级后：{effect}",
-			"migration.choiceKept": "此项保留原设置。",
-			"migration.choiceNoEquivalent": "此项没有等效设置。",
-			"migration.choiceSource.config": "部署配置",
 			// 升级后效果（§6.4.3「已证实的不同影响」与「确认不再适用的旧限制」两行）：按服务端效果码各取一句，
 			// 不以资料发送同意取代费用决定。操作参数、本地文件、发送确认与自定义遮蔽四项的效果句需求尚未定稿，
 			// 定稿前不设字典键、不渲染「升级后」行。
-			"migration.effect.review-material-unmasked": "审查所需原文将发给所选模型，不再由插件先遮蔽。",
-			"migration.effect.review-history-unmasked": "审查可读取与任务有关的较早会话资料。",
-			"migration.effect.history-switch-removed": "审查可读取与任务有关的较早会话资料。",
-			"migration.effect.tool-results-readable": "审查可使用工具结果正文。",
-			"migration.effect.extra-directories-removed": "读取范围由 DSH 授予的权限决定。",
-			"migration.effect.usage-limit-removed": "原先的 {field} 用量上限不再适用。",
-			"migration.effect.capture-limit-removed": "旧的会话资料上限不再生效。审查可能把原来因超过上限而未发送的相关内容发给模型。",
-			"migration.effect.data-limit-removed": "原调查上限不再生效。审查可在总时限和 DSH 权限内继续查找，送给模型的相关资料可能增多。",
-			"migration.effect.tool-round-limit-removed": "审查不再按旧设置限制调查轮数。在总时限内，调查轮数和模型用量可能增加。",
-			"migration.effect.tool-deadline-removed": "每项调查不再单独按旧设置计时；它可以使用本次审查剩余的时间。",
-			"migration.effect.authorization-cross-turn": "持续授权可以跨轮沿用；只限本次的授权，以及收到申请时已生效的限制或撤销，仍按原范围处理。",
-			"migration.effect.record-limit-removed": "旧的记录行数上限不再生效。如果没有设置新的保留上限，记录会继续增长。",
-			"migration.effect.tool-list-removed": "工具名单不再生效。符合接管条件的工具升权申请都将由插件审查，相关资料可能发给所选模型。",
-			"migration.effect.deny-patterns-removed": "文本拒绝规则不再生效。原先直接拒绝的操作可能进入模型审查并获准。",
-			"migration.accept": "接受以上变化",
-			"migration.accepting": "正在保存选择…",
-			"migration.acceptFailed": "未能保存选择。请重新读取升级状态。",
-			"migration.installIncomplete": "安装尚未完成。",
-			"migration.installFailed": "插件未能加载。",
-			"migration.installUnknown": "无法确认安装状态。",
-			"migration.fileServiceUnavailable": "DSH 暂时不能为审查读取本地文件。请联系管理员检查文件服务。",
-			"migration.unavailable": "未能读取升级设置。",
-			"migration.reason": "原因：{v}",
+			"install.incomplete": "安装尚未完成。",
+			"install.failed": "插件未能加载。",
+			"install.unknown": "无法确认安装状态。",
+			"install.fileServiceUnavailable": "DSH 暂时不能为审查读取本地文件。请联系管理员检查文件服务。",
+			"install.reason": "原因：{v}",
 			"card.clearStagedNote": "保存后取消此处的单独设置。",
 			"value.off": "关闭",
 			// 定稿：requirements.md §6.4.1 `reviewer.temperature`（第 455 行）与 §6.4.2 温度行（第 488 行）。
@@ -1112,8 +1080,8 @@ window.__ModuleLoader__.load({
 			"help.ui.inject": "You can omit approvals or turn off notices entirely. Review records are configured separately.",
 			"help.ui.injectMaxBytes": "Notices indicate omissions. Excerpts such as commands may still be shortened. This setting does not limit review material or review records.",
 			"composer.label": "Review model",
-			"composer.migrationPending": "DSH is handling approvals until you accept the upgrade changes.",
 			"composer.openSettings": "Open plugin settings",
+			"composer.officialAuto": "Official Auto (auto) is active. This plugin is inactive in this session.",
 			"composer.followGlobal": "Follow global (clear this session)",
 			"composer.title": "Choose a review model for this session.",
 			"composer.actualModel": "Model used: {model}",
@@ -1144,6 +1112,9 @@ window.__ModuleLoader__.load({
 			"card.presets.unavailable": "The preset catalog is unavailable. Possible causes: a missing service, a read failure, or no preset information; check the permission preset service and retry.",
 			"preset.builtin.auto-approve.label": "Auto approval",
 			"preset.builtin.auto-approve.description": "By default, this preset uses the same sandbox and approval policy as `workspace-write`. The plugin reviews escalation requests within its configured scope.",
+			"preset.officialAuto.label": "Official Auto (auto)",
+			"preset.officialAuto.description": "Not handled by this plugin.",
+			"preset.officialAuto.tag": "Official Auto, not handled",
 			"card.valueUnset": "Not set",
 			"unit.bytes": "bytes",
 			"card.bool.on": "On",
@@ -1729,6 +1700,7 @@ window.__ModuleLoader__.load({
 			"hint.reviewer.timeoutMs": "Preparing material, investigating, and reaching a model decision share this time limit. A value of 0 times out immediately.",
 			"hint.reviewer.allowShareReads": "When enabled, the reviewer can read relevant material from network shares that DSH can access and send what it needs for the decision to the selected review model. This setting does not grant the acting assistant additional permissions.",
 			"help.reviewer.allowShareReads": "When this is off, the reviewer does not look up network shares. Material already in the session may still be used for review. Turning this off cannot recall anything already sent. It does not change the assistant’s permissions or which actions need approval.",
+			"help.reviewer.allowShareReads.platform": "This platform cannot identify mounted network directories. Even with network share reads off, the reviewer may read files there and send relevant content to the selected model. Material already in the session may still be used for review. Turning this off cannot recall anything already sent. It does not change the assistant’s permissions or which actions need approval.",
 			"shareReads.platformLimit": "This platform cannot identify mounted network directories. Even with network share reads off, the reviewer may read files there and send relevant content to the selected model.",
 			"shareReads.driveTypesUnavailable": "The reviewer could not identify the drive type in the last {count} checks: {reason}.",
 			"shareReads.driveTypesReason.start-failed": "Windows PowerShell could not be started",
@@ -1768,7 +1740,6 @@ window.__ModuleLoader__.load({
 			"help.reviewer.interpreterHints": "The reminder covers assignments, path expansion, and what happens after an error. Turning it off does not change the special rules.",
 			// Evidence & authorization fields (design §3.2/§6.1/§7.2); wording mirrors the zh pair.
 			"auth.risk": "When enabled, the review model checks whether earlier permission still covers this action. A mistaken judgment could allow an action that should not run. Enable this only if the model can make the check reliably.",
-			// Review-data group (requirements 6.4.3 originals; the migration status row and the
 			// draft-category sentence are pending-acceptance copy per design 7.2).
 			"native.missing": "{component} is missing, so local files can't be read for review. Ask your DSH administrator to check the installation.",
 			"native.unsupportedVersion": "Local files can't be read for review. The installed component is version {installedVersion}; the supported version is {supportedVersions}. Check whether DSH needs an update or repair.",
@@ -1776,8 +1747,10 @@ window.__ModuleLoader__.load({
 			"native.unknown": "Local files can't be read for review right now. The cause is unclear; ask your DSH administrator to investigate.",
 			"native.impact": "Local file checks are unavailable. Review can continue if other evidence establishes the facts needed for this action. If necessary evidence is still missing, the action will not be approved automatically.",
 			// 四类风险双分支（design B 风险表）——英文档与中档案同键齐备。
-			"risk.takeover.migrationPending": "The upgrade settings have not been accepted, so DSH still handles approvals.",
 			"risk.takeover.configBlocked": "The plugin configuration is invalid. The plugin does not handle approvals; DSH does.",
+			"risk.autoInList": "The list includes the official Auto preset (auto). This plugin never handles that preset. Remove auto from the list and save.",
+			"risk.autoInList.remove": "Remove it",
+			"risk.autoInList.catalogUnknown": "The host preset catalog could not be read, so the auto entry in the list cannot be checked against the official Auto preset.",
 			"risk.takeover.expanded": "Saving will send more escalation requests to the plugin for review.",
 			"risk.capture.current": "Full-text recording is on",
 			"risk.capture.full": "Saving will turn on full-text recording.",
@@ -1790,56 +1763,12 @@ window.__ModuleLoader__.load({
 			"view.stillAnswerable": "You can still decide on this approval card.",
 			"datause.title": "What information is used for review",
 			"datause.body": "Automatic approval sends the commands, relevant conversations, and file contents needed for its decision to the selected review model service. This information may include private project information, passwords, or keys. Before enabling automatic approval, make sure the selected model service is suitable for handling this information.",
-			// Migration / upgrade copy (requirements §6.4.3, "Session model choice, installation and
-			// migration"): every line transcribes the English originals; the retired minimal fact labels
 			// are no longer used.
-			"migration.title": "What changes after the upgrade",
-			"migration.prompt": "Review the changes before enabling automatic approval in the new version. Until you accept, the plugin will not send review material. DSH will handle approvals.",
-			"migration.missingCount": "Changes still to review: {count}.",
-			"migration.noneRequired": "No previous settings need an individual decision.",
-			"migration.sessionMaterialChange": "Automatic review uses the task information and authorization in effect when DSH receives the request. Messages sent later do not change that request. Once DSH processes a message, any restrictions it contains apply to relevant requests made afterward.",
-			"migration.localInvestigationChange": "Review can still check current files and process status as needed. It reads a process’s startup arguments only if it can confirm that the process belongs to this task and the arguments can affect the decision.",
-			"migration.dataSendingVersion": "Change version: {v}",
-			"migration.versionUnknown": "Not recorded",
-			"migration.acceptedVia": "Accepted via: {v}",
-			"migration.acceptedVia.state-file": "Plugin settings",
-			"migration.acceptedVia.config": "Deployment configuration",
-			"migration.choiceField": "Previous setting: {field}",
-			"migration.choiceValue": "Previous value: {value}",
-			"migration.choiceSource": "Previous setting source: {source}",
-			"migration.choiceEffect": "After upgrade: {effect}",
-			"migration.choiceKept": "The previous setting is retained.",
-			"migration.choiceNoEquivalent": "There is no equivalent setting.",
-			"migration.choiceSource.config": "Deployment configuration",
-			"migration.effect.review-material-unmasked": "The original text needed for review will be sent to the selected model without masking by the plugin.",
-			"migration.effect.review-history-unmasked": "Review may read earlier session material relevant to the task.",
-			"migration.effect.history-switch-removed": "Review may read earlier session material relevant to the task.",
-			"migration.effect.tool-results-readable": "Review may use the text of tool results.",
-			"migration.effect.extra-directories-removed": "DSH permissions determine what can be read.",
-			"migration.effect.usage-limit-removed": "The previous {field} usage limit will no longer apply.",
-			"migration.effect.capture-limit-removed": "The old limit on session material no longer applies. The reviewer may send relevant material that the limit previously excluded.",
-			"migration.effect.data-limit-removed": "The old investigation cap no longer applies. The reviewer may keep investigating within the overall deadline and DSH permissions, and may send more relevant material.",
-			"migration.effect.tool-round-limit-removed": "The previous cap on investigation rounds no longer applies. Review may use more rounds and model calls within the overall deadline.",
-			"migration.effect.tool-deadline-removed": "Individual investigation steps no longer have the old separate time limit. A step may use the time remaining for the review.",
-			"migration.effect.authorization-cross-turn": "Ongoing authorization can carry across turns. One-time authorization and any restrictions or revocations already in effect when the request arrives still apply within their original scope.",
-			"migration.effect.record-limit-removed": "The old limit on record lines no longer applies. Unless you set a new retention limit, records will keep growing.",
-			"migration.effect.tool-list-removed": "The tool list no longer applies. The plugin will review all tool escalation requests that meet the other conditions and may send relevant material to the selected model.",
-			"migration.effect.deny-patterns-removed": "Text denial rules no longer apply. Actions previously denied outright may be reviewed by a model and allowed.",
-			"migration.accept": "Accept the changes above",
-			"migration.accepting": "Saving your choice…",
-			"migration.acceptFailed": "Could not save your choice. Reload the upgrade status.",
-			"migration.installIncomplete": "Installation is not complete.",
-			"migration.installFailed": "The plugin could not load.",
-			"migration.installUnknown": "Installation status could not be confirmed.",
-			"migration.fileServiceUnavailable": "DSH cannot currently read local files for review. Ask your administrator to check the file service.",
-			"migration.unavailable": "Could not read the upgrade settings.",
-			"migration.notNow": "Decide later",
-			"migration.notNowHint": "You can return to the session and continue with DSH approvals. Open the plugin settings from the session when you are ready.",
-			"migration.loading": "Checking installation status…",
-			"migration.invalidAcceptance": "This value is invalid and was not used.",
-			"migration.invalidAcceptanceHint": "The previous setting could not be confirmed. Check the configuration first.",
-			"migration.configHealthBlocked": "The plugin configuration is invalid. The plugin does not handle approvals; DSH does. Restore a valid configuration and check again.",
-			"migration.reason": "Reason: {v}",
+			"install.incomplete": "Installation is not complete.",
+			"install.failed": "The plugin could not load.",
+			"install.unknown": "Installation status could not be confirmed.",
+			"install.fileServiceUnavailable": "DSH cannot currently read local files for review. Ask your administrator to check the file service.",
+			"install.reason": "Reason: {v}",
 			"card.clearStagedNote": "Saving removes the custom value for this setting.",
 			"value.off": "Off",
 			// Requirements §6.4.1 `reviewer.temperature` (line 455) and §6.4.2 temperature row (line 488).
@@ -2078,24 +2007,6 @@ window.__ModuleLoader__.load({
 			".dsafm_readonly{margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}",
 			// 迁移决定块（requirements §6.4.3；design §10.2）：清单区自身滚动并限高，标题、状态行、
 			// 提示句、版本与来源行和按钮行始终可见；按钮行窄宽度换行，不进入清单滚动区。
-			".dsafm_migration_choices{display:flex;flex-direction:column;gap:8px;margin:4px 0 8px;max-height:40vh;overflow-y:auto;overscroll-behavior:contain;padding-right:4px}",
-			".dsafm_migration_choices:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",
-			".dsafm_migration_choice{display:flex;align-items:flex-start;gap:8px}",
-			".dsafm_migration_choice_body{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}",
-			".dsafm_migration_choice_field{display:block;font-weight:600;color:var(--dsw-alias-label-primary)}",
-			".dsafm_migration_choice_line{display:block;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
-			".dsafm_migration_choice_accepted{color:var(--dsw-alias-label-tertiary)}",
-			".dsafm_migration_choice + .dsafm_migration_choice{border-top:.5px solid var(--dsw-alias-border-l2);padding-top:8px}",
-			".dsafm_migration_meta{margin:4px 0}",
-			".dsafm_migration_meta p{margin:0}",
-			".dsafm_migration_count{margin:8px 0 4px}",
-			".dsafm_migration_actions{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0}",
-			".dsafm_migration_button{appearance:none;flex:1 1 auto;min-width:0;border:1px solid var(--dsw-alias-border-l4);border-radius:8px;padding:5px 14px;background:var(--dsw-alias-bg-layer-3);font-family:inherit;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary);cursor:pointer}",
-			".dsafm_migration_button:hover:not(:disabled){border-color:var(--dsw-alias-label-secondary)}",
-			".dsafm_migration_button:disabled{opacity:.4;cursor:default}",
-			".dsafm_migration_button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",
-			".dsafm_migration_accept{border-color:transparent;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-layer-3)}",
-			".dsafm_migration_next{margin:0 0 4px}",
 			// 送审清单三态行（design §7.2 送审内容分组）：只读状态文本，与只读横幅同视觉但不占其类名。
 			".dsafm_rp_state{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}",
 			// 字段：竖排，标签行 → 控件 → 常驻说明；相邻字段 0.5px 分隔线（见官方 fields.module.css）。
@@ -2309,6 +2220,8 @@ window.__ModuleLoader__.load({
 			"body[data-ds-dark-theme] .dsafm_seat_pending{color:var(--dsw-alias-state-warn-primary)}",
 			// 会话控件的分置提示挂在座位下方（design §7.2/§7.3）：纵向堆叠，不挤压输入行高度。
 			".dsafm_seatwrap{display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}",
+			".dsafm_official_auto{flex-wrap:wrap;row-gap:4px}",
+			".dsafm_official_auto_settings{color:var(--dsw-alias-state-warn-label);text-decoration:underline;text-underline-offset:2px}",
 			// 带提示时宿主在包裹层里再套一层锚点（min-width:auto），其内容宽度可超出包裹层；
 			// 允许包裹层的直接子元素收缩，座位才按包裹层宽度收窄（否则 375 下座位会越过宿主容器右缘）。
 			// 按位置命中宿主锚点根，不依赖宿主类名；包裹层之外的元素不受影响。
@@ -2331,6 +2244,10 @@ window.__ModuleLoader__.load({
 			".dsafm_option_title{display:flex;align-items:center;gap:6px}",
 			".dsafm_option_sub{font-size:11px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}",
 			".dsafm_tag{font-size:10px;line-height:14px;padding:0 6px;border-radius:7px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary)}",
+			// 官方 auto 标记用警示色（design §10.2）：与“默认”标签区分，不只靠颜色——文字本身写明“不接管”。
+			".dsafm_tag_auto{background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label)}",
+			// 接管组标题下的 auto 警示：复用字段风险行结构（图标 + 文本 + 动作），与组摘要同宽，收起/展开都显示。
+			".dsafm_auto_notice{margin:0 0 8px;flex-wrap:wrap;row-gap:4px}",
 			// 同 review_degraded：浅色主题 warn-primary 令牌白底对比不足，浅色用深棕、深色用宿主令牌。
 			".dsafm_warn{color:#92400e}",
 			"body[data-ds-dark-theme] .dsafm_warn{color:var(--dsw-alias-state-warn-primary)}",
@@ -3013,7 +2930,6 @@ window.__ModuleLoader__.load({
 			const [error, setError] = react.useState("");
 			// 接管条件（ISS-615）：升级尚未接受时插件不发送审查资料、不接管；委派子代理还要看委派链根会话
 			// 是否仍在接管名单。`rootTakeover` null＝尚未确认（仅委派子代理会话消费），未确认不显示控件。
-			const [migrationPending, setMigrationPending] = react.useState(false);
 			const [rootTakeover, setRootTakeover] = react.useState(null);
 			// 损坏文件「备份后重建」的一次性恢复提示（requirements §5.1）：内容＝备份文件名，随
 			// 本次保存结果设置；不持久化——错过（下次保存或卸载）后不再重现，属已接受的取舍。
@@ -3063,25 +2979,14 @@ window.__ModuleLoader__.load({
 			const sessionRefOf = react.useRef(sessionId);
 			sessionRefOf.current = sessionId;
 			/**
-			 * 接管条件刷新（ISS-615）：升级接受状态（`pending` 时插件不发送审查资料、不接管）与委派链根会话
-			 * 的接管判定（根预设不覆盖子代理）。随状态轮询与预设变化一起重拉；迟到应答按会话代次丢弃。
-			 * 只有服务端明确报告待接受才判为未接受；读不到按旧宿主／混合部署容错不拦。
+			 * 接管条件刷新（ISS-615）：委派链根会话的接管判定（根预设不覆盖子代理）。
+			 * 随状态轮询与预设变化一起重拉；迟到应答按会话代次丢弃。
 			 * @returns {void}
 			 */
 			const refreshTakeover = () => {
 				if (typeof props.rpcCall !== "function") return;
 				if (typeof sessionId !== "string" || sessionId.length === 0) return;
 				const requestSession = sessionId;
-				Promise.resolve()
-					.then(() => props.rpcCall("approveForMe/migrationState", {}))
-					.then((response) => {
-						if (requestSession !== sessionRefOf.current || aliveRef.current !== true) return;
-						const value = response?.ok === true ? response.value : null;
-						setMigrationPending(value?.pending === true || value?.hasPendingChange === true);
-					})
-					.catch(() => {
-						if (requestSession === sessionRefOf.current && aliveRef.current === true) setMigrationPending(false);
-					});
 				const origin = typeof props.sessionOriginOf === "function"
 					? props.sessionOriginOf(sessionId)
 					: { origin: null, parentId: "", rootId: sessionId };
@@ -3215,13 +3120,12 @@ window.__ModuleLoader__.load({
 			// 或服务端取不到委派事实）时，仍按客户端掌握的预设、委派根与子代理覆盖推导；任一环节判定
 			// 不接管就隐藏控件与提醒，不宣称自动审查。
 			const serverBlockedBy = typeof state.blockedBy === "string" && state.blockedBy.length > 0 ? state.blockedBy : null;
-			const blockedReasonKey = serverBlockedBy === "migration-pending"
-				? "composer.migrationPending"
-				: serverBlockedBy === "config-blocked"
-					? "risk.takeover.configBlocked"
-					: null;
+			const blockedReasonKey = serverBlockedBy === "config-blocked" ? "risk.takeover.configBlocked" : null;
+			// 名单含官方 `auto` 且本会话正在用它（requirements §6.2 第 406 行、§6.4 第 610 行）：只看已保存的生效层
+			// 名单（不看草稿）。此时不隐藏座位，而是在下拉框旁醒目提醒并禁用下拉框；切到其他预设即消失。
+			const officialAutoActive = serverBlockedBy === "official-auto" && triggerPresetsOf(state.triggerPresets)?.list.includes("auto") === true;
 			// 旧宿主（部署里 client 比 host 新）没有 `active` 字段：此时按「照常显示」处理，宁可多显示也不要让控件消失。
-			if (state.active !== undefined && state.active !== true && blockedReasonKey === null) {
+			if (state.active !== undefined && state.active !== true && blockedReasonKey === null && !officialAutoActive) {
 				noteComposerGate({ gate: "not-active", sessionId, active: state.active, blockedBy: state.blockedBy ?? null, preset: state.preset ?? null, layer: state.layer ?? null });
 				return null;
 			}
@@ -3246,7 +3150,7 @@ window.__ModuleLoader__.load({
 							: subagent && rootTakeover !== true
 								? "root-not-takeover"
 								: null;
-			if (takeoverBlock !== null) {
+			if (takeoverBlock !== null && !officialAutoActive) {
 				noteComposerGate({ gate: "not-takeover", sessionId, reason: takeoverBlock, preset: state.preset ?? null, found: state.found ?? null });
 				// 全局原因造成的暂不接管不能只留下空白：说明原因，并给出可键盘操作的设置入口。
 				if (blockedReasonKey !== null) {
@@ -3409,8 +3313,11 @@ window.__ModuleLoader__.load({
 				"aria-expanded": open,
 				"aria-label": `${visibleLabel}${fallback ? ` ${t("composer.fallbackBadge")}` : ""}${labelSeparator}${seatDescription}`,
 				title: seatDescription,
-				disabled: busy || modelItems.length === 0,
-				onClick: () => setOpen((value) => !value),
+				disabled: officialAutoActive || busy || modelItems.length === 0,
+				onClick: () => {
+					if (officialAutoActive) return;
+					setOpen((value) => !value);
+				},
 				children: [
 					jsxRuntime.jsx("span", { className: "dsafm_seat_model", children: labelModel }),
 					labelEffort === null ? null : jsxRuntime.jsx("span", { className: "dsafm_seat_effort", children: labelEffort }),
@@ -3471,7 +3378,27 @@ window.__ModuleLoader__.load({
 					}));
 				}
 			}
+			const officialAutoWarn = officialAutoActive
+				? jsxRuntime.jsxs("div", {
+					className: "dsafm_warnline dsafm_official_auto",
+					role: "status",
+					children: [
+						warningIcon(),
+						jsxRuntime.jsx("span", { children: t("composer.officialAuto") }),
+						typeof props.openSettings === "function"
+							? jsxRuntime.jsx("button", {
+								type: "button",
+								className: "dsafm_reset dsafm_official_auto_settings",
+								onClick: () => props.openSettings(),
+								children: t("composer.openSettings"),
+							})
+							: null,
+					],
+				})
+				: null;
 			const sessionWarns = [
+				// 官方 auto 提醒（requirements §6.2）在最先：说明本插件在本会话不生效，比其他提示优先。
+				...(officialAutoWarn ? [officialAutoWarn] : []),
 				// 载体损坏与恢复提示行（requirements §5.1）在最前，随后是模型提示行——损坏期间
 				// 座位仍显示旧事件折叠或全局层来源的模型，「文件损坏」与「暂时读不到」同屏时按此序叠放。
 				...(state?.storeCorrupt === true
@@ -3541,6 +3468,27 @@ window.__ModuleLoader__.load({
 		}
 
 
+	/**
+	 * 校验 `getState.triggerPresets` 的形状（design §10.2“名单中的官方 `auto`”）：只采用形状完备的快照，
+	 * 形状不对按没有下发处理（返回 null），不猜名单、不猜目录可读性。
+	 * @param {unknown} value - `getState` 结果里的 `triggerPresets`。
+	 * @returns {{list: string[], readable: boolean, catalog: {names: string[], presets: object[]} | null} | null}
+	 */
+	const triggerPresetsOf = (value) => {
+		if (value === null || typeof value !== "object" || !Array.isArray(value.list)) return null;
+		const catalog = value.catalog;
+		return {
+			list: value.list.filter((id) => typeof id === "string" && id.length > 0),
+			readable: value.readable === true,
+			catalog: catalog !== null && typeof catalog === "object" && Array.isArray(catalog.names) && Array.isArray(catalog.presets)
+				? {
+					names: catalog.names.filter((id) => typeof id === "string" && id.length > 0),
+					presets: catalog.presets.filter((row) => row !== null && typeof row === "object" && typeof row.id === "string"),
+				}
+				: null,
+		};
+	};
+
 		/**
 		 * 「接管预设」多选控件（requirements §6.1）。
 		 *
@@ -3598,19 +3546,30 @@ window.__ModuleLoader__.load({
 			// 保持原值——以随包中文默认值判定“未覆盖”，名称与说明互不牵连。
 			const builtinLabel = zh["preset.builtin.auto-approve.label"];
 			const builtinDescription = zh["preset.builtin.auto-approve.description"];
-			const rows = (catalog?.presets ?? []).map((row) => {
-				if (row.id !== "auto-approve") return row;
-				const labelIsBundled = row.label === row.id || row.label === builtinLabel;
-				const descriptionIsBundled = row.description === "" || row.description === builtinDescription;
-				if (labelIsBundled !== true && descriptionIsBundled !== true) return row;
-				return {
-					...row,
-					...(labelIsBundled ? { label: t("preset.builtin.auto-approve.label") } : {}),
-					...(descriptionIsBundled ? { description: t("preset.builtin.auto-approve.description") } : {}),
-				};
-			});
+			// 官方 `auto` 不作为可新增选项（design §10.2“名单中的官方 `auto`”）：只有已在暂存名单里时才出现在多选中，
+			// 让用户看见它从哪来并能取消勾选；标“官方自动审查，不接管”。
+			const autoRow = selected.includes("auto")
+				? { id: "auto", label: t("preset.officialAuto.label"), description: t("preset.officialAuto.description"), isDefault: false, isAuto: true }
+				: null;
+			const rows = [
+				...(catalog?.presets ?? [])
+					.filter((row) => row.id !== "auto")
+					.map((row) => {
+						if (row.id !== "auto-approve") return row;
+						const labelIsBundled = row.label === row.id || row.label === builtinLabel;
+						const descriptionIsBundled = row.description === "" || row.description === builtinDescription;
+						if (labelIsBundled !== true && descriptionIsBundled !== true) return row;
+						return {
+							...row,
+							...(labelIsBundled ? { label: t("preset.builtin.auto-approve.label") } : {}),
+							...(descriptionIsBundled ? { description: t("preset.builtin.auto-approve.description") } : {}),
+						};
+					}),
+				// 已保存名单含 `auto` 但宿主目录此刻没有它（官方自动审查未启用）：仍以原名列出，不凭空消失。
+				...(autoRow === null ? [] : [autoRow]),
+			];
 			const configured = catalog?.configured ?? [];
-			const missing = configured.filter((id) => !rows.some((row) => row.id === id));
+			const missing = configured.filter((id) => id !== "auto" && !rows.some((row) => row.id === id));
 			// 并列连接随界面语言（design §7.5）：拼接项是宿主预设名/原值 id、无同源本地化片段，
 			// 判定源取同组件渲染必经的 `card.presets.count` 字典值（中文顿号、英文半角逗号加空格）。
 			const summary =
@@ -3664,6 +3623,7 @@ window.__ModuleLoader__.load({
 														children: [
 															row.label,
 															row.isDefault ? jsxRuntime.jsx("span", { className: "dsafm_tag", children: t("card.presets.default") }) : null,
+															row.isAuto ? jsxRuntime.jsx("span", { className: "dsafm_tag dsafm_tag_auto", children: t("preset.officialAuto.tag") }) : null,
 														],
 													}),
 													jsxRuntime.jsxs("span", {
@@ -3797,91 +3757,6 @@ window.__ModuleLoader__.load({
 				],
 			});
 		}
-
-	/**
-	 * 升级后效果码→需求原句键（requirements §6.4.3）：已定稿的效果码各取自己的原句，不共用；
-	 * `preserved` 由「此项保留原设置。」承接，不产生「升级后」行。需求尚未定稿效果句的效果码
-	 * （操作参数、本地文件、发送确认与自定义遮蔽四项）返回 undefined——客户端省略「升级后」行，
-	 * 只列原设置、原值、来源与保留句，不自造同义句，也不借用资料发送那一句。
-	 * @param {string} effect - 服务端效果码。
-	 * @returns {string | undefined} 字典键；没有已定稿原句时为 undefined。
-	 */
-	const migrationEffectKeyOf = (effect) => {
-		switch (effect) {
-			case "review-material-unmasked":
-			case "review-history-unmasked":
-			case "history-switch-removed":
-			case "tool-results-readable":
-			case "extra-directories-removed":
-			case "usage-limit-removed":
-			case "capture-limit-removed":
-			case "data-limit-removed":
-			case "tool-round-limit-removed":
-			case "tool-deadline-removed":
-			case "authorization-cross-turn":
-			case "record-limit-removed":
-			case "tool-list-removed":
-			case "deny-patterns-removed":
-				return `migration.effect.${effect}`;
-			default:
-				return undefined;
-		}
-	};
-
-	/**
-	 * 检测到的显式旧选择逐项清单（requirements §5.3.1 第 302 行／§6.4.3 第 523–525 行；ISS-609）：
-	 * 页面按服务端 `choices` **全部**列出（含 `data-sending` 范围项、等效保留项与已确认项），
-	 * 接受后仍可从同一清单回看原值、来源与变化；“只有旧保护开关”时也逐项可见。顺序沿用
-	 * 服务端顺序（显式旧选择识别表顺序即设置页显示顺序）。
-	 * @param {object | null} state - 服务端迁移状态。
-	 * @returns {object[]} 逐项选择。
-	 */
-	const migrationChoicesOf = (state) => {
-		const choices = Array.isArray(state?.choices) ? state.choices : [];
-		return choices.filter((choice) => choice !== null && typeof choice === "object");
-	};
-
-	/**
-	 * 待逐项确认的旧选择：`scope=item`、不兼容且尚未确认的项才需要勾选；`data-sending` 范围的项
-	 * 由资料发送接受覆盖，等效项保留原设置——它们照常列出，但不成为接受按钮的前置条件。
-	 * @param {object | null} state - 服务端迁移状态。
-	 * @returns {object[]} 待确认项。
-	 */
-	const migrationUnconfirmedOf = (state) =>
-		migrationChoicesOf(state).filter((choice) => choice.scope === "item" && choice.incompatible === true && choice.confirmed !== true);
-
-	/**
-	 * 旧选择原值文本（requirements §6.4.3 第 524 行「原值：{value}」）：数值带单位、单位与数值一个空格
-	 * 分隔（§6.4.5 数据排版）；布尔按原值 true/false；字符串原样；敏感清单（`redacted`）服务端只给
-	 * 条数，这里只渲染条数＋单位，不补造清单正文。
-	 * @param {unknown} value - 原值。
-	 * @param {unknown} unit - 单位（空串表示无单位）。
-	 * @returns {string} 原值文本。
-	 */
-	const migrationUnitTextOf = (value, unit, zh) => {
-		if (typeof unit !== "string" || unit.length === 0) return "";
-		const pluralOf = (one, many) => (zh ? unit : value === 1 ? one : many);
-		if (unit === "条规则") return pluralOf("rule", "rules");
-		if (unit === "条") return pluralOf("entry", "entries");
-		if (unit === "项" || unit === "个") return pluralOf("item", "items");
-		if (unit === "轮") return pluralOf("round", "rounds");
-		if (unit === "次") return pluralOf("call", "calls");
-		if (unit === "个事件") return zh ? unit : "events";
-		if (unit === "毫秒") return zh ? unit : "ms";
-		if (unit === "字节") return zh ? unit : "bytes";
-		if (unit === "token") return zh ? unit : "tokens";
-		return unit;
-	};
-
-	const migrationValueTextOf = (value, unit, t) => {
-		const zh = typeof t !== "function" || t("migration.accept") === "接受以上变化";
-		const unitText = migrationUnitTextOf(value, unit, zh);
-		const suffix = unitText.length > 0 ? ` ${unitText}` : "";
-		if (typeof value === "number" && Number.isFinite(value)) return `${value}${suffix}`;
-		if (typeof value === "boolean") return String(value);
-		if (typeof value === "string") return value.length > 0 ? `${value}${suffix}` : value;
-		return value === null || value === undefined ? "" : JSON.stringify(value);
-	};
 
 	/**
 	 * 记录详情读取完整度下的最终结果句（requirements §6.4 总表第 405／406 行；ISS-562）：
@@ -6759,20 +6634,11 @@ window.__ModuleLoader__.load({
 			// 插件所在宿主平台（getState.platform）：非 Windows 才显示共享盘平台限制（requirements 第 442 行）；
 			// 旧服务端不下发或读取失败时保持 null，不凭猜测显示该限制。
 			const [hostPlatform, setHostPlatform] = react.useState(null);
-			// 迁移/数据发送接受状态（requirements §5.3.1／design §9.5）：只读最小状态；只呈现数据发送版本，
-			// 不呈现内部路径、证据明细、配置/状态读取值等其他敏感内容。
-			// 旧服务端无该 RPC 时读取失败按未投影处理（不渲染、不冒充待接受）。
-			const [migrationState, setMigrationState] = react.useState(null);
-			// 「暂不接受」只隐藏本次提示，不写状态文件、不改迁移待接受状态；重新打开设置页仍会显示。
-			const [migrationDismissed, setMigrationDismissed] = react.useState(false);
-			const [migrationPhase, setMigrationPhase] = react.useState("idle");
-			const [migrationError, setMigrationError] = react.useState("");
-			// 逐项确认（ISS-609；requirements §5.3.1 第 302 行）：用户在清单里勾选并确认的不兼容旧选择字段名；
-			// 只随勾选增删，提交时作为 `confirmations` 数组一并发出；全部确认前接受按钮禁用。
-			const [migrationConfirmed, setMigrationConfirmed] = react.useState(() => new Set());
-			// 单飞闸：双击/重复 onClick 在 React 重渲染前仍持有旧 phase，必须用 ref 防第二笔接受。
-			const migrationAcceptingRef = react.useRef(false);
-
+		// 生效层接管名单与宿主预设目录快照（getState.triggerPresets，design §10.2“名单中的官方 `auto`”）：
+		// 只按生效层判定名单是否含 `auto`，不看草稿；旧服务端无该字段或读取失败时保持 null，不猜名单。
+		const [triggerPresets, setTriggerPresets] = react.useState(null);
+		// 安装视图（getState.install，design §10.3、§4.7）：安装状态与本地文件服务三态；旧服务端无该字段时保持 null。
+		const [installState, setInstallState] = react.useState(null);
 			react.useEffect(() => scope.subscribe(() => setSnapshot(scope.getSnapshot())), [scope]);
 
 			react.useEffect(() => {
@@ -6822,6 +6688,8 @@ window.__ModuleLoader__.load({
 						if (response?.ok !== true) {
 							setConfigState(null);
 							setHostPlatform(null);
+							setTriggerPresets(null);
+							setInstallState(null);
 							return;
 						}
 						if (Array.isArray(response.value?.modelIssues)) setIssues(response.value.modelIssues);
@@ -6832,77 +6700,22 @@ window.__ModuleLoader__.load({
 							? { active: takeover.active, blocked: takeover.blocked, reason: typeof takeover.reason === "string" ? takeover.reason : null }
 							: null);
 						setHostPlatform(typeof response.value?.platform === "string" && response.value.platform.length > 0 ? response.value.platform : null);
+						setTriggerPresets(triggerPresetsOf(response.value?.triggerPresets));
+						const install = response.value?.install;
+						setInstallState(install !== null && typeof install === "object" && typeof install.status === "string" ? install : null);
 					})
 					.catch(() => {
 						if (alive === true) {
 							setConfigState(null);
 							setHostPlatform(null);
+							setTriggerPresets(null);
+							setInstallState(null);
 						}
 					});
 				return () => {
 					alive = false;
 				};
 			}, [snapshot?.revision]);
-
-			// 迁移状态（design §9.5）：保存后配置也可能改变接受来源，随修订重取；旧服务端报错时不渲染，
-			// 不能把「读不到」写成「不需要接受」。只取显示所需字段，路径、证据与读取值不进入投影。
-			react.useEffect(() => {
-				if (rpcCall === null) return undefined;
-				let alive = true;
-				Promise.resolve()
-					.then(() => rpcCall("approveForMe/migrationState", {}))
-					.then((response) => {
-						if (alive !== true || response?.ok !== true) return;
-						const state = response.value;
-						if (state?.ok === true && typeof state.hasPendingChange === "boolean") setMigrationState(state);
-						else if (state?.ok === false) setMigrationState(state);
-					})
-					.catch(() => {});
-				return () => {
-					alive = false;
-				};
-			}, [snapshot?.revision]);
-
-			/**
-			 * 接受升级后的资料和用量设置（幂等 RPC；ISS-609）：有待逐项确认的旧选择时，把用户勾选的
-			 * 不兼容字段名作为 `confirmations` 数组一并发出——服务端只接受已识别旧选择的字段名，全部
-			 * 确认前按钮禁用。成功后用返回的更新后状态替换本地状态并隐藏待接受块；服务端仍判
-			 * `confirmation-required`（清单项未全部确认）时用返回状态刷新清单、保持勾选，不显示成功；
-			 * 其余失败保留当前状态与清单、显示失败原句，按钮保持可重试。并发点击只允许一笔在途。
-			 */
-			const acceptDataSending = () => {
-				if (rpcCall === null || migrationAcceptingRef.current) return;
-				const confirmations = [...migrationConfirmed];
-				migrationAcceptingRef.current = true;
-				setMigrationPhase("accepting");
-				setMigrationError("");
-				Promise.resolve()
-					.then(() => rpcCall("approveForMe/acceptDataSending", { confirmations }))
-					.then((response) => {
-						const result = response?.ok === true ? response.value : null;
-						if (result?.ok === true && result.state !== undefined) {
-							setMigrationState(result.state);
-							setMigrationConfirmed(new Set());
-							setMigrationPhase("idle");
-							setMigrationError("");
-							return;
-						}
-						// 失败也采用服务端回读状态：confirmation-required 时清单按最新 unconfirmed 保留，
-						// 已勾选项不丢；其他失败同样保留状态供用户核对后重试。
-						if (result?.state !== undefined) setMigrationState(result.state);
-						setMigrationPhase("failed");
-						const reason = result?.error ?? response?.error?.message ?? response?.error ?? "";
-						setMigrationError(typeof reason === "string" ? reason : "");
-					})
-					.catch((error) => {
-						setMigrationPhase("failed");
-						setMigrationError(typeof error?.message === "string" ? error.message : "");
-					})
-					.finally(() => {
-						migrationAcceptingRef.current = false;
-					});
-			};
-
 
 		// 草稿代次戳在渲染期维护（见状态声明区的渲染期比对），无需 effect。
 
@@ -8788,10 +8601,7 @@ window.__ModuleLoader__.load({
 				const presetList = Array.isArray(presetsDraftRaw) ? presetsDraftRaw.filter((name) => typeof name === "string" && name.length > 0) : [];
 				const escDraft = validDraft ? draftEffective(["allowEscalationTo"]) : escEff;
 				const unknownDraft = validDraft ? draftEffective(["trigger", "unknown"]) : unknownEff;
-				const migrationPendingNow = migrationState?.pending === true;
-				const healthNow = configState?.blocked === true ? "blocked" : migrationState?.configHealth?.takeover;
-				if (modeEff === "rules" && migrationPendingNow) addRisk("mode", ["risk.takeover.migrationPending"], "scope");
-				else if (modeEff === "rules" && healthNow === "blocked") addRisk("mode", ["risk.takeover.configBlocked"], "scope");
+				if (modeEff === "rules" && configState?.blocked === true) addRisk("mode", ["risk.takeover.configBlocked"], "scope");
 				const expanded =
 					(modeEff !== "rules" && modeDraft === "rules") ||
 					presetList.some((name) => !presetsEff.includes(name)) ||
@@ -8960,9 +8770,9 @@ window.__ModuleLoader__.load({
 					const labelKey = FIELD_LABEL_KEY_OF.get(fieldId);
 					if (labelKey === undefined) continue;
 					// 非 Windows 上共享盘开关不限制主动读取（requirements 第 441—442 行）：组详情不写“关闭后不再查询”，
-					// 改为同处可见的平台限制原文，避免与平台事实矛盾；平台未知时保持旧服务端的原有说明。
+					// 保留平台限制与仍为真的资料用途/权限说明；平台未知时保持旧服务端的原有说明。
 					if (fieldId === "reviewer.allowShareReads" && hostPlatform !== null && hostPlatform !== "win32") {
-						entries.push([t(labelKey), t("shareReads.platformLimit")]);
+						entries.push([t(labelKey), t("help.reviewer.allowShareReads.platform")]);
 						continue;
 					}
 					const helpKey = fieldId === "reviewer.temperature" ? "todo.temperature.help" : `help.${fieldId}`;
@@ -8970,6 +8780,28 @@ window.__ModuleLoader__.load({
 				}
 				return entries;
 			};
+			// 名单中的官方 `auto`（requirements §6.1 第 396 行、§6.4 第 609 行；design §10.2）：只看生效层，不看草稿。
+			// 组收起或展开都在接管组标题下显示黄色警示；“移除该项”只暂存从草稿里去掉 `auto`，其他项不动，
+			// 保存并回读确认生效层不含 `auto` 后才撤下；尚未保存的移除不撤下当前提醒。
+			const autoInListNow = triggerPresets !== null && triggerPresets.list.includes("auto");
+			const removeAutoFromDraft = () => {
+				const current = validDraft ? draftEffective(["trigger", "presets"]) : getPath(value, ["trigger", "presets"]);
+				const list = Array.isArray(current) ? current.filter((name) => name !== "auto") : [];
+				stageValue(["trigger", "presets"], list);
+			};
+			const autoInListNotice = autoInListNow
+				? jsxRuntime.jsxs("div", {
+						key: "auto-in-list",
+						className: "dsafm_f_warn dsafm_riskline dsafm_auto_notice",
+						children: [
+							riskIcon(),
+							jsxRuntime.jsx("span", { className: "dsafm_riskpart", children: t("risk.autoInList") }),
+							triggerPresets.readable === false ? jsxRuntime.jsx("span", { className: "dsafm_riskpart", children: t("risk.autoInList.catalogUnknown") }) : null,
+							jsxRuntime.jsx("button", { type: "button", className: "dsafm_locate", onClick: locateOf("trigger.presets"), children: t("summary.takeover.scope") }),
+							jsxRuntime.jsx("button", { type: "button", className: "dsafm_locate", disabled: !writable, onClick: removeAutoFromDraft, children: t("risk.autoInList.remove") }),
+						],
+					})
+				: null;
 			// 组摘要（requirements §6.1“收起时仍能核对”）：只取已确认的生效值与运行状态，
 			// 不取草稿；展开后由字段本身承接，摘要不再显示。文案取 requirements §6.4.2 摘要行。
 			const groupSummaryOf = (group) => {
@@ -9074,267 +8906,38 @@ window.__ModuleLoader__.load({
 					],
 				});
 			});
-			// 迁移接受入口（requirements §5.3.1／design §9.5）：待接受时显示一次，接受后隐藏；
-			// 安装未完成/失败/未知时显示最小失败说明。版本行只显示数据发送基线，不显示路径、证据与读取值。
-			// 本地文件服务（ISS-612；requirements §6.4.3「启用详情」行）：安装完成不代表审查能读取本地文件——
-			// 服务端已确认 `install.fileService.status='unavailable'` 时显示实际影响原句，`install.status` 仍可为
-			// complete；available／unknown／缺席都不提示。只提示，不提供补装或恢复按钮（没有验证过的恢复办法）。
-			const migrationNotice = (() => {
-				if (migrationState === null) return null;
-				if (migrationDismissed) return null;
-				const state = migrationState;
-				// 计数句与「稍后决定」说明行的 id，供两个按钮的 aria-describedby 引用。
-				const MIGRATION_COUNT_ID = "approve-for-me-migration-count";
-				const MIGRATION_HINT_ID = "approve-for-me-migration-hint";
-				const installStatus = state.install?.status ?? "unknown";
-				const installIssue = installStatus !== "complete";
-				const installKey = installStatus === "incomplete" || installStatus === "pending"
-					? "migration.installIncomplete"
-					: installStatus === "failed"
-						? "migration.installFailed"
-						: installStatus === "unknown"
-							? "migration.installUnknown"
+			// 安装视图与本地文件服务（requirements §6.4 第 607–608 行、ISS-612；design §10.3、§4.7）：来源是
+			// `getState.install`，不再经退役的迁移状态。安装未完成／失败／未知时显示最小说明；服务端已确认
+			// `fileService.status='unavailable'` 时显示实际影响原句，`install.status` 仍可为 complete。
+			// 只提示，不提供补装或恢复按钮（没有验证过的恢复办法）。旧服务端无该字段时不显示。
+			const installNotice = (() => {
+				const view = installState;
+				if (view === null) return null;
+				const status = typeof view.status === "string" ? view.status : "unknown";
+				const issueKey = status === "incomplete" || status === "pending"
+					? "install.incomplete"
+					: status === "failed"
+						? "install.failed"
+						: status === "unknown"
+							? "install.unknown"
 							: null;
-				const rawReason = typeof state.install?.reason === "string" ? state.install.reason.slice(0, 200) : "";
-				const reasonText = rawReason.length > 0 ? fillLiteral(t("migration.reason"), "{v}", rawReason) : "";
-				const installText = installKey === null ? "" : `${t(installKey)}${reasonText.length > 0 ? ` · ${reasonText}` : ""}`;
-				const fileServiceText = state.install?.fileService?.status === "unavailable" ? t("migration.fileServiceUnavailable") : "";
-				const fileServiceLine = fileServiceText === ""
-					? null
-					: jsxRuntime.jsx("p", { className: "dsafm_f_hint dsafm_fileservice_hint", children: fileServiceText });
-				if (state.ok !== true) {
-					if (!installIssue && fileServiceText === "") return null;
-					return jsxRuntime.jsxs("div", {
-						// 稳定 key：迁移块与全局警告相邻且都无 key，警告增减时块内「接受／稍后决定」按钮的 DOM 不被顶替重建（焦点不掉）。
-						key: "migration",
-						className: "dsafm_native_notice dsafm_migration_notice",
-						role: "status",
-						children: [
-							jsxRuntime.jsxs("div", { className: "dsafm_warnline", children: [warningIcon(), jsxRuntime.jsx("span", { children: t("migration.unavailable") })] }),
-							installText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: installText }) : null,
-							fileServiceLine,
-						],
-					});
-				}
-				const pending = state.hasPendingChange === true || state.pending === true;
-				const accepted = state.dataSending?.accepted === true;
-				// 逐项清单（requirements §5.3.1、§6.4.3）：服务端检测到的显式旧选择全部列出——含
-				// data-sending 范围项、等效保留项与已确认项。只有 scope=item 的不兼容未确认项需要
-				// 逐项勾选；敏感清单（redacted）服务端只给条数，这里只显示条数＋单位。
-				const choices = migrationChoicesOf(state);
-				const unconfirmedChoices = migrationUnconfirmedOf(state);
-				// 服务端 `unconfirmed` 是逐项确认的真实待办；与从 choices 推导的集合合并，任一未在本地勾选
-				// 都不放行接受按钮（requirements §6.4.3「明确受影响的项目后才可接受」）。
-				const unconfirmedFromServer = Array.isArray(state.unconfirmed)
-					? state.unconfirmed.filter((field) => typeof field === "string" && field.length > 0)
-					: [];
-				const requiredFields = new Set([...unconfirmedChoices.map((choice) => choice.field), ...unconfirmedFromServer]);
-				// 剩余待决定数只数未勾选的 scope=item 项；其他禁用原因不改写这个数。
-				const missingCount = [...requiredFields].filter((field) => !migrationConfirmed.has(field)).length;
-				const toggleMigrationChoice = (field) => setMigrationConfirmed((previous) => {
-					const next = new Set(previous);
-					if (next.has(field)) next.delete(field);
-					else next.add(field);
-					return next;
-				});
-				// 非法接受列表（requirements §6.4.3）：整表不生效，不把其中字符串当已确认。
-				const invalidAcceptance = state.ignored?.configChoices === "invalid";
-				// 生效配置整体无效时，设置页必须说明当前实际拦截范围，不能只让用户从日志发现。
-				const configInvalid = state.configHealth?.status === "invalid";
-				const configHealthLine = configInvalid
-					? jsxRuntime.jsxs("div", {
-						className: "dsafm_f_warn dsafm_config_health",
-						children: [
-							jsxRuntime.jsx("p", { children: t("migration.configHealthBlocked") }),
-						],
-					})
-					: null;
-				if (!pending && !installIssue && !invalidAcceptance) {
-					// 安装完整、升级已定，只剩文件服务不可用或生效配置无效：单独一行提示实际影响，
-					// 不套升级标题、不带接受按钮，也不写成安装未完成。
-					if (fileServiceText === "" && configHealthLine === null) return null;
-					return jsxRuntime.jsxs("div", {
-						key: "migration",
-						className: "dsafm_native_notice dsafm_fileservice_notice",
-						role: "status",
-						children: [
-							configHealthLine,
-							fileServiceText === "" ? null : jsxRuntime.jsxs("div", { className: "dsafm_warnline", children: [warningIcon(), jsxRuntime.jsx("span", { children: fileServiceText })] }),
-						],
-					});
-				}
-				// 状态行：没有待逐项确认的旧设置时说明这一点；仍有未勾选项时，计数句紧贴接受按钮
-				// 上方显示，作为按钮禁用原因（requirements §6.4.3「决定区」）。
-				const nonePendingLine = pending && missingCount === 0
-					? jsxRuntime.jsx("p", { className: "dsafm_f_hint dsafm_migration_status", children: t("migration.noneRequired") })
-					: null;
-				const countLine = pending && missingCount > 0
-					? jsxRuntime.jsx("p", {
-						id: MIGRATION_COUNT_ID,
-						className: "dsafm_f_hint dsafm_migration_count",
-						children: fillLiteral(t("migration.missingCount"), "{count}", String(missingCount)),
-					})
-					: null;
-				// 升级提示（§6.4.3）：还有待接受变化且列出了旧选择时提示先核对再决定；
-				// 只列需求原句，不另写说明。接受后不再重复提示。
-				const promptLine = pending && choices.length > 0
-				? jsxRuntime.jsx("p", { className: "dsafm_f_hint dsafm_migration_prompt", children: t("migration.prompt") })
-				: null;
-				// 两项行为变化的升级说明只在确实交付该行为的版本出现（requirements §6.4.3 升级说明表）。
-				const behaviorChangeLine = pending
-					? jsxRuntime.jsxs("div", {
-						className: "dsafm_f_hint dsafm_migration_behavior",
-						children: [
-							jsxRuntime.jsx("p", { children: t("migration.sessionMaterialChange") }),
-							jsxRuntime.jsx("p", { children: t("migration.localInvestigationChange") }),
-						],
-					})
-					: null;
-				// 非法接受列表（requirements §6.4.3 第 527 行）：整表不生效，不把其中字符串当已确认。
-				const invalidAcceptanceLine = invalidAcceptance
-					? jsxRuntime.jsxs("div", {
-						className: "dsafm_f_warn dsafm_migration_invalid",
-						children: [
-							jsxRuntime.jsx("p", { children: t("migration.invalidAcceptance") }),
-							jsxRuntime.jsx("p", { children: t("migration.invalidAcceptanceHint") }),
-						],
-					})
-					: null;
-				// 逐项清单（§6.4.3）：原设置／原值／来源作数据；升级后效果按效果码取需求原句
-				// （需求未给出原句的效果码省略该行）；等效保留项写「此项保留原设置。」，不兼容项写
-				// 「此项没有等效设置。」，只说明而不要求确认的项只列升级后效果句。每条旧选择是一个
-				// 纵向块，清单过长时由清单区自身滚动。
-				const choiceItems = choices.map((choice) => {
-					const field = typeof choice.field === "string" ? choice.field : "";
-					const itemScoped = choice.scope === "item" && choice.incompatible === true;
-					const serverConfirmed = choice.confirmed === true;
-					// 只有 scope=item 的不兼容未确认项带复选框；已确认项不再提供可改的勾选。
-					const hasCheckbox = itemScoped && serverConfirmed !== true;
-					const valueText = migrationValueTextOf(choice.value, choice.unit, t);
-					const sourceText = choice.source === "config" ? t("migration.choiceSource.config") : typeof choice.source === "string" ? choice.source : "";
-					const effectKey = migrationEffectKeyOf(choice.effect);
-					const effectText = typeof effectKey === "string" ? fillLiteral(t(effectKey), "{field}", field) : "";
-					const retainedText = choice.incompatible === true
-						? t("migration.choiceNoEquivalent")
-						: effectText.length > 0
-							? ""
-							: t("migration.choiceKept");
-					// 已确认项标明实际接受入口（requirements §6.4.3「接受来源：{source}」）：
-					// 状态文件＝插件设置页，部署配置＝部署配置；等效项自动保留，没有接受来源行。
-					const acceptedVia = choice.acceptedVia === "state-file" || choice.acceptedVia === "config" ? choice.acceptedVia : null;
-					const acceptedViaText = acceptedVia === null
-						? ""
-						: fillLiteral(t("migration.acceptedVia"), "{v}", t(`migration.acceptedVia.${acceptedVia}`));
-					const rowChildren = [
-						hasCheckbox
-							? jsxRuntime.jsx("input", {
-								type: "checkbox",
-								className: "dsafm_check dsafm_migration_choice_check",
-								checked: migrationConfirmed.has(field),
-								disabled: !pending,
-								onChange: () => toggleMigrationChoice(field),
-							})
-							: null,
-						jsxRuntime.jsxs("span", {
-							className: "dsafm_migration_choice_body",
-							children: [
-								jsxRuntime.jsx("span", { className: "dsafm_migration_choice_field", children: fillLiteral(t("migration.choiceField"), "{field}", field) }),
-								valueText.length > 0 ? jsxRuntime.jsx("span", { className: "dsafm_migration_choice_line", children: fillLiteral(t("migration.choiceValue"), "{value}", valueText) }) : null,
-								sourceText.length > 0 ? jsxRuntime.jsx("span", { className: "dsafm_migration_choice_line", children: fillLiteral(t("migration.choiceSource"), "{source}", sourceText) }) : null,
-								effectText.length > 0 ? jsxRuntime.jsx("span", { className: "dsafm_migration_choice_line", children: fillLiteral(t("migration.choiceEffect"), "{effect}", effectText) }) : null,
-								acceptedViaText.length > 0 ? jsxRuntime.jsx("span", { className: "dsafm_migration_choice_line dsafm_migration_choice_accepted", children: acceptedViaText }) : null,
-								retainedText.length > 0 ? jsxRuntime.jsx("span", { className: "dsafm_migration_choice_line", children: retainedText }) : null,
-							],
-						}),
-					];
-					return hasCheckbox
-						? jsxRuntime.jsxs("label", { className: "dsafm_migration_choice", key: field, children: rowChildren })
-						: jsxRuntime.jsxs("div", { className: "dsafm_migration_choice", key: field, children: rowChildren });
-				});
-				const choiceList = pending && choiceItems.length > 0
-				? jsxRuntime.jsx("div", { className: "dsafm_migration_choices", tabIndex: 0, children: choiceItems })
-				: null;
-				const versionValue = accepted && typeof state.dataSending?.acceptedValue === "string" && state.dataSending.acceptedValue.length > 0
-					? state.dataSending.acceptedValue
-					: typeof state.dataSending?.baseline === "string" && state.dataSending.baseline.length > 0
-						? state.dataSending.baseline
-						: "";
-				const versionText = pending
-					? fillLiteral(
-						t("migration.dataSendingVersion"),
-						"{v}",
-						versionValue.length > 0 ? versionValue : t("migration.versionUnknown"),
-					)
-					: "";
-				// 实际采用的接受来源（design §9.5）：设置页接受与部署配置接受可区分，来源与值同时显示。
-				const acceptedViaText = pending && (state.dataSending?.acceptedVia === "state-file" || state.dataSending?.acceptedVia === "config")
-					? fillLiteral(t("migration.acceptedVia"), "{v}", t(`migration.acceptedVia.${state.dataSending.acceptedVia}`))
-					: "";
-				const failureText = migrationPhase === "failed"
-					? `${t("migration.acceptFailed")}${migrationError.length > 0 ? ` · ${fillLiteral(t("migration.reason"), "{v}", migrationError)}` : ""}`
-					: "";
-				// 版本与来源行：接受前显示数据发送基线，已接受的可核对实际采纳值与来源。
-				const versionSourceLine = pending && (versionText.length > 0 || acceptedViaText.length > 0)
-					? jsxRuntime.jsxs("div", {
-						className: "dsafm_migration_meta",
-						children: [
-							versionText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: versionText }) : null,
-							acceptedViaText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: acceptedViaText }) : null,
-						],
-					})
-					: null;
-				// 按钮行：两个普通 button、同一视觉层级；只读页、接受中与仍有未勾选项时禁用主按钮。
-				const actionRow = pending
-					? jsxRuntime.jsxs("div", {
-						className: "dsafm_migration_actions",
-						children: [
-							jsxRuntime.jsx("button", {
-								type: "button",
-								className: "dsafm_migration_button dsafm_migration_accept",
-								disabled: !writable || migrationPhase === "accepting" || missingCount > 0,
-								"aria-describedby": missingCount > 0 ? MIGRATION_COUNT_ID : undefined,
-								onClick: acceptDataSending,
-								children: migrationPhase === "accepting" ? t("migration.accepting") : t("migration.accept"),
-							}),
-							jsxRuntime.jsx("button", {
-								type: "button",
-								className: "dsafm_migration_button dsafm_migration_notnow",
-								"aria-describedby": MIGRATION_HINT_ID,
-								onClick: () => setMigrationDismissed(true),
-								children: t("migration.notNow"),
-							}),
-						],
-					})
-					: null;
-				const nextStepLine = pending
-					? jsxRuntime.jsx("p", { id: MIGRATION_HINT_ID, className: "dsafm_f_hint dsafm_migration_next", children: t("migration.notNowHint") })
-					: null;
-				// 没有待接受变化且没有安装/配置/非法列表错误时，整块不渲染；已接受清单不可回看。
-				if (!pending && !installIssue && fileServiceText === "" && !invalidAcceptance && configHealthLine === null) return null;
+				const rawReason = typeof view.reason === "string" ? view.reason.slice(0, 200) : "";
+				const reasonText = rawReason.length > 0 ? fillLiteral(t("install.reason"), "{v}", rawReason) : "";
+				const issueText = issueKey === null ? "" : `${t(issueKey)}${reasonText.length > 0 ? ` · ${reasonText}` : ""}`;
+				const fileServiceText = view.fileService?.status === "unavailable" ? t("install.fileServiceUnavailable") : "";
+				if (issueText.length === 0 && fileServiceText.length === 0) return null;
 				return jsxRuntime.jsxs("div", {
-					// 稳定 key：迁移块与全局警告相邻且都无 key，警告增减时块内「接受／稍后决定」按钮的 DOM 不被顶替重建（焦点不掉）。
-					key: "migration",
-					className: "dsafm_native_notice dsafm_migration_notice",
+					key: "install",
+					className: "dsafm_native_notice dsafm_install_notice",
 					role: "status",
 					children: [
-						jsxRuntime.jsxs("div", { className: "dsafm_warnline", children: [warningIcon(), jsxRuntime.jsx("span", { children: t("migration.title") })] }),
-						configHealthLine,
-						nonePendingLine,
-						promptLine,
-						behaviorChangeLine,
-						invalidAcceptanceLine,
-						choiceList,
-						versionSourceLine,
-						installText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: installText }) : null,
-						fileServiceLine,
-						countLine,
-						actionRow,
-						nextStepLine,
-						failureText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_warn", children: failureText }) : null,
+						issueText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: issueText }) : null,
+						fileServiceText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint dsafm_fileservice_hint", children: fileServiceText }) : null,
 					],
 				});
 			})();
 			const fieldNamesOf = (paths) => {
+
 				const sep = /[\u3400-\u9fff]/u.test(t("save.status.mismatch")) ? "、" : ", ";
 				// 专用户段不在 FIELDS（例如 reviewer.model 由模型行单独渲染），但 {field} 仍须显示
 				// 可见名称而不是内部路径。
@@ -9389,7 +8992,7 @@ window.__ModuleLoader__.load({
 				children: [
 					writable ? null : jsxRuntime.jsx("p", { className: "dsafm_readonly", role: "status", children: t("card.readonly") }),
 					...globalWarns,
-					migrationNotice,
+					installNotice,
 					...outsideNotices,
 					// 渐进式披露（requirements §6.1、design §9.1）：九组卡片按 6.4 顺序排列，初次只展开
 					// 基本设置。组头是原生 button，aria-expanded/aria-controls 关联具名面板；面板 hidden
@@ -9439,6 +9042,7 @@ window.__ModuleLoader__.load({
 								groupHelpRegion,
 								jsxRuntime.jsx("p", { className: "dsafm_group_hint", children: t(group.hintKey) }),
 								groupSummaryOf(group),
+								group.id === "scope" ? autoInListNotice : null,
 								// 资料用途是 INV-10 的常驻说明：放在隐私组标题下，组收起时也可见；
 								// 不逐次弹确认，也不把“已了解”当作可保存状态。
 								group.id === "privacy"
