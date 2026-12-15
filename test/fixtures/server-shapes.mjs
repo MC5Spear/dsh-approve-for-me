@@ -183,39 +183,6 @@ export const getStateResult = (overrides = {}) => ({
   ...overrides,
 });
 
-/** `migrationState` 结果。 */
-export const migrationStateResult = (overrides = {}) => ({
-  ok: true,
-  schemaVersion: 2,
-  acceptedSchemaVersion: 2,
-  hasPendingChange: false,
-  pending: false,
-  complete: true,
-  dataSending: {
-    accepted: true,
-    baseline: "c71519d:data-sending-v1",
-    acceptedVia: "state-file",
-    acceptedValue: "c71519d:data-sending-v1",
-    source: "settings",
-    acceptedAt: "2026-01-01T00:00:00.000Z",
-    pluginVersion: "0.2.2-alpha.3+dsh.0.2.1-rc",
-    requirementsBaseline: "c71519d",
-    configValue: "",
-    configState: "absent",
-    stateValue: "c71519d:data-sending-v1",
-    stateState: "current",
-  },
-  choices: [],
-  acceptedChoices: [],
-  unconfirmed: [],
-  requiresConfirmation: false,
-  ignored: {},
-  evidence: [],
-  legacyEvidencePresent: false,
-  install: { status: "complete" },
-  ...overrides,
-});
-
 /** `presetCatalog` 结果：目录行带 `isAuto`（design §10.2“名单中的官方 `auto`”）。 */
 export const presetCatalogResult = (overrides = {}) => ({
   presets: [

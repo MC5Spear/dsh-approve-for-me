@@ -929,8 +929,7 @@ window.__ModuleLoader__.load({
 			"risk.disk.none": "记录不会自动删除，磁盘占用会继续增长。",
 			"risk.disk.afterSave": "保存后，记录将不再自动删除，磁盘占用会继续增长。",
 			"risk.locate": "检查「{field}」",
-			// 送审内容分组（requirements §6.4.3「选择发给审查模型的内容」原文；三态迁移状态行与
-			// 草稿态单类句为待验收撰稿，语义按 design §7.2 送审内容分组）。
+			// 送审内容分组（requirements §6.4.3「选择发给审查模型的内容」原文；语义按 design §7.2 送审内容分组）。
 			"native.missing": "缺少 {component}，暂时不能读取本地文件来审查。请联系 DSH 管理员核对安装。",
 			"native.unsupportedVersion": "暂时不能读取本地文件来审查。当前组件版本为 {installedVersion}，需要 {supportedVersions}。请检查 DSH 是否需要更新或修复。",
 			"native.loadFailed": "本地文件取证组件未能加载。请查看加载错误，并请 DSH 管理员检查安装。",
@@ -940,13 +939,8 @@ window.__ModuleLoader__.load({
 			"view.stillAnswerable": "仍可在这张审批卡片上决定。",
 			"datause.title": "审查会使用哪些资料",
 			"datause.body": "自动审批会将判断所需的命令、相关对话和文件内容发送给所选的审查模型服务。这些资料可能包含项目中的私人信息、密码或密钥。启用前，请确认所选模型服务适合处理这些资料。",
-			// 迁移／升级说明（requirements §6.4.3「会话选模、安装与迁移」表）：标题、提示、逐项清单四行、
-			// 保留／无等效两句、效果句、接受按钮与提交状态均逐字取需求原文；退役的最小事实标签
-			// （数据发送范围变化／需要接受／接受／接受中／接受失败）不再使用。
-			// 逐项清单（§6.4.3 第 524 行）：旧值／单位／来源作数据；敏感清单（redacted）只显示条数。
-			// 升级后效果（§6.4.3「已证实的不同影响」与「确认不再适用的旧限制」两行）：按服务端效果码各取一句，
-			// 不以资料发送同意取代费用决定。操作参数、本地文件、发送确认与自定义遮蔽四项的效果句需求尚未定稿，
-			// 定稿前不设字典键、不渲染「升级后」行。
+			// 安装状态与本地文件服务不可用的说明（requirements §6.4 第 607–608 行、ISS-612）：来源是 getState.install；
+			// 0.3.0 线已退役迁移/数据发送接受机制（requirements §5.3.1），不再有逐项清单与效果句。
 			"install.incomplete": "安装尚未完成。",
 			"install.failed": "插件未能加载。",
 			"install.unknown": "无法确认安装状态。",
@@ -2005,9 +1999,7 @@ window.__ModuleLoader__.load({
 			".dsafm_datause{margin:4px 0 8px;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-bg-module-platform);font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_datause_title{font-weight:600;color:var(--dsw-alias-label-primary);margin-bottom:2px}",
 			".dsafm_readonly{margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}",
-			// 迁移决定块（requirements §6.4.3；design §10.2）：清单区自身滚动并限高，标题、状态行、
-			// 提示句、版本与来源行和按钮行始终可见；按钮行窄宽度换行，不进入清单滚动区。
-			// 送审清单三态行（design §7.2 送审内容分组）：只读状态文本，与只读横幅同视觉但不占其类名。
+			// 安装说明块（requirements §6.4 第 607–608 行；design §10.3）：只读说明行，不进入保存计划。
 			".dsafm_rp_state{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}",
 			// 字段：竖排，标签行 → 控件 → 常驻说明；相邻字段 0.5px 分隔线（见官方 fields.module.css）。
 			".dsafm_field{display:flex;flex-direction:column;gap:6px;padding:12px 0}",
@@ -2107,7 +2099,7 @@ window.__ModuleLoader__.load({
 			// 行尾「添加目录」追加空白子控件，纵向堆叠占较宽的 2fr）。
 			// 字段级常驻醒目行（design §7.2）：跨轮持续授权开启的常驻风险提示、历史工具字段
 			// 的旧补取零值覆盖提示——条件出现即常驻，不藏进组详情。风险行按 requirements §6.1
-			// 用黄色警示图标、随主题调整的淡色背景和侧边强调线；`dsafm_f_warn` 仍供迁移/配置故障使用。
+			// 用黄色警示图标、随主题调整的淡色背景和侧边强调线；`dsafm_f_warn` 供安装说明与名单含 auto 的警示使用。
 			".dsafm_f_warn{margin:0;font-size:12px;line-height:1.6;font-weight:600;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}",
 			".dsafm_f_warn.dsafm_riskline{display:flex;align-items:flex-start;gap:6px;margin:4px 0 0;padding:6px 10px;border-left:3px solid var(--dsw-alias-state-warn-secondary);border-radius:6px;background:var(--dsw-alias-state-warn-tertiary);font-weight:400;line-height:1.6;color:#92400e}",
 			".dsafm_riskline svg{flex:none;margin-top:2px;color:#92400e}",
@@ -2970,6 +2962,8 @@ window.__ModuleLoader__.load({
 							value.effectiveEffort,
 							value.storeCorrupt === true,
 							value.blockedBy ?? null,
+							// 名单是否含官方 `auto`（requirements §6.2）：移除后 blockedBy/preset/active 都不变，只有名单变。
+							JSON.stringify(triggerPresetsOf(value.triggerPresets)?.list ?? null),
 							JSON.stringify(Array.isArray(value.modelIssues) ? value.modelIssues : []),
 						].join("|");
 			const lastSignatureRef = react.useRef(null);
@@ -3115,7 +3109,7 @@ window.__ModuleLoader__.load({
 				return null;
 			}
 			// 显隐先看服务端 `blockedBy`，再看会话自身的接管资格（design §10.3）：服务端给出非空原因时
-			// 以它为准——迁移待接受与配置阻断两种全局原因在原座位说明原因并给出设置入口，会话可接管性
+			// 以它为准——配置阻断一种全局原因在原座位说明原因并给出设置入口，会话可接管性
 			// 原因只隐藏控件，不把全局提示套到与它无关的会话。`blockedBy` 为 null 或字段缺席（旧宿主，
 			// 或服务端取不到委派事实）时，仍按客户端掌握的预设、委派根与子代理覆盖推导；任一环节判定
 			// 不接管就隐藏控件与提醒，不宣称自动审查。
@@ -3207,9 +3201,12 @@ window.__ModuleLoader__.load({
 			// 座位说明按接管条件选句（requirements §6.4.3「实际独立调用」行）：尚未开始→「会话开始后将使用此设置。」；
 			// 已有当前请求（会话已建立且具备接管条件）且有生效模型→「插件将独立调用 {model} 审查下一次申请。」，
 			// 没有可命名的模型时退回选择器标题；失败句另行成句，错误原文作为数据附后。
-			const seatDescription = pendingSession
-				? t("composer.pendingSession")
-				: error === ""
+			// 官方 auto 生效时座位禁用，说明与 aria 名称都用“本插件不生效”句（design §10.3“不冒充已接管”）。
+			const seatDescription = officialAutoActive
+				? t("composer.officialAuto")
+				: pendingSession
+					? t("composer.pendingSession")
+						: error === ""
 					? model.length > 0
 						? fillLiteral(t("composer.takeoverNext"), "{model}", model)
 						: t("composer.title")

@@ -15797,7 +15797,8 @@ function stateWithAutoInList({ readable = true, presets = ['auto-approve', 'auto
   return {
     active: false,
     blockedBy: 'official-auto',
-    takeover: { active: false, blocked: true, reason: 'official-auto' },
+    // 全局接管状态按 configHealth 折算（配置有效即 active）；official-auto 是会话级 blockedBy，不进 takeover.reason。
+    takeover: { active: true, blocked: false, reason: null },
     platform: 'win32',
     modelIssues: [],
     triggerPresets: {
@@ -15933,7 +15934,7 @@ test('“移除该项”只暂存从草稿里去掉 auto、其他项不动、不
   const written = env.writes.filter((op) => op.path.join('.') === 'trigger.presets');
   assert.equal(written.length, 1, '保存写一次 trigger.presets');
   assert.deepEqual([...written[0].value].sort(), ['auto-approve', 'workspace-write'], '写入名单只去掉 auto，其他项原样');
-  // 生效层已按写入落地（服务端读的就是宿主生效配置）。
+  // 生效层已按写入更新（服务端读的就是宿主生效配置）。
   listNow = ['auto-approve', 'workspace-write'];
   hookIndex = 0;
   tree = render(card.component, props);
@@ -16033,7 +16034,9 @@ test('composer：名单含 auto 且当前会话用官方 auto 时，在下拉框
     assert.ok(warnRow, `${lang} 提醒行在场`);
     assert.equal(warnRow.props.role, 'status', `${lang} 提醒不依赖悬停`);
     assert.equal(warnRow.props.children[0]?.type, primitivesStub.IconWarningOutlineRegular, `${lang} 带醒目图标`);
-    assert.equal(flatText(findAllByClass(warnRow, 'dsafm_riskpart')[0] ?? warnRow).includes(expected) || text.includes(expected), true);
+    // 提醒句是提醒行里的 span 文本（不是整树子串匹配）。
+    const warnSpans = findAllByClass(warnRow, 'dsafm_riskpart').length > 0 ? findAllByClass(warnRow, 'dsafm_riskpart') : warnRow.props.children.filter((node) => node?.type === 'span');
+    assert.equal(flatText(warnSpans[0]), expected, `${lang} 提醒行 span 文本逐字等于原句`);
     // 下拉框在场但禁用，点击不打开菜单。座位是 Menu 的 anchor（替身不把 anchor 渲染进树）。
     const menu = findNode(tree, primitivesStub.Menu);
     const seat = menu?.props?.anchor;
@@ -16041,6 +16044,10 @@ test('composer：名单含 auto 且当前会话用官方 auto 时，在下拉框
     assert.equal(seat.props.className, 'dsafm_seat');
     assert.equal(seat.props.disabled, true, `${lang} 下拉框不可操作`);
     assert.equal(seat.props['aria-expanded'], false, `${lang} 初始未展开`);
+    // 禁用座位的悬停提示与读屏名称也用“本插件不生效”句，不冒充“将独立调用 {model} 审查”（design §10.3）。
+    assert.equal(seat.props.title, expected, `${lang} 座位 title 用不生效句`);
+    assert.ok(String(seat.props['aria-label']).includes(expected), `${lang} 座位 aria-label 用不生效句`);
+    assert.equal(String(seat.props['aria-label']).includes(dicts[lang]['composer.takeoverNext']?.replace('{model}', '').slice(0, 6) ?? '§§'), false, `${lang} aria-label 不含接管句`);
     // 点击不改变 open：以“点击前后的 aria-expanded 一致”判定，不依赖替身里 open 的具体值
     //（同文件其他用例留下的轮询定时器可能改写共享 hookStates）。
     seat.props.onClick();
@@ -16089,4 +16096,109 @@ test('composer：官方 auto 提醒只在名单同时含 auto 时显示——切
   const tree = render(dropdown.component, props);
   assert.ok(JSON.stringify(tree).includes('当前使用官方自动审查'), '提醒句仍在');
   assert.equal(findAllByClass(tree, 'dsafm_official_auto_settings').length, 0, '没有入口时不显示按钮');
+});
+
+test('composer：名单是否含 auto 进刷新签名——blockedBy/preset/active 都不变、只有名单变时提醒随之消失（子代理根为官方 auto 的场景）', async () => {
+  resetHooks();
+  const client = loadClient();
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+  const timers = [];
+  globalThis.setInterval = (fn, ms) => {
+    const entry = { fn, ms, cleared: false };
+    timers.push(entry);
+    return entry;
+  };
+  globalThis.clearInterval = (entry) => {
+    if (entry !== undefined) entry.cleared = true;
+  };
+  try {
+    let list = ['auto-approve', 'auto'];
+    // 委派子代理：自身预设在名单内、根为官方 auto → 服务端折算 official-auto；用户随后移除 auto。
+    const env = makeCtx({
+      currentSession: 'sub',
+      call: async (endpoint) => {
+        if (endpoint === 'approveForMe/getState') {
+          return {
+            ok: true,
+            value: {
+              ...getStateResult({ active: false, blockedBy: 'official-auto', preset: 'auto-approve' }),
+              triggerPresets: { list, readable: true, catalog: null },
+            },
+          };
+        }
+        if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [{ id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
+        return { ok: true, value: {} };
+      },
+    });
+    client.apply(env.ctx);
+    const dicts = env.dictionaries[0].dicts;
+    const dropdown = env.registrations.find((entry) => entry.options.name === 'conversation.input.left');
+    const props = { t: (key) => dicts.zh[key] ?? key, ...dropdown.options.inject() };
+    render(dropdown.component, props);
+    await tick();
+    await tick();
+    hookIndex = 0;
+    assert.ok(JSON.stringify(render(dropdown.component, props)).includes('当前使用官方自动审查'), '名单含 auto 时显示提醒');
+
+    // 仅名单变化：轮询不得被签名去重吞掉，提醒应消失（requirements §6.2 第 406 行“没有这项配置冲突时不显示”）。
+    list = ['auto-approve'];
+    const poll = timers.find((entry) => entry.ms === 10000);
+    assert.ok(poll, '应存在 10 s 回退轮询');
+    hookIndex = 0;
+    poll.fn();
+    await tick();
+    await tick();
+    hookIndex = 0;
+    const rerendered = render(dropdown.component, props);
+    assert.equal(JSON.stringify(rerendered).includes('当前使用官方自动审查'), false, '名单移除 auto 后提醒消失，不保留旧提醒');
+    assert.equal(findNode(rerendered, primitivesStub.Menu), undefined, 'blockedBy=official-auto 且名单不含 auto：回到只隐藏控件');
+  } finally {
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearInterval = realClearInterval;
+  }
+});
+
+test('设置页：保存被宿主拒绝（不推新快照）时 auto 警示保留，不因草稿已去掉 auto 而提前撤下', async () => {
+  resetHooks();
+  const client = loadClient();
+  const saved = ['auto-approve', 'auto'];
+  const env = makeCtx({
+    mutateRejects: true,
+    snapshot: {
+      status: 'ready',
+      value: { mode: 'rules', trigger: { presets: saved } },
+      base: {},
+      user: { trigger: { presets: saved } },
+      revision: 1,
+      writable: true,
+    },
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { ...stateWithAutoInList({ presets: saved }), blockedBy: 'official-auto' } };
+      if (endpoint === 'approveForMe/presetCatalog') return { ok: true, value: { presets: stateWithAutoInList().triggerPresets.catalog.presets, configured: saved } };
+      if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const dicts = env.dictionaries[0].dicts.zh;
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => dicts[key] ?? key, scope: env.scope, rpcCall: env.rpcCall, ...card.options.inject() };
+  let tree = await expandCard(card.component, props);
+  findAllByClass(findByClass(tree, 'dsafm_auto_notice'), 'dsafm_locate')[1].props.onClick();
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  findByClass(tree, 'dsafm_save').props.onClick();
+  await tick();
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  // 宿主拒绝：快照 revision 不变，getState 不重取，生效层仍含 auto → 警示保留；草稿里的移除仍在。
+  assert.ok(findByClass(tree, 'dsafm_auto_notice'), '保存被拒时警示保留');
+  assert.equal(findByClass(tree, 'dsafm_auto_notice').props.className.includes('dsafm_riskline'), true);
+  assert.equal(JSON.stringify(findByClass(tree, 'dsafm_picker').props.children).includes('官方自动审查'), false, '草稿里的移除不丢');
 });

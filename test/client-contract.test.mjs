@@ -171,7 +171,7 @@ test('设置页读取的 getState 字段存在于 typert schema：接管状态�
   for (const field of ['takeover', 'platform', 'triggerPresets', 'install', 'driveTypes', 'modelIssues', 'configError']) {
     assert.ok(GETSTATE_KEYS.includes(field), `客户端消费 getState.${field}，但 GetStateResult schema 未声明`);
   }
-  for (const read of ['response.value?.takeover', 'response.value?.platform', 'response.value?.triggerPresets', 'response.value?.modelIssues', 'response.value?.driveTypes']) {
+  for (const read of ['response.value?.takeover', 'response.value?.platform', 'response.value?.triggerPresets', 'response.value?.modelIssues', 'response.value?.driveTypes', 'response.value?.install']) {
     assert.ok(CLIENT.includes(read), `设置页必须消费 getState 字段：${read}`);
   }
   // 生效层名单形状：list/readable/catalog；目录行带 isAuto/sandbox/approval（design §10.2“名单中的官方 auto”）。
