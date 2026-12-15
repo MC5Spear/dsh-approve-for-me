@@ -2920,8 +2920,8 @@ window.__ModuleLoader__.load({
 			const [open, setOpen] = react.useState(false);
 			const [busy, setBusy] = react.useState(false);
 			const [error, setError] = react.useState("");
-			// 接管条件（ISS-615）：升级尚未接受时插件不发送审查资料、不接管；委派子代理还要看委派链根会话
-			// 是否仍在接管名单。`rootTakeover` null＝尚未确认（仅委派子代理会话消费），未确认不显示控件。
+			// 接管条件（ISS-615）：委派子代理还要看委派链根会话是否仍在接管名单。`rootTakeover` null＝尚未确认
+			// （仅委派子代理会话消费），未确认不显示控件。
 			const [rootTakeover, setRootTakeover] = react.useState(null);
 			// 损坏文件「备份后重建」的一次性恢复提示（requirements §5.1）：内容＝备份文件名，随
 			// 本次保存结果设置；不持久化——错过（下次保存或卸载）后不再重现，属已接受的取舍。

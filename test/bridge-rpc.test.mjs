@@ -490,6 +490,40 @@ test('官方 auto 排除：会话当前预设为 auto 时 blockedBy=official-aut
   assert.equal(fallback.blockedBy, null);
 });
 
+test('官方 auto 先于预设名单与子代理覆盖判定（design §10.3 顺序）：委派根为 auto 时子代理自身预设不在名单也报 official-auto；链不可读时仍只按本会话原因折算', async () => {
+  // 主会话 root 与委派子代理 sub（parentSession=root、delegationDepth=1）；会话对象自带 header。
+  const rootHeader = { id: 'root' };
+  const subHeader = { id: 'sub', parentSession: 'root', delegationDepth: 1 };
+  const current = { root: 'auto', sub: 'workspace-write' };
+  const ctxOf = (headers) => makeCtx({
+    sessions: {
+      get: (id) => (headers[id] === undefined ? undefined : { id: headers[id].id, header: headers[id] }),
+      list: () => Object.values(headers).map((header) => ({ id: header.id, header })),
+    },
+    permissionPresets: { current: (s) => current[s?.id], defaultPreset: 'auto-approve', presets: {}, names: ['auto-approve', 'workspace-write', 'auto'] },
+  });
+  const stateOf = async (headers, overrides) =>
+    getStateResultSchema.parse(await makeService({ core: { state: 'accepting', runtime: null }, ctx: ctxOf(headers), config: configGate(overrides) }).getState('sub'));
+  const withAuto = { trigger: { presets: ['auto-approve', 'auto'] } };
+  // 差异场景：子代理自身预设 workspace-write 不在名单、委派根正在用官方 auto。按 design §10.3，official-auto
+  // 先于 preset-not-listed，客户端据此显示“本插件不生效”提醒，而不是只隐藏控件。
+  const state = await stateOf({ root: rootHeader, sub: subHeader }, withAuto);
+  assert.equal(state.preset, 'workspace-write', '预设照常上报子代理自身的预设');
+  assert.equal(state.blockedBy, 'official-auto', '委派根为官方 auto 时先于 preset-not-listed 命中');
+  assert.equal(state.active, false);
+  // 对照：根切出官方 auto 后才轮到本会话的预设名单判定。
+  current.root = 'auto-approve';
+  assert.equal((await stateOf({ root: rootHeader, sub: subHeader }, withAuto)).blockedBy, 'preset-not-listed');
+  // official-auto 同样先于 subagents-skip：子代理覆盖关闭时，根为官方 auto 仍报 official-auto。
+  current.root = 'auto';
+  assert.equal((await stateOf({ root: rootHeader, sub: subHeader }, { trigger: { presets: ['auto-approve', 'auto'], subagents: 'skip' } })).blockedBy, 'official-auto');
+  // 委派链不可读（父会话头取不到）：不据根下结论——本会话自身的原因照常返回，不冒充 official-auto；
+  // 自身预设在名单内、走到需要根的判定时才返回 null。
+  assert.equal((await stateOf({ sub: subHeader }, withAuto)).blockedBy, 'preset-not-listed', '链不可读时仍按本会话预设折算');
+  current.sub = 'auto-approve';
+  assert.equal((await stateOf({ sub: subHeader }, withAuto)).blockedBy, null, '链不可读且需要根才能判定时不下结论');
+});
+
 test('gate 跳过时 next() 收到原请求且不注入任何插件决定', async (t) => {
   const env = harness({ presets: new Map([['s1', 'auto-approve']]), config: { trigger: { presets: [] } }, review: mustNotReview });
   t.after(async () => {

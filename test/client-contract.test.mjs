@@ -296,6 +296,44 @@ test('getState.blockedBy 闭集：八种原因与 null 都过 typert 结果 sche
   assert.equal(composer.includes('composer.migrationPending'), false, '会话控件不再消费迁移待接受句键');
 });
 
+/**
+ * 取手写接口声明里的顶层属性（忽略嵌套对象内部的字段）：按花括号深度为 0 的 `;` 切分，每段取开头的属性名与可选标记。
+ * @param {string} declaration - `export interface X { ... }` 形态的声明字符串。
+ * @returns {{name: string, optional: boolean}[]} 顶层属性。
+ */
+function topLevelProps(declaration) {
+  const body = declaration.slice(declaration.indexOf('{') + 1, declaration.lastIndexOf('}'));
+  const props = [];
+  let depth = 0;
+  let segment = '';
+  const push = () => {
+    const match = /^\s*([A-Za-z_$][\w$]*)(\?)?\s*:/u.exec(segment);
+    if (match) props.push({ name: match[1], optional: match[2] === '?' });
+    segment = '';
+  };
+  for (const ch of body) {
+    if (ch === '{') depth += 1;
+    if (ch === '}') depth -= 1;
+    if (ch === ';' && depth === 0) push();
+    else segment += ch;
+  }
+  push();
+  return props;
+}
+
+test('GetStateResult 类型声明与 zod schema 顶层字段同步：漏登记、多登记或可选性不一致都失败（install 不再漏）', () => {
+  const declaration = TYPERT.model.services.flatMap((service) => service.types ?? []).find((type) => type.name === 'GetStateResult')?.declaration ?? '';
+  const declared = new Map(topLevelProps(declaration).map((prop) => [prop.name, prop.optional]));
+  for (const [field, schema] of Object.entries(getStateSchema.shape)) {
+    assert.ok(declared.has(field), `GetStateResult 类型声明漏登记 schema 字段 ${field}`);
+    assert.equal(declared.get(field), schema.isOptional(), `GetStateResult.${field} 的可选性在 schema 与类型声明间不一致`);
+  }
+  for (const name of declared.keys()) {
+    assert.ok(name in getStateSchema.shape, `GetStateResult 类型声明多出 schema 没有的字段 ${name}`);
+  }
+  assert.ok(declared.has('install'), 'install 已在 schema 与客户端读取，类型声明必须登记');
+});
+
 test('getState.blockedBy 按当前会话折算：会话自身的接管资格先于全局原因；委派链不可读时不下结论', async () => {
   // 主会话 root 与委派子代理 sub（parentSession=root、delegationDepth=1）；会话对象自带 header。
   const mainHeader = { id: 'root' };
