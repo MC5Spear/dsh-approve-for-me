@@ -2070,14 +2070,22 @@ window.__ModuleLoader__.load({
 			".dsafm_noteline{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			".dsafm_warnline svg{flex:none;color:#92400e}",
 			"body[data-ds-dark-theme] .dsafm_warnline,body[data-ds-dark-theme] .dsafm_warnline svg{color:var(--dsw-alias-state-warn-label)}",
-			// 结构化规则表（design §7.2）：作用范围／执行助手模型／审查模型／推理强度／操作五列；
+			// 结构化规则表与模型并发表（design §10.2）：宽容器下五列／三列表格形态，表头一行列出列名；
 			// 操作列 56px 下限——auto 收缩时删除按钮会紧贴字段右缘。
 			".dsafm_map{display:flex;flex-direction:column;gap:6px}",
 			".dsafm_map_head,.dsafm_map_row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1.5fr) minmax(0,1.5fr) minmax(96px,.8fr) minmax(56px,auto);gap:8px;align-items:center;min-width:0}",
 			".dsafm_map_head{font-size:12px;color:var(--dsw-alias-label-tertiary)}",
 			".dsafm_map_row select{width:100%;min-width:0}",
 			".dsafm_map_rowwrap{display:flex;flex-direction:column;gap:4px;min-width:0}",
-			// 作用范围列与自定义输入单元格用单列 grid 纵向堆叠（design §7.2）：`.dsafm_input` 带 flex:1，
+			// 单元格与列名（design §10.2「规则表与并发表的窄布局」）：每个单元格是单列 grid——列名元素在上、
+			// 控件在下，同单元格控件的 aria-labelledby 指向列名。宽容器下列名视觉隐藏（读屏仍读到）；窄容器
+			// （≤440px）下由容器查询恢复可见，表头隐藏后每个控件靠列名辨认（ISS-675）。列名沿用表头的 12px；
+			// 取色按 requirements §6.5 两主题 ≥4.5:1 实算宿主 0.3.0 主题令牌：三级标签色浅色为 #81858c，对
+			// 白底仅 3.71:1，不达标，故取次级标签色（浅色 #61666b 对白底 5.80:1；深色 #cfd3d6 对 bg-layer-1
+			// #232324 为 9.25:1）。列名允许在自身一行内换行，不截断、不加省略号。
+			".dsafm_cell{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;min-width:0}",
+			".dsafm_cell_label{font-size:12px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere;position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}",
+			// 作用范围列与自定义输入单元格用单列 grid 纵向堆叠（design §10.2）：`.dsafm_input` 带 flex:1，
 			// 在纵向 flex 容器里 flex-basis:0% 会顶掉 height:34px（控件塌到自身内容高）；grid 行不参与
 			// flex 主轴计算，控件保持官方高度，堆叠间距同为 4px。自定义单元格内是文本框＋「返回列表选择」
 			// 按钮；按钮左对齐，宽度上限为本列文本框（max-width:100%），极窄列下文字换行收缩，不裁切。
@@ -2090,8 +2098,8 @@ window.__ModuleLoader__.load({
 			".dsafm_map_note{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			".dsafm_map_pending_title{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}",
 			".dsafm_map_pending{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}",
-			// 模型并发映射表（需求增补 H6，design §12.4）：审查模型／上限／操作三列；列距与行编辑
-			// 规格沿用父模型映射（.dsafm_map_rowwrap 外壳与 .dsafm_map_del 删除键复用，本处只定义三列轨道）。
+			// 模型并发映射表（需求增补 H6，design §10.2）：审查模型／上限／操作三列；列距与行编辑
+			// 规格沿用规则表（.dsafm_cell 单元格、.dsafm_map_rowwrap 外壳与 .dsafm_map_del 删除键复用，本处只定义三列轨道）。
 			".dsafm_cmap_head{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(96px,.8fr) minmax(56px,auto);gap:8px;align-items:center;min-width:0;font-size:12px;color:var(--dsw-alias-label-tertiary)}",
 			".dsafm_cmap_row{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(96px,.8fr) minmax(56px,auto);gap:8px;align-items:center;min-width:0}",
 			// 额外取证目录行表（design §7.2）：工作区／额外目录／操作三列；轨道与行编辑规格沿用
@@ -2279,14 +2287,14 @@ window.__ModuleLoader__.load({
 			".dsafm_review_absent{color:var(--dsw-alias-label-tertiary);font-size:12px}",
 			".dsafm_review_source{color:var(--dsw-alias-label-secondary);font-size:12px;margin:-2px 0 4px;overflow-wrap:anywhere}",
 			".dsafm_review_hint{color:var(--dsw-alias-label-tertiary);font-size:12px;overflow-wrap:anywhere}",
-			// 窄窗（≤520px）：规则表收单列、表头隐藏（五列放不下）；标签行整体换行——标签组独占一行，
-			// 「① 说明／已单独设置／恢复默认」右组换行到下一行（右组不收缩会把长标签挤成两三行、
-			// 断点落在括号内，如「自动审查等待上限（毫秒）」折三行）。
-			"@media (max-width:520px){.dsafm_map_head{display:none}.dsafm_map_row{grid-template-columns:minmax(0,1fr)}.dsafm_f_head{flex-wrap:wrap}.dsafm_labelgroup{min-width:100%}}",
-			// 容器窄于 440px（ISS-648：430px 窗口且侧栏展开时内容区远窄于窗口）：模型与档位下拉改为上下排列，
-			// 规则表收单列、表头隐藏；标签组独占一行，「已单独设置／恢复默认」整块换行。同一断点在视口窄时
-			// 由上面的媒体查询覆盖旧宿主（不支持容器查询时仍按视口收窄）。
-			"@container dsafm (max-width:440px){.dsafm_ctl{flex-direction:column}.dsafm_ctl>*{width:100%}.dsafm_f_head{flex-wrap:wrap}.dsafm_labelgroup{min-width:100%}.dsafm_footer{flex-wrap:wrap}.dsafm_map_head,.dsafm_cmap_head{display:none}.dsafm_map_row,.dsafm_cmap_row{grid-template-columns:minmax(0,1fr)}}",
+			// 容器窄于 440px（ISS-648：430px 窗口且侧栏展开时内容区远窄于窗口）：模型与档位下拉改为上下排列；
+			// 标签组独占一行，「已单独设置／恢复默认」整块换行（右组不收缩会把长标签挤成两三行、断点落在
+			// 括号内）。规则表与并发表（design §10.2）：表头隐藏、行收单列，每个单元格的列名恢复可见并按自身
+			// 宽度换行；相邻行外壳之间加一条随主题的细边线，行内单元格间距（8px）小于行间距，行级提示留在
+			// 行内、分隔线之前。不保留按视口的备用规则：宿主 0.3.0 设置页自身的样式已直接使用容器查询
+			// （无 @supports 保护），不支持容器查询的浏览器连宿主设置页也无法正确呈现；而按视口隐藏表头却
+			// 按容器显示列名，会在视口 ≤520px、容器 >440px 时重现 ISS-675。
+			"@container dsafm (max-width:440px){.dsafm_ctl{flex-direction:column}.dsafm_ctl>*{width:100%}.dsafm_f_head{flex-wrap:wrap}.dsafm_labelgroup{min-width:100%}.dsafm_footer{flex-wrap:wrap}.dsafm_map_head,.dsafm_cmap_head{display:none}.dsafm_map_row,.dsafm_cmap_row{grid-template-columns:minmax(0,1fr)}.dsafm_cell_label{position:static;width:auto;height:auto;margin:0;overflow:visible;clip:auto;white-space:normal}.dsafm_map_rowwrap + .dsafm_map_rowwrap{margin-top:4px;padding-top:10px;border-top:.5px solid var(--dsw-alias-border-l2)}}",
 		].join("");
 		if (typeof document !== "undefined" && document.querySelector('style[data-plugin-css="dsh-approve-for-me"]') === null) {
 			const tag = document.createElement("style");
@@ -7627,9 +7635,10 @@ window.__ModuleLoader__.load({
 			 * @param {string} [controlId] - 控件 id（标签行 htmlFor 指向第一个控件）。
 			 * @param {string} [describedby] - aria-describedby。
 			 * @param {boolean} [locked] - 只读标记。
+			 * @param {string} [labelledby] - 同单元格列名元素 id（规则行，design §10.2）；缺省时名称由字段标签提供。
 			 * @returns {object} 元素。
 			 */
-			const modelSelect = (current, onChange, controlId, describedby, locked) =>
+			const modelSelect = (current, onChange, controlId, describedby, locked, labelledby) =>
 				jsxRuntime.jsxs("select", {
 					id: controlId,
 					className: "dsafm_input dsafm_model",
@@ -7637,6 +7646,7 @@ window.__ModuleLoader__.load({
 					title: current,
 					disabled: !writable || locked === true,
 					"aria-describedby": describedby,
+					"aria-labelledby": labelledby,
 					onChange: (event) => onChange(event.target.value),
 					children: [
 						jsxRuntime.jsx("option", { value: "", children: t("card.unset") }, ""),
@@ -7645,22 +7655,24 @@ window.__ModuleLoader__.load({
 				});
 
 			/**
-			 * 档位下拉：首项固定「自动选择」；模型未选定或未取到档位时置灰不可写（design §7.2）；
+			 * 档位下拉：首项固定「自动选择」；模型未选定或未取到档位时置灰不可写（design §10.2）；
 			 * `locked` 为真时只读（待确认旧键行）。
 			 * @param {string} ref - 所属模型引用。
 			 * @param {string} current - 当前档位。
 			 * @param {(effort: string) => void} onChange - 选择回调。
 			 * @param {boolean} [locked] - 只读标记。
 			 * @param {string} [describedby] - 关联的常驻短句元素 id（需求 §6.4.1 第 433 行）。
+			 * @param {string} [labelledby] - 同单元格列名元素 id（规则行）：给出时代替 aria-label，可访问名称与可见列名同源。
 			 * @returns {object} 元素。
 			 */
-			const effortSelect = (ref, current, onChange, locked, describedby) => {
+			const effortSelect = (ref, current, onChange, locked, describedby, labelledby) => {
 				const view = effortOptions(efforts[ref], current, t("effort.default"), t("card.effort.unsupported"));
 				return jsxRuntime.jsxs("select", {
 					className: "dsafm_input dsafm_effort",
 					value: current,
 					title: current.length === 0 ? t("effort.default") : current,
-					"aria-label": t("card.map.col.effort"),
+					"aria-label": labelledby === undefined ? t("card.map.col.effort") : undefined,
+					"aria-labelledby": labelledby,
 					"aria-describedby": typeof describedby === "string" ? describedby : undefined,
 					disabled: !writable || !view.writable || locked === true,
 					onChange: (event) => onChange(event.target.value),
@@ -7952,13 +7964,37 @@ window.__ModuleLoader__.load({
 			};
 
 				/**
-			 * 作用范围列（design §7.2）：下拉两选项（任意 provider 默认／指定 provider）；选「指定」时
+			 * 规则表／并发表单元格（design §10.2「规则表与并发表的窄布局」）：列名元素在上、控件在下，
+			 * 列名 id 供同单元格控件的 aria-labelledby 引用；宽容器下列名视觉隐藏、窄容器下可见。
+			 * @param {string} labelId - 列名元素 id。
+			 * @param {string} text - 列名文字（与表头同一字典键）。
+			 * @param {object} content - 单元格内容（控件，或堆叠多个控件的容器）。
+			 * @returns {object} 元素。
+			 */
+			const cellOf = (labelId, text, content) =>
+				jsxRuntime.jsxs("div", {
+					className: "dsafm_cell",
+					children: [jsxRuntime.jsx("span", { id: labelId, className: "dsafm_cell_label", children: text }), content],
+				});
+			/** 规则表第 index 行 column 列的列名元素 id（列名与控件成对，id 随行号区分）。 */
+			const mapLabelId = (index, column) => `${NS}-map-${index}-${column}`;
+			/** 模型并发表第 index 行 column 列的列名元素 id。 */
+			const cmapLabelId = (index, column) => `${NS}-cmap-${index}-${column}`;
+			/**
+			 * 作用范围列（design §10.2）：下拉两选项（任意 provider 默认／指定 provider）；选「指定」时
 			 * 行内出现 provider 选择——选项来自目录 providers，目录不可读或选「自定义…」时手输；
 			 * 目录可读时手输形态带「返回列表选择」按钮，目录不可读时无返回按钮（下拉无可列项）。
-			 * 待确认含斜杠旧键行在此列呈现两种原意，选定后转为结构化行；确认前值不可编辑（design §7.2）。
+			 * 待确认含斜杠旧键行在此列呈现两种原意，选定后转为结构化行；确认前值不可编辑（design §10.2）。
 			 */
 			const providerDefault = () => (catalog?.providers ?? [])[0]?.id ?? "";
-			const providerCell = (row, index) => {
+			/**
+			 * 作用范围列内的供应商控件：与匹配范围下拉共用同一列名，aria-labelledby 指向它（design §10.2）。
+			 * @param {object} row - 行状态。
+			 * @param {number} index - 行号。
+			 * @param {string} labelId - 作用范围列名元素 id。
+			 * @returns {object} 元素。
+			 */
+			const providerCell = (row, index, labelId) => {
 				if (row.providerCustom === true || catalog === null) {
 					const manualInput = jsxRuntime.jsx("input", {
 						className: "dsafm_input dsafm_map_provider",
@@ -7967,6 +8003,7 @@ window.__ModuleLoader__.load({
 						title: typeof row.provider === "string" ? row.provider : "",
 						placeholder: t("card.map.placeholder.provider"),
 						disabled: !writable,
+						"aria-labelledby": labelId,
 						onChange: (event) => patchRow(index, { provider: event.target.value }),
 						ref: catalog !== null && row.providerCustom === true ? focusCustomInput(providerEnterRef, index) : undefined,
 					});
@@ -7995,6 +8032,7 @@ window.__ModuleLoader__.load({
 					value: current === "" || ids.includes(current) ? current : "__keep__",
 					title: current,
 					disabled: !writable,
+					"aria-labelledby": labelId,
 					ref: focusBackSelect(providerBackRef, index),
 					onChange: (event) => {
 						const next = event.target.value;
@@ -8015,114 +8053,180 @@ window.__ModuleLoader__.load({
 					],
 				});
 			};
+			/**
+			 * 作用范围单元格：列名「作用范围」之下是匹配范围下拉，指定供应商时再堆叠供应商控件，
+			 * 两者共用同一列名（design §10.2）。待确认含斜杠旧键行的确认下拉名称同为列名，原意说明
+			 * 经 aria-describedby 关联到同一单元格内的说明文字。
+			 * @param {object} row - 行状态。
+			 * @param {number} index - 行号。
+			 * @returns {object} 元素。
+			 */
 			const scopeCell = (row, index) => {
+				const labelId = mapLabelId(index, "scope");
 				if (row.kind === "pending") {
 					const at = row.key.indexOf("/");
-					return jsxRuntime.jsxs("div", {
-						className: "dsafm_map_scope",
-						children: [
-							jsxRuntime.jsx("span", { className: "dsafm_map_pending_title", children: t("card.map.legacy.title") }),
-							jsxRuntime.jsxs("select", {
-								className: "dsafm_input dsafm_map_confirm",
-								value: "",
-								"aria-label": t("card.map.legacy.title"),
-								disabled: !writable,
-								onChange: (event) => {
-									if (event.target.value === "any" || event.target.value === "named") confirmPending(index, event.target.value);
-								},
-								children: [
-									jsxRuntime.jsx("option", { value: "", children: t("card.map.legacy.title") }, ""),
-									jsxRuntime.jsx("option", { value: "any", children: fillLiteral(t("option.legacy.any"), "{id}", row.key) }, "any"),
-									jsxRuntime.jsx(
-										"option",
-										{
-											value: "named",
-											children: fillLiteral(fillLiteral(t("option.legacy.named"), "{provider}", row.key.slice(0, at)), "{id}", row.key.slice(at + 1)),
-										},
-										"named",
-									),
-								],
-							}),
-							jsxRuntime.jsx("span", { className: "dsafm_map_pending", children: t("card.map.legacy.pending") }),
-						],
-					});
-				}
-				const named = row.provider !== null;
-				return jsxRuntime.jsxs("div", {
-					className: "dsafm_map_scope",
-					children: [
-						jsxRuntime.jsxs("select", {
-							className: "dsafm_input dsafm_map_scope_mode",
-							value: named ? "named" : "any",
-							disabled: !writable,
-							onChange: (event) =>
-								event.target.value === "named"
-									? patchRow(index, { provider: providerDefault(), providerCustom: false })
-									: patchRow(index, { provider: null, providerCustom: false }),
+					const titleId = `${NS}-map-${index}-pending`;
+					return cellOf(
+						labelId,
+						t("card.map.col.scope"),
+						jsxRuntime.jsxs("div", {
+							className: "dsafm_map_scope",
 							children: [
-								jsxRuntime.jsx("option", { value: "any", children: t("option.scope.any") }, "any"),
-								jsxRuntime.jsx("option", { value: "named", children: t("option.scope.named") }, "named"),
+								jsxRuntime.jsx("span", { id: titleId, className: "dsafm_map_pending_title", children: t("card.map.legacy.title") }),
+								jsxRuntime.jsxs("select", {
+									className: "dsafm_input dsafm_map_confirm",
+									value: "",
+									"aria-labelledby": labelId,
+									"aria-describedby": titleId,
+									disabled: !writable,
+									onChange: (event) => {
+										if (event.target.value === "any" || event.target.value === "named") confirmPending(index, event.target.value);
+									},
+									children: [
+										jsxRuntime.jsx("option", { value: "", children: t("card.map.legacy.title") }, ""),
+										jsxRuntime.jsx("option", { value: "any", children: fillLiteral(t("option.legacy.any"), "{id}", row.key) }, "any"),
+										jsxRuntime.jsx(
+											"option",
+											{
+												value: "named",
+												children: fillLiteral(fillLiteral(t("option.legacy.named"), "{provider}", row.key.slice(0, at)), "{id}", row.key.slice(at + 1)),
+											},
+											"named",
+										),
+									],
+								}),
+								jsxRuntime.jsx("span", { className: "dsafm_map_pending", children: t("card.map.legacy.pending") }),
 							],
 						}),
-						named ? providerCell(row, index) : null,
-					],
-				});
+					);
+				}
+				const named = row.provider !== null;
+				return cellOf(
+					labelId,
+					t("card.map.col.scope"),
+					jsxRuntime.jsxs("div", {
+						className: "dsafm_map_scope",
+						children: [
+							jsxRuntime.jsxs("select", {
+								className: "dsafm_input dsafm_map_scope_mode",
+								value: named ? "named" : "any",
+								disabled: !writable,
+								"aria-labelledby": labelId,
+								onChange: (event) =>
+									event.target.value === "named"
+										? patchRow(index, { provider: providerDefault(), providerCustom: false })
+										: patchRow(index, { provider: null, providerCustom: false }),
+								children: [
+									jsxRuntime.jsx("option", { value: "any", children: t("option.scope.any") }, "any"),
+									jsxRuntime.jsx("option", { value: "named", children: t("option.scope.named") }, "named"),
+								],
+							}),
+							named ? providerCell(row, index, labelId) : null,
+						],
+					}),
+				);
 			};
 			/**
 			 * 执行助手模型列：回显由作用范围决定——任意 provider 显示纯模型 id；指定 provider 显示
 			 * provider 与 id 的拼接（design §6.2）。指定 provider 时只列该 provider 的模型，选项值＝拼接值，
 			 * 选择经目录键查回纯 id，不对选择文本做斜杠切分；任意 provider 时按完整纯 id 去重并附 provider
 			 * 信息。目录不可读保留原值，「自定义…」与目录缺项值走手输（完整纯 id 原样入行，不切不剥）；
-			 * 手输形态带「返回列表选择」按钮双向切换，进入聚焦文本框、返回聚焦下拉（design §7.2）。
+			 * 手输形态带「返回列表选择」按钮双向切换，进入聚焦文本框、返回聚焦下拉（design §10.2）。
+			 * 单元格列名「执行助手模型」供列内输入／下拉 aria-labelledby 引用；「返回列表选择」按钮以自身文字为名。
 			 */
 			const agentModelCell = (row, index) => {
+				const labelId = mapLabelId(index, "parent");
 				if (row.kind === "pending") {
-					return jsxRuntime.jsx("input", {
-						className: "dsafm_input dsafm_map_parent",
-						type: "text",
-						value: row.key,
-						title: t("card.map.legacy.title"),
-						disabled: true,
-						readOnly: true,
-					});
+					return cellOf(
+						labelId,
+						t("card.map.col.parent"),
+						jsxRuntime.jsx("input", {
+							className: "dsafm_input dsafm_map_parent",
+							type: "text",
+							value: row.key,
+							title: t("card.map.legacy.title"),
+							disabled: true,
+							readOnly: true,
+							"aria-labelledby": labelId,
+						}),
+					);
 				}
 				if (row.modelCustom === true) {
-					return jsxRuntime.jsxs("div", {
-						className: "dsafm_map_custom",
-						children: [
-							jsxRuntime.jsx("input", {
-								className: "dsafm_input dsafm_map_parent",
-								type: "text",
-								value: row.model,
-								title: row.model,
-								placeholder: t("card.map.placeholder.parent"),
-								disabled: !writable,
-								onChange: (event) => typeRow(index, event.target.value),
-								ref: focusCustomInput(parentEnterRef, index),
-							}),
-							jsxRuntime.jsx("button", {
-								type: "button",
-								className: "dsafm_button dsafm_map_back",
-								disabled: !writable,
-								onClick: () => {
-									parentBackRef.current = index;
-									patchRow(index, { modelCustom: false });
-								},
-								children: t("card.map.backToList"),
-							}),
-						],
-					});
+					return cellOf(
+						labelId,
+						t("card.map.col.parent"),
+						jsxRuntime.jsxs("div", {
+							className: "dsafm_map_custom",
+							children: [
+								jsxRuntime.jsx("input", {
+									className: "dsafm_input dsafm_map_parent",
+									type: "text",
+									value: row.model,
+									title: row.model,
+									placeholder: t("card.map.placeholder.parent"),
+									disabled: !writable,
+									"aria-labelledby": labelId,
+									onChange: (event) => typeRow(index, event.target.value),
+									ref: focusCustomInput(parentEnterRef, index),
+								}),
+								jsxRuntime.jsx("button", {
+									type: "button",
+									className: "dsafm_button dsafm_map_back",
+									disabled: !writable,
+									onClick: () => {
+										parentBackRef.current = index;
+										patchRow(index, { modelCustom: false });
+									},
+									children: t("card.map.backToList"),
+								}),
+							],
+						}),
+					);
 				}
 				const named = row.provider !== null && typeof row.provider === "string" && row.provider.length > 0;
 				if (named) {
 					const echo = row.model === "" ? "" : `${row.provider}/${row.model}`;
 					const models = (catalog?.providers ?? []).find((entry) => entry.id === row.provider)?.models ?? [];
 					const byEcho = new Map(models.map((model) => [`${row.provider}/${model.id}`, model.id]));
-					return jsxRuntime.jsxs("select", {
+					return cellOf(
+						labelId,
+						t("card.map.col.parent"),
+						jsxRuntime.jsxs("select", {
+							className: "dsafm_input dsafm_map_parent",
+							value: echo,
+							title: echo,
+							disabled: !writable,
+							"aria-labelledby": labelId,
+							ref: focusBackSelect(parentBackRef, index),
+							onChange: (event) => {
+								const next = event.target.value;
+								if (next === "__custom__") {
+									parentEnterRef.current = index;
+									patchRow(index, { modelCustom: true });
+									return;
+								}
+								const id = byEcho.get(next);
+								if (id !== undefined) patchRow(index, { model: id, modelCustom: false });
+							},
+							children: [
+								jsxRuntime.jsx("option", { value: "", children: t("card.map.parent") }, ""),
+								...[...byEcho.keys()].map((key) => jsxRuntime.jsx("option", { value: key, children: key }, key)),
+								echo !== "" && !byEcho.has(echo) ? jsxRuntime.jsx("option", { value: echo, children: echo }, "__keep__") : null,
+								jsxRuntime.jsx("option", { value: "__custom__", children: t("card.map.custom") }, "__custom__"),
+							],
+						}),
+					);
+				}
+				const dedup = parentModelOptionsOf(catalog);
+				return cellOf(
+					labelId,
+					t("card.map.col.parent"),
+					jsxRuntime.jsxs("select", {
 						className: "dsafm_input dsafm_map_parent",
-						value: echo,
-						title: echo,
+						value: row.model,
+						title: row.model,
 						disabled: !writable,
+						"aria-labelledby": labelId,
 						ref: focusBackSelect(parentBackRef, index),
 						onChange: (event) => {
 							const next = event.target.value;
@@ -8131,49 +8235,26 @@ window.__ModuleLoader__.load({
 								patchRow(index, { modelCustom: true });
 								return;
 							}
-							const id = byEcho.get(next);
-							if (id !== undefined) patchRow(index, { model: id, modelCustom: false });
+							patchRow(index, { model: next, modelCustom: false });
 						},
 						children: [
 							jsxRuntime.jsx("option", { value: "", children: t("card.map.parent") }, ""),
-							...[...byEcho.keys()].map((key) => jsxRuntime.jsx("option", { value: key, children: key }, key)),
-							echo !== "" && !byEcho.has(echo) ? jsxRuntime.jsx("option", { value: echo, children: echo }, "__keep__") : null,
+							...dedup.map((entry) =>
+								jsxRuntime.jsx("option", { value: entry.id, children: `${entry.id} (${entry.providers.join(", ")})` }, entry.id),
+							),
+							row.model !== "" && !dedup.some((entry) => entry.id === row.model)
+								? jsxRuntime.jsx("option", { value: row.model, children: row.model }, "__keep__")
+								: null,
 							jsxRuntime.jsx("option", { value: "__custom__", children: t("card.map.custom") }, "__custom__"),
 						],
-					});
-				}
-				const dedup = parentModelOptionsOf(catalog);
-				return jsxRuntime.jsxs("select", {
-					className: "dsafm_input dsafm_map_parent",
-					value: row.model,
-					title: row.model,
-					disabled: !writable,
-					ref: focusBackSelect(parentBackRef, index),
-					onChange: (event) => {
-						const next = event.target.value;
-						if (next === "__custom__") {
-							parentEnterRef.current = index;
-							patchRow(index, { modelCustom: true });
-							return;
-						}
-						patchRow(index, { model: next, modelCustom: false });
-					},
-					children: [
-						jsxRuntime.jsx("option", { value: "", children: t("card.map.parent") }, ""),
-						...dedup.map((entry) =>
-							jsxRuntime.jsx("option", { value: entry.id, children: `${entry.id} (${entry.providers.join(", ")})` }, entry.id),
-						),
-						row.model !== "" && !dedup.some((entry) => entry.id === row.model)
-							? jsxRuntime.jsx("option", { value: row.model, children: row.model }, "__keep__")
-							: null,
-						jsxRuntime.jsx("option", { value: "__custom__", children: t("card.map.custom") }, "__custom__"),
-					],
-				});
+					}),
+				);
 			};
 			/**
 			 * 映射行：作用范围 → 执行助手模型 → 审查模型 → 推理强度 → 删除，五列布局由
-			 * `.dsafm_map_row` 的 grid 定义；行级重复错误与 rule 作用域醒目提示挂在行网格下方
-			 * （design §7.2/§7.2）。待确认行的审查模型与推理强度在确认前只读。
+			 * `.dsafm_map_row` 的 grid 定义；前四列各是一个 `.dsafm_cell` 单元格（列名＋控件，design §10.2），
+			 * 删除按钮自带文字为名、不加列名。行级重复错误与 rule 作用域醒目提示挂在行网格下方
+			 * （design §10.2）。待确认行的审查模型与推理强度在确认前只读。
 			 */
 			// 资料用途的重复问号入口（design §10.2 INV-10）：默认审查模型与每条规则行旁提供同一份说明，
 			// 不让选模前的用户找不到隐私组；展开状态与组详情共用 openGroupHelp 映射，纯展示、不保存。
@@ -8212,6 +8293,8 @@ window.__ModuleLoader__.load({
 			const mapRows = displayTable.map((row, index) => {
 				const locked = row.kind === "pending";
 				const [rowDatauseButton, rowDatauseRegion] = datauseEntryOf(`rule-${index}`);
+				const reviewerLabelId = mapLabelId(index, "reviewer");
+				const effortLabelId = mapLabelId(index, "effort");
 				return jsxRuntime.jsxs(
 					"div",
 					{
@@ -8222,8 +8305,16 @@ window.__ModuleLoader__.load({
 								children: [
 									scopeCell(row, index),
 									agentModelCell(row, index),
-									modelSelect(row.ref, (ref) => chooseRowModel(index, ref), undefined, undefined, locked),
-									effortSelect(row.ref, row.effort, (effort) => patchRow(index, { effort }), locked),
+									cellOf(
+										reviewerLabelId,
+										t("card.map.col.reviewer"),
+										modelSelect(row.ref, (ref) => chooseRowModel(index, ref), undefined, undefined, locked, reviewerLabelId),
+									),
+									cellOf(
+										effortLabelId,
+										t("card.map.col.effort"),
+										effortSelect(row.ref, row.effort, (effort) => patchRow(index, { effort }), locked, undefined, effortLabelId),
+									),
 									jsxRuntime.jsx("button", {
 										type: "button",
 										className: "dsafm_button dsafm_map_del",
@@ -8353,80 +8444,97 @@ window.__ModuleLoader__.load({
 				updateConcRows(concDisplayRows.map((row, position) => (position === index ? { ...row, ...patch } : row)));
 
 			/**
-			 * 并发映射的模型列（design §12.4 复用父映射行编辑模式）：目录下拉（完整路由，当前值不在
+			 * 并发映射的模型单元格（design §10.2 复用规则表的行编辑模式）：目录下拉（完整路由，当前值不在
 			 * 目录时保留为选项）＋「自定义…」文本输入双向切换；进入聚焦文本框、返回聚焦下拉，
-			 * 形态标记与聚焦标记与父映射同一套语义。
+			 * 形态标记与聚焦标记与父映射同一套语义。列名「审查模型」供列内输入／下拉 aria-labelledby 引用；
+			 * 「返回列表选择」按钮以自身文字为名。
 			 * @param {object} row - 行状态。
 			 * @param {number} index - 行号。
 			 * @returns {object} 元素。
 			 */
 			const concModelCell = (row, index) => {
+				const labelId = cmapLabelId(index, "model");
 				if (row.modelCustom === true) {
-					return jsxRuntime.jsxs("div", {
-						className: "dsafm_map_custom",
-						children: [
-							jsxRuntime.jsx("input", {
-								type: "text",
-								className: "dsafm_input",
-								value: row.model,
-								placeholder: t("card.cmap.placeholder"),
-								"aria-label": t("card.cmap.col.model"),
-								disabled: !writable,
-								onChange: (event) => patchConcRow(index, { model: event.target.value }),
-								ref: focusCustomInput(concEnterRef, index),
-							}),
-							jsxRuntime.jsx("button", {
-								type: "button",
-								className: "dsafm_button dsafm_map_back",
-								disabled: !writable,
-								onClick: () => {
-									concBackRef.current = index;
-									patchConcRow(index, { modelCustom: false });
-								},
-								children: t("card.map.backToList"),
-							}),
-						],
-					});
+					return cellOf(
+						labelId,
+						t("card.cmap.col.model"),
+						jsxRuntime.jsxs("div", {
+							className: "dsafm_map_custom",
+							children: [
+								jsxRuntime.jsx("input", {
+									type: "text",
+									className: "dsafm_input",
+									value: row.model,
+									placeholder: t("card.cmap.placeholder"),
+									"aria-labelledby": labelId,
+									disabled: !writable,
+									onChange: (event) => patchConcRow(index, { model: event.target.value }),
+									ref: focusCustomInput(concEnterRef, index),
+								}),
+								jsxRuntime.jsx("button", {
+									type: "button",
+									className: "dsafm_button dsafm_map_back",
+									disabled: !writable,
+									onClick: () => {
+										concBackRef.current = index;
+										patchConcRow(index, { modelCustom: false });
+									},
+									children: t("card.map.backToList"),
+								}),
+							],
+						}),
+					);
 				}
-				return jsxRuntime.jsxs("select", {
-					className: "dsafm_input",
-					value: row.model,
-					disabled: !writable,
-					"aria-label": t("card.cmap.col.model"),
-					ref: focusBackSelect(concBackRef, index),
-					onChange: (event) => {
-						const next = event.target.value;
-						if (next === "__custom__") {
-							concEnterRef.current = index;
-							patchConcRow(index, { modelCustom: true });
-							return;
-						}
-						patchConcRow(index, { model: next, modelCustom: false });
-					},
-					children: [
-						jsxRuntime.jsx("option", { value: "", children: t("card.cmap.unset") }, ""),
-						...modelRefsOf(catalog, row.model).map((ref) => jsxRuntime.jsx("option", { value: ref, children: ref }, ref)),
-						jsxRuntime.jsx("option", { value: "__custom__", children: t("card.map.custom") }, "__custom__"),
-					],
-				});
+				return cellOf(
+					labelId,
+					t("card.cmap.col.model"),
+					jsxRuntime.jsxs("select", {
+						className: "dsafm_input",
+						value: row.model,
+						disabled: !writable,
+						"aria-labelledby": labelId,
+						ref: focusBackSelect(concBackRef, index),
+						onChange: (event) => {
+							const next = event.target.value;
+							if (next === "__custom__") {
+								concEnterRef.current = index;
+								patchConcRow(index, { modelCustom: true });
+								return;
+							}
+							patchConcRow(index, { model: next, modelCustom: false });
+						},
+						children: [
+							jsxRuntime.jsx("option", { value: "", children: t("card.cmap.unset") }, ""),
+							...modelRefsOf(catalog, row.model).map((ref) => jsxRuntime.jsx("option", { value: ref, children: ref }, ref)),
+							jsxRuntime.jsx("option", { value: "__custom__", children: t("card.map.custom") }, "__custom__"),
+						],
+					}),
+				);
 			};
 
 			/**
-			 * 并发映射的上限列：数字文本（非负整数），行级校验与阻止保存在保存计划完成（design §12.4）。
+			 * 并发映射的上限单元格：数字文本（非负整数），行级校验与阻止保存在保存计划完成；
+			 * 列名「并发上限」供输入 aria-labelledby 引用（design §10.2）。
 			 * @param {object} row - 行状态。
 			 * @param {number} index - 行号。
 			 * @returns {object} 元素。
 			 */
-			const concMaxCell = (row, index) =>
-				jsxRuntime.jsx("input", {
-					type: "text",
-					inputMode: "numeric",
-					className: "dsafm_input",
-					value: row.max,
-					"aria-label": t("card.cmap.col.max"),
-					disabled: !writable,
-					onChange: (event) => patchConcRow(index, { max: event.target.value }),
-				});
+			const concMaxCell = (row, index) => {
+				const labelId = cmapLabelId(index, "max");
+				return cellOf(
+					labelId,
+					t("card.cmap.col.max"),
+					jsxRuntime.jsx("input", {
+						type: "text",
+						inputMode: "numeric",
+						className: "dsafm_input",
+						value: row.max,
+						"aria-labelledby": labelId,
+						disabled: !writable,
+						onChange: (event) => patchConcRow(index, { max: event.target.value }),
+					}),
+				);
+			};
 
 			// 并发映射行级判重（design §12.4）：按解析后的 provider 与 model 组键，与宿主三处同口径。
 			const concRouteCounts = new Map();
@@ -8458,8 +8566,9 @@ window.__ModuleLoader__.load({
 			};
 			/**
 			 * 并发映射行：审查模型 → 上限 → 删除，三列布局由 `.dsafm_cmap_row` 的 grid 定义；
+			 * 前两列各是一个 `.dsafm_cell` 单元格（列名＋控件），删除按钮自带文字为名（design §10.2）。
 			 * 行级错误（判重／路由不可解析／上限非法）与「保存时不保留」说明挂在行网格下方，
-			 * 位置与配色沿用父模型映射的行级提示（design §12.4 复用同一行编辑模式）。
+			 * 位置与配色沿用父模型映射的行级提示（design §10.2 复用同一行编辑模式）。
 			 */
 			const concMapRows = concDisplayRows.map((row, index) => {
 				const model = typeof row.model === "string" ? row.model.trim() : "";

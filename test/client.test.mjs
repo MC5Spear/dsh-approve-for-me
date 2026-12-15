@@ -465,6 +465,34 @@ function flatText(node) {
 }
 
 /**
+ * 规则表／并发行内单元格（`.dsafm_cell`）的控件：第一个孩子是列名元素，第二个孩子是控件或堆叠容器。
+ * @param {object} cell - `.dsafm_cell` 元素。
+ * @returns {object} 控件元素。
+ */
+function cellControl(cell) {
+  return cell.props.children[1];
+}
+
+/**
+ * 按元素树解析控件的可访问名称：aria-labelledby 逐 id 取被引用元素的文字，否则取 aria-label，
+ * 再否则取自身文字（与浏览器名称计算同序，不依赖 CSS 显隐）。
+ * @param {object} tree - 渲染树根。
+ * @param {object} control - 控件元素。
+ * @returns {string} 可访问名称。
+ */
+function accessibleName(tree, control) {
+  const labelledby = control.props['aria-labelledby'];
+  if (typeof labelledby === 'string' && labelledby.length > 0) {
+    return labelledby
+      .split(' ')
+      .map((id) => flatText(findAllNodes(tree, (node) => node.props?.id === id)[0]))
+      .join(' ');
+  }
+  if (typeof control.props['aria-label'] === 'string') return control.props['aria-label'];
+  return flatText(control);
+}
+
+/**
  * 渲染设置卡片并取稳定树：表单恒渲染、无折叠步骤；两次渲染＋tick 维持与时钟相关的副作用节奏。
  * @param {Function} component - 卡片组件。
  * @param {object} props - 属性。
@@ -13111,7 +13139,8 @@ test('模型并发映射表：行编辑与保存计划（set 全量／无改动�
   // 现有行渲染：模型下拉取目录值、上限为文本 '2'。
   assert.equal(findAllByClass(tree, 'dsafm_cmap_row').length, 1, '种子一行渲染');
   const row = findAllByClass(tree, 'dsafm_cmap_row')[0];
-  const maxInput = row.props.children[1];
+  // 行的直接孩子是两个单元格（列名＋控件）与删除键（design §10.2）；上限输入经单元格取。
+  const maxInput = cellControl(row.props.children[1]);
   assert.equal(maxInput.props.value, '2', '上限以文本承载种子值');
 
   // 加一行：从目录选模型 + 填上限 → 保存落 set 全量（两行）。
@@ -13121,14 +13150,14 @@ test('模型并发映射表：行编辑与保存计划（set 全量／无改动�
   let current = render(card.component, props);
   let rows = findAllByClass(current, 'dsafm_cmap_row');
   assert.equal(rows.length, 2, '加行后两行');
-  const modelSelect = rows[1].props.children[0];
+  const modelSelect = cellControl(rows[1].props.children[0]);
   assert.equal(modelSelect.type, 'select', '未进自定义形态时模型列是目录下拉');
   modelSelect.props.onChange({ target: { value: 'zai/glm-5.3-air' } });
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
   rows = findAllByClass(current, 'dsafm_cmap_row');
-  rows[1].props.children[1].props.onChange({ target: { value: '3' } });
+  cellControl(rows[1].props.children[1]).props.onChange({ target: { value: '3' } });
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
@@ -13184,7 +13213,7 @@ test('模型并发映射表：行级校验阻止保存——路由不可解析�
   hookIndex = 0;
   let current = render(card.component, props);
   let rows = findAllByClass(current, 'dsafm_cmap_row');
-  rows[0].props.children[0].props.onChange({ target: { value: 'zai/glm-5.3' } });
+  cellControl(rows[0].props.children[0]).props.onChange({ target: { value: 'zai/glm-5.3' } });
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
@@ -13193,7 +13222,7 @@ test('模型并发映射表：行级校验阻止保存——路由不可解析�
   // 补上限 → 合法；再加行二选同一模型 → 判重提示、保存置灰。
   hookIndex = 0;
   current = render(card.component, props);
-  findAllByClass(current, 'dsafm_cmap_row')[0].props.children[1].props.onChange({ target: { value: '1' } });
+  cellControl(findAllByClass(current, 'dsafm_cmap_row')[0].props.children[1]).props.onChange({ target: { value: '1' } });
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
@@ -13201,7 +13230,7 @@ test('模型并发映射表：行级校验阻止保存——路由不可解析�
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
-  findAllByClass(current, 'dsafm_cmap_row')[1].props.children[0].props.onChange({ target: { value: 'zai/glm-5.3' } });
+  cellControl(findAllByClass(current, 'dsafm_cmap_row')[1].props.children[0]).props.onChange({ target: { value: 'zai/glm-5.3' } });
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
@@ -13210,12 +13239,12 @@ test('模型并发映射表：行级校验阻止保存——路由不可解析�
   // 行二切自定义输入并键入无斜杠路由 → badRoute；改成内斜杠完整路由 → 合法、可保存。
   hookIndex = 0;
   const withDup = render(card.component, props);
-  const customSwitch = findAllByClass(withDup, 'dsafm_cmap_row')[1].props.children[0];
+  const customSwitch = cellControl(findAllByClass(withDup, 'dsafm_cmap_row')[1].props.children[0]);
   customSwitch.props.onChange({ target: { value: '__custom__' } });
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
-  const customCell = findAllByClass(current, 'dsafm_cmap_row')[1].props.children[0];
+  const customCell = cellControl(findAllByClass(current, 'dsafm_cmap_row')[1].props.children[0]);
   assert.equal(customCell.type, 'div', '自定义形态单元格是堆叠容器（文本框＋返回按钮）');
   const textInput = customCell.props.children.find((child) => child?.type === 'input');
   assert.ok(textInput, '自定义形态内应有文本输入');
@@ -13226,12 +13255,12 @@ test('模型并发映射表：行级校验阻止保存——路由不可解析�
   assert.ok(JSON.stringify(current).includes('card.cmap.badRoute'), '无斜杠路由应提示不可解析');
   hookIndex = 0;
   current = render(card.component, props);
-  const customCellNow = findAllByClass(current, 'dsafm_cmap_row')[1].props.children[0];
+  const customCellNow = cellControl(findAllByClass(current, 'dsafm_cmap_row')[1].props.children[0]);
   customCellNow.props.children.find((child) => child?.type === 'input').props.onChange({ target: { value: 'openrouter/a/b' } });
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
-  findAllByClass(current, 'dsafm_cmap_row')[1].props.children[1].props.onChange({ target: { value: '5' } });
+  cellControl(findAllByClass(current, 'dsafm_cmap_row')[1].props.children[1]).props.onChange({ target: { value: '5' } });
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
@@ -13281,7 +13310,7 @@ test('模型并发映射表：恢复默认暂存整表 clear、工作副本回�
   const props = { t: (key) => key, scope: envDel.scope, rpcCall: envDel.rpcCall };
   const tree = await expandCard(card.component, props);
   assert.equal(findAllByClass(tree, 'dsafm_cmap_row').length, 1);
-  assert.equal(findAllByClass(tree, 'dsafm_cmap_row')[0].props.children[1].props.value, '4', '显示组合层种子（用户层覆盖）');
+  assert.equal(cellControl(findAllByClass(tree, 'dsafm_cmap_row')[0].props.children[1]).props.value, '4', '显示组合层种子（用户层覆盖）');
   findByClass(concFieldOf(tree), 'dsafm_map_del').props.onClick();
   await tick();
   hookIndex = 0;
@@ -13308,7 +13337,7 @@ test('模型并发映射表：恢复默认暂存整表 clear、工作副本回�
   assert.equal(env.writes.length, 0, '恢复默认只暂存不写库');
   hookIndex = 0;
   let after = render(card2.component, props2);
-  assert.equal(findAllByClass(after, 'dsafm_cmap_row')[0].props.children[1].props.value, '2', 'clear 后回落组合层默认行');
+  assert.equal(cellControl(findAllByClass(after, 'dsafm_cmap_row')[0].props.children[1]).props.value, '2', 'clear 后回落组合层默认行');
   assert.equal(findByClass(after, 'dsafm_save').props.disabled, false, 'clear 是有效改动');
   findByClass(after, 'dsafm_save').props.onClick();
   await tick();
@@ -15741,9 +15770,226 @@ test('模型并发表列名与上限输入无障碍名按 requirements §6.4.2 �
       expectedCols,
       `${lang} 模型并发表列名应匹配第 517 行原文`,
     );
-    const maxInput = findAllByClass(tree, 'dsafm_cmap_row')[0].props.children[1];
-    assert.equal(maxInput.props['aria-label'], expectedMaxLabel, `${lang} 并发表上限输入 aria-label 应为并发上限`);
+    // 上限输入的名称不再来自独立 aria-label，而是经 aria-labelledby 指向同单元格列名（design §10.2）。
+    const maxInput = cellControl(findAllByClass(tree, 'dsafm_cmap_row')[0].props.children[1]);
+    assert.equal(maxInput.props['aria-label'], undefined, `${lang} 并发表上限输入不再带独立 aria-label`);
+    assert.equal(accessibleName(tree, maxInput), expectedMaxLabel, `${lang} 并发表上限输入可访问名称应为并发上限`);
   }
+});
+
+/** 两种表都用到的一组行：指定供应商的结构化规则行、待确认含斜杠旧键行、并发映射种子行。 */
+function narrowRowsEnv() {
+  return makeCtx({
+    snapshot: {
+      status: 'ready',
+      value: {
+        reviewer: {
+          parentModelRules: [{ match: { provider: 'deepseek', model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: 'low' }],
+          byParentModel: { 'deepseek/deepseek-chat': { model: 'zai/glm-5.3', effort: '' } },
+        },
+        concurrency: { models: [{ provider: 'zai', model: 'glm-5.3', max: 3 }] },
+      },
+      base: {},
+      user: {},
+      revision: 1,
+      writable: true,
+    },
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/modelCatalog') {
+        return { ok: true, value: { providers: [{ id: 'deepseek', models: [{ id: 'deepseek-chat' }] }, { id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
+      }
+      if (endpoint === 'approveForMe/modelEfforts') return { ok: true, value: { efforts: [{ id: 'low' }], defaultEffort: 'low' } };
+      return { ok: true, value: {} };
+    },
+  });
+}
+
+test('规则表每行四个单元格各带列名，两语逐字等于 requirements 第 579 行；删除按钮无列名，列名不是行的直接子节点（design §10.2）', async () => {
+  for (const [lang, expected] of [
+    ['zh', ['作用范围', '执行助手模型', '审查模型', '推理强度']],
+    ['en', ['Scope', 'Assistant model', 'Review model', 'Reasoning effort']],
+  ]) {
+    resetHooks();
+    const client = loadClient();
+    const env = narrowRowsEnv();
+    client.apply(env.ctx);
+    const dicts = env.dictionaries[0].dicts;
+    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const tree = await expandCard(card.component, { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() });
+    const head = findByClass(tree, 'dsafm_map_head');
+    assert.ok(head, `${lang} 宽容器下表头仍在场`);
+    assert.deepEqual(head.props.children.map((cell) => cell.props.children), [...expected, dicts[lang]['card.map.col.action']], `${lang} 表头五列顺序不变`);
+    const rows = findAllByClass(tree, 'dsafm_map_row');
+    assert.equal(rows.length, 2, `${lang} 结构化行＋待确认含斜杠行共两行`);
+    for (const row of rows) {
+      const cells = findAllByClass(row, 'dsafm_cell');
+      assert.equal(cells.length, 4, `${lang} 每行四个单元格`);
+      assert.deepEqual(cells.map((cell) => cell.props.children[0].props.children), expected, `${lang} 列名文字逐字等于第 579 行，顺序同表头`);
+      assert.deepEqual(cells.map((cell) => cell.props.children[0].props.className), ['dsafm_cell_label', 'dsafm_cell_label', 'dsafm_cell_label', 'dsafm_cell_label']);
+      for (const cell of cells) {
+        assert.equal(typeof cell.props.children[0].props.id, 'string', `${lang} 列名元素带 id`);
+        assert.ok(cell.props.children[0].props.id.length > 0);
+      }
+      // 行的直接子节点仍是五个：四个单元格＋删除键；删除键自带文字、没有列名。
+      const direct = row.props.children.filter(Boolean);
+      assert.equal(direct.length, 5, `${lang} 列名不新增行的直接子节点`);
+      assert.deepEqual(direct.slice(0, 4).map((node) => node.props.className), ['dsafm_cell', 'dsafm_cell', 'dsafm_cell', 'dsafm_cell']);
+      assert.equal(direct[4].props.className, 'dsafm_button dsafm_map_del');
+      assert.equal(findAllByClass(direct[4], 'dsafm_cell_label').length, 0, `${lang} 删除按钮所在位置没有列名`);
+      assert.equal(direct[4].props.children, dicts[lang]['card.map.remove']);
+    }
+    // 指定供应商的行：作用范围单元格内匹配范围下拉与供应商下拉共用同一个列名。
+    const namedRow = rows.find((row) => findByClass(row, 'dsafm_map_provider'));
+    assert.ok(namedRow, `${lang} 应有指定供应商的行`);
+    const scopeCell = findAllByClass(namedRow, 'dsafm_cell')[0];
+    assert.equal(findAllByClass(scopeCell, 'dsafm_cell_label').length, 1, `${lang} 作用范围单元格只一个列名`);
+    assert.ok(findByClass(scopeCell, 'dsafm_map_scope_mode') && findByClass(scopeCell, 'dsafm_map_provider'), `${lang} 两个控件同在一个单元格`);
+  }
+});
+
+test('并发表每行两个单元格各带列名（审查模型／并发上限，两语逐字等于第 579 行）；删除按钮无列名（design §10.2）', async () => {
+  for (const [lang, expected] of [
+    ['zh', ['审查模型', '并发上限']],
+    ['en', ['Review model', 'Concurrency limit']],
+  ]) {
+    resetHooks();
+    const client = loadClient();
+    const env = narrowRowsEnv();
+    client.apply(env.ctx);
+    const dicts = env.dictionaries[0].dicts;
+    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const props = { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() };
+    let tree = await expandCard(card.component, props);
+    // 用真实字典渲染，字段壳按当前语言的字段名定位（concFieldOf 按键名定位，只适用于 t 回键的用例）。
+    const cmapFieldOf = (root) => findAllByClass(root, 'dsafm_field').find((field) => JSON.stringify(field).includes(dicts[lang]['card.field.concurrencyModels']));
+    findByClass(cmapFieldOf(tree), 'dsafm_map_add').props.onClick();
+    await tick();
+    hookIndex = 0;
+    tree = render(card.component, props);
+    assert.ok(findByClass(tree, 'dsafm_cmap_head'), `${lang} 宽容器下并发表头仍在场`);
+    const rows = findAllByClass(tree, 'dsafm_cmap_row');
+    assert.equal(rows.length, 2, `${lang} 种子行＋新增空行`);
+    for (const row of rows) {
+      const cells = findAllByClass(row, 'dsafm_cell');
+      assert.equal(cells.length, 2, `${lang} 每行两个单元格`);
+      assert.deepEqual(cells.map((cell) => cell.props.children[0].props.children), expected, `${lang} 列名文字逐字等于第 579 行`);
+      assert.deepEqual(cells.map((cell) => cell.props.children[0].props.className), ['dsafm_cell_label', 'dsafm_cell_label']);
+      const direct = row.props.children.filter(Boolean);
+      assert.equal(direct.length, 3, `${lang} 行的直接子节点是两个单元格＋删除键`);
+      assert.equal(direct[2].props.className, 'dsafm_button dsafm_map_del');
+      assert.equal(findAllByClass(direct[2], 'dsafm_cell_label').length, 0, `${lang} 删除按钮所在位置没有列名`);
+    }
+  }
+});
+
+test('规则表与并发行的行控件可访问名称经 aria-labelledby 解析为同单元格列名：四个原本无名的下拉有了名称，返回／删除按钮仍以自身文字为名（design §10.2）', async () => {
+  for (const [lang, names] of [
+    ['zh', { scope: '作用范围', parent: '执行助手模型', reviewer: '审查模型', effort: '推理强度', model: '审查模型', max: '并发上限', back: '返回列表选择', remove: '删除' }],
+    ['en', { scope: 'Scope', parent: 'Assistant model', reviewer: 'Review model', effort: 'Reasoning effort', model: 'Review model', max: 'Concurrency limit', back: 'Choose from list', remove: 'Remove' }],
+  ]) {
+    resetHooks();
+    const client = loadClient();
+    const env = narrowRowsEnv();
+    client.apply(env.ctx);
+    const dicts = env.dictionaries[0].dicts;
+    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const props = { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() };
+    let tree = await expandCard(card.component, props);
+    // 列名所引用的元素必须是同一单元格内的列名元素。
+    const assertNamedByOwnCell = (root, row, control, expectedName) => {
+      assert.equal(control.props['aria-label'], undefined, `${lang} 行控件不带独立 aria-label`);
+      assert.equal(accessibleName(root, control), expectedName, `${lang} 控件可访问名称应等于列名`);
+      const cell = findAllByClass(row, 'dsafm_cell').find((entry) => findAllNodes(entry, (node) => node === control).length > 0);
+      assert.ok(cell, `${lang} 控件应在一个单元格内`);
+      assert.ok(findAllByClass(cell, 'dsafm_cell_label').some((label) => label.props.id === control.props['aria-labelledby']), `${lang} 控件引用的列名须在同一单元格`);
+    };
+    const ruleRows = findAllByClass(tree, 'dsafm_map_row');
+    const namedRow = ruleRows.find((row) => findByClass(row, 'dsafm_map_provider'));
+    const pendingRow = ruleRows.find((row) => findByClass(row, 'dsafm_map_confirm'));
+    assert.ok(namedRow && pendingRow, `${lang} 应同时有指定供应商行与待确认行`);
+    // 此前没有可访问名称的四个下拉：作用范围、供应商、执行助手模型、审查模型；推理强度改为与列名同源。
+    assertNamedByOwnCell(tree, namedRow, findByClass(namedRow, 'dsafm_map_scope_mode'), names.scope);
+    assertNamedByOwnCell(tree, namedRow, findByClass(namedRow, 'dsafm_map_provider'), names.scope);
+    assertNamedByOwnCell(tree, namedRow, findByClass(namedRow, 'dsafm_map_parent'), names.parent);
+    assertNamedByOwnCell(tree, namedRow, findByClass(namedRow, 'dsafm_model'), names.reviewer);
+    assertNamedByOwnCell(tree, namedRow, findByClass(namedRow, 'dsafm_effort'), names.effort);
+    // 待确认行：确认下拉的名称是列名，原意说明经 aria-describedby 关联到同一单元格的说明文字；只读输入同样以列名为名。
+    const confirm = findByClass(pendingRow, 'dsafm_map_confirm');
+    assertNamedByOwnCell(tree, pendingRow, confirm, names.scope);
+    assert.equal(flatText(findAllNodes(tree, (node) => node.props?.id === confirm.props['aria-describedby'])[0]), dicts[lang]['card.map.legacy.title'], `${lang} 待确认说明仍作为描述关联`);
+    assertNamedByOwnCell(tree, pendingRow, findByClass(pendingRow, 'dsafm_map_parent'), names.parent);
+    assertNamedByOwnCell(tree, pendingRow, findByClass(pendingRow, 'dsafm_model'), names.reviewer);
+    assertNamedByOwnCell(tree, pendingRow, findByClass(pendingRow, 'dsafm_effort'), names.effort);
+    for (const row of ruleRows) {
+      const remove = findByClass(row, 'dsafm_map_del');
+      assert.equal(remove.props['aria-labelledby'], undefined, `${lang} 删除按钮不被列名覆盖`);
+      assert.equal(accessibleName(tree, remove), names.remove);
+    }
+    // 并发行：模型下拉与上限输入经列名取名，不再有独立 aria-label。
+    const cmapRow = findAllByClass(tree, 'dsafm_cmap_row')[0];
+    assertNamedByOwnCell(tree, cmapRow, cellControl(cmapRow.props.children[0]), names.model);
+    assertNamedByOwnCell(tree, cmapRow, cellControl(cmapRow.props.children[1]), names.max);
+    // 切到自定义形态：文本框仍以列名为名；「返回列表选择」按钮以自身文字为名。
+    findByClass(namedRow, 'dsafm_map_parent').props.onChange({ target: { value: '__custom__' } });
+    await tick();
+    hookIndex = 0;
+    tree = render(card.component, props);
+    const customRow = findAllByClass(tree, 'dsafm_map_row').find((row) => findByClass(row, 'dsafm_map_custom'));
+    assertNamedByOwnCell(tree, customRow, findAllByClass(findByClass(customRow, 'dsafm_map_custom'), 'dsafm_map_parent').find((node) => node.type === 'input'), names.parent);
+    const back = findByClass(customRow, 'dsafm_map_back');
+    assert.equal(back.props['aria-labelledby'], undefined, `${lang} 返回按钮不被列名覆盖`);
+    assert.equal(accessibleName(tree, back), names.back);
+    cellControl(findAllByClass(tree, 'dsafm_cmap_row')[0].props.children[0]).props.onChange({ target: { value: '__custom__' } });
+    await tick();
+    hookIndex = 0;
+    tree = render(card.component, props);
+    const cmapCustomRow = findAllByClass(tree, 'dsafm_cmap_row')[0];
+    assertNamedByOwnCell(tree, cmapCustomRow, findAllByClass(findByClass(cmapCustomRow, 'dsafm_map_custom'), 'dsafm_input').find((node) => node.type === 'input'), names.model);
+    assert.equal(accessibleName(tree, findByClass(cmapCustomRow, 'dsafm_map_back')), names.back);
+  }
+});
+
+/** 取 at-rule 块正文：从 head 之后的 `{` 起数花括号配对到块尾。 */
+function atRuleBody(source, head) {
+  const at = source.indexOf(head);
+  assert.ok(at !== -1, `应有规则 ${head}`);
+  let depth = 1;
+  let i = at + head.length;
+  while (i < source.length && depth > 0) {
+    if (source[i] === '{') depth += 1;
+    else if (source[i] === '}') depth -= 1;
+    i += 1;
+  }
+  return source.slice(at + head.length, i - 1);
+}
+
+test('规则表与并发表的窄布局样式（design §10.2）：宽容器下列名视觉隐藏；窄容器下列名可见、行收单列、相邻行外壳画随主题分隔线；按视口的备用规则已删除', () => {
+  // 宽容器（默认规则）：列名 12px、次级标签色（浅色三级标签色对白底仅 3.71:1，requirements §6.5 不达标），视觉隐藏但不移出可访问树。
+  const labelRule = /\.dsafm_cell_label\{[^}]*\}/u.exec(SOURCE)?.[0] ?? '';
+  for (const fragment of ['font-size:12px', 'color:var(--dsw-alias-label-secondary)', 'position:absolute', 'width:1px', 'height:1px', 'overflow:hidden', 'clip:rect(0,0,0,0)']) {
+    assert.ok(labelRule.includes(fragment), `.dsafm_cell_label 规则应含 ${fragment}`);
+  }
+  assert.equal(labelRule.includes('display:none'), false, '列名不得用 display:none 隐藏——读屏仍须经 aria-labelledby 读到');
+  const cellRule = /\.dsafm_cell\{[^}]*\}/u.exec(SOURCE)?.[0] ?? '';
+  for (const fragment of ['display:grid', 'grid-template-columns:minmax(0,1fr)', 'gap:4px', 'min-width:0']) {
+    assert.ok(cellRule.includes(fragment), `.dsafm_cell 规则应含 ${fragment}（列名在上、控件在下）`);
+  }
+  // 窄容器：列名恢复可见且允许换行；表头隐藏、行收单列；相邻行外壳之间一条随主题的细边线。
+  const narrow = atRuleBody(SOURCE, '@container dsafm (max-width:440px)');
+  for (const fragment of [
+    '.dsafm_map_head,.dsafm_cmap_head{display:none}',
+    '.dsafm_map_row,.dsafm_cmap_row{grid-template-columns:minmax(0,1fr)}',
+    '.dsafm_cell_label{position:static;width:auto;height:auto;margin:0;overflow:visible;clip:auto;white-space:normal}',
+    '.dsafm_map_rowwrap + .dsafm_map_rowwrap{margin-top:4px;padding-top:10px;border-top:.5px solid var(--dsw-alias-border-l2)}',
+  ]) {
+    assert.ok(narrow.includes(fragment), `窄容器规则缺片段：${fragment}`);
+  }
+  assert.equal(/\.dsafm_cell_label\{[^}]*text-overflow:ellipsis/u.test(narrow), false, '窄容器列名不加省略号');
+  // 行分隔只在窄容器规则内；宽容器的行外壳不带边线。
+  const wrapRule = /\.dsafm_map_rowwrap\{[^}]*\}/u.exec(SOURCE)?.[0] ?? '';
+  assert.equal(wrapRule.includes('border'), false, '宽容器下不画行分隔线');
+  // 按视口的备用规则已删除（宿主 0.3.0 设置页自身依赖容器查询；保留会另定一套断点行为并在 440–520px 容器带重现 ISS-675）。
+  assert.equal(SOURCE.includes('@media (max-width:520px)'), false, '不应再有按视口的窄布局备用规则');
 });
 
 test('推理强度独立名称、常驻短句与组详情入口（requirements §6.4.1 第 454 行、§6.4.2 第 523 行，中英）', async () => {

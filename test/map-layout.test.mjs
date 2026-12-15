@@ -13,7 +13,8 @@ import { join } from 'node:path';
  *   判据 2：五列帧相邻两列控件水平间距不小于 7px（8px 列间距减 1px 容差；仅网格内，`.dsafm_ctl` 6px 合法）；
  *   判据 3：`.dsafm_input` 高 34px（±1px）、圆角 8px；
  *   判据 4：不新增横向滚动（行与容器 scrollWidth 不超过 clientWidth）。
- * 帧形：宽视口（960px 容器五列＋340px 窄容器五列压缩）与窄视口（≤520px 媒体查询收单列，判据 2 无对象）。
+ * 帧形：宽视口（960px 容器五列＋340px 窄容器五列压缩）与窄视口（420px；容器约 402px ≤440px，经容器查询收单列，
+ * 判据 2 无对象——按视口的备用媒体规则已删除，布局只看表单容器宽度）。
  * 驱动方式＝Edge headless＋DevTools 协议取回测量值。环境未安装浏览器时显式跳过；
  * 已安装但驱动失败按失败处理（不静默跳过）。
  */
@@ -116,12 +117,15 @@ const MEASURE_EXPRESSION = `(() => {
   return JSON.stringify(violations);
 })()`;
 
-/** 生成夹具 HTML：wide＝960px 五列容器＋340px 窄容器；narrow＝自适应容器（触发 ≤520px 单列）。 */
+/**
+ * 生成夹具 HTML：wide＝960px 五列容器＋340px 窄容器（普通 div，只压五列、不触发容器查询）；
+ * narrow＝`.dsafm_form` 自适应容器（容器约 402px ≤440px，经容器查询收单列）。
+ */
 function fixtureHtml(css, mode) {
   const body =
     mode === 'wide'
       ? `<div style="box-sizing:border-box;width:960px;padding:8px;border:1px solid #999">${FIXTURE_ROWS}</div><div style="box-sizing:border-box;width:340px;padding:8px;border:1px solid #999">${FIXTURE_ROWS}</div>`
-      : `<div style="box-sizing:border-box;width:100%;padding:8px;border:1px solid #999">${FIXTURE_ROWS}</div>`;
+      : `<div class="dsafm_form" style="box-sizing:border-box;width:100%;padding:8px;border:1px solid #999">${FIXTURE_ROWS}</div>`;
   return `<!doctype html><meta charset="utf-8"><style>${css}</style><style>body{margin:0}</style>${body}`;
 }
 
@@ -265,7 +269,7 @@ test('映射表布局矩阵（design §7.2）：宽/窄/窄容器三帧判据 1�
   const css = pluginCss();
   for (const [label, mode, width, height, withGap] of [
     ['宽视口（960px 五列＋340px 窄容器压缩）', 'wide', 1280, 900, true],
-    ['窄视口（≤520px 单列，判据 2 无对象）', 'narrow', 480, 900, false],
+    ['窄视口（420px；容器约 402px 经容器查询收单列，判据 2 无对象）', 'narrow', 420, 900, false],
   ]) {
     const violations = await measureInEdge(edge, fixtureHtml(css, mode), width, height);
     assert.deepEqual(violations.intersect, [], `${label}：控件矩形应两两不相交（判据 1）`);
