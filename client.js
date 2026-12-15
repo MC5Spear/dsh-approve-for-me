@@ -3375,6 +3375,8 @@ window.__ModuleLoader__.load({
 					}));
 				}
 			}
+			// 入口定位到接管名单字段（design §10.3）：设置页挂载后展开接管组并聚焦名单，用户不必自己找；
+			// 定位请求由设置页挂载时一次性取走，不会留到下一次打开。
 			const officialAutoWarn = officialAutoActive
 				? jsxRuntime.jsxs("div", {
 					className: "dsafm_warnline dsafm_official_auto",
@@ -3386,7 +3388,7 @@ window.__ModuleLoader__.load({
 							? jsxRuntime.jsx("button", {
 								type: "button",
 								className: "dsafm_reset dsafm_official_auto_settings",
-								onClick: () => props.openSettings(),
+								onClick: () => props.openSettings("trigger.presets"),
 								children: t("composer.openSettings"),
 							})
 							: null,
@@ -8780,9 +8782,11 @@ window.__ModuleLoader__.load({
 			// 名单中的官方 `auto`（requirements §6.1 第 396 行、§6.4 第 609 行；design §10.2）：只看生效层，不看草稿。
 			// 组收起或展开都在接管组标题下显示黄色警示；“移除该项”只暂存从草稿里去掉 `auto`，其他项不动，
 			// 保存并回读确认生效层不含 `auto` 后才撤下；尚未保存的移除不撤下当前提醒。
+			// 名单草稿恒从暂存读取，不随整体草稿非法退回生效层：保存计划从不把名单草稿判为非法，整体非法只可能
+			// 来自别的字段；此时退回生效层会丢掉用户已在名单里暂存的新增或删除。
 			const autoInListNow = triggerPresets !== null && triggerPresets.list.includes("auto");
 			const removeAutoFromDraft = () => {
-				const current = validDraft ? draftEffective(["trigger", "presets"]) : getPath(value, ["trigger", "presets"]);
+				const current = draftEffective(["trigger", "presets"]);
 				const list = Array.isArray(current) ? current.filter((name) => name !== "auto") : [];
 				stageValue(["trigger", "presets"], list);
 			};

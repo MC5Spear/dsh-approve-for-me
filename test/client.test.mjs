@@ -15947,6 +15947,81 @@ test('“移除该项”只暂存从草稿里去掉 auto、其他项不动、不
   assert.equal(findAllByClass(tree, 'dsafm_auto_notice').length, 0, '保存并回读确认生效层不含 auto 后撤下警示');
 });
 
+test('“移除该项”在别的字段草稿非法时仍只改名单：保留名单里已暂存的新增项并去掉 auto，非法字段原样保留且仍不可保存；草稿合法时行为不变', async () => {
+  for (const { label, poison } of [{ label: '草稿合法', poison: false }, { label: '审查时限草稿非法', poison: true }]) {
+    resetHooks();
+    const client = loadClient();
+    // 已保存名单只有 auto；用户先在多选里暂存新增 auto-approve（未保存）。
+    const saved = ['auto'];
+    const env = makeCtx({
+      snapshot: {
+        status: 'ready',
+        value: { mode: 'rules', trigger: { presets: saved } },
+        base: {},
+        user: { trigger: { presets: saved } },
+        revision: 1,
+        writable: true,
+      },
+      call: async (endpoint) => {
+        if (endpoint === 'approveForMe/getState') return { ok: true, value: { ...stateWithAutoInList({ presets: saved }), blockedBy: 'official-auto' } };
+        if (endpoint === 'approveForMe/presetCatalog') return { ok: true, value: { presets: stateWithAutoInList().triggerPresets.catalog.presets, configured: saved } };
+        if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
+        return { ok: true, value: {} };
+      },
+    });
+    client.apply(env.ctx);
+    const dicts = env.dictionaries[0].dicts.zh;
+    const autoLabel = dicts['preset.officialAuto.label'];
+    const approveLabel = dicts['preset.builtin.auto-approve.label'];
+    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const props = { t: (key) => dicts[key] ?? key, scope: env.scope, rpcCall: env.rpcCall, ...card.options.inject() };
+    const fieldOf = (root, id) => findAllNodes(root, (node) => node.type === primitivesStub.SettingsValueField).find((node) => node.props.id === id);
+    const summaryOf = (root) => flatText(findByClass(root, 'dsafm_picker_text'));
+    const countOf = (root) => flatText(findByClass(root, 'dsafm_picker_meta'));
+    let tree = await expandCard(card.component, props);
+    assert.equal(summaryOf(tree), autoLabel, `${label}：初始名单只有 auto`);
+    // 多选里勾选 auto-approve：只暂存，不写库。
+    findByClass(tree, 'dsafm_picker').props.onClick();
+    hookIndex = 0;
+    tree = render(card.component, props);
+    const approveOption = findAllByClass(tree, 'dsafm_option').find((node) => JSON.stringify(node).includes(approveLabel));
+    assert.ok(approveOption, `${label}：多选里有 auto-approve 一行`);
+    findByClass(approveOption, 'dsafm_check').props.onChange();
+    await tick();
+    hookIndex = 0;
+    tree = render(card.component, props);
+    assert.equal(summaryOf(tree), `${autoLabel}、${approveLabel}`, `${label}：名单草稿含 auto 与新增的 auto-approve`);
+    assert.equal(countOf(tree), dicts['card.presets.count'].replace('{n}', '2'), `${label}：名单计数为 2`);
+    assert.equal(env.writes.length, 0, `${label}：勾选只暂存`);
+    if (poison) {
+      // 把另一个字段（基本设置组里的审查时限）改成非法值：整体草稿非法，保存置灰。
+      fieldOf(tree, 'approve-for-me-ctl-reviewer-timeoutMs').props.onEdit('abc');
+      await tick();
+      hookIndex = 0;
+      tree = render(card.component, props);
+      assert.equal(fieldOf(tree, 'approve-for-me-ctl-reviewer-timeoutMs').props.invalid, true, `${label}：审查时限草稿已非法`);
+      assert.equal(findByClass(tree, 'dsafm_save').props.disabled, true, `${label}：非法草稿阻止保存`);
+    }
+    // 点“移除该项”：名单草稿只剩新增的 auto-approve——已暂存的新增项不丢，auto 去掉。
+    findAllByClass(findByClass(tree, 'dsafm_auto_notice'), 'dsafm_locate')[1].props.onClick();
+    await tick();
+    hookIndex = 0;
+    tree = render(card.component, props);
+    assert.equal(summaryOf(tree), approveLabel, `${label}：移除后名单草稿只剩 auto-approve`);
+    assert.equal(countOf(tree), dicts['card.presets.count'].replace('{n}', '1'), `${label}：名单计数为 1`);
+    assert.equal(JSON.stringify(findByClass(tree, 'dsafm_picker')).includes(autoLabel), false, `${label}：名单草稿里不再有 auto`);
+    assert.equal(env.writes.length, 0, `${label}：移除只暂存，不写库`);
+    if (poison) {
+      // 非法字段的草稿原样保留，整体草稿仍不可保存——移除 auto 不替用户修正别的字段。
+      assert.equal(fieldOf(tree, 'approve-for-me-ctl-reviewer-timeoutMs').props.text, 'abc', `${label}：非法字段的草稿原样保留`);
+      assert.equal(findByClass(tree, 'dsafm_save').props.disabled, true, `${label}：移除 auto 不会让非法草稿变得可保存`);
+    } else {
+      assert.equal(findByClass(tree, 'dsafm_save').props.disabled, false, `${label}：草稿合法时移除后可保存`);
+    }
+    assert.ok(findByClass(tree, 'dsafm_auto_notice'), `${label}：尚未保存并回读确认，警示不撤下`);
+  }
+});
+
 test('“查看接管范围”打开接管组并定位到名单字段；目录不可读时警示附带“未知名单”说明；不可写时移除置灰', async () => {
   const env = await mountAutoCard({ writable: false, stateOverrides: { triggerPresets: { ...stateWithAutoInList({ readable: false }).triggerPresets } } });
   const dicts = env.dictionaries[0].dicts.zh;
@@ -16061,6 +16136,57 @@ test('composer：名单含 auto 且当前会话用官方 auto 时，在下拉框
     settings.props.onClick();
     assert.deepEqual(opened, [lang], `${lang} 点击打开插件设置`);
   }
+});
+
+test('composer：官方 auto 提醒的“打开插件设置”定位到接管名单字段——设置页挂载后接管组展开、名单字段在场，定位请求一次性取走且不写配置', async () => {
+  resetHooks();
+  const client = loadClient();
+  const saved = ['auto-approve', 'auto'];
+  const env = makeCtx({
+    currentSession: 's1',
+    snapshot: {
+      status: 'ready',
+      value: { mode: 'rules', trigger: { presets: saved } },
+      base: {},
+      user: { trigger: { presets: saved } },
+      revision: 1,
+      writable: true,
+    },
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { ...getStateResult({ active: false, blockedBy: 'official-auto', preset: 'auto' }), triggerPresets: stateWithAutoInList().triggerPresets } };
+      if (endpoint === 'approveForMe/presetCatalog') return { ok: true, value: { presets: stateWithAutoInList().triggerPresets.catalog.presets, configured: saved } };
+      if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [{ id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const dicts = env.dictionaries[0].dicts.zh;
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  assert.equal(card.options.inject().takeLocateField(), null, '点击前没有定位请求');
+  // composer 用插件级真实 openSettings（即设置页的 requestLocateField），只在外层记下传入的字段。
+  const dropdown = env.registrations.find((entry) => entry.options.name === 'conversation.input.left');
+  const realInject = dropdown.options.inject();
+  const requested = [];
+  const props = { t: (key) => dicts[key] ?? key, ...realInject, openSettings: (fieldId) => { requested.push(fieldId); realInject.openSettings(fieldId); } };
+  render(dropdown.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  const tree = render(dropdown.component, props);
+  findByClass(tree, 'dsafm_official_auto_settings').props.onClick();
+  assert.equal(env.writes.length, 0, '登记定位不写配置');
+  // 设置页挂载：接管组展开、名单字段在场可聚焦；定位请求一次性取走，不写配置。
+  resetHooks();
+  const cardProps = { t: (key) => dicts[key] ?? key, scope: env.scope, rpcCall: env.rpcCall, ...card.options.inject() };
+  const cardTree = await expandCard(card.component, cardProps);
+  const scopeGroup = findAllByClass(cardTree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-scope');
+  assert.ok(scopeGroup, '接管组在场');
+  const panel = scopeGroup.props.children.find((node) => node?.props?.id === 'dsafm-group-scope');
+  assert.equal(panel.props.hidden, false, '设置页挂载后接管组已展开');
+  assert.equal(findByClass(panel, 'dsafm_picker').props.id, 'approve-for-me-ctl-trigger-presets', '定位目标就是名单字段的控件');
+  assert.equal(card.options.inject().takeLocateField(), null, '定位请求一次性取走');
+  assert.equal(env.writes.length, 0, '定位不触发保存');
+  assert.deepEqual(requested, ['trigger.presets'], '点击打开设置时登记的定位目标是接管名单字段');
 });
 
 test('composer：官方 auto 提醒只在名单同时含 auto 时显示——切到其他预设或名单不含 auto 即消失；没有 openSettings 时不显示按钮', async () => {
