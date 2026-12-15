@@ -6634,7 +6634,8 @@ window.__ModuleLoader__.load({
 			// 旧服务端不下发或读取失败时保持 null，不凭猜测显示该限制。
 			const [hostPlatform, setHostPlatform] = react.useState(null);
 		// 生效层接管名单与宿主预设目录快照（getState.triggerPresets，design §10.2“名单中的官方 `auto`”）：
-		// 只按生效层判定名单是否含 `auto`，不看草稿；旧服务端无该字段或读取失败时保持 null，不猜名单。
+		// 只按生效层判定名单是否含 `auto`，不看草稿；旧服务端无该字段时为 null，不猜名单。
+		// 重取失败时保留上一次成功取得的快照（见下方 getState effect）。
 		const [triggerPresets, setTriggerPresets] = react.useState(null);
 		// 安装视图（getState.install，design §10.3、§4.7）：安装状态与本地文件服务三态；旧服务端无该字段时保持 null。
 		const [installState, setInstallState] = react.useState(null);
@@ -6677,6 +6678,11 @@ window.__ModuleLoader__.load({
 			};
 
 			// 诊断状态随配置修订重取：保存落库后提示与生效配置同步，不长期显示旧选择（design §6.2）。
+			// 重取失败（RPC 拒绝或传输异常）时接管名单不清空，保留上一次成功取得的快照：名单为 null 表示
+			// “不显示 auto 警示”，而读不到不等于生效层已不含 `auto`；清空会让警示在 `auto` 仍在时消失，
+			// 组收起时用户看不到多选里的 auto 标签，会以为已处理。保存成功但紧接着的重取失败时，警示保留到
+			// 下次成功重取确认不含 `auto` 才撤下（保守方向，requirements §6.1）；从未取得过名单时仍为 null，
+			// 不凭空显示。接管状态、平台与安装视图失败时照旧置 null：null 由组摘要按“无法确认”显示，不误导。
 			react.useEffect(() => {
 				if (rpcCall === null) return undefined;
 				let alive = true;
@@ -6687,7 +6693,6 @@ window.__ModuleLoader__.load({
 						if (response?.ok !== true) {
 							setConfigState(null);
 							setHostPlatform(null);
-							setTriggerPresets(null);
 							setInstallState(null);
 							return;
 						}
@@ -6707,7 +6712,6 @@ window.__ModuleLoader__.load({
 						if (alive === true) {
 							setConfigState(null);
 							setHostPlatform(null);
-							setTriggerPresets(null);
 							setInstallState(null);
 						}
 					});
@@ -8696,7 +8700,10 @@ window.__ModuleLoader__.load({
 			} else if (presetCatalogState !== undefined) {
 				const presetRows = presetCatalogState?.presets ?? [];
 				const presetConfigured = presetCatalogState?.configured ?? [];
-				const presetMissing = presetConfigured.filter((id) => !presetRows.some((row) => row.id === id));
+				// 官方 `auto` 不计入缺席预设，由名单警示统一解释（design §10.2）：手改配置把 `auto` 写进名单而
+				// 官方自动审查未启用时宿主目录里没有 `auto`，若按普通缺席项报故障，组外会同时出现“缺席预设”
+				// 故障提示与 `auto` 警示两套互相矛盾的解释；与 PresetPicker 多选的排除口径一致。
+				const presetMissing = presetConfigured.filter((id) => id !== "auto" && !presetRows.some((row) => row.id === id));
 				if (presetRows.length === 0) {
 					faultNotices.push({
 						severity: "fault",

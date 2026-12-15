@@ -16328,3 +16328,153 @@ test('设置页：保存被宿主拒绝（不推新快照）时 auto 警示保�
   assert.equal(findByClass(tree, 'dsafm_auto_notice').props.className.includes('dsafm_riskline'), true);
   assert.equal(JSON.stringify(findByClass(tree, 'dsafm_picker').props.children).includes('官方自动审查'), false, '草稿里的移除不丢');
 });
+
+// ───────── auto 警示的数据来源口径：重取失败保留上次名单、auto 不计入缺席预设（requirements §6.1 第 396 行；design §10.2） ─────────
+
+/** getState 的两种失败形态：RPC 拒绝（ok!==true）与传输异常（Promise 拒绝）。 */
+const getStateFailures = [
+  { label: 'RPC 拒绝', failWith: () => ({ ok: false }) },
+  { label: '传输异常', failWith: () => { throw new Error('bridge down'); } },
+];
+
+test('设置页：重取 getState 失败时保留上一次取得的名单，auto 警示不消失；下次成功取得不含 auto 的名单后才撤下', async () => {
+  for (const { label, failWith } of getStateFailures) {
+    resetHooks();
+    const client = loadClient();
+    // 服务端形态：'auto'＝生效层名单含 auto；'fail'＝getState 失败；'clean'＝生效层名单已不含 auto。
+    let phase = 'auto';
+    const getStateCalls = [];
+    const env = makeCtx({
+      snapshot: {
+        status: 'ready',
+        value: { mode: 'rules', trigger: { presets: ['auto-approve', 'auto'] } },
+        base: {},
+        user: { trigger: { presets: ['auto-approve', 'auto'] } },
+        revision: 1,
+        writable: true,
+      },
+      call: async (endpoint) => {
+        if (endpoint === 'approveForMe/getState') {
+          getStateCalls.push(phase);
+          if (phase === 'fail') return failWith();
+          const list = phase === 'auto' ? ['auto-approve', 'auto'] : ['auto-approve'];
+          return { ok: true, value: { ...stateWithAutoInList({ presets: list }), blockedBy: phase === 'auto' ? 'official-auto' : null } };
+        }
+        if (endpoint === 'approveForMe/presetCatalog') return { ok: true, value: { presets: stateWithAutoInList().triggerPresets.catalog.presets, configured: ['auto-approve', 'auto'] } };
+        if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
+        return { ok: true, value: {} };
+      },
+    });
+    client.apply(env.ctx);
+    const dicts = env.dictionaries[0].dicts.zh;
+    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const props = { t: (key) => dicts[key] ?? key, scope: env.scope, rpcCall: env.rpcCall, ...card.options.inject() };
+    let tree = await expandCard(card.component, props);
+    assert.ok(findByClass(tree, 'dsafm_auto_notice'), `${label}：名单含 auto 时警示在场`);
+    // 设置页打开期间宿主推新修订（如保存了别的字段），而这次 getState 失败：名单保留上次快照，警示仍在。
+    phase = 'fail';
+    await env.pushSnapshot(() => {});
+    hookIndex = 0;
+    tree = render(card.component, props);
+    await tick();
+    hookIndex = 0;
+    tree = render(card.component, props);
+    await tick();
+    hookIndex = 0;
+    tree = render(card.component, props);
+    assert.equal(getStateCalls.includes('fail'), true, `${label}：失败期间确实重取过 getState`);
+    assert.ok(findByClass(tree, 'dsafm_auto_notice'), `${label}：重取失败后警示仍在，不因读不到而消失`);
+    assert.equal(findByClass(tree, 'dsafm_auto_notice').props.className.includes('dsafm_riskline'), true, `${label}：仍是黄色警示行`);
+    // 之后成功取得不含 auto 的名单（保存移除并回读）：警示撤下。
+    phase = 'clean';
+    await env.pushSnapshot((next) => {
+      next.value.trigger.presets = ['auto-approve'];
+      next.user.trigger.presets = ['auto-approve'];
+    });
+    hookIndex = 0;
+    tree = render(card.component, props);
+    await tick();
+    hookIndex = 0;
+    tree = render(card.component, props);
+    await tick();
+    hookIndex = 0;
+    tree = render(card.component, props);
+    assert.equal(findAllByClass(tree, 'dsafm_auto_notice').length, 0, `${label}：成功回读确认生效层不含 auto 后撤下警示`);
+  }
+});
+
+test('设置页：首次 getState 就失败时从未取得名单，不凭空显示 auto 警示——已保存名单含 auto 也不猜', async () => {
+  for (const { label, failWith } of getStateFailures) {
+    resetHooks();
+    const client = loadClient();
+    const saved = ['auto-approve', 'auto'];
+    const env = makeCtx({
+      snapshot: {
+        status: 'ready',
+        value: { mode: 'rules', trigger: { presets: saved } },
+        base: {},
+        user: { trigger: { presets: saved } },
+        revision: 1,
+        writable: true,
+      },
+      call: async (endpoint) => {
+        if (endpoint === 'approveForMe/getState') return failWith();
+        if (endpoint === 'approveForMe/presetCatalog') return { ok: true, value: { presets: stateWithAutoInList().triggerPresets.catalog.presets, configured: saved } };
+        if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
+        return { ok: true, value: {} };
+      },
+    });
+    client.apply(env.ctx);
+    const dicts = env.dictionaries[0].dicts.zh;
+    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const props = { t: (key) => dicts[key] ?? key, scope: env.scope, rpcCall: env.rpcCall, ...card.options.inject() };
+    const tree = await expandCard(card.component, props);
+    assert.equal(findAllByClass(tree, 'dsafm_auto_notice').length, 0, `${label}：从未取得名单时不显示警示`);
+    assert.equal(JSON.stringify(tree).includes(dicts['risk.autoInList']), false, `${label}：不出现警示原句`);
+  }
+});
+
+test('名单含 auto 而宿主目录没有 auto（官方自动审查未启用）：组收起时不报“缺席预设”故障，由 auto 警示统一解释；名单另有真正缺席的预设时故障提示照常只列该项', async () => {
+  const autoApproveRow = { id: 'auto-approve', label: '自动审批', description: '', isDefault: true, isAuto: false, sandbox: 'workspace-write', approval: 'ask' };
+  const mount = async (saved) => {
+    resetHooks();
+    const client = loadClient();
+    const env = makeCtx({
+      snapshot: {
+        status: 'ready',
+        value: { mode: 'rules', trigger: { presets: saved } },
+        base: {},
+        user: { trigger: { presets: saved } },
+        revision: 1,
+        writable: true,
+      },
+      call: async (endpoint) => {
+        // getState 的名单按生效层回显；presetCatalog 的目录只有 auto-approve——宿主未提供官方 auto。
+        if (endpoint === 'approveForMe/getState') {
+          return { ok: true, value: { ...stateWithAutoInList(), triggerPresets: { list: saved, readable: true, catalog: { names: ['auto-approve'], presets: [autoApproveRow] } }, blockedBy: 'official-auto' } };
+        }
+        if (endpoint === 'approveForMe/presetCatalog') return { ok: true, value: { presets: [autoApproveRow], configured: saved } };
+        if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
+        return { ok: true, value: {} };
+      },
+    });
+    client.apply(env.ctx);
+    const dicts = env.dictionaries[0].dicts.zh;
+    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const props = { t: (key) => dicts[key] ?? key, scope: env.scope, rpcCall: env.rpcCall, ...card.options.inject() };
+    const tree = await expandCard(card.component, props);
+    return { tree, dicts };
+  };
+  const missingFaultsIn = (view) => findAllByClass(view.tree, 'dsafm_out_fault').filter((node) => flatText(node).includes(view.dicts['card.presets.missing']));
+  // ① 名单含 auto、目录没有 auto：auto 不算缺席，组外无故障提示；黄色警示在场统一解释。
+  let view = await mount(['auto-approve', 'auto']);
+  assert.equal(missingFaultsIn(view).length, 0, 'auto 不计入缺席预设，组外不报故障');
+  assert.equal(JSON.stringify(view.tree).includes(view.dicts['card.presets.missing']), false, '整棵树没有“缺席预设”文案');
+  assert.ok(findByClass(view.tree, 'dsafm_auto_notice'), 'auto 警示在场，统一解释这一项');
+  // ② 名单另有真正缺席的 ghost：故障提示照常出现在组外，且只列 ghost。
+  view = await mount(['auto-approve', 'auto', 'ghost']);
+  const faults = missingFaultsIn(view);
+  assert.equal(faults.length, 1, '真正缺席的预设仍在组外报故障');
+  assert.equal(flatText(findByClass(faults[0], 'dsafm_out_text')), `${view.dicts['card.presets.missing']}ghost`, '缺席清单只列 ghost，不含 auto');
+  assert.ok(findByClass(view.tree, 'dsafm_auto_notice'), 'auto 警示同时在场');
+});

@@ -80,7 +80,10 @@ const RETAINED = [
   // DEV-4：真实页面探针在目标页未到达时报未验证并以非零码退出（纯判定与替身会话，不启动浏览器）。
   'browser-shot.test.mjs',
   'client-primitives.test.mjs',
-  // 'client-contract.test.mjs'：仍断言已退役的 MigrationState 等 schema；九组已完成，恢复需按 0.3.0 现行 RPC 重写，不是简单开启。
+  // 'client.test.mjs' 与 'client-contract.test.mjs' 不在本运行器内，须带 --test-force-exit 单独运行
+  // （package.json 的 `test`／`test:client` 只跑前者）：前者是设置页、composer 与记录视图的渲染用例；
+  // 后者按 0.3.0 现行 RPC 断言客户端读取的结果字段都登记在 typert schema 里，且迁移机制
+  // （MigrationState、migration-pending）确已退役。
   'typert-manifest.test.mjs',
   'path-encoding.test.mjs',
   'local-config.test.mjs',
