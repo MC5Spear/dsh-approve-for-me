@@ -190,13 +190,19 @@ function conditionFactFailures(key, lang, text) {
       if (!spec) return true;
       const concept = spec[lang === 'zh' ? 0 : 1];
       const reversal = spec[lang === 'zh' ? 2 : 3];
-      if (id === '空预设条件' && !(lang === 'zh' ? /(?:不|无)[^。；]{0,5}接管/u : /no known preset|not[^.;]{0,12}(?:take|taken)/iu).test(clause)) return false;
+      if (id === '空预设条件' && !(lang === 'zh' ? /(?:没有|无)[^。；]{0,8}已知预设/u : /no known preset|not[^.;]{0,12}(?:take|taken)/iu).test(clause)) return false;
       return (!concept || affirmativeConcept(clause, lang, concept)) && !reversal?.test(clause);
     };
     if (!conditionRelation(text, condition, opposite, action, validate)) failures.push(id);
   };
   if (/^(?:hint|help)\.tools$/u.test(key)) check('空清单条件', EMPTY[lang], NONEMPTY[lang], lang === 'zh' ? /(?:覆盖|包含|适用|处理)(?:全部|所有|一切)/u : /(?:covers?|includes?|applies|handles?|takes?)[^.;]{0,12}\b(?:all|every)\b/iu);
-  if (key === 'help.trigger.presets' || key === 'card.presets.none') check('空预设条件', EMPTY[lang], NONEMPTY[lang], lang === 'zh' ? /已知[^。；]{0,12}(?:不|无)[^。；]{0,5}接管/u : /known preset/iu);
+  if (key === 'help.trigger.presets') check('空预设条件', EMPTY[lang], NONEMPTY[lang], lang === 'zh' ? /已知[^。；]{0,12}(?:不|无)[^。；]{0,5}接管/u : /known preset/iu);
+  if (key === 'card.presets.none') {
+    const ok = lang === 'zh'
+      ? /(?:没有|无)[^。；]{0,8}已知预设[^。；]{0,8}自动审批/u.test(text)
+      : /no known preset[^.;]{0,24}automatic approval/iu.test(text);
+    if (!ok) failures.push('空预设条件');
+  }
   if (key === 'help.reviewer.model') check('空强度自动条件', lang === 'zh' ? /留空|不填|强度.{0,4}空/u : /(?:empty|blank) effort/iu, lang === 'zh' ? /非空|不留空|强度.{0,4}不为空/u : /non[- ]?empty effort|not (?:an? )?(?:empty|blank) effort/iu, lang === 'zh' ? /自动/u : /automatic/iu);
   if (/^warn\.modelIssue\.globalUnset(?:Shadowed)?$/u.test(key) && (lang === 'zh' ? /(?:不只|不仅)(?:在|当)[^。；]{0,40}(?:交给人工决定|人工决定|全局)/u : /not only when[^.;]{0,60}(?:ask|global)/iu).test(text)) failures.push('仅在条件被扩大');
   if (key === 'hint.trigger.presets' || key === 'help.trigger.presets') check('清单内预设接管条件', lang === 'zh' ? /清单内/u : /(?<!un)\blisted\b/iu, lang === 'zh' ? /清单外/u : /\bunlisted\b/iu, lang === 'zh' ? /处理升权|接管升权/u : /hand[^.;]{0,30}escalation/iu);
@@ -305,8 +311,8 @@ export const COPY_FACTS = {
   'composer.ruleNext': [
     r('会话按规则使用模型', S(/会话/u, /规则/u, /\{model\}/u), S(/session/iu, /rule/iu, /\{model\}/iu)),
   ],
-  'card.map.duplicate': [r('每条件唯一', S(/重复/u, /作用范围|范围/u, /执行助手模型|模型/u, /一条|只能|唯一/u), S(/duplicate/iu, /scope/iu, /agent model/iu, /one rule|only one/iu))],
-  'card.map.incomplete': [r('未选模型不保存', S(/未选|没有选/u, /执行助手模型|模型/u, /保存/u, /不保留|不留|丢弃/u), AND(S(/no agent model|not chosen/iu, /model/iu), S(/not kept|dropped/iu, /saving|saved/iu)))],
+  'card.map.duplicate': [r('每条件唯一', S(/供应商/u, /执行助手模型|模型/u, /一条|只能|唯一/u), S(/provider/iu, /assistant model|model/iu, /one rule|only one/iu))],
+  'card.map.incomplete': [r('未选模型不保存', S(/没有|未选/u, /执行助手模型|模型/u, /保存/u, /不会保留|不保留|不留|丢弃/u), AND(S(/no (?:assistant|agent) model|not chosen/iu, /model/iu), S(/not kept|dropped|not be saved/iu, /saving|saved/iu)))],
   'card.map.legacy.title': [r('斜杠旧键需确认', S(/旧键|键/u, /斜杠/u, /确认/u), AND(S(/legacy|key/iu, /slash/iu), S(/confirm/iu)))],
   'card.map.legacy.pending': [r('确认前兼容读取原值', S(/确认前|未确认/u, /读取/u, /原值/u, /兼容/u), S(/until confirmed|before confirm/iu, /read|keeps/iu, /value/iu, /compatibility|as.is/iu))],
   'composer.title': [
@@ -318,18 +324,13 @@ export const COPY_FACTS = {
   'cardstate.waiting.timeout': [r('超时无结论', S(/审查/u, /超时/u, /未|无/u, /结论/u), S(/review/iu, /timed out|timeout/iu, /without|no|not/iu, /conclusion|decision/iu))],
   'cardstate.waiting.error': [r('故障不是安全判定', S(/自动审查/u, /未能完成/u), S(/automatic review/iu, /could not finish/iu))],
   'card.presets.none': [
-    r('空清单已知不接管', S(/空|清单为空/u, /清单|列表/u, /已知/u, /不|无/u, /接管/u), S(/empty/iu, /list/iu, /known|no known/iu, /no|not/iu, /taken over|take/iu)),
-    r('未知按设置', S(/无法识别|不能识别/u, /预设/u), S(/cannot be identified|unidentifiable/iu, /preset/iu)),
+    r('空清单已知不接管', S(/没有|无/u, /已知/u, /预设/u, /自动审批/u), S(/no known/iu, /preset/iu, /automatic approval|auto approval/iu)),
   ],
   'card.presets.unavailable': [
-    r('目录不可读', S(/读不到|无法读取|不可用/u, /预设|目录/u), S(/unavailable|cannot be read|unreadable/iu, /preset|catalog/iu)),
-    r('可能原因框架', S(/可能|原因/u), S(/possible|causes/iu)),
-    r('服务缺失', S(/服务缺失|服务.{0,4}缺失/u), S(/missing service|service.{0,10}missing/iu)),
-    r('读取失败', S(/读取失败|读取时失败|读取.{0,2}失败/u), S(/read failure|a read that failed|failed read|reading fails/iu)),
-    r('信息不可用', S(/没有可用|无可用|没有.{0,6}预设信息/u), S(/no preset information|unusable|without preset information/iu)),
-    r('检查服务后重试', S(/确认|检查/u, /服务/u, /重试/u), S(/check/iu, /service/iu, /retry/iu)),
+    r('目录不可读', S(/未能读取|读不到|无法读取|不可用/u, /预设|目录/u), S(/could not load|unavailable|cannot be read|unreadable/iu, /preset|catalog/iu)),
+    r('检查服务后重试', S(/确认|检查/u, /服务/u, /重试|再试/u), S(/check/iu, /service/iu, /try again|retry/iu)),
   ],
-  'card.presets.missing': [r('配置在场但当前表缺失', S(/配置/u, /存在/u, /当前/u, /预设表|预设/u, /没有|不在|缺失/u), S(/configured|config/iu, /absent|missing|not in/iu, /current/iu, /preset/iu, /table/iu))],
+  'card.presets.missing': [r('配置在场但当前表缺失', S(/已配置|配置/u, /当前/u, /预设/u, /没有|不在|缺失/u), S(/configured/iu, /preset/iu, /not in|absent|missing/iu, /catalog/iu))],
   'card.presets.missing.remedy': [
     r(
       '停用兼容自定义排查',
@@ -361,13 +362,13 @@ export const COPY_FACTS = {
 };
 // 每个不同事实只列一个主类；行为/状态与精确记号的测试职责分开。
 export const FACT_KINDS = {
-  positive: '跟随宿主|原因后实际模型|斜杠旧键需确认|确认前兼容读取原值|未知按设置|检查服务后重试|标准档与卸载清理|列表只显示最近记录|清理只删最久未写|备份保留记录|自动审查保留时限|默认落层跟随执行助手|会话按规则使用模型'.split('|'),
-  negative: '默认模型不可用|规则模型不可用|会话配置不可用|未选模型不保存|模型拒绝非最终结果|超时无结论|故障不是安全判定|目录不可读|服务缺失|读取失败|信息不可用|配置在场但当前表缺失|插件不改YAML|改显示不删文件|独立调用失败'.split('|'),
+  positive: '跟随宿主|原因后实际模型|斜杠旧键需确认|确认前兼容读取原值|检查服务后重试|标准档与卸载清理|列表只显示最近记录|清理只删最久未写|备份保留记录|自动审查保留时限|默认落层跟随执行助手|会话按规则使用模型'.split('|'),
+  negative: '默认模型不可用|规则模型不可用|会话配置不可用|未选模型不保存|模型拒绝非最终结果|超时无结论|故障不是安全判定|目录不可读|配置在场但当前表缺失|插件不改YAML|改显示不删文件|独立调用失败'.split('|'),
   condition: '重新启用或重启可能恢复|零立即超时|空清单已知不接管|排队计耗随开关|默认未设置|仅本会话选择|分叉会话同样转人工|委派会话不转人工|直接拒绝不转人工|转人工立即拒绝|重试不重置时限|零不显示抢答卡片|零不等待人工答复'.split('|'),
   direction: '审查独立调用'.split('|'),
   quantity: '毫秒单位|每条件唯一'.split('|'),
   format: [],
-  object: 'token 文本计量单位|本会话审查模型|可能原因框架|停用兼容自定义排查|来源说明'.split('|'),
+  object: 'token 文本计量单位|本会话审查模型|停用兼容自定义排查|来源说明'.split('|'),
 };
 
 /** 行为极性只作用于该事实的对象子句，不能从无关分句借否定或动作。 */
@@ -499,8 +500,8 @@ const SUBCONDITION_FACTS = {
   '否则模型默认': { zh: (text) => /否则|不然|若不支持/u.test(text), en: (text) => /otherwise|else|if not/iu.test(text) },
   '填写后只处理名单内': { zh: (text) => filledToolsRelation(text, 'zh'), en: (text) => filledToolsRelation(text, 'en') },
   '完整id作用范围': { zh: (text) => /完整.{0,4}模型/u.test(text) && !/(?:不完整|部分).{0,4}模型/u.test(text), en: (text) => /(?:full|complete) model id/iu.test(text) && !/(?:not full|not complete|partial) model id/iu.test(text) },
-  '唯一条件': { zh: (text) => /同一作用范围(?:与|和|加)(?:同一)?执行助手模型[^。；]{0,8}(?:一条|唯一)/u.test(text), en: (text) => /one rule (?:per|for each) scope (?:and|plus) agent model|(?:each )?scope plus (?:one )?agent model[^.;]{0,20}one rule/iu.test(text) },
-  '每条件唯一': { zh: (text) => /同一作用范围(?:与|加|和)(?:同一)?执行助手模型[^。；]{0,8}(?:一条|唯一)/u.test(text), en: (text) => /one rule (?:per|for each) scope (?:and|plus) agent model|(?:each )?scope plus (?:one )?agent model[^.;]{0,20}one rule/iu.test(text) },
+  '唯一条件': { zh: (text) => /执行助手模型[^。；]{0,12}(?:一条|只能|唯一)/u.test(text), en: (text) => /(?:assistant|agent) model[^.;]{0,60}(?:one rule|only one)/iu.test(text) },
+  '每条件唯一': { zh: (text) => /供应商[^。；]{0,8}执行助手模型[^。；]{0,12}(?:一条|只能|唯一)/u.test(text), en: (text) => /provider[^.;]{0,20}assistant model[^.;]{0,60}(?:one rule|only one)/iu.test(text) },
   '旧纯id任意provider': { zh: (text) => /纯(?:模型 )?\s*id[^。；]{0,8}任意 provider/iu.test(text), en: (text) => /plain.id[^.;]{0,20}any.provider/iu.test(text) },
   '斜杠确认且不自动改写': { zh: (text) => sents(text).some((part) => /确认前|未确认/u.test(part) && /原值/u.test(part) && /读取/u.test(part)), en: (text) => sents(text).some((part) => /until confirmed|before confirm(?:ation)?/iu.test(part) && /as.is/iu.test(part)) },
   '请求起算用剩余': { zh: (text) => sents(text).some((part) => /审批请求[^。；]{0,6}(?:起算|开始计时)/u.test(part) && /剩余|余下/u.test(part)), en: (text) => sents(text).some((part) => /(?:from|at) the approval request/iu.test(part) && /remainder|remaining/iu.test(part)) },
@@ -523,7 +524,7 @@ const SUBCONDITION_FACTS = {
   '空只关本层': { zh: (text) => !/(?:不只|不仅)关闭/u.test(text), en: (text) => !/disables? not only|not only this text check/iu.test(text) },
   '坏正则拒绝': { zh: (text) => /不可编译|无法编译/u.test(text) && !/(?:不可编译|无法编译)的行[^。；]{0,8}跳过/u.test(text), en: (text) => /uncompilable|cannot compile/iu.test(text) && !/(?:uncompilable|cannot compile)[^.;]{0,40}skipped/iu.test(text) },
   '下一渲染生效': { zh: (text) => /下一次|下次|随后/u.test(text), en: (text) => /next render/iu.test(text) },
-  '未选模型不保存': { zh: (text) => /未选|没有选/u.test(text), en: (text) => /no agent model|not chosen/iu.test(text) },
+  '未选模型不保存': { zh: (text) => /没有执行助手模型|未选|没有选/u.test(text), en: (text) => /no (?:assistant|agent) model|not chosen/iu.test(text) },
   '确认前兼容读取原值': { zh: (text) => /确认前|未确认/u.test(text), en: (text) => /until confirmed|before confirm(?:ation)?/iu.test(text) },
   '仅本会话选择': { zh: (text) => /只给这个会话|只给这一个会话|仅本会话/u.test(text) && !/不只给|不仅本会话/u.test(text), en: (text) => /this session only|only (?:for )?this session/iu.test(text) && !/not only (?:for )?this session|not this session only/iu.test(text) },
   '回读窗口及默认': { zh: (text) => /默认\s*200\s*条/u.test(text) && !/默认非\s*200|默认不(?:是|为)\s*200/u.test(text), en: (text) => /\b200 entries by default|default[^.;]{0,10}\b200\b/iu.test(text) && !/not\s+200|non[- ]?200/iu.test(text) },
@@ -604,14 +605,14 @@ const NEGATIVE_RELATIONS = {
   '默认模型不可用': [/不可用/u, /unavailable/iu],
   '规则模型不可用': [/不可用/u, /unavailable/iu],
   '会话配置不可用': [/不可用/u, /unavailable/iu],
-  '未选模型不保存': [/不保留该行|不留该行|丢弃/u, /not kept|dropped/iu],
+  '未选模型不保存': [/不会保留|不保留|不留|丢弃/u, /not kept|dropped|not be saved/iu],
   '超时无结论': [/未取得有效结论|无结论/u, /without a conclusion|no conclusion|without a decision|no decision/iu],
   '故障无有效结论': [/未取得有效结论|无有效结论/u, /without a conclusion|no valid conclusion/iu],
-  '目录不可读': [/读不到|无法读取|不可用/u, /unavailable|cannot be read|unreadable/iu],
+  '目录不可读': [/未能读取|读不到|无法读取|不可用/u, /could not load|unavailable|cannot be read|unreadable/iu],
   '服务缺失': [/服务缺失/u, /missing service/iu],
   '读取失败': [/读取失败/u, /read failure|a read that failed/iu],
   '信息不可用': [/没有可用预设信息|无可用预设信息/u, /no preset information|without preset information/iu],
-  '配置在场但当前表缺失': [/当前预设表里没有|不在当前预设表/u, /absent from[^.;]{0,20}current table|absent from|missing from/iu],
+  '配置在场但当前表缺失': [/当前目录没有[^。；]{0,12}预设|已配置的预设[^。；]{0,24}(?:没有|不在)/u, /configured preset[^.;]{0,40}(?:not in|missing|absent)/iu],
   '插件不改YAML': [/不解析|不改写/u, /never parses|never rewrites/iu],
   '减少采集不删': [/不删除已有记录|并不会删除已有记录/u, /never deletes|never removes/iu],
   '未设置跟随当前模型': [/未设置|没有设置/u, /unset|not set/iu],
@@ -619,7 +620,7 @@ const NEGATIVE_RELATIONS = {
   '关闭完全不接管': [/不接管/u, /no take.over|not take over/iu],
   '最高权限及更高不批': [/不会被自动批准|不会批准|不批准/u, /never auto.approved|never approved|not approved/iu],
   '零不裁剪': [/不裁剪|不截断/u, { assertion: /does not trim|no trimming|not trimmed/iu, meaning: { subject: /\b0\s*$/u, predicate: /^\s+no trimming\b/iu } }],
-  '空清单已知不接管': [/不接管|不会接管/u, /no known preset|not taken over/iu],
+  '空清单已知不接管': [/没有[^。；]{0,8}已知预设|不接管/u, /no known preset|not taken over/iu],
   '不接管与继续两分支': [/不接管/u, /no take.over|not take over/iu],
   '未设跟随当前模型': [/未设置|没有设置/u, /unset|not set/iu],
   '排队计耗随开关': [/不消耗本预算|不消耗这份预算|不占用/u, /never consume|does not consume|consume nothing/iu],
@@ -802,15 +803,15 @@ const BEHAVIOR_FACTS = {
   '默认模型不可用': behaviorNegative(/(?:默认|全局)[^。；:：]{0,12}(?:不可用|无法|不能|失败)/u, /default[^.;:]{0,25}(?:unavailable|cannot|failed)/iu),
   '规则模型不可用': behaviorNegative(/规则[^。；:：]{0,14}(?:不可用|无法)/u, /(?:rule|picked)[^.;:]{0,30}unavailable|unavailable[^.;:]{0,30}(?:rule|picked)/iu),
   '会话配置不可用': behaviorNegative(/会话[^。；:：]{0,30}不可用/u, /session[^.;:]{0,40}unavailable/iu),
-  '未选模型不保存': behaviorNegative(/(?:不保留|不留|丢弃)[^。；]{0,8}(?:行|模型)|(?:行|模型)[^。；]{0,8}(?:不保留|丢弃)/u, /not kept|dropped/iu),
+  '未选模型不保存': behaviorNegative(/保存时不会保留|不会保留|不保留该行|不留该行|丢弃/u, /not kept|dropped|not be saved/iu),
   '模型拒绝非最终结果': { zh: (text) => !claimsFinalOutcome(text, 'zh'), en: (text) => !claimsFinalOutcome(text, 'en') },
   '超时无结论': behaviorNegative(/(?:未取得|无)[^。；]{0,4}结论/u, /(?:without|no|not)[^.;]{0,8}(?:conclusion|decision)/iu),
   '故障无有效结论': behaviorNegative(/(?:未取得|无)[^。；]{0,4}结论/u, /(?:without|no|not)[^.;]{0,8}conclusion/iu),
-  '目录不可读': behaviorNegative(/读不到|无法读取|不可用/u, /unavailable|cannot be read|unreadable/iu),
+  '目录不可读': behaviorNegative(/未能读取|读不到|无法读取|不可用/u, /could not load|unavailable|cannot be read|unreadable/iu),
   '服务缺失': behaviorNegative(/服务[^。；]{0,4}缺失/u, /missing service|service[^.;]{0,8}missing/iu),
   '读取失败': behaviorNegative(/读取[^。；]{0,4}失败/u, /read failure|read that failed|failed read|reading fails/iu),
   '信息不可用': behaviorNegative(/(?:没有|无)[^。；]{0,6}(?:预设信息|可用)/u, /no preset information|unusable|without preset information/iu),
-  '配置在场但当前表缺失': { zh: (text) => /配置[^。；]{0,6}(?<!不)存在[^。；]{0,20}(?:没有|不在|缺失)/u.test(text), en: (text) => affirmativeConcept(text, 'en', /configured|config/iu) && /absent|missing|not in/iu.test(text) },
+  '配置在场但当前表缺失': { zh: (text) => /(?:已配置|配置)[^。；]{0,24}(?:没有|不在|缺失)|当前[^。；]{0,24}(?:没有|不在)[^。；]{0,8}(?:已配置|配置)[^。；]{0,6}预设/u.test(text), en: (text) => affirmativeConcept(text, 'en', /configured|config/iu) && /absent|missing|not in/iu.test(text) },
   '插件不改YAML': behaviorNegative(/(?:不解析[^。；]{0,4}不改写|不改写[^。；]{0,4}不解析)[^。；]{0,8}YAML/u, /(?:never|not)[^.;]{0,12}(?:parses\s+(?:nor|or)\s+rewrites|rewrites\s+(?:nor|or)\s+parses)[^.;]{0,12}YAML/iu),
   '减少采集不删': behaviorNegative(/(?:减少|调低|降低)[^。；]{0,6}采集[^。；]{0,4}(?:不|不会|并不)删除/u, /(?:reduc|turning.{0,12}down|lower|cut)[^.;]{0,30}(?:not|never|no)[^.;]{0,10}(?:delet|remove)/iu),
 };
@@ -819,6 +820,7 @@ const PLACEHOLDERS = {
   'warn.modelIssue.global': ['reason', 'effective'], 'warn.modelIssue.rule': ['reason', 'effective'],
   'warn.modelIssue.session': ['configured', 'reason', 'effective'],
   'composer.source': ['source'], 'composer.ruleNext': ['model'],
+  'card.presets.missing': ['preset'],
   'cardstate.waiting.deny': ['reason'],
 };
 export const normalizeCopy = (text) => String(text).replace(/[\u2060\u200b]/gu, '').replace(/\s+/gu, ' ').trim();

@@ -14,13 +14,13 @@ import { checkModeHelpFacts, checkEmptyGlobalReasonFacts } from './helpers/mode-
 
 const fails = (key, lang, text) => copyFactFailures(key, lang, text);
 
-test('登记事实职责完整：49 不同事实恰好各属一个主类', () => {
+test('登记事实职责完整：44 不同事实恰好各属一个主类', () => {
   // requirements §6.4.1 定稿缩短设置文案后，旧自写长句里 67 条补充事实随登记一并删除
   // （仍成立的保留）；退役的 tools/denyPatterns 文案事实随后移除；当前登记 49 条，
   // 逐字定稿由 client.test.mjs 的 §6.4.1 全表用例接管。
   const actual = [...new Set(Object.values(COPY_FACTS).flatMap((facts) => facts.map((fact) => fact.id)))].sort();
   const classified = Object.values(FACT_KINDS).flat();
-  assert.equal(actual.length, 49);
+  assert.equal(actual.length, 44);
   assert.equal(new Set(classified).size, classified.length, '分类不能重复占位');
   assert.deepEqual(classified.sort(), actual, '所有当前事实都须显式分类，不以分类代替行为反例');
 });
@@ -54,18 +54,12 @@ test('help 类换措辞正例：timeout 中英通过（排队计耗与重试两�
 });
 
 test('错误说明换措辞正例：预设缺失标签与目录不可用、行级重复条件中英通过', () => {
-  assert.deepEqual(fails('card.presets.missing', 'zh', '配置里存在、宿主当前预设表里没有的预设：'), []);
-  assert.deepEqual(fails('card.presets.missing', 'en', 'Still in the config but missing from the host\'s current preset table: '), []);
-  assert.deepEqual(
-    fails('card.presets.unavailable', 'zh', '预设目录当前读不到。可能的原因包括：权限预设服务缺失、读取时失败、或没有任何可用的预设信息；可先确认该服务可用，然后重试。'),
-    [],
-  );
-  assert.deepEqual(
-    fails('card.presets.unavailable', 'en', 'The preset catalog cannot be read right now. Possible causes include a missing service for permission presets, a read that failed, or no preset information at all; check that the service works, then retry.'),
-    [],
-  );
-  assert.deepEqual(fails('card.map.duplicate', 'zh', '该匹配条件重复了：同一作用范围加同一执行助手模型只允许一条规则。'), []);
-  assert.deepEqual(fails('card.map.duplicate', 'en', 'This match condition is duplicated: a single scope plus one agent model admits only one rule.'), []);
+  assert.deepEqual(fails('card.presets.missing', 'zh', '已配置的预设 {preset} 不在当前目录的列表里：当前目录没有它。请检查它是否仍在 DSH 中启用。'), []);
+  assert.deepEqual(fails('card.presets.missing', 'en', 'The configured preset {preset} is absent from the current catalog: it is missing from the current catalog. Check whether it is still enabled in DSH.'), []);
+  assert.deepEqual(fails('card.presets.unavailable', 'zh', '当前读不到权限预设目录。请检查 DSH 的权限预设服务后再试一次。'), []);
+  assert.deepEqual(fails('card.presets.unavailable', 'en', 'The preset catalog is unreadable right now. Check the DSH permission preset service, then try again.'), []);
+  assert.deepEqual(fails('card.map.duplicate', 'zh', '同一供应商与执行助手模型组合只能有一条规则。'), []);
+  assert.deepEqual(fails('card.map.duplicate', 'en', 'Each provider and assistant model combination can have only one rule.'), []);
 });
 
 test('模型 warning 换措辞正例：global 与 globalUnset 中英通过（占位符保持）', () => {

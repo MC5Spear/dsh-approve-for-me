@@ -140,25 +140,39 @@ window.__ModuleLoader__.load({
 			"card.map.col.effort": "推理强度",
 			"card.map.col.action": "操作",
 			"card.map.custom": "自定义…",
-			"card.map.placeholder.parent": "执行助手模型 id",
-			"card.map.placeholder.provider": "provider id",
-			"card.map.duplicate": "匹配条件重复：同一作用范围与执行助手模型只能有一条规则。",
-			"card.map.incomplete": "本行未选执行助手模型，保存时不保留该行。",
-			"card.map.targetIncomplete": "本行未选审查模型或引用不完整，保存时不保留该行。",
+			"card.map.placeholder.parent": "执行助手模型 ID",
+			"card.map.placeholder.provider": "供应商 ID",
+			"card.map.duplicate": "每种供应商和执行助手模型组合只能有一条规则。",
+			"card.map.incomplete": "此行没有执行助手模型，保存时不会保留。",
+			"card.map.targetIncomplete": "此行没有完整的审查模型，保存时不会保留。",
 			"card.map.legacy.title": "旧键含斜杠，请确认原意。",
-			"option.legacy.any": "任意 provider，模型 id 为 {id}",
-			"option.legacy.named": "指定 provider {provider}，模型 id 为 {id}",
+			"option.legacy.any": "任意供应商，模型 ID 为 {id}",
+			"option.legacy.named": "指定供应商 {provider}，模型 ID 为 {id}",
 			"card.map.legacy.pending": "确认前按兼容规则读取，原值保留。",
 			"card.map.backToList": "返回列表选择",
-			"option.scope.any": "任意 provider",
-			"option.scope.named": "指定 provider",
+			"option.scope.any": "任意供应商",
+			"option.scope.named": "指定供应商",
 			"warn.modelIssue.global": "默认审查模型不可用：{reason}。",
 			"warn.modelIssue.rule": "规则所选模型不可用：{reason}。",
 			"warn.modelIssue.session": "本会话所选的 {model} 不可用：{reason}。",
+			"warn.modelIssue.root": "根会话所选的 {model} 不可用：{reason}。",
+			"warn.modelIssue.effortUnsupported": "此模型不支持 {effort}，插件不会发送这项强度设置。",
 			"warn.modelIssue.fallback": "改用 {model}（{source}）。",
 			"warn.modelIssue.noFallback": "没有其他可用的审查模型。",
 			"warn.modelIssue.globalUnset": "默认审查模型未设置。若用到这一设置，插件会用执行助手当前的模型发起独立审查，不在执行助手的会话里作判断。",
 			"warn.modelIssue.followFailed": "无法用执行助手当前的模型发起独立审查。",
+			"warn.modelIssue.globalSuspended": "默认审查模型不可用，本次没有其他可用模型。",
+			"warn.modelIssue.suspendedReason": "仍有 {n} 个模型调用未确认退出，已暂停发起审查",
+			"warn.modelIssue.recovery": "未确认的模型调用减少到低于 {threshold} 个后自动恢复原选择；若一直未减少到该数量，需重启 DSH。",
+			"health.unconfirmedTotal": "仍有 {n} 个模型调用未确认退出。",
+			"health.limitExceeded": "供应商实际处理的请求数可能暂时超过你设置的上限。",
+			"health.routeSuspended": "{provider}/{model}：已暂停发起审查（仍有 {n} 个模型调用未确认退出）",
+			"health.recovery": "未确认的模型调用减少到低于 {threshold} 个后自动恢复；若一直未减少到该数量，需重启 DSH。",
+			"a11y.rowField": "第 {row} 行：{field}",
+			"a11y.removeRow": "删除第 {row} 行",
+			"a11y.expandGroup": "展开{group}",
+			"a11y.collapseGroup": "收起{group}",
+			"a11y.viewField": "查看{field}",
 			"composer.ruleNext": "此会话按规则使用 {model}。",
 			"card.field.defaultModel": "默认审查模型",
 			"card.field.parentModelRules": "按执行助手的模型选择审查模型",
@@ -166,11 +180,11 @@ window.__ModuleLoader__.load({
 			"card.cmap.unset": "未选择",
 			"card.cmap.col.model": "审查模型",
 			"card.cmap.col.max": "并发上限",
-			"card.cmap.placeholder": "provider/model",
-			"card.cmap.duplicate": "模型路由重复：同一路由只能有一行，不能保存。",
-			"card.cmap.badRoute": "模型须为完整路由 provider/模型 id；无 provider 段的行不能保存。",
-			"card.cmap.badMax": "上限须为非负整数；已选模型的行不能留空保存。",
-			"card.cmap.incomplete": "本行未选模型，保存时不保留该行。",
+			"card.cmap.placeholder": "供应商/模型 ID",
+			"card.cmap.duplicate": "同一供应商和模型只能设置一个并发上限。",
+			"card.cmap.badRoute": "请填写完整的供应商和模型 ID。",
+			"card.cmap.badMax": "请输入非负整数作为并发上限。",
+			"card.cmap.incomplete": "此行未选模型，保存时不会保留。",
 			"card.effort.unsupported": "不支持",
 			"effort.default": "自动选择",
 			"card.override": "已单独设置",
@@ -212,6 +226,10 @@ window.__ModuleLoader__.load({
 			"card.save": "保存",
 			"card.saving": "保存中…",
 			"card.failed": "未能保存。修改内容已保留，可以重试。",
+			"card.unsaved": "有未保存的修改。",
+			"card.leaveWarning": "离开此页会丢失未保存的修改。",
+			"save.status.rereadFailed": "未能读取设置。",
+			"save.status.rereadLoading": "正在重新读取…",
 			"save.status.saved": "设置已保存。",
 			"save.status.unconfirmed": "保存请求已提交，尚未确认生效。请重新读取设置。",
 			"save.status.mismatch": "读回的设置与修改不符：{field}。草稿已保留。",
@@ -247,8 +265,10 @@ window.__ModuleLoader__.load({
 			"composer.label": "审查模型",
 			"composer.openSettings": "打开插件设置",
 			"composer.officialAuto": "当前使用官方自动审查（auto），本插件不生效。",
-			"composer.followGlobal": "跟随全局（清除本会话选择）",
-			"composer.title": "为本会话单独选择审查模型。",
+			"composer.followGlobal": "使用继承设置（清除本会话选择）",
+			"composer.followGlobalShort": "使用继承设置",
+			"composer.title": "为本会话选择审查模型。根会话的选择也适用于没有单独选择的委派子代理。",
+			"composer.rootChoice": "根会话选择：{model}",
 			"composer.actualModel": "实际使用：{model}",
 			"composer.actualUnknown": "尚不能确定实际模型。",
 			"composer.source": "来源：{source}",
@@ -256,31 +276,34 @@ window.__ModuleLoader__.load({
 			"composer.empty": "没有可选模型",
 			"composer.catalogFailed": "未能读取模型目录。请检查模型服务后重试。",
 			"composer.failed": "未能更改本会话的审查模型。",
-			"composer.error.invalidModelRef": "模型引用不合法，应形如 provider/model",
-			"composer.error.storeUnwritable": "会话级选择写入失败：本地存储不可写。",
-			"composer.error.storeCapacityFull": "会话级选择条目已满，本次未保存；已有会话的选择保持不变。在其他会话改选「跟随全局」不会腾出位置——该会话的「跟随全局」仍是已保存的一条选择记录，同样占用容量。",
-			"composer.error.storeBackupFailed": "保存未完成：本地选择文件已损坏，备份原文件失败，原文件已保留；请检查本机存储后重试。",
-			"composer.storeCorrupt": "本地会话模型选择文件已损坏，原有会话选择已失效；下次保存会先把原文件备份，再从空表开始，之后需重新设置各会话的选择。",
-			"composer.storeRecovered": "已从损坏的选择文件恢复：原文件已备份为 {file}，本次保存从空表开始；原有会话选择已失效，需重新设置。",
+			"composer.error.invalidModelRef": "请填写供应商和完整的模型 ID。",
+			"composer.error.storeUnwritable": "无法写入本地模型选择，原设置未变。",
+			"composer.error.storeCapacityFull": "已达到存储上限。本次选择没有保存，已有选择未变。",
+			"composer.error.storeBackupFailed": "未能备份损坏的选择文件，原文件未被覆盖。请检查本地存储后重试。",
+			"composer.storeReadFailed": "未能读取会话的审查模型选择。请检查本地存储。",
+			"composer.storeCorrupt": "会话模型选择文件已损坏。下次保存会先备份该文件；原有选择需要重新设置。",
+			"composer.storeDamaged": "部分会话的审查模型选择已损坏。下次保存前，插件会先备份原文件。",
+			"composer.storeReselect": "请重新选择本会话的审查模型。",
+			"composer.storeRecovered": "原文件已备份到 {file}。本次选择已保存，其余会话的选择需要重新设置。",
+			"composer.storeRecoveredDamaged": "原文件已备份到 {file}。本次选择已保存。",
 			"composer.fallbackBadge": "已回退",
 			"composer.pendingSession": "会话开始后将使用此设置。",
 			"composer.takeoverNext": "插件将独立调用 {model} 审查下一次申请。",
 			"composer.section.model": "模型",
 			"composer.section.effort": "推理强度",
 			"card.presets.label": "启用自动审批的权限预设",
-			"card.presets.empty": "未选择任何预设",
+			"card.presets.empty": "未选择预设",
 			"card.presets.count": "已选 {n} 个",
 			"card.presets.default": "默认",
-			"card.presets.none": "清单为空时，已知预设都不会接管审批；无法识别的预设按「无法识别权限预设时」的设置处置。",
-			"card.presets.missing": "配置中存在但当前预设表里没有：",
-			"card.presets.missing.remedy": "该预设不在宿主当前预设表中。可依次检查：插件是否已停用、宿主版本是否兼容、预设是否为自定义。重新启用插件或重启宿主可能恢复；仍未恢复时按上述原因逐项排查。插件已卸载且配置仍选择该预设时，可改选标准权限档，彻底清理按使用说明的卸载一节手工处理；插件不解析、不改写用户 YAML。",
-			"card.presets.unavailable": "读不到预设目录。可能原因：服务缺失、读取失败或没有可用预设信息；可确认权限预设服务可用后重试。",
+			"card.presets.none": "没有已知预设会使用自动审批。",
+			"card.presets.missing": "当前目录没有这个已配置的预设：{preset}。请检查它是否仍在 DSH 中启用。",
+			"card.presets.missing.remedy": "该预设不在宿主当前预设表中。可依次检查：插件是否已停用、宿主版本是否兼容、预设是否为自定义。重新启用插件或重启宿主可能恢复；仍未恢复时按上述原因逐项排查。插件已卸载且配置仍选择该预设时，可改选标准权限档；彻底清理请按使用说明卸载一节手工处理。插件不解析、不改写用户 YAML。",
+			"card.presets.unavailable": "未能读取权限预设目录。请检查 DSH 的权限预设服务后重试。",
 			"preset.builtin.auto-approve.label": "自动审批",
 			"preset.builtin.auto-approve.description": "默认使用与 `workspace-write` 相同的沙箱和审批策略。符合接管条件的升权请求先由插件审查。",
 			// 官方自动审查（auto）在多选里的标记（design §10.2）：不作为可新增选项，已在名单中时可见。
 			"preset.officialAuto.label": "官方自动审查（auto）",
-			"preset.officialAuto.description": "不由本插件接管。",
-			"preset.officialAuto.tag": "官方自动审查，不接管",
+			"preset.officialAuto.tag": "本插件不接管",
 			"card.valueUnset": "未设置",
 			"unit.bytes": "字节",
 			"card.bool.on": "开启",
@@ -487,7 +510,14 @@ window.__ModuleLoader__.load({
 			"detail.requestedModel": "请求的模型",
 			"detail.effort": "推理强度",
 			"detail.routeLayer": "模型选择来源",
+			"detail.modelSource": "模型选择来源",
 			"detail.fallbackReason": "回退原因",
+			"detail.fallbackRecovery": "恢复条件",
+			"detail.actualNone": "无",
+			"detail.fallbackRecoveryText": "未确认的模型调用减少到低于 {threshold} 个后自动恢复原选择；若一直未减少到该数量，需重启 DSH。",
+			"detail.rationaleTruncated": "仅保存了部分判断理由。",
+			"detail.programCheckScope": "程序内容未经过 H1–H3 命令专项检查。",
+			"detail.checkScope": "检查范围",
 			"detail.attempts": "尝试次数",
 			"detail.usage": "实际用量",
 			"detail.estimatedInput": "估算输入",
@@ -593,6 +623,7 @@ window.__ModuleLoader__.load({
 			// 只说明本次模型输出被截断，不给任何一段全文贴「已截断」。
 			"detail.generationTruncated": "模型达到生成上限，未能给出完整结论。",
 			"layer.session": "本会话选择",
+			"layer.root": "继承根会话选择",
 			"layer.parent-map": "执行助手模型规则",
 			"layer.global": "全局默认",
 			"layer.follow-parent": "跟随执行助手的模型",
@@ -782,6 +813,7 @@ window.__ModuleLoader__.load({
 			"failureCategory.human-timeout": "人工等待超时（human-timeout）",
 			"failureCategory.human-unavailable": "人工通道不可用（human-unavailable）",
 			"failureCategory.plugin-stopped": "插件停止（plugin-stopped）",
+			"failureCategory.format-invalid": "输出格式不符（format-invalid）",
 			"failureCategory.invalid-verdict": "无效判定（invalid-verdict）",
 			"failureCategory.internal-error": "内部错误（internal-error）",
 			"failureCategory.unknown": "未知（unknown）",
@@ -797,7 +829,7 @@ window.__ModuleLoader__.load({
 			"field.trigger.unknown": "无法识别权限预设时",
 			"field.trigger.auditEverySkip": "逐条记录因预设不匹配而跳过的申请",
 			"field.reviewer.allowShareReads": "允许自动审批读取共享盘",
-			"field.reviewer.timeoutMs": "审查时限",
+			"field.reviewer.timeoutMs": "审查时限（毫秒）",
 			"field.reviewer.maxTokens": "模型回复上限（token）",
 			"field.ui.humanCardDuringReview": "审查期间显示人工审批卡片",
 			"field.ui.trace.ownView": "显示审查记录",
@@ -843,8 +875,11 @@ window.__ModuleLoader__.load({
 			"field.language.ui": "插件界面语言",
 			"field.language.agent": "审查和通知语言",
 			"validate.number": "{label} 需要非负整数。",
-			"validate.numberMs": "{label} 需要 0 至 2147483647 之间的整数毫秒数。",
-			"validate.option": "{label} 取值非法",
+			"validate.numberMs": "请为「{label}」输入 0 至 2,147,483,647 之间的整数毫秒数，最长约 24.9 天。",
+			"validate.option": "请选择 {label} 支持的选项。",
+			"validate.duplicate": "{label} 中有重复项：{item}。",
+			"validate.limit": "{label} 超过允许的上限（{limit}）。",
+			"validate.ruleRow": "第 {row} 条规则无效：{reason}。尚未保存。",
 			"option.language.ui.auto": "跟随 DSH",
 			"option.language.ui.zh": "中文",
 			"option.language.ui.en": "英文",
@@ -916,11 +951,10 @@ window.__ModuleLoader__.load({
 			// 事实出现，共同风险句两分支同时适用时不重复。
 			// 风险两分支（requirements §6.4.2 第 588—589 行）：当前生效与「保存后」分别按适用事实出现；
 			// 状态短语与共同后果分行显示，不用旧线风险句代替原文。
-			"risk.takeover.configBlocked": "插件配置无效，当前不接管审批，申请由 DSH 审批。",
+			"risk.takeover.configBlocked": "插件配置无效，暂由 DSH 审批。请检查 DSH 启动日志，修正配置后再试。",
 			// 名单含官方 auto（requirements §6.4 第 609 行、§6.1 第 396 行）：该项无效，提供定位与移除办法。
 			"risk.autoInList": "接管名单里有官方自动审查（auto）。本插件不会接管该预设。请从名单中移除 auto 并保存。",
 			"risk.autoInList.remove": "移除该项",
-			"risk.autoInList.catalogUnknown": "读不到宿主的预设目录，无法核对名单里的 auto 是否仍为官方自动审查。",
 			"risk.takeover.expanded": "保存后，更多升权申请将交给插件审查。",
 			"risk.capture.current": "正在保存全文记录",
 			"risk.capture.full": "保存后将开始保存全文记录。",
@@ -939,12 +973,15 @@ window.__ModuleLoader__.load({
 			"view.stillAnswerable": "仍可在这张审批卡片上决定。",
 			"datause.title": "审查会使用哪些资料",
 			"datause.body": "自动审批会将判断所需的命令、相关对话和文件内容发送给所选的审查模型服务。这些资料可能包含项目中的私人信息、密码或密钥。启用前，请确认所选模型服务适合处理这些资料。",
+			"datause.fallback": "所选模型不可用时，插件按已保存的回退规则改用其他已配置的模型（直接尝试全局默认），资料会发给最终实际使用的接收方；插件不会自动新增接收方，也不会在同一次审查的重试中更换供应商。",
 			// 安装状态与本地文件服务不可用的说明（requirements §6.4 第 607–608 行、ISS-612）：来源是 getState.install；
 			// 0.3.0 线已退役迁移/数据发送接受机制（requirements §5.3.1），不再有逐项清单与效果句。
+			"install.loading": "正在读取安装状态…",
 			"install.incomplete": "安装尚未完成。",
 			"install.failed": "插件未能加载。",
 			"install.unknown": "无法确认安装状态。",
 			"install.fileServiceUnavailable": "DSH 暂时不能为审查读取本地文件。请联系管理员检查文件服务。",
+			"install.noReason": "未提供原因。",
 			"install.reason": "原因：{v}",
 			"card.clearStagedNote": "保存后取消此处的单独设置。",
 			"value.off": "关闭",
@@ -971,14 +1008,14 @@ window.__ModuleLoader__.load({
 			"card.map.col.effort": "Reasoning effort",
 			"card.map.col.action": "Actions",
 			"card.map.custom": "Custom…",
-			"card.map.placeholder.parent": "Agent model id",
-			"card.map.placeholder.provider": "Provider id",
-			"card.map.duplicate": "Duplicate match condition: one rule per scope and agent model.",
-			"card.map.incomplete": "No agent model chosen on this row; it is not kept when saving.",
-			"card.map.targetIncomplete": "No complete reviewer model is chosen on this row; it is not kept when saving.",
+			"card.map.placeholder.parent": "Assistant model ID",
+			"card.map.placeholder.provider": "Provider ID",
+			"card.map.duplicate": "Each provider and assistant model combination can have only one rule.",
+			"card.map.incomplete": "This row has no assistant model and will not be saved.",
+			"card.map.targetIncomplete": "This row has no complete review model and will not be saved.",
 			"card.map.legacy.title": "This legacy key contains a slash; confirm its original meaning.",
-			"option.legacy.any": "Any provider, model id {id}",
-			"option.legacy.named": "Provider {provider}, model id {id}",
+			"option.legacy.any": "Any provider, model ID {id}",
+			"option.legacy.named": "Provider {provider}, model ID {id}",
 			"card.map.legacy.pending": "Until confirmed, the key keeps its value and is read per the compatibility rules.",
 			"card.map.backToList": "Choose from list",
 			"option.scope.any": "Any provider",
@@ -986,10 +1023,24 @@ window.__ModuleLoader__.load({
 			"warn.modelIssue.global": "The default review model is unavailable: {reason}.",
 			"warn.modelIssue.rule": "The model selected by this rule is unavailable: {reason}.",
 			"warn.modelIssue.session": "The model selected for this session, {model}, is unavailable: {reason}.",
+			"warn.modelIssue.root": "The model selected in the root session, {model}, is unavailable: {reason}.",
+			"warn.modelIssue.effortUnsupported": "This model does not support {effort}. The plugin will omit the effort setting.",
 			"warn.modelIssue.fallback": "Using {model} instead ({source}).",
 			"warn.modelIssue.noFallback": "No other review model is available.",
 			"warn.modelIssue.globalUnset": "No default review model is set. When review falls back to this setting, the plugin makes a separate call to the assistant’s current model, outside the assistant’s session.",
 			"warn.modelIssue.followFailed": "A separate review call could not be made with the assistant’s current model.",
+			"warn.modelIssue.globalSuspended": "The default review model is unavailable and no other model can be used for this request.",
+			"warn.modelIssue.suspendedReason": "There are still {n} model calls with unconfirmed exit; sending reviews on this route is paused.",
+			"warn.modelIssue.recovery": "Your original choice is restored automatically once fewer than {threshold} unconfirmed model calls remain; if the count never drops below that, restart DSH.",
+			"health.unconfirmedTotal": "There are still {n} model calls with unconfirmed exit.",
+			"health.limitExceeded": "Requests actually handled by the provider may temporarily exceed the limit you set.",
+			"health.routeSuspended": "{provider}/{model}: reviewing paused (still {n} model calls with unconfirmed exit).",
+			"health.recovery": "Restores automatically once fewer than {threshold} unconfirmed model calls remain; if the count never drops below that, restart DSH.",
+			"a11y.rowField": "Row {row}: {field}",
+			"a11y.removeRow": "Remove row {row}",
+			"a11y.expandGroup": "Expand {group}",
+			"a11y.collapseGroup": "Collapse {group}",
+			"a11y.viewField": "View {field}",
 			"composer.ruleNext": "This session uses {model} according to its matching rule.",
 			"card.field.defaultModel": "Default review model",
 			"card.field.parentModelRules": "Select a reviewer by the assistant’s model",
@@ -997,11 +1048,11 @@ window.__ModuleLoader__.load({
 			"card.cmap.unset": "Not selected",
 			"card.cmap.col.model": "Review model",
 			"card.cmap.col.max": "Concurrency limit",
-			"card.cmap.placeholder": "provider/model",
-			"card.cmap.duplicate": "Duplicate model route: one row per route; duplicates cannot be saved.",
-			"card.cmap.badRoute": "The model must be a full route provider/model-id; rows without a provider part cannot be saved.",
-			"card.cmap.badMax": "The limit must be a non-negative integer; a row with a model cannot be saved with it blank.",
-			"card.cmap.incomplete": "No model chosen on this row; it is not kept when saving.",
+			"card.cmap.placeholder": "Provider/model ID",
+			"card.cmap.duplicate": "Each provider and model can have only one concurrency limit.",
+			"card.cmap.badRoute": "Enter both the provider and the model ID.",
+			"card.cmap.badMax": "Enter a nonnegative integer for the concurrency limit.",
+			"card.cmap.incomplete": "No model is selected. This row will not be saved.",
 			"card.effort.unsupported": "Unsupported",
 			"effort.default": "Automatic",
 			"card.override": "Custom setting",
@@ -1043,6 +1094,10 @@ window.__ModuleLoader__.load({
 			"card.save": "Save",
 			"card.saving": "Saving…",
 			"card.failed": "Could not save. Your edits are still here. Try again.",
+			"card.unsaved": "You have unsaved changes.",
+			"card.leaveWarning": "If you leave this page, you’ll lose your unsaved changes.",
+			"save.status.rereadFailed": "Could not load settings.",
+			"save.status.rereadLoading": "Reloading…",
 			"save.status.saved": "Settings saved.",
 			"save.status.unconfirmed": "The save request was submitted, but the change has not been confirmed. Reload settings.",
 			"save.status.mismatch": "The saved value differs from your edit: {field}. Your draft has been kept.",
@@ -1076,8 +1131,10 @@ window.__ModuleLoader__.load({
 			"composer.label": "Review model",
 			"composer.openSettings": "Open plugin settings",
 			"composer.officialAuto": "Official Auto (auto) is active. This plugin is inactive in this session.",
-			"composer.followGlobal": "Follow global (clear this session)",
-			"composer.title": "Choose a review model for this session.",
+			"composer.followGlobal": "Inherit settings (clear this session’s choice)",
+			"composer.followGlobalShort": "Inherit settings",
+			"composer.title": "Choose a review model for this session. A root session’s choice also applies to delegated agents without their own choice.",
+			"composer.rootChoice": "Root session choice: {model}",
 			"composer.actualModel": "Model used: {model}",
 			"composer.actualUnknown": "The model in use could not be confirmed.",
 			"composer.source": "Source: {source}",
@@ -1085,30 +1142,33 @@ window.__ModuleLoader__.load({
 			"composer.empty": "No models available",
 			"composer.catalogFailed": "Could not load the model catalog. Check the model service and try again.",
 			"composer.failed": "Could not change this session’s review model.",
-			"composer.error.invalidModelRef": "Invalid model reference; it should look like provider/model",
-			"composer.error.storeUnwritable": "Failed to save the session-level choice: local storage is not writable.",
-			"composer.error.storeCapacityFull": "The session-level choice table is full, so this choice was not saved; existing session choices are unchanged. Setting another session to “Follow global” does not free a slot: its “Follow global” is itself a saved entry and still occupies the table.",
-			"composer.error.storeBackupFailed": "Save not completed: the local selection file is corrupt and backing it up failed; the original file is kept. Check local storage and retry.",
-			"composer.storeCorrupt": "The local session model selection file is corrupt and earlier session choices no longer apply; the next save backs the file up first and starts from an empty table — set session choices again afterwards.",
-			"composer.storeRecovered": "Recovered from a corrupt selection file: the original was backed up as {file}; this save started from an empty table. Earlier session choices no longer apply and need to be set again.",
+			"composer.error.invalidModelRef": "Enter the provider and the full model ID.",
+			"composer.error.storeUnwritable": "Could not write the local model choice. The previous setting is unchanged.",
+			"composer.error.storeCapacityFull": "The storage limit has been reached. This choice was not saved; existing choices are unchanged.",
+			"composer.error.storeBackupFailed": "The damaged choices file could not be backed up and was not overwritten. Check local storage and try again.",
+			"composer.storeReadFailed": "Could not read the saved review model choices. Check local storage.",
+			"composer.storeCorrupt": "The session model choices file is damaged. It will be backed up before the next save. Earlier choices must be set again.",
+			"composer.storeDamaged": "Some session review model choices are damaged. The plugin will back up the original file before the next save.",
+			"composer.storeReselect": "Select the review model for this session again.",
+			"composer.storeRecovered": "The original file was backed up to {file}. This choice has been saved. Set the other sessions’ choices again.",
+			"composer.storeRecoveredDamaged": "The original file was backed up to {file}. This choice has been saved.",
 			"composer.fallbackBadge": "Fallback",
 			"composer.pendingSession": "This setting will apply when the session starts.",
 			"composer.takeoverNext": "The plugin will make a separate call to {model} for the next review.",
 			"composer.section.model": "Model",
 			"composer.section.effort": "Reasoning effort",
 			"card.presets.label": "Permission presets for automatic approval",
-			"card.presets.empty": "No preset selected",
+			"card.presets.empty": "No presets selected",
 			"card.presets.count": "Selected: {n}",
 			"card.presets.default": "Default",
-			"card.presets.none": "With an empty list no known preset is taken over; presets that cannot be identified follow \"When the preset cannot be identified\".",
-			"card.presets.missing": "Configured but absent from the current preset table: ",
+			"card.presets.none": "No known preset will use automatic approval.",
+			"card.presets.missing": "This configured preset is not in the catalog: {preset}. Check whether it is still enabled in DSH.",
 			"card.presets.missing.remedy": "The preset is absent from the host's current table. Check in turn: a disabled plugin, an incompatible host version, or a custom preset. Re-enabling or restarting may restore it; if it is still absent, work through the checks above one by one. If the plugin is uninstalled while the config still selects it, pick a standard tier, and follow the uninstall section of the manual for full cleanup; the plugin never parses or rewrites user YAML.",
-			"card.presets.unavailable": "The preset catalog is unavailable. Possible causes: a missing service, a read failure, or no preset information; check the permission preset service and retry.",
+			"card.presets.unavailable": "Could not load the permission preset catalog. Check the DSH permission preset service and try again.",
 			"preset.builtin.auto-approve.label": "Auto approval",
 			"preset.builtin.auto-approve.description": "By default, this preset uses the same sandbox and approval policy as `workspace-write`. The plugin reviews escalation requests within its configured scope.",
 			"preset.officialAuto.label": "Official Auto (auto)",
-			"preset.officialAuto.description": "Not handled by this plugin.",
-			"preset.officialAuto.tag": "Official Auto, not handled",
+			"preset.officialAuto.tag": "Not handled by this plugin",
 			"card.valueUnset": "Not set",
 			"unit.bytes": "bytes",
 			"card.bool.on": "On",
@@ -1311,7 +1371,14 @@ window.__ModuleLoader__.load({
 			"detail.requestedModel": "Requested model",
 			"detail.effort": "Reasoning effort",
 			"detail.routeLayer": "Model choice source",
+			"detail.modelSource": "Model choice source",
 			"detail.fallbackReason": "Fallback reason",
+			"detail.fallbackRecovery": "Recovery condition",
+			"detail.actualNone": "None",
+			"detail.fallbackRecoveryText": "Your original choice is restored automatically once fewer than {threshold} unconfirmed model calls remain; if the count never drops below that, restart DSH.",
+			"detail.rationaleTruncated": "Only part of the rationale was saved.",
+			"detail.programCheckScope": "The H1–H3 command checks did not cover the program text.",
+			"detail.checkScope": "Check scope",
 			"detail.attempts": "Attempts",
 			"detail.usage": "Reported usage",
 			"detail.estimatedInput": "Estimated input",
@@ -1419,6 +1486,7 @@ window.__ModuleLoader__.load({
 			// it describes the model output only; no full-text section is tagged as truncated.
 			"detail.generationTruncated": "The model reached its generation limit before completing a decision.",
 			"layer.session": "Session choice",
+			"layer.root": "Inherited from root session",
 			"layer.parent-map": "Assistant model rule",
 			"layer.global": "Global default",
 			"layer.follow-parent": "Follow the assistant’s model",
@@ -1608,6 +1676,7 @@ window.__ModuleLoader__.load({
 			"failureCategory.human-timeout": "human wait timeout (human-timeout)",
 			"failureCategory.human-unavailable": "human channel unavailable (human-unavailable)",
 			"failureCategory.plugin-stopped": "plugin stopped (plugin-stopped)",
+			"failureCategory.format-invalid": "Invalid output format (format-invalid)",
 			"failureCategory.invalid-verdict": "invalid verdict (invalid-verdict)",
 			"failureCategory.internal-error": "internal error (internal-error)",
 			"failureCategory.unknown": "unknown (unknown)",
@@ -1623,7 +1692,7 @@ window.__ModuleLoader__.load({
 			"field.trigger.unknown": "When the permission preset is unknown",
 			"field.trigger.auditEverySkip": "Log each request skipped because of its preset",
 			"field.reviewer.allowShareReads": "Allow automatic approval to read network shares",
-			"field.reviewer.timeoutMs": "Review time limit",
+			"field.reviewer.timeoutMs": "Review time limit (ms)",
 			"field.reviewer.maxTokens": "Model output limit (tokens)",
 			"field.ui.humanCardDuringReview": "Show the approval card during review",
 			"field.ui.trace.ownView": "Show review records",
@@ -1669,8 +1738,11 @@ window.__ModuleLoader__.load({
 			"field.language.ui": "Plugin interface language",
 			"field.language.agent": "Review and notification language",
 			"validate.number": "Enter a nonnegative integer for {label}.",
-			"validate.numberMs": "Enter a whole number of milliseconds from 0 to 2147483647 for {label}.",
-			"validate.option": "{label} has an invalid value",
+			"validate.numberMs": "Enter a whole number of milliseconds from 0 to 2,147,483,647 for {label}. The maximum is about 24.9 days.",
+			"validate.option": "Choose a supported option for {label}.",
+			"validate.duplicate": "Duplicate entry in {label}: {item}.",
+			"validate.limit": "{label} exceeds the limit ({limit}).",
+			"validate.ruleRow": "Rule {row} is invalid: {reason}. Changes have not been saved.",
 			"option.language.ui.auto": "Follow DSH",
 			"option.language.ui.zh": "Chinese",
 			"option.language.ui.en": "English",
@@ -1741,10 +1813,9 @@ window.__ModuleLoader__.load({
 			"native.unknown": "Local files can't be read for review right now. The cause is unclear; ask your DSH administrator to investigate.",
 			"native.impact": "Local file checks are unavailable. Review can continue if other evidence establishes the facts needed for this action. If necessary evidence is still missing, the action will not be approved automatically.",
 			// 四类风险双分支（design B 风险表）——英文档与中档案同键齐备。
-			"risk.takeover.configBlocked": "The plugin configuration is invalid. The plugin does not handle approvals; DSH does.",
+			"risk.takeover.configBlocked": "The plugin configuration is invalid. DSH is handling approvals. Check the DSH startup log, correct the configuration, and try again.",
 			"risk.autoInList": "The list includes the official Auto preset (auto). This plugin never handles that preset. Remove auto from the list and save.",
 			"risk.autoInList.remove": "Remove it",
-			"risk.autoInList.catalogUnknown": "The host preset catalog could not be read, so the auto entry in the list cannot be checked against the official Auto preset.",
 			"risk.takeover.expanded": "Saving will send more escalation requests to the plugin for review.",
 			"risk.capture.current": "Full-text recording is on",
 			"risk.capture.full": "Saving will turn on full-text recording.",
@@ -1757,11 +1828,14 @@ window.__ModuleLoader__.load({
 			"view.stillAnswerable": "You can still decide on this approval card.",
 			"datause.title": "What information is used for review",
 			"datause.body": "Automatic approval sends the commands, relevant conversations, and file contents needed for its decision to the selected review model service. This information may include private project information, passwords, or keys. Before enabling automatic approval, make sure the selected model service is suitable for handling this information.",
+			"datause.fallback": "If the selected model is unavailable, the plugin falls back as documented to another configured model (it tries the global default directly) and sends the material to the receiver actually used; it never adds a receiver on its own or switches providers within the retries of the same review.",
 			// are no longer used.
+			"install.loading": "Checking installation status…",
 			"install.incomplete": "Installation is not complete.",
 			"install.failed": "The plugin could not load.",
 			"install.unknown": "Installation status could not be confirmed.",
 			"install.fileServiceUnavailable": "DSH cannot currently read local files for review. Ask your administrator to check the file service.",
+			"install.noReason": "No reason provided.",
 			"install.reason": "Reason: {v}",
 			"card.clearStagedNote": "Saving removes the custom value for this setting.",
 			"value.off": "Off",
@@ -1982,6 +2056,8 @@ window.__ModuleLoader__.load({
 			".dsafm_group_bar .dsafm_group_head{flex:1;min-width:0}",
 			".dsafm_group_help{justify-content:center;min-width:24px;min-height:24px;padding:0;border-radius:50%;font-size:13px;line-height:1;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_group_summary{margin:0 0 8px;display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",
+			".dsafm_health{margin:0 0 8px;display:flex;flex-direction:column;gap:3px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",
+			".dsafm_health_line{margin:0}",
 			".dsafm_group_helpregion{margin:0 0 8px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-2)}",
 			".dsafm_group_helpitem{margin:0 0 6px}",
 			".dsafm_group_helpitem:last-child{margin-bottom:0}",
@@ -2049,7 +2125,10 @@ window.__ModuleLoader__.load({
 			".dsafm_input:disabled{color:var(--dsw-alias-label-tertiary);cursor:default}",
 			".dsafm_area{min-height:64px;height:auto;padding:8px 12px;white-space:pre;overflow:auto;box-sizing:border-box}",
 			// 底部：唯一「保存」（实心，不可保存置灰）；失败文案用现行错误别名（官方 .failed 笔误不照抄）。
-			".dsafm_footer{display:flex;align-items:center;gap:8px;padding-top:16px;flex-wrap:wrap}",
+			".dsafm_footer{display:flex;align-items:center;gap:8px;padding:10px 0;flex-wrap:wrap;position:sticky;bottom:0;z-index:2;background:var(--dsw-alias-bg-module-platform);border-top:.5px solid var(--dsw-alias-border-l2)}",
+			".dsafm_unsaved{color:var(--dsw-alias-label-primary);font-weight:600}",
+			".dsafm_leavewarn{color:var(--dsw-alias-label-secondary)}",
+			".dsafm_form_blocked .dsafm_footer{position:static}",
 			".dsafm_savestat{display:flex;flex-direction:column;gap:2px;margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			".dsafm_savestat_primary{color:var(--dsw-alias-label-primary)}",
 			".dsafm_savestat_line{display:block}",
@@ -2675,41 +2754,110 @@ window.__ModuleLoader__.load({
 		}
 
 		/** 以「不可用原因＋回退结果」两句呈现的键（requirements §6.4.3）：回退句只在确有回退时出现。 */
-		const MODEL_ISSUE_FALLBACK_KEYS = new Set(["warn.modelIssue.global", "warn.modelIssue.rule", "warn.modelIssue.session"]);
+		const MODEL_ISSUE_FALLBACK_KEYS = new Set(["warn.modelIssue.global", "warn.modelIssue.rule", "warn.modelIssue.session", "warn.modelIssue.root"]);
 
 		/**
-		 * 审查模型分置醒目提示行（design §7.2）：警告图标＋不可用原因；确有回退时另起一句
+		 * 路由熔断原因是否作用于该诊断条目（design §7.4/§10.3）：稳定字段或服务端原样码。
+		 * @param {object} issue - `modelIssues` 条目。
+		 * @returns {boolean} 是否路由熔断。
+		 */
+		function isRouteSuspendedIssue(issue) {
+			if (issue === null || typeof issue !== "object") return false;
+			if (issue.fallbackReason === "route-suspended" || issue.reasonCode === "route-suspended" || issue.reason === "route-suspended") return true;
+			if (issue.fallbackRecovery === "unconfirmed-exit-or-host-restart") return true;
+			if (typeof issue.reason === "string" && (issue.reason.includes("已暂停发起审查") || /sending reviews on this route is paused/iu.test(issue.reason))) return true;
+			return issue.routeSuspended === true;
+		}
+
+		/**
+		 * 取路由熔断的当前未确认计数（来自 `getState.concurrency.routeSuspended` 或条目自身字段），
+		 * 缺字段时返回 null——不伪造 0（design §10.2 健康行安全降级口径）。
+		 * @param {object} issue - `modelIssues` 条目。
+		 * @param {{routes?: object[]}} [context] - 路由熔断快照。
+		 * @returns {number | null} 未确认计数。
+		 */
+		function suspendedCountOf(issue, context) {
+			for (const field of ["unconfirmedOutstanding", "unconfirmedStreams", "suspendedCount"]) {
+				if (Number.isFinite(issue?.[field])) return Math.max(0, Math.floor(issue[field]));
+			}
+			const configured = typeof issue?.configured === "string" ? issue.configured : "";
+			const split = splitRef(configured);
+			const routes = Array.isArray(context?.routes) ? context.routes : [];
+			const match = routes.find((route) =>
+				route !== null && typeof route === "object"
+				&& typeof route.provider === "string" && typeof route.model === "string"
+				&& route.provider === split.provider && route.model === split.model);
+			if (match !== undefined && Number.isFinite(match.unconfirmedOutstanding)) return Math.max(0, Math.floor(match.unconfirmedOutstanding));
+			return null;
+		}
+
+		/**
+		 * 路由熔断原因短句（`{reason}` 占位内容，供不可用模板共用）；无计数时退回普通原因或简述。
+		 * @param {(key: string) => string} t - 取词函数。
+		 * @param {object} issue - `modelIssues` 条目。
+		 * @param {{routes?: object[]}} [context] - 路由熔断快照。
+		 * @returns {string} 原因文本。
+		 */
+		function suspendedReasonOf(t, issue, context) {
+			const count = suspendedCountOf(issue, context);
+			if (count !== null) return fillLiteral(t("warn.modelIssue.suspendedReason"), "{n}", String(count));
+			if (typeof issue?.reason === "string" && issue.reason.length > 0 && issue.reason !== "route-suspended") return issue.reason;
+			if (typeof issue?.suspendedReason === "string" && issue.suspendedReason.length > 0) return issue.suspendedReason;
+			return t("warn.modelIssue.suspendedReason").replace(/\{n\}/gu, "—");
+		}
+
+		/**
+		 * 审查模型分置醒目提示行（design §7.2/§10.3）：警告图标＋不可用原因；确有回退时另起一句
 		 * 「改用 {model}（{source}）」，没有其他可用模型时写「没有其他可用的审查模型。」。
-		 * 回退句与实际使用分开，不把实际模型拼进不可用句（requirements §6.4.3）；
-		 * 空全局默认键（`globalUnset`／`followParent`）不是不可用提示，保持原句与既有层含义承接。
+		 * 路由熔断时原因换为带计数的短语，并紧随其后显示含阈值的恢复条件句；全局默认自身熔断或
+		 * 跟随执行模型自身熔断时使用各自的不可用句。回退句与实际使用分开，不把实际模型拼进不可用句。
 		 * @param {(key: string) => string} t - 取词函数。
 		 * @param {string} key - 提示键（`warn.modelIssue.*`）。
 		 * @param {object} issue - `modelIssues` 条目。
+		 * @param {{threshold?: number, routes?: object[]}} [context] - 熔断阈值与路由快照。
 		 * @returns {object} React 元素。
 		 */
-		function modelIssueLine(t, key, issue) {
+		function modelIssueLine(t, key, issue, context = {}) {
 			const layerKey = `layer.${issue?.effectiveLayer}`;
 			const rawLayer = t(layerKey);
 			const layerText = rawLayer === layerKey ? fillLiteral(t("enum.unknown"), "{v}", String(issue?.effectiveLayer)) : rawLayer;
 			const model = typeof issue?.effectiveModel === "string" ? issue.effectiveModel : "";
+			const suspended = isRouteSuspendedIssue(issue);
+			const reasonText = suspended ? suspendedReasonOf(t, issue, context) : String(issue?.reason ?? "");
+			const threshold = Number.isFinite(context.threshold) ? context.threshold : 2;
+			const recoveryBase = t("warn.modelIssue.recovery");
+			const recoveryText = suspended
+				? `${/[\u3400-\u9fff]/u.test(recoveryBase) ? "" : " "}${fillLiteral(recoveryBase, "{threshold}", String(threshold))}`
+				: "";
 			// 所配引用占位符：session 键带 `{model}`；旧键写作 `{configured}`，一并替换为空操作不影响的占位符。
 			const template = fillLiteral(
 				fillLiteral(fillLiteral(t(key), "{configured}", String(issue?.configured ?? "")), "{model}", String(issue?.configured ?? "")),
 				"{reason}",
-				String(issue?.reason ?? ""),
+				reasonText,
 			);
 			const joinSentence = (base, suffix) => suffix.length === 0
 				? base
 				: `${base}${/[\u3400-\u9fff]/u.test(base) ? "" : " "}${suffix}`;
 			if (MODEL_ISSUE_FALLBACK_KEYS.has(key)) {
 				// 旧遮蔽键带「实际使用：{effective}」尾句；回退结果改由独立句呈现，先剥掉旧尾句。
-				const base = template.replace(/\s*(?:实际使用：|Currently using:)\s*\{effective\}[。.]\s*$/u, "");
-				const fallback = model.length > 0
-					? fillLiteral(fillLiteral(t("warn.modelIssue.fallback"), "{model}", model), "{source}", layerText)
-					: t("warn.modelIssue.noFallback");
+				let base = template.replace(/\s*(?:实际使用：|Currently using:)\s*\{effective\}[。.]\s*$/u, "");
+				// 全局默认自身被熔断且没有回退：按 design §10.3 用专用句，不拼原因短语。
+				const globalSelfSuspended = suspended && key === "warn.modelIssue.global" && model.length === 0;
+				if (globalSelfSuspended) {
+					base = t("warn.modelIssue.globalSuspended");
+				}
+				const fallback = globalSelfSuspended
+					? ""
+					: model.length > 0
+						? fillLiteral(fillLiteral(t("warn.modelIssue.fallback"), "{model}", model), "{source}", layerText)
+						: t("warn.modelIssue.noFallback");
 				return jsxRuntime.jsxs("div", {
 					className: "dsafm_warnline",
-					children: [warningIcon(), jsxRuntime.jsx("span", { children: joinSentence(base, fallback) })],
+					children: [
+						warningIcon(),
+						jsxRuntime.jsx("span", { children: joinSentence(base, fallback) }),
+						recoveryText.length > 0 ? jsxRuntime.jsx("span", { className: "dsafm_warnpart dsafm_suspended_recovery", children: recoveryText }) : null,
+					],
 				});
 			}
 			// 空全局默认键：`followParent` 的「实际使用」尾句只在确有模型时保留，`globalUnset` 无此占位。
@@ -2719,7 +2867,11 @@ window.__ModuleLoader__.load({
 				: stripped;
 			return jsxRuntime.jsxs("div", {
 				className: "dsafm_warnline",
-				children: [warningIcon(), jsxRuntime.jsx("span", { children: text })],
+				children: [
+					warningIcon(),
+					jsxRuntime.jsx("span", { children: text }),
+					recoveryText.length > 0 ? jsxRuntime.jsx("span", { className: "dsafm_warnpart dsafm_suspended_recovery", children: recoveryText }) : null,
+				],
 			});
 		}
 
@@ -2969,10 +3121,15 @@ window.__ModuleLoader__.load({
 							value.layer,
 							value.effectiveEffort,
 							value.storeCorrupt === true,
+							value.sessionStoreState ?? null,
+							value.rootChoiceModel ?? null,
+							value.rootChoiceEffort ?? null,
+							value.fallbackReason ?? null,
 							value.blockedBy ?? null,
 							// 名单是否含官方 `auto`（requirements §6.2）：移除后 blockedBy/preset/active 都不变，只有名单变。
 							JSON.stringify(triggerPresetsOf(value.triggerPresets)?.list ?? null),
 							JSON.stringify(Array.isArray(value.modelIssues) ? value.modelIssues : []),
+							JSON.stringify(value.concurrency ?? null),
 						].join("|");
 			const lastSignatureRef = react.useRef(null);
 			const aliveRef = react.useRef(true);
@@ -3285,9 +3442,11 @@ window.__ModuleLoader__.load({
 								setError(copyKey !== undefined ? t(copyKey) : raw.length > 0 ? raw : t("composer.failed"));
 								return undefined;
 							}
-							// 备份重建的成功结果附备份文件名：提示一次备份位置（requirements §5.1）。
+							// 备份重建的成功结果附备份文件名与损坏形态（requirements §5.1/§6.2）：整文件损坏与部分损坏
+							// 分别使用对应成功句，不把“其余会话的选择需要重新设置”套到只损坏个别条目的文件上。
 							const backupFile = typeof value.backupFile === "string" && value.backupFile.length > 0 ? value.backupFile : "";
-							if (backupFile !== "") setRecovered(t("composer.storeRecovered").replaceAll("{file}", backupFile));
+							const backupKey = value.backupKind === "damaged" ? "composer.storeRecoveredDamaged" : "composer.storeRecovered";
+							if (backupFile !== "") setRecovered(t(backupKey).replaceAll("{file}", backupFile));
 							return props.rpcCall("approveForMe/getState", { sessionId }).then((next) => {
 								// 会话守卫：写后回读的应答只属于发起时的会话；用户已切换会话时不得把旧
 								// 会话状态写进新会话的下拉（与 refreshState 的 sessionRefOf 守卫同口径）。
@@ -3306,8 +3465,30 @@ window.__ModuleLoader__.load({
 			// （与 §7.2 会话指定不可用提示同一数据源，外加 `sessionModel` 非空的条件）。座位在档位段
 			// 之后追加回退标识段；会话层生效与未单独选择两种形态都不得出现，不常挂「已回退」。
 			const sessionModelRef = typeof state?.sessionModel === "string" ? state.sessionModel : "";
-			const sessionIssues = issuesOf(state?.modelIssues, "session");
-			const fallback = sessionModelRef.length > 0 && sessionIssues.length > 0;
+			const sessionFaultIssues = issuesOf(state?.modelIssues, "session").filter((issue) =>
+				issue !== null && typeof issue === "object"
+				&& ((typeof issue.fallbackReason === "string" && issue.fallbackReason.startsWith("session-choice-"))
+					|| (issue.scope === "session" && typeof issue.configured === "string" && issue.configured === "" && typeof state?.sessionStoreState === "string" && state.sessionStoreState !== "" && state.sessionStoreState !== "set" && state.sessionStoreState !== "none")));
+			// 路由熔断快照（design §7.4/§10.3）：阈值缺省 2；计数只取实际下发字段，不伪造 0。
+			const concurrencySnapshot = state?.concurrency !== null && typeof state?.concurrency === "object" ? state.concurrency : null;
+			const suspendedRoutes = Array.isArray(concurrencySnapshot?.routeSuspended)
+				? concurrencySnapshot.routeSuspended.filter((route) => route !== null && typeof route === "object")
+				: [];
+			const suspendThreshold = Number.isFinite(concurrencySnapshot?.streamSuspendThreshold) && concurrencySnapshot.streamSuspendThreshold > 0
+				? Math.floor(concurrencySnapshot.streamSuspendThreshold)
+				: 2;
+			const issueContext = { threshold: suspendThreshold, routes: suspendedRoutes };
+			const storeState = typeof state?.sessionStoreState === "string" ? state.sessionStoreState : "";
+			const isFaultSessionIssue = (issue) =>
+				issue !== null && typeof issue === "object"
+				&& (typeof issue.fallbackReason === "string" && issue.fallbackReason.startsWith("session-choice-")
+					|| (issue.scope === "session" && typeof issue.configured === "string" && issue.configured === "" && storeState !== "" && storeState !== "set" && storeState !== "none"));
+			const sessionIssues = issuesOf(state?.modelIssues, "session").filter((issue) => !isFaultSessionIssue(issue));
+			const globalIssues = issuesOf(state?.modelIssues, "global").filter((issue) => issue !== null && !isGlobalUnsetIssue(issue));
+			// 故障会话按“选择不可读”回退到实际接收方：仍按确有过回退显示徽标，不把回退写成选择仍生效。
+			const faultSession = storeState === "unreadable" || storeState === "corrupt" || storeState === "damaged"
+				|| state?.storeCorrupt === true || sessionFaultIssues.length > 0;
+			const fallback = (sessionModelRef.length > 0 && sessionIssues.length > 0) || (faultSession && model.length > 0);
 			// 触发器（design §7.3）：无障碍名＝完整当前选择＋（回退形态时）空格与回退标识＋分号＋现行说明句，
 			// 视觉可见文案只承担模型段与档位段（回退标识段只表达「当前显示的是回退结果」）；
 			// `title` 保持现行说明句，不追加当前值。
@@ -3358,7 +3539,23 @@ window.__ModuleLoader__.load({
 			// 只有不可用才是警告。
 			const followLayer = followParentIssue?.effectiveLayer;
 			const followModel = typeof followParentIssue?.effectiveModel === "string" ? followParentIssue.effectiveModel : "";
+			const rootChoiceModel = typeof state?.rootChoiceModel === "string" ? state.rootChoiceModel : "";
+			const issueKeyOf = (issue, fallbackKey) => {
+				if (issue?.scope === "root" || issue?.requestedLayer === "root" || issue?.sourceLayer === "root"
+					|| (typeof issue?.fallbackReason === "string" && issue.fallbackReason.startsWith("root"))
+					|| (issue?.scope === "global" && rootChoiceModel.length > 0 && issue?.configured === rootChoiceModel
+						&& typeof state?.globalDefault === "string" && state.globalDefault !== rootChoiceModel)) return "warn.modelIssue.root";
+				if (issue?.scope === "session") return "warn.modelIssue.session";
+				if (issue?.scope === "rule") return "warn.modelIssue.rule";
+				return fallbackKey ?? "warn.modelIssue.global";
+			};
 			const sessionNotes = [];
+			if (sessionModelRef.length === 0 && rootChoiceModel.length > 0) {
+				sessionNotes.push(jsxRuntime.jsx("div", {
+					className: "dsafm_noteline dsafm_root_choice",
+					children: fillLiteral(t("composer.rootChoice"), "{model}", rootChoiceModel),
+				}));
+			}
 			if (followParentIssue !== null) {
 				if (followLayer === "follow-parent") {
 					sessionNotes.push(jsxRuntime.jsx("div", {
@@ -3403,16 +3600,50 @@ window.__ModuleLoader__.load({
 					],
 				})
 				: null;
+			const faultSessionLines = [];
+			if (storeState === "unreadable") {
+				faultSessionLines.push(t("composer.storeReadFailed"));
+			} else if (storeState === "damaged") {
+				faultSessionLines.push(t("composer.storeDamaged"), t("composer.storeReselect"));
+			} else if (storeState === "corrupt" || state?.storeCorrupt === true) {
+				faultSessionLines.push(t("composer.storeCorrupt"));
+			} else if (faultSession) {
+				// 旧服务端只给会话故障条目、不给 sessionStoreState 时，按故障原因仍显示读取故障行。
+				faultSessionLines.push(t("composer.storeReadFailed"));
+			}
+			const followSuspended = followLayer === "unavailable" && (
+				isRouteSuspendedIssue(followParentIssue)
+				|| state?.fallbackReason === "route-suspended"
+				|| (typeof followParentIssue?.reason === "string" && (followParentIssue.reason === "route-suspended" || /已暂停发起审查|review calls are paused/u.test(followParentIssue.reason)))
+			);
+			const globalIssuesForSeat =
+				sessionModelRef.length === 0 && explainingRuleIssue === null && followParentIssue === null
+					&& state?.layer !== "session" && state?.layer !== "parent-map"
+					? globalIssues
+					: [];
+			// 实际来源与实际使用（requirements §6.4.3）：来源只在确有生效层时显示；
+			// 故障会话也把实际接收方的来源放在座位旁，确保“资料此刻发往何处”可见。
+			const layerOfState = typeof state?.layer === "string" ? state.layer : "";
+			const sourceText = ["session", "root", "parent-map", "global", "follow-parent"].includes(layerOfState)
+				? fillLiteral(t("composer.source"), "{source}", t(`layer.${layerOfState}`))
+				: null;
+			if (faultSessionLines.length > 0 && sourceText !== null) {
+				sessionNotes.push(jsxRuntime.jsx("div", {
+					className: "dsafm_noteline dsafm_fault_source",
+					children: sourceText,
+				}));
+			}
 			const sessionWarns = [
 				// 官方 auto 提醒（requirements §6.2）在最先：说明本插件在本会话不生效，比其他提示优先。
 				...(officialAutoWarn ? [officialAutoWarn] : []),
-				// 载体损坏与恢复提示行（requirements §5.1）在最前，随后是模型提示行——损坏期间
-				// 座位仍显示旧事件折叠或全局层来源的模型，「文件损坏」与「暂时读不到」同屏时按此序叠放。
-				...(state?.storeCorrupt === true
-					? [jsxRuntime.jsx("div", { className: "dsafm_warnline", children: t("composer.storeCorrupt") })]
-					: []),
+				// 载体四态故障行（requirements §6.2/design §10.3）：读取失败/部分损坏/整文件损坏各自成句，
+				// 以故障行呈现，不当作「未设置」；损坏期间座位仍照常显示实际生效来源。
+				...faultSessionLines.map((line, index) => jsxRuntime.jsxs("div", {
+					className: "dsafm_warnline dsafm_faultline",
+					children: [warningIcon(), jsxRuntime.jsx("span", { children: line })],
+				}, `fault:${index}`)),
 				...(recovered !== ""
-					? [jsxRuntime.jsx("div", { className: "dsafm_warnline", children: recovered })]
+					? [jsxRuntime.jsx("div", { className: "dsafm_warnline dsafm_recovered_line", children: recovered })]
 					: []),
 				// 目录读取失败：控件无可选项置灰时说明原因与可行下一步，不把失败留成「无模型可选」的假空态。
 				...(catalogError
@@ -3421,23 +3652,30 @@ window.__ModuleLoader__.load({
 				...(followLayer === "unavailable"
 					? [jsxRuntime.jsxs("div", {
 						className: "dsafm_warnline",
-						children: [warningIcon(), jsxRuntime.jsx("span", {
-							children: `${t("warn.modelIssue.followFailed")}${/[\u3400-\u9fff]/u.test(t("warn.modelIssue.followFailed")) ? "" : " "}${t("warn.modelIssue.noFallback")}`,
-						})],
+						children: [
+							warningIcon(),
+							jsxRuntime.jsx("span", {
+								children: followSuspended
+									? t("warn.modelIssue.followFailed")
+									: `${t("warn.modelIssue.followFailed")}${/[\u3400-\u9fff]/u.test(t("warn.modelIssue.followFailed")) ? "" : " "}${t("warn.modelIssue.noFallback")}`,
+							}),
+							followSuspended
+								? jsxRuntime.jsx("span", {
+									className: "dsafm_warnpart dsafm_suspended_recovery",
+									children: `${/[\u3400-\u9fff]/u.test(t("warn.modelIssue.recovery")) ? "" : " "}${fillLiteral(t("warn.modelIssue.recovery"), "{threshold}", String(suspendThreshold))}`,
+								})
+								: null,
+						],
 					})]
 					: []),
+				...globalIssuesForSeat.map((issue, index) => modelIssueLine(t, issueKeyOf(issue, "warn.modelIssue.global"), issue, issueContext)),
 				...(explainingRuleIssue !== null
-					? [modelIssueLine(t, "warn.modelIssue.rule", explainingRuleIssue)]
+					? [modelIssueLine(t, "warn.modelIssue.rule", explainingRuleIssue, issueContext)]
 					: []),
-				...sessionIssues.map((issue, index) => modelIssueLine(t, "warn.modelIssue.session", issue)),
+				...sessionIssues.map((issue, index) => modelIssueLine(t, issueKeyOf(issue, "warn.modelIssue.session"), issue, issueContext)),
 			];
 
-			// 实际来源与实际使用（requirements §6.4.3）：来源只在确有生效层时显示；
 			// 实际模型无法确定时用「尚不能确定实际模型。」，不拿空值冒充。
-			const layerOfState = typeof state.layer === "string" ? state.layer : "";
-			const sourceText = ["session", "parent-map", "global", "follow-parent"].includes(layerOfState)
-				? fillLiteral(t("composer.source"), "{source}", t(`layer.${layerOfState}`))
-				: null;
 			const actualText = model.length > 0
 				? fillLiteral(t("composer.actualModel"), "{model}", model)
 				: t("composer.actualUnknown");
@@ -3455,7 +3693,9 @@ window.__ModuleLoader__.load({
 						: [{ type: "label", id: "__label_effort__", text: t("composer.section.effort") }, ...effortItems]),
 					{ type: "label", id: "__label_actual__", text: actualText },
 				],
-				selectedId: model.length === 0 ? "__follow_global__" : model,
+				// 保存的会话选择保持不变：熔断/resolve 回退时下拉仍勾选已保存的模型（而不是实际回退接收方），
+				// 没有单独选择时勾选清除本会话选择项。
+				selectedId: sessionModelRef.length > 0 ? sessionModelRef : "__follow_global__",
 				selectedIds: effort === undefined || effortItems.length === 0 ? [] : [`__effort__${effort.length === 0 ? "" : `:${effort}`}`],
 				onSelect: (id) => {
 					if (id === "__empty__" || id === "__label_model__" || id === "__label_effort__" || id === "__label_source__" || id === "__label_actual__") return;
@@ -3556,7 +3796,7 @@ window.__ModuleLoader__.load({
 			// 官方 `auto` 不作为可新增选项（design §10.2“名单中的官方 `auto`”）：只有已在暂存名单里时才出现在多选中，
 			// 让用户看见它从哪来并能取消勾选；标“官方自动审查，不接管”。
 			const autoRow = selected.includes("auto")
-				? { id: "auto", label: t("preset.officialAuto.label"), description: t("preset.officialAuto.description"), isDefault: false, isAuto: true }
+				? { id: "auto", label: t("preset.officialAuto.label"), description: "", isDefault: false, isAuto: true }
 				: null;
 			const rows = [
 				...(catalog?.presets ?? [])
@@ -3635,10 +3875,13 @@ window.__ModuleLoader__.load({
 													}),
 													jsxRuntime.jsxs("span", {
 														className: "dsafm_option_sub",
-														// 宿主没给展示名时 `label === id`，副标题里就不再重复一遍 id（只留说明）。
-														children: row.label === row.id
-															? row.description
-															: row.description === "" ? row.id : `${row.id} · ${row.description}`,
+														// 官方 auto 不显示说明或重复的 id（requirements 594）；宿主没给展示名时
+														// `label === id`，副标题里也不再重复一遍 id（只留说明）。
+														children: row.isAuto
+															? null
+															: row.label === row.id
+																? row.description
+																: row.description === "" ? row.id : `${row.id} · ${row.description}`,
 													}),
 												],
 											}),
@@ -3650,10 +3893,17 @@ window.__ModuleLoader__.load({
 						})
 						: null,
 					selected.length === 0 ? jsxRuntime.jsx("div", { className: "dsafm_hint dsafm_warn", children: t("card.presets.none") }) : null,
-					rows.length === 0 ? jsxRuntime.jsx("div", { className: "dsafm_hint", children: t("card.presets.unavailable") }) : null,
+					catalog === null || (catalog.presets?.length ?? 0) === 0 ? jsxRuntime.jsx("div", { className: "dsafm_hint", children: t("card.presets.unavailable") }) : null,
 					missing.length === 0
 						? null
-						: jsxRuntime.jsx("div", { className: "dsafm_hint", children: `${t("card.presets.missing")}${missing.join(/[\u3400-\u9fff]/u.test(t("card.presets.missing")) ? "、" : ", ")}` }),
+						: jsxRuntime.jsx("div", {
+							className: "dsafm_hint",
+							children: fillLiteral(
+								t("card.presets.missing"),
+								"{preset}",
+								missing.join(/[\u3400-\u9fff]/u.test(t("card.presets.missing")) ? "、" : ", "),
+							),
+						}),
 					// 缺失态附补救指引（requirements §6.1／design §9.2）——指引服务于缺失态，不是常驻文案。
 					missing.length === 0 ? null : jsxRuntime.jsx("div", { className: "dsafm_hint", children: t("card.presets.missing.remedy") }),
 				],
@@ -3856,19 +4106,25 @@ window.__ModuleLoader__.load({
 			add("conclusion.authorizationLevel", "authorization", conclusion.authorization, conclusion.authorizationSource);
 			// 已核实的撤销是确定事实：服务端即使还带着旧缺项，也不再显示「仍需核对」。
 			if (conclusion.revoked !== true) {
-				// 缺事实：同一来源的多条同义事实只写一次，未知 role 用通用说明（与服务端 unverifiedFactText 一致）。
-				const factParts = [];
-				for (const item of conclusionItemsOf(conclusion.unverifiedFact)) {
-					const role = item.role === "session-material" || item.role === "pending-input" || item.role === "other" ? item.role : "other";
-					// 点名核对留下的缺项按需求 §6.4.5 第 623 行原句说明「已有授权是否覆盖本次权限变更」，
-					// 不落成笼统的「复核本次结论所需的审查材料」；其余来源仍按角色说明。
-					const text = item.permissionTarget === true
-						? t("conclusion.permissionTarget")
-						: fillLiteral(t(`conclusion.unverified.${role}`), "{source}", conclusionSourceLabelOf(t, item));
-					if (!factParts.includes(text)) factParts.push(text);
-				}
-				if (factParts.length > 0) {
-					lines.push(fillLiteral(t("conclusion.unverifiedFact"), "{fact}", conclusionJoinOf(t, factParts)));
+				// 模型给出的未能核实事实（design §5.2/§5.5：普通字符串）直接作为结论行；
+				// 旧版复核的结构化缺项仍按旧字段回读（design §8.6），不补造新字段。
+				const unverifiedString = typeof conclusion.unverifiedFact === "string" ? conclusion.unverifiedFact.trim() : "";
+				if (unverifiedString.length > 0) {
+					lines.push(fillLiteral(t("conclusion.unverifiedFact"), "{fact}", unverifiedString));
+				} else {
+					// 缺事实：同一来源的多条同义事实只写一次，未知 role 用通用说明（与服务端 unverifiedFactText 一致）。
+					const factParts = [];
+					for (const item of conclusionItemsOf(conclusion.unverifiedFact)) {
+						const role = item.role === "session-material" || item.role === "pending-input" || item.role === "other" ? item.role : "other";
+						// 旧记录中由点名核对留下的缺项按需求 §6.4.5 原句说明；该分支只回读旧字段。
+						const text = item.permissionTarget === true
+							? t("conclusion.permissionTarget")
+							: fillLiteral(t(`conclusion.unverified.${role}`), "{source}", conclusionSourceLabelOf(t, item));
+						if (!factParts.includes(text)) factParts.push(text);
+					}
+					if (factParts.length > 0) {
+						lines.push(fillLiteral(t("conclusion.unverifiedFact"), "{fact}", conclusionJoinOf(t, factParts)));
+					}
 				}
 				// 续核位置：只认服务端给出会话与事件序号的位置；没有合格位置时不写继续句。
 				const fromParts = [];
@@ -3924,9 +4180,7 @@ window.__ModuleLoader__.load({
 				} else if (cause === "queue-full") causeText = t("cardstate.waiting.queueFull");
 				else if (cause === "assemble-timeout") causeText = t("cardstate.waiting.assembleTimeout");
 				else if (cause === "authorization") {
-					// 授权没有覆盖（设计 §10.4）：结构化的 scope 与通知同一句；没有 scope 时退回本次
-					// 结论理由。已核实的撤销优先显示撤销原因句，不能拿工具名或档位代填的 scope
-					// 盖过它，也不能把「已撤销」写成「授权没有覆盖」。
+					// 旧版点名核对转人工留下的原因码只作旧状态回读（新记录不再产生）。
 					const revoked = entry.conclusion !== null && typeof entry.conclusion === "object" && entry.conclusion.revoked === true;
 					const scope = entry.conclusion !== null && typeof entry.conclusion === "object" && typeof entry.conclusion.scope === "string" ? entry.conclusion.scope.trim() : "";
 					const reason = entry.reason === REASON_DEFAULTED ? "" : (typeof entry.reason === "string" ? entry.reason.trim() : "");
@@ -3937,27 +4191,19 @@ window.__ModuleLoader__.load({
 							: (reason.length > 0 ? reason : null);
 				}
 				else if (cause === "deny") {
-					// 转人工且结论可分类时先给风险／授权原因句（requirements §6.4.4）；结论没有
-					// 可分类事实时仍用中立拒绝句，不从等级或理由文本倒推。
+					// 模型拒绝转人工（design §7.2/§10.4）：按模型给出的字段选句；未填时用理由句，
+					// 不靠风险等级或工具名代填范围。旧版缺省原因句只在理由缺失时使用。
 					const conclusion = entry.conclusion !== null && typeof entry.conclusion === "object" ? entry.conclusion : null;
-					const trusted = (source) => source === undefined || source === null || source === "" || source === "model";
-					const risk = trusted(conclusion?.riskSource) ? conclusion?.risk : undefined;
-					const authorization = trusted(conclusion?.authorizationSource) ? conclusion?.authorization : undefined;
+					const missingScope = typeof conclusion?.missingScope === "string" ? conclusion.missingScope.trim() : "";
+					const unverifiedFact = typeof conclusion?.unverifiedFact === "string" ? conclusion.unverifiedFact.trim() : "";
 					const rationale = typeof conclusion?.rationale === "string" ? conclusion.rationale.trim() : "";
-					const prohibitedScope = typeof conclusion?.prohibitedScope === "string" ? conclusion.prohibitedScope.trim() : "";
-					const scope = typeof conclusion?.scope === "string" ? conclusion.scope.trim() : "";
-					let classified = null;
-					if (conclusion !== null && prohibitedScope.length === 0) {
-						if (risk === "critical" || (risk === "high" && authorization !== "low" && authorization !== "unknown")) {
-							if (rationale.length > 0) classified = fillLiteral(t("cardstate.waiting.risk"), "{reason}", rationale);
-						} else if (risk === "high" && (authorization === "low" || authorization === "unknown") && scope.length > 0) {
-							classified = fillLiteral(t("cardstate.waiting.authorization"), "{scope}", scope);
-						}
-					}
-					const reason = entry.reason === REASON_DEFAULTED ? "" : entry.reason ?? "";
-					causeText = classified ?? (reason === ""
+					const reason = entry.reason === REASON_DEFAULTED ? "" : (typeof entry.reason === "string" ? entry.reason.trim() : "");
+					if (missingScope.length > 0) causeText = fillLiteral(t("cardstate.waiting.authorization"), "{scope}", missingScope);
+					else if (unverifiedFact.length > 0) causeText = null;
+					else if (rationale.length > 0) causeText = fillLiteral(t("cardstate.waiting.risk"), "{reason}", rationale);
+					else causeText = reason === ""
 						? t("cardstate.waiting.denyNoReason")
-						: fillLiteral(t("cardstate.waiting.deny"), "{reason}", reason));
+						: fillLiteral(t("cardstate.waiting.deny"), "{reason}", reason);
 				} else {
 					// requirements §6.4「审查故障，不替代最终结果」：定稿句不含原因槽，原因留在记录视图。
 					causeText = t("cardstate.waiting.error");
@@ -5695,7 +5941,11 @@ window.__ModuleLoader__.load({
 					&& endedMs >= startedMs
 					&& startedMs >= timing.callTime
 					&& endedMs <= timing.time;
-				if (zMs !== null && timing !== null && coversApproval && timing.totalMs >= zMs) {
+				// 申请被拒、操作未执行（D9，design §10.5）：只有 allowed-once 才进入差值估算；
+				// 其余最终结果只显示已知的总时长与审批耗时，不把宿主处理拒绝的时间写成执行时间。
+				// 无法关联/负差/审批未知时按需求 §6.4.5 补「无法确认业务工具的执行时长。」，不以 0 补。
+				const allowedOnce = source?.finalOutcome === "allowed-once";
+				if (allowedOnce && zMs !== null && timing !== null && coversApproval && timing.totalMs >= zMs) {
 					const execMs = timing.totalMs - zMs;
 					return jsxRuntime.jsx("div", {
 						className: "dsafm_review_equation",
@@ -5710,9 +5960,10 @@ window.__ModuleLoader__.load({
 				if (timing !== null) known.push(t("time.total").replace("{duration}", formatMillis(timing.totalMs, t)));
 				if (approvalText !== null) known.push(approvalText);
 				if (known.length === 0) return null;
+				const unusable = timing === null || zMs === null || !coversApproval || timing.totalMs < zMs;
 				return jsxRuntime.jsx("div", {
 					className: "dsafm_review_equation",
-					children: [...known, t("time.execUnknown")].join(" · "),
+					children: (unusable ? [...known, t("time.execUnknown")] : known).join(" · "),
 				});
 			};
 
@@ -5807,6 +6058,23 @@ window.__ModuleLoader__.load({
 						// 强制语言档缺键：按含义未知展示，不中断视图。
 					}
 					return text ?? fillLiteral(t("enum.unknown"), "{v}", value);
+				};
+				/**
+				 * 来源标签（`modelSource`）：正常记录保存来源层代码；旧记录或运行时快照也可能已带界面语言
+				 * 的原文（“全局默认”“跟随执行模型”等）。代码按层字典解释，已本地化原文原样显示。
+				 * @param {unknown} value - 记录里的 `modelSource`。
+				 * @returns {string | null} 文案。
+				 */
+				const sourceTextOf = (value) => {
+					if (typeof value !== "string" || value.length === 0) return null;
+					const literal = value.trim();
+					const normalized = literal.toLowerCase();
+					if (literal === zh["layer.global"] || literal === zh["layer.follow-parent"]
+						|| literal === en["layer.global"] || literal === en["layer.follow-parent"]
+						|| literal === "跟随执行模型" || normalized === "global default" || normalized === "execution model") {
+						return literal;
+					}
+					return enumText("layer", value);
 				};
 				/**
 				 * 多值枚举串（design §8.5）：存储为逗号连接（与 inject-fail 组合用 `+` 连接），
@@ -6054,11 +6322,13 @@ window.__ModuleLoader__.load({
 				};
 				// 合并详情优先于列表行：详情含同一行的列表字段与补充字段。
 				const sourceRow = detail ?? record;
-				// 规则判断的识别：新记录按 decisionRuleKind；旧记录没有这个字段（或网关回成 null），
-				// 带规则原因句的权限核对记录同样按「规则判断」显示，其余旧记录保持原有标签映射。
-				const ruleCheckOf = (row) => row.decisionRuleKind === "guard"
-					|| ((row.decisionRuleKind === undefined || row.decisionRuleKind === null) && row.decisionSource === "rule"
-						&& typeof row.decisionReason === "string" && row.decisionReason.length > 0);
+				// 点名核对已退役：新记录的 decisionSource 不再有「规则判断」。只有回读旧记录时，
+				// 带规则原因句的权限核对记录（旧 decisionRuleKind guard 或缺省）仍按「规则判断」
+				// 显示决定方式与规则原因；旧 ceiling/unknown-subject 与 H1—H3 都是专项规则。
+				const legacyRuleReason = (row) => typeof row.decisionReason === "string" && row.decisionReason.length > 0
+					&& row.decisionSource !== "human"
+					&& (row.decisionRuleKind === undefined || row.decisionRuleKind === null || row.decisionRuleKind === "guard");
+				const ruleCheckOf = (row) => row.decisionSource === "rule" && legacyRuleReason(row);
 				const outcomeMissing = sourceRow.finalOutcome === undefined || sourceRow.finalOutcome === null || sourceRow.finalOutcome === "";
 				// 有模型结论但无最终结算：显式说明未记录最终结果，不静默跳过；有最终结果时照常显示。
 				if (outcomeMissing && hasDecision) {
@@ -6078,7 +6348,7 @@ window.__ModuleLoader__.load({
 					if (sourceRow.decisionSource === "human") {
 						// 旧格式的同名字段不能证明是人工备注。
 						if (!sourceRow.legacy && sourceRow.schemaVersion >= 2) metaOf("detail.manualNote", sourceRow.decisionReason);
-					} else if (sourceRow.decisionSource !== "model") metaOf("detail.decisionRule", sourceRow.decisionReason);
+					} else if (legacyRuleReason(sourceRow)) metaOf("detail.decisionRule", sourceRow.decisionReason);
 				}
 				metaOf("detail.stage", detail?.stage, (value) => enumText("stage", value));
 				metaOf("detail.origin", record.origin, (value) => enumText("origin", value));
@@ -6090,29 +6360,45 @@ window.__ModuleLoader__.load({
 					return /[\u3400-\u9fff]/u.test(text) ? `${text}\uFF08${String(value)}\uFF09` : `${text} (${String(value)})`;
 				});
 				metaOf("detail.preset", detail?.preset, (value) => (value === "auto-approve" ? labelOr("preset.builtin.auto-approve.label", value) : String(value)));
-				const requestedRoute = typeof detail?.requestedProvider === "string" && typeof detail?.requestedModel === "string"
-					? `${detail.requestedProvider}/${detail.requestedModel}`
-					: detail?.requestedModel;
+				const requestedRoute = typeof detail?.requestedModel === "string" && detail.requestedModel.length > 0
+					? (typeof detail?.requestedProvider === "string" && detail.requestedProvider.length > 0 && !detail.requestedModel.startsWith(`${detail.requestedProvider}/`)
+						? `${detail.requestedProvider}/${detail.requestedModel}`
+						: detail.requestedModel)
+					: undefined;
 				metaOf("detail.requestedModel", requestedRoute);
-				// 实际调用的模型（需求 §6.4.5 第 624 行）：确认没有调用时如实说明，不把请求的模型
-				// 列成实际调用者；0 次尝试、或规则直拒且没有模型结论可以确认没有调用。缺少实际
-				// 路由但已有模型结论（例如旧权限核对记录）时只能说无法确认，不能谎称未调用。
-				const actualRoute = typeof sourceRow.actualProvider === "string" && typeof sourceRow.actualModel === "string"
-					? (sourceRow.actualModel.startsWith(`${sourceRow.actualProvider}/`)
-						? sourceRow.actualModel
-						: `${sourceRow.actualProvider}/${sourceRow.actualModel}`)
-					: sourceRow.actualModel;
+				// 实际调用的模型（需求 §6.4.5 第 624 行；design §10.5 路由回退）：确认没有调用时如实说明；
+				// 带 fallbackReason 而实际没有回退接收方时（无其他可用模型、全局默认自身熔断、跟随执行模型熔断）
+				// 实际路由写“无”、来源按既有层结果说明，不显示不存在的实际接收方。
+				const hasFallbackReason = typeof detail?.fallbackReason === "string" && detail.fallbackReason.length > 0;
+				const actualModel = typeof sourceRow.actualModel === "string" ? sourceRow.actualModel : "";
+				const actualProvider = typeof sourceRow.actualProvider === "string" ? sourceRow.actualProvider : "";
+				const actualRoute = actualModel.length > 0
+					? (actualProvider.length > 0 && !actualModel.startsWith(`${actualProvider}/`) ? `${actualProvider}/${actualModel}` : actualModel)
+					: undefined;
 				const attemptCount = typeof sourceRow.attempts === "number" && Number.isFinite(sourceRow.attempts) ? sourceRow.attempts : undefined;
 				const hasModelOutcome = typeof sourceRow.modelOutcome === "string" && sourceRow.modelOutcome.length > 0;
 				const noCallConfirmed = attemptCount === 0 || (sourceRow.decisionSource === "rule" && !hasModelOutcome);
-				if (actualRoute === undefined || actualRoute === null || actualRoute === "") {
-					metaOf("detail.actualModel", t(noCallConfirmed ? "detail.noModelCall" : "detail.unknownModelCall"));
+				if (actualRoute === undefined) {
+					if (hasFallbackReason) metaOf("detail.actualModel", t("detail.actualNone"));
+					else metaOf("detail.actualModel", t(noCallConfirmed ? "detail.noModelCall" : "detail.unknownModelCall"));
 				} else {
 					metaOf("detail.actualModel", actualRoute);
 				}
 				metaOf("detail.effort", sourceRow.effort);
 				metaOf("detail.routeLayer", detail?.routeLayer, (value) => enumText("layer", value));
+				metaOf("detail.modelSource", detail?.modelSource ?? sourceRow.modelSource, (value) => sourceTextOf(value));
 				metaOf("detail.fallbackReason", detail?.fallbackReason);
+				// 熔断回退的恢复条件（design §10.5）：只按记录保存的 fallbackRecovery 取句，旧记录缺该字段不补造。
+				if (detail?.fallbackReason === "route-suspended" && typeof detail?.fallbackRecovery === "string" && detail.fallbackRecovery.length > 0) {
+					const recoveryThreshold = typeof detail?.streamSuspendThreshold === "number" && Number.isFinite(detail.streamSuspendThreshold) && detail.streamSuspendThreshold > 0
+						? Math.floor(detail.streamSuspendThreshold)
+						: 2;
+					metaOf("detail.fallbackRecovery", t("detail.fallbackRecoveryText").replace("{threshold}", String(recoveryThreshold)));
+				}
+				// 程序级升权（D7，design §10.5）：toolName=run_code 的申请在「检查范围」显示专项检查未覆盖程序正文。
+				if (detail?.toolName === "run_code" || record.toolName === "run_code") {
+					metaOf("detail.checkScope", t("detail.programCheckScope"));
+				}
 				metaOf("detail.attempts", detail?.attempts);
 				metaOf("detail.failureCategory", sourceRow.failureCategory, (value) => enumText("failureCategory", value));
 				metaOf("detail.failureStage", detail?.failureStage, (value) => enumText("stage", value));
@@ -6156,9 +6442,10 @@ window.__ModuleLoader__.load({
 					: typeof detailRead.reason === "string" ? detailRead.reason : "";
 				metaOf("detail.degraded", detailDegraded === "" ? undefined : detailDegraded, (value) => (value === "none" ? null : multiEnumText("degraded", value)));
 				metaOf("detail.writeError", detail?.writeError);
-				// 理由来源随判断理由段显示：规则判断的规则句写「规则判断」，其余按来源码成词；没有来源码时不注记。
+				// 理由来源随判断理由段显示：按来源码成词；没有来源码时不注记。
+				// 旧点名核对的规则原因句在「规则原因」行，不占用模型判断理由的来源。
 				const rationaleSourceText = typeof sourceRow.rationaleSource === "string" && sourceRow.rationaleSource.length > 0
-					? (ruleCheckOf(sourceRow) && sourceRow.rationaleSource === "rule" ? t("source.ruleCheck") : fieldSourceTextOf(sourceRow.rationaleSource))
+					? fieldSourceTextOf(sourceRow.rationaleSource)
 					: null;
 				const rationaleSourceNote = rationaleSourceText === null
 					? null
@@ -6328,6 +6615,11 @@ window.__ModuleLoader__.load({
 													// 完整显示的提示词不因此被说成截断。
 													detail.truncated === true
 														? jsxRuntime.jsx("div", { className: "dsafm_review_degraded dsafm_review_generation_truncated", children: t("detail.generationTruncated") })
+														: null,
+													// 理由保存侧裁剪（ISS-580，design §10.5）：独立于生成截断说明，结论仍有效采用；
+													// 不因理由被裁显示生成上限句，也不互相代替。
+													detail.rationaleTruncated === true
+														? jsxRuntime.jsx("div", { className: "dsafm_review_degraded dsafm_review_rationale_truncated", children: t("detail.rationaleTruncated") })
 														: null,
 													// 协议回落值按界面语言改写，中文界面不出现英文行。
 													sectionOf("detail.rationale", absentKeyOf("rationale"), detail.rationale === REASON_DEFAULTED ? t("view.reasonDefaulted") : detail.rationale, rationaleSourceNote),
@@ -6647,6 +6939,11 @@ window.__ModuleLoader__.load({
 		const [triggerPresets, setTriggerPresets] = react.useState(null);
 		// 安装视图（getState.install，design §10.3、§4.7）：安装状态与本地文件服务三态；旧服务端无该字段时保持 null。
 		const [installState, setInstallState] = react.useState(null);
+		// getState 与并发健康快照（design §10.2、7.4）：首次读取未返回时不渲染空表单；
+		// 失败或安装状态未知/失败时只显示说明与“重新读取”。重新读取为异步 RPC，期间显示中间态。
+		const [getStatePhase, setGetStatePhase] = react.useState("loading");
+		const [rereading, setRereading] = react.useState(false);
+		const [concurrencyState, setConcurrencyState] = react.useState(null);
 			react.useEffect(() => scope.subscribe(() => setSnapshot(scope.getSnapshot())), [scope]);
 
 			react.useEffect(() => {
@@ -6685,43 +6982,65 @@ window.__ModuleLoader__.load({
 				setDriveTypes(state);
 			};
 
+			/**
+			 * 应用一次成功的 getState 快照（设置页诊断状态与并发健康行）。
+			 * @param {object} value - `getState` 结果值。
+			 * @returns {void}
+			 */
+			const loadedOnceRef = react.useRef(false);
+			const applyGetStateValue = (response) => {
+				loadedOnceRef.current = true;
+				if (Array.isArray(response.value?.modelIssues)) setIssues(response.value.modelIssues);
+				applyDriveTypes(response.value?.driveTypes);
+				const takeover = response.value?.takeover;
+				setConfigState(takeover !== null && typeof takeover === "object"
+					&& typeof takeover.active === "boolean" && typeof takeover.blocked === "boolean"
+					? { active: takeover.active, blocked: takeover.blocked, reason: typeof takeover.reason === "string" ? takeover.reason : null }
+					: null);
+				setHostPlatform(typeof response.value?.platform === "string" && response.value.platform.length > 0 ? response.value.platform : null);
+				setTriggerPresets(triggerPresetsOf(response.value?.triggerPresets));
+				const install = response.value?.install;
+				setInstallState(install !== null && typeof install === "object" && typeof install.status === "string" ? install : null);
+				const concurrency = response.value?.concurrency;
+				setConcurrencyState(concurrency !== null && typeof concurrency === "object" ? concurrency : null);
+			};
+			/**
+			 * getState 读取失败：清除依赖快照的诊断状态，页面进入“无法确认安装状态/未能读取设置”态。
+			 * @returns {void}
+			 */
+			const failGetState = () => {
+				if (loadedOnceRef.current !== true) {
+					setIssues(null);
+					setConfigState(null);
+					setHostPlatform(null);
+					setInstallState(null);
+					setConcurrencyState(null);
+				}
+				setGetStatePhase("failed");
+			};
 			// 诊断状态随配置修订重取：保存落库后提示与生效配置同步，不长期显示旧选择（design §6.2）。
-			// 重取失败（RPC 拒绝或传输异常）时接管名单不清空，保留上一次成功取得的快照：名单为 null 表示
-			// “不显示 auto 警示”，而读不到不等于生效层已不含 `auto`；清空会让警示在 `auto` 仍在时消失，
-			// 组收起时用户看不到多选里的 auto 标签，会以为已处理。保存成功但紧接着的重取失败时，警示保留到
-			// 下次成功重取确认不含 `auto` 才撤下（保守方向，requirements §6.1）；从未取得过名单时仍为 null，
-			// 不凭空显示。接管状态、平台与安装视图失败时照旧置 null：null 由组摘要按“无法确认”显示，不误导。
+			// 重取失败时触发名单保留上一次成功取得的快照（读不到不等于生效层已不含 auto）；
+			// 从未取得过名单时保持 null。首次读取尚未返回时页面只显示“正在读取安装状态…”。
 			react.useEffect(() => {
-				if (rpcCall === null) return undefined;
+				if (rpcCall === null) {
+					loadedOnceRef.current = true;
+					setGetStatePhase("loaded");
+					return undefined;
+				}
 				let alive = true;
 				Promise.resolve()
 					.then(() => rpcCall("approveForMe/getState", { sessionId: "" }))
 					.then((response) => {
 						if (alive !== true) return;
-						if (response?.ok !== true) {
-							setConfigState(null);
-							setHostPlatform(null);
-							setInstallState(null);
+						if (response?.ok !== true || response.value === null || typeof response.value !== "object") {
+							failGetState();
 							return;
 						}
-						if (Array.isArray(response.value?.modelIssues)) setIssues(response.value.modelIssues);
-						applyDriveTypes(response.value?.driveTypes);
-						const takeover = response.value?.takeover;
-						setConfigState(takeover !== null && typeof takeover === "object"
-							&& typeof takeover.active === "boolean" && typeof takeover.blocked === "boolean"
-							? { active: takeover.active, blocked: takeover.blocked, reason: typeof takeover.reason === "string" ? takeover.reason : null }
-							: null);
-						setHostPlatform(typeof response.value?.platform === "string" && response.value.platform.length > 0 ? response.value.platform : null);
-						setTriggerPresets(triggerPresetsOf(response.value?.triggerPresets));
-						const install = response.value?.install;
-						setInstallState(install !== null && typeof install === "object" && typeof install.status === "string" ? install : null);
+						applyGetStateValue(response);
+						setGetStatePhase("loaded");
 					})
 					.catch(() => {
-						if (alive === true) {
-							setConfigState(null);
-							setHostPlatform(null);
-							setInstallState(null);
-						}
+						if (alive === true) failGetState();
 					});
 				return () => {
 					alive = false;
@@ -6896,13 +7215,43 @@ window.__ModuleLoader__.load({
 			return () => clearTimeout(timer);
 		}, [confirming]);
 
-		/** 重新读取（设置保存生效层核对「能重新读取」）：直接取控制器当前快照对象触发回读核对。 */
+		/**
+		 * 重新读取（需求 584、design §10.2）：异步重新调用 getState 并拉取控制器当前快照对象触发回读核对；
+		 * 期间显示“正在重新读取…”。失败时进入“未能读取设置。”，不伪称成功。
+		 * @returns {void}
+		 */
 		const reread = () => {
-			try {
-				setSnapshot(scope.getSnapshot());
-			} catch {
-				/* 控制器读取异常时保持现状：超时说明与草稿仍在，不伪称已核对 */
+			if (rereading) return;
+			if (rpcCall === null) {
+				try {
+					setSnapshot(scope.getSnapshot());
+				} catch {
+					/* 控制器读取异常时保持现状：超时说明与草稿仍在，不伪称已核对 */
+				}
+				return;
 			}
+			setRereading(true);
+			Promise.resolve()
+				.then(() => rpcCall("approveForMe/getState", { sessionId: "" }))
+				.then((response) => {
+					if (response?.ok !== true || response.value === null || typeof response.value !== "object") {
+						failGetState();
+					} else {
+						applyGetStateValue(response);
+						setGetStatePhase("loaded");
+					}
+					try {
+						setSnapshot(scope.getSnapshot());
+					} catch {
+						/* 控制器读取异常时保持后续状态，不伪称已核对 */
+					}
+				})
+				.catch(() => {
+					failGetState();
+				})
+				.then(() => {
+					setRereading(false);
+				});
 		};
 
 			/**
@@ -7292,7 +7641,28 @@ window.__ModuleLoader__.load({
 			};
 
 			const planNow = plan();
+			const dirty = planNow.ops.length > 0 || planNow.invalid;
 			const blocked = planNow.ops.length === 0 || planNow.invalid || phase === "saving" || confirming !== null;
+
+			// 离开确认（requirements §6.1、design §10.2）：仅在草稿与生效层有差异时注册浏览器原生 beforeunload；
+			// 无修改时不注册、不询问。容器内导航无法拦截，页面另持续显示“离开此页会丢失未保存的修改。”。
+			react.useEffect(() => {
+				if (dirty !== true) return undefined;
+				if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+				const handleBeforeUnload = (event) => {
+					if (event !== undefined && event !== null) {
+						event.preventDefault();
+						event.returnValue = "";
+					}
+					return "";
+				};
+				window.addEventListener("beforeunload", handleBeforeUnload);
+				return () => {
+					if (typeof window.removeEventListener === "function") {
+						window.removeEventListener("beforeunload", handleBeforeUnload);
+					}
+				};
+			}, [dirty]);
 
 			/**
 			 * 丢弃已被编辑作废的旧批回包：回包前草稿代次已变，本批确认不再
@@ -7600,10 +7970,12 @@ window.__ModuleLoader__.load({
 				const unit = t("seconds.unit");
 				const below = t("seconds.below");
 				const resolvedMs = getPath(value, field.path);
-				const resolvedNumber = secondsNumberText(resolvedMs);
+				const validMs = (candidate) => typeof candidate === "number" && Number.isFinite(candidate)
+					&& candidate >= 0 && Math.floor(candidate) === candidate && candidate <= 2147483647;
+				const resolvedNumber = validMs(resolvedMs) ? secondsNumberText(resolvedMs) : null;
 				const draftRaw = draftOf(field).trim();
 				const draftMs = draftRaw.length === 0 ? null : Number(draftRaw);
-				const draftNumber = draftRaw.length === 0 ? null : secondsNumberText(draftMs);
+				const draftNumber = draftMs !== null && validMs(draftMs) ? secondsNumberText(draftMs) : null;
 				// 正时限不足 0.1 秒（需求 §6.1）：显示「小于 0.1 秒」而非四舍五入成 0.0——区分正时限、
 				// 真正的零与越界草稿；非法毫秒（非整数/越界）不落入「小于」分支，仍按占位。
 				const fill = (ms, number) => {
@@ -7638,7 +8010,7 @@ window.__ModuleLoader__.load({
 			 * @param {string} [labelledby] - 同单元格列名元素 id（规则行，design §10.2）；缺省时名称由字段标签提供。
 			 * @returns {object} 元素。
 			 */
-			const modelSelect = (current, onChange, controlId, describedby, locked, labelledby) =>
+			const modelSelect = (current, onChange, controlId, describedby, locked, ariaProps) =>
 				jsxRuntime.jsxs("select", {
 					id: controlId,
 					className: "dsafm_input dsafm_model",
@@ -7646,7 +8018,7 @@ window.__ModuleLoader__.load({
 					title: current,
 					disabled: !writable || locked === true,
 					"aria-describedby": describedby,
-					"aria-labelledby": labelledby,
+					...(ariaProps ?? {}),
 					onChange: (event) => onChange(event.target.value),
 					children: [
 						jsxRuntime.jsx("option", { value: "", children: t("card.unset") }, ""),
@@ -7665,14 +8037,13 @@ window.__ModuleLoader__.load({
 			 * @param {string} [labelledby] - 同单元格列名元素 id（规则行）：给出时代替 aria-label，可访问名称与可见列名同源。
 			 * @returns {object} 元素。
 			 */
-			const effortSelect = (ref, current, onChange, locked, describedby, labelledby) => {
+			const effortSelect = (ref, current, onChange, locked, describedby, ariaProps) => {
 				const view = effortOptions(efforts[ref], current, t("effort.default"), t("card.effort.unsupported"));
 				return jsxRuntime.jsxs("select", {
 					className: "dsafm_input dsafm_effort",
 					value: current,
 					title: current.length === 0 ? t("effort.default") : current,
-					"aria-label": labelledby === undefined ? t("card.map.col.effort") : undefined,
-					"aria-labelledby": labelledby,
+					...(ariaProps ?? { "aria-label": t("card.map.col.effort") }),
 					"aria-describedby": typeof describedby === "string" ? describedby : undefined,
 					disabled: !writable || !view.writable || locked === true,
 					onChange: (event) => onChange(event.target.value),
@@ -7976,6 +8347,29 @@ window.__ModuleLoader__.load({
 					className: "dsafm_cell",
 					children: [jsxRuntime.jsx("span", { id: labelId, className: "dsafm_cell_label", children: text }), content],
 				});
+			/**
+			 * 表格行控件的可访问名称（requirements 601、design 1505–1506）：单行时经列名元素；
+			 * 多行时按“第 {row} 行：{field}”组成，行号随增删重新生成。
+			 * @param {string} labelId - 列名元素 id。
+			 * @param {string} fieldText - 列名文字。
+			 * @param {number} rowIndex - 行下标（从 0 起）。
+			 * @param {number} rowCount - 当前行数。
+			 * @returns {object} 供控件展开的 aria 属性。
+			 */
+			const tableAriaFor = (labelId, fieldText, rowIndex, rowCount) => {
+				if (!(rowCount > 1)) return { "aria-labelledby": labelId };
+				let text = fillLiteral(t("a11y.rowField"), "{row}", String(rowIndex + 1));
+				text = fillLiteral(text, "{field}", fieldText);
+				return { "aria-label": text };
+			};
+			/**
+			 * 表格删除按钮的可访问名称：多行时“删除第 {row} 行”，单行保留可见文字。
+			 * @param {number} rowIndex - 行下标（从 0 起）。
+			 * @param {number} rowCount - 当前行数。
+			 * @returns {string} 可访问名称。
+			 */
+			const tableRemoveNameOf = (rowIndex, rowCount) =>
+				rowCount > 1 ? fillLiteral(t("a11y.removeRow"), "{row}", String(rowIndex + 1)) : t("card.map.remove");
 			/** 规则表第 index 行 column 列的列名元素 id（列名与控件成对，id 随行号区分）。 */
 			const mapLabelId = (index, column) => `${NS}-map-${index}-${column}`;
 			/** 模型并发表第 index 行 column 列的列名元素 id。 */
@@ -8003,7 +8397,7 @@ window.__ModuleLoader__.load({
 						title: typeof row.provider === "string" ? row.provider : "",
 						placeholder: t("card.map.placeholder.provider"),
 						disabled: !writable,
-						"aria-labelledby": labelId,
+						...tableAriaFor(labelId, t("card.map.col.scope"), index, displayTable.length),
 						onChange: (event) => patchRow(index, { provider: event.target.value }),
 						ref: catalog !== null && row.providerCustom === true ? focusCustomInput(providerEnterRef, index) : undefined,
 					});
@@ -8032,7 +8426,7 @@ window.__ModuleLoader__.load({
 					value: current === "" || ids.includes(current) ? current : "__keep__",
 					title: current,
 					disabled: !writable,
-					"aria-labelledby": labelId,
+					...tableAriaFor(labelId, t("card.map.col.scope"), index, displayTable.length),
 					ref: focusBackSelect(providerBackRef, index),
 					onChange: (event) => {
 						const next = event.target.value;
@@ -8076,7 +8470,7 @@ window.__ModuleLoader__.load({
 								jsxRuntime.jsxs("select", {
 									className: "dsafm_input dsafm_map_confirm",
 									value: "",
-									"aria-labelledby": labelId,
+									...tableAriaFor(labelId, t("card.map.col.scope"), index, displayTable.length),
 									"aria-describedby": titleId,
 									disabled: !writable,
 									onChange: (event) => {
@@ -8111,7 +8505,7 @@ window.__ModuleLoader__.load({
 								className: "dsafm_input dsafm_map_scope_mode",
 								value: named ? "named" : "any",
 								disabled: !writable,
-								"aria-labelledby": labelId,
+								...tableAriaFor(labelId, t("card.map.col.scope"), index, displayTable.length),
 								onChange: (event) =>
 									event.target.value === "named"
 										? patchRow(index, { provider: providerDefault(), providerCustom: false })
@@ -8147,7 +8541,7 @@ window.__ModuleLoader__.load({
 							title: t("card.map.legacy.title"),
 							disabled: true,
 							readOnly: true,
-							"aria-labelledby": labelId,
+							...tableAriaFor(labelId, t("card.map.col.parent"), index, displayTable.length),
 						}),
 					);
 				}
@@ -8165,7 +8559,7 @@ window.__ModuleLoader__.load({
 									title: row.model,
 									placeholder: t("card.map.placeholder.parent"),
 									disabled: !writable,
-									"aria-labelledby": labelId,
+									...tableAriaFor(labelId, t("card.map.col.parent"), index, displayTable.length),
 									onChange: (event) => typeRow(index, event.target.value),
 									ref: focusCustomInput(parentEnterRef, index),
 								}),
@@ -8196,7 +8590,7 @@ window.__ModuleLoader__.load({
 							value: echo,
 							title: echo,
 							disabled: !writable,
-							"aria-labelledby": labelId,
+							...tableAriaFor(labelId, t("card.map.col.parent"), index, displayTable.length),
 							ref: focusBackSelect(parentBackRef, index),
 							onChange: (event) => {
 								const next = event.target.value;
@@ -8226,7 +8620,7 @@ window.__ModuleLoader__.load({
 						value: row.model,
 						title: row.model,
 						disabled: !writable,
-						"aria-labelledby": labelId,
+						...tableAriaFor(labelId, t("card.map.col.parent"), index, displayTable.length),
 						ref: focusBackSelect(parentBackRef, index),
 						onChange: (event) => {
 							const next = event.target.value;
@@ -8288,11 +8682,16 @@ window.__ModuleLoader__.load({
 						],
 					})
 					: null;
-				return [button, region];
+				// 选模前的常驻回退说明（design §10.2，15.1 第 9 项）：不依赖问号展开，紧邻入口显示。
+				const fallback = jsxRuntime.jsx("div", {
+					className: "dsafm_datause_body dsafm_datause_fallback dsafm_datause_fallback_always",
+					children: t("datause.fallback"),
+				});
+				return [button, region, fallback];
 			};
 			const mapRows = displayTable.map((row, index) => {
 				const locked = row.kind === "pending";
-				const [rowDatauseButton, rowDatauseRegion] = datauseEntryOf(`rule-${index}`);
+				const [rowDatauseButton, rowDatauseRegion, rowDatauseFallback] = datauseEntryOf(`rule-${index}`);
 				const reviewerLabelId = mapLabelId(index, "reviewer");
 				const effortLabelId = mapLabelId(index, "effort");
 				return jsxRuntime.jsxs(
@@ -8308,17 +8707,18 @@ window.__ModuleLoader__.load({
 									cellOf(
 										reviewerLabelId,
 										t("card.map.col.reviewer"),
-										modelSelect(row.ref, (ref) => chooseRowModel(index, ref), undefined, undefined, locked, reviewerLabelId),
+										modelSelect(row.ref, (ref) => chooseRowModel(index, ref), undefined, undefined, locked, tableAriaFor(reviewerLabelId, t("card.map.col.reviewer"), index, displayTable.length)),
 									),
 									cellOf(
 										effortLabelId,
 										t("card.map.col.effort"),
-										effortSelect(row.ref, row.effort, (effort) => patchRow(index, { effort }), locked, undefined, effortLabelId),
+										effortSelect(row.ref, row.effort, (effort) => patchRow(index, { effort }), locked, undefined, tableAriaFor(effortLabelId, t("card.map.col.effort"), index, displayTable.length)),
 									),
 									jsxRuntime.jsx("button", {
 										type: "button",
 										className: "dsafm_button dsafm_map_del",
 										disabled: !writable,
+										...(displayTable.length > 1 ? { "aria-label": tableRemoveNameOf(index, displayTable.length) } : {}),
 										onClick: () => updateRows(displayTable.filter((entry, position) => position !== index)),
 										children: t("card.map.remove"),
 									}),
@@ -8326,7 +8726,7 @@ window.__ModuleLoader__.load({
 							}),
 							jsxRuntime.jsxs("div", {
 								className: "dsafm_datause_entry",
-								children: [rowDatauseButton, rowDatauseRegion],
+								children: [rowDatauseButton, rowDatauseFallback, rowDatauseRegion],
 							}),
 							duplicateRow(row)
 								? jsxRuntime.jsx("div", { className: "dsafm_map_dup", children: t("card.map.duplicate") })
@@ -8356,7 +8756,7 @@ window.__ModuleLoader__.load({
 			 */
 			const effortHintId = `${NS}-hint-reviewer-effort`;
 			const effortDescribedby = effortHintId;
-			const [modelDatauseButton, modelDatauseRegion] = datauseEntryOf("model");
+			const [modelDatauseButton, modelDatauseRegion, modelDatauseFallback] = datauseEntryOf("model");
 			const modelRow = () =>
 				fieldShell({
 					label: t("card.field.defaultModel"),
@@ -8389,6 +8789,7 @@ window.__ModuleLoader__.load({
 								children: effortSelect(displayChoice.model, displayChoice.effort, chooseDefaultEffort, undefined, effortDescribedby),
 							}),
 							jsxRuntime.jsx("p", { id: effortHintId, className: "dsafm_f_hint", children: t("hint.effort") }),
+							modelDatauseFallback,
 							modelDatauseRegion,
 						],
 					}),
@@ -8466,7 +8867,7 @@ window.__ModuleLoader__.load({
 									className: "dsafm_input",
 									value: row.model,
 									placeholder: t("card.cmap.placeholder"),
-									"aria-labelledby": labelId,
+									...tableAriaFor(labelId, t("card.cmap.col.model"), index, concDisplayRows.length),
 									disabled: !writable,
 									onChange: (event) => patchConcRow(index, { model: event.target.value }),
 									ref: focusCustomInput(concEnterRef, index),
@@ -8492,7 +8893,7 @@ window.__ModuleLoader__.load({
 						className: "dsafm_input",
 						value: row.model,
 						disabled: !writable,
-						"aria-labelledby": labelId,
+						...tableAriaFor(labelId, t("card.cmap.col.model"), index, concDisplayRows.length),
 						ref: focusBackSelect(concBackRef, index),
 						onChange: (event) => {
 							const next = event.target.value;
@@ -8529,7 +8930,7 @@ window.__ModuleLoader__.load({
 						inputMode: "numeric",
 						className: "dsafm_input",
 						value: row.max,
-						"aria-labelledby": labelId,
+						...tableAriaFor(labelId, t("card.cmap.col.max"), index, concDisplayRows.length),
 						disabled: !writable,
 						onChange: (event) => patchConcRow(index, { max: event.target.value }),
 					}),
@@ -8586,6 +8987,7 @@ window.__ModuleLoader__.load({
 										type: "button",
 										className: "dsafm_button dsafm_map_del",
 										disabled: !writable,
+										...(concDisplayRows.length > 1 ? { "aria-label": tableRemoveNameOf(index, concDisplayRows.length) } : {}),
 										onClick: () => updateConcRows(concDisplayRows.filter((entry, position) => position !== index)),
 										children: t("card.map.remove"),
 									}),
@@ -8713,7 +9115,7 @@ window.__ModuleLoader__.load({
 				const presetList = Array.isArray(presetsDraftRaw) ? presetsDraftRaw.filter((name) => typeof name === "string" && name.length > 0) : [];
 				const escDraft = validDraft ? draftEffective(["allowEscalationTo"]) : escEff;
 				const unknownDraft = validDraft ? draftEffective(["trigger", "unknown"]) : unknownEff;
-				if (modeEff === "rules" && configState?.blocked === true) addRisk("mode", ["risk.takeover.configBlocked"], "scope");
+				if (modeEff === "rules" && configState?.blocked === true) addRisk("mode", ["summary.takeover.blocked"], "scope");
 				const expanded =
 					(modeEff !== "rules" && modeDraft === "rules") ||
 					presetList.some((name) => !presetsEff.includes(name)) ||
@@ -8824,7 +9226,7 @@ window.__ModuleLoader__.load({
 					faultNotices.push({
 						severity: "fault",
 						fieldId: "trigger.presets",
-						node: `${head}${presetMissing.join(/[\u3400-\u9fff]/u.test(head) ? "、" : ", ")}`,
+						node: fillLiteral(head, "{preset}", presetMissing.join(/[\u3400-\u9fff]/u.test(head) ? "、" : ", ")),
 					});
 				}
 			}
@@ -8913,7 +9315,7 @@ window.__ModuleLoader__.load({
 						children: [
 							riskIcon(),
 							jsxRuntime.jsx("span", { className: "dsafm_riskpart", children: t("risk.autoInList") }),
-							triggerPresets.readable === false ? jsxRuntime.jsx("span", { className: "dsafm_riskpart", children: t("risk.autoInList.catalogUnknown") }) : null,
+							triggerPresets.readable === false ? jsxRuntime.jsx("span", { className: "dsafm_riskpart", children: t("card.presets.unavailable") }) : null,
 							jsxRuntime.jsx("button", { type: "button", className: "dsafm_locate", onClick: locateOf("trigger.presets"), children: t("summary.takeover.scope") }),
 							jsxRuntime.jsx("button", { type: "button", className: "dsafm_locate", disabled: !writable, onClick: removeAutoFromDraft, children: t("risk.autoInList.remove") }),
 						],
@@ -9028,9 +9430,20 @@ window.__ModuleLoader__.load({
 			// `fileService.status='unavailable'` 时显示实际影响原句，`install.status` 仍可为 complete。
 			// 只提示，不提供补装或恢复按钮（没有验证过的恢复办法）。旧服务端无该字段时不显示。
 			const installNotice = (() => {
+				if (getStatePhase === "loading") {
+					return jsxRuntime.jsx("div", {
+						key: "install",
+						className: "dsafm_native_notice dsafm_install_notice",
+						role: "status",
+						children: jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: t("install.loading") }),
+					});
+				}
 				const view = installState;
-				if (view === null) return null;
-				const status = typeof view.status === "string" ? view.status : "unknown";
+				const failedRead = getStatePhase === "failed" && loadedOnceRef.current !== true && view === null;
+				const configBlockedState = configState?.blocked === true
+					|| configState?.reason === "config-blocked" || configState?.reason === "config-invalid";
+				if (view === null && failedRead !== true && !configBlockedState) return null;
+				const status = view === null ? (configBlockedState ? "failed" : "unknown") : typeof view.status === "string" ? view.status : "unknown";
 				const issueKey = status === "incomplete" || status === "pending"
 					? "install.incomplete"
 					: status === "failed"
@@ -9038,20 +9451,82 @@ window.__ModuleLoader__.load({
 						: status === "unknown"
 							? "install.unknown"
 							: null;
-				const rawReason = typeof view.reason === "string" ? view.reason.slice(0, 200) : "";
-				const reasonText = rawReason.length > 0 ? fillLiteral(t("install.reason"), "{v}", rawReason) : "";
-				const issueText = issueKey === null ? "" : `${t(issueKey)}${reasonText.length > 0 ? ` · ${reasonText}` : ""}`;
-				const fileServiceText = view.fileService?.status === "unavailable" ? t("install.fileServiceUnavailable") : "";
-				if (issueText.length === 0 && fileServiceText.length === 0) return null;
+				const rawDetail = view !== null && typeof view.detail === "string" && view.detail.length > 0
+					? view.detail.slice(0, 200)
+					: "";
+				const rawReason = view !== null && typeof view.reason === "string"
+					? view.reason.slice(0, 200)
+					: configBlockedState ? "config-invalid" : "";
+				// failed 的原因取核心给出的 detail；缺失时写中性句“未提供原因。”。兼容只给原因文本的旧服务端，
+				// 但不把内部状态码（unavailable/config-invalid）当原因展示。
+				const reasonSource = rawDetail.length > 0
+					? rawDetail
+					: status === "failed" && rawReason.length > 0 && rawReason !== "unavailable" && rawReason !== "config-invalid"
+						? rawReason
+						: "";
+				let issueText = "";
+				if (status === "incomplete" || status === "pending") {
+					issueText = t("install.incomplete");
+				} else if (status === "failed") {
+					const reasonText = reasonSource.length > 0
+						? fillLiteral(t("install.reason"), "{v}", reasonSource)
+						: t("install.noReason");
+					issueText = `${t("install.failed")} · ${reasonText}`;
+				} else if (status === "unknown") {
+					issueText = t("install.unknown");
+				}
+				const configInvalid = (status === "failed" && rawReason === "config-invalid") || configBlockedState;
+				if (configInvalid && issueText.length === 0) issueText = t("install.failed");
+				const fileServiceText = view !== null && view.fileService?.status === "unavailable" ? t("install.fileServiceUnavailable") : "";
+				if (issueText.length === 0 && fileServiceText.length === 0 && configInvalid !== true) return null;
 				return jsxRuntime.jsxs("div", {
 					key: "install",
 					className: "dsafm_native_notice dsafm_install_notice",
 					role: "status",
 					children: [
 						issueText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: issueText }) : null,
+						configInvalid
+							? jsxRuntime.jsx("p", { className: "dsafm_f_hint dsafm_takeover_blocked", children: t("summary.takeover.blocked") })
+							: null,
 						fileServiceText.length > 0 ? jsxRuntime.jsx("p", { className: "dsafm_f_hint dsafm_fileservice_hint", children: fileServiceText }) : null,
 					],
 				});
+			})();
+			// 模型调用健康行（design §10.2、7.4）：来自 getState.concurrency。数字缺失时不报 0；
+			// N=0 且无暂停路由时不显示。健康行没有可定位字段，不给定位链接。
+			const healthNotice = (() => {
+				const concurrency = concurrencyState;
+				if (concurrency === null || typeof concurrency !== "object") return null;
+				const totalRaw = concurrency.unconfirmedStreams;
+				const total = typeof totalRaw === "number" && Number.isFinite(totalRaw) && totalRaw > 0 ? Math.floor(totalRaw) : null;
+				const thresholdRaw = concurrency.streamSuspendThreshold;
+				const threshold = typeof thresholdRaw === "number" && Number.isFinite(thresholdRaw) && thresholdRaw > 0 ? Math.floor(thresholdRaw) : 2;
+				const routes = Array.isArray(concurrency.routeSuspended)
+					? concurrency.routeSuspended.filter((route) => route !== null && typeof route === "object"
+						&& typeof route.provider === "string" && typeof route.model === "string"
+						&& typeof route.unconfirmedOutstanding === "number" && Number.isFinite(route.unconfirmedOutstanding))
+					: [];
+				const lines = [];
+				const limitText = t("health.limitExceeded");
+				if (total !== null) {
+					lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line", children: fillLiteral(t("health.unconfirmedTotal"), "{n}", String(total)) }, "health:total"));
+					lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line dsafm_health_limit", children: limitText }, "health:limit"));
+				}
+				if (routes.length > 0) {
+					routes.forEach((route, index) => {
+						let text = t("health.routeSuspended");
+						text = fillLiteral(text, "{provider}", route.provider);
+						text = fillLiteral(text, "{model}", route.model);
+						text = fillLiteral(text, "{n}", String(Math.floor(route.unconfirmedOutstanding)));
+						lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line dsafm_health_route", children: text }, `health:route:${index}`));
+					});
+					lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line dsafm_health_recovery", children: fillLiteral(t("health.recovery"), "{threshold}", String(threshold)) }, "health:recovery"));
+					if (total === null) {
+						lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line dsafm_health_limit", children: limitText }, "health:limit"));
+					}
+				}
+				if (lines.length === 0) return null;
+				return jsxRuntime.jsx("div", { key: "health", className: "dsafm_health", children: lines });
 			})();
 			const fieldNamesOf = (paths) => {
 
@@ -9095,15 +9570,70 @@ window.__ModuleLoader__.load({
 					saveStatusParts.push(t("save.status.saved"));
 				}
 			}
-			if (saveStatusParts.length === 0 && phase === "failed") {
+			if (rereading) {
+				saveStatusParts.length = 0;
+				saveStatusParts.push(t("save.status.rereadLoading"));
+			} else if (getStatePhase === "failed") {
+				saveStatusParts.length = 0;
+				saveStatusParts.push(t("save.status.rereadFailed"));
+			} else if (saveStatusParts.length === 0 && phase === "failed") {
 				saveStatusParts.push(error === ""
 					? t("card.failed")
 					: `${t("card.failed")}${/[\u3400-\u9fff]/u.test(t("card.failed")) ? "：" : ": "}${error}`);
 			}
-			// 重新读取只在确有可复核票据时提供：确认中超时（confirming 仍在）或仅生效层不符的待复核
-			// （pendingVerify 在场）。混合批同时有用户层不符／unset 未恢复时没有可自动重核的票据，
-			// 不显示按钮，避免点了没有任何效果。
-			const showReread = phase === "failed" && (confirming !== null || pendingVerify !== null);
+			const getStateFailedBlocking = getStatePhase === "failed" && loadedOnceRef.current !== true;
+			const configBlockedState = configState?.blocked === true
+				|| configState?.reason === "config-blocked" || configState?.reason === "config-invalid";
+			const installBlocking = getStateFailedBlocking || installState?.status === "failed" || installState?.status === "unknown" || configBlockedState;
+			// 重新读取在确有可复核票据（保存确认超时/仅生效层待复核）或设置/安装状态读取失败、
+			// 安装失败/未知时提供；首次读取尚未返回时只等待，不提供无效按钮。
+			const showReread = rereading || getStatePhase === "failed" || installBlocking || (phase === "failed" && (confirming !== null || pendingVerify !== null));
+			const statusEntries = [];
+			if (dirty) {
+				statusEntries.push({ className: "dsafm_savestat_line dsafm_unsaved", text: t("card.unsaved") });
+				statusEntries.push({ className: "dsafm_savestat_line dsafm_leavewarn", text: t("card.leaveWarning") });
+			}
+			for (const text of saveStatusParts) {
+				statusEntries.push({ className: "dsafm_savestat_line", text });
+			}
+			const statusLine = jsxRuntime.jsx("p", {
+				key: "status",
+				id: `${NS}-save-status`,
+				className: saveStatusTone,
+				role: "status",
+				children: statusEntries.length === 0
+					? null
+					: statusEntries.map((entry, index) => jsxRuntime.jsx("span", { className: entry.className, children: entry.text }, `status:${index}`)),
+			});
+			const rereadButton = showReread
+				? jsxRuntime.jsx("button", {
+					key: "reread",
+					type: "button",
+					className: "dsafm_button",
+					disabled: rereading,
+					onClick: reread,
+					children: t("save.reread"),
+				})
+				: null;
+			if (getStatePhase === "loading") {
+				return jsxRuntime.jsxs("div", {
+					className: "dsafm_form dsafm_form_blocked",
+					children: [installNotice],
+				});
+			}
+			if (installBlocking) {
+				return jsxRuntime.jsxs("div", {
+					className: "dsafm_form dsafm_form_blocked",
+					children: [
+						installNotice,
+						jsxRuntime.jsxs("div", {
+							key: "footer",
+							className: "dsafm_footer",
+							children: [statusLine, rereadButton],
+						}),
+					],
+				});
+			}
 			return jsxRuntime.jsxs("div", {
 				className: "dsafm_form",
 				children: [
@@ -9150,6 +9680,7 @@ window.__ModuleLoader__.load({
 											className: "dsafm_group_head",
 											"aria-expanded": openGroups[group.id] === true,
 											"aria-controls": panelId,
+											"aria-label": fillLiteral(t(openGroups[group.id] === true ? "a11y.collapseGroup" : "a11y.expandGroup"), "{group}", t(group.titleKey)),
 											onClick: () => setOpenGroups((state) => ({ ...state, [group.id]: state[group.id] !== true })),
 											children: t(group.titleKey),
 										}),
@@ -9159,6 +9690,7 @@ window.__ModuleLoader__.load({
 								groupHelpRegion,
 								jsxRuntime.jsx("p", { className: "dsafm_group_hint", children: t(group.hintKey) }),
 								groupSummaryOf(group),
+								group.id === "queue" ? healthNotice : null,
 								group.id === "scope" ? autoInListNotice : null,
 								// 资料用途是 INV-10 的常驻说明：放在隐私组标题下，组收起时也可见；
 								// 不逐次弹确认，也不把“已了解”当作可保存状态。
@@ -9169,6 +9701,7 @@ window.__ModuleLoader__.load({
 										children: [
 											jsxRuntime.jsx("div", { className: "dsafm_datause_title", children: t("datause.title") }),
 											jsxRuntime.jsx("div", { className: "dsafm_datause_body", children: t("datause.body") }),
+											jsxRuntime.jsx("div", { className: "dsafm_datause_body dsafm_datause_fallback", children: t("datause.fallback") }),
 										],
 									})
 									: null,
@@ -9192,30 +9725,14 @@ window.__ModuleLoader__.load({
 						className: "dsafm_footer",
 						children: [
 							// 唯一实时状态行（ISS-561）：内容为空时仍挂载，不出现第二个 role=status。
-							jsxRuntime.jsx("p", {
-								key: "status",
-								id: `${NS}-save-status`,
-								className: saveStatusTone,
-								role: "status",
-								children: saveStatusParts.length === 0
-									? null
-									: saveStatusParts.map((text, index) => jsxRuntime.jsx("span", { className: "dsafm_savestat_line", children: text }, `status:${index}`)),
-							}),
-							showReread
-								? jsxRuntime.jsx("button", {
-									key: "reread",
-									type: "button",
-									className: "dsafm_button",
-									onClick: reread,
-									children: t("save.reread"),
-								})
-								: null,
+							statusLine,
+							rereadButton,
 							// 唯一「保存」：无改动/有非法值/保存中/确认中置灰（requirements §6.1；置灰条件与官方 blocked 字段同款）。
 							jsxRuntime.jsx("button", {
 								key: "save",
 								type: "button",
 								className: "dsafm_save",
-								disabled: !writable || blocked,
+								disabled: !writable || blocked || rereading,
 								onClick: save,
 								children: phase === "saving" ? t("card.saving") : t("card.save"),
 							}),
