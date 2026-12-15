@@ -128,10 +128,23 @@ export const getStateResultSchema = z.object({
     detail: z.string().optional(),
   }).nullable().optional(),
   /**
-   * 未确认模型流与路由熔断读数（design §7.4、§10.1）：从进程级残留登记表实时读取，
-   * `routeSuspended` 只列达到阈值的路由。
+   * 未确认模型流、路由熔断、预留位与并发读数（design §7.4、§10.1）：从进程级残留登记表实时读取，
+   * `routeSuspended` 只列达到阈值的路由，`reservedSlots` 只列保留位大于 0 的路由。
+   * 上限与当前运行/排队数来自生效配置与运行时调度读数；当前运行数包括登记表转存的路由保留位。
    */
   concurrency: z.object({
+    max: z.number().optional(),
+    perSession: z.number().optional(),
+    models: z.array(z.object({
+      provider: z.string(),
+      model: z.string(),
+      max: z.number(),
+    })).optional(),
+    queueMax: z.number().optional(),
+    queueTimeoutMs: z.number().optional(),
+    queueCountsTowardReview: z.boolean().optional(),
+    running: z.number().optional(),
+    queued: z.number().optional(),
     unconfirmedStreams: z.number(),
     unconfirmedStreamsOverflowed: z.number(),
     routeSuspended: z.array(z.object({
@@ -139,7 +152,40 @@ export const getStateResultSchema = z.object({
       model: z.string(),
       unconfirmedOutstanding: z.number(),
     })),
+    reservedSlots: z.array(z.object({
+      provider: z.string(),
+      model: z.string(),
+      count: z.number(),
+    })).optional(),
     streamSuspendThreshold: z.number(),
+  }).optional(),
+  /**
+   * 登记表交付状态（design §7.4、§8.4、§8.5、§10.1）：活动残留事件、失败/不确定出口的有界摘要、
+   * 溢出计数与文件写队列未空闲项。
+   */
+  delivery: z.object({
+    events: z.array(z.object({
+      eventId: z.string(),
+      residualId: z.string(),
+      eventKind: z.string(),
+      recordDone: z.boolean(),
+      auditDone: z.boolean(),
+      writingOutlets: z.array(z.enum(['record', 'audit'])),
+    })),
+    failures: z.array(z.object({
+      eventId: z.string(),
+      residualId: z.string(),
+      outlet: z.enum(['record', 'audit']),
+      state: z.enum(['failed', 'uncertain']),
+      attempts: z.number(),
+      lastError: z.string(),
+    })),
+    failureOverflowed: z.number(),
+    fileWriters: z.array(z.object({
+      path: z.string(),
+      operation: z.string(),
+      queued: z.number(),
+    })),
   }).optional(),
   /**
    * 安装视图（design §10.3、§4.7）：文件服务单列三态；不可用时带 `FS_UNAVAILABLE`，不据此把安装判为失败。
@@ -249,7 +295,8 @@ export const pendingEntrySchema = z.object({
   state: z.enum(['reviewing', 'waiting-human']),
   stage: z.string(),
   /** 人工卡片原因：拒绝、授权未覆盖、故障、超时、排队超时、队列已满、装配超时。 */
-  cause: z.string(),  reason: z.string(),
+  cause: z.string(),
+  reason: z.string(),
   startedAt: z.number(),
   deadlineAt: z.number().nullable(),
   /** 倒计时归属：审查阶段的审查预算（`review`）或转人工后的人工等待（`human`）；未知为 null。 */
@@ -378,8 +425,10 @@ export const streamExitSchema = z.object({
   status: z.enum(['unconfirmed', 'exited-late']),
   waitedMs: z.number().optional(),
   error: z.string().optional(),
-  /** 登记时的退出路径（design §7.4）：window-elapsed / unavailable。 */
-  exitPath: z.string().optional(),
+  /** 登记时的退出路径（design §7.4）：只有 window-elapsed / unavailable；stop-unconfirmed 不是 exitPath。 */
+  exitPath: z.enum(['window-elapsed', 'unavailable']).optional(),
+  /** stream.wait 的等待结果：pending、unconfirmed、unavailable 或迟到退出后的 returned/completed/rejected。 */
+  waitResult: z.enum(['pending', 'unconfirmed', 'unavailable', 'returned', 'completed', 'rejected']).optional(),
   /** 结算后丢弃的迟到块计数（至多 1，纯观测；design §8.4）。 */
   lateChunksDropped: z.number().int().min(0).max(1).optional(),
   /** 执行位是否已归还；残留登记后为 true（design §7.4）。 */
@@ -693,10 +742,18 @@ export const TYPERT = {
           },
         ],
         types: [
-          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionStoreState?: "none" | "set" | "unreadable" | "corrupt" | "damaged"; fallbackReason?: string; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; configHealth?: ConfigHealth | null; platform: string; triggerPresets?: TriggerPresets | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; driveTypes?: DriveTypesHealth; concurrency?: ConcurrencyView; install?: InstallView }' },
+          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionStoreState?: "none" | "set" | "unreadable" | "corrupt" | "damaged"; fallbackReason?: string; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; configHealth?: ConfigHealth | null; platform: string; triggerPresets?: TriggerPresets | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; driveTypes?: DriveTypesHealth; concurrency?: ConcurrencyView; delivery?: DeliveryView; install?: InstallView }' },
           { name: 'ConfigHealth', declaration: 'export interface ConfigHealth { status?: string; takeover: "active" | "blocked"; reason?: string; detail?: string }' },
           { name: 'SuspendedRoute', declaration: 'export interface SuspendedRoute { provider: string; model: string; unconfirmedOutstanding: number }' },
-          { name: 'ConcurrencyView', declaration: 'export interface ConcurrencyView { unconfirmedStreams: number; unconfirmedStreamsOverflowed: number; routeSuspended: SuspendedRoute[]; streamSuspendThreshold: number }' },
+          { name: 'ReservedSlot', declaration: 'export interface ReservedSlot { provider: string; model: string; count: number }' },
+          { name: 'ConcurrencyView', declaration: 'export interface ConcurrencyView { max?: number; perSession?: number; models?: { provider: string; model: string; max: number }[]; queueMax?: number; queueTimeoutMs?: number; queueCountsTowardReview?: boolean; running?: number; queued?: number; unconfirmedStreams: number; unconfirmedStreamsOverflowed: number; routeSuspended: SuspendedRoute[]; reservedSlots: ReservedSlot[]; streamSuspendThreshold: number }' },
+          { name: 'DeliveryEvent', declaration: 'export interface DeliveryEvent { eventId: string; residualId: string; eventKind: string; recordDone: boolean; auditDone: boolean; writingOutlets: ("record" | "audit")[] }' },
+          { name: 'DeliveryFailure', declaration: 'export interface DeliveryFailure { eventId: string; residualId: string; outlet: "record" | "audit"; state: "failed" | "uncertain"; attempts: number; lastError: string }' },
+          { name: 'FileWriter', declaration: 'export interface FileWriter { path: string; operation: string; queued: number }' },
+          { name: 'DeliveryView', declaration: 'export interface DeliveryView { events: DeliveryEvent[]; failures: DeliveryFailure[]; failureOverflowed: number; fileWriters: FileWriter[] }' },
+          { name: 'PendingReview', declaration: 'export interface PendingReview { reservationId: string; callKey: string; reviewId: string; attempt?: number; approvalId: string; sessionId?: string | null; recordKey?: string | null; route: { provider: string; model: string }; status: "reserved"; residualId: string | null }' },
+          { name: 'ResidualEntry', declaration: 'export interface ResidualEntry { kind: string; residualId?: string; approvalId?: string; sessionId?: string; route?: { provider: string; model: string }; status?: string; exitPath?: "window-elapsed" | "unavailable"; waitResult?: "pending" | "unconfirmed" | "unavailable" | "returned" | "completed" | "rejected"; waitedMs?: number; error?: string; lateChunksDropped?: number; holdsSlot?: boolean; slotReleased?: boolean; stopUnconfirmed?: boolean }' },
+          { name: 'StopReport', declaration: 'export interface StopReport { drained?: boolean; pendingExtras?: number; auditQueued?: number; auditWriting?: number; auditFlushed?: boolean; unpersisted?: number; sessions?: number; residuals: ResidualEntry[]; unconfirmedStreams: number; reservedSlots: ReservedSlot[]; pendingReviews: PendingReview[]; residualEvents: DeliveryEvent[]; deliveryFailures: DeliveryFailure[]; failureOverflowed: number; fileWriters: FileWriter[] }' },
           { name: 'TriggerPresets', declaration: 'export interface TriggerPresets { list: string[]; readable: boolean; catalog: { names: string[]; presets: PresetRow[] } | null }' },
           { name: 'PresetRow', declaration: 'export interface PresetRow { id: string; label: string; description: string; isDefault: boolean; isAuto: boolean; sandbox?: string; approval?: string }' },
           { name: 'DriveTypesHealth', declaration: 'export interface DriveTypesHealth { unavailable: boolean; failures: number; reason: "start-failed" | "timeout" | "bad-result" | null; timeoutMs: number }' },
@@ -718,7 +775,7 @@ export const TYPERT = {
           { name: 'TraceRecordsResult', declaration: 'export interface TraceRecordsResult { status: "ok" | "partial" | "failed"; records: TraceRecordRow[]; hasUnpersisted: boolean; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean }' },
           { name: 'TraceRecordRow', declaration: 'export interface TraceRecordRow { approvalId: string; sessionId: string | null; toolName: string | null; origin: string | null; escalation: string | null; startedAt: number | null; endedAt: number | null; queueMs: number | null; assembleMs?: number | null; reviewMs: number | null; toolMs?: number | null; humanWaitMs: number | null; finalOutcome: string | null; decisionSource: string | null; modelOutcome: string | null; actualModel: string | null; effort: string | null; risk: string | null; riskSource: string | null; authorization: string | null; authorizationSource: string | null; failureCategory: string | null; decisionRuleKind: string | null; unpersisted: boolean; legacy?: boolean }' },
           { name: 'TraceRecordResult', declaration: 'export interface TraceRecordResult { status: "ok" | "partial" | "failed" | "not-found"; record: Record<string, unknown> | null; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean; missing?: ("review" | "settle")[] }' },
-          { name: 'StreamExit', declaration: 'export interface StreamExit { status: "unconfirmed" | "exited-late"; waitedMs?: number; error?: string; exitPath?: string; lateChunksDropped?: number; slotReleased?: boolean }' },
+          { name: 'StreamExit', declaration: 'export interface StreamExit { status: "unconfirmed" | "exited-late"; waitedMs?: number; error?: string; exitPath?: "window-elapsed" | "unavailable"; waitResult?: "pending" | "unconfirmed" | "unavailable" | "returned" | "completed" | "rejected"; lateChunksDropped?: number; slotReleased?: boolean }' },
           { name: 'InvestigationStopDetail', declaration: 'export interface InvestigationStopDetail { tool?: string; reason?: string; method?: string; direct?: string; descendants?: string; outcome?: "exited" | "still-running" | "untracked-descendant" | "identity-unverified" | "permission-denied" | "recheck-failed" | "pid-reused" | "root-exited" | "unverified"; waitedMs?: number; exitCode?: number; pids?: number[]; status?: "residual" | "unconfirmed" | "exited-late"; tracking?: "expired"; checks?: number; slotReleased?: boolean }' },
           { name: 'InvestigationStop', declaration: 'export interface InvestigationStop { occurrences?: number; unconfirmed?: number; residual?: number; waitedMs?: number; details?: InvestigationStopDetail[]; detailsOmitted?: number }' },
           { name: 'InvestigationResidualLimitCode', declaration: '/** design 7.4: process_list returns PROCESS_RESIDUAL_LIMIT when the unknown-residual count is at its limit; the tool call is refused before any child process starts and no approval outcome changes. */ export type InvestigationResidualLimitCode = "PROCESS_RESIDUAL_LIMIT"' },

@@ -9,7 +9,7 @@ import { createLifecycle } from '../lib/core/lifecycle.js';
 import { createFsTools } from '../lib/core/fs-tools.js';
 import { createPathBoundary } from '../lib/core/path-boundary.js';
 import { investigationEntryOf } from '../lib/core/reviewer.js';
-import { clipText, createTraceStore, reviewIdOf } from '../lib/runtime/trace-store.js';
+import { clipText, createTraceStore, fileWritersSnapshot, reviewIdOf, runWithFileWriteQueue } from '../lib/runtime/trace-store.js';
 import { createRuntime, argsSummaryOf } from '../lib/runtime/runtime.js';
 import { fakeClock, harness } from './helpers/runtime-harness.mjs';
 import { memFs } from './helpers/core-fs.mjs';
@@ -859,6 +859,63 @@ test('v7 同文件新旧存储实例：新实例的普通写入等待旧实例�
   assert.equal(await fresh, true);
   const lines = fs.files.get('mem/s1.jsonl').content.trim().split('\n').map((line) => JSON.parse(line));
   assert.deepEqual(lines.map((line) => line.approvalId), ['old-a1', 'old-a1', 'new-a2'], '旧更新行先落盘，新记录随后追加');
+});
+
+test('v8 残留记录字段：streamExit 携带 exitPath 与 waitResult，读取以最新更新行为准', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir });
+  const base = entry({ kind: 'settle', finalOutcome: 'allowed-once', decisionSource: 'model' });
+  assert.equal(await store.record(base), true);
+  const initial = { ...base, update: true, residualId: 'r-v8-1', streamExit: { status: 'unconfirmed', waitedMs: 120, exitPath: 'unavailable', waitResult: 'pending' } };
+  assert.equal(await store.record(initial), true);
+  const late = { ...base, update: true, residualId: 'r-v8-1', streamExit: { status: 'exited-late', waitedMs: 400, exitPath: 'window-elapsed', waitResult: 'returned', lateChunksDropped: 1 } };
+  assert.equal(await store.record(late), true);
+  const lines = readFileSync(join(dir, 's1.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(lines.length, 3, '结算行 + 初始更新行 + 迟到退出更新行');
+  assert.deepEqual(lines[1].streamExit, { status: 'unconfirmed', waitedMs: 120, exitPath: 'unavailable', waitResult: 'pending' });
+  assert.deepEqual(lines[2].streamExit, { status: 'exited-late', waitedMs: 400, exitPath: 'window-elapsed', waitResult: 'returned', lateChunksDropped: 1 });
+  const detail = await store.detail('s1', 'a1');
+  assert.equal(detail.record.streamExit.exitPath, 'window-elapsed');
+  assert.equal(detail.record.streamExit.waitResult, 'returned');
+  assert.equal(detail.record.streamExit.status, 'exited-late');
+});
+
+test('v8 文件写队列：进程级按文件 FIFO、队首操作类型与排队数可见，空闲后清掉', async () => {
+  const path = `mem-v8-queue-${Date.now()}-${Math.random().toString(16).slice(2)}.jsonl`;
+  const order = [];
+  let releaseFirst;
+  let releaseSecond;
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+  const secondGate = new Promise((resolve) => { releaseSecond = resolve; });
+  const first = runWithFileWriteQueue(path, async () => {
+    order.push('first-start');
+    await firstGate;
+    order.push('first-end');
+    return 'first';
+  }, 'append');
+  const second = runWithFileWriteQueue(path, async () => {
+    order.push('second-start');
+    await secondGate;
+    order.push('second-end');
+    return 'second';
+  }, 'audit-append');
+  try {
+    // 队首操作在首个任务真正开始前就计入；新操作排在队首后。
+    assert.deepEqual(fileWritersSnapshot().find((item) => item.path === path), { path, operation: 'append', queued: 1 });
+    releaseFirst();
+    assert.equal(await first, 'first');
+    await ticks();
+    assert.deepEqual(order, ['first-start', 'first-end', 'second-start']);
+    assert.deepEqual(fileWritersSnapshot().find((item) => item.path === path), { path, operation: 'audit-append', queued: 0 }, '队首换成下一个操作，排队数归零');
+    releaseSecond();
+    assert.equal(await second, 'second');
+    assert.deepEqual(order, ['first-start', 'first-end', 'second-start', 'second-end']);
+    assert.equal(fileWritersSnapshot().some((item) => item.path === path), false, '空闲后不再列出');
+  } finally {
+    releaseFirst();
+    releaseSecond();
+    await Promise.allSettled([first, second]);
+  }
 });
 
 // ── ISS-595：内存、回读与失败暂存都遵守记录出口规则 ────────────────────────

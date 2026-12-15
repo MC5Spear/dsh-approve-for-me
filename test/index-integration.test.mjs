@@ -942,6 +942,13 @@ test('ISS-621 入口接线：停用时记录写入迟到完成——有限时间
     assert.equal(report.auditQueued, 0);
     assert.deepEqual(report.auditFile, { ok: true, queued: 0, writing: 0 }, '审计文件落盘结果与在途行随停用报告交出');
     assert.deepEqual(report.residuals, []);
+    assert.deepEqual(report.reservedSlots, [], '停用报告单列路由保留位，未占用时为空');
+    assert.deepEqual(report.pendingReviews, [], '停用报告单列仍持保留位的待决审查');
+    assert.deepEqual(report.residualEvents, [], '停用报告列出在途残留交付事件');
+    assert.deepEqual(report.deliveryFailures, [], '停用报告列出有界交付失败/不确定摘要');
+    assert.equal(report.failureOverflowed, 0);
+    assert.deepEqual(report.fileWriters, [], '停用交出文件写队列未空闲项');
+    assert.equal(report.unconfirmedStreams, 0);
     assert.ok(!env.audits.some((line) => /未持久化记录 [1-9]|未写出审计行 [1-9]/u.test(line)), '没有丢失时不告警');
     const reviewsDir = join(home, 'approve-for-me', 'reviews');
     const [name] = readdirSync(reviewsDir).filter((item) => item.endsWith('.jsonl'));
@@ -950,6 +957,48 @@ test('ISS-621 入口接线：停用时记录写入迟到完成——有限时间
     assert.equal(text.trimEnd().split('\n').length, 2, '审查行与结算行都已落盘');
   } finally {
     releaseWrite();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('v8 入口接线：停用报告交出登记表预留位、待决审查、交付事件/失败摘要与文件写队列快照；读后不清除', async () => {
+  const home = tempHome();
+  const env = makeCtx(home);
+  try {
+    apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' }, trigger: { presets: ['auto-approve'] } }, { host: { ok: true }, home });
+    const core = coreOf(env.ctx);
+    const runtime = core.runtime;
+    const pendingReviews = [{ reservationId: 'rs-1', callKey: 'ck-1', reviewId: 'rv-1', attempt: 1, approvalId: 'a1', sessionId: 's1', recordKey: 's1', route: { provider: 'p', model: 'm' }, status: 'reserved', residualId: null }];
+    runtime.streamConcurrency = () => ({
+      unconfirmedStreams: 2,
+      unconfirmedStreamsOverflowed: 1,
+      routeSuspended: [{ provider: 'p', model: 'm', unconfirmedOutstanding: 2 }],
+      reservedSlots: [{ provider: 'p', model: 'm', count: 1 }],
+      streamSuspendThreshold: 2,
+    });
+    runtime.pendingReviews = pendingReviews;
+    runtime.deliverySnapshot = () => ({
+      events: [{ eventId: 'ev-1', residualId: 'res-1', eventKind: 'unconfirmed', recordState: 'writing', auditState: 'pending' }],
+      failures: [{ eventId: 'ev-2', residualId: 'res-2', outlet: 'audit', state: 'uncertain', attempts: 1, lastError: 'partial write' }],
+      failureOverflowed: 3,
+      fileWriters: [{ path: 'C:/tmp/audit.log', operation: 'audit-append', queued: 1 }],
+    });
+    await env.dispose();
+    const report = core.stopReport;
+    assert.equal(report.unconfirmedStreams, 2, '停用报告从登记表交出未确认数');
+    assert.deepEqual(report.reservedSlots, [{ provider: 'p', model: 'm', count: 1 }]);
+    assert.deepEqual(report.pendingReviews, pendingReviews);
+    assert.deepEqual(report.residualEvents, [{
+      eventId: 'ev-1', residualId: 'res-1', eventKind: 'unconfirmed', recordDone: false, auditDone: false, writingOutlets: ['record'],
+    }]);
+    assert.deepEqual(report.deliveryFailures, [{ eventId: 'ev-2', residualId: 'res-2', outlet: 'audit', state: 'uncertain', attempts: 1, lastError: 'partial write' }]);
+    assert.equal(report.failureOverflowed, 3);
+    assert.deepEqual(report.fileWriters, [{ path: 'C:/tmp/audit.log', operation: 'audit-append', queued: 1 }]);
+    // 停用后再次读取登记表读数仍保留，停用报告交出的是副本而不是清空操作。
+    const after = runtime.streamConcurrency();
+    assert.equal(after.unconfirmedStreams, 2);
+    assert.deepEqual(after.reservedSlots, [{ provider: 'p', model: 'm', count: 1 }]);
+  } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });
@@ -1090,7 +1139,9 @@ test('ISS-632 入口接线：配置无效时只读 getState 可达——安装/�
     assert.equal(state.concurrency.unconfirmedStreams, 0);
     assert.equal(state.concurrency.unconfirmedStreamsOverflowed, 0);
     assert.deepEqual(state.concurrency.routeSuspended, []);
+    assert.deepEqual(state.concurrency.reservedSlots, []);
     assert.equal(state.concurrency.streamSuspendThreshold, 2);
+    assert.deepEqual(state.delivery, { events: [], failures: [], failureOverflowed: 0, fileWriters: [] });
     assert.equal(Array.isArray(state.modelIssues), true);
     assert.equal(state.sessionModel, null);
     assert.equal(getStateResultSchema.parse(state).install.reason, 'config-invalid', '返回形状通过 Typert strict schema');

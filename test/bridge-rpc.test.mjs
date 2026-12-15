@@ -16,8 +16,10 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Worker } from 'node:worker_threads';
 
-import { ApproveForMeService, RPC_METHODS, reconcileModelIssues } from '../lib/bridge.js';
+import { ApproveForMeService, RPC_METHODS, concurrencySnapshotOf, deliverySnapshotOf, pendingReviewsSnapshotOf, reconcileModelIssues } from '../lib/bridge.js';
+import { runWithFileWriteQueue } from '../lib/runtime/trace-store.js';
 import { createDriveTypesHealth } from '../lib/core/drive-types.js';
 import { createToolSupportTable, resolveReviewerRoute } from '../lib/core/review-model.js';
 import { COMMAND_GRACE_MS } from '../lib/runtime/human-channel.js';
@@ -690,4 +692,146 @@ test('reconcileModelIssues 直调：没有回退前目标（规则重复等）�
   const untouched = reconcileModelIssues(base, { ok: true, layer: 'global', provider: 'zai', model: 'glm-5.3', effort: 'low' }, { effective: 'zai/glm-5.3', layer: 'global', sessionChoice: undefined });
   assert.deepEqual(untouched, base, '无回退时目录条目原样保留');
   assert.deepEqual(reconcileModelIssues([42, null, { scope: 'rule', ruleProvider: null, ruleModel: '', configured: 'zai/x', reason: 'r', effectiveLayer: 'unavailable', effectiveModel: '' }], undefined, {}), [{ scope: 'rule', ruleProvider: null, ruleModel: '', configured: 'zai/x', reason: 'r', effectiveLayer: 'unavailable', effectiveModel: '' }], 'resolution 缺失时只过滤非对象条目');
+});
+
+test('v8 getState concurrency/delivery：预留位、运行/排队、交付事件与失败摘要按登记表读数，配置刷新/运行时重建不清零', async () => {
+  const REG_KEY = Symbol.for('approve-for-me.stream-residual-registry');
+  const previous = globalThis[REG_KEY];
+  const p = 2;
+  let cfg = normalizeConfig(Config({ concurrency: { max: 2, perSession: 1, queueMax: 8, queueTimeoutMs: 30000, queueCountsTowardReview: false } }));
+  const gate = { read: () => ({ ok: true, cfg }) };
+  try {
+    globalThis[REG_KEY] = {
+      snapshot: () => ({
+        unconfirmedStreams: 2,
+        unconfirmedStreamsOverflowed: 1,
+        routeSuspended: [{ provider: 'p', model: 'm', unconfirmedOutstanding: 2 }],
+        reservedSlots: [
+          { provider: 'p', model: 'm', reservationId: 'rs1', callKey: 'k1', reviewId: 'r1', approvalId: 'a1' },
+          { provider: 'p', model: 'm', reservationId: 'rs2', callKey: 'k2', reviewId: 'r2', approvalId: 'a2' },
+          { provider: 'q', model: 'n', count: 1 },
+        ],
+        streamSuspendThreshold: p,
+      }),
+    };
+    const runtime = {
+      stats: () => ({ scheduler: { running: 1, queued: 2 } }),
+      pendingReviews: [{ reservationId: 'rs1', callKey: 'k1', reviewId: 'r1', approvalId: 'a1', route: { provider: 'p', model: 'm' }, status: 'reserved', residualId: null }],
+      deliverySnapshot: () => ({
+        events: [
+          { eventId: 'e1', residualId: 'r1', eventKind: 'exited-late', recordState: 'done', auditState: 'writing' },
+          { eventId: 'e2', residualId: 'r2', eventKind: 'unconfirmed', recordState: 'done', auditState: 'done' },
+          { eventId: 'e3', residualId: 'r3', eventKind: 'unconfirmed', recordDone: false, auditDone: false, writingOutlets: ['record'] },
+        ],
+        failures: [
+          { eventId: 'e4', residualId: 'r4', outlet: 'audit', state: 'failed', attempts: 3, lastError: 'disk full' },
+          { eventId: 'e5', residualId: 'r5', outlet: 'record', state: 'uncertain', attempts: 1, lastError: 'partial write' },
+        ],
+        failureOverflowed: 5,
+        fileWriters: [{ path: 'C:/tmp/audit.log', operation: 'audit-append', queued: 2 }],
+      }),
+    };
+    const service = makeService({ core: { state: 'accepting', runtime }, config: gate });
+    let state = getStateResultSchema.parse(await service.getState('s1'));
+    assert.equal(state.concurrency.max, 2);
+    assert.equal(state.concurrency.perSession, 1);
+    assert.equal(state.concurrency.queueMax, 8);
+    assert.equal(state.concurrency.queueTimeoutMs, 30000);
+    assert.equal(state.concurrency.queueCountsTowardReview, false);
+    assert.equal(state.concurrency.running, 4, '调度器当前运行 1 加登记表转存的 3 个路由保留位');
+    assert.equal(state.concurrency.queued, 2);
+    assert.equal(state.concurrency.unconfirmedStreams, 2);
+    assert.equal(state.concurrency.unconfirmedStreamsOverflowed, 1);
+    assert.equal(state.concurrency.streamSuspendThreshold, 2);
+    assert.deepEqual(state.concurrency.routeSuspended, [{ provider: 'p', model: 'm', unconfirmedOutstanding: 2 }]);
+    assert.deepEqual(state.concurrency.reservedSlots, [
+      { provider: 'p', model: 'm', count: 2 },
+      { provider: 'q', model: 'n', count: 1 },
+    ]);
+    assert.deepEqual(state.delivery.events.map((event) => event.eventId), ['e1', 'e3'], '两个出口都终结的事件不留在活动列表');
+    assert.deepEqual(state.delivery.events[0], {
+      eventId: 'e1', residualId: 'r1', eventKind: 'exited-late', recordDone: true, auditDone: false, writingOutlets: ['audit'],
+    });
+    assert.deepEqual(state.delivery.events[1], {
+      eventId: 'e3', residualId: 'r3', eventKind: 'unconfirmed', recordDone: false, auditDone: false, writingOutlets: ['record'],
+    });
+    assert.deepEqual(state.delivery.failures, [
+      { eventId: 'e4', residualId: 'r4', outlet: 'audit', state: 'failed', attempts: 3, lastError: 'disk full' },
+      { eventId: 'e5', residualId: 'r5', outlet: 'record', state: 'uncertain', attempts: 1, lastError: 'partial write' },
+    ]);
+    assert.equal(state.delivery.failureOverflowed, 5);
+    assert.deepEqual(state.delivery.fileWriters, [{ path: 'C:/tmp/audit.log', operation: 'audit-append', queued: 2 }]);
+    assert.deepEqual(pendingReviewsSnapshotOf(service.runtime, service.core), runtime.pendingReviews);
+
+    // 配置刷新：并发上限随生效层更新，登记表读数与预留位不清零。
+    cfg = normalizeConfig(Config({ concurrency: { max: 4, perSession: 2, queueMax: 5 } }));
+    state = getStateResultSchema.parse(await service.getState('s1'));
+    assert.equal(state.concurrency.max, 4);
+    assert.equal(state.concurrency.perSession, 2);
+    assert.equal(state.concurrency.queueMax, 5);
+    assert.equal(state.concurrency.running, 4, '配置刷新不重置当前运行数与保留位');
+    assert.deepEqual(state.concurrency.reservedSlots.map((slot) => slot.count), [2, 1]);
+
+    // 运行时实例重建（同进程热重载/重启用）：新实例没有本地读数时仍读进程级登记表。
+    const rebuiltService = makeService({ core: { state: 'accepting', runtime: { stats: () => ({ scheduler: { running: 0, queued: 0 } }) } }, config: gate });
+    state = getStateResultSchema.parse(await rebuiltService.getState('s1'));
+    assert.equal(state.concurrency.unconfirmedStreams, 2, '新实例首次 getState 从登记表读出未确认数');
+    assert.equal(state.concurrency.unconfirmedStreamsOverflowed, 1);
+    assert.equal(state.concurrency.routeSuspended.length, 1, '熔断路由保留');
+    assert.deepEqual(state.concurrency.reservedSlots, [
+      { provider: 'p', model: 'm', count: 2 },
+      { provider: 'q', model: 'n', count: 1 },
+    ], '新实例按登记表预留位扣除准入');
+    assert.equal(state.concurrency.running, 3, '新实例当前运行数包含转存的保留位');
+  } finally {
+    if (previous === undefined) delete globalThis[REG_KEY];
+    else globalThis[REG_KEY] = previous;
+  }
+});
+
+test('v8 文件写队列：getState.delivery.fileWriters 反映本进程未空闲队列项并经 strict schema 保留', async () => {
+  const path = `mem-v8-bridge-${Date.now()}-${Math.random().toString(16).slice(2)}.jsonl`;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const first = runWithFileWriteQueue(path, async () => { await gate; }, 'append');
+  const second = runWithFileWriteQueue(path, async () => undefined, 'audit-append');
+  try {
+    const state = getStateResultSchema.parse(await makeService({ core: { state: 'accepting', runtime: null } }).getState('s1'));
+    assert.deepEqual(state.delivery.fileWriters.find((item) => item.path === path), { path, operation: 'append', queued: 1 });
+  } finally {
+    release();
+    await Promise.allSettled([first, second]);
+  }
+  const after = getStateResultSchema.parse(await makeService({ core: { state: 'accepting', runtime: null } }).getState('s1'));
+  assert.equal(after.delivery.fileWriters.some((item) => item.path === path), false, '队列空闲后不再列出');
+});
+
+test('v8 独立宿主进程：新进程没有本进程的登记表与文件写队列，getState 读数从零开始', async () => {
+  const bridgeUrl = new URL('../lib/bridge.js', import.meta.url).href;
+  const script = `const { parentPort } = require('node:worker_threads');
+(async () => {
+  const { concurrencySnapshotOf, deliverySnapshotOf } = await import(${JSON.stringify(bridgeUrl)});
+  parentPort.postMessage({ concurrency: concurrencySnapshotOf(null, null), delivery: deliverySnapshotOf(null, null) });
+})();`;
+  const parsed = await new Promise((resolve, reject) => {
+    const worker = new Worker(script, { eval: true });
+    let settled = false;
+    worker.once('message', (message) => {
+      settled = true;
+      worker.terminate().then(() => resolve(message), () => resolve(message));
+    });
+    worker.once('error', (error) => {
+      if (!settled) reject(error);
+    });
+    worker.once('exit', (code) => {
+      if (!settled && code !== 0) reject(new Error(`worker exited ${code}`));
+    });
+  });
+  assert.equal(parsed.concurrency.unconfirmedStreams, 0);
+  assert.equal(parsed.concurrency.unconfirmedStreamsOverflowed, 0);
+  assert.deepEqual(parsed.concurrency.routeSuspended, []);
+  assert.deepEqual(parsed.concurrency.reservedSlots, []);
+  assert.equal(parsed.concurrency.running, 0);
+  assert.equal(parsed.concurrency.queued, 0);
+  assert.deepEqual(parsed.delivery, { events: [], failures: [], failureOverflowed: 0, fileWriters: [] });
 });
