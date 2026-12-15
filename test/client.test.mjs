@@ -16495,7 +16495,7 @@ test('composer：名单是否含 auto 进刷新签名——blockedBy/preset/acti
             ok: true,
             value: {
               ...getStateResult({ active: false, blockedBy: 'official-auto', preset: 'auto-approve' }),
-              triggerPresets: { list, readable: true, catalog: null },
+              triggerPresets: { list, readable: false, catalog: null },
             },
           };
         }

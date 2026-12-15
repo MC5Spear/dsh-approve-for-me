@@ -1,4 +1,4 @@
-// 新配置 schema 与迁移检测（design §9.1—9.5.1；requirements §5.2、§5.3）。
+// 新配置 schema 与退役字段只读占位（design §9.1—§9.5；退役字段见 §9.3；没有迁移检测；requirements §5.2、§5.3）。
 //
 // 运行：node --import ./tools/_host-hooks.mjs --test --experimental-test-isolation=none test/core-config.test.mjs
 import assert from 'node:assert/strict';
@@ -197,7 +197,7 @@ test('字符串清单容量与去重：trigger.presets；退役的 tools/denyPat
   const cfg = normalizeConfig(Config(legacy));
   assert.equal('tools' in cfg, false);
   assert.equal('denyPatterns' in cfg, false);
-  // 退役值不进入写通道的生效校验；旧字段原样留在用户层，由迁移检测读取。
+  // 退役值不进入写通道的生效校验；旧字段原样留在用户层，运行时不再读取其值，只由 retiredFieldsOf 登记它在场供诊断。
   assert.equal(checkConfigWrite({ denyPatterns: ['['] }, { allowRetired: true }).ok, true, '写入口不校验退役字段的旧值');
   assert.equal(checkConfigWrite({ tools: ['a', 'a'] }, { allowRetired: true }).ok, true);
 });

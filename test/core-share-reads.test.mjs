@@ -1117,7 +1117,7 @@ test('审查入口：同一申请只读一次设置，补读与工具共用同�
   assert.equal(unreadable.shareReads, null);
 });
 
-test('配置层：reviewer.allowShareReads 默认关闭、严格 true 才开启、非布尔拒绝、不参与迁移检测', () => {
+test('配置层：reviewer.allowShareReads 默认关闭、严格 true 才开启、非布尔拒绝、不是退役字段（没有迁移检测，升级后按 9.2 默认关闭）', () => {
   assert.equal(normalizeConfig(Config({})).reviewer.allowShareReads, false);
   assert.equal(normalizeConfig(Config({ reviewer: { allowShareReads: true } })).reviewer.allowShareReads, true);
   assert.throws(() => Config({ reviewer: { allowShareReads: 'true' } }));
