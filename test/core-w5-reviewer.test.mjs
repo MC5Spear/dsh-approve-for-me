@@ -174,30 +174,27 @@ function makeReviewer({ llm, cfg = config(), records = [], deps = {} } = {}) {
   return { reviewer, records, cfg };
 }
 
-test('ISS-655：宽泛“修好权限”即使模型允许也不通过点名核对', async () => {
+test('权限变更由模型判断：模型允许后不再做本地点名核对', async () => {
   const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, '目录写入失败，请直接把权限修好，具体怎么做你决定。')] } } });
   const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","risk_level":"medium","user_authorization":"high","rationale":"user asked to fix permissions"}')] });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
   const verdict = await reviewer.review(binding({ arguments: { command: 'icacls D:\\work /grant Users:(OI)(CI)F' } }), { cfg, signal: new AbortController().signal });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
-  // 模型实报的风险与授权原样保留；是否采纳由 scopeGuard 折算，不在审查器里改写模型结论。
+  // 模型实报的风险、授权与理由原样保留，程序不改判。
   assert.equal(verdict.authorization, 'high');
   assert.equal(verdict.riskSource, 'model');
-  assert.equal(verdict.scopeGuard?.status, 'not-named');
-  assert.equal(verdict.scopeGuard?.adopt, false);
-  assert.match(verdict.scopeGuard?.reason ?? '', /Existing authorization does not cover/u);
-  assert.equal(verdict.scopeGuard?.rule, 'permission-target');
+  assert.equal(verdict.rationale, 'user asked to fix permissions');
+  assert.equal(verdict.scopeGuard, undefined);
 });
 
-test('ISS-655：用户给出确切 ACL 命令与路径时，点名核对通过', async () => {
+test('权限变更由模型判断：确切 ACL 命令同样保留模型允许结论', async () => {
   const command = 'icacls D:\\work /grant alice:F';
   const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, `Run ${command} to fix the permission.`)] } } });
   const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"exact command and target given"}')] });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
   const verdict = await reviewer.review(binding({ arguments: { command } }), { cfg, signal: new AbortController().signal });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
-  assert.equal(verdict.scopeGuard?.status, 'covered');
-  assert.equal(verdict.scopeGuard?.adopt, true);
+  assert.equal(verdict.scopeGuard, undefined);
 });
 
 test('执行授权：两语都把人工保留与正常申请的区别送到模型，不用关键词改判', async () => {

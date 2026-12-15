@@ -60,6 +60,8 @@ const RETAINED = [
   'bridge-rpc.test.mjs',
   'runtime-scheduler.test.mjs',
   'runtime-settlement.test.mjs',
+  // 进程级残留登记表、停用转存路由保留位与重启用准入（design 第七/八版 §7.4）。
+  'runtime-v7-stream-registry.test.mjs',
   'runtime-audit-notify.test.mjs',
   // 复用模块与用户结果守护（退役模块 lib/audit、scheduler、trace-store、human-channel、subagents、
   // model-output-meter 的用例已按 design §12.3 删除或迁入上面的 runtime 测试，ISS-526）

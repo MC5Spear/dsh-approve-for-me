@@ -106,7 +106,8 @@ export function harness(options = {}) {
   /** @type {Array<{agent: object, text: string, at: number}>} */
   const sent = [];
   const auditLines = [];
-  const recordsDir = options.records ? mkdtempSync(join(tmpdir(), 'afm-rt-')) : undefined;
+  const tempRecordsDir = options.records ? mkdtempSync(join(tmpdir(), 'afm-rt-')) : undefined;
+  const recordsDir = options.recordsDir ?? tempRecordsDir;
   const runtime = createRuntime({
     config,
     services: base,
@@ -118,7 +119,9 @@ export function harness(options = {}) {
     deliver: options.deliver ?? ((agent, text) => { sent.push({ agent, text, at: clock?.mono() ?? Date.now() }); }),
     redact: options.redact,
     recordsDir,
-    writeAudit: (line) => auditLines.push(line),
+    ...(options.fs === undefined ? {} : { fs: options.fs }),
+    ...(options.auditPath === undefined ? {} : { auditLogPath: options.auditPath }),
+    writeAudit: options.writeAudit ?? ((line) => auditLines.push(line)),
     now: clock?.now,
     monotonicNow: clock?.mono,
     setTimeout: clock?.setTimeout,
@@ -142,7 +145,7 @@ export function harness(options = {}) {
     recordsDir,
     request,
     cleanup() {
-      if (recordsDir !== undefined) rmSync(recordsDir, { recursive: true, force: true });
+      if (tempRecordsDir !== undefined) rmSync(tempRecordsDir, { recursive: true, force: true });
     },
   };
 }

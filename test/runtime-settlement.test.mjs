@@ -7,7 +7,7 @@ import { createReviewTools } from '../lib/core/review-tools.js';
 import { createModelLimiter } from '../lib/core/review-model.js';
 import { UNCONFIRMED_RESIDUAL_MAX, defaultStopBudgets } from '../lib/core/local-exec.js';
 import { createTraceStore } from '../lib/runtime/trace-store.js';
-import { REVIEW_STREAM_PENDING_HOLD_MS } from '../lib/runtime/runtime.js';
+import { REVIEW_STREAM_PENDING_HOLD_MS, resetResidualRegistry } from '../lib/runtime/runtime.js';
 import { pendingStateResultSchema } from '../typert.host.js';
 import { withBoundedWait } from './helpers/bounded-wait.mjs';
 import { escalationReq, fakeClock, harness } from './helpers/runtime-harness.mjs';
@@ -77,6 +77,8 @@ function setup(t, options) {
   const env = harness({ records: true, clock, ...options });
   t.after(async () => {
     await env.runtime.stop();
+    // 进程级残留登记表在真实宿主中随进程存在；这些用例只验证单个运行时实例，测试间显式丢弃以隔离。
+    resetResidualRegistry();
     env.cleanup();
   });
   return { clock, ...env };
@@ -1274,6 +1276,7 @@ function setupReal(t, options) {
   const env = harness({ records: true, ...options });
   t.after(async () => {
     await env.runtime.stop();
+    resetResidualRegistry();
     env.cleanup();
   });
   return env;
@@ -1321,7 +1324,7 @@ test('ISS-591 运行时：排队前绑定的路由快照传给审查端口并写
   assert.equal(selfRow.actualModel, 'self-resolved');
 });
 
-test('ISS-599 运行时：端口报告流退出未确认时执行位持续占用并登记残留；停止时如实交出残留报告', async (t) => {
+test('ISS-599 运行时：端口报告流退出未确认时立即登记残留并归还执行位；停止时如实交出残留报告', async (t) => {
   async function* stuckStream() {
     yield { type: 'block-start', index: 0, blockType: 'text' };
     await new Promise(() => {});
@@ -1357,24 +1360,25 @@ test('ISS-599 运行时：端口报告流退出未确认时执行位持续占用
   assert.match(String(detail.record.rationale), /^Automatic review timed out \(Model review timed out: the total review time ran out; waited \d+ms after abort without confirming the model stream exited; the provider side may still be finishing this call\); rejected\.$/u, `运行时改写超时原因时保留端口的残留说明：${JSON.stringify(detail.record.rationale)}`);
   assert.doesNotMatch(String(detail.record.rationale), /[\u3400-\u9fff]/u, '英文记录不含中文原因串');
   assert.ok(auditLines.some((line) => /without confirming the model stream exited/u.test(line)), '审计行保留残留说明');
-  // 未确认退出：记录标 streamExit=unconfirmed + 等待时长；执行位不因前台已结算而提前归还。
+  // 未确认退出：记录标 streamExit=unconfirmed + 等待时长；按 design 第七版，模型流残留不占位，位随登记归还。
   assert.equal(detail.record.streamExit.status, 'unconfirmed', JSON.stringify(detail.record.streamExit));
   assert.ok(detail.record.streamExit.waitedMs >= 70, `记录等待时长 ${detail.record.streamExit.waitedMs}`);
-  assert.equal(runtime.stats().scheduler.running, 1, '流未退出期间执行位仍占用');
+  assert.equal(runtime.stats().scheduler.running, 0, '模型流未确认退出登记残留后位已归还');
   assert.equal(runtime.residualStreams().length, 1, '残留登记在案');
   assert.equal(stream.closed, false);
-  // 插件停止：有界等待仍无结局，随残留报告交出；不把未确认退出写成已清理。
+  // 插件停止：有界等待仍无结局，随残留报告交出；不把未确认退出写成已清理（stopUnconfirmed 只是快照字段）。
   const stopped = await withBoundedWait(() => runtime.stop(), 5000);
   assert.equal(runtime.stats().scheduler.running, 0, '停止后不再占位');
   assert.equal(stopped.residuals.length, 1);
   assert.equal(stopped.residuals[0].approvalId, row.approvalId);
   assert.equal(stopped.residuals[0].status, 'unconfirmed');
-  assert.equal(stopped.residuals[0].exitPath, 'stop-unconfirmed');
+  assert.equal(stopped.residuals[0].exitPath, 'window-elapsed');
+  assert.equal(stopped.residuals[0].stopUnconfirmed, true);
   assert.ok(stopped.residuals[0].waitedMs >= 70);
 });
 
-test('现状复现（待设计决定）：流永不退出时执行位持续占用，同会话后续申请排队到超时', async (t) => {
-  // 已知高风险缺口：holdStreamResidualSlot 没有上界；此用例固定当前可观察结果，供设计决定后改写为恢复断言。
+test('第七版：流永不退出时残留不占执行位，同会话后续申请照常进入审查（不再排队等残留退出）', async (t) => {
+  // 模型流未确认退出按有限例外登记残留并归还执行位；单条残留不触发熔断，后续申请正常启动。
   async function* stuckStream() {
     yield { type: 'block-start', index: 0, blockType: 'text' };
     await new Promise(() => {});
@@ -1397,19 +1401,20 @@ test('现状复现（待设计决定）：流永不退出时执行位持续占�
   });
   assert.equal(await withBoundedWait(() => request('s1', 'c-stuck')), 'rejected', '首请求超时后按默认 fallback=reject 结束');
   await runtime.idle();
-  assert.equal(runtime.stats().scheduler.running, 1, '流未退出，执行位仍被首请求占用');
+  assert.equal(runtime.stats().scheduler.running, 0, '流未退出，但残留按有限例外已归还执行位');
   assert.equal(runtime.residualStreams().length, 1, '首请求登记为残留流');
   assert.equal(runtime.pendingState('s1').entries.length, 0, '首请求结算后卡片不再可答');
   const secondStart = Date.now();
-  assert.equal(await withBoundedWait(() => request('s1', 'c-next-after-stuck')), 'rejected', '同会话第二请求无法进入审查，按默认策略拒绝');
+  assert.equal(await withBoundedWait(() => request('s1', 'c-next-after-stuck')), 'rejected', '同会话第二请求照常进入审查并按默认策略拒绝');
   const secondMs = Date.now() - secondStart;
-  assert.ok(secondMs >= 70 && secondMs < 1500, `第二请求等待到排队超时而不是获得执行位（实际 ${secondMs}ms）`);
-  assert.deepEqual(calls, ['p/reviewer'], '期间没有启动第二个模型调用');
-  assert.equal(runtime.stats().scheduler.running, 1, '执行位仍由残留流占用');
+  assert.ok(secondMs >= 70 && secondMs < 1500, `第二请求按自身预算到点结束（实际 ${secondMs}ms）`);
+  assert.deepEqual(calls, ['p/reviewer', 'p/reviewer'], '期间启动了第二个模型调用（同一路由计数 2 才熔断）');
+  assert.equal(runtime.stats().scheduler.running, 0, '残留流不占执行位');
+  assert.equal(runtime.residualStreams().length, 2, '两条残留都在案');
   await withBoundedWait(() => runtime.stop(), 5000);
 });
 
-test('ISS-599 运行时：流在记录写定后实际退出，执行位此时才归还并追加 exited-late 更新行；期间同会话新请求继续等待', async (t) => {
+test('ISS-599 运行时：流在记录写定后实际退出，追加 exited-late 更新行并归还路由计数；期间同会话新请求不等待残留', async (t) => {
   const exitState = { at: 0, closed: false };
   /** 中止后要等 180ms 才真正退出的生成器：`return()` 的 promise 在生成器结束后才结算。 */
   async function* lateExitStream() {
@@ -1450,17 +1455,15 @@ test('ISS-599 运行时：流在记录写定后实际退出，执行位此时才
   const row = (await runtime.traceRecords('s1')).records[0];
   const before = await runtime.traceRecord('s1', row.approvalId);
   assert.equal(before.record.streamExit.status, 'unconfirmed');
-  assert.equal(runtime.stats().scheduler.running, 1, '流未退出：执行位仍占用');
-  // 同会话新请求必须等残留流实际退出（perSession=1）。
+  assert.equal(runtime.stats().scheduler.running, 0, '流未退出：残留按有限例外不占执行位');
+  // 同会话新请求不等待残留流实际退出（design 第七版：残留不占位，单条不熔断）。
   const second = request('s1', 'c-next');
-  await waitFor(() => runtime.stats().scheduler.queued === 1, '第二个请求进入等待队列');
-  assert.equal(reviewTimes.length, 1, '残留期间不启动第二个审查');
-  assert.equal(exitState.closed, false);
-  // 流实际退出后：位归还，第二个审查才开始；记录以最新 exited-late 行为准。
-  await waitFor(() => exitState.closed === true, '残留流实际退出');
   assert.equal(await second, 'allowed-once');
-  assert.ok(reviewTimes[1] >= exitState.at, `第二个审查在流退出后才启动（exit=${exitState.at}, review=${reviewTimes[1]}）`);
-  await waitFor(() => runtime.stats().scheduler.running === 0, '执行位归还');
+  assert.equal(reviewTimes.length, 2, '残留期间第二个审查照常启动');
+  assert.equal(exitState.closed, false, '第二个审查启动时残留流尚未退出（不等待残留退出）');
+  // 流实际退出后：记录以最新 exited-late 行为准，路由计数减一。
+  await waitFor(() => exitState.closed === true, '残留流实际退出');
+  await waitFor(() => runtime.residualStreams().length === 0, '残留退出后从摘要移除');
   await runtime.idle();
   const after = await runtime.traceRecord('s1', row.approvalId);
   assert.equal(after.record.streamExit.status, 'exited-late', JSON.stringify(after.record.streamExit));
@@ -2159,11 +2162,12 @@ test('ISS-639 运行时：人工先答后审查任务返回时模型流退出未
   resolveReview({ kind: 'failure', reason: 'aborted', streamExit: { status: 'unconfirmed', waitedMs: 10 }, streamExitWait: streamWait });
   await waitFor(() => runtime.residualStreams().some((entry) => entry.kind !== 'investigation' && entry.reason !== 'review-stream-pending'), '移交模型流残留');
   assert.equal(runtime.residualStreams().some((entry) => entry.reason === 'review-stream-pending'), false, '不再以 review-stream-pending 占位');
-  assert.equal(runtime.stats().scheduler.running, 1, '有可等待退出路径：占位到实际退出');
-  // 流实际退出：归还位、追加 exited-late 更新行。
+  assert.equal(runtime.stats().scheduler.running, 0, '模型流登记残留即归还执行位（design 第七版）');
+  assert.equal(runtime.residualStreams().length, 1, '残留登记在案并继续观察');
+  // 流实际退出：路由计数减一、追加 exited-late 更新行并移除摘要；执行位始终不占。
   releaseStream({ status: 'exited-late', waitedMs: 30 });
-  await waitFor(() => runtime.stats().scheduler.running === 0, '流退出后归还位');
-  assert.equal(runtime.residualStreams().length, 0);
+  await waitFor(() => runtime.residualStreams().length === 0, '流退出后移除残留摘要');
+  assert.equal(runtime.stats().scheduler.running, 0);
   let detail = await runtime.traceRecord('s1', (await runtime.traceRecords('s1')).records[0].approvalId);
   for (let attempt = 0; attempt < 100 && detail.record.streamExit?.status !== 'exited-late'; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -2203,7 +2207,7 @@ test('ISS-639 运行时：审查任务在保留上界后仍未返回——位归
   assert.equal(runtime.stats().scheduler.running, 0, '迟到返回不重新占位');
   const lateRecord = runtime.residualStreams().find((entry) => entry.reason !== 'review-stream-pending');
   assert.equal(lateRecord.status, 'unconfirmed');
-  assert.equal(lateRecord.exitPath, 'unavailable');
+  assert.equal(lateRecord.exitPath, 'window-elapsed', 'hold=false 仍提供可等待退出路径时按 window-elapsed 计数并观察');
   assert.equal(lateRecord.slotReleased, true);
   assert.equal(await first, 'rejected');
 });

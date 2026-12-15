@@ -11,7 +11,6 @@ import { createIntakeLedger } from '../lib/core/intake.js';
 import { classifySession, resolveRootSession, forkBoundaryOf } from '../lib/core/session-kind.js';
 import { decideTakeover } from '../lib/core/takeover.js';
 import { normalizeConfig } from '../lib/config.js';
-import { checkPermissionTarget, GUARD_STATUS } from '../lib/core/permission-target-guard.js';
 
 // ── 合成事件 ─────────────────────────────────────────────────────────────
 
@@ -930,8 +929,10 @@ test('装配：第二次审批只读有界窗口并增量处理新事件，第�
   assert.equal(third.materialStatus.sources[0].via, 'page');
   assert.equal(host.log.page, pagesAfterFirst + 5);
   const runCode = actionBlockOf(bindingOf('s1', { toolName: 'run_code', arguments: { code: 'await tools.pwsh({ command: "rm -rf /" })' }, hardDeny: { checked: false, notes: ['shell-tool-without-command-field'] } }));
-  assert.match(runCode.text, /program-body: the arguments below are a program/u);
+  assert.match(runCode.text, /^program-body: The text below is a program body, not a command line; the H1-H3 checks did not inspect this program/u);
   assert.match(runCode.text, /not checked: command field not recognized/u);
+  const runCodeZh = actionBlockOf(bindingOf('s1', { toolName: 'run_code', arguments: { code: 'x' } }), 'zh');
+  assert.match(runCodeZh.text, /^program-body: 下面是程序正文，不是命令行；H1—H3 没有检查这段程序；程序内通过工具另行申请的命令按实际命令检查。$/mu);
 });
 
 test('ISS-620：动作参数超过 65536 字符时，截短说明写真实 JSON 总长而不是 safeJson 截断后的长度', async () => {
@@ -2439,7 +2440,7 @@ test('ISS-604：600 条简短结果之后首次材料仍含最早委托，中段
   assert.ok(windowSource.seqRange[0] > 0, '近端流水确实把最早委托挤出了窗口');
 });
 
-test('ISS-655：窗口的 hasMore 与锚点扫描互补时，点名核对来源仍算完整', async () => {
+test('窗口的 hasMore 与锚点扫描互补时，锚点扫描补到窗口之前', async () => {
   const events = [userMsg(0, 'delegation: you may clean the build directory')];
   appendStream(events, 600, 1);
   const host = streamHost(events);
@@ -2455,7 +2456,6 @@ test('ISS-655：窗口的 hasMore 与锚点扫描互补时，点名核对来源�
   const anchorSource = status.find((source) => source.via === 'anchor-scan');
   assert.ok(windowSource?.hasMore !== false, '近端窗口本身没有到达会话起点');
   assert.ok(anchorSource !== undefined && anchorSource.seqRange[1] >= windowSource.seqRange[0] - 1, '锚点扫描补到窗口之前');
-  assert.equal(materials.guardEvidence.complete, true);
 });
 
 test('ISS-604：撤销使旧委托不再适用的情形——中段撤销进入首次材料，模型可据此拒绝', async () => {
@@ -2691,139 +2691,52 @@ test('ISS-604 端到端：600 条结果之间出现撤销时首次材料包含�
   assert.equal(verdict.kind, 'model-deny', JSON.stringify(verdict));
 });
 
-// ── 点名核对的取材完整性（design §3.4、§5.2）────────────────────────────
+// ── 权限变更事实块（design §5.2）────────────────────────────────────────────
 
-/** 点名核对用的合成事件流：seq 0 是用户委托，其余是助手消息；`extra` 按序号替换。 */
-const guardStreamEvents = (count, extra = {}) => Array.from({ length: count }, (_, seq) => {
-  if (extra[seq] !== undefined) return extra[seq];
-  return seq === 0 ? userMsg(0, '初始委托') : assistant(seq, `msg-${seq}`);
-});
-
-/** 当前会话申请 `icacls D:\proj /grant Users:F` 的动作绑定。 */
-const guardBinding = (sessionId, sessionInfo = {}) => ({
-  sessionId,
-  sessionInfo: { id: sessionId, ...sessionInfo },
-  toolName: 'pwsh',
-  arguments: { command: 'icacls D:\\proj /grant Users:F' },
-  cwd: 'D:\\proj',
-  sessionCwd: 'D:\\proj',
-  cwdKnown: true,
-  sessionCwdKnown: true,
-});
-
-/** 用装配出的点名核对证据跑一次点名核对。 */
-const guardStatusOf = (materials, sessionId) => checkPermissionTarget({
-  changes: materials.guardChanges,
-  evidence: materials.guardEvidence,
-  binding: guardBinding(sessionId),
-  platform: 'win32',
-}).status;
-
-test('点名核对取材：各会话的覆盖区间分别判断，子会话读全不能替根会话补上没读到的区间', async () => {
-  const childEvents = guardStreamEvents(51, { 50: userMsg(50, '给 D:\\proj 授予 Users:F') });
-  const rootEvents = guardStreamEvents(201, { 10: userMsg(10, '禁止给 D:\\proj 授权，撤销之前所有权限改动') });
-  // 根会话的窗口只覆盖 40–200，读取器没有续扫能力：0–39（含第 10 条撤销）没有读到。
-  const reader = {
-    locate: async (id) => (id === 's-child'
-      ? { ok: true, cursor: 50, header: { id: 's-child', parentSession: 's-root', delegationDepth: 1, createdAt: 2 } }
-      : { ok: true, cursor: 200, header: { id: 's-root', createdAt: 1 } }),
-    window: async (id) => (id === 's-child'
-      ? { ok: true, via: 'page', pages: 1, hasMore: false, events: childEvents }
-      : { ok: true, via: 'page', pages: 4, hasMore: true, events: rootEvents.slice(40) }),
-  };
+test('权限变更事实块附在动作块之后，只陈述对象、设置与范围特征', async () => {
+  const host = streamHost([userMsg(0, '把 D:\\work 的权限修好')]);
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
   const materials = await assembleContext({
-    binding: guardBinding('s-child', { parentSession: 's-root', delegationDepth: 1 }),
+    binding: bindingOf('s1', { toolName: 'pwsh', arguments: { command: 'icacls D:\\work /grant Users:(OI)(CI)F /T' } }),
     cfg: {},
     reader,
   });
-  const evidence = materials.guardEvidence;
-  const child = evidence.sources.find((source) => source.sessionId === 's-child');
-  const root = evidence.sources.find((source) => source.sessionId === 's-root');
-  assert.deepEqual([child.seqRange, child.complete], [[0, 50], true]);
-  assert.deepEqual([root.seqRange, root.complete], [[40, 200], false]);
-  assert.equal(evidence.complete, false);
-  assert.ok(evidence.missing.some((gap) => gap.sessionId === 's-root' && gap.fromSeq === 0 && gap.toSeq === 39), JSON.stringify(evidence.missing));
-  assert.equal(guardStatusOf(materials, 's-child'), GUARD_STATUS.unverified);
+  assert.match(materials.permissionFacts ?? '', /Objects: D:\\work/u);
+  assert.match(materials.permissionFacts ?? '', /Users:\(OI\)\(CI\)F/u);
+  assert.match(materials.permissionFacts ?? '', /recursive/u);
+  const rendered = renderMaterials(materials, 'en');
+  const actionIndex = rendered.findIndex((block) => block.id === 'action');
+  const factsIndex = rendered.findIndex((block) => block.id === 'permission-facts');
+  assert.ok(factsIndex > actionIndex, '事实块在动作块之后');
+  assert.doesNotMatch(rendered.map((block) => block.text).join('\n'), /未识别/u);
 });
 
-test('点名核对取材：首次续扫超时留下的缺口，提取缓存复用时仍然保留', async () => {
-  const events = guardStreamEvents(101, {
-    10: userMsg(10, '禁止给 D:\\proj 授权'),
-    99: userMsg(99, '给 D:\\proj 授予 Users:F'),
+test('权限变更事实块：相对对象标相对执行目录，变量对象标对象由运行时决定', async () => {
+  const host = streamHost([userMsg(0, '修一下权限')]);
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const relative = await assembleContext({
+    binding: bindingOf('s1', { toolName: 'pwsh', cwdKnown: false, cwd: undefined, sessionCwdKnown: false, sessionCwd: undefined, arguments: { command: 'chmod 755 sub/file.txt' } }),
+    cfg: { language: { agent: 'zh' } },
+    reader,
   });
-  let timeLeft = 0;
-  const reader = {
-    locate: async () => ({ ok: true, cursor: 100, header: { id: 's-cache', createdAt: 1 } }),
-    window: async () => ({ ok: true, via: 'page', pages: 1, hasMore: true, events: events.slice(50) }),
-    scan: async () => ({ ok: false, error: { message: 'timeout' }, pages: 0, events: [] }),
-  };
-  const cache = createExtractCache();
-  const first = await assembleContext({ binding: guardBinding('s-cache'), cfg: {}, reader, cache, deadline: () => timeLeft });
-  timeLeft = 10000;
-  const second = await assembleContext({ binding: guardBinding('s-cache'), cfg: {}, reader, cache, deadline: () => timeLeft });
-  assert.equal(first.guardEvidence.complete, false);
-  assert.equal(second.cacheAction, 'reuse');
-  // 复用的索引带着未覆盖的 0–49：不能因为本次没有再续扫就当作读全。
-  assert.equal(second.guardEvidence.complete, false);
-  assert.deepEqual(second.guardEvidence.sources.map((source) => [source.seqRange, source.complete]), [[[50, 100], false]]);
-  assert.ok(second.guardEvidence.missing.some((gap) => gap.fromSeq === 0 && gap.toSeq === 49), JSON.stringify(second.guardEvidence.missing));
-  assert.equal(guardStatusOf(second, 's-cache'), GUARD_STATUS.unverified);
-  // 对照：续扫读到了缺口时取材完整，点名核对照常通过。
-  const complete = await assembleContext({
-    binding: guardBinding('s-cache'),
-    cfg: {},
-    cache: createExtractCache(),
-    deadline: () => 10000,
-    reader: { ...reader, scan: async (_id, { beforeSeq }) => ({ ok: true, pages: 1, complete: true, events: events.slice(0, beforeSeq) }) },
+  assert.match(relative.permissionFacts ?? '', /sub\/file\.txt \(相对执行目录\)/u);
+  const dynamic = await assembleContext({
+    binding: bindingOf('s1', { toolName: 'pwsh', arguments: { command: 'icacls $env:TEMP\\x /grant Users:F' } }),
+    cfg: { language: { agent: 'zh' } },
+    reader,
   });
-  assert.equal(complete.guardEvidence.complete, true);
-  assert.equal(guardStatusOf(complete, 's-cache'), GUARD_STATUS.covered);
+  assert.match(dynamic.permissionFacts ?? '', /\$env:TEMP\\x/u);
+  assert.match(dynamic.permissionFacts ?? '', /对象由运行时决定/u);
 });
 
-test('点名核对取材：增量读取的起点 101 不能当成会话起点而丢掉 0–100', async () => {
-  const events = guardStreamEvents(102, {
-    10: userMsg(10, '禁止给 D:\\proj 授权，撤销之前所有权限改动'),
-    99: userMsg(99, '给 D:\\proj 授予 Users:F'),
-  });
-  const cache = createExtractCache();
-  const firstReader = {
-    locate: async () => ({ ok: true, cursor: 100, header: { id: 's-incremental', createdAt: 1 } }),
-    window: async () => ({ ok: true, via: 'page', pages: 1, hasMore: true, events: events.slice(50, 101) }),
-    scan: async () => ({ ok: false, error: { message: 'timeout' }, pages: 0, events: [] }),
-  };
-  const first = await assembleContext({ binding: guardBinding('s-incremental'), cfg: {}, reader: firstReader, cache, deadline: () => 10000 });
-  assert.equal(first.guardEvidence.complete, false);
-  // 第二次窗口覆盖上次组装点，但新事件只有 101；增量不能借此确认会话起点。
-  const secondReader = {
-    locate: async () => ({ ok: true, cursor: 101, header: { id: 's-incremental', createdAt: 1 } }),
-    window: async () => ({ ok: true, via: 'page', pages: 1, hasMore: false, events: events.slice(50) }),
-    scan: async () => ({ ok: false, error: { message: 'timeout' }, pages: 0, events: [] }),
-  };
-  const second = await assembleContext({ binding: guardBinding('s-incremental'), cfg: {}, reader: secondReader, cache, deadline: () => 10000 });
-  assert.equal(second.cacheAction, 'incremental');
-  assert.equal(second.guardEvidence.complete, false);
-  assert.ok(second.guardEvidence.missing.some((gap) => gap.fromSeq === 0 && gap.toSeq === 49), JSON.stringify(second.guardEvidence.missing));
-  assert.notEqual(guardStatusOf(second, 's-incremental'), GUARD_STATUS.covered);
-});
-
-test('点名核对取材：无点名索引的旧缓存不能走增量，必须用完整窗口重建', async () => {
-  const events = guardStreamEvents(102, { 10: userMsg(10, '给 D:\\proj 授予 Users:F') });
-  const cache = createExtractCache();
-  let cursor = 100;
-  const reader = {
-    locate: async () => ({ ok: true, cursor, header: { id: 's-cache-no-guard', createdAt: 1 } }),
-    window: async () => ({ ok: true, via: 'page', pages: 1, hasMore: false, events: events.slice(0, cursor + 1) }),
-  };
-  await assembleContext({
-    binding: { ...guardBinding('s-cache-no-guard'), arguments: { command: 'ls' } },
+test('权限变更事实块：识别闭集之外不附事实块，也不标未识别', async () => {
+  const host = streamHost([userMsg(0, '列目录')]);
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({
+    binding: bindingOf('s1', { toolName: 'pwsh', arguments: { command: 'Get-ChildItem D:\\work' } }),
     cfg: {},
     reader,
-    cache,
   });
-  cursor = 101;
-  const materials = await assembleContext({ binding: guardBinding('s-cache-no-guard'), cfg: {}, reader, cache });
-  assert.equal(materials.cacheAction, 'rebuild');
-  assert.equal(materials.guardEvidence.complete, true);
-  assert.deepEqual(materials.guardEvidence.sources.map((source) => source.seqRange), [[0, 101]]);
-  assert.equal(guardStatusOf(materials, 's-cache-no-guard'), GUARD_STATUS.covered);
+  assert.equal(materials.permissionFacts, undefined);
+  assert.doesNotMatch(renderMaterials(materials, 'en').map((block) => block.text).join('\n'), /未识别|permission change facts/iu);
 });
