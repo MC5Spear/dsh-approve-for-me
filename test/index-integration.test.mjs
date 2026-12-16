@@ -828,10 +828,10 @@ test('ISS-632 入口接线：配置无效不接管时在 stderr 留下可定位�
     homes.push(legacy.home);
     apply(legacy.ctx, { enabled: true, concurrency: { models: [{ model: 'glm-5.3', max: 1 }] } }, { host: { ok: true }, home: legacy.home });
     assert.equal(coreOf(legacy.ctx).state, 'unavailable');
-    assert.match(captured, /approve-for-me: 配置无效，不接管审批：concurrency\.models\[0\]\.provider 缺失或无效/u);
+    assert.match(captured, /approve-for-me: 配置无效，不接管审批：concurrency\.models\[0\]\.provider 必须是非空字符串/u);
     await legacy.dispose();
     // 夹带用户文本的错误（重复预设含换行与伪造前缀）：终端只写一行固定提示、不出现原文；
-    // 宿主 logger 仍收到完整原因。
+    // 宿主日志与终端使用相同的安全说明。
     const mark = 'SECRET-MARK\napprove-for-me: forged line';
     const injected = makeCtx(tempHome(), { liveSessions: ['s1'] });
     homes.push(injected.home);
@@ -840,10 +840,11 @@ test('ISS-632 入口接线：配置无效不接管时在 stderr 留下可定位�
     assert.equal(coreOf(injected.ctx).state, 'unavailable');
     const lines = captured.replace(/\n$/u, '').split('\n');
     assert.equal(lines.length, 1, '终端只写一行，换行不能伪造第二条提示');
-    assert.equal(lines[0], 'approve-for-me: 配置无效，不接管审批：存在无效字段；完整原因见宿主日志中的 approve-for-me 配置告警');
+    assert.equal(lines[0], 'approve-for-me: 配置无效，不接管审批：trigger.presets[1] 存在重复条目');
     assert.equal(captured.includes('SECRET-MARK'), false, '不复制用户文本');
     assert.equal(captured.includes('forged'), false, '不复制用户文本');
-    assert.ok(injected.audits.some((line) => line.includes('SECRET-MARK')), '宿主 logger 仍收到完整原因');
+    assert.deepEqual(injected.audits, lines);
+    assert.equal(JSON.stringify(await injected.provided.approveForMe.getState('s1')).includes('SECRET-MARK'), false);
     await injected.dispose();
   } finally {
     process.stderr.write = original;
@@ -1528,6 +1529,84 @@ test('入口接线：接管设置 volatile 变化即时刷新子会话状态句�
   }
 });
 
+test('只读诊断区分未设置与宿主替显式空值补的默认，stderr 不可写也能查询', async () => {
+  const home = tempHome();
+  const original = process.stderr.write;
+  try {
+    process.stderr.write = () => { throw new Error('closed'); };
+    for (const trigger of [null, { presets: null }, {}]) {
+      const env = makeCtx(home);
+      const rawConfig = { trigger, concurrency: { models: [{ model: 'invalid', max: 1 }] } };
+      env.ctx.fiber = { rawConfig };
+      apply(env.ctx, PluginConfig(rawConfig), { host: { ok: true }, home });
+      const state = await env.provided.approveForMe.getState('s1');
+      assert.equal(state.blockedBy, trigger?.presets === null || trigger === null ? null : 'config-blocked');
+      await env.dispose();
+    }
+  } finally {
+    process.stderr.write = original;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('只读诊断按当前会话、实际委派关系及独立校验的已保存字段判断，不补写覆盖', async () => {
+  const home = tempHome();
+  const env = makeCtx(home, { liveSessions: [
+    { id: 'child', header: { id: 'child', parentSession: 's1', delegationDepth: 1 } },
+    { id: 'fork', header: { id: 'fork', parentSession: 's1', isSeeded: true } },
+    { id: 'unknown', header: { id: 'unknown', parentSession: 'missing', delegationDepth: 1 } },
+  ] });
+  const config = { enabled: true, mode: 'rules', trigger: { presets: ['auto-approve', 'auto'] }, concurrency: { models: [{ model: 'invalid' }] } };
+  const current = { s1: 'auto-approve', child: 'auto-approve', fork: 'auto-approve', unknown: 'auto-approve' };
+  env.ctx.permissionPresets.current = (session) => current[session.id];
+  try {
+    apply(env.ctx, config, { host: { ok: true }, home });
+    const read = (id) => env.provided.approveForMe.getState(id);
+    const check = async (id, expected) => {
+      const state = getStateResultSchema.parse(await read(id));
+      assert.equal(state.active, false);
+      assert.equal(state.triggerPresets, null);
+      assert.equal(state.blockedBy, expected, id);
+      return state;
+    };
+    await check('missing', 'preset-unknown');
+    await check('unknown', 'subagents-unknown');
+    await check('child', 'config-blocked');
+    current.s1 = 'other';
+    await check('child', 'root-not-takeover');
+    await check('fork', 'config-blocked');
+    current.s1 = 'auto';
+    assert.equal((await check('child', 'official-auto')).currentOfficialAuto, false);
+    config.mode = 'off';
+    const conflict = await check('s1', 'mode-off');
+    assert.equal(conflict.currentOfficialAuto && conflict.savedAutoListed, true);
+    config.mode = 'rules';
+    current.s1 = 'auto-approve';
+    config.trigger.subagents = 'skip';
+    await check('child', 'subagents-skip');
+    config.trigger.subagents = 'invalid';
+    await check('child', 'subagents-unknown');
+    await check('s1', 'config-blocked');
+    config.trigger.presets = [];
+    await check('s1', 'preset-not-listed');
+    config.trigger.presets = ['auto-approve', ''];
+    await check('s1', null);
+    config.trigger = null;
+    await check('s1', null);
+    config.trigger = {};
+    config.enabled = false;
+    await check('s1', null);
+    config.enabled = true;
+    env.ctx.permissionPresets.current = () => { throw new Error('not readable'); };
+    await check('s1', 'preset-unknown');
+    assert.deepEqual(env.presetWrites, []);
+    assert.deepEqual(env.listeners, []);
+  } finally {
+    await env.dispose();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test('ISS-632 入口接线：配置无效时只读 getState 可达——安装/接管/阻断/文件服务/并发/名单字段齐全，写与目录端点不注册、零落盘', async () => {
   const home = tempHome();
   const env = makeCtx(home, { filesystem: false });
@@ -1567,7 +1646,7 @@ test('ISS-632 入口接线：配置无效时只读 getState 可达——安装/�
     assert.equal(state.sessionModel, null);
     assert.equal(getStateResultSchema.parse(state).install.reason, 'config-invalid', '返回形状通过 Typert strict schema');
 
-    // 官方 auto 仍由宿主 current() 核实，不依赖名单：只对该会话返回 official-auto，其余 config-blocked。
+    // 官方 auto 仍由宿主 current() 核实，不依赖名单：只对该会话返回 official-auto，其余会话另判。
     env.ctx.permissionPresets.current = () => 'auto';
     const autoState = await service.getState('s1');
     assert.equal(autoState.blockedBy, 'official-auto');
@@ -1575,12 +1654,13 @@ test('ISS-632 入口接线：配置无效时只读 getState 可达——安装/�
     assert.equal(autoState.takeover.reason, 'config-blocked');
     env.ctx.permissionPresets.current = () => 'auto-approve';
 
-    // detail 缺失时用固定“未提供原因。”。
+    // 路径未知时由客户端选择本地化说明。
     const bare = makeCtx(home);
     const missing = new ReadOnlyApproveForMeService(bare.ctx, {});
     const bareState = await missing.getState('s1');
-    assert.equal(bareState.install.detail, '未提供原因。');
-    assert.equal(bareState.configHealth.detail, '未提供原因。');
+    assert.equal(bareState.install.detail, undefined);
+    assert.equal(bareState.blockedBy, null);
+    assert.equal(bareState.configHealth.detail, undefined);
   } finally {
     await env.dispose();
     rmSync(home, { recursive: true, force: true });

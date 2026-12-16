@@ -3030,7 +3030,9 @@ window.__ModuleLoader__.load({
 						? hostT
 						: (key) => key;
 			const [sessionId, setSessionId] = react.useState(() => sessionIdOf?.(props.sessionId) ?? "");
-			const [state, setState] = react.useState(null);
+			const [snapshot, setSnapshot] = react.useState(null);
+			const state = snapshot?.requestSession === sessionId ? snapshot : null;
+			const setState = (value) => setSnapshot(value ? { ...value, requestSession: sessionId } : null);
 			const [catalog, setCatalog] = react.useState(null);
 			// 模型目录读取失败：座位因无选项置灰时必须说明原因（design §7.3 失败处理），
 			// 不能只留下一颗不可点的控件。成功读取即清除。
@@ -3085,6 +3087,8 @@ window.__ModuleLoader__.load({
 							value.rootChoiceEffort ?? null,
 							value.fallbackReason ?? null,
 							value.blockedBy ?? null,
+							value.savedAutoListed,
+							value.currentOfficialAuto,
 							// 名单是否含官方 `auto`（requirements §6.2）：移除后 blockedBy/preset/active 都不变，只有名单变。
 							JSON.stringify(triggerPresetsOf(value.triggerPresets)?.list ?? null),
 							JSON.stringify(Array.isArray(value.modelIssues) ? value.modelIssues : []),
@@ -3138,7 +3142,7 @@ window.__ModuleLoader__.load({
 					.then((response) => {
 						if (requestSession !== sessionRefOf.current) return; // 过期响应：已属新会话。
 						if (aliveRef.current !== true || response?.ok !== true) return;
-						const next = signatureOf(response.value);
+						const next = JSON.stringify([requestSession, signatureOf(response.value)]);
 						if (next === lastSignatureRef.current) return;
 						lastSignatureRef.current = next;
 						setState(response.value);
@@ -3239,9 +3243,9 @@ window.__ModuleLoader__.load({
 			// 不接管就隐藏控件与提醒，不宣称自动审查。
 			const serverBlockedBy = typeof state.blockedBy === "string" && state.blockedBy.length > 0 ? state.blockedBy : null;
 			const blockedReasonKey = serverBlockedBy === "config-blocked" ? "risk.takeover.configBlocked" : null;
-			// 名单含官方 `auto` 且本会话正在用它（requirements §6.2 第 406 行、§6.4 第 610 行）：只看已保存的生效层
-			// 名单（不看草稿）。此时不隐藏座位，而是在下拉框旁醒目提醒并禁用下拉框；切到其他预设即消失。
-			const officialAutoActive = serverBlockedBy === "official-auto" && triggerPresetsOf(state.triggerPresets)?.list.includes("auto") === true;
+			// 本会话使用官方 auto 与根会话使用 auto 是两件事。旧服务端只在可核实本会话预设时提醒。
+			const officialAutoActive = (state.currentOfficialAuto ?? (state.found === true && state.preset === "auto")) === true
+				&& (state.savedAutoListed ?? triggerPresetsOf(state.triggerPresets)?.list.includes("auto")) === true;
 			// 旧宿主（部署里 client 比 host 新）没有 `active` 字段：此时按「照常显示」处理，宁可多显示也不要让控件消失。
 			if (state.active !== undefined && state.active !== true && blockedReasonKey === null && !officialAutoActive) {
 				noteComposerGate({ gate: "not-active", sessionId, active: state.active, blockedBy: state.blockedBy ?? null, preset: state.preset ?? null, layer: state.layer ?? null });
@@ -3640,7 +3644,7 @@ window.__ModuleLoader__.load({
 				: t("composer.actualUnknown");
 
 			const menu = jsxRuntime.jsx(primitives.Menu, {
-				open,
+				open: !officialAutoActive && open,
 				onClose: () => setOpen(false),
 				items: [
 					{ id: "__follow_global__", label: t("composer.followGlobal") },
@@ -3657,7 +3661,7 @@ window.__ModuleLoader__.load({
 				selectedId: sessionModelRef.length > 0 ? sessionModelRef : "__follow_global__",
 				selectedIds: effort === undefined || effortItems.length === 0 ? [] : [`__effort__${effort.length === 0 ? "" : `:${effort}`}`],
 				onSelect: (id) => {
-					if (id === "__empty__" || id === "__label_model__" || id === "__label_effort__" || id === "__label_source__" || id === "__label_actual__") return;
+					if (officialAutoActive || id === "__empty__" || id === "__label_model__" || id === "__label_effort__" || id === "__label_source__" || id === "__label_actual__") return;
 					if (id === "__follow_global__") return choose(null, "");
 					if (id === "__effort__") return choose(model, "");
 					if (id.startsWith("__effort__:")) return choose(model, id.slice("__effort__:".length));
@@ -3667,6 +3671,7 @@ window.__ModuleLoader__.load({
 				portal: true,
 				anchor: seat,
 			});
+			if (officialAutoActive) return jsxRuntime.jsxs("div", { className: "dsafm_seatwrap", children: [menu, officialAutoWarn] });
 			const composerCore = sessionWarns.length === 0 && sessionNotes.length === 0
 				? menu
 				: jsxRuntime.jsxs("div", { className: "dsafm_seatwrap", children: [menu, ...sessionNotes, ...sessionWarns] });
@@ -9261,13 +9266,11 @@ window.__ModuleLoader__.load({
 				const rawReason = view !== null && typeof view.reason === "string"
 					? view.reason.slice(0, 200)
 					: configBlockedState ? "config-invalid" : "";
-				// failed 的原因取核心给出的 detail；缺失时写中性句“未提供原因。”。兼容只给原因文本的旧服务端，
-				// 但不把内部状态码（unavailable/config-invalid）当原因展示。
-				const reasonSource = rawDetail.length > 0
-					? rawDetail
-					: status === "failed" && rawReason.length > 0 && rawReason !== "unavailable" && rawReason !== "config-invalid"
-						? rawReason
-						: "";
+				// 旧服务端可能在 detail 中夹带配置原文。只显示可核实的字段路径。
+				const configInvalid = (status === "failed" && rawReason === "config-invalid") || configBlockedState;
+				const knownPath = FIELDS.some((field) => field.path.join(".") === rawDetail)
+					|| /^(?:enabled|reviewer\.model(?:\.(?:model|effort))?|(?:trigger\.presets|context\.redactPatterns)(?:\[\d+\])?|concurrency\.models(?:\[\d+\](?:\.(?:provider|model|max))?)?|reviewer\.parentModelRules(?:\[\d+\](?:\.(?:(?:match|target)\.(?:provider|model)|effort))?)?)$/u.test(rawDetail);
+				const reasonSource = knownPath ? rawDetail : "";
 				let issueText = "";
 				if (status === "incomplete" || status === "pending") {
 					issueText = t("install.incomplete");
@@ -9279,7 +9282,6 @@ window.__ModuleLoader__.load({
 				} else if (status === "unknown") {
 					issueText = t("install.unknown");
 				}
-				const configInvalid = (status === "failed" && rawReason === "config-invalid") || configBlockedState;
 				if (configInvalid && issueText.length === 0) issueText = t("install.failed");
 				const fileServiceText = view !== null && view.fileService?.status === "unavailable" ? t("install.fileServiceUnavailable") : "";
 				if (issueText.length === 0 && fileServiceText.length === 0 && configInvalid !== true) return null;
@@ -9485,6 +9487,7 @@ window.__ModuleLoader__.load({
 					className: "dsafm_form dsafm_form_blocked",
 					children: [
 						installNotice,
+						healthNotice,
 						jsxRuntime.jsxs("div", {
 							key: "footer",
 							className: "dsafm_footer",

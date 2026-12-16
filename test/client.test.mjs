@@ -15480,7 +15480,7 @@ test('配置整体无效：设置页显示插件未能加载、校验原因与�
     const env = makeCtx({
       snapshot: { status: 'ready', value: { mode: 'rules' }, base: {}, user: {}, revision: 1, writable: true },
       call: async (endpoint) => (endpoint === 'approveForMe/getState'
-        ? { ok: true, value: { takeover: { active: false, blocked: true, reason: 'config-blocked' }, install: { status: 'failed', reason: 'config-invalid', detail: 'concurrency.models: 第 2 行缺少模型 ID' } } }
+        ? { ok: true, value: { takeover: { active: false, blocked: true, reason: 'config-blocked' }, install: { status: 'failed', reason: 'config-invalid', detail: 'concurrency.models[1].model' }, concurrency: { unconfirmedStreams: 3, routeSuspended: [{provider: 'p', model: 'stuck', unconfirmedOutstanding: 3}], streamSuspendThreshold: 2, globalReserved: 1 } } }
         : { ok: true, value: {} }),
     });
     client.apply(env.ctx);
@@ -15494,7 +15494,11 @@ test('配置整体无效：设置页显示插件未能加载、校验原因与�
     assert.ok(notice, `${lang} 显示安装说明块`);
     const text = flatText(notice);
     assert.ok(text.includes(dicts[lang]['install.failed']), `${lang} 显示插件未能加载`);
-    assert.ok(text.includes('concurrency.models: 第 2 行缺少模型 ID'), `${lang} 显示校验原因`);
+    assert.ok(text.includes('concurrency.models[1].model'));
+    const health = flatText(findByClass(tree, 'dsafm_health'));
+    assert.match(health, /p\/stuck/u);
+    assert.match(health, /3/u);
+    assert.match(health, /1/u);
     assert.ok(text.includes(sentence[lang]), `${lang} 显示配置受阻短句`);
     assert.ok(!text.includes(fullSentence[lang]), `${lang} 设置页不重复会话控件完整句`);
     assert.equal(findAllByClass(tree, 'dsafm_form_blocked').length, 1, `${lang} 阻断页`);
@@ -15539,7 +15543,7 @@ test('ISS-612 安装详情：本地文件服务不可用时显示需求原句，
   // ③ 安装失败：显示「插件未能加载。」。
   resetHooks();
   rendered = await renderInstallCard(mountInstallCard({ install: { status: 'failed', reason: 'host guard failed' } }));
-  assert.deepEqual(hintLines(rendered.notices[0]), ['插件未能加载。 · 原因：host guard failed'], 'failed 显示插件未能加载并带原因');
+  assert.deepEqual(hintLines(rendered.notices[0]), ['插件未能加载。 · 未提供原因。'], '不显示内部错误原文');
   // ④ available／unknown／没有 fileService 字段：正常环境不提示文件服务问题。
   for (const install of [{ status: 'complete', fileService: { status: 'available' } }, { status: 'complete', fileService: { status: 'unknown' } }, { status: 'complete' }]) {
     resetHooks();
@@ -16621,7 +16625,7 @@ test('composer：官方 auto 提醒只在名单同时含 auto 时显示——切
   assert.equal(findAllByClass(tree, 'dsafm_official_auto_settings').length, 0, '没有入口时不显示按钮');
 });
 
-test('composer：名单是否含 auto 进刷新签名——blockedBy/preset/active 都不变、只有名单变时提醒随之消失（子代理根为官方 auto 的场景）', async () => {
+test('composer：名单是否含 auto 进刷新签名——blockedBy/preset/active 都不变、只有名单变时提醒随之消失（本会话使用官方 auto）', async () => {
   resetHooks();
   const client = loadClient();
   const realSetInterval = globalThis.setInterval;
@@ -16637,7 +16641,7 @@ test('composer：名单是否含 auto 进刷新签名——blockedBy/preset/acti
   };
   try {
     let list = ['auto-approve', 'auto'];
-    // 委派子代理：自身预设在名单内、根为官方 auto → 服务端折算 official-auto；用户随后移除 auto。
+    // 配置无效时不下发生效名单；只改变已保存名单中的 auto。
     const env = makeCtx({
       currentSession: 'sub',
       call: async (endpoint) => {
@@ -16645,8 +16649,8 @@ test('composer：名单是否含 auto 进刷新签名——blockedBy/preset/acti
           return {
             ok: true,
             value: {
-              ...getStateResult({ active: false, blockedBy: 'official-auto', preset: 'auto-approve' }),
-              triggerPresets: { list, readable: false, catalog: null },
+              ...getStateResult({ active: false, blockedBy: 'mode-off', preset: null }),
+              triggerPresets: null, currentOfficialAuto: true, savedAutoListed: list.includes('auto'),
             },
           };
         }
