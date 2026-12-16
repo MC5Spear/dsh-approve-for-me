@@ -269,9 +269,11 @@ function makeCtx(options = {}) {
         } else {
           applyPath(next.user, keys, 'delete');
         }
-        applyPath(next.value, keys, 'delete');
-        const baseValue = pathValue(next.base, keys);
-        if (baseValue !== undefined) applyPath(next.value, keys, 'set', baseValue);
+        if (!options.unsetLag) {
+          applyPath(next.value, keys, 'delete');
+          const baseValue = pathValue(next.base, keys);
+          if (baseValue !== undefined) applyPath(next.value, keys, 'set', baseValue);
+        }
       } else {
         applyPath(next.user, keys, 'set', op.value);
         // options.effectiveLag=true：宿主物化滞后形态（设置保存生效层核对生效层核对）——用户层已写入、
@@ -509,6 +511,37 @@ async function expandCard(component, props) {
   hookIndex = 0;
   return render(component, props);
 }
+
+test('设置加载期间保留跨页定位请求，展开后聚焦表格字段而不是不可聚焦的容器', async () => {
+  resetHooks();
+  const pending = Promise.withResolvers();
+  const env = makeCtx({ call: (endpoint) => endpoint.endsWith('/getState') ? pending.promise : Promise.resolve({ ok: true, value: {} }) });
+  loadClient().apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, ...card.options.inject() };
+  let taken = 0;
+  props.takeLocateField = () => ++taken === 1 ? 'concurrency.models' : null;
+  const draw = () => render(card.component, props);
+  draw();
+  await tick();
+  assert.equal(taken, 0);
+  pending.resolve({ ok: true, value: {} });
+  await tick();
+  draw();
+  assert.equal(taken, 1);
+  const previous = globalThis.document;
+  const actions = [];
+  try {
+    globalThis.document = { getElementById: (id) => ({ tabIndex: -1, scrollIntoView: () => actions.push('scroll'), focus: () => actions.push(id) }) };
+    const tree = draw();
+    assert.equal(findAllByClass(tree, 'dsafm_group_head').find((node) => node.props['aria-controls'] === 'dsafm-group-queue').props['aria-expanded'], true);
+    assert.deepEqual(actions, ['scroll', 'approve-for-me-field-concurrency-models']);
+    assert.equal(env.writes.length, 0);
+  } finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+});
 
 test('设置从加载中切换到可编辑表单时，父组件 Hook 的数量和顺序不变', async (t) => {
   resetHooks();
@@ -11924,6 +11957,29 @@ test('恢复默认：只暂存回退值、保存才落 unset', async () => {
   assert.equal(unsets.length, 1, '保存应落 unset');
 });
 
+test('恢复默认后用户层已删除但原值仍生效：保留草稿直到继承值生效', async () => {
+  resetHooks();
+  const env = makeCtx({ unsetLag: true, snapshot: { status: 'ready', writable: true, revision: 1,
+    value: { fallback: 'ask' }, user: { fallback: 'ask' }, base: { fallback: 'reject' } } });
+  loadClient().apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  const draw = () => render(card.component, props);
+  const tree = await expandCard(card.component, props);
+  findByClass(tree, 'dsafm_reset').props.onClick();
+  findByClass(draw(), 'dsafm_save').props.onClick();
+  await tick();
+  draw();
+  assert.match(flatText(draw()), /save.status.effectiveMismatch/);
+  await env.pushSnapshot(() => {});
+  draw();
+  assert.match(flatText(draw()), /save.status.effectiveMismatch/);
+  await env.pushSnapshot((next) => { next.value.fallback = 'reject'; });
+  draw();
+  assert.doesNotMatch(flatText(draw()), /save.status.effectiveMismatch/);
+  assert.equal(env.writes.length, 1);
+});
+
 test('恢复默认确认成功（design B §7 回读确认）：用户层键删除后胶囊消失、草稿清空、无失败文案', async () => {
   resetHooks();
   const client = loadClient();
@@ -15115,6 +15171,16 @@ test('温度三态：未指定不传、显式 0 有效、恢复默认清除覆�
   const input = inputs.find((node) => node.type === 'input');
   assert.ok(input, '显式态渲染数值输入');
   assert.equal(input.props.type, 'text', '数值输入为文本类型（inputMode decimal）');
+  const group = findAllByClass(tree, 'dsafm_group_head').find((node) => node.props['aria-controls'] === 'dsafm-group-modelUsage');
+  group.props.onClick();
+  for (const value of ['', '3']) {
+    input.props.onChange({ target: { value } });
+    const invalid = render(card.component, props);
+    const invalidField = findAllByClass(invalid, 'dsafm_field').find((node) => JSON.stringify(node).includes('todo.temperature.label'));
+    assert.match(flatText(invalidField), /todo.temperature.invalid/);
+    assert.equal(findAllByClass(invalidField, 'dsafm_input').find((node) => node.type === 'input').props['aria-invalid'], true);
+    assert.equal(findByClass(invalid, 'dsafm_save').props.disabled, true);
+  }
   input.props.onChange({ target: { value: '0' } });
   await tick();
   hookIndex = 0;
@@ -15216,8 +15282,8 @@ test('设置风险提示逐字取 §6.4.2 原文：状态短语与共同后果�
     resetHooks();
     const client = loadClient();
     const env = makeCtx({
-      snapshot: { status: 'ready', value, base: {}, user: {}, revision: 1, writable: true },
-      call: async () => ({ ok: true, value: {} }),
+      snapshot: { status: 'ready', value, base: { mode: 'rules' }, user: value, revision: 1, writable: true },
+      call: async (endpoint) => ({ ok: true, value: endpoint.endsWith('presetCatalog') ? { presets: [{ id: 'extra', label: 'extra' }] } : {} }),
     });
     client.apply(env.ctx);
     const dicts = env.dictionaries[0].dicts;
@@ -15273,12 +15339,29 @@ test('设置风险提示逐字取 §6.4.2 原文：状态短语与共同后果�
     notice = findAllByClass(tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['risk.takeover.expanded']));
     assert.ok(notice, `${lang} 保存后扩大接管范围的风险可见`);
     assert.equal(flatText(findByClass(notice, 'dsafm_locate')), view.dicts['summary.takeover.scope'], `${lang} 接管风险带查看接管范围定位`);
+    const expanded = () => findAllByClass(renderWith(view), 'dsafm_out_risk').some((node) => flatText(node).includes(view.dicts['risk.takeover.expanded']));
+    findAllNodes(tree, (node) => node.type === primitivesStub.SettingsValueField)[0].props.onEdit('-1');
+    assert.ok(expanded(), '无关时限错误不能抹掉接管风险');
+    modeSelect.props.onChange({ target: { value: '' } });
+    assert.ok(expanded(), '清除 off 后继承 rules');
+    view = await mount(lang, { mode: 'rules', trigger: { presets: ['auto-approve'], subagents: 'skip' } });
+    const sub = fieldOfId(view.tree, 'approve-for-me-ctl-trigger-subagents');
+    findByClass(sub, 'dsafm_input').props.onChange({ target: { value: 'review' } });
+    assert.ok(expanded(), '扩大到委派子代理');
+    view = await mount(lang, { mode: 'off', trigger: { presets: [] } });
+    findByClass(view.tree, 'dsafm_picker').props.onClick();
+    const picker = fieldOfId(renderWith(view), 'approve-for-me-ctl-trigger-presets');
+    findAllNodes(picker, (node) => node.props?.type === 'checkbox')[0].props.onChange();
+    assert.equal(expanded(), false, '仍关闭接管时新增预设不会扩大范围');
 
     // 磁盘保留两项生效值为 0：显示当前不自动清理风险，定位到具体字段。
     view = await mount(lang, { ui: { trace: { capture: 'off', diskKeepSessions: 0, diskMaxBytes: 0 } } });
     notice = findAllByClass(view.tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['risk.disk.none']));
     assert.ok(notice, `${lang} 磁盘两项为 0 的当前风险可见`);
     assert.equal(flatText(findByClass(notice, 'dsafm_locate')), locateOf(view.dicts, 'field.ui.trace.diskMaxBytes'), `${lang} 磁盘风险定位按钮用检查字段原文`);
+    findByClass(notice, 'dsafm_locate').props.onClick();
+    const disk = fieldOfId(renderWith(view), 'approve-for-me-ctl-ui-trace-diskMaxBytes');
+    assert.ok(flatText(disk).includes(view.dicts['risk.disk.none']), '展开记录组后磁盘风险仍在对应字段旁');
     // 当前两项非 0、草稿保存后均为 0：只在草稿两项都暂存为 0 时预告保存后不再自动清理。
     view = await mount(lang, { ui: { trace: { capture: 'off', diskKeepSessions: 5, diskMaxBytes: 1024 } } });
     for (const id of ['approve-for-me-ctl-ui-trace-diskKeepSessions', 'approve-for-me-ctl-ui-trace-diskMaxBytes']) {
@@ -15291,6 +15374,8 @@ test('设置风险提示逐字取 §6.4.2 原文：状态短语与共同后果�
     notice = findAllByClass(view.tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['risk.disk.afterSave']));
     assert.ok(notice, `${lang} 草稿两项都为 0 时显示保存后不再自动清理风险`);
     assert.equal(flatText(findByClass(notice, 'dsafm_locate')), locateOf(view.dicts, 'field.ui.trace.diskMaxBytes'), `${lang} 保存后磁盘风险定位按钮用检查字段原文`);
+    findByClass(notice, 'dsafm_locate').props.onClick();
+    assert.ok(flatText(fieldOfId(renderWith(view), 'approve-for-me-ctl-ui-trace-diskMaxBytes')).includes(view.dicts['risk.disk.afterSave']));
   }
 });
 

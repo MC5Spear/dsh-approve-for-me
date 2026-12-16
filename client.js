@@ -6828,7 +6828,10 @@ window.__ModuleLoader__.load({
 			// 不判）。混合批里真正派生的字段在两路都恒为不判，不会把整批评复核卡死；曾物化
 			// 的路径在两路都严格——首读消失与重核消失同判未追上。
 			const effectiveReadbackOf = (reference, live, op) => {
-				if (op.op === "unset") return "ignore";
+				if (op.op === "unset") {
+					const inherited = getPath(live?.base ?? reference?.base, op.path);
+					return JSON.stringify(getPath(live?.value, op.path)) === JSON.stringify(inherited) ? "match" : "mismatch";
+				}
 				const effLive = getPath(live?.value, op.path);
 				if (effLive !== undefined) {
 					return JSON.stringify(effLive) === JSON.stringify(op.value) ? "match" : "mismatch";
@@ -6988,6 +6991,7 @@ window.__ModuleLoader__.load({
 				const userValue = getPath(snapshot?.user, op.path);
 				if (op.op === "unset") {
 					if (userValue !== undefined) unreset.push(op.path.join("."));
+					else if (effectiveReadbackOf(pending.snapshot, snapshot, op) === "mismatch") effMismatched.push(op.path.join("."));
 					continue;
 				}
 				// 观察面（定向复核·窄角收敛）：生效层物化观测**先于**用户层比对——待确认期间
@@ -7075,6 +7079,7 @@ window.__ModuleLoader__.load({
 				const userValue = getPath(snapshot?.user, op.path);
 				if (op.op === "unset") {
 					if (userValue !== undefined) unreset.push(op.path.join("."));
+					else if (effectiveReadbackOf(pendingVerify.snapshot, snapshot, op) === "mismatch") effMismatched.push(op.path.join("."));
 					continue;
 				}
 				// 观察面（定向复核·窄角收敛）：生效层物化观测**先于**用户层比对——外部写使该帧
@@ -7766,6 +7771,7 @@ window.__ModuleLoader__.load({
 					path: field.path,
 					hint: null,
 					helpText: t(`help.${key}`),
+					warn: warnLineOf(field),
 					onReset: () => stageClear(field.path),
 					control: (controlId) =>
 						jsxRuntime.jsxs(react.Fragment, {
@@ -7809,7 +7815,7 @@ window.__ModuleLoader__.load({
 						? false
 						: entry.explicit === true;
 				const invalid = entry !== undefined && entry.clear !== true && entry.explicit === true
-					&& fromDraft(entry.text, field, t).ok !== true;
+					&& (String(entry.text ?? "").trim() === "" || fromDraft(entry.text, field, t).ok !== true);
 				const chooseState = (mode) => {
 					if (mode === "explicit") {
 						stageEntry(key, { text: current === undefined ? "" : String(current), explicit: true });
@@ -7846,11 +7852,17 @@ window.__ModuleLoader__.load({
 										className: "dsafm_input",
 										value: draftOf(field),
 										placeholder: t("todo.temperature.placeholder"),
+										"aria-label": t(field.labelKey),
+										"aria-describedby": invalid ? `${controlId}-error` : describedby,
 										"aria-invalid": invalid,
 										disabled: !writable,
 										onChange: (event) => stageEntry(key, { text: event.target.value, explicit: true }),
 									})
 									: null,
+								invalid ? jsxRuntime.jsxs("div", {
+									id: `${controlId}-error`, role: "alert", className: "dsafm_map_dup",
+									children: [errorIcon(), t("todo.temperature.invalid")],
+								}) : null,
 							],
 						}),
 				});
@@ -8545,7 +8557,7 @@ window.__ModuleLoader__.load({
 								className: "dsafm_datause_entry",
 								children: [rowDatauseButton, rowDatauseFallback, rowDatauseRegion],
 							}),
-							missingProvider(row) ? jsxRuntime.jsx("div", { className: "dsafm_map_dup", role: "alert", children: t("card.cmap.badRoute") }) : null,
+							missingProvider(row) ? jsxRuntime.jsxs("div", { className: "dsafm_map_dup", role: "alert", children: [errorIcon(), t("card.cmap.badRoute")] }) : null,
 							duplicateRow(row)
 								? jsxRuntime.jsx("div", { className: "dsafm_map_dup", children: t("card.map.duplicate") })
 								: null,
@@ -8902,16 +8914,12 @@ window.__ModuleLoader__.load({
 				.map((issue) => modelIssueLine(t, "warn.modelIssue.global", issue));
 			// 结构化校验结果：同一份结果驱动保存置灰（plan().invalid
 			// 已并入 blocked）、字段/行旁提示（表内行级错误与 dsafm_f_warn 行）与组外提示＋定位。
-			// 风险四类按「当前生效快照」与「本次可提交的变更」双分支计算：拟关不提前撤掉当前提示、
-			// 非法草稿不表述为将生效、unset 经 draftEffective 折算为组合层默认再比较；共同风险句在
-			// 两分支同时适用时不重复（后到的分支只带状态句）。
+			// 逐项采用保存计划里的合法修改。其他字段有错误时，保留这些修改的风险预告。
 			const draftEffective = (path) => {
-				const entry = staged[path.join(".")];
-				if (entry === undefined) return getPath(value, path);
-				if (entry.clear === true) return getPath(base, path);
-				return entry.value !== undefined ? entry.value : entry.text;
+				const op = planNow.ops.find((item) => item.path.join(".") === path.join("."));
+				if (!op) return getPath(value, path);
+				return op.op === "unset" ? getPath(base, path) : op.value;
 			};
-			const validDraft = planNow.invalid !== true;
 			const riskLinesByField = new Map();
 			const addRisk = (fieldId, keys, button = "field") => {
 				const parts = keys.map((key) => t(key)).filter((part) => part.length > 0);
@@ -8929,48 +8937,38 @@ window.__ModuleLoader__.load({
 				const presetsEff = Array.isArray(presetsEffRaw) ? presetsEffRaw : [];
 				const escEff = getPath(value, ["allowEscalationTo"]);
 				const unknownEff = getPath(value, ["trigger", "unknown"]);
-				const modeDraft = validDraft ? draftEffective(["mode"]) : modeEff;
-				const presetsDraftRaw = validDraft ? draftEffective(["trigger", "presets"]) : presetsEffRaw;
+				const modeDraft = draftEffective(["mode"]);
+				const presetsDraftRaw = draftEffective(["trigger", "presets"]);
 				const presetList = Array.isArray(presetsDraftRaw) ? presetsDraftRaw.filter((name) => typeof name === "string" && name.length > 0) : [];
-				const escDraft = validDraft ? draftEffective(["allowEscalationTo"]) : escEff;
-				const unknownDraft = validDraft ? draftEffective(["trigger", "unknown"]) : unknownEff;
+				const escDraft = draftEffective(["allowEscalationTo"]);
+				const unknownDraft = draftEffective(["trigger", "unknown"]);
+				const subagentsExpanded = getPath(value, ["trigger", "subagents"]) === "skip" && draftEffective(["trigger", "subagents"]) === "review";
 				if (modeEff === "rules" && configState?.blocked === true) addRisk("mode", ["summary.takeover.blocked"], "scope");
-				const expanded =
-					(modeEff !== "rules" && modeDraft === "rules") ||
-					presetList.some((name) => !presetsEff.includes(name)) ||
+				const expanded = modeDraft === "rules" && (
+					modeEff === "off" || subagentsExpanded ||
+					presetList.some((name) => name !== "auto" && !presetsEff.includes(name)) ||
 					(unknownEff === "skip" && unknownDraft === "review") ||
-					(rank[escDraft] ?? 0) > (rank[escEff] ?? 0);
+					(rank[escDraft] ?? 0) > (rank[escEff] ?? 0)
+				);
 				if (expanded) addRisk("mode", ["risk.takeover.expanded"], "scope");
 			}
 			{
 				// 全文采集：当前 full（拟关不撤）；有效草稿由非 full 变 full 才提「保存后采集全文」。
 				const captureEff = getPath(value, ["ui", "trace", "capture"]);
-				const captureDraft = validDraft ? draftEffective(["ui", "trace", "capture"]) : captureEff;
+				const captureDraft = draftEffective(["ui", "trace", "capture"]);
 				if (captureEff === "full") addRisk("ui.trace.capture", ["risk.capture.current", "risk.capture.risk"], "records");
 				if (captureEff !== "full" && captureDraft === "full") addRisk("ui.trace.capture", ["risk.capture.full", "risk.capture.risk"], "records");
 			}
 			{
 				// 磁盘保留：两项生效上限都为 0 时提示当前不自动清理；当前并非 0/0、但有效草稿保存后为 0/0 时提示保存后后果。
 				// 数量键的生效值与草稿分开取；空草稿按继承的默认层计算，非法草稿不预告保存后结果。
-				const draftNumber = (path) => {
-					const entry = staged[path.join(".")];
-					if (entry === undefined) return getPath(value, path);
-					if (entry.clear === true) return getPath(base, path);
-					if (typeof entry.text === "string") {
-						const trimmed = entry.text.trim();
-						if (trimmed.length === 0) return getPath(base, path);
-						const number = Number(trimmed);
-						return Number.isSafeInteger(number) && number >= 0 ? number : getPath(value, path);
-					}
-					return getPath(base, path);
-				};
 				const keepEff = getPath(value, ["ui", "trace", "diskKeepSessions"]);
 				const bytesEff = getPath(value, ["ui", "trace", "diskMaxBytes"]);
-				const keepDraft = validDraft ? draftNumber(["ui", "trace", "diskKeepSessions"]) : keepEff;
-				const bytesDraft = validDraft ? draftNumber(["ui", "trace", "diskMaxBytes"]) : bytesEff;
+				const keepDraft = draftEffective(["ui", "trace", "diskKeepSessions"]);
+				const bytesDraft = draftEffective(["ui", "trace", "diskMaxBytes"]);
 				if (keepEff === 0 && bytesEff === 0) {
 					addRisk("ui.trace.diskMaxBytes", ["risk.disk.none"]);
-				} else if (validDraft && keepDraft === 0 && bytesDraft === 0) {
+				} else if (keepDraft === 0 && bytesDraft === 0) {
 					addRisk("ui.trace.diskMaxBytes", ["risk.disk.afterSave"]);
 				}
 			}
@@ -9073,24 +9071,14 @@ window.__ModuleLoader__.load({
 					return groupId !== undefined && openGroups[groupId] !== true;
 				})
 				.sort((left, right) => (formOrderIndex.get(left.fieldId) ?? 0) - (formOrderIndex.get(right.fieldId) ?? 0));
+			const [focusField, setFocusField] = react.useState(null);
 			const locateOf = (fieldId) => {
 				const groupId = FIELD_GROUP_OF.get(fieldId);
 				// 字段都可定位：字段属于某组时先展开该组；模型行、时限与回退处置已归基本设置。
 				if (groupId === undefined && FORM_FIELD_ORDER.includes(fieldId) !== true) return undefined;
 				return () => {
 					if (groupId !== undefined) setOpenGroups((state) => ({ ...state, [groupId]: true }));
-					// 焦点与滚动经真实 DOM（测试替身无 document 时只展开组）：状态提交后再定位，
-					// 控件可用则聚焦控件，否则聚焦 tabIndex=-1 的字段外壳。
-					if (typeof document === "undefined") return;
-					setTimeout(() => {
-						const suffix = fieldId.split(".").join("-");
-						const shell = document.getElementById(`${NS}-field-${suffix}`);
-						if (shell === null || shell === undefined) return;
-						shell.scrollIntoView?.({ block: "center" });
-						const control = document.getElementById(`${NS}-ctl-${suffix}`);
-						if (control !== null && control !== undefined && control.disabled !== true) control.focus?.();
-						else shell.focus?.();
-					}, 0);
+					setFocusField(fieldId);
 				};
 			};
 			// 组详情（requirements §6.1、§6.4、design §10.2）：按本组字段名称组织完整说明；字段行不再各挂说明按钮。
@@ -9207,14 +9195,6 @@ window.__ModuleLoader__.load({
 				}
 				return null;
 			};
-			// 「查看「{field}」设置」的定位请求（ISS-606）：接管卡／记录详情经插件级登记后打开本页；挂载时取走请求，
-			// 展开所在组并定位到字段。只展开与聚焦，不改草稿、不保存。
-			react.useEffect(() => {
-				const fieldId = typeof props.takeLocateField === "function" ? props.takeLocateField() : null;
-				if (typeof fieldId !== "string") return;
-				const locate = locateOf(fieldId);
-				if (locate !== undefined) locate();
-			}, []);
 			const outsideNotices = closedNotices.map((notice, index) => {
 				const labelKey = FIELD_LABEL_KEY_OF.get(notice.fieldId);
 				const locate = labelKey === undefined ? undefined : locateOf(notice.fieldId);
@@ -9430,9 +9410,9 @@ window.__ModuleLoader__.load({
 			const installBlocking = getStateFailedBlocking || installState?.status === "failed" || installState?.status === "unknown" || configBlockedState;
 			// 加载和安装失败时不渲染表单，但每次渲染必须按相同顺序调用 Hook。
 			const [presetsOpen, setPresetsOpen] = react.useState(false);
-			const canReadPresets = getStatePhase !== "loading" && !installBlocking;
+			const formVisible = getStatePhase !== "loading" && !installBlocking;
 			react.useEffect(() => {
-				if (!canReadPresets || rpcCall === null) return undefined;
+				if (!formVisible || rpcCall === null) return undefined;
 				let alive = true;
 				Promise.resolve()
 					.then(() => rpcCall("approveForMe/presetCatalog", {}))
@@ -9441,7 +9421,24 @@ window.__ModuleLoader__.load({
 					})
 					.catch(() => { if (alive) setPresetCatalogState(null); });
 				return () => { alive = false; };
-			}, [canReadPresets, rpcCall]);
+			}, [formVisible, rpcCall]);
+			// 表单挂载后才取走跨页请求。组展开并提交到 DOM 后再滚动和聚焦。
+			react.useEffect(() => {
+				if (!formVisible) return;
+				const fieldId = props.takeLocateField?.();
+				if (typeof fieldId === "string") locateOf(fieldId)?.();
+			}, [formVisible, props.takeLocateField]);
+			react.useEffect(() => {
+				if (!formVisible || !focusField || typeof document === "undefined") return;
+				const suffix = focusField.split(".").join("-");
+				const shell = document.getElementById(NS + "-field-" + suffix);
+				if (!shell) return;
+				shell.scrollIntoView?.({ block: "center" });
+				const control = document.getElementById(NS + "-ctl-" + suffix);
+				if (control && !control.disabled && control.tabIndex >= 0) control.focus();
+				else shell.focus();
+				setFocusField(null);
+			}, [formVisible, focusField]);
 			// 重新读取在确有可复核票据（保存确认超时/仅生效层待复核）或设置/安装状态读取失败、
 			// 安装失败/未知时提供；首次读取尚未返回时只等待，不提供无效按钮。
 			const showReread = rereading || getStatePhase === "failed" || installBlocking || (phase === "failed" && (confirming !== null || pendingVerify !== null));
