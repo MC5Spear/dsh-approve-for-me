@@ -467,8 +467,66 @@ test('ISS-608：六类通知各选需求原句（危险／授权不足／已禁�
   assert.doesNotMatch(untrusted, literal(SAFETY_CONSTRAINT_ZH), '未提供或补写的等级不当作模型实报危险');
 });
 
-test('中立拒绝句在理由自带句号时不输出双句号', () => {
-  // 理由以句号结尾时不再补一个句末句号（中文全角与英文半角各一例）。
+test('需求 §6.4.6：未收完整按具体失败码选通知句，空响应与流故障仍用各自定稿句', async (t) => {
+  const incompleteCases = [
+    ['missing-finish', '未收到模型回复的结束标记。', 'No end marker was received for the model reply.'],
+    ['data-after-finish', '模型回复结束后仍有额外数据。', 'Additional data arrived after the model reply ended.'],
+    ['invalid-tool-arguments', '模型回复不含有效的审批结论。', 'The model reply contains no valid approval decision.'],
+  ];
+  for (const [code, zhReason, enReason] of incompleteCases) {
+    const zh = composeNotification({ kind: 'failure', language: 'zh', binding: BINDING, failureCategory: 'review-failed', failureCode: code, stage: 'reviewing', limit: null });
+    assert.ok(zh.includes(`模型审查未能完成：${zhReason}本次申请已结束。`), `${code}: ${zh}`);
+    assert.equal(zh.includes('模型调用失败。'), false, `${code}: 不再回显不具体的调用失败句`);
+    assert.equal(zh.includes('未能收全模型回复。'), false, `${code}: 记录理由不进通知`);
+    const en = composeNotification({ kind: 'failure', language: 'en', binding: BINDING, failureCategory: 'review-failed', failureCode: code, stage: 'reviewing', limit: null });
+    assert.ok(en.includes(`Model review could not finish: ${enReason} This request has ended.`), `${code}: ${en}`);
+    assert.equal(en.includes('The model call failed.'), false, code);
+    assert.equal(en.includes('The full model reply was not received.'), false, code);
+  }
+  // 可恢复的流故障给“模型调用失败。”，空响应给“模型没有给出结论。”。
+  for (const code of ['stream-failure', 'model-call-failed']) {
+    const zh = composeNotification({ kind: 'failure', language: 'zh', binding: BINDING, failureCategory: 'review-failed', failureCode: code, stage: 'reviewing', limit: null });
+    assert.ok(zh.includes('模型审查未能完成：模型调用失败。本次申请已结束。'), `${code}: ${zh}`);
+    const en = composeNotification({ kind: 'failure', language: 'en', binding: BINDING, failureCategory: 'review-failed', failureCode: code, stage: 'reviewing', limit: null });
+    assert.ok(en.includes('Model review could not finish: The model call failed. This request has ended.'), `${code}: ${en}`);
+  }
+  const emptyZh = composeNotification({ kind: 'failure', language: 'zh', binding: BINDING, failureCategory: 'review-failed', failureCode: 'empty-response', stage: 'reviewing', limit: null });
+  assert.ok(emptyZh.includes('模型审查未能完成：模型没有给出结论。本次申请已结束。'), emptyZh);
+  assert.equal(emptyZh.includes('模型调用失败。'), false, '空响应不写成模型调用失败');
+  const emptyEn = composeNotification({ kind: 'failure', language: 'en', binding: BINDING, failureCategory: 'review-failed', failureCode: 'empty-response', stage: 'reviewing', limit: null });
+  assert.ok(emptyEn.includes('Model review could not finish: The model returned no decision. This request has ended.'), emptyEn);
+  assert.equal(emptyEn.includes('The model call failed.'), false);
+  const parseZh = composeNotification({ kind: 'failure', language: 'zh', binding: BINDING, failureCategory: 'format-invalid', failureCode: 'parse-invalid', stage: 'reviewing', limit: null });
+  assert.ok(parseZh.includes('模型审查未能完成：模型回复不含有效的审批结论。本次申请已结束。'), parseZh);
+  assert.equal(parseZh.includes('模型调用失败。'), false, '格式解析失败不写成调用失败');
+
+  // 运行时把审查端口的失败码原样送到通知，记录仍保留“未能收全模型回复。”。
+  for (const [code, zhReason] of [
+    ['missing-finish', '未收到模型回复的结束标记。'],
+    ['data-after-finish', '模型回复结束后仍有额外数据。'],
+    ['invalid-tool-arguments', '模型回复不含有效的审批结论。'],
+  ]) {
+    const run = harness({
+      records: true,
+      config: { language: { agent: 'zh', ui: 'zh' } },
+      review: async (binding, ctx) => {
+        ctx.onStage('reviewing');
+        return { kind: 'failure', failureCode: code, failureCategory: 'review-failed', stage: 'reviewing', reason: '未能收全模型回复。' };
+      },
+    });
+    t.after(async () => { await run.runtime.stop(); run.cleanup(); });
+    assert.equal(await run.request('s1', `c-${code}`), 'rejected');
+    await run.runtime.idle();
+    assert.ok(run.sent[0].text.includes(`模型审查未能完成：${zhReason}本次申请已结束。`), `${code}: ${run.sent[0].text}`);
+    assert.equal(run.sent[0].text.includes('模型调用失败。'), false, code);
+    const row = (await run.runtime.traceRecords('s1')).records[0];
+    const detail = await run.runtime.traceRecord('s1', row.approvalId);
+    assert.equal(detail.record.failureCode, code, `${code}: 记录保留同一失败码`);
+    assert.match(detail.record.rationale, /未能收全模型回复。/u, `${code}: 记录理由沿用与通知不同的记录句`);
+  }
+});
+
+test('中立拒绝句在理由自带句号时不输出双句号', () => {  // 理由以句号结尾时不再补一个句末句号（中文全角与英文半角各一例）。
   const zh = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'low', authorization: 'low', rationale: '授权等级低。' } });
   assert.match(zh, /模型未允许这项操作。理由：授权等级低。/u);
   assert.doesNotMatch(zh, /。。/u);

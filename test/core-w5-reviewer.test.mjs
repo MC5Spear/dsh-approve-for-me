@@ -472,6 +472,76 @@ test('审查器：空回复一次重试；缺终止段按流失败重试', async
   assert.equal(missing.calls.length, 2);
 });
 
+test('审查器：未收完整按具体失败码结算，记录理由保持未能收全模型回复且仍只重试一次', async () => {
+  const cases = [
+    ['missing-finish', [{ type: 'text-delta', index: 0, text: '{}' }]],
+    ['data-after-finish', [
+      { type: 'text-delta', index: 0, text: '{"outcome":"allow"}' },
+      { type: 'finish', reason: { kind: 'stop' } },
+      { type: 'text-delta', index: 1, text: 'late' },
+    ]],
+    ['invalid-tool-arguments', [
+      { type: 'tool-call-delta', index: 0, id: 'c1', name: 'read_file', argumentsDelta: '{bad' },
+      { type: 'finish', reason: { kind: 'tool-calls' } },
+    ]],
+  ];
+  for (const [code, chunks] of cases) {
+    const llm = fakeLlm({ streams: [chunks, chunks] });
+    const { reviewer, cfg, records } = makeReviewer({ llm, cfg: config({ language: { agent: 'zh' } }) });
+    const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
+    assert.equal(verdict.kind, 'failure', code);
+    assert.equal(verdict.failureCode, code, `${code}: 保留具体失败码供通知选句`);
+    assert.equal(verdict.reason, '未能收全模型回复。', `${code}: 记录理由保持统一句`);
+    assert.equal(llm.calls.length, 2, `${code}: 可恢复的未收完整仍只重试一次`);
+    assert.equal(verdict.attempts.length, 2, code);
+    assert.equal(records[0].reason, '未能收全模型回复。', code);
+  }
+  const other = fakeLlm({ streams: [
+    [{ type: 'tool-call-delta', index: 0, argumentsDelta: '{}' }, { type: 'finish', reason: { kind: 'tool-calls' } }],
+    [{ type: 'tool-call-delta', index: 0, argumentsDelta: '{}' }, { type: 'finish', reason: { kind: 'tool-calls' } }],
+  ] });
+  const otherReview = makeReviewer({ llm: other, cfg: config({ language: { agent: 'zh' } }) });
+  const otherVerdict = await otherReview.reviewer.review(binding(), { cfg: otherReview.cfg, signal: new AbortController().signal });
+  assert.equal(otherVerdict.failureCode, 'stream-failure', '工具调用缺少标识等其他未收完整仍按流失败结束');
+  assert.equal(otherVerdict.reason, '未能收全模型回复。');
+  assert.equal(other.calls.length, 2);
+
+  const enLlm = fakeLlm({ streams: [
+    [{ type: 'text-delta', index: 0, text: '{}' }],
+    [{ type: 'text-delta', index: 0, text: '{}' }],
+  ] });
+  const en = makeReviewer({ llm: enLlm });
+  const enVerdict = await en.reviewer.review(binding(), { cfg: en.cfg, signal: new AbortController().signal });
+  assert.equal(enVerdict.failureCode, 'missing-finish');
+  assert.equal(enVerdict.reason, 'The full model reply was not received.', '英文记录理由同样保持统一句');
+});
+
+test('审查器：空响应与网络流故障仍可重试并按流故障结算，格式解析失败不增加尝试', async () => {
+  const emptyChunks = [{ type: 'block-start', index: 0, blockType: 'text' }, { type: 'finish', reason: { kind: 'stop' } }];
+  const empty = fakeLlm({ streams: [emptyChunks, emptyChunks] });
+  const emptyReview = makeReviewer({ llm: empty, cfg: config({ language: { agent: 'zh' } }) });
+  const emptyVerdict = await emptyReview.reviewer.review(binding(), { cfg: emptyReview.cfg, signal: new AbortController().signal });
+  assert.equal(emptyVerdict.kind, 'failure');
+  assert.equal(emptyVerdict.failureCode, 'empty-response');
+  assert.equal(emptyVerdict.reason, '模型没有给出结论。');
+  assert.equal(empty.calls.length, 2, '空响应可在剩余尝试内重建一次');
+
+  const netChunks = [{ type: 'finish', reason: { kind: 'error', failure: { code: 'NETWORK_ERROR', message: 'reset' } } }];
+  const net = fakeLlm({ streams: [netChunks, netChunks] });
+  const netReview = makeReviewer({ llm: net, cfg: config({ language: { agent: 'zh' } }) });
+  const netVerdict = await netReview.reviewer.review(binding(), { cfg: netReview.cfg, signal: new AbortController().signal });
+  assert.equal(netVerdict.kind, 'failure');
+  assert.equal(netVerdict.failureCode, 'stream-failure', '可恢复的网络流故障仍按模型调用失败结算');
+  assert.match(netVerdict.reason, /^未能收全模型回复。/u);
+  assert.equal(net.calls.length, 2, '网络瞬断仍只重试一次');
+
+  const parse = fakeLlm({ streams: [textStop('not json'), textStop('{"outcome":"allow"}')] });
+  const parseReview = makeReviewer({ llm: parse, cfg: config({ language: { agent: 'zh' } }) });
+  const parseVerdict = await parseReview.reviewer.review(binding(), { cfg: parseReview.cfg, signal: new AbortController().signal });
+  assert.equal(parseVerdict.failureCode, 'parse-invalid');
+  assert.equal(parse.calls.length, 1, '格式解析失败不重试');
+});
+
 test('审查器：timeoutMs=0 立即超时且不发起模型尝试', async () => {
   const llm = fakeLlm({ streams: [] });
   const { reviewer } = makeReviewer({ llm, cfg: config({ reviewer: { timeoutMs: 0 } }) });
