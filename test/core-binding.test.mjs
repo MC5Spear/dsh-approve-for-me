@@ -5,14 +5,14 @@ import { createActionCache } from '../lib/core/action-cache.js';
 import path from 'node:path';
 import { bindAction, readToolCallFromLog, resolveWorkingDirectory, parseToolCallArguments } from '../lib/core/binding.js';
 import { workdirRequestOf } from '../lib/core/execution-directory.js';
-import { classifySession, humanFallbackAllowed, resolveRootSession } from '../lib/core/session-kind.js';
+import { classifySession, humanFallbackAllowed, isDelegatedSessionHeader, resolveRootSession } from '../lib/core/session-kind.js';
 import { decideTakeover } from '../lib/core/takeover.js';
 import { createLifecycle } from '../lib/core/lifecycle.js';
 import { STAGES } from '../lib/core/constants.js';
 import { createGate } from '../lib/gate.js';
 import { denyCauseOf, DENY_CAUSES } from '../lib/core/decision-texts.js';
 import { normalizeConfig, Config } from '../lib/config.js';
-import { adaptPresentation, STATUS_NAME, GUIDANCE_NAME, statusTextOf } from '../lib/core/delegation-prompt.js';
+import { adaptPresentation, PLUGIN_DELEGATION_NAME, STATUS_NAME, GUIDANCE_NAME, statusTextOf } from '../lib/core/delegation-prompt.js';
 import { apply, coreOf, createConfigGate } from '../lib/index.js';
 import { makeCtx, withoutUncaught } from './helpers/core-ctx.mjs';
 
@@ -888,7 +888,12 @@ test('子代理单独切到名单外 ask，装配、冷续派和申请均保留�
       adaptPresentation(out, { session, gate: h.gate, cfg: config, classify: classifySession, currentPreset: presets.get(session.id) });
       return out.contexts.find(row => row.name === name)?.text;
     };
-    assert.match(text(root, GUIDANCE_NAME), covered ? /"sub": independent/u : /"sub": handled by the host/u);
+    assert.match(
+      text(root, GUIDANCE_NAME),
+      covered
+        ? /"sub": effective policy ask, handled by independent approve-for-me review/u
+        : /"sub": effective policy ask, handled by DSH's configured approval answerer/u,
+    );
     assert.equal(text(child, STATUS_NAME), statusTextOf(covered ? 'covered' : 'uncovered', 'en'));
     h.gate.cache.put('sub', id, { name: 'pwsh', arguments: { command: 'ls' } });
     assert.equal(await h.gate.onApprovalRequest(escalationReq(child, id), async () => 'host'), covered ? 'allowed-once' : 'host');
@@ -917,7 +922,12 @@ test('子代理单独切到名单外 ask，装配、冷续派和申请均保留�
   h.gate.coverAtAssembly(child);
   const out = { contexts: [{ name: 'subagent:delegation', text: 'host never' }] };
   adaptPresentation(out, { session: child, gate: h.gate, cfg: config, classify: classifySession });
-  assert.deepEqual(out.contexts, [{ name: 'subagent:delegation', text: 'host never' }]);
+  assert.equal(out.contexts.find((row) => row.name === PLUGIN_DELEGATION_NAME)?.text, 'host never', '有效审批 never 透传宿主原文');
+  assert.equal(out.contexts.some((row) => row.name === STATUS_NAME), false, '有效审批 never 不补状态句');
+  const nonAutoGuidance = out.contexts.find((row) => row.name === GUIDANCE_NAME);
+  assert.ok(nonAutoGuidance, '子会话自身非官方 auto 仍可见父侧适用条件');
+  assert.match(nonAutoGuidance.text, /^Where escalation is available, a subagent can request it/u);
+  assert.equal(nonAutoGuidance.text.includes('"sub"'), false, '子会话的父侧说明不把自身列为子任务');
   await change(child, 'auto-approve');
   await check('ask-again', true);
   assert.deepEqual(h.presetWrites, []);
@@ -986,8 +996,12 @@ for (const scenario of ['add', 'auto', 'child-changed', 'sandbox-changed']) {
         adaptPresentation(presentation, { session, gate: h.gate, cfg: config, classify: classifySession, currentPreset: presets.get(session.id) });
         return presentation.contexts;
       };
-      assert.equal(contexts(root).some(row => row.name === GUIDANCE_NAME), covered);
+      assert.equal(contexts(root).some(row => row.name === GUIDANCE_NAME), presets.get('root') !== 'auto', '非官方 auto 的主会话始终可见适用条件，官方 auto 不注入');
       assert.equal(contexts(child).find(row => row.name === STATUS_NAME)?.text, statusTextOf(covered ? 'covered' : 'uncovered', 'en'));
+      const rootGuidance = contexts(root).find(row => row.name === GUIDANCE_NAME);
+      if (rootGuidance !== undefined) {
+        assert.match(rootGuidance.text, /"sub": effective policy ask, handled by (?:independent approve-for-me review|DSH's configured approval answerer)/u);
+      }
     };
     h.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
     check(true);
@@ -1241,7 +1255,7 @@ test('入口接线：apply 登记接件、配置与审批监听器（approval/re
   await withoutUncaught(async () => {
     apply(env.ctx, Config({}), { host: HOST_OK, home: 'C:/empty', fs: { existsSync: () => false, readFileSync: () => { throw new Error('x'); }, readdirSync: () => [] } });
     // 登记顺序：prepend 的监听器按后注册在前插队（internal/config 最后注册、排最前），其余按注册顺序。
-    assert.deepEqual(env.listeners.map((entry) => entry.event), ['internal/config', 'system-prompt/assemble', 'subagent/start', 'tools/pre-execute', 'approval/request', 'session/event', 'session/disposed', 'agent/created', 'tools/result', 'agent/created', 'agent/disposed', 'session/event', 'loader/volatile-update', 'internal/config']);
+    assert.deepEqual(env.listeners.map((entry) => entry.event), ['internal/config', 'system-prompt/assemble', 'subagent/start', 'tools/pre-execute', 'approval/request', 'session/event', 'session/disposed', 'agent/created', 'tools/result', 'agent/created', 'subagent/end', 'agent/disposed', 'session/event', 'loader/volatile-update', 'internal/config']);
     const configGuard = env.listeners.find((entry) => entry.event === 'internal/config');
     assert.equal(configGuard.options?.prepend, true, 'internal/config 校验前插');
     const assemble = env.listeners.find((entry) => entry.event === 'system-prompt/assemble');
@@ -1252,7 +1266,7 @@ test('入口接线：apply 登记接件、配置与审批监听器（approval/re
     assert.equal(approval.options?.prepend, true);
     const [result] = await env.emit('tools/pre-execute', { name: 'pwsh', arguments: { command: 'ls' }, callId: 'c1', agent: { session: session('s1') } }, async () => 'allow');
     assert.equal(result, 'allow');
-    assert.equal(env.listeners.length, 14);
+    assert.equal(env.listeners.length, 15);
     await env.unload();
     assert.equal(coreOf(env.ctx).state, 'stopped');
   });
@@ -1363,4 +1377,85 @@ test('独立审查返修：停止接管后的状态句、装载重判、根跟�
   });
   assert.equal(catalog.gate.coverAtAssembly(catalog.live[1]), false, '读回仍是 custom，不能据此宣布覆盖');
   assert.deepEqual(catalogWrites, [['sub', 'workspace-write']], '候选取 catalog option.value，而不是显示名 Workspace Write');
+});
+
+test('会话类别：side/rewind 与 fork 保留 parentSession 但都不是委派子会话', () => {
+  assert.equal(classifySession({ id: 'side', parentSession: 'root', origin: 'side' }).kind, 'main');
+  assert.equal(classifySession({ id: 'rewind', parentSession: 'root', origin: 'rewind' }).kind, 'main');
+  assert.equal(isDelegatedSessionHeader({ id: 'side', parentSession: 'root', origin: 'side' }), false);
+  assert.equal(isDelegatedSessionHeader({ id: 'rewind', parentSession: 'root', origin: 'rewind' }), false);
+  assert.equal(isDelegatedSessionHeader({ id: 'fork', parentSession: 'root', isSeeded: true }), false);
+  assert.equal(isDelegatedSessionHeader({ id: 'sub', parentSession: 'root', origin: 'subagent' }), true);
+  assert.equal(isDelegatedSessionHeader({ id: 'sub0', parentSession: 'root', origin: 'subagent', delegationDepth: 0 }), true);
+});
+
+test('父侧说明：活跃直接子任务与经创建链核实的续派后代按当前状态列出，同一任务只列一次，旁支不成为上级', async () => {
+  const headers = new Map([
+    ['R', { id: 'R' }],
+    ['M', { id: 'M', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+    ['C', { id: 'C', parentSession: 'M', delegationDepth: 2, origin: 'subagent' }],
+    ['S', { id: 'S', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+  ]);
+  const presets = new Map([['R', 'auto-approve'], ['M', 'auto-approve'], ['C', 'auto-approve'], ['S', 'auto-approve']]);
+  const cfg = Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } });
+  const h = harness({
+    headers,
+    presets,
+    sessions: ['R', 'M', 'C', 'S'],
+    config: cfg,
+  });
+  h.gate.onSubagentStart({ id: 'M', parentSessionId: 'R' });
+  h.gate.onSubagentStart({ id: 'C', parentSessionId: 'M' });
+  h.gate.onSubagentStart({ id: 'S', parentSessionId: 'R' });
+  assert.deepEqual(h.gate.guidanceItemsOf('R').map((item) => item.id).sort(), ['M', 'S']);
+  assert.ok(h.gate.guidanceItemsOf('R').every((item) => item.policy === 'ask' && item.covered === true));
+
+  // 中间创建者 M 退出只撤销 M 的活跃状态；R 到 C 的创建链仍核实，C 仍是活跃子任务。
+  h.gate.onSubagentEnd({ id: 'M', local: true });
+  assert.deepEqual(h.gate.guidanceItemsOf('R').map((item) => item.id), ['S']);
+
+  // 宿主接收的 agent-message（来源是核实上级 R）把活跃后代 C 列为 R 的续派任务，且不与直接列表重复。
+  const relay = async (senderSessionId) => h.gate.onSessionEventForPresets(
+    h.live.find((item) => item.id === 'C'),
+    {
+      type: 'user/message',
+      seq: 10, surfaceOp: 'append',
+      data: {
+        message: {
+          role: 'user',
+          source: { kind: 'agent-message', form: 'relay', senderSessionId },
+          content: [{ type: 'text', text: 'continue' }],
+        },
+      },
+    },
+  );
+  await relay('R');
+  assert.deepEqual(h.gate.guidanceItemsOf('R').map((item) => item.id).sort(), ['C', 'S']);
+  assert.equal(h.gate.guidanceItemsOf('R').filter((item) => item.id === 'C').length, 1);
+
+  // 旁支 S 发消息给 C：S 不是 C 的创建链上级，不得据此声称可向 C 续派。
+  await relay('S');
+  assert.equal(h.gate.guidanceItemsOf('S').some((item) => item.id === 'C'), false);
+  assert.deepEqual(h.gate.guidanceItemsOf('M').map((item) => item.id), ['C'], 'C 的直接创建者仍是 M');
+
+  // 目标任务结束即撤下续派关系；再次 start 可恢复活跃列表，但不再凭空恢复旧续派关系。
+  h.gate.onSubagentEnd({ id: 'C', local: true });
+  assert.deepEqual(h.gate.guidanceItemsOf('R').map((item) => item.id), ['S']);
+  h.gate.onSubagentStart({ id: 'C', parentSessionId: 'M' });
+  assert.deepEqual(h.gate.guidanceItemsOf('R').map((item) => item.id), ['S']);
+  assert.deepEqual(h.gate.guidanceItemsOf('M').map((item) => item.id), ['C']);
+  assert.deepEqual(h.gate.guidanceItemsOf('S'), []);
+
+  // 官方 auto 的父代理自身不注入插件说明；切回非官方后按当前事实出现。
+  const rootSession = h.live.find((item) => item.id === 'R');
+  const rootText = () => {
+    const presentation = { contexts: [] };
+    adaptPresentation(presentation, { session: rootSession, gate: h.gate, cfg });
+    return presentation.contexts.find((row) => row.name === GUIDANCE_NAME)?.text;
+  };
+  assert.match(String(rootText()), /"S": effective policy ask/u);
+  presets.set('R', 'auto');
+  assert.equal(rootText(), undefined, '官方 auto 不注入父侧说明');
+  presets.set('R', 'auto-approve');
+  assert.match(String(rootText()), /"S": effective policy ask/u);
 });

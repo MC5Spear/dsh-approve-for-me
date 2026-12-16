@@ -667,27 +667,37 @@ test('同一步只重算已登记项：首次关闭后恢复父子说明，再�
     };
     const root = await accepted('s1');
     const child = await accepted('sub');
-    assert.deepEqual(root(), []);
-    assert.match(child()[0], /host's configured/u);
+    const rootOff = root();
+    const childOff = child();
+    assert.equal(rootOff.length, 1, '设置关闭时父代理仍看到当前适用条件与上级列表');
+    assert.match(rootOff[0], /"sub": effective policy ask, handled by DSH's configured approval answerer/u);
+    assert.equal(childOff.length, 3, '子会话看到状态句、父侧说明与当前委派句');
+    assert.match(childOff[0], /host's configured approval answerer/u);
+    assert.match(childOff[2], /approval answerer decides/u);
     mode('rules');
     assert.equal(root().length, 1);
-    assert.equal(child().length, 2);
-    assert.match(child()[1], /resubmit the same operation/u);
+    assert.match(root()[0], /"sub": effective policy ask, handled by independent approve-for-me review/u);
+    assert.equal(child().length, 3);
+    assert.match(child()[0], /independent approve-for-me review/u);
+    assert.match(child()[2], /resubmit the same operation once/u);
     const policy = async approval => {
       env.ctx.permissionPresets.permissionState = () => ({ sandbox: 'workspace-write', approval });
       await coreOf(env.ctx).gate.onSessionEventForPresets(env.ctx.sessions.get('sub'), { type: 'approval/policy', data: { policy: approval } });
     };
     await policy('never');
-    assert.deepEqual(child(), ['host never']);
-    assert.match(root()[0], /host does not permit escalation/u);
+    assert.equal(child().length, 2, '有效审批 never 时状态句为空被滤掉，只留父侧说明与宿主原文');
+    assert.equal(child()[1], 'host never', '有效审批 never 透传宿主原文');
+    assert.match(child()[0], /^Where escalation is available/u);
+    assert.match(root()[0], /"sub": effective policy never; the host does not permit escalation requests/u);
     await policy('ask');
-    assert.equal(child().length, 2);
-    assert.match(child()[1], /resubmit the same operation/u);
-    assert.match(root()[0], /New subtasks/u);
+    assert.equal(child().length, 3);
     assert.match(child()[0], /independent approve-for-me review/u);
+    assert.match(child()[2], /resubmit the same operation once/u);
+    assert.match(root()[0], /"sub": effective policy ask, handled by independent approve-for-me review/u);
     mode('off');
-    assert.deepEqual(root(), []);
-    assert.match(child()[0], /host's configured/u);
+    assert.equal(root().length, 1);
+    assert.match(root()[0], /"sub": effective policy ask, handled by DSH's configured approval answerer/u);
+    assert.match(child()[0], /host's configured approval answerer/u);
   } finally {
     await env.cleanup();
     rmSync(home, { recursive: true, force: true });
@@ -751,7 +761,8 @@ test('入口接线：委派子会话经 subagent/start 覆盖后，以子会话�
     assert.ok(status, '状态句进入子会话装配');
     assert.equal(/independent approve-for-me review/u.test(status.text), true, 'covered 状态句写明由独立审查作答');
     assert.equal(result.contexts.indexOf(status), result.contexts.indexOf(result.contexts.find((item) => item.name === 'approval:policy')) + 1, '状态句紧跟 approval:policy');
-    assert.equal(names.includes('approve-for-me:delegation-guidance'), false, '子会话不追加根侧说明');
+    assert.equal(names.includes('approve-for-me:delegation-guidance'), true, '子会话自身非官方 auto 也可见父侧适用条件');
+    assert.match(result.contexts.find((item) => item.name === 'approve-for-me:delegation-guidance').text, /^Where escalation is available/u);
     // 调用方对象不被原地改写。
     assert.equal(assembly.contexts[0].name, 'subagent:delegation', '宿主装配对象保持原样');
   } finally {
@@ -774,6 +785,7 @@ test('入口接线：接件与审批监听器注册、bridge 服务与 11 端点
       'tools/result',
       'agent/created',
       'subagent/start',
+      'subagent/end',
       'system-prompt/assemble',
       'agent/disposed',
       'session/event',
