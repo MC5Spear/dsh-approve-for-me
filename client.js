@@ -3750,37 +3750,7 @@ window.__ModuleLoader__.load({
 		 * @returns {object} React 元素。
 		 */
 		function PresetPicker(props) {
-			const { t, rpcCall, id, describedby, selected, onChange, writable, onCatalog } = props;
-			const [catalog, setCatalog] = react.useState(null);
-			const [open, setOpen] = react.useState(false);
-
-			react.useEffect(() => {
-				if (rpcCall === null) return undefined;
-				let alive = true;
-				Promise.resolve()
-					.then(() => rpcCall("approveForMe/presetCatalog", {}))
-					.then((response) => {
-						if (!alive) return;
-						if (response?.ok === true) {
-							setCatalog(response.value);
-							// 目录副本上抛（design B §1）：闭组组外故障提示按同一数据源判定
-							// 「目录不可读／已配置预设缺失」，不重复拉取。
-							onCatalog?.(response.value);
-						} else {
-							// 读取失败同样上抛（design B §1）：RPC 拒绝（rejected/error）或空响应
-							// 都属「目录不可得」——闭组组外须能看到传输失败提示，不能只在成功
-							// 分支更新状态而把失败静默吞成「从未拉取」。
-							onCatalog?.(null);
-						}
-					})
-					.catch(() => {
-						// 抛错与拒绝同款上抛：传输异常时闭组同样显示目录不可读。
-						if (alive) onCatalog?.(null);
-					});
-				return () => {
-					alive = false;
-				};
-			}, []);
+			const { t, id, describedby, selected, onChange, writable, catalog, open, setOpen } = props;
 
 			/**
 			 * 勾选/取消一个预设：只上抛新数组（暂存），不写库（只有保存才写）。
@@ -6394,9 +6364,8 @@ window.__ModuleLoader__.load({
 				metaOf("detail.fallbackReason", detail?.fallbackReason);
 				// 熔断回退的恢复条件（design §10.5）：只按记录保存的 fallbackRecovery 取句，旧记录缺该字段不补造。
 				if (detail?.fallbackReason === "route-suspended" && typeof detail?.fallbackRecovery === "string" && detail.fallbackRecovery.length > 0) {
-					const recoveryThreshold = typeof detail?.streamSuspendThreshold === "number" && Number.isFinite(detail.streamSuspendThreshold) && detail.streamSuspendThreshold > 0
-						? Math.floor(detail.streamSuspendThreshold)
-						: 2;
+					// 记录不含阈值，采用本版固定值（lib/core/local-exec.js 的 STREAM_SUSPEND_THRESHOLD）。
+					const recoveryThreshold = 2;
 					metaOf("detail.fallbackRecovery", t("detail.fallbackRecoveryText").replace("{threshold}", String(recoveryThreshold)));
 				}
 				// 程序级升权（D7，design §10.5）：toolName=run_code 的申请在「检查范围」显示专项检查未覆盖程序正文。
@@ -6919,10 +6888,7 @@ window.__ModuleLoader__.load({
 			// 组详情开合（requirements §6.1、design §10.2）：右侧问号独立于组表单开合，不保存、不清草稿。
 			const [openGroupHelp, setOpenGroupHelp] = react.useState({});
 			const [catalog, setCatalog] = react.useState(null);
-			// 预设目录副本（design B §1「预设故障不随闭组消失」）：PresetPicker 拉取成功后上抛，
-			// 组外故障提示与行内提示同一数据源；null＝尚未取得（不判故障）。
-			// 预设目录副本三态（design B §1）：undefined＝尚未取得（不判，不猜服务缺失）；
-			// null＝RPC 拒绝或传输异常（目录不可得，闭组组外显示故障）；对象＝取得成功。
+			// 组外故障提示与多选控件共用目录：undefined 尚未读取，null 读取失败。
 			const [presetCatalogState, setPresetCatalogState] = react.useState(undefined);
 			const [efforts, setEfforts] = react.useState({});
 			// 审查模型不可用诊断（design §7.2）：设置页以无会话状态求值，取 global 与 rule 两类条目；
@@ -9066,13 +9032,14 @@ window.__ModuleLoader__.load({
 					control: (controlId, describedby) =>
 						PresetPicker({
 							t,
-							rpcCall,
+							catalog: presetCatalogState ?? null,
+							open: presetsOpen,
+							setOpen: setPresetsOpen,
 							id: controlId,
 							describedby,
 							selected: displayPresets,
 							writable,
 							onChange: (next) => stageValue(["trigger", "presets"], next),
-							onCatalog: setPresetCatalogState,
 						}),
 				});
 
@@ -9206,7 +9173,6 @@ window.__ModuleLoader__.load({
 				node: modelIssueLine(t, "warn.modelIssue.rule", issue),
 			}));
 			if (presetCatalogState === null) {
-				// RPC 拒绝或传输异常（PresetPicker 失败分支上抛）：目录不可得，如实提示读取失败。
 				faultNotices.push({
 					severity: "fault",
 					fieldId: "trigger.presets",
@@ -9613,6 +9579,20 @@ window.__ModuleLoader__.load({
 			const configBlockedState = configState?.blocked === true
 				|| configState?.reason === "config-blocked" || configState?.reason === "config-invalid";
 			const installBlocking = getStateFailedBlocking || installState?.status === "failed" || installState?.status === "unknown" || configBlockedState;
+			// 加载和安装失败时不渲染表单，但每次渲染必须按相同顺序调用 Hook。
+			const [presetsOpen, setPresetsOpen] = react.useState(false);
+			const canReadPresets = getStatePhase !== "loading" && !installBlocking;
+			react.useEffect(() => {
+				if (!canReadPresets || rpcCall === null) return undefined;
+				let alive = true;
+				Promise.resolve()
+					.then(() => rpcCall("approveForMe/presetCatalog", {}))
+					.then((response) => {
+						if (alive) setPresetCatalogState(response?.ok === true ? response.value ?? null : null);
+					})
+					.catch(() => { if (alive) setPresetCatalogState(null); });
+				return () => { alive = false; };
+			}, [canReadPresets, rpcCall]);
 			// 重新读取在确有可复核票据（保存确认超时/仅生效层待复核）或设置/安装状态读取失败、
 			// 安装失败/未知时提供；首次读取尚未返回时只等待，不提供无效按钮。
 			const showReread = rereading || getStatePhase === "failed" || installBlocking || (phase === "failed" && (confirming !== null || pendingVerify !== null));

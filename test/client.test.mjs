@@ -510,6 +510,25 @@ async function expandCard(component, props) {
   return render(component, props);
 }
 
+test('设置从加载中切换到可编辑表单时，父组件 Hook 的数量和顺序不变', async (t) => {
+  resetHooks();
+  const env = makeCtx();
+  loadClient().apply(env.ctx);
+  const { component } = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
+  const order = [];
+  for (const key of Object.keys(reactStub).filter((key) => key.startsWith('use'))) {
+    const hook = reactStub[key];
+    t.mock.method(reactStub, key, (...args) => { order.push(key); return hook(...args); });
+  }
+  assert.ok(findByClass(render(component, props), 'dsafm_form_blocked'));
+  const loading = order.splice(0);
+  assert.ok(loading.includes('useEffect'));
+  await tick();
+  assert.ok(findByClass(render(component, props), 'dsafm_save'));
+  assert.deepEqual(order, loading);
+});
+
 test('client.js 只 require 模块表里的包名', () => {
   const client = loadClient();
   assert.deepEqual(client.inject, ["slots", "locale", "connection", "configForms", "sessions", "uiSession"]);
@@ -17270,7 +17289,6 @@ test('记录详情（v7/v8）：模型来源与回退恢复条件、无回退实
         requestedModel: 'glm-9',
         fallbackReason: 'route-suspended',
         fallbackRecovery: 'unconfirmed-exit-or-host-restart',
-        streamSuspendThreshold: 3,
         modelSource: 'follow-parent',
         rationaleTruncated: true,
         truncated: false,
@@ -17281,7 +17299,7 @@ test('记录详情（v7/v8）：模型来源与回退恢复条件、无回退实
   assert.ok(detail.blockText.includes('实际调用的模型：无'), '无回退接收方时实际路由写无');
   assert.ok(detail.blockText.includes('模型选择来源：跟随执行助手的模型'), '来源按实际层显示');
   assert.ok(detail.blockText.includes('回退原因：route-suspended'), '显示记录保存的回退原因');
-  assert.ok(detail.blockText.includes('恢复条件：未确认的模型调用减少到低于 3 个后自动恢复原选择；若一直未减少到该数量，需重启 DSH。'), '按 streamSuspendThreshold 填恢复条件阈值');
+  assert.ok(detail.blockText.includes('恢复条件：未确认的模型调用减少到低于 2 个后自动恢复原选择；若一直未减少到该数量，需重启 DSH。'), '记录详情不依赖未声明的阈值字段');
   assert.ok(detail.blockText.includes('检查范围：程序内容未经过 H1–H3 命令专项检查。'), 'run_code 申请显示程序检查范围');
   assert.ok(detail.blockText.includes('仅保存了部分判断理由。'), '理由保存截断独立显示');
   assert.ok(!detail.blockText.includes('模型达到生成上限，未能给出完整结论。'), '不把理由保存截断写成生成上限');
