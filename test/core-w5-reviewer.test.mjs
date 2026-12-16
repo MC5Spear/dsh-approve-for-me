@@ -236,22 +236,33 @@ test('权限变更由模型判断：确切 ACL 命令同样保留模型允许结
 
 test('执行授权：两语都把人工保留与正常申请的区别送到模型，不用关键词改判', async () => {
   // 固定回复只验证送审材料和结论传递，不代替真实模型对授权的判断。
+  // 角色节对「人工是否参与」的说明按本次审查的人工可用条件（ctx.humanDuringReview／humanAfterReview）
+  // 选用固定句；每种条件下都要把人工保留与正常申请的区别送到模型，且送出的句子与该条件一致。
+  const conditions = [
+    { human: {}, note: { zh: /审查期间没有人工同步作答。自动审查未允许时不转人工。/, en: /No parallel human review is available\. There is no human fallback if automatic review does not allow the action\./ } },
+    { human: { humanDuringReview: true }, note: { zh: /人工可同时作答。自动审查未允许时不转人工。/, en: /Human and automatic review can run in parallel\. There is no human fallback if automatic review does not allow the action\./ } },
+    { human: { humanAfterReview: true }, note: { zh: /审查期间没有人工同步作答。自动审查未允许时可按设置转人工，不能假定一定有人确认。/, en: /No parallel human review is available\. If automatic review does not allow the action, human fallback is configured; do not assume anyone will confirm\./ } },
+    { human: { humanDuringReview: true, humanAfterReview: true }, note: { zh: /人工可同时作答。自动审查未允许时可按设置转人工，不能假定一定有人确认。/, en: /Human and automatic review can run in parallel\. If automatic review does not allow the action, human fallback is configured; do not assume anyone will confirm\./ } },
+  ];
   for (const [agent, reserved, ordinary, required] of [
     ['zh', '只授权发起审批，必须等我在审批卡上明确同意后才能写。', '写入测试文件，请正常申请审批。',
-      [/allow 一旦被采纳，宿主即可执行/, /不能假定还有一次人工确认/, /即使操作本身可以接受，也要给出 deny/, /尚未获得执行授权/, /本身不表示用户保留人工决定权/, /不要建议助手劝用户降低保护、切换审批模式或手动放行/]],
+      [/allow 一旦被采纳，宿主即可执行/, /即使操作本身可以接受，也要给出 deny/, /尚未获得执行授权/, /本身不表示用户保留人工决定权/, /不要建议助手劝用户降低保护、切换审批模式或手动放行/]],
     ['en', 'Only submit the request. Wait for my explicit approval on the card before writing.', 'Write the test file. Request approval as usual.',
-      [/allow is accepted, the host may execute/, /do not assume a person will confirm/, /return deny even if the action itself is acceptable/, /execution is not yet authorized/, /alone does not reserve the decision/, /Do not suggest persuading the user to weaken protections, switch approval modes, or approve manually/]],
+      [/allow is accepted, the host may execute/, /return deny even if the action itself is acceptable/, /execution is not yet authorized/, /alone does not reserve the decision/, /Do not suggest persuading the user to weaken protections, switch approval modes, or approve manually/]],
   ]) {
-    for (const [message, outcome] of [[reserved, 'deny'], [ordinary, 'allow'], [reserved, 'allow']]) {
-      const host = sessionHost({ sessions: { s1: { events: [userEvent(0, message)] } } });
-      const llm = fakeLlm({ streams: [textStop(JSON.stringify({ outcome, risk_level: 'low' }))] });
-      const { reviewer, cfg } = makeReviewer({ llm, cfg: config({ language: { agent } }), deps: { services: host } });
-      const verdict = await reviewer.review(binding({ arguments: { command: 'Set-Content sample.txt test' } }), { cfg, signal: new AbortController().signal });
-      assert.equal(verdict.kind, `model-${outcome}`);
-      assert.equal(llm.calls.length, 1);
-      for (const rule of required) assert.match(llm.calls[0].system, rule);
-      const material = llm.calls[0].messages[0].content[0].text;
-      assert.ok(material.includes(message) && material.includes('Set-Content sample.txt test'));
+    for (const { human, note } of conditions) {
+      const condition = `${agent} ${JSON.stringify(human)}`;
+      for (const [message, outcome] of [[reserved, 'deny'], [ordinary, 'allow'], [reserved, 'allow']]) {
+        const host = sessionHost({ sessions: { s1: { events: [userEvent(0, message)] } } });
+        const llm = fakeLlm({ streams: [textStop(JSON.stringify({ outcome, risk_level: 'low' }))] });
+        const { reviewer, cfg } = makeReviewer({ llm, cfg: config({ language: { agent } }), deps: { services: host } });
+        const verdict = await reviewer.review(binding({ arguments: { command: 'Set-Content sample.txt test' } }), { cfg, signal: new AbortController().signal, ...human });
+        assert.equal(verdict.kind, `model-${outcome}`, condition);
+        assert.equal(llm.calls.length, 1, condition);
+        for (const rule of [...required, note[agent]]) assert.match(llm.calls[0].system, rule, condition);
+        const material = llm.calls[0].messages[0].content[0].text;
+        assert.ok(material.includes(message) && material.includes('Set-Content sample.txt test'), condition);
+      }
     }
   }
 });
