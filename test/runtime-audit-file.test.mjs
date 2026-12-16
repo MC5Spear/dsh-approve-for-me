@@ -6,7 +6,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createAuditFile } from '../lib/runtime/audit-file.js';
+import { fileWritersSnapshot, runWithFileWriteQueue } from '../lib/runtime/trace-store.js';
 import { withBoundedWait } from './helpers/bounded-wait.mjs';
+
+const rowsOf = (path) => (existsSync(path) ? readFileSync(path, 'utf8').trimEnd().split('\n').filter((row) => row.length > 0) : []);
+
+/** 有界等待条件成立（队列操作在微任务里开始，轮询几轮即可）。 */
+async function until(predicate, label, limitMs = 3000) {
+  const startedAt = Date.now();
+  while (!predicate()) {
+    if (Date.now() - startedAt > limitMs) throw new Error(`等待超时：${label}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
 
 test('审计文件：写入单行、按字节上限轮转、保留文件数有界', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'afm-audit-file-'));
@@ -108,6 +120,177 @@ test('ISS-621 审计文件：磁盘写入停顿时 flush() 到期返回未写出
     assert.equal(readFileSync(file, 'utf8'), '[approve-for-me] phase=decide id=a\n[approve-for-me] phase=notice id=a\n');
   } finally {
     releaseAppend();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('v13 审计文件：登记表经同一队列写入的残留审计行同样计入单文件上限，下一次追加触发轮转', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'afm-audit-file-'));
+  try {
+    const file = join(dir, 'audit.log');
+    const sink = createAuditFile({ file, maxBytes: 100, keep: 2 });
+    // 登记表交付的残留审计行不经本模块的计数，但走同一文件写队列（design §8.2）：81 字节 + 本行 31 字节超过 100 字节上限。
+    await runWithFileWriteQueue(file, () => fsp.appendFile(file, `${'[approve-for-me] phase=review action=stream-exit-unconfirmed '.padEnd(80, ' ')}\n`, 'utf8'), 'append');
+    sink.write('[approve-for-me] phase=decide');
+    await sink.flush();
+    assert.equal(sink.stats().rotated, 1, '按文件实况大小轮转：残留行计入单文件上限');
+    assert.deepEqual(rowsOf(join(dir, 'audit.log.1')).map((row) => row.trim()), ['[approve-for-me] phase=review action=stream-exit-unconfirmed'], '轮转前的追加（含残留行）留在 .1');
+    assert.deepEqual(rowsOf(file), ['[approve-for-me] phase=decide'], '轮转后的追加写入新文件');
+    assert.deepEqual(sink.deliverySnapshot(), { failures: [], failureOverflowed: 0 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('v13 审计文件：轮转与删除是同一文件写队列的操作，队首操作类型可见，排队中的其他追加等轮转结束再写新文件', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'afm-audit-file-'));
+  let releaseRename = () => {};
+  try {
+    const file = join(dir, 'audit.log');
+    const gate = new Promise((resolve) => { releaseRename = resolve; });
+    let renameCalls = 0;
+    const gatedFs = {
+      ...fsp,
+      rename: async (from, to) => {
+        renameCalls += 1;
+        await gate;
+        return fsp.rename(from, to);
+      },
+    };
+    const operations = [];
+    const sink = createAuditFile({
+      file,
+      maxBytes: 60,
+      keep: 1,
+      fs: gatedFs,
+      queueRunner: (path, task, operation) => {
+        operations.push(operation);
+        return runWithFileWriteQueue(path, task, operation);
+      },
+    });
+    sink.write('[approve-for-me] phase=decide id=a');
+    sink.write('[approve-for-me] phase=notice id=a');
+    await until(() => renameCalls === 1, '轮转开始并被 rename 闸门挂起');
+    const writer = fileWritersSnapshot().find((item) => item.path === file);
+    assert.equal(writer.headOperation, 'rotate', '队首操作类型为 rotate');
+    assert.deepEqual(operations, ['append', 'append', 'delete', 'rotate'], '删除最旧文件与轮转当前文件分别排入队列');
+    // 轮转被挂起时另一个写者（登记表残留行）排在其后：等轮转结束再写，不会交错写进正在轮转的文件。
+    const order = [];
+    const external = runWithFileWriteQueue(file, async () => {
+      order.push('external');
+      await fsp.appendFile(file, '[approve-for-me] phase=review action=route-suspended\n', 'utf8');
+    }, 'append');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(order, [], '轮转未结束时排队中的追加不开始');
+    assert.deepEqual(fileWritersSnapshot().find((item) => item.path === file), { path: file, headOperation: 'rotate', queued: 1 });
+    releaseRename();
+    await sink.flush();
+    await external;
+    assert.deepEqual(order, ['external']);
+    assert.deepEqual(rowsOf(join(dir, 'audit.log.1')), ['[approve-for-me] phase=decide id=a'], '轮转前的追加先写完并留在 .1');
+    // 触发轮转的那一行要等轮转结果才排入追加，所以轮转期间排队的其他写者先写入；两者都落在轮转后的新文件里（FIFO）。
+    assert.deepEqual(rowsOf(file), ['[approve-for-me] phase=review action=route-suspended', '[approve-for-me] phase=notice id=a'], '轮转后的追加（含排队中的其他写者）写入新文件');
+    assert.equal(sink.stats().rotated, 1);
+  } finally {
+    releaseRename();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('v13 审计文件：轮转确认失败后继续写当前文件并重试，不丢行；失败摘要进入 deliverySnapshot，恢复后撤销', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'afm-audit-file-'));
+  try {
+    const file = join(dir, 'audit.log');
+    let renameWorks = false;
+    const flakyFs = {
+      ...fsp,
+      rename: async (from, to) => {
+        if (!renameWorks) {
+          const error = new Error(`EPERM: operation not permitted, rename '${from}' -> '${to}'`);
+          error.code = 'EPERM';
+          throw error;
+        }
+        return fsp.rename(from, to);
+      },
+    };
+    const sink = createAuditFile({ file, maxBytes: 40, keep: 1, fs: flakyFs, rotateMaxAttempts: 3, rotateRetryLines: 4 });
+    const lines = Array.from({ length: 10 }, (_, index) => `[approve-for-me] line=${index}`);
+    for (const line of lines) sink.write(line);
+    assert.deepEqual(await sink.flush(), { ok: true, queued: 0, writing: 0 });
+    assert.deepEqual(rowsOf(file), lines, '上限是软限制：轮转失败期间所有行照常追加到当前文件，不丢弃');
+    assert.equal(sink.stats().written, 10);
+    assert.equal(sink.stats().dropped, 0);
+    // 每行 25 字节：第 2/3/4 行各试一次（三次失败后冷却 4 行），第 5–8 行只追加，第 9/10 行再各试一次。
+    assert.equal(sink.stats().rotationFailed, 5);
+    assert.equal(existsSync(join(dir, 'audit.log.1')), false, '重命名失败即确认未执行：没有产生轮转文件');
+    const snapshot = sink.deliverySnapshot();
+    assert.deepEqual(snapshot.failures, [{
+      eventId: '', residualId: '', outlet: 'audit-file', path: file, operation: 'rotate', state: 'failed', attempts: 5,
+      lastError: `EPERM: operation not permitted, rename '${file}' -> '${file}.1'`,
+    }], '轮转失败没有 eventId/residualId，outlet 记 audit-file 并带 path/operation');
+    assert.equal(snapshot.failureOverflowed, 0);
+    // 冷却结束且重命名恢复：下一次超限追加前轮转成功，失败摘要撤销。
+    renameWorks = true;
+    sink.write('[approve-for-me] line=10');
+    assert.deepEqual(await sink.flush(), { ok: true, queued: 0, writing: 0 });
+    assert.equal(sink.stats().rotated, 1);
+    assert.deepEqual(rowsOf(join(dir, 'audit.log.1')), lines, '轮转成功：之前的全部行进入 .1');
+    assert.deepEqual(rowsOf(file), ['[approve-for-me] line=10']);
+    assert.deepEqual(sink.deliverySnapshot(), { failures: [], failureOverflowed: 0 }, '操作成功后失败摘要撤销');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('v13 审计文件：最旧文件删除失败只记录 delete 失败，不阻断轮转与追加', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'afm-audit-file-'));
+  try {
+    const file = join(dir, 'audit.log');
+    const flakyFs = {
+      ...fsp,
+      unlink: async (target) => {
+        if (target === `${file}.1`) {
+          const error = new Error(`EPERM: operation not permitted, unlink '${target}'`);
+          error.code = 'EPERM';
+          throw error;
+        }
+        return fsp.unlink(target);
+      },
+    };
+    const sink = createAuditFile({ file, maxBytes: 40, keep: 1, fs: flakyFs });
+    for (const line of ['[approve-for-me] line=0', '[approve-for-me] line=1', '[approve-for-me] line=2']) sink.write(line);
+    await sink.flush();
+    assert.equal(sink.stats().written, 3, '删除失败不影响三行写出');
+    assert.deepEqual(sink.deliverySnapshot().failures.map((entry) => entry.operation), ['delete'], '删除失败按 delete 操作进入失败摘要');
+    assert.equal(sink.deliverySnapshot().failures[0].path, file);
+    assert.ok(sink.deliverySnapshot().failures[0].lastError.includes(`${file}.1`));
+    assert.ok(sink.stats().rotated >= 1, '删除失败后轮转照常进行（重命名替换最旧文件）');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('v13 审计文件：keep=0 时轮转直接删除当前文件（队列操作 rotate），不产生轮转文件', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'afm-audit-file-'));
+  try {
+    const file = join(dir, 'audit.log');
+    const operations = [];
+    const sink = createAuditFile({
+      file,
+      maxBytes: 40,
+      keep: 0,
+      queueRunner: (path, task, operation) => {
+        operations.push(operation);
+        return runWithFileWriteQueue(path, task, operation);
+      },
+    });
+    sink.write('[approve-for-me] line=0');
+    sink.write('[approve-for-me] line=1');
+    await sink.flush();
+    assert.deepEqual(operations, ['append', 'append', 'rotate', 'append'], '没有 delete 操作，当前文件的删除属于 rotate');
+    assert.deepEqual(rowsOf(file), ['[approve-for-me] line=1']);
+    assert.equal(existsSync(join(dir, 'audit.log.1')), false);
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
