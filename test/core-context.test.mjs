@@ -3095,3 +3095,72 @@ test('新 stat 身份优先于更长的旧离线实例；已知位置无须再�
   assert.ok(materials.materialStatus.readFailures.some(f => f.sessionId === 'm'));
   reader.release();
 });
+
+test('接件账本：同一实例关闭或续写后的可信上界更新旧 prepare 快照，不把旧前缀当最新', async () => {
+  const mHeader = { id: 'm', origin: 'subagent', parentSession: 'r', createdAt: 5 };
+  const root = { id: 'r', header: { id: 'r', createdAt: 1 }, seq: 1 };
+  const session = { id: 'c', header: { id: 'c', origin: 'subagent', parentSession: 'm', createdAt: 20 }, seq: 1 };
+  const ledger = createIntakeLedger({ sessions: () => new Map([['r', root]]), persistence: () => ({ stat: async () => ({ header: mHeader, eventCount: 2 }) }) });
+  await ledger.prepare(session);
+  // 同一实例在 prepare 后继续追加并退出：seq 5 比 prepare 时的 seq 2 新，但 createdAt/父关系一致。
+  ledger.onSessionDisposed({ id: 'm', header: { ...mHeader }, seq: 5 });
+  ledger.onSessionEvent(session, { type: 'approval/asked', seq: 1, data: { id: 'a', toolName: 'pwsh', callId: 'c1' } });
+  const intake = ledger.resolve({ agent: { session }, toolName: 'pwsh', callId: 'c1' });
+  assert.deepEqual(intake.ancestors.map(item => [item.sessionId, item.throughSeq, item.basis]), [['m', 4, 'known-prefix'], ['r', 0, 'intake']]);
+});
+
+test('history_page：冷切片游标落后不缩小接件上界，标出未扫范围并给出同上界重查出口', async () => {
+  const reader = createSessionReader({ sessionQuery: { observeSession: async id => ({
+    header: { id }, cursor: 4, persistedEventCount: 1, events: [0, 1, 2, 3, 4].map(seq => userMsg(seq, `row-${seq}`)),
+  }) } });
+  const materials = await assembleContext({ binding: bindingOf('s', { intake: { throughSeq: 3 } }), reader });
+  const tools = createHistoryTools({ chain: materials.chain, cutSeq: materials.cutSeq, reader });
+  const page = await tools.execute('history_page', { scope: 'current' });
+  assert.equal(page.status, 'ok');
+  assert.deepEqual(page.events.map(event => event.seq), [0]);
+  assert.equal(page.cutSeq, 3, '报告申请时的接件上界，不缩小为切片游标');
+  assert.equal(page.incomplete, true);
+  assert.equal(page.truncated, true);
+  assert.equal(page.truncatedBy, 'cursor-behind');
+  assert.deepEqual(page.unscanned, [{ range: [1, 3] }]);
+  assert.match(page.note, /history_search/u);
+  assert.match(page.note, /beforeSeq=4/u);
+  assert.match(page.note, /勿当作已查完/u);
+  reader.release();
+});
+
+test('接件根关系：已核实根优先于旧祖先 header 指向的无关会话，保留真实根并标出冲突缺项', async () => {
+  const mHeader = { id: 'm', origin: 'subagent', parentSession: 'other', createdAt: 10 };
+  const root = { id: 'r', header: { id: 'r', createdAt: 1 }, seq: 1 };
+  const other = { id: 'other', header: { id: 'other', createdAt: 50 }, seq: 1 };
+  const session = { id: 'c', header: { id: 'c', origin: 'subagent', parentSession: 'm', createdAt: 100 }, seq: 1 };
+  const ledger = createIntakeLedger({
+    sessions: () => new Map([['r', root], ['other', other]]),
+    persistence: () => ({ stat: async () => ({ header: { id: 'other' }, eventCount: 2 }) }),
+  });
+  ledger.onSessionDisposed({ id: 'm', header: { ...mHeader }, seq: 2 });
+  ledger.recordRoot(session, 'r');
+  await ledger.prepare(session);
+  ledger.onSessionEvent(session, { type: 'approval/asked', seq: 1, data: { id: 'a', toolName: 'pwsh', callId: 'c1' } });
+  const intake = ledger.resolve({ agent: { session }, toolName: 'pwsh', callId: 'c1' });
+  assert.equal(intake.root.sessionId, 'r');
+  assert.equal(intake.root.throughSeq, 0);
+  assert.deepEqual(intake.ancestors.map(item => item.sessionId), ['m']);
+  assert.deepEqual(intake.rootConflict, { sessionId: 'other', depth: 2, verifiedRootId: 'r' });
+
+  const host = fakeHost({
+    c: { header: session.header, events: [userMsg(0, 'CURRENT TASK')] },
+    m: { header: mHeader, events: [userMsg(0, 'OLD ANCESTOR M'), userMsg(1, 'old tail')] },
+    other: { header: other.header, events: [userMsg(0, 'UNRELATED OTHER TEXT')] },
+    r: { header: root.header, events: [userMsg(0, 'REAL ROOT TASK')] },
+  });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({ binding: bindingOf('c', { intake }), reader, agent: { session } });
+  const text = materials.blocks.map(block => block.text).join('\n');
+  assert.match(text, /REAL ROOT TASK/u, '保留真实根的材料');
+  assert.doesNotMatch(text, /UNRELATED OTHER TEXT/u, '冲突会话原话不进入材料');
+  assert.equal(materials.chain.root, 'r');
+  assert.ok(!materials.chain.levels.some(level => level.sessionId === 'other'));
+  assert.ok(materials.materialStatus.readFailures.some(failure => failure.sessionId === 'other' && failure.kind === 'root-conflict'));
+  reader.release();
+});

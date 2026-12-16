@@ -1893,6 +1893,52 @@ test('ISS-620 审查器：较早的历史搜索结果被省略或整轮删除时
   assert.deepEqual(verdict.investigation.tools.map((entry) => entry.name), ['history_search', 'history_page'], JSON.stringify(verdict.investigation.tools));
 });
 
+test('超长询问答复按上限截断并给出 history_page 续读位置，真实事件组装后工具轮可读到首部以外的正文', async () => {
+  const questions = [{ id: 'q1', question: 'Proceed with the release?', options: [{ label: 'Yes' }, { label: 'No' }] }];
+  const middle = 'MIDDLE-AUTHORIZATION-MARKER';
+  const custom = `${'A'.repeat(30000)}${middle}${'B'.repeat(30000)}`;
+  const events = [
+    { type: 'tool/call', seq: 0, time: 1, data: { turn: 1, step: 1, callId: 'a1', name: 'ask_user_question', arguments: JSON.stringify({ questions }) } },
+    { type: 'tool/result', seq: 1, time: 2, surfaceOp: 'append', data: { turn: 1, step: 1, message: {
+      id: 't1', role: 'tool', toolCallId: 'a1', source: { kind: 'tool', callId: 'a1' },
+      content: [{ type: 'text', text: JSON.stringify({ answers: [{ id: 'q1', selected: ['Yes'], custom }] }) }],
+    } } },
+  ];
+  const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events } } });
+  const toolCall = (id, name, args) => [
+    { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: JSON.stringify(args) },
+    { type: 'usage', usage: { inputTokens: 5, outputTokens: 1 } },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ];
+  const llm = fakeLlm({
+    streams: [
+      toolCall('h1', 'history_page', { scope: 'current', eventSeq: 1, offset: 29000, maxChars: 8000 }),
+      textStop('{"outcome":"allow","risk_level":"low"}'),
+    ],
+  });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
+  const route = boundWindowRoute(32768);
+  const verdict = await reviewer.review(binding({ arguments: { command: 'Set-Content sample.txt test' } }), { cfg, signal: new AbortController().signal, route });
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  assert.equal(llm.calls.length, 2, '超长答复不再使装配失败，模型进入工具轮续读');
+  const firstText = llm.calls[0].messages.map(budgetText).join('\n');
+  assert.match(firstText, /答复材料共 \d+ 字符，已截断只保留首部/u);
+  assert.match(firstText, /history_page scope=current eventSeq=1 offset=0/u);
+  assert.equal(firstText.includes('A'.repeat(4001)), false, '首轮材料不送整段超长答复');
+  assert.equal(firstText.includes(middle), false, '首轮材料不谎称包含首部以外的正文');
+  const toolMessage = llm.calls[1].messages.at(-1);
+  assert.equal(toolMessage.role, 'tool');
+  assert.equal(toolMessage.toolCallId, 'h1');
+  const toolText = toolMessage.content.map(part => part.text ?? '').join('');
+  assert.match(toolText, /"status":"ok"/u);
+  assert.ok(toolText.includes(middle), '按材料给出的入口和偏移可读到首部以外的原文');
+  assert.ok(toolText.length <= 9000, '续读只返回申请的字符段，不重发全文');
+  for (const [index, call] of llm.calls.entries()) {
+    const total = requestTokens(call) + callOverheadTokens(call);
+    assert.ok(total <= route.plan.inputBudget, `第 ${index + 1} 次请求估算 ${total} ≤ 输入预算 ${route.plan.inputBudget}`);
+  }
+});
+
 test('ISS-620 审查器：裁剪后仍超出输入预算时明确本次不能完成、不发送超窗请求', async () => {
   const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')] });
   const { reviewer, cfg } = makeReviewer({ llm });
