@@ -572,6 +572,7 @@ test('同一步只重算已登记项：首次关闭后恢复父子说明，再�
     const accepted = async id => {
       const session = env.ctx.sessions.get(id);
       const contexts = [...providers.values()].map(({ name, text }) => ({ name, text: text({ session }) }));
+      if (id === 'sub') contexts.push({ name: 'subagent:delegation', text: 'host never' });
       const assembly = { contexts, sections: [], variables: {} };
       const result = await listener('system-prompt/assemble')(assembly, { session }, async () => assembly);
       return () => result.contexts.map(row => providers.get(row.name)?.text({ session }) ?? row.text).filter(Boolean);
@@ -582,7 +583,18 @@ test('同一步只重算已登记项：首次关闭后恢复父子说明，再�
     assert.match(child()[0], /host's configured/u);
     mode('rules');
     assert.equal(root().length, 1);
-    assert.equal(child().length, 1);
+    assert.equal(child().length, 2);
+    assert.match(child()[1], /resubmit the same operation/u);
+    const policy = async approval => {
+      env.ctx.permissionPresets.permissionState = () => ({ sandbox: 'workspace-write', approval });
+      await coreOf(env.ctx).gate.onSessionEventForPresets(env.ctx.sessions.get('sub'), { type: 'approval/policy', data: { policy: approval } });
+    };
+    await policy('never');
+    assert.deepEqual(child(), ['host never']);
+    assert.match(root()[0], /host does not permit escalation/u);
+    await policy('ask');
+    assert.equal(child().length, 2);
+    assert.match(child()[1], /resubmit the same operation/u);
     assert.match(root()[0], /New subtasks/u);
     assert.match(child()[0], /independent approve-for-me review/u);
     mode('off');

@@ -903,8 +903,55 @@ test('子代理单独切到名单外 ask，装配、冷续派和申请均保留�
   await check('resumed', false);
   presets.set('sub', 'auto-approve');
   await check('restored-without-event', true);
+  const change = async (session, preset) => {
+    presets.set(session.id, preset);
+    await h.gate.onSessionEventForPresets(session, { type: 'permission/preset', data: { preset } });
+  };
+  await change(root, 'auto');
+  await change(child, 'workspace-write');
+  await change(root, 'auto-approve');
+  await check('only-root-restored', false);
+  await change(child, 'auto-approve');
+  await check('both-restored', true);
+  await change(child, 'danger-full-access');
+  h.gate.coverAtAssembly(child);
+  const out = { contexts: [{ name: 'subagent:delegation', text: 'host never' }] };
+  adaptPresentation(out, { session: child, gate: h.gate, cfg: config, classify: classifySession });
+  assert.deepEqual(out.contexts, [{ name: 'subagent:delegation', text: 'host never' }]);
+  await change(child, 'auto-approve');
+  await check('ask-again', true);
   assert.deepEqual(h.presetWrites, []);
 });
+
+for (const stop of ['off', 'skip', 'unlisted']) {
+  test(`已登记 ask 的子代理停止接管后冷续派，保留申请说明并交宿主处理 (${stop})`, async () => {
+    const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', origin: 'subagent', parentSession: 'root', delegationDepth: 1 }]]);
+    const presets = new Map([['root', 'auto-approve'], ['sub', 'auto-approve']]);
+    const config = normalizeConfig({ trigger: { presets: ['auto-approve'] } });
+    const h = harness({ config, headers, presets, sessions: ['root', 'sub'] });
+    const [root, child] = h.live;
+    const start = () => h.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
+    start();
+    assert.equal(h.gate.promptStateOf('sub').status, 'covered');
+    h.presetWrites.length = 0;
+    if (stop === 'off') config.mode = 'off';
+    if (stop === 'skip') config.trigger.subagents = 'skip';
+    if (stop === 'unlisted') {
+      presets.set('root', 'workspace-write');
+      await h.gate.onSessionEventForPresets(root, { type: 'permission/preset', data: { preset: 'workspace-write' } });
+    }
+    h.gate.refreshStatusSentences();
+    h.gate.onAgentDisposed({ agent: { session: child } });
+    start();
+    h.gate.coverAtAssembly(child);
+    const out = { contexts: [{ name: 'subagent:delegation', text: 'host never' }] };
+    adaptPresentation(out, { session: child, gate: h.gate, cfg: config, classify: classifySession });
+    assert.equal(out.contexts.some(row => row.text === 'host never'), false);
+    assert.equal(out.contexts.find(row => row.name === STATUS_NAME)?.text, statusTextOf('uncovered', 'en'));
+    assert.equal(await h.gate.onApprovalRequest(escalationReq(child, 'resume'), async () => 'host'), 'host');
+    assert.deepEqual(h.presetWrites, []);
+  });
+}
 
 test('宿主先发预设事件再更新沙箱与审批，按最终投影跟随，官方 auto 期间不写身份', async () => {
   const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', origin: 'subagent', parentSession: 'root', delegationDepth: 1 }]]);
