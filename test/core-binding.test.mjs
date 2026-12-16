@@ -2565,3 +2565,123 @@ test('委派来源：继承前缀与后续自有控制事件都不能触发首�
   assert.equal(appended.gate.promptStateOf('sub')?.status, 'covered');
   assert.ok(appendedChild.events.some((event) => event.type === 'approval/policy' && event.data?.policy === 'ask'));
 });
+
+// ── design §2.8 第 6 步：名单内另一预设与第 3 步仅写 ask 的继续接管 ─────────
+
+test('名单内可解析的另一预设：请求/装配/启动仍覆盖且不改写或登记身份，不跟随根预设', async () => {
+  const headers = new Map([
+    ['root', { id: 'root' }],
+    ['sub', { id: 'sub', origin: 'subagent', parentSession: 'root', delegationDepth: 1 }],
+  ]);
+  const presets = new Map([['root', 'auto-approve']]);
+  const cfg = Config({ trigger: { presets: ['auto-approve', 'workspace-write'] } });
+  const allow = async () => ({ kind: 'model-allow', modelOutcome: 'allow' });
+  const h = harness({ headers, presets, sessions: ['root', 'sub'], config: cfg, review: allow });
+  const [root, child] = h.live;
+  h.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
+  assert.deepEqual(h.presetWrites, [['sub', 'auto-approve']]);
+  h.presetWrites.length = 0;
+  assert.equal(h.gate.registeredRootPreset.get('sub'), 'auto-approve');
+  assert.equal(h.gate.registeredRootPresetOf.get('sub'), 'auto-approve');
+
+  // 用户把子会话单独切到名单内另一预设：状态句仍 covered，不写身份。
+  presets.set('sub', 'workspace-write');
+  await h.gate.onSessionEventForPresets(child, { type: 'permission/preset', data: { preset: 'workspace-write' } });
+  assert.equal(h.gate.promptStateOf('sub')?.status, 'covered');
+  assert.deepEqual(h.presetWrites, [], '切到名单内其他预设不改写身份');
+
+  // 冷续派与首次装配复核：覆盖仍在，不补写身份，也不把用户选择登记成插件身份。
+  h.gate.onAgentDisposed({ agent: { session: child } });
+  h.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
+  assert.equal(h.gate.promptStateOf('sub')?.status, 'covered');
+  h.gate.coverAtAssembly(child);
+  assert.equal(h.gate.promptStateOf('sub')?.status, 'covered');
+  assert.deepEqual(h.presetWrites, []);
+  assert.equal(h.gate.registeredRootPreset.get('sub'), 'auto-approve');
+  assert.equal(h.gate.registeredRootPresetOf.get('sub'), 'auto-approve');
+
+  // 请求仍被接管处理，且不触发身份写入/登记。
+  h.gate.cache.put('sub', 'c-listed', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await h.gate.onApprovalRequest(escalationReq(child, 'c-listed'), async () => 'host'), 'allowed-once');
+  assert.equal(h.gate.stats.taken, 1);
+  assert.deepEqual(h.presetWrites, []);
+  assert.equal(h.gate.registeredRootPreset.get('sub'), 'auto-approve');
+
+  // 根切到另一个名单内预设：只跟随仍保持登记身份者；当前是名单内另一预设者不跟随、不改写。
+  presets.set('root', 'workspace-write');
+  await h.gate.onSessionEventForPresets(root, { type: 'permission/preset', data: { preset: 'workspace-write' } });
+  assert.deepEqual(h.presetWrites, []);
+  assert.equal(h.gate.registeredRootPreset.get('sub'), 'auto-approve');
+  assert.equal(h.gate.registeredRootPresetOf.get('sub'), 'auto-approve');
+  assert.equal(h.gate.promptStateOf('sub')?.status, 'covered');
+  h.gate.cache.put('sub', 'c-root-listed', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await h.gate.onApprovalRequest(escalationReq(child, 'c-root-listed'), async () => 'host'), 'allowed-once');
+
+  // 首次装配冷路径（无既有 promptStates）：名单内另一预设仍是 covered，不写身份。
+  const cold = harness({
+    headers,
+    presets: new Map([['root', 'auto-approve'], ['sub', 'workspace-write']]),
+    sessions: ['root', 'sub'],
+    config: cfg,
+  });
+  cold.gate.registeredRootPreset.set('sub', 'auto-approve');
+  cold.gate.registeredRootPresetOf.set('sub', 'auto-approve');
+  assert.equal(cold.gate.coverAtAssembly(cold.live[1]), false);
+  assert.equal(cold.gate.promptStateOf('sub')?.status, 'covered');
+  assert.deepEqual(cold.presetWrites, []);
+
+  // 根切到名单外：仍按根退出，不改写身份。
+  presets.set('root', 'danger-full-access');
+  await h.gate.onSessionEventForPresets(root, { type: 'permission/preset', data: { preset: 'danger-full-access' } });
+  assert.equal(h.gate.promptStateOf('sub')?.status, 'uncovered');
+  h.gate.cache.put('sub', 'c-root-out', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await h.gate.onApprovalRequest(escalationReq(child, 'c-root-out'), async () => 'host'), 'host');
+  assert.deepEqual(h.presetWrites, []);
+});
+
+test('第3步仅写 ask 且身份未登记：本进程凭据继续接管、独立控制事件即失效；custom 无凭据仍跳过', async () => {
+  const headers = new Map([
+    ['root', { id: 'root' }],
+    ['sub', { id: 'sub', origin: 'subagent', parentSession: 'root', delegationDepth: 1 }],
+  ]);
+  const cfg = Config({ trigger: { presets: ['auto-approve', 'workspace-write'] } });
+  const allow = async () => ({ kind: 'model-allow', modelOutcome: 'allow' });
+  const h = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], config: cfg, review: allow });
+  const [root, child] = h.live;
+  // 初始 never 来源有效、审批 ask 已写入并读回，但预设身份写入失败。
+  h.permissionPresets.set = () => { throw new Error('identity write failed'); };
+  h.permissionPresets.current = (s) => (s.id === 'root' ? 'auto-approve' : (s.id === 'sub' ? 'custom' : undefined));
+  h.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
+  assert.equal(h.permissionPresets.permissionState(child).approval, 'ask');
+  assert.deepEqual(h.presetWrites, [], '身份写入失败，不登记身份');
+  assert.equal(h.gate.registeredRootPreset.has('sub'), false);
+
+  // 本进程内已确认插件写 ask 且无独立改动：即使 current 为 custom 仍接管，不补登记身份。
+  h.gate.cache.put('sub', 'c-policy-only', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await h.gate.onApprovalRequest(escalationReq(child, 'c-policy-only'), async () => 'host'), 'allowed-once');
+  assert.equal(h.gate.stats.taken, 1);
+  assert.equal(h.gate.promptStateOf('sub')?.status, 'covered');
+  assert.deepEqual(h.presetWrites, []);
+  assert.equal(h.gate.registeredRootPreset.has('sub'), false);
+
+  // 独立控制事件（用户重新选择）使本进程凭据失效，不再按 321 继续接管。
+  await h.gate.onSessionEventForPresets(child, { type: 'permission/preset', data: { preset: 'custom' } });
+  assert.equal(h.gate.promptStateOf('sub')?.status, 'uncovered');
+  h.gate.cache.put('sub', 'c-after-change', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await h.gate.onApprovalRequest(escalationReq(child, 'c-after-change'), async () => 'host'), 'host');
+  assert.equal(h.gate.stats.taken, 1);
+  assert.deepEqual(h.presetWrites, []);
+
+  // 没有本进程凭据的 custom ask（未知来源）仍按 322 跳过，不硬写身份。
+  const noProof = harness({
+    headers,
+    presets: new Map([['root', 'auto-approve'], ['sub', 'custom']]),
+    sessions: ['root', 'sub'],
+    config: cfg,
+    review: async () => { throw new Error('must not review'); },
+  });
+  noProof.gate.cache.put('sub', 'c-custom-ask', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await noProof.gate.onApprovalRequest(escalationReq(noProof.live[1], 'c-custom-ask'), async () => 'host'), 'host');
+  assert.match(String(noProof.gate.stats.lastDecision), /custom-without-registered-identity/u);
+  assert.deepEqual(noProof.presetWrites, []);
+});
