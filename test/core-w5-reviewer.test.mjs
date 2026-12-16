@@ -1331,6 +1331,32 @@ test('明确的供应商失败不登记残留；等待超预算、额度耗尽�
   assert.equal(llm.calls.length, 1);
 });
 
+test('终止段后读取失败：保留截断、额度和等待依据，不采信中断的允许回复', async () => {
+  for (const reason of [
+    { kind: 'max-tokens' },
+    { kind: 'error', failure: { code: 'INSUFFICIENT_QUOTA', status: 429, providerRetryAfterMs: 2 } },
+    { kind: 'error', failure: { code: 'SERVICE_UNAVAILABLE', status: 503, providerRetryAfterMs: 20000 } },
+    { kind: 'stop' },
+    undefined,
+  ]) {
+    async function* interrupted() {
+      yield* textStop('{"outcome":"allow"}').slice(0, -1);
+      if (reason) yield { type: 'finish', reason };
+      throw Error('stream lost');
+    }
+    const llm = fakeLlm({ streams: [interrupted, textStop('{"outcome":"deny"}')] });
+    const { reviewer, cfg } = makeReviewer({ llm, cfg: config({ reviewer: { timeoutMs: 10000 } }) });
+    const ends = [];
+    const result = await reviewer.review(binding(), { cfg, onModelCallEnd: ({ status }) => ends.push(status) });
+    const recoverable = !reason || reason.kind === 'stop';
+    assert.equal(result.kind, recoverable ? 'model-deny' : 'failure');
+    assert.equal(llm.calls.length, recoverable ? 2 : 1);
+    assert.deepEqual(ends, recoverable ? ['rejected', 'completed'] : ['rejected']);
+    if (reason?.kind === 'max-tokens') assert.equal(result.truncated, true);
+    if (reason?.failure?.status === 503) assert.equal(result.failureCode, 'rate-limit-wait-exceeded');
+  }
+});
+
 test('诊断编号读取失败不妨碍正常消费', async () => {
   const llm = fakeLlm({ streams: [() => ({ ...chunked(textStop('{"outcome":"allow"}')), get callId() { throw Error('diagnostic'); } })] });
   const { reviewer, cfg } = makeReviewer({ llm });
