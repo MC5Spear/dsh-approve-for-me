@@ -1881,7 +1881,20 @@ test('ISS-632 入口接线：配置无效时只读 getState 可达——安装/�
     assert.deepEqual(state.concurrency.routeSuspended, []);
     assert.deepEqual(state.concurrency.reservedSlots, []);
     assert.equal(state.concurrency.streamSuspendThreshold, 2);
-    assert.deepEqual(state.delivery, { events: [], failures: [], failureOverflowed: 0, fileWriters: [] });
+    // 交付视图（design §8.5 第 5 条）：登记表没有活动事件、失败与未决写者；普通记录暂存读数按进程合计，
+    // 本用例不产生记录，`rows`／`uncertain` 只可能来自同一进程里先前用例仍在缓冲的行，不在这里断言数值。
+    assert.deepEqual(state.delivery.events, []);
+    assert.deepEqual(state.delivery.failures, []);
+    assert.equal(state.delivery.failureOverflowed, 0);
+    assert.deepEqual(state.delivery.fileWriters, []);
+    assert.equal(typeof state.delivery.records?.rows, 'number', '普通记录暂存读数随 getState 下发，不在 RPC 边界被剥掉');
+    assert.equal(state.delivery.records.maxRows, 1024);
+    assert.equal(state.delivery.records.maxBytes, 32 * 1024 * 1024);
+    assert.equal(state.delivery.records.reservedRows, 256);
+    assert.equal(state.delivery.records.reservedBytes, 2 * 1024 * 1024);
+    assert.deepEqual(Object.keys(state.delivery.records.dropped).sort(), ['base', 'detail', 'stage']);
+    assert.equal(Array.isArray(state.delivery.records.lost), true);
+    assert.equal(typeof state.delivery.records.lostOverflowed, 'number');
     assert.equal(Array.isArray(state.modelIssues), true);
     assert.equal(state.sessionModel, null);
     assert.equal(getStateResultSchema.parse(state).install.reason, 'config-invalid', '返回形状通过 Typert strict schema');

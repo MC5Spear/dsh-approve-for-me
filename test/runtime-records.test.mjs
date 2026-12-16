@@ -9,7 +9,7 @@ import { createLifecycle } from '../lib/core/lifecycle.js';
 import { createFsTools } from '../lib/core/fs-tools.js';
 import { createPathBoundary } from '../lib/core/path-boundary.js';
 import { investigationEntryOf } from '../lib/core/reviewer.js';
-import { clipText, createTraceStore, fileWritersSnapshot, reviewIdOf, runWithFileWriteQueue } from '../lib/runtime/trace-store.js';
+import { RECORD_BUFFER_LIMITS, clipText, createTraceStore, fileWritersSnapshot, resetRecordBuffer, reviewIdOf, runWithFileWriteQueue } from '../lib/runtime/trace-store.js';
 import { createRuntime, argsSummaryOf } from '../lib/runtime/runtime.js';
 import { fakeClock, harness } from './helpers/runtime-harness.mjs';
 import { memFs } from './helpers/core-fs.mjs';
@@ -559,7 +559,8 @@ test('ISS-666 maxRecords=0 的 list 不读记录文件；未持久化行仍在�
   };
   const store = createTraceStore({ dir: 'mem', fs, maxRecords: 0 });
   await store.init();
-  base.setAppendError(Object.assign(new Error('disk full'), { code: 'ENOSPC' }));
+  // 打开失败（EACCES）确认一个字节都没写入，下一次写入前按原序重试（design §8.5 第 4 条）。
+  base.setAppendError(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
   assert.equal(await store.record(entry({ approvalId: 'a1', rationale: '未落盘' })), false);
   const readsAfterRecord = reads;
   const listed = await store.list('s1');
@@ -817,7 +818,8 @@ test('残留更新行写失败：存储不重写同一事件，后续普通追�
   let fail = false;
   const append = fs.appendFile.bind(fs);
   fs.appendFile = async (path, data) => {
-    if (fail) throw new Error('disk full');
+    // 打开失败确认未追加，可重试；结果不确定的失败按 §8.5 不重试，另见专门的用例。
+    if (fail) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
     return append(path, data);
   };
   const store = createTraceStore({ dir: 'mem', fs });
@@ -1755,6 +1757,7 @@ test('ISS-593：未持久化行不因窗口回收丢失，也不伪称已保存'
   const clock = steppingClock();
   const fs = memStoreFs(clock.now);
   const store = createTraceStore({ dir: 'mem', fs, now: clock.now, maxRecords: 5 });
+  const rowsBefore = store.bufferState().rows;
   await store.record(entry({ approvalId: 'a0', callId: 'c0' }));
   // 只让 a1 写失败：a2 起每次写入前都会定向重试 a1，但仍失败，故它继续留在缓冲（design §8.5）。
   fs.setAppendErrorFor((path, data) => data.includes('"approvalId":"a1"'));
@@ -1766,14 +1769,21 @@ test('ISS-593：未持久化行不因窗口回收丢失，也不伪称已保存'
   const listed = await store.list('s1');
   assert.equal(listed.hasUnpersisted, true);
   assert.equal((await store.detail('s1', 'a1')).record.persisted, false, '窗口外未持久化行仍如实标未持久化');
-  assert.deepEqual(await store.flush(), { ok: false, unpersisted: 1, sessions: 1 });
+  const flushed = await store.flush();
+  assert.equal(flushed.ok, false);
+  assert.equal(flushed.unpersisted, 1);
+  assert.equal(flushed.sessions, 1);
+  // 停止报告另带普通记录暂存读数（design §8.5 第 5 条）：这 1 行计入进程合计（另含其他用例仍在缓冲的行），字节与它实际持有的一致。
+  assert.equal(flushed.records.rows - rowsBefore, 1);
+  assert.ok(flushed.records.bytes > 0);
 });
 
 test('ISS-569／design §8.5：写失败行在后续写入前重试——成功改标已持久化，仍失败继续保留缓冲', async () => {
   const clock = steppingClock();
   const fs = memStoreFs(clock.now);
   const store = createTraceStore({ dir: 'mem', fs, now: clock.now });
-  fs.setAppendError(Object.assign(new Error('disk full'), { code: 'ENOSPC' }));
+  // 打开失败确认未追加，可在后续写入前重试；结果不确定的失败（ENOSPC 等）按 §8.5 不重试，另见专门用例。
+  fs.setAppendError(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
   assert.equal(await store.record(entry({ approvalId: 'a1', callId: 'c1' })), false);
   assert.equal(await store.record(entry({ approvalId: 'a2', callId: 'c2' })), false);
   assert.equal(store.hasUnpersisted('s1'), true);
@@ -1868,6 +1878,7 @@ test('ISS-599／design §8.5：更新行写成功后立即释放，无后续写�
   const clock = steppingClock();
   const fs = memStoreFs(clock.now);
   const store = createTraceStore({ dir: 'mem', fs, now: clock.now });
+  const rowsBefore = store.bufferState().rows;
   fs.setAppendErrorFor((path, data) => data.includes('"approvalId":"a1"') && data.includes('"status":"unconfirmed"'));
   assert.equal(await store.record(entry({ kind: 'settle', approvalId: 'a1', callId: 'c1', streamExit: { status: 'unconfirmed', waitedMs: 1500 } })), false);
   // 更新行写入前的重试仍失败，随后更新行成功；不再有后续写入触发清理。
@@ -1876,7 +1887,12 @@ test('ISS-599／design §8.5：更新行写成功后立即释放，无后续写�
   const listed = await store.list('s1');
   assert.equal(listed.hasUnpersisted, false);
   assert.equal((await store.detail('s1', 'a1')).record.persisted, true);
-  assert.deepEqual(await store.flush(), { ok: true, unpersisted: 0, sessions: 0 });
+  const flushed = await store.flush();
+  assert.equal(flushed.ok, true);
+  assert.equal(flushed.unpersisted, 0);
+  assert.equal(flushed.sessions, 0);
+  // 被取代的旧失败行随更新行落盘一并释放：本实例的预留回到 0（进程合计另含其他用例仍在缓冲的行）。
+  assert.equal(flushed.records.rows - rowsBefore, 0);
   assert.equal(store.release('s1'), true, '无未持久化行时立即释放');
   assert.equal(store.stats().sessions, 0);
   const reread = createTraceStore({ dir: 'mem', fs, now: clock.now });
@@ -2315,4 +2331,260 @@ test('ISS-513：英文记录的 settle 行理由是纯英文——端口自产�
   const decide = budget.auditLines.find((line) => line.includes('phase=decide'));
   assert.match(decide, /reason="Automatic review timed out \(Model review timed out: the total review time ran out\); rejected\."/u, '审计 decide 行同语');
   assert.doesNotMatch(decide, CJK, '英文审计行不含中文原因串');
+});
+
+// ── design §8.5 第 1–5 条：普通记录写入、故障暂存与恢复（§13.3「普通记录长期写失败或首笔未决」）────
+//
+// 以下用例把暂存上界按比例缩小（bufferLimits），用同一套机制核对到限行为；进程级登记表在每条用例前重置，
+// 避免其他用例仍在缓冲的行计入本用例的合计。上界以宿主进程为单位，跨实例合计的核对也在同一进程内完成。
+
+const settleRow = (overrides = {}) => entry({ kind: 'settle', finalOutcome: 'allowed-once', decisionSource: 'model', endedAt: 2000, ...overrides });
+
+test('§8.5 暂存上界按进程合计：同目录新旧实例的行共用同一份额度，旧实例未写出的行占着总量', async (t) => {
+  resetRecordBuffer();
+  const fs = memStoreFs();
+  // 可释放的卡住：追加挂在闸门上直到测试放行，之后按原序真正写入。
+  let gate = Promise.resolve();
+  let open = true;
+  const append = fs.appendFile.bind(fs);
+  fs.appendFile = async (path, data) => {
+    if (!open) await gate;
+    return append(path, data);
+  };
+  let release = () => {};
+  const block = () => { open = false; gate = new Promise((resolve) => { release = resolve; }); };
+  t.after(() => release());
+  const limits = { rows: 6, bytes: 64 * 1024, reservedRows: 2, reservedBytes: 16 * 1024 };
+  block();
+  const oldStore = createTraceStore({ dir: 'mem-shared', fs, bufferLimits: limits });
+  await oldStore.init();
+  // 旧实例：追加挂起，之后每行都进暂存排队。
+  const oldFirst = oldStore.record(entry({ approvalId: 'old-a1', callId: 'old-a1' }));
+  const oldSecond = oldStore.record(entry({ approvalId: 'old-a2', callId: 'old-a2' }));
+  await ticks();
+  // 新实例在同一进程、同一目录接续：它的行与旧实例的行合计不得越过总量。
+  const newStore = createTraceStore({ dir: 'mem-shared', fs, bufferLimits: limits });
+  const newFirst = newStore.record(entry({ sessionId: 's2', approvalId: 'new-a1', callId: 'new-a1' }));
+  const newSecond = newStore.record(settleRow({ sessionId: 's2', approvalId: 'new-a2', callId: 'new-a2' }));
+  await ticks();
+  const state = newStore.bufferState();
+  assert.equal(state.maxRows, 6);
+  assert.equal(state.maxBytes, 64 * 1024);
+  assert.equal(state.rows, 4, '两实例的暂存行在同一进程合计里计 4 行');
+  assert.ok(state.rows <= state.maxRows, '合计不越过行数上界');
+  // 放行后各文件按原序落盘，暂存释放。
+  open = true;
+  release();
+  assert.equal(await oldFirst, true);
+  assert.equal(await oldSecond, true);
+  assert.equal(await newFirst, true);
+  assert.equal(await newSecond, true);
+  assert.deepEqual(fs.files.get('mem-shared/s1.jsonl').content.trim().split('\n').map((line) => JSON.parse(line).approvalId), ['old-a1', 'old-a2']);
+  assert.deepEqual(fs.files.get('mem-shared/s2.jsonl').content.trim().split('\n').map((line) => JSON.parse(line).approvalId), ['new-a1', 'new-a2']);
+  assert.equal(newStore.bufferState().rows, 0, '写出成功即释放暂存');
+});
+
+test('§8.5 永久写卡住：非结算行到限先淘汰最早的未写阶段行，结算基础行用保留容量，阶段行淘汰完才动基础行', async (t) => {
+  resetRecordBuffer();
+  const events = [];
+  const fs = memStoreFs();
+  // 追加挂在闸门上直到用例结束：按文件写队列是进程级共享的，不释放会让同路径的后续用例永远排队。
+  let release = () => {};
+  const gate = new Promise((resolve) => { release = resolve; });
+  t.after(() => release());
+  fs.appendFile = async () => gate;
+  // 行数上界 6，其中 2 行只留给结算行：非结算行最多 4 行，结算行可用全部 6 行。
+  const limits = { rows: 6, bytes: 64 * 1024, reservedRows: 2, reservedBytes: 16 * 1024 };
+  const store = createTraceStore({ dir: 'mem-stuck', fs, bufferLimits: limits, onDegrade: (event) => events.push(event) });
+  await store.init();
+  // 4 条 review 行恰好填满非结算容量：第 1 条是队首（卡住，不可抢占），之后 3 条进暂存。
+  for (let index = 1; index <= 4; index += 1) void store.record(entry({ approvalId: `a${index}`, callId: `c${index}` }));
+  await ticks();
+  let state = store.bufferState();
+  assert.equal(state.rows, 4, '非结算行填满 4 行');
+  assert.equal(state.dropped.stage, 0);
+  // 第 5 条 review 行：非结算容量已满，先淘汰最早的未写阶段行（a2），队首 a1 不可抢占。
+  void store.record(entry({ approvalId: 'a5', callId: 'c5' }));
+  await ticks();
+  state = store.bufferState();
+  assert.equal(state.rows, 4, '淘汰一行后才放行，合计仍为 4');
+  assert.equal(state.dropped.stage, 1, '最早的未写阶段行被淘汰');
+  assert.ok(events.some((event) => event.degraded === 'record-dropped' && event.reason === 'stage-row-evicted' && event.reviewId === reviewIdOf('s1', 'c2', 'review', 'a2')));
+  assert.equal((await store.detail('s1', 'a2')).status, 'not-found', '被淘汰的行不再出现在详情里');
+  // 结算行不含正文：用保留容量进入，不淘汰其他行。
+  void store.record(settleRow({ approvalId: 'a6', callId: 'c6' }));
+  void store.record(settleRow({ approvalId: 'a7', callId: 'c7' }));
+  await ticks();
+  state = store.bufferState();
+  assert.equal(state.rows, 6, '两条结算行进入保留容量：合计 6 = 非结算 4 + 保留 2');
+  assert.equal(state.dropped.stage, 1, '结算行没有淘汰别的行');
+  // 第 3 条结算行：总量已满，先淘汰最早的未写阶段行（a3）再放行。
+  void store.record(settleRow({ approvalId: 'a8', callId: 'c8' }));
+  await ticks();
+  state = store.bufferState();
+  assert.equal(state.rows, 6);
+  assert.equal(state.dropped.stage, 2, '总量满时仍先淘汰阶段行');
+  // 再淘汰 a4 后只剩 a5 一条未写阶段行；继续来结算行时仍先淘汰它，阶段行淘汰完才淘汰最早的未写基础行。
+  void store.record(settleRow({ approvalId: 'a9', callId: 'c9' }));
+  await ticks();
+  state = store.bufferState();
+  assert.equal(state.dropped.stage, 3, 'a4 作为最早的未写阶段行被淘汰');
+  void store.record(settleRow({ approvalId: 'a10', callId: 'c10' }));
+  await ticks();
+  state = store.bufferState();
+  assert.equal(state.dropped.stage, 4, 'a5 作为最后的未写阶段行先于基础行被淘汰');
+  assert.equal(state.dropped.base, 0, '阶段行还有可淘汰的时不淘汰基础行');
+  assert.equal(state.rows, 6);
+  void store.record(settleRow({ approvalId: 'a11', callId: 'c11' }));
+  await ticks();
+  state = store.bufferState();
+  assert.equal(state.dropped.base, 1, '阶段行淘汰完后淘汰最早的未写基础行（a6）');
+  assert.equal(state.dropped.stage, 4, '淘汰基础行时不再动阶段计数');
+  assert.equal(state.rows, 6);
+  const lostBase = state.lost.find((item) => item.reviewId === reviewIdOf('s1', 'c6', 'settle', 'a6'));
+  assert.ok(lostBase !== undefined, '淘汰的基础行进入受影响项');
+  assert.deepEqual(lostBase.missing, ['row']);
+  assert.ok(!('rationale' in lostBase) && !('prompt' in lostBase), '受影响项不含正文');
+  // 队首行始终保留、不被抢占；暂存中的行仍可读，不显示为空。
+  assert.equal((await store.detail('s1', 'a1')).record.persisted, false, '队首行始终保留');
+  const listed = await store.list('s1');
+  assert.equal(listed.hasUnpersisted, true);
+  assert.equal(listed.records.length, 6);
+});
+
+test('§8.5 全部已在写或单条基础行仍过大：没有可淘汰的行时本行不能暂存，按基础行计数、不占容量', async (t) => {
+  resetRecordBuffer();
+  const fs = memStoreFs();
+  let release = () => {};
+  const gate = new Promise((resolve) => { release = resolve; });
+  t.after(() => release());
+  fs.appendFile = async () => gate;
+  // 字节上界小于一条结算行：结算行没有可去掉的正文，缩减后仍过大。
+  const limits = { rows: 100, bytes: 160, reservedRows: 50, reservedBytes: 80 };
+  const store = createTraceStore({ dir: 'mem-toobig', fs, bufferLimits: limits });
+  await store.init();
+  void store.record(settleRow({ approvalId: 'b1', callId: 'b1' }));
+  await ticks();
+  let state = store.bufferState();
+  assert.ok(state.rows <= 1, `第一条若能放下也只占 1 行（实得 ${state.rows}）`);
+  assert.equal(await store.record(settleRow({ approvalId: 'b2', callId: 'b2' })), false, '单条基础行仍过大时本行不能暂存');
+  state = store.bufferState();
+  assert.equal(state.dropped.base >= 1, true, '未能暂存的最终行按基础行计数');
+  const lost = state.lost.find((item) => item.approvalId === 'b2');
+  assert.ok(lost !== undefined, '最近受影响项按会话与审批定位');
+  assert.equal(lost.kind, 'settle');
+  assert.ok(!('rationale' in lost) && !('prompt' in lost), '受影响项不含正文');
+});
+
+test('§8.5 容量不足先保结果：full 行先去全文附加与阶段详情、留下缺失类别，summary 行不动理由，capture 不被改写', async (t) => {
+  resetRecordBuffer();
+  const fs = memStoreFs();
+  let release = () => {};
+  const gate = new Promise((resolve) => { release = resolve; });
+  t.after(() => release());
+  fs.appendFile = async () => gate;
+  // 字节上界设得很小，让一条 full 行必须缩减才能进入；行数上界放大，只核对字节这一维。
+  const limits = { rows: 100, bytes: 4096, reservedRows: 50, reservedBytes: 1024 };
+  const store = createTraceStore({ dir: 'mem-shrink', fs, capture: 'full', bufferLimits: limits });
+  await store.init();
+  const big = 'x'.repeat(6000);
+  // 容量准入在入队前同步完成；追加永不结算（核对暂存行为），不 await 写入结果。
+  void store.record(entry({ kind: 'review', approvalId: 'f1', callId: 'f1', prompt: big, input: big, output: big, stages: [{ stage: 'reviewing', at: 1 }], investigation: { calls: 1 } }));
+  await ticks();
+  let state = store.bufferState();
+  assert.equal(state.dropped.detail, 1, '缩减掉的全文附加按详情计数');
+  const detail = await store.detail('s1', 'f1');
+  assert.equal(detail.record.persisted, false);
+  assert.equal(detail.record.capture, 'full', '采集档不被改写，不把故障写成用户未开启全文');
+  assert.deepEqual(detail.record.contentDropped, ['prompt', 'input', 'output', 'stages', 'investigation'], '去掉的字段名留下缺失类别');
+  assert.equal(detail.record.prompt, undefined);
+  assert.ok(state.bytes <= state.maxBytes, '缩减后字节在上界内');
+  // summary 行的理由在放得下时保留：缩减只动全文附加与阶段详情，理由不在去掉的字段里；
+  // 正文字段（含理由）按出口纪律在写出前才填回内存行，这里只核对缩减决策没有动它。
+  void store.record(entry({ kind: 'settle', approvalId: 's1', callId: 's1', rationale: '委托范围内', finalOutcome: 'allowed-once', decisionSource: 'model' }));
+  await ticks();
+  const summary = await store.detail('s1', 's1');
+  assert.equal(summary.record.persisted, false);
+  assert.equal(summary.record.contentDropped, undefined, '放得下时不缩减 summary 行');
+  assert.equal(summary.record.finalOutcome, 'allowed-once', '基本结果在内存行里即可读');
+});
+
+test('§8.5 健康大行完整写出：超过一段的 full 行按段追加、落盘一行可解析且内容完整，不因分段丢字节', async (t) => {
+  resetRecordBuffer();
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir, capture: 'full' });
+  await store.init();
+  // 含多字节字符的正文：分段在 UTF-8 边界切断，不产生半个字符。
+  const text = `${'中文内容é'.repeat(20000)}${'y'.repeat(RECORD_BUFFER_LIMITS.bigRowSegmentBytes * 2)}`;
+  assert.ok(Buffer.byteLength(text, 'utf8') > RECORD_BUFFER_LIMITS.bigRowSegmentBytes * 3, '正文超过三段');
+  assert.equal(await store.record(entry({ kind: 'review', approvalId: 'big', callId: 'big', prompt: text, input: text })), true, '健康磁盘上的大行完整写出');
+  const content = readFileSync(join(dir, 's1.jsonl'), 'utf8');
+  assert.equal(content.endsWith('\n'), true);
+  const lines = content.trim().split('\n');
+  assert.equal(lines.length, 1, '分段写出仍是一行');
+  const row = JSON.parse(lines[0]);
+  assert.equal(row.prompt, text, '全文完整，不丢字节、不多出分隔');
+  assert.equal(row.input, text);
+  assert.equal(row.contentDropped, undefined, '健康路径不缩减');
+  const state = store.bufferState();
+  assert.equal(state.rows - store.bufferState().rows, 0);
+  assert.equal(state.dropped.detail, 0);
+});
+
+test('§8.5 结果不确定不重试：ENOSPC 等写入报错保留可读副本、计入不确定数，后续写入不再补写同一行', async () => {
+  resetRecordBuffer();
+  const fs = memStoreFs();
+  let uncertain = true;
+  const append = fs.appendFile.bind(fs);
+  fs.appendFile = async (path, data) => {
+    // 空间不足：可能已接受部分字节，按结果不确定处理。
+    if (uncertain) throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+    return append(path, data);
+  };
+  const store = createTraceStore({ dir: 'mem-uncertain', fs });
+  await store.init();
+  assert.equal(await store.record(entry({ kind: 'settle', approvalId: 'u1', callId: 'u1', finalOutcome: 'allowed-once', decisionSource: 'model' })), false);
+  let detail = await store.detail('s1', 'u1');
+  assert.equal(detail.record.persisted, false);
+  assert.equal(detail.record.finalOutcome, 'allowed-once', '结果不确定时基本结果仍可读');
+  let state = store.bufferState();
+  assert.equal(state.uncertain, 1, '结果不确定数计入暂存读数');
+  // 故障解除后的后续写入不补写这一行（避免第二条完整行），它继续标未持久化。
+  uncertain = false;
+  assert.equal(await store.record(entry({ kind: 'settle', approvalId: 'u2', callId: 'u2', finalOutcome: 'allowed-once', decisionSource: 'model' })), true);
+  assert.equal(fs.files.get('mem-uncertain/s1.jsonl').content.includes('"approvalId":"u1"'), false, '不确定的行不重试');
+  assert.equal(fs.files.get('mem-uncertain/s1.jsonl').content.includes('"approvalId":"u2"'), true);
+  detail = await store.detail('s1', 'u1');
+  assert.equal(detail.record.persisted, false, '未回读核实前不解除未确认标记');
+  state = store.bufferState();
+  assert.equal(state.uncertain, 1);
+  assert.equal(state.rows, 1, '不确定的行仍占暂存容量');
+});
+
+test('§8.5 恢复：确认未追加的行在后续写入前按原序补写，重载后从磁盘读到完整记录且无重复', async () => {
+  resetRecordBuffer();
+  const fs = memStoreFs();
+  let deny = true;
+  const append = fs.appendFile.bind(fs);
+  fs.appendFile = async (path, data) => {
+    if (deny) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    return append(path, data);
+  };
+  const store = createTraceStore({ dir: 'mem-recover', fs });
+  await store.init();
+  assert.equal(await store.record(entry({ approvalId: 'r1', callId: 'r1' })), false);
+  assert.equal(await store.record(settleRow({ approvalId: 'r1', callId: 'r1' })), false);
+  deny = false;
+  assert.equal(await store.record(entry({ approvalId: 'r2', callId: 'r2' })), true);
+  const lines = fs.files.get('mem-recover/s1.jsonl').content.trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(lines.map((line) => `${line.approvalId}:${line.kind}`), ['r1:review', 'r1:settle', 'r2:review'], '确认未追加的行按原序补写在新行之前');
+  assert.equal(store.hasUnpersisted('s1'), false);
+  assert.equal(store.bufferState().rows, 0, '补写成功即释放暂存');
+  // 重载（新实例从磁盘回读）：三行各一条、无重复。
+  const reloaded = createTraceStore({ dir: 'mem-recover', fs });
+  const listed = await reloaded.list('s1');
+  assert.equal(listed.status, 'ok');
+  assert.equal(listed.readState, 'complete');
+  assert.deepEqual(listed.records.map((row) => row.approvalId), ['r1', 'r2']);
+  assert.equal((await reloaded.detail('s1', 'r1')).record.finalOutcome, 'allowed-once');
 });

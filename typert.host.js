@@ -203,6 +203,31 @@ export const getStateResultSchema = z.object({
       headOperation: z.enum(['append', 'rotate', 'delete']),
       queued: z.number(),
     })),
+    /**
+     * 普通记录的有界暂存读数（design §8.5 第 5 条）：行数与字节按宿主进程合计（含新旧运行时），
+     * `dropped` 是随进程保留的累计丢失计数（详情／阶段行／基础行），`uncertain` 是写入结果不确定的当前行数，
+     * `lost` 只列最近受影响项（会话、审批、行种类与缺失类别，不含正文），超出以 `lostOverflowed` 累计。
+     */
+    records: z.object({
+      rows: z.number(),
+      bytes: z.number(),
+      maxRows: z.number(),
+      maxBytes: z.number(),
+      reservedRows: z.number(),
+      reservedBytes: z.number(),
+      uncertain: z.number(),
+      pendingWriters: z.number(),
+      dropped: z.object({ detail: z.number(), stage: z.number(), base: z.number() }),
+      lost: z.array(z.object({
+        sessionId: z.string(),
+        reviewId: z.string(),
+        approvalId: z.string(),
+        kind: z.string(),
+        missing: z.array(z.string()),
+        bytes: z.number(),
+      })),
+      lostOverflowed: z.number(),
+    }).optional(),
   }).optional(),
   /**
    * 安装视图（design §10.3、§4.7）：文件服务单列三态；不可用时带 `FS_UNAVAILABLE`，不据此把安装判为失败。
@@ -780,7 +805,9 @@ export const TYPERT = {
           { name: 'DeliveryEvent', declaration: 'export interface DeliveryEvent { eventId: string; residualId: string; eventKind: string; recordDone: boolean; auditDone: boolean; writingOutlets: ("record" | "audit")[] }' },
           { name: 'DeliveryFailure', declaration: 'export interface DeliveryFailure { eventId: string; residualId: string; outlet: "record" | "audit" | "audit-file"; state: "failed" | "uncertain"; attempts: number; lastError: string; path?: string; operation?: "append" | "rotate" | "delete" }' },
           { name: 'FileWriter', declaration: 'export interface FileWriter { path: string; headOperation: "append" | "rotate" | "delete"; queued: number }' },
-          { name: 'DeliveryView', declaration: 'export interface DeliveryView { events: DeliveryEvent[]; failures: DeliveryFailure[]; failureOverflowed: number; fileWriters: FileWriter[] }' },
+          { name: 'RecordLostItem', declaration: 'export interface RecordLostItem { sessionId: string; reviewId: string; approvalId: string; kind: string; missing: string[]; bytes: number }' },
+          { name: 'RecordBufferView', declaration: 'export interface RecordBufferView { rows: number; bytes: number; maxRows: number; maxBytes: number; reservedRows: number; reservedBytes: number; uncertain: number; pendingWriters: number; dropped: { detail: number; stage: number; base: number }; lost: RecordLostItem[]; lostOverflowed: number }' },
+          { name: 'DeliveryView', declaration: 'export interface DeliveryView { events: DeliveryEvent[]; failures: DeliveryFailure[]; failureOverflowed: number; fileWriters: FileWriter[]; records?: RecordBufferView }' },
           { name: 'PendingReview', declaration: 'export interface PendingReview { reservationId: string; callKey: string | null; reviewId: string; attempt?: number; approvalId: string; sessionId?: string | null; recordKey?: string | null; route: { provider: string; model: string }; status: "reserved"; admittedCap?: number; residualId: string | null }' },
           { name: 'ResidualEntry', declaration: 'export interface ResidualEntry { kind: string; residualId?: string; approvalId?: string; sessionId?: string; route?: { provider: string; model: string }; status?: string; exitPath?: "window-elapsed" | "unavailable"; waitResult?: "pending" | "unconfirmed" | "unavailable" | "returned" | "completed" | "rejected"; waitedMs?: number; error?: string; lateChunksDropped?: number; holdsSlot?: boolean; slotReleased?: boolean; stopUnconfirmed?: boolean }' },
           { name: 'StopReport', declaration: 'export interface StopReport { drained?: boolean; pendingExtras?: number; auditQueued?: number; auditWriting?: number; auditFlushed?: boolean; unpersisted?: number; sessions?: number; residuals: ResidualEntry[]; unconfirmedStreams: number; reservedSlots: ReservedSlot[]; pendingReviews: PendingReview[]; residualEvents: DeliveryEvent[]; deliveryFailures: DeliveryFailure[]; failureOverflowed: number; fileWriters: FileWriter[] }' },

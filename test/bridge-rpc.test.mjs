@@ -905,5 +905,15 @@ test('v8 独立宿主进程：新进程没有本进程的登记表与文件写�
   assert.equal(parsed.concurrency.capMaxSource, undefined, '没有可推导的路由时不注明来源');
   assert.equal(parsed.concurrency.running, 0);
   assert.equal(parsed.concurrency.queued, 0);
-  assert.deepEqual(parsed.delivery, { events: [], failures: [], failureOverflowed: 0, fileWriters: [] });
+  assert.deepEqual(parsed.delivery, {
+    events: [],
+    failures: [],
+    failureOverflowed: 0,
+    fileWriters: [],
+    // 普通记录暂存读数同样从零开始（design §8.5 第 5 条）：新进程没有旧进程的暂存行、丢失计数与不确定行。
+    records: {
+      rows: 0, bytes: 0, maxRows: 1024, maxBytes: 32 * 1024 * 1024, reservedRows: 256, reservedBytes: 2 * 1024 * 1024,
+      uncertain: 0, pendingWriters: 0, dropped: { detail: 0, stage: 0, base: 0 }, lost: [], lostOverflowed: 0,
+    },
+  });
 });
