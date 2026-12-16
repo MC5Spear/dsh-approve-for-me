@@ -1756,3 +1756,81 @@ test('ISS-620 审查器：确需删多轮时仍降到预算内，材料消息不
   assert.match(budgetText(sent.messages[0]), /<action/u, '动作材料仍在');
   assertRequestsWithinBudget(llm, route);
 });
+
+// ── design §7.4：调用键 `{source}:{reviewId}:{callSeq}`、发起点前核对停止信号（design 13.3） ──
+
+test('审查器：每次实际发起 llm.stream 上报新调用键 {source}:{reviewId}:{callSeq}，重试与工具轮各加一号；来源取进程级登记表且实例间不重置', async () => {
+  const source = globalThis[Symbol.for('approve-for-me.stream-residual-registry')]?.token;
+  // 运行时尚未建立登记表时审查器写入门户占位（afsrc-）；同一进程里运行时已建表时沿用它的 token（afr-）。
+  assert.match(String(source), /^af(src|r)-[a-z0-9]+$/u, '来源是进程级随机 token');
+  const llm = fakeLlm({
+    streams: [
+      // 空回复触发一次 6.4 重试：第二次调用是另一次实际调用。
+      [{ type: 'block-start', index: 0, blockType: 'text' }, { type: 'finish', reason: { kind: 'stop' } }],
+      toolCallRound('t1', 'C:/workspace/a.txt'),
+      textStop('{"outcome":"allow","risk_level":"low"}'),
+    ],
+  });
+  const started = [];
+  const ended = [];
+  const { reviewer, cfg } = makeReviewer({ llm });
+  const verdict = await reviewer.review(binding({ approvalId: 'a1' }), {
+    cfg,
+    signal: new AbortController().signal,
+    onModelCall: (info) => started.push(info),
+    onModelCallEnd: (info) => ended.push(info),
+  });
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  assert.equal(llm.calls.length, 3);
+  assert.deepEqual(started.map((info) => info.callSeq), [1, 2, 3], 'callSeq 每次实际发起加一，覆盖重试与工具轮');
+  assert.deepEqual(started.map((info) => info.callKey), [1, 2, 3].map((seq) => `${source}:a1:${seq}`), '调用键 = 来源:reviewId:callSeq');
+  assert.ok(started.every((info) => info.provider === 'p' && info.model === 'reviewer'));
+  // 三次调用都自然结束：各上报一次 onModelCallEnd，callKey 与发起时一致。
+  assert.deepEqual(ended.map((info) => [info.callKey, info.status]), started.map((info) => [info.callKey, 'completed']));
+  // 另一个审查器实例沿用同一来源（停用重载、实例更换不重置调用键来源）。
+  const second = makeReviewer({ llm: fakeLlm({ streams: [textStop('{"outcome":"allow"}')] }) });
+  const secondStarted = [];
+  await second.reviewer.review(binding({ approvalId: 'a2' }), { cfg: second.cfg, signal: new AbortController().signal, onModelCall: (info) => secondStarted.push(info) });
+  assert.equal(secondStarted[0].callKey, `${source}:a2:1`);
+});
+
+test('审查器：适配器 callId 只作诊断字段，不改变调用键', async () => {
+  const llm = fakeLlm({
+    streams: [(options) => {
+      const iterable = chunked(textStop('{"outcome":"allow"}'));
+      iterable.callId = 'adapter-call-xyz';
+      return iterable;
+    }],
+  });
+  const started = [];
+  const { reviewer, cfg } = makeReviewer({ llm });
+  const verdict = await reviewer.review(binding({ approvalId: 'a1' }), { cfg, signal: new AbortController().signal, onModelCall: (info) => started.push(info) });
+  assert.equal(verdict.kind, 'model-allow');
+  assert.match(started[0].callKey, /:a1:1$/u);
+  assert.notEqual(started[0].callKey, 'adapter-call-xyz');
+  assert.equal(verdict.attempts[0].adapterCallId, 'adapter-call-xyz', '适配器 callId 进入尝试元数据供诊断');
+});
+
+test('审查器：工具轮结束后信号已中止——发起点前核对停止状态，不再发起下一次模型调用', async () => {
+  const controller = new AbortController();
+  const llm = fakeLlm({
+    streams: [
+      // 第一轮正常结束（tool-calls），但结束前外部已经中止：下一轮到达发起点时不再调用 llm.stream。
+      async function* () {
+        yield { type: 'tool-call-delta', index: 0, id: 't1', name: 'read_file', argumentsDelta: JSON.stringify({ path: 'C:/workspace/a.txt' }) };
+        yield { type: 'usage', usage: { inputTokens: 5, outputTokens: 1 } };
+        yield { type: 'finish', reason: { kind: 'tool-calls' } };
+        controller.abort(new Error('plugin disposed'));
+      },
+      textStop('{"outcome":"allow"}'),
+    ],
+  });
+  const started = [];
+  const { reviewer, cfg } = makeReviewer({ llm });
+  const verdict = await reviewer.review(binding({ approvalId: 'a1' }), { cfg, signal: controller.signal, onModelCall: (info) => started.push(info) });
+  assert.equal(llm.calls.length, 1, '停用后停在两轮之间：没有第二次实际调用');
+  assert.equal(started.length, 1);
+  assert.equal(verdict.kind, 'failure');
+  assert.equal(verdict.cancelled, true);
+  assert.ok(verdict.streamExit === undefined || verdict.streamExit.status !== 'unconfirmed', '第一轮已确认结束，没有在等的调用，不构成残留');
+});
