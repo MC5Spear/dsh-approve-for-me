@@ -695,6 +695,8 @@ test('reconcileModelIssues 直调：没有回退前目标（规则重复等）�
 });
 
 test('v8 getState concurrency/delivery：预留位、运行/排队、交付事件与失败摘要按登记表读数，配置刷新/运行时重建不清零', async () => {
+  // 登记表替身：P1 的进程级登记表尚未合入，这里按 design §7.4 的快照形态给出最小读数（保留位逐笔条目、熔断路由、阈值）；
+  // 合入后改用真实登记表构造同样的读数。
   const REG_KEY = Symbol.for('approve-for-me.stream-residual-registry');
   const previous = globalThis[REG_KEY];
   const p = 2;
@@ -707,16 +709,19 @@ test('v8 getState concurrency/delivery：预留位、运行/排队、交付事�
         unconfirmedStreamsOverflowed: 1,
         routeSuspended: [{ provider: 'p', model: 'm', unconfirmedOutstanding: 2 }],
         reservedSlots: [
-          { provider: 'p', model: 'm', reservationId: 'rs1', callKey: 'k1', reviewId: 'r1', approvalId: 'a1' },
-          { provider: 'p', model: 'm', reservationId: 'rs2', callKey: 'k2', reviewId: 'r2', approvalId: 'a2' },
-          { provider: 'q', model: 'n', count: 1 },
+          { provider: 'p', model: 'm', reservationId: 'rs1', callKey: 'k1', reviewId: 'r1', approvalId: 'a1', admittedCap: 2 },
+          { provider: 'p', model: 'm', reservationId: 'rs2', callKey: 'k2', reviewId: 'r2', approvalId: 'a2', admittedCap: 4 },
+          { provider: 'q', model: 'n', count: 1, admittedCap: 2 },
         ],
         streamSuspendThreshold: p,
       }),
     };
     const runtime = {
-      stats: () => ({ scheduler: { running: 1, queued: 2 } }),
-      pendingReviews: [{ reservationId: 'rs1', callKey: 'k1', reviewId: 'r1', approvalId: 'a1', route: { provider: 'p', model: 'm' }, status: 'reserved', residualId: null }],
+      stats: () => ({
+        scheduler: { running: 1, queued: 2 },
+        residuals: [{ kind: 'stream', route: { provider: 'z', model: 'w' }, admittedCap: 1 }],
+      }),
+      pendingReviews: [{ reservationId: 'rs1', callKey: 'k1', reviewId: 'r1', approvalId: 'a1', route: { provider: 'p', model: 'm' }, status: 'reserved', residualId: null, admittedCap: 2 }],
       deliverySnapshot: () => ({
         events: [
           { eventId: 'e1', residualId: 'r1', eventKind: 'exited-late', recordState: 'done', auditState: 'writing' },
@@ -726,9 +731,10 @@ test('v8 getState concurrency/delivery：预留位、运行/排队、交付事�
         failures: [
           { eventId: 'e4', residualId: 'r4', outlet: 'audit', state: 'failed', attempts: 3, lastError: 'disk full' },
           { eventId: 'e5', residualId: 'r5', outlet: 'record', state: 'uncertain', attempts: 1, lastError: 'partial write' },
+          { eventId: '', residualId: '', outlet: 'audit-file', state: 'failed', attempts: 3, lastError: 'EPERM: rename', path: 'C:/tmp/audit.log', operation: 'rotate' },
         ],
         failureOverflowed: 5,
-        fileWriters: [{ path: 'C:/tmp/audit.log', operation: 'audit-append', queued: 2 }],
+        fileWriters: [{ path: 'C:/tmp/audit.log', operation: 'audit-append', queued: 2 }, { path: 'C:/tmp/audit.log.2', headOperation: 'delete', queued: 0 }],
       }),
     };
     const service = makeService({ core: { state: 'accepting', runtime }, config: gate });
@@ -745,9 +751,17 @@ test('v8 getState concurrency/delivery：预留位、运行/排队、交付事�
     assert.equal(state.concurrency.streamSuspendThreshold, 2);
     assert.deepEqual(state.concurrency.routeSuspended, [{ provider: 'p', model: 'm', unconfirmedOutstanding: 2 }]);
     assert.deepEqual(state.concurrency.reservedSlots, [
-      { provider: 'p', model: 'm', count: 2 },
-      { provider: 'q', model: 'n', count: 1 },
+      { provider: 'p', model: 'm', count: 2, admittedCap: 4 },
+      { provider: 'q', model: 'n', count: 1, admittedCap: 2 },
     ]);
+    assert.equal(state.concurrency.globalReserved, 3, '登记表没有给出总数时按各路由保留位之和');
+    // 登记表快照没有 `capMax`：按保留位与残留条目所带 admittedCap 推导（下界），并注明来源。
+    assert.deepEqual(state.concurrency.capMax, [
+      { provider: 'p', model: 'm', capMax: 4 },
+      { provider: 'q', model: 'n', capMax: 2 },
+      { provider: 'z', model: 'w', capMax: 1 },
+    ]);
+    assert.equal(state.concurrency.capMaxSource, 'derived');
     assert.deepEqual(state.delivery.events.map((event) => event.eventId), ['e1', 'e3'], '两个出口都终结的事件不留在活动列表');
     assert.deepEqual(state.delivery.events[0], {
       eventId: 'e1', residualId: 'r1', eventKind: 'exited-late', recordDone: true, auditDone: false, writingOutlets: ['audit'],
@@ -758,10 +772,33 @@ test('v8 getState concurrency/delivery：预留位、运行/排队、交付事�
     assert.deepEqual(state.delivery.failures, [
       { eventId: 'e4', residualId: 'r4', outlet: 'audit', state: 'failed', attempts: 3, lastError: 'disk full' },
       { eventId: 'e5', residualId: 'r5', outlet: 'record', state: 'uncertain', attempts: 1, lastError: 'partial write' },
-    ]);
+      { eventId: '', residualId: '', outlet: 'audit-file', state: 'failed', attempts: 3, lastError: 'EPERM: rename', path: 'C:/tmp/audit.log', operation: 'rotate' },
+    ], '运行时正常审计触发的轮转失败没有 eventId/residualId，带 path 与 operation');
     assert.equal(state.delivery.failureOverflowed, 5);
-    assert.deepEqual(state.delivery.fileWriters, [{ path: 'C:/tmp/audit.log', operation: 'audit-append', queued: 2 }]);
-    assert.deepEqual(pendingReviewsSnapshotOf(service.runtime, service.core), runtime.pendingReviews);
+    assert.deepEqual(state.delivery.fileWriters, [
+      { path: 'C:/tmp/audit.log', headOperation: 'append', queued: 2 },
+      { path: 'C:/tmp/audit.log.2', headOperation: 'delete', queued: 0 },
+    ], '队首操作类型归一为 append/rotate/delete');
+    assert.deepEqual(pendingReviewsSnapshotOf(service.runtime, service.core), runtime.pendingReviews, '待决审查条目透传 callKey（可为 null）与 admittedCap');
+
+    // 登记表给出 `capMax` 与 `globalReserved` 时直接采用登记表读数（含在途审查与残留条目）。
+    globalThis[REG_KEY].snapshot = () => ({
+      unconfirmedStreams: 2,
+      unconfirmedStreamsOverflowed: 1,
+      routeSuspended: [{ provider: 'p', model: 'm', unconfirmedOutstanding: 2 }],
+      reservedSlots: [{ provider: 'p', model: 'm', count: 2, admittedCap: 4 }, { provider: 'q', model: 'n', count: 1 }],
+      globalReserved: 3,
+      capMax: [{ provider: 'p', model: 'm', capMax: 5 }],
+      streamSuspendThreshold: p,
+    });
+    state = getStateResultSchema.parse(await service.getState('s1'));
+    assert.equal(state.concurrency.globalReserved, 3);
+    assert.deepEqual(state.concurrency.capMax, [{ provider: 'p', model: 'm', capMax: 5 }]);
+    assert.equal(state.concurrency.capMaxSource, 'registry');
+    assert.deepEqual(state.concurrency.reservedSlots, [
+      { provider: 'p', model: 'm', count: 2, admittedCap: 4 },
+      { provider: 'q', model: 'n', count: 1 },
+    ], '没有 admittedCap 的路由汇总条目不带该字段');
 
     // 配置刷新：并发上限随生效层更新，登记表读数与预留位不清零。
     cfg = normalizeConfig(Config({ concurrency: { max: 4, perSession: 2, queueMax: 5 } }));
@@ -771,6 +808,7 @@ test('v8 getState concurrency/delivery：预留位、运行/排队、交付事�
     assert.equal(state.concurrency.queueMax, 5);
     assert.equal(state.concurrency.running, 4, '配置刷新不重置当前运行数与保留位');
     assert.deepEqual(state.concurrency.reservedSlots.map((slot) => slot.count), [2, 1]);
+    assert.equal(state.concurrency.globalReserved, 3);
 
     // 运行时实例重建（同进程热重载/重启用）：新实例没有本地读数时仍读进程级登记表。
     const rebuiltService = makeService({ core: { state: 'accepting', runtime: { stats: () => ({ scheduler: { running: 0, queued: 0 } }) } }, config: gate });
@@ -779,7 +817,7 @@ test('v8 getState concurrency/delivery：预留位、运行/排队、交付事�
     assert.equal(state.concurrency.unconfirmedStreamsOverflowed, 1);
     assert.equal(state.concurrency.routeSuspended.length, 1, '熔断路由保留');
     assert.deepEqual(state.concurrency.reservedSlots, [
-      { provider: 'p', model: 'm', count: 2 },
+      { provider: 'p', model: 'm', count: 2, admittedCap: 4 },
       { provider: 'q', model: 'n', count: 1 },
     ], '新实例按登记表预留位扣除准入');
     assert.equal(state.concurrency.running, 3, '新实例当前运行数包含转存的保留位');
@@ -787,6 +825,27 @@ test('v8 getState concurrency/delivery：预留位、运行/排队、交付事�
     if (previous === undefined) delete globalThis[REG_KEY];
     else globalThis[REG_KEY] = previous;
   }
+});
+
+test('v13 getState.delivery：审计文件的轮转/删除失败摘要并入 failures，溢出计数与登记表分列相加', async () => {
+  const auditPath = `mem-v13-audit-${Date.now()}.log`;
+  const failures = [
+    { eventId: '', residualId: '', outlet: 'audit-file', path: auditPath, operation: 'rotate', state: 'failed', attempts: 3, lastError: 'EPERM: operation not permitted, rename' },
+    { eventId: '', residualId: '', outlet: 'audit-file', path: `${auditPath}.2`, operation: 'delete', state: 'failed', attempts: 3, lastError: 'EPERM: operation not permitted, unlink' },
+  ];
+  const core = {
+    state: 'accepting',
+    auditFile: { deliverySnapshot: () => ({ failures, failureOverflowed: 2 }) },
+    runtime: null,
+  };
+  const state = getStateResultSchema.parse(await makeService({ core, config: { read: () => ({ ok: true, cfg: normalizeConfig(Config()) }) } }).getState('s1'));
+  assert.deepEqual(state.delivery.failures, failures, 'audit-file 条目带 path/operation，eventId/residualId 为空串并经 strict schema 保留');
+  assert.equal(state.delivery.failureOverflowed, 2);
+  // 同一份摘要若已由运行时带回（登记表与运行时可能都带），按键去重不重复列出。
+  core.runtime = { deliverySnapshot: () => ({ events: [], failures, failureOverflowed: 2, fileWriters: [] }) };
+  const merged = getStateResultSchema.parse(await makeService({ core, config: { read: () => ({ ok: true, cfg: normalizeConfig(Config()) }) } }).getState('s1'));
+  assert.deepEqual(merged.delivery.failures, failures);
+  assert.equal(merged.delivery.failureOverflowed, 4, '运行时带回的溢出计数与审计文件自己的溢出计数相加');
 });
 
 test('v8 文件写队列：getState.delivery.fileWriters 反映本进程未空闲队列项并经 strict schema 保留', async () => {
@@ -797,7 +856,7 @@ test('v8 文件写队列：getState.delivery.fileWriters 反映本进程未空�
   const second = runWithFileWriteQueue(path, async () => undefined, 'audit-append');
   try {
     const state = getStateResultSchema.parse(await makeService({ core: { state: 'accepting', runtime: null } }).getState('s1'));
-    assert.deepEqual(state.delivery.fileWriters.find((item) => item.path === path), { path, operation: 'append', queued: 1 });
+    assert.deepEqual(state.delivery.fileWriters.find((item) => item.path === path), { path, headOperation: 'append', queued: 1 });
   } finally {
     release();
     await Promise.allSettled([first, second]);
@@ -831,6 +890,9 @@ test('v8 独立宿主进程：新进程没有本进程的登记表与文件写�
   assert.equal(parsed.concurrency.unconfirmedStreamsOverflowed, 0);
   assert.deepEqual(parsed.concurrency.routeSuspended, []);
   assert.deepEqual(parsed.concurrency.reservedSlots, []);
+  assert.equal(parsed.concurrency.globalReserved, 0);
+  assert.deepEqual(parsed.concurrency.capMax, []);
+  assert.equal(parsed.concurrency.capMaxSource, undefined, '没有可推导的路由时不注明来源');
   assert.equal(parsed.concurrency.running, 0);
   assert.equal(parsed.concurrency.queued, 0);
   assert.deepEqual(parsed.delivery, { events: [], failures: [], failureOverflowed: 0, fileWriters: [] });

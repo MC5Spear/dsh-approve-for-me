@@ -129,7 +129,10 @@ export const getStateResultSchema = z.object({
   }).nullable().optional(),
   /**
    * 未确认模型流、路由熔断、预留位与并发读数（design §7.4、§10.1）：从进程级残留登记表实时读取，
-   * `routeSuspended` 只列达到阈值的路由，`reservedSlots` 只列保留位大于 0 的路由。
+   * `routeSuspended` 只列达到阈值的路由，`reservedSlots` 只列保留位大于 0 的路由（条目的 `admittedCap` 是该路由
+   * 各保留位取得执行位时有效上限的最大值，未知时省略）；`globalReserved` 是全部保留位之和，全局准入按
+   * `max − globalReserved − 本实例在途` 扣除；`capMax` 列出相关条目非空路由的 `CapMax_R`（在途上界用），
+   * `capMaxSource` 注明它来自登记表读数（`registry`）还是按保留位/残留条目推导的下界（`derived`）。
    * 上限与当前运行/排队数来自生效配置与运行时调度读数；当前运行数包括登记表转存的路由保留位。
    */
   concurrency: z.object({
@@ -156,12 +159,21 @@ export const getStateResultSchema = z.object({
       provider: z.string(),
       model: z.string(),
       count: z.number(),
+      admittedCap: z.number().optional(),
     })).optional(),
+    globalReserved: z.number().optional(),
+    capMax: z.array(z.object({
+      provider: z.string(),
+      model: z.string(),
+      capMax: z.number(),
+    })).optional(),
+    capMaxSource: z.enum(['registry', 'derived']).optional(),
     streamSuspendThreshold: z.number(),
   }).optional(),
   /**
    * 登记表交付状态（design §7.4、§8.4、§8.5、§10.1）：活动残留事件、失败/不确定出口的有界摘要、
-   * 溢出计数与文件写队列未空闲项。
+   * 溢出计数与文件写队列未空闲项。失败条目里 `outlet: 'audit-file'` 是运行时正常审计触发的轮转/删除失败，
+   * 没有 `eventId`/`residualId`（空串），带 `path` 与 `operation`；`fileWriters[].headOperation` 是队首操作类型。
    */
   delivery: z.object({
     events: z.array(z.object({
@@ -175,15 +187,17 @@ export const getStateResultSchema = z.object({
     failures: z.array(z.object({
       eventId: z.string(),
       residualId: z.string(),
-      outlet: z.enum(['record', 'audit']),
+      outlet: z.enum(['record', 'audit', 'audit-file']),
       state: z.enum(['failed', 'uncertain']),
       attempts: z.number(),
       lastError: z.string(),
+      path: z.string().optional(),
+      operation: z.enum(['rotate', 'delete']).optional(),
     })),
     failureOverflowed: z.number(),
     fileWriters: z.array(z.object({
       path: z.string(),
-      operation: z.string(),
+      headOperation: z.enum(['append', 'rotate', 'delete']),
       queued: z.number(),
     })),
   }).optional(),
@@ -745,13 +759,13 @@ export const TYPERT = {
           { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionStoreState?: "none" | "set" | "unreadable" | "corrupt" | "damaged"; fallbackReason?: string; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; configHealth?: ConfigHealth | null; platform: string; triggerPresets?: TriggerPresets | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; driveTypes?: DriveTypesHealth; concurrency?: ConcurrencyView; delivery?: DeliveryView; install?: InstallView }' },
           { name: 'ConfigHealth', declaration: 'export interface ConfigHealth { status?: string; takeover: "active" | "blocked"; reason?: string; detail?: string }' },
           { name: 'SuspendedRoute', declaration: 'export interface SuspendedRoute { provider: string; model: string; unconfirmedOutstanding: number }' },
-          { name: 'ReservedSlot', declaration: 'export interface ReservedSlot { provider: string; model: string; count: number }' },
-          { name: 'ConcurrencyView', declaration: 'export interface ConcurrencyView { max?: number; perSession?: number; models?: { provider: string; model: string; max: number }[]; queueMax?: number; queueTimeoutMs?: number; queueCountsTowardReview?: boolean; running?: number; queued?: number; unconfirmedStreams: number; unconfirmedStreamsOverflowed: number; routeSuspended: SuspendedRoute[]; reservedSlots: ReservedSlot[]; streamSuspendThreshold: number }' },
+          { name: 'ReservedSlot', declaration: 'export interface ReservedSlot { provider: string; model: string; count: number; admittedCap?: number }' },
+          { name: 'ConcurrencyView', declaration: 'export interface ConcurrencyView { max?: number; perSession?: number; models?: { provider: string; model: string; max: number }[]; queueMax?: number; queueTimeoutMs?: number; queueCountsTowardReview?: boolean; running?: number; queued?: number; unconfirmedStreams: number; unconfirmedStreamsOverflowed: number; routeSuspended: SuspendedRoute[]; reservedSlots: ReservedSlot[]; globalReserved?: number; capMax?: { provider: string; model: string; capMax: number }[]; capMaxSource?: "registry" | "derived"; streamSuspendThreshold: number }' },
           { name: 'DeliveryEvent', declaration: 'export interface DeliveryEvent { eventId: string; residualId: string; eventKind: string; recordDone: boolean; auditDone: boolean; writingOutlets: ("record" | "audit")[] }' },
-          { name: 'DeliveryFailure', declaration: 'export interface DeliveryFailure { eventId: string; residualId: string; outlet: "record" | "audit"; state: "failed" | "uncertain"; attempts: number; lastError: string }' },
-          { name: 'FileWriter', declaration: 'export interface FileWriter { path: string; operation: string; queued: number }' },
+          { name: 'DeliveryFailure', declaration: 'export interface DeliveryFailure { eventId: string; residualId: string; outlet: "record" | "audit" | "audit-file"; state: "failed" | "uncertain"; attempts: number; lastError: string; path?: string; operation?: "rotate" | "delete" }' },
+          { name: 'FileWriter', declaration: 'export interface FileWriter { path: string; headOperation: "append" | "rotate" | "delete"; queued: number }' },
           { name: 'DeliveryView', declaration: 'export interface DeliveryView { events: DeliveryEvent[]; failures: DeliveryFailure[]; failureOverflowed: number; fileWriters: FileWriter[] }' },
-          { name: 'PendingReview', declaration: 'export interface PendingReview { reservationId: string; callKey: string; reviewId: string; attempt?: number; approvalId: string; sessionId?: string | null; recordKey?: string | null; route: { provider: string; model: string }; status: "reserved"; residualId: string | null }' },
+          { name: 'PendingReview', declaration: 'export interface PendingReview { reservationId: string; callKey: string | null; reviewId: string; attempt?: number; approvalId: string; sessionId?: string | null; recordKey?: string | null; route: { provider: string; model: string }; status: "reserved"; admittedCap?: number; residualId: string | null }' },
           { name: 'ResidualEntry', declaration: 'export interface ResidualEntry { kind: string; residualId?: string; approvalId?: string; sessionId?: string; route?: { provider: string; model: string }; status?: string; exitPath?: "window-elapsed" | "unavailable"; waitResult?: "pending" | "unconfirmed" | "unavailable" | "returned" | "completed" | "rejected"; waitedMs?: number; error?: string; lateChunksDropped?: number; holdsSlot?: boolean; slotReleased?: boolean; stopUnconfirmed?: boolean }' },
           { name: 'StopReport', declaration: 'export interface StopReport { drained?: boolean; pendingExtras?: number; auditQueued?: number; auditWriting?: number; auditFlushed?: boolean; unpersisted?: number; sessions?: number; residuals: ResidualEntry[]; unconfirmedStreams: number; reservedSlots: ReservedSlot[]; pendingReviews: PendingReview[]; residualEvents: DeliveryEvent[]; deliveryFailures: DeliveryFailure[]; failureOverflowed: number; fileWriters: FileWriter[] }' },
           { name: 'TriggerPresets', declaration: 'export interface TriggerPresets { list: string[]; readable: boolean; catalog: { names: string[]; presets: PresetRow[] } | null }' },

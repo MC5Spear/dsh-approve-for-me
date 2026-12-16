@@ -901,12 +901,12 @@ test('v8 文件写队列：进程级按文件 FIFO、队首操作类型与排队
   }, 'audit-append');
   try {
     // 队首操作在首个任务真正开始前就计入；新操作排在队首后。
-    assert.deepEqual(fileWritersSnapshot().find((item) => item.path === path), { path, operation: 'append', queued: 1 });
+    assert.deepEqual(fileWritersSnapshot().find((item) => item.path === path), { path, headOperation: 'append', queued: 1 });
     releaseFirst();
     assert.equal(await first, 'first');
     await ticks();
     assert.deepEqual(order, ['first-start', 'first-end', 'second-start']);
-    assert.deepEqual(fileWritersSnapshot().find((item) => item.path === path), { path, operation: 'audit-append', queued: 0 }, '队首换成下一个操作，排队数归零');
+    assert.deepEqual(fileWritersSnapshot().find((item) => item.path === path), { path, headOperation: 'append', queued: 0 }, '队首换成下一个操作（audit-append 归一为 append），排队数归零');
     releaseSecond();
     assert.equal(await second, 'second');
     assert.deepEqual(order, ['first-start', 'first-end', 'second-start', 'second-end']);
@@ -1281,6 +1281,118 @@ test('ISS-596：复核后、删除中到达的写入等删除结束再追加，�
   assert.deepEqual(listed.records.map((row) => row.approvalId), ['b-late'], '列表与真实文件一致');
   assert.equal(listed.records[0].unpersisted, false);
   assert.equal(store.hasUnpersisted('b'), false);
+});
+
+// ── v13／design §8.5：清扫候选读进程级残留登记表 ──────────────────────────────
+
+test('v13 清扫：登记表里仍有未终态残留交付事件或停用转存保留位的会话不列为候选；事件到终态后下一次清扫按策略删除', async () => {
+  const REG_KEY = Symbol.for('approve-for-me.stream-residual-registry');
+  const previous = globalThis[REG_KEY];
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  // 登记表替身：P1 的进程级登记表尚未合入，按 design §7.4 的快照形态给出最小读数（事件与逐笔保留位都带 sessionId）；
+  // 合入后改用真实登记表构造同样的读数。
+  const registry = { state: { events: [], reservedSlots: [] } };
+  globalThis[REG_KEY] = { snapshot: () => registry.state };
+  try {
+    const store = createTraceStore({ dir: 'mem', fs, now: clock.now, diskKeepSessions: 1, activeGraceMs: 0, newFileGraceMs: 0, isSessionLive: () => false });
+    for (const session of ['a', 'b', 'c', 'd']) {
+      assert.equal(await store.record(entry({ sessionId: session, approvalId: session, callId: session })), true);
+    }
+    clock.advance(11 * 60_000);
+    // 扫描时登记表：a 有记录出口仍在 pending 的残留事件，b 有停用转存、任务未返回的保留位；c、d 没有。
+    registry.state = {
+      events: [{ eventId: 'e1', residualId: 'r1', sessionId: 'a', recordState: 'pending', auditState: 'done' }],
+      reservedSlots: [{ provider: 'p', model: 'm', reservationId: 'rs-1', sessionId: 'b', callKey: null, admittedCap: 2 }],
+    };
+    let report = await store.sweep();
+    assert.deepEqual(report.deleted, ['c'], '只删没有登记表未结项的最早会话');
+    assert.equal(report.protected, 2, 'a、b 受登记表保护');
+    assert.equal(report.registryProtected, 2);
+    assert.equal(report.registryRead, true);
+    assert.equal(fs.files.has('mem/a.jsonl') && fs.files.has('mem/b.jsonl'), true, '仍可能写更新行的文件保留');
+    // 事件到终态、保留位释放（运行时在事件到终态时重新触发清扫）：下一次清扫按策略删除，只剩最新会话。
+    registry.state = {
+      events: [{ eventId: 'e1', residualId: 'r1', sessionId: 'a', recordDone: true, auditDone: true }],
+      reservedSlots: [],
+    };
+    report = await store.sweep();
+    assert.deepEqual(report.deleted, ['a', 'b']);
+    assert.equal(report.registryProtected, 0);
+    assert.equal(fs.files.has('mem/a.jsonl') || fs.files.has('mem/b.jsonl'), false);
+    assert.equal(fs.files.has('mem/d.jsonl'), true, '最新会话保留');
+  } finally {
+    if (previous === undefined) delete globalThis[REG_KEY];
+    else globalThis[REG_KEY] = previous;
+  }
+});
+
+test('v13 清扫：删除在队首复核登记表——扫描后才到达的残留交付事件同样保护该文件', async () => {
+  const REG_KEY = Symbol.for('approve-for-me.stream-residual-registry');
+  const previous = globalThis[REG_KEY];
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  const registry = { state: { events: [], reservedSlots: [] } };
+  globalThis[REG_KEY] = { snapshot: () => registry.state };
+  try {
+    const store = createTraceStore({ dir: 'mem', fs, now: clock.now, diskKeepSessions: 1, activeGraceMs: 0, newFileGraceMs: 0, isSessionLive: () => false });
+    for (const session of ['a', 'b', 'c', 'd']) {
+      assert.equal(await store.record(entry({ sessionId: session, approvalId: session, callId: session })), true);
+    }
+    clock.advance(11 * 60_000);
+    // 扫描时登记表为空（a、b、c 都是候选）；删除 a 时登记表才出现 b 的残留事件：b 的删除在队首复核时必须看到它。
+    fs.hooks.beforeUnlink = async (path) => {
+      if (!path.endsWith('/a.jsonl')) return;
+      fs.hooks.beforeUnlink = null;
+      registry.state = { events: [{ eventId: 'e2', residualId: 'r2', sessionId: 'b', recordState: 'writing', auditState: 'pending' }], reservedSlots: [] };
+    };
+    const report = await store.sweep();
+    // 受保护的 b 仍计入会话数（与 ISS-596 的复核跳过同一口径）：其余旧文件都删，只留受保护的 b。
+    assert.deepEqual(report.deleted, ['a', 'c', 'd']);
+    assert.equal(report.skipped, 1, 'b 在删除的队首复核时被登记表保护');
+    assert.equal(fs.files.has('mem/b.jsonl'), true, 'b 的文件保留');
+    assert.equal(report.registryProtected, 0, '扫描时没有登记表保护项，保护发生在删除复核');
+  } finally {
+    fs.hooks.beforeUnlink = null;
+    if (previous === undefined) delete globalThis[REG_KEY];
+    else globalThis[REG_KEY] = previous;
+  }
+});
+
+test('v13 清扫：登记表读不到或形态不识别时只按现有保护规则处理并注明；sessionReserved 映射与 session- 前缀同样保护', async () => {
+  const REG_KEY = Symbol.for('approve-for-me.stream-residual-registry');
+  const previous = globalThis[REG_KEY];
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  const setup = async (dir) => {
+    const store = createTraceStore({ dir, fs, now: clock.now, diskKeepSessions: 1, activeGraceMs: 0, newFileGraceMs: 0, isSessionLive: () => false });
+    for (const session of ['a', 'b', 'c', 'd']) {
+      assert.equal(await store.record(entry({ sessionId: session, approvalId: session, callId: session })), true);
+    }
+    clock.advance(11 * 60_000);
+    return store;
+  };
+  try {
+    // 没有登记表：按现有规则删除，报告注明没有读到登记表。
+    delete globalThis[REG_KEY];
+    let report = await (await setup('mem1')).sweep();
+    assert.deepEqual(report.deleted, ['a', 'b', 'c']);
+    assert.equal(report.registryRead, false);
+    // 登记表快照抛错：同样只按现有规则处理并注明。
+    globalThis[REG_KEY] = { snapshot: () => { throw new Error('registry unavailable'); } };
+    report = await (await setup('mem2')).sweep();
+    assert.deepEqual(report.deleted, ['a', 'b', 'c']);
+    assert.equal(report.registryRead, false);
+    // 保留位按 sessionReserved 映射给出、会话 id 带 session- 前缀：同样保护 b。
+    globalThis[REG_KEY] = { snapshot: () => ({ events: [], reservedSlots: [], sessionReserved: { 'session-b': 1, c: 0 } }) };
+    report = await (await setup('mem3')).sweep();
+    assert.deepEqual(report.deleted, ['a', 'c'], 'c 的保留位计数为 0 不保护，b 受保护');
+    assert.equal(report.registryProtected, 1);
+    assert.equal(fs.files.has('mem3/b.jsonl'), true);
+  } finally {
+    if (previous === undefined) delete globalThis[REG_KEY];
+    else globalThis[REG_KEY] = previous;
+  }
 });
 
 test('ISS-596：排队中尚未落盘的记录也保护文件——清扫不会删掉正要追加的会话文件', async () => {
