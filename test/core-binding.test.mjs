@@ -8,6 +8,7 @@ import { workdirRequestOf } from '../lib/core/execution-directory.js';
 import { classifySession, humanFallbackAllowed, isDelegatedSessionHeader, resolveRootSession } from '../lib/core/session-kind.js';
 import { decideTakeover } from '../lib/core/takeover.js';
 import { createLifecycle } from '../lib/core/lifecycle.js';
+import { createOfflineHeaderReader } from '../lib/core/session-headers.js';
 import { STAGES } from '../lib/core/constants.js';
 import { createGate } from '../lib/gate.js';
 import { denyCauseOf, DENY_CAUSES } from '../lib/core/decision-texts.js';
@@ -2057,4 +2058,243 @@ test('agent/created 只登记根的真实当前预设，不把 unknown 写成旧
   known.gate.onAgentCreated({ agent: { session: known.live[0] } });
   assert.equal(known.gate.registeredRootPreset.get('R'), 'auto-approve', '真实当前预设仍作显示/跟随线索');
   assert.equal(known.gate.registeredRootPresetOf.get('R'), 'auto-approve');
+});
+
+test('离线会话头读取：超时/取消后同 id 共享在途不重复发起；底层结算清理并允许恢复；迟到观察释放', async () => {
+  let statCalls = 0;
+  let firstSignal;
+  let releaseFirst;
+  const reader = createOfflineHeaderReader({
+    waitMs: 40,
+    services: {
+      sessionPersistence: () => ({
+        stat: (id, options = {}) => {
+          statCalls += 1;
+          if (statCalls === 1) {
+            firstSignal = options.signal;
+            return new Promise((resolve) => { releaseFirst = resolve; });
+          }
+          return Promise.resolve({ header: { id }, revision: 1 });
+        },
+      }),
+      sessionQuery: () => ({ observeSession: async () => { throw new Error('must not observe'); } }),
+    },
+  });
+  const started = Date.now();
+  const first = await reader.read('M');
+  const elapsed = Date.now() - started;
+  assert.equal(first, undefined);
+  assert.ok(elapsed >= 25 && elapsed < 500, `等待上限（实际 ${elapsed}ms）`);
+  assert.equal(statCalls, 1);
+  assert.equal(firstSignal.aborted, true, '超时中止底层宿主读取');
+  const second = await reader.read('M');
+  assert.equal(second, undefined);
+  assert.equal(statCalls, 1, '底层未结算前顺序调用共享在途，不重复发起宿主读取');
+  releaseFirst({ header: { id: 'M' }, revision: 1 });
+  await new Promise((resolve) => setImmediate(resolve));
+  const third = await reader.read('M');
+  assert.equal(statCalls, 2, '底层结算后记录清理，后续恢复读取重新核实');
+  assert.deepEqual(third, { id: 'M' });
+
+  // 调用方取消传递给 observeSession；迟到的观察在返回时仍释放。
+  let observeCalls = 0;
+  let observeSignal;
+  let releaseObservation;
+  const disposed = [];
+  const controller = new AbortController();
+  const observeReader = createOfflineHeaderReader({
+    waitMs: 500,
+    services: {
+      sessionPersistence: () => undefined,
+      sessionQuery: () => ({
+        observeSession: (id, options = {}) => {
+          observeCalls += 1;
+          observeSignal = options.signal;
+          return new Promise((resolve) => { releaseObservation = resolve; });
+        },
+      }),
+    },
+  });
+  const pending = observeReader.read('O', { signal: controller.signal });
+  setTimeout(() => controller.abort(), 10);
+  const cancelStarted = Date.now();
+  const cancelled = await pending;
+  assert.equal(cancelled, undefined);
+  assert.ok(Date.now() - cancelStarted < 100, '调用方取消立即结算等待');
+  assert.equal(observeCalls, 1);
+  assert.equal(observeSignal.aborted, true, '取消信号传到宿主离线观察');
+  releaseObservation({ header: { id: 'O' }, [Symbol.dispose]() { disposed.push('O'); } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(disposed, ['O'], '迟到观察释放');
+
+  // 等待前已截止：不发起宿主读取。
+  let expiredCalls = 0;
+  const expired = createOfflineHeaderReader({
+    waitMs: 50,
+    services: { sessionPersistence: () => ({ stat: () => { expiredCalls += 1; return new Promise(() => {}); } }) },
+  });
+  assert.equal(await expired.read('X', { deadline: Date.now() - 1 }), undefined);
+  assert.equal(expiredCalls, 0, '截止在等待前检查');
+});
+
+test('审批请求在离线关系等待中取消：立即返回 cancelled，不写身份也不等待迟到头', async () => {
+  const headers = new Map([
+    ['R', { id: 'R' }],
+    ['M', { id: 'M', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+    ['C', { id: 'C', parentSession: 'M', delegationDepth: 2, origin: 'subagent' }],
+  ]);
+  const statCalls = [];
+  let title = 0;
+  let list = 0;
+  let observe = 0;
+  const sessionPersistence = {
+    stat: (id, options = {}) => {
+      statCalls.push({ id, signal: options.signal });
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve({ header: headers.get(id), revision: 1 }), 150);
+        timer.unref?.();
+      });
+    },
+  };
+  const sessionQuery = {
+    observeSession: async () => { observe += 1; throw new Error('must not observe'); },
+    readTitleSnapshot: async () => { title += 1; throw new Error('must not read title'); },
+    listSessions: async () => { list += 1; throw new Error('must not list'); },
+  };
+  const cfg = Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } });
+  const h = harness({
+    headers,
+    presets: new Map([['R', 'auto-approve']]),
+    sessions: ['R', 'C'],
+    config: cfg,
+    services: { sessionPersistence: () => sessionPersistence, sessionQuery: () => sessionQuery },
+  });
+  const controller = new AbortController();
+  const child = h.live.find((item) => item.id === 'C');
+  const started = Date.now();
+  setTimeout(() => controller.abort(), 20);
+  const result = await h.gate.onApprovalRequest(
+    escalationReq(child, 'c-cancel-offline', 'pwsh', { signal: controller.signal }),
+    async () => 'passthrough',
+  );
+  const elapsed = Date.now() - started;
+  assert.equal(result, 'cancelled');
+  assert.ok(elapsed < 140, `请求取消不等待延迟头（实际 ${elapsed}ms）`);
+  assert.equal(statCalls.length, 1);
+  assert.equal(statCalls[0].id, 'M');
+  assert.equal(statCalls[0].signal.aborted, true, '取消信号传到离线宿主读取');
+  assert.equal(h.presetWrites.length, 0, '取消前不写子会话身份');
+  assert.equal(h.gate.stats.taken, 0);
+  assert.equal(h.gate.stats.lastDecision, 'cancelled');
+  assert.equal(title + list + observe, 0, '不读标题/列表/事件');
+  await new Promise((resolve) => setTimeout(resolve, 170));
+  assert.equal(h.presetWrites.length, 0, '取消后迟到的头不得触发身份写入');
+  assert.equal(h.gate.stats.taken, 0);
+});
+
+test('装配关系补齐：深链慢读取共享总预算，取消立即返回且不等待宿主', async () => {
+  const headers = new Map([
+    ['R', { id: 'R' }],
+    ['M', { id: 'M', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+    ['N', { id: 'N', parentSession: 'M', delegationDepth: 2, origin: 'subagent' }],
+    ['P', { id: 'P', parentSession: 'N', delegationDepth: 3, origin: 'subagent' }],
+    ['C', { id: 'C', parentSession: 'P', delegationDepth: 4, origin: 'subagent' }],
+  ]);
+  const statCalls = [];
+  const sessionPersistence = {
+    stat: (id, options = {}) => {
+      statCalls.push({ id, signal: options.signal });
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve({ header: headers.get(id), revision: 1 }), 300);
+        timer.unref?.();
+      });
+    },
+  };
+  const sessionQuery = {
+    observeSession: async () => { throw new Error('must not observe'); },
+    readTitleSnapshot: async () => { throw new Error('must not read title'); },
+    listSessions: async () => { throw new Error('must not list'); },
+  };
+  const h = harness({
+    headers,
+    presets: new Map([['R', 'auto-approve'], ['C', 'auto-approve']]),
+    sessions: ['R', 'C'],
+    config: Config({ trigger: { presets: ['auto-approve'] } }),
+    services: { sessionPersistence: () => sessionPersistence, sessionQuery: () => sessionQuery },
+  });
+  const started = Date.now();
+  const stoppedByBudget = await h.gate.prepareAssemblyRelations(h.live.find((item) => item.id === 'C'));
+  const elapsed = Date.now() - started;
+  assert.equal(stoppedByBudget, true, '预算耗尽时告知调用方停止关系写入');
+  assert.ok(elapsed >= 400 && elapsed < 700, `深链共享总预算，不按层数累加（实际 ${elapsed}ms）`);
+  assert.deepEqual(statCalls.map((call) => call.id), ['P', 'N']);
+  assert.equal(statCalls[1].signal.aborted, true, '总截止中止后续慢读取');
+
+  // 调用方取消同样立即停止等待中的关系读取。
+  const cancelStats = [];
+  const cancelPersistence = {
+    stat: (id, options = {}) => {
+      cancelStats.push({ id, signal: options.signal });
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve({ header: headers.get(id), revision: 1 }), 300);
+        timer.unref?.();
+      });
+    },
+  };
+  const cancelHarness = harness({
+    headers,
+    presets: new Map([['R', 'auto-approve'], ['C', 'auto-approve']]),
+    sessions: ['R', 'C'],
+    services: { sessionPersistence: () => cancelPersistence, sessionQuery: () => sessionQuery },
+  });
+  const controller = new AbortController();
+  const cancelStarted = Date.now();
+  setTimeout(() => controller.abort(), 20);
+  const cancelStopped = await cancelHarness.gate.prepareAssemblyRelations(
+    cancelHarness.live.find((item) => item.id === 'C'),
+    { signal: controller.signal },
+  );
+  const cancelElapsed = Date.now() - cancelStarted;
+  assert.equal(cancelStopped, true, '取消时告知调用方停止关系写入');
+  assert.ok(cancelElapsed < 140, `装配取消不等待慢读取（实际 ${cancelElapsed}ms）`);
+  assert.equal(cancelStats.length, 1);
+  assert.equal(cancelStats[0].id, 'P');
+  assert.equal(cancelStats[0].signal.aborted, true);
+  assert.equal(cancelHarness.presetWrites.length, 0, '取消后的装配不写身份');
+});
+
+test('装配关系补齐：多个活跃 recovered 后代并行核实，慢读取不按后代数量串行累加', async () => {
+  const headers = new Map([
+    ['R', { id: 'R' }],
+    ['P1', { id: 'P1', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+    ['P2', { id: 'P2', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+    ['C1', { id: 'C1', parentSession: 'P1', delegationDepth: 2, origin: 'subagent' }],
+    ['C2', { id: 'C2', parentSession: 'P2', delegationDepth: 2, origin: 'subagent' }],
+  ]);
+  const statCalls = [];
+  const sessionPersistence = {
+    stat: (id, options = {}) => {
+      statCalls.push({ id, signal: options.signal });
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve({ header: headers.get(id), revision: 1 }), 300);
+        timer.unref?.();
+      });
+    },
+  };
+  const h = harness({
+    headers,
+    presets: new Map([['R', 'auto-approve']]),
+    sessions: ['R', 'C1', 'C2'],
+    config: Config({ trigger: { presets: ['auto-approve'] } }),
+    services: { sessionPersistence: () => sessionPersistence },
+  });
+  const root = h.live.find((item) => item.id === 'R');
+  for (const id of ['C1', 'C2']) h.gate.coverAtAssembly(h.live.find((item) => item.id === id));
+  const started = Date.now();
+  const stopped = await h.gate.prepareAssemblyRelations(root);
+  const elapsed = Date.now() - started;
+  assert.equal(stopped, false);
+  assert.ok(elapsed >= 250 && elapsed < 450, `两个后代慢读取并行共享预算（实际 ${elapsed}ms）`);
+  assert.deepEqual(statCalls.map((call) => call.id).sort(), ['P1', 'P2']);
+  assert.ok(statCalls.every((call) => call.signal.aborted === false), '总预算内完成，不误中止并行读取');
 });

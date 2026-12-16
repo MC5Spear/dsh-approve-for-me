@@ -1252,3 +1252,83 @@ test('配置无效只读服务同样经离线 stat 核实中间父链，不读�
   assert.deepEqual(statIds, ['M']);
   assert.equal(title + list + observe, 0);
 });
+
+test('bridge 离线根读取沿用生命周期取消与总预算：快速返回且不按父级层数累加', async () => {
+  const headers = new Map([
+    ['R', { id: 'R' }],
+    ['M', { id: 'M', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+    ['N', { id: 'N', parentSession: 'M', delegationDepth: 2, origin: 'subagent' }],
+    ['C', { id: 'C', parentSession: 'N', delegationDepth: 3, origin: 'subagent' }],
+  ]);
+  let title = 0;
+  let list = 0;
+  const signals = [];
+  const ctx = makeCtx({
+    sessions: { get: (id) => (id === 'C' ? { id: 'C', header: headers.get('C') } : undefined), list: () => [{ id: 'C', header: headers.get('C') }] },
+    permissionPresets: { current: (s) => (s?.id === 'C' ? 'auto-approve' : undefined), defaultPreset: 'auto-approve', presets: {}, names: ['auto-approve'] },
+  });
+  ctx.sessionPersistence = {
+    stat: (id, options = {}) => {
+      signals.push({ id, signal: options.signal });
+      return new Promise(() => {});
+    },
+  };
+  ctx.sessionQuery = {
+    readTitleSnapshot: async () => { title += 1; throw new Error('no title'); },
+    listSessions: async () => { list += 1; throw new Error('no list'); },
+    observeSession: async () => { throw new Error('must not observe'); },
+  };
+  const cfg = normalizeConfig(Config({ trigger: { presets: ['auto-approve'], subagents: 'review' } }));
+  const controller = new AbortController();
+  const service = new ApproveForMeService(ctx, {
+    core: { state: 'accepting', runtime: null },
+    config: { read: () => ({ ok: true, cfg }) },
+    sessionStore: { read: () => undefined, corrupt: () => false },
+    lifecycleSignal: controller.signal,
+  });
+  const started = Date.now();
+  const pending = service.getState('C');
+  setTimeout(() => controller.abort(), 20);
+  const state = getStateResultSchema.parse(await pending);
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 140, `生命周期取消不等待离线 stat（实际 ${elapsed}ms）`);
+  assert.equal(state.active, false);
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0].id, 'N');
+  assert.equal(signals[0].signal.aborted, true, '生命周期信号传到宿主离线读取');
+  assert.equal(title + list, 0);
+
+  // 无每请求信号时仍有总预算：多个慢父级按共享截止等待，不逐层各等完整上限。
+  const budgetSignals = [];
+  const budgetCtx = makeCtx({
+    sessions: { get: (id) => (id === 'C' ? { id: 'C', header: headers.get('C') } : undefined), list: () => [{ id: 'C', header: headers.get('C') }] },
+    permissionPresets: { current: (s) => (s?.id === 'C' ? 'auto-approve' : undefined), defaultPreset: 'auto-approve', presets: {}, names: ['auto-approve'] },
+  });
+  budgetCtx.sessionPersistence = {
+    stat: (id, options = {}) => {
+      budgetSignals.push({ id, signal: options.signal });
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve({ header: headers.get(id), revision: 1 }), 300);
+        timer.unref?.();
+      });
+    },
+  };
+  budgetCtx.sessionQuery = {
+    readTitleSnapshot: async () => { throw new Error('no title'); },
+    listSessions: async () => { throw new Error('no list'); },
+    observeSession: async () => { throw new Error('must not observe'); },
+  };
+  const budgetService = new ApproveForMeService(budgetCtx, {
+    core: { state: 'accepting', runtime: null },
+    config: { read: () => ({ ok: true, cfg }) },
+    sessionStore: { read: () => undefined, corrupt: () => false },
+  });
+  const budgetStarted = Date.now();
+  const budgetState = getStateResultSchema.parse(await budgetService.getState('C'));
+  const budgetElapsed = Date.now() - budgetStarted;
+  assert.ok(budgetElapsed >= 400 && budgetElapsed < 700, `离线根链共享总预算（实际 ${budgetElapsed}ms）`);
+  assert.deepEqual(budgetSignals.map((item) => item.id), ['N', 'M']);
+  assert.equal(budgetSignals[0].signal.aborted, false);
+  assert.equal(budgetSignals[1].signal.aborted, true);
+  assert.equal(budgetState.active, false);
+});
