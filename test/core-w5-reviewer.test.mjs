@@ -1104,7 +1104,15 @@ test('ISS-591 审查器：ctx.route 已绑定时不重读会话选择，调用�
   // 内部重试使用同一条绑定路由：绑定 p/reviewer、流先瞬断再成功，两次调用都是 p/reviewer。
   const retryLlm = fakeLlm({ streams: [async function* () { yield { type: 'block-start', index: 0, blockType: 'text' }; throw new Error('socket reset'); }, textStop('{"outcome":"allow"}')], providers: [{ id: 'p' }, { id: 'q' }] });
   const retry = makeReviewer({ llm: retryLlm, cfg, deps: { sessionChoiceOf: async () => { sessionReads += 1; return { provider: 'q', model: 'chosen' }; } } });
-  const retried = await retry.reviewer.review(binding({ callId: 'c-retry' }), { cfg, signal: new AbortController().signal, route: { provider: 'p', model: 'reviewer', layer: 'global' } });
+  const calls = [];
+  const ends = [];
+  const retried = await retry.reviewer.review(binding({ callId: 'c-retry' }), {
+    cfg, signal: new AbortController().signal, route: { provider: 'p', model: 'reviewer', layer: 'global' },
+    onModelCall: (call) => calls.push(call), onModelCallEnd: (call) => ends.push(call),
+  });
+  assert.deepEqual(calls.map(({ callSeq }) => callSeq), [1, 2]);
+  assert.deepEqual(ends.map(({ callKey }) => callKey), calls.map(({ callKey }) => callKey));
+  assert.deepEqual(ends.map(({ status }) => status), ['rejected', 'completed']);
   assert.equal(retried.kind, 'model-allow', JSON.stringify(retried));
   assert.deepEqual(retryLlm.calls.map((call) => `${call.provider}/${call.model}`), ['p/reviewer', 'p/reviewer']);
   assert.equal(retried.attempts.length, 2);
@@ -1178,12 +1186,12 @@ test('ISS-599 审查器：中止后迟到的允许结论不采用、不再启动
     assert.equal(verdict.kind, 'timeout', '迟到的允许结论不采用');
     assert.equal(verdict.timedOut, true);
     assert.equal(verdict.finishReason, 'timeout');
-    assert.equal(verdict.streamExit.status, 'returned', '迟到的数据被丢弃后 return() 正常结束');
+    assert.equal(verdict.streamExit, undefined, '窗口内退出不登记');
     assert.equal(state.closed, true, '迭代器确实退出');
     assert.equal(verdict.streamExitNote, undefined, '退出已确认就不添加残留说明');
     assert.doesNotMatch(verdict.reason, /exit|退出/u);
     assert.equal(llm.calls.length, 1, '本请求不再启动新的模型调用');
-    assert.equal(records[0].streamExit.status, 'returned');
+    assert.equal(records[0].streamExit, undefined);
     assert.ok(doneAt >= 55, `到点后等到流退出才返回（实际 ${doneAt}ms），不是中止即返回`);
   });
 });
@@ -1244,10 +1252,8 @@ test('ISS-599 审查器：return() 异步拒绝被处理并记录，不成为未
       () => rejectingReviewer.reviewer.review(binding(), { cfg, signal: new AbortController().signal }),
     );
     assert.equal(rejected.kind, 'timeout', JSON.stringify(rejected));
-    assert.equal(rejected.streamExit.status, 'rejected', JSON.stringify(rejected.streamExit));
-    assert.equal(rejected.streamExit.error, 'cleanup failed');
-    assert.match(rejected.reason, /the model stream failed to exit after abort: cleanup failed/u);
-    assert.equal(rejectingReviewer.records[0].streamExit.status, 'rejected');
+    assert.equal(rejected.streamExit.status, 'unconfirmed');
+    assert.equal(rejectingReviewer.records[0].streamExit.status, 'unconfirmed');
 
     // 没有 return() 的迭代器在中止后仍交付数据：本端停止消费，但不能确认供应商侧已停。
     const noReturn = {
@@ -1263,42 +1269,85 @@ test('ISS-599 审查器：return() 异步拒绝被处理并记录，不成为未
         };
       },
     };
-    const noReturnReviewer = makeReviewer({ llm: fakeLlm({ streams: [() => noReturn] }), cfg, deps: { streamExitWaitMs: 2000 } });
+    const noReturnReviewer = makeReviewer({ llm: fakeLlm({ streams: [() => noReturn] }), cfg, deps: { streamExitWaitMs: 60 } });
     const unconfirmedAt = Date.now();
     const unconfirmed = await noReturnReviewer.reviewer.review(binding({ callId: 'c-noreturn' }), { cfg, signal: new AbortController().signal });
     assert.equal(unconfirmed.kind, 'timeout', JSON.stringify(unconfirmed));
     assert.equal(unconfirmed.streamExit.status, 'unconfirmed');
-    assert.ok(Date.now() - unconfirmedAt < 1000, '已知无法确认时不空等整个上限');
+    assert.ok(Date.now() - unconfirmedAt >= 60, '窗口到期后才登记');
+    assert.equal((await unconfirmed.streamExitWait).status, 'unconfirmed');
     assert.match(unconfirmed.reason, /without confirming the model stream exited/u);
   });
 });
 
-test('ISS-599 审查器：iterator.return() 的同步结果视为已退出，不空等上限；未确认时交出剩余退出 promise，实际退出后可补记', async () => {
-  await withoutUncaught(async () => {
-    // 同步 `return()`：中止后立即确认退出，不能空等 2000ms 的等待上限。
-    const syncReturn = {
-      [Symbol.asyncIterator]() {
-        let calls = 0;
-        return {
-          next: () => {
-            calls += 1;
-            return calls === 1 ? Promise.resolve({ done: false, value: blockStart }) : new Promise(() => {});
-          },
-          return: () => ({ done: true }),
-        };
-      },
-    };
-    const cfg = config({ reviewer: { timeoutMs: 20 } });
-    const syncReviewer = makeReviewer({ llm: fakeLlm({ streams: [() => syncReturn] }), cfg, deps: { streamExitWaitMs: 2000 } });
-    const startedAt = Date.now();
-    const syncVerdict = await withBoundedWait(
-      () => syncReviewer.reviewer.review(binding(), { cfg, signal: new AbortController().signal }),
-    );
-    assert.equal(syncVerdict.kind, 'timeout');
-    assert.equal(syncVerdict.streamExit.status, 'returned', JSON.stringify(syncVerdict.streamExit));
-    assert.equal(syncVerdict.streamExitWait, undefined, '已确认退出不要求运行时保留执行位');
-    assert.ok(Date.now() - startedAt < 1000, `同步 return() 不空等退出上限（实际 ${Date.now() - startedAt}ms）`);
+test('调用已发起但取不到读取器时，保留实际调用键，不重复发起', async () => {
+  for (const stream of [() => { throw Error('socket reset'); }, () => ({ [Symbol.asyncIterator]() { throw Error('socket reset'); } })]) {
+    const llm = fakeLlm({ streams: [stream, textStop('{"outcome":"allow"}')] });
+    const { reviewer, cfg } = makeReviewer({ llm });
+    const calls = [];
+    const ends = [];
+    const result = await reviewer.review(binding(), { cfg, signal: new AbortController().signal,
+      onModelCall: (call) => calls.push(call), onModelCallEnd: (call) => ends.push(call) });
+    assert.deepEqual([llm.calls.length, calls.length, ends.length], [1, 1, 0]);
+    assert.equal(result.streamCallId, calls[0].callKey);
+    assert.equal(result.streamWait.waitPath, 'unavailable');
+  }
+});
 
+test('中止时联合观察读取与退出动作，不重试、不重复结束调用', async () => {
+  await withoutUncaught(async () => {
+    for (const [stop, returnsDone] of [
+      [() => { throw Error('sync'); }, false],
+      [() => Promise.reject(Error('async')), false],
+      [() => ({ done: false }), false],
+      [() => ({ done: true }), true],
+    ]) {
+      for (const end of ['done', 'reject', 'chunk', 'within']) {
+        const read = Promise.withResolvers();
+        const started = Promise.withResolvers();
+        const controller = new AbortController();
+        let reads = 0;
+        let returns = 0;
+        const calls = [];
+        const ends = [];
+        const stream = {
+          [Symbol.asyncIterator]() { return this; },
+          next() { reads++; started.resolve(); return read.promise; },
+          return() { returns++; return stop(); },
+        };
+        const cfg = config({ reviewer: { timeoutMs: 2000 } });
+        const llm = fakeLlm({ streams: [() => stream] });
+        const { reviewer } = makeReviewer({ llm, cfg, deps: { streamExitWaitMs: 15 } });
+        const run = reviewer.review(binding(), { cfg, signal: controller.signal,
+          onModelCall: (call) => calls.push(call), onModelCallEnd: (call) => ends.push(call) });
+        await started.promise;
+        controller.abort();
+        if (end === 'within') read.resolve({ done: true });
+        const result = await withBoundedWait(() => run);
+        assert.equal(result.cancelled, true);
+        if (end === 'within') {
+          assert.equal(result.streamExit, undefined);
+          assert.deepEqual(ends, [{ callKey: calls[0].callKey, status: 'returned', attempt: calls[0].attempt }]);
+        } else {
+          assert.equal(result.streamExit.status, 'unconfirmed');
+          assert.equal(result.streamCallId, calls[0].callKey);
+          assert.equal(ends.length, 0);
+          if (end === 'reject') read.reject(Error('read failed'));
+          else read.resolve({ done: end === 'done', value: allowDelta });
+          const late = await withBoundedWait(() => result.streamExitWait);
+          assert.equal(late.status, end === 'reject' ? 'rejected' : end === 'chunk' && returnsDone === false ? 'unconfirmed' : 'returned');
+          assert.equal(late.lateChunksDropped, Number(end === 'chunk'));
+          if (end === 'chunk' && !returnsDone) assert.ok(late.error);
+        }
+        assert.deepEqual([reads, returns, calls.length, llm.calls.length], [1, 1, 1, 1]);
+      }
+    }
+  });
+});
+
+test('退出动作迟到确认时，已丢弃的非终态块只计一次', async () => {
+  await withoutUncaught(async () => {
+    const cfg = config({ reviewer: { timeoutMs: 20 } });
     // 异步 `return()` 在等待上限之后才结算：先记 unconfirmed，并交出仍在途的退出 promise。
     const lateReturn = {
       [Symbol.asyncIterator]() {
@@ -1306,7 +1355,7 @@ test('ISS-599 审查器：iterator.return() 的同步结果视为已退出，不
         return {
           next: () => {
             calls += 1;
-            return calls === 1 ? Promise.resolve({ done: false, value: blockStart }) : new Promise(() => {});
+            return calls === 1 ? Promise.resolve({ done: false, value: blockStart }) : sleep(40).then(() => ({ done: false, value: allowDelta }));
           },
           return: () => new Promise((resolve) => setTimeout(() => resolve({ done: true }), 60)),
         };
@@ -1321,6 +1370,7 @@ test('ISS-599 审查器：iterator.return() 的同步结果视为已退出，不
     assert.equal(typeof lateVerdict.streamExitWait?.then, 'function', '未确认时把剩余退出 promise 交给运行时');
     const outcome = await lateVerdict.streamExitWait;
     assert.equal(outcome.status, 'returned', JSON.stringify(outcome));
+    assert.equal(outcome.lateChunksDropped, 1);
     assert.ok(outcome.waitedMs >= 40, `实际退出后带回总等待时长 ${outcome.waitedMs}`);
   });
 });
@@ -1395,7 +1445,7 @@ test('ISS-600 审查器：宿主收到中止后以 finish=aborted 终止段优�
     assert.equal(verdict.attempts.length, 1, '一次尝试');
     assert.equal(verdict.attempts[0].outcome, 'cancelled');
     assert.equal(verdict.attempts[0].failureCode, 'cancelled');
-    assert.equal(verdict.streamExit.status, 'returned', 'return() 正常结束即确认退出，不留残留');
+    assert.equal(verdict.streamExit, undefined, '在途读取已结算且 return() 确认退出');
     assert.match(verdict.reason, /^自动审查已取消。/u);
     assert.equal(llm.calls.length, 1, '不再启动新的模型调用');
     assert.equal(records.length, 1);
