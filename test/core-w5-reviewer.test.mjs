@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { continueFromOf, createReviewer, investigationEntryOf, unverifiedFactsOf } from '../lib/core/reviewer.js';
 import { estimateTokens, planWindow } from '../lib/core/context-assembly.js';
+import { ReviewStreamAssembler } from '../lib/core/review-stream.js';
 import { createModelLimiter } from '../lib/core/review-model.js';
 import { createSessionReader } from '../lib/core/session-read.js';
 import { FS_TOOL_DEFINITIONS } from '../lib/core/fs-tools.js';
@@ -1281,17 +1282,111 @@ test('ISS-599 审查器：return() 异步拒绝被处理并记录，不成为未
 });
 
 test('调用已发起但取不到读取器时，保留实际调用键，不重复发起', async () => {
-  for (const stream of [() => { throw Error('socket reset'); }, () => ({ [Symbol.asyncIterator]() { throw Error('socket reset'); } })]) {
+  for (const stream of [
+    () => { throw Error('socket reset'); },
+    () => ({ [Symbol.asyncIterator]() { throw Error('socket reset'); } }),
+    () => ({ get [Symbol.asyncIterator]() { throw Error('getter'); } }),
+    () => ({ get callId() { throw Error('getter'); } }),
+  ]) {
     const llm = fakeLlm({ streams: [stream, textStop('{"outcome":"allow"}')] });
-    const { reviewer, cfg } = makeReviewer({ llm });
+    const { reviewer, cfg } = makeReviewer({ llm, deps: { streamExitWaitMs: 25 } });
     const calls = [];
     const ends = [];
-    const result = await reviewer.review(binding(), { cfg, signal: new AbortController().signal,
-      onModelCall: (call) => calls.push(call), onModelCallEnd: (call) => ends.push(call) });
+    const result = await withBoundedWait(() => reviewer.review(binding(), { cfg, signal: new AbortController().signal,
+      onModelCall: (call) => calls.push(call), onModelCallEnd: (call) => ends.push(call) }));
+    assert.ok(result.streamWait.waitedMs >= 24);
+    assert.equal(llm.calls[0].signal.aborted, true);
     assert.deepEqual([llm.calls.length, calls.length, ends.length], [1, 1, 0]);
     assert.equal(result.streamCallId, calls[0].callKey);
     assert.equal(result.streamWait.waitPath, 'unavailable');
   }
+});
+
+test('明确的供应商失败不登记残留；等待超预算、额度耗尽或截断不重试', async () => {
+  for (const failure of [
+    { status: 401 },
+    { status: 503, providerRetryAfterMs: 20000 },
+    { code: 'INSUFFICIENT_QUOTA', status: 429, providerRetryAfterMs: 1 },
+  ]) {
+    for (const stream of [
+      () => { throw Object.assign(Error('provider'), failure); },
+      async function* () { throw { failure }; },
+      [{ type: 'finish', reason: { kind: 'error', failure } }],
+    ]) {
+      const llm = fakeLlm({ streams: [stream] });
+      const { reviewer, cfg } = makeReviewer({ llm, cfg: config({ reviewer: { timeoutMs: 500 } }) });
+      const ends = [];
+      const result = await reviewer.review(binding(), { cfg, onModelCallEnd: (call) => ends.push(call) });
+      assert.equal(result.kind, 'failure');
+      assert.equal(result.streamWait, undefined);
+      assert.equal(result.streamExit, undefined);
+      assert.equal(ends.length, 1);
+      assert.equal(llm.calls.length, 1);
+    }
+  }
+  const llm = fakeLlm({ streams: [[{ type: 'finish', reason: { kind: 'max-tokens' } }, { type: 'usage', usage: {} }]] });
+  const { reviewer, cfg } = makeReviewer({ llm });
+  const result = await reviewer.review(binding(), { cfg });
+  assert.equal(result.truncated, true);
+  assert.equal(llm.calls.length, 1);
+});
+
+test('诊断编号读取失败不妨碍正常消费', async () => {
+  const llm = fakeLlm({ streams: [() => ({ ...chunked(textStop('{"outcome":"allow"}')), get callId() { throw Error('diagnostic'); } })] });
+  const { reviewer, cfg } = makeReviewer({ llm });
+  assert.equal((await reviewer.review(binding(), { cfg })).kind, 'model-allow');
+  assert.equal(llm.calls.length, 1);
+});
+
+test('读取仍挂起时，残留观察不保留原请求与装配器', { skip: !global.gc }, async () => {
+  const pending = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  let reads = 0;
+  const stream = {
+    [Symbol.asyncIterator]() { return this; },
+    next() {
+      if (++reads === 1) return { done: false, value: { type: 'text-delta', index: 0, text: 'a'.repeat(300 * 1024) } };
+      started.resolve();
+      return pending.promise;
+    },
+    return() { return { done: true }; },
+  };
+  const refs = new Map();
+  const { reviewer, cfg } = makeReviewer({ llm: fakeLlm({ streams: [() => stream] }), deps: { streamExitWaitMs: 10 } });
+  async function launch() {
+    const controller = new AbortController();
+    const request = binding();
+    const route = { provider: 'p', model: 'reviewer', layer: 'global' };
+    const ctx = { cfg, route, signal: controller.signal };
+    for (const [name, value] of Object.entries({ request, args: request.arguments, requester: request.requester, ctx, route })) refs.set(name, new WeakRef(value));
+    const run = reviewer.review(request, ctx);
+    await started.promise;
+    controller.abort();
+    const result = await withBoundedWait(() => run);
+    assert.equal(result.streamExit.status, 'unconfirmed');
+    return { wait: result.streamExitWait };
+  }
+  const push = ReviewStreamAssembler.prototype.push;
+  ReviewStreamAssembler.prototype.push = function (chunk) {
+    refs.set('assembler', new WeakRef(this));
+    refs.set('chunk', new WeakRef(chunk));
+    return push.call(this, chunk);
+  };
+  let wait;
+  try {
+    ({ wait } = await launch());
+    assert.ok(refs.has('assembler'));
+  } finally {
+    ReviewStreamAssembler.prototype.push = push;
+  }
+  for (let i = 0; i < 5; i++) {
+    await new Promise((resolve) => setImmediate(resolve));
+    global.gc();
+  }
+  assert.deepEqual([...refs].filter(([, ref]) => ref.deref()).map(([name]) => name), []);
+  assert.equal(reads, 2);
+  pending.resolve({ done: true });
+  assert.equal((await wait).status, 'returned');
 });
 
 test('中止时联合观察读取与退出动作，不重试、不重复结束调用', async () => {
