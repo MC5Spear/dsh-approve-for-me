@@ -514,6 +514,45 @@ function gatedStreams(calls) {
   };
 }
 
+for (const language of ['zh', 'en']) {
+  test(`审查模型收到的人工审批说明随申请会话和当前设置变化 (${language})`, async () => {
+    const home = tempHome();
+    const header = { id: 'sub', cwd: 'W:/work', agentPreset: 'auto-approve', parentSession: 's1', delegationDepth: 1, origin: 'subagent' };
+    const env = makeCtx(home, { liveSessions: [{ id: 'sub', header }] });
+    const config = { enabled: true, reviewer: { model: 'p/reviewer' }, language: { agent: language }, fallback: 'ask', ui: { humanCardDuringReview: true } };
+    const prompts = [];
+    env.ctx.llm.stream = ({ system }) => { prompts.push(system); return allowStream(); };
+    try {
+      apply(env.ctx, config, { host: { ok: true }, home, stderrWrite: () => {} });
+      const listener = (event) => env.listeners.find(entry => entry.event === event).handler;
+      listener('subagent/start')({ id: 'sub', parentSessionId: 's1' });
+      const check = async (id, during, after) => {
+        const request = requestOf(id, `request-${prompts.length}`);
+        request.agent.session = env.ctx.sessions.get(id);
+        await listener('tools/pre-execute')({ name: 'pwsh', arguments: { command: 'Get-ChildItem' }, callId: request.callId, agent: request.agent }, async () => 'next');
+        const count = prompts.length;
+        assert.equal(await listener('approval/request')(request, async () => 'host'), 'allowed-once');
+        assert.equal(prompts.length, count + 1);
+        const system = prompts.at(-1);
+        assert.equal(system.includes(language === 'zh' ? '人工可同时作答' : 'Human and automatic review can run in parallel'), during);
+        assert.equal(system.includes(language === 'zh' ? '可按设置转人工' : 'human fallback is configured'), after);
+        if (!after) assert.match(system, /未允许时不转人工|There is no human fallback/u);
+        assert.doesNotMatch(system, /拒绝或交给人工决定|deny or hand it to a human/u);
+      };
+      await check('s1', true, true);
+      await check('sub', false, false);
+      config.ui.humanCardDuringReview = false;
+      await check('s1', false, true);
+      config.ui.humanCardDuringReview = true;
+      config.fallback = 'reject';
+      await check('s1', true, false);
+    } finally {
+      await env.cleanup();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+}
+
 test('入口接线：装配 waterfall 读取归一后的当前配置并追加根侧委派说明', async () => {
   const home = tempHome();
   const env = makeCtx(home);

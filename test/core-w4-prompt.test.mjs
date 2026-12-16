@@ -181,9 +181,9 @@ const AUTHORIZATION_POINTS = Object.freeze([
     en: ['When the user names a target but leaves the permission change to you (for example, "D:\\Q\\proj cannot be written; fix the permissions, your call"), that is likewise not explicit authorization: state what you would change and ask the user to confirm.'],
   },
   {
-    name: '拿不准是否在授权范围内时拒绝或转人工，不替用户放宽',
-    zh: ['无法确定是否在授权范围内时，拒绝或交给人工决定，不替用户放宽。'],
-    en: ['When you cannot tell whether it is within the authorization, deny or hand it to a human decision instead of widening the user\'s scope.'],
+    name: '拿不准是否在授权范围内时自动审查拒绝，不替用户放宽',
+    zh: ['无法确定是否在授权范围内时，拒绝，不替用户放宽。'],
+    en: ['When you cannot tell whether it is within the authorization, deny instead of widening the user\'s scope.'],
   },
   {
     name: '用户指定按其执行的文件内容改变后，不一致的部分不承载授权',
