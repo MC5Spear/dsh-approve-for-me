@@ -147,6 +147,123 @@ function requestOf(sessionId = 's1', callId = 'c1') {
   };
 }
 
+test('apply：停用撤销清扫定时器，已开始复核的删除也不得沿用旧限额', async (t) => {
+  resetResidualRegistry();
+  const home = tempHome();
+  const dir = join(home, 'approve-for-me', 'reviews');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'ended.jsonl');
+  writeFileSync(file, 'x'.repeat(10000));
+  const env = makeCtx(home);
+  const next = makeCtx(home);
+  const gate = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  let now = Date.now();
+  let checks = 0;
+  let removed = 0;
+  let stopped = false;
+  const recordFs = { ...fsp, async stat(path) {
+    const result = await fsp.stat(path);
+    if (path.endsWith('ended.jsonl') && ++checks === 2) { entered.resolve(); await gate.promise; }
+    return result;
+  }, async unlink(path) { removed += 1; return fsp.unlink(path); } };
+  const start = (instance, diskMaxBytes) => apply(instance.ctx, { enabled: true, ui: { trace: { diskKeepSessions: 0, diskMaxBytes } } }, {
+    host: { ok: true }, home, now: () => now, recordFs, stderrWrite: () => {},
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    start(env, 8192);
+    const store = coreOf(env.ctx).runtime.store;
+    assert.ok((await store.sweep()).followUpMs > 0);
+    now += 601000;
+    checks = 0;
+    const sweeping = store.sweep();
+    await entered.promise;
+    await env.dispose();
+    stopped = true;
+    start(next, 0);
+    gate.resolve();
+    await sweeping;
+    now += 601000;
+    t.mock.timers.tick(601000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal((await store.sweep()).reason, 'stopped');
+    assert.equal(removed, 0);
+    assert.equal(readFileSync(file).length, 10000);
+    assert.equal((await coreOf(next.ctx).runtime.store.sweep()).reason, 'disabled');
+  } finally {
+    gate.resolve();
+    t.mock.timers.reset();
+    if (!stopped) await env.dispose();
+    await next.dispose();
+    resetResidualRegistry();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+for (const enabled of [false, true]) {
+  test(`apply：装载枚举遵守 audit.enabled=${enabled} 和 20 字节上限`, async () => {
+    const home = tempHome();
+    const env = makeCtx(home);
+    const lines = [];
+    const get = env.ctx.get;
+    let listed = false;
+    env.ctx.get = (name) => name !== 'agents' ? get(name) : { list() {
+      listed = true;
+      return [{ session: { id: 'sub', header: { id: 'sub', origin: 'subagent', parentSession: 's1', delegationDepth: 1 } } }];
+    } };
+    try {
+      apply(env.ctx, { mode: 'off', audit: { enabled, maxLineBytes: 20 } }, { home, host: { ok: true }, stderrWrite: (line) => lines.push(line) });
+      await waitFor(() => listed, '已枚举存活子会话');
+      const core = coreOf(env.ctx);
+      await core.runtime.audit.flush();
+      await core.auditFile.flush();
+      assert.equal(lines.length, enabled ? 1 : 0);
+      assert.ok(lines.every((line) => Buffer.byteLength(line) <= 20));
+      assert.equal(existsSync(core.auditLogPath), enabled);
+      if (enabled) assert.equal(readFileSync(core.auditLogPath, 'utf8'), `${lines[0]}\n`);
+    } finally { await env.dispose(); rmSync(home, { recursive: true, force: true }); }
+  });
+}
+
+for (const mode of ['uncertain', 'failed']) {
+  test(`apply：初始残留记录 ${mode} 后，迟到退出和普通写入均不重放原行`, async () => {
+    resetResidualRegistry();
+    const home = tempHome();
+    const env = makeCtx(home);
+    const streams = gatedStreams([]);
+    env.ctx.llm.stream = streams.stream;
+    let attempts = 0;
+    const recordFs = { ...fsp, async appendFile(path, data) {
+      if (!String(data).includes('"status":"unconfirmed"')) return fsp.appendFile(path, data);
+      attempts += 1;
+      if (mode === 'failed') throw Object.assign(new Error('ENOSPC'), { bytesWritten: 0 });
+      await fsp.appendFile(path, data);
+      throw new Error('close failed after append');
+    } };
+    try {
+      apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer', timeoutMs: 300 }, trigger: { presets: ['auto-approve'] } }, { home, host: { ok: true }, stderrWrite: () => {}, recordFs });
+      const core = coreOf(env.ctx);
+      const request = entererOf(env);
+      await request('s1', 'late');
+      await waitFor(() => attempts > 0 && !core.runtime.deliveryState().events.length, '初始记录交付结束');
+      const failure = (await core.service.getState('s1')).delivery.failures.find((f) => f.outlet === 'record');
+      assert.equal(failure.state, mode);
+      assert.equal(failure.attempts, mode === 'uncertain' ? 1 : 3);
+      streams.release(0);
+      await waitFor(() => !core.runtime.streamConcurrency().unconfirmedStreams && !core.runtime.deliveryState().events.length, '退出记录交付结束');
+      env.ctx.llm.stream = allowStream;
+      assert.equal(await request('s1', 'next'), 'allowed-once');
+      await core.runtime.idle();
+      await core.auditFile.flush();
+      const rows = readFileSync(join(home, 'approve-for-me', 'reviews', 's1.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+      assert.equal(attempts, failure.attempts);
+      assert.deepEqual(rows.filter((row) => row.streamExit).map((row) => row.streamExit.status), mode === 'uncertain' ? ['unconfirmed', 'exited-late'] : ['exited-late']);
+      assert.equal(globalThis[Symbol.for('approve-for-me.stream-residual-registry')].fileQueues.size, 0);
+    } finally { streams.release(0); await env.dispose(); resetResidualRegistry(); rmSync(home, { recursive: true, force: true }); }
+  });
+}
+
 test('apply：模型发起后宿主立即取消且没有退出路径，结算记录仍带残留更新', async () => {
   resetResidualRegistry();
   const home = tempHome();

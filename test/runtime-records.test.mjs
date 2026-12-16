@@ -812,7 +812,7 @@ test('v7 残留更新行：同一 (residualId, eventKind) 只摄取一次，初�
   assert.equal(loaded.record.streamExit.status, 'exited-late');
 });
 
-test('v7 残留更新行写失败：登记表重试同一事件不新增内存行，恢复后只落一条', async () => {
+test('残留更新行写失败：存储不重写同一事件，后续普通追加也不代为重试', async () => {
   const fs = memStoreFs();
   let fail = false;
   const append = fs.appendFile.bind(fs);
@@ -830,11 +830,12 @@ test('v7 残留更新行写失败：登记表重试同一事件不新增内存�
   assert.equal(failedDetail.record.persisted, false);
   assert.equal(store.hasUnpersisted('s1'), true);
   fail = false;
-  assert.equal(await store.record(update), true, '同一事件重试成功');
+  assert.equal(await store.record(update), false, '重复提交不重写结果不确定的事件');
+  assert.equal(await store.record(entry({ approvalId: 'a2', callId: 'c2' })), true);
   const lines = fs.files.get('mem/s1.jsonl').content.trim().split('\n').map((line) => JSON.parse(line));
-  assert.equal(lines.length, 2, '只有 settle 与一条更新行');
-  assert.equal(lines[1].residualId, 'r2');
-  assert.equal((await store.detail('s1', 'a1')).record.persisted, true);
+  assert.equal(lines.length, 2);
+  assert.ok(lines.every((row) => !row.residualId));
+  assert.equal((await store.detail('s1', 'a1')).record.persisted, false);
 });
 
 test('v7 同文件新旧存储实例：新实例的普通写入等待旧实例已认领的残留写入结束，不交错', async () => {
