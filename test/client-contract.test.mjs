@@ -204,9 +204,16 @@ test('设置页健康行读取的 concurrency 字段全部由 typert 声明', ()
   // 保留位之和优先取 globalReserved，缺失时按 reservedSlots[].count 求和；两种来源都在代码里。
   assert.match(health, /concurrency\.globalReserved/u, '保留位之和优先取 globalReserved');
   assert.match(health, /reservedSlots\.reduce\(\(sum, slot\) => sum \+ Math\.floor\(slot\.count\), 0\)/u, '没有 globalReserved 时按 reservedSlots[].count 求和');
-  // 上限句只出现一次：未确认计数行之后，或保留位行之后。
+  // 上限句只出现一次：未确认计数行之后，或熔断恢复条件之后；保留位本身不追加供应商超限句。
   assert.match(health, /let limitShown = false;/u, '上限句用 limitShown 去重');
-  assert.equal((health.match(/limitShown = true/gu) ?? []).length, 3, '三处可能追加上限句的位置都标记已显示');
+  assert.equal((health.match(/limitShown = true/gu) ?? []).length, 2, '两处可能追加上限句的位置都标记已显示，保留位处不再追加');
+  // 保留位按 reasonCounts 区分模型等待与非模型工作（design §7.4、15.1 第 10 项 2a）；typert 声明该字段。
+  assert.match(health, /slot\.reasonCounts/u, '健康行读取保留位的持位原因分类');
+  const reservedSchema = getStateSchema.shape.concurrency.unwrap().shape.reservedSlots.unwrap().element;
+  assert.ok('reasonCounts' in reservedSchema.shape, 'typert 声明 reservedSlots[].reasonCounts');
+  for (const reason of ['model-wait', 'investigation', 'host-read', 'other-work']) {
+    assert.ok(reason in reservedSchema.shape.reasonCounts.unwrap().shape, `reasonCounts 声明 ${reason}`);
+  }
 });
 
 test('presetCatalog 目录行带 isAuto：官方 auto 不作为可新增选项，已在名单中时可见并标“不接管”', () => {

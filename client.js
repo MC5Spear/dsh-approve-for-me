@@ -165,7 +165,7 @@ window.__ModuleLoader__.load({
 			"health.routeSuspended": "{provider}/{model}：已暂停发起审查（仍有 {n} 个模型调用未确认退出）",
 			"health.recovery": "未确认的模型调用减少到低于 {threshold} 个后自动恢复；若一直未减少到该数量，需重启 DSH。",
 			"health.reservedTotal": "仍有 {n} 个停用前开始的审查尚未结束，占用着并发名额。",
-			"health.reservedRecovery": "审查结束或确认退出后并发名额自动释放；若长时间不消失，需重启 DSH。",
+			"health.reservedRecovery": "尚未确认后台工作已结束。确认结束后会自动释放名额。若长时间没有变化，请联系 DSH 管理员核实。",
 			"a11y.rowField": "第 {row} 行：{field}",
 			"a11y.removeRow": "删除第 {row} 行",
 			"a11y.expandGroup": "展开{group}",
@@ -1034,7 +1034,7 @@ window.__ModuleLoader__.load({
 			"health.routeSuspended": "{provider}/{model}: reviewing paused (still {n} model calls with unconfirmed exit).",
 			"health.recovery": "Restores automatically once fewer than {threshold} unconfirmed model calls remain; if the count never drops below that, restart DSH.",
 			"health.reservedTotal": "{n} reviews started before the plugin was stopped have not yet finished and still occupy concurrency slots.",
-			"health.reservedRecovery": "Concurrency slots are released automatically once those reviews finish or are confirmed to have exited; if they do not go away, restart DSH.",
+			"health.reservedRecovery": "The background work has not been confirmed to have ended. Its slots will be released once it ends. If this persists, ask your DSH administrator to check.",
 			"a11y.rowField": "Row {row}: {field}",
 			"a11y.removeRow": "Remove row {row}",
 			"a11y.expandGroup": "Expand {group}",
@@ -9400,11 +9400,19 @@ window.__ModuleLoader__.load({
 				}
 				if (reserved !== null) {
 					lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line dsafm_health_reserved", children: fillLiteral(t("health.reservedTotal"), "{n}", String(reserved)) }, "health:reserved"));
-					if (!limitShown) {
-						lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line dsafm_health_limit", children: limitText }, "health:limit"));
-						limitShown = true;
+					// 仅有 model-wait 的保留位等待本次退出核对；有非模型工作占用时另附建议句（design §7.4、15.1 第 10 项 2a）。
+					// 原因缺失不能推测为模型等待；保留位本身不触发供应商超限或重启句。
+					const nonModel = reservedSlots.some((slot) => {
+						const counts = slot.reasonCounts;
+						if (counts === null || typeof counts !== "object") return false;
+						return ["investigation", "host-read", "other-work"].some((reason) => {
+							const value = counts[reason];
+							return typeof value === "number" && Number.isFinite(value) && value > 0;
+						});
+					});
+					if (nonModel) {
+						lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line dsafm_health_reserved_recovery", children: t("health.reservedRecovery") }, "health:reserved-recovery"));
 					}
-					lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line dsafm_health_reserved_recovery", children: t("health.reservedRecovery") }, "health:reserved-recovery"));
 				}
 				if (lines.length === 0) return null;
 				return jsxRuntime.jsx("div", { key: "health", className: "dsafm_health", children: lines });

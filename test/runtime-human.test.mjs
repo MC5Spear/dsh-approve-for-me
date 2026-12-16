@@ -573,7 +573,7 @@ test('queue-full 与 queue-timeout 在待答卡与审计里保留真实原因，
   await Promise.all([hold, timed]);
 });
 
-test('ISS-639 人工通道：审查中有效答复到达即结算并撤卡，不等审查任务返回；审查任务返回前审批位按 review-stream-pending 保留', async (t) => {
+test('ISS-639 人工通道：审查中有效答复到达即结算并撤卡，不等审查任务返回；未发起模型调用时审批位按非模型工作保留', async (t) => {
   // 挂起的审查替身：中止后不立即返回，模拟端口仍在等模型流退出。
   let resolveReview;
   const started = { count: 0, aborted: 0 };
@@ -605,9 +605,9 @@ test('ISS-639 人工通道：审查中有效答复到达即结算并撤卡，不
   assert.equal(env.runtime.pendingState('s1').entries.length, 0, '卡片撤回');
   assert.equal(env.runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'rejected' }).status, 'no-pending', '结算后点击无效，不重复通知');
   assert.equal(env.sent.length, 0, '人工直接作答不因开关额外通知');
-  await waitFor(() => env.runtime.stats().scheduler.running === 1, '审查任务未返回：审批位仍按 review-stream-pending 保留');
-  const hold = env.runtime.residualStreams().find((entry) => entry.reason === 'review-stream-pending');
-  assert.ok(hold, '保留原因记 review-stream-pending');
+  await waitFor(() => env.runtime.stats().scheduler.running === 1, '审查任务未返回：审批位仍按非模型工作保留');
+  const hold = env.runtime.residualStreams().find((entry) => entry.reason === 'other-work');
+  assert.ok(hold, '未发起模型调用不记模型流等待，保留原因记 other-work');
   assert.equal(hold.slotReleased, false);
   // 审查任务返回：归还位；迟到的模型结论丢弃，不改判、不重复通知。
   resolveReview({ kind: 'model-deny', risk: 'critical' });

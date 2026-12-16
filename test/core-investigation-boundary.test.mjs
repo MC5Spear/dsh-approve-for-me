@@ -1553,7 +1553,7 @@ test('ISS-629：POSIX 取消按进程组停止，kill(-pgid) 探测确认无残�
   assert.equal(result.residual, undefined);
 });
 
-test('ISS-629：POSIX 组内仍有进程时如实登记残留；有界再核仍存在则 unconfirmed', async () => {
+test('ISS-629：POSIX 组内仍有进程时如实登记残留；有界再核仍存在则 residual', async () => {
   const killImpl = (pid, signal) => {
     if (signal === 0) return true; // 组一直存在
   };
@@ -1575,7 +1575,7 @@ test('ISS-629：POSIX 组内仍有进程时如实登记残留；有界再核仍�
   assert.equal(result.residual, true);
   assert.equal(typeof result.residualWait?.then, 'function');
   const settled = await withBoundedWait(() => result.residualWait);
-  assert.equal(settled.status, 'unconfirmed');
+  assert.equal(settled.status, 'residual', '有界再核仍能确认组内存在：归 residual 而不是缺证');
   assert.ok(settled.waitedMs <= 120, `再核有界：${settled.waitedMs}ms`);
   assert.deepEqual(result.stop.pids, [5250]);
 });
@@ -1649,7 +1649,7 @@ test('ISS-629：核对脚本报告 partial 或无法核对时如实记为 unconf
   assert.deepEqual(result.stop.pids, [4343, 4344], 'remainingPids 交给复核窗口');
   assert.equal(result.stop.outcome, 'identity-unverified', '候选创建时间读不到：结局说明未确认的原因');
   assert.equal(result.residual, true);
-  assert.equal((await withBoundedWait(() => result.residualWait)).status, 'unconfirmed');
+  assert.equal((await withBoundedWait(() => result.residualWait)).status, 'residual', '保留的 PID 仍可探测到存活');
 
   // 核对脚本本次没有输出可解析的结局：不采用任何未核对结束，只结束自己持有的子进程。
   const main2 = fakeHangingChild(4346);
@@ -1741,7 +1741,7 @@ test('ISS-629：核对脚本的四种未确认结局走完整停止流程——�
     assert.equal(result.stop.outcome, item.outcome, item.name);
     assert.deepEqual(result.stop.pids, item.pids, `${item.name}：可继续探测的进程号`);
     assert.equal(result.residual, true, `${item.name}：残留交给复核窗口`);
-    assert.equal((await withBoundedWait(() => result.residualWait)).status, 'unconfirmed', item.name);
+    assert.equal((await withBoundedWait(() => result.residualWait)).status, item.pids?.length ? 'residual' : 'unconfirmed', item.name);
   }
 });
 
@@ -1919,7 +1919,7 @@ test('ISS-629：POSIX 子进程先退出而同组后代仍在运行时继续向�
   assert.equal(stubbornResult.stop.direct, 'exited');
   assert.equal(stubbornResult.stop.descendants, 'unconfirmed');
   assert.equal(stubbornResult.residual, true);
-  assert.equal((await withBoundedWait(() => stubbornResult.residualWait)).status, 'unconfirmed');
+  assert.equal((await withBoundedWait(() => stubbornResult.residualWait)).status, 'residual', '仍有可探测成员的组归 residual');
 });
 
 test('ISS-629：停止核对自身命令使用 direct 模式，不再递归树核对', async () => {

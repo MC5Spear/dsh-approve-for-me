@@ -827,6 +827,55 @@ test('v8 getState concurrency/delivery：预留位、运行/排队、交付事�
   }
 });
 
+test('v8 getState concurrency：reservedSlots.reasonCounts 按原因分别计数，多原因不相加成名额；缺 explicit 时按 reservations 推导', async () => {
+  const REG_KEY = Symbol.for('approve-for-me.stream-residual-registry');
+  const previous = globalThis[REG_KEY];
+  const cfg = normalizeConfig(Config({ concurrency: { max: 2, perSession: 1, queueMax: 8, queueTimeoutMs: 30000, queueCountsTowardReview: false } }));
+  const gate = { read: () => ({ ok: true, cfg }) };
+  try {
+    globalThis[REG_KEY] = {
+      snapshot: () => ({
+        unconfirmedStreams: 0,
+        unconfirmedStreamsOverflowed: 0,
+        routeSuspended: [],
+        streamSuspendThreshold: 2,
+        reservedSlots: [
+          {
+            provider: 'p', model: 'm', count: 2,
+            reasonCounts: { 'model-wait': 1, investigation: 2, 'host-read': 0, 'other-work': 0 },
+          },
+          {
+            provider: 'q', model: 'n',
+            reservations: [
+              { reservationId: 'a', holdReasons: ['other-work'] },
+              { reservationId: 'b', holdReasons: ['host-read', 'other-work'] },
+            ],
+            admittedCap: 3,
+          },
+        ],
+      }),
+    };
+    const runtime = { stats: () => ({ scheduler: { running: 0, queued: 0 } }), pendingReviews: [] };
+    const service = makeService({ core: { state: 'accepting', runtime }, config: gate });
+    const state = getStateResultSchema.parse(await service.getState('s1'));
+    assert.equal(state.concurrency.reservedSlots.length, 2);
+    assert.deepEqual(state.concurrency.reservedSlots[0], {
+      provider: 'p', model: 'm', count: 2,
+      reasonCounts: { 'model-wait': 1, investigation: 2, 'host-read': 0, 'other-work': 0 },
+    });
+    assert.equal(state.concurrency.reservedSlots[0].count, 2, '一个作业可有两个原因，分类数不累加为名额');
+    assert.deepEqual(state.concurrency.reservedSlots[1], {
+      provider: 'q', model: 'n', count: 2,
+      reasonCounts: { 'host-read': 1, 'other-work': 2 },
+      admittedCap: 3,
+    });
+    assert.equal(state.concurrency.reservedSlots[1].reasonCounts['model-wait'], undefined, '缺失原因不推测为 model-wait');
+  } finally {
+    if (previous === undefined) delete globalThis[REG_KEY];
+    else globalThis[REG_KEY] = previous;
+  }
+});
+
 test('v13 getState.delivery：审计文件的轮转/删除失败摘要并入 failures，溢出计数与登记表分列相加', async () => {
   const auditPath = `mem-v13-audit-${Date.now()}.log`;
   const failures = [

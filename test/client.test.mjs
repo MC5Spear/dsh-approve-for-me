@@ -17303,10 +17303,10 @@ test('设置页健康行保留位：停用实例留下的在途审查另成一�
   };
   const ZH_LIMIT = '供应商实际处理的请求数可能暂时超过你设置的上限。';
   const ZH_RESERVED = '仍有 2 个停用前开始的审查尚未结束，占用着并发名额。';
-  const ZH_RESERVED_RECOVERY = '审查结束或确认退出后并发名额自动释放；若长时间不消失，需重启 DSH。';
+  const ZH_RESERVED_HINT = '尚未确认后台工作已结束。确认结束后会自动释放名额。若长时间没有变化，请联系 DSH 管理员核实。';
   const countOf = (text, needle) => text.split(needle).length - 1;
 
-  // 1. N=0、无熔断、有保留位：只显示保留位行 + 上限句 + 恢复条件；{n} 取 globalReserved（不是 reservedSlots 之和 3）。
+  // 1. N=0、无熔断、有保留位：只显示保留位行，不追加供应商超限句或重启提示；{n} 取 globalReserved（不是 reservedSlots 之和 3）。
   const { renderLang, dicts } = await mountSettings({
     unconfirmedStreams: 0, unconfirmedStreamsOverflowed: 0, routeSuspended: [], streamSuspendThreshold: 2,
     reservedSlots: [{ provider: 'zai', model: 'glm-5.3', count: 2 }, { provider: 'zai', model: 'glm-9', count: 1 }], globalReserved: 2,
@@ -17315,11 +17315,10 @@ test('设置页健康行保留位：停用实例留下的在途审查另成一�
   assert.ok(rendered.queueGroup, '含健康行的队列组在场');
   assert.ok(findByClass(rendered.queueGroup, 'dsafm_health_reserved'), '保留位行渲染在组节点内（分组收起时仍可见）');
   let lines = findAllByClass(rendered.health, 'dsafm_health_line').map(flatText);
-  assert.deepEqual(lines, [ZH_RESERVED, ZH_LIMIT, ZH_RESERVED_RECOVERY], 'N=0 时顺序为保留位行 → 上限句 → 恢复条件');
+  assert.deepEqual(lines, [ZH_RESERVED], 'N=0 且无持位原因分类时只显示保留位行');
   assert.equal(lines.includes('仍有 0 个模型调用未确认退出。'), false, 'N=0 不显示未确认计数行');
   assert.equal(lines.includes('未确认的模型调用减少到低于 2 个后自动恢复'), false, '无熔断不显示熔断恢复条件');
-  assert.equal(countOf(flatText(rendered.queueGroup), ZH_LIMIT), 1, '上限句只出现一次');
-  assert.equal(findAllByClass(rendered.health, 'dsafm_health_limit').length, 1, '上限句节点只有一个');
+  assert.equal(countOf(flatText(rendered.queueGroup), ZH_LIMIT), 0, '仅有保留位不追加供应商超限句');
   // 读屏：保留位行是普通段落文本，与相邻健康行一起可读；没有新的 aria 标签。
   const reservedNode = findByClass(rendered.health, 'dsafm_health_reserved');
   assert.equal(reservedNode.type, 'p', '保留位行是普通段落');
@@ -17334,7 +17333,7 @@ test('设置页健康行保留位：停用实例留下的在途审查另成一�
   });
   rendered = await summed.renderLang('zh');
   lines = findAllByClass(rendered.health, 'dsafm_health_line').map(flatText);
-  assert.deepEqual(lines, ['仍有 3 个停用前开始的审查尚未结束，占用着并发名额。', ZH_LIMIT, ZH_RESERVED_RECOVERY], '无 globalReserved 时按 count 求和');
+  assert.deepEqual(lines, ['仍有 3 个停用前开始的审查尚未结束，占用着并发名额。'], '无 globalReserved 时按 count 求和');
 
   // 3. N>0 且有保留位：上限句跟在未确认计数行后只出现一次，保留位行之后不再重复；保留位行在熔断行与恢复条件之后。
   const both = await mountSettings({
@@ -17350,7 +17349,6 @@ test('设置页健康行保留位：停用实例留下的在途审查另成一�
     'zai/glm-9：已暂停发起审查（仍有 2 个模型调用未确认退出）',
     '未确认的模型调用减少到低于 2 个后自动恢复；若一直未减少到该数量，需重启 DSH。',
     '仍有 1 个停用前开始的审查尚未结束，占用着并发名额。',
-    ZH_RESERVED_RECOVERY,
   ], 'N>0 时上限句只跟在未确认计数行后，保留位行在熔断行与恢复条件之后');
   assert.equal(countOf(flatText(rendered.queueGroup), ZH_LIMIT), 1, 'N>0 时上限句不因保留位行重复');
 
@@ -17367,7 +17365,6 @@ test('设置页健康行保留位：停用实例留下的在途审查另成一�
     '未确认的模型调用减少到低于 2 个后自动恢复；若一直未减少到该数量，需重启 DSH。',
     ZH_LIMIT,
     '仍有 1 个停用前开始的审查尚未结束，占用着并发名额。',
-    ZH_RESERVED_RECOVERY,
   ], 'N 缺失时上限句跟在熔断恢复条件后一次，保留位行后不重复');
 
   // 4. 全为 0：保留位行、上限句都不显示；健康行整体不渲染（N=0 且无保留位时不显示上限句）。
@@ -17388,15 +17385,36 @@ test('设置页健康行保留位：停用实例留下的在途审查另成一�
   rendered = await zeroCount.renderLang('zh');
   assert.equal(rendered.queueGroup, undefined, 'count 为 0 与形状不对的条目不触发保留位行');
 
-  // 6. 英文一次：{n} 取 globalReserved，三句按同一顺序。
+  // 6. 英文一次：{n} 取 globalReserved，仅有保留位时只显示保留位句。
   rendered = await renderLang('en');
   assert.ok(findByClass(rendered.queueGroup, 'dsafm_health_reserved'), '英文保留位行在组节点内可见');
   lines = findAllByClass(rendered.health, 'dsafm_health_line').map(flatText);
   assert.deepEqual(lines, [
     '2 reviews started before the plugin was stopped have not yet finished and still occupy concurrency slots.',
-    'Requests actually handled by the provider may temporarily exceed the limit you set.',
-    'Concurrency slots are released automatically once those reviews finish or are confirmed to have exited; if they do not go away, restart DSH.',
-  ], '英文三句取字典原文，顺序为保留位行 → 上限句 → 恢复条件');
+  ], '英文仅有保留位时只显示保留位句');
+
+  // 7. 按 reasonCounts 区分：仅 model-wait 只显示保留位行；有非模型持位原因才追加建议句。
+  const modelOnly = await mountSettings({
+    unconfirmedStreams: 0, unconfirmedStreamsOverflowed: 0, routeSuspended: [], streamSuspendThreshold: 2,
+    reservedSlots: [{ provider: 'zai', model: 'glm-5.3', count: 1, reasonCounts: { 'model-wait': 1, investigation: 0, 'host-read': 0, 'other-work': 0 } }], globalReserved: 1,
+  });
+  rendered = await modelOnly.renderLang('zh');
+  lines = findAllByClass(rendered.health, 'dsafm_health_line').map(flatText);
+  assert.deepEqual(lines, ['仍有 1 个停用前开始的审查尚未结束，占用着并发名额。'], '仅 model-wait 不追加非模型建议句');
+  const nonModel = await mountSettings({
+    unconfirmedStreams: 0, unconfirmedStreamsOverflowed: 0, routeSuspended: [], streamSuspendThreshold: 2,
+    reservedSlots: [{ provider: 'zai', model: 'glm-5.3', count: 1, reasonCounts: { 'model-wait': 0, investigation: 1, 'host-read': 0, 'other-work': 0 } }], globalReserved: 1,
+  });
+  rendered = await nonModel.renderLang('zh');
+  lines = findAllByClass(rendered.health, 'dsafm_health_line').map(flatText);
+  assert.deepEqual(lines, ['仍有 1 个停用前开始的审查尚未结束，占用着并发名额。', ZH_RESERVED_HINT], '非模型持位原因追加建议句，不提示重启恢复模型路由');
+  assert.equal(countOf(flatText(rendered.queueGroup), ZH_LIMIT), 0, '仅有保留位与非模型工作时不追加供应商超限句');
+  rendered = await nonModel.renderLang('en');
+  lines = findAllByClass(rendered.health, 'dsafm_health_line').map(flatText);
+  assert.deepEqual(lines, [
+    '1 reviews started before the plugin was stopped have not yet finished and still occupy concurrency slots.',
+    'The background work has not been confirmed to have ended. Its slots will be released once it ends. If this persists, ask your DSH administrator to check.',
+  ], '英文非模型持位原因同样追加建议句');
   for (const key of ['health.reservedTotal', 'health.reservedRecovery']) assert.ok(dicts.en[key], `字典缺 ${key}`);
 });
 

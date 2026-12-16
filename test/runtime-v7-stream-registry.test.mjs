@@ -659,7 +659,7 @@ test('跨路由与全局容量：路由 S 两笔在途转存后，路由 T 的�
   await Promise.all(pendings);
 });
 
-test('未越过模型发起点的审查：停用后不转存、不进 reservedSlots，迟到返回不登记残留', async (t) => {
+test('装配未结束时停用：转存实际名额但不登记模型残留，退出后唤醒新实例', async (t) => {
   resetResidualRegistry();
   const clock = fakeClock();
   let resolveReview;
@@ -695,11 +695,11 @@ test('未越过模型发起点的审查：停用后不转存、不进 reservedSl
   await waitFor(() => resolveReview !== undefined && first.runtime.stats().scheduler.running === 1, '取得执行位、停在发起点之前');
   const parked = parkInLifecycleStop(first);
   const parkedTask = parked.parked;
-  assert.equal(parked.transferred, 0, '没有发起过模型调用的审查不转存');
+  assert.equal(parked.transferred, 1);
   let concurrency = first.runtime.streamConcurrency();
-  assert.deepEqual(concurrency.reservedSlots, []);
-  assert.deepEqual(concurrency.pendingReviews, []);
-  assert.equal(concurrency.globalReserved, 0);
+  assert.deepEqual(concurrency.pendingReviews[0].holdReasons, ['host-read']);
+  assert.equal(concurrency.pendingReviews[0].callKey, null);
+  assert.equal(concurrency.globalReserved, 1);
   assert.equal(concurrency.unconfirmedStreams, 0);
   assert.equal(first.runtime.stats().scheduler.running, 0, '执行位随停用归还');
   const second = harness({
@@ -716,10 +716,11 @@ test('未越过模型发起点的审查：停用后不转存、不进 reservedSl
   const secondPending = second.request('s1', 'c-new');
   let secondSettled;
   secondPending.then((value) => { secondSettled = value; });
-  await waitFor(() => secondSettled !== undefined, '新实例同路由同会话的申请不被扣位');
-  assert.equal(secondSettled, 'allowed-once');
+  await waitFor(() => second.runtime.stats().scheduler.queued === 1, '等待装配退出');
+  assert.equal(secondSettled, undefined);
   // 迟到返回：端口在发起点前看到停止信号，不再发起调用，也不产生残留。
   resolveReview();
+  assert.equal(await secondPending, 'allowed-once');
   await pending;
   await clock.tick();
   assert.equal(launchedAfterStop, false, '停用后没有新的模型调用');
@@ -729,7 +730,7 @@ test('未越过模型发起点的审查：停用后不转存、不进 reservedSl
   assert.deepEqual(second.runtime.residualStreams(), []);
 });
 
-test('保留位计时上界：转存后由登记表计时器到点，同一同步步骤登记 unavailable 并释放三层保留位；迟到确认退出转 exited-late', async (t) => {
+test('保留位计时上界：转存后原计时器到点，同一同步步骤登记 unavailable 并释放三层保留位；迟到确认退出转 exited-late', async (t) => {
   resetResidualRegistry();
   const clock = fakeClock();
   const firstReview = hangingModelReview('call-hold');
@@ -797,7 +798,6 @@ test('保留位计时上界：转存后由登记表计时器到点，同一同�
   assert.equal(residual.admittedCap, 1);
   // 到点后新申请按同路由上限准入：保留位已释放，残留只计数不占位。
   const nextPending = second.request('s1', 'c-next');
-  await waitFor(() => second.runtime.stats().scheduler.running === 1, '保留位释放后同路由新申请进入');
   assert.equal(await nextPending, 'allowed-once');
   // 迟到返回且模型流确认退出：同一 residualId 转 exited-late，计数减一。
   firstReview.resolvers[0]({ kind: 'failure', reason: 'aborted', streamExit: { status: 'returned', waitedMs: 120 }, streamCallId: 'call-hold:1', provider: 'p', model: 'm', stage: 'reviewing' });

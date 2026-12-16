@@ -64,6 +64,7 @@ function hangingReview() {
   const review = (binding, ctx) => {
     started.count += 1;
     ctx?.onStage?.('reviewing');
+    ctx.onModelCall({ callKey: `hanging:${binding.callId}`, callSeq: 1 });
     const onAbort = () => { started.aborted += 1; };
     if (ctx?.signal?.aborted === true) onAbort();
     else ctx?.signal?.addEventListener?.('abort', onAbort, { once: true });
@@ -2209,11 +2210,11 @@ test('ISS-629 运行时：调查残留未确认时复核窗口内继续占执行
   assert.equal(runtime.stats().unknownResiduals, 0, '窗口内退出不计入未知残留');
 });
 
-test('ISS-629 运行时：调查残留未确认后，下一条请求仍进入审查并结算（不阻塞后续审批）', async (t) => {
+test('ISS-629 运行时：调查复核窗口耗尽仍保留名额，迟到确认主动唤醒下一笔', async (t) => {
   let resolveWait;
   const wait = new Promise((resolve) => { resolveWait = resolve; });
   let calls = 0;
-  const { runtime, request } = setup(t, {
+  const { runtime, request, clock } = setup(t, {
     kill: () => true,
     review: async (binding, ctx) => {
       calls += 1;
@@ -2243,22 +2244,27 @@ test('ISS-629 运行时：调查残留未确认后，下一条请求仍进入审
   const second = request('s1', 'c-after-residual');
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(calls, 1, '窗口内第二笔不启动审查');
-  resolveWait({ status: 'still-running', waitedMs: 1 });
-  await waitFor(() => runtime.stats().scheduler.running === 0, '窗口耗尽归还执行位');
-  const residual = runtime.investigationResiduals()[0];
-  assert.equal(residual.status, 'residual', '窗口耗尽时探测仍存活：记 residual');
-  assert.equal(residual.slotReleased, true, '窗口耗尽后位已归还');
-  assert.equal(runtime.stats().unknownResiduals, 1, '计入未知残留');
-  assert.equal(await second, 'allowed-once', '后续审批照常进入审查，不被未知残留阻塞');
-  assert.equal(calls, 2);
-  // 新审批取得运行位时探测一次：探测仍存活，保持 residual，不写 exited-late。
-  assert.equal(runtime.investigationResiduals()[0].status, 'residual');
+  const next = Promise.withResolvers();
+  let checks = 0;
+  resolveWait({ status: 'still-running', waitedMs: 1, recheck: () => { checks++; return next.promise; } });
+  await clock.tick();
+  assert.equal(runtime.investigationResiduals()[0].slotReleased, false);
+  clock.advance(250);
+  await clock.tick();
+  clock.advance(1000);
+  await clock.tick();
+  assert.equal(checks, 1);
+  assert.equal(calls, 1);
+  next.resolve({ status: 'exited-late' });
+  await waitFor(() => calls === 2, '退出后自动唤醒下一笔');
+  assert.equal(await second, 'allowed-once');
+  assert.equal(runtime.stats().unknownResiduals, 0);
 });
 
-test('ISS-629 运行时：窗口耗尽仍存活记 residual 并归还位，停用报告列出三态 investigationResiduals', async (t) => {
+test('ISS-629 运行时：窗口耗尽仍存活记 residual 并转存占用，停用报告列出三态 investigationResiduals', async (t) => {
   let resolveWait;
   const wait = new Promise((resolve) => { resolveWait = resolve; });
-  const { runtime, request } = setup(t, {
+  const { runtime, request, clock } = setup(t, {
     kill: () => true,
     review: async (binding, ctx) => {
       ctx.onStage('reviewing');
@@ -2278,14 +2284,15 @@ test('ISS-629 运行时：窗口耗尽仍存活记 residual 并归还位，停�
     },
   });
   assert.equal(await request('s1', 'c-resid-stop'), 'rejected');
-  resolveWait({ status: 'unconfirmed', waitedMs: 5000 });
+  resolveWait({ status: 'residual', waitedMs: 5000 });
+  await clock.tick();
   await waitFor(() => runtime.stats().unknownResiduals === 1, '再核后计入未知残留');
-  assert.equal(runtime.stats().scheduler.running, 0, '窗口耗尽：归还执行位，只留有界的未知残留计数');
+  assert.equal(runtime.stats().scheduler.running, 1);
   const residual = runtime.investigationResiduals()[0];
   assert.equal(residual.status, 'residual', '探测仍存在记 residual，不是 unconfirmed');
   assert.equal(residual.exitPath, 'still-running');
   assert.equal(residual.checks, 1, '复核一次');
-  assert.equal(residual.slotReleased, true);
+  assert.equal(residual.slotReleased, false);
   const report = await runtime.stop();
   assert.equal(report.investigationResiduals.length, 1);
   assert.equal(report.investigationResiduals[0].tool, 'process_list');
@@ -2293,12 +2300,14 @@ test('ISS-629 运行时：窗口耗尽仍存活记 residual 并归还位，停�
   assert.equal(report.investigationResiduals[0].exitPath, 'still-running', '有界再核仍存在：明确标为仍在运行');
   assert.equal(report.investigationResiduals[0].kind, 'investigation');
   assert.deepEqual(report.investigationResiduals[0].pids, [888888]);
-  assert.equal(report.unknownResiduals, 0, '停止后未知残留计数清零');
+  assert.equal(report.unknownResiduals, 1);
+  assert.deepEqual(report.pendingReviews[0].holdReasons, ['investigation']);
+  assert.equal(report.pendingReviews[0].callKey, null);
   assert.equal(runtime.stats().scheduler.running, 0, '停止交出残留后仍不占位');
-  assert.equal(runtime.investigationResiduals().length, 0);
+  assert.equal(runtime.investigationResiduals().length, 1);
 });
 
-test('ISS-629 运行时：没有 PID 集合的 unconfirmed 在登记时窗口即耗尽、不探测，追踪到期记 tracking expired', async (t) => {
+test('ISS-629 运行时：没有 PID 集合或退出证据时超过五分钟仍保留占用', async (t) => {
   const probed = [];
   const clock = fakeClock();
   const { runtime, request } = setup(t, {
@@ -2321,66 +2330,42 @@ test('ISS-629 运行时：没有 PID 集合的 unconfirmed 在登记时窗口即
   });
   assert.equal(await request('s1', 'c-nopid'), 'rejected');
   await waitFor(() => runtime.stats().unknownResiduals === 1, '登记即窗口耗尽，计入未知残留');
-  assert.equal(runtime.stats().scheduler.running, 0, '没有可等待退出路径：不为不会到来的结局占位');
+  assert.equal(runtime.stats().scheduler.running, 1);
   const residual = runtime.investigationResiduals()[0];
   assert.equal(residual.status, 'unconfirmed');
   assert.equal(residual.exitPath, 'unconfirmed');
-  assert.equal(residual.slotReleased, true);
+  assert.equal(residual.slotReleased, false);
   // 追踪时限内：保持 unconfirmed，不写 exited-late。
   clock.advance(299000);
   await clock.tick();
   assert.equal(runtime.investigationResiduals()[0].status, 'unconfirmed');
   assert.equal(runtime.investigationResiduals()[0].tracking, undefined, '时限未到不标 expired');
-  // 追踪时限到期：保持 unconfirmed、记 tracking expired、移出计数、不写 exited-late。
   clock.advance(1001);
   await clock.tick();
-  const expired = runtime.investigationResiduals()[0];
-  assert.equal(expired.status, 'unconfirmed', '到期不冒充已退出');
-  assert.equal(expired.tracking, 'expired', '到期标 expired');
-  assert.equal(runtime.stats().unknownResiduals, 0, '到期移出未知残留计数');
-  let detail = await runtime.traceRecord('s1', (await runtime.traceRecords('s1')).records[0].approvalId);
-  for (let attempt = 0; attempt < 100 && detail.record.investigation?.stop?.details?.[0]?.tracking !== 'expired'; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    detail = await runtime.traceRecord('s1', (await runtime.traceRecords('s1')).records[0].approvalId);
-  }
-  assert.equal(detail.record.investigation.stop.details[0].status, 'unconfirmed');
-  assert.equal(detail.record.investigation.stop.details[0].tracking, 'expired');
-  assert.equal(detail.record.investigation.stop.details[0].slotReleased, true);
-  assert.deepEqual(probed, [], '没有 PID 集合的项不做存活探测');
+  assert.equal(runtime.investigationResiduals()[0].tracking, undefined);
+  assert.equal(runtime.stats().unknownResiduals, 1);
+  assert.equal(runtime.stats().scheduler.running, 1);
+  assert.deepEqual(probed, []);
 });
 
-test('ISS-629 运行时：未知残留的 PID 全部消失时，新审批取得运行位即记 exited-late 并移出计数；PID 仍被占用则不写', async (t) => {
-  const alive = new Map([[900001, true], [900002, true]]);
-  let calls = 0;
-  const { runtime, request } = setup(t, {
-    kill: (pid) => { if (alive.get(pid) !== true) throw Object.assign(new Error('gone'), { code: 'ESRCH' }); return true; },
-    review: async (binding, ctx) => {
-      calls += 1;
-      ctx.onStage('reviewing');
-      if (calls <= 2) {
-        const pid = calls === 1 ? 900001 : 900002;
-        return {
-          kind: 'failure', reason: 'cancelled', failureCode: 'cancelled',
-          investigation: { rounds: 1, calls: 1, failures: 0, tools: [], stop: { occurrences: 1, unconfirmed: 1, waitedMs: 1, details: [{ tool: 'process_list', reason: 'timeout', method: 'taskkill-tree', direct: 'unconfirmed', descendants: 'unconfirmed', waitedMs: 1, pids: [pid] }] } },
-          localResidualWaits: [{ tool: 'process_list', reason: 'timeout', method: 'taskkill-tree', direct: 'unconfirmed', descendants: 'unconfirmed', waitedMs: 1, pids: [pid], wait: Promise.resolve({ status: 'unconfirmed', waitedMs: 1 }) }],
-        };
-      }
-      return { kind: 'model-allow', modelOutcome: 'allow', risk: 'low', authorization: 'high', rationale: 'ok', attempts: 1, provider: 'p', model: 'm' };
+test('两项调查共用同一份名额，退出证据逐项确认；只有最后一项退出才归还', async (t) => {
+  const waits = [Promise.withResolvers(), Promise.withResolvers()];
+  const { runtime, request, clock } = setup(t, {
+    review: async (_binding, ctx) => {
+      const items = waits.map(({ promise }, i) => ({ tool: 'process_list', pids: [900001 + i], wait: promise }));
+      items.forEach(ctx.onInvestigationResidual);
+      return { kind: 'failure', localResidualWaits: items };
     },
   });
   assert.equal(await request('s1', 'c-p1'), 'rejected');
-  assert.equal(await request('s1', 'c-p2'), 'rejected');
-  await waitFor(() => runtime.stats().unknownResiduals === 2, '两项计入未知残留');
-  // 两个 PID 都仍存在：新审批取得运行位时探测，不写 exited-late。
-  assert.equal(await request('s1', 'c-probe-1'), 'allowed-once');
   assert.equal(runtime.stats().unknownResiduals, 2);
-  // PID 被复用（同号仍存在）：探测为真，不写 exited-late——由追踪时限截止。
-  assert.ok(runtime.investigationResiduals().every((entry) => entry.status !== 'exited-late'));
-  // 一个 PID 消失：下一次取得运行位时记 exited-late 并移出计数；另一个保持。
-  alive.set(900002, false);
-  assert.equal(await request('s1', 'c-probe-2'), 'allowed-once');
-  await waitFor(() => runtime.stats().unknownResiduals === 1, '消失的 PID 移出计数');
-  assert.equal(runtime.investigationResiduals().some((entry) => entry.status === 'residual' || entry.status === 'unconfirmed'), true, '仍存在的保持原状');
+  waits[1].resolve({ status: 'exited-late' });
+  await clock.tick();
+  assert.equal(runtime.stats().unknownResiduals, 1);
+  assert.equal(runtime.stats().scheduler.running, 1);
+  waits[0].resolve({ status: 'exited-late' });
+  await clock.tick();
+  assert.equal(runtime.stats().scheduler.running, 0);
 });
 
 test('ISS-629 运行时：未知残留达到上限后 process_list 返回 PROCESS_RESIDUAL_LIMIT，文件工具与另一会话审批照常', async (t) => {
@@ -2390,6 +2375,7 @@ test('ISS-629 运行时：未知残留达到上限后 process_list 返回 PROCES
   let resid = 0;
   const limit = UNCONFIRMED_RESIDUAL_MAX;
   const { runtime, request } = setup(t, {
+    config: { concurrency: { max: limit + 1, perSession: limit } },
     clock,
     sessions: ['s1', 's2'],
     presets: new Map([['s1', 'auto-approve'], ['s2', 'auto-approve']]),
@@ -2413,8 +2399,7 @@ test('ISS-629 运行时：未知残留达到上限后 process_list 返回 PROCES
   assert.equal(runtime.residuals.limitReached(), true);
   // 达到上限只拒调查：审批结论不变、另一会话审批照常。
   assert.equal(await request('s2', 'c-other-session'), 'allowed-once');
-  // 上限计数不占位：无关正常审批不被持续阻挡。结果已交宿主后，执行位在该笔记录写入静止时归还（有界，ISS-639）。
-  await waitFor(() => runtime.stats().scheduler.running === 0, '记录写入静止后归还位；上限计数不占位');
+  assert.equal(runtime.stats().scheduler.running, limit);
   assert.equal(runtime.residuals.size(), limit);
   // 用运行时的计数驱动调查工具集：process_list 在启动任何子进程之前被拒，文件工具照常。
   let spawned = 0;
@@ -2565,8 +2550,8 @@ test('ISS-639 运行时：审查任务在保留上界后仍未返回——位归
   clock.advance(REVIEW_STREAM_PENDING_HOLD_MS + 1);
   await clock.tick();
   assert.equal(runtime.stats().scheduler.running, 0, '保留上界到点：归还执行位');
-  const held = runtime.residualStreams().find((entry) => entry.reason === 'review-stream-pending');
-  assert.ok(held, '登记保留到任务迟到返回为止');
+  const [held] = runtime.residualStreams();
+  assert.equal(held.callKey, 'hold-expired:1');
   assert.equal(held.exitPath, 'unavailable');
   assert.equal(held.slotReleased, true);
   // 迟到返回：只登记残留、不重新占位。
@@ -2598,6 +2583,60 @@ test('ISS-639 运行时：原始请求取消同样不等审查任务返回，位
   await waitFor(() => runtime.stats().scheduler.running === 0, '任务返回后归还位');
   assert.equal(runtime.residualStreams().length, 0);
   assert.equal(await outcomePromise, 'cancelled');
+});
+
+test('ISS-639 运行时：端口窗口到期立即登记残留——先核实提前登记残留再触发迟到退出', async (t) => {
+  const clock = fakeClock();
+  const streamWait = Promise.withResolvers();
+  const reviewDone = Promise.withResolvers();
+  let calls = 0;
+  const { runtime, request } = setup(t, {
+    clock,
+    sessions: ['s1', 's2'],
+    presets: new Map([['s1', 'auto-approve'], ['s2', 'auto-approve']]),
+    config: { concurrency: { max: 1, perSession: 2, queueTimeoutMs: 60000 } },
+    review: (binding, ctx) => {
+      calls += 1;
+      ctx.onStage('reviewing');
+      if (calls > 1) return { kind: 'model-allow', modelOutcome: 'allow', risk: 'low' };
+      ctx.onModelCall({ callKey: 'early:1', callSeq: 1, provider: 'p', model: 'm', attempt: 1 });
+      // 端口已确认真实调用超过退出窗口：即使审查还要继续，也应立即登记残留，不等其他工作结束。
+      ctx.onModelCallEnd({ callKey: 'early:1', status: 'unconfirmed', wait: streamWait.promise, waitedMs: 1500, attempt: 1 });
+      return reviewDone.promise;
+    },
+  });
+  const first = request('s1', 'c-early-residual');
+  await waitFor(() => calls === 1 && runtime.streamConcurrency().unconfirmedStreams === 1, '端口报告未确认后立即登记残留');
+  assert.equal(runtime.stats().scheduler.running, 1, '审查任务未返回：执行位仍由其他审查工作占用');
+  let residual = runtime.residualStreams().find((entry) => entry.kind === 'stream');
+  assert.ok(residual, '未等审查任务返回就已有模型流残留');
+  assert.equal(residual.waitResult, 'pending');
+  assert.equal(residual.exitPath, 'window-elapsed');
+  assert.equal(residual.slotReleased, false, '提前登记时其他审查工作未结束，执行位尚未归还');
+  const second = request('s2', 'c-waiting-behind');
+  await waitFor(() => runtime.pendingState('s2').entries.length === 1, '另一会话的请求因执行位仍被占用而排队');
+  assert.equal(runtime.pendingState('s2').entries[0].stage, 'queued');
+  // 先确认残留已在案，再触发迟到退出：计数减一、残留移除，但位仍由未返回的审查工作持有。
+  streamWait.resolve({ status: 'returned', waitedMs: 120, lateChunksDropped: 1 });
+  await clock.tick();
+  await waitFor(() => runtime.streamConcurrency().unconfirmedStreams === 0, '迟到退出计数减一并移除残留');
+  assert.equal(runtime.residualStreams().filter((entry) => entry.kind === 'stream').length, 0);
+  assert.equal(runtime.stats().scheduler.running, 1, '审查任务仍未返回，执行位继续保留');
+  assert.equal(calls, 1, '等待中的请求不因仅模型流退出而启动');
+  // 审查任务返回后归还位并唤醒等待队列；迟到退出的更新行按当时实际状态写 slotReleased: false。
+  reviewDone.resolve({ kind: 'model-allow', modelOutcome: 'allow', risk: 'low' });
+  assert.equal(await first, 'allowed-once');
+  await waitFor(() => calls === 2, '审查任务返回后归还位并启动排队请求');
+  const row = (await runtime.traceRecords('s1')).records[0];
+  let detail;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    detail = await runtime.traceRecord('s1', row.approvalId);
+    if (detail.record.streamExit?.status === 'exited-late') break;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.equal(detail.record.streamExit.status, 'exited-late');
+  assert.equal(detail.record.streamExit.slotReleased, false, '迟到退出发生在其他审查工作结束前');
+  assert.equal(await second, 'allowed-once');
 });
 
 // ── ISS-639 结算时序：有效答复先交宿主，不等记录写入 ─────────────────────────────
@@ -2730,7 +2769,7 @@ test('ISS-639 运行时：转人工后作答同样立即交宿主，不等记录
   assert.equal(await run, 'rejected');
 });
 
-test('正常路径：记录写入照常完成且执行位在写入静止后归还——不等写入只改变交给宿主的时序，不丢记录', async (t) => {
+test('正常路径：审查退出即归还名额，写入尚未完成也能审查同会话下一笔', async (t) => {
   const clock = fakeClock();
   const outlet = hangingOutlet();
   const { runtime, request, sent } = setup(t, {
@@ -2746,19 +2785,17 @@ test('正常路径：记录写入照常完成且执行位在写入静止后归�
     // 模型允许同样不等记录写入就交宿主。
     await waitFor(() => settled !== undefined, '模型允许立即交宿主，不等记录写入');
     assert.equal(settled, 'allowed-once');
-    assert.equal(runtime.stats().scheduler.running, 1, '写入尚未静止：执行位仍占用');
+    assert.equal(runtime.stats().scheduler.running, 0);
+    assert.equal(await request('s1', 'c-next-before-write'), 'allowed-once');
     assert.equal((await runtime.traceRecords('s1')).records[0].unpersisted, true);
   } finally {
     outlet.release();
   }
   await runtime.idle();
-  // 写入静止后执行位归还，记录完整持久化，通知照常只发一条。
-  await waitFor(() => runtime.stats().scheduler.running === 0, '写入静止后归还执行位');
   const rows = (await runtime.traceRecords('s1')).records;
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].finalOutcome, 'allowed-once');
-  assert.equal(rows[0].unpersisted, false);
-  assert.equal(sent.length, 1);
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((row) => row.finalOutcome === 'allowed-once' && !row.unpersisted));
+  assert.equal(sent.length, 2);
   assert.equal(await run, 'allowed-once');
 });
 
@@ -2822,4 +2859,59 @@ test('claimJob：同一会话两笔并发请求按 callId 各认领自己的登�
   gates[1]({ kind: 'model-allow', modelOutcome: 'allow' });
   assert.equal(await secondOutcome, 'allowed-once');
   await waitFor(() => runtime.stats().scheduler.running === 0, '执行位已归还');
+});
+
+
+test('正常模型拒绝转人工不占审查名额，人工待决期间同会话下一笔正常审查', async (t) => {
+  const { runtime, request } = setup(t, {
+    config: { fallback: 'ask', concurrency: { max: 1, perSession: 1 } },
+    review: async ({ callId }, ctx) => {
+      ctx.onStage('reviewing');
+      ctx.onModelCall({ callKey: callId, callSeq: 1 });
+      ctx.onModelCallEnd({ callKey: callId, status: 'completed' });
+      return callId === 'first' ? { kind: 'model-deny', modelOutcome: 'deny' } : { kind: 'model-allow', modelOutcome: 'allow' };
+    },
+  });
+  const first = request('s1', 'first');
+  await waitFor(() => runtime.pendingState('s1').entries[0]?.state === 'waiting-human', '转人工');
+  assert.equal(runtime.stats().scheduler.running, 0);
+  assert.equal(await request('s1', 'second'), 'allowed-once');
+  const [card] = runtime.pendingState('s1').entries;
+  runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'rejected' });
+  assert.equal(await first, 'rejected');
+});
+
+for (const [dimension, max, perSession, routeCap, sid] of [
+  ['全局', 1, 2, 2, 's2'], ['会话', 2, 1, 2, 's1'], ['路由', 2, 2, 1, 's2'],
+]) test(`已结束的模型调用不计残留；非模型工作在人工先答后仍受${dimension}名额限制`, async (t) => {
+  const work = Promise.withResolvers();
+  let calls = 0;
+  const { runtime, request, clock } = setup(t, {
+    sessions: ['s1', 's2'], presets: new Map([['s1', 'auto-approve'], ['s2', 'auto-approve']]),
+    config: { concurrency: { max, perSession, models: [{ provider: 'p', model: 'm', max: routeCap }] } },
+    resolveRoute: async () => ({ provider: 'p', model: 'm' }),
+    review: async (_binding, ctx) => {
+      if (++calls > 1) return { kind: 'model-allow' };
+      ctx.onStage('reviewing');
+      ctx.onModelCall({ callKey: 'ended', callSeq: 1 });
+      ctx.onModelCallEnd({ callKey: 'ended', status: 'completed' });
+      return work.promise;
+    },
+  });
+  const first = request('s1', 'old');
+  await waitFor(() => calls === 1, '模型已经退出');
+  const [card] = runtime.pendingState('s1').entries;
+  runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'rejected' });
+  assert.equal(await first, 'rejected');
+  clock.advance(5501);
+  await clock.tick();
+  assert.equal(runtime.streamConcurrency().unconfirmedStreams, 0);
+  assert.equal(runtime.stats().scheduler.running, 1);
+  const next = request(sid, 'new');
+  await waitFor(() => runtime.stats().scheduler.queued === 1, '等待非模型工作退出');
+  assert.equal(calls, 1);
+  work.resolve({ kind: 'model-allow' });
+  assert.equal(await next, 'allowed-once');
+  assert.equal(calls, 2);
+  assert.equal((await runtime.traceRecord('s1', card.approvalId)).record.finalOutcome, 'rejected');
 });

@@ -1307,7 +1307,9 @@ test('调用已发起但取不到读取器时，保留实际调用键，不重�
       onModelCall: (call) => calls.push(call), onModelCallEnd: (call) => ends.push(call) }));
     assert.ok(result.streamWait.waitedMs >= 24);
     assert.equal(llm.calls[0].signal.aborted, true);
-    assert.deepEqual([llm.calls.length, calls.length, ends.length], [1, 1, 0]);
+    assert.deepEqual([llm.calls.length, calls.length, ends.length], [1, 1, 1]);
+    assert.equal(ends[0].callKey, calls[0].callKey);
+    assert.equal(ends[0].status, 'unavailable', '无可等待退出路径也在窗口耗尽后立即上报');
     assert.equal(result.streamCallId, calls[0].callKey);
     assert.equal(result.streamWait.waitPath, 'unavailable');
   }
@@ -1463,7 +1465,10 @@ test('中止时联合观察读取与退出动作，不重试、不重复结束�
         } else {
           assert.equal(result.streamExit.status, 'unconfirmed');
           assert.equal(result.streamCallId, calls[0].callKey);
-          assert.equal(ends.length, 0);
+          assert.equal(ends.length, 1);
+          assert.equal(ends[0].callKey, calls[0].callKey);
+          assert.equal(ends[0].status, 'unconfirmed', '窗口到期未确认时立即上报残留登记');
+          assert.equal(typeof ends[0].wait?.then, 'function');
           if (end === 'reject') read.reject(Error('read failed'));
           else read.resolve({ done: end === 'done', value: allowDelta });
           const late = await withBoundedWait(() => result.streamExitWait);
