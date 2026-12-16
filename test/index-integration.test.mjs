@@ -1,6 +1,6 @@
 // test/index-integration.test.mjs — 新入口接线：运行时、bridge 11 端点、宿主事件；0.3.0 线没有迁移状态机。
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -471,6 +471,90 @@ for (const mode of ['ENOSPC', 'partial', 'full']) {
     }
   });
 }
+
+test('审计轮转持续失败：已达上限的文件不再增长，普通与残留审计分别报告失败且审批不受影响；改名恢复后轮转成功并继续写入', async () => {
+  resetResidualRegistry();
+  const home = tempHome();
+  const env = makeCtx(home);
+  const blocked = makeCtx(home);
+  const streams = gatedStreams([]);
+  env.ctx.llm.stream = streams.stream;
+  const mirrored = [];
+  let renameWorks = false;
+  let renameCalls = 0;
+  const auditFs = {
+    ...fsp,
+    async rename(from, to) {
+      renameCalls += 1;
+      if (!renameWorks) throw Object.assign(new Error(`EPERM: operation not permitted, rename '${from}' -> '${to}'`), { code: 'EPERM' });
+      return fsp.rename(from, to);
+    },
+  };
+  try {
+    // 预置恰好 2 MiB 的审计文件：下一条审计行（普通或残留）追加前必须轮转（design §8.2）。
+    mkdirSync(join(home, 'approve-for-me'), { recursive: true });
+    const auditPath = join(home, 'approve-for-me', 'audit.log');
+    writeFileSync(auditPath, `${'x'.repeat(4095)}\n`.repeat(512), 'utf8');
+    assert.equal(statSync(auditPath).size, 2 * 1024 * 1024);
+    apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer', timeoutMs: 300 }, trigger: { presets: ['auto-approve'] } }, {
+      host: { ok: true }, home, auditFs, stderrWrite: (line) => mirrored.push(line),
+    });
+    const core = coreOf(env.ctx);
+    assert.equal(await entererOf(env)('s1', 'audit-rotate-fail'), 'rejected', '审计文件故障不改变审批结果');
+    await waitFor(() => mirrored.some((line) => line.includes('action=stream-exit-unconfirmed')), '审查超时后登记残留', 10000);
+    await waitFor(() => core.runtime.deliveryState().events.length === 0, '交付结束');
+    await core.auditFile.flush();
+    assert.equal(statSync(auditPath).size, 2 * 1024 * 1024, '已达上限的文件在轮转失败期间不再增长');
+    assert.deepEqual(readdirSync(join(home, 'approve-for-me')).filter((name) => name.startsWith('audit.log')), ['audit.log'], '没有轮转文件，也没有堆积暂存文件');
+    assert.equal(core.auditFile.stats().written, 0);
+    assert.ok(core.auditFile.stats().stopped >= 1, '普通审计行因轮转未完成而停止追加');
+    assert.equal(core.auditFile.stats().rotationFailed, renameCalls, '每次改名失败都是一次确认未执行的轮转');
+    apply(blocked.ctx, { reviewer: { timeoutMs: -1 } }, { host: { ok: true }, home });
+    const state = getStateResultSchema.parse(await coreOf(blocked.ctx).service.getState('s1'));
+    const failures = state.delivery.failures;
+    // 残留审计：保留事件编号与出口 audit，轮转未完成即本队重试用尽，登记表直接标 failed、不重新派发同一行（design §8.5）。
+    const residual = failures.filter((item) => item.outlet === 'audit');
+    assert.equal(residual.length, 1, JSON.stringify(failures));
+    assert.ok(residual[0].eventId && residual[0].residualId);
+    assert.equal(residual[0].state, 'failed');
+    assert.equal(residual[0].attempts, 3);
+    assert.match(residual[0].lastError, /audit append stopped: rotation not completed/);
+    // 普通审计：轮转失败与停止追加分别按 rotate/append 进入摘要，没有 eventId/residualId（design §8.2）。
+    const fileFailures = failures.filter((item) => item.outlet === 'audit-file');
+    assert.deepEqual(fileFailures.map((item) => [item.operation, item.state, item.eventId, item.residualId]), [['rotate', 'failed', '', ''], ['append', 'failed', '', '']]);
+    assert.equal(fileFailures[0].path, auditPath);
+    assert.match(fileFailures[1].lastError, /audit append stopped: rotation not completed/);
+    assert.equal(readFileSync(auditPath, 'utf8').includes('action=stream-exit-unconfirmed'), false, '被停止的残留审计行没有写进文件');
+    assert.equal(mirrored.filter((line) => line.includes('action=stream-exit-unconfirmed')).length, 1, 'stderr 镜像不受影响');
+    // 改名恢复：退避按写出行数计（故障期间三次失败后退避 32 行），退避结束后的下一条普通审计追加前轮转成功，
+    // 原有 2 MiB 完整保留为 .1，rotate 失败撤销、append 失败保留；退避期间的行同样按停止报告。
+    renameWorks = true;
+    let recovered = -1;
+    for (let index = 0; index < 64 && core.auditFile.stats().rotated === 0; index += 1) {
+      recovered = index;
+      core.auditFile.write(`after-recovery-${index}`);
+      await core.auditFile.flush();
+    }
+    assert.equal(core.auditFile.stats().rotated, 1, '退避结束后轮转成功');
+    assert.equal(core.auditFile.stats().written, 1, '触发轮转的那一行写入新文件');
+    assert.deepEqual(await core.auditFile.flush(), { ok: false, queued: 0, writing: 0 }, '成功的后续行不抹掉先前的追加失败');
+    assert.equal(statSync(`${auditPath}.1`).size, 2 * 1024 * 1024, '原有内容完整保留为 .1');
+    assert.equal(readFileSync(auditPath, 'utf8'), `after-recovery-${recovered}\n`);
+    assert.deepEqual(core.auditFile.deliverySnapshot().failures.map((item) => item.operation), ['append']);
+    const after = getStateResultSchema.parse(await core.service.getState('s1'));
+    assert.deepEqual(after.delivery.failures.map((item) => [item.outlet, item.operation ?? 'audit', item.state]), [['audit', 'audit', 'failed'], ['audit-file', 'append', 'failed']],
+      '恢复后只撤销 rotate 失败；残留审计失败与普通追加失败保留');
+    await env.dispose();
+    assert.equal(core.stopReport.auditFile.ok, false);
+    assert.deepEqual(core.stopReport.deliveryFailures, after.delivery.failures, '停用报告列出同一份失败摘要');
+  } finally {
+    if (coreOf(env.ctx)?.state !== 'stopped') await env.dispose();
+    streams.release(0);
+    await blocked.dispose();
+    resetResidualRegistry();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 function tempHome() {
   return mkdtempSync(join(tmpdir(), 'afm-index-'));
