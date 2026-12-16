@@ -1070,7 +1070,7 @@ test('ISS-590 委派子代理：跟随停止后状态句与请求一致，不再
   assert.equal(h.gate.stats.taken, 1);
 });
 
-test('ISS-590 委派子代理：清空接管名单后旧子代理停止接管；用户单独改身份不覆盖；根读取失败按登记根预设恢复；停止接管优先', async () => {
+test('ISS-590 委派子代理：清空接管名单后旧子代理停止接管；用户单独改身份不覆盖；根读取失败不按旧登记根预设恢复；停止接管优先', async () => {
   const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1 }]]);
   const allow = async () => ({ kind: 'model-allow', modelOutcome: 'allow' });
   const noReview = async () => { throw new Error('must not review'); };
@@ -1086,13 +1086,13 @@ test('ISS-590 委派子代理：清空接管名单后旧子代理停止接管；
   clearedUnreadable.gate.cache.put('sub', 'c2', { name: 'pwsh', arguments: { command: 'ls' } });
   assert.equal(await clearedUnreadable.gate.onApprovalRequest(escalationReq(clearedUnreadable.live[0], 'c2'), async () => 'passthrough'), 'passthrough');
   assert.equal(String(clearedUnreadable.gate.stats.lastDecision), 'passthrough:subagent-identity-unresolved:root-preset-unknown');
-  // 清空名单但重载后仍能从状态文件读到登记根预设：根命中但不在名单（含空名单），不覆盖。
+  // 清空名单且根不存活但状态文件仍有登记根预设：旧值只是显示/跟随线索，当前根预设不可核实，不覆盖。
   const clearedRootKnown = harness({ headers, presets: new Map([['sub', 'auto-approve']]), sessions: ['sub'], config: empty, review: noReview });
   clearedRootKnown.gate.registeredRootPreset.set('root', 'auto-approve');
   clearedRootKnown.gate.registeredRootPreset.set('sub', 'auto-approve');
   clearedRootKnown.gate.cache.put('sub', 'c2b', { name: 'pwsh', arguments: { command: 'ls' } });
   assert.equal(await clearedRootKnown.gate.onApprovalRequest(escalationReq(clearedRootKnown.live[0], 'c2b'), async () => 'passthrough'), 'passthrough');
-  assert.equal(String(clearedRootKnown.gate.stats.lastDecision), 'passthrough:root-preset-not-listed:auto-approve; host sandbox=workspace-write, approval=ask');
+  assert.equal(String(clearedRootKnown.gate.stats.lastDecision), 'passthrough:subagent-identity-unresolved:root-preset-unknown');
   // 名单非空但根可读且已切出：同样停止（根判定优先于登记身份）。
   const liveRootOut = harness({ headers, presets: new Map([['root', 'danger-full-access'], ['sub', 'auto-approve']]), sessions: ['root', 'sub'], review: noReview });
   liveRootOut.gate.registeredRootPreset.set('sub', 'auto-approve');
@@ -1114,14 +1114,15 @@ test('ISS-590 委派子代理：清空接管名单后旧子代理停止接管；
   recovered.gate.cache.put('sub', 'c5', { name: 'pwsh', arguments: { command: 'ls' } });
   assert.equal(await recovered.gate.onApprovalRequest(escalationReq(recovered.live[0], 'c5'), async () => 'passthrough'), 'passthrough');
   assert.equal(String(recovered.gate.stats.lastDecision), 'passthrough:subagent-identity-unresolved:parent-header-unavailable');
-  // 根读取失败但状态文件登记了覆盖时的根预设：根可判定，按登记的根预设恢复覆盖；不写未经核实的根映射。
+  // 根读取失败且状态文件只有旧登记根预设：不按旧值恢复覆盖，交宿主；不写未经核实的根映射。
   const recoveredRegistered = harness({ headers, presets: new Map([['sub', 'auto-approve']]), sessions: ['sub'], services: { sessionQuery: () => brokenQuery }, review: allow });
   recoveredRegistered.gate.registeredRootPreset.set('sub', 'auto-approve');
   recoveredRegistered.gate.registeredRootPresetOf.set('sub', 'auto-approve');
   recoveredRegistered.gate.registeredRootOf.set('sub', 'root');
   recoveredRegistered.gate.cache.put('sub', 'c5b', { name: 'pwsh', arguments: { command: 'ls' } });
-  assert.equal(await recoveredRegistered.gate.onApprovalRequest(escalationReq(recoveredRegistered.live[0], 'c5b'), async () => 'passthrough'), 'allowed-once');
-  assert.equal(String(recoveredRegistered.gate.stats.lastDecision).split(':')[1], 'model-allow');
+  assert.equal(await recoveredRegistered.gate.onApprovalRequest(escalationReq(recoveredRegistered.live[0], 'c5b'), async () => 'passthrough'), 'passthrough');
+  assert.equal(String(recoveredRegistered.gate.stats.lastDecision), 'passthrough:subagent-identity-unresolved:parent-header-unavailable');
+  assert.equal(recoveredRegistered.gate.stats.taken, 0);
   assert.equal(recoveredRegistered.gate.registeredRootOf.get('sub'), 'root', '登记根映射保留根会话 id，不写未经核实的新根映射');
   assert.deepEqual(recoveredRegistered.presetWrites, [], '身份已在名单内，不重复写');
   // 根读取失败且没有任何登记：不接管。
@@ -1473,26 +1474,25 @@ test('深链一致性：深度 15—18 的 gate 审批与父侧说明、根预�
   const missing = harness({ headers: missingHeaders, presets: new Map([['child', 'auto-approve']]), sessions: ['child'], config: Config({ trigger: { presets: ['auto-approve'] } }) });
   assert.equal(missing.gate.promptFactsOf(missing.live[0]).covered, false);
 
-  // 装载枚举时根与中间层都不存活，只有轻量 header 链：coverSubagent 也必须按真实链长找到根并登记根 id。
+  // 装载枚举时根存活、中间层都不存活，只有轻量 header 链：coverSubagent 也必须按真实链长找到根并登记根 id。
   const depth = 17;
   const headers = new Map([['root', { id: 'root' }]]);
   for (let index = 1; index <= depth; index += 1) {
     headers.set(`n${index}`, { id: `n${index}`, parentSession: index === 1 ? 'root' : `n${index - 1}`, origin: 'subagent', delegationDepth: index });
   }
-  const presets = new Map();
+  const presets = new Map([['root', 'auto-approve']]);
   const cfg = Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } });
   const offline = harness({
     headers,
     presets,
-    sessions: [`n${depth}`],
+    sessions: ['root', `n${depth}`],
     config: cfg,
     services: {
       sessionProjections: () => ({ stateOf: (session, key) => (key === 'permissions' ? { sandbox: 'workspace-write', approval: presets.get(session.id) === 'auto-approve' ? 'ask' : 'never' } : undefined) }),
     },
   });
-  offline.gate.registeredRootPreset.set('root', 'auto-approve');
   const enumerated = await offline.gate.enumerateSubagents();
-  assert.equal(enumerated.some((row) => row.sessionId === `n${depth}` && row.state === 'covered'), true, '深层子会话经轻量链覆盖');
+  assert.equal(enumerated.some((row) => row.sessionId === `n${depth}` && row.state === 'covered'), true, '深层子会话经轻量链与存活根当前预设覆盖');
   assert.equal(offline.gate.registeredRootOf.get(`n${depth}`), 'root', '登记核实到的根会话 id');
   assert.deepEqual(offline.presetWrites, [[`n${depth}`, 'auto-approve']]);
   assert.equal(offline.gate.statusOf(`n${depth}`), 'covered');
@@ -1626,4 +1626,435 @@ test('父侧说明：活跃直接子任务与经创建链核实的续派后代�
   assert.equal(rootText(), undefined, '官方 auto 不注入父侧说明');
   presets.set('R', 'auto-approve');
   assert.match(String(rootText()), /"S": effective policy ask/u);
+});
+
+test('离线会话头读取：stat 优先且不调用标题/列表/事件观察；stat 缺失或失败时 observeSession none 并释放观察', async () => {
+  const makeHeaders = () => new Map([
+    ['R', { id: 'R' }],
+    ['M', { id: 'M', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+    ['C', { id: 'C', parentSession: 'M', delegationDepth: 2, origin: 'subagent' }],
+    ['S', { id: 'S', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+  ]);
+  const makePresets = () => new Map([['R', 'auto-approve'], ['M', 'auto-approve'], ['C', 'auto-approve'], ['S', 'auto-approve']]);
+  const cfg = Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } });
+
+  // 宿主提供 sessionPersistence.stat：只读头，不调用 readTitleSnapshot/listSessions/observeSession。
+  const headers = makeHeaders();
+  let titleCalls = 0;
+  let listCalls = 0;
+  let observeCalls = 0;
+  const statCalls = [];
+  const sessionPersistence = {
+    stat: async (id, options = {}) => {
+      statCalls.push({ id, signal: options.signal });
+      return headers.has(id) ? { header: headers.get(id), revision: 3, eventCount: 2 } : undefined;
+    },
+  };
+  const sessionQuery = {
+    readTitleSnapshot: async () => { titleCalls += 1; throw new Error('must not read title'); },
+    listSessions: async () => { listCalls += 1; throw new Error('must not list sessions'); },
+    observeSession: async () => { observeCalls += 1; throw new Error('must not observe when stat succeeds'); },
+  };
+  const h = harness({
+    headers,
+    presets: makePresets(),
+    sessions: ['R', 'C', 'S'],
+    config: cfg,
+    review: async () => ({ kind: 'model-allow', modelOutcome: 'allow' }),
+    services: { sessionPersistence: () => sessionPersistence, sessionQuery: () => sessionQuery },
+  });
+  await h.gate.enumerateSubagents();
+  assert.deepEqual(h.gate.guidanceItemsOf('R').map((item) => item.id), ['S'], '枚举只做可判定的同步部分');
+  await h.gate.prepareAssemblyRelations(h.live.find((item) => item.id === 'C'));
+  assert.deepEqual(statCalls.map((call) => call.id), ['M']);
+  assert.ok(statCalls[0].signal instanceof AbortSignal, '离线读取带可取消信号');
+  assert.equal(titleCalls + listCalls + observeCalls, 0);
+  assert.deepEqual(h.gate.guidanceItemsOf('R').map((item) => item.id).sort(), ['C', 'S']);
+  h.gate.cache.put('C', 'c-offline-middle', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await h.gate.onApprovalRequest(escalationReq(h.live.find((item) => item.id === 'C'), 'c-offline-middle'), async () => 'passthrough'), 'allowed-once');
+  assert.equal(titleCalls + listCalls + observeCalls, 0);
+
+  // 未提供 sessionPersistence：合并为一次 observeSession，指定 projectionMode:'none'，使用后释放观察。
+  const headers2 = makeHeaders();
+  const observe2 = [];
+  const disposed2 = [];
+  let title2 = 0;
+  let list2 = 0;
+  const query2 = {
+    readTitleSnapshot: async () => { title2 += 1; throw new Error('must not read title'); },
+    listSessions: async () => { list2 += 1; throw new Error('must not list sessions'); },
+    observeSession: async (id, options = {}) => {
+      observe2.push({ id, options });
+      return { header: headers2.get(id), [Symbol.dispose]() { disposed2.push(id); } };
+    },
+  };
+  const h2 = harness({
+    headers: headers2,
+    presets: makePresets(),
+    sessions: ['R', 'C', 'S'],
+    config: cfg,
+    services: { sessionPersistence: () => undefined, sessionQuery: () => query2 },
+  });
+  await h2.gate.enumerateSubagents();
+  await h2.gate.prepareAssemblyRelations(h2.live.find((item) => item.id === 'R'));
+  assert.equal(observe2.length, 1);
+  assert.equal(observe2[0].id, 'M');
+  assert.equal(observe2[0].options.projectionMode, 'none');
+  assert.ok(observe2[0].options.signal instanceof AbortSignal);
+  assert.deepEqual(disposed2, ['M'], '观察在使用后释放');
+  assert.equal(title2 + list2, 0);
+  assert.deepEqual(h2.gate.guidanceItemsOf('R').map((item) => item.id).sort(), ['C', 'S']);
+
+  // stat 抛错时同样合并为一次 observeSession；成功取得头后不留下未释放观察。
+  const headers3 = makeHeaders();
+  const observe3 = [];
+  const disposed3 = [];
+  let title3 = 0;
+  let list3 = 0;
+  const query3 = {
+    readTitleSnapshot: async () => { title3 += 1; throw new Error('must not read title'); },
+    listSessions: async () => { list3 += 1; throw new Error('must not list sessions'); },
+    observeSession: async (id, options = {}) => {
+      observe3.push({ id, options });
+      return { header: headers3.get(id), dispose() { disposed3.push(id); } };
+    },
+  };
+  const h3 = harness({
+    headers: headers3,
+    presets: makePresets(),
+    sessions: ['R', 'C', 'S'],
+    config: cfg,
+    services: {
+      sessionPersistence: () => ({ stat: async () => { throw new Error('stat failed'); } }),
+      sessionQuery: () => query3,
+    },
+  });
+  await h3.gate.enumerateSubagents();
+  await h3.gate.prepareAssemblyRelations(h3.live.find((item) => item.id === 'R'));
+  assert.equal(observe3.length, 1);
+  assert.equal(observe3[0].id, 'M');
+  assert.equal(observe3[0].options.projectionMode, 'none');
+  assert.deepEqual(disposed3, ['M']);
+  assert.equal(title3 + list3, 0);
+  assert.deepEqual(h3.gate.guidanceItemsOf('R').map((item) => item.id).sort(), ['C', 'S']);
+});
+
+test('离线会话头读取有界、可取消，同一 id 在途合并', async () => {
+  const headers = new Map([
+    ['R', { id: 'R' }],
+    ['M', { id: 'M', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+    ['C', { id: 'C', parentSession: 'M', delegationDepth: 2, origin: 'subagent' }],
+  ]);
+  const presets = new Map([['R', 'auto-approve'], ['M', 'auto-approve'], ['C', 'auto-approve']]);
+  const cfg = Config({ trigger: { presets: ['auto-approve'] } });
+
+  // 读取永不返回且不理会信号：有界等待结束并中止本次信号。
+  let timeoutSignal;
+  let timeoutStarts = 0;
+  const hanging = {
+    stat: (id, options = {}) => {
+      timeoutStarts += 1;
+      timeoutSignal = options.signal;
+      return new Promise(() => {});
+    },
+  };
+  const timed = harness({
+    headers,
+    presets,
+    sessions: ['R', 'C'],
+    config: cfg,
+    services: {
+      sessionPersistence: () => hanging,
+      sessionQuery: () => ({ observeSession: async () => { throw new Error('no fallback'); } }),
+    },
+  });
+  const started = Date.now();
+  await timed.gate.prepareAssemblyRelations(timed.live.find((item) => item.id === 'C'));
+  const elapsed = Date.now() - started;
+  assert.equal(timeoutStarts, 1);
+  assert.equal(timeoutSignal.aborted, true, '有界等待结束时中止在途读取信号');
+  assert.ok(elapsed >= 350 && elapsed < 1500, `有界等待（实际 ${elapsed}ms）`);
+
+  // 同一 id 两次并发准备共享一次 stat；插件停止时立即中止信号并让等待方落定。
+  let calls = 0;
+  const signals = [];
+  const pending = {
+    stat: (id, options = {}) => {
+      calls += 1;
+      signals.push(options.signal);
+      return new Promise(() => {});
+    },
+  };
+  const shared = harness({
+    headers,
+    presets,
+    sessions: ['R', 'C'],
+    config: cfg,
+    services: {
+      sessionPersistence: () => pending,
+      sessionQuery: () => ({ observeSession: async () => { throw new Error('no fallback'); } }),
+    },
+  });
+  const child = shared.live.find((item) => item.id === 'C');
+  const first = shared.gate.prepareAssemblyRelations(child);
+  const second = shared.gate.prepareAssemblyRelations(child);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls, 1, '同一 id 在途读取合并');
+  const stopStarted = Date.now();
+  await shared.lifecycle.stop('reload');
+  await Promise.all([first, second]);
+  assert.ok(Date.now() - stopStarted < 300, '生命周期停止后等待立即结束');
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0].aborted, true);
+});
+
+test('重载离线中间父：枚举后说明只列可核实子任务；装配补齐链头后列出后代，结束撤下，缺头/错号/环/非后代不列', async () => {
+  const baseHeaders = () => new Map([
+    ['R', { id: 'R' }],
+    ['M', { id: 'M', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+    ['C', { id: 'C', parentSession: 'M', delegationDepth: 2, origin: 'subagent' }],
+    ['S', { id: 'S', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+  ]);
+  const presets = () => new Map([['R', 'auto-approve'], ['M', 'auto-approve'], ['C', 'auto-approve'], ['S', 'auto-approve']]);
+  const cfg = Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } });
+  const create = (headers, statImpl) => {
+    const statCalls = [];
+    const sessionPersistence = {
+      stat: async (id, options = {}) => {
+        statCalls.push({ id, signal: options.signal });
+        if (statImpl !== undefined) return statImpl(id, headers);
+        return headers.has(id) ? { header: headers.get(id), revision: 1 } : undefined;
+      },
+    };
+    const sessionQuery = {
+      readTitleSnapshot: async () => { throw new Error('must not read title'); },
+      listSessions: async () => { throw new Error('must not list sessions'); },
+      observeSession: async () => { throw new Error('must not observe when stat present'); },
+    };
+    const h = harness({
+      headers,
+      presets: presets(),
+      sessions: ['R', 'C', 'S'],
+      config: cfg,
+      services: { sessionPersistence: () => sessionPersistence, sessionQuery: () => sessionQuery },
+    });
+    return { h, statCalls };
+  };
+
+  // prepare(C) 沿 C→M→R 补齐离线 M 的头，下一次 R 的父侧说明即可列出 C，S 不把 C 当后代。
+  const fromChild = create(baseHeaders());
+  await fromChild.h.gate.enumerateSubagents();
+  assert.deepEqual(fromChild.h.gate.guidanceItemsOf('R').map((item) => item.id), ['S'], '链未补齐时只列可核实直接子任务');
+  assert.equal(fromChild.statCalls.length, 0, '枚举同步部分不读取离线头');
+  await fromChild.h.gate.prepareAssemblyRelations(fromChild.h.live.find((item) => item.id === 'C'));
+  assert.deepEqual(fromChild.statCalls.map((call) => call.id), ['M']);
+  assert.deepEqual(fromChild.h.gate.guidanceItemsOf('R').map((item) => item.id).sort(), ['C', 'S']);
+  assert.deepEqual(fromChild.h.gate.guidanceItemsOf('S').map((item) => item.id), [], '旁支 S 不列 C');
+  fromChild.h.gate.onSubagentEnd({ id: 'C', local: true });
+  assert.deepEqual(fromChild.h.gate.guidanceItemsOf('R').map((item) => item.id), ['S'], 'C 结束即撤下');
+
+  // 在枚举前先调用 prepare(R)：枚举前无活跃后代记录，不预读旁支；枚举后仍不把未核实 C 冒充已列，随后 prepare(R) 补齐。
+  const early = create(baseHeaders());
+  assert.deepEqual(early.h.gate.guidanceItemsOf('R'), []);
+  await early.h.gate.prepareAssemblyRelations(early.h.live.find((item) => item.id === 'R'));
+  assert.equal(early.statCalls.length, 0, '枚举前没有活跃后代，不读取离线头');
+  await early.h.gate.enumerateSubagents();
+  assert.deepEqual(early.h.gate.guidanceItemsOf('R').map((item) => item.id), ['S'], '不错误列出链未核实的后代');
+  assert.equal(early.h.gate.guidanceItemsOf('R').some((item) => item.id === 'C'), false);
+  assert.equal(early.h.gate.guidanceItemsOf('S').some((item) => item.id === 'C'), false, '非祖先不列后代');
+  await early.h.gate.prepareAssemblyRelations(early.h.live.find((item) => item.id === 'R'));
+  assert.deepEqual(early.statCalls.map((call) => call.id), ['M']);
+  assert.deepEqual(early.h.gate.guidanceItemsOf('R').map((item) => item.id).sort(), ['C', 'S']);
+
+  // 头缺失：不列 C。
+  const missing = create(baseHeaders(), () => undefined);
+  await missing.h.gate.enumerateSubagents();
+  await missing.h.gate.prepareAssemblyRelations(missing.h.live.find((item) => item.id === 'R'));
+  assert.deepEqual(missing.h.gate.guidanceItemsOf('R').map((item) => item.id), ['S']);
+
+  // 头 id 不符：不缓存、不列 C。
+  const wrong = create(baseHeaders(), (id) => (id === 'M'
+    ? { header: { id: 'M-wrong', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }, revision: 1 }
+    : undefined));
+  await wrong.h.gate.enumerateSubagents();
+  await wrong.h.gate.prepareAssemblyRelations(wrong.h.live.find((item) => item.id === 'R'));
+  assert.deepEqual(wrong.h.gate.guidanceItemsOf('R').map((item) => item.id), ['S']);
+
+  // 环：C→M→C 不冒充祖先、不挂起。
+  const cycleHeaders = baseHeaders();
+  cycleHeaders.set('M', { id: 'M', parentSession: 'C', delegationDepth: 1, origin: 'subagent' });
+  const cyclic = create(cycleHeaders);
+  await cyclic.h.gate.enumerateSubagents();
+  await cyclic.h.gate.prepareAssemblyRelations(cyclic.h.live.find((item) => item.id === 'R'));
+  await cyclic.h.gate.prepareAssemblyRelations(cyclic.h.live.find((item) => item.id === 'C'));
+  assert.deepEqual(cyclic.h.gate.guidanceItemsOf('R').map((item) => item.id), ['S']);
+
+  // 非后代：活跃 recovered 子任务挂在另一个独立根 Y 下，R 的装配不列它，也不读旁支离线头。
+  const nonHeaders = new Map([
+    ['R', { id: 'R' }],
+    ['Y', { id: 'Y' }],
+    ['X', { id: 'X', parentSession: 'Y', delegationDepth: 1, origin: 'subagent' }],
+  ]);
+  const nonCalls = [];
+  const non = harness({
+    headers: nonHeaders,
+    presets: new Map([['R', 'auto-approve'], ['Y', 'auto-approve'], ['X', 'auto-approve']]),
+    sessions: ['R', 'Y', 'X'],
+    config: cfg,
+    services: {
+      sessionPersistence: () => ({ stat: async (id) => { nonCalls.push(id); return nonHeaders.has(id) ? { header: nonHeaders.get(id), revision: 1 } : undefined; } }),
+      sessionQuery: () => ({ readTitleSnapshot: async () => { throw new Error('no'); }, listSessions: async () => { throw new Error('no'); }, observeSession: async () => { throw new Error('no'); } }),
+    },
+  });
+  await non.gate.enumerateSubagents();
+  await non.gate.prepareAssemblyRelations(non.live.find((item) => item.id === 'R'));
+  assert.deepEqual(non.gate.guidanceItemsOf('R'), []);
+  assert.equal(nonCalls.length, 0, '不读取非后代链');
+});
+
+test('根当前预设只用存活根现读：读取失败、离线旧登记、旧值 unknown/uncertain、名单外/custom 均不覆盖且请求与说明一致', async () => {
+  const headers = new Map([
+    ['root', { id: 'root' }],
+    ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }],
+  ]);
+  const cfg = Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } });
+
+  // 活根 header 仍在但 permissionPresets.current(root) 抛错：旧登记根预设不得代替当前值。
+  let reviewCalls = 0;
+  const failing = harness({
+    headers,
+    presets: new Map([['root', 'auto-approve'], ['sub', 'auto-approve']]),
+    sessions: ['root', 'sub'],
+    config: cfg,
+    review: async () => { reviewCalls += 1; return { kind: 'model-allow', modelOutcome: 'allow' }; },
+  });
+  const [root, child] = failing.live;
+  const originalCurrent = failing.permissionPresets.current;
+  let rootUnreadable = false;
+  failing.permissionPresets.current = (s) => {
+    if (rootUnreadable && s?.id === 'root') throw new Error('root current unavailable');
+    return originalCurrent(s);
+  };
+  failing.gate.registeredRootPresetOf.set('root', 'auto-approve');
+  failing.gate.registeredRootPreset.set('sub', 'auto-approve');
+  failing.gate.registeredRootPresetOf.set('sub', 'auto-approve');
+  failing.gate.registeredRootOf.set('sub', 'root');
+  assert.equal(failing.gate.coverAtAssembly(child), true);
+  assert.equal(failing.gate.promptStateOf('sub')?.status, 'covered');
+  rootUnreadable = true;
+  failing.gate.refreshStatusSentences();
+  assert.equal(failing.gate.promptStateOf('sub')?.status, 'uncovered', '状态句改用交宿主');
+  assert.equal(failing.gate.statusOf('sub'), 'uncovered');
+  assert.equal(failing.gate.promptFactsOf(child).covered, false);
+  const failingGuide = failing.gate.guidanceItemsOf('root').find((item) => item.id === 'sub');
+  assert.equal(failingGuide?.covered, false, '父侧说明不声称覆盖');
+  const writesBefore = failing.presetWrites.length;
+  failing.gate.cache.put('sub', 'c-root-read-fail', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await failing.gate.onApprovalRequest(escalationReq(child, 'c-root-read-fail'), async () => 'passthrough'), 'passthrough');
+  assert.match(String(failing.gate.stats.lastDecision), /root-preset-unknown/u);
+  assert.equal(failing.gate.stats.taken, 0);
+  assert.equal(reviewCalls, 0);
+  assert.equal(failing.presetWrites.length, writesBefore);
+
+  // 旧登记值为 unknown / uncertain：根当前值读不到时不恢复覆盖，请求与父侧说明一致。
+  for (const old of ['unknown', 'uncertain']) {
+    const stale = harness({
+      headers,
+      presets: new Map([['sub', 'auto-approve']]),
+      sessions: ['root', 'sub'],
+      config: cfg,
+      review: async () => { throw new Error('must not review'); },
+    });
+    stale.gate.registeredRootPreset.set('root', old);
+    stale.gate.registeredRootPresetOf.set('root', old);
+    stale.gate.registeredRootPreset.set('sub', 'auto-approve');
+    stale.gate.registeredRootPresetOf.set('sub', old);
+    stale.gate.registeredRootOf.set('sub', 'root');
+    const staleChild = stale.live[1];
+    assert.equal(stale.gate.coverAtAssembly(staleChild), false);
+    assert.notEqual(stale.gate.promptStateOf('sub')?.status, 'covered');
+    assert.equal(stale.gate.promptFactsOf(staleChild).covered, false);
+    const staleGuide = stale.gate.guidanceItemsOf('root').find((item) => item.id === 'sub');
+    assert.equal(staleGuide?.covered, false);
+    stale.gate.cache.put('sub', `c-${old}`, { name: 'pwsh', arguments: { command: 'ls' } });
+    assert.equal(await stale.gate.onApprovalRequest(escalationReq(staleChild, `c-${old}`), async () => 'passthrough'), 'passthrough');
+    assert.match(String(stale.gate.stats.lastDecision), /root-preset-unknown/u);
+    assert.equal(stale.gate.stats.taken, 0);
+  }
+
+  // 根离线但旧状态文件有根预设记录：当前值不可核实，不覆盖；请求和说明一致。
+  const offlineChildSession = harness({
+    headers,
+    presets: new Map([['root', 'auto-approve'], ['sub', 'auto-approve']]),
+    sessions: ['sub'],
+    config: cfg,
+    services: {
+      sessionPersistence: () => ({ stat: async (id) => (headers.has(id) ? { header: headers.get(id), revision: 1 } : undefined) }),
+    },
+    review: async () => { throw new Error('must not review'); },
+  });
+  offlineChildSession.gate.registeredRootPreset.set('root', 'auto-approve');
+  offlineChildSession.gate.registeredRootPresetOf.set('root', 'auto-approve');
+  offlineChildSession.gate.registeredRootPreset.set('sub', 'auto-approve');
+  offlineChildSession.gate.registeredRootPresetOf.set('sub', 'auto-approve');
+  offlineChildSession.gate.registeredRootOf.set('sub', 'root');
+  const offlineChild = offlineChildSession.live[0];
+  offlineChildSession.gate.cache.put('sub', 'c-root-offline', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await offlineChildSession.gate.onApprovalRequest(escalationReq(offlineChild, 'c-root-offline'), async () => 'passthrough'), 'passthrough');
+  assert.match(String(offlineChildSession.gate.stats.lastDecision), /root-preset-unknown/u);
+  assert.equal(offlineChildSession.gate.stats.taken, 0);
+  assert.equal(offlineChildSession.gate.promptFactsOf(offlineChild).covered, false);
+  assert.notEqual(offlineChildSession.gate.promptStateOf('sub')?.status, 'covered');
+  offlineChildSession.gate.refreshStatusSentences();
+  assert.notEqual(offlineChildSession.gate.promptStateOf('sub')?.status, 'covered');
+  assert.equal(offlineChildSession.gate.coverAtAssembly(offlineChild), false, '离线根不在线时装配复核不借合成会话读根当前值');
+
+  // 根切到 custom 或名单外：即使旧登记为根预设，也不覆盖，状态句/父侧说明与请求一致。
+  for (const target of ['custom', 'danger-full-access']) {
+    const h = harness({
+      headers,
+      presets: new Map([['root', 'auto-approve'], ['sub', 'auto-approve']]),
+      sessions: ['root', 'sub'],
+      config: cfg,
+      review: async () => { throw new Error('must not review'); },
+    });
+    const [liveRoot, liveChild] = h.live;
+    assert.equal(h.gate.coverAtAssembly(liveChild), true);
+    h.gate.registeredRootPresetOf.set('root', 'auto-approve');
+    h.gate.registeredRootPreset.set('sub', 'auto-approve');
+    h.gate.registeredRootPresetOf.set('sub', 'auto-approve');
+    h.gate.registeredRootOf.set('sub', 'root');
+    h.permissionPresets.current = (s) => (s?.id === 'root' ? target : originalCurrent(s));
+    await h.gate.onSessionEventForPresets(liveRoot, { type: 'permission/preset', data: { preset: target } });
+    assert.equal(h.gate.promptStateOf('sub')?.status, 'uncovered');
+    assert.equal(h.gate.promptFactsOf(liveChild).covered, false);
+    const guide = h.gate.guidanceItemsOf('root').find((item) => item.id === 'sub');
+    assert.equal(guide?.covered, false);
+    const writesBeforeSwitch = h.presetWrites.length;
+    h.gate.cache.put('sub', `c-${target}`, { name: 'pwsh', arguments: { command: 'ls' } });
+    assert.equal(await h.gate.onApprovalRequest(escalationReq(liveChild, `c-${target}`), async () => 'passthrough'), 'passthrough');
+    assert.ok(String(h.gate.stats.lastDecision).includes(`root-preset-not-listed:${target}`));
+    assert.equal(h.gate.stats.taken, 0);
+    assert.equal(h.presetWrites.length, writesBeforeSwitch);
+  }
+});
+
+test('agent/created 只登记根的真实当前预设，不把 unknown 写成旧根预设', () => {
+  const headers = new Map([['R', { id: 'R' }]]);
+  const remembered = [];
+  const h = harness({ headers, presets: new Map(), sessions: ['R'], rememberRoot: (record) => remembered.push(record) });
+  h.gate.onAgentCreated({ agent: { session: h.live[0] } });
+  assert.equal(h.gate.registeredRootPreset.has('R'), false, '读不到当前预设时不写 unknown');
+  assert.equal(h.gate.registeredRootPresetOf.has('R'), false);
+  assert.equal(h.gate.registeredRootOf.get('R'), 'R');
+  assert.equal(remembered.length, 1);
+  assert.equal(remembered[0].sessionId, 'R');
+  assert.equal(remembered[0].rootSessionId, 'R');
+  assert.equal(remembered[0].identity, undefined);
+  assert.equal(remembered[0].rootPreset, undefined);
+
+  const known = harness({ headers, presets: new Map([['R', 'auto-approve']]), sessions: ['R'] });
+  known.gate.onAgentCreated({ agent: { session: known.live[0] } });
+  assert.equal(known.gate.registeredRootPreset.get('R'), 'auto-approve', '真实当前预设仍作显示/跟随线索');
+  assert.equal(known.gate.registeredRootPresetOf.get('R'), 'auto-approve');
 });

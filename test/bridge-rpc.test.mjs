@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Worker } from 'node:worker_threads';
 
-import { ApproveForMeService, RPC_METHODS, concurrencySnapshotOf, deliverySnapshotOf, pendingReviewsSnapshotOf, reconcileModelIssues } from '../lib/bridge.js';
+import { ApproveForMeService, ReadOnlyApproveForMeService, RPC_METHODS, concurrencySnapshotOf, deliverySnapshotOf, pendingReviewsSnapshotOf, reconcileModelIssues } from '../lib/bridge.js';
 import { runWithFileWriteQueue } from '../lib/runtime/trace-store.js';
 import { createDriveTypesHealth } from '../lib/core/drive-types.js';
 import { createToolSupportTable, resolveReviewerRoute } from '../lib/core/review-model.js';
@@ -1011,4 +1011,244 @@ test('v8 独立宿主进程：新进程没有本进程的登记表与文件写�
       uncertain: 0, pendingWriters: 0, dropped: { detail: 0, stage: 0, base: 0 }, lost: [], lostOverflowed: 0,
     },
   });
+});
+
+test('bridge 离线父级与离线根：stat 核实创建链，继承根显式选择，不读取标题/列表/事件；根当前预设不可核实按根未命中', async () => {
+  const headers = new Map([
+    ['R', { id: 'R' }],
+    ['M', { id: 'M', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+    ['C', { id: 'C', parentSession: 'M', delegationDepth: 2, origin: 'subagent' }],
+  ]);
+  const make = ({ liveIds, currentMap, statImpl }) => {
+    const calls = { stat: [], title: 0, list: 0, observe: 0, current: [] };
+    const sessions = {
+      get: (id) => (liveIds.includes(id) && headers.has(id) ? { id, header: headers.get(id) } : undefined),
+      list: () => liveIds.filter((id) => headers.has(id)).map((id) => ({ id, header: headers.get(id) })),
+    };
+    const permissionPresets = {
+      current: (s) => { calls.current.push(s?.id); return currentMap.get(s?.id); },
+      defaultPreset: 'auto-approve',
+      presets: {},
+      names: ['auto', 'auto-approve', 'workspace-write'],
+    };
+    const ctx = makeCtx({ sessions, permissionPresets });
+    ctx.sessionPersistence = {
+      stat: async (id, options = {}) => {
+        calls.stat.push({ id, signal: options.signal });
+        if (statImpl !== undefined) return statImpl(id);
+        return headers.has(id) ? { header: headers.get(id), revision: 2 } : undefined;
+      },
+    };
+    ctx.sessionQuery = {
+      readTitleSnapshot: async () => { calls.title += 1; throw new Error('must not read title'); },
+      listSessions: async () => { calls.list += 1; throw new Error('must not list'); },
+      observeSession: async () => { calls.observe += 1; throw new Error('must not observe when stat succeeds'); },
+    };
+    const cfg = normalizeConfig(Config({
+      reviewer: { model: 'zai/glm-5.3' },
+      trigger: { presets: ['auto', 'auto-approve', 'workspace-write'], subagents: 'review' },
+    }));
+    const sessionStore = {
+      read: (id) => (id === 'R' ? { model: 'zai/glm-5.3', effort: 'high' } : undefined),
+      corrupt: () => false,
+    };
+    const service = new ApproveForMeService(ctx, {
+      core: { state: 'accepting', runtime: null },
+      config: { read: () => ({ ok: true, cfg }) },
+      sessionStore,
+    });
+    return { service, calls };
+  };
+
+  // 根 R 存活、中间父 M 离线：创建链经 stat 核实，根当前官方 auto 照常阻断；不读事件正文。
+  const middle = make({ liveIds: ['R', 'C'], currentMap: new Map([['R', 'auto'], ['C', 'workspace-write']]) });
+  const middleState = getStateResultSchema.parse(await middle.service.getState('C'));
+  assert.equal(middleState.blockedBy, 'official-auto');
+  assert.equal(middleState.active, false);
+  assert.equal(middleState.sessionModel, null);
+  assert.equal(middleState.rootChoiceModel, 'zai/glm-5.3');
+  assert.equal(middleState.rootChoiceEffort, 'high');
+  assert.deepEqual(middle.calls.stat.map((call) => call.id), ['M']);
+  assert.ok(middle.calls.stat.every((call) => call.signal instanceof AbortSignal));
+  assert.equal(middle.calls.title + middle.calls.list + middle.calls.observe, 0);
+  assert.equal(middle.calls.current.includes('M'), false, '不为离线 M 构造合成会话调用 current');
+
+  // 根 R 与 M 都离线，只有 C 存活：按创建链核实到根 id，根显式模型选择不丢失；根当前预设不可核实，不冒充官方 auto。
+  const offline = make({ liveIds: ['C'], currentMap: new Map([['R', 'auto'], ['C', 'workspace-write']]) });
+  const offlineState = getStateResultSchema.parse(await offline.service.getState('C'));
+  assert.equal(offlineState.blockedBy, 'root-not-takeover');
+  assert.equal(offlineState.active, false);
+  assert.equal(offlineState.sessionModel, null);
+  assert.equal(offlineState.rootChoiceModel, 'zai/glm-5.3', '根离线仍按已核实根 id 继承显式模型选择');
+  assert.equal(offlineState.rootChoiceEffort, 'high');
+  assert.deepEqual(offline.calls.stat.map((call) => call.id).sort(), ['M', 'R']);
+  assert.equal(offline.calls.title + offline.calls.list + offline.calls.observe, 0);
+  assert.equal(offline.calls.current.includes('R'), false, '离线根不拿合成会话调用 current');
+});
+
+test('bridge 根当前预设读取失败、custom/名单外不声称接管；创建链不可读证据不足 active=false', async () => {
+  const headers = new Map([
+    ['R', { id: 'R' }],
+    ['M', { id: 'M', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+    ['C', { id: 'C', parentSession: 'M', delegationDepth: 2, origin: 'subagent' }],
+  ]);
+  const make = ({ liveIds, current, statImpl }) => {
+    const calls = { stat: [], title: 0, list: 0, observe: 0, current: [] };
+    const sessions = {
+      get: (id) => (liveIds.includes(id) && headers.has(id) ? { id, header: headers.get(id) } : undefined),
+      list: () => liveIds.filter((id) => headers.has(id)).map((id) => ({ id, header: headers.get(id) })),
+    };
+    const permissionPresets = {
+      current: (s) => { calls.current.push(s?.id); return current(s); },
+      defaultPreset: 'auto-approve',
+      presets: {},
+      names: ['auto', 'auto-approve', 'workspace-write'],
+    };
+    const ctx = makeCtx({ sessions, permissionPresets });
+    ctx.sessionPersistence = {
+      stat: async (id, options = {}) => {
+        calls.stat.push({ id, signal: options?.signal });
+        if (statImpl !== undefined) return statImpl(id);
+        return headers.has(id) ? { header: headers.get(id), revision: 2 } : undefined;
+      },
+    };
+    ctx.sessionQuery = {
+      readTitleSnapshot: async () => { calls.title += 1; throw new Error('must not read title'); },
+      listSessions: async () => { calls.list += 1; throw new Error('must not list'); },
+      observeSession: async () => { calls.observe += 1; throw new Error('must not observe when stat succeeds'); },
+    };
+    const cfg = normalizeConfig(Config({ trigger: { presets: ['auto-approve', 'workspace-write'], subagents: 'review' } }));
+    const sessionStore = {
+      read: (id) => (id === 'R' ? { model: 'zai/glm-5.3', effort: 'high' } : undefined),
+      corrupt: () => false,
+    };
+    const service = new ApproveForMeService(ctx, {
+      core: { state: 'accepting', runtime: null },
+      config: { read: () => ({ ok: true, cfg }) },
+      sessionStore,
+    });
+    return { service, calls };
+  };
+
+  // 活根 header 仍在，但 permissionPresets.current(root) 抛错。
+  let rootCalls = 0;
+  const failing = make({
+    liveIds: ['R', 'C'],
+    current: (s) => {
+      if (s?.id === 'R') { rootCalls += 1; throw new Error('root current unavailable'); }
+      return s?.id === 'C' ? 'workspace-write' : undefined;
+    },
+  });
+  const failingState = getStateResultSchema.parse(await failing.service.getState('C'));
+  assert.equal(failingState.blockedBy, 'root-not-takeover');
+  assert.equal(failingState.active, false);
+  assert.equal(failingState.currentOfficialAuto, false);
+  assert.equal(failingState.rootChoiceModel, 'zai/glm-5.3', '根 id 已核实时根显式选择仍可继承');
+  assert.ok(rootCalls > 0, '读取失败不被旧默认或合成值代替');
+  assert.equal(failing.calls.title + failing.calls.list + failing.calls.observe, 0);
+
+  // 根切到 custom 或名单外：按根未命中阻断，不覆盖子会话名单内预设。
+  for (const target of ['custom', 'danger-full-access']) {
+    const state = getStateResultSchema.parse(await make({
+      liveIds: ['R', 'C'],
+      current: (s) => (s?.id === 'R' ? target : s?.id === 'C' ? 'auto-approve' : undefined),
+    }).service.getState('C'));
+    assert.equal(state.blockedBy, 'root-not-takeover', `${target}: 根未命中`);
+    assert.equal(state.active, false);
+    assert.equal(state.currentOfficialAuto, false);
+  }
+
+  // 链不可读（离线父头缺失）：不猜根、不继承根选择；证据不足保持 blockedBy=null，但 active 必须为 false。
+  const missing = make({
+    liveIds: ['C'],
+    current: (s) => (s?.id === 'C' ? 'auto-approve' : undefined),
+    statImpl: () => undefined,
+  });
+  const missingState = getStateResultSchema.parse(await missing.service.getState('C'));
+  assert.equal(missingState.blockedBy, null);
+  assert.equal(missingState.active, false, '链未核实时不声称已接管');
+  assert.equal(missingState.rootChoiceModel, null, '根未核实不猜根选择');
+  assert.equal(missing.calls.title + missing.calls.list + missing.calls.observe, 0);
+});
+
+test('bridge 离线头读取有界：stat 挂起时 getState 在有限等待后返回、信号中止且不读标题/列表', async () => {
+  const headers = new Map([
+    ['R', { id: 'R' }],
+    ['M', { id: 'M', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+    ['C', { id: 'C', parentSession: 'M', delegationDepth: 2, origin: 'subagent' }],
+  ]);
+  const signals = [];
+  let title = 0;
+  let list = 0;
+  const ctx = makeCtx({
+    sessions: { get: (id) => (id === 'C' ? { id: 'C', header: headers.get('C') } : undefined), list: () => [{ id: 'C', header: headers.get('C') }] },
+    permissionPresets: { current: (s) => (s?.id === 'C' ? 'auto-approve' : undefined), defaultPreset: 'auto-approve', presets: {}, names: ['auto-approve'] },
+  });
+  ctx.sessionPersistence = {
+    stat: (id, options = {}) => {
+      signals.push({ id, signal: options.signal });
+      return new Promise(() => {});
+    },
+  };
+  ctx.sessionQuery = {
+    readTitleSnapshot: async () => { title += 1; throw new Error('no title'); },
+    listSessions: async () => { list += 1; throw new Error('no list'); },
+    observeSession: async () => { throw new Error('must not observe while stat pending'); },
+  };
+  const cfg = normalizeConfig(Config({ trigger: { presets: ['auto-approve'], subagents: 'review' } }));
+  const service = new ApproveForMeService(ctx, {
+    core: { state: 'accepting', runtime: null },
+    config: { read: () => ({ ok: true, cfg }) },
+    sessionStore: { read: () => undefined, corrupt: () => false },
+  });
+  const started = Date.now();
+  const state = getStateResultSchema.parse(await service.getState('C'));
+  const elapsed = Date.now() - started;
+  assert.equal(signals.length, 1, '根选择与控件共用一次根核实');
+  assert.equal(signals[0].id, 'M');
+  assert.equal(signals[0].signal.aborted, true);
+  assert.ok(elapsed >= 350 && elapsed < 1500, `有界等待（实际 ${elapsed}ms）`);
+  assert.equal(state.active, false);
+  assert.equal(state.rootChoiceModel, null);
+  assert.equal(title + list, 0);
+});
+
+test('配置无效只读服务同样经离线 stat 核实中间父链，不读标题/列表', async () => {
+  const headers = new Map([
+    ['R', { id: 'R' }],
+    ['M', { id: 'M', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+    ['C', { id: 'C', parentSession: 'M', delegationDepth: 2, origin: 'subagent' }],
+  ]);
+  let title = 0;
+  let list = 0;
+  let observe = 0;
+  const statIds = [];
+  const ctx = makeCtx({
+    sessions: {
+      get: (id) => (id === 'R' || id === 'C' ? { id, header: headers.get(id) } : undefined),
+      list: () => [{ id: 'R', header: headers.get('R') }, { id: 'C', header: headers.get('C') }],
+    },
+    permissionPresets: { current: (s) => (s?.id === 'R' ? 'auto' : s?.id === 'C' ? 'workspace-write' : undefined), defaultPreset: 'auto-approve', presets: {}, names: ['auto', 'auto-approve'] },
+  });
+  ctx.sessionPersistence = {
+    stat: async (id, options = {}) => {
+      statIds.push(id);
+      assert.ok(options.signal instanceof AbortSignal);
+      return headers.has(id) ? { header: headers.get(id), revision: 1 } : undefined;
+    },
+  };
+  ctx.sessionQuery = {
+    readTitleSnapshot: async () => { title += 1; throw new Error('no title'); },
+    listSessions: async () => { list += 1; throw new Error('no list'); },
+    observeSession: async () => { observe += 1; throw new Error('must not observe when stat succeeds'); },
+  };
+  const service = new ReadOnlyApproveForMeService(ctx, {
+    facts: () => ({ enabled: true, mode: 'rules', presets: ['auto', 'auto-approve'], subagents: 'review' }),
+    identityOf: () => ({ rootSessionId: 'R', identity: 'auto-approve' }),
+    hostReady: true,
+  });
+  const state = getStateResultSchema.parse(await service.getState('C'));
+  assert.equal(state.blockedBy, 'official-auto');
+  assert.deepEqual(statIds, ['M']);
+  assert.equal(title + list + observe, 0);
 });
