@@ -488,6 +488,17 @@ export const investigationStopSchema = z.looseObject({
   detailsOmitted: z.number().optional(),
 });
 
+/**
+ * 转人工前自动阶段的故障/超时事实（design §8.4「转人工前的事实」、§10.5）：固定当时的失败类别、阶段、
+ * 失败码与适用的定位事实，随结算行保存；模型拒绝时没有这份事实。不进入清单就会在 RPC 边界被剥掉。
+ */
+export const reviewFailureSchema = z.object({
+  failureCategory: z.string(),
+  failureStage: z.string(),
+  failureCode: z.string().optional(),
+  limit: limitFactSchema.nullable().optional(),
+});
+
 /** 记录详情（design §8.6）：列表字段＋阶段、上下文、路由、用量与写出状态。 */
 export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
   /** 端口故障码（ISS-606）：与失败类别分开，供定位到具体恢复条件。 */
@@ -498,6 +509,8 @@ export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
   residualId: z.string().nullable().optional(),
   /** 本次故障的定位事实（ISS-606）：字段、当时上限（含单位）、用量、来源与缺失项。 */
   limit: limitFactSchema.nullable().optional(),
+  /** 转人工前自动阶段的故障/超时事实（design §8.4）：与最终结果的故障分列；模型拒绝转人工时为空。 */
+  reviewFailure: reviewFailureSchema.nullable().optional(),
   preset: z.string().nullable().optional(),
   delegationDepth: z.number().nullable().optional(),
   stage: z.string().nullable().optional(),
@@ -782,6 +795,7 @@ export const TYPERT = {
           { name: 'PendingState', declaration: 'export interface PendingState { status: "ok" | "failed"; revision: number; entries: PendingEntry[]; reason?: string }' },
           { name: 'PendingEntry', declaration: 'export interface PendingEntry { approvalId: string; callId: string; state: "reviewing" | "waiting-human"; stage: string; cause: string; reason: string; startedAt: number; deadlineAt: number | null; deadlineKind: "review" | "human" | null; remainingMs?: number | null; answerable: boolean; toolName: string; actionKind: "command" | "program" | "arguments" | "none"; command: string; commandDigest: string | null; commandBytes: number; escalationReason: string; updatedAt: number; limit?: LimitFact | null; failureCode?: string | null; conclusion?: Conclusion | null }' },
           { name: 'LimitFact', declaration: 'export interface LimitFact { category: string; field: string | null; fieldRow?: string; adjustable: "plugin" | "service" | "none"; value: number | null; unit: string | null; source: string | null; usage: number | null; usageUnit: string | null; missing: ("limit" | "usage")[] }' },
+          { name: 'ReviewFailure', declaration: '/** design 8.4: facts of the automatic-stage failure or timeout that led to the manual handoff; absent when the model denied. */ export interface ReviewFailure { failureCategory: string; failureStage: string; failureCode?: string; limit?: LimitFact | null }' },
           { name: 'UnverifiedFact', declaration: 'export interface UnverifiedFact { role: string; kind: string; sessionId?: string; sourceRole?: string; detail?: string; permissionTarget?: boolean }' },
           { name: 'ContinueFrom', declaration: 'export interface ContinueFrom { sessionId: string; sourceRole?: string; fromSeq: number; toSeq: number }' },
           { name: 'Conclusion', declaration: 'export interface Conclusion { risk?: string | null; authorization?: string | null; rationale?: string | null; riskSource?: string | null; authorizationSource?: string | null; rationaleSource?: string | null; policyLoaded?: boolean; prohibitedScope?: string | null; scope?: string | null; revoked?: boolean; missingScope?: string | null; unverifiedFact?: string | UnverifiedFact[]; continueFrom?: ContinueFrom[] }' },

@@ -849,6 +849,120 @@ test('装配前审查预算耗尽转人工：卡片原因标装配超时，不�
   assert.equal(await outcomePromise, 'rejected');
 });
 
+test('审查预算 0 转人工后人工无备注拒绝：结算行分列转交前的超时事实，不丢原因，也不把空备注写成模型理由（design §8.4）', async (t) => {
+  const { runtime, request } = setup(t, {
+    clock: fakeClock(),
+    config: { reviewer: { timeoutMs: 0 }, fallback: 'ask', human: { timeoutMs: 60000, timeoutFrom: 'handoff' } },
+    review: async () => { throw new Error('reviewer must not start'); },
+  });
+  const outcomePromise = request('s1', 'c-zero-ask-deny');
+  await waitFor(() => runtime.pendingState('s1').entries.some((entry) => entry.state === 'waiting-human'), '人工卡片');
+  const card = runtime.pendingState('s1').entries.find((entry) => entry.callId === 'c-zero-ask-deny');
+  await runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'rejected' });
+  assert.equal(await outcomePromise, 'rejected');
+  await runtime.idle();
+  const row = (await runtime.traceRecords('s1')).records[0];
+  assert.equal(row.finalOutcome, 'rejected');
+  assert.equal(row.decisionSource, 'human', '最终由人工作答决定');
+  assert.equal(row.failureCategory, null, '人工拒绝不是故障');
+  assert.equal(row.modelOutcome, null, '没有模型调用，不伪造模型结论');
+  const { record } = await runtime.traceRecord('s1', row.approvalId);
+  assert.equal(record.decisionReason ?? undefined, undefined, '无备注不填人工备注');
+  assert.equal(record.rationale ?? undefined, undefined, '不用转交原因或空备注回填模型理由');
+  assert.equal(record.rationaleSource, 'not-provided', '没有模型理由就如实写模型未提供');
+  assert.equal(record.limit ?? undefined, undefined, '人工拒绝没有最终故障，不补造定位事实');
+  // 转交前的自动阶段事实随结算行保留（design §8.4「转人工前的事实」）：类别、阶段与定位事实都要看得到。
+  assert.equal(record.reviewFailure?.failureCategory, 'review-budget');
+  assert.equal(record.reviewFailure?.failureStage, 'screened');
+  assert.equal(record.reviewFailure?.limit?.field, 'reviewer.timeoutMs');
+  assert.equal(record.reviewFailure?.limit?.value, 0);
+  assert.equal(record.reviewFailure?.limit?.unit, 'ms');
+  assert.equal(record.stage, 'waiting-human');
+});
+
+test('审查预算 0 转人工后人工允许（带备注）：最终结果归人工，备注单列，自动阶段超时分列且不标成模型理由', async (t) => {
+  const { runtime, request } = setup(t, {
+    clock: fakeClock(),
+    config: { reviewer: { timeoutMs: 0 }, fallback: 'ask', human: { timeoutMs: 60000, timeoutFrom: 'handoff' } },
+    review: async () => { throw new Error('reviewer must not start'); },
+  });
+  const outcomePromise = request('s1', 'c-zero-ask-allow');
+  await waitFor(() => runtime.pendingState('s1').entries.some((entry) => entry.state === 'waiting-human'), '人工卡片');
+  const card = runtime.pendingState('s1').entries.find((entry) => entry.callId === 'c-zero-ask-allow');
+  await runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'allowed-once', note: '这次我自己核对过' });
+  assert.equal(await outcomePromise, 'allowed-once');
+  await runtime.idle();
+  const row = (await runtime.traceRecords('s1')).records[0];
+  assert.equal(row.finalOutcome, 'allowed-once');
+  assert.equal(row.decisionSource, 'human');
+  assert.equal(row.failureCategory, null);
+  const { record } = await runtime.traceRecord('s1', row.approvalId);
+  assert.equal(record.decisionReason, '这次我自己核对过', '故障后作答的人工备注单列');
+  assert.equal(record.rationale ?? undefined, undefined, '系统超时原因不再写进判断理由');
+  assert.equal(record.rationaleSource, 'not-provided', '理由来源与理由一致：模型确实没有提供');
+  assert.equal(record.reviewFailure?.failureCategory, 'review-budget', '允许后仍保留自动阶段未完成的事实');
+  assert.equal(record.reviewFailure?.limit?.value, 0);
+});
+
+test('模型拒绝转人工且人工时限为 0：立即按人工等待超时结算，不沿用模型来源；模型拒绝与理由仍保留，通知说明两处', async (t) => {
+  const { runtime, sent, request } = setup(t, {
+    clock: fakeClock(),
+    config: { fallback: 'ask', language: { agent: 'zh' }, human: { timeoutMs: 0, timeoutFrom: 'handoff' } },
+    review: async (binding, ctx) => { ctx.onStage('reviewing'); return { kind: 'model-deny', reason: '拒绝', rationale: '会删除发布目录', rationaleSource: 'model', risk: 'high', riskSource: 'model' }; },
+  });
+  assert.equal(await request('s1', 'c-deny-zero-human'), 'rejected');
+  await runtime.idle();
+  assert.equal(runtime.pendingState('s1').entries.length, 0, '人工时限 0 不显示卡片');
+  const row = (await runtime.traceRecords('s1')).records[0];
+  assert.equal(row.finalOutcome, 'rejected');
+  assert.equal(row.decisionSource, 'timeout', '人工到点按超时结算，不写成审查模型');
+  assert.equal(row.failureCategory, 'human-timeout');
+  assert.equal(row.modelOutcome, 'deny', '模型拒绝后人工到点仍保留模型拒绝');
+  const { record } = await runtime.traceRecord('s1', row.approvalId);
+  assert.equal(record.failureStage, 'waiting-human');
+  assert.equal(record.stage, 'waiting-human');
+  assert.equal(record.limit?.field, 'human.timeoutMs', '定位事实指向人工时限');
+  assert.equal(record.limit?.value, 0);
+  assert.equal(record.rationale, '会删除发布目录', '模型理由不因人工到期改写');
+  assert.equal(record.rationaleSource, 'model');
+  assert.equal(record.reviewFailure ?? undefined, undefined, '转交原因是模型拒绝时不伪造自动阶段故障');
+  assert.equal(record.decisionReason ?? undefined, undefined);
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].text.includes('会删除发布目录'), '结算通知仍说明原模型拒绝及理由（design §7.7）');
+  assert.match(sent[0].text, /等待人工作答超时，本次申请已结束。/u, '另按人工阶段的真实结果附结束句');
+  assert.doesNotMatch(sent[0].text, /人工审批不可用/u, '到点不写成通道不可用');
+});
+
+test('转人工后人工等待按实际转交时刻起算：humanWaitMs 与人工截止都不含自动审查耗时（design §7.5）', async (t) => {
+  const clock = fakeClock();
+  const blocked = blockingReview();
+  const { runtime, request } = setup(t, {
+    clock,
+    config: { fallback: 'ask', reviewer: { timeoutMs: 5000 }, human: { timeoutMs: 5000, timeoutFrom: 'handoff' } },
+    review: blocked.review,
+  });
+  const outcomePromise = request('s1', 'c-handoff-clock');
+  await waitFor(() => blocked.started.count === 1, '审查开始');
+  clock.advance(1000);
+  blocked.reject(new Error('provider dropped'));
+  await waitFor(() => runtime.pendingState('s1').entries.some((entry) => entry.state === 'waiting-human'), '转人工卡片');
+  const waiting = runtime.pendingState('s1').entries.find((entry) => entry.state === 'waiting-human');
+  // 截止从实际转交时刻起算：转交后立刻读到的剩余接近完整人工时限，而不是扣掉已用的审查时间。
+  assert.ok(waiting.remainingMs > 4000 && waiting.remainingMs <= 5000, `人工剩余自转交起算：${waiting.remainingMs}`);
+  clock.advance(300);
+  await runtime.answerPending({ sessionId: 's1', approvalId: waiting.approvalId, outcome: 'rejected', note: '人工核对后拒绝' });
+  assert.equal(await outcomePromise, 'rejected');
+  await runtime.idle();
+  const { record } = await runtime.traceRecord('s1', (await runtime.traceRecords('s1')).records[0].approvalId);
+  assert.ok(record.humanWaitMs >= 300 && record.humanWaitMs < 1000, `人工等待只计转交后的实际等待：${record.humanWaitMs}`);
+  assert.ok(record.reviewMs >= 1000, `审查耗时单列：${record.reviewMs}`);
+  assert.equal(record.decisionSource, 'human');
+  assert.equal(record.decisionReason, '人工核对后拒绝');
+  assert.equal(record.reviewFailure?.failureCategory, 'review-failed');
+  assert.equal(record.reviewFailure?.failureStage, 'reviewing');
+  assert.equal(record.rationale ?? undefined, undefined, '自动阶段的故障句不冒充模型理由');
+});
+
 test('审计 includePrompt/includeRaw：运行时有真实写入点，开关关闭时不外泄', async (t) => {
   const { runtime, request, auditLines } = setup(t, {
     config: { audit: { includePrompt: true, includeRaw: true } },

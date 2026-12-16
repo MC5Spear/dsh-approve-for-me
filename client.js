@@ -538,6 +538,11 @@ window.__ModuleLoader__.load({
 			"detail.finishReason": "停止原因",
 			"detail.failureCategory": "未能完成的原因",
 			"detail.failureStage": "发生问题的阶段",
+			// 转人工前自动阶段的故障/超时（design §10.5）：与最终结果的故障分列，两处原因都要看得到。
+			"detail.reviewFailureCategory": "自动审查未能完成的原因",
+			"detail.reviewFailureStage": "自动审查发生问题的阶段",
+			"detail.reviewFailureCode": "自动审查失败代码",
+			"detail.reviewFailureLimit": "自动审查未能完成时的限制",
 			"detail.degraded": "缺失或异常情况",
 			"detail.preset": "接管预设",
 			"detail.origin": "会话类型",
@@ -1395,6 +1400,11 @@ window.__ModuleLoader__.load({
 			"detail.finishReason": "Finish reason",
 			"detail.failureCategory": "Reason review did not finish",
 			"detail.failureStage": "Affected stage",
+			// 转人工前自动阶段的故障/超时（design §10.5）：与最终结果的故障分列，两处原因都要看得到。
+			"detail.reviewFailureCategory": "Reason automatic review did not finish",
+			"detail.reviewFailureStage": "Affected stage of automatic review",
+			"detail.reviewFailureCode": "Automatic review failure code",
+			"detail.reviewFailureLimit": "Limits in effect when automatic review did not finish",
 			"detail.degraded": "Missing information or errors",
 			"detail.preset": "Permission preset",
 			"detail.origin": "Session type",
@@ -6347,6 +6357,14 @@ window.__ModuleLoader__.load({
 				metaOf("detail.failureStage", detail?.failureStage, (value) => enumText("stage", value));
 				// 失败代码（ISS-606／ISS-608）：服务端 W5 失败码按技术值原样显示，不翻译、不从低授权等级推断原因。
 				metaOf("detail.failureCode", detail?.failureCode);
+				// 转人工前自动阶段的故障/超时（design §8.4「转人工前的事实」、§10.5）：与最终结果的故障分列，两处原因
+				// 都要看得到（例如自动审查超时后人工等待到点）。模型拒绝转人工时没有这份事实，模型结论与理由已在上方。
+				const reviewFailure = detail?.reviewFailure;
+				if (reviewFailure !== null && reviewFailure !== undefined && typeof reviewFailure === "object") {
+					metaOf("detail.reviewFailureCategory", reviewFailure.failureCategory, (value) => enumText("failureCategory", value));
+					metaOf("detail.reviewFailureStage", reviewFailure.failureStage, (value) => enumText("stage", value));
+					metaOf("detail.reviewFailureCode", reviewFailure.failureCode);
+				}
 				// 风险／授权的来源注记（design §8.4）：模型实报、未提供、非法与插件补写可区分。
 				metaOf("detail.risk", sourceRow.risk, (value) => withSourceOf(value, sourceRow.riskSource, levelTextOf("risk")));
 				metaOf("detail.authorization", sourceRow.authorization, (value) => withSourceOf(value, sourceRow.authorizationSource, levelTextOf("auth")));
@@ -6521,6 +6539,20 @@ window.__ModuleLoader__.load({
 														readonly: typeof props.settingsWritable === "function" && props.settingsWritable() !== true,
 														openSettings: typeof props.openSettings === "function" ? props.openSettings : undefined,
 													}),
+													// 转人工前自动阶段故障的定位事实（design §8.4）：与最终结果的定位事实分列（例如审查超时后人工等待到点，
+													// 一处指向审查时限，一处指向人工时限）；旧记录没有这份事实时不补造。
+													reviewFailure !== null && reviewFailure !== undefined && typeof reviewFailure === "object"
+														? jsxRuntime.jsxs("div", {
+															className: "dsafm_review_section",
+															children: [
+																jsxRuntime.jsx("div", { className: "dsafm_review_section", children: t("detail.reviewFailureLimit") }),
+																renderLimitFact(t, reviewFailure.limit, {
+																	readonly: typeof props.settingsWritable === "function" && props.settingsWritable() !== true,
+																	openSettings: typeof props.openSettings === "function" ? props.openSettings : undefined,
+																}),
+															],
+														})
+														: null,
 													// 审查流退出状态（requirements §6.4.5 第 584 行；design §8.4）：记录带 `streamExit` 时按状态选原句——
 													// unconfirmed 有等待时长写「已等待…仍未确认」、无时长写「尚未确认…」；exited-late 写「请求结束后…才确认退出」；
 													// 带 error 另加「模型调用在退出时出错：{reason}」。没有该字段（模型流已确认退出）不渲染。

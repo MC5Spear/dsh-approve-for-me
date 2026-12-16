@@ -2212,7 +2212,7 @@ test('ISS-606：故障记录带真实字段、当时上限（含单位）、用�
 // ISS-513：语言时点——执行助手通知与插件自产原因按请求进入时的 `language.agent`（需求 §6.4.6），与 `language.ui` 无关。
 const CJK = /[\u3400-\u9fff]/u;
 
-test('ISS-513：请求进入后把全局语言从 zh 改成 en，本条申请的待决通知、结算通知与记录理由仍用进入时的中文；之后进入的请求用英文', async (t) => {
+test('ISS-513：请求进入后把全局语言从 zh 改成 en，本条申请的待决通知与结算通知仍用进入时的中文；之后进入的请求用英文', async (t) => {
   const clock = fakeClock();
   let releaseReview;
   const reviewGate = new Promise((resolve) => { releaseReview = resolve; });
@@ -2241,7 +2241,8 @@ test('ISS-513：请求进入后把全局语言从 zh 改成 en，本条申请的
   releaseReview();
   await until(() => env.sent.length === 1, '待决通知');
   assert.match(env.sent[0].text, /^\[自动审批\] pwsh（请求 workspace-write） 已转交人工决定。如已收到这次申请的最终结果，请以该结果为准。/u, '待决通知用进入时的中文');
-  // 人工到点：结算通知与记录理由仍用进入时的中文。
+  // 人工到点：结算通知仍用进入时的中文。转人工后的记录不再把系统原因写进模型理由（design §8.4
+  // 「转人工前的事实」）：人工到点与转交前的审查超时都以类别码分列，记录里没有随语言变化的理由句。
   clock.advance(1000);
   assert.equal(await outcome, 'rejected');
   await env.runtime.idle();
@@ -2249,10 +2250,13 @@ test('ISS-513：请求进入后把全局语言从 zh 改成 en，本条申请的
   assert.match(env.sent[1].text, /^\[自动审批\] 等待人工作答超时，本次申请已结束。/u, '结算通知用进入时的中文');
   assert.doesNotMatch(env.sent[1].text, /waiting for a human answer timed out/u, '不因实时语言换成英文');
   const row = (await env.runtime.traceRecords('s1')).records[0];
+  assert.equal(row.decisionSource, 'timeout', '人工到点按超时结算，不沿用转交前的来源');
   assert.equal(row.failureCategory, 'human-timeout');
   const detail = await env.runtime.traceRecord('s1', row.approvalId);
-  assert.match(String(detail.record.rationale), /^人工等待未取得允许（/u, '记录理由外框为进入时的中文');
-  assert.doesNotMatch(String(detail.record.rationale), /No permission obtained|Automatic review/u, '记录理由不夹带英文外框');
+  assert.equal(detail.record.rationale ?? undefined, undefined, '没有模型理由时不拿系统原因回填判断理由');
+  assert.equal(detail.record.reviewFailure?.failureCategory, 'review-timeout', '转交前的审查超时事实分列保留');
+  assert.equal(detail.record.reviewFailure?.failureStage, 'reviewing');
+  assert.equal(detail.record.stage, 'waiting-human');
   // 之后进入的请求按改后的 en 结算与通知。
   assert.equal(await env.request('s1', 'c-after-language'), 'allowed-once');
   await env.runtime.idle();

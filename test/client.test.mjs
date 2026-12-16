@@ -10240,6 +10240,33 @@ test('审查视图：人工作答不改变原有模型理由的来源，人工�
   }
 });
 
+test('审查视图：自动审查未完成后转人工的记录分列两处原因——最终结果与转交前的自动阶段故障各一行、定位事实各一块；旧记录没有该事实时不补造（design §8.4、§10.5）', async () => {
+  const row = traceRow({ approvalId: 'apH', callId: 'call_H', toolName: 'pwsh-H', finalOutcome: 'rejected', decisionSource: 'timeout', modelOutcome: null, actualModel: null, failureCategory: 'human-timeout' });
+  const fact = (category, field, value, usage) => ({ category, field, adjustable: 'plugin', value, unit: 'ms', source: 'user', usage, usageUnit: 'ms', missing: [] });
+  const record = traceDetail({
+    ...row, schemaVersion: 2, stage: 'waiting-human', failureStage: 'waiting-human', attempts: 0, rationale: undefined, rationaleSource: 'not-provided',
+    limit: fact('human-timeout', 'human.timeoutMs', 0, 0),
+    reviewFailure: { failureCategory: 'review-budget', failureStage: 'screened', limit: fact('review-budget', 'reviewer.timeoutMs', 0, 0) },
+  });
+  const zh = await mountReviewDetail({ records: [row] }, { record });
+  assert.ok(zh.detailText.includes('决定方式：超时'), '最终决定方式仍是人工到点对应的超时');
+  assert.ok(zh.detailText.includes('未能完成的原因：人工等待超时（human-timeout）'), '最终结果的故障照常显示');
+  assert.ok(zh.detailText.includes('自动审查未能完成的原因：审查预算耗尽（review-budget）'), '转交前的自动阶段原因单列一行');
+  assert.ok(zh.detailText.includes('自动审查发生问题的阶段：检查接管条件和规则'), '转交前的阶段单列一行');
+  assert.ok(zh.detailText.includes('自动审查未能完成时的限制'), '转交前故障的定位事实另起一块');
+  assert.ok(zh.detailText.includes('reviewer.timeoutMs') && zh.detailText.includes('human.timeoutMs'), '两处定位事实各自指向自己的字段');
+  assert.ok(!zh.detailText.includes('理由来源：模型提供'), '没有模型理由时不写成模型提供');
+  const en = await mountReviewDetail({ records: [row] }, { record }, { lang: 'en' });
+  assert.ok(en.detailText.includes('Reason automatic review did not finish: review budget exhausted (review-budget)'), '英文档同样分列');
+  assert.ok(en.detailText.includes('Affected stage of automatic review: Checking eligibility and rules'));
+  assert.ok(en.detailText.includes('Limits in effect when automatic review did not finish'));
+  // 旧记录没有 reviewFailure：不补造这一行或这一块；原「未能完成的原因」仍照常显示。
+  const legacy = await mountReviewDetail({ records: [row] }, { record: traceDetail({ ...row, schemaVersion: 1, stage: 'waiting-human', failureStage: 'waiting-human', rationale: '人工等待未取得允许（…）', limit: null }) });
+  assert.ok(legacy.detailText.includes('未能完成的原因：人工等待超时（human-timeout）'));
+  assert.ok(!legacy.detailText.includes('自动审查未能完成的原因'), '旧记录不补造转交前原因');
+  assert.ok(!legacy.detailText.includes('自动审查未能完成时的限制'), '旧记录不补造转交前定位事实');
+});
+
 test('审查视图：旧记录规则判断与规则原因回读、专项规则与无模型调用说明（需求 §6.4.5，design §8.4/§10.5）', async () => {
   // 旧记录中已有模型允许建议、但权限核对未通过：决定方式写「规则判断」，理由单列「规则原因」。
   const guardRow = traceRow({ approvalId: 'apR', callId: 'call_R', toolName: 'pwsh-R', finalOutcome: 'rejected', decisionSource: 'rule', modelOutcome: 'allow' });
@@ -11584,6 +11611,10 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ["detail.finishReason", "停止原因", "Finish reason"],
     ["detail.failureCategory", "未能完成的原因", "Reason review did not finish"],
     ["detail.failureStage", "发生问题的阶段", "Affected stage"],
+    ["detail.reviewFailureCategory", "自动审查未能完成的原因", "Reason automatic review did not finish"],
+    ["detail.reviewFailureStage", "自动审查发生问题的阶段", "Affected stage of automatic review"],
+    ["detail.reviewFailureCode", "自动审查失败代码", "Automatic review failure code"],
+    ["detail.reviewFailureLimit", "自动审查未能完成时的限制", "Limits in effect when automatic review did not finish"],
     ["detail.capture", "记录内容", "Record contents"],
     ["detail.persisted", "是否已存盘", "Saved to disk"],
     ["detail.recordedAt", "记录时间", "Recorded at"],
