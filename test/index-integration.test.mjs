@@ -993,11 +993,80 @@ test('v8 入口接线：停用报告交出登记表预留位、待决审查、�
     }]);
     assert.deepEqual(report.deliveryFailures, [{ eventId: 'ev-2', residualId: 'res-2', outlet: 'audit', state: 'uncertain', attempts: 1, lastError: 'partial write' }]);
     assert.equal(report.failureOverflowed, 3);
-    assert.deepEqual(report.fileWriters, [{ path: 'C:/tmp/audit.log', operation: 'audit-append', queued: 1 }]);
+    assert.deepEqual(report.fileWriters, [{ path: 'C:/tmp/audit.log', headOperation: 'append', queued: 1 }], '停用报告的队首操作类型归一为 append/rotate/delete');
     // 停用后再次读取登记表读数仍保留，停用报告交出的是副本而不是清空操作。
     const after = runtime.streamConcurrency();
     assert.equal(after.unconfirmedStreams, 2);
     assert.deepEqual(after.reservedSlots, [{ provider: 'p', model: 'm', count: 1 }]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('v13 顶层 disposer：在 lifecycle.stop 的第一个 await 之前同步转存在途路由位，不等停用钩子与在途审查', async () => {
+  const home = tempHome();
+  const env = makeCtx(home);
+  let releaseHook = () => {};
+  try {
+    apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' }, trigger: { presets: ['auto-approve'] } }, { host: { ok: true }, home });
+    const core = coreOf(env.ctx);
+    const runtime = core.runtime;
+    // 运行时的幂等转存入口 `reserveInFlightRouteSlotsSync` 由运行时提供；这里用 spy 记录调用时序，只核对顶层 disposer
+    // 的同步段，不依赖转存内部实现。挂起的停用钩子让旧实例停在 `lifecycle.stop` 内，模拟 Cordis `fiber.dispose()`
+    // 已清 `uid`、新实例可能立即重新启用的窗口（design §7.4「停用时转存的保留位与三层扣除」）。
+    const order = [];
+    const hookGate = new Promise((resolve) => { releaseHook = resolve; });
+    let hookEntered;
+    const entered = new Promise((resolve) => { hookEntered = resolve; });
+    runtime.reserveInFlightRouteSlotsSync = () => { order.push('reserve'); };
+    const lifecycle = core.lifecycle;
+    const originalStop = lifecycle.stop.bind(lifecycle);
+    lifecycle.stop = (reason) => {
+      order.push('lifecycle-stop');
+      return originalStop(reason);
+    };
+    lifecycle.onStop(async () => {
+      order.push('stop-hook-entered');
+      hookEntered();
+      await hookGate;
+      order.push('stop-hook-released');
+    });
+    const disposing = env.dispose();
+    // `env.dispose()` 返回时同步段已结束：转存已经发生一次，且早于 `lifecycle.stop` 被调用（它的第一个 `await` 更晚）。
+    assert.deepEqual(order, ['reserve', 'lifecycle-stop'], '转存在 lifecycle.stop 之前的同一同步段完成');
+    await entered;
+    assert.deepEqual(order, ['reserve', 'lifecycle-stop', 'stop-hook-entered'], '旧实例停在 lifecycle.stop 的停用钩子里时，转存早已完成');
+    assert.equal(order.filter((item) => item === 'reserve').length, 1, 'lifecycle.stop 之前恰好转存一次');
+    releaseHook();
+    await disposing;
+    assert.ok(order.indexOf('stop-hook-released') > order.indexOf('stop-hook-entered'), '钩子放行后停用继续到结束');
+    assert.equal(core.state, 'stopped');
+    assert.ok(core.stopReport, '停用报告仍交出');
+  } finally {
+    releaseHook();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('v13 入口接线：审计文件的轮转/删除失败摘要并入 getState.delivery 与停用报告，读后不清除', async () => {
+  const home = tempHome();
+  const env = makeCtx(home);
+  try {
+    apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' }, trigger: { presets: ['auto-approve'] } }, { host: { ok: true }, home });
+    const core = coreOf(env.ctx);
+    const auditPath = core.auditLogPath;
+    const failures = [{
+      eventId: '', residualId: '', outlet: 'audit-file', path: auditPath, operation: 'rotate', state: 'failed', attempts: 3, lastError: 'EPERM: operation not permitted, rename',
+    }];
+    // 审计文件句柄由入口建立（core.auditFile）；这里替换它的交付快照，核对 bridge 与停用报告读到同一份摘要。
+    core.auditFile.deliverySnapshot = () => ({ failures: failures.map((entry) => ({ ...entry })), failureOverflowed: 1 });
+    const state = getStateResultSchema.parse(await env.provided.approveForMe.getState('s1'));
+    assert.deepEqual(state.delivery.failures, failures, 'getState.delivery.failures 带 path/operation 并经 strict schema 保留');
+    assert.equal(state.delivery.failureOverflowed, 1);
+    await env.dispose();
+    assert.deepEqual(core.stopReport.deliveryFailures, failures, '停用报告列出审计文件失败摘要');
+    assert.equal(core.stopReport.failureOverflowed, 1);
+    assert.deepEqual(core.auditFile.deliverySnapshot().failures, failures, '读取不清除');
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

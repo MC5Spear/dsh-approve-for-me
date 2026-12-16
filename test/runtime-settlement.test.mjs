@@ -1372,8 +1372,11 @@ test('ISS-599 运行时：端口报告流退出未确认时立即登记残留并
   assert.equal(stopped.residuals.length, 1);
   assert.equal(stopped.residuals[0].approvalId, row.approvalId);
   assert.equal(stopped.residuals[0].status, 'unconfirmed');
+  // `stop-unconfirmed` 不是退出路径（design §7.4）：`exitPath` 是登记路径 `window-elapsed`，停用时仍无结局由 `stopUnconfirmed`
+  // 标记，等待结局另记 `waitResult: 'pending'`。
   assert.equal(stopped.residuals[0].exitPath, 'window-elapsed');
   assert.equal(stopped.residuals[0].stopUnconfirmed, true);
+  assert.equal(stopped.residuals[0].waitResult, 'pending');
   assert.ok(stopped.residuals[0].waitedMs >= 70);
 });
 
