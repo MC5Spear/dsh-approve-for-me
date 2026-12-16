@@ -33,6 +33,7 @@ const RETAINED = [
   'delegation-prompt.test.mjs',
   'core-config.test.mjs',
   'core-context.test.mjs',
+  'goal-plan.test.mjs',
   'core-fs-tools.test.mjs',
   'core-investigation-boundary.test.mjs',
   'core-guard-lifecycle.test.mjs',
