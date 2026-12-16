@@ -579,7 +579,7 @@ test('入口接线：委派子会话经 subagent/start 覆盖后，以子会话�
   }
 });
 
-test('入口接线：十一个监听器注册、bridge 服务与 11 端点、卸载幂等', async () => {
+test('入口接线：十二个监听器注册、bridge 服务与 11 端点、卸载幂等', async () => {
   const home = tempHome();
   const env = makeCtx(home);
   try {
@@ -595,6 +595,7 @@ test('入口接线：十一个监听器注册、bridge 服务与 11 端点、卸
       'agent/disposed',
       'session/event',
       'loader/volatile-update',
+      'internal/config',
       'internal/config',
     ]);
     const service = env.provided.approveForMe;
@@ -1430,11 +1431,11 @@ test('ISS-618 入口接线：宿主三处写入口的 internal/config 校验拒�
   const env = makeCtx(home);
   try {
     apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' }, context: { redactPatterns: ['ok'] } }, { host: { ok: true }, home });
-    const guard = env.listeners.find((entry) => entry.event === 'internal/config');
+    const guard = env.listeners.find((entry) => entry.event === 'internal/config' && entry.options?.prepend);
     assert.ok(guard !== undefined, '登记 internal/config 监听');
     assert.equal(guard.options?.prepend, true, '校验位于 loader 全局钩子外层');
     const fiber = { state: 2, runtime: { Config: PluginConfig } };
-    const call = (self, cfg) => guard.handler.call(self, cfg, () => cfg);
+    const call = (fiber, cfg) => guard.handler(fiber, () => cfg);
     const before = coreOf(env.ctx).config.read().cfg;
     assert.deepEqual(before.context.redactPatterns, ['ok'], '初始有效出口清单');
     const bad = [
@@ -1526,6 +1527,53 @@ test('入口接线：接管设置 volatile 变化即时刷新子会话状态句�
   } finally {
     await env.dispose();
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('真实 Entry.update：显式 null 不启用接管，移除覆盖可恢复默认或继承值', async () => {
+  const { Context } = await import('@deepseek-ai/cordis');
+  const { Entry } = await import('@deepseek-ai/cordis-plugin-loader');
+  for (const [init, invalid, inherited] of [
+    [{ mode: 'off' }, { mode: null }, { mode: 'rules' }],
+    [{ trigger: { presets: [] } }, { trigger: { presets: null } }, { trigger: { presets: ['auto-approve'] } }],
+  ]) {
+    const home = tempHome();
+    const env = makeCtx(home);
+    const ctx = new Context();
+    const entry = new Entry({ ctx });
+    entry.parent = { ctx };
+    entry.options = { id: 'probe', config: init };
+    try {
+      entry.fiber = entry.ctx.plugin({
+        Config: PluginConfig,
+        apply(c, cfg) {
+          env.ctx.fiber = c.fiber;
+          apply(env.ctx, cfg, { host: { ok: true }, home });
+          for (const guard of env.listeners.filter((item) => item.event === 'internal/config')) {
+            c.on(guard.event, guard.handler, guard.options);
+          }
+        },
+      }, init);
+      await entry.fiber.await();
+      const service = env.provided.approveForMe;
+      const active = async () => (await service.getState('s1')).active;
+      assert.equal(await active(), false);
+      assert.throws(() => entry.fiber.resolveConfig(invalid), { code: 'config-write-invalid' });
+      assert.throws(() => entry.fiber.resolveConfig({ trigger: { presets: ['a', 'a'] } }), { code: 'config-write-invalid' });
+      for (const valid of [inherited, {}]) {
+        await entry.update({ config: invalid });
+        assert.equal(await active(), false, '非法候选不替换运行中的值');
+        assert.doesNotThrow(() => entry.fiber.resolveConfig(valid), '失败的 rawConfig 不妨碍新候选');
+        await entry.update({ config: valid });
+        assert.equal(await active(), true, '移除覆盖后应用上层值或默认值');
+        await entry.update({ config: init });
+        assert.equal(await active(), false);
+      }
+    } finally {
+      await entry.fiber?.dispose();
+      await env.dispose();
+      rmSync(home, { recursive: true, force: true });
+    }
   }
 });
 
