@@ -833,19 +833,29 @@ test('v13 getState.delivery：审计文件的轮转/删除失败摘要并入 fai
     { eventId: '', residualId: '', outlet: 'audit-file', path: auditPath, operation: 'rotate', state: 'failed', attempts: 3, lastError: 'EPERM: operation not permitted, rename' },
     { eventId: '', residualId: '', outlet: 'audit-file', path: `${auditPath}.2`, operation: 'delete', state: 'failed', attempts: 3, lastError: 'EPERM: operation not permitted, unlink' },
   ];
-  const core = {
-    state: 'accepting',
-    auditFile: { deliverySnapshot: () => ({ failures, failureOverflowed: 2 }) },
-    runtime: null,
-  };
-  const state = getStateResultSchema.parse(await makeService({ core, config: { read: () => ({ ok: true, cfg: normalizeConfig(Config()) }) } }).getState('s1'));
-  assert.deepEqual(state.delivery.failures, failures, 'audit-file 条目带 path/operation，eventId/residualId 为空串并经 strict schema 保留');
-  assert.equal(state.delivery.failureOverflowed, 2);
-  // 同一份摘要若已由运行时带回（登记表与运行时可能都带），按键去重不重复列出。
-  core.runtime = { deliverySnapshot: () => ({ events: [], failures, failureOverflowed: 2, fileWriters: [] }) };
-  const merged = getStateResultSchema.parse(await makeService({ core, config: { read: () => ({ ok: true, cfg: normalizeConfig(Config()) }) } }).getState('s1'));
-  assert.deepEqual(merged.delivery.failures, failures);
-  assert.equal(merged.delivery.failureOverflowed, 4, '运行时带回的溢出计数与审计文件自己的溢出计数相加');
+  // 同进程前面的用例可能留下真实登记表（它优先于运行时实例的读数，溢出计数为 0）：本用例核对“登记表来源 +
+  // 审计文件来源”的分列相加，登记表来源由注入的运行时提供，所以先摘掉进程级登记表，结束后恢复。
+  const REG_KEY = Symbol.for('approve-for-me.stream-residual-registry');
+  const previous = globalThis[REG_KEY];
+  delete globalThis[REG_KEY];
+  try {
+    const core = {
+      state: 'accepting',
+      auditFile: { deliverySnapshot: () => ({ failures, failureOverflowed: 2 }) },
+      runtime: null,
+    };
+    const state = getStateResultSchema.parse(await makeService({ core, config: { read: () => ({ ok: true, cfg: normalizeConfig(Config()) }) } }).getState('s1'));
+    assert.deepEqual(state.delivery.failures, failures, 'audit-file 条目带 path/operation，eventId/residualId 为空串并经 strict schema 保留');
+    assert.equal(state.delivery.failureOverflowed, 2);
+    // 同一份摘要若已由运行时带回（登记表与运行时可能都带），按键去重不重复列出；溢出计数按来源分列相加。
+    core.runtime = { deliveryState: () => ({ events: [], failures, failureOverflowed: 2, fileWriters: [] }) };
+    const merged = getStateResultSchema.parse(await makeService({ core, config: { read: () => ({ ok: true, cfg: normalizeConfig(Config()) }) } }).getState('s1'));
+    assert.deepEqual(merged.delivery.failures, failures);
+    assert.equal(merged.delivery.failureOverflowed, 4, '运行时带回的溢出计数与审计文件自己的溢出计数相加');
+  } finally {
+    if (previous === undefined) delete globalThis[REG_KEY];
+    else globalThis[REG_KEY] = previous;
+  }
 });
 
 test('v8 文件写队列：getState.delivery.fileWriters 反映本进程未空闲队列项并经 strict schema 保留', async () => {

@@ -8,6 +8,7 @@ import test from 'node:test';
 import { createVolatile, updateVolatile, volatileEntries } from '@deepseek-ai/cosmokit';
 import { apply, coreOf } from '../lib/index.js';
 import { Config as PluginConfig } from '../lib/config.js';
+import { resetResidualRegistry } from '../lib/runtime/runtime.js';
 import { RPC_METHODS, ReadOnlyApproveForMeService } from '../lib/bridge.js';
 import { getStateResultSchema } from '../typert.host.js';
 
@@ -964,42 +965,59 @@ test('ISS-621 入口接线：停用时记录写入迟到完成——有限时间
 test('v8 入口接线：停用报告交出登记表预留位、待决审查、交付事件/失败摘要与文件写队列快照；读后不清除', async () => {
   const home = tempHome();
   const env = makeCtx(home);
+  // 进程级登记表跨用例保留：先清空，停用报告里只有本用例制造的读数。
+  resetResidualRegistry();
+  const calls = [];
+  const streams = gatedStreams(calls);
   try {
+    env.ctx.llm.stream = streams.stream;
     apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' }, trigger: { presets: ['auto-approve'] } }, { host: { ok: true }, home });
     const core = coreOf(env.ctx);
     const runtime = core.runtime;
-    const pendingReviews = [{ reservationId: 'rs-1', callKey: 'ck-1', reviewId: 'rv-1', attempt: 1, approvalId: 'a1', sessionId: 's1', recordKey: 's1', route: { provider: 'p', model: 'm' }, status: 'reserved', residualId: null }];
-    runtime.streamConcurrency = () => ({
-      unconfirmedStreams: 2,
-      unconfirmedStreamsOverflowed: 1,
-      routeSuspended: [{ provider: 'p', model: 'm', unconfirmedOutstanding: 2 }],
-      reservedSlots: [{ provider: 'p', model: 'm', count: 1 }],
-      streamSuspendThreshold: 2,
-    });
-    runtime.pendingReviews = pendingReviews;
-    runtime.deliverySnapshot = () => ({
-      events: [{ eventId: 'ev-1', residualId: 'res-1', eventKind: 'unconfirmed', recordState: 'writing', auditState: 'pending' }],
-      failures: [{ eventId: 'ev-2', residualId: 'res-2', outlet: 'audit', state: 'uncertain', attempts: 1, lastError: 'partial write' }],
-      failureOverflowed: 3,
-      fileWriters: [{ path: 'C:/tmp/audit.log', operation: 'audit-append', queued: 1 }],
-    });
+    // 经真实入口让一次审查停在模型流上（已越过模型发起点）：停用时它在途的路由位同步转存为登记表保留位，
+    // 待决审查仍在等任务返回；保留位不计未确认数，也不产生残留交付事件。
+    const pending = entererOf(env)('s1', 'c-v8-stop');
+    await waitFor(() => calls.length === 1, '审查发起模型调用后停在流上');
     await env.dispose();
     const report = core.stopReport;
-    assert.equal(report.unconfirmedStreams, 2, '停用报告从登记表交出未确认数');
-    assert.deepEqual(report.reservedSlots, [{ provider: 'p', model: 'm', count: 1 }]);
-    assert.deepEqual(report.pendingReviews, pendingReviews);
-    assert.deepEqual(report.residualEvents, [{
-      eventId: 'ev-1', residualId: 'res-1', eventKind: 'unconfirmed', recordDone: false, auditDone: false, writingOutlets: ['record'],
-    }]);
-    assert.deepEqual(report.deliveryFailures, [{ eventId: 'ev-2', residualId: 'res-2', outlet: 'audit', state: 'uncertain', attempts: 1, lastError: 'partial write' }]);
-    assert.equal(report.failureOverflowed, 3);
-    assert.deepEqual(report.fileWriters, [{ path: 'C:/tmp/audit.log', headOperation: 'append', queued: 1 }], '停用报告的队首操作类型归一为 append/rotate/delete');
-    // 停用后再次读取登记表读数仍保留，停用报告交出的是副本而不是清空操作。
+    assert.equal(core.state, 'stopped');
+    assert.equal(report.unconfirmedStreams, 0, '保留位不计入未确认数');
+    assert.equal(report.reservedSlots.length, 1, '停用报告从登记表交出路由保留位');
+    assert.equal(report.reservedSlots[0].provider, 'p');
+    assert.equal(report.reservedSlots[0].model, 'reviewer');
+    assert.equal(report.reservedSlots[0].count, 1);
+    assert.ok(Number.isSafeInteger(report.reservedSlots[0].admittedCap) && report.reservedSlots[0].admittedCap > 0, '保留位带取得路由位时该路由的有效上限');
+    assert.equal(report.reservedSlots[0].reservations[0].sessionId, 's1', '逐笔保留位带会话，清扫保护按会话查');
+    assert.equal(report.pendingReviews.length, 1, '停用报告单列仍持保留位的待决审查');
+    const review = report.pendingReviews[0];
+    assert.equal(review.status, 'reserved');
+    assert.equal(review.sessionId, 's1');
+    assert.equal(typeof review.reservationId, 'string');
+    assert.equal(typeof review.callKey, 'string');
+    assert.equal(review.route?.provider, 'p');
+    assert.equal(review.route?.model, 'reviewer');
+    assert.equal(review.residualId, null, '待决审查不是未确认残留');
+    assert.deepEqual(report.residualEvents, [], '没有残留时交付事件为空');
+    assert.deepEqual(report.deliveryFailures, [], '没有出口失败时失败摘要为空');
+    assert.equal(report.failureOverflowed, 0);
+    assert.deepEqual(report.fileWriters, [], '停用交出文件写队列未空闲项');
+    // 停用报告是停用返回时的快照副本：读后不清除，登记表读数仍在，供重新启用的实例扣除准入。
     const after = runtime.streamConcurrency();
-    assert.equal(after.unconfirmedStreams, 2);
-    assert.deepEqual(after.reservedSlots, [{ provider: 'p', model: 'm', count: 1 }]);
+    assert.equal(after.reservedSlots[0]?.count, 1);
+    assert.equal(after.pendingReviews.length, 1);
+    const snapshot = globalThis[Symbol.for('approve-for-me.stream-residual-registry')].snapshot();
+    assert.equal(snapshot.globalReserved, 1);
+    assert.equal(snapshot.pendingReviews.length, 1);
+    // 停用把在途审批按 plugin-stopped 结算为 rejected（审查任务未返回，记 review-stream-pending，三层占用由
+    // 登记表保留位持有）；之后放行模型流，旧任务确认退出只释放保留位，不登记残留、不改写已结算的审批。
+    assert.equal(await pending, 'rejected');
+    streams.release(0);
+    await waitFor(() => runtime.streamConcurrency().reservedSlots.length === 0, '确认退出后释放保留位');
+    assert.equal(runtime.streamConcurrency().unconfirmedStreams, 0, '确认退出不产生残留');
   } finally {
+    streams.release(0);
     rmSync(home, { recursive: true, force: true });
+    resetResidualRegistry();
   }
 });
 
