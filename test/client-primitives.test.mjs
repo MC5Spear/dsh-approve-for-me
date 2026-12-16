@@ -1,9 +1,8 @@
 /**
  * 客户端半边对宿主 `@deepseek-ai/dsh-client-ui-primitives` 的引用核验。
  *
- * 存在的理由：宿主（基线 dsh 0.2.1-rc.2，requirements §1.3）的图标用尺寸变体命名
- * （`IconXxxOutline` + `Regular`/`Medium`/`Artwork`），带像素后缀的旧式名（如
- * `IconXxxOutline14`）在宿主里不存在；`jsx(undefined)` 触发 React #130
+ * 存在的理由：宿主图标用尺寸变体命名（`IconXxxOutline` + `Regular`/`Medium`/`Artwork`），带像素后缀的
+ * 旧式名（如 `IconXxxOutline14`）在宿主里不存在；`jsx(undefined)` 触发 React #130
  * 「Element type is invalid」，槽条目**整条崩溃且页面静默空白**（宿主 renderer 的
  * 报错模板：`slot entry crashed in '<slotKey>'`），使用该基元的挂点因此完全不渲染
  * （primitives 并非只用于设置卡片：设置卡片 `plugins.bundle.config` 用 `SettingsValueField`、
@@ -11,28 +10,27 @@
  * 提示共用 `modelIssueLine`，渲染警告图标 `IconWarningOutlineRegular`。`Menu` 无尺寸变体命名，
  * 不涉像素后缀崩溃面；审批卡片与记录视图不引任何 primitives，不受此影响）。
  *
- * 本测试把「我们引用的每个 primitives 名字都必须真的存在于宿主制品里」变成一条
- * **能失败**的断言。宿主制品有两个来源，按优先级取第一个可读的：
+ * 宿主制品的形状（本线核对对象 DSH 0.3.0-rc.1 与 rc.2，design §0，两版一致）：primitives 是一个
+ * 客户端包，`package.json` 的 `exports["./client"]` 指向它的客户端 bundle；bundle 以
+ * `window.__ModuleLoader__.load({ id: "<包名>", factory: require => { … exports.<名字> = …; return module.exports } })`
+ * 向宿主模块装载器登记，所以 client.js 里的 `require("@deepseek-ai/dsh-client-ui-primitives")`
+ * 在运行时拿到的就是这个 `exports` 对象，`exports.<名字>=` 赋值的键就是对外提供的名字。
+ * 包根入口（`exports["."]`）只是宿主端 `immediately` 行的空 `apply`，不含组件导出，不能拿它核对。
  *
- * 1. 独立安装的 `@deepseek-ai/dsh-client-ui-primitives` 包（CI 与 verification §3.1 的独立依赖目录）：
- *    读实现入口与类型声明（两者合起来代表「对外提供的名字」）。
- * 2. 宿主发行树的 `@deepseek-ai/dsh-web-frontend` 浏览器产物：发行树**不单独安装** primitives 包，
- *    而是把它内联进前端 bundle，并以包名注册进 lazy-CJS 模块表；宿主自己的 client-ui 包正是经
- *    `require("@deepseek-ai/dsh-client-ui-primitives")` 消费它。模块表对象的键就是运行时导出名。
- *
- * 两个来源都解析不到才跳过（离线环境）。制品可读但形状认不出时明确失败，不跳过：那是核验器
- * 或宿主产物变了，不是缺环境。
+ * 本测试把「我们引用的每个 primitives 名字都必须真的存在于宿主客户端 bundle 的导出里」变成一条
+ * **能失败**的断言：按 `exports` 映射定位入口文件，核对注册的包名，并把 `exports.<名字>=…;`
+ * 赋值块取成导出名清单。宿主包不可解析时跳过（离线环境）；文件可读但形状认不出时明确失败，不跳过：
+ * 那是宿主产物或打包格式变了，不是缺环境。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const CLIENT = join(here, '..', 'client.js');
 const PRIMITIVES = '@deepseek-ai/dsh-client-ui-primitives';
-const FRONTEND = '@deepseek-ai/dsh-web-frontend';
 
 /** 去掉块注释与行注释，避免把说明文字当成真实引用。 */
 function stripComments(source) {
@@ -62,127 +60,82 @@ function hostPackageDir(packageName) {
   }
 }
 
-/** 跳过一段字符串字面量（含转义），返回结束引号的下标。 */
-function skipString(text, start) {
-  const quote = text[start];
-  for (let index = start + 1; index < text.length; index += 1) {
-    if (text[index] === '\\') { index += 1; continue; }
-    if (text[index] === quote) return index;
-  }
-  return text.length - 1;
+/** `exports` 条目的运行时目标：字符串形式，或条件对象里的 default／import／require。 */
+function entryTargetOf(entry) {
+  if (typeof entry === 'string') return entry;
+  if (entry === null || typeof entry !== 'object') return undefined;
+  return entry.default ?? entry.import ?? entry.require;
 }
 
 /**
- * 对象字面量的顶层键名（不含 `__proto__`）：从 `openIndex` 处的 `{` 扫到配对的 `}`，只收
- * 第一层的 `键:`，嵌套对象与字符串内的内容不计。
- * @param {string} text
- * @param {number} openIndex
- * @returns {string[]}
+ * 客户端实现入口（相对包目录）：先取 `exports["./client"]`，其次 `exports["."]`，最后 `main`。
+ * @param {object} manifest - 包的 `package.json`。
+ * @returns {{subpath: string, file: string} | undefined} `subpath` 是用于说明制品来源的子路径。
  */
-function objectLiteralKeys(text, openIndex) {
-  const keys = [];
-  let depth = 0;
-  let expectKey = false;
-  for (let index = openIndex; index < text.length; index += 1) {
-    const ch = text[index];
-    if (ch === '"' || ch === "'" || ch === '`') {
-      index = skipString(text, index);
-      expectKey = false;
-      continue;
-    }
-    if (ch === '{' || ch === '[' || ch === '(') {
-      depth += 1;
-      expectKey = depth === 1;
-      continue;
-    }
-    if (ch === '}' || ch === ']' || ch === ')') {
-      depth -= 1;
-      if (depth === 0) break;
-      continue;
-    }
-    if (depth !== 1) continue;
-    if (ch === ',') { expectKey = true; continue; }
-    if (expectKey && /[A-Za-z_$]/u.test(ch)) {
-      let end = index;
-      while (end < text.length && /[\w$]/u.test(text[end])) end += 1;
-      let after = end;
-      while (after < text.length && text[after] === ' ') after += 1;
-      const name = text.slice(index, end);
-      if (text[after] === ':' && name !== '__proto__') keys.push(name);
-      index = end - 1;
-      expectKey = false;
-    }
+function clientEntryOf(manifest) {
+  const table = manifest.exports !== null && typeof manifest.exports === 'object' && !Array.isArray(manifest.exports)
+    ? manifest.exports
+    : {};
+  for (const [key, subpath] of [['./client', '/client'], ['.', '']]) {
+    const target = entryTargetOf(table[key]);
+    if (typeof target === 'string') return { subpath, file: target };
   }
-  return keys;
+  return typeof manifest.main === 'string' ? { subpath: ' (main)', file: manifest.main } : undefined;
 }
 
 /**
- * 宿主前端 bundle 里 primitives 模块的导出名。定位不依赖压缩后的变量名：先从模块表
- * `"@deepseek-ai/dsh-client-ui-primitives":<标识符>` 取标识符，再找 `const <标识符>=` 的定义。
- * @param {string} frontendDir - `@deepseek-ai/dsh-web-frontend` 包目录。
- * @returns {string[]} 导出名；bundle 里没有该模块时抛错（宿主产物变了，不是缺环境）。
+ * 客户端 bundle 向宿主登记的模块名与导出名。
+ * 定位不依赖压缩后的变量名：模块名取 `__ModuleLoader__.load({ id: … })`，导出名取连续的
+ * `exports.<名字>=…;` 赋值块（rolldown 的 CommonJS 输出把全部导出写成一段连续赋值）。
+ * @param {string} text - 客户端 bundle 全文。
+ * @returns {{id: string, names: string[]}} 登记的模块名与导出名；形状认不出时抛错（宿主产物变了，不是缺环境）。
  */
-function frontendPrimitivesNames(frontendDir) {
-  const assetsDir = join(frontendDir, 'dist', 'assets');
-  const bundles = readdirSync(assetsDir).filter((name) => /^index-[\w-]+\.js$/u.test(name))
-    .map((name) => readFileSync(join(assetsDir, name), 'utf8'));
-  const table = /"@deepseek-ai\/dsh-client-ui-primitives":([A-Za-z_$][\w$]*)/u;
-  let text;
-  let ident;
-  for (const bundle of bundles) {
-    const hit = table.exec(bundle);
-    if (hit !== null) { text = bundle; ident = hit[1]; break; }
+function clientBundleExports(text) {
+  const load = /__ModuleLoader__\.load\(\{\s*id\s*:\s*([`'"])([^`'"]+)\1/u.exec(text);
+  assert.ok(load !== null, `客户端 bundle 不是 window.__ModuleLoader__.load({ id, … }) 形状：宿主客户端装载格式变了，核验器需同步更新`);
+  const statements = [...text.matchAll(/exports\.([A-Za-z_$][\w$]*)=[^;{}]*;/gu)];
+  assert.ok(statements.length > 0, `客户端 bundle（登记名 ${load[2]}）里没有 exports.<名字>=… 赋值块：宿主客户端装载格式变了，核验器需同步更新`);
+  for (let index = 1; index < statements.length; index += 1) {
+    const previous = statements[index - 1];
+    assert.equal(
+      statements[index].index,
+      previous.index + previous[0].length,
+      `客户端 bundle 的 exports.<名字>=… 不是一段连续赋值（第 ${index + 1} 条前有其他内容）：可能混入嵌套模块的 exports，核验器需同步更新`,
+    );
   }
-  assert.ok(ident !== undefined, `${FRONTEND}/dist/assets 里没有 "${PRIMITIVES}" 的模块表项：宿主前端产物形状变了，核验器需同步更新`);
-  const definition = new RegExp(`const ${ident.replace(/\$/gu, '\\$')}=Object\\.freeze\\(Object\\.defineProperty\\(\\{`, 'u').exec(text);
-  assert.ok(definition !== null, `前端 bundle 里 "${PRIMITIVES}" 的模块表项指向 ${ident}，但找不到 \`const ${ident}=Object.freeze(Object.defineProperty({\`：宿主前端产物形状变了，核验器需同步更新`);
-  const openIndex = definition.index + definition[0].length - 1;
-  return objectLiteralKeys(text, openIndex);
+  return { id: load[2], names: statements.map((match) => match[1]) };
 }
 
 /**
- * 取宿主 primitives 制品。
- * @returns {{origin: string, names?: string[], text?: string} | undefined} 两个来源都不可解析时返回 `undefined`。
+ * 取宿主 primitives 制品：按包的 `exports` 映射读客户端入口，再取登记名与导出名。
+ * @returns {{origin: string, id: string, names: string[]} | undefined} 包不可解析时返回 `undefined`。
  */
 function hostArtifact() {
   const primitivesDir = hostPackageDir(PRIMITIVES);
-  if (primitivesDir !== undefined) {
-    const files = ['lib/index.js', 'lib/types/index.d.ts'];
-    const text = files.map((file) => {
-      try {
-        return readFileSync(join(primitivesDir, file), 'utf8');
-      } catch {
-        return '';
-      }
-    }).join('\n');
-    return { origin: PRIMITIVES, text };
-  }
-  const frontendDir = hostPackageDir(FRONTEND);
-  if (frontendDir !== undefined) return { origin: `${FRONTEND}/dist/assets`, names: frontendPrimitivesNames(frontendDir) };
-  return undefined;
+  if (primitivesDir === undefined) return undefined;
+  const manifest = JSON.parse(readFileSync(join(primitivesDir, 'package.json'), 'utf8'));
+  const entry = clientEntryOf(manifest);
+  assert.ok(entry !== undefined, `${PRIMITIVES}/package.json 没有客户端入口（exports["./client"]、exports["."] 与 main 都缺）：宿主包布局变了，核验器需同步更新`);
+  const text = readFileSync(join(primitivesDir, entry.file), 'utf8');
+  return { origin: `${PRIMITIVES}${entry.subpath}`, ...clientBundleExports(text) };
 }
 
 /**
  * 制品是否提供该名字；取不到制品时跳过用例。
  * @param {object} t - 测试上下文。
- * @returns {{artifact: {origin: string, names?: string[], text?: string}, provides: (name: string) => boolean} | undefined}
+ * @returns {{artifact: {origin: string, id: string, names: string[]}, provides: (name: string) => boolean} | undefined}
  */
 function artifactOrSkip(t) {
   const artifact = hostArtifact();
   if (artifact === undefined) {
-    t.skip('宿主 primitives 包与前端产物都不可解析（离线环境）');
+    t.skip('宿主 primitives 包不可解析（离线环境）');
     return undefined;
   }
-  if (artifact.names !== undefined) {
-    assert.ok(artifact.names.length > 0, `宿主前端产物里的 primitives 模块没有导出名：${artifact.origin}`);
-    const names = new Set(artifact.names);
-    return { artifact, provides: (name) => names.has(name) };
-  }
-  assert.ok(artifact.text.length > 0, '宿主 primitives 制品为空，无法核验');
-  return { artifact, provides: (name) => new RegExp(`\\b${name}\\b`, 'u').test(artifact.text) };
+  const names = new Set(artifact.names);
+  return { artifact, provides: (name) => names.has(name) };
 }
 
-test('client.js 引用的每个 primitives 名字都存在于宿主制品里', (t) => {
+test('client.js 引用的每个 primitives 名字都存在于宿主客户端 bundle 的导出里', (t) => {
   const used = usedPrimitives(readFileSync(CLIENT, 'utf8'));
   assert.ok(used.length > 0, 'client.js 应当通过 primitives 使用宿主组件（否则本测试失去对象）');
   const host = artifactOrSkip(t);
@@ -204,14 +157,12 @@ test('核验器本身能失败：旧式像素后缀名在宿主里确实不存�
   }
 });
 
-test('宿主前端 bundle 以包名注册 primitives 模块，client.js 的 require 运行时可解析', (t) => {
-  // 这条只在发行树有前端产物时成立；独立包安装（CI）没有浏览器模块表，按缺环境跳过。
-  const frontendDir = hostPackageDir(FRONTEND);
-  if (frontendDir === undefined) {
-    t.skip('宿主前端产物不可解析（离线环境或只装了独立包）');
-    return;
-  }
-  const names = frontendPrimitivesNames(frontendDir);
+test('primitives 客户端 bundle 以包名向宿主模块装载器登记，client.js 的 require 运行时可解析', (t) => {
+  const host = artifactOrSkip(t);
+  if (host === undefined) return;
+  // client.js 用 `require("@deepseek-ai/dsh-client-ui-primitives")` 取基元，登记名必须正是这个包名。
+  assert.equal(host.artifact.id, PRIMITIVES, `客户端 bundle 登记名是 ${host.artifact.id}，client.js 按包名 require 解析不到（制品来源 ${host.artifact.origin}）`);
+  const names = host.artifact.names;
   // 尺寸变体图标与无尺寸的 Menu/表单基元同时在场，且没有任何像素后缀旧名。
   assert.equal(names.includes('IconInfoOutlineRegular'), true);
   assert.equal(names.includes('IconWarningOutlineRegular'), true);
