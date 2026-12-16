@@ -192,7 +192,7 @@ export const getStateResultSchema = z.object({
       attempts: z.number(),
       lastError: z.string(),
       path: z.string().optional(),
-      operation: z.enum(['rotate', 'delete']).optional(),
+      operation: z.enum(['append', 'rotate', 'delete']).optional(),
     })),
     failureOverflowed: z.number(),
     fileWriters: z.array(z.object({
@@ -762,7 +762,7 @@ export const TYPERT = {
           { name: 'ReservedSlot', declaration: 'export interface ReservedSlot { provider: string; model: string; count: number; admittedCap?: number }' },
           { name: 'ConcurrencyView', declaration: 'export interface ConcurrencyView { max?: number; perSession?: number; models?: { provider: string; model: string; max: number }[]; queueMax?: number; queueTimeoutMs?: number; queueCountsTowardReview?: boolean; running?: number; queued?: number; unconfirmedStreams: number; unconfirmedStreamsOverflowed: number; routeSuspended: SuspendedRoute[]; reservedSlots: ReservedSlot[]; globalReserved?: number; capMax?: { provider: string; model: string; capMax: number }[]; capMaxSource?: "registry" | "derived"; streamSuspendThreshold: number }' },
           { name: 'DeliveryEvent', declaration: 'export interface DeliveryEvent { eventId: string; residualId: string; eventKind: string; recordDone: boolean; auditDone: boolean; writingOutlets: ("record" | "audit")[] }' },
-          { name: 'DeliveryFailure', declaration: 'export interface DeliveryFailure { eventId: string; residualId: string; outlet: "record" | "audit" | "audit-file"; state: "failed" | "uncertain"; attempts: number; lastError: string; path?: string; operation?: "rotate" | "delete" }' },
+          { name: 'DeliveryFailure', declaration: 'export interface DeliveryFailure { eventId: string; residualId: string; outlet: "record" | "audit" | "audit-file"; state: "failed" | "uncertain"; attempts: number; lastError: string; path?: string; operation?: "append" | "rotate" | "delete" }' },
           { name: 'FileWriter', declaration: 'export interface FileWriter { path: string; headOperation: "append" | "rotate" | "delete"; queued: number }' },
           { name: 'DeliveryView', declaration: 'export interface DeliveryView { events: DeliveryEvent[]; failures: DeliveryFailure[]; failureOverflowed: number; fileWriters: FileWriter[] }' },
           { name: 'PendingReview', declaration: 'export interface PendingReview { reservationId: string; callKey: string | null; reviewId: string; attempt?: number; approvalId: string; sessionId?: string | null; recordKey?: string | null; route: { provider: string; model: string }; status: "reserved"; admittedCap?: number; residualId: string | null }' },

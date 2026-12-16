@@ -142,6 +142,34 @@ test('v13 审计文件：登记表经同一队列写入的残留审计行同样�
   }
 });
 
+for (const mode of ['success', 'current', 'history', 'rollback']) {
+  test(`并发残留审计只轮转一次，改名或回退失败保留历史文件：${mode}`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'afm-audit-file-'));
+    try {
+      const file = join(dir, 'audit.log');
+      writeFileSync(file, 'current'.padEnd(40, ' ') + '\n');
+      writeFileSync(`${file}.1`, 'previous\n');
+      writeFileSync(`${file}.2`, 'earliest\n');
+      const fs = { ...fsp, async rename(from, to) {
+        if ((mode === 'current' && from === file) || (['history', 'rollback'].includes(mode) && from === `${file}.1`)
+          || (mode === 'rollback' && to === file)) throw new Error('EPERM');
+        return fsp.rename(from, to);
+      } };
+      const emit = (line) => createAuditFile({ file, maxBytes: 40, fs }).writeResidual(line, () => fsp.appendFile(file, `${line}\n`));
+      await Promise.all([emit('first'), emit('second')]);
+      assert.deepEqual(rowsOf(file).slice(-2), ['first', 'second']);
+      if (mode === 'success') {
+        assert.equal(rowsOf(`${file}.1`)[0].trim(), 'current');
+        assert.deepEqual(rowsOf(`${file}.2`), ['previous']);
+      } else {
+        assert.equal(rowsOf(mode === 'rollback' ? `${file}.rotating` : file)[0].trim(), 'current');
+        assert.deepEqual(rowsOf(`${file}.1`), ['previous']);
+        assert.deepEqual(rowsOf(`${file}.2`), ['earliest']);
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+}
+
 test('v13 审计文件：轮转与删除是同一文件写队列的操作，队首操作类型可见，排队中的其他追加等轮转结束再写新文件', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'afm-audit-file-'));
   let releaseRename = () => {};
@@ -173,7 +201,7 @@ test('v13 审计文件：轮转与删除是同一文件写队列的操作，队�
     await until(() => renameCalls === 1, '轮转开始并被 rename 闸门挂起');
     const writer = fileWritersSnapshot().find((item) => item.path === file);
     assert.equal(writer.headOperation, 'rotate', '队首操作类型为 rotate');
-    assert.deepEqual(operations, ['append', 'append', 'delete', 'rotate'], '删除最旧文件与轮转当前文件分别排入队列');
+    assert.deepEqual(operations, ['append', 'append'], '一次追加持有一个队首，不在轮转中重复排队');
     // 轮转被挂起时另一个写者（登记表残留行）排在其后：等轮转结束再写，不会交错写进正在轮转的文件。
     const order = [];
     const external = runWithFileWriteQueue(file, async () => {
@@ -188,8 +216,7 @@ test('v13 审计文件：轮转与删除是同一文件写队列的操作，队�
     await external;
     assert.deepEqual(order, ['external']);
     assert.deepEqual(rowsOf(join(dir, 'audit.log.1')), ['[approve-for-me] phase=decide id=a'], '轮转前的追加先写完并留在 .1');
-    // 触发轮转的那一行要等轮转结果才排入追加，所以轮转期间排队的其他写者先写入；两者都落在轮转后的新文件里（FIFO）。
-    assert.deepEqual(rowsOf(file), ['[approve-for-me] phase=review action=route-suspended', '[approve-for-me] phase=notice id=a'], '轮转后的追加（含排队中的其他写者）写入新文件');
+    assert.deepEqual(rowsOf(file), ['[approve-for-me] phase=notice id=a', '[approve-for-me] phase=review action=route-suspended'], '先写触发轮转的那一行，再写后排队的追加');
     assert.equal(sink.stats().rotated, 1);
   } finally {
     releaseRename();
@@ -226,7 +253,7 @@ test('v13 审计文件：轮转确认失败后继续写当前文件并重试，�
     const snapshot = sink.deliverySnapshot();
     assert.deepEqual(snapshot.failures, [{
       eventId: '', residualId: '', outlet: 'audit-file', path: file, operation: 'rotate', state: 'failed', attempts: 5,
-      lastError: `EPERM: operation not permitted, rename '${file}' -> '${file}.1'`,
+      lastError: `EPERM: operation not permitted, rename '${file}' -> '${file}.rotating'`,
     }], '轮转失败没有 eventId/residualId，outlet 记 audit-file 并带 path/operation');
     assert.equal(snapshot.failureOverflowed, 0);
     // 冷却结束且重命名恢复：下一次超限追加前轮转成功，失败摘要撤销。
@@ -249,7 +276,7 @@ test('v13 审计文件：最旧文件删除失败只记录 delete 失败，不�
     const flakyFs = {
       ...fsp,
       unlink: async (target) => {
-        if (target === `${file}.1`) {
+        if (target === `${file}.1.retiring`) {
           const error = new Error(`EPERM: operation not permitted, unlink '${target}'`);
           error.code = 'EPERM';
           throw error;
@@ -287,7 +314,7 @@ test('v13 审计文件：keep=0 时轮转直接删除当前文件（队列操作
     sink.write('[approve-for-me] line=0');
     sink.write('[approve-for-me] line=1');
     await sink.flush();
-    assert.deepEqual(operations, ['append', 'append', 'rotate', 'append'], '没有 delete 操作，当前文件的删除属于 rotate');
+    assert.deepEqual(operations, ['append', 'append'], '轮转不把队首让给其他追加');
     assert.deepEqual(rowsOf(file), ['[approve-for-me] line=1']);
     assert.equal(existsSync(join(dir, 'audit.log.1')), false);
   } finally {

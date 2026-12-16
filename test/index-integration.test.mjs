@@ -173,6 +173,104 @@ test('apply：模型发起后宿主立即取消且没有退出路径，结算记
   }
 });
 
+test('apply：审计文件排空期间释放的保留位不计入停用报告', async () => {
+  resetResidualRegistry();
+  const home = tempHome();
+  const env = makeCtx(home);
+  const calls = [];
+  const streams = gatedStreams(calls);
+  const gate = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  try {
+    env.ctx.llm.stream = streams.stream;
+    apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' }, trigger: { presets: ['auto-approve'] } }, {
+      host: { ok: true }, home, stderrWrite: () => {},
+      auditFs: { ...fsp, async appendFile(...args) { await gate.promise; return fsp.appendFile(...args); } },
+    });
+    const core = coreOf(env.ctx);
+    const pending = entererOf(env)('s1', 'return-on-flush');
+    await waitFor(() => calls.length === 1, '模型流已开始');
+    const flush = core.auditFile.flush;
+    core.auditFile.flush = () => { entered.resolve(); return flush(); };
+    const stopping = env.dispose();
+    await entered.promise;
+    assert.equal(core.runtime.streamConcurrency().globalReserved, 1);
+    streams.release(0);
+    await waitFor(() => core.runtime.streamConcurrency().globalReserved === 0, '保留位已释放');
+    gate.resolve();
+    await stopping;
+    await pending;
+    assert.equal(core.stopReport.globalReserved, 0);
+    assert.deepEqual(core.stopReport.pendingReviews, []);
+    assert.deepEqual(core.stopReport.reservedSlots, []);
+  } finally {
+    streams.release(0);
+    gate.resolve();
+    resetResidualRegistry();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+for (const mode of ['disabled', 'record', 'ordinary']) {
+  test(`apply：${mode} 的审计与记录失败在停用和只读服务显示一致`, async () => {
+    resetResidualRegistry();
+    const home = tempHome();
+    const env = makeCtx(home);
+    const bad = makeCtx(home);
+    const lines = [];
+    let attempts = 0;
+    env.ctx.llm.stream = () => undefined;
+    try {
+      apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' }, trigger: { presets: ['auto-approve'] }, audit: { enabled: mode !== 'disabled' } }, {
+        host: { ok: true }, home, stderrWrite: (line) => lines.push(line),
+        recordFs: { ...fsp, async appendFile(path, data) {
+          if (mode === 'record' && String(data).includes('"streamExit"')) {
+            attempts += 1;
+            throw Object.assign(new Error('ENOSPC'), { bytesWritten: 0 });
+          }
+          return fsp.appendFile(path, data);
+        } },
+        auditFs: { ...fsp, async appendFile(path, data) {
+          if (mode !== 'ordinary') return fsp.appendFile(path, data);
+          await fsp.appendFile(path, 'torn');
+          throw new Error('ENOSPC');
+        } },
+      });
+      const core = coreOf(env.ctx);
+      if (mode === 'ordinary') {
+        core.auditFile.write('first');
+        assert.equal((await core.auditFile.flush()).ok, false);
+      }
+      await entererOf(env)('s1', mode);
+      await waitFor(() => core.runtime.streamConcurrency().unconfirmedStreams === 1 && !core.runtime.deliveryState().events.length, '两出口交付完成');
+      await core.runtime.idle();
+      await core.auditFile.flush();
+      const current = getStateResultSchema.parse(await core.service.getState('s1'));
+      await env.dispose();
+      apply(bad.ctx, { reviewer: { timeoutMs: -1 } }, { host: { ok: true }, home });
+      const after = getStateResultSchema.parse(await coreOf(bad.ctx).service.getState('s1'));
+      assert.deepEqual(after.delivery.failures, current.delivery.failures);
+      assert.deepEqual(core.stopReport.deliveryFailures, current.delivery.failures);
+      if (mode === 'disabled') {
+        assert.deepEqual(lines, []);
+        assert.equal(existsSync(core.auditLogPath), false);
+      } else if (mode === 'record') {
+        assert.equal(attempts, 3);
+        assert.ok(after.delivery.failures.some((f) => f.outlet === 'record' && f.state === 'failed' && f.attempts === 3));
+      } else {
+        assert.equal(core.stopReport.auditFile.ok, false);
+        assert.ok(after.delivery.failures.some((f) => f.operation === 'append' && f.state === 'uncertain'));
+        assert.match(readFileSync(core.auditLogPath, 'utf8'), /^\[approve-for-me\] .*action=stream-exit-unconfirmed/mu);
+      }
+    } finally {
+      if (coreOf(env.ctx)?.state !== 'stopped') await env.dispose();
+      await bad.dispose();
+      resetResidualRegistry();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+}
+
 for (const mode of ['ENOSPC', 'partial', 'full']) {
   test(`apply 残留审计：${mode} 时按实际追加结果报告，配置无效仍能读取`, async () => {
     resetResidualRegistry();
