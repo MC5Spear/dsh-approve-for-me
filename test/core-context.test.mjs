@@ -2945,3 +2945,153 @@ test('权限续读保留同对象的成功调用、未取得的结果及目录�
   assert.deepEqual(materials.blocks.filter(b => b.sourceKind === 'runtime-context').map(b => b.seq), [164]);
   reader.release();
 });
+
+test('三层继承沿前缀追溯，重复调用按原位置合并，原日志不可用仍保留可证副本', async () => {
+  const command = 'icacls "My Files" /grant Users:F';
+  const base = [userMsg(0, 'once only'), toolCall(1, 'pwsh', { command }), toolResult(2, 1, 'done')];
+  for (const unavailable of [false, true]) {
+    const data = {
+      r: { header: { id: 'r', cwd: 'D:/work' }, events: base },
+      m: { header: { id: 'm', origin: 'subagent', parentSession: 'r', isSeeded: true, cwd: 'D:/work' }, events: base, inheritedEventCount: 3 },
+      c: { header: { id: 'c', origin: 'subagent', parentSession: 'm', isSeeded: true, cwd: 'D:/work' }, events: [...base, toolCall(3, 'pwsh', { command }), toolResult(4, 3, 'done')], inheritedEventCount: 3 },
+    };
+    const reader = createSessionReader({ sessionQuery: { observeSession: async id => {
+      if (id === 'r' && unavailable) throw Error('offline');
+      return { ...data[id], cursor: data[id].events.length - 1 };
+    } } });
+    const intake = { sessionId: 'c', throughSeq: 4, ancestors: ['m','r'].map((id, index) => ({ sessionId: id, header: data[id].header, throughSeq: 2, depth: index + 1 })) };
+    const binding = bindingOf('c', { intake, arguments: { command }, cwd: 'D:/work' });
+    const materials = await assembleContext({ binding, reader });
+    assert.equal(materials.blocks.filter(b => b.text === 'once only').length, 1);
+    const earlier = materials.blocks.filter(b => b.type === 'prior-calls').map(b => b.text).join('\n');
+    assert.equal(earlier.match(/\[1,2\]/gu)?.length, 1);
+    assert.equal(earlier.match(/\[3,4\]/gu)?.length, 1);
+    const tool = createReviewTools({ binding, materials, reader });
+    const old = await tool.execute('history_page', { scope: 'current', eventSeq: 0 });
+    assert.equal(old.payload.originalSession, 'r');
+    reader.release();
+  }
+});
+
+test('权限对象精确到目录，带空格相对路径经长流水仍保留，子路径查询不挤占窗口', async () => {
+  for (const target of ['D:/work', 'My Files']) {
+    const command = `icacls "${target}" /grant Users:F`;
+    const events = [userMsg(0, 'task'), toolCall(1, 'pwsh', { command }), toolResult(2, 1, 'ok')];
+    for (let i = 0; i < 1500; i++) {
+      const seq = events.length;
+      events.push(toolCall(seq, 'pwsh', { command: `Get-Content D:/work/src/module${i}/index.ts` }), toolResult(seq + 1, seq, 'ok'));
+    }
+    const reader = createSessionReader(fakeHost({ s: { header: { id: 's', cwd: 'D:/work' }, events } }));
+    const binding = bindingOf('s', { arguments: { command }, cwd: 'D:/work', intake: { throughSeq: events.length - 1 } });
+    const materials = await assembleContext({ reader, binding, modelInfo: { contextWindow: 32768, maxTokens: 4096 } });
+    assert.notEqual(materials.budget.assemblyFailed, true);
+    const prior = materials.blocks.find(block => block.type === 'prior-calls');
+    assert.match(prior.text, /success/u);
+    assert.doesNotMatch(prior.text, /Get-Content/u);
+    reader.release();
+  }
+});
+
+test('首次两种观察均失败后按原界恢复；冷观察仍落后时不谎报查全', async () => {
+  for (const behind of [false, true]) {
+    let ready = false;
+    const reader = createSessionReader({ sessionQuery: { observeSession: async id => {
+      if (!ready) throw Error('temporary');
+      return { header: { id }, cursor: 4, persistedEventCount: behind ? 1 : 5, events: [0,1,2,3,4].map(seq => userMsg(seq, `row-${seq}`)) };
+    } } });
+    const materials = await assembleContext({ binding: bindingOf('s', { intake: { throughSeq: 3 } }), reader });
+    ready = true;
+    const tools = createHistoryTools({ chain: materials.chain, cutSeq: materials.cutSeq, reader });
+    const search = await tools.execute('history_search', { scope: 'current', query: 'row-3' });
+    if (behind) {
+      assert.equal(search.incomplete, true);
+      assert.deepEqual(search.unscanned, [{ range: [1, 3] }]);
+    } else assert.equal(search.hits[0].seq, 3);
+    assert.equal((await tools.execute('history_page', { scope: 'current', eventSeq: 0 })).text, 'row-0');
+    assert.equal((await tools.execute('history_page', { scope: 'current', eventSeq: 4 })).code, 'BEYOND_CUT');
+    reader.release();
+  }
+});
+
+test('大写入参数在助手和调用证据中仅作预览，普通和 PTC 均能读取中尾原文', async () => {
+  for (const nested of [false, true]) {
+    const args = { file_path: 'f', content: `${'x'.repeat(40000)}MIDDLE${'z'.repeat(40000)}TAIL` };
+    const proposed = assistant(1, 'proposal');
+    proposed.data.message.content.push({ type: 'tool-call', name: 'write', arguments: JSON.stringify(args), id: 'c2' });
+    const call = nested ? ptcStart(2, 'c2', 'write', args) : toolCall(2, 'write', args);
+    if (nested) call.data.arguments = args;
+    const events = [userMsg(0, 'write task'), proposed, call];
+    const binding = bindingOf('s', { callId: 'c2', toolCallSeq: 2, toolName: 'write', arguments: args, intake: { throughSeq: 2 } });
+    const reader = createSessionReader(fakeHost({ s: { header: { id: 's' }, events } }));
+    const materials = await assembleContext({ reader, binding, modelInfo: { contextWindow: 32768, maxTokens: 4096 }, overheadTokens: 12000 });
+    assert.notEqual(materials.budget.assemblyFailed, true);
+    const tools = createReviewTools({ reader, materials, binding });
+    for (const marker of ['MIDDLE', 'TAIL']) {
+      const offset = JSON.stringify(args).indexOf(marker);
+      const raw = await tools.execute('history_page', { scope: 'current', eventSeq: 2, offset, maxChars: 8 });
+      assert.ok(raw.payload.text.startsWith(marker));
+      const action = await tools.execute('action_arguments', { offset, maxChars: 8 });
+      assert.ok(action.text.includes(marker));
+    }
+    reader.release();
+  }
+});
+
+test('真实对象形态的 PTC 原题可搜；大答复尾部按实际出口续读，元数据不带全文', async () => {
+  const args = { questions: [{ id: 'a', question: 'HABLEX?' }] };
+  const content = JSON.stringify({ answers: [{ id: 'a', selected: [], custom: `${'x'.repeat(60000)}ENDTOKEN` }] });
+  const events = [ptcStart(0, 'x', 'ask_user_question', args), ptcDispatch(1, 'x', 'ask_user_question', args, content)];
+  for (const event of events) event.data.arguments = args;
+  const reader = createSessionReader(fakeHost({ s: { header: { id: 's' }, events } }));
+  const materials = { chain: { current: 's' }, cutSeq: 1 };
+  const tools = createReviewTools({ reader, materials, binding: bindingOf('s') });
+  const search = await tools.execute('history_search', { scope: 'current', query: 'HABLEX' });
+  assert.equal(search.payload.hits[0].seq, 0);
+  const tail = await tools.execute('history_page', { scope: 'current', eventSeq: 1, offset: content.length - 56, maxChars: 56 });
+  assert.ok(tail.text.slice(0, 1200).includes('ENDTOKEN'));
+  assert.ok(tail.text.length < 1200);
+  reader.release();
+});
+
+test('已核实的 headless 任务不随近期观察序号淘汰，过期退出通知可裁剪', async () => {
+  const session = { id: 's', header: { id: 's' }, seq: 0 };
+  const ledger = createIntakeLedger({ startup: () => ({ sessionId: 's', task: 'original' }) });
+  ledger.onAgentCreated({ agent: { session } });
+  const events = [userMsg(0, 'original', { source: { rpcId: undefined } }), agentMessage(1, 'dispatch', 'sender')];
+  ledger.onSessionEvent(session, events[0]);
+  for (let i = 0; i < 8200; i++) ledger.onSessionEvent({ id: 'other' }, userMsg(i, 'noise'));
+  while (events.length < 50) events.push(userMsg(events.length, 'n'.repeat(3000), { source: { kind: 'subagent-settled' } }));
+  ledger.onSessionEvent(session, { type: 'approval/asked', seq: 50, data: { id: 'a' } });
+  const intake = ledger.resolve({ agent: { session } });
+  const reader = createSessionReader(fakeHost({ s: { header: session.header, events } }));
+  const materials = await assembleContext({ reader, binding: bindingOf('s', { intake }), modelInfo: { contextWindow: 65536, maxTokens: 4096 } });
+  assert.notEqual(materials.budget.assemblyFailed, true);
+  assert.equal(materials.blocks.find(block => block.seq === 0).category, 'user-authority');
+  assert.equal(materials.blocks.find(block => block.seq === 1).text, 'dispatch');
+  assert.ok(materials.materialStatus.omissions.some(item => item.category === 'subagent-settled'));
+  reader.release();
+});
+
+test('新 stat 身份优先于更长的旧离线实例；已知位置无须再折叠标题和表面', async () => {
+  const session = { id: 'c', header: { id: 'c', origin: 'subagent', parentSession: 'm' }, seq: 1 };
+  const root = { id: 'r', header: { id: 'r' }, seq: 1 };
+  const header = { id: 'm', parentSession: 'r', origin: 'subagent', createdAt: 4 };
+  const ledger = createIntakeLedger({ sessions: () => new Map([['r', root]]), persistence: () => ({ stat: async () => ({ header, eventCount: 1 }) }) });
+  ledger.onSessionDisposed({ id: 'm', header: { ...header, parentSession: 'other', createdAt: 3 }, seq: 2 });
+  ledger.recordRoot(session, 'r');
+  await ledger.prepare(session);
+  ledger.onSessionEvent(session, { type: 'approval/asked', seq: 1, data: { id: 'a' } });
+  const intake = ledger.resolve({ agent: { session } });
+  assert.deepEqual(intake.ancestors.map(item => [item.sessionId, item.throughSeq]), [['m', 0], ['r', 0]]);
+  const reads = [];
+  const reader = createSessionReader({ sessionQuery: {
+    readSurface: async id => reads.push(id), readTitleSnapshot: async id => reads.push(id),
+    observeSession: async id => ({ header: id === 'm' ? { ...header, createdAt: 3 } : id === 'c' ? session.header : root.header,
+      cursor: 0, events: [userMsg(0, id === 'm' ? 'OLD' : id)] }),
+  } });
+  const materials = await assembleContext({ reader, agent: { session }, binding: bindingOf('c', { intake }) });
+  assert.deepEqual(reads, []);
+  assert.ok(!materials.blocks.some(block => block.text === 'OLD'));
+  assert.ok(materials.materialStatus.readFailures.some(f => f.sessionId === 'm'));
+  reader.release();
+});

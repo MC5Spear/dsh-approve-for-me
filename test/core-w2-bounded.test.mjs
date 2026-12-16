@@ -234,7 +234,7 @@ test('ISS-604：到点提前停下同样标截断并给续查位置；真的查�
   assert.equal(partial.incomplete, true);
   assert.equal(partial.truncatedBy, 'scan-incomplete');
   assert.equal(partial.nextBeforeSeq, 10);
-  assert.deepEqual(partial.unscanned, [{ range: [0, 9] }]);
+  assert.deepEqual(partial.unscanned, [{ range: [0, 9] }, { range: [12, 40] }]);
 });
 
 test('ISS-604：续查位置失效或参数无效时明确报错，不冒充完整结果', async () => {
