@@ -874,6 +874,57 @@ test('ISS-590 委派子代理：跟随根预设前校验候选等值与审批方
   assert.deepEqual(directionChange.presetWrites, []);
 });
 
+test('子代理单独切到名单外 ask，装配、冷续派和申请均保留该身份；改回登记身份后恢复', async () => {
+  const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', origin: 'subagent', parentSession: 'root', delegationDepth: 1 }]]);
+  const presets = new Map([['root', 'auto-approve'], ['sub', 'auto-approve']]);
+  const config = normalizeConfig({ trigger: { presets: ['auto-approve'] } });
+  const h = harness({ config, headers, presets, sessions: ['root', 'sub'], review: async () => ({ kind: 'model-allow', modelOutcome: 'allow' }) });
+  const [root, child] = h.live;
+  const start = () => h.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
+  const check = async (id, covered) => {
+    h.gate.coverAtAssembly(child);
+    const text = (session, name) => {
+      const out = { contexts: [] };
+      adaptPresentation(out, { session, gate: h.gate, cfg: config, classify: classifySession, currentPreset: presets.get(session.id) });
+      return out.contexts.find(row => row.name === name)?.text;
+    };
+    assert.match(text(root, GUIDANCE_NAME), covered ? /"sub": independent/u : /"sub": handled by the host/u);
+    assert.equal(text(child, STATUS_NAME), statusTextOf(covered ? 'covered' : 'uncovered', 'en'));
+    h.gate.cache.put('sub', id, { name: 'pwsh', arguments: { command: 'ls' } });
+    assert.equal(await h.gate.onApprovalRequest(escalationReq(child, id), async () => 'host'), covered ? 'allowed-once' : 'host');
+  };
+  start();
+  h.presetWrites.length = 0;
+  presets.set('sub', 'workspace-write');
+  await h.gate.onSessionEventForPresets(child, { type: 'permission/preset', data: { preset: 'workspace-write' } });
+  await check('changed', false);
+  h.gate.onAgentDisposed({ agent: { session: child } });
+  start();
+  await check('resumed', false);
+  presets.set('sub', 'auto-approve');
+  await check('restored-without-event', true);
+  assert.deepEqual(h.presetWrites, []);
+});
+
+test('宿主先发预设事件再更新沙箱与审批，按最终投影跟随，官方 auto 期间不写身份', async () => {
+  const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', origin: 'subagent', parentSession: 'root', delegationDepth: 1 }]]);
+  const presets = new Map([['root', 'auto-approve'], ['sub', 'auto-approve']]);
+  const h = harness({ headers, presets, sessions: ['root', 'sub'] });
+  const [root] = h.live;
+  h.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
+  h.presetWrites.length = 0;
+  for (const preset of ['auto', 'auto-approve']) {
+    const change = h.gate.onSessionEventForPresets(root, { type: 'permission/preset', data: { preset } });
+    presets.set('root', 'custom');
+    h.gate.onSessionEventForPresets(root, { type: 'sandbox/mode' });
+    presets.set('root', preset);
+    h.gate.onSessionEventForPresets(root, { type: 'approval/policy' });
+    assert.equal(h.gate.promptStateOf('sub').status, preset === 'auto' ? 'uncovered' : 'covered');
+    await change;
+    assert.equal(h.presetWrites.length, preset === 'auto' ? 0 : 1);
+  }
+});
+
 for (const scenario of ['add', 'auto', 'child-changed', 'sandbox-changed']) {
   test(`根切出名单后保存设置：父子说明与下一次申请一致，申请前复核身份和沙箱 (${scenario})`, async () => {
     const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }]]);
