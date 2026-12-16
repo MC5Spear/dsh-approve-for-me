@@ -1701,10 +1701,13 @@ test('转人工等待期间仅剩模型流未确认退出：端口等过退出�
 
 test('转人工等待期间模型流迟到确认退出：残留计数在作答前减一，exited-late 更新行仍排在结算行之后并带结算字段（design §7.4、§8.4）', async (t) => {
   const exitState = { closed: false };
+  // 先核实等待人工期间的占用，再让流退出，避免依赖两个定时器之间的短暂间隔。
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
   async function* lateExitStream() {
     try {
       yield { type: 'block-start', index: 0, blockType: 'text' };
-      await new Promise((resolve) => setTimeout(resolve, 180));
+      await release.promise;
       yield { type: 'text-delta', index: 0, text: '{"outcome":"allow"}' };
     } finally {
       exitState.closed = true;
@@ -1720,6 +1723,8 @@ test('转人工等待期间模型流迟到确认退出：残留计数在作答�
   await waitFor(() => runtime.streamConcurrency().unconfirmedStreams === 1, '提前登记');
   assert.equal(runtime.stats().scheduler.running, 0);
   // 人工仍未作答时流实际退出：观察器已挂上，迟到退出发生在结算之前。
+  assert.equal(exitState.closed, false);
+  release.resolve();
   await waitFor(() => exitState.closed === true, '残留流实际退出');
   await waitFor(() => runtime.streamConcurrency().unconfirmedStreams === 0, '作答前迟到退出即减一');
   assert.equal(runtime.pendingState('s1').entries.length, 1, '此时人工卡片仍在等待');
