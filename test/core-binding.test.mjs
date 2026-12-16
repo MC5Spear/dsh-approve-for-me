@@ -12,6 +12,7 @@ import { STAGES } from '../lib/core/constants.js';
 import { createGate } from '../lib/gate.js';
 import { denyCauseOf, DENY_CAUSES } from '../lib/core/decision-texts.js';
 import { normalizeConfig, Config } from '../lib/config.js';
+import { adaptPresentation, STATUS_NAME, GUIDANCE_NAME, statusTextOf } from '../lib/core/delegation-prompt.js';
 import { apply, coreOf, createConfigGate } from '../lib/index.js';
 import { makeCtx, withoutUncaught } from './helpers/core-ctx.mjs';
 
@@ -872,6 +873,46 @@ test('ISS-590 委派子代理：跟随根预设前校验候选等值与审批方
   assert.equal(String(directionChange.gate.stats.lastDecision), 'passthrough:subagent-identity-unresolved:registered-identity-not-equivalent:strict-never:approval-direction-changed:never!=ask');
   assert.deepEqual(directionChange.presetWrites, []);
 });
+
+for (const scenario of ['add', 'auto', 'child-changed', 'sandbox-changed']) {
+  test(`根切出名单后保存设置：父子说明与下一次申请一致，申请前复核身份和沙箱 (${scenario})`, async () => {
+    const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }]]);
+    const presets = new Map([['root', 'A'], ['sub', 'A']]);
+    const catalog = Object.fromEntries(['A', 'B', 'C'].map(name => [name, { sandbox: 'workspace-write', approval: 'ask' }]));
+    const config = normalizeConfig({ trigger: { presets: ['A'] }, language: { agent: 'en' } });
+    const h = harness({ headers, presets, config, catalog, sessions: ['root', 'sub'], review: async () => ({ kind: 'model-allow', modelOutcome: 'allow' }) });
+    const [root, child] = h.live;
+    const check = (covered) => {
+      const contexts = (session) => {
+        const presentation = { contexts: [] };
+        adaptPresentation(presentation, { session, gate: h.gate, cfg: config, classify: classifySession, currentPreset: presets.get(session.id) });
+        return presentation.contexts;
+      };
+      assert.equal(contexts(root).some(row => row.name === GUIDANCE_NAME), covered);
+      assert.equal(contexts(child).find(row => row.name === STATUS_NAME)?.text, statusTextOf(covered ? 'covered' : 'uncovered', 'en'));
+    };
+    h.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
+    check(true);
+    h.presetWrites.length = 0;
+    presets.set('root', scenario === 'auto' ? 'auto' : 'B');
+    await h.gate.onSessionEventForPresets(root, { type: 'permission/preset', data: { preset: presets.get('root') } });
+    check(false);
+    config.mode = 'off';
+    h.gate.refreshStatusSentences();
+    check(false);
+    config.mode = 'rules';
+    config.trigger.presets = ['A', 'B', 'auto'];
+    h.gate.refreshStatusSentences();
+    check(scenario !== 'auto');
+    assert.deepEqual(h.presetWrites, []);
+    if (scenario === 'child-changed') presets.set('sub', 'C');
+    if (scenario === 'sandbox-changed') catalog.B.sandbox = 'read-only';
+    h.gate.cache.put('sub', 'call', { name: 'pwsh', arguments: { command: 'ls' } });
+    assert.equal(await h.gate.onApprovalRequest(escalationReq(child, 'call'), async () => 'host'), scenario === 'add' ? 'allowed-once' : 'host');
+    assert.deepEqual(h.presetWrites, scenario === 'add' ? [['sub', 'B']] : []);
+    assert.equal(h.gate.stats.taken, scenario === 'add' ? 1 : 0);
+  });
+}
 
 test('ISS-590 委派子代理：跟随停止后状态句与请求一致，不再只改状态却继续审查', async () => {
   const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1 }]]);
