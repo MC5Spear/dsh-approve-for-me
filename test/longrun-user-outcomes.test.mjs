@@ -388,7 +388,7 @@ test('需求 §3.1.1/§9.1：根委托被 2000 条根流水挤出首次材料时
   }
   const specs = [
     { id: 'root', header: { id: 'root' }, events: rootEvents },
-    { id: 'parent', header: { id: 'parent', parentSession: 'root', delegationDepth: 1 }, events: parentEvents },
+    { id: 'parent', header: { id: 'parent', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }, events: parentEvents },
     { id: 'child', header: { id: 'child', parentSession: 'parent', delegationDepth: 2, origin: 'subagent' }, events: [userEvent(0, 'CHILD: run npm run build.')] },
   ];
   const llm = makeLlm([

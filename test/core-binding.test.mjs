@@ -1241,7 +1241,7 @@ test('入口接线：apply 登记接件、配置与审批监听器（approval/re
   await withoutUncaught(async () => {
     apply(env.ctx, Config({}), { host: HOST_OK, home: 'C:/empty', fs: { existsSync: () => false, readFileSync: () => { throw new Error('x'); }, readdirSync: () => [] } });
     // 登记顺序：prepend 的监听器按后注册在前插队（internal/config 最后注册、排最前），其余按注册顺序。
-    assert.deepEqual(env.listeners.map((entry) => entry.event), ['internal/config', 'system-prompt/assemble', 'subagent/start', 'tools/pre-execute', 'approval/request', 'session/event', 'tools/result', 'agent/created', 'agent/disposed', 'session/event', 'loader/volatile-update', 'internal/config']);
+    assert.deepEqual(env.listeners.map((entry) => entry.event), ['internal/config', 'system-prompt/assemble', 'subagent/start', 'tools/pre-execute', 'approval/request', 'session/event', 'session/disposed', 'agent/created', 'tools/result', 'agent/created', 'agent/disposed', 'session/event', 'loader/volatile-update', 'internal/config']);
     const configGuard = env.listeners.find((entry) => entry.event === 'internal/config');
     assert.equal(configGuard.options?.prepend, true, 'internal/config 校验前插');
     const assemble = env.listeners.find((entry) => entry.event === 'system-prompt/assemble');
@@ -1252,7 +1252,7 @@ test('入口接线：apply 登记接件、配置与审批监听器（approval/re
     assert.equal(approval.options?.prepend, true);
     const [result] = await env.emit('tools/pre-execute', { name: 'pwsh', arguments: { command: 'ls' }, callId: 'c1', agent: { session: session('s1') } }, async () => 'allow');
     assert.equal(result, 'allow');
-    assert.equal(env.listeners.length, 12);
+    assert.equal(env.listeners.length, 14);
     await env.unload();
     assert.equal(coreOf(env.ctx).state, 'stopped');
   });

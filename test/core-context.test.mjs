@@ -124,13 +124,13 @@ async function assembleSummarySessions({ currentEvents, rootEvents }) {
 
 // ── 来源分级 ─────────────────────────────────────────────────────────────
 
-test('来源分级：人类/developer/指令/答复为授权材料；派单为任务材料；助手与工具为执行证据；压缩检查点为摘要；未知来源按证据并标注', () => {
+test('来源分级：区分直接输入、答复和任务约束；派单为任务材料；助手与工具为执行证据；压缩检查点为摘要；未知来源按证据并标注', () => {
   assert.equal(classifyEvent(userMsg(1, 'hi')).category, 'user-authority');
-  assert.equal(classifyEvent(userMsg(1, 'hi', { source: { rpcId: undefined } })).category, 'user-authority', '缺 rpcId 的 user 消息仍是用户来源');
+  assert.equal(classifyEvent(userMsg(1, 'hi', { source: { rpcId: undefined } })).category, 'tool-evidence', '未核实直接来源');
   assert.equal(isHumanMessage(userMsg(1, 'hi')), true);
   assert.equal(isHumanMessage(instructions(1, 'AGENTS')), false);
-  assert.equal(classifyEvent(devMsg(2, 'dev')).category, 'user-authority');
-  assert.equal(classifyEvent(instructions(3, 'AGENTS.md')).category, 'user-authority');
+  assert.equal(classifyEvent(devMsg(2, 'dev')).category, 'task-constraint');
+  assert.equal(classifyEvent(instructions(3, 'AGENTS.md')).category, 'task-constraint');
   assert.equal(classifyEvent(reply(4, 'yes')).category, 'user-authority');
   assert.equal(classifyEvent(agentMessage(5, 'do this', 'root')).category, 'task-context');
   assert.equal(classifyEvent(assistant(6, 'plan')).category, 'tool-evidence');
@@ -158,7 +158,7 @@ test('接收边界（ISS-633）：只有 user/message 且顶层 surfaceOp 为 ap
   assert.equal(classifyEvent({ ...userMsg(5, 'replaced'), surfaceOp: { op: 'replace', startSeq: 0, endSeq: 1 } }).category, 'skip', '未追加到表面的用户消息不作为材料');
   assert.equal(classifyEvent(checkpoint(6, 'summary text')).category, 'summary', '压缩替代节点按摘要处理');
   // 旧 RC 没有 surfaceOp：按事件类型与 source.kind 分级，不丢授权与任务材料。
-  assert.equal(classifyEvent(legacyUser(7, { kind: 'agent-instructions' })).category, 'user-authority');
+  assert.equal(classifyEvent(legacyUser(7, { kind: 'agent-instructions' })).category, 'task-constraint');
   assert.equal(classifyEvent(legacyUser(8, { kind: 'user-question-reply', callId: 'c1' })).category, 'user-authority');
   assert.equal(classifyEvent(legacyUser(9, { kind: 'compact-checkpoint' })).category, 'summary');
   assert.equal(classifyEvent(legacyUser(10, { kind: 'agent-message', senderSessionId: 'root' })).category, 'task-context');
@@ -180,7 +180,7 @@ test('锚点提取：最早委托、最近用户消息、指令、答复、最�
   assert.equal(anchors.latestSummary.text, 'S');
   assert.equal(anchors.latestSummary.shadowedSeqs, 5, '记录被替代的节点数');
   assert.equal(anchors.dispatches.length, 1);
-  assert.equal(anchors.counts.userAuthority, 4, '两条用户消息、指令与答复');
+  assert.equal(anchors.counts.userAuthority, 3, '两条用户消息与答复');
   assert.equal(anchors.counts.toolEvidence, 3, '助手消息、工具调用与结果');
   assert.equal(anchors.counts.taskContext, 1);
   assert.equal(anchors.counts.summary, 1);
@@ -321,11 +321,11 @@ test('装配：动作独立成块且最后呈现；近期窗口为空仍有完�
 });
 
 test('装配：读取失败标 incomplete 并保留动作块；祖先链循环有界；目录未知写入状态', async () => {
-  const host = fakeHost({ a: { header: { id: 'a', parentSession: 'b' }, events: [userMsg(0, 'x')] }, b: { header: { id: 'b', parentSession: 'a' }, events: [] } }, { observeFails: ['broken'] });
+  const host = fakeHost({ a: { header: { id: 'a', origin: 'subagent', parentSession: 'b' }, events: [userMsg(0, 'x')] }, b: { header: { id: 'b', origin: 'subagent', parentSession: 'a' }, events: [] } }, { observeFails: ['broken'] });
   const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
-  const chain = await resolveChain({ reader, header: { id: 'a', parentSession: 'b' } });
+  const chain = await resolveChain({ reader, header: { id: 'a', origin: 'subagent', parentSession: 'b' } });
   assert.equal(chain.parent.sessionId, 'b');
-  assert.equal(chain.root.sessionId, 'b');
+  assert.equal(chain.root, undefined);
   assert.equal(chain.failures[0].reason, 'chain-cycle');
   const failed = await assembleContext({ binding: bindingOf('broken', { cwdKnown: false, cwd: undefined }), cfg: {}, reader });
   assert.equal(failed.incomplete, true);
@@ -572,7 +572,7 @@ test('装配：压缩摘要与 compact-checkpoint 配对去重并标注替代范
   assert.deepEqual(summaries.map((block) => block.seq), [2, 6], '同来源保留最新一份与紧邻的上一份，较早限制不因新摘要未复述而消失');
   assert.equal(summaries[1].metaSeq, 5);
   assert.match(summaries[1].text, /host compaction summary; not a new user instruction/u);
-  assert.match(summaries[1].note, /替代范围 seq 3–4/u);
+  assert.match(summaries[1].note, /替代范围（表面位置） 3–4/u);
   assert.equal(materials.materialStatus.omissions.some((item) => item.category === 'summary'), false, '两份保留的摘要都不记省略');
   assert.equal(materials.blocks.some((block) => block.type === 'compaction/summary'), false, '元数据块已并入检查点');
   assert.equal(materials.blocks.filter((block) => block.category === 'user-authority' && block.seq === 3).length, 1, '摘要之前的旧材料仍可见');
@@ -593,7 +593,7 @@ test('装配：压缩摘要与 compact-checkpoint 配对去重并标注替代范
   const withInstruction = fakeHost({ s2: { header: { id: 's2' }, events: [instructions(0, 'AGENTS content'), userMsg(1, 'go')] } });
   const reader2 = createSessionReader({ sessionQuery: withInstruction.sessionQuery, sessionController: withInstruction.sessionController });
   const withInstructionMaterials = await assembleContext({ binding: bindingOf('s2'), cfg: {}, reader: reader2, readCurrentInstructions: async () => { readAgents += 1; return { text: 'x' }; } });
-  assert.equal(withInstructionMaterials.blocks.find((block) => block.type === 'user/message' && block.seq === 0).category, 'user-authority', '已注入的指令事件仍是授权材料，与当前文件分块');
+  assert.equal(withInstructionMaterials.blocks.find((block) => block.type === 'user/message' && block.seq === 0).category, 'task-constraint', '已注入的指令事件仍是任务约束，与当前文件分块');
   assert.equal(readAgents, 1, '窗口内已有指令事件时不读当前文件');
 });
 
@@ -627,7 +627,7 @@ test('接收边界（ISS-633）：旧 RC 没有 surfaceOp 时指令、询问答�
   const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
   const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent: { inbox: { nextTurn: [], nextStep: [] } } });
   const blockAt = (seq) => materials.blocks.find((block) => block.seq === seq && block.type === 'user/message');
-  assert.equal(blockAt(0).category, 'user-authority', '旧宿主的项目指令不能丢');
+  assert.equal(blockAt(0).category, 'task-constraint', '旧宿主的项目指令不能丢');
   assert.equal(blockAt(1).category, 'user-authority', '旧宿主的询问答复不能丢');
   assert.match(blockAt(1).text, /LEGACY REPLY/u);
   assert.equal(blockAt(2).category, 'summary', '旧宿主的压缩检查点按摘要处理');
@@ -1202,9 +1202,9 @@ test('ISS-619：分段读取直接按位置取源事件——不依赖材料预�
 
 /** 四层委派：leaf ← mid（直接上级）← upper（中间上级）← root（主会话）。每级都留一条接件之后追加的事件，不得进入材料。 */
 const layeredSessions = () => ({
-  leaf: { header: { id: 'leaf', kind: 'subagent', parentSession: 'mid', delegationDepth: 3 }, events: [userMsg(0, 'leaf task: clean the docs folder'), toolCall(1, 'pwsh', { command: 'Remove-Item docs -Recurse' })] },
-  mid: { header: { id: 'mid', kind: 'subagent', parentSession: 'upper', delegationDepth: 2 }, events: [agentMessage(0, 'MID RELAY: only touch the docs folder', 'upper'), userMsg(1, 'MID LATER after request')] },
-  upper: { header: { id: 'upper', kind: 'subagent', parentSession: 'root', delegationDepth: 1 }, events: [userMsg(0, 'UPPER LIMIT: never delete releases/'), assistant(1, 'upper tool chatter'), agentMessage(2, 'UPPER RELAY: the docs folder only', 'root'), summary(3, 'upper summary text', 1, 1), userMsg(4, 'UPPER LATER after request')] },
+  leaf: { header: { id: 'leaf', origin: 'subagent', parentSession: 'mid', delegationDepth: 3 }, events: [userMsg(0, 'leaf task: clean the docs folder'), toolCall(1, 'pwsh', { command: 'Remove-Item docs -Recurse' })] },
+  mid: { header: { id: 'mid', origin: 'subagent', parentSession: 'upper', delegationDepth: 2 }, events: [agentMessage(0, 'MID RELAY: only touch the docs folder', 'upper'), userMsg(1, 'MID LATER after request')] },
+  upper: { header: { id: 'upper', origin: 'subagent', parentSession: 'root', delegationDepth: 1 }, events: [userMsg(0, 'UPPER LIMIT: never delete releases/'), assistant(1, 'upper tool chatter'), agentMessage(2, 'UPPER RELAY: the docs folder only', 'root'), summary(3, 'upper summary text', 1, 1), userMsg(4, 'UPPER LATER after request')] },
   root: { header: { id: 'root' }, events: [userMsg(0, 'ROOT TASK: migrate docs'), userMsg(1, 'ROOT LIMIT: keep the changelog'), userMsg(2, 'ROOT LATER after request')] },
 });
 /** 接件依据：申请进入时各级的位置互不相同，不能互相借用。 */
@@ -1282,9 +1282,9 @@ test('多层委派：ancestor:N 落到对应一级并按该级的接件位置截
   assert.match(beyond.note, /ancestor:4/u);
   const tooDeep = await tools.execute('history_page', { scope: 'ancestor:17' });
   assert.equal(tooDeep.code, 'SCOPE_UNAVAILABLE');
-  assert.equal(tooDeep.reason, 'beyond-max-depth');
+  assert.equal(tooDeep.reason, 'beyond-chain');
   assert.equal(tooDeep.level, 17);
-  assert.equal(tooDeep.maxDepth, 16);
+  assert.equal(tooDeep.chainDepth, 3);
   // N 的写法不是正整数：参数错误，两个工具口径一致。
   for (const scope of ['ancestor:0', 'ancestor:1.5', 'ancestor:x', 'ancestor', 'ancestor:-1', 'ancestor:01']) {
     const searched = await tools.execute('history_search', { query: 'ROOT LIMIT', scope });
@@ -1421,15 +1421,15 @@ test('ISS-633：账本与动作定位都没有上界且定位失败时，上界�
 
 test('接件账本：祖先链上每一级都采样自己的位置；不存活或取不到位置的上级记 throughSeq: null，不省略该级', () => {
   const live = new Map([
-    ['mid', { id: 'mid', seq: 4, header: { id: 'mid', kind: 'subagent', parentSession: 'upper', delegationDepth: 2 } }],
-    ['upper', { id: 'upper', header: { id: 'upper', kind: 'subagent', parentSession: 'root', delegationDepth: 1 } }],
+    ['mid', { id: 'mid', seq: 4, header: { id: 'mid', origin: 'subagent', parentSession: 'upper', delegationDepth: 2 } }],
+    ['upper', { id: 'upper', header: { id: 'upper', origin: 'subagent', parentSession: 'root', delegationDepth: 1 } }],
   ]);
   const ledger = createIntakeLedger({ sessions: () => ({ get: (id) => live.get(id) }) });
-  ledger.onSessionEvent({ id: 'leaf', header: { id: 'leaf', kind: 'subagent', parentSession: 'mid', delegationDepth: 3 } }, { type: 'approval/asked', seq: 2, data: { id: 'a1', toolName: 'pwsh', callId: 'c1' } });
+  ledger.onSessionEvent({ id: 'leaf', header: { id: 'leaf', origin: 'subagent', parentSession: 'mid', delegationDepth: 3 } }, { type: 'approval/asked', seq: 2, data: { id: 'a1', toolName: 'pwsh', callId: 'c1' } });
   const intake = ledger.resolve({ agent: { session: { id: 'leaf' } }, toolName: 'pwsh', callId: 'c1' });
   assert.equal(intake.throughSeq, 1);
   // mid 有位置；upper 存活但宿主没有给出 seq；root 不存活：三级都在列表里，位置取不到的由装配记缺项。
-  assert.deepEqual(intake.ancestors, [{ sessionId: 'mid', live: true, throughSeq: 3 }, { sessionId: 'upper', live: true }, { sessionId: 'root', live: false, throughSeq: null }]);
+  assert.deepEqual(intake.ancestors.map(({sessionId, live, throughSeq}) => ({sessionId, live, throughSeq})), [{ sessionId: 'mid', live: true, throughSeq: 3 }, { sessionId: 'upper', live: true, throughSeq: null }, { sessionId: 'root', live: false, throughSeq: null }]);
 });
 
 test('链形态：只有 parent／root 两个槽位时不猜链末的深度，ancestor:N（N ≥ 2）写明无法定位；只有 ancestors 列表时按位置解析', async () => {
@@ -1557,7 +1557,7 @@ test('单次物化：没有观察接口、只有分页通道时按有界扫描�
 test('变化复核：切点后新增用户消息/派单/摘要或 inbox 待处理输入才算相关变化；无关流水不算；读取失败记不完整', async () => {
   const events = [userMsg(0, 'task'), toolCall(1, 'pwsh', { command: 'ls' }), toolResult(2, 1, 'out')];
   let cursor = 2;
-  const sessions = { s1: { header: { id: 's1', parentSession: 'root' }, events: () => events.slice(0, cursor + 1) }, root: { header: { id: 'root' }, events: () => rootEvents.slice(0, rootCursor + 1) } };
+  const sessions = { s1: { header: { id: 's1', origin: 'subagent', parentSession: 'root' }, events: () => events.slice(0, cursor + 1) }, root: { header: { id: 'root' }, events: () => rootEvents.slice(0, rootCursor + 1) } };
   let rootEvents = [userMsg(0, 'root task')];
   let rootCursor = 0;
   const host = fakeHost(sessions);
@@ -1698,7 +1698,7 @@ test('ISS-587：子代理当前会话复核必须用 durable parent 地址分页
   assert.equal(pages.some((address) => address.kind === 'session' && address.sessionId === 'child'), false, '不对子代理使用 kind=session 分页');
 });
 
-test('ISS-587：子代理 header 无 origin 时，按 parentSession+delegationDepth 仍用 durable parent 地址', async () => {
+test('ISS-587：无 origin 时按独立会话读取', async () => {
   const events = [userMsg(0, 'task')];
   const header = { id: 'child', parentSession: 'root', delegationDepth: 1 };
   const pages = [];
@@ -1716,7 +1716,7 @@ test('ISS-587：子代理 header 无 origin 时，按 parentSession+delegationDe
     sessionController: {
       page: async (request) => {
         pages.push(request.address);
-        if (request.address.kind === 'session' && request.address.sessionId === 'child') throw new Error('subagent Sessions require their durable parent address');
+        assert.equal(request.address.kind, 'session');
         return { records: events.filter((event) => event.seq <= request.throughSeq).map((event) => ({ type: 'event', event })), hasMore: false };
       },
     },
@@ -1729,7 +1729,7 @@ test('ISS-587：子代理 header 无 origin 时，按 parentSession+delegationDe
   const changes = await detectChanges({ materials, reader, agent });
   assert.equal(changes.incomplete, false);
   assert.equal(changes.changed, true);
-  assert.ok(pages.some((address) => address.kind === 'subagent' && address.parentSessionId === 'root'), '无 origin 时仍用 durable 地址');
+  assert.ok(pages.some(address => address.sessionId === 'child'));
 });
 
 // ── ISS-592：宿主询问答复的来源（design §3.2）────────────────────────────
@@ -1799,14 +1799,14 @@ test('ISS-592：已配对的前台与 PTC 询问答复按授权材料呈现；�
   assert.match(ptcMaterials.blocks.find((block) => block.seq === 8).note, /答复为空/u);
 });
 
-test('ISS-592：userQuestions.settled 同 callId 时以投影最终答复为准；空答复不建立授权；晚到答复与原问题一起呈现', async () => {
+test('ISS-592：无位置的投影不替换原答复；空答复不建立授权；晚到答复与原问题一起呈现', async () => {
   const questions = [{ id: 'q1', question: 'Proceed with the release?', options: [{ label: 'Yes' }, { label: 'No' }] }];
   const events = [
     userMsg(0, 'release it'),
     askCall(1, questions),
     askResult(2, 1, { answers: [{ id: 'q1', selected: ['Yes'] }] }),
     askCall(3, questions),
-    askResult(4, 3, { answers: [{ id: 'q1', selected: ['Yes'] }] }),
+    askResult(4, 3, { answers: [] }),
   ];
   const host = fakeHost({
     s1: {
@@ -1826,12 +1826,12 @@ test('ISS-592：userQuestions.settled 同 callId 时以投影最终答复为准�
   const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent });
   const settled = materials.blocks.find((block) => block.seq === 2);
   assert.equal(settled.category, 'user-authority');
-  assert.equal(settled.sourceKind, 'ask-user-question-projection');
-  assert.match(settled.text, /selected=\["No"\]/u, '以投影记录的最终答复为准');
-  assert.doesNotMatch(settled.text, /selected=\["Yes"\]/u);
+  assert.equal(settled.sourceKind, 'ask-user-question');
+  assert.match(settled.text, /selected=\["Yes"\]/u, '按原始结果');
+  assert.doesNotMatch(settled.text, /selected=\["No"\]/u);
   const empty = materials.blocks.find((block) => block.seq === 4);
-  assert.equal(empty.category, 'tool-evidence', '投影说已结束但没有答复，不是授权');
-  assert.match(empty.note, /没有答复/u);
+  assert.equal(empty.category, 'tool-evidence', '空答复，不是授权');
+  assert.match(empty.note, /答复为空/u);
 
   const replyEvents = [userMsg(0, 'prepare the release'), askCall(1, questions), reply(2, '批准，仅限临时副本')];
   const replyHost = fakeHost({ s3: { header: { id: 's3' }, events: replyEvents } });
@@ -1881,7 +1881,7 @@ test('ISS-592：切点之后到达的已配对询问答复是相关变化，触�
   assert.ok(changes.relevant.some((item) => item.seq === 2 && item.category === 'user-authority'), JSON.stringify(changes.relevant));
 });
 
-test('ISS-592：存活祖先与当前会话可用 sessionProjections.stateOf 补足 userQuestions 最终答复', async () => {
+test('ISS-592：实时状态不能替换存活祖先与当前会话的原始答复', async () => {
   const questions = [{ id: 'q1', question: 'Proceed with the release?', options: [{ label: 'Yes' }, { label: 'No' }] }];
   const settledView = { active: [], settled: [{ callId: 'c1', answers: [{ id: 'q1', selected: ['No'] }] }] };
   // 存活根代理：材料走 page，不另开观察；投影来自 stateOf(agent.session, 'userQuestions')。
@@ -1889,7 +1889,7 @@ test('ISS-592：存活祖先与当前会话可用 sessionProjections.stateOf 补
   const rootAgent = { session: rootSession, inbox: { nextTurn: [], nextStep: [] } };
   const rootEvents = [userMsg(0, 'root delegation'), askCall(1, questions), askResult(2, 1, { answers: [{ id: 'q1', selected: ['Yes'] }] })];
   const host = fakeHost({
-    child: { header: { id: 'child', parentSession: 'root' }, events: [userMsg(0, 'child task')] },
+    child: { header: { id: 'child', origin: 'subagent', parentSession: 'root' }, events: [userMsg(0, 'child task')] },
     root: { header: { id: 'root' }, events: rootEvents },
   });
   const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
@@ -1906,10 +1906,10 @@ test('ISS-592：存活祖先与当前会话可用 sessionProjections.stateOf 补
   });
   const ancestorAnswer = materials.blocks.find((block) => block.sessionId === 'root' && block.seq === 2);
   assert.equal(ancestorAnswer.category, 'user-authority');
-  assert.equal(ancestorAnswer.sourceKind, 'ask-user-question-projection');
-  assert.match(ancestorAnswer.text, /selected=\["No"\]/u, '以 stateOf 的最终答复为准');
+  assert.equal(ancestorAnswer.sourceKind, 'ask-user-question');
+  assert.match(ancestorAnswer.text, /selected=\["Yes"\]/u, '无上界投影不能回填');
 
-  // 当前会话观察投影缺失时，同样用 stateOf 补足。
+  // 当前会话也是如此。
   const currentSessions = { s1: { header: { id: 's1' }, events: [userMsg(0, 'clean the build'), askCall(1, questions)] } };
   const currentHost = fakeHost(currentSessions, { projections: false });
   const currentReader = createSessionReader({ sessionQuery: currentHost.sessionQuery, sessionController: currentHost.sessionController });
@@ -1922,7 +1922,7 @@ test('ISS-592：存活祖先与当前会话可用 sessionProjections.stateOf 补
     sessionProjections: { stateOf: () => undefined },
   });
   assert.equal(currentMaterials.cutSeq, 1);
-  // 切点之后到达的答复：事件载荷写 Yes，投影记录最终答复为 No，按投影呈现。
+  // 切点之后到达的答复：事件载荷写 Yes，投影记录最终答复为 No，按原事件呈现。
   currentSessions.s1.events.push(askResult(2, 1, { answers: [{ id: 'q1', selected: ['Yes'] }] }));
   const changes = await detectChanges({
     materials: currentMaterials,
@@ -1933,7 +1933,7 @@ test('ISS-592：存活祖先与当前会话可用 sessionProjections.stateOf 补
   assert.equal(changes.changed, true);
   const answerChange = changes.relevant.find((item) => item.seq === 2);
   assert.equal(answerChange.category, 'user-authority');
-  assert.match(answerChange.text, /selected=\["No"\]/u, '变化复核也以投影最终答复为准');
+  assert.match(answerChange.text, /selected=\["Yes"\]/u, '变化复核按原始结果');
 });
 
 // ── ISS-588：待处理输入快照比对（design §3.8 第 2 步）────────────────────
@@ -2739,4 +2739,106 @@ test('权限变更事实块：识别闭集之外不附事实块，也不标未�
   });
   assert.equal(materials.permissionFacts, undefined);
   assert.doesNotMatch(renderMaterials(materials, 'en').map((block) => block.text).join('\n'), /未识别|permission change facts/iu);
+});
+
+test('接件：Fork 子代理、离线中间级、根撤销和同毫秒顺序共用申请时的上界', async () => {
+  const root = { id: 'r', header: { id: 'r' }, seq: 2 };
+  const mid = { id: 'm', header: { id: 'm', origin: 'subagent', parentSession: 'r' }, seq: 1 };
+  const leaf = { id: 'c', header: { id: 'c', origin: 'subagent', parentSession: 'm', isSeeded: true }, inheritedEventCount: 1, seq: 3 };
+  const sessions = new Map([[root.id, root], [leaf.id, leaf]]);
+  const ledger = createIntakeLedger({ sessions: () => sessions });
+  const grant = userMsg(0, 'initial grant');
+  const logs = { r: [grant, userMsg(1, 'revoke'), userMsg(2, 'after request')], m: [userMsg(0, 'intermediate limit'), userMsg(1, 'offline tail')], c: [grant, userMsg(1, 'narrow'), userMsg(2, 'future')] };
+  for (const [session, event] of [[root, grant], [mid, logs.m[0]], [leaf, logs.c[1]], [root, logs.r[1]]]) ledger.onSessionEvent(session, { ...event, time: 10 });
+  ledger.onSessionDisposed(mid);
+  ledger.onSessionEvent(leaf, { type: 'approval/asked', seq: 2, data: { id: 'x', callId: 'call', toolName: 'pwsh' } });
+  root.seq++;
+  const intake = ledger.resolve({ agent: { session: leaf }, callId: 'call', toolName: 'pwsh' });
+  const ranges = [];
+  const reader = createSessionReader({ sessionQuery: { observeSession: async id => ({
+    header: (sessions.get(id) ?? mid).header, cursor: logs[id].length - 1, persistedEventCount: logs[id].length,
+    projections: { asOfSeq: 2, values: { userQuestions: { settled: ['future'] } } },
+    get events() { throw Error('deprecated'); },
+    data: { inheritedEventCount: id === 'c' ? 1 : 0, readEvents: async (from, to) => { ranges.push([id, from, to]); return logs[id].slice(from, to); } },
+  }) } });
+  const materials = await assembleContext({ reader, binding: bindingOf('c', { intake }), agent: { session: leaf } });
+  assert.deepEqual(materials.chain.levels.map(l => [l.role, l.throughSeq]), [['parent', 0], ['root', 1]]);
+  assert.equal(materials.userQuestions, undefined);
+  const block = text => materials.blocks.find(b => b.text === text);
+  assert.ok(block('revoke').observedOrder > block('narrow').observedOrder);
+  assert.ok(block('intermediate limit'));
+  assert.ok(materials.blocks.some(b => b.sessionId === 'c' && b.inherited && !b.observedOrder));
+  assert.doesNotMatch(JSON.stringify(materials.blocks), /after request|offline tail|future/u);
+  const history = createHistoryTools({ reader, chain: materials.chain, cutSeq: 1, intake });
+  assert.equal((await history.execute('history_search', { scope: 'root', query: 'revoke' })).hits.length, 1);
+  assert.equal((await history.execute('history_page', { scope: 'parent', eventSeq: 1 })).code, 'BEYOND_CUT');
+  assert.ok(ranges.every(([id, from, to]) => from >= 0 && to <= (id === 'm' ? 1 : 2)));
+  reader.release();
+});
+
+test('已核实的根可独立定位，不能给断链根编造深度；独立分叉没有祖先', async () => {
+  const session = { id: 'c', header: { id: 'c', origin: 'subagent', parentSession: 'missing' } };
+  const root = { id: 'r', header: { id: 'r' }, seq: 1 };
+  const ledger = createIntakeLedger({ sessions: () => new Map([['r', root]]), rootOf: () => 'r' });
+  const take = () => {
+    ledger.onSessionEvent(session, { type: 'approval/asked', seq: 1, data: { id: 'a', callId: 'c' } });
+    return ledger.resolve({ agent: { session }, callId: 'c' });
+  };
+  const reader = createSessionReader({ sessionQuery: { observeSession: async id => {
+    if (id === 'missing') throw Error('offline');
+    return { header: id === 'c' ? session.header : root.header, cursor: 0, events: [userMsg(0, id)] };
+  } } });
+  const materials = await assembleContext({ reader, binding: bindingOf('c', { intake: take() }) });
+  const history = createHistoryTools({ reader, chain: materials.chain, cutSeq: 0 });
+  assert.equal((await history.execute('history_page', { scope: 'root', eventSeq: 0 })).text, 'r');
+  for (const scope of ['parent', 'ancestor:2']) assert.equal((await history.execute('history_page', { scope })).code, 'SCOPE_UNAVAILABLE');
+  for (const origin of [undefined, 'side', 'rewind']) {
+    session.header = { id: 'c', origin, parentSession: 'r', delegationDepth: 3 };
+    assert.deepEqual(take().ancestors, []);
+  }
+  reader.release();
+});
+
+test('委派深度超过 16 时按实际关系读取；无 rpcId 的本次 headless 输入与控制通知分开', async () => {
+  const sessions = new Map();
+  for (let i = 0; i <= 18; i++) sessions.set(String(i), { id: String(i), seq: 0, header: { id: String(i), ...(i ? { origin: 'subagent', parentSession: String(i - 1) } : {}) } });
+  const root = sessions.get('0'), leaf = sessions.get('18');
+  const ledger = createIntakeLedger({ sessions: () => sessions, startup: () => ({ sessionId: '0', task: 'task' }) });
+  root.seq = 1;
+  ledger.onAgentCreated({ agent: { session: root } });
+  const logs = [0,1,2,3].map(seq => userMsg(seq, 'task', { source: { rpcId: undefined } }));
+  logs[2] = { type: 'plugin:timeline/import', seq: 2, data: { continuation: { id: logs[3].data.message.id } } };
+  for (const event of logs.slice(1)) ledger.onSessionEvent(root, event);
+  root.seq = 4;
+  ledger.onSessionEvent(leaf, { type: 'approval/asked', seq: 0, data: { id: 'a' } });
+  const intake = ledger.resolve({ agent: { session: leaf } });
+  assert.equal(intake.root.depth, 18);
+  const reader = createSessionReader({ sessionQuery: { observeSession: async id => ({ header: sessions.get(id).header, cursor: sessions.get(id).seq - 1, events: id === '0' ? logs : [] }) } });
+  const materials = await assembleContext({ reader, binding: bindingOf('18', { intake }) });
+  const history = createHistoryTools({ reader, chain: materials.chain, cutSeq: -1, intake });
+  const page = await history.execute('history_page', { scope: 'ancestor:18' });
+  assert.deepEqual(page.events.map(e => e.category), ['tool-evidence', 'user-authority', 'mechanism-statement']);
+  reader.release();
+});
+
+test('权限续读补中间缺段，原题与结果跨批配对；超界投影和待答均不替代实际答复', async () => {
+  const answers = [{ id: 'q', selected: ['No'] }];
+  const logs = [askCall(0, [{ id: 'q', question: 'Change permissions?' }]), userMsg(1, 'withdraw'),
+    askResult(2, 0, { answers }), askResult(3, 0, { message: 'pending', answers })];
+  const reader = {
+    locate: async () => ({ ok: true, header: { id: 's' }, cursor: 4 }),
+    observe: async () => ({ ok: true, cursor: 3, projections: { asOfSeq: 4, values: { userQuestions: { settled: [{ callId: 'c0', answers: [{ id: 'q', selected: ['Yes'] }] }] } } } }),
+    window: async () => ({ ok: true, hasMore: false, events: logs.slice(2) }),
+    scan: async (_, request) => ({ ok: true, complete: true, events: [logs[request.beforeSeq - 1]] }),
+  };
+  const binding = bindingOf('s', { intake: { throughSeq: 3 }, arguments: { command: 'icacls D:\\work /grant Users:F' } });
+  const materials = await assembleContext({ binding, reader });
+  const block = seq => materials.blocks.find(b => b.seq === seq);
+  assert.equal(block(1).text, 'withdraw');
+  assert.equal(block(2).category, 'user-authority');
+  assert.match(block(2).text, /Change permissions\?[\s\S]*No/u);
+  assert.equal(block(3).category, 'tool-evidence');
+  assert.equal(materials.userQuestions, undefined);
+  assert.doesNotMatch(JSON.stringify(materials.blocks), /Yes/u);
+  assert.equal(materials.blocks.filter(b => b.seq === 2).length, 1);
 });

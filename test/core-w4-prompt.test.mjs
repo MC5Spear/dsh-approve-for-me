@@ -76,6 +76,10 @@ test('两语系统提示：节顺序一致、工具清单齐全、安全拒绝�
     assert.ok(zh.text.includes(name), `zh 提示缺少工具 ${name}`);
     assert.ok(en.text.includes(name), `en 提示缺少工具 ${name}`);
   }
+  for (const { text } of [zh, en]) {
+    for (const key of ['task-constraint', 'mechanism-statement', 'observedOrder']) assert.ok(text.includes(key));
+    assert.doesNotMatch(text, /按时间排列|appear in time order/u);
+  }
   assert.ok(zh.text.includes('H1—H3'));
   assert.ok(en.text.includes('H1-H3'));
   assert.ok(en.text.includes(SAFETY_REFUSAL_EN), '英文安全拒绝必须逐字保留');

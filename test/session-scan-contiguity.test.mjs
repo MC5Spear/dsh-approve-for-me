@@ -188,7 +188,7 @@ test('权限续扫保留事件上界，取消、原截止或空页无进展时�
     };
     const reader = createSessionReader({ ...host, signal: abort.signal });
     const scan = await reader.scan('s', { beforeSeq: 600, guardOnly: true, pageMessages: 200, maxBytes: 2048, deadline: () => stop === 'deadline' && pages > 0 ? 0 : 100 });
-    assert.equal(scan.complete, stop === 'complete', `${stop} pages=${pages}`);
+    assert.equal(scan.complete, stop === 'complete' || stop === 'empty', `${stop} pages=${pages}`);
     assert.equal(pages, stop === 'complete' ? 3 : 1);
     if (scan.complete) {
       assert.equal(scan.events.length, 600);

@@ -756,13 +756,15 @@ test('入口接线：委派子会话经 subagent/start 覆盖后，以子会话�
   }
 });
 
-test('入口接线：十二个监听器注册、bridge 服务与 11 端点、卸载幂等', async () => {
+test('入口接线：接件与审批监听器注册、bridge 服务与 11 端点、卸载幂等', async () => {
   const home = tempHome();
   const env = makeCtx(home);
   try {
     apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' } }, { host: { ok: true }, home });
     assert.deepEqual(env.listeners.map((entry) => entry.event), [
       'session/event',
+      'session/disposed',
+      'agent/created',
       'approval/request',
       'tools/pre-execute',
       'tools/result',

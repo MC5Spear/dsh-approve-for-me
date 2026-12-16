@@ -830,7 +830,7 @@ function leaseHost(options = {}) {
           host.acquired += 1;
           pins.set(id, (pins.get(id) ?? 0) + 1);
           let released = false;
-          const header = id === 's1' ? { id, parentSession: 'root1' } : { id };
+          const header = id === 's1' ? { id, origin: 'subagent', parentSession: 'root1' } : { id };
           return {
             header,
             events: [],
@@ -1852,8 +1852,8 @@ test('ISS-620 审查器：较早的历史搜索结果被省略或整轮删除时
   const sessions = { s1: [events[0]], root: events };
   const historyServices = {
     sessionQuery: {
-      observeSession: async (id) => ({ header: { id, ...(id === 's1' ? { kind: 'subagent', parentSession: 'root', delegationDepth: 1 } : {}) }, events: sessions[id] ?? [], cursor: (sessions[id] ?? []).at(-1)?.seq ?? -1 }),
-      readTitleSnapshot: async (id) => ({ session: { id, ...(id === 's1' ? { kind: 'subagent', parentSession: 'root', delegationDepth: 1 } : {}) } }),
+      observeSession: async (id) => ({ header: { id, ...(id === 's1' ? { origin: 'subagent', parentSession: 'root', delegationDepth: 1 } : {}) }, events: sessions[id] ?? [], cursor: (sessions[id] ?? []).at(-1)?.seq ?? -1 }),
+      readTitleSnapshot: async (id) => ({ session: { id, ...(id === 's1' ? { origin: 'subagent', parentSession: 'root', delegationDepth: 1 } : {}) } }),
     },
     sessionController: { page: async (request) => { const id = request.address.kind === 'session' ? request.address.sessionId : request.address.childSessionId; const list = sessions[id] ?? []; const selected = list.filter((event) => event.seq <= request.throughSeq && (request.beforeSeq === undefined || event.seq < request.beforeSeq)); return { records: selected.slice(-(request.maxMessages ?? 24)).map((event) => ({ type: 'event', event })), hasMore: selected.length > (request.maxMessages ?? 24) }; } },
   };
@@ -1939,9 +1939,8 @@ function assertRequestsWithinBudget(llm, route) {
 }
 
 test('ISS-620 审查器：按轮重估、达标即停，最近工具轮及其结果保留', async () => {
-  // 预算按当前系统提示与工具定义的占用调定：只留最近一轮时估算约 15340，须高于它并低于 8 轮总量。
-  // 英文系统提示按 design §5.2 增写授权等级填写条件后多出约 272 token，预算同量上调，各轮相对预算的判定不变。
-  const { llm, verdict, route } = await appendedBudgetScenario(8, { inputBudget: 15408 });
+  // 预算按当前系统提示与工具定义占用调定：保留来源和时序说明，并包含授权等级填写条件；须高于只留最近一轮的估算且低于 8 轮总量。
+  const { llm, verdict, route } = await appendedBudgetScenario(8, { inputBudget: 16680 });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   const sent = llm.calls.at(-1);
   const text = sent.messages.map(budgetText).join('\n');
