@@ -313,8 +313,6 @@ export const COPY_FACTS = {
   ],
   'card.map.duplicate': [r('每条件唯一', S(/供应商/u, /执行助手模型|模型/u, /一条|只能|唯一/u), S(/provider/iu, /assistant model|model/iu, /one rule|only one/iu))],
   'card.map.incomplete': [r('未选模型不保存', S(/没有|未选/u, /执行助手模型|模型/u, /保存/u, /不会保留|不保留|不留|丢弃/u), AND(S(/no (?:assistant|agent) model|not chosen/iu, /model/iu), S(/not kept|dropped|not be saved/iu, /saving|saved/iu)))],
-  'card.map.legacy.title': [r('斜杠旧键需确认', S(/旧键|键/u, /斜杠/u, /确认/u), AND(S(/legacy|key/iu, /slash/iu), S(/confirm/iu)))],
-  'card.map.legacy.pending': [r('确认前兼容读取原值', S(/确认前|未确认/u, /读取/u, /原值/u, /兼容/u), S(/until confirmed|before confirm/iu, /read|keeps/iu, /value/iu, /compatibility|as.is/iu))],
   'composer.title': [
     r('本会话审查模型', S(/本会话|会话/u, /审查模型|模型/u), S(/session/iu, /reviewer model|model/iu)),
     r('仅本会话选择', S(/只|仅/u, /会话/u), S(/only/iu, /session/iu)),
@@ -331,20 +329,6 @@ export const COPY_FACTS = {
     r('检查服务后重试', S(/确认|检查/u, /服务/u, /重试|再试/u), S(/check/iu, /service/iu, /try again|retry/iu)),
   ],
   'card.presets.missing': [r('配置在场但当前表缺失', S(/已配置|配置/u, /当前/u, /预设/u, /没有|不在|缺失/u), S(/configured/iu, /preset/iu, /not in|absent|missing/iu, /catalog/iu))],
-  'card.presets.missing.remedy': [
-    r(
-      '停用兼容自定义排查',
-      T(/停用/u, /兼容/u, /自定义/u, /预设/u),
-      T(/disabled/iu, /incompatible|compatible/iu, /custom/iu, /preset/iu),
-    ),
-    r('重新启用或重启可能恢复', S(/重新启用|重启/u, /可能|或许/u, /恢复/u), S(/re.enabl|restart/iu, /may|might/iu, /restore/iu)),
-    r(
-      '标准档与卸载清理',
-      T(/标准/u, /权限档|档/u, /卸载/u, /清理|手工/u),
-      T(/standard/iu, /tier/iu, /uninstall/iu, /cleanup|manual/iu),
-    ),
-    r('插件不改YAML', S(/不/u, /解析/u, /不改写|改写/u, /YAML/u), S(/never|not/iu, /parses/iu, /rewrites/iu, /YAML/iu)),
-  ],
   'view.retention': [
     r('列表只显示最近记录', S(/列表/u, /最近/u, /记录/u), T(/list/iu, /recent/iu, /records?/iu)),
     r(
@@ -362,13 +346,13 @@ export const COPY_FACTS = {
 };
 // 每个不同事实只列一个主类；行为/状态与精确记号的测试职责分开。
 export const FACT_KINDS = {
-  positive: '跟随宿主|原因后实际模型|斜杠旧键需确认|确认前兼容读取原值|检查服务后重试|标准档与卸载清理|列表只显示最近记录|清理只删最久未写|备份保留记录|自动审查保留时限|默认落层跟随执行助手|会话按规则使用模型'.split('|'),
-  negative: '默认模型不可用|规则模型不可用|会话配置不可用|未选模型不保存|模型拒绝非最终结果|超时无结论|故障不是安全判定|目录不可读|配置在场但当前表缺失|插件不改YAML|改显示不删文件|独立调用失败'.split('|'),
-  condition: '重新启用或重启可能恢复|零立即超时|空清单已知不接管|排队计耗随开关|默认未设置|仅本会话选择|分叉会话同样转人工|委派会话不转人工|直接拒绝不转人工|转人工立即拒绝|重试不重置时限|零不显示抢答卡片|零不等待人工答复'.split('|'),
+  positive: '跟随宿主|原因后实际模型|检查服务后重试|列表只显示最近记录|清理只删最久未写|备份保留记录|自动审查保留时限|默认落层跟随执行助手|会话按规则使用模型'.split('|'),
+  negative: '默认模型不可用|规则模型不可用|会话配置不可用|未选模型不保存|模型拒绝非最终结果|超时无结论|故障不是安全判定|目录不可读|配置在场但当前表缺失|改显示不删文件|独立调用失败'.split('|'),
+  condition: '零立即超时|空清单已知不接管|排队计耗随开关|默认未设置|仅本会话选择|分叉会话同样转人工|委派会话不转人工|直接拒绝不转人工|转人工立即拒绝|重试不重置时限|零不显示抢答卡片|零不等待人工答复'.split('|'),
   direction: '审查独立调用'.split('|'),
   quantity: '毫秒单位|每条件唯一'.split('|'),
   format: [],
-  object: 'token 文本计量单位|本会话审查模型|停用兼容自定义排查|来源说明'.split('|'),
+  object: 'token 文本计量单位|本会话审查模型|来源说明'.split('|'),
 };
 
 /** 行为极性只作用于该事实的对象子句，不能从无关分句借否定或动作。 */
@@ -525,7 +509,6 @@ const SUBCONDITION_FACTS = {
   '坏正则拒绝': { zh: (text) => /不可编译|无法编译/u.test(text) && !/(?:不可编译|无法编译)的行[^。；]{0,8}跳过/u.test(text), en: (text) => /uncompilable|cannot compile/iu.test(text) && !/(?:uncompilable|cannot compile)[^.;]{0,40}skipped/iu.test(text) },
   '下一渲染生效': { zh: (text) => /下一次|下次|随后/u.test(text), en: (text) => /next render/iu.test(text) },
   '未选模型不保存': { zh: (text) => /没有执行助手模型|未选|没有选/u.test(text), en: (text) => /no (?:assistant|agent) model|not chosen/iu.test(text) },
-  '确认前兼容读取原值': { zh: (text) => /确认前|未确认/u.test(text), en: (text) => /until confirmed|before confirm(?:ation)?/iu.test(text) },
   '仅本会话选择': { zh: (text) => /只给这个会话|只给这一个会话|仅本会话/u.test(text) && !/不只给|不仅本会话/u.test(text), en: (text) => /this session only|only (?:for )?this session/iu.test(text) && !/not only (?:for )?this session|not this session only/iu.test(text) },
   '回读窗口及默认': { zh: (text) => /默认\s*200\s*条/u.test(text) && !/默认非\s*200|默认不(?:是|为)\s*200/u.test(text), en: (text) => /\b200 entries by default|default[^.;]{0,10}\b200\b/iu.test(text) && !/not\s+200|non[- ]?200/iu.test(text) },
   '超行阈轮转留常量行': {
@@ -613,7 +596,6 @@ const NEGATIVE_RELATIONS = {
   '读取失败': [/读取失败/u, /read failure|a read that failed/iu],
   '信息不可用': [/没有可用预设信息|无可用预设信息/u, /no preset information|without preset information/iu],
   '配置在场但当前表缺失': [/当前目录没有[^。；]{0,12}预设|已配置的预设[^。；]{0,24}(?:没有|不在)/u, /configured preset[^.;]{0,40}(?:not in|missing|absent)/iu],
-  '插件不改YAML': [/不解析|不改写/u, /never parses|never rewrites/iu],
   '减少采集不删': [/不删除已有记录|并不会删除已有记录/u, /never deletes|never removes/iu],
   '未设置跟随当前模型': [/未设置|没有设置/u, /unset|not set/iu],
   '零不传上限': [/不向模型传输出上限/u, { assertion: /sends no cap|no cap is sent/iu, meaning: { subject: /\b0\s*$/u, predicate: /^\s+no (?:output )?cap\b/iu } }],
@@ -729,9 +711,6 @@ const PARTICIPANT_FACTS = {
   '装配结论全程': participantFact(/全程|全过程/u, [/装配/u, /结论/u], /whole|entire|covering/iu, [/assembly/iu, /conclusion/iu]),
   '无会话及映射条件': participantFact(/无有效|没有/u, [/会话选择/u, /映射/u], /no effective|without/iu, [/session choice/iu, /rule/iu]),
   '会话未选且默认未设': { zh: (text) => includedParticipants(text, 'zh', /未|没有/u, [/本会话/u, /选择/u, /全局默认/u]) && /本会话[^。；]{0,8}(?:未|没有)[^。；]{0,6}选择/u.test(text), en: (text) => includedParticipants(text, 'en', /no reviewer|unset|not set/iu, [/this session/iu, /reviewer/iu, /global default/iu]) && /this session[^.;]{0,12}no reviewer/iu.test(text) },
-  '停用兼容自定义排查': participantFact(/检查|排查/u, [/停用/u, /兼容/u, /自定义/u], /check/iu, [/disabled/iu, /incompatible|compatible/iu, /custom/iu]),
-  '重新启用或重启可能恢复': participantFact(/恢复/u, [/重新启用/u, /重启/u], /restore/iu, [/re.enabl/iu, /restart/iu]),
-  '插件不改YAML': participantFact(/YAML/u, [/解析/u, /改写/u], /YAML/iu, [/parses/iu, /rewrites/iu]),
 };
 export const PARTICIPANT_IDS = Object.keys(PARTICIPANT_FACTS);
 
@@ -770,12 +749,8 @@ const BEHAVIOR_FACTS = {
   '原因后实际模型': behaviorPositive(/\{effective\}/u, /实际|当前|使用|在用/u, /\{effective\}/u, /using|in use|actual/iu),
   '真实生效层': behaviorPositive(/\{layer\}/u, /生效|当前/u, /\{layer\}/u, /effective|current/iu),
   '跟随当前执行模型': behaviorPositive(/执行助手/u, /跟随|使用/u, /agent/iu, /follow/iu),
-  '斜杠旧键需确认': { zh: (text) => affirmativeConcept(text, 'zh', /确认/u), en: (text) => affirmativeConcept(text, 'en', /confirm(?!ed)/iu) },
-  '确认前兼容读取原值': behaviorPositive(/确认|原值/u, /读取|保留/u, /confirm|value/iu, /read|keeps?/iu),
   '未知按设置': behaviorPositive(/无法识别|不能识别/u, /按|处置/u, /cannot be identified/iu, /follow/iu),
   '检查服务后重试': behaviorPositive(/服务/u, /确认|检查|重试/u, /service/iu, /check|retry/iu),
-  '重新启用或重启可能恢复': modalFact(/重新启用|重启/u, /恢复/u, /re.enabl|restart/iu, /restore|recover/iu),
-  '标准档与卸载清理': behaviorPositive(/标准|卸载/u, /可改选|改选|处理|清理/u, /standard|uninstall/iu, /pick|cleanup/iu),
   '记录随会话': behaviorPositive(/记录/u, /跟随|跟着|属于/u, /record/iu, /follow|belong|stay/iu),
   '超行阈轮转留常量行': { zh: (text) => thresholdEvent(text, 'zh', /超过|超出/u, /轮转/u) && /800/u.test(text), en: (text) => thresholdEvent(text, 'en', /exceeds?|passes|pass/iu, /rewritten|rotat/iu, true) && /800/u.test(text) },
   '超文件上限删最旧': { zh: (text) => oldestSessionFileEviction(text, 'zh'), en: (text) => oldestSessionFileEviction(text, 'en') },
@@ -812,7 +787,6 @@ const BEHAVIOR_FACTS = {
   '读取失败': behaviorNegative(/读取[^。；]{0,4}失败/u, /read failure|read that failed|failed read|reading fails/iu),
   '信息不可用': behaviorNegative(/(?:没有|无)[^。；]{0,6}(?:预设信息|可用)/u, /no preset information|unusable|without preset information/iu),
   '配置在场但当前表缺失': { zh: (text) => /(?:已配置|配置)[^。；]{0,24}(?:没有|不在|缺失)|当前[^。；]{0,24}(?:没有|不在)[^。；]{0,8}(?:已配置|配置)[^。；]{0,6}预设/u.test(text), en: (text) => affirmativeConcept(text, 'en', /configured|config/iu) && /absent|missing|not in/iu.test(text) },
-  '插件不改YAML': behaviorNegative(/(?:不解析[^。；]{0,4}不改写|不改写[^。；]{0,4}不解析)[^。；]{0,8}YAML/u, /(?:never|not)[^.;]{0,12}(?:parses\s+(?:nor|or)\s+rewrites|rewrites\s+(?:nor|or)\s+parses)[^.;]{0,12}YAML/iu),
   '减少采集不删': behaviorNegative(/(?:减少|调低|降低)[^。；]{0,6}采集[^。；]{0,4}(?:不|不会|并不)删除/u, /(?:reduc|turning.{0,12}down|lower|cut)[^.;]{0,30}(?:not|never|no)[^.;]{0,10}(?:delet|remove)/iu),
 };
 

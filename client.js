@@ -145,10 +145,6 @@ window.__ModuleLoader__.load({
 			"card.map.duplicate": "每种供应商和执行助手模型组合只能有一条规则。",
 			"card.map.incomplete": "此行没有执行助手模型，保存时不会保留。",
 			"card.map.targetIncomplete": "此行没有完整的审查模型，保存时不会保留。",
-			"card.map.legacy.title": "旧键含斜杠，请确认原意。",
-			"option.legacy.any": "任意供应商，模型 ID 为 {id}",
-			"option.legacy.named": "指定供应商 {provider}，模型 ID 为 {id}",
-			"card.map.legacy.pending": "确认前按兼容规则读取，原值保留。",
 			"card.map.backToList": "返回列表选择",
 			"option.scope.any": "任意供应商",
 			"option.scope.named": "指定供应商",
@@ -243,7 +239,7 @@ window.__ModuleLoader__.load({
 			"seconds.draft": "草稿：{v}",
 			"seconds.unit": "秒",
 			"seconds.below": "小于 0.1 秒",
-			"card.readonly": "当前页面不可写入设置：保存须从本机回环地址（如 127.0.0.1 或 localhost）访问；要改配置，请编辑本实例的用户配置（profile patch）。",
+			"card.readonly": "此页面只读。请在运行 DSH 的设备上打开插件设置。",
 			"help.expand": "说明",
 			"help.collapse": "收起说明",
 			"help.trigger.presets": "官方自动审查（auto）不由本插件接管。空清单不匹配任何已知预设。读不到预设时，使用「无法识别权限预设时」的设置。",
@@ -299,7 +295,6 @@ window.__ModuleLoader__.load({
 			"card.presets.default": "默认",
 			"card.presets.none": "没有已知预设会使用自动审批。",
 			"card.presets.missing": "当前目录没有这个已配置的预设：{preset}。请检查它是否仍在 DSH 中启用。",
-			"card.presets.missing.remedy": "该预设不在宿主当前预设表中。可依次检查：插件是否已停用、宿主版本是否兼容、预设是否为自定义。重新启用插件或重启宿主可能恢复；仍未恢复时按上述原因逐项排查。插件已卸载且配置仍选择该预设时，可改选标准权限档；彻底清理请按使用说明卸载一节手工处理。插件不解析、不改写用户 YAML。",
 			"card.presets.unavailable": "未能读取权限预设目录。请检查 DSH 的权限预设服务后重试。",
 			"preset.builtin.auto-approve.label": "自动审批",
 			"preset.builtin.auto-approve.description": "默认使用与 `workspace-write` 相同的沙箱和审批策略。符合接管条件的升权请求先由插件审查。",
@@ -1015,10 +1010,6 @@ window.__ModuleLoader__.load({
 			"card.map.duplicate": "Each provider and assistant model combination can have only one rule.",
 			"card.map.incomplete": "This row has no assistant model and will not be saved.",
 			"card.map.targetIncomplete": "This row has no complete review model and will not be saved.",
-			"card.map.legacy.title": "This legacy key contains a slash; confirm its original meaning.",
-			"option.legacy.any": "Any provider, model ID {id}",
-			"option.legacy.named": "Provider {provider}, model ID {id}",
-			"card.map.legacy.pending": "Until confirmed, the key keeps its value and is read per the compatibility rules.",
 			"card.map.backToList": "Choose from list",
 			"option.scope.any": "Any provider",
 			"option.scope.named": "Specific provider",
@@ -1113,7 +1104,7 @@ window.__ModuleLoader__.load({
 			"seconds.draft": "Draft: {v}",
 			"seconds.unit": "s",
 			"seconds.below": "Less than 0.1 s",
-			"card.readonly": "Settings are read-only on this page: saving requires visiting it from a host-local loopback address such as 127.0.0.1 or localhost; to change settings, edit this profile's user configuration (the profile patch).",
+			"card.readonly": "This page is read-only. Open plugin settings on the device running DSH.",
 			"help.expand": "Help",
 			"help.collapse": "Hide help",
 			"help.trigger.presets": "The plugin never handles the official Auto preset (auto). An empty list matches no known preset. When a preset cannot be read, the “When the permission preset is unknown” setting applies.",
@@ -1167,7 +1158,6 @@ window.__ModuleLoader__.load({
 			"card.presets.default": "Default",
 			"card.presets.none": "No known preset will use automatic approval.",
 			"card.presets.missing": "This configured preset is not in the catalog: {preset}. Check whether it is still enabled in DSH.",
-			"card.presets.missing.remedy": "The preset is absent from the host's current table. Check in turn: a disabled plugin, an incompatible host version, or a custom preset. Re-enabling or restarting may restore it; if it is still absent, work through the checks above one by one. If the plugin is uninstalled while the config still selects it, pick a standard tier, and follow the uninstall section of the manual for full cleanup; the plugin never parses or rewrites user YAML.",
 			"card.presets.unavailable": "Could not load the permission preset catalog. Check the DSH permission preset service and try again.",
 			"preset.builtin.auto-approve.label": "Auto approval",
 			"preset.builtin.auto-approve.description": "By default, this preset uses the same sandbox and approval policy as `workspace-write`. The plugin reviews escalation requests within its configured scope.",
@@ -2119,7 +2109,6 @@ window.__ModuleLoader__.load({
 			"body[data-ds-dark-theme] .dsafm_sec_warn{color:var(--dsw-alias-state-warn-primary,#b8860b)}",
 			// 只读展示字段（design B L22-25）：无输入控件——与官方输入框同高同内边距的静态值面，
 			// 弱化底色＋次级文字表明「展示已核实生效值」，视觉上与可编辑输入框明确区分。
-			".dsafm_readonly{box-sizing:border-box;width:100%;height:34px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l4);border-radius:8px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-3));font-family:inherit;font-size:13px;line-height:34px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			// 控件本体：官方输入规格（34px/0 12px/0.5px border-l4/8px/bg-layer-3；聚焦与非法边框）。
 			// 盒模型统一 border-box（design §7.2）：下拉与文本框共用本类，两者的浏览器默认计宽口径不同
 			//（文本框 content-box、下拉 border-box），不归一时文本框的 width:100%＋左右内边距＋边框必超列轨道。
@@ -2179,8 +2168,6 @@ window.__ModuleLoader__.load({
 			".dsafm_map_dup{font-size:12px;line-height:1.5;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}",
 			// 空条件行的「保存时不保留」说明：非错误（行为是设计内丢弃），用 secondary 正文色。
 			".dsafm_map_note{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
-			".dsafm_map_pending_title{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}",
-			".dsafm_map_pending{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}",
 			// 模型并发映射表（需求增补 H6，design §10.2）：审查模型／上限／操作三列；列距与行编辑
 			// 规格沿用规则表（.dsafm_cell 单元格、.dsafm_map_rowwrap 外壳与 .dsafm_map_del 删除键复用，本处只定义三列轨道）。
 			".dsafm_cmap_head{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(96px,.8fr) minmax(56px,auto);gap:8px;align-items:center;min-width:0;font-size:12px;color:var(--dsw-alias-label-tertiary)}",
@@ -2546,39 +2533,24 @@ window.__ModuleLoader__.load({
 			return JSON.stringify([normalized, trimmedModel]);
 		}
 
-		/**
-		 * 含斜杠旧键的兼容读取条件：去掉首个斜杠后的完整纯模型 id（design §6.2 兼容链）。
-		 * 首斜杠在首位或末位的坏键不做猜测恢复，按整键参与比较——与宿主侧 `modelIssues` 的同款口径。
-		 * @param {string} key - 旧字典键。
-		 * @returns {string} 兼容读取条件里的完整纯模型 id。
-		 */
-		function legacyPlainIdOf(key) {
-			const at = key.indexOf("/");
-			return at > 0 && at < key.length - 1 ? key.slice(at + 1) : key;
-		}
+		const missingProvider = (row) => row.provider !== null && !row.provider?.trim();
 
 		/**
-		 * 映射表的行条件键（design §7.2 重复条件防线）：结构化行与纯 id 旧键行按其四字段条件；
-		 * 待确认含斜杠旧键行按兼容读取条件（任意 provider＋去首斜杠 id）。条件未填的行不参与比较。
+		 * 只比较匹配条件完整的规则。
 		 * @param {object} row - 行状态。
 		 * @returns {string | null} 条件键；条件为空时 null。
 		 */
 		function rowConditionKeyOf(row) {
-			if (row.kind === "pending") return conditionKeyOf(null, legacyPlainIdOf(row.key));
+			if (missingProvider(row)) return null;
 			if (typeof row.model !== "string" || row.model.trim().length === 0) return null;
 			return conditionKeyOf(row.provider, row.model);
 		}
 
 		/**
-		 * 读映射表两路输入，得到统一的行状态表（design §7.2）。
-		 * `reviewer.parentModelRules` 的每条规则是一行；旧 `reviewer.byParentModel` 字典按键形分流：
-		 * 不含斜杠（或首斜杠在首位/末位）的键呈现为「任意 provider＋该 id」的规则行（`kind: "legacy"`，
-		 * 未编辑时保留在旧字典），其余呈现为待确认行（`kind: "pending"`）。
 		 * @param {unknown} rules - `reviewer.parentModelRules`。
-		 * @param {unknown} legacy - `reviewer.byParentModel`。
-		 * @returns {{kind: string, provider: string | null, model: string, ref: string, effort: string, key?: string}[]} 行状态表。
+		 * @returns {object[]} 行状态表。
 		 */
-		function tableOf(rules, legacy) {
+		function tableOf(rules) {
 			const rows = [];
 			if (Array.isArray(rules)) {
 				for (const rule of rules) {
@@ -2590,7 +2562,6 @@ window.__ModuleLoader__.load({
 					const targetProvider = target !== null && typeof target === "object" && typeof target.provider === "string" ? target.provider : "";
 					const targetModel = target !== null && typeof target === "object" && typeof target.model === "string" ? target.model : "";
 					rows.push({
-						kind: "rule",
 						provider: match !== null && typeof match === "object" && typeof match.provider === "string" && match.provider.trim().length > 0 ? match.provider : null,
 						model: match !== null && typeof match === "object" && typeof match.model === "string" ? match.model : "",
 						ref: targetProvider.trim().length > 0 && targetModel.length > 0 ? `${targetProvider}/${targetModel}` : targetModel,
@@ -2598,50 +2569,34 @@ window.__ModuleLoader__.load({
 					});
 				}
 			}
-			if (legacy !== null && typeof legacy === "object" && !Array.isArray(legacy)) {
-				for (const key of Object.keys(legacy)) {
-					const choice = choiceOf(legacy[key]);
-					if (key.indexOf("/") > 0 && key.indexOf("/") < key.length - 1) {
-						rows.push({ kind: "pending", provider: null, model: "", ref: choice.model, effort: choice.effort, key });
-						continue;
-					}
-					rows.push({ kind: "legacy", provider: null, model: key, ref: choice.model, effort: choice.effort, key });
-				}
-			}
 			return rows;
 		}
 
 		/**
-		 * 行状态表的持久化形状（design §7.2 保存计划）：结构化行（新建、确认或编辑转来）写入
-		 * `parentModelRules` 全量；未编辑的旧键（纯 id 键与未确认含斜杠键）留在 `byParentModel`，只减不增。
 		 * 条件与目标按服务端 schema（`match`/`target`/`effort`）落库：目标引用按首个斜杠拆成
 		 * `target.provider` 与 `target.model`（模型 id 内后续斜杠保留）；条件未填或目标引用不完整的行
 		 * 丢弃，与行级「保存时不保留」说明同口径（design §6.2 目标校验）。
 		 * 只去首尾空白，不切执行助手模型 id 的斜杠、不剥前缀（design §6.2）。
 		 * @param {object[]} rows - 行状态表。
-		 * @returns {{rules: object[], legacyKeys: string[]}} 新结构规则清单与保留的旧键清单。
+		 * @returns {object[]} 规则清单。
 		 */
 		function persistableOf(rows) {
 			const rules = [];
-			const legacyKeys = [];
 			for (const row of rows) {
-				if (row.kind === "legacy" || row.kind === "pending") {
-					legacyKeys.push(row.key);
-					continue;
-				}
+				if (missingProvider(row)) continue;
 				if (typeof row.model !== "string" || row.model.trim().length === 0) continue;
 				const target = ruleTargetOf(row.ref);
 				if (target === null) continue;
 				rules.push({
 					match: {
-						provider: typeof row.provider === "string" && row.provider.trim().length > 0 ? row.provider.trim() : null,
+						provider: row.provider === null ? null : row.provider.trim(),
 						model: row.model.trim(),
 					},
 					target: { provider: target.provider, model: target.model },
 					effort: typeof row.effort === "string" ? row.effort : "",
 				});
 			}
-			return { rules, legacyKeys };
+			return rules;
 		}
 
 		/**
@@ -3879,7 +3834,6 @@ window.__ModuleLoader__.load({
 							),
 						}),
 					// 缺失态附补救指引（requirements §6.1／design §9.2）——指引服务于缺失态，不是常驻文案。
-					missing.length === 0 ? null : jsxRuntime.jsx("div", { className: "dsafm_hint", children: t("card.presets.missing.remedy") }),
 				],
 			});
 		}
@@ -7240,26 +7194,18 @@ window.__ModuleLoader__.load({
 			const base = snapshot?.base ?? {};
 			const writable = snapshot?.writable === true;
 
-			// 映射表（design §7.2）：一条暂存同时驱动两个配置路径——新结构规则清单与旧字典兼容输入；
-			// 显示行状态由两路种子合成，保存计划按表差异分别落两路（见 plan）。
 			const RULES_PATH = ["reviewer", "parentModelRules"];
-			const LEGACY_PATH = ["reviewer", "byParentModel"];
 			const MAP_KEY = RULES_PATH.join(".");
 			const rulesSeedRaw = getPath(value, RULES_PATH);
 			const rulesSeed = Array.isArray(rulesSeedRaw) ? rulesSeedRaw : [];
-			const legacySeedRaw = getPath(value, LEGACY_PATH);
-			const legacySeed =
-				legacySeedRaw !== null && typeof legacySeedRaw === "object" && !Array.isArray(legacySeedRaw) ? legacySeedRaw : {};
 			const rulesBaseRaw = getPath(base, RULES_PATH);
 			const rulesBase = Array.isArray(rulesBaseRaw) ? rulesBaseRaw : [];
-			const legacyBaseRaw = getPath(base, LEGACY_PATH);
-			const legacyBase = legacyBaseRaw !== null && typeof legacyBaseRaw === "object" && !Array.isArray(legacyBaseRaw) ? legacyBaseRaw : {};
 			const mapStaged = staged[MAP_KEY];
 			/** 映射表的显示行状态：clear 回落组合层默认；其余取页面工作副本（未触碰时由快照种子现算）。 */
 			const displayTable =
 				mapStaged !== undefined && mapStaged.clear === true
-					? tableOf(rulesBase, legacyBase)
-					: tableState ?? tableOf(rulesSeed, legacySeed);
+					? tableOf(rulesBase)
+					: tableState ?? tableOf(rulesSeed);
 			// 重复条件防线（design §7.2）：按行条件键计数，涉事行显示行级错误并阻止保存。
 			const conditionCounts = new Map();
 			for (const row of displayTable) {
@@ -7364,27 +7310,15 @@ window.__ModuleLoader__.load({
 				};
 			};
 
-			/** 结构化字段的保存规格（与 FIELDS 同一条暂存 → 保存路径）；映射表双路径单独处理（见 plan 内）。 */
+			/** 结构化字段的保存规格（与 FIELDS 同一条暂存 → 保存路径）；映射表单独处理（见 plan 内）。 */
 			const SPECIAL_PLAN = [
-				{ path: ["reviewer", "model"], toValue: (val) => val },
+				{ path: ["reviewer", "model"], toValue: (val) => val.model === "" ? "" : val },
 				{ path: ["trigger", "presets"], toValue: (val) => (Array.isArray(val) ? val : []) },
 			];
 
-			/**
-			 * 行表的持久化差异（design §7.2）：经 `persistableOf` 投影后与快照种子比较两路写入值。
-			 * @param {object[]} rows - 行状态表。
-			 * @returns {{rules: object[], legacy: object, changed: boolean}} 两路写入值与是否产生差异。
-			 */
 			const mapOpsFor = (rows) => {
-				const { rules, legacyKeys } = persistableOf(rows);
-				const legacy = {};
-				for (const key of legacyKeys) if (Object.prototype.hasOwnProperty.call(legacySeed, key)) legacy[key] = legacySeed[key];
-				return {
-					rules,
-					legacy,
-					changed:
-						JSON.stringify(rules) !== JSON.stringify(rulesSeed) || JSON.stringify(legacy) !== JSON.stringify(legacySeed),
-				};
+				const rules = persistableOf(rows);
+				return { rules, changed: JSON.stringify(rules) !== JSON.stringify(rulesSeed) };
 			};
 			/**
 			 * 行表统一写入口（design §7.2）：行草稿进页面工作副本；四字段条件与选择有差异才写映射暂存条目，
@@ -7395,7 +7329,7 @@ window.__ModuleLoader__.load({
 			 */
 			const updateRows = (next) => {
 				setTableState(next);
-				if (mapOpsFor(next).changed) {
+				if (next.some(missingProvider) || mapOpsFor(next).changed) {
 					stageRows(next);
 					return;
 				}
@@ -7497,10 +7431,6 @@ window.__ModuleLoader__.load({
 			/**
 			 * 保存计划：逐暂存条目解析——非法值阻塞（invalid）；与快照现值相同的条目跳过；
 			 * clear 在用户层无键时也无操作（官方 SettingsFormModel.plan 同款语义）。
-			 * 映射表（design §7.2）单独处理：一条暂存同时驱动 `reviewer.parentModelRules` 与
-			 * `reviewer.byParentModel` 两个配置路径——有改动写规则清单全量（只收新建行与确认、编辑转来的行），
-			 * 旧字典按保留键清单重建（只减不增）；两路均与现值相同时不写映射路径。
-			 * 重复条件在此判非法草稿（含旧字典呈现行，见 `rowConditionKeyOf`），阻止保存。
 			 * @returns {{ops: object[], invalid: boolean}} 路径操作与合法性。
 			 */
 			const plan = () => {
@@ -7546,6 +7476,7 @@ window.__ModuleLoader__.load({
 				const table = mapEntry !== undefined && mapEntry.clear !== true && Array.isArray(mapEntry.value) ? mapEntry.value : displayTable;
 				const seen = new Set();
 				for (const row of table) {
+					if (missingProvider(row)) invalid = true;
 					const key = rowConditionKeyOf(row);
 					if (key === null) continue;
 					if (seen.has(key)) {
@@ -7557,14 +7488,10 @@ window.__ModuleLoader__.load({
 				if (mapEntry !== undefined) {
 					if (mapEntry.clear === true) {
 						if (getPath(user, RULES_PATH) !== undefined) ops.push({ op: "unset", path: RULES_PATH });
-						if (getPath(user, LEGACY_PATH) !== undefined) ops.push({ op: "unset", path: LEGACY_PATH });
 					} else if (invalid !== true) {
 						const projection = mapOpsFor(mapEntry.value);
-						if (JSON.stringify(rulesSeed) !== JSON.stringify(projection.rules)) {
+						if (projection.changed) {
 							ops.push({ op: "set", path: RULES_PATH, value: projection.rules });
-						}
-						if (JSON.stringify(legacySeed) !== JSON.stringify(projection.legacy)) {
-							ops.push({ op: "set", path: LEGACY_PATH, value: projection.legacy });
 						}
 					}
 				}
@@ -7971,22 +7898,21 @@ window.__ModuleLoader__.load({
 			};
 
 			/**
-			 * 模型下拉：目录里的全部引用，外加目录没有的当前值；`locked` 为真时只读（待确认旧键行）。
+			 * 模型下拉：目录里的全部引用，外加目录没有的当前值。
 			 * @param {string} current - 当前模型引用。
 			 * @param {(ref: string) => void} onChange - 选择回调。
 			 * @param {string} [controlId] - 控件 id（标签行 htmlFor 指向第一个控件）。
 			 * @param {string} [describedby] - aria-describedby。
-			 * @param {boolean} [locked] - 只读标记。
 			 * @param {string} [labelledby] - 同单元格列名元素 id（规则行，design §10.2）；缺省时名称由字段标签提供。
 			 * @returns {object} 元素。
 			 */
-			const modelSelect = (current, onChange, controlId, describedby, locked, ariaProps) =>
+			const modelSelect = (current, onChange, controlId, describedby, ariaProps) =>
 				jsxRuntime.jsxs("select", {
 					id: controlId,
 					className: "dsafm_input dsafm_model",
 					value: current,
 					title: current,
-					disabled: !writable || locked === true,
+					disabled: !writable,
 					"aria-describedby": describedby,
 					...(ariaProps ?? {}),
 					onChange: (event) => onChange(event.target.value),
@@ -7998,16 +7924,14 @@ window.__ModuleLoader__.load({
 
 			/**
 			 * 档位下拉：首项固定「自动选择」；模型未选定或未取到档位时置灰不可写（design §10.2）；
-			 * `locked` 为真时只读（待确认旧键行）。
 			 * @param {string} ref - 所属模型引用。
 			 * @param {string} current - 当前档位。
 			 * @param {(effort: string) => void} onChange - 选择回调。
-			 * @param {boolean} [locked] - 只读标记。
 			 * @param {string} [describedby] - 关联的常驻短句元素 id（需求 §6.4.1 第 433 行）。
 			 * @param {string} [labelledby] - 同单元格列名元素 id（规则行）：给出时代替 aria-label，可访问名称与可见列名同源。
 			 * @returns {object} 元素。
 			 */
-			const effortSelect = (ref, current, onChange, locked, describedby, ariaProps) => {
+			const effortSelect = (ref, current, onChange, describedby, ariaProps) => {
 				const view = effortOptions(efforts[ref], current, t("effort.default"), t("card.effort.unsupported"));
 				return jsxRuntime.jsxs("select", {
 					className: "dsafm_input dsafm_effort",
@@ -8015,7 +7939,7 @@ window.__ModuleLoader__.load({
 					title: current.length === 0 ? t("effort.default") : current,
 					...(ariaProps ?? { "aria-label": t("card.map.col.effort") }),
 					"aria-describedby": typeof describedby === "string" ? describedby : undefined,
-					disabled: !writable || !view.writable || locked === true,
+					disabled: !writable || !view.writable,
 					onChange: (event) => onChange(event.target.value),
 					children: view.options.map((option) =>
 						jsxRuntime.jsx(
@@ -8069,7 +7993,6 @@ window.__ModuleLoader__.load({
 			};
 
 			/**
-			 * 行内编辑：旧字典行（纯 id 键）一经编辑即转为结构化行，保存时从旧字典移除（design §7.2）。
 			 * @param {number} index - 行号。
 			 * @param {object} patch - 行字段补丁。
 			 * @returns {void}
@@ -8078,9 +8001,6 @@ window.__ModuleLoader__.load({
 				updateRows(
 					displayTable.map((row, position) => {
 						if (position !== index) return row;
-						if (row.kind === "legacy") {
-							return { kind: "rule", provider: row.provider, model: row.model, ref: row.ref, effort: row.effort, ...patch };
-						}
 						return { ...row, ...patch };
 					}),
 				);
@@ -8124,24 +8044,6 @@ window.__ModuleLoader__.load({
 				markRef.current = -1;
 				node.focus();
 			};
-			/**
-			 * 待确认含斜杠旧键：用户选定一种原意后转为对应结构化行（design §7.2）——
-			 * 任意 provider＝整键为完整纯模型 id；指定 provider＝首段为 provider、余下段为 id。
-			 * @param {number} index - 行号。
-			 * @param {"any" | "named"} intent - 选定的原意。
-			 * @returns {void}
-			 */
-			const confirmPending = (index, intent) => {
-				const row = displayTable[index];
-				if (row?.kind !== "pending") return;
-				const at = row.key.indexOf("/");
-				const next =
-					intent === "named"
-						? { kind: "rule", provider: row.key.slice(0, at), model: row.key.slice(at + 1), ref: row.ref, effort: row.effort }
-						: { kind: "rule", provider: null, model: row.key, ref: row.ref, effort: row.effort };
-				updateRows(displayTable.map((entry, position) => (position === index ? next : entry)));
-			};
-
 			/**
 			 * 风险句按界面语言拼接（design B「校验、故障与风险」）：中文句以「。」结尾，直接相连；
 			 * 英文句以「.」结尾，句间补一个空格，避免拼成「currently on.The wider」。
@@ -8327,11 +8229,12 @@ window.__ModuleLoader__.load({
 			 * @returns {object} 供控件展开的 aria 属性。
 			 */
 			const tableAriaFor = (labelId, fieldText, rowIndex, rowCount) => {
-				if (!(rowCount > 1)) return { "aria-labelledby": labelId };
+				if (!(rowCount > 1)) return labelId ? { "aria-labelledby": labelId } : { "aria-label": fieldText };
 				let text = fillLiteral(t("a11y.rowField"), "{row}", String(rowIndex + 1));
 				text = fillLiteral(text, "{field}", fieldText);
 				return { "aria-label": text };
 			};
+			const backName = (field, index, count) => tableAriaFor(null, count > 1 ? field + " " + t("card.map.backToList") : t("card.map.backToList"), index, count);
 			/**
 			 * 表格删除按钮的可访问名称：多行时“删除第 {row} 行”，单行保留可见文字。
 			 * @param {number} rowIndex - 行下标（从 0 起）。
@@ -8348,17 +8251,14 @@ window.__ModuleLoader__.load({
 			 * 作用范围列（design §10.2）：下拉两选项（任意 provider 默认／指定 provider）；选「指定」时
 			 * 行内出现 provider 选择——选项来自目录 providers，目录不可读或选「自定义…」时手输；
 			 * 目录可读时手输形态带「返回列表选择」按钮，目录不可读时无返回按钮（下拉无可列项）。
-			 * 待确认含斜杠旧键行在此列呈现两种原意，选定后转为结构化行；确认前值不可编辑（design §10.2）。
 			 */
 			const providerDefault = () => (catalog?.providers ?? [])[0]?.id ?? "";
 			/**
-			 * 作用范围列内的供应商控件：与匹配范围下拉共用同一列名，aria-labelledby 指向它（design §10.2）。
 			 * @param {object} row - 行状态。
 			 * @param {number} index - 行号。
-			 * @param {string} labelId - 作用范围列名元素 id。
 			 * @returns {object} 元素。
 			 */
-			const providerCell = (row, index, labelId) => {
+			const providerCell = (row, index) => {
 				if (row.providerCustom === true || catalog === null) {
 					const manualInput = jsxRuntime.jsx("input", {
 						className: "dsafm_input dsafm_map_provider",
@@ -8367,7 +8267,7 @@ window.__ModuleLoader__.load({
 						title: typeof row.provider === "string" ? row.provider : "",
 						placeholder: t("card.map.placeholder.provider"),
 						disabled: !writable,
-						...tableAriaFor(labelId, t("card.map.col.scope"), index, displayTable.length),
+						...tableAriaFor(null, t("card.map.placeholder.provider"), index, displayTable.length),
 						onChange: (event) => patchRow(index, { provider: event.target.value }),
 						ref: catalog !== null && row.providerCustom === true ? focusCustomInput(providerEnterRef, index) : undefined,
 					});
@@ -8384,6 +8284,7 @@ window.__ModuleLoader__.load({
 									providerBackRef.current = index;
 									patchRow(index, { providerCustom: false });
 								},
+								...backName(t("card.map.placeholder.provider"), index, displayTable.length),
 								children: t("card.map.backToList"),
 							}),
 						],
@@ -8396,7 +8297,7 @@ window.__ModuleLoader__.load({
 					value: current === "" || ids.includes(current) ? current : "__keep__",
 					title: current,
 					disabled: !writable,
-					...tableAriaFor(labelId, t("card.map.col.scope"), index, displayTable.length),
+					...tableAriaFor(null, t("card.map.placeholder.provider"), index, displayTable.length),
 					ref: focusBackSelect(providerBackRef, index),
 					onChange: (event) => {
 						const next = event.target.value;
@@ -8405,7 +8306,7 @@ window.__ModuleLoader__.load({
 							patchRow(index, { providerCustom: true });
 							return;
 						}
-						patchRow(index, { provider: next });
+						if (next !== "__keep__") patchRow(index, { provider: next });
 					},
 					children: [
 						jsxRuntime.jsx("option", { value: "", children: t("card.map.placeholder.provider") }, ""),
@@ -8419,51 +8320,13 @@ window.__ModuleLoader__.load({
 			};
 			/**
 			 * 作用范围单元格：列名「作用范围」之下是匹配范围下拉，指定供应商时再堆叠供应商控件，
-			 * 两者共用同一列名（design §10.2）。待确认含斜杠旧键行的确认下拉名称同为列名，原意说明
-			 * 经 aria-describedby 关联到同一单元格内的说明文字。
+			 * 供应商控件单独使用“供应商 ID”作为名称。
 			 * @param {object} row - 行状态。
 			 * @param {number} index - 行号。
 			 * @returns {object} 元素。
 			 */
 			const scopeCell = (row, index) => {
 				const labelId = mapLabelId(index, "scope");
-				if (row.kind === "pending") {
-					const at = row.key.indexOf("/");
-					const titleId = `${NS}-map-${index}-pending`;
-					return cellOf(
-						labelId,
-						t("card.map.col.scope"),
-						jsxRuntime.jsxs("div", {
-							className: "dsafm_map_scope",
-							children: [
-								jsxRuntime.jsx("span", { id: titleId, className: "dsafm_map_pending_title", children: t("card.map.legacy.title") }),
-								jsxRuntime.jsxs("select", {
-									className: "dsafm_input dsafm_map_confirm",
-									value: "",
-									...tableAriaFor(labelId, t("card.map.col.scope"), index, displayTable.length),
-									"aria-describedby": titleId,
-									disabled: !writable,
-									onChange: (event) => {
-										if (event.target.value === "any" || event.target.value === "named") confirmPending(index, event.target.value);
-									},
-									children: [
-										jsxRuntime.jsx("option", { value: "", children: t("card.map.legacy.title") }, ""),
-										jsxRuntime.jsx("option", { value: "any", children: fillLiteral(t("option.legacy.any"), "{id}", row.key) }, "any"),
-										jsxRuntime.jsx(
-											"option",
-											{
-												value: "named",
-												children: fillLiteral(fillLiteral(t("option.legacy.named"), "{provider}", row.key.slice(0, at)), "{id}", row.key.slice(at + 1)),
-											},
-											"named",
-										),
-									],
-								}),
-								jsxRuntime.jsx("span", { className: "dsafm_map_pending", children: t("card.map.legacy.pending") }),
-							],
-						}),
-					);
-				}
 				const named = row.provider !== null;
 				return cellOf(
 					labelId,
@@ -8485,7 +8348,7 @@ window.__ModuleLoader__.load({
 									jsxRuntime.jsx("option", { value: "named", children: t("option.scope.named") }, "named"),
 								],
 							}),
-							named ? providerCell(row, index, labelId) : null,
+							named ? providerCell(row, index) : null,
 						],
 					}),
 				);
@@ -8496,25 +8359,9 @@ window.__ModuleLoader__.load({
 			 * 选择经目录键查回纯 id，不对选择文本做斜杠切分；任意 provider 时按完整纯 id 去重并附 provider
 			 * 信息。目录不可读保留原值，「自定义…」与目录缺项值走手输（完整纯 id 原样入行，不切不剥）；
 			 * 手输形态带「返回列表选择」按钮双向切换，进入聚焦文本框、返回聚焦下拉（design §10.2）。
-			 * 单元格列名「执行助手模型」供列内输入／下拉 aria-labelledby 引用；「返回列表选择」按钮以自身文字为名。
 			 */
 			const agentModelCell = (row, index) => {
 				const labelId = mapLabelId(index, "parent");
-				if (row.kind === "pending") {
-					return cellOf(
-						labelId,
-						t("card.map.col.parent"),
-						jsxRuntime.jsx("input", {
-							className: "dsafm_input dsafm_map_parent",
-							type: "text",
-							value: row.key,
-							title: t("card.map.legacy.title"),
-							disabled: true,
-							readOnly: true,
-							...tableAriaFor(labelId, t("card.map.col.parent"), index, displayTable.length),
-						}),
-					);
-				}
 				if (row.modelCustom === true) {
 					return cellOf(
 						labelId,
@@ -8541,6 +8388,7 @@ window.__ModuleLoader__.load({
 										parentBackRef.current = index;
 										patchRow(index, { modelCustom: false });
 									},
+									...backName(t("card.map.col.parent"), index, displayTable.length),
 									children: t("card.map.backToList"),
 								}),
 							],
@@ -8618,7 +8466,7 @@ window.__ModuleLoader__.load({
 			 * 映射行：作用范围 → 执行助手模型 → 审查模型 → 推理强度 → 删除，五列布局由
 			 * `.dsafm_map_row` 的 grid 定义；前四列各是一个 `.dsafm_cell` 单元格（列名＋控件，design §10.2），
 			 * 删除按钮自带文字为名、不加列名。行级重复错误与 rule 作用域醒目提示挂在行网格下方
-			 * （design §10.2）。待确认行的审查模型与推理强度在确认前只读。
+			 * （design §10.2）。
 			 */
 			// 资料用途的重复问号入口（design §10.2 INV-10）：默认审查模型与每条规则行旁提供同一份说明，
 			// 不让选模前的用户找不到隐私组；展开状态与组详情共用 openGroupHelp 映射，纯展示、不保存。
@@ -8660,7 +8508,6 @@ window.__ModuleLoader__.load({
 				return [button, region, fallback];
 			};
 			const mapRows = displayTable.map((row, index) => {
-				const locked = row.kind === "pending";
 				const [rowDatauseButton, rowDatauseRegion, rowDatauseFallback] = datauseEntryOf(`rule-${index}`);
 				const reviewerLabelId = mapLabelId(index, "reviewer");
 				const effortLabelId = mapLabelId(index, "effort");
@@ -8677,12 +8524,12 @@ window.__ModuleLoader__.load({
 									cellOf(
 										reviewerLabelId,
 										t("card.map.col.reviewer"),
-										modelSelect(row.ref, (ref) => chooseRowModel(index, ref), undefined, undefined, locked, tableAriaFor(reviewerLabelId, t("card.map.col.reviewer"), index, displayTable.length)),
+										modelSelect(row.ref, (ref) => chooseRowModel(index, ref), undefined, undefined, tableAriaFor(reviewerLabelId, t("card.map.col.reviewer"), index, displayTable.length)),
 									),
 									cellOf(
 										effortLabelId,
 										t("card.map.col.effort"),
-										effortSelect(row.ref, row.effort, (effort) => patchRow(index, { effort }), locked, undefined, tableAriaFor(effortLabelId, t("card.map.col.effort"), index, displayTable.length)),
+										effortSelect(row.ref, row.effort, (effort) => patchRow(index, { effort }), undefined, tableAriaFor(effortLabelId, t("card.map.col.effort"), index, displayTable.length)),
 									),
 									jsxRuntime.jsx("button", {
 										type: "button",
@@ -8698,15 +8545,15 @@ window.__ModuleLoader__.load({
 								className: "dsafm_datause_entry",
 								children: [rowDatauseButton, rowDatauseFallback, rowDatauseRegion],
 							}),
+							missingProvider(row) ? jsxRuntime.jsx("div", { className: "dsafm_map_dup", role: "alert", children: t("card.cmap.badRoute") }) : null,
 							duplicateRow(row)
 								? jsxRuntime.jsx("div", { className: "dsafm_map_dup", children: t("card.map.duplicate") })
 								: null,
 								// 空条件行或审查模型引用不完整的行在保存计划里丢弃（persistableOf，设计内行为）——
 								// 把「保存禁用/不落库」的原因亮在行上，与重复错误同位置渲染、非错误色。
-								row.kind === "rule" && (typeof row.model !== "string" || row.model.trim().length === 0)
+								(typeof row.model !== "string" || row.model.trim().length === 0)
 								? jsxRuntime.jsx("div", { className: "dsafm_map_note", children: t("card.map.incomplete") })
 								: null,
-								row.kind === "rule" &&
 								typeof row.model === "string" &&
 								row.model.trim().length > 0 &&
 								ruleTargetOf(row.ref) === null
@@ -8756,7 +8603,7 @@ window.__ModuleLoader__.load({
 							}),
 							jsxRuntime.jsx("div", {
 								className: "dsafm_ctl",
-								children: effortSelect(displayChoice.model, displayChoice.effort, chooseDefaultEffort, undefined, effortDescribedby),
+								children: effortSelect(displayChoice.model, displayChoice.effort, chooseDefaultEffort, effortDescribedby),
 							}),
 							jsxRuntime.jsx("p", { id: effortHintId, className: "dsafm_f_hint", children: t("hint.effort") }),
 							modelDatauseFallback,
@@ -8798,7 +8645,7 @@ window.__ModuleLoader__.load({
 									type: "button",
 									className: "dsafm_button dsafm_map_add",
 									disabled: !writable,
-									onClick: () => updateRows([...displayTable, { kind: "rule", provider: null, model: "", ref: "", effort: "" }]),
+									onClick: () => updateRows([...displayTable, { provider: null, model: "", ref: "", effort: "" }]),
 									children: t("card.map.add"),
 								}),
 							],
@@ -8850,6 +8697,7 @@ window.__ModuleLoader__.load({
 										concBackRef.current = index;
 										patchConcRow(index, { modelCustom: false });
 									},
+									...backName(t("card.map.col.reviewer"), index, concDisplayRows.length),
 									children: t("card.map.backToList"),
 								}),
 							],
@@ -9147,6 +8995,7 @@ window.__ModuleLoader__.load({
 				}
 			}
 			displayTable.forEach((row, index) => {
+				if (missingProvider(row)) errorNotices.push({ severity: "error", fieldId: MAP_KEY, node: rowTag(t("card.cmap.badRoute"), index) });
 				if (duplicateRow(row)) {
 					errorNotices.push({ severity: "error", fieldId: RULES_PATH.join("."), node: rowTag(t("card.map.duplicate"), index) });
 				}

@@ -1960,13 +1960,13 @@ test('默认审查模型行：模型与推理强度两个下拉，换模型只�
   assert.deepEqual(written[written.length - 1], { model: 'zai/glm-4.6', effort: '' }, '保存应一次写入模型选择');
 });
 
-test('映射表（design §7.2）：旧字典纯 id 键呈现为「任意 provider」行，回显纯 id；增删行只暂存', async () => {
+test('映射表：任意供应商行回显纯 id；增删行只暂存', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({
     snapshot: {
       status: 'ready',
-      value: { reviewer: { byParentModel: { 'deepseek-chat': { model: 'zai/glm-5.3', effort: 'low' } } } },
+      value: { reviewer: { parentModelRules: [{ match: { provider: null, model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: 'low' }] } },
       base: {},
       user: {},
       revision: 1,
@@ -1998,9 +1998,8 @@ test('映射表（design §7.2）：旧字典纯 id 键呈现为「任意 provid
     '五列表头（design §7.2）',
   );
   const mapRow = findAllByClass(tree, 'dsafm_map_row')[0];
-  // 旧字典纯 id 键＝「任意 provider＋该 id」的规则行：作用范围回显纯 id，不猜目录首 provider（design §10.2）。
   const scopeSelect = findByClass(mapRow, 'dsafm_map_scope_mode');
-  assert.equal(scopeSelect.props.value, 'any', '纯 id 旧键的作用范围应是任意 provider');
+  assert.equal(scopeSelect.props.value, 'any');
   assert.equal(findByClass(mapRow, 'dsafm_map_parent').props.value, 'deepseek-chat', '任意 provider 行的回显应是纯模型 id');
   assert.equal(findByClass(mapRow, 'dsafm_map_parent').props.title, 'deepseek-chat', '执行助手模型下拉的 title 应当是纯 id');
   assert.equal(findByClass(mapRow, 'dsafm_model').props.title, 'zai/glm-5.3', '审查模型下拉的 title 应当是当前值');
@@ -2044,7 +2043,6 @@ test('映射表（design §7.2）：旧字典纯 id 键呈现为「任意 provid
   // 添加又删除＝回到与快照同值：保存计划应跳过同值条目，保存仍置灰。
   assert.equal(findByClass(removed, 'dsafm_save').props.disabled, true, '回到原值后应视为无改动');
 
-  // 删掉现存行再保存：旧字典只减不增（design §7.2）——写入空字典；规则清单与种子同值不写该路径。
   findAllByClass(removed, 'dsafm_map_del')[0].props.onClick();
   hookIndex = 0;
   const emptied = render(card.component, props);
@@ -2052,10 +2050,7 @@ test('映射表（design §7.2）：旧字典纯 id 键呈现为「任意 provid
   assert.equal(save.props.disabled, false, '删掉现存行是有效改动');
   save.props.onClick();
   await tick();
-  const mapped = env.writes.filter((op) => op.path.join('.') === 'reviewer.byParentModel');
-  assert.ok(mapped.length >= 1, '未写入旧字典路径');
-  assert.deepEqual(mapped[mapped.length - 1].value, {}, '删除全部行应写入空字典');
-  assert.equal(env.writes.some((op) => op.path.join('.') === 'reviewer.parentModelRules'), false, '规则清单与种子同值（[]）不应写入');
+  assert.deepEqual(env.writes.map((op) => [op.path.join('.'), op.value]), [['reviewer.parentModelRules', []]]);
 });
 
 test('已退役的工具名单与文本拒绝规则：设置页不再渲染两控件，旧表单文案键一并移除', async () => {
@@ -4328,7 +4323,7 @@ test('清空已有映射行的审查模型：保存按不保留该行处理，�
   assert.deepEqual(validateEffectiveConfig(saved), [], '写出空清单仍通过服务端 schema 与生效校验');
 });
 
-test('映射行重复条件：行级错误并阻止保存，含旧字典行同条件（design §7.2）', async () => {
+test('映射行重复条件：仅比较现行规则，行级错误阻止保存', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({
@@ -4337,6 +4332,7 @@ test('映射行重复条件：行级错误并阻止保存，含旧字典行同�
       value: {
         fallback: 'ask',
         reviewer: {
+          parentModelRules: [{ match: { provider: null, model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: 'low' }, { match: { provider: null, model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: 'low' }],
           byParentModel: {
             'deepseek-chat': { model: 'zai/glm-5.3', effort: 'low' },
             'deepseek/deepseek-chat': { model: 'zai/glm-5.3', effort: '' },
@@ -4360,9 +4356,8 @@ test('映射行重复条件：行级错误并阻止保存，含旧字典行同�
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
   const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
   const tree = await expandCard(card.component, props);
-  // 纯 id 旧键行与待确认含斜杠旧键行按兼容读取条件同条件（任意＋去首斜杠 id）→ 两行都报重复。
   const wraps = findAllByClass(tree, 'dsafm_map_rowwrap');
-  assert.equal(wraps.length, 2, '两行（legacy＋pending）');
+  assert.equal(wraps.length, 2);
   assert.equal(findAllByClass(tree, 'dsafm_map_dup').length, 2, '两行都应有行级重复错误');
   // 快照自带重复：即便只改其他字段，保存也应被阻止（错误在场却可保存会自相矛盾）。
   const fallbackSelect = findAllByClass(tree, 'dsafm_input').find((node) => node.type === 'select' && node.props.value === 'ask');
@@ -4391,7 +4386,7 @@ test('映射行重复条件：行级错误并阻止保存，含旧字典行同�
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
-  assert.equal(findAllByClass(current, 'dsafm_map_dup').length, 3, '手输同 id 的行与两行旧键都报重复');
+  assert.equal(findAllByClass(current, 'dsafm_map_dup').length, 3);
   assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '重复条件应阻止保存');
   const rows3 = findAllByClass(current, 'dsafm_map_row');
   const typed = findAllByClass(rows3[2], 'dsafm_input').find((node) => node.type === 'input');
@@ -4490,168 +4485,54 @@ test('映射行重复条件 provider 侧空白：快照两行「foo」与「 foo
   assert.equal(findByClass(tree, 'dsafm_save').props.disabled, true, '重复条件应阻止保存');
 });
 
-test('待确认含斜杠旧键：确认「指定 provider」转为命名规则，旧键从字典移除（design §7.2）', async () => {
-  resetHooks();
-  const client = loadClient();
-  const env = makeCtx({
-    snapshot: {
-      status: 'ready',
-      value: { reviewer: { byParentModel: { 'deepseek/deepseek-chat': { model: 'zai/glm-5.3', effort: 'low' } } } },
-      base: {},
-      user: {},
-      revision: 1,
-      writable: true,
-    },
-    call: async (endpoint) => {
-      if (endpoint === 'approveForMe/modelCatalog') {
-        return { ok: true, value: { providers: [{ id: 'deepseek', models: [{ id: 'deepseek-chat' }] }, { id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
+test('退役字典不产生规则、确认或重复提示，改其他字段、删除规则及恢复默认都不写旧键', async () => {
+  for (const action of ['fallback', 'delete', 'reset', 'model', 'provider']) {
+    resetHooks();
+    const old = { 'deepseek-chat': 'old/model', 'deepseek/deepseek-chat': 'old/model', other: 42 };
+    const reviewer = { byParentModel: old, model: 'zai/glm-5.3', parentModelRules: [{ match: { provider: null, model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: 'low' }] };
+    const env = makeCtx({ call: async (endpoint) => ({ ok: true, value: endpoint.endsWith('/modelCatalog') ? { providers: [{ id: 'specific', models: [] }] } : {} }),
+      snapshot: { status: 'ready', writable: true, revision: 1,
+      value: { reviewer, fallback: 'ask' }, user: { reviewer }, base: { reviewer: { model: 'base/m', byParentModel: old } } } });
+    loadClient().apply(env.ctx);
+    const { component } = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
+    const tree = await expandCard(component, props);
+    const draw = () => render(component, props);
+    assert.equal(findAllByClass(tree, 'dsafm_map_row').length, 1);
+    assert.equal(findAllByClass(tree, 'dsafm_map_confirm').length, 0);
+    assert.equal(findAllByClass(tree, 'dsafm_map_dup').length, 0);
+    const change = (control, value) => control.props.onChange({ target: { value } });
+    if (action === 'fallback') change(findAllByClass(tree, 'dsafm_input').find((node) => node.props.value === 'ask'), 'reject');
+    if (action === 'delete') findByClass(tree, 'dsafm_map_del').props.onClick();
+    if (action === 'reset') {
+      const field = findAllByClass(tree, 'dsafm_field').find((entry) => JSON.stringify(entry).includes('card.field.parentModelRules'));
+      findByClass(field, 'dsafm_reset').props.onClick();
+      assert.equal(findAllByClass(draw(), 'dsafm_map_row').length, 0);
+    }
+    if (action === 'model') change(findAllByClass(tree, 'dsafm_model').find((node) => node.props.id === 'approve-for-me-ctl-reviewer-model'), '');
+    if (action === 'provider') {
+      change(findByClass(tree, 'dsafm_map_scope_mode'), 'named');
+      for (const blank of ['', '   ']) {
+        change(findByClass(draw(), 'dsafm_map_provider'), blank);
+        const invalid = draw();
+        assert.equal(findByClass(invalid, 'dsafm_save').props.disabled, true);
+        assert.match(flatText(invalid), /card.cmap.badRoute/);
+        assert.equal(findByClass(invalid, 'dsafm_map_scope_mode').props.value, 'named');
       }
-      if (endpoint === 'approveForMe/modelEfforts') return { ok: true, value: { efforts: [{ id: 'low' }], defaultEffort: 'low' } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const dicts = env.dictionaries[0].dicts;
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, rpcCall: env.rpcCall };
-  const tree = await expandCard(card.component, props);
-  const row = findAllByClass(tree, 'dsafm_map_row')[0];
-  // 待确认行的形态：确认下拉＋只读的键回显＋不可编辑的审查模型与档位＋保留说明。
-  const confirm = findByClass(row, 'dsafm_map_confirm');
-  assert.ok(confirm, '待确认行应有确认下拉');
-  assert.deepEqual(
-    confirm.props.children.map((option) => option.props.value),
-    ['', 'any', 'named'],
-  );
-  assert.match(String(confirm.props.children[1].props.children), /任意供应商，模型 ID 为 deepseek\/deepseek-chat/, '「任意」选项应展示整键为 id');
-  assert.match(String(confirm.props.children[2].props.children), /指定供应商 deepseek，模型 ID 为 deepseek-chat/, '「指定」选项应展示 provider 与 id');
-  const keyEcho = findAllByClass(row, 'dsafm_input').find((node) => node.type === 'input');
-  assert.equal(keyEcho.props.value, 'deepseek/deepseek-chat', '确认前原值保留展示');
-  assert.equal(keyEcho.props.disabled, true, '确认前键不可编辑');
-  assert.equal(findByClass(row, 'dsafm_model').props.disabled, true, '确认前审查模型不可编辑');
-  assert.equal(findByClass(row, 'dsafm_effort').props.disabled, true, '确认前档位不可编辑');
-  assert.ok(findAllByClass(tree, 'dsafm_map_pending').length >= 1, '应有确认前按兼容规则读取的说明');
-
-  // 确认为「指定 provider」：转为命名规则行；保存写规则清单、旧字典同步清键。
-  confirm.props.onChange({ target: { value: 'named' } });
-  await tick();
-  hookIndex = 0;
-  const confirmed = render(card.component, props);
-  const confirmedRow = findAllByClass(confirmed, 'dsafm_map_row')[0];
-  assert.equal(findByClass(confirmedRow, 'dsafm_map_scope_mode').props.value, 'named', '确认后是命名规则行');
-  assert.equal(findByClass(confirmedRow, 'dsafm_map_parent').props.value, 'deepseek/deepseek-chat', '确认后回显拼接值');
-  assert.equal(findByClass(confirmedRow, 'dsafm_model').props.disabled, false, '确认后审查模型恢复可编辑');
-  const save = findByClass(confirmed, 'dsafm_save');
-  assert.equal(save.props.disabled, false, '确认即是有效改动');
-  save.props.onClick();
-  await tick();
-  const rulesOps = env.writes.filter((op) => op.path.join('.') === 'reviewer.parentModelRules');
-  assert.deepEqual(
-    rulesOps[rulesOps.length - 1].value,
-    [{ match: { provider: 'deepseek', model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: 'low' }],
-    '确认「指定 provider」应写入命名规则',
-  );
-  const legacyOps = env.writes.filter((op) => op.path.join('.') === 'reviewer.byParentModel');
-  assert.deepEqual(legacyOps[legacyOps.length - 1].value, {}, '旧键确认后应从字典移除（只减不增）');
-});
-
-test('待确认含斜杠旧键：确认「任意 provider」按整键为完整纯 id 入规则（design §7.2）', async () => {
-  resetHooks();
-  const client = loadClient();
-  const env = makeCtx({
-    snapshot: {
-      status: 'ready',
-      value: { reviewer: { byParentModel: { 'deepseek/deepseek-chat': { model: 'zai/glm-5.3', effort: '' } } } },
-      base: {},
-      user: {},
-      revision: 1,
-      writable: true,
-    },
-    call: async (endpoint) => {
-      if (endpoint === 'approveForMe/modelCatalog') {
-        return { ok: true, value: { providers: [{ id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
-      }
-      if (endpoint === 'approveForMe/modelEfforts') return { ok: true, value: { efforts: [{ id: 'low' }], defaultEffort: 'low' } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
-  const tree = await expandCard(card.component, props);
-  findByClass(findAllByClass(tree, 'dsafm_map_row')[0], 'dsafm_map_confirm').props.onChange({ target: { value: 'any' } });
-  await tick();
-  hookIndex = 0;
-  const confirmed = render(card.component, props);
-  const confirmedRow = findAllByClass(confirmed, 'dsafm_map_row')[0];
-  assert.equal(findByClass(confirmedRow, 'dsafm_map_scope_mode').props.value, 'any', '确认「任意」后是通用规则行');
-  // 整键就是完整纯模型 id：目录没有该 id，走保留选项回显，原样不变形。
-  assert.equal(findByClass(confirmedRow, 'dsafm_map_parent').props.value, 'deepseek/deepseek-chat', '整键作为纯 id 原样回显');
-  const save = findByClass(confirmed, 'dsafm_save');
-  save.props.onClick();
-  await tick();
-  const rulesOps = env.writes.filter((op) => op.path.join('.') === 'reviewer.parentModelRules');
-  assert.deepEqual(
-    rulesOps[rulesOps.length - 1].value,
-    [{ match: { provider: null, model: 'deepseek/deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }],
-    '确认「任意 provider」应按整键写通用规则',
-  );
-});
-
-test('编辑旧字典纯 id 行＝转为结构化行：保存写规则并从字典移除原键（design §7.2）', async () => {
-  resetHooks();
-  const client = loadClient();
-  const env = makeCtx({
-    snapshot: {
-      status: 'ready',
-      value: { reviewer: { model: 'zai/glm-5.3', byParentModel: { 'deepseek-chat': { model: 'zai/glm-5.3', effort: 'low' } } } },
-      base: {},
-      user: {},
-      revision: 1,
-      writable: true,
-    },
-    call: async (endpoint) => {
-      if (endpoint === 'approveForMe/modelCatalog') {
-        return { ok: true, value: { providers: [{ id: 'deepseek', models: [{ id: 'deepseek-chat' }] }, { id: 'zai', models: [{ id: 'glm-5.3' }, { id: 'glm-5.3-air' }] }] } };
-      }
-      if (endpoint === 'approveForMe/modelEfforts') return { ok: true, value: { efforts: [{ id: 'low' }], defaultEffort: 'low' } };
-      return { ok: true, value: {} };
-    },
-  });
-  client.apply(env.ctx);
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
-  const tree = await expandCard(card.component, props);
-  // 只改审查模型：旧键行的匹配条件保持，保存把被编辑的旧键迁成新结构（规则行＝原条件写入、旧键出字典）。
-  findByClass(findAllByClass(tree, 'dsafm_map_row')[0], 'dsafm_model').props.onChange({ target: { value: 'zai/glm-5.3-air' } });
-  await tick();
-  hookIndex = 0;
-  const edited = render(card.component, props);
-  const save = findByClass(edited, 'dsafm_save');
-  assert.equal(save.props.disabled, false, '编辑旧键行是有效改动');
-  save.props.onClick();
-  await tick();
-  const rulesOps = env.writes.filter((op) => op.path.join('.') === 'reviewer.parentModelRules');
-  assert.deepEqual(
-    rulesOps[rulesOps.length - 1].value,
-    [{ match: { provider: null, model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3-air' }, effort: 'low' }],
-    '编辑后的旧键行按原条件（任意＋纯 id）写入规则清单',
-  );
-  const legacyOps = env.writes.filter((op) => op.path.join('.') === 'reviewer.byParentModel');
-  assert.deepEqual(legacyOps[legacyOps.length - 1].value, {}, '被编辑的旧键应从字典移除');
-  // 改其他字段（默认审查模型）不触碰映射两路路径。
-  hookIndex = 0;
-  const after = render(card.component, props);
-  const modelSelect = findAllByClass(after, 'dsafm_model').find((node) => node.props.id === 'approve-for-me-ctl-reviewer-model');
-  modelSelect.props.onChange({ target: { value: 'zai/glm-5.3-air' } });
-  await tick();
-  hookIndex = 0;
-  const staged = render(card.component, props);
-  const countBefore = env.writes.length;
-  findByClass(staged, 'dsafm_save').props.onClick();
-  await tick();
-  const mapWrites = env.writes.slice(countBefore).filter((op) => op.path[0] === 'reviewer' && (op.path[1] === 'parentModelRules' || op.path[1] === 'byParentModel'));
-  assert.equal(mapWrites.length, 0, '映射表无改动时不应写映射路径');
+      change(findByClass(draw(), 'dsafm_map_provider'), 'specific');
+    }
+    await tick();
+    const save = findByClass(draw(), 'dsafm_save');
+    assert.equal(save.props.disabled, false, action);
+    save.props.onClick();
+    await tick();
+    assert.equal(env.writes.length, 1, action);
+    const [op] = env.writes;
+    assert.equal(op.path.join('.'), action === 'fallback' ? 'fallback' : action === 'model' ? 'reviewer.model' : 'reviewer.parentModelRules');
+    assert.equal(op.op, action === 'reset' ? 'unset' : 'set');
+    if (action === 'model') assert.equal(op.value, '');
+    if (action === 'provider') assert.equal(op.value[0].match.provider, 'specific');
+  }
 });
 
 test('映射表保存失败保留草稿；目录不可读时行值保留、provider 走手输（design §7.2）', async () => {
@@ -4660,7 +4541,7 @@ test('映射表保存失败保留草稿；目录不可读时行值保留、provi
   const env = makeCtx({
     snapshot: {
       status: 'ready',
-      value: { reviewer: { byParentModel: { 'deepseek-chat': { model: 'zai/glm-5.3', effort: '' } } } },
+      value: { reviewer: { parentModelRules: [{ match: { provider: null, model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }] } },
       base: {},
       user: {},
       revision: 1,
@@ -4985,7 +4866,7 @@ test('目录不可读时的双向切换（design §7.2）：provider 恒手输�
   const env = makeCtx({
     snapshot: {
       status: 'ready',
-      value: { reviewer: { byParentModel: { 'deepseek-chat': { model: 'zai/glm-5.3', effort: '' } } } },
+      value: { reviewer: { parentModelRules: [{ match: { provider: null, model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: '' }] } },
       base: {},
       user: {},
       revision: 1,
@@ -5255,7 +5136,7 @@ test('接管预设：多选下拉的选项来自宿主目录，勾选暂存、�
   assert.equal(written[0].op, 'set');
 });
 
-test('接管预设：目录不可用时提示改用 settings.yaml，并把未知 id 列出来', async () => {
+test('接管预设：说明目录不可用并列出未知 id，不附旧版配置指引', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({
@@ -5280,8 +5161,7 @@ test('接管预设：目录不可用时提示改用 settings.yaml，并把未知
   assert.match(text, /card\.presets\.unavailable/);
   assert.match(text, /card\.presets\.missing/);
   assert.match(text, /ghost/);
-  // 缺失态附补救指引（requirements §6.1／design §9.2）——missing 行与指引行成对出现，指引不出现即红。
-  assert.match(text, /card\.presets\.missing\.remedy/, '缺失态必须渲染补救指引行');
+  assert.doesNotMatch(text, /card\.presets\.missing\.remedy/);
 });
 
 test('设置项文案：每个 select/bool 字段的选项都有中文标签键（requirements §6.1）', async () => {
@@ -11338,10 +11218,8 @@ test('当前关键正向事实：逐项在真实关系前插不/not必须由live
 
 test('复合行为事实：独立动作、主体与对象也各自有真实相反值', (t) => {
   const cases = [
-    ['help.fallback', 'zh', '未允许一律拒绝', '未允许一律放行'],
-    ['help.fallback', 'en', 'always means rejected', 'always means approved'],
-    ['card.presets.missing.remedy', 'zh', '不改写用户 YAML', '改写用户 YAML'],
-    ['card.presets.missing.remedy', 'en', 'or rewrites', 'but rewrites'],
+    ['help.human.timeoutMs', 'zh', '立即拒绝', '立即放行'],
+    ['help.human.timeoutMs', 'en', 'denied immediately', 'approved immediately'],
   ];
   resetHooks();
   const original = makeCtx();
@@ -11372,43 +11250,13 @@ test('复合行为事实：独立动作、主体与对象也各自有真实相�
   assert.deepEqual(errors, [], errors.join('\n'));
 });
 
-test('三项可能性事实：不可能与必然类别反转不同于可能不，双语真实字典逐项检出', (t) => {
-  resetHooks();
-  const original = makeCtx();
-  loadClient().apply(original.ctx);
-  const dicts = original.dictionaries[0].dicts;
-  const cases = [];
-  // requirements §6.4.1 定稿后 maxTokens 的旧可能性事实登记已删除，只在仍登记该事实的
-  // card.presets.missing.remedy 上验证「可能」与不可能／必然的类别差异。
-  for (const to of ['不会恢复', '不能恢复', '不可能恢复', '不恢复', '必然恢复']) cases.push(['card.presets.missing.remedy', 'zh', '重新启用或重启可能恢复', '可能恢复', to]);
-  for (const to of ['cannot restore', "can't restore", 'does not restore', "doesn't restore", 'never restore', 'always restore', 'must restore']) cases.push(['card.presets.missing.remedy', 'en', '重新启用或重启可能恢复', 'may restore', to]);
-  const errors = [];
-  let executed = 0;
-  let skippedAnchors = 0;
-  const skipGuarded = 12; // 记录表化保护的措辞锚用例数（本块全部为 B 类；maxTokens 旧锚已随 §6.4.1 删除）
-  for (const [key, lang, id, from, to] of cases) {
-    const current = dicts[lang][key].replace(/\u2060/gu, '');
-    if (!current.includes(from)) { skipMissingAnchor(t, `可能性事实/${lang}/${key}`, from); skippedAnchors++; continue; }
-    executed++;
-    const mutated = current.replace(from, to);
-    let count = 0;
-    const source = SOURCE.replace(/("[\w.]+":\s*)"((?:[^"\\]|\\.)*)"/gu, (whole, prefix, body) => {
-      if (!prefix.includes(`"${key}"`) || /[\u3400-\u9fff]/u.test(body) !== (lang === 'zh')) return whole;
-      count++;
-      return prefix + JSON.stringify(mutated);
-    });
-    assert.equal(count, 1);
-    resetHooks();
-    const env = makeCtx();
-    loadClient(source).apply(env.ctx);
-    const actual = env.dictionaries[0].dicts[lang][key];
-    assert.equal(actual, mutated);
-    if (!copyFactFailures(key, lang, actual).includes(id)) errors.push(`${key}/${lang}/${id}:${to}`);
-    assert.deepEqual(copyFactFailures(key, lang, dicts[lang][key]), [], '当前可能性说明须保持通过');
-  }
-  assert.equal(cases.length, 12);
-  assert.ok(executed >= Math.ceil(skipGuarded * 0.8), `可能性事实变异执行不足：executed=${executed}/skipGuarded=${skipGuarded}，跳过 ${skippedAnchors} 条（记录表 diagnostic 可见）`);
-  assert.deepEqual(errors, [], errors.join('\n'));
+test('只读提示按定稿提供本机入口，预设缺失不附旧版配置说明', () => {
+  const env = makeCtx();
+  loadClient().apply(env.ctx);
+  const { zh, en } = env.dictionaries[0].dicts;
+  assert.equal(zh['card.readonly'], '此页面只读。请在运行 DSH 的设备上打开插件设置。');
+  assert.equal(en['card.readonly'], 'This page is read-only. Open plugin settings on the device running DSH.');
+  assert.ok(!SOURCE.includes('card.presets.missing.remedy'));
 });
 
 test('人工时限定稿：零值不显示抢答卡片、转交人工立即拒绝，不再声称只用于 fallback=ask', () => {
@@ -11553,8 +11401,6 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ["card.map.col.effort", "推理强度", "Reasoning effort"],
     ["card.map.placeholder.parent", "执行助手模型 ID", "Assistant model ID"],
     ["card.map.placeholder.provider", "供应商 ID", "Provider ID"],
-    ["option.legacy.any", "任意供应商，模型 ID 为 {id}", "Any provider, model ID {id}"],
-    ["option.legacy.named", "指定供应商 {provider}，模型 ID 为 {id}", "Provider {provider}, model ID {id}"],
     ["card.map.backToList", "返回列表选择", "Choose from list"],
     ["option.scope.any", "任意供应商", "Any provider"],
     ["option.scope.named", "指定供应商", "Specific provider"],
@@ -15911,15 +15757,13 @@ test('模型并发表列名与上限输入无障碍名按 requirements §6.4.2 �
   }
 });
 
-/** 两种表都用到的一组行：指定供应商的结构化规则行、待确认含斜杠旧键行、并发映射种子行。 */
 function narrowRowsEnv() {
   return makeCtx({
     snapshot: {
       status: 'ready',
       value: {
         reviewer: {
-          parentModelRules: [{ match: { provider: 'deepseek', model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: 'low' }],
-          byParentModel: { 'deepseek/deepseek-chat': { model: 'zai/glm-5.3', effort: '' } },
+          parentModelRules: [{ match: { provider: 'deepseek', model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: 'low' }, { match: { provider: null, model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: 'low' }],
         },
         concurrency: { models: [{ provider: 'zai', model: 'glm-5.3', max: 3 }] },
       },
@@ -15954,7 +15798,7 @@ test('规则表每行四个单元格各带列名，两语逐字等于 requiremen
     assert.ok(head, `${lang} 宽容器下表头仍在场`);
     assert.deepEqual(head.props.children.map((cell) => cell.props.children), [...expected, dicts[lang]['card.map.col.action']], `${lang} 表头五列顺序不变`);
     const rows = findAllByClass(tree, 'dsafm_map_row');
-    assert.equal(rows.length, 2, `${lang} 结构化行＋待确认含斜杠行共两行`);
+    assert.equal(rows.length, 2);
     for (const row of rows) {
       const cells = findAllByClass(row, 'dsafm_cell');
       assert.equal(cells.length, 4, `${lang} 每行四个单元格`);
@@ -16045,24 +15889,15 @@ test('规则表与并发行的行控件可访问名称按多行模板带行号�
     const ruleRows = findAllByClass(tree, 'dsafm_map_row');
     const rowNumberOf = (row) => ruleRows.indexOf(row) + 1;
     const namedRow = ruleRows.find((row) => findByClass(row, 'dsafm_map_provider'));
-    const pendingRow = ruleRows.find((row) => findByClass(row, 'dsafm_map_confirm'));
-    assert.ok(namedRow && pendingRow, `${lang} 应同时有指定供应商行与待确认行`);
+    assert.ok(namedRow);
     assert.ok(ruleRows.length > 1, `${lang} 规则表为多行`);
     const namedNo = rowNumberOf(namedRow);
     // 此前没有可访问名称的四个下拉：作用范围、供应商、执行助手模型、审查模型；推理强度改为与列名同源。
     assertNamedByOwnCell(tree, namedRow, findByClass(namedRow, 'dsafm_map_scope_mode'), rowField(namedNo, names.scope));
-    assertNamedByOwnCell(tree, namedRow, findByClass(namedRow, 'dsafm_map_provider'), rowField(namedNo, names.scope));
+    assertNamedByOwnCell(tree, namedRow, findByClass(namedRow, 'dsafm_map_provider'), rowField(namedNo, dicts[lang]['card.map.placeholder.provider']));
     assertNamedByOwnCell(tree, namedRow, findByClass(namedRow, 'dsafm_map_parent'), rowField(namedNo, names.parent));
     assertNamedByOwnCell(tree, namedRow, findByClass(namedRow, 'dsafm_model'), rowField(namedNo, names.reviewer));
     assertNamedByOwnCell(tree, namedRow, findByClass(namedRow, 'dsafm_effort'), rowField(namedNo, names.effort));
-    // 待确认行：确认下拉的名称是列名，原意说明经 aria-describedby 关联到同一单元格的说明文字；只读输入同样以列名为名。
-    const pendingNo = rowNumberOf(pendingRow);
-    const confirm = findByClass(pendingRow, 'dsafm_map_confirm');
-    assertNamedByOwnCell(tree, pendingRow, confirm, rowField(pendingNo, names.scope));
-    assert.equal(flatText(findAllNodes(tree, (node) => node.props?.id === confirm.props['aria-describedby'])[0]), dicts[lang]['card.map.legacy.title'], `${lang} 待确认说明仍作为描述关联`);
-    assertNamedByOwnCell(tree, pendingRow, findByClass(pendingRow, 'dsafm_map_parent'), rowField(pendingNo, names.parent));
-    assertNamedByOwnCell(tree, pendingRow, findByClass(pendingRow, 'dsafm_model'), rowField(pendingNo, names.reviewer));
-    assertNamedByOwnCell(tree, pendingRow, findByClass(pendingRow, 'dsafm_effort'), rowField(pendingNo, names.effort));
     for (const row of ruleRows) {
       const remove = findByClass(row, 'dsafm_map_del');
       assert.equal(remove.props['aria-labelledby'], undefined, `${lang} 删除按钮不被列名覆盖`);
@@ -16073,7 +15908,6 @@ test('规则表与并发行的行控件可访问名称按多行模板带行号�
     const cmapRow = findAllByClass(tree, 'dsafm_cmap_row')[0];
     assertNamedByOwnCell(tree, cmapRow, cellControl(cmapRow.props.children[0]), names.model);
     assertNamedByOwnCell(tree, cmapRow, cellControl(cmapRow.props.children[1]), names.max);
-    // 切到自定义形态：文本框仍以列名为名；「返回列表选择」按钮以自身文字为名。
     findByClass(namedRow, 'dsafm_map_parent').props.onChange({ target: { value: '__custom__' } });
     await tick();
     hookIndex = 0;
@@ -16083,7 +15917,7 @@ test('规则表与并发行的行控件可访问名称按多行模板带行号�
     assertNamedByOwnCell(tree, customRow, findAllByClass(findByClass(customRow, 'dsafm_map_custom'), 'dsafm_map_parent').find((node) => node.type === 'input'), rowField(customNo, names.parent));
     const back = findByClass(customRow, 'dsafm_map_back');
     assert.equal(back.props['aria-labelledby'], undefined, `${lang} 返回按钮不被列名覆盖`);
-    assert.equal(accessibleName(tree, back), names.back);
+    assert.equal(accessibleName(tree, back), rowField(customNo, names.parent + ' ' + names.back));
     cellControl(findAllByClass(tree, 'dsafm_cmap_row')[0].props.children[0]).props.onChange({ target: { value: '__custom__' } });
     await tick();
     hookIndex = 0;
