@@ -512,17 +512,19 @@ test('审计轮转持续失败：已达上限的文件不再增长，普通与�
     apply(blocked.ctx, { reviewer: { timeoutMs: -1 } }, { host: { ok: true }, home });
     const state = getStateResultSchema.parse(await coreOf(blocked.ctx).service.getState('s1'));
     const failures = state.delivery.failures;
-    // 残留审计：保留事件编号与出口 audit，轮转未完成即本队重试用尽，登记表直接标 failed、不重新派发同一行（design §8.5）。
+    // 残留审计：保留事件编号与出口 audit，轮转未完成即停止、未调用确认追加，attempts 如实为 0，
+    // 登记表按 stopped 直接标 failed、不重新派发同一行（design §8.5）。
     const residual = failures.filter((item) => item.outlet === 'audit');
     assert.equal(residual.length, 1, JSON.stringify(failures));
     assert.ok(residual[0].eventId && residual[0].residualId);
     assert.equal(residual[0].state, 'failed');
-    assert.equal(residual[0].attempts, 3);
+    assert.equal(residual[0].attempts, 0);
     assert.match(residual[0].lastError, /audit append stopped: rotation not completed/);
     // 普通审计：轮转失败与停止追加分别按 rotate/append 进入摘要，没有 eventId/residualId（design §8.2）。
     const fileFailures = failures.filter((item) => item.outlet === 'audit-file');
     assert.deepEqual(fileFailures.map((item) => [item.operation, item.state, item.eventId, item.residualId]), [['rotate', 'failed', '', ''], ['append', 'failed', '', '']]);
     assert.equal(fileFailures[0].path, auditPath);
+    assert.equal(fileFailures[1].attempts, 0, '停止的普通行没有调用追加，不把未执行尝试写成已发生');
     assert.match(fileFailures[1].lastError, /audit append stopped: rotation not completed/);
     assert.equal(readFileSync(auditPath, 'utf8').includes('action=stream-exit-unconfirmed'), false, '被停止的残留审计行没有写进文件');
     assert.equal(mirrored.filter((line) => line.includes('action=stream-exit-unconfirmed')).length, 1, 'stderr 镜像不受影响');
@@ -546,6 +548,8 @@ test('审计轮转持续失败：已达上限的文件不再增长，普通与�
       '恢复后只撤销 rotate 失败；残留审计失败与普通追加失败保留');
     await env.dispose();
     assert.equal(core.stopReport.auditFile.ok, false);
+    assert.ok(env.audits.some((line) => /停用：.*审计文件未正常落盘/u.test(line)),
+      '普通审计停止且队列已排空时，停用摘要仍由 auditFile.ok=false 触发告警');
     assert.deepEqual(core.stopReport.deliveryFailures, after.delivery.failures, '停用报告列出同一份失败摘要');
   } finally {
     if (coreOf(env.ctx)?.state !== 'stopped') await env.dispose();

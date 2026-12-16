@@ -9,7 +9,7 @@ import { createLifecycle } from '../lib/core/lifecycle.js';
 import { createFsTools } from '../lib/core/fs-tools.js';
 import { createPathBoundary } from '../lib/core/path-boundary.js';
 import { investigationEntryOf } from '../lib/core/reviewer.js';
-import { RECORD_BUFFER_LIMITS, clipText, createTraceStore, fileWritersSnapshot, resetRecordBuffer, reviewIdOf, runWithFileWriteQueue } from '../lib/runtime/trace-store.js';
+import { RECORD_BIG_ROW_WAIT_MS, RECORD_BUFFER_LIMITS, RECORD_RETRY_DELAY_MS, clipText, createTraceStore, fileWritersSnapshot, resetRecordBuffer, reviewIdOf, runWithFileWriteQueue } from '../lib/runtime/trace-store.js';
 import { RATIONALE_MAX_CHARS } from '../lib/core/output-contract.js';
 import { createRuntime, argsSummaryOf } from '../lib/runtime/runtime.js';
 import { fakeClock, harness } from './helpers/runtime-harness.mjs';
@@ -2607,6 +2607,122 @@ test('§8.5 健康大行完整写出：超过一段的 full 行按段追加、�
   const state = store.bufferState();
   assert.equal(state.rows - store.bufferState().rows, 0);
   assert.equal(state.dropped.detail, 0);
+});
+
+test('§8.5 大行名额满：有界等待超时后按有限退避自动重试，第三会话无需后续写入也落盘且无重复', async (t) => {
+  resetRecordBuffer();
+  const clock = fakeClock();
+  const fs = memStoreFs(clock.now);
+  const dir = 'mem-bigwait';
+  const gates = new Map([
+    [`${dir}/s1.jsonl`, Promise.withResolvers()],
+    [`${dir}/s2.jsonl`, Promise.withResolvers()],
+  ]);
+  const entered = new Map();
+  const enteredReady = Promise.all([...gates.keys()].map((name) => {
+    const ready = Promise.withResolvers();
+    entered.set(name, ready);
+    return ready.promise;
+  }));
+  const released = new Set();
+  const rawAppend = fs.appendFile.bind(fs);
+  fs.appendFile = async (path, data, options) => {
+    const gate = gates.get(path);
+    if (gate !== undefined && !released.has(path)) {
+      released.add(path);
+      entered.get(path).resolve();
+      await gate.promise;
+    }
+    return rawAppend(path, data, options);
+  };
+  const store = createTraceStore({
+    dir, fs, capture: 'full', now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+  });
+  t.after(() => {
+    for (const gate of gates.values()) gate.resolve();
+  });
+  const big = 'x'.repeat(RECORD_BUFFER_LIMITS.bigRowSegmentBytes * 3);
+  const first = store.record(entry({ sessionId: 's1', approvalId: 'big1', callId: 'big1', prompt: big }));
+  const second = store.record(entry({ sessionId: 's2', approvalId: 'big2', callId: 'big2', prompt: big }));
+  await enteredReady;
+  assert.equal(store.bufferState().pendingWriters, 2, '前两个大行写者占满名额');
+  const third = store.record(entry({ sessionId: 's3', approvalId: 'big3', callId: 'big3', prompt: big }));
+  await ticks();
+  assert.equal(store.bufferState().rows, 3, '第三会话大行在等待名额期间已暂存');
+  assert.equal(fs.files.has(`${dir}/s3.jsonl`), false, '未取得名额前不追加');
+  clock.advance(RECORD_BIG_ROW_WAIT_MS);
+  assert.equal(await third, false, '有界等待超时按未持久化返回');
+  await clock.tick();
+  await ticks();
+  const busyState = store.bufferState();
+  assert.equal(busyState.pendingWriters, 2, '等待超时不占用大行写者名额');
+  assert.equal(store.hasUnpersisted('s3'), true);
+  const busyDetail = await store.detail('s3', 'big3');
+  assert.equal(busyDetail.record.persisted, false);
+  assert.equal(fs.files.has(`${dir}/s3.jsonl`), false);
+  assert.equal(clock.pending(), 1, '等待不到后安排一次有限退避重试唤醒');
+  // 只释放一个名额；第三会话没有后续写入，靠退避唤醒自动取得名额并落盘。
+  gates.get(`${dir}/s1.jsonl`).resolve();
+  assert.equal(await first, true);
+  await clock.tick();
+  assert.equal(store.bufferState().pendingWriters, 1);
+  clock.advance(RECORD_RETRY_DELAY_MS.base);
+  await until(() => store.hasUnpersisted('s3') === false && store.bufferState().rows === 1, '第三会话大行退避后自动落盘');
+  await ticks();
+  assert.equal(fs.files.has(`${dir}/s3.jsonl`), true);
+  store.stopSweeping();
+  assert.equal(clock.pending(), 0, '自动落盘后不留下重试计时器');
+  // 释放另一个名额并核对所有大行各写一行、无重复，容量与暂存归零。
+  gates.get(`${dir}/s2.jsonl`).resolve();
+  assert.equal(await second, true);
+  await until(() => store.bufferState().rows === 0 && store.bufferState().bytes === 0 && store.bufferState().pendingWriters === 0, '释放后容量与暂存归零');
+  assert.equal(store.bufferState().rows, 0);
+  assert.equal(store.bufferState().bytes, 0);
+  assert.equal(store.bufferState().pendingWriters, 0);
+  assert.equal(store.bufferState().uncertain, 0);
+  for (const [sessionId, approvalId] of [['s1', 'big1'], ['s2', 'big2'], ['s3', 'big3']]) {
+    const lines = fs.files.get(`${dir}/${sessionId}.jsonl`).content.trim().split('\n');
+    assert.equal(lines.length, 1, `${sessionId} 大行只落盘一行，不重复`);
+    const row = JSON.parse(lines[0]);
+    assert.equal(row.approvalId, approvalId);
+    assert.equal(row.prompt, big, `${sessionId} 大行正文完整`);
+    assert.equal(row.persisted, true);
+  }
+  assert.equal(store.stats().written, 3, '三个大行写者各成功写出一行');
+});
+
+test('§8.5 已确认未追加自动退避重试：间隔翻倍，故障解除后无后续写入也按原序落盘且无重复', async () => {
+  resetRecordBuffer();
+  const clock = fakeClock();
+  const fs = memStoreFs(clock.now);
+  const rawAppend = fs.appendFile.bind(fs);
+  let deny = true;
+  fs.appendFile = async (path, data, options) => {
+    if (deny) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    return rawAppend(path, data, options);
+  };
+  const store = createTraceStore({ dir: 'mem-auto-retry', fs, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+  assert.equal(await store.record(entry({ sessionId: 's1', approvalId: 'r1', callId: 'r1' })), false);
+  assert.equal(store.hasUnpersisted('s1'), true);
+  assert.equal(clock.pending(), 1);
+  // 第一次退避到点仍失败：下一次间隔翻倍（base → 2*base），未到点不重试。
+  clock.advance(RECORD_RETRY_DELAY_MS.base);
+  await clock.tick();
+  await ticks();
+  assert.equal(store.hasUnpersisted('s1'), true, '仍失败时保留暂存并继续退避');
+  assert.equal(clock.pending(), 1);
+  clock.advance(RECORD_RETRY_DELAY_MS.base);
+  await clock.tick();
+  await ticks();
+  assert.equal(store.hasUnpersisted('s1'), true, '间隔翻倍后尚未到点，不提前重试');
+  deny = false;
+  clock.advance(RECORD_RETRY_DELAY_MS.base);
+  await until(() => store.hasUnpersisted('s1') === false && store.bufferState().rows === 0, '退避重试自动落盘');
+  const lines = fs.files.get('mem-auto-retry/s1.jsonl').content.trim().split('\n');
+  assert.equal(lines.length, 1, '自动重试只写一条，不重复');
+  assert.equal(JSON.parse(lines[0]).approvalId, 'r1');
+  store.stopSweeping();
+  assert.equal(clock.pending(), 0);
 });
 
 test('§8.5 结果不确定不重试：ENOSPC 等写入报错保留可读副本、计入不确定数，后续写入不再补写同一行', async () => {

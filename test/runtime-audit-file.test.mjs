@@ -165,8 +165,8 @@ for (const mode of ['success', 'current', 'history', 'rollback']) {
         assert.deepEqual(results, [{ delivered: true }, { delivered: true }]);
         assert.deepEqual(rowsOf(file), ['first', 'second']);
       } else {
-        // 轮转未完成：残留行不追加到已达上限的文件，按行返回确认未写且本队重试已用尽（design §8.2、§8.5）。
-        assert.ok(results.every((result) => result.delivered === false && result.state === 'failed' && result.attempts === 3), JSON.stringify(results));
+        // 轮转未完成：残留行不追加到已达上限的文件；确认追加 0 次，attempts 如实为 0，stopped 标出停止原因（design §8.2、§8.5）。
+        assert.ok(results.every((result) => result.delivered === false && result.state === 'failed' && result.attempts === 0 && result.stopped === true), JSON.stringify(results));
         assert.match(results[0].error, /rotation not completed/);
         assert.match(results[1].error, mode === 'rollback' ? /unfinished rotation kept for manual check/ : /rotation not completed/,
           mode === 'rollback' ? '当前文件缺失而暂存名仍在：新实例同样识别为状态不清，不新建当前文件' : '第二次追加仍因轮转未完成而停止');
@@ -284,6 +284,8 @@ test('轮转持续失败时用量有界：轮转未完成就停止向已达上�
     assert.deepEqual(snapshot.failures.map((entry) => [entry.eventId, entry.residualId, entry.outlet]), [['', '', 'audit-file'], ['', '', 'audit-file']],
       '普通审计失败没有 eventId/residualId，outlet 记 audit-file');
     assert.equal(snapshot.failures[0].attempts, 5);
+    assert.equal(snapshot.failures[1].attempts, 0, '停止的普通行没有调用追加：attempts 只记真实尝试，不写成重试耗尽');
+    assert.equal(snapshot.failures[1].state, 'failed');
     assert.equal(snapshot.failures[0].lastError, `EPERM: operation not permitted, rename '${file}' -> '${file}.rotating'`);
     assert.equal(snapshot.failures[0].path, file);
     assert.equal(snapshot.failures[1].lastError, `audit append stopped: rotation not completed (${snapshot.failures[0].lastError})`);
@@ -298,6 +300,65 @@ test('轮转持续失败时用量有界：轮转未完成就停止向已达上�
     assert.deepEqual(rowsOf(join(dir, 'audit.log.1')), [lines[0]], '轮转成功：此前的行完整进入 .1');
     assert.deepEqual(rowsOf(file), ['[approve-for-me] line=10']);
     assert.deepEqual(sink.deliverySnapshot().failures.map((entry) => entry.operation), ['append'], '操作成功后撤销 rotate 失败，append 失败保留');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('轮转停止时残留与普通审计的 attempts 只记真实尝试：停止原因可区分，恢复后可写入新行', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'afm-audit-file-'));
+  try {
+    const file = join(dir, 'audit.log');
+    writeFileSync(file, 'current'.padEnd(40, ' ') + '\n');
+    let renameWorks = false;
+    let renameCalls = 0;
+    const flakyFs = {
+      ...fsp,
+      rename: async (from, to) => {
+        renameCalls += 1;
+        if (!renameWorks) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+        return fsp.rename(from, to);
+      },
+    };
+    const sink = createAuditFile({ file, maxBytes: 40, keep: 1, fs: flakyFs, rotateMaxAttempts: 3, rotateRetryLines: 1 });
+    for (const line of ['a', 'b', 'c']) sink.write(line);
+    assert.deepEqual(await sink.flush(), { ok: false, queued: 0, writing: 0 });
+    assert.equal(renameCalls, 3);
+    const stoppedOrdinary = sink.deliverySnapshot().failures.find((entry) => entry.operation === 'append');
+    assert.equal(stoppedOrdinary.state, 'failed');
+    assert.equal(stoppedOrdinary.attempts, 0, '停止的普通行未调用追加，attempts 记 0');
+    assert.match(stoppedOrdinary.lastError, /audit append stopped: rotation not completed/);
+
+    let appendCalls = 0;
+    const confirmedAppend = async () => {
+      appendCalls += 1;
+      await fsp.appendFile(file, 'late\n');
+      return { delivered: true };
+    };
+    const beforeRename = renameCalls;
+    const stoppedResidual = await sink.writeResidual('residual-stopped', confirmedAppend);
+    assert.equal(appendCalls, 0, '轮转退避期间没有调用确认追加');
+    assert.equal(renameCalls, beforeRename, '退避期间没有再尝试轮转');
+    assert.equal(stoppedResidual.delivered, false);
+    assert.equal(stoppedResidual.state, 'failed');
+    assert.equal(stoppedResidual.attempts, 0, '残留停止结果不把未执行的追加写成重试耗尽');
+    assert.equal(stoppedResidual.stopped, true, 'stopped 与可重新派发的失败区分');
+    assert.match(stoppedResidual.error, /audit append stopped: rotation not completed, backing off/);
+    assert.equal(existsSync(file), true);
+    assert.equal(rowsOf(file)[0].trim(), 'current', '轮转未完成不向已达上限的文件追加');
+
+    renameWorks = true;
+    let afterCalls = 0;
+    const after = await sink.writeResidual('after-recovery', async () => {
+      afterCalls += 1;
+      await fsp.appendFile(file, 'after-recovery\n');
+      return { delivered: true };
+    });
+    assert.equal(afterCalls, 1);
+    assert.deepEqual(after, { delivered: true });
+    assert.deepEqual(rowsOf(file), ['after-recovery']);
+    assert.equal(rowsOf(`${file}.1`)[0].trim(), 'current');
+    assert.equal(sink.stats().rotated, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
