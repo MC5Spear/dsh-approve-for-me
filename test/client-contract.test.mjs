@@ -181,13 +181,16 @@ test('设置页读取的 getState 字段存在于 typert schema：接管状态�
     assert.ok(CLIENT.includes(read), `设置页必须消费 getState 字段：${read}`);
   }
   // 生效层名单形状：list/readable/catalog；目录行带 isAuto/sandbox/approval（design §10.2“名单中的官方 auto”）。
-  const triggerPresets = getStateSchema.shape.triggerPresets.unwrap();
+  // schema 为 `.nullable().optional()`：先剥 optional 再剥 nullable（旧服务端或缺或为 null）。
+  const triggerPresets = getStateSchema.shape.triggerPresets.unwrap().unwrap();
+  assert.equal(getStateSchema.shape.triggerPresets.isOptional(), true, 'triggerPresets 对旧服务端可选');
+  assert.equal(getStateSchema.shape.triggerPresets.isNullable(), true, 'triggerPresets 对旧服务端可为 null');
   assert.deepEqual(Object.keys(triggerPresets.shape).sort(), ['catalog', 'list', 'readable'], 'triggerPresets 形状为 list/readable/catalog');
   const row = triggerPresets.shape.catalog.unwrap().shape.presets.element;
   for (const key of ['id', 'label', 'description', 'isDefault', 'isAuto']) assert.ok(key in row.shape, `目录行应声明 ${key}`);
-  assert.equal(getStateSchema.shape.triggerPresets.isOptional(), true, 'triggerPresets 对旧服务端可选');
   // 安装视图（ISS-612）：状态三态与文件服务单列，不据此把安装判为失败；对旧服务端可选。
-  const install = getStateSchema.shape.install.unwrap();
+  const installOuter = getStateSchema.shape.install;
+  const install = installOuter.isNullable() ? installOuter.unwrap().unwrap() : installOuter.unwrap();
   assert.ok('status' in install.shape && 'fileService' in install.shape, 'getState.install 带 status 与 fileService');
   assert.equal(CLIENT.includes('localFileEvidence'), false, 'getState.localFileEvidence 已退役，客户端不得读取');
   assert.equal(/\breadFailed\b/u.test(CLIENT), false, '客户端仍读取 traceRecords.readFailed');

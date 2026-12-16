@@ -10328,10 +10328,14 @@ test('审查视图：旧记录规则判断与规则原因回读、专项规则�
 
 // ── 决定归属：真实运行时的记录经 RPC 结果形状渲染成什么 ────────────────────────
 
-/** 点名核对已核实撤销时审查端口交回的撤销句（与 `lib/core/reviewer.js` 实际交回的形状同句）。 */
+/**
+ * 旧线点名核对（已退役，需求 §3.3、design §5.2）产生的旧记录：模型建议允许、核对以撤销为由不采纳，最终来源 rule、
+ * 类别 guard、规则原因单列。新运行时不再产生这类记录（模型允许不被程序改判）；需求 §6.4.5“仅回读旧记录”行
+ * 要求界面仍按“规则判断／规则原因”显示。下面的用例用它核对新线运行时不改判模型允许，以及旧记录的回读渲染。
+ */
 const REVOKED_REASON = '用户已禁止或撤销本次权限变更，不要执行这项操作。';
 
-/** 审查端口交回的 `scopeGuard`：已核实的撤销。 */
+/** 旧线审查端口交回的 `scopeGuard`：已核实的撤销（新线不再读取这个字段）。 */
 const revokedGuard = () => ({
   adopt: false,
   status: 'unverified',
@@ -10345,7 +10349,7 @@ const revokedGuard = () => ({
 });
 
 /**
- * 用真实运行时跑一次点名撤销的审批，返回界面实际收到的列表与详情（经 RPC 结果 schema 投影）及通知。
+ * 用真实运行时跑一次审批，返回界面实际收到的列表与详情（经 RPC 结果 schema 投影）及通知。
  * @param {object} t - 测试上下文。
  * @param {object} verdict - 审查端口交回的结论。
  * @returns {Promise<{outcome: string, notice: string, list: object, detail: object}>}
@@ -10369,6 +10373,23 @@ async function revokedApprovalOf(t, verdict) {
   const detail = await env.runtime.traceRecord('s1', listed.records[0].approvalId);
   const wire = (schema, value) => JSON.parse(JSON.stringify(schema.parse(value)));
   return { outcome, notice: env.sent[0].text, list: wire(traceRecordsResultSchema, listed), detail: wire(traceRecordResultSchema, detail) };
+}
+
+/** 旧线点名核对记录的 RPC 应答形状（列表行 + 详情）：按“仅回读旧记录”行的字段组合。 */
+function legacyGuardRecord({ modelOutcome, rationale, risk, authorization }) {
+  const row = {
+    approvalId: 'apLegacyGuard', sessionId: 's1', callId: 'call_legacy_guard', toolName: 'pwsh', origin: 'main', escalation: 'workspace-write',
+    startedAt: 1_700_000_000_000, endedAt: 1_700_000_000_400, queueMs: 0, assembleMs: 100, reviewMs: 300, humanWaitMs: null,
+    finalOutcome: 'rejected', decisionSource: 'rule', modelOutcome, actualModel: 'p/m', effort: 'low',
+    risk, riskSource: 'model', authorization, authorizationSource: 'model', failureCategory: null,
+    decisionRuleKind: 'guard', unpersisted: false, legacy: true,
+  };
+  const record = {
+    ...row, schemaVersion: 1, persisted: true, capture: 'summary',
+    decisionReason: REVOKED_REASON, rationale, rationaleSource: 'model', attempts: 1,
+    requestedProvider: 'p', requestedModel: 'm', actualProvider: 'p', stage: 'reviewing',
+  };
+  return { list: { status: 'ok', records: [row], hasUnpersisted: false }, detail: { status: 'ok', record } };
 }
 
 /**
@@ -10410,23 +10431,31 @@ async function mountRecords(listValue, detailValue, { lang = 'zh' } = {}) {
   return { listText: JSON.stringify(listTree), detailText: JSON.stringify(detailBlock) };
 }
 
-test('决定归属：模型建议允许、规则核对因用户撤销而否决——记录与界面如实区分模型结论、决定方式和规则原因', async (t) => {
+test('决定归属：模型建议允许——新线不再有模型允许之后的点名核对，允许照实结算、模型结论与理由不被改判', async (t) => {
+  // 旧线会按 scopeGuard.revoked 把允许改判为 rejected/source:rule；需求 §3.3 与 design §5.2 退役了这条路径，
+  // 程序不在模型作答后重新解释用户意图（design §5.2 第 760 行、§5.2 结算段第 772 行）。
   const run = await revokedApprovalOf(t, {
     kind: 'model-allow', risk: 'low', authorization: 'high', rationale: '模型给出的允许理由',
     riskSource: 'model', authorizationSource: 'model', rationaleSource: 'model', attempts: 1, provider: 'p', model: 'm',
     scopeGuard: revokedGuard(),
   });
-  assert.equal(run.outcome, 'rejected');
+  assert.equal(run.outcome, 'allowed-once', '模型允许不再被程序按核对结果改判');
   const record = run.detail.record;
-  assert.equal(record.finalOutcome, 'rejected');
-  assert.equal(record.modelOutcome, 'allow', '模型结论是模型的实际输出，不随最终结果改写');
-  assert.equal(record.decisionSource, 'rule');
-  assert.equal(record.decisionRuleKind, 'guard');
-  assert.equal(record.decisionReason, REVOKED_REASON, '规则原因单独保存');
-  assert.equal(record.rationale, '模型给出的允许理由', '模型实报理由不被规则原因替换');
+  assert.equal(record.finalOutcome, 'allowed-once');
+  assert.equal(record.modelOutcome, 'allow');
+  assert.equal(record.decisionSource, 'model', '新记录的决定来源只有 model/rule（H1—H3、升权上限、无法辨认动作）/human');
+  assert.equal(record.decisionRuleKind, null, '新记录不再有 permission-target 类别');
+  assert.equal(record.decisionReason ?? null, null, '没有程序核对结果，规则原因不带');
+  assert.equal(record.rationale, '模型给出的允许理由');
   assert.equal(record.rationaleSource, 'model');
-  assert.match(run.notice, /^\[自动审批\] 用户已禁止或撤销本次权限变更/u);
-  const { listText, detailText } = await mountRecords(run.list, run.detail);
+  assert.match(run.notice, /^\[自动审批\]/u);
+});
+
+test('决定归属：旧点名核对记录回读——模型建议允许但核对以撤销为由不采纳时，列表与详情区分模型结论、决定方式和规则原因', async () => {
+  // 需求 §6.4.5“仅回读旧记录”行、design §8.6 第 858 行与 §10.5 第 1624 行：旧记录仍显示“规则判断／规则原因”，
+  // 不把核对标成 H1—H3，不替换模型的判断理由。
+  const { list, detail } = legacyGuardRecord({ modelOutcome: 'allow', rationale: '模型给出的允许理由', risk: 'low', authorization: 'high' });
+  const { listText, detailText } = await mountRecords(list, detail);
   assert.ok(listText.includes('最终审批：已拒绝'), '列表主位是最终结果');
   assert.ok(listText.includes('模型结论：建议允许'), '模型结论与最终结果方向相反时列表并列标注');
   assert.ok(detailText.includes('最终审批结果：已拒绝'));
@@ -10442,14 +10471,16 @@ test('决定归属：模型建议允许、规则核对因用户撤销而否决�
   assert.ok(ruleAt >= 0 && rationaleAt > ruleAt, '判断理由段排在规则原因之后');
   assert.ok(sourceAt > rationaleAt && sourceAt < textAt, '理由来源紧跟判断理由标题，先交代来源再给理由原文');
   // 英文档同一位置：来源注记同样属于 Rationale 段。
-  const en = await mountRecords(run.list, run.detail, { lang: 'en' });
+  const en = await mountRecords(list, detail, { lang: 'en' });
   const enSourceAt = en.detailText.indexOf('Rationale source: Reported by the model');
   assert.ok(enSourceAt > en.detailText.indexOf('"Rationale"'), '英文档来源注记在 Rationale 段内');
   assert.ok(en.detailText.indexOf('Reason for the rule decision:') >= 0 && en.detailText.indexOf('Reason for the rule decision:') < enSourceAt, '英文档规则原因在前、理由来源在判断理由段');
 });
 
-test('决定归属：模型自己建议拒绝且规则核对确认用户已撤销——模型的拒绝结论照实保留，决定方式和规则原因归规则', async (t) => {
-  // 审查端口在模型拒绝且本地核实撤销时交回的形状（`lib/core/reviewer.js`）：类别是点名核对，模型结论仍是拒绝。
+test('决定归属：旧线核对类结论（kind: permission-target）在新线不是合法审查结论——按结论无效结算，不写成规则否决', async (t) => {
+  // 审查端口的合法结论类别里没有 permission-target：端口按“无效的结论类别”报 failure，运行时按结论无效拒绝
+  // （design §5.2 第 772 行：模型未取得有效结论时转人工或拒绝，卡片与通知用故障句）。模型实报的 deny 与等级照实
+  // 保留，决定来源是 failure 而不是 rule，没有规则原因句。
   const run = await revokedApprovalOf(t, {
     kind: 'permission-target', reason: REVOKED_REASON, risk: 'high', authorization: 'low',
     rationale: '模型自己给出的拒绝理由', riskSource: 'model', authorizationSource: 'model', rationaleSource: 'model',
@@ -10458,13 +10489,19 @@ test('决定归属：模型自己建议拒绝且规则核对确认用户已撤�
   assert.equal(run.outcome, 'rejected');
   const record = run.detail.record;
   assert.equal(record.finalOutcome, 'rejected');
+  assert.equal(record.decisionSource, 'failure', '不是规则否决：核对类别在新线按结论无效处理');
+  assert.equal(record.failureCategory, 'invalid-verdict');
+  assert.equal(record.decisionRuleKind, null);
+  assert.equal(record.decisionReason ?? null, null, '没有规则原因句');
   assert.equal(record.modelOutcome, 'deny', '模型确实建议拒绝时不改写成允许');
-  assert.equal(record.decisionSource, 'rule');
-  assert.equal(record.decisionRuleKind, 'guard');
-  assert.equal(record.decisionReason, REVOKED_REASON);
-  assert.equal(record.rationale, '模型自己给出的拒绝理由', '模型的判断理由不被规则原因替换');
-  assert.equal(record.rationaleSource, 'model');
-  const { listText, detailText } = await mountRecords(run.list, run.detail);
+  assert.equal(record.risk, 'high');
+  assert.equal(record.riskSource, 'model');
+  assert.match(run.notice, /模型审查未能完成：结论无效/u, '通知用结论无效的故障句，不用撤销句');
+});
+
+test('决定归属：旧点名核对记录回读——模型自己建议拒绝且核对确认撤销时，模型的拒绝结论照实保留，决定方式和规则原因归规则', async () => {
+  const { list, detail } = legacyGuardRecord({ modelOutcome: 'deny', rationale: '模型自己给出的拒绝理由', risk: 'high', authorization: 'low' });
+  const { listText, detailText } = await mountRecords(list, detail);
   assert.ok(listText.includes('最终审批：已拒绝'));
   assert.ok(!listText.includes('模型结论：'), '模型结论与最终结果同向，列表不重复标注');
   assert.ok(detailText.includes('最终审批结果：已拒绝'));
