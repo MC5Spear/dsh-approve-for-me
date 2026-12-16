@@ -2588,6 +2588,8 @@ test('名单内可解析的另一预设：请求/装配/启动仍覆盖且不改
   presets.set('sub', 'workspace-write');
   await h.gate.onSessionEventForPresets(child, { type: 'permission/preset', data: { preset: 'workspace-write' } });
   assert.equal(h.gate.promptStateOf('sub')?.status, 'covered');
+  assert.equal(h.gate.promptFactsOf(child).covered, true, '名单内其他预设的说明与请求入口一致');
+  assert.equal(h.gate.guidanceItemsOf('root').find((item) => item.id === 'sub')?.covered, true);
   assert.deepEqual(h.presetWrites, [], '切到名单内其他预设不改写身份');
 
   // 冷续派与首次装配复核：覆盖仍在，不补写身份，也不把用户选择登记成插件身份。
@@ -2661,6 +2663,7 @@ test('第3步仅写 ask 且身份未登记：本进程凭据继续接管、独�
   assert.equal(await h.gate.onApprovalRequest(escalationReq(child, 'c-policy-only'), async () => 'host'), 'allowed-once');
   assert.equal(h.gate.stats.taken, 1);
   assert.equal(h.gate.promptStateOf('sub')?.status, 'covered');
+  assert.equal(h.gate.promptFactsOf(child).covered, true, '仅写 ask 凭据的说明与接管一致');
   assert.deepEqual(h.presetWrites, []);
   assert.equal(h.gate.registeredRootPreset.has('sub'), false);
 
