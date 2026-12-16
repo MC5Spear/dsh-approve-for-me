@@ -2298,3 +2298,116 @@ test('装配关系补齐：多个活跃 recovered 后代并行核实，慢读取
   assert.deepEqual(statCalls.map((call) => call.id).sort(), ['P1', 'P2']);
   assert.ok(statCalls.every((call) => call.signal.aborted === false), '总预算内完成，不误中止并行读取');
 });
+
+test('审批请求关系预算耗尽后确实交宿主：状态句与 promptState 改为 uncovered，不写身份', async () => {
+  const headers = new Map([
+    ['R', { id: 'R' }],
+    ['C', { id: 'C', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+  ]);
+  const statCalls = [];
+  let observeCalls = 0;
+  let titleCalls = 0;
+  let listCalls = 0;
+  const sessionPersistence = {
+    stat: (id, options = {}) => {
+      statCalls.push({ id, signal: options.signal });
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve({ header: headers.get(id), revision: 1 }), 800);
+        timer.unref?.();
+      });
+    },
+  };
+  const sessionQuery = {
+    observeSession: async () => { observeCalls += 1; throw new Error('must not observe'); },
+    readTitleSnapshot: async () => { titleCalls += 1; throw new Error('must not read title'); },
+    listSessions: async () => { listCalls += 1; throw new Error('must not list'); },
+  };
+  let reviewCalls = 0;
+  const h = harness({
+    headers,
+    presets: new Map([['R', 'auto-approve'], ['C', 'auto-approve']]),
+    sessions: ['R', 'C'],
+    config: Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } }),
+    services: { sessionPersistence: () => sessionPersistence, sessionQuery: () => sessionQuery },
+    review: async () => { reviewCalls += 1; return { kind: 'model-allow' }; },
+  });
+  const child = h.live.find((item) => item.id === 'C');
+  assert.equal(h.gate.coverAtAssembly(child), true);
+  assert.equal(h.gate.statusOf('C'), 'covered');
+  assert.equal(h.gate.promptStateOf('C')?.status, 'covered');
+  const writesBefore = h.presetWrites.length;
+  assert.equal(writesBefore, 1, '前置装配覆盖写入一条身份');
+  // 根退出存活表，请求只能等待其离线头；预算到点后无取消、确实交宿主。
+  h.live.splice(h.live.findIndex((item) => item.id === 'R'), 1);
+  let handoffs = 0;
+  const started = Date.now();
+  const result = await h.gate.onApprovalRequest(escalationReq(child, 'c-deadline-uncovered'), async () => {
+    handoffs += 1;
+    return 'passthrough';
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(result, 'passthrough');
+  assert.ok(elapsed >= 400 && elapsed < 750, `关系预算到点交宿主（实际 ${elapsed}ms）`);
+  assert.equal(handoffs, 1);
+  assert.match(String(h.gate.stats.lastDecision), /^passthrough:.*root-preset-unknown/u);
+  assert.equal(h.gate.stats.taken, 0, '预算耗尽后不继续接管');
+  assert.equal(reviewCalls, 0, '预算耗尽后不调用审查');
+  assert.equal(h.gate.statusOf('C'), 'uncovered', '模型可见状态句改为交宿主');
+  assert.equal(h.gate.promptStateOf('C')?.status, 'uncovered');
+  assert.equal(h.presetWrites.length, writesBefore, '预算耗尽后不再写身份');
+  assert.equal(statCalls.length, 1);
+  assert.equal(statCalls[0].id, 'R');
+  assert.equal(statCalls[0].signal.aborted, true, '总截止中止离线头读取');
+  assert.equal(observeCalls + titleCalls + listCalls, 0, '不退回标题/列表/事件观察');
+});
+
+test('已覆盖子会话在离线根等待中取消：返回 cancelled，状态句保持 covered 且不写身份', async () => {
+  const headers = new Map([
+    ['R', { id: 'R' }],
+    ['C', { id: 'C', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+  ]);
+  const statCalls = [];
+  const sessionPersistence = {
+    stat: (id, options = {}) => {
+      statCalls.push({ id, signal: options.signal });
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve({ header: headers.get(id), revision: 1 }), 300);
+        timer.unref?.();
+      });
+    },
+  };
+  const h = harness({
+    headers,
+    presets: new Map([['R', 'auto-approve'], ['C', 'auto-approve']]),
+    sessions: ['R', 'C'],
+    config: Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } }),
+    services: { sessionPersistence: () => sessionPersistence },
+  });
+  const child = h.live.find((item) => item.id === 'C');
+  assert.equal(h.gate.coverAtAssembly(child), true);
+  assert.equal(h.gate.statusOf('C'), 'covered');
+  assert.equal(h.gate.promptStateOf('C')?.status, 'covered');
+  const writesBefore = h.presetWrites.length;
+  assert.equal(writesBefore, 1);
+  h.live.splice(h.live.findIndex((item) => item.id === 'R'), 1);
+  const controller = new AbortController();
+  let handoffs = 0;
+  const started = Date.now();
+  setTimeout(() => controller.abort(), 20);
+  const result = await h.gate.onApprovalRequest(
+    escalationReq(child, 'c-cancel-covered', 'pwsh', { signal: controller.signal }),
+    async () => { handoffs += 1; return 'passthrough'; },
+  );
+  const elapsed = Date.now() - started;
+  assert.equal(result, 'cancelled');
+  assert.ok(elapsed < 140, `取消不等待离线头（实际 ${elapsed}ms）`);
+  assert.equal(handoffs, 0, '取消不交宿主');
+  assert.equal(h.gate.stats.taken, 0);
+  assert.equal(h.gate.stats.lastDecision, 'cancelled');
+  assert.equal(statCalls.length, 1);
+  assert.equal(statCalls[0].id, 'R');
+  assert.equal(statCalls[0].signal.aborted, true);
+  assert.equal(h.gate.statusOf('C'), 'covered', '取消时不改状态句');
+  assert.equal(h.gate.promptStateOf('C')?.status, 'covered');
+  assert.equal(h.presetWrites.length, writesBefore, '取消时不写身份');
+});
