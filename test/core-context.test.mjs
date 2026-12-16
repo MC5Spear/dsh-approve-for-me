@@ -1412,11 +1412,12 @@ test('ISS-633：账本与动作定位都没有上界且定位失败时，上界�
   const missing = materials.materialStatus.readFailures.find((failure) => failure.kind === 'intake-bound');
   assert.deepEqual([missing.sessionId, missing.role, missing.reason], ['s1', 'current', '当前会话接件位置无法确认']);
   const tools = createReviewTools({ reader, materials, binding, language: 'en' });
+  const beforeSearch = host.log.observe;
   const searched = await tools.execute('history_search', { query: 'LATER', scope: 'current' });
   assert.equal(searched.payload.code, 'SCOPE_UNAVAILABLE');
   assert.equal(searched.payload.reason, 'throughSeq-null');
   assert.match(searched.payload.note, /当前会话接件位置无法确认/u, '写明具体缺项');
-  assert.equal(host.log.observe, 1, '除初次定位外不再启动宿主读取');
+  assert.equal(host.log.observe, beforeSearch, '缺上界时搜索不再启动宿主读取');
 });
 
 test('接件账本：祖先链上每一级都采样自己的位置；不存活或取不到位置的上级记 throughSeq: null，不省略该级', () => {
@@ -2841,4 +2842,106 @@ test('权限续读补中间缺段，原题与结果跨批配对；超界投影�
   assert.equal(materials.userQuestions, undefined);
   assert.doesNotMatch(JSON.stringify(materials.blocks), /Yes/u);
   assert.equal(materials.blocks.filter(b => b.seq === 2).length, 1);
+});
+
+test('复用调用标识时按来源、轮次和题目区分前台、内层及晚到答复，跳过一题不丢其余决定', async () => {
+  const questions = question => [{ id: 'q', question }, { id: 'optional', question: '备注？' }];
+  const answers = text => [{ id: 'q', selected: [text] }, { id: 'optional', selected: [] }];
+  const first = questions('允许写入？'), second = questions('取消写入？');
+  const events = [askCall(0, first, 'c1'), askResult(1, 1, { answers: answers('No') }),
+    askCall(2, second, 'c1'), askResult(3, 1, { answers: answers('Yes') }),
+    ptcStart(4, 'x', 'ask_user_question', { questions: first }),
+    ptcDispatch(5, 'x', 'ask_user_question', { questions: first }, JSON.stringify({ answers: answers('No') })),
+    ptcStart(6, 'x', 'ask_user_question', { questions: second }),
+    ptcDispatch(7, 'x', 'ask_user_question', { questions: second }, JSON.stringify({ answers: answers('Yes') })),
+    reply(8, JSON.stringify({ callId: 'c1', questions: second, answers: answers('Yes') })),
+    agentMessage(9, 'relay', 'sender'), instructions(10, 'project'), summary(11, 'summary', 9, 9)];
+  events[1].sourceEventSeqs = [0];
+  events[2].data.turn = events[3].data.turn = 2;
+  events[10].data.message.source.changes = [{ action: 'replace', path: 'README', scope: 'w' }];
+  const intake = { sessionId: 's', throughSeq: 11, inheritedEventCount: 1, parentSession: 'old', positions: [{ sessionId: 's', seq: 9, order: 8 }] };
+  const reader = createSessionReader(fakeHost({ s: { header: { id: 's' }, events } }));
+  const materials = await assembleContext({ binding: bindingOf('s', { intake }), reader });
+  const history = createHistoryTools({ chain: materials.chain, reader, intake, cutSeq: 11 });
+  for (const seq of [1, 3, 5, 7, 8]) {
+    const block = materials.blocks.find(b => b.seq === seq);
+    assert.equal(block.category, 'user-authority');
+    const expected = seq === 1 || seq === 5 ? first : second;
+    assert.ok(block.text.includes(expected[0].question));
+    const event = await history.execute('history_page', { scope: 'current', eventSeq: seq });
+    assert.equal(event.questionAnswer.questions[0].question, expected[0].question);
+    assert.equal(event.questionAnswer.answers.length, 1);
+  }
+  const single = await history.execute('history_page', { scope: 'current', eventSeq: 9 });
+  const page = await history.execute('history_page', { scope: 'current', maxMessages: 50 });
+  const search = await history.execute('history_search', { scope: 'current', query: 'relay' });
+  for (const item of [single, page.events.find(e => e.seq === 9), search.hits[0], materials.blocks.find(b => b.seq === 9)]) {
+    assert.equal(item.observedOrder, 8);
+    assert.equal(item.senderSessionId, 'sender');
+    assert.equal(item.shadowed, true);
+  }
+  assert.equal(page.events.find(e => e.seq === 10).changes[0].action, 'replace');
+  reader.release();
+});
+
+test('接件前补离线前缀，stat 无计数时只借一次冷观察；后续并行申请不改变先前位置', async () => {
+  const session = { id: 'c', header: { id: 'c', parentSession: 'm', origin: 'subagent' } };
+  const header = { id: 'm', parentSession: 'r', origin: 'subagent' };
+  const root = { id: 'r', header: { id: 'r' }, seq: 10 };
+  let count = 5, observed = 0, released = 0;
+  const ledger = createIntakeLedger({ sessions: () => new Map([['r', root]]), persistence: () => ({ stat: async () => ({ header, eventCount: count }) }),
+    query: () => ({ observeSession: async (_, options) => {
+      observed++;
+      assert.equal(options.projectionMode, 'none');
+      return { header, cursor: 10, persistedEventCount: 7, [Symbol.dispose]() { released++; } };
+    } }) });
+  const first = await ledger.prepare(session);
+  assert.equal(first.rootSessionId, 'r');
+  assert.equal(observed, 0);
+  ledger.onSessionEvent(session, { type: 'approval/asked', seq: 3, data: { id: 'a', callId: 'a' } });
+  count = undefined;
+  root.seq++;
+  await ledger.prepare(session);
+  ledger.onSessionEvent(session, { type: 'approval/asked', seq: 4, data: { id: 'b', callId: 'b' } });
+  assert.deepEqual([observed, released], [1, 1]);
+  for (const [callId, cuts] of [['a', [4, 9]], ['b', [6, 10]]]) assert.deepEqual(ledger.resolve({ agent: { session }, callId }).ancestors.map(a => a.throughSeq), cuts);
+  const abort = new AbortController();
+  const stalled = createIntakeLedger({ persistence: () => ({ stat: () => new Promise(() => {}) }) });
+  const pending = stalled.prepare(session, abort.signal);
+  abort.abort();
+  assert.equal(await pending, undefined);
+});
+
+test('观察投影失败后按原始事件续读，首次搜索后仍可跨两段直达第零条', async () => {
+  const modes = [];
+  const reader = createSessionReader({ sessionQuery: { observeSession: async (id, options) => {
+    modes.push(options.projectionMode);
+    if (options.projectionMode !== 'none') throw Error('projection unavailable');
+    return { header: { id }, cursor: 200009, data: { readEvents: async (from, to) => Array.from({length: to - from}, (_, index) => {
+      const seq = from + index;
+      return seq === 0 || seq === 200009 ? userMsg(seq, 'task-' + seq) : turnStart(seq);
+    }) } };
+  } } });
+  const materials = await assembleContext({ binding: bindingOf('s', { intake: { throughSeq: 200009 } }), reader });
+  assert.ok(materials.blocks.some(block => block.text === 'task-200009'));
+  const tools = createHistoryTools({ chain: materials.chain, reader, cutSeq: materials.cutSeq });
+  assert.equal((await tools.execute('history_search', { scope: 'current', query: 'task', limit: 1 })).hits.length, 1);
+  assert.equal((await tools.execute('history_page', { scope: 'current', eventSeq: 0 })).text, 'task-0');
+  assert.deepEqual(modes, ['all', 'none']);
+  reader.release();
+});
+
+test('权限续读保留同对象的成功调用、未取得的结果及目录变化；过期运行时快照不占窗口', async () => {
+  const events = [userMsg(0, 'once'), toolCall(1, 'pwsh', { command: 'icacls D:\\work /grant Users:F' }), toolResult(2, 1, 'success'),
+    { type: 'workspace-root/change', seq: 3, data: { cwd: 'D:\\' } }, toolCall(4, 'pwsh', { command: 'Get-Acl work' })];
+  while (events.length < 165) events.push(userMsg(events.length, `${events.length} ${'x'.repeat(1300)}`, { source: { kind: 'runtime-context', form: 'snapshot' } }));
+  const binding = bindingOf('s', { callId: 'new', intake: { throughSeq: 164 }, arguments: { command: 'icacls D:\\work /grant Users:F' } });
+  const reader = createSessionReader(fakeHost({ s: { header: { id: 's' }, events } }));
+  const materials = await assembleContext({ binding, reader });
+  const previous = materials.blocks.find(block => block.type === 'prior-calls');
+  assert.match(previous.text, /icacls.*success/u);
+  assert.match(previous.text, /Get-Acl.*unknown/u);
+  assert.ok(materials.materialStatus.readFailures.some(f => f.kind === 'prior-call' && f.reason.includes('4')));
+  assert.deepEqual(materials.blocks.filter(b => b.sourceKind === 'runtime-context').map(b => b.seq), [164]);
+  reader.release();
 });
