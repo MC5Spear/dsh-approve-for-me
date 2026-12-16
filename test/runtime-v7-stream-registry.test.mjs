@@ -900,13 +900,13 @@ test('实例内占位到点登记 unavailable 后迟到确认退出：同一 res
   await waitFor(() => auditLines.some((line) => line.includes('action=stream-exited-late')), '退出审计');
   assert.equal(auditLines.filter((line) => line.includes('action=stream-exit-unconfirmed')).length, 1, '初始审计只写一次');
   assert.equal(await pending, 'rejected', '人工结果不被迟到返回改写');
-  let detail;
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    const list = await runtime.traceRecords('s1');
-    detail = list.records.length > 0 ? await runtime.traceRecord('s1', list.records[0].approvalId) : undefined;
-    if (detail?.record?.streamExit?.status === 'exited-late') break;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
+  // exited-late 更新行排在结算行与初始 unconfirmed 更新行之后，要经二十次左右串行磁盘写入才进入记录；
+  // 审计出口不等结算行落盘，所以审计已到时记录未必。按事件循环轮次计数等它，磁盘慢时会在写完前耗尽，
+  // 这里等登记表两条事件的两个出口都到终态（waitFor 以墙钟为界）再读。
+  await waitFor(() => runtime.deliveryState().events.length === 0, '残留事件两个出口都到终态');
+  assert.deepEqual(runtime.deliveryState().failures, [], '更新行按确认追加交付，没有失败或不确定');
+  const list = await runtime.traceRecords('s1');
+  const detail = list.records.length > 0 ? await runtime.traceRecord('s1', list.records[0].approvalId) : undefined;
   assert.equal(detail.record.streamExit.status, 'exited-late', JSON.stringify(detail.record.streamExit));
   assert.equal(detail.record.finalOutcome, 'rejected');
 });
