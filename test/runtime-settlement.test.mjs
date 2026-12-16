@@ -286,6 +286,29 @@ test('ISS-549：调查摘要的截断、跳过类别与范围经结算行落盘�
   assert.deepEqual(reread.record.investigation, investigation, '重启后回读的调查摘要不丢截断与范围');
 });
 
+test('直接拒绝：模型未给理由时，合并后的记录不把结论说明当成理由', async (t) => {
+  const { runtime, request, recordsDir } = setup(t, {
+    config: { fallback: 'reject' },
+    review: async () => ({
+      kind: 'model-deny', risk: 'low', rationaleSource: 'not-provided',
+      reason: reviewConclusionDetail('en', { risk_level: 'low' }),
+    }),
+  });
+  assert.equal(await request('s1', 'c-no-rationale'), 'rejected');
+  await runtime.idle();
+  const [row] = (await runtime.traceRecords('s1')).records;
+  const current = await runtime.traceRecord('s1', row.approvalId);
+  await runtime.stop();
+  const reopened = await createTraceStore({ dir: recordsDir }).detail('s1', row.approvalId);
+  for (const { record } of [current, reopened]) {
+    assert.equal(record.decisionSource, 'model');
+    assert.equal(record.modelOutcome, 'deny');
+    assert.equal(record.rationaleSource, 'not-provided');
+    assert.equal(record.rationale, undefined);
+    assert.equal(record.decisionReason, undefined);
+  }
+});
+
 test('执行授权：模型拒绝时只传达缺少执行授权的理由，转人工后仍可分别查到模型意见和人工结果', async (t) => {
   for (const [agent, reason] of [
     ['zh', '用户只允许发起申请，尚未授权执行写入。'],
@@ -325,8 +348,7 @@ test('执行授权：模型拒绝时只传达缺少执行授权的理由，转�
         assert.equal(record.modelOutcome, 'deny');
         assert.equal(record.rationaleSource, 'model');
         if (capture === 'off') assert.equal(record.rationale, undefined);
-        else if (outcome) assert.equal(record.rationale, reason);
-        else assert.ok(record.rationale.includes(reason));
+        else assert.equal(record.rationale, reason);
         assert.equal(record.decisionReason, capture === 'off' ? undefined : note);
       }
     }
