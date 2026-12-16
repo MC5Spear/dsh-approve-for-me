@@ -1,6 +1,8 @@
 // runtime-settlement.test.mjs — 运行时端到端：调度、人工抢答、唯一结算、通知与记录（design §7、§8；需求 §4）。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { reviewConclusionDetail } from '../lib/core/decision-texts.js';
 import { createReviewer, investigationEntryOf, STREAM_EXIT_WAIT_MS } from '../lib/core/reviewer.js';
 import { createReviewTools } from '../lib/core/review-tools.js';
@@ -1573,6 +1575,151 @@ test('第七版：流永不退出时残留不占执行位，同会话后续申�
   assert.equal(runtime.stats().scheduler.running, 0, '残留流不占执行位');
   assert.equal(runtime.residualStreams().length, 2, '两条残留都在案');
   await withBoundedWait(() => runtime.stop(), 5000);
+});
+
+/** 真实审查器的未确认流场景共用替身：卡住的模型流、`p/reviewer` 路由与 20ms 退出窗口。 */
+function stuckReviewer(streamOf) {
+  const calls = [];
+  const actual = createReviewer({
+    llm: {
+      listProviders: () => [{ id: 'p' }],
+      resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model, context: { contextWindow: 100000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }] } }),
+      stream: (options) => { calls.push(`${options.provider}/${options.model}`); return streamOf(options); },
+    },
+    services: { sessionQuery: { observeSession: async (id) => ({ header: { id }, events: [], cursor: -1 }) }, sessionController: { page: async () => ({ records: [], hasMore: false }) } },
+    policyStore: { load: () => ({ status: 'applied', language: 'en', text: 'POLICY', digest: 'd' }) },
+    log: { warn: () => {} },
+    streamExitWaitMs: 20,
+  });
+  return { review: actual.review, calls };
+}
+
+test('转人工等待期间仅剩模型流未确认退出：端口等过退出窗口即登记残留并归还执行位，同会话下一笔不等人工作答；更新行仍排在结算行之后（design §7.4、§8.4）', async (t) => {
+  async function* stuckStream() {
+    yield { type: 'block-start', index: 0, blockType: 'text' };
+    await new Promise(() => {});
+  }
+  const { review, calls } = stuckReviewer(() => stuckStream());
+  const { runtime, request, recordsDir } = setupReal(t, {
+    config: { reviewer: { model: 'p/reviewer', timeoutMs: 150 }, fallback: 'ask', human: { timeoutMs: 5000, timeoutFrom: 'handoff' }, concurrency: { max: 1, perSession: 1, queueTimeoutMs: 120 } },
+    review,
+  });
+  const first = request('s1', 'c-stuck-ask');
+  await waitFor(() => runtime.pendingState('s1').entries.some((entry) => entry.state === 'waiting-human'), '首笔转人工');
+  // 人工尚未作答：审查任务已返回、端口已等过退出窗口——残留此刻登记（计数加一），执行位随登记归还。
+  await waitFor(() => runtime.streamConcurrency().unconfirmedStreams === 1, '退出窗口后即登记残留，不等人工作答');
+  assert.equal(runtime.stats().scheduler.running, 0, '仅剩模型流不占执行位');
+  assert.equal(runtime.residualStreams().length, 1, '残留登记在案');
+  // 同会话第二笔：没有为一条插件已无工作可推进的流排队到超时，直接进入审查并同样转人工。
+  const second = request('s1', 'c-next-during-handoff');
+  await waitFor(() => runtime.pendingState('s1').entries.filter((entry) => entry.state === 'waiting-human').length === 2, '第二笔进入审查并转人工（没有排队超时）');
+  assert.equal(calls.length, 2, '第二笔启动了新的模型调用');
+  // 两卡作答后：唯一结算不受提前登记影响；记录顺序为审查行、结算行、带 streamExit 的结算更新行。
+  for (const entry of runtime.pendingState('s1').entries) {
+    await runtime.answerPending({ sessionId: 's1', approvalId: entry.approvalId, outcome: 'rejected' });
+  }
+  assert.equal(await first, 'rejected');
+  assert.equal(await second, 'rejected');
+  await runtime.idle();
+  assert.equal(runtime.streamConcurrency().unconfirmedStreams, 2, '两条残留都计数');
+  assert.equal(runtime.stats().scheduler.running, 0);
+  const rows = readFileSync(join(recordsDir, 's1.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const firstRows = rows.filter((row) => row.callId === 'c-stuck-ask');
+  assert.deepEqual(firstRows.map((row) => `${row.kind}${row.residualId === undefined ? '' : '(update)'}`), ['review', 'settle', 'settle(update)'], `记录顺序：${JSON.stringify(firstRows.map((row) => row.kind))}`);
+  const settleRow = firstRows[1];
+  const updateRow = firstRows[2];
+  assert.equal(settleRow.finalOutcome, 'rejected');
+  assert.equal(settleRow.decisionSource, 'human');
+  assert.equal(settleRow.streamExit ?? undefined, undefined, '结算行本身不带退出状态');
+  assert.equal(updateRow.streamExit.status, 'unconfirmed');
+  assert.equal(typeof updateRow.residualId, 'string');
+  // 更新行复制的是真实结算行（提前登记时结算行尚不存在，模板在结算行落盘后才取），不是缺字段的早期模板。
+  assert.equal(updateRow.finalOutcome, 'rejected');
+  assert.equal(updateRow.decisionSource, 'human');
+  assert.equal(updateRow.failureCategory ?? undefined, undefined);
+  const detail = await runtime.traceRecord('s1', settleRow.approvalId);
+  assert.equal(detail.record.streamExit.status, 'unconfirmed', '回读以最新更新行为准');
+  assert.equal(detail.record.finalOutcome, 'rejected');
+  assert.equal(detail.record.decisionSource, 'human');
+  assert.equal((await runtime.traceRecords('s1')).records.length, 2, '更新行不新增审批条目');
+  await withBoundedWait(() => runtime.stop(), 5000);
+});
+
+test('转人工等待期间模型流迟到确认退出：残留计数在作答前减一，exited-late 更新行仍排在结算行之后并带结算字段（design §7.4、§8.4）', async (t) => {
+  const exitState = { closed: false };
+  async function* lateExitStream() {
+    try {
+      yield { type: 'block-start', index: 0, blockType: 'text' };
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      yield { type: 'text-delta', index: 0, text: '{"outcome":"allow"}' };
+    } finally {
+      exitState.closed = true;
+    }
+  }
+  const { review } = stuckReviewer(() => lateExitStream());
+  const { runtime, request, recordsDir } = setupReal(t, {
+    config: { reviewer: { model: 'p/reviewer', timeoutMs: 150 }, fallback: 'ask', human: { timeoutMs: 5000, timeoutFrom: 'handoff' }, concurrency: { max: 1, perSession: 1, queueTimeoutMs: 120 } },
+    review,
+  });
+  const pending = request('s1', 'c-late-ask');
+  await waitFor(() => runtime.pendingState('s1').entries.some((entry) => entry.state === 'waiting-human'), '转人工');
+  await waitFor(() => runtime.streamConcurrency().unconfirmedStreams === 1, '提前登记');
+  assert.equal(runtime.stats().scheduler.running, 0);
+  // 人工仍未作答时流实际退出：观察器已挂上，迟到退出发生在结算之前。
+  await waitFor(() => exitState.closed === true, '残留流实际退出');
+  await waitFor(() => runtime.streamConcurrency().unconfirmedStreams === 0, '作答前迟到退出即减一');
+  assert.equal(runtime.pendingState('s1').entries.length, 1, '此时人工卡片仍在等待');
+  const card = runtime.pendingState('s1').entries[0];
+  await runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'rejected', note: '人工核对后拒绝' });
+  assert.equal(await pending, 'rejected');
+  await runtime.idle();
+  // 退出行在结算行之后才认领（排在 unconfirmed 更新行写完之后）：等登记表的交付到终态再读磁盘。
+  await waitFor(() => runtime.deliveryState().events.length === 0, '更新行交付到终态');
+  const rows = readFileSync(join(recordsDir, 's1.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.deepEqual(rows.map((row) => `${row.kind}${row.residualId === undefined ? '' : '(update)'}`), ['review', 'settle', 'settle(update)', 'settle(update)'], 'unconfirmed 与 exited-late 各一条更新行，都在结算行之后');
+  assert.equal(rows[2].streamExit.status, 'unconfirmed');
+  assert.equal(rows[3].streamExit.status, 'exited-late');
+  assert.equal(rows[3].finalOutcome, 'rejected');
+  assert.equal(rows[3].decisionSource, 'human');
+  assert.equal(rows[3].decisionReason, '人工核对后拒绝', '更新行复制了结算行的人工备注');
+  const detail = await runtime.traceRecord('s1', rows[1].approvalId);
+  assert.equal(detail.record.streamExit.status, 'exited-late');
+  assert.equal(detail.record.decisionReason, '人工核对后拒绝');
+  assert.equal(runtime.stats().scheduler.running, 0);
+});
+
+test('转人工等待期间模型流未确认且有调查子进程仍在运行：流残留照常提前登记，执行位保留给实际运行的调查工作到复核窗口结束（design §7.4）', async (t) => {
+  let resolveToolWait;
+  const toolWait = new Promise((resolve) => { resolveToolWait = resolve; });
+  const { runtime, request } = setup(t, {
+    clock: fakeClock(),
+    config: { fallback: 'ask', human: { timeoutMs: 60000, timeoutFrom: 'handoff' } },
+    review: async (binding, ctx) => {
+      ctx.onStage('reviewing');
+      // 残留登记对应已确认发起的模型调用（流段约定：端口经 onModelCall 上报调用键）；本用例的流未确认退出，
+      // 必须先有调用登记，提前登记才有可观察的调用键。
+      ctx.onModelCall({ callKey: 'mixed-ask:1', callSeq: 1 });
+      return {
+        kind: 'failure', reason: 'cancelled', failureCode: 'cancelled', stage: 'reviewing', provider: 'p', model: 'm',
+        streamExit: { status: 'unconfirmed', waitedMs: 20 }, streamExitWait: new Promise(() => {}),
+        localResidualWaits: [{ tool: 'process_list', reason: 'timeout', method: 'taskkill-tree', direct: 'unconfirmed', descendants: 'unconfirmed', waitedMs: 20, pids: [999999], wait: toolWait }],
+      };
+    },
+  });
+  const outcome = request('s1', 'c-mixed-ask');
+  await waitFor(() => runtime.pendingState('s1').entries.some((entry) => entry.state === 'waiting-human'), '转人工');
+  await waitFor(() => runtime.streamConcurrency().unconfirmedStreams === 1, '流残留提前登记、计数加一');
+  assert.equal(runtime.stats().scheduler.running, 1, '调查子进程仍在运行：位对应实际运行的工作，不随流残留提前归还');
+  const card = runtime.pendingState('s1').entries[0];
+  await runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'rejected' });
+  assert.equal(await outcome, 'rejected');
+  // 结算后进入调查残留的复核窗口：位继续占用，直到窗口内确认退出。
+  await waitFor(() => runtime.investigationResiduals().length === 1, '调查残留登记');
+  assert.equal(runtime.stats().scheduler.running, 1, '复核窗口内继续占位');
+  resolveToolWait({ status: 'exited-late', waitedMs: 30 });
+  await waitFor(() => runtime.investigationResiduals().length === 0, '调查残留确认退出');
+  assert.equal(runtime.stats().scheduler.running, 0, '调查工作退出后归还执行位');
+  assert.equal(runtime.streamConcurrency().unconfirmedStreams, 1, '流残留仍在案，不因调查退出而改写');
 });
 
 test('ISS-599 运行时：流在记录写定后实际退出，追加 exited-late 更新行并归还路由计数；期间同会话新请求不等待残留', async (t) => {
