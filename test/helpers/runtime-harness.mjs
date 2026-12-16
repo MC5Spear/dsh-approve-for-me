@@ -120,7 +120,7 @@ export function harness(options = {}) {
     redact: options.redact,
     recordsDir,
     ...(options.fs === undefined ? {} : { fs: options.fs }),
-    ...(options.auditPath === undefined ? {} : { auditLogPath: options.auditPath }),
+    ...(options.auditPath === undefined ? {} : { auditLogPath: options.auditPath, auditFs: options.auditFs ?? options.fs }),
     writeAudit: options.writeAudit ?? ((line) => auditLines.push(line)),
     now: clock?.now,
     monotonicNow: clock?.mono,

@@ -147,6 +147,90 @@ function requestOf(sessionId = 's1', callId = 'c1') {
   };
 }
 
+for (const mode of ['ENOSPC', 'partial', 'full']) {
+  test(`apply 残留审计：${mode} 时按实际追加结果报告，配置无效仍能读取`, async () => {
+    resetResidualRegistry();
+    const home = tempHome();
+    const env = makeCtx(home);
+    const blocked = makeCtx(home);
+    const streams = gatedStreams([]);
+    env.ctx.llm.stream = streams.stream;
+    const gate = Promise.withResolvers();
+    const mirrored = [];
+    let attempts = 0;
+    const auditFs = {
+      ...fsp,
+      async appendFile(...args) {
+        if (mode === 'full') await gate.promise;
+        return fsp.appendFile(...args);
+      },
+      async open(path, flags) {
+        if (flags !== 'a') return fsp.open(path, flags);
+        attempts += 1;
+        if (mode === 'ENOSPC') throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+        const handle = await fsp.open(path, flags);
+        if (mode === 'full') {
+          if (attempts > 1) return handle;
+          return { write: async () => ({ bytesWritten: 0 }), close: () => handle.close() };
+        }
+        return {
+          write: async (data, offset) => offset === 0 ? handle.write(data, 0, 10) : { bytesWritten: 0 },
+          close: () => handle.close(),
+        };
+      },
+    };
+    try {
+      apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer', timeoutMs: 300 }, trigger: { presets: ['auto-approve'] } }, {
+        host: { ok: true }, home, auditFs, stderrWrite: (line) => mirrored.push(line),
+      });
+      const core = coreOf(env.ctx);
+      if (mode === 'full') {
+        for (let n = 0; n < 513; n += 1) core.auditFile.write(`ordinary-${n}`);
+        assert.equal(core.auditFile.stats().dropped, 1);
+      }
+      assert.equal(await entererOf(env)('s1', `audit-${mode}`), 'rejected');
+      await waitFor(() => mirrored.some((line) => line.includes('action=stream-exit-unconfirmed')), '审查超时后登记残留', 10000);
+      apply(blocked.ctx, { reviewer: { timeoutMs: -1 } }, { host: { ok: true }, home });
+      const state = async () => getStateResultSchema.parse(await coreOf(blocked.ctx).service.getState('s1'));
+      assert.equal((await state()).concurrency.unconfirmedStreams, 1);
+      if (mode === 'full') {
+        const pending = (await state()).delivery;
+        assert.ok(pending.events.some((event) => !event.auditDone && event.writingOutlets.includes('audit')));
+        assert.ok(pending.fileWriters.some((writer) => writer.path === core.auditLogPath && writer.queued >= 1));
+        assert.equal(attempts, 0);
+        await env.dispose();
+        assert.ok(core.stopReport.residualEvents.some((event) => !event.auditDone && event.writingOutlets.includes('audit')));
+        assert.ok(core.stopReport.fileWriters.some((writer) => writer.path === core.auditLogPath));
+        gate.resolve();
+        assert.equal((await core.auditFile.flush({ waitMs: 30000 })).ok, true);
+      }
+      await waitFor(() => core.runtime.deliveryState().events.length === 0, '交付结束');
+      const delivery = (await state()).delivery;
+      assert.deepEqual(delivery.failures, (await core.service.getState('s1')).delivery.failures);
+      if (mode !== 'full') {
+        const failure = delivery.failures.find((item) => item.outlet === 'audit');
+        assert.equal(failure.state, mode === 'partial' ? 'uncertain' : 'failed');
+        assert.equal(failure.attempts, mode === 'partial' ? 1 : 3);
+        core.auditFile.write('after-failure');
+        await env.dispose();
+        assert.deepEqual(core.stopReport.deliveryFailures, delivery.failures);
+      } else assert.deepEqual(delivery.failures, []);
+      assert.equal(attempts, { ENOSPC: 3, partial: 1, full: 2 }[mode]);
+      const lines = readFileSync(core.auditLogPath, 'utf8').split('\n');
+      assert.ok(lines.includes(mode === 'full' ? 'ordinary-511' : 'after-failure'));
+      assert.equal(lines.filter((line) => line.includes('action=stream-exit-unconfirmed')).length, mode === 'full' ? 1 : 0);
+      assert.equal(mirrored.filter((line) => line.includes('action=stream-exit-unconfirmed')).length, 1);
+    } finally {
+      gate.resolve();
+      if (coreOf(env.ctx)?.state !== 'stopped') await env.dispose();
+      streams.release(0);
+      await blocked.dispose();
+      resetResidualRegistry();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+}
+
 function tempHome() {
   return mkdtempSync(join(tmpdir(), 'afm-index-'));
 }
@@ -1007,6 +1091,13 @@ test('v8 入口接线：停用报告交出登记表预留位、待决审查、�
     assert.equal(after.pendingReviews.length, 1);
     const snapshot = globalThis[Symbol.for('approve-for-me.stream-residual-registry')].snapshot();
     assert.equal(snapshot.globalReserved, 1);
+    const blocked = makeCtx(home);
+    apply(blocked.ctx, { reviewer: { timeoutMs: -1 } }, { host: { ok: true }, home });
+    const readOnly = coreOf(blocked.ctx).service;
+    const occupied = getStateResultSchema.parse(await readOnly.getState('s1'));
+    assert.equal(occupied.concurrency.globalReserved, 1);
+    assert.equal(occupied.concurrency.reservedSlots[0].count, 1);
+    assert.equal(occupied.concurrency.running, 1);
     assert.equal(snapshot.pendingReviews.length, 1);
     // 停用把在途审批按 plugin-stopped 结算为 rejected（审查任务未返回，记 review-stream-pending，三层占用由
     // 登记表保留位持有）；之后放行模型流，旧任务确认退出只释放保留位，不登记残留、不改写已结算的审批。
@@ -1014,6 +1105,8 @@ test('v8 入口接线：停用报告交出登记表预留位、待决审查、�
     streams.release(0);
     await waitFor(() => runtime.streamConcurrency().reservedSlots.length === 0, '确认退出后释放保留位');
     assert.equal(runtime.streamConcurrency().unconfirmedStreams, 0, '确认退出不产生残留');
+    assert.equal((await readOnly.getState('s1')).concurrency.globalReserved, 0);
+    await blocked.dispose();
   } finally {
     streams.release(0);
     rmSync(home, { recursive: true, force: true });
