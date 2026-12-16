@@ -257,8 +257,21 @@ for (const mode of ['uncertain', 'failed']) {
       await core.runtime.idle();
       await core.auditFile.flush();
       const rows = readFileSync(join(home, 'approve-for-me', 'reviews', 's1.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
-      assert.equal(attempts, failure.attempts);
-      assert.deepEqual(rows.filter((row) => row.streamExit).map((row) => row.streamExit.status), mode === 'uncertain' ? ['unconfirmed', 'exited-late'] : ['exited-late']);
+      const recordFailures = (await core.service.getState('s1')).delivery.failures.filter((item) => item.outlet === 'record');
+      assert.equal(recordFailures.length, 2);
+      assert.ok(recordFailures.every((item) => item.state === mode && item.attempts === (mode === 'uncertain' ? 1 : 3)));
+      assert.deepEqual(core.runtime.deliveryState().failures.filter((item) => item.outlet === 'record').map((item) => item.eventKind), ['stream-exit-unconfirmed', 'stream-slot-released']);
+      assert.equal(attempts, recordFailures.reduce((sum, item) => sum + item.attempts, 0));
+      if (mode === 'uncertain') {
+        const updates = rows.filter((row) => row.streamExit);
+        assert.deepEqual(updates.map((row) => [row.streamExit.status, row.streamExit.slotReleased, typeof row.residualId]), [
+          ['unconfirmed', false, 'string'],
+          ['unconfirmed', true, 'undefined'],
+          ['exited-late', true, 'string'],
+        ]);
+      } else {
+        assert.deepEqual(rows.filter((row) => row.streamExit).map((row) => row.streamExit.status), ['exited-late']);
+      }
       assert.equal(globalThis[Symbol.for('approve-for-me.stream-residual-registry')].fileQueues.size, 0);
     } finally { streams.release(0); await env.dispose(); resetResidualRegistry(); rmSync(home, { recursive: true, force: true }); }
   });
@@ -280,9 +293,13 @@ test('apply：模型发起后宿主立即取消且没有退出路径，结算记
     await waitFor(() => core.runtime.streamConcurrency().unconfirmedStreams === 1 && !core.runtime.deliveryState().events.length, '残留已登记且两出口交付完成');
     await core.runtime.idle();
     const rows = readFileSync(join(home, 'approve-for-me', 'reviews', 's1.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
-    assert.deepEqual(rows.map((row) => row.streamExit?.status ?? row.kind), ['review', 'settle', 'unconfirmed']);
-    assert.equal(rows[2].finalOutcome, outcome);
-    assert.equal(rows[2].streamExit.exitPath, 'unavailable');
+    assert.deepEqual(rows.map((row) => row.streamExit?.status ?? row.kind), ['review', 'settle', 'unconfirmed', 'unconfirmed']);
+    const residualRows = rows.filter((row) => row.streamExit);
+    assert.deepEqual(residualRows.map((row) => [row.streamExit.status, row.streamExit.exitPath, row.streamExit.slotReleased]), [
+      ['unconfirmed', 'unavailable', false],
+      ['unconfirmed', 'unavailable', true],
+    ]);
+    assert.ok(residualRows.every((row) => row.finalOutcome === outcome));
   } finally {
     await env.dispose();
     resetResidualRegistry();
@@ -372,8 +389,10 @@ for (const mode of ['disabled', 'record', 'ordinary']) {
         assert.deepEqual(lines, []);
         assert.equal(existsSync(core.auditLogPath), false);
       } else if (mode === 'record') {
-        assert.equal(attempts, 3);
-        assert.ok(after.delivery.failures.some((f) => f.outlet === 'record' && f.state === 'failed' && f.attempts === 3));
+        assert.equal(attempts, 6);
+        const recordFailures = after.delivery.failures.filter((f) => f.outlet === 'record');
+        assert.equal(recordFailures.length, 2);
+        assert.ok(recordFailures.every((f) => f.state === 'failed' && f.attempts === 3));
       } else {
         assert.equal(core.stopReport.auditFile.ok, false);
         assert.ok(after.delivery.failures.some((f) => f.operation === 'append' && f.state === 'uncertain'));
@@ -394,6 +413,7 @@ for (const mode of ['ENOSPC', 'partial', 'full']) {
     const home = tempHome();
     const env = makeCtx(home);
     const blocked = makeCtx(home);
+    const resumed = makeCtx(home);
     const streams = gatedStreams([]);
     env.ctx.llm.stream = streams.stream;
     const gate = Promise.withResolvers();
@@ -444,19 +464,24 @@ for (const mode of ['ENOSPC', 'partial', 'full']) {
         assert.ok(core.stopReport.fileWriters.some((writer) => writer.path === core.auditLogPath));
         gate.resolve();
         assert.equal((await core.auditFile.flush({ waitMs: 30000 })).ok, true);
+        // 放行后旧实例只完成已认领的初始审计；排在队首后的释放审计事件按停用语义留给新实例。
+        apply(resumed.ctx, { enabled: true, reviewer: { model: 'p/reviewer', timeoutMs: 300 }, trigger: { presets: ['auto-approve'] } }, {
+          host: { ok: true }, home, auditFs, stderrWrite: (line) => mirrored.push(line),
+        });
       }
       await waitFor(() => core.runtime.deliveryState().events.length === 0, '交付结束');
       const delivery = (await state()).delivery;
       assert.deepEqual(delivery.failures, (await core.service.getState('s1')).delivery.failures);
       if (mode !== 'full') {
-        const failure = delivery.failures.find((item) => item.outlet === 'audit');
-        assert.equal(failure.state, mode === 'partial' ? 'uncertain' : 'failed');
-        assert.equal(failure.attempts, mode === 'partial' ? 1 : 3);
+        const auditFailures = delivery.failures.filter((item) => item.outlet === 'audit');
+        assert.equal(auditFailures.length, 2);
+        assert.ok(auditFailures.every((item) => item.state === (mode === 'partial' ? 'uncertain' : 'failed')
+          && item.attempts === (mode === 'partial' ? 1 : 3)));
         core.auditFile.write('after-failure');
         await env.dispose();
         assert.deepEqual(core.stopReport.deliveryFailures, delivery.failures);
       } else assert.deepEqual(delivery.failures, []);
-      assert.equal(attempts, { ENOSPC: 3, partial: 1, full: 2 }[mode]);
+      assert.equal(attempts, { ENOSPC: 6, partial: 2, full: 3 }[mode]);
       const lines = readFileSync(core.auditLogPath, 'utf8').split('\n');
       assert.ok(lines.includes(mode === 'full' ? 'ordinary-511' : 'after-failure'));
       assert.equal(lines.filter((line) => line.includes('action=stream-exit-unconfirmed')).length, mode === 'full' ? 1 : 0);
@@ -466,6 +491,7 @@ for (const mode of ['ENOSPC', 'partial', 'full']) {
       if (coreOf(env.ctx)?.state !== 'stopped') await env.dispose();
       streams.release(0);
       await blocked.dispose();
+      await resumed.dispose();
       resetResidualRegistry();
       rmSync(home, { recursive: true, force: true });
     }
@@ -515,11 +541,12 @@ test('审计轮转持续失败：已达上限的文件不再增长，普通与�
     // 残留审计：保留事件编号与出口 audit，轮转未完成即停止、未调用确认追加，attempts 如实为 0，
     // 登记表按 stopped 直接标 failed、不重新派发同一行（design §8.5）。
     const residual = failures.filter((item) => item.outlet === 'audit');
-    assert.equal(residual.length, 1, JSON.stringify(failures));
-    assert.ok(residual[0].eventId && residual[0].residualId);
-    assert.equal(residual[0].state, 'failed');
-    assert.equal(residual[0].attempts, 0);
-    assert.match(residual[0].lastError, /audit append stopped: rotation not completed/);
+    assert.equal(residual.length, 2, JSON.stringify(failures));
+    assert.ok(residual.every((item) => item.eventId && item.residualId));
+    assert.ok(residual.every((item) => item.state === 'failed' && item.attempts === 0));
+    assert.ok(residual.every((item) => /audit append stopped: rotation not completed/.test(item.lastError)));
+    assert.deepEqual(core.runtime.deliveryState().failures.filter((item) => item.outlet === 'audit').map((item) => item.eventKind),
+      ['stream-exit-unconfirmed', 'stream-slot-released']);
     // 普通审计：轮转失败与停止追加分别按 rotate/append 进入摘要，没有 eventId/residualId（design §8.2）。
     const fileFailures = failures.filter((item) => item.outlet === 'audit-file');
     assert.deepEqual(fileFailures.map((item) => [item.operation, item.state, item.eventId, item.residualId]), [['rotate', 'failed', '', ''], ['append', 'failed', '', '']]);
@@ -544,8 +571,9 @@ test('审计轮转持续失败：已达上限的文件不再增长，普通与�
     assert.equal(readFileSync(auditPath, 'utf8'), `after-recovery-${recovered}\n`);
     assert.deepEqual(core.auditFile.deliverySnapshot().failures.map((item) => item.operation), ['append']);
     const after = getStateResultSchema.parse(await core.service.getState('s1'));
-    assert.deepEqual(after.delivery.failures.map((item) => [item.outlet, item.operation ?? 'audit', item.state]), [['audit', 'audit', 'failed'], ['audit-file', 'append', 'failed']],
-      '恢复后只撤销 rotate 失败；残留审计失败与普通追加失败保留');
+    assert.deepEqual(after.delivery.failures.map((item) => [item.outlet, item.operation ?? 'audit', item.state]),
+      [['audit', 'audit', 'failed'], ['audit', 'audit', 'failed'], ['audit-file', 'append', 'failed']],
+      '恢复后只撤销 rotate 失败；两条残留审计失败与普通追加失败保留');
     await env.dispose();
     assert.equal(core.stopReport.auditFile.ok, false);
     assert.ok(env.audits.some((line) => /停用：.*审计文件未正常落盘/u.test(line)),
