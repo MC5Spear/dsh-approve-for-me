@@ -18,6 +18,65 @@ async function waitFor(predicate, label, timeoutMs = 2000) {
 
 const ROUTE = { provider: 'p', model: 'm' };
 
+test('520 次退出与跨实例重复回调：只保留未确认调用和未交付事件的键', async (t) => {
+  resetResidualRegistry();
+  const long = Promise.withResolvers();
+  const paused = Promise.withResolvers();
+  const actions = [];
+  let seq = 0;
+  let firstEnd;
+  const create = () => harness({
+    sessions: ['s1'], resolveRoute: async () => ROUTE,
+    config: configOf(2, 1, [{ ...ROUTE, max: 2 }]),
+    writeAudit: async (line) => {
+      const action = /action=(stream-exit-unconfirmed|stream-exited-late|route-suspended|route-resumed) /u.exec(line)?.[1];
+      if (!action) return;
+      actions.push(action);
+      if (actions.length === 1) await paused.promise;
+    },
+    review: (_, ctx) => {
+      const n = seq++;
+      const callKey = `loop:${n}`;
+      ctx.onModelCall({ ...ROUTE, callKey, callSeq: 1 });
+      if (n === 1) firstEnd = () => ctx.onModelCallEnd({ callKey, status: 'returned' });
+      return { ...ROUTE, kind: 'failure', streamCallId: callKey, streamExit: { status: 'unconfirmed', waitedMs: 1 },
+        streamExitWait: n === 0 ? long.promise : Promise.resolve({ status: 'returned', waitedMs: 2 }) };
+    },
+  });
+  let h = create();
+  t.after(async () => { paused.resolve(); long.resolve({ status: 'returned' }); await h.runtime.stop(); h.cleanup(); resetResidualRegistry(); });
+  const registry = globalThis[Symbol.for('approve-for-me.stream-residual-registry')];
+  await h.request('s1', 'long');
+  for (let n = 1; n <= 520; n += 1) {
+    await h.request('s1', `short-${n}`);
+    await waitFor(() => registry.pending.size === 1 && registry.deliveries.length === (n === 1 ? 5 : 0), '短调用退出');
+    if (n === 1) {
+      assert.equal(registry.eventKeys.size, 5);
+      paused.resolve();
+      await waitFor(() => registry.deliveries.length === 0, '首个出口恢复');
+    }
+    if (n === 260) {
+      await h.runtime.stop();
+      h.cleanup();
+      h = create();
+    }
+    assert.equal(registry.callKeys.size, 1);
+    assert.equal(registry.eventKeys.size, 0);
+    assert.equal(h.runtime.streamConcurrency().unconfirmedStreams, 1);
+  }
+  firstEnd();
+  firstEnd();
+  assert.equal(h.runtime.streamConcurrency().unconfirmedStreams, 1);
+  long.resolve({ status: 'returned', waitedMs: 3000 });
+  await waitFor(() => registry.pending.size === 0 && registry.deliveries.length === 0, '最后一笔确认退出');
+  assert.equal(registry.callKeys.size, 0);
+  assert.equal(registry.eventKeys.size, 0);
+  assert.equal(registry.seen?.size ?? 0, 0);
+  assert.deepEqual(actions, ['stream-exit-unconfirmed', ...Array.from({ length: 520 }, () => [
+    'stream-exit-unconfirmed', 'route-suspended', 'stream-exited-late', 'route-resumed',
+  ]).flat(), 'stream-exited-late']);
+});
+
 const readSessionRows = async (h, id) => (await fs.readFile(join(h.recordsDir, `${id}.jsonl`), 'utf8')).trim().split('\n').map(JSON.parse);
 
 test('取消同步触发审查返回：结算后按顺序写出登记与迟到退出，保留取消结果', async (t) => {

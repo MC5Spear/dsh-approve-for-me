@@ -2142,13 +2142,14 @@ test('ISS-639 运行时：人工先答后结算先于审查任务返回；审批
   assert.equal(await queued, 'allowed-once');
 });
 
-test('ISS-639 运行时：人工先答后审查任务返回时模型流退出未确认——位继续保留到流实际退出，再写 exited-late', async (t) => {
+test('ISS-639 运行时：人工先答后审查任务返回时登记未确认流并归还执行位，退出后补记 exited-late', async (t) => {
   const clock = fakeClock();
   let resolveReview;
   let releaseStream;
   const streamWait = new Promise((resolve) => { releaseStream = resolve; });
   const review = (binding, ctx) => {
     ctx.onStage('reviewing');
+    ctx.onModelCall({ callKey: 'stream-pending:1', callSeq: 1 });
     return new Promise((resolve) => { resolveReview = resolve; });
   };
   const { runtime, request } = setup(t, { clock, review });
@@ -2161,7 +2162,7 @@ test('ISS-639 运行时：人工先答后审查任务返回时模型流退出未
   await waitFor(() => settled !== undefined, '人工先答立即结算');
   assert.equal(settled, 'allowed-once');
   assert.equal(runtime.stats().scheduler.running, 1, '审查任务未返回：位按 review-stream-pending 保留');
-  // 任务返回：模型流退出未确认，但带有可等待的退出路径——占位移交给模型流残留，位继续保留。
+  // 任务返回时把退出观察交给登记表，不再占位。
   resolveReview({ kind: 'failure', reason: 'aborted', streamExit: { status: 'unconfirmed', waitedMs: 10 }, streamExitWait: streamWait });
   await waitFor(() => runtime.residualStreams().some((entry) => entry.kind !== 'investigation' && entry.reason !== 'review-stream-pending'), '移交模型流残留');
   assert.equal(runtime.residualStreams().some((entry) => entry.reason === 'review-stream-pending'), false, '不再以 review-stream-pending 占位');
@@ -2185,6 +2186,7 @@ test('ISS-639 运行时：审查任务在保留上界后仍未返回——位归
   let resolveReview;
   const review = (binding, ctx) => {
     ctx.onStage('reviewing');
+    ctx.onModelCall({ callKey: 'hold-expired:1', callSeq: 1 });
     return new Promise((resolve) => { resolveReview = resolve; });
   };
   const { runtime, request } = setup(t, { clock, review });
@@ -2206,11 +2208,11 @@ test('ISS-639 运行时：审查任务在保留上界后仍未返回——位归
   assert.equal(held.slotReleased, true);
   // 迟到返回：只登记残留、不重新占位。
   resolveReview({ kind: 'failure', reason: 'aborted', streamExit: { status: 'unconfirmed', waitedMs: 5 }, streamExitWait: new Promise(() => {}) });
-  await waitFor(() => runtime.residualStreams().some((entry) => entry.reason !== 'review-stream-pending'), '迟到返回登记残留');
+  await waitFor(() => runtime.residualStreams().some((entry) => entry.waitResult === 'pending'), '迟到返回给已登记残留补挂等待对象');
   assert.equal(runtime.stats().scheduler.running, 0, '迟到返回不重新占位');
   const lateRecord = runtime.residualStreams().find((entry) => entry.reason !== 'review-stream-pending');
   assert.equal(lateRecord.status, 'unconfirmed');
-  assert.equal(lateRecord.exitPath, 'window-elapsed', 'hold=false 仍提供可等待退出路径时按 window-elapsed 计数并观察');
+  assert.equal(lateRecord.exitPath, 'unavailable', '保留上界到点先登记，迟到移交等待对象不改变登记路径');
   assert.equal(lateRecord.slotReleased, true);
   assert.equal(await first, 'rejected');
 });
