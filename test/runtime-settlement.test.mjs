@@ -113,6 +113,28 @@ test('模型允许：唯一 allowed-once，通知在结算后发送，记录含 
   assert.ok(Array.isArray(detail.record.stages) && detail.record.stages.some((entry) => entry.stage === 'queued' || entry.stage === 'assembling' || entry.stage === 'reviewing'));
 });
 
+test('自动允许通知保留模型给出的限制条件，缺少理由时只通知允许结果', async (t) => {
+  for (const [agent, prefix, limit] of [
+    ['zh', '审查模型的理由：', '仅限读取当前文件，不可修改。'],
+    ['en', 'Reviewer’s reason: ', 'Read this file only; do not modify it.'],
+  ]) {
+    for (const rationale of [limit, undefined]) {
+      const { runtime, sent, request } = setup(t, {
+        config: { language: { agent } },
+        review: async () => ({ kind: 'model-allow', rationale, reason: 'SUMMARY_ONLY' }),
+      });
+      assert.equal(await request('s1', 'c-limit'), 'allowed-once');
+      await runtime.idle();
+      assert.equal(sent.length, 1);
+      const text = sent[0].text;
+      assert.ok(text.includes(agent === 'zh' ? '本次已允许：' : 'Approved for this call:'));
+      assert.doesNotMatch(text, /SUMMARY_ONLY|模型未提供|did not report/u);
+      if (rationale) assert.ok(text.split('\n')[1].endsWith(prefix + limit), text);
+      else assert.ok(!text.includes(prefix));
+    }
+  }
+});
+
 test('记录契约：W5 的逐次尝试数组、来源、上下文、finish 与 capture=full 字段进入记录', async (t) => {
   const { runtime, request } = setup(t, {
     config: { ui: { trace: { capture: 'full' } } },

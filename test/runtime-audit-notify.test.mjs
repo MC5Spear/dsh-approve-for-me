@@ -513,7 +513,12 @@ test('模型拒绝给出范围或事实时按结构化字段选句，不套安�
     binding: BINDING,
     conclusion: { risk: 'medium', unverifiedFact: 'whether this action belongs to the task', rationale: 'cannot confirm' },
   });
-  assert.match(enFact, /Whether this action belongs to the task could not be verified\. This request was not automatically approved\./u);
+  assert.match(enFact, /Could not verify whether this action belongs to the task\. This request was not automatically approved\./u);
+  for (const language of ['zh', 'en']) {
+    const noFact = composeNotification({ kind: 'model-deny', language, binding: BINDING, conclusion: { risk: 'medium', rationale: '原始理由' } });
+    assert.match(noFact, /原始理由/u);
+    assert.doesNotMatch(noFact, /无法核实|Could not verify|could not be verified/u);
+  }
   assert.doesNotMatch(enFact, /ask the user to confirm its scope|special rule/iu);
   // 旧版字段 scope 不用于新模型拒绝的句子。
   const legacyField = composeNotification({
