@@ -526,6 +526,52 @@ test('官方 auto 先于预设名单与子代理覆盖判定（design §10.3 顺
   assert.equal((await stateOf({ sub: subHeader }, withAuto)).blockedBy, null, '链不可读且需要根才能判定时不下结论');
 });
 
+test('委派深链一致：bridge 会话控件与根模型继承在 15—18 层都走到根，环与缺父不冒充根', async () => {
+  for (const depth of [15, 16, 17, 18]) {
+    const headers = new Map([['root', { id: 'root' }]]);
+    for (let index = 1; index <= depth; index += 1) {
+      headers.set(`n${index}`, { id: `n${index}`, parentSession: index === 1 ? 'root' : `n${index - 1}`, origin: 'subagent', delegationDepth: index });
+    }
+    const current = new Map([['root', 'auto']]);
+    for (let index = 1; index <= depth; index += 1) current.set(`n${index}`, 'workspace-write');
+    const ctx = makeCtx({
+      sessions: {
+        get: (id) => (headers.has(id) ? { id, header: headers.get(id) } : undefined),
+        list: () => [...headers.values()].map((header) => ({ id: header.id, header })),
+      },
+      permissionPresets: { current: (session) => current.get(session?.id), defaultPreset: 'auto-approve', presets: {}, names: ['auto', 'auto-approve', 'workspace-write'] },
+    });
+    const sessionStore = {
+      read: (id) => (id === 'root' ? { model: 'zai/glm-5.3', effort: 'high' } : undefined),
+      corrupt: () => false,
+    };
+    const cfg = normalizeConfig(Config({ reviewer: { model: 'zai/glm-5.3' }, trigger: { presets: ['auto', 'auto-approve', 'workspace-write'], subagents: 'review' } }));
+    const service = new ApproveForMeService(ctx, { core: { state: 'accepting', runtime: null }, config: { read: () => ({ ok: true, cfg }) }, sessionStore });
+    const state = getStateResultSchema.parse(await service.getState(`n${depth}`));
+    assert.equal(state.blockedBy, 'official-auto', `深度 ${depth} 根预设官方 auto 被读到`);
+    assert.equal(state.active, false);
+    assert.equal(state.sessionModel, null);
+    assert.equal(state.rootChoiceModel, 'zai/glm-5.3', `深度 ${depth} 继承根的显式模型选择`);
+    assert.equal(state.rootChoiceEffort, 'high');
+  }
+  const cyclicHeaders = new Map([
+    ['a', { id: 'a', parentSession: 'b', origin: 'subagent' }],
+    ['b', { id: 'b', parentSession: 'a', origin: 'subagent' }],
+  ]);
+  const cyclicCtx = makeCtx({
+    sessions: { get: (id) => (cyclicHeaders.has(id) ? { id, header: cyclicHeaders.get(id) } : undefined), list: () => [...cyclicHeaders.values()].map((header) => ({ id: header.id, header })) },
+    permissionPresets: { current: (session) => (session?.id === 'a' ? 'workspace-write' : 'auto'), defaultPreset: 'auto-approve', presets: {}, names: ['auto', 'auto-approve', 'workspace-write'] },
+  });
+  const cyclic = new ApproveForMeService(cyclicCtx, {
+    core: { state: 'accepting', runtime: null },
+    config: configGate({ trigger: { presets: ['auto', 'auto-approve', 'workspace-write'] } }),
+    sessionStore: { read: () => undefined, corrupt: () => false },
+  });
+  const cyclicState = getStateResultSchema.parse(await cyclic.getState('a'));
+  assert.equal(cyclicState.blockedBy, null, '环不可读时不下根结论，也不冒充 official-auto');
+  assert.equal(await cyclic.rootChoiceOf({ id: 'a', header: cyclicHeaders.get('a') }), undefined);
+});
+
 test('gate 跳过时 next() 收到原请求且不注入任何插件决定', async (t) => {
   const env = harness({ presets: new Map([['s1', 'auto-approve']]), config: { trigger: { presets: [] } }, review: mustNotReview });
   t.after(async () => {

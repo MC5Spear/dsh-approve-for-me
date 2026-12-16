@@ -705,6 +705,44 @@ test('同一步只重算已登记项：首次关闭后恢复父子说明，再�
   assert.equal(providers.size, 0);
 });
 
+test('动态提供者登记缺口：systemPrompt.context 不可用或部分登记时按现有日志记录，不把装配瀑布替换当成动态提供者已生效', async () => {
+  const home = tempHome();
+  const envs = [];
+  try {
+    const missing = makeCtx(home);
+    envs.push(missing);
+    apply(missing.ctx, { enabled: true, mode: 'rules', trigger: { presets: ['auto-approve'] } }, { host: { ok: true }, home, stderrWrite: () => {} });
+    assert.equal(missing.audits.some((line) => /无法登记委派说明动态提供者/u.test(line) && /systemPrompt\.context/u.test(line)), true, '服务缺失时记录缺口');
+    await missing.cleanup();
+    envs.splice(envs.indexOf(missing), 1);
+
+    const noContext = makeCtx(home);
+    envs.push(noContext);
+    noContext.ctx.systemPrompt = {};
+    apply(noContext.ctx, { enabled: true, mode: 'rules', trigger: { presets: ['auto-approve'] } }, { host: { ok: true }, home, stderrWrite: () => {} });
+    assert.equal(noContext.audits.some((line) => /无法登记委派说明动态提供者/u.test(line) && /systemPrompt\.context/u.test(line)), true, '没有 context 方法时同样记录');
+    await noContext.cleanup();
+    envs.splice(envs.indexOf(noContext), 1);
+
+    const partial = makeCtx(home);
+    envs.push(partial);
+    partial.ctx.systemPrompt = {
+      context(provider) {
+        if (provider.name === 'approve-for-me:delegation-guidance') throw new Error('scope unavailable');
+        return () => {};
+      },
+    };
+    apply(partial.ctx, { enabled: true, mode: 'rules', trigger: { presets: ['auto-approve'] } }, { host: { ok: true }, home, stderrWrite: () => {} });
+    assert.equal(partial.audits.some((line) => /无法登记委派说明动态提供者 approve-for-me:delegation-guidance/u.test(line)), true, '单个登记失败记录具体项');
+    assert.equal(partial.audits.some((line) => /委派说明动态提供者仅登记 2\/3/u.test(line)), true, '部分登记时记录未登记缺口');
+    await partial.cleanup();
+    envs.splice(envs.indexOf(partial), 1);
+  } finally {
+    for (const env of envs) await env.cleanup();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test('入口接线：装配 waterfall 读取归一后的当前配置并追加根侧委派说明', async () => {
   const home = tempHome();
   const env = makeCtx(home);

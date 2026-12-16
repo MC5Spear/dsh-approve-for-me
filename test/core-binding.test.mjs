@@ -311,18 +311,19 @@ test('会话类别：主会话、分叉、委派子代理、类别不明；人�
   assert.equal(humanFallbackAllowed({ kind: 'subagent' }), false);
   assert.equal(humanFallbackAllowed({ kind: 'ambiguous' }), false);
   const headers = {
-    root: { id: 'root', parentSession: 'mid' },
-    mid: { id: 'mid', parentSession: 'leaf-parent' },
+    root: { id: 'root', parentSession: 'mid', origin: 'subagent' },
+    mid: { id: 'mid', parentSession: 'leaf-parent', origin: 'subagent' },
     'leaf-parent': { id: 'leaf-parent' },
   };
-  const root = await resolveRootSession({ header: { id: 'leaf', parentSession: 'root' }, headerOf: async (id) => headers[id], presetOf: ({ id }) => (id === 'leaf-parent' ? 'auto-approve' : undefined) });
+  const root = await resolveRootSession({ header: { id: 'leaf', parentSession: 'root', origin: 'subagent' }, headerOf: async (id) => headers[id], presetOf: ({ id }) => (id === 'leaf-parent' ? 'auto-approve' : undefined) });
   assert.equal(root.rootSessionId, 'leaf-parent');
   assert.equal(root.rootPreset, 'auto-approve');
-  const unknownPreset = await resolveRootSession({ header: { id: 'leaf', parentSession: 'root' }, headerOf: async (id) => headers[id], presetOf: () => undefined });
+  const unknownPreset = await resolveRootSession({ header: { id: 'leaf', parentSession: 'root', origin: 'subagent' }, headerOf: async (id) => headers[id], presetOf: () => undefined });
   assert.equal(unknownPreset.rootPreset, undefined);
   assert.equal(unknownPreset.reason, 'root-preset-unknown');
-  const broken = await resolveRootSession({ header: { id: 'leaf', parentSession: 'gone' }, headerOf: async () => undefined, presetOf: () => 'x' });
+  const broken = await resolveRootSession({ header: { id: 'leaf', parentSession: 'gone', origin: 'subagent' }, headerOf: async () => undefined, presetOf: () => 'x' });
   assert.equal(broken.reason, 'parent-header-unavailable');
+  assert.equal(broken.rootSessionId, undefined, '缺父头不把子会话或最后可读上级当根');
   assert.equal((await resolveRootSession({ header: undefined, headerOf: async () => undefined })).reason, 'header-without-id');
 });
 
@@ -1379,6 +1380,124 @@ test('独立审查返修：停止接管后的状态句、装载重判、根跟�
   assert.deepEqual(catalogWrites, [['sub', 'workspace-write']], '候选取 catalog option.value，而不是显示名 Workspace Write');
 });
 
+test('深链：根解析逐级迭代，不按 16 层或不可信深度截断；环、错号、缺父与类别不明不给出根', async () => {
+  for (const depth of [15, 16, 17, 18]) {
+    const headers = new Map([['root', { id: 'root' }]]);
+    for (let index = 1; index <= depth; index += 1) {
+      headers.set(`n${index}`, { id: `n${index}`, parentSession: index === 1 ? 'root' : `n${index - 1}`, origin: 'subagent', delegationDepth: index });
+    }
+    const resolved = await resolveRootSession({
+      header: headers.get(`n${depth}`),
+      headerOf: async (id) => headers.get(id),
+      presetOf: ({ id }) => (id === 'root' ? 'auto-approve' : undefined),
+    });
+    assert.equal(resolved.rootSessionId, 'root', `深度 ${depth} 走到根`);
+    assert.equal(resolved.rootPreset, 'auto-approve', `深度 ${depth} 取根预设`);
+    assert.equal(resolved.reason, undefined);
+  }
+  const cyc = new Map([
+    ['a', { id: 'a', parentSession: 'b', origin: 'subagent' }],
+    ['b', { id: 'b', parentSession: 'a', origin: 'subagent' }],
+  ]);
+  const cyclic = await resolveRootSession({ header: cyc.get('a'), headerOf: async (id) => cyc.get(id), presetOf: () => 'auto-approve' });
+  assert.equal(cyclic.reason, 'chain-cycle');
+  assert.equal(cyclic.rootSessionId, undefined, '环不给出根');
+  const missingParent = await resolveRootSession({ header: { id: 'child', origin: 'subagent' }, headerOf: async () => undefined, presetOf: () => 'auto-approve' });
+  assert.equal(missingParent.reason, 'parent-session-missing');
+  assert.equal(missingParent.rootSessionId, undefined);
+  const wrongId = await resolveRootSession({
+    header: { id: 'child', parentSession: 'parent', origin: 'subagent' },
+    headerOf: async () => ({ id: 'other', parentSession: 'root', origin: 'subagent' }),
+    presetOf: () => 'auto-approve',
+  });
+  assert.equal(wrongId.reason, 'parent-header-mismatch');
+  assert.equal(wrongId.rootSessionId, undefined);
+  const ambiguous = await resolveRootSession({
+    header: { id: 'child', parentSession: 'amb', origin: 'subagent' },
+    headerOf: async () => ({ id: 'amb', parentSession: 'root' }),
+    presetOf: () => 'auto-approve',
+  });
+  assert.equal(ambiguous.reason, 'chain-inconsistent');
+  assert.equal(ambiguous.rootSessionId, undefined);
+  // 遇独立会话（普通分叉、side/rewind）即止，不把更早的 parentSession 当根。
+  const forkHeaders = new Map([
+    ['older', { id: 'older' }],
+    ['fork', { id: 'fork', parentSession: 'older', isSeeded: true, delegationDepth: 0 }],
+    ['child', { id: 'child', parentSession: 'fork', origin: 'subagent' }],
+  ]);
+  const forkRoot = await resolveRootSession({ header: forkHeaders.get('child'), headerOf: async (id) => forkHeaders.get(id), presetOf: ({ id }) => (id === 'fork' ? 'fork-preset' : 'older-preset') });
+  assert.equal(forkRoot.rootSessionId, 'fork');
+  assert.equal(forkRoot.rootPreset, 'fork-preset');
+  for (const origin of ['side', 'rewind']) {
+    const headers = new Map([['root', { id: 'root' }], [origin, { id: origin, parentSession: 'root', origin }], ['child', { id: 'child', parentSession: origin, origin: 'subagent' }]]);
+    const resolved = await resolveRootSession({ header: headers.get('child'), headerOf: async (id) => headers.get(id), presetOf: ({ id }) => (id === origin ? 'independent-preset' : undefined) });
+    assert.equal(resolved.rootSessionId, origin);
+    assert.equal(resolved.rootPreset, 'independent-preset');
+  }
+});
+
+test('深链一致性：深度 15—18 的 gate 审批与父侧说明、根预设同源；环与缺父不退回错误根', async () => {
+  for (const depth of [15, 16, 17, 18]) {
+    const headers = new Map([['root', { id: 'root' }]]);
+    for (let index = 1; index <= depth; index += 1) {
+      headers.set(`n${index}`, { id: `n${index}`, parentSession: index === 1 ? 'root' : `n${index - 1}`, origin: 'subagent', delegationDepth: index });
+    }
+    const presets = new Map([...headers.keys()].map((id) => [id, 'auto-approve']));
+    const cfg = Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } });
+    const h = harness({ headers, presets, sessions: [...headers.keys()], config: cfg, review: async () => ({ kind: 'model-allow', modelOutcome: 'allow' }) });
+    const child = h.live.find((item) => item.id === `n${depth}`);
+    const parent = h.live.find((item) => item.id === `n${depth - 1}`);
+    h.gate.onSubagentStart({ id: `n${depth}`, parentSessionId: `n${depth - 1}` });
+    const facts = h.gate.promptFactsOf(child);
+    assert.equal(facts.child, true, `深度 ${depth} 识别为委派子代理`);
+    assert.equal(facts.approval, 'ask');
+    assert.equal(facts.covered, true, `深度 ${depth} 根预设核实后覆盖`);
+    const parentFacts = h.gate.promptFactsOf(parent);
+    assert.equal(parentFacts.guidanceItems.some((item) => item.id === `n${depth}` && item.covered === true), true, `深度 ${depth} 父侧说明列出活跃子任务`);
+    const presentation = { contexts: [] };
+    adaptPresentation(presentation, { session: child, gate: h.gate, cfg, classify: classifySession, currentPreset: 'auto-approve' });
+    assert.match(presentation.contexts.find((row) => row.name === STATUS_NAME)?.text ?? '', /independent approve-for-me review/u, `深度 ${depth} 状态句覆盖`);
+    h.gate.cache.put(`n${depth}`, 'c-deep', { name: 'pwsh', arguments: { command: 'ls' } });
+    assert.equal(await h.gate.onApprovalRequest(escalationReq(child, 'c-deep'), async () => 'passthrough'), 'allowed-once', `深度 ${depth} 审批取根预设`);
+  }
+  const cyclicHeaders = new Map([
+    ['a', { id: 'a', parentSession: 'b', origin: 'subagent' }],
+    ['b', { id: 'b', parentSession: 'a', origin: 'subagent' }],
+  ]);
+  const cyclic = harness({ headers: cyclicHeaders, presets: new Map([['a', 'auto-approve'], ['b', 'auto-approve']]), sessions: ['a', 'b'], config: Config({ trigger: { presets: ['auto-approve'] } }), review: async () => ({ kind: 'model-allow' }) });
+  cyclic.gate.cache.put('a', 'c-a', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await cyclic.gate.onApprovalRequest(escalationReq(cyclic.live[0], 'c-a'), async () => 'passthrough'), 'passthrough');
+  assert.equal(String(cyclic.gate.stats.lastDecision).includes('chain-cycle'), true);
+  assert.equal(cyclic.gate.promptFactsOf(cyclic.live[0]).covered, false);
+  const missingHeaders = new Map([['child', { id: 'child', origin: 'subagent' }]]);
+  const missing = harness({ headers: missingHeaders, presets: new Map([['child', 'auto-approve']]), sessions: ['child'], config: Config({ trigger: { presets: ['auto-approve'] } }) });
+  assert.equal(missing.gate.promptFactsOf(missing.live[0]).covered, false);
+
+  // 装载枚举时根与中间层都不存活，只有轻量 header 链：coverSubagent 也必须按真实链长找到根并登记根 id。
+  const depth = 17;
+  const headers = new Map([['root', { id: 'root' }]]);
+  for (let index = 1; index <= depth; index += 1) {
+    headers.set(`n${index}`, { id: `n${index}`, parentSession: index === 1 ? 'root' : `n${index - 1}`, origin: 'subagent', delegationDepth: index });
+  }
+  const presets = new Map();
+  const cfg = Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } });
+  const offline = harness({
+    headers,
+    presets,
+    sessions: [`n${depth}`],
+    config: cfg,
+    services: {
+      sessionProjections: () => ({ stateOf: (session, key) => (key === 'permissions' ? { sandbox: 'workspace-write', approval: presets.get(session.id) === 'auto-approve' ? 'ask' : 'never' } : undefined) }),
+    },
+  });
+  offline.gate.registeredRootPreset.set('root', 'auto-approve');
+  const enumerated = await offline.gate.enumerateSubagents();
+  assert.equal(enumerated.some((row) => row.sessionId === `n${depth}` && row.state === 'covered'), true, '深层子会话经轻量链覆盖');
+  assert.equal(offline.gate.registeredRootOf.get(`n${depth}`), 'root', '登记核实到的根会话 id');
+  assert.deepEqual(offline.presetWrites, [[`n${depth}`, 'auto-approve']]);
+  assert.equal(offline.gate.statusOf(`n${depth}`), 'covered');
+});
+
 test('会话类别：side/rewind 与 fork 保留 parentSession 但都不是委派子会话', () => {
   assert.equal(classifySession({ id: 'side', parentSession: 'root', origin: 'side' }).kind, 'main');
   assert.equal(classifySession({ id: 'rewind', parentSession: 'root', origin: 'rewind' }).kind, 'main');
@@ -1387,6 +1506,55 @@ test('会话类别：side/rewind 与 fork 保留 parentSession 但都不是委�
   assert.equal(isDelegatedSessionHeader({ id: 'fork', parentSession: 'root', isSeeded: true }), false);
   assert.equal(isDelegatedSessionHeader({ id: 'sub', parentSession: 'root', origin: 'subagent' }), true);
   assert.equal(isDelegatedSessionHeader({ id: 'sub0', parentSession: 'root', origin: 'subagent', delegationDepth: 0 }), true);
+});
+
+test('插件重载恢复：新 gate 装载枚举后，经创建关系核实的上级仍列出活跃后代；旁支不列，任务结束撤下', async () => {
+  const headers = new Map([
+    ['R', { id: 'R' }],
+    ['M', { id: 'M', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+    ['C', { id: 'C', parentSession: 'M', delegationDepth: 2, origin: 'subagent' }],
+    ['S', { id: 'S', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
+  ]);
+  const presets = new Map([['R', 'auto-approve'], ['M', 'auto-approve'], ['C', 'auto-approve'], ['S', 'auto-approve']]);
+  const cfg = Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } });
+  const first = harness({ headers, presets, sessions: ['R', 'M', 'C', 'S'], config: cfg });
+  first.gate.onSubagentStart({ id: 'M', parentSessionId: 'R' });
+  first.gate.onSubagentStart({ id: 'C', parentSessionId: 'M' });
+  first.gate.onSubagentStart({ id: 'S', parentSessionId: 'R' });
+  const relay = async (gate, live, senderSessionId) => gate.onSessionEventForPresets(
+    live.find((item) => item.id === 'C'),
+    {
+      type: 'user/message',
+      seq: 10, surfaceOp: 'append',
+      data: {
+        message: {
+          role: 'user',
+          source: { kind: 'agent-message', form: 'relay', senderSessionId },
+          content: [{ type: 'text', text: 'continue' }],
+        },
+      },
+    },
+  );
+  await relay(first.gate, first.live, 'R');
+  assert.deepEqual(first.gate.guidanceItemsOf('R').map((item) => item.id).sort(), ['C', 'M', 'S']);
+
+  // 新实例模拟插件重载：装载枚举前没有续派关系，枚举后只凭核实过的创建关系恢复。
+  const second = harness({ headers, presets, sessions: ['R', 'M', 'C', 'S'], config: cfg });
+  assert.deepEqual(second.gate.guidanceItemsOf('R'), []);
+  const rows = await second.gate.enumerateSubagents();
+  assert.equal(rows.length, 3, '枚举到活跃的 M、C、S');
+  assert.deepEqual(second.gate.guidanceItemsOf('R').map((item) => item.id).sort(), ['C', 'M', 'S']);
+  assert.deepEqual(second.gate.guidanceItemsOf('M').map((item) => item.id), ['C']);
+  assert.deepEqual(second.gate.guidanceItemsOf('S').map((item) => item.id), [], '旁支 S 不是 C 的上级，不列 C');
+  // 旁支发来的 agent-message 仍按 senderSessionId 与创建链核实，不会成为可向 C 续派的上级。
+  await relay(second.gate, second.live, 'S');
+  assert.deepEqual(second.gate.guidanceItemsOf('S').map((item) => item.id), []);
+  assert.deepEqual(second.gate.guidanceItemsOf('R').map((item) => item.id).sort(), ['C', 'M', 'S'], '同一任务只列一次');
+  second.gate.onSubagentEnd({ id: 'C', local: true });
+  assert.deepEqual(second.gate.guidanceItemsOf('R').map((item) => item.id).sort(), ['M', 'S']);
+  second.gate.onSubagentStart({ id: 'C', parentSessionId: 'M' });
+  assert.deepEqual(second.gate.guidanceItemsOf('R').map((item) => item.id).sort(), ['M', 'S'], '新启动不带入旧续派关系');
+  assert.deepEqual(second.gate.guidanceItemsOf('M').map((item) => item.id), ['C']);
 });
 
 test('父侧说明：活跃直接子任务与经创建链核实的续派后代按当前状态列出，同一任务只列一次，旁支不成为上级', async () => {
