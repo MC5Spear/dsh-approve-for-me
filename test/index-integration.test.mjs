@@ -553,6 +553,48 @@ for (const language of ['zh', 'en']) {
   });
 }
 
+test('同一步只重算已登记项：首次关闭后恢复父子说明，再关闭无重复，停用撤销登记', async () => {
+  const home = tempHome();
+  const header = { id: 'sub', agentPreset: 'auto-approve', parentSession: 's1', delegationDepth: 1, origin: 'subagent' };
+  const env = makeCtx(home, { liveSessions: [{ id: 'sub', header }] });
+  const providers = new Map();
+  env.ctx.systemPrompt = { context(provider) {
+    providers.set(provider.name, provider);
+    return () => providers.delete(provider.name);
+  } };
+  const config = { enabled: true, mode: 'rules', trigger: { presets: ['auto-approve'], subagents: 'review' } };
+  try {
+    apply(env.ctx, config, { host: { ok: true }, home, stderrWrite: () => {} });
+    const listener = event => env.listeners.find(entry => entry.event === event).handler;
+    listener('subagent/start')({ id: 'sub', parentSessionId: 's1' });
+    const mode = value => { config.mode = value; listener('loader/volatile-update')([['mode']]); };
+    mode('off');
+    const accepted = async id => {
+      const session = env.ctx.sessions.get(id);
+      const contexts = [...providers.values()].map(({ name, text }) => ({ name, text: text({ session }) }));
+      const assembly = { contexts, sections: [], variables: {} };
+      const result = await listener('system-prompt/assemble')(assembly, { session }, async () => assembly);
+      return () => result.contexts.map(row => providers.get(row.name)?.text({ session }) ?? row.text).filter(Boolean);
+    };
+    const root = await accepted('s1');
+    const child = await accepted('sub');
+    assert.deepEqual(root(), []);
+    assert.match(child()[0], /host's configured/u);
+    mode('rules');
+    assert.equal(root().length, 1);
+    assert.equal(child().length, 1);
+    assert.match(root()[0], /New subtasks/u);
+    assert.match(child()[0], /independent approve-for-me review/u);
+    mode('off');
+    assert.deepEqual(root(), []);
+    assert.match(child()[0], /host's configured/u);
+  } finally {
+    await env.cleanup();
+    rmSync(home, { recursive: true, force: true });
+  }
+  assert.equal(providers.size, 0);
+});
+
 test('入口接线：装配 waterfall 读取归一后的当前配置并追加根侧委派说明', async () => {
   const home = tempHome();
   const env = makeCtx(home);
