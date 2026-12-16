@@ -976,6 +976,60 @@ test('审计 includePrompt/includeRaw：运行时有真实写入点，开关关�
   assert.ok(auditLines.some((line) => /phase=raw/u.test(line) && line.includes('RAW-CONTENT')), '原始回复有审计写入点');
 });
 
+for (const budget of [0, 1000, 5000]) {
+  test(`自动审查时限 ${budget} ms：转交时固定故障事实，人工等待到点只报告一次`, async (t) => {
+    const blocked = blockingReview();
+    const { runtime, request, clock, sent } = setup(t, {
+      config: { fallback: 'ask', reviewer: { timeoutMs: budget }, human: { timeoutMs: 9000, timeoutFrom: 'handoff' } },
+      review: budget === 5000 ? async (_, ctx) => {
+        ctx.onStage('reviewing');
+        return { kind: 'failure', failureCode: 'model-call-failed', failureCategory: 'review-failed', stage: 'reviewing' };
+      } : blocked.review,
+    });
+    const outcome = request('s1', 'handoff');
+    if (budget === 1000) {
+      await waitFor(() => blocked.started.count === 1, '模型审查开始');
+      clock.advance(1000);
+    }
+    await waitFor(() => runtime.pendingState('s1').entries.some(e => e.state === 'waiting-human'), '转人工');
+    const card = runtime.pendingState('s1').entries[0];
+    clock.advance(9000);
+    assert.equal(await outcome, 'rejected');
+    await runtime.idle();
+    const { record } = await runtime.traceRecord('s1', card.approvalId);
+    assert.equal(record.failureCategory, 'human-timeout');
+    assert.equal(record.limit.usage, 9000);
+    if (budget !== 5000) assert.equal(record.reviewFailure.limit.usage, budget);
+    const text = sent.at(-1).text;
+    assert.match(text, budget === 5000 ? /model call failed/i : budget ? /Automatic review timed out/ : /total review time expired/i);
+    assert.equal(text.match(/Waiting for a manual answer timed out/g)?.length, 1);
+    assert.equal(text.match(/This request has ended/g)?.length, 1);
+  });
+}
+
+for (const budget of [0, 5000]) {
+  test(`自动审查时限 ${budget} ms：转人工后按插件入口顺序停用`, async (t) => {
+    const { runtime, lifecycle, sent, request } = setup(t, {
+      config: { fallback: 'ask', reviewer: { timeoutMs: budget }, human: { timeoutMs: 9000, timeoutFrom: 'handoff' } },
+      review: async () => ({ kind: 'model-deny', rationale: 'not approved' }),
+    });
+    const outcome = request('s1', 'stop-human');
+    await waitFor(() => runtime.pendingState('s1').entries.some(e => e.state === 'waiting-human'), '转人工');
+    const card = runtime.pendingState('s1').entries[0];
+    runtime.reserveInFlightRouteSlotsSync();
+    await lifecycle.stop('plugin disposed');
+    assert.equal(await outcome, 'rejected');
+    await runtime.idle();
+    const { record } = await runtime.traceRecord('s1', card.approvalId);
+    assert.equal(record.failureCategory, 'plugin-stopped');
+    assert.equal(record.failureStage, 'waiting-human');
+    assert.equal(record.decisionSource, 'failure');
+    if (budget) assert.equal(record.modelOutcome, 'deny');
+    else assert.equal(record.reviewFailure.failureCategory, 'review-budget');
+    assert.match(sent.at(-1).text, /The plugin stopped/);
+  });
+}
+
 test('人工等待期间原始请求取消：立即 cancelled 并撤回卡片', async (t) => {
   const controller = new AbortController();
   const { runtime, request } = setup(t, {
@@ -1855,13 +1909,12 @@ test('ISS-600 运行时：审查中人工先拒绝，宿主以 finish=aborted �
   assert.equal(row.modelOutcome, null, '人工先答时模型结论为空，不从人工结果倒推（design §5.5/§8.4）');
   assert.equal(row.failureCategory, null, '人工拒绝不是失败：失败类别为空，失败与拒绝分开记');
   assert.equal(row.risk, null, '未取得模型风险时不倒推等级');
-  // 详情：人工先答时 reviewer 的 cancelled 结论连同其 attempts/finish/output/reasoning 一并被
-  // `earlyVerdictOf` 丢弃（design §7.2「迟到模型结论丢弃」），记录不残留任何模型流字段——既不写
-  // 「模型结论：失败」，也不写被截断的推理或 finish 标签。这是与生产旧进程（attempts:1、output 空、
-  // finish=aborted 进记录、列表显示「模型结论：失败」）区分的锚点。
+  // 发起时已知的接收方和尝试次数保留，抢答后才返回的内容和结论不记。
   const detail = await runtime.traceRecord('s1', row.approvalId);
   assert.equal(detail.record.finishReason ?? undefined, undefined, '模型流的 finish 标签不进记录');
-  assert.equal(detail.record.attempts ?? undefined, undefined, '模型流的尝试明细不进记录');
+  assert.equal(detail.record.attempts, 1);
+  assert.equal(detail.record.actualProvider, 'p');
+  assert.equal(detail.record.actualModel, 'reviewer');
   assert.equal(detail.record.output ?? undefined, undefined, '被截断的模型输出不进记录');
   assert.equal(detail.record.reasoning ?? undefined, undefined, '被截断的模型推理不进记录');
   assert.equal(detail.record.finalOutcome, 'rejected');
