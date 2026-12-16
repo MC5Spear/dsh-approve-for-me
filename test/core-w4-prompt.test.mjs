@@ -247,6 +247,32 @@ test('ISS-655 策略降级时授权节仍完整', () => {
   }
 });
 
+test('design §5.2／§5.5：两语授权等级填写条件与解析器一致，输出契约节只列实报字段的矛盾', () => {
+  const { store } = storeWith({ zh: fullPolicy('zh'), en: fullPolicy('en') });
+  const prompts = { zh: buildSystemPrompt({ language: 'zh', policy: store.load('zh') }), en: buildSystemPrompt({ language: 'en', policy: store.load('en') }) };
+  const auth = { zh: sectionText(prompts.zh, 'authorization'), en: sectionText(prompts.en, 'authorization') };
+  const contract = { zh: sectionText(prompts.zh, 'output-contract'), en: sectionText(prompts.en, 'output-contract') };
+  // 授权节：两语都说明 unknown 只在既无授权证据又与任务无关时填写、low 表示有关联但未覆盖、未填写不等于 unknown。
+  for (const phrase of ['仅在确认没有授权证据且与任务无关时填 unknown', 'low 表示操作与任务有关，但目标或副作用不在授权范围内', '未填写不代表已判为 unknown', '不会把缺字段当成 unknown 或 low']) {
+    assert.ok(auth.zh.includes(phrase), `zh 授权节缺少：${phrase}`);
+  }
+  for (const phrase of ['use unknown only when there is no evidence of authorization and the action is unrelated to the task', 'low means the action is related, but its target or side effects are not covered', 'an omitted field is not an unknown rating', 'does not treat a missing field as unknown or low']) {
+    assert.ok(auth.en.includes(phrase), `en 授权节缺少：${phrase}`);
+  }
+  // 输出契约节：只列实报字段的矛盾（critical、明填 unknown、high 配明填 low），不再把“授权缺失”列为无效，
+  // 也不再要求模型把理由限制在 4000 字符（解析不裁理由，限长在记录出口）。
+  for (const phrase of ['allow 配 critical', 'allow 配明填的 user_authorization=unknown（不论风险）', 'allow 配 high 风险且明填 low 授权', '不把缺字段当成 unknown']) {
+    assert.ok(contract.zh.includes(phrase), `zh 输出契约节缺少：${phrase}`);
+  }
+  for (const phrase of ['allow with critical', 'allow with an explicit user_authorization=unknown (at any risk level)', 'allow with high risk and an explicit low authorization', 'treat a missing field as unknown']) {
+    assert.ok(contract.en.includes(phrase), `en 输出契约节缺少：${phrase}`);
+  }
+  assert.equal(contract.zh.includes('授权缺失'), false, 'zh 输出契约节不应再把授权缺失列为无效');
+  assert.equal(contract.en.includes('missing/unknown/low'), false, 'en 输出契约节不应再把授权缺失列为无效');
+  assert.equal(contract.zh.includes('4000'), false, 'zh 输出契约节不应再要求理由限 4000 字符');
+  assert.equal(contract.en.includes('4000'), false, 'en 输出契约节不应再要求理由限 4000 字符');
+});
+
 test('ISS-655 随包策略：持久削弱安全类两语写明放宽权限与取得所有权，限定文件或任务目标时不包括它们，只读查看不归入', () => {
   const { store, warnings } = storeWith({ zh: fullPolicy('zh'), en: fullPolicy('en') });
   const zh = store.load('zh');

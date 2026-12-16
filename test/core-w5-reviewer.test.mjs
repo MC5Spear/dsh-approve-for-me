@@ -1939,8 +1939,9 @@ function assertRequestsWithinBudget(llm, route) {
 }
 
 test('ISS-620 审查器：按轮重估、达标即停，最近工具轮及其结果保留', async () => {
-  // 预算按当前系统提示与工具定义的占用调定：只留最近一轮时估算约 15070，须高于它并低于 8 轮总量。
-  const { llm, verdict, route } = await appendedBudgetScenario(8, { inputBudget: 15136 });
+  // 预算按当前系统提示与工具定义的占用调定：只留最近一轮时估算约 15340，须高于它并低于 8 轮总量。
+  // 英文系统提示按 design §5.2 增写授权等级填写条件后多出约 272 token，预算同量上调，各轮相对预算的判定不变。
+  const { llm, verdict, route } = await appendedBudgetScenario(8, { inputBudget: 15408 });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   const sent = llm.calls.at(-1);
   const text = sent.messages.map(budgetText).join('\n');

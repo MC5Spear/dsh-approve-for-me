@@ -10,6 +10,7 @@ import { createFsTools } from '../lib/core/fs-tools.js';
 import { createPathBoundary } from '../lib/core/path-boundary.js';
 import { investigationEntryOf } from '../lib/core/reviewer.js';
 import { RECORD_BUFFER_LIMITS, clipText, createTraceStore, fileWritersSnapshot, resetRecordBuffer, reviewIdOf, runWithFileWriteQueue } from '../lib/runtime/trace-store.js';
+import { RATIONALE_MAX_CHARS } from '../lib/core/output-contract.js';
 import { createRuntime, argsSummaryOf } from '../lib/runtime/runtime.js';
 import { fakeClock, harness } from './helpers/runtime-harness.mjs';
 import { memFs } from './helpers/core-fs.mjs';
@@ -615,6 +616,82 @@ test('新记录字段 modelSource/fallbackRecovery/rationaleTruncated/executionT
   assert.deepEqual(detail.record.streamExit, { status: 'exited-late', waitedMs: 1500 });
   assert.equal(detail.record.missingScope, '对 D:\\Q\\proj 及其子目录授予 Users 完全控制', '模型范围字段随记录落盘并可回读');
   assert.equal(detail.record.unverifiedFact, '已有授权是否覆盖本次权限变更', '模型未核实事实随记录落盘并可回读');
+});
+
+test('ISS-580／design §5.5、§8.4：记录侧先按完整理由脱敏再按 4000 字符限长，只保存了部分时才标 rationaleTruncated；与生成截断分列', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir, captureTier: 'summary' });
+  await store.init();
+  // 恰好 4000 字符：不裁、不标。
+  await store.record(entry({ approvalId: 'exact', rationale: 'x'.repeat(RATIONALE_MAX_CHARS) }));
+  const exact = await store.detail('s1', 'exact');
+  assert.equal(exact.record.rationale.length, RATIONALE_MAX_CHARS);
+  assert.equal(exact.record.rationaleTruncated, undefined, '恰好 4000 字符不标记录裁剪');
+  assert.equal(exact.record.truncated, undefined, '没有生成截断时不标 truncated');
+
+  // 超过 4000：记录侧裁剪并标 rationaleTruncated；truncated 不受影响（二者不合并）。
+  await store.record(entry({ approvalId: 'long', rationale: 'y'.repeat(RATIONALE_MAX_CHARS + 25) }));
+  const long = await store.detail('s1', 'long');
+  assert.equal(long.record.rationaleTruncated, true);
+  assert.equal(long.record.truncated, undefined, '记录裁剪不得写成生成截断');
+  const saved = Array.from(long.record.rationale);
+  assert.equal(saved.length, RATIONALE_MAX_CHARS + 1, '前 4000 字符加省略号');
+  assert.equal(saved.slice(0, RATIONALE_MAX_CHARS).join(''), 'y'.repeat(RATIONALE_MAX_CHARS), '保留的是理由开头，不改动正文');
+  assert.equal(saved[RATIONALE_MAX_CHARS], '…');
+
+  // 磁盘与内存行一致：落盘行同样带裁剪后的理由与标记。
+  const disk = readFileSync(join(dir, 's1.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const diskLong = disk.find((row) => row.approvalId === 'long');
+  assert.equal(diskLong.rationaleTruncated, true);
+  assert.equal(diskLong.rationale, long.record.rationale);
+
+  // 真实生成截断由调用方按 finish 记录，与理由长度无关：短理由也可以同时带 truncated=true。
+  await store.record(entry({ approvalId: 'gen', rationale: 'short', truncated: true }));
+  const gen = await store.detail('s1', 'gen');
+  assert.equal(gen.record.truncated, true);
+  assert.equal(gen.record.rationaleTruncated, undefined, '短理由不因生成截断而标记录裁剪');
+});
+
+test('ISS-580：记录侧先脱敏后裁剪，跨 4000 字符边界的敏感值不会只剩原文前缀', async (t) => {
+  const dir = makeDir(t);
+  const seen = [];
+  // 敏感值跨过 4000 字符边界：若先截前 4000 字符再脱敏，出口规则只能匹配到前缀，记录里会留下原文片段。
+  const secret = 'AKIA-SECRET-KEY-0123456789';
+  const rationale = `${'a'.repeat(3990)}${secret}${'b'.repeat(20)}`;
+  assert.ok(rationale.length > RATIONALE_MAX_CHARS && rationale.indexOf(secret) + secret.length > RATIONALE_MAX_CHARS);
+  const store = createTraceStore({
+    dir,
+    redact: async (text) => {
+      seen.push(text);
+      return text.replace(/AKIA-[A-Z0-9-]+/u, '[redacted]');
+    },
+  });
+  await store.init();
+  await store.record(entry({ approvalId: 'x', rationale }));
+  const detail = await store.detail('s1', 'x');
+  // 脱敏发生在裁剪之前：传给脱敏函数的是完整理由，不是裁短后的前缀。
+  assert.ok(seen.includes(rationale), '脱敏应作用于完整理由');
+  assert.ok(!detail.record.rationale.includes('AKIA-SECRET-KEY'), '裁剪后的理由不得残留敏感值原文');
+  assert.ok(!detail.record.rationale.includes('AKIA-SECRET'), '跨界处不得只剩原文前缀');
+  assert.equal(detail.record.rationaleTruncated, true);
+  assert.equal(Array.from(detail.record.rationale).length, RATIONALE_MAX_CHARS + 1);
+});
+
+test('ISS-580：capture=off 不保存理由，也不标记录裁剪；未脱敏、未采集都不据此标记', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir, capture: 'off' });
+  await store.init();
+  await store.record(entry({ approvalId: 'off', rationale: 'z'.repeat(RATIONALE_MAX_CHARS + 5), modelOutcome: 'allow' }));
+  const detail = await store.detail('s1', 'off');
+  assert.equal(detail.record.rationale, undefined, 'off 档不保存理由');
+  assert.equal(detail.record.rationaleTruncated, undefined, '没有保存任何理由时不得标记录裁剪');
+  // 只脱敏未超长：不标。
+  const store2 = createTraceStore({ dir: makeDir(t), redact: async (text) => text.replace(/secret/u, '[redacted]') });
+  await store2.init();
+  await store2.record(entry({ approvalId: 'red', rationale: 'has secret inside' }));
+  const red = await store2.detail('s1', 'red');
+  assert.equal(red.record.rationale, 'has [redacted] inside');
+  assert.equal(red.record.rationaleTruncated, undefined, '仅脱敏不标记录裁剪');
 });
 
 test('ISS-601／design §9.2：读取类设置热改后下一次读取即生效——maxBytes 为 0 或放大不裁剪详情、磁盘不变；maxRecords 缩窗只影响列表；写入档仍按行上的请求快照', async (t) => {

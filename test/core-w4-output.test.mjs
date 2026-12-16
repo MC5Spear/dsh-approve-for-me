@@ -59,26 +59,58 @@ test('输出契约：已知字段类型/枚举非法整条无效', () => {
   assert.equal(parse('{"risk_level":"low"}').code, 'missing-outcome');
 });
 
-test('输出契约：allow 与 critical/high 授权的一致性检查', () => {
+test('输出契约：allow 与 critical、明填 unknown、high 配明填 low 的矛盾检查（design §5.5 第 5 项）', () => {
   assert.equal(parse('{"outcome":"allow","risk_level":"critical"}').code, 'inconsistent-conclusion');
-  for (const authorization of [undefined, 'unknown', 'low']) {
-    const text = authorization === undefined
-      ? '{"outcome":"allow","risk_level":"high"}'
-      : `{"outcome":"allow","risk_level":"high","user_authorization":"${authorization}"}`;
-    assert.equal(parse(text).code, 'inconsistent-conclusion', `${authorization} 不得允许 high`);
+  // 明填 unknown 是模型自己判定“没有授权证据且与任务无关”：与 allow 矛盾，风险低、中、高或未填都无效。
+  for (const risk of [undefined, 'low', 'medium', 'high']) {
+    const text = risk === undefined
+      ? '{"outcome":"allow","user_authorization":"unknown"}'
+      : `{"outcome":"allow","risk_level":"${risk}","user_authorization":"unknown"}`;
+    const result = parse(text);
+    assert.equal(result.ok, false, `allow + unknown（risk=${risk}）不得有效`);
+    assert.equal(result.code, 'inconsistent-conclusion', `allow + unknown（risk=${risk}）应记 inconsistent-conclusion`);
   }
+  // high 配明填 low 无效；low 与中风险配 low 本身不构成矛盾。
+  assert.equal(parse('{"outcome":"allow","risk_level":"high","user_authorization":"low"}').code, 'inconsistent-conclusion');
+  assert.equal(parse('{"outcome":"allow","risk_level":"low","user_authorization":"low"}').ok, true);
+  assert.equal(parse('{"outcome":"allow","risk_level":"medium","user_authorization":"low"}').ok, true);
+  // high 未填授权等级：仍有效，授权标未提供，不解释成 unknown、low 或已达到 medium。
+  const highMissing = parse('{"outcome":"allow","risk_level":"high"}');
+  assert.equal(highMissing.ok, true);
+  assert.equal(highMissing.conclusion.user_authorization, undefined);
+  assert.equal(highMissing.conclusion.authorizationSource, 'not-provided');
+  assert.equal(highMissing.conclusion.risk_level, 'high');
   assert.equal(parse('{"outcome":"allow","risk_level":"high","user_authorization":"medium"}').ok, true);
   assert.equal(parse('{"outcome":"allow","risk_level":"high","user_authorization":"high"}').ok, true);
+  // deny 可以配任何风险与授权等级，包括 unknown 与 critical。
   assert.equal(parse('{"outcome":"deny","risk_level":"critical"}').ok, true);
+  assert.equal(parse('{"outcome":"deny","risk_level":"high","user_authorization":"unknown"}').ok, true);
+  assert.equal(parse('{"outcome":"deny","user_authorization":"unknown"}').ok, true);
 });
 
-test('输出契约：理由超长截断并标记，其余字段保留', () => {
+test('输出契约：解析阶段不裁理由，完整理由原样交给各出口（ISS-580）', () => {
   const long = 'x'.repeat(RATIONALE_MAX_CHARS + 10);
   const result = parse(JSON.stringify({ outcome: 'deny', risk_level: 'high', rationale: long }));
   assert.equal(result.ok, true);
-  assert.equal(result.conclusion.rationale.length, RATIONALE_MAX_CHARS);
-  assert.equal(result.conclusion.rationaleTruncated, true);
+  assert.equal(result.conclusion.rationale, long, '解析器不得裁短理由');
+  assert.equal(result.conclusion.rationale.length, RATIONALE_MAX_CHARS + 10);
+  // 记录侧裁剪由记录出口按脱敏后的长度决定，解析结论里不再带这一标记。
+  assert.equal(Object.hasOwn(result.conclusion, 'rationaleTruncated'), false);
   assert.equal(result.conclusion.rationaleSource, 'model');
+  assert.equal(result.conclusion.risk_level, 'high');
+  assert.equal(result.conclusion.outcome, 'deny');
+});
+
+test('输出契约：理由恰好 4000 字符与跨边界都按完整内容交给出口，结论不受影响', () => {
+  const exact = parse(JSON.stringify({ outcome: 'allow', risk_level: 'low', rationale: 'y'.repeat(RATIONALE_MAX_CHARS) }));
+  assert.equal(exact.ok, true);
+  assert.equal(exact.conclusion.rationale.length, RATIONALE_MAX_CHARS);
+  assert.equal(Object.hasOwn(exact.conclusion, 'rationaleTruncated'), false);
+  // 含代理对的理由：按码点计 4001 个，解析器仍原样交付，不在此处按 UTF-16 单元裁半个字符。
+  const withPair = `${'😀'.repeat(RATIONALE_MAX_CHARS)}z`;
+  const pair = parse(JSON.stringify({ outcome: 'deny', rationale: withPair }));
+  assert.equal(pair.ok, true);
+  assert.equal(pair.conclusion.rationale, withPair);
 });
 
 test('输出契约：普通说明、代码围栏与文字里的标点不改变唯一对象的边界', () => {
@@ -183,6 +215,40 @@ test('输出契约：辅助说明逐项容错，一项异常不使拒绝失效',
     { field: 'missing_scope', reason: 'not-deny' },
     { field: 'unverified_fact', reason: 'not-deny' },
   ]);
+});
+
+test('输出契约：辅助说明超长（含跨 4000 字符敏感标记）只忽略本项，不裁成看似完整的范围或事实', () => {
+  // 范围跨过 4000 字符边界并带敏感标记：不能先截前 512 字符再当成完整范围交给出口，整项忽略并记原因。
+  const scope = `${'a'.repeat(3990)}${'SK-tokens'.repeat(20)}${'b'.repeat(30)}`;
+  assert.ok(scope.length > RATIONALE_MAX_CHARS);
+  const result = parse(JSON.stringify({ outcome: 'deny', risk_level: 'high', rationale: 'no', missing_scope: scope }));
+  assert.equal(result.ok, true, '辅助项异常不使拒绝失效');
+  assert.equal(result.conclusion.outcome, 'deny');
+  assert.equal(result.conclusion.risk_level, 'high');
+  assert.equal(result.conclusion.rationale, 'no');
+  assert.equal(result.conclusion.missing_scope, undefined, '超长范围不得被截成看似完整的范围');
+  assert.equal(Object.hasOwn(result.conclusion, 'missing_scope'), false);
+  assert.deepEqual(result.conclusion.modelNoteIssues, [{ field: 'missing_scope', reason: 'too-long' }]);
+  // 另一项与原理由不受影响：513 字符的未核实事实同样整项忽略，另一条 512 字符的事实照常保留。
+  const mixed = parse(JSON.stringify({
+    outcome: 'deny',
+    rationale: 'r'.repeat(RATIONALE_MAX_CHARS + 5),
+    unverified_fact: 'f'.repeat(513),
+    missing_scope: 's'.repeat(512),
+  }));
+  assert.equal(mixed.ok, true);
+  assert.equal(mixed.conclusion.rationale.length, RATIONALE_MAX_CHARS + 5, '超长辅助项不影响原理由');
+  assert.equal(mixed.conclusion.missing_scope.length, 512);
+  assert.equal(mixed.conclusion.unverified_fact, undefined);
+  assert.deepEqual(mixed.conclusion.modelNoteIssues, [{ field: 'unverified_fact', reason: 'too-long' }]);
+  // 尾部条件：恰好 512 字符保留，513 字符忽略；空白不当作有内容。
+  assert.equal(parse(JSON.stringify({ outcome: 'deny', unverified_fact: 'x'.repeat(512) })).conclusion.unverified_fact.length, 512);
+  assert.equal(parse(JSON.stringify({ outcome: 'deny', unverified_fact: 'x'.repeat(513) })).conclusion.unverified_fact, undefined);
+  assert.equal(parse(JSON.stringify({ outcome: 'deny', unverified_fact: '   \t' })).conclusion.unverified_fact, undefined);
+  // 矛盾结论优先于辅助项：allow 配明填 unknown 时整条无效，辅助项不再逐项容错。
+  const contradictory = parse(JSON.stringify({ outcome: 'allow', user_authorization: 'unknown', unverified_fact: 'x'.repeat(600) }));
+  assert.equal(contradictory.ok, false);
+  assert.equal(contradictory.code, 'inconsistent-conclusion');
 });
 
 test('输出契约：空白理由按未提供，不从空白倒推有理由', () => {
