@@ -168,6 +168,8 @@ window.__ModuleLoader__.load({
 			"health.limitExceeded": "供应商实际处理的请求数可能暂时超过你设置的上限。",
 			"health.routeSuspended": "{provider}/{model}：已暂停发起审查（仍有 {n} 个模型调用未确认退出）",
 			"health.recovery": "未确认的模型调用减少到低于 {threshold} 个后自动恢复；若一直未减少到该数量，需重启 DSH。",
+			"health.reservedTotal": "仍有 {n} 个停用前开始的审查尚未结束，占用着并发名额。",
+			"health.reservedRecovery": "审查结束或确认退出后并发名额自动释放；若长时间不消失，需重启 DSH。",
 			"a11y.rowField": "第 {row} 行：{field}",
 			"a11y.removeRow": "删除第 {row} 行",
 			"a11y.expandGroup": "展开{group}",
@@ -1036,6 +1038,8 @@ window.__ModuleLoader__.load({
 			"health.limitExceeded": "Requests actually handled by the provider may temporarily exceed the limit you set.",
 			"health.routeSuspended": "{provider}/{model}: reviewing paused (still {n} model calls with unconfirmed exit).",
 			"health.recovery": "Restores automatically once fewer than {threshold} unconfirmed model calls remain; if the count never drops below that, restart DSH.",
+			"health.reservedTotal": "{n} reviews started before the plugin was stopped have not yet finished and still occupy concurrency slots.",
+			"health.reservedRecovery": "Concurrency slots are released automatically once those reviews finish or are confirmed to have exited; if they do not go away, restart DSH.",
 			"a11y.rowField": "Row {row}: {field}",
 			"a11y.removeRow": "Remove row {row}",
 			"a11y.expandGroup": "Expand {group}",
@@ -9493,7 +9497,10 @@ window.__ModuleLoader__.load({
 				});
 			})();
 			// 模型调用健康行（design §10.2、7.4）：来自 getState.concurrency。数字缺失时不报 0；
-			// N=0 且无暂停路由时不显示。健康行没有可定位字段，不给定位链接。
+			// N=0、无暂停路由且无保留位时不显示。健康行没有可定位字段，不给定位链接。
+			// 行序：未确认计数行 → 熔断行（逐路由）→ 恢复条件 → 保留位行 → 恢复条件。上限句
+			// “供应商实际处理的请求数可能暂时超过你设置的上限。”只出现一次：跟在未确认计数行后，
+			// 或（未确认计数行没有显示时）跟在保留位行后。
 			const healthNotice = (() => {
 				const concurrency = concurrencyState;
 				if (concurrency === null || typeof concurrency !== "object") return null;
@@ -9506,11 +9513,23 @@ window.__ModuleLoader__.load({
 						&& typeof route.provider === "string" && typeof route.model === "string"
 						&& typeof route.unconfirmedOutstanding === "number" && Number.isFinite(route.unconfirmedOutstanding))
 					: [];
+				// 保留位（design §10.2“排队与并发”行、7.4）：停用实例留下的在途审查仍占着路由、全局与会话位，
+				// 不计入未确认数。总数优先取服务端下发的 globalReserved；服务端没有该字段时按 reservedSlots[].count 求和。
+				const reservedSlots = Array.isArray(concurrency.reservedSlots)
+					? concurrency.reservedSlots.filter((slot) => slot !== null && typeof slot === "object"
+						&& typeof slot.count === "number" && Number.isFinite(slot.count) && slot.count > 0)
+					: [];
+				const globalReservedRaw = concurrency.globalReserved;
+				const reserved = typeof globalReservedRaw === "number" && Number.isFinite(globalReservedRaw) && globalReservedRaw > 0
+					? Math.floor(globalReservedRaw)
+					: (reservedSlots.length > 0 ? reservedSlots.reduce((sum, slot) => sum + Math.floor(slot.count), 0) : null);
 				const lines = [];
 				const limitText = t("health.limitExceeded");
+				let limitShown = false;
 				if (total !== null) {
 					lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line", children: fillLiteral(t("health.unconfirmedTotal"), "{n}", String(total)) }, "health:total"));
 					lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line dsafm_health_limit", children: limitText }, "health:limit"));
+					limitShown = true;
 				}
 				if (routes.length > 0) {
 					routes.forEach((route, index) => {
@@ -9521,9 +9540,18 @@ window.__ModuleLoader__.load({
 						lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line dsafm_health_route", children: text }, `health:route:${index}`));
 					});
 					lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line dsafm_health_recovery", children: fillLiteral(t("health.recovery"), "{threshold}", String(threshold)) }, "health:recovery"));
-					if (total === null) {
+					if (!limitShown) {
 						lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line dsafm_health_limit", children: limitText }, "health:limit"));
+						limitShown = true;
 					}
+				}
+				if (reserved !== null) {
+					lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line dsafm_health_reserved", children: fillLiteral(t("health.reservedTotal"), "{n}", String(reserved)) }, "health:reserved"));
+					if (!limitShown) {
+						lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line dsafm_health_limit", children: limitText }, "health:limit"));
+						limitShown = true;
+					}
+					lines.push(jsxRuntime.jsx("p", { className: "dsafm_health_line dsafm_health_reserved_recovery", children: t("health.reservedRecovery") }, "health:reserved-recovery"));
 				}
 				if (lines.length === 0) return null;
 				return jsxRuntime.jsx("div", { key: "health", className: "dsafm_health", children: lines });

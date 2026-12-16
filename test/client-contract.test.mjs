@@ -119,8 +119,11 @@ test('记录视图读取的字段全部存在于 typert 记录 schema', () => {
   for (const field of accessedFields(review, 'record')) {
     assert.ok(LIST_KEYS.includes(field), `客户端读取列表行 record.${field}，但 TraceRecordRow schema 未声明`);
   }
-  // 本工作树基线 typert 尚未并入 P1/P2 新增的记录字段；这些字段已由设计 §8.4/§10.5 约定并在服务端工作树声明，
-  // 合并后应去掉本清单，恢复为全部由 schema 声明。
+  // 本工作树基线 typert 尚未并入服务端工作树声明的新记录字段；合并后应去掉对应项，恢复为全部由 schema 声明。
+  // - modelSource / fallbackRecovery / rationaleTruncated：记录详情字段（design §8.4、§10.5），P2 的 ae626ee
+  //   尚未声明，待服务端补进 TraceRecordDetail schema 后移出。
+  // - streamSuspendThreshold：记录详情里的熔断恢复阈值。P2 的 ae626ee 已在 getState.concurrency 声明它，
+  //   但 TraceRecordDetail 尚未声明；记录视图读的是 detail.streamSuspendThreshold，待服务端补进后移出。
   const pendingServerFields = new Set(['modelSource', 'fallbackRecovery', 'rationaleTruncated', 'streamSuspendThreshold']);
   for (const field of accessedFields(review, 'detail')) {
     assert.ok(DETAIL_KEYS.includes(field) || pendingServerFields.has(field), `客户端读取 detail.${field}，但 traceRecordDetailSchema 未声明且不在待并入的服务端字段清单`);
@@ -189,6 +192,33 @@ test('设置页读取的 getState 字段存在于 typert schema：接管状态�
   assert.equal(CLIENT.includes('localFileEvidence'), false, 'getState.localFileEvidence 已退役，客户端不得读取');
   assert.equal(/\breadFailed\b/u.test(CLIENT), false, '客户端仍读取 traceRecords.readFailed');
   assert.equal(/\bwriteFailed\b/u.test(CLIENT), false, '客户端仍读取 traceRecords.writeFailed');
+});
+
+test('设置页健康行读取的 concurrency 字段：已由 typert 声明，或登记为待并入的服务端字段', () => {
+  // 健康行（design §10.2“排队与并发”行、§7.4、15.1 第 10 项 2a）从 getState.concurrency 读数。
+  // 本工作树基线 typert 没有 concurrency 视图；服务端工作树 P2 的 ae626ee 已在 zod schema 与
+  // ConcurrencyView 类型声明里登记 unconfirmedStreams / routeSuspended / streamSuspendThreshold /
+  // reservedSlots，合并后这四项由 schema 断言接管、从 pending 清单移出。
+  // - globalReserved：保留位之和。P2 的 ae626ee 尚未声明，待服务端实现 Typert 后移出；缺失时客户端按
+  //   reservedSlots[].count 求和。
+  // - capMax：服务端尚未声明，健康行本包不消费，只登记待并入；并入后如需读取再按 schema 断言。
+  const pendingConcurrencyFields = new Set(['unconfirmedStreams', 'routeSuspended', 'streamSuspendThreshold', 'reservedSlots', 'globalReserved', 'capMax']);
+  const concurrencySchema = getStateSchema.shape.concurrency;
+  const concurrencyKeys = concurrencySchema === undefined ? [] : Object.keys(concurrencySchema.unwrap().shape);
+  const health = sectionOf('const healthNotice = (() => {', 'const fieldNamesOf = (paths) => {');
+  const accessed = accessedFields(health, 'concurrency');
+  for (const field of ['unconfirmedStreams', 'streamSuspendThreshold', 'routeSuspended', 'reservedSlots', 'globalReserved']) {
+    assert.ok(accessed.includes(field), `健康行必须读取 concurrency.${field}`);
+  }
+  for (const field of accessed) {
+    assert.ok(concurrencyKeys.includes(field) || pendingConcurrencyFields.has(field), `客户端读取 concurrency.${field}，但 typert 未声明且不在待并入清单`);
+  }
+  // 保留位之和优先取 globalReserved，缺失时按 reservedSlots[].count 求和；两种来源都在代码里。
+  assert.match(health, /concurrency\.globalReserved/u, '保留位之和优先取 globalReserved');
+  assert.match(health, /reservedSlots\.reduce\(\(sum, slot\) => sum \+ Math\.floor\(slot\.count\), 0\)/u, '没有 globalReserved 时按 reservedSlots[].count 求和');
+  // 上限句只出现一次：未确认计数行之后，或保留位行之后。
+  assert.match(health, /let limitShown = false;/u, '上限句用 limitShown 去重');
+  assert.equal((health.match(/limitShown = true/gu) ?? []).length, 3, '三处可能追加上限句的位置都标记已显示');
 });
 
 test('presetCatalog 目录行带 isAuto：官方 auto 不作为可新增选项，已在名单中时可见并标“不接管”', () => {
