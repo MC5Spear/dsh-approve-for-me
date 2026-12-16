@@ -1,6 +1,9 @@
 // runtime-v7-stream-registry.test.mjs — 进程级残留登记表、路由保留位、停用与重启用（design §7.1、§7.4、§8.5、§13.3）。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import * as fs from 'node:fs/promises';
+import { join } from 'node:path';
+import { redactText } from '../lib/runtime/redact.js';
 import { REVIEW_STREAM_PENDING_HOLD_MS, resetResidualRegistry } from '../lib/runtime/runtime.js';
 import { fakeClock, harness } from './helpers/runtime-harness.mjs';
 
@@ -14,6 +17,92 @@ async function waitFor(predicate, label, timeoutMs = 2000) {
 }
 
 const ROUTE = { provider: 'p', model: 'm' };
+
+const readSessionRows = async (h, id) => (await fs.readFile(join(h.recordsDir, `${id}.jsonl`), 'utf8')).trim().split('\n').map(JSON.parse);
+
+test('取消同步触发审查返回：结算后按顺序写出登记与迟到退出，保留取消结果', async (t) => {
+  resetResidualRegistry();
+  const started = Promise.withResolvers();
+  const controller = new AbortController();
+  const h = harness({
+    records: true, sessions: ['s1'], resolveRoute: async () => ROUTE,
+    review: (_, ctx) => {
+      ctx.onStage('reviewing');
+      ctx.onModelCall({ ...ROUTE, callKey: 'call1', callSeq: 1 });
+      started.resolve();
+      return new Promise((resolve) => ctx.signal.addEventListener('abort', () => resolve({
+        kind: 'failure', ...ROUTE, streamCallId: 'call1', streamExit: { status: 'unconfirmed', waitedMs: 0 },
+        streamExitWait: Promise.resolve({ status: 'returned', waitedMs: 1 }),
+      }), { once: true }));
+    },
+  });
+  t.after(async () => { await h.runtime.stop(); h.cleanup(); resetResidualRegistry(); });
+  const request = h.request('s1', 'cancel', { extra: { signal: controller.signal } });
+  await started.promise;
+  controller.abort();
+  const outcome = await request;
+  await waitFor(() => h.auditLines.some((line) => line.includes('action=stream-exited-late')), '收到退出确认');
+  await waitFor(() => h.runtime.deliveryState().events.length === 0, '两个出口交付完成');
+  await h.runtime.idle();
+  const rows = await readSessionRows(h, 's1');
+  assert.deepEqual(rows.map((row) => row.streamExit?.status ?? row.kind), ['review', 'settle', 'unconfirmed', 'exited-late']);
+  assert.ok(rows[2].residualId && rows[2].residualId === rows[3].residualId);
+  assert.ok(rows.slice(1).every((row) => row.finalOutcome === outcome));
+});
+
+for (const held of ['audit', 'record']) {
+  test(`残留交付：暂停 ${held} 出口不阻塞另一出口，异步脱敏不改变顺序`, async (t) => {
+    resetResidualRegistry();
+    const gate = Promise.withResolvers();
+    const exits = [Promise.withResolvers(), Promise.withResolvers()];
+    const actions = [];
+    const records = [];
+    let index = 0;
+    const h = harness({
+      sessions: ['s1', 's2'], records: true, resolveRoute: async () => ROUTE,
+      presets: new Map([['s1', 'auto-approve'], ['s2', 'auto-approve']]),
+      config: { ...configOf(2, 1, [{ ...ROUTE, max: 2 }]), context: { redactPatterns: ['SYNTHETIC'] } },
+      redact: redactText,
+      fs: { ...fs, async appendFile(path, data) {
+        const row = JSON.parse(String(data));
+        if (row.streamExit) {
+          records.push(`${row.sessionId}:${row.streamExit.status}`);
+          if (held === 'record' && records.length === 1) await gate.promise;
+        }
+        return fs.appendFile(path, data);
+      } },
+      writeAudit: async (line) => {
+        const action = /action=(stream-exit-unconfirmed|stream-exited-late|route-suspended|route-resumed)/u.exec(line)?.[1];
+        if (!action) return;
+        actions.push(action);
+        if (held === 'audit' && actions.length === 1) await gate.promise;
+      },
+      review: (_, ctx) => {
+        const callKey = `call-${index}`;
+        ctx.onStage('reviewing');
+        ctx.onModelCall({ ...ROUTE, callKey, callSeq: 1 });
+        return { kind: 'failure', ...ROUTE, streamCallId: callKey, streamExit: { status: 'unconfirmed', waitedMs: 1 }, streamExitWait: exits[index++].promise };
+      },
+    });
+    t.after(async () => { gate.resolve(); await h.runtime.stop(); h.cleanup(); resetResidualRegistry(); });
+    await h.request('s1', 'a');
+    await h.request('s2', 'b');
+    assert.equal(index, 2);
+    assert.equal(h.runtime.streamConcurrency().unconfirmedStreams, 2);
+    for (const exit of exits) exit.resolve({ status: 'returned', waitedMs: 2 });
+    await waitFor(() => held === 'audit' ? records.length === 4 : actions.length === 6, '另一出口先交付');
+    await waitFor(() => held === 'audit' ? actions.length > 0 : records.length > 0, '首个写者已进入暂停点');
+    const waiting = h.runtime.deliveryState().events;
+    const key = held === 'audit' ? 'auditState' : 'recordState';
+    assert.equal(waiting.filter((event) => event[key] === 'writing').length, 1);
+    assert.ok(waiting.some((event) => event[key] === 'pending'));
+    gate.resolve();
+    await waitFor(() => h.runtime.deliveryState().events.length === 0, '交付完成');
+    assert.deepEqual(actions, ['stream-exit-unconfirmed', 'stream-exit-unconfirmed', 'route-suspended', 'stream-exited-late', 'route-resumed', 'stream-exited-late']);
+    assert.deepEqual(records, ['s1:unconfirmed', 's2:unconfirmed', 's1:exited-late', 's2:exited-late']);
+    assert.deepEqual(h.runtime.deliveryState().failures, []);
+  });
+}
 
 /**
  * 挂起的审查替身：越过模型发起点（上报调用键与调用号）后不返回，由测试决定何时、以什么结论返回。

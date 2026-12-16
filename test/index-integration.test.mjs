@@ -147,6 +147,32 @@ function requestOf(sessionId = 's1', callId = 'c1') {
   };
 }
 
+test('apply：模型发起后宿主立即取消且没有退出路径，结算记录仍带残留更新', async () => {
+  resetResidualRegistry();
+  const home = tempHome();
+  const env = makeCtx(home);
+  const controller = new AbortController();
+  env.ctx.llm.stream = () => { controller.abort(); return undefined; };
+  try {
+    apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' }, trigger: { presets: ['auto-approve'] } }, { host: { ok: true }, home, stderrWrite: () => {} });
+    const core = coreOf(env.ctx);
+    const req = { ...requestOf(), signal: controller.signal };
+    const handler = (name) => env.listeners.find((entry) => entry.event === name).handler;
+    await handler('tools/pre-execute')({ name: 'pwsh', arguments: { command: 'Get-ChildItem' }, callId: req.callId, agent: req.agent }, async () => 'next');
+    const outcome = await handler('approval/request')(req, async () => 'passthrough');
+    await waitFor(() => core.runtime.streamConcurrency().unconfirmedStreams === 1 && !core.runtime.deliveryState().events.length, '残留已登记且两出口交付完成');
+    await core.runtime.idle();
+    const rows = readFileSync(join(home, 'approve-for-me', 'reviews', 's1.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+    assert.deepEqual(rows.map((row) => row.streamExit?.status ?? row.kind), ['review', 'settle', 'unconfirmed']);
+    assert.equal(rows[2].finalOutcome, outcome);
+    assert.equal(rows[2].streamExit.exitPath, 'unavailable');
+  } finally {
+    await env.dispose();
+    resetResidualRegistry();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 for (const mode of ['ENOSPC', 'partial', 'full']) {
   test(`apply 残留审计：${mode} 时按实际追加结果报告，配置无效仍能读取`, async () => {
     resetResidualRegistry();
