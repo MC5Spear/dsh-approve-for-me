@@ -110,13 +110,16 @@ test('file_info：类型、大小、符号链接标记；不存在与读取失�
   assert.match(file.note, /不提供修改时间/u);
   const link = await tools.execute('file_info', { path: 'link' });
   assert.equal(link.symlink, true);
-  assert.equal(link.resolved.type, 'directory');
+  assert.equal(link.type, 'symlink');
+  assert.equal(link.resolved, undefined, '两个平台都不再解析链接目标或报告目标类型');
+  assert.equal(link.size, undefined);
+  assert.equal(link.modifiedAt, undefined);
   const missing = await tools.execute('file_info', { path: 'missing' });
   assert.equal(missing.status, 'error');
   assert.equal(missing.code, 'FS_NOT_FOUND');
 });
 
-test('ISS-644：resolve 返回后已取消/到点，不再发起后续 stat；POSIX 链接报告同样在 resolve 后停下', async () => {
+test('ISS-644：resolve 返回后已取消/到点，不再发起后续 stat；file_info 报告最终链接本身且不解析、不 stat 目标', async () => {
   const makeTools = (files, controller, options = {}) => {
     const fs = memFs(files, options);
     const originalResolve = fs.resolve.bind(fs);
@@ -143,12 +146,15 @@ test('ISS-644：resolve 返回后已取消/到点，不再发起后续 stat；PO
   assert.equal(read.statCalls(), 0, '取消后不再调用宿主 stat');
 
   const infoController = new AbortController();
-  // 必须把 /w/link 声明成目录链接，file_info 才会进入 POSIX 链接目标分支；否则走普通 resolvePath，测不到目标分支。
   const info = makeTools({ '/w/d': { dir: true }, '/w/link': { dir: true } }, infoController, { symlinkDirs: { '/w/link': '/w/d' } });
   const infoResult = await info.tools.execute('file_info', { path: 'link' });
-  assert.equal(infoResult.code, 'CANCELLED', 'POSIX 链接目标解析后取消，不再继续 stat');
-  assert.deepEqual(info.resolveArgs, ['link'], '确实进入 file_info 的 POSIX 链接目标分支（用原始路径解析）');
-  assert.equal(info.statCalls(), 0, '取消后不再跟随链接目标');
+  assert.equal(infoResult.status, 'ok', JSON.stringify(infoResult));
+  assert.equal(infoResult.type, 'symlink');
+  assert.equal(infoResult.symlink, true);
+  assert.equal(infoResult.resolved, undefined);
+  assert.equal(infoResult.linkPath, '/w/link');
+  assert.deepEqual(info.resolveArgs, [], 'file_info 不解析链接目标');
+  assert.equal(info.statCalls(), 0, 'file_info 不 stat 链接目标');
 });
 
 test('list_dir：稳定名称顺序、默认 200 项上限并标 truncated；不是目录返回状态', async () => {

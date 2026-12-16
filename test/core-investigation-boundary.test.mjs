@@ -1052,14 +1052,15 @@ test('ISS-627：POSIX 符号链接走同一目录项识别——祖先段/最终
   assert.equal(ancestor.code, 'PATH_SYMLINK_UNSUPPORTED');
   assert.equal(ancestor.linkPath, '/w/rootlink');
   assert.equal(fs.calls.resolve, 0);
-  // 最终段是符号链接：read 拒绝；file_info 保留 POSIX 既有行为，报告目标类型。
+  // 最终段是符号链接：read 拒绝；file_info 两个平台统一只报告链接本身，不解析或 stat 目标。
   const final = await tools.execute('read_file', { path: '/w/src/link.txt' });
   assert.equal(final.code, 'PATH_SYMLINK_UNSUPPORTED');
   const info = await tools.execute('file_info', { path: '/w/src/linkdir' });
   assert.equal(info.type, 'symlink');
   assert.equal(info.symlink, true);
-  assert.equal(info.resolved.exists, true);
-  assert.equal(info.resolved.type, 'directory', 'POSIX 上 file_info 仍报告链接目标是否存在与类型');
+  assert.equal(info.resolved, undefined, 'POSIX 上 file_info 不再报告链接目标是否存在与类型');
+  assert.equal(info.size, undefined);
+  assert.equal(info.modifiedAt, undefined);
   // list_dir 含链接子项。
   const listed = await tools.execute('list_dir', { path: '/w/src' });
   assert.equal(fs.calls.listDir, 0);

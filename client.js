@@ -585,6 +585,8 @@ window.__ModuleLoader__.load({
 			"invest.skip.symlinksSkipped": "跳过的链接（未检查目标）",
 			"invest.skip.symlinkDirsSkipped": "未跟随的链接目录",
 			"invest.skip.symlinkFilesSkipped": "未跟随的链接文件",
+			// POSIX 上因挂载类别跳过的子项（design §4.3、§4.4）；两语原文待需求负责人定稿（15.1 第 10 项）。
+			"invest.skip.mountsSkipped": "位于网络挂载或无法确认挂载类型的挂载上、已跳过的子项",
 			"invest.skip.depthCuts": "超出搜索深度的目录",
 			"invest.skip.dirErrors": "无法列举的目录",
 			"invest.range": "已查范围",
@@ -1449,6 +1451,8 @@ window.__ModuleLoader__.load({
 			"invest.skip.symlinksSkipped": "Skipped links (targets not checked)",
 			"invest.skip.symlinkDirsSkipped": "Linked directories not followed",
 			"invest.skip.symlinkFilesSkipped": "Linked files not followed",
+			// Entries skipped because of their mount class on POSIX (design §4.3, §4.4); wording awaits owner sign-off (15.1 #10).
+			"invest.skip.mountsSkipped": "Entries on network mounts or mounts of unconfirmed type (skipped)",
 			"invest.skip.depthCuts": "Directories beyond the search depth",
 			"invest.skip.dirErrors": "Directories that could not be listed",
 			"invest.range": "Range checked",

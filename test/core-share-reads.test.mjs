@@ -14,8 +14,9 @@ import { createFsTools, LSTAT_PREFIXES_MARK } from '../lib/core/fs-tools.js';
 import { createDriveTypes, createDriveTypesHealth, mountClassOfType, parseMacMountOutput, parseMountInfo } from '../lib/core/drive-types.js';
 import { createPathBoundary, normalizePathSpelling } from '../lib/core/path-boundary.js';
 import { buildSystemPrompt } from '../lib/core/prompt.js';
-import { createReviewTools } from '../lib/core/review-tools.js';
-import { MATERIAL_NOTE_TEXTS, SHARE_OFF_ONLY_CODES, localizedToolMessage } from '../lib/core/review-texts.js';
+import { createReviewTools, toolSchemaOf } from '../lib/core/review-tools.js';
+import { FS_TOOL_DEFINITIONS } from '../lib/core/fs-tools.js';
+import { MATERIAL_NOTE_TEXTS, SHARE_OFF_ONLY_CODES, localizedToolMessage, mountSkippedText } from '../lib/core/review-texts.js';
 import { createReviewer } from '../lib/core/reviewer.js';
 import { createSessionReader } from '../lib/core/session-read.js';
 import { Config, normalizeConfig, validateConfigWrite } from '../lib/config.js';
@@ -631,8 +632,8 @@ test('开启态：设备、URI、ambiguous 与链接仍拒绝；短名与第二�
   assert.equal((await tools.execute('read_file', { path: 'C:\\a\\link.\\f' })).code, 'PATH_SEGMENT_UNVERIFIED');
   assert.equal((await tools.execute('read_file', { path: 'C:\\workspace\\nope.txt' })).code, 'FS_NOT_FOUND');
   assert.equal(fs.calls.length, 0);
-  // 四个关闭态专用码：开启态放行它们对应的全部入口，这些码不会出现。
-  assert.deepEqual([...SHARE_OFF_ONLY_CODES], ['PATH_NETWORK_UNSUPPORTED', 'PATH_DRIVE_NETWORK', 'PATH_DRIVE_UNVERIFIED', 'CWD_PATH_UNSUPPORTED']);
+  // 关闭态专用码：开启态放行它们对应的全部入口，这些码不会出现；`PATH_MOUNT_UNVERIFIED` 仅非 Windows。
+  assert.deepEqual([...SHARE_OFF_ONLY_CODES], ['PATH_NETWORK_UNSUPPORTED', 'PATH_DRIVE_NETWORK', 'PATH_DRIVE_UNVERIFIED', 'CWD_PATH_UNSUPPORTED', 'PATH_MOUNT_UNVERIFIED']);
   for (const raw of ['\\\\srv\\share\\f', 'Z:\\f', 'Y:\\f', 'a.txt']) {
     const result = await tools.execute('file_info', { path: raw });
     assert.equal(SHARE_OFF_ONLY_CODES.includes(result.code), false, `${raw} 在开启态不返回关闭态专用码（实际 ${result.code ?? 'ok'}）`);
@@ -742,12 +743,16 @@ test('四个关闭态专用码：三个码的现行句不变、关闭态在其�
   assert.equal(localizedToolMessage('zh', { code: 'PATH_SYMLINK_UNSUPPORTED' }, { shareReads: false }).message.includes('共享盘读取已关闭'), false);
 });
 
-test('系统提示“调查方法”段的关闭句：如实说明没有查询的路径及原因，不引导模型劝用户打开开关；开启句不变；非 Windows 平台不追加', () => {
+test('系统提示“调查方法”段的关闭句：如实说明没有查询的路径及原因，不引导模型劝用户打开开关；开启句不变；非 Windows 按挂载共享取句', () => {
   const build = (language, shareReads, platform = 'win32') => buildSystemPrompt({ language, policy: { status: 'applied', language, text: 'POLICY', digest: 'd' }, toolDefinitions: [], shareReads, platform });
   // 共享盘读取关闭时的提示，中英文都待需求负责人定稿（design §15.1 第 10 项）。
   const OFF_NOTE = {
     zh: '共享盘读取已关闭：文件工具不访问网络共享（UNC 路径与映射盘符），盘符类型无法确认的路径也不查询，也不经本地链接或无法核实的路径段到达共享；相关调用会返回说明而没有访问。遇到因此没有查询的路径时，如实说明本次没有查询这条路径及原因，按风险与授权继续判断；可以建议改用本地路径。路径可能在共享盘不是拒绝理由。',
     en: 'Reading network shares is turned off: the file tools do not access network shares (UNC paths and mapped drives), do not query paths whose drive type cannot be confirmed, and do not reach shares through local links or unverifiable path segments; such calls return an explanation without accessing anything. When a path is not queried for this reason, state that it was not queried this time and why, then continue under the risk and authorization rules. You may suggest a local path. A path possibly being on a share is not a reason to deny.',
+  };
+  const NON_WINDOWS_OFF_NOTE = {
+    zh: '共享盘读取已关闭：文件工具不访问挂载到本地目录的网络共享（如 NFS、SMB），挂载类型无法确认的路径也不查询，也不经本地链接或无法核实的路径段到达共享；相关调用会返回说明而没有访问。遇到因此没有查询的路径时，如实说明本次没有查询这条路径及原因，按风险与授权继续判断；可以建议改用本地路径。路径可能在共享盘不是拒绝理由。',
+    en: 'Reading network shares is turned off: the file tools do not access network shares mounted to local directories (such as NFS or SMB), do not query paths whose mount type cannot be confirmed, and do not reach shares through local links or unverifiable path segments; such calls return an explanation without accessing anything. When a path is not queried for this reason, state that it was not queried this time and why, then continue under the risk and authorization rules. You may suggest a local path. A path possibly being on a share is not a reason to deny.',
   };
   for (const [lang, index] of [['zh', 0], ['en', 1]]) {
     const off = build(lang, false);
@@ -756,11 +761,20 @@ test('系统提示“调查方法”段的关闭句：如实说明没有查询�
     for (const banned of ['请用户在插件设置中开启', 'ask the user to turn on', '缺少的资料只在共享盘上时', 'If missing material exists only on a share']) {
       assert.equal(OFF_NOTE[lang].includes(banned), false, `${lang} 关闭句不再出现“${banned}”`);
     }
+    const linuxOff = build(lang, false, 'linux');
+    assert.equal(linuxOff.shareReadsNote, NON_WINDOWS_OFF_NOTE[lang]);
+    assert.ok(linuxOff.text.includes(linuxOff.shareReadsNote));
+    for (const banned of ['UNC', '盘符', 'mapped drives', 'drive type']) {
+      assert.equal(NON_WINDOWS_OFF_NOTE[lang].includes(banned), false, `${lang} 非 Windows 关闭句不出现“${banned}”`);
+    }
   }
   const on = build('en', true);
   assert.equal(on.shareReadsNote, 'Reading network shares is turned on: when needed, the file tools may read share paths and mapped drives that DSH permits, taking only material relevant to this decision; local links are still not followed. No other network access is allowed.');
   assert.ok(on.text.includes(on.shareReadsNote));
-  assert.equal(build('zh', true, 'linux').shareReadsNote, undefined, 'POSIX 没有盘符表与 UNC 分类，不追加');
+  const linuxOn = build('zh', true, 'linux');
+  assert.equal(linuxOn.shareReadsNote, '共享盘读取已开启：需要时可用文件工具读取 DSH 有权限访问的挂载网络共享路径，只取与本次判断有关的资料；本地链接仍不跟随。这不允许任何其他联网。');
+  assert.ok(linuxOn.text.includes(linuxOn.shareReadsNote));
+  assert.equal(build('en', true, 'linux').shareReadsNote, 'Reading network shares is turned on: when needed, the file tools may read mounted network share paths that DSH permits, taking only material relevant to this decision; local links are still not followed. No other network access is allowed.');
   assert.equal(build('zh', undefined).shareReadsNote.includes('已关闭'), true, '读不到设置按关闭处理');
 });
 
@@ -775,6 +789,7 @@ const LINUX_MOUNTINFO = [
 ].join('\n');
 
 const MAC_MOUNT_OUTPUT = [
+  '/dev/disk1s1 on / (apfs, local, read-only, journaled)',
   '/dev/disk3s1 on /Volumes/My Disk (apfs, local, nodev, nosuid, journaled, noowners)',
   'map auto_home on /home (autofs, automounted, nobrowse)',
   'server:/export on /Volumes/Net Share (nfs, nodev, nosuid, mounted by user)',
@@ -956,7 +971,7 @@ test('POSIX 开启态：network 路径按普通本地路径进入宿主；执行
   assert.equal(fx.calls.length, 0);
 });
 
-test('POSIX 无挂载表（读取失败/空表）：相对路径 CWD_PATH_UNSUPPORTED、绝对路径 PATH_MOUNT_UNVERIFIED；开启态同样跳过', async () => {
+test('POSIX 无挂载表（读取失败/空表）：关闭态相对路径 CWD_PATH_UNSUPPORTED、绝对路径 PATH_MOUNT_UNVERIFIED；开启态无表可查、按普通路径进入宿主', async () => {
   const emptyDrive = createDriveTypes({ platform: 'linux', mountInfo: '' });
   for (const shareReads of [false, true]) {
     const boundary = createPathBoundary({
@@ -965,17 +980,36 @@ test('POSIX 无挂载表（读取失败/空表）：相对路径 CWD_PATH_UNSUPP
       shareReads,
       driveTypes: emptyDrive,
     });
-    const relative = await boundary.check('/home/u/a.txt');
-    // 绝对路径没有执行目录步骤，按目标挂载类别 unknown 跳过。
-    assert.equal(relative.ok, false);
-    assert.equal(relative.error.code, 'PATH_MOUNT_UNVERIFIED');
+    const absolute = await boundary.check('/home/u/a.txt');
+    if (!shareReads) {
+      // 关闭态没有挂载表：按挂载类别 unknown 跳过。
+      assert.equal(absolute.ok, false);
+      assert.equal(absolute.error.code, 'PATH_MOUNT_UNVERIFIED');
+    } else {
+      assert.equal(absolute.ok, true, '开启态没有挂载表可查时仍进入第 6 步');
+      assert.equal(absolute.pathClass, 'mount-unverified');
+    }
+    const relative = await boundary.check('a.txt');
+    if (!shareReads) {
+      assert.equal(relative.ok, false);
+      assert.equal(relative.error.code, 'CWD_PATH_UNSUPPORTED');
+    } else {
+      assert.equal(relative.ok, true, '开启态执行目录无表可查时相对路径照常解析');
+      assert.equal(relative.pathClass, 'mount-unverified');
+    }
     const fx = posixFixture({ cwd: '/home/u', shareReads, mountLookup: async () => ({ class: 'unknown' }) });
     const rel = await fx.tools.execute('read_file', { path: 'a.txt' });
     assert.equal(rel.status, 'error');
-    assert.equal(rel.code, 'CWD_PATH_UNSUPPORTED', '执行目录 unknown 时相对路径不解析');
+    assert.equal(rel.code, 'CWD_PATH_UNSUPPORTED', '有查询结果但类型 unknown 时执行目录仍不解析');
     assert.equal(fx.calls.length, 0);
     assert.equal(fx.state.dirReads, 0);
     assert.equal(fx.state.lstatCalls, 0);
+    if (shareReads) {
+      const noTable = posixFixture({ shareReads, mountLookup: emptyDrive.mountLookup });
+      const allowed = await noTable.tools.execute('read_file', { path: 'a.txt' });
+      assert.equal(allowed.status, 'ok', JSON.stringify(allowed));
+      assert.ok(noTable.calls.some((call) => call.method === 'resolve'));
+    }
   }
 });
 
@@ -1069,7 +1103,7 @@ test('ISS-644：自动补读 AGENTS.md 与文件工具共用总时限——到�
   const entries = recordingDirEntries(tree);
   const boundary = createPathBoundary({ platform: 'win32', cwd: { known: true, path: 'C:\\w' }, driveTypes: fakeDriveTypes(DEFAULT_DRIVES), shareReads: false });
   const result = await readCurrentInstructions(fs, 'C:\\w', undefined, boundary, { platform: 'win32', dirEntries: entries.provider, deadline: () => 0 });
-  assert.equal(result, undefined, '到点直接放弃补读');
+  assert.equal(result.stopped, true, '到点以中止结果交回，不当作已跳过或不存在');
   assert.equal(entries.reads.length, 0, '到点后不读目录项');
   assert.equal(fs.calls.length, 0, '到点后不调用宿主 fs');
 });
@@ -1103,7 +1137,7 @@ test('ISS-644：AGENTS.md 补读在 resolve/stat/readText 各自返回后到点�
     const result = await readCurrentInstructions(fs, 'C:\\w', undefined, boundary, {
       platform: 'win32', dirEntries: recordingDirEntries(tree).provider, deadline: () => (expired ? 0 : 1000),
     });
-    assert.equal(result, undefined, `${point} 返回后到点，放弃后续读取`);
+    assert.equal(result.stopped, true, `${point} 返回后到点，以中止结果交回`);
     assert.deepEqual(base.calls.map((call) => call.method), expected, `${point} 之后不再发起宿主访问`);
   }
 });
@@ -1595,4 +1629,368 @@ test('真实文件系统：开启态 \\\\srv\\share\\a\\b 在目录项阶段报�
     const source = result.errno === 'ENOENT' ? '共享根不可列' : ['ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'EACCES', 'EPERM'].includes(result.errno) ? '共享不可达（连接超时或被拒）' : '其他系统原因';
     t.diagnostic(`${raw} → code=${result.code} errno=${result.errno ?? 'none'}：${source}；message=${result.message ?? ''}`);
   }
+});
+
+// ── 非 Windows 子项挂载核对、工具文案与没有挂载表的材料状态（design §4.3、§4.4） ──
+
+const POSIX_MOUNT_FILES = Object.freeze({
+  '/home/u/project/a.txt': 'needle project\n',
+  '/mnt/base/file.txt': 'nothing here\n',
+  '/mnt/base/local/ok.txt': 'needle local\n',
+  '/mnt/base/net/secret.txt': 'needle net\n',
+  '/mnt/base/odd/secret.txt': 'needle odd\n',
+});
+
+/**
+ * POSIX 挂载树替身：根在本地挂载，直接子项分别是本地目录、网络挂载、裸 fuse（unknown）与普通文件。
+ * 登记每次目录项读取、Node lstat、宿主 resolve/stat/readText/listDir 的路径，供逐项核对零访问。
+ */
+function posixMountHarness({ shareReads = false, withLink = false, mountTable } = {}) {
+  const calls = [];
+  const tree = new Map([
+    ['/', [['mnt', 'directory'], ['home', 'directory']]],
+    ['/mnt', [['base', 'directory']]],
+    ['/mnt/base', [['local', 'directory'], ['net', 'directory'], ['odd', 'directory'], ['file.txt', 'file'], ...(withLink ? [['link', 'symlink']] : [])]],
+    ['/mnt/base/local', [['ok.txt', 'file']]],
+    ['/mnt/base/net', [['secret.txt', 'file']]],
+    ['/mnt/base/odd', [['secret.txt', 'file']]],
+    ['/home', [['u', 'directory']]],
+    ['/home/u', [['project', 'directory']]],
+    ['/home/u/project', [['a.txt', 'file']]],
+  ]);
+  const kindAt = (value) => {
+    const absolute = String(value);
+    const parts = absolute.split('/').filter(Boolean);
+    const parent = `/${parts.slice(0, -1).join('/')}`.replace(/\/+/gu, '/');
+    const name = parts.at(-1);
+    const found = tree.get(parent)?.find(([entry]) => entry === name);
+    return found?.[1];
+  };
+  const dirents = (dir) => {
+    calls.push(`dirEntries ${dir}`);
+    return (tree.get(String(dir)) ?? []).map(([name, kind]) => ({
+      name,
+      isSymbolicLink: () => kind === 'symlink',
+      isDirectory: () => kind === 'directory',
+      isFile: () => kind === 'file',
+      isBlockDevice: () => false,
+      isCharacterDevice: () => false,
+      isFIFO: () => false,
+      isSocket: () => false,
+    }));
+  };
+  const nodeLstat = async (absolute) => {
+    const value = String(absolute);
+    calls.push(`lstat ${value}`);
+    const kind = kindAt(value);
+    if (kind === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    return {
+      isSymbolicLink: () => kind === 'symlink',
+      isDirectory: () => kind === 'directory',
+      isFile: () => kind === 'file',
+      size: kind === 'file' ? POSIX_MOUNT_FILES[value].length : 0,
+    };
+  };
+  const fs = {
+    async resolve(target) {
+      const value = typeof target === 'string' ? target : String(target?.targetKey ?? target);
+      calls.push(`resolve ${value}`);
+      return { targetKey: value, displayPath: value };
+    },
+    async stat(target) {
+      const value = typeof target === 'string' ? target : String(target?.targetKey ?? target);
+      calls.push(`stat ${value}`);
+      const kind = kindAt(value);
+      if (kind === 'directory') return { type: 'directory', size: 0 };
+      if (kind === 'file') return { type: 'file', size: POSIX_MOUNT_FILES[value]?.length ?? 3 };
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    },
+    async readText(target) {
+      const value = typeof target === 'string' ? target : String(target?.targetKey ?? target);
+      calls.push(`readText ${value}`);
+      if (!(value in POSIX_MOUNT_FILES)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      return POSIX_MOUNT_FILES[value];
+    },
+    async listDir(target) {
+      const value = typeof target === 'string' ? target : String(target?.targetKey ?? target);
+      calls.push(`listDir ${value}`);
+      return (tree.get(value) ?? []).map(([name, kind]) => ({ name, type: kind, size: kind === 'file' ? POSIX_MOUNT_FILES[`${value.replace(/\/$/u, '')}/${name}`]?.length ?? 3 : undefined }));
+    },
+    processPath: (target) => String(target?.displayPath ?? target),
+  };
+  const table = mountTable ?? new Map([
+    ['/', 'ext4'],
+    ['/mnt/base', 'ext4'],
+    ['/mnt/base/local', 'ext4'],
+    ['/mnt/base/net', 'nfs4'],
+    ['/mnt/base/odd', 'fuse.raw'],
+    ['/home/u/project', 'ext4'],
+  ]);
+  const boundary = createPathBoundary({ platform: 'linux', cwd: { known: true, path: '/home/u/project' }, shareReads, mountTable: table });
+  const tools = createFsTools({ fs, platform: 'linux', cwd: { known: true, path: '/home/u/project' }, shareReads, pathBoundary: boundary, dirEntries: dirents, nodeLstat });
+  return { calls, fs, dirEntries: dirents, boundary, tools };
+}
+
+test('POSIX list_dir 含挂载点子项：被跳过的子项保留名称与目录项类型、无 size，占分页位置；不 lstat、不交给宿主 listDir，说明与遍历共用', async () => {
+  const fx = posixMountHarness({ shareReads: false });
+  const listed = await fx.tools.execute('list_dir', { path: '/mnt/base' });
+  assert.equal(listed.status, 'ok', JSON.stringify(listed));
+  assert.equal(listed.mountsSkipped, 2);
+  assert.equal(listed.linksSkipped, undefined);
+  assert.equal(listed.total, 4);
+  assert.deepEqual(listed.entries.map((entry) => [entry.name, entry.type]), [['file.txt', 'file'], ['local', 'directory'], ['net', 'directory'], ['odd', 'directory']]);
+  const net = listed.entries.find((entry) => entry.name === 'net');
+  const odd = listed.entries.find((entry) => entry.name === 'odd');
+  assert.equal(Object.hasOwn(net, 'size'), false, '网络挂载子项不写 size 等宿主字段');
+  assert.equal(Object.hasOwn(odd, 'size'), false, '无法确认挂载的子项不写 size 等宿主字段');
+  assert.equal(listed.note, mountSkippedText('zh', 2));
+  assert.equal(fx.calls.some((call) => /^(?:lstat|resolve|listDir|stat|readText) \/mnt\/base\/(?:net|odd)\b/u.test(call)), false, '被跳过子项零 lstat/realpath/宿主访问');
+  assert.equal(fx.calls.some((call) => call.startsWith('listDir ')), false, '含被跳过子项时不调用宿主 listDir');
+  // 分页按完整清单计数：被跳过的子项仍占 offset/nextOffset 的位置，不会漏掉后页。
+  const first = await fx.tools.execute('list_dir', { path: '/mnt/base', limit: 2, offset: 0 });
+  assert.deepEqual(first.entries.map((entry) => entry.name), ['file.txt', 'local']);
+  assert.equal(first.nextOffset, 2);
+  assert.equal(first.truncated, true);
+  const second = await fx.tools.execute('list_dir', { path: '/mnt/base', limit: 2, offset: 2 });
+  assert.deepEqual(second.entries.map((entry) => [entry.name, entry.type]), [['net', 'directory'], ['odd', 'directory']]);
+  assert.equal(second.mountsSkipped, 2);
+  assert.equal(second.note, mountSkippedText('zh', 2));
+  assert.equal(second.truncated, false);
+  assert.equal(second.nextOffset, undefined);
+  // 链接与挂载跳过分开计数、混入时都不交给宿主 listDir。
+  const mixed = posixMountHarness({ shareReads: false, withLink: true });
+  const withLink = await mixed.tools.execute('list_dir', { path: '/mnt/base' });
+  assert.equal(withLink.linksSkipped, 1);
+  assert.equal(withLink.mountsSkipped, 2);
+  assert.equal(withLink.entries.find((entry) => entry.name === 'link').type, 'symlink');
+  assert.ok(withLink.note.includes('含 1 个链接项，未解析目标'));
+  assert.ok(withLink.note.includes(mountSkippedText('zh', 2)));
+  assert.equal(mixed.calls.some((call) => /^(?:lstat|resolve|listDir) \/mnt\/base\/(?:link|net|odd)\b/u.test(call)), false);
+});
+
+test('POSIX 开启态 list_dir：network 子项照常 lstat 并留在清单，unknown 子项仍跳过并计数', async () => {
+  const fx = posixMountHarness({ shareReads: true });
+  const listed = await fx.tools.execute('list_dir', { path: '/mnt/base' });
+  assert.equal(listed.status, 'ok', JSON.stringify(listed));
+  assert.equal(listed.mountsSkipped, 1);
+  assert.equal(listed.note, mountSkippedText('zh', 1));
+  assert.deepEqual(listed.entries.map((entry) => [entry.name, entry.type]), [['file.txt', 'file'], ['local', 'directory'], ['net', 'directory'], ['odd', 'directory']]);
+  assert.ok(fx.calls.includes('lstat /mnt/base/net'), '开启态 network 子项照常 lstat');
+  assert.equal(fx.calls.includes('lstat /mnt/base/odd'), false, '开启态 unknown 子项仍不访问');
+  assert.equal(fx.calls.some((call) => call.startsWith('listDir ')), false);
+  // 英文审查：共用句按语言取句。
+  const review = createReviewTools({
+    fs: fx.fs,
+    platform: 'linux',
+    localPlatform: 'linux',
+    binding: { cwdKnown: true, cwd: '/home/u/project', sessionId: 's1' },
+    pathBoundary: fx.boundary,
+    dirEntries: fx.dirEntries,
+    nodeLstat: async (p) => ({ isSymbolicLink: () => false, isDirectory: () => String(p).replace(/\/[^/]+$/u, '') === '/mnt/base', isFile: () => String(p) === '/mnt/base/file.txt', size: 3 }),
+    language: 'en',
+  });
+  const listedEn = await review.execute('list_dir', { path: '/mnt/base' });
+  assert.equal(listedEn.isError, false, JSON.stringify(listedEn));
+  assert.equal(listedEn.payload.note, mountSkippedText('en', 1));
+});
+
+test('POSIX search_files/find_files 遍历：关闭态跳过 network 与 unknown 子树并计入 mountsSkipped，零访问、本地子树照常；开启态 network 进入、unknown 跳过', async () => {
+  for (const [tool, args, expectedClosed, expectedOpen] of [
+    ['search_files', { query: 'needle' }, ['/mnt/base/local/ok.txt'], ['/mnt/base/local/ok.txt', '/mnt/base/net/secret.txt']],
+    ['find_files', { pattern: '**/*.txt' }, ['/mnt/base/file.txt', '/mnt/base/local/ok.txt'], ['/mnt/base/file.txt', '/mnt/base/local/ok.txt', '/mnt/base/net/secret.txt']],
+  ]) {
+    const closed = posixMountHarness({ shareReads: false });
+    const closedResult = await closed.tools.execute(tool, { path: '/mnt/base', ...args });
+    assert.equal(closedResult.status, 'ok', `${tool} closed: ${JSON.stringify(closedResult)}`);
+    assert.deepEqual((tool === 'search_files' ? closedResult.hits.map((hit) => hit.path) : closedResult.results.map((item) => item.path)).sort(), expectedClosed);
+    assert.equal(closedResult.mountsSkipped, 2);
+    assert.equal(closedResult.note, mountSkippedText('zh', 2));
+    assert.equal(closed.calls.some((call) => /\/(?:net|odd)(?:\/|\b)/u.test(call.split(' ').slice(1).join(' '))), false, `${tool} 关闭态不访问被跳过子树`);
+    const open = posixMountHarness({ shareReads: true });
+    const openResult = await open.tools.execute(tool, { path: '/mnt/base', ...args });
+    assert.equal(openResult.status, 'ok', `${tool} open: ${JSON.stringify(openResult)}`);
+    assert.deepEqual((tool === 'search_files' ? openResult.hits.map((hit) => hit.path) : openResult.results.map((item) => item.path)).sort(), expectedOpen);
+    assert.equal(openResult.mountsSkipped, 1);
+    assert.equal(openResult.note, mountSkippedText('zh', 1));
+    assert.equal(open.calls.some((call) => call.includes('/mnt/base/odd')), false, `${tool} 开启态 unknown 子树仍不访问`);
+  }
+});
+
+test('POSIX 工具说明与三句整句按平台取用（design §4.4）：非 Windows 不含 UNC、盘符称呼，Windows 定稿句不变', () => {
+  for (const [language, index] of [['zh', 0], ['en', 1]]) {
+    const network = localizedToolMessage(language, { code: 'PATH_NETWORK_UNSUPPORTED' }, { shareReads: false, platform: 'linux' }).message;
+    const cwd = localizedToolMessage(language, { code: 'CWD_PATH_UNSUPPORTED' }, { shareReads: false, platform: 'linux' }).message;
+    const unverified = localizedToolMessage(language, { code: 'PATH_MOUNT_UNVERIFIED' }, { shareReads: false, platform: 'linux' }).message;
+    assert.equal(network, index === 0 ? '该路径位于挂载的网络共享上（如 NFS、SMB）；查询它就会访问远端，因此没有调用文件接口。请改用本机路径。共享盘读取已关闭。' : 'The path is on a mounted network share (such as NFS or SMB); querying it would contact the remote host, so the file interface was not called. Use a local path. Reading network shares is turned off.');
+    assert.equal(cwd, index === 0 ? '已记录的工作目录位于挂载的网络共享上，或其挂载类型无法确认；相对路径没有解析。可改用可确认的本地绝对路径。共享盘读取已关闭。' : 'The recorded working directory is on a mounted network share, or its mount type could not be confirmed; the relative path was not resolved. Use a confirmed local absolute path. Reading network shares is turned off.');
+    assert.equal(unverified, index === 0 ? '无法确认这条路径是否在本机磁盘上，因此本次没有查询这条路径。' : 'The mount type of this path could not be confirmed as a local disk, so this path was not queried this time.');
+    for (const banned of ['UNC', '盘符', 'mapped drive', 'drive type']) {
+      assert.equal(`${network}${cwd}${unverified}`.includes(banned), false, `${language} 非 Windows 整句不含“${banned}”`);
+    }
+    const search = FS_TOOL_DEFINITIONS.find((definition) => definition.name === 'search_files');
+    const find = FS_TOOL_DEFINITIONS.find((definition) => definition.name === 'find_files');
+    const posixSearch = toolSchemaOf(language, search, 'linux');
+    const posixFind = toolSchemaOf(language, find, 'linux');
+    assert.ok(!('descriptionPosix' in posixSearch) && !('descriptionPosixZh' in posixSearch));
+    assert.equal(posixSearch.description.includes('目录联结点'), false);
+    assert.equal(posixSearch.description.includes('directory junctions'), false);
+    assert.equal(posixFind.description.includes('目录联结点'), false);
+    assert.equal(posixFind.description.includes('directory junctions'), false);
+    assert.ok(posixSearch.description.includes(language === 'zh' ? '不跟随符号链接，也不读取它们的目标。' : 'Symbolic links are not followed, and their targets are not read.'));
+    const windowsSearch = toolSchemaOf(language, search, 'win32');
+    assert.ok(windowsSearch.description.includes(language === 'zh' ? '不跟随符号链接与目录联结点，也不读取它们的目标。' : 'Symbolic links and directory junctions are not followed, and their targets are not read.'));
+  }
+});
+
+test('macOS 挂载输出歧义行不覆盖已有条目、确定条目之后可覆盖；含 on 的共享名与含括号挂载点解析正确；无根挂载条目整表不可用', () => {
+  const parsed = parseMacMountOutput([
+    '/dev/disk1s1 on / (apfs, local)',
+    '/dev/disk2s1 on /Volumes/Net (apfs, local)',
+    '//u@srv/disk on /Volumes/Net on /Volumes/Real (smbfs, nodev)',
+    '//u@srv/My on Share on /Volumes/My on Share (smbfs, nodev)',
+    '/dev/disk3s1 on /Volumes/Disk (Backup) (apfs, local)',
+  ].join('\n'));
+  assert.equal(parsed.get('/'), 'apfs');
+  assert.equal(parsed.get('/Volumes/Net'), 'apfs', '歧义行的假候选不能覆盖已登记的本地条目');
+  assert.equal(parsed.get('/Volumes/Real'), 'smbfs', '歧义行的真实候选按尚未登记登记');
+  assert.equal(parsed.get('/Volumes/My on Share'), 'smbfs', '含 on 的共享名解析出真实挂载点');
+  assert.equal(parsed.get('/Volumes/Disk (Backup)'), 'apfs', '挂载点含括号仍取行尾类型');
+  const overwrite = parseMacMountOutput([
+    '/dev/disk1s1 on / (apfs, local)',
+    '//u@srv/disk on /Volumes/Real on /Volumes/Ambiguous (smbfs, nodev)',
+    '/dev/disk4s1 on /Volumes/Ambiguous (apfs, local)',
+  ].join('\n'));
+  assert.equal(overwrite.get('/Volumes/Ambiguous'), 'apfs', '之后的确定条目仍可覆盖歧义条目');
+  assert.throws(() => parseMacMountOutput(''), /root mount point/u, '空输出没有根挂载条目，整表不可用');
+  assert.throws(() => parseMacMountOutput('/dev/disk1s1 on /Volumes/NoRoot (apfs, local)'), /root mount point/u, '缺少根挂载条目整表不可用');
+  assert.throws(() => parseMacMountOutput('/dev/disk1s1 on / (apfs, local)\nbroken line'), /mount line/u, '任一非空行不可解析整表不可用');
+});
+
+test('挂载表并发首次查询同享一次：两个调用都得到同一类别与来源，失败同样缓存并计入健康记录，取消时两个立即中止且残留只登记一次', async () => {
+  const pendingSpawn = () => {
+    const calls = [];
+    let child;
+    const spawnImpl = (command, args, options) => {
+      calls.push({ command, args: [...args], options });
+      child = new EventEmitter();
+      child.pid = 4343;
+      child.stdout = new EventEmitter();
+      child.stdout.setEncoding = () => {};
+      child.stderr = new EventEmitter();
+      child.stderr.setEncoding = () => {};
+      child.killed = false;
+      child.kill = () => {
+        child.killed = true;
+        setImmediate(() => { child.emit('exit', null, 'SIGKILL'); child.emit('close', null, 'SIGKILL'); });
+        return true;
+      };
+      return child;
+    };
+    const finish = (stdout, code = 0) => {
+      if (stdout.length > 0) child.stdout.emit('data', stdout);
+      child.emit('close', code, null);
+    };
+    return { spawnImpl, calls, finish };
+  };
+  const okSpawn = pendingSpawn();
+  const ok = createDriveTypes({ platform: 'darwin', mountCommand: '/sbin/mount', exists: () => true, spawnImpl: okSpawn.spawnImpl });
+  const pendingFirst = ok.mountLookup('/Volumes/Net Share/sub');
+  const pendingSecond = ok.mountLookup('/Volumes/Net Share/sub');
+  assert.equal(okSpawn.calls.length, 1, '并发首次查询只启动一次');
+  okSpawn.finish(MAC_MOUNT_OUTPUT);
+  const [first, second] = await Promise.all([pendingFirst, pendingSecond]);
+  assert.equal(first.class, 'network');
+  assert.equal(first.source, 'mount-table');
+  assert.deepEqual(second, first, '后到的调用等同一次查询的结果');
+  assert.equal(okSpawn.calls.length, 1);
+  const cached = await ok.mountLookup('/Volumes/My Disk/file');
+  assert.equal(cached.class, 'local');
+  assert.equal(cached.source, 'cache');
+  assert.equal(ok.mountState.cacheHits, 1);
+  const failedSpawn = pendingSpawn();
+  const failed = createDriveTypes({ platform: 'darwin', mountCommand: '/sbin/mount', exists: () => true, spawnImpl: failedSpawn.spawnImpl });
+  const badFirst = failed.mountLookup('/Volumes/Net Share/sub');
+  const badSecond = failed.mountLookup('/Volumes/Net Share/sub');
+  failedSpawn.finish('not a mount line\n');
+  assert.deepEqual(await Promise.all([badFirst, badSecond]), [
+    { class: 'unknown', source: 'unavailable' },
+    { class: 'unknown', source: 'unavailable' },
+  ]);
+  assert.equal(failedSpawn.calls.length, 1, '失败也只查询一次');
+  assert.equal(createDriveTypesHealth().record(failed.mountState), true, '不可解析的挂载输出计入持续故障');
+  const controller = new AbortController();
+  const hanging = pendingSpawn();
+  const residuals = [];
+  const cancelled = createDriveTypes({
+    platform: 'darwin',
+    mountCommand: '/sbin/mount',
+    exists: () => true,
+    spawnImpl: hanging.spawnImpl,
+    signal: controller.signal,
+    remaining: () => 5000,
+    stopBudgets: { directExitMs: 10, forceExitMs: 10, totalMs: 100, residualPollMs: 5, residualMaxMs: 50 },
+    onResidual: (stop, wait) => residuals.push({ stop, wait }),
+  });
+  const cancelledFirst = cancelled.mountLookup('/Volumes/Net Share/sub');
+  const cancelledSecond = cancelled.mountLookup('/Volumes/Net Share/sub');
+  assert.equal(hanging.calls.length, 1);
+  controller.abort();
+  assert.deepEqual(await Promise.all([cancelledFirst, cancelledSecond]), [
+    { class: 'unknown', source: 'aborted' },
+    { class: 'unknown', source: 'aborted' },
+  ], '取消时两个等待者都立即返回 aborted');
+  assert.equal(cancelled.mountState.status, 'cancelled');
+  assert.equal(residuals.length, 1, '残留只登记一次');
+  assert.equal(typeof residuals[0].wait?.then, 'function');
+  await residuals[0].wait;
+  assert.deepEqual(await cancelled.mountLookup('/Volumes/My Disk/file'), { class: 'unknown', source: 'aborted' }, '取消后不再发起查询');
+  assert.equal(hanging.calls.length, 1);
+});
+
+test('非 Windows 没有可用挂载表：查询持续失败时材料状态另写“只查了部分范围”，取消/到点中止只写 agents-file-read-stopped；健康记录不计中止', async () => {
+  const binding = { sessionId: 's1', callId: 'c1', toolName: 'pwsh', sessionInfo: { kind: 'main' }, requester: { inbox: { nextTurn: [], nextStep: [] } }, arguments: { command: 'x' }, argumentsSource: 'cache', cwd: '/home/u/project', cwdKnown: true };
+  const fs = {
+    async resolve() { throw new Error('不应访问'); },
+    async stat() { throw new Error('不应访问'); },
+    async readText() { throw new Error('不应访问'); },
+  };
+  const empty = createDriveTypes({ platform: 'linux', mountInfo: '' });
+  const failedBoundary = createPathBoundary({ platform: 'linux', cwd: { known: true, path: '/home/u/project' }, driveTypes: empty, shareReads: false });
+  const reads = [];
+  const failed = await assembleContext({
+    binding,
+    cfg: {},
+    reader: sessionHost('/home/u/project'),
+    readCurrentInstructions: (dir, signal, boundary) => readCurrentInstructions(fs, dir, signal, boundary, { platform: 'linux', dirEntries: async () => { reads.push(dir); return []; } }),
+    pathBoundary: failedBoundary,
+    language: 'en',
+  });
+  assert.equal(reads.length, 0);
+  const failedNotes = failed.materialStatus.notes.filter((note) => typeof note === 'object');
+  assert.deepEqual(failedNotes, [
+    { key: 'agents-file-skipped-share-off-mount', code: 'CWD_PATH_UNSUPPORTED' },
+    { key: 'mount-table-unavailable', code: 'MOUNT_TABLE_UNAVAILABLE' },
+  ]);
+  const failedText = renderMaterialStatus(failed, 'en');
+  assert.ok(failedText.includes('Only part of the range was checked'));
+  assert.ok(failedText.includes(MATERIAL_NOTE_TEXTS['mount-table-unavailable'].en));
+  // 取消/到点中止：边界返回 aborted 来源，补读写中止句，不写部分范围。
+  const abortedBoundary = createPathBoundary({ platform: 'linux', cwd: { known: true, path: '/home/u/project' }, shareReads: false, mountLookup: async () => ({ class: 'unknown', source: 'aborted' }) });
+  const aborted = await assembleContext({
+    binding,
+    cfg: {},
+    reader: sessionHost('/home/u/project'),
+    readCurrentInstructions: (dir, signal, boundary) => readCurrentInstructions(fs, dir, signal, boundary, { platform: 'linux', dirEntries: async () => [] }),
+    pathBoundary: abortedBoundary,
+    language: 'en',
+  });
+  assert.deepEqual(aborted.materialStatus.notes.filter((note) => typeof note === 'object'), [{ key: 'agents-file-read-stopped', code: 'STOPPED' }]);
+  const abortedText = renderMaterialStatus(aborted, 'en');
+  assert.equal(abortedText.includes('Only part of the range was checked'), false);
+  assert.ok(abortedText.includes(MATERIAL_NOTE_TEXTS['agents-file-read-stopped'].en));
+  const health = createDriveTypesHealth();
+  assert.equal(empty.mountState.status, 'empty-table');
+  assert.equal(health.record(empty.mountState), true, '挂载表持续失败计入健康记录');
+  assert.equal(health.record({ status: 'aborted' }), false, '到点中止不计入健康记录');
+  assert.equal(health.record({ status: 'cancelled' }), false, '取消不计入健康记录');
 });
