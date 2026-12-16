@@ -65,10 +65,12 @@ const reactStub = {
     const index = hookIndex;
     hookIndex += 1;
     if (!(index in hookStates)) hookStates[index] = typeof initial === 'function' ? initial() : initial;
+    // 延迟回包只能更新原组件，不能在 resetHooks 后写进另一个组件的同号槽位。
+    const states = hookStates;
     const setValue = (value) => {
-      hookStates[index] = typeof value === 'function' ? value(hookStates[index]) : value;
+      states[index] = typeof value === 'function' ? value(states[index]) : value;
     };
-    return [hookStates[index], setValue];
+    return [states[index], setValue];
   },
   useEffect: (fn) => {
     // 替身同步执行副作用：异步 setState 由用例用 tick 推进后重新渲染读取。
@@ -1923,6 +1925,85 @@ test('设置表单不自带标题块：插件名与描述由宿主详情页渲�
   assert.equal(flat.includes('dsafm_head_meta'), false, '渲染树无折叠头元信息块');
   assert.equal(flat.includes('dsafm_title'), false, '渲染树无卡片自带标题');
   assert.equal(flat.includes('dsafm_desc'), false, '渲染树无卡片自带描述');
+});
+
+test('模型档位乱序返回不覆盖后选模型、其他行编辑或删除，等待期间不能提交旧选择', async () => {
+  resetHooks();
+  const waits = new Map(['B', 'C', 'D', 'E'].map((id) => [id, Promise.withResolvers()]));
+  const reply = (id) => ({ ok: true, value: { efforts: [{ id }] } });
+  const reviewer = {
+    model: { model: 'p/A', effort: 'low' },
+    parentModelRules: ['one', 'two'].map((model) => ({ match: { provider: null, model }, target: { provider: 'p', model: 'A' }, effort: 'low' })),
+  };
+  const env = makeCtx({
+    snapshot: { status: 'ready', revision: 1, user: { reviewer }, value: { reviewer }, base: {}, writable: true },
+    call: async (endpoint, args) => {
+      if (endpoint.endsWith('/modelCatalog')) return { ok: true, value: { providers: [{ id: 'p', models: [...'ABCDE'].map((id) => ({ id })) }] } };
+      if (endpoint.endsWith('/modelEfforts')) return waits.get(args.model)?.promise ?? reply('low');
+      return { ok: true, value: {} };
+    },
+  });
+  loadClient().apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
+  await expandCard(card.component, props);
+  const draw = () => render(card.component, props);
+  const row = (i) => findAllByClass(draw(), 'dsafm_map_row')[i];
+  const model = (i) => findAllByClass(draw(), 'dsafm_model')[i];
+  const choose = (i, value) => model(i).props.onChange({ target: { value } });
+  choose(0, 'p/B');
+  assert.equal(model(0).props.value, 'p/B');
+  choose(0, 'p/C');
+  const save = () => findByClass(draw(), 'dsafm_save');
+  assert.equal(save().props.disabled, true);
+  save().props.onClick();
+  assert.equal(env.writes.length, 0);
+  waits.get('C').resolve(reply('low'));
+  await tick();
+  assert.equal(save().props.disabled, false, '不等待已被替换的选择');
+  waits.get('B').resolve(reply('high'));
+  await tick();
+  assert.equal(model(0).props.value, 'p/C');
+  choose(1, 'p/D');
+  choose(2, 'p/E');
+  findByClass(row(1), 'dsafm_map_scope_mode').props.onChange({ target: { value: 'named' } });
+  findByClass(row(0), 'dsafm_map_del').props.onClick();
+  assert.equal(save().props.disabled, true);
+  waits.get('E').resolve(reply('high'));
+  await tick();
+  assert.equal(save().props.disabled, false);
+  waits.get('D').resolve(reply('low'));
+  await tick();
+  assert.equal(findAllByClass(draw(), 'dsafm_map_row').length, 1);
+  save().props.onClick();
+  await tick();
+  const written = Object.fromEntries(env.writes.map((op) => [op.path.join('.'), op.value]));
+  assert.deepEqual(written['reviewer.model'], { model: 'p/C', effort: 'low' });
+  assert.deepEqual(written['reviewer.parentModelRules'], [{ match: { provider: 'p', model: 'two' }, target: { provider: 'p', model: 'E' }, effort: '' }]);
+});
+
+test('显式填回继承值会新增覆盖，没有覆盖时清空不写 unset', async () => {
+  resetHooks();
+  const value = { reviewer: { timeoutMs: 15000 }, mode: 'rules' };
+  const env = makeCtx({ snapshot: { status: 'ready', revision: 1, user: {}, value, base: value, writable: true } });
+  loadClient().apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
+  const tree = await expandCard(card.component, props);
+  const input = findAllNodes(tree, (node) => node.props?.id === 'approve-for-me-ctl-reviewer-timeoutMs')[0];
+  const mode = findAllNodes(tree, (node) => node.props?.id === 'approve-for-me-ctl-mode')[0];
+  const save = () => findByClass(render(card.component, props), 'dsafm_save');
+  input.props.onEdit('-1');
+  const error = findByClass(render(card.component, props), 'dsafm_field_error');
+  assert.equal(error.props.children.type, primitivesStub.IconCloseCircleFillRegular);
+  input.props.onEdit('');
+  mode.props.onChange({ target: { value: '' } });
+  assert.equal(save().props.disabled, true);
+  input.props.onEdit('15000');
+  assert.equal(save().props.disabled, false);
+  save().props.onClick();
+  await tick();
+  assert.deepEqual(env.writes.map(({ op, path, value }) => [op, path.join('.'), value]), [['set', 'reviewer.timeoutMs', 15000]]);
 });
 
 test('默认审查模型行：模型与推理强度两个下拉，换模型只暂存、保存才写 scope', async () => {
@@ -14521,7 +14602,8 @@ test('设置页收起摘要（requirements §6.1）：只取生效值显示接�
       const summary = findByClass(groupOf(root, id), 'dsafm_group_summary');
       return summary === undefined ? null : flatText(summary);
     };
-    assert.equal(summaryText(tree, 'basic'), null, '基本设置初始展开，不显示摘要');
+    assert.ok(summaryText(tree, 'basic').includes(dicts['summary.takeover.on']));
+    assert.ok(summaryText(tree, 'basic').includes(dicts['summary.takeover.onDetail']));
     assert.equal(summaryText(tree, 'privacy'), dicts['summary.share.off'], '隐私组收起仍显示共享盘读取生效值');
     assert.equal(summaryText(tree, 'manual'), dicts['summary.manual.early'], '人工组收起仍显示能否提前作答');
     assert.ok(summaryText(tree, 'queue').includes(dicts['summary.concurrency.limit'].replace('{count}', '2')), '并发组摘要显示全局上限');
@@ -14529,7 +14611,7 @@ test('设置页收起摘要（requirements §6.1）：只取生效值显示接�
     assert.ok(records.includes(dicts['option.ui.trace.capture.summary']), '记录组显示记录内容选项');
     assert.ok(records.includes(dicts['summary.records.cleanupNone']), '记录组显示自动清理状态');
 
-    // 收起基本设置后显示接管状态、后果与定位按钮；展开后摘要消失，由字段承接。
+    // 基本设置收起后仍显示接管状态、后果与定位按钮。
     findByClass(groupOf(tree, 'basic'), 'dsafm_group_head').props.onClick();
     hookIndex = 0;
     tree = render(card.component, props);
@@ -15277,7 +15359,11 @@ test('设置风险提示逐字取 §6.4.2 原文：状态短语与共同后果�
   assert.ok(SOURCE.includes('background:var(--dsw-alias-state-warn-tertiary)'), '风险行有随主题调整的淡色背景');
   assert.ok(SOURCE.includes('.dsafm_out_risk{'), '组外风险有独立样式');
   assert.ok(SOURCE.includes('.dsafm_out_fault{'), '组外故障有独立样式而非错误样式');
-  assert.ok(SOURCE.includes('.dsafm_out_error svg{'), '组外错误有独立错误图标取色');
+  assert.match(SOURCE, /\.dsafm_out_error svg[^{}]*\{color:var\(--dsw-alias-state-error-primary\)/u);
+  assert.match(SOURCE, /\.dsafm_locate\{[^}]*min-height:24px;min-width:24px/u);
+  for (const head of ['dsafm_map_head', 'dsafm_cmap_head']) {
+    assert.ok(SOURCE.split(`.${head}{`)[1].split('}')[0].includes('var(--dsw-alias-label-secondary)'));
+  }
   const mount = async (lang, value) => {
     resetHooks();
     const client = loadClient();

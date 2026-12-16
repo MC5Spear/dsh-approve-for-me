@@ -2146,7 +2146,7 @@ window.__ModuleLoader__.load({
 			// 操作列 56px 下限——auto 收缩时删除按钮会紧贴字段右缘。
 			".dsafm_map{display:flex;flex-direction:column;gap:6px}",
 			".dsafm_map_head,.dsafm_map_row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1.5fr) minmax(0,1.5fr) minmax(96px,.8fr) minmax(56px,auto);gap:8px;align-items:center;min-width:0}",
-			".dsafm_map_head{font-size:12px;color:var(--dsw-alias-label-tertiary)}",
+			".dsafm_map_head{font-size:12px;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_map_row select{width:100%;min-width:0}",
 			".dsafm_map_rowwrap{display:flex;flex-direction:column;gap:4px;min-width:0}",
 			// 单元格与列名（design §10.2「规则表与并发表的窄布局」）：每个单元格是单列 grid——列名元素在上、
@@ -2170,7 +2170,7 @@ window.__ModuleLoader__.load({
 			".dsafm_map_note{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			// 模型并发映射表（需求增补 H6，design §10.2）：审查模型／上限／操作三列；列距与行编辑
 			// 规格沿用规则表（.dsafm_cell 单元格、.dsafm_map_rowwrap 外壳与 .dsafm_map_del 删除键复用，本处只定义三列轨道）。
-			".dsafm_cmap_head{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(96px,.8fr) minmax(56px,auto);gap:8px;align-items:center;min-width:0;font-size:12px;color:var(--dsw-alias-label-tertiary)}",
+			".dsafm_cmap_head{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(96px,.8fr) minmax(56px,auto);gap:8px;align-items:center;min-width:0;font-size:12px;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_cmap_row{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(96px,.8fr) minmax(56px,auto);gap:8px;align-items:center;min-width:0}",
 			// 额外取证目录行表（design §7.2）：工作区／额外目录／操作三列；轨道与行编辑规格沿用
 			// 模型并发映射。目录列承载一目录一控件的子控件列（每个目录一个输入＋删除键，
@@ -2191,10 +2191,10 @@ window.__ModuleLoader__.load({
 			"body[data-ds-dark-theme] .dsafm_out_risk,body[data-ds-dark-theme] .dsafm_out_risk svg{color:var(--dsw-alias-state-warn-label)}",
 			".dsafm_out_fault{padding:6px 10px;border-left:3px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary)}",
 			".dsafm_out_fault svg{color:var(--dsw-alias-label-secondary)}",
-			".dsafm_out_error svg{color:var(--dsw-alias-state-error-primary)}",
+			".dsafm_out_error svg,.dsafm_field_error svg,.dsafm_map_dup svg{color:var(--dsw-alias-state-error-primary)}",
 			".dsafm_faultline{display:flex;align-items:flex-start;gap:6px;padding:6px 10px;border-left:3px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;overflow-wrap:anywhere}",
 			".dsafm_faultline svg{flex:none;margin-top:2px;color:var(--dsw-alias-label-secondary)}",
-			".dsafm_locate{appearance:none;border:1px solid var(--dsw-alias-border-l4);border-radius:6px;padding:1px 8px;font-family:inherit;font-size:12px;line-height:1.5;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);cursor:pointer}",
+			".dsafm_locate{appearance:none;min-height:24px;min-width:24px;border:1px solid var(--dsw-alias-border-l4);border-radius:6px;padding:1px 8px;font-family:inherit;font-size:12px;line-height:1.5;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);cursor:pointer}",
 			// 冷却徽标（需求增补 H5，design §7.3）：输入区座位旁的告警胶囊，与模型控件同一挂点、
 			// 同一显隐依据。取色沿用分置醒目提示的两主题对比度方案（浅色深琥珀、深色 warn-label、背景 warn-tertiary）。
 			// 挂点行允许换行：分置提示行（未单独选模型等长句）的基准宽远大于徽标，不换行的行按基准宽
@@ -7190,7 +7190,7 @@ window.__ModuleLoader__.load({
 			 */
 			const requestEfforts = (ref) => {
 				if (rpcCall === null || splitRef(ref).model.length === 0 || efforts[ref] !== undefined) return;
-				setEfforts((previous) => (previous[ref] === undefined ? { ...previous, [ref]: { efforts: [] } } : previous));
+				setEfforts((previous) => (previous[ref] === undefined ? { ...previous, [ref]: { efforts: [], loading: true } } : previous));
 				fetchEfforts(rpcCall, ref).then((entry) => setEfforts((previous) => ({ ...previous, [ref]: entry })));
 			};
 
@@ -7199,6 +7199,15 @@ window.__ModuleLoader__.load({
 			const base = snapshot?.base ?? {};
 			const writable = snapshot?.writable === true;
 
+			// 选择立即写进草稿。异步响应只更新按模型区分的档位表，不能改写模型、行或其他草稿。
+			const resolveEffort = (choice) => {
+				if (!choice.checkEffort) return choice;
+				const ref = choice.ref ?? choice.model;
+				const entry = efforts[ref];
+				if (rpcCall && ref && (!entry || entry.loading)) return choice;
+				const effort = entry?.efforts.some((item) => item.id === choice.effort) ? choice.effort : "";
+				return { ...choice, effort, checkEffort: false };
+			};
 			const RULES_PATH = ["reviewer", "parentModelRules"];
 			const MAP_KEY = RULES_PATH.join(".");
 			const rulesSeedRaw = getPath(value, RULES_PATH);
@@ -7210,7 +7219,7 @@ window.__ModuleLoader__.load({
 			const displayTable =
 				mapStaged !== undefined && mapStaged.clear === true
 					? tableOf(rulesBase)
-					: tableState ?? tableOf(rulesSeed);
+					: (tableState ?? tableOf(rulesSeed)).map(resolveEffort);
 			// 重复条件防线（design §7.2）：按行条件键计数，涉事行显示行级错误并阻止保存。
 			const conditionCounts = new Map();
 			for (const row of displayTable) {
@@ -7255,7 +7264,15 @@ window.__ModuleLoader__.load({
 			 * @param {readonly string[]} path - 字段路径。
 			 * @returns {void}
 			 */
-			const stageClear = (path) => stageEntry(path.join("."), { clear: true });
+			const stageClear = (path) => {
+				const key = path.join(".");
+				if (getPath(user, path) !== undefined) return stageEntry(key, { clear: true });
+				setStaged((previous) => {
+					const next = { ...previous };
+					delete next[key];
+					return next;
+				});
+			};
 			/**
 			 * @param {readonly string[]} path - 字段路径。
 			 * @param {unknown} val - 结构化值（presets 数组 / model 对象 / 行表 / 布尔）。
@@ -7317,12 +7334,12 @@ window.__ModuleLoader__.load({
 
 			/** 结构化字段的保存规格（与 FIELDS 同一条暂存 → 保存路径）；映射表单独处理（见 plan 内）。 */
 			const SPECIAL_PLAN = [
-				{ path: ["reviewer", "model"], toValue: (val) => val.model === "" ? "" : val },
+				{ path: ["reviewer", "model"], toValue: (val) => val.model === "" ? "" : choiceOf(resolveEffort(val)) },
 				{ path: ["trigger", "presets"], toValue: (val) => (Array.isArray(val) ? val : []) },
 			];
 
 			const mapOpsFor = (rows) => {
-				const rules = persistableOf(rows);
+				const rules = persistableOf(rows.map(resolveEffort));
 				return { rules, changed: JSON.stringify(rules) !== JSON.stringify(rulesSeed) };
 			};
 			/**
@@ -7334,7 +7351,7 @@ window.__ModuleLoader__.load({
 			 */
 			const updateRows = (next) => {
 				setTableState(next);
-				if (next.some(missingProvider) || mapOpsFor(next).changed) {
+				if (next.some((row) => missingProvider(row) || row.checkEffort) || mapOpsFor(next).changed) {
 					stageRows(next);
 					return;
 				}
@@ -7434,13 +7451,14 @@ window.__ModuleLoader__.load({
 
 
 			/**
-			 * 保存计划：逐暂存条目解析——非法值阻塞（invalid）；与快照现值相同的条目跳过；
-			 * clear 在用户层无键时也无操作（官方 SettingsFormModel.plan 同款语义）。
-			 * @returns {{ops: object[], invalid: boolean}} 路径操作与合法性。
+			 * 只比较用户层：显式选择与继承值相同也要写入覆盖，无覆盖时不提交清除操作。
+			 * @returns {{ops: object[], invalid: boolean, checkingEffort: boolean}} 路径操作、合法性及是否仍需核对档位。
 			 */
 			const plan = () => {
 				const ops = [];
 				let invalid = false;
+				const checkingEffort = displayTable.some((row) => row.checkEffort) ||
+					Boolean(resolveEffort(staged["reviewer.model"]?.value ?? {}).checkEffort);
 				for (const field of FIELDS) {
 					const entry = staged[field.path.join(".")];
 					if (entry === undefined) continue;
@@ -7459,8 +7477,7 @@ window.__ModuleLoader__.load({
 						invalid = true;
 						continue;
 					}
-					const current = getPath(value, field.path);
-					if (JSON.stringify(current ?? null) === JSON.stringify(parsed.value ?? null)) continue;
+					if (JSON.stringify(getPath(user, field.path)) === JSON.stringify(parsed.value)) continue;
 					ops.push(parsed.value === undefined ? { op: "unset", path: field.path } : { op: "set", path: field.path, value: parsed.value });
 				}
 				for (const spec of SPECIAL_PLAN) {
@@ -7471,8 +7488,7 @@ window.__ModuleLoader__.load({
 						continue;
 					}
 					const nextValue = spec.toValue(entry.value);
-					const current = getPath(value, spec.path);
-					if (JSON.stringify(current ?? null) === JSON.stringify(nextValue ?? null)) continue;
+					if (JSON.stringify(getPath(user, spec.path)) === JSON.stringify(nextValue)) continue;
 					ops.push({ op: "set", path: spec.path, value: nextValue });
 				}
 				const mapEntry = staged[MAP_KEY];
@@ -7539,12 +7555,12 @@ window.__ModuleLoader__.load({
 						}
 					}
 				}
-				return { ops, invalid };
+				return { ops, invalid, checkingEffort };
 			};
 
 			const planNow = plan();
-			const dirty = planNow.ops.length > 0 || planNow.invalid;
-			const blocked = planNow.ops.length === 0 || planNow.invalid || phase === "saving" || confirming !== null;
+			const dirty = planNow.ops.length > 0 || planNow.invalid || planNow.checkingEffort;
+			const blocked = planNow.ops.length === 0 || planNow.invalid || planNow.checkingEffort || phase === "saving" || confirming !== null;
 
 			// 离开确认（requirements §6.1、design §10.2）：仅在草稿与生效层有差异时注册浏览器原生 beforeunload；
 			// 无修改时不注册、不询问。容器内导航无法拦截，页面另持续显示“离开此页会丢失未保存的修改。”。
@@ -7590,7 +7606,7 @@ window.__ModuleLoader__.load({
 			 */
 			const save = () => {
 				const current = plan();
-				if (current.ops.length === 0 || current.invalid || phase === "saving" || confirming !== null) return;
+				if (current.ops.length === 0 || current.invalid || current.checkingEffort || phase === "saving" || confirming !== null) return;
 			// 记下草稿代次：必须在**发出时**（本批 ops 生成、收单
 			// 回包之前）捕获——保存中控件仍可编辑（仅 !writable 禁用），宿主收单回包后再取
 			// 会把回包前的新编辑并入「本批代次」，本批晚到的成功就会清掉这些新编辑。
@@ -7770,6 +7786,7 @@ window.__ModuleLoader__.load({
 					label: t(field.labelKey),
 					path: field.path,
 					hint: null,
+					labelExtra: invalid ? jsxRuntime.jsx("span", { className: "dsafm_field_error", "aria-hidden": true, children: errorIcon() }) : null,
 					helpText: t(`help.${key}`),
 					warn: warnLineOf(field),
 					onReset: () => stageClear(field.path),
@@ -7944,14 +7961,15 @@ window.__ModuleLoader__.load({
 			 * @returns {object} 元素。
 			 */
 			const effortSelect = (ref, current, onChange, describedby, ariaProps) => {
-				const view = effortOptions(efforts[ref], current, t("effort.default"), t("card.effort.unsupported"));
+				const loading = efforts[ref]?.loading === true;
+				const view = effortOptions(efforts[ref], current, t("effort.default"), loading ? "" : t("card.effort.unsupported"));
 				return jsxRuntime.jsxs("select", {
 					className: "dsafm_input dsafm_effort",
 					value: current,
 					title: current.length === 0 ? t("effort.default") : current,
 					...(ariaProps ?? { "aria-label": t("card.map.col.effort") }),
 					"aria-describedby": typeof describedby === "string" ? describedby : undefined,
-					disabled: !writable || !view.writable,
+					disabled: !writable || loading || !view.writable,
 					onChange: (event) => onChange(event.target.value),
 					children: view.options.map((option) =>
 						jsxRuntime.jsx(
@@ -7968,24 +7986,8 @@ window.__ModuleLoader__.load({
 				});
 			};
 
-			/**
-			 * 换模型后保留哪个档位：新模型支持就保留，否则清空（design §7.3 的同一规则）。
-			 * @param {string} ref - 新模型引用。
-			 * @param {string} current - 当前档位。
-			 * @returns {Promise<string>} 档位。
-			 */
-			const pickEffort = (ref, current) => {
-				if (current.length === 0 || splitRef(ref).model.length === 0) return Promise.resolve("");
-				const cached = efforts[ref];
-				if (cached !== undefined) return Promise.resolve(cached.efforts.some((item) => item.id === current) ? current : "");
-				return fetchEfforts(rpcCall, ref).then((entry) => {
-					setEfforts((previous) => ({ ...previous, [ref]: entry }));
-					return entry.efforts.some((item) => item.id === current) ? current : "";
-				});
-			};
-
 			// 结构化字段的显示值（暂存优先；种子与组合层默认值经归一化后取用）；映射表显示值见 displayTable。
-			const displayChoice = specialOf(["reviewer", "model"], choiceOf).display;
+			const displayChoice = resolveEffort(specialOf(["reviewer", "model"], choiceOf).display);
 			const displayPresets = specialOf(["trigger", "presets"], (raw) => (Array.isArray(raw) ? raw : [])).display;
 
 			react.useEffect(() => {
@@ -7997,7 +7999,9 @@ window.__ModuleLoader__.load({
 			const stageModel = (next) => stageValue(["reviewer", "model"], next);
 
 			const chooseDefaultModel = (ref) => {
-				pickEffort(ref, displayChoice.effort).then((effort) => stageModel({ model: ref, effort }));
+				requestEfforts(ref);
+				const effort = ref ? displayChoice.effort : "";
+				stageModel({ model: ref, effort, checkEffort: Boolean(effort) });
 			};
 
 			const chooseDefaultEffort = (effort) => {
@@ -8024,8 +8028,9 @@ window.__ModuleLoader__.load({
 			 */
 			const typeRow = (index, text) => patchRow(index, { model: text, modelCustom: true });
 			const chooseRowModel = (index, ref) => {
-				const current = displayTable[index]?.effort ?? "";
-				pickEffort(ref, current).then((effort) => patchRow(index, { ref, effort }));
+				requestEfforts(ref);
+				const effort = ref ? displayTable[index].effort : "";
+				patchRow(index, { ref, effort, checkEffort: Boolean(effort) });
 			};
 			/**
 			 * 进入自定义后的文本框聚焦（design §7.2）：选「自定义…」时按行号标记，文本框挂载时消费——
@@ -8559,7 +8564,7 @@ window.__ModuleLoader__.load({
 							}),
 							missingProvider(row) ? jsxRuntime.jsxs("div", { className: "dsafm_map_dup", role: "alert", children: [errorIcon(), t("card.cmap.badRoute")] }) : null,
 							duplicateRow(row)
-								? jsxRuntime.jsx("div", { className: "dsafm_map_dup", children: t("card.map.duplicate") })
+								? jsxRuntime.jsxs("div", { className: "dsafm_map_dup", role: "alert", children: [errorIcon(), t("card.map.duplicate")] })
 								: null,
 								// 空条件行或审查模型引用不完整的行在保存计划里丢弃（persistableOf，设计内行为）——
 								// 把「保存禁用/不落库」的原因亮在行上，与重复错误同位置渲染、非错误色。
@@ -8824,13 +8829,13 @@ window.__ModuleLoader__.load({
 								],
 							}),
 							duplicateConcRow(row)
-								? jsxRuntime.jsx("div", { className: "dsafm_map_dup", children: t("card.cmap.duplicate") })
+								? jsxRuntime.jsxs("div", { className: "dsafm_map_dup", role: "alert", children: [errorIcon(), t("card.cmap.duplicate")] })
 								: null,
 							model.length > 0 && parseConcurrencyRoute(model) === null
-								? jsxRuntime.jsx("div", { className: "dsafm_map_dup", children: t("card.cmap.badRoute") })
+								? jsxRuntime.jsxs("div", { className: "dsafm_map_dup", role: "alert", children: [errorIcon(), t("card.cmap.badRoute")] })
 								: null,
 							concMaxInvalid(row)
-								? jsxRuntime.jsx("div", { className: "dsafm_map_dup", children: t("card.cmap.badMax") })
+								? jsxRuntime.jsxs("div", { className: "dsafm_map_dup", role: "alert", children: [errorIcon(), t("card.cmap.badMax")] })
 								: null,
 							model.length === 0
 								? jsxRuntime.jsx("div", { className: "dsafm_map_note", children: t("card.cmap.incomplete") })
@@ -9129,9 +9134,9 @@ window.__ModuleLoader__.load({
 					})
 				: null;
 			// 组摘要（requirements §6.1“收起时仍能核对”）：只取已确认的生效值与运行状态，
-			// 不取草稿；展开后由字段本身承接，摘要不再显示。文案取 requirements §6.4.2 摘要行。
+			// 接管状态和执行后果始终可见，其他组在展开后由字段承接。
 			const groupSummaryOf = (group) => {
-				if (openGroups[group.id] === true) return null;
+				if (group.id !== "basic" && openGroups[group.id] === true) return null;
 				const unknown = t("summary.takeover.unknown");
 				const snapshotReady = snapshot?.status === "ready" && value !== null && typeof value === "object";
 				if (group.id === "basic") {
