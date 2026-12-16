@@ -978,8 +978,7 @@ window.__ModuleLoader__.load({
 			"install.failed": "插件未能加载。",
 			"install.unknown": "无法确认安装状态。",
 			"install.fileServiceUnavailable": "DSH 暂时不能为审查读取本地文件。请联系管理员检查文件服务。",
-			"install.noReason": "未提供原因。",
-			"install.reason": "原因：{v}",
+			"install.detail": "详情：{detail}",
 			"card.clearStagedNote": "保存后取消此处的单独设置。",
 			"value.off": "关闭",
 			// 定稿：requirements.md §6.4.1 `reviewer.temperature`（第 455 行）与 §6.4.2 温度行（第 488 行）。
@@ -1829,8 +1828,7 @@ window.__ModuleLoader__.load({
 			"install.failed": "The plugin could not load.",
 			"install.unknown": "Installation status could not be confirmed.",
 			"install.fileServiceUnavailable": "DSH cannot currently read local files for review. Ask your administrator to check the file service.",
-			"install.noReason": "No reason provided.",
-			"install.reason": "Reason: {v}",
+			"install.detail": "Details: {detail}",
 			"card.clearStagedNote": "Saving removes the custom value for this setting.",
 			"value.off": "Off",
 			// Requirements §6.4.1 `reviewer.temperature` (line 455) and §6.4.2 temperature row (line 488).
@@ -3087,6 +3085,8 @@ window.__ModuleLoader__.load({
 							value.rootChoiceEffort ?? null,
 							value.fallbackReason ?? null,
 							value.blockedBy ?? null,
+							value.takeover?.blocked,
+							value.install?.status,
 							value.savedAutoListed,
 							value.currentOfficialAuto,
 							// 名单是否含官方 `auto`（requirements §6.2）：移除后 blockedBy/preset/active 都不变，只有名单变。
@@ -3157,10 +3157,24 @@ window.__ModuleLoader__.load({
 				refreshState();
 				// 回退轮询：投影不可用（旧宿主 / 未注册）时才靠它；间隔 10 s，正常路径不吃这个延迟。
 				const poll = setInterval(refreshState, 10000);
+				return () => {
+					aliveRef.current = false;
+					clearInterval(poll);
+				};
+			}, [sessionId]);
+
+			const catalogBlocked = state?.takeover?.blocked === true || state?.install?.status === "failed" || state?.blockedBy === "config-blocked";
+			react.useEffect(() => {
+				if (!sessionId || typeof props.rpcCall !== "function") return undefined;
+				if (catalogBlocked) {
+					setCatalog(null);
+					return undefined;
+				}
+				let alive = true;
 				Promise.resolve()
 					.then(() => props.rpcCall("approveForMe/modelCatalog", {}))
 					.then((response) => {
-						if (aliveRef.current !== true) return;
+						if (!alive) return;
 						if (response?.ok === true) {
 							setCatalog(response.value);
 							setCatalogError(false);
@@ -3172,13 +3186,10 @@ window.__ModuleLoader__.load({
 						setCatalogError(true);
 					})
 					.catch(() => {
-						if (aliveRef.current === true) setCatalogError(true);
+						if (alive) setCatalogError(true);
 					});
-				return () => {
-					aliveRef.current = false;
-					clearInterval(poll);
-				};
-			}, [sessionId]);
+				return () => { alive = false; };
+			}, [sessionId, catalogBlocked]);
 
 			// 权限预设变化即刷新：宿主已把权限状态发布成 `permissions` 投影（`dsh-permission-presets`，
 			// 值为 `{options, currentValue}`），客户端只把它当"该刷新了"的闹钟——**接管判定仍在宿主侧**（design §2.1／§7.3）。
@@ -6862,6 +6873,7 @@ window.__ModuleLoader__.load({
 			// 全局接管状态（getState.takeover，design §10 RPC 边界）：配置健康与生效状态，不按默认预设折算。
 			// 组摘要据此区分已接管、配置受阻与无法确认；不把模式开关当作已接管。读取失败或旧服务端无字段时保持 null。
 			const [configState, setConfigState] = react.useState(null);
+			const [savedAutoListed, setSavedAutoListed] = react.useState(false);
 			// 插件所在宿主平台（getState.platform）：非 Windows 才显示共享盘平台限制（requirements 第 442 行）；
 			// 旧服务端不下发或读取失败时保持 null，不凭猜测显示该限制。
 			const [hostPlatform, setHostPlatform] = react.useState(null);
@@ -6878,8 +6890,14 @@ window.__ModuleLoader__.load({
 		const [concurrencyState, setConcurrencyState] = react.useState(null);
 			react.useEffect(() => scope.subscribe(() => setSnapshot(scope.getSnapshot())), [scope]);
 
+			const catalogBlocked = configState?.blocked === true || installState?.status === "failed" || installState?.status === "unknown" || getStatePhase === "failed";
 			react.useEffect(() => {
 				if (rpcCall === null) return undefined;
+				if (catalogBlocked) {
+					setCatalog(null);
+					setEfforts({});
+					return undefined;
+				}
 				let alive = true;
 				Promise.resolve()
 					.then(() => rpcCall("approveForMe/modelCatalog", {}))
@@ -6890,7 +6908,7 @@ window.__ModuleLoader__.load({
 				return () => {
 					alive = false;
 				};
-			}, []);
+			}, [catalogBlocked]);
 
 			/**
 			 * 判断 getState 下发的盘符类型查询健康快照是否完整（design §10.2）：四项的类型都对才算数。
@@ -6931,6 +6949,7 @@ window.__ModuleLoader__.load({
 					: null);
 				setHostPlatform(typeof response.value?.platform === "string" && response.value.platform.length > 0 ? response.value.platform : null);
 				setTriggerPresets(triggerPresetsOf(response.value?.triggerPresets));
+				setSavedAutoListed(response.value?.savedAutoListed === true);
 				const install = response.value?.install;
 				setInstallState(install !== null && typeof install === "object" && typeof install.status === "string" ? install : null);
 				const concurrency = response.value?.concurrency;
@@ -8108,9 +8127,9 @@ window.__ModuleLoader__.load({
 					Promise.resolve()
 						.then(() => rpcCall("approveForMe/getState", { sessionId: "" }))
 						.then((response) => {
-							if (alive !== true || response?.ok !== true) return;
-							if (Array.isArray(response.value?.modelIssues)) setIssues(response.value.modelIssues);
-							applyDriveTypes(response.value?.driveTypes);
+							if (!alive || response?.ok !== true || !response.value || typeof response.value !== "object") return;
+							applyGetStateValue(response);
+							setGetStatePhase("loaded");
 						})
 						.catch(() => {});
 				}, 10000);
@@ -9269,16 +9288,16 @@ window.__ModuleLoader__.load({
 				// 旧服务端可能在 detail 中夹带配置原文。只显示可核实的字段路径。
 				const configInvalid = (status === "failed" && rawReason === "config-invalid") || configBlockedState;
 				const knownPath = FIELDS.some((field) => field.path.join(".") === rawDetail)
-					|| /^(?:enabled|reviewer\.model(?:\.(?:model|effort))?|(?:trigger\.presets|context\.redactPatterns)(?:\[\d+\])?|concurrency\.models(?:\[\d+\](?:\.(?:provider|model|max))?)?|reviewer\.parentModelRules(?:\[\d+\](?:\.(?:(?:match|target)\.(?:provider|model)|effort))?)?)$/u.test(rawDetail);
+					|| /^(?:enabled|trigger|reviewer|human|concurrency|context|audit|ui|ui\.trace|language|reviewer\.model(?:\.(?:model|effort))?|(?:trigger\.presets|context\.redactPatterns)(?:\[\d+\])?|concurrency\.models(?:\[\d+\](?:\.(?:provider|model|max))?)?|reviewer\.parentModelRules(?:\[\d+\](?:\.(?:(?:match|target)\.(?:provider|model)|effort))?)?)$/u.test(rawDetail);
 				const reasonSource = knownPath ? rawDetail : "";
 				let issueText = "";
 				if (status === "incomplete" || status === "pending") {
 					issueText = t("install.incomplete");
 				} else if (status === "failed") {
 					const reasonText = reasonSource.length > 0
-						? fillLiteral(t("install.reason"), "{v}", reasonSource)
-						: t("install.noReason");
-					issueText = `${t("install.failed")} · ${reasonText}`;
+						? fillLiteral(t("install.detail"), "{detail}", reasonSource)
+						: "";
+					issueText = reasonText ? `${t("install.failed")} · ${reasonText}` : t("install.failed");
 				} else if (status === "unknown") {
 					issueText = t("install.unknown");
 				}
@@ -9487,6 +9506,16 @@ window.__ModuleLoader__.load({
 					className: "dsafm_form dsafm_form_blocked",
 					children: [
 						installNotice,
+						savedAutoListed ? jsxRuntime.jsxs("div", {
+							className: "dsafm_f_warn dsafm_riskline dsafm_auto_notice",
+							role: "status",
+							children: [
+								riskIcon(),
+								jsxRuntime.jsx("span", { className: "dsafm_riskpart", children: t("risk.autoInList") }),
+								jsxRuntime.jsx("code", { className: "dsafm_riskpart", children: "trigger.presets" }),
+								jsxRuntime.jsx("span", { className: "dsafm_riskpart", children: t("limit.actionReadonly") }),
+							],
+						}) : null,
 						healthNotice,
 						jsxRuntime.jsxs("div", {
 							key: "footer",

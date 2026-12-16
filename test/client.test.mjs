@@ -15465,6 +15465,89 @@ test('设置风险提示逐字取 §6.4.2 原文：状态短语与共同后果�
   }
 });
 
+test('同页恢复：按 effect 依赖重读目录，轮询更新占用且不覆盖未保存设置', async () => {
+  const originalEffect = reactStub.useEffect;
+  const interval = globalThis.setInterval;
+  const cancel = globalThis.clearInterval;
+  try {
+    for (const entry of ['composer', 'poll', 'reread']) {
+      resetHooks();
+      const effects = [];
+      let cursor = 0;
+      reactStub.useEffect = (fn, deps) => {
+        const index = cursor++;
+        const previous = effects[index];
+        if (deps && previous?.deps?.length === deps.length && deps.every((v, i) => Object.is(v, previous.deps[i]))) return;
+        previous?.cleanup?.();
+        effects[index] = { deps, cleanup: fn() };
+      };
+      const timers = new Set();
+      globalThis.setInterval = (fn, delay) => { if (delay === 10000) timers.add(fn); return fn; };
+      globalThis.clearInterval = (fn) => timers.delete(fn);
+      let invalid = true;
+      let occupied = 2;
+      let catalogReads = 0;
+      const env = makeCtx({ currentSession: 's1', snapshot: { status: 'ready', value: { mode: 'rules' }, base: {}, user: {}, revision: 1, writable: true },
+        call: async (name) => {
+          if (name === 'approveForMe/getState') return { ok: true, value: {
+            ...getStateResult({ active: !invalid, blockedBy: invalid ? 'config-blocked' : null }),
+            takeover: { active: !invalid, blocked: invalid },
+            install: invalid ? { status: 'failed', reason: 'config-invalid', detail: 'PRIVATE MESSAGE' } : { status: 'complete' },
+            triggerPresets: null, savedAutoListed: invalid, concurrency: { unconfirmedStreams: occupied },
+          } };
+          if (name === 'approveForMe/modelCatalog' && !invalid) {
+            catalogReads++;
+            return { ok: true, value: { providers: [{ id: 'p', models: [{ id: 'restored' }] }] } };
+          }
+          return { ok: false };
+        },
+      });
+      loadClient().apply(env.ctx);
+      const composer = entry === 'composer';
+      const slot = env.registrations.find((item) => item.options.name === (composer ? 'conversation.input.left' : 'plugins.bundle.config'));
+      const props = { t: (key) => env.dictionaries[0].dicts.en[key] ?? key, scope: env.scope, ...slot.options.inject() };
+      const draw = () => { cursor = 0; return render(slot.component, props); };
+      const settle = async () => { draw(); await tick(); draw(); await tick(); return draw(); };
+      const poll = () => { assert.ok(timers.size); for (const fn of timers) fn(); };
+      let tree = await settle();
+      if (!composer) {
+        const warning = findByClass(tree, 'dsafm_auto_notice');
+        assert.match(flatText(warning), /trigger\.presets/u);
+        assert.match(flatText(warning), /cannot change it here/u);
+        assert.equal(findAllNodes(warning, (node) => node.type === 'button').length, 0);
+        assert.doesNotMatch(flatText(tree), /PRIVATE MESSAGE|No reason provided/u);
+        assert.ok(findByClass(tree, 'dsafm_health'));
+      }
+      invalid = false;
+      if (entry === 'reread') findAllNodes(tree, (node) => node.type === 'button')[0].props.onClick();
+      else poll();
+      tree = await settle();
+      assert.equal(catalogReads, 1, entry);
+      if (composer) {
+        const menu = findNode(tree, primitivesStub.Menu);
+        assert.equal(menu.props.anchor.props.disabled, false);
+        assert.ok(menu.props.items.some((item) => item.id === 'p/restored'));
+      } else {
+        const mode = (view) => findAllByClass(view, 'dsafm_input').find((node) => node.props.id === 'approve-for-me-ctl-mode');
+        mode(tree).props.onChange({ target: { value: 'off' } });
+        assert.ok(findByClass(tree, 'dsafm_health'));
+        occupied = 0;
+        poll();
+        tree = await settle();
+        assert.equal(findAllByClass(tree, 'dsafm_health').length, 0);
+        assert.equal(mode(tree).props.value, 'off');
+        assert.equal(catalogReads, 1);
+      }
+      for (const effect of effects) effect.cleanup?.();
+    }
+  } finally {
+    reactStub.useEffect = originalEffect;
+    globalThis.setInterval = interval;
+    globalThis.clearInterval = cancel;
+    resetHooks();
+  }
+});
+
 test('配置整体无效：设置页显示插件未能加载、校验原因与接管状态短句，不渲染九组表单或保存入口', async () => {
   const sentence = {
     zh: '插件配置无效，暂由 DSH 审批。',
@@ -15494,7 +15577,7 @@ test('配置整体无效：设置页显示插件未能加载、校验原因与�
     assert.ok(notice, `${lang} 显示安装说明块`);
     const text = flatText(notice);
     assert.ok(text.includes(dicts[lang]['install.failed']), `${lang} 显示插件未能加载`);
-    assert.ok(text.includes('concurrency.models[1].model'));
+    assert.ok(text.includes(lang === 'zh' ? '详情：concurrency.models[1].model' : 'Details: concurrency.models[1].model'));
     const health = flatText(findByClass(tree, 'dsafm_health'));
     assert.match(health, /p\/stuck/u);
     assert.match(health, /3/u);
@@ -15543,7 +15626,7 @@ test('ISS-612 安装详情：本地文件服务不可用时显示需求原句，
   // ③ 安装失败：显示「插件未能加载。」。
   resetHooks();
   rendered = await renderInstallCard(mountInstallCard({ install: { status: 'failed', reason: 'host guard failed' } }));
-  assert.deepEqual(hintLines(rendered.notices[0]), ['插件未能加载。 · 未提供原因。'], '不显示内部错误原文');
+  assert.deepEqual(hintLines(rendered.notices[0]), ['插件未能加载。'], '不显示内部错误原文');
   // ④ available／unknown／没有 fileService 字段：正常环境不提示文件服务问题。
   for (const install of [{ status: 'complete', fileService: { status: 'available' } }, { status: 'complete', fileService: { status: 'unknown' } }, { status: 'complete' }]) {
     resetHooks();
@@ -16928,10 +17011,10 @@ test('安装状态与首读：loading/incomplete/failed（缺原因）/unknown/g
   assert.ok(incomplete.text.includes('安装尚未完成。'), 'incomplete 显示状态句');
   assert.equal(findAllByClass(incomplete.tree, 'dsafm_group').length, 9, 'incomplete 仍渲染九组表单');
   assert.equal(findAllByClass(incomplete.tree, 'dsafm_form_blocked').length, 0, 'incomplete 不是阻断页');
-  // failed 缺 detail：插件自产“未提供原因。”，阻断页仅重新读取。
+  // failed 缺 detail 时只报安装状态，不补原因。
   const failed = await mountInstall({ status: 'failed', reason: 'unavailable' });
   assert.ok(failed.text.includes('插件未能加载。'), 'failed 显示插件未能加载');
-  assert.ok(failed.text.includes('未提供原因。'), '缺原因时显示插件自产句');
+  assert.ok(!failed.text.includes('未提供原因。'), '缺原因时不补句');
   assert.equal(findAllByClass(failed.tree, 'dsafm_group').length, 0, 'failed 不渲染表单');
   assert.equal(findAllByClass(failed.tree, 'dsafm_save').length, 0, 'failed 无保存入口');
   const reread = findAllNodes(failed.tree, (node) => node.type === 'button').find((node) => flatText(node) === failed.dicts['save.reread']);

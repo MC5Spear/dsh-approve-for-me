@@ -1534,13 +1534,28 @@ test('只读诊断区分未设置与宿主替显式空值补的默认，stderr �
   const original = process.stderr.write;
   try {
     process.stderr.write = () => { throw new Error('closed'); };
-    for (const trigger of [null, { presets: null }, {}]) {
+    // Cordis 在调用 apply 前先经过标准 schema；此处拒绝时不存在插件 RPC。
+    for (const raw of [{ mode: 'oops' }, { reviewer: { timeoutMs: -1 } }]) {
+      assert.ok(PluginConfig['~standard'].validate(raw).issues?.length > 0);
+    }
+    for (const [rawConfig, path, blockedBy] of [
+      [{ enabled: null }, 'enabled', null],
+      [{ trigger: null }, 'trigger', null],
+      [{ trigger: { presets: null } }, 'trigger.presets', null],
+      [{ mode: null }, 'mode', null],
+      [{ reviewer: { timeoutMs: null } }, 'reviewer.timeoutMs', 'config-blocked'],
+      [{ concurrency: { models: [{ model: 'invalid', max: 1 }] } }, 'concurrency.models[0].provider', 'config-blocked'],
+    ]) {
       const env = makeCtx(home);
-      const rawConfig = { trigger, concurrency: { models: [{ model: 'invalid', max: 1 }] } };
       env.ctx.fiber = { rawConfig };
-      apply(env.ctx, PluginConfig(rawConfig), { host: { ok: true }, home });
+      const result = PluginConfig['~standard'].validate(rawConfig);
+      assert.equal(result.issues, undefined, path);
+      apply(env.ctx, result.value, { host: { ok: true }, home });
+      assert.ok(env.provided.approveForMe instanceof ReadOnlyApproveForMeService);
+      assert.deepEqual(env.listeners, []);
       const state = await env.provided.approveForMe.getState('s1');
-      assert.equal(state.blockedBy, trigger?.presets === null || trigger === null ? null : 'config-blocked');
+      assert.equal(state.install.detail, path);
+      assert.equal(state.blockedBy, blockedBy);
       await env.dispose();
     }
   } finally {
