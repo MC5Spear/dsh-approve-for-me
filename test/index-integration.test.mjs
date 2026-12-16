@@ -40,11 +40,34 @@ function makeCtx(home, { liveSessions = [], filesystem = true, driveTypes } = {}
   const presetWrites = [];
   let cleanup;
   // `liveSessions` 可传 id 字符串（根会话默认 header）或 `{ id, header }`（例如带 `parentSession`/`delegationDepth` 的委派子会话）。
+  const makeLive = (id, header) => {
+    const delegated = header?.origin === 'subagent';
+    const events = delegated
+      ? [
+        { type: 'sandbox/mode', seq: 0, data: { mode: 'workspace-write', source: 'delegation' } },
+        { type: 'approval/policy', seq: 1, data: { policy: 'never', source: 'delegation' } },
+      ]
+      : [];
+    return {
+      id,
+      header,
+      events,
+      inheritedEventCount: 0,
+      appended: [],
+      append(type, data = {}) {
+        const event = { type, seq: events.length, data };
+        events.push(event);
+        this.appended.push(event);
+        return event;
+      },
+      isOwnSeq: (seq) => typeof seq !== 'number' || seq >= 0,
+    };
+  };
   const live = new Map([
-    ['s1', { id: 's1', header: { id: 's1', cwd: 'W:/work', agentPreset: 'auto-approve' } }],
+    ['s1', makeLive('s1', { id: 's1', cwd: 'W:/work', agentPreset: 'auto-approve' })],
     ...liveSessions.map((entry) => (typeof entry === 'string'
-      ? [entry, { id: entry, header: { id: entry, cwd: 'W:/work', agentPreset: 'auto-approve' } }]
-      : [entry.id, { id: entry.id, header: entry.header }])),
+      ? [entry, makeLive(entry, { id: entry, cwd: 'W:/work', agentPreset: 'auto-approve' })]
+      : [entry.id, makeLive(entry.id, entry.header)])),
   ]);
   const llm = {
     listProviders: () => [{ id: 'p' }],
@@ -72,12 +95,23 @@ function makeCtx(home, { liveSessions = [], filesystem = true, driveTypes } = {}
     : undefined;
   const services = {
     sessionQuery: {
-      observeSession: async (id, options) => ({
-        header: live.get(id)?.header ?? { id },
-        events: [],
-        cursor: -1,
-        ...(options?.projectionMode === 'all' ? { projections: { cursor: -1, values: { inbox: { 'next-turn': [], 'next-step': [] } } } } : {}),
-      }),
+      observeSession: async (id, options) => {
+        const target = live.get(id);
+        const events = target?.events ?? [];
+        const observation = {
+          header: target?.header ?? { id },
+          revision: 1,
+          inheritedEventCount: target?.inheritedEventCount ?? 0,
+          cursor: events.length - 1,
+          persistedEventCount: events.length,
+          events,
+          data: { readEvents: (from, toExclusive) => events.filter((event) => event.seq >= from && event.seq < toExclusive) },
+          ...(options?.projectionMode === 'all' ? { projections: { cursor: -1, values: { inbox: { 'next-turn': [], 'next-step': [] } } } } : {}),
+          dispose() {},
+        };
+        observation[Symbol.dispose] = () => {};
+        return observation;
+      },
       readTitleSnapshot: async (id) => ({ session: live.get(id)?.header ?? { id } }),
     },
     sessionController: { page: async () => ({ records: [], hasMore: false }) },
@@ -86,7 +120,15 @@ function makeCtx(home, { liveSessions = [], filesystem = true, driveTypes } = {}
       resolve: (name) => (name === 'auto-approve' ? { sandbox: 'workspace-write', approval: 'ask' } : undefined),
       // 委派子会话覆盖（design §2.4）要经 `set` 写入等值预设并经 `permissionState` 读回；桩直接回显写入值。
       set: async (session, name) => { presetWrites.push([session?.id ?? String(session), name]); },
-      permissionState: (session) => ({ sandbox: 'workspace-write', approval: 'ask' }),
+      permissionState: (session) => {
+        let sandbox = 'workspace-write';
+        let approval = 'ask';
+        for (const event of session?.events ?? []) {
+          if (event?.type === 'sandbox/mode' && typeof event.data?.mode === 'string') sandbox = event.data.mode;
+          if (event?.type === 'approval/policy' && (event.data?.policy === 'ask' || event.data?.policy === 'never')) approval = event.data.policy;
+        }
+        return { sandbox, approval };
+      },
       catalog: () => ['auto-approve', 'workspace-write'],
       presets: { 'auto-approve': { name: '自动审批', description: '与 workspace-write 相同' } },
       names: ['auto-approve', 'workspace-write'],

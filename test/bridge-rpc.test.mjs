@@ -973,6 +973,8 @@ test('v8 文件写队列：getState.delivery.fileWriters 反映本进程未空�
 test('v8 独立宿主进程：新进程没有本进程的登记表与文件写队列，getState 读数从零开始', async () => {
   const bridgeUrl = new URL('../lib/bridge.js', import.meta.url).href;
   const script = `const { parentPort } = require('node:worker_threads');
+const { register } = require('node:module');
+register(${JSON.stringify(new URL('../tools/_host-hooks.mjs', import.meta.url).href)});
 (async () => {
   const { concurrencySnapshotOf, deliverySnapshotOf } = await import(${JSON.stringify(bridgeUrl)});
   parentPort.postMessage({ concurrency: concurrencySnapshotOf(null, null), delivery: deliverySnapshotOf(null, null) });

@@ -9,6 +9,7 @@ import { classifySession, humanFallbackAllowed, isDelegatedSessionHeader, resolv
 import { decideTakeover } from '../lib/core/takeover.js';
 import { createLifecycle } from '../lib/core/lifecycle.js';
 import { createOfflineHeaderReader } from '../lib/core/session-headers.js';
+import { controlEventsOf, verifyDelegationControls, BASIS_MISSING_REASON } from '../lib/core/child-policy.js';
 import { STAGES } from '../lib/core/constants.js';
 import { createGate } from '../lib/gate.js';
 import { denyCauseOf, DENY_CAUSES } from '../lib/core/decision-texts.js';
@@ -374,21 +375,97 @@ test('接管判定：顺序为接收状态→mode→升权→预设（子代理�
 // ── 审批入口 ─────────────────────────────────────────────────────────────
 
 /** 建立一套可直接驱动的 gate 与环境替身；默认 s1 是仍存活会话（预设经 permissionPresets.current 现读）。 */
-function harness({ config = Config({}), headers = new Map(), presets = new Map(), sessions = ['s1'], events = [], cwd = 'W:/', review, humanHandoff, registerIdentity, rememberRoot, services = {}, now, catalog, effectiveSandbox, takeoverGate } = {}) {
+function harness({ config = Config({}), headers = new Map(), presets = new Map(), sessions = ['s1'], events = [], cwd = 'W:/', review, humanHandoff, registerIdentity, rememberRoot, services = {}, now, catalog, effectiveSandbox, takeoverGate, prime = true } = {}) {
   const lifecycle = createLifecycle({ stopWaitMs: 100 });
   const live = sessions.map((item) => session(item, headers.get(item) ?? {}));
+  // 运行期会话：保留自有事件与宿主追加面（设置审批/预设时使用），冷读时由观察替身返回同一份自有记录。
+  const installSession = (target) => {
+    const delegated = isDelegatedSessionHeader(target.header);
+    target.inheritedEventCount = 0;
+    target.events = events.length > 0
+      ? events.slice()
+      : delegated
+        ? [
+          { type: 'sandbox/mode', seq: 0, data: { mode: effectiveSandbox ?? 'workspace-write', source: 'delegation' } },
+          { type: 'approval/policy', seq: 1, data: { policy: 'never', source: 'delegation' } },
+        ]
+        : [];
+    target.appended = [];
+    target.append = (type, data = {}) => {
+      const event = { type, seq: target.events.length, data };
+      target.events.push(event);
+      target.appended.push(event);
+      return event;
+    };
+    target.isOwnSeq = (seq) => typeof seq !== 'number' || seq >= target.inheritedEventCount;
+    return target;
+  };
+  live.forEach(installSession);
   const defaultCatalog = { 'auto-approve': { sandbox: 'workspace-write', approval: 'ask' }, 'workspace-write': { sandbox: 'workspace-write', approval: 'ask' }, 'danger-full-access': { sandbox: 'danger-full-access', approval: 'never' }, 'read-only-ask': { sandbox: 'read-only', approval: 'ask' } };
   const table = catalog ?? defaultCatalog;
   const presetWrites = [];
   const permissionPresets = {
-    current: (s) => presets.get(s?.id),
+    _folded(s) {
+      const delegated = isDelegatedSessionHeader(s?.header);
+      let sandbox = effectiveSandbox ?? 'workspace-write';
+      let approval = delegated ? 'never' : 'ask';
+      for (const event of s?.events ?? []) {
+        if (event?.type === 'sandbox/mode' && typeof event.data?.mode === 'string') sandbox = event.data.mode;
+        if (event?.type === 'approval/policy' && (event.data?.policy === 'ask' || event.data?.policy === 'never')) approval = event.data.policy;
+      }
+      return { sandbox, approval };
+    },
+    _derive(s) {
+      const folded = permissionPresets._folded(s);
+      for (const [name, spec] of Object.entries(table)) {
+        if (spec?.sandbox === folded.sandbox && spec?.approval === folded.approval && name !== 'auto') return name;
+      }
+      return 'custom';
+    },
+    permissionState(s) {
+      const name = presets.get(s?.id);
+      if (name !== undefined) {
+        if (name === 'auto') return { sandbox: effectiveSandbox ?? 'workspace-write', approval: 'never' };
+        if (name !== 'custom' && Object.hasOwn(table, name)) return { ...table[name] };
+        if (name === 'custom') {
+          let sandbox = effectiveSandbox ?? 'workspace-write';
+          let approval = 'ask';
+          for (const event of s?.appended ?? []) {
+            if (event?.type === 'sandbox/mode' && typeof event.data?.mode === 'string') sandbox = event.data.mode;
+            if (event?.type === 'approval/policy' && (event.data?.policy === 'ask' || event.data?.policy === 'never')) approval = event.data.policy;
+          }
+          return { sandbox, approval };
+        }
+      }
+      return permissionPresets._folded(s);
+    },
+    current: (s) => presets.get(s?.id) ?? (isDelegatedSessionHeader(s?.header) ? permissionPresets._derive(s) : undefined),
     resolve: (name) => { if (!(name in table)) throw new Error(`unknown preset ${name}`); return table[name]; },
     set: (s, name) => { presetWrites.push([s.id, name]); presets.set(s.id, name); },
     catalog: () => Object.keys(table),
   };
   const approval = { policies: [], setPolicy(agent, policy) { this.policies.push([agent.session.id, policy]); } };
+  const sessionFor = (id) => live.find((item) => item.id === id);
+  const observationFor = (id) => {
+    const target = sessionFor(id);
+    const header = target?.header ?? headers.get(id) ?? { id };
+    const list = target?.events ?? (events.length > 0 ? events.slice() : []);
+    const observation = {
+      header,
+      revision: 1,
+      inheritedEventCount: 0,
+      cursor: list.length - 1,
+      persistedEventCount: list.length,
+      events: list,
+      data: {
+        readEvents: (from, toExclusive) => list.filter((event) => (typeof event.seq !== 'number' || (event.seq >= from && event.seq < toExclusive))),
+      },
+    };
+    observation[Symbol.dispose] = () => {};
+    return observation;
+  };
   const sessionQuery = {
-    observeSession: async (id) => ({ header: headers.get(id) ?? { id }, events }),
+    observeSession: async (id) => observationFor(id),
     // 宿主轻量头读取替身：父/根 header 解析不得退回 observeSession 全量事件。
     readTitleSnapshot: async (id) => ({ session: headers.get(id) ?? { id } }),
   };
@@ -401,6 +478,12 @@ function harness({ config = Config({}), headers = new Map(), presets = new Map()
   const notices = [];
   const auditEntries = [];
   const gate = createGate({ lifecycle, config: configGateOf(config), services: base, review, humanHandoff, registerIdentity, rememberRoot, log: env.ctx.logger, now, takeoverGate, outlets: { audit: (line, entry) => { env.infos.push(JSON.stringify(line)); auditEntries.push(entry ?? { reason: line }); }, notify: (payload) => notices.push(payload) } });
+  if (prime) {
+    // 模拟宿主全局 session/event 监听器先收到子会话 setup 写下的自有沙箱与审批事件。
+    for (const target of live) {
+      for (const event of target.events) gate.onSessionEventForPresets(target, event);
+    }
+  }
   return { env, gate, lifecycle, approval, live, presetWrites, permissionPresets, notices, auditEntries };
 }
 
@@ -730,12 +813,12 @@ test('审批入口：取消、重复结算、插件停止与内部错误都不�
 test('审批入口：委派子代理先判根当前预设，根不可判定不覆盖；名单外身份、custom 无等值登记不覆盖', async () => {
   const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }]]);
   const allow = async () => ({ kind: 'model-allow' });
-  // 自身身份不可读、根仍存活：按根预设现读覆盖；委派子代理没有人工备用。
+  // 自身身份不可读、根仍存活：请求时未登记身份的初始 never 不补做首次覆盖，交宿主处理。
   const live = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], config: Config({ fallback: 'ask' }), review: async () => ({ kind: 'timeout' }), humanHandoff: async () => ({ kind: 'human-allow' }) });
   live.gate.cache.put('sub', 'c1', { name: 'pwsh', arguments: { command: 'ls' } });
-  assert.equal(await live.gate.onApprovalRequest(escalationReq(live.live[1], 'c1'), async () => 'allowed-once'), 'rejected', '委派子代理没有人工备用');
-  assert.equal(String(live.gate.stats.lastDecision).split(':')[1], 'timeout');
-  assert.deepEqual(live.presetWrites, [['sub', 'auto-approve']], '身份不可读时按第 2 步候选重试登记');
+  assert.equal(await live.gate.onApprovalRequest(escalationReq(live.live[1], 'c1'), async () => 'allowed-once'), 'allowed-once', '请求时不补做首次覆盖，交宿主');
+  assert.match(String(live.gate.stats.lastDecision), /coverage-basis-missing: never-unregistered/u);
+  assert.deepEqual(live.presetWrites, [], '不得从请求路径先改审批再写身份');
   // 自身身份在名单内但没有任何可判定的根：不覆盖（登记身份不能替代根判定）。
   const own = harness({ headers, presets: new Map([['sub', 'auto-approve']]), sessions: ['sub'], review: allow });
   own.gate.cache.put('sub', 'c1', { name: 'pwsh', arguments: { command: 'ls' } });
@@ -878,7 +961,7 @@ test('ISS-590 委派子代理：跟随根预设前校验候选等值与审批方
 
 test('子代理单独切到名单外 ask，装配、冷续派和申请均保留该身份；改回登记身份后恢复', async () => {
   const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', origin: 'subagent', parentSession: 'root', delegationDepth: 1 }]]);
-  const presets = new Map([['root', 'auto-approve'], ['sub', 'auto-approve']]);
+  const presets = new Map([['root', 'auto-approve']]);
   const config = normalizeConfig({ trigger: { presets: ['auto-approve'] } });
   const h = harness({ config, headers, presets, sessions: ['root', 'sub'], review: async () => ({ kind: 'model-allow', modelOutcome: 'allow' }) });
   const [root, child] = h.live;
@@ -938,7 +1021,7 @@ test('子代理单独切到名单外 ask，装配、冷续派和申请均保留�
 for (const stop of ['off', 'skip', 'unlisted']) {
   test(`已登记 ask 的子代理停止接管后冷续派，保留申请说明并交宿主处理 (${stop})`, async () => {
     const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', origin: 'subagent', parentSession: 'root', delegationDepth: 1 }]]);
-    const presets = new Map([['root', 'auto-approve'], ['sub', 'auto-approve']]);
+    const presets = new Map([['root', 'auto-approve']]);
     const config = normalizeConfig({ trigger: { presets: ['auto-approve'] } });
     const h = harness({ config, headers, presets, sessions: ['root', 'sub'] });
     const [root, child] = h.live;
@@ -967,7 +1050,7 @@ for (const stop of ['off', 'skip', 'unlisted']) {
 
 test('宿主先发预设事件再更新沙箱与审批，按最终投影跟随，官方 auto 期间不写身份', async () => {
   const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', origin: 'subagent', parentSession: 'root', delegationDepth: 1 }]]);
-  const presets = new Map([['root', 'auto-approve'], ['sub', 'auto-approve']]);
+  const presets = new Map([['root', 'auto-approve']]);
   const h = harness({ headers, presets, sessions: ['root', 'sub'] });
   const [root] = h.live;
   h.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
@@ -987,7 +1070,7 @@ test('宿主先发预设事件再更新沙箱与审批，按最终投影跟随�
 for (const scenario of ['add', 'auto', 'child-changed', 'sandbox-changed']) {
   test(`根切出名单后保存设置：父子说明与下一次申请一致，申请前复核身份和沙箱 (${scenario})`, async () => {
     const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }]]);
-    const presets = new Map([['root', 'A'], ['sub', 'A']]);
+    const presets = new Map([['root', 'A']]);
     const catalog = Object.fromEntries(['A', 'B', 'C'].map(name => [name, { sandbox: 'workspace-write', approval: 'ask' }]));
     const config = normalizeConfig({ trigger: { presets: ['A'] }, language: { agent: 'en' } });
     const h = harness({ headers, presets, config, catalog, sessions: ['root', 'sub'], review: async () => ({ kind: 'model-allow', modelOutcome: 'allow' }) });
@@ -1035,7 +1118,7 @@ test('ISS-590 委派子代理：跟随停止后状态句与请求一致，不再
     'auto-approve': { sandbox: 'workspace-write', approval: 'ask' },
     'read-only-ask': { sandbox: 'read-only', approval: 'ask' },
   };
-  const presets = new Map([['root', 'auto-approve'], ['sub', 'auto-approve']]);
+  const presets = new Map([['root', 'auto-approve']]);
   const h = harness({
     headers,
     presets,
@@ -1145,7 +1228,7 @@ test('ISS-590 委派子代理：清空接管名单后旧子代理停止接管；
   assert.equal(String(stopping.gate.stats.lastDecision), 'passthrough:plugin-stopping');
 });
 
-test('subagent/start：同步写与子会话沙箱等值的 ask 预设，不改沙箱；官方 auto、danger-full-access、无 set、mode off 不写', () => {
+test('subagent/start：同步写与子会话沙箱等值的 ask 预设，不改沙箱；官方 auto、danger-full-access、无 set、mode off 不写', async () => {
   const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }]]);
   const h = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'] });
   const root = { id: 'root', session: h.live[0] };
@@ -1185,6 +1268,7 @@ test('subagent/start：同步写与子会话沙箱等值的 ask 预设，不改�
   h.gate.onSubagentStart({});
   // 首次装配前的兜底：同步写同一候选；已登记模型可见状态后不重复写。
   const assembly = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'] });
+  await assembly.gate.prepareChildPolicy(assembly.live[1]);
   assert.equal(assembly.gate.coverAtAssembly(assembly.live[1]), true);
   assert.deepEqual(assembly.presetWrites, [['sub', 'auto-approve']]);
   assert.equal(assembly.gate.promptStateOf('sub')?.status, 'covered');
@@ -1203,7 +1287,12 @@ test('subagent/start：同步写与子会话沙箱等值的 ask 预设，不改�
       permissionPresets: () => ({
         current: (session) => (session.id === 'root' ? 'auto-approve' : statefulCurrent),
         resolve: (name) => (name === 'auto-approve' ? { sandbox: 'workspace-write', approval: 'ask' } : undefined),
-        permissionState: (session) => ({ sandbox: 'workspace-write', approval: session.id === 'sub' ? statefulApproval : 'ask' }),
+        permissionState: (session) => ({
+          sandbox: 'workspace-write',
+          approval: session.id === 'sub'
+            ? (session.events?.some((event) => event.type === 'approval/policy' && event.data?.policy === 'ask') ? 'ask' : statefulApproval)
+            : 'ask',
+        }),
         set: (session, name) => {
           statefulWrites.push([session.id, name]);
           if (session.id === 'sub') { statefulCurrent = name; statefulApproval = 'ask'; }
@@ -1212,6 +1301,7 @@ test('subagent/start：同步写与子会话沙箱等值的 ask 预设，不改�
       }),
     },
   });
+  await stateful.gate.prepareChildPolicy(stateful.live[1]);
   assert.equal(stateful.gate.coverAtAssembly(stateful.live[1]), true);
   assert.deepEqual(statefulWrites, [['sub', 'auto-approve']]);
 });
@@ -1231,20 +1321,16 @@ test('入口接线：委派子会话解析根 header 优先 sessions.get，不�
       return { header: { id: 'root' }, events: hugeEvents };
     },
   };
-  const live = (id) => (headers.has(id) ? { id, header: headers.get(id) } : undefined);
   const scoped = harness({
     headers,
     presets: new Map([['root', 'auto-approve']]),
-    sessions: ['sub'],
+    sessions: ['sub', 'root'],
     review: async () => ({ kind: 'model-allow' }),
     services: {
       sessionQuery: () => countedQuery,
-      sessions: () => ({
-        get: (id) => live(id),
-        list: () => [...headers.keys()].map(live).filter(Boolean),
-      }),
     },
   });
+  scoped.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
   scoped.gate.cache.put('sub', 'c-huge', { name: 'pwsh', arguments: { command: 'Get-ChildItem' } });
   const outcome = await scoped.gate.onApprovalRequest(escalationReq(scoped.live[0], 'c-huge'), async () => 'unexpected');
   assert.equal(outcome, 'allowed-once', '父子身份链与根预设仍按原语义解析');
@@ -1294,7 +1380,7 @@ test('ISS-608：denyCauseOf 按结构化字段分类且只返回闭集值', () =
 
 test('独立审查返修：停止接管后的状态句、装载重判、根跟随、无身份 ask、读回与本地子会话边界', async () => {
   const headers = new Map([['root', { id: 'root' }], ['sub', { id: 'sub', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }]]);
-  const presets = new Map([['root', 'auto-approve'], ['sub', 'auto-approve']]);
+  const presets = new Map([['root', 'auto-approve']]);
   const cfg = Config({ trigger: { presets: ['auto-approve', 'workspace-write'] } });
   const allow = async () => ({ kind: 'model-allow', modelOutcome: 'allow' });
   const h = harness({ headers, presets, sessions: ['root', 'sub'], config: cfg, review: allow });
@@ -1325,8 +1411,8 @@ test('独立审查返修：停止接管后的状态句、装载重判、根跟�
   assert.deepEqual(h.presetWrites, [['sub', 'workspace-write']], '根预设事件按根会话 id 找到登记子会话');
   assert.equal(h.gate.promptStateOf('sub')?.status, 'covered');
 
-  // 装载枚举：无 H4 身份且审批已是 ask 的子会话不覆盖、不写身份。
-  const ask = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'] });
+  // 装载枚举：无 H4 身份且审批已是 ask（用户/宿主已改）的子会话不覆盖、不写身份。
+  const ask = harness({ headers, presets: new Map([['root', 'auto-approve'], ['sub', 'auto-approve']]), sessions: ['root', 'sub'] });
   const askRows = await ask.gate.enumerateSubagents();
   assert.equal(askRows.find((row) => row.sessionId === 'sub')?.state, 'ask-written');
   assert.deepEqual(ask.presetWrites, [], '无身份 ask 不被装载覆盖');
@@ -1348,9 +1434,9 @@ test('独立审查返修：停止接管后的状态句、装载重判、根跟�
     },
   });
   assert.equal(mismatch.gate.coverAtAssembly(mismatch.live[1]), false);
-  assert.deepEqual(mismatchWrites, [['sub', 'auto-approve']]);
-  assert.equal(mismatch.gate.promptStateOf('sub'), undefined, '读回不符不留下 covered 状态');
-  assert.ok(mismatch.auditEntries.some((entry) => /readback-mismatch/u.test(String(entry.reason))));
+  assert.deepEqual(mismatchWrites, [], '缺少本次核实的初始委派来源，装配不写审批也不写身份');
+  assert.equal(mismatch.gate.promptStateOf('sub'), undefined, '未覆盖不留下 covered 状态');
+  assert.ok(mismatch.auditEntries.some((entry) => /coverage-basis-missing|coverage-skip/u.test(String(entry.reason ?? ''))));
 
   // 非本地子会话：subagent/start 不写。
   const local = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'] });
@@ -1378,8 +1464,8 @@ test('独立审查返修：停止接管后的状态句、装载重判、根跟�
       }),
     },
   });
-  assert.equal(catalog.gate.coverAtAssembly(catalog.live[1]), false, '读回仍是 custom，不能据此宣布覆盖');
-  assert.deepEqual(catalogWrites, [['sub', 'workspace-write']], '候选取 catalog option.value，而不是显示名 Workspace Write');
+  assert.equal(catalog.gate.coverAtAssembly(catalog.live[1]), false, '当前 custom 且审批 ask 但没有已核实的接入依据，不能据此宣布覆盖');
+  assert.deepEqual(catalogWrites, [], '请求/装配路径不得仅凭候选名写审批或身份');
 });
 
 test('深链：根解析逐级迭代，不按 16 层或不可信深度截断；环、错号、缺父与类别不明不给出根', async () => {
@@ -1444,7 +1530,7 @@ test('深链一致性：深度 15—18 的 gate 审批与父侧说明、根预�
     for (let index = 1; index <= depth; index += 1) {
       headers.set(`n${index}`, { id: `n${index}`, parentSession: index === 1 ? 'root' : `n${index - 1}`, origin: 'subagent', delegationDepth: index });
     }
-    const presets = new Map([...headers.keys()].map((id) => [id, 'auto-approve']));
+    const presets = new Map([['root', 'auto-approve']]);
     const cfg = Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } });
     const h = harness({ headers, presets, sessions: [...headers.keys()], config: cfg, review: async () => ({ kind: 'model-allow', modelOutcome: 'allow' }) });
     const child = h.live.find((item) => item.id === `n${depth}`);
@@ -1565,7 +1651,7 @@ test('父侧说明：活跃直接子任务与经创建链核实的续派后代�
     ['C', { id: 'C', parentSession: 'M', delegationDepth: 2, origin: 'subagent' }],
     ['S', { id: 'S', parentSession: 'R', delegationDepth: 1, origin: 'subagent' }],
   ]);
-  const presets = new Map([['R', 'auto-approve'], ['M', 'auto-approve'], ['C', 'auto-approve'], ['S', 'auto-approve']]);
+  const presets = new Map([['R', 'auto-approve']]);
   const cfg = Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } });
   const h = harness({
     headers,
@@ -2014,12 +2100,13 @@ test('根当前预设只用存活根现读：读取失败、离线旧登记、�
   for (const target of ['custom', 'danger-full-access']) {
     const h = harness({
       headers,
-      presets: new Map([['root', 'auto-approve'], ['sub', 'auto-approve']]),
+      presets: new Map([['root', 'auto-approve']]),
       sessions: ['root', 'sub'],
       config: cfg,
       review: async () => { throw new Error('must not review'); },
     });
     const [liveRoot, liveChild] = h.live;
+    await h.gate.prepareChildPolicy(liveChild);
     assert.equal(h.gate.coverAtAssembly(liveChild), true);
     h.gate.registeredRootPresetOf.set('root', 'auto-approve');
     h.gate.registeredRootPreset.set('sub', 'auto-approve');
@@ -2094,7 +2181,7 @@ test('离线会话头读取：超时/取消后同 id 共享在途不重复发起
   await new Promise((resolve) => setImmediate(resolve));
   const third = await reader.read('M');
   assert.equal(statCalls, 2, '底层结算后记录清理，后续恢复读取重新核实');
-  assert.deepEqual(third, { id: 'M' });
+  assert.deepEqual(third, { header: { id: 'M' }, revision: 1 });
 
   // 调用方取消传递给 observeSession；迟到的观察在返回时仍释放。
   let observeCalls = 0;
@@ -2325,19 +2412,20 @@ test('审批请求关系预算耗尽后确实交宿主：状态句与 promptStat
   let reviewCalls = 0;
   const h = harness({
     headers,
-    presets: new Map([['R', 'auto-approve'], ['C', 'auto-approve']]),
+    presets: new Map([['R', 'auto-approve']]),
     sessions: ['R', 'C'],
     config: Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } }),
     services: { sessionPersistence: () => sessionPersistence, sessionQuery: () => sessionQuery },
     review: async () => { reviewCalls += 1; return { kind: 'model-allow' }; },
   });
   const child = h.live.find((item) => item.id === 'C');
-  assert.equal(h.gate.coverAtAssembly(child), true);
+  h.gate.onSubagentStart({ id: 'C', parentSessionId: 'R' });
   assert.equal(h.gate.statusOf('C'), 'covered');
   assert.equal(h.gate.promptStateOf('C')?.status, 'covered');
   const writesBefore = h.presetWrites.length;
   assert.equal(writesBefore, 1, '前置装配覆盖写入一条身份');
   // 根退出存活表，请求只能等待其离线头；预算到点后无取消、确实交宿主。
+  h.gate.onAgentDisposed({ agent: { session: h.live.find((item) => item.id === 'R') } });
   h.live.splice(h.live.findIndex((item) => item.id === 'R'), 1);
   let handoffs = 0;
   const started = Date.now();
@@ -2378,17 +2466,18 @@ test('已覆盖子会话在离线根等待中取消：返回 cancelled，状态�
   };
   const h = harness({
     headers,
-    presets: new Map([['R', 'auto-approve'], ['C', 'auto-approve']]),
+    presets: new Map([['R', 'auto-approve']]),
     sessions: ['R', 'C'],
     config: Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } }),
     services: { sessionPersistence: () => sessionPersistence },
   });
   const child = h.live.find((item) => item.id === 'C');
-  assert.equal(h.gate.coverAtAssembly(child), true);
+  h.gate.onSubagentStart({ id: 'C', parentSessionId: 'R' });
   assert.equal(h.gate.statusOf('C'), 'covered');
   assert.equal(h.gate.promptStateOf('C')?.status, 'covered');
   const writesBefore = h.presetWrites.length;
   assert.equal(writesBefore, 1);
+  h.gate.onAgentDisposed({ agent: { session: h.live.find((item) => item.id === 'R') } });
   h.live.splice(h.live.findIndex((item) => item.id === 'R'), 1);
   const controller = new AbortController();
   let handoffs = 0;
@@ -2410,4 +2499,69 @@ test('已覆盖子会话在离线根等待中取消：返回 cancelled，状态�
   assert.equal(h.gate.statusOf('C'), 'covered', '取消时不改状态句');
   assert.equal(h.gate.promptStateOf('C')?.status, 'covered');
   assert.equal(h.presetWrites.length, writesBefore, '取消时不写身份');
+});
+
+// ── 阻断 1：委派初始 never 来源核实 ─────────────────────────────────────
+
+test('委派来源：只认紧邻的初始 never/delegation（可选前置沙箱与后置预设），后续任一控制事件使来源失效', () => {
+  const events = (items) => controlEventsOf(items.map((event, seq) => ({ ...event, seq })));
+  const basis = (items) => verifyDelegationControls(events(items));
+  const sandbox = { type: 'sandbox/mode', data: { mode: 'workspace-write', source: 'delegation' } };
+  const never = { type: 'approval/policy', data: { policy: 'never', source: 'delegation' } };
+  const preset = { type: 'permission/preset', data: { preset: 'auto-approve' } };
+  assert.equal(basis([never]).verified, true);
+  assert.equal(basis([sandbox, never]).verified, true);
+  assert.equal(basis([sandbox, never, preset]).verified, true);
+  assert.equal(basis([{ type: 'sandbox/mode', data: { mode: 'workspace-write' } }, never]).reason, BASIS_MISSING_REASON);
+  assert.equal(basis([{ type: 'approval/policy', data: { policy: 'never' } }]).reason, BASIS_MISSING_REASON, '来源不明不是委派初始');
+  assert.equal(basis([{ type: 'approval/policy', data: { policy: 'ask', source: 'delegation' } }]).reason, BASIS_MISSING_REASON, '初始必须是 never');
+  assert.equal(basis([sandbox, { type: 'permission/preset', data: { preset: 'auto-approve' } }, never]).reason, BASIS_MISSING_REASON, '审批初始不得与沙箱隔开');
+  assert.equal(basis([never, { type: 'permission/preset', data: { preset: 'auto-approve' } }, { type: 'permission/preset', data: { preset: 'auto-approve' } }]).reason, BASIS_MISSING_REASON, '只允许一枚初始预设');
+  assert.equal(basis([never, { type: 'approval/policy', data: { policy: 'ask' } }, { type: 'approval/policy', data: { policy: 'never', source: 'delegation' } }]).verified, false, '改回 never 不会恢复来源');
+  const gap = basis([
+    never,
+    { type: 'user/message', data: { content: 'x' } },
+    { type: 'approval/policy', data: { policy: 'never', source: 'delegation' } },
+  ]);
+  assert.equal(gap.verified, false, '后续控制事件与初始之间有非控制事件仍使来源失效');
+});
+
+test('委派来源：继承前缀与后续自有控制事件都不能触发首次 never→ask 写入；写入抛错仍先读回再决定', () => {
+  const headers = new Map([
+    ['root', { id: 'root' }],
+    ['sub', { id: 'sub', origin: 'subagent', parentSession: 'root', delegationDepth: 1 }],
+  ]);
+  const cfg = Config({ trigger: { presets: ['auto-approve'] } });
+  // 继承前缀里的 never/delegation：不算自有日志。
+  const inherited = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], config: cfg });
+  const inheritedChild = inherited.live.find((item) => item.id === 'sub');
+  inheritedChild.inheritedEventCount = 1;
+  inheritedChild.events = [{ type: 'approval/policy', seq: 0, data: { policy: 'never', source: 'delegation' } }];
+  inherited.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
+  assert.deepEqual(inherited.presetWrites, [], '继承前缀不是自有证据');
+  assert.notEqual(inherited.gate.promptStateOf('sub')?.status, 'covered');
+
+  // 自有日志已有后续控制事件（即使值改回 never）也不写。
+  const changed = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], config: cfg });
+  const changedChild = changed.live.find((item) => item.id === 'sub');
+  changedChild.events.push(
+    { type: 'approval/policy', seq: 2, data: { policy: 'ask' } },
+    { type: 'approval/policy', seq: 3, data: { policy: 'never', source: 'delegation' } },
+  );
+  changed.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
+  assert.deepEqual(changed.presetWrites, [], '后续事件使来源失效，不写 ask/预设');
+
+  // 公开 setApprovalPolicy 已把 ask 追加进日志但调用抛错：先读回确认 ask/沙箱未变，再继续写预设。
+  const appended = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], config: cfg });
+  const appendedChild = appended.live.find((item) => item.id === 'sub');
+  const hostAppend = appendedChild.append;
+  appendedChild.append = (type, data = {}) => {
+    const event = hostAppend(type, data);
+    if (type === 'approval/policy' && data?.policy === 'ask') throw new Error('append threw after write');
+    return event;
+  };
+  appended.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
+  assert.deepEqual(appended.presetWrites, [['sub', 'auto-approve']], '调用抛错但读回有效时仍走第二步');
+  assert.equal(appended.gate.promptStateOf('sub')?.status, 'covered');
+  assert.ok(appendedChild.events.some((event) => event.type === 'approval/policy' && event.data?.policy === 'ask'));
 });
