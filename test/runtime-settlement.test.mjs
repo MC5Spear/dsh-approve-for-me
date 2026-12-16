@@ -1566,7 +1566,7 @@ test('ISS-599 运行时：端口报告流退出未确认时立即登记残留并
   const elapsed = Date.now() - startedAt;
   assert.ok(elapsed >= 100, `到点后又等到退出上限（实际 ${elapsed}ms），不是中止即归还执行位`);
   await runtime.idle();
-  await waitFor(() => runtime.deliveryState().events.length === 0, '初始与释放更新交付到终态');
+  await waitFor(() => runtime.deliveryState().events.length === 0, '初始更新交付到终态');
   assert.deepEqual(calls, ['p/reviewer'], '本请求没有再启动新的模型调用');
   const row = (await runtime.traceRecords('s1')).records[0];
   assert.equal(row.decisionSource, 'timeout');
@@ -1581,6 +1581,7 @@ test('ISS-599 运行时：端口报告流退出未确认时立即登记残留并
   assert.ok(detail.record.streamExit.waitedMs >= 70, `记录等待时长 ${detail.record.streamExit.waitedMs}`);
   assert.equal(runtime.stats().scheduler.running, 0, '模型流未确认退出登记残留后位已归还');
   assert.equal(runtime.residualStreams().length, 1, '残留登记在案');
+  assert.equal(runtime.residualStreams()[0].slotReleased, true, '登记结束归还执行位后内存读数反映当前值');
   assert.equal(stream.closed, false);
   // 插件停止：有界等待仍无结局，随残留报告交出；不把未确认退出写成已清理（stopUnconfirmed 只是快照字段）。
   const stopped = await withBoundedWait(() => runtime.stop(), 5000);
@@ -1593,6 +1594,7 @@ test('ISS-599 运行时：端口报告流退出未确认时立即登记残留并
   assert.equal(stopped.residuals[0].exitPath, 'window-elapsed');
   assert.equal(stopped.residuals[0].stopUnconfirmed, true);
   assert.equal(stopped.residuals[0].waitResult, 'pending');
+  assert.equal(stopped.residuals[0].slotReleased, true, '停用报告给出执行位实际归还的当前值');
   assert.ok(stopped.residuals[0].waitedMs >= 70);
 });
 
@@ -1670,43 +1672,44 @@ test('转人工等待期间仅剩模型流未确认退出：端口等过退出�
   const second = request('s1', 'c-next-during-handoff');
   await waitFor(() => runtime.pendingState('s1').entries.filter((entry) => entry.state === 'waiting-human').length === 2, '第二笔进入审查并转人工（没有排队超时）');
   assert.equal(calls.length, 2, '第二笔启动了新的模型调用');
-  // 两卡作答后：唯一结算不受提前登记影响；记录顺序为审查行、结算行、带 streamExit 的初始更新行与释放更新行。
+  // 两卡作答后：唯一结算不受提前登记影响；记录顺序为审查行、结算行与带 streamExit 的初始更新行。
+  // 归还执行位不改写早先记录，不追加第三条更新行。
   for (const entry of runtime.pendingState('s1').entries) {
     await runtime.answerPending({ sessionId: 's1', approvalId: entry.approvalId, outcome: 'rejected' });
   }
   assert.equal(await first, 'rejected');
   assert.equal(await second, 'rejected');
   await runtime.idle();
-  await waitFor(() => runtime.deliveryState().events.length === 0, '初始、释放更新与审计交付到终态');
+  await waitFor(() => runtime.deliveryState().events.length === 0, '初始更新与审计交付到终态');
   assert.equal(runtime.streamConcurrency().unconfirmedStreams, 2, '两条残留都计数');
   assert.equal(runtime.stats().scheduler.running, 0);
   const rows = readFileSync(join(recordsDir, 's1.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
   const firstRows = rows.filter((row) => row.callId === 'c-stuck-ask');
-  assert.deepEqual(firstRows.map((row) => `${row.kind}${row.streamExit !== undefined ? '(update)' : ''}`), ['review', 'settle', 'settle(update)', 'settle(update)'], `记录顺序：${JSON.stringify(firstRows.map((row) => row.kind))}`);
+  assert.deepEqual(firstRows.map((row) => `${row.kind}${row.streamExit !== undefined ? '(update)' : ''}`), ['review', 'settle', 'settle(update)'], `记录顺序：${JSON.stringify(firstRows.map((row) => row.kind))}`);
   const settleRow = firstRows[1];
   const initialUpdate = firstRows[2];
-  const releaseUpdate = firstRows[3];
   assert.equal(settleRow.finalOutcome, 'rejected');
   assert.equal(settleRow.decisionSource, 'human');
   assert.equal(settleRow.streamExit ?? undefined, undefined, '结算行本身不带退出状态');
   assert.equal(initialUpdate.streamExit.status, 'unconfirmed');
   assert.equal(initialUpdate.streamExit.slotReleased, false, '登记时审查任务尚未返回，初始更新行如实记录占用');
   assert.equal(typeof initialUpdate.residualId, 'string');
-  assert.equal(releaseUpdate.streamExit.status, 'unconfirmed');
-  assert.equal(releaseUpdate.streamExit.slotReleased, true);
   // 更新行复制的是真实结算行（提前登记时结算行尚不存在，模板在结算行落盘后才取），不是缺字段的早期模板。
-  for (const updateRow of [initialUpdate, releaseUpdate]) {
-    assert.equal(updateRow.finalOutcome, 'rejected');
-    assert.equal(updateRow.decisionSource, 'human');
-    assert.equal(updateRow.failureCategory ?? undefined, undefined);
-  }
+  assert.equal(initialUpdate.finalOutcome, 'rejected');
+  assert.equal(initialUpdate.decisionSource, 'human');
+  assert.equal(initialUpdate.failureCategory ?? undefined, undefined);
+  const residual = runtime.residualStreams().find((entry) => entry.kind === 'stream' && entry.residualId === initialUpdate.residualId);
+  assert.ok(residual, '残留仍在登记表内');
+  assert.equal(residual.slotReleased, true, '执行位实际归还后内存读数反映当前值');
   const detail = await runtime.traceRecord('s1', settleRow.approvalId);
   assert.equal(detail.record.streamExit.status, 'unconfirmed', '回读以最新更新行为准');
-  assert.equal(detail.record.streamExit.slotReleased, true, '执行位实际归还后最新记录不声称仍被占用');
+  assert.equal(detail.record.streamExit.slotReleased, false, '记录保留登记时的观察，不因归还改写');
   assert.equal(detail.record.finalOutcome, 'rejected');
   assert.equal(detail.record.decisionSource, 'human');
   assert.equal((await runtime.traceRecords('s1')).records.length, 2, '更新行不新增审批条目');
-  await withBoundedWait(() => runtime.stop(), 5000);
+  const stopped = await withBoundedWait(() => runtime.stop(), 5000);
+  const stoppedResidual = stopped.residuals.find((entry) => entry.residualId === initialUpdate.residualId);
+  assert.equal(stoppedResidual.slotReleased, true, '停用报告给出同一当前值');
 });
 
 test('转人工等待期间模型流迟到确认退出：残留计数在作答前减一，exited-late 更新行仍排在结算行之后并带结算字段（design §7.4、§8.4）', async (t) => {
@@ -1742,18 +1745,19 @@ test('转人工等待期间模型流迟到确认退出：残留计数在作答�
   await runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'rejected', note: '人工核对后拒绝' });
   assert.equal(await pending, 'rejected');
   await runtime.idle();
-  // 退出行在结算行之后才认领（排在 unconfirmed 更新行与释放更新行写完之后）：等登记表的交付到终态再读磁盘。
+  // 退出行在结算行之后才认领（排在 unconfirmed 更新行之后）：等登记表交付到终态再读磁盘。
   await waitFor(() => runtime.deliveryState().events.length === 0, '更新行交付到终态');
   const rows = readFileSync(join(recordsDir, 's1.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  assert.deepEqual(rows.map((row) => `${row.kind}${row.streamExit !== undefined ? '(update)' : ''}`), ['review', 'settle', 'settle(update)', 'settle(update)', 'settle(update)'], `unconfirmed、释放更新与 exited-late 更新行都在结算行之后：${JSON.stringify(rows.map((row) => ({ kind: row.kind, residualId: row.residualId, streamExit: row.streamExit })))}`);
+  assert.deepEqual(rows.map((row) => `${row.kind}${row.streamExit !== undefined ? '(update)' : ''}`), ['review', 'settle', 'settle(update)', 'settle(update)'], `unconfirmed 与 exited-late 更新行都在结算行之后，归还执行位不补行：${JSON.stringify(rows.map((row) => ({ kind: row.kind, residualId: row.residualId, streamExit: row.streamExit })))}`);
   assert.equal(rows[2].streamExit.status, 'unconfirmed');
-  assert.equal(rows[2].streamExit.slotReleased, false);
-  assert.equal(rows[3].streamExit.status, 'unconfirmed');
-  assert.equal(rows[3].streamExit.slotReleased, true, '位实际归还后的释放更新行');
-  assert.equal(rows[4].streamExit.status, 'exited-late');
-  assert.equal(rows[4].finalOutcome, 'rejected');
-  assert.equal(rows[4].decisionSource, 'human');
-  assert.equal(rows[4].decisionReason, '人工核对后拒绝', '更新行复制了结算行的人工备注');
+  assert.equal(rows[2].streamExit.slotReleased, false, '初始更新行保留登记时的占用');
+  assert.equal(rows[3].streamExit.status, 'exited-late');
+  assert.equal(rows[3].streamExit.slotReleased, true, '归还先于迟到退出，退出行按事件时状态记 true');
+  assert.equal(typeof rows[2].residualId, 'string');
+  assert.equal(rows[2].residualId, rows[3].residualId, '初始与 exited-late 行共用 residualId');
+  assert.equal(rows[3].finalOutcome, 'rejected');
+  assert.equal(rows[3].decisionSource, 'human');
+  assert.equal(rows[3].decisionReason, '人工核对后拒绝', '更新行复制了结算行的人工备注');
   const detail = await runtime.traceRecord('s1', rows[1].approvalId);
   assert.equal(detail.record.streamExit.status, 'exited-late');
   assert.equal(detail.record.streamExit.slotReleased, true);
@@ -1798,12 +1802,15 @@ test('转人工等待期间模型流未确认且有调查子进程仍在运行�
   await waitFor(() => runtime.investigationResiduals().length === 0, '调查残留确认退出');
   assert.equal(runtime.stats().scheduler.running, 0, '调查工作退出后归还执行位');
   assert.equal(runtime.streamConcurrency().unconfirmedStreams, 1, '流残留仍在案，不因调查退出而改写');
-  await waitFor(() => runtime.deliveryState().events.length === 0, '调查退出后的释放更新行与审计交付到终态');
+  await waitFor(() => runtime.deliveryState().events.length === 0, '初始更新交付到终态');
+  const currentResidual = runtime.residualStreams().find((entry) => entry.kind === 'stream');
+  assert.equal(currentResidual.slotReleased, true, '调查最后退出后内存读数反映执行位已归还');
   const released = await runtime.traceRecord('s1', row.approvalId);
   assert.equal(released.record.streamExit.status, 'unconfirmed');
-  assert.equal(released.record.streamExit.slotReleased, true, '调查最后退出后补写释放事实');
-  assert.equal(released.record.finalOutcome, 'rejected', '释放更新行保留结算结果');
-  assert.ok(auditLines.some((line) => line.includes('action=review-stream-finished') && line.includes('residualId=') && line.includes('slotReleased: true')), '审计补记释放事实并指向该残留');
+  assert.equal(released.record.streamExit.slotReleased, false, '流记录保留登记时的占用观察，不因归还改写');
+  assert.equal(released.record.finalOutcome, 'rejected', '结算结果不受影响');
+  assert.ok(!auditLines.some((line) => line.includes('action=review-stream-finished') && !line.includes('residualId=-')), '归还执行位不补模型流残留审计');
+  assert.ok(!auditLines.some((line) => line.includes('action=stream-slot-released')), '没有额外释放审计动作');
 });
 
 test('ISS-599 运行时：流在记录写定后实际退出，追加 exited-late 更新行并归还路由计数；期间同会话新请求不等待残留', async (t) => {
@@ -1838,17 +1845,20 @@ test('ISS-599 运行时：流在记录写定后实际退出，追加 exited-late
     ctx.onStage('reviewing');
     return { kind: 'model-allow', modelOutcome: 'allow', provider: 'p', model: 'reviewer' };
   };
-  const { runtime, request } = setupReal(t, {
+  const { runtime, request, recordsDir } = setupReal(t, {
     config: { reviewer: { model: 'p/reviewer', timeoutMs: 30 }, concurrency: { max: 1, queueTimeoutMs: 10000 } },
     review,
   });
   assert.equal(await request('s1', 'c-late'), 'rejected');
   await runtime.idle();
-  await waitFor(() => runtime.deliveryState().events.length === 0, '初始与释放更新交付到终态');
+  await waitFor(() => runtime.deliveryState().events.length === 0, '初始更新交付到终态');
   const row = (await runtime.traceRecords('s1')).records[0];
   const before = await runtime.traceRecord('s1', row.approvalId);
   assert.equal(before.record.streamExit.status, 'unconfirmed');
+  assert.equal(before.record.streamExit.slotReleased, false, '初始更新行保留登记时的观察');
   assert.equal(runtime.stats().scheduler.running, 0, '流未退出：残留按有限例外不占执行位');
+  const currentResidual = runtime.residualStreams().find((entry) => entry.kind === 'stream');
+  assert.equal(currentResidual.slotReleased, true, '执行位实际归还后内存读数反映当前值');
   // 同会话新请求不等待残留流实际退出（design 第七版：残留不占位，单条不熔断）。
   const second = request('s1', 'c-next');
   assert.equal(await second, 'allowed-once');
@@ -1858,15 +1868,22 @@ test('ISS-599 运行时：流在记录写定后实际退出，追加 exited-late
   await waitFor(() => exitState.closed === true, '残留流实际退出');
   await waitFor(() => runtime.residualStreams().length === 0, '残留退出后从摘要移除');
   await runtime.idle();
-  await waitFor(() => runtime.deliveryState().events.length === 0, '残留更新与释放更新交付到终态');
+  await waitFor(() => runtime.deliveryState().events.length === 0, '残留更新交付到终态');
   const after = await runtime.traceRecord('s1', row.approvalId);
   assert.equal(after.record.streamExit.status, 'exited-late', JSON.stringify(after.record.streamExit));
-  assert.equal(after.record.streamExit.slotReleased, true, '执行位实际归还后记录与事实一致');
+  assert.equal(after.record.streamExit.slotReleased, true, '退出事件发生时执行位已归还，退出行记 true');
   assert.ok(after.record.streamExit.waitedMs >= 100, `更新行记录总等待 ${after.record.streamExit.waitedMs}`);
   assert.equal(after.record.finalOutcome, 'rejected', '更新行保留原结算结果');
   assert.equal(after.record.decisionSource, 'timeout');
   assert.equal((await runtime.traceRecords('s1')).records.length, 2, '更新行不新增审批条目');
   assert.equal(runtime.residualStreams().length, 0);
+  const streamRows = readFileSync(join(recordsDir, 's1.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+    .filter((item) => item.streamExit !== undefined);
+  assert.deepEqual(streamRows.map((item) => [item.streamExit.status, item.streamExit.slotReleased, typeof item.residualId]), [
+    ['unconfirmed', false, 'string'],
+    ['exited-late', true, 'string'],
+  ], '每残留磁盘只有初始 unconfirmed 与一条 exited-late 更新行');
+  assert.equal(streamRows[0].residualId, streamRows[1].residualId);
 });
 
 /**
@@ -2651,31 +2668,31 @@ test('ISS-639 运行时：端口窗口到期立即登记残留——先核实提
   assert.equal(runtime.stats().scheduler.running, 1, '审查任务仍未返回，执行位继续保留');
   assert.equal(calls, 1, '等待中的请求不因仅模型流退出而启动');
   // 审查任务返回后归还位并唤醒等待队列；迟到退出更新行保留事件发生时 slotReleased:false 的观察，
-  // 位真正归还后补写的释放更新行把最新记录更新为 true。
+  // 之后归还执行位不改写旧行、也不补第三条更新行。
   reviewDone.resolve({ kind: 'model-allow', modelOutcome: 'allow', risk: 'low' });
   assert.equal(await first, 'allowed-once');
   await waitFor(() => calls === 2, '审查任务返回后归还位并启动排队请求');
-  await waitFor(() => runtime.deliveryState().events.length === 0, '登记、退出与释放更新交付到终态');
+  await waitFor(() => runtime.deliveryState().events.length === 0, '登记与退出更新交付到终态');
   const row = (await runtime.traceRecords('s1')).records[0];
   const detail = await runtime.traceRecord('s1', row.approvalId);
   assert.equal(detail.record.streamExit.status, 'exited-late');
-  assert.equal(detail.record.streamExit.slotReleased, true, '执行位实际归还后最新记录不再声称仍被占用');
+  assert.equal(detail.record.streamExit.slotReleased, false, '退出事件发生时审查任务仍占位，记录保留当时的 false 观察');
   const rows = readFileSync(join(recordsDir, 's1.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
   const streamRows = rows.filter((item) => item.streamExit !== undefined);
-  assert.equal(streamRows.length, 3, '初始 unconfirmed、迟到 exited-late 与释放更新各一行');
+  assert.equal(streamRows.length, 2, '磁盘只有初始 unconfirmed 与迟到 exited-late 两行');
   assert.equal(streamRows[0].streamExit.status, 'unconfirmed');
   assert.equal(streamRows[0].streamExit.slotReleased, false);
   assert.equal(streamRows[1].streamExit.status, 'exited-late');
   assert.equal(streamRows[1].streamExit.slotReleased, false, '迟到退出事件发生时的观察未被改写');
-  assert.equal(streamRows[2].streamExit.status, 'exited-late');
-  assert.equal(streamRows[2].streamExit.slotReleased, true);
+  assert.ok(streamRows.every((item) => typeof item.residualId === 'string'), '两条更新行都带 residualId');
+  assert.equal(streamRows[0].residualId, streamRows[1].residualId, '同一残留共用 residualId');
   assert.ok(auditLines.some((line) => line.includes('action=stream-exit-unconfirmed') && line.includes('slotReleased: false')));
   assert.ok(auditLines.some((line) => line.includes('action=stream-exited-late') && line.includes('slotReleased: false')));
-  assert.ok(auditLines.some((line) => line.includes('action=review-stream-finished') && line.includes('residualId=') && line.includes('slotReleased: true')), '审计补记释放事实并指向该残留');
+  assert.ok(!auditLines.some((line) => line.includes('action=review-stream-finished') && !line.includes('residualId=-')), '归还执行位不补模型流残留审计');
   assert.equal(await second, 'allowed-once');
 });
 
-test('ISS-639 运行时：端口 unavailable 后立即返回，执行位实际归还；记录与审计补写释放事实且同会话同路由下一笔直接准入', async (t) => {
+test('ISS-639 运行时：端口 unavailable 后立即返回，执行位实际归还；记录保留登记时观察，内存反映当前归还状态且同会话同路由下一笔直接准入', async (t) => {
   const calls = [];
   const { runtime, request, recordsDir, auditLines } = setup(t, {
     sessions: ['s1'],
@@ -2702,26 +2719,26 @@ test('ISS-639 运行时：端口 unavailable 后立即返回，执行位实际�
   assert.equal(calls.length, 2, '同会话同路由下一笔直接进入审查');
   assert.ok(Date.now() - secondStart < 500, '未被占位阻塞到排队超时');
   assert.equal(runtime.streamConcurrency().unconfirmedStreams, 1);
-  await waitFor(() => runtime.deliveryState().events.length === 0, '初始、释放更新与审计交付到终态');
+  await waitFor(() => runtime.deliveryState().events.length === 0, '初始更新与审计交付到终态');
   const rows = readFileSync(join(recordsDir, 's1.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
   const firstRows = rows.filter((row) => row.callId === 'c-unavailable-returns');
   const streamRows = firstRows.filter((row) => row.streamExit !== undefined);
-  assert.equal(streamRows.length, 2, '初始 unconfirmed 与释放更新各一行');
+  assert.equal(streamRows.length, 1, '磁盘只有初始 unconfirmed 更新行，归还执行位不再补第二行');
   assert.equal(streamRows[0].streamExit.status, 'unconfirmed');
   assert.equal(streamRows[0].streamExit.slotReleased, false, '初始事件仍保留登记时的观察');
   assert.equal(streamRows[0].streamExit.exitPath, 'unavailable');
-  assert.equal(streamRows[1].streamExit.status, 'unconfirmed');
-  assert.equal(streamRows[1].streamExit.slotReleased, true);
-  assert.equal(streamRows[1].streamExit.exitPath, 'unavailable');
+  assert.equal(typeof streamRows[0].residualId, 'string');
   const detail = await runtime.traceRecord('s1', streamRows[0].approvalId);
   assert.equal(detail.record.streamExit.status, 'unconfirmed');
-  assert.equal(detail.record.streamExit.slotReleased, true, '最终记录不再声称执行位被占用');
+  assert.equal(detail.record.streamExit.slotReleased, false, '记录不改写为后续的归还事实');
   assert.equal(detail.record.streamExit.exitPath, 'unavailable');
+  const residual = runtime.residualStreams().find((entry) => entry.kind === 'stream');
+  assert.equal(residual.slotReleased, true, '执行位实际归还后内存读数反映当前值');
   assert.ok(auditLines.some((line) => line.includes('action=stream-exit-unconfirmed') && line.includes('slotReleased: false')));
-  assert.ok(auditLines.some((line) => line.includes('action=review-stream-finished') && line.includes('residualId=') && line.includes('slotReleased: true')), '审计补记释放事实');
+  assert.ok(!auditLines.some((line) => line.includes('action=review-stream-finished') && !line.includes('residualId=-')), '归还执行位不补模型流残留审计');
 });
 
-test('ISS-639 运行时：审查任务仍未返回时执行位保持占用，释放事实不被误标；任务返回后补写释放更新并唤醒排队请求', async (t) => {
+test('ISS-639 运行时：审查任务仍未返回时执行位保持占用，释放事实不被误标；任务返回后内存读数反映归还并唤醒排队请求', async (t) => {
   const reviewGate = Promise.withResolvers();
   const calls = [];
   const controller = new AbortController();
@@ -2751,8 +2768,10 @@ test('ISS-639 运行时：审查任务仍未返回时执行位保持占用，释
   let detail = await runtime.traceRecord('s1', row.approvalId);
   assert.equal(detail.record.streamExit.status, 'unconfirmed');
   assert.equal(detail.record.streamExit.slotReleased, false, '任务仍占用执行位时不得误标已释放');
+  assert.equal(typeof detail.record.residualId, 'string');
+  assert.equal(runtime.residualStreams().find((entry) => entry.residualId === detail.record.residualId).slotReleased, false, '内存读数在未归还时为 false');
   assert.ok(auditLines.some((line) => line.includes('action=stream-exit-unconfirmed') && line.includes('slotReleased: false')));
-  assert.ok(!auditLines.some((line) => line.includes('action=review-stream-finished') && line.includes('residualId=') && line.includes('slotReleased: true')), '任务未返回前没有释放补记');
+  assert.ok(!auditLines.some((line) => line.includes('action=review-stream-finished') && !line.includes('residualId=-')), '任务未返回前没有释放补记');
   const queued = request('s2', 'c-queued-after-held');
   await waitFor(() => runtime.pendingState('s2').entries.length === 1, '新请求等待释放');
   assert.equal(runtime.pendingState('s2').entries[0].stage, 'queued');
@@ -2760,11 +2779,13 @@ test('ISS-639 运行时：审查任务仍未返回时执行位保持占用，释
   reviewGate.resolve({ kind: 'model-allow', modelOutcome: 'allow', risk: 'low', provider: 'p', model: 'm' });
   assert.equal(await queued, 'allowed-once');
   assert.equal(calls.length, 2);
-  await waitFor(() => runtime.deliveryState().events.length === 0, '释放更新与审计交付');
+  await waitFor(() => runtime.deliveryState().events.length === 0, '交付到终态');
   detail = await runtime.traceRecord('s1', row.approvalId);
-  assert.equal(detail.record.streamExit.slotReleased, true, '任务返回并实际释放后更新为 true');
+  assert.equal(detail.record.streamExit.slotReleased, false, '旧记录不被后续归还改写，也不补第三条更新行');
   assert.equal(detail.record.finalOutcome, 'cancelled');
-  assert.ok(auditLines.some((line) => line.includes('action=review-stream-finished') && line.includes('residualId=') && line.includes('slotReleased: true')));
+  const currentResidual = runtime.residualStreams().find((entry) => entry.residualId === detail.record.residualId);
+  assert.equal(currentResidual.slotReleased, true, '任务返回并实际释放后内存读数更新为 true');
+  assert.ok(!auditLines.some((line) => line.includes('action=review-stream-finished') && !line.includes('residualId=-')), '任务返回并归还后也不补模型流残留审计');
 });
 
 // ── ISS-639 结算时序：有效答复先交宿主，不等记录写入 ─────────────────────────────
