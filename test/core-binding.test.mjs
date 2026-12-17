@@ -2806,6 +2806,65 @@ test('目录推导等值预设：仅写 ask 的凭据接受目录等值名称，
   assert.equal(never.gate.promptFactsOf(never.live[1]).approval, 'never');
 });
 
+test('名单内不可解析与当前预设读不到的未登记子会话：交宿主不写身份，promptCovered 与 resolvePreset 一致', async () => {
+  const headers = new Map([
+    ['root', { id: 'root' }],
+    ['sub', { id: 'sub', origin: 'subagent', parentSession: 'root', delegationDepth: 1 }],
+  ]);
+  const allow = async () => ({ kind: 'model-allow', modelOutcome: 'allow' });
+  const cfg = Config({ trigger: { presets: ['auto-approve', 'workspace-write'] } });
+  // 未登记且当前为名单内可解析预设：先接管并建立状态句；目录随后不可解析时必须交宿主并改口 uncovered。
+  const listed = harness({
+    headers,
+    presets: new Map([['root', 'auto-approve'], ['sub', 'workspace-write']]),
+    sessions: ['root', 'sub'],
+    config: cfg,
+    review: allow,
+  });
+  const listedChild = listed.live[1];
+  assert.equal(listed.gate.promptFactsOf(listedChild).covered, true, '名单内可解析 ask 覆盖');
+  listed.gate.cache.put('sub', 'c-listed-resolvable', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await listed.gate.onApprovalRequest(escalationReq(listedChild, 'c-listed-resolvable'), async () => 'host'), 'allowed-once');
+  assert.equal(listed.gate.promptStateOf('sub')?.status, 'covered');
+  const originalResolve = listed.permissionPresets.resolve;
+  listed.permissionPresets.resolve = (name) => {
+    if (name === 'workspace-write') throw new Error('catalog unavailable');
+    return originalResolve(name);
+  };
+  assert.equal(listed.gate.promptFactsOf(listedChild).covered, false, '名单内当前预设不可解析时不展示覆盖');
+  listed.gate.cache.put('sub', 'c-listed-unresolvable', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await listed.gate.onApprovalRequest(escalationReq(listedChild, 'c-listed-unresolvable'), async () => 'host'), 'host');
+  assert.equal(listed.gate.stats.taken, 1);
+  assert.equal(String(listed.gate.stats.lastDecision), 'passthrough:subagent-identity-unresolved:preset-unresolvable:workspace-write');
+  assert.equal(listed.gate.promptStateOf('sub')?.status, 'uncovered', '未登记名单内不可解析时状态句改为未覆盖');
+  assert.deepEqual(listed.presetWrites, []);
+  assert.deepEqual(listed.approval.policies, []);
+  assert.equal(listed.gate.registeredRootPreset.has('sub'), false);
+
+  // 当前预设读不到、有效审批为 ask、根仍命中：不再按根候选回退接管或登记身份。
+  const unreadable = harness({
+    headers,
+    presets: new Map([['root', 'read-only-ask']]),
+    sessions: ['root', 'sub'],
+    config: Config({ trigger: { presets: ['read-only-ask', 'workspace-write'] } }),
+    review: allow,
+  });
+  const unreadableChild = unreadable.live[1];
+  unreadable.permissionPresets.current = (session) => (session?.id === 'root' ? 'read-only-ask' : undefined);
+  unreadable.permissionPresets.permissionState = (session) => (session?.id === 'root'
+    ? { sandbox: 'read-only', approval: 'ask' }
+    : { sandbox: 'workspace-write', approval: 'ask' });
+  assert.equal(unreadable.gate.promptFactsOf(unreadableChild).covered, false, '读不到当前预设时不展示覆盖');
+  unreadable.gate.cache.put('sub', 'c-unreadable', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await unreadable.gate.onApprovalRequest(escalationReq(unreadableChild, 'c-unreadable'), async () => 'host'), 'host');
+  assert.equal(unreadable.gate.stats.taken, 0);
+  assert.equal(String(unreadable.gate.stats.lastDecision), 'passthrough:subagent-identity-unresolved:preset-unreadable');
+  assert.deepEqual(unreadable.presetWrites, [], '不得按根候选回退写身份');
+  assert.deepEqual(unreadable.approval.policies, []);
+  assert.equal(unreadable.gate.registeredRootPreset.has('sub'), false);
+  assert.equal(unreadable.gate.registeredRootPresetOf.has('sub'), false);
+});
+
 test('离线会话头：stat 同版本新实例不复用旧头位置；observe 只用 persistedEventCount 并按实例与版本缓存', async () => {
   // stat：同 id、同 revision 但不同会话实例必须重新取头与位置。
   let snapshot = { header: { id: 'M', createdAt: 1, origin: 'subagent', parentSession: 'R' }, revision: 7, eventCount: 3 };
