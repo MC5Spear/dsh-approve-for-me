@@ -12,6 +12,7 @@ import { createTraceStore } from '../lib/runtime/trace-store.js';
 import { REVIEW_STREAM_PENDING_HOLD_MS, resetResidualRegistry } from '../lib/runtime/runtime.js';
 import { pendingStateResultSchema } from '../typert.host.js';
 import { withBoundedWait } from './helpers/bounded-wait.mjs';
+import { copyLine, copyLines } from './helpers/copy-source.mjs';
 import { escalationReq, fakeClock, harness } from './helpers/runtime-harness.mjs';
 
 /** 等一个微任务轮次，直到条件成立（真实计时器，测试专用）。 */
@@ -193,12 +194,22 @@ test('模型拒绝（fallback=reject）：直接 rejected，通知含安全约�
   assert.equal(outcome, 'rejected');
   await runtime.idle();
   assert.equal(sent.length, 1);
-  // 需求 §6.4.6「模型判危险」行：denied {action} → 理由 → Risk: {risk}（ISS-656：等级不挤掉理由）。
-  assert.match(sent[0].text, /The review model denied pwsh \(requested workspace-write\)\./u);
-  assert.match(sent[0].text, /Risk: High\./u);
-  assert.match(sent[0].text, /Reviewer’s reason: 越权写入/u, '理由随拒绝一起传达');
-  assert.doesNotMatch(sent[0].text, /Risk: 越权写入/u, '理由不进入风险槽');
-  assert.match(sent[0].text, /must not attempt to achieve the same outcome/u, '安全拒绝附英文约束原文');
+  // 需求 §6.4.6「模型拒绝／模型给出的理由／已知等级／适用策略」行：denied {action} → 理由 → Risk level: {risk}；
+  // ISS-656：等级不挤掉理由；§4.3：实际安全拒绝（high 且没有低授权）附适用条件与指定英文约束原文一次。
+  // （原稿逐字取自 §6.4.6；文案源读取见 test/helpers/copy-source.mjs。）
+  const deniedEn = copyLines('6.4.6', '模型拒绝／模型给出的理由', 'en');
+  const conditionEn = copyLine('6.4.6', '安全拒绝的适用条件', 'en', 0);
+  const constraintEn = copyLine('6.4.6', '安全拒绝的下一步', 'en', 0);
+  const verbatim = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  assert.match(sent[0].text, new RegExp(`^\\[auto-approve\\] ${verbatim(deniedEn[0]).replace(verbatim('{action}'), 'pwsh \\(requested workspace-write\\)')}$`, 'mu'));
+  assert.match(sent[0].text, new RegExp(`^\\[auto-approve\\] ${verbatim(deniedEn[2]).replace(verbatim('{risk}'), 'High')}$`, 'mu'), '等级句逐字取自原稿');
+  assert.match(sent[0].text, new RegExp(`^\\[auto-approve\\] ${verbatim(deniedEn[1]).replace(verbatim('{reason}'), '越权写入')}$`, 'mu'), '理由随拒绝一起传达');
+  assert.doesNotMatch(sent[0].text, /Risk level: 越权写入/u, '理由不进入风险等级槽');
+  assert.doesNotMatch(sent[0].text, /Applicable policy: /u, '加载了策略文件不等于确定适用策略');
+  assert.ok(sent[0].text.includes(`[auto-approve] ${conditionEn}`), '安全拒绝附适用条件原文');
+  assert.ok(sent[0].text.includes(constraintEn), '指定英文安全原句逐字附上（整行或语言快照为中文时的原文行）');
+  assert.equal(sent[0].text.split(constraintEn).length - 1, 1, '指定英文安全原句逐字附一次');
+  assert.equal(sent[0].text.split(conditionEn).length - 1, 1, '适用条件只出现一次');
   const listed = await runtime.traceRecords('s1');
   assert.equal(listed.records[0].finalOutcome, 'rejected');
   assert.equal(listed.records[0].decisionSource, 'model');
