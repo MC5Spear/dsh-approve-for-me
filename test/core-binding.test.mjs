@@ -2865,6 +2865,77 @@ test('名单内不可解析与当前预设读不到的未登记子会话：交�
   assert.equal(unreadable.gate.registeredRootPresetOf.has('sub'), false);
 });
 
+test('有效 policy-only 凭据在名单内候选且目录不可解析时仍接管；名单内非候选不可解析时凭据失效', async () => {
+  const headers = new Map([
+    ['root', { id: 'root' }],
+    ['sub', { id: 'sub', origin: 'subagent', parentSession: 'root', delegationDepth: 1 }],
+  ]);
+  const allow = async () => ({ kind: 'model-allow', modelOutcome: 'allow' });
+  const cfg = Config({ trigger: { presets: ['ws-never', 'auto-approve', 'workspace-write', 'alt-ask'] } });
+  const catalog = {
+    'ws-never': { sandbox: 'workspace-write', approval: 'never' },
+    'auto-approve': { sandbox: 'workspace-write', approval: 'ask' },
+    'workspace-write': { sandbox: 'workspace-write', approval: 'ask' },
+    'read-only-ask': { sandbox: 'read-only', approval: 'ask' },
+    'alt-ask': { sandbox: 'workspace-write', approval: 'ask' },
+    'danger-full-access': { sandbox: 'danger-full-access', approval: 'never' },
+  };
+  const h = harness({
+    headers,
+    presets: new Map([['root', 'ws-never']]),
+    sessions: ['root', 'sub'],
+    config: cfg,
+    catalog,
+    review: allow,
+  });
+  const [, child] = h.live;
+  let setCalls = 0;
+  h.permissionPresets.set = () => {
+    setCalls += 1;
+    throw new Error('identity write failed');
+  };
+  // 首次覆盖只写 ask、身份写失败，留下凭据；current 等于本次候选 auto-approve（名单内）。
+  h.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
+  assert.equal(setCalls, 1);
+  assert.equal(h.permissionPresets.current(child), 'auto-approve');
+  assert.equal(h.permissionPresets.permissionState(child).approval, 'ask');
+  assert.equal(h.gate.promptFactsOf(child).covered, true, '名单内可解析时说明覆盖');
+  // 随后目录对候选不可解析（根与另一等值候选仍可解析）：凭据本身无需目录解析，仍按 policy-only 接管，说明仍覆盖且不写身份。
+  const originalResolve = h.permissionPresets.resolve;
+  h.permissionPresets.resolve = (name) => {
+    if (name === 'auto-approve' || name === 'workspace-write') throw new Error('catalog unavailable');
+    return originalResolve(name);
+  };
+  assert.equal(h.gate.promptFactsOf(child).covered, true, '候选凭据不依赖目录解析，说明继续覆盖');
+  h.gate.cache.put('sub', 'c-policy-only-listed', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await h.gate.onApprovalRequest(escalationReq(child, 'c-policy-only-listed'), async () => 'host'), 'allowed-once', String(h.gate.stats.lastDecision));
+  assert.equal(h.gate.stats.taken, 1);
+  assert.equal(h.gate.promptStateOf('sub')?.status, 'covered');
+  assert.equal(setCalls, 1, '按 policy-only 接管不重试身份写入');
+  assert.deepEqual(h.presetWrites, []);
+  assert.equal(h.gate.registeredRootPreset.has('sub'), false);
+
+  // 用户改成名单内另一预设（不是凭据候选）且目录不可解析：凭据因现状不符被丢弃，交宿主，说明 uncovered。
+  h.permissionPresets.current = (session) => (session?.id === 'root' ? 'ws-never' : (session?.id === 'sub' ? 'workspace-write' : undefined));
+  assert.equal(h.gate.promptFactsOf(child).covered, false, '名单内非候选且不可解析时说明不覆盖');
+  h.gate.cache.put('sub', 'c-proof-invalidated', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await h.gate.onApprovalRequest(escalationReq(child, 'c-proof-invalidated'), async () => 'host'), 'host');
+  assert.equal(h.gate.stats.taken, 1);
+  assert.equal(h.gate.promptStateOf('sub')?.status, 'uncovered');
+  assert.equal(setCalls, 1);
+  assert.deepEqual(h.presetWrites, []);
+  // 即使当前预设切回原候选，已丢弃的凭据不会复活。
+  h.permissionPresets.current = (session) => (session?.id === 'root' ? 'ws-never' : (session?.id === 'sub' ? 'auto-approve' : undefined));
+  assert.equal(h.gate.promptFactsOf(child).covered, false, '失效凭据不因预设切回候选而复活');
+  h.gate.cache.put('sub', 'c-proof-gone', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await h.gate.onApprovalRequest(escalationReq(child, 'c-proof-gone'), async () => 'host'), 'host');
+  assert.equal(h.gate.stats.taken, 1);
+  assert.equal(setCalls, 1);
+  assert.equal(h.gate.registeredRootPreset.has('sub'), false);
+  assert.equal(h.gate.registeredRootPresetOf.has('sub'), false);
+  assert.deepEqual(h.approval.policies, []);
+});
+
 test('离线会话头：stat 同版本新实例不复用旧头位置；observe 只用 persistedEventCount 并按实例与版本缓存', async () => {
   // stat：同 id、同 revision 但不同会话实例必须重新取头与位置。
   let snapshot = { header: { id: 'M', createdAt: 1, origin: 'subagent', parentSession: 'R' }, revision: 7, eventCount: 3 };
