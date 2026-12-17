@@ -410,6 +410,9 @@ test('委派子代理：即使 fallback=ask 也无人工备用，不显示插件
     config: { fallback: 'ask' },
     review: async () => ({ kind: 'failure', reason: '审查故障', failureCategory: 'review-failed' }),
   });
+  // 真实主机在子会话创建时先发 subagent/start：插件覆盖成功后才收到这条升权申请。
+  runtime.onSubagentStart({ id: 's1', parentSessionId: 'root' });
+  assert.equal(runtime.subagentStatusOf('s1'), 'covered', '初始委派 never 经核实后由插件覆盖');
   const outcome = await request('s1', 'c-subagent');
   assert.equal(outcome, 'rejected');
   assert.equal(runtime.pendingState('s1').entries.length, 0, '子代理不显示插件人工卡片');

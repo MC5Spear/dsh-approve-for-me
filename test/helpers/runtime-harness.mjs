@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createLifecycle } from '../../lib/core/lifecycle.js';
+import { isDelegatedSessionHeader } from '../../lib/core/session-kind.js';
 import { normalizeConfig, Config } from '../../lib/config.js';
 import { createConfigGate } from '../../lib/index.js';
 import { createRuntime } from '../../lib/runtime/runtime.js';
@@ -81,22 +82,82 @@ export function harness(options = {}) {
   const clock = options.clock;
   const lifecycle = createLifecycle({ stopWaitMs: 500, now: clock?.now });
   const live = (options.sessions ?? ['s1']).map((item) => session(item, options.headers?.get(item) ?? {}));
+  // 与真实宿主一致：子会话有自有事件、序号边界与追加面；初始委派带 sandbox/mode 与 approval/policy 控制事件。
+  const installSession = (target) => {
+    const delegated = isDelegatedSessionHeader(target.header);
+    target.inheritedEventCount = 0;
+    target.events = delegated
+      ? [
+        { type: 'sandbox/mode', seq: 0, data: { mode: 'workspace-write', source: 'delegation' } },
+        { type: 'approval/policy', seq: 1, data: { policy: 'never', source: 'delegation' } },
+      ]
+      : [];
+    target.append = (type, data = {}) => {
+      const event = { type, seq: target.events.length, data };
+      target.events.push(event);
+      return event;
+    };
+    target.isOwnSeq = (seq) => typeof seq !== 'number' || seq >= target.inheritedEventCount;
+    return target;
+  };
+  live.forEach(installSession);
   const presets = options.presets ?? new Map([['s1', 'auto-approve']]);
   const table = { 'auto-approve': { sandbox: 'workspace-write', approval: 'ask' }, 'workspace-write': { sandbox: 'workspace-write', approval: 'ask' } };
+  const folded = (s) => {
+    let sandbox = 'workspace-write';
+    let approval = isDelegatedSessionHeader(s?.header) ? 'never' : 'ask';
+    for (const event of s?.events ?? []) {
+      if (event?.type === 'sandbox/mode' && typeof event.data?.mode === 'string') sandbox = event.data.mode;
+      if (event?.type === 'approval/policy' && (event.data?.policy === 'ask' || event.data?.policy === 'never')) approval = event.data.policy;
+    }
+    return { sandbox, approval };
+  };
+  const derived = (s) => {
+    const state = folded(s);
+    for (const [name, spec] of Object.entries(table)) {
+      if (spec?.sandbox === state.sandbox && spec?.approval === state.approval && name !== 'auto') return name;
+    }
+    return 'custom';
+  };
   const permissionPresets = {
-    current: (s) => presets.get(s?.id),
-    resolve: (name) => table[name],
-    set: () => {},
+    permissionState(s) {
+      const name = presets.get(s?.id);
+      if (name !== undefined && name !== 'custom' && Object.hasOwn(table, name)) return { ...table[name] };
+      return folded(s);
+    },
+    current: (s) => presets.get(s?.id) ?? (isDelegatedSessionHeader(s?.header) ? derived(s) : undefined),
+    resolve: (name) => (name in table ? table[name] : undefined),
+    set: (s, name) => { presets.set(s.id, name); },
     catalog: () => Object.keys(table),
   };
-  const sessionQuery = { observeSession: async (id) => ({ header: { id }, events: [] }) };
+  // 观察替身返回当前活会话头、真实自有事件与位置；实例校验与初始 delegation 来源核实读取同一份记录。
+  const observationFor = (id) => {
+    const target = live.find((item) => item.id === id);
+    const header = target?.header ?? options.headers?.get(id) ?? { id };
+    const list = target?.events ?? [];
+    const inherited = Number.isSafeInteger(target?.inheritedEventCount) ? target.inheritedEventCount : 0;
+    const observation = {
+      header,
+      revision: 1,
+      inheritedEventCount: inherited,
+      cursor: list.length - 1,
+      persistedEventCount: list.length,
+      events: list.slice(),
+      data: {
+        readEvents: async (from, toExclusive) => list.filter((event) => typeof event.seq !== 'number' || (event.seq >= from && event.seq < toExclusive)),
+      },
+    };
+    observation[Symbol.dispose] = () => {};
+    return observation;
+  };
+  const sessionQuery = { observeSession: async (id) => observationFor(id) };
   const workingDirectory = { get: () => 'W:/', ensure: async () => 'W:/' };
   const base = {
     sessionQuery: () => sessionQuery,
     workingDirectory: () => workingDirectory,
     permissionPresets: () => permissionPresets,
     approval: () => ({ setPolicy() {} }),
-    sessions: () => ({ list: () => live }),
+    sessions: () => ({ list: () => live, get: (id) => live.find((item) => item.id === id) }),
     shell: () => ({ sandboxMode: 'workspace-write' }),
     ...options.services,
   };
