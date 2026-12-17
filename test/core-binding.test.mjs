@@ -1266,7 +1266,7 @@ test('subagent/start：同步写与子会话沙箱等值的 ask 预设，不改�
   assert.deepEqual(custom.presetWrites, []);
   h.gate.onSubagentStart(undefined);
   h.gate.onSubagentStart({});
-  // 首次装配前的兜底：同步写同一候选；已登记模型可见状态后不重复写。
+  // 首次装配前的补写：同步写同一候选；已登记模型可见状态后不重复写。
   const assembly = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'] });
   await assembly.gate.prepareChildPolicy(assembly.live[1]);
   assert.equal(assembly.gate.coverAtAssembly(assembly.live[1]), true);

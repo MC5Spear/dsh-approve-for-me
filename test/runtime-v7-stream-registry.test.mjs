@@ -483,7 +483,7 @@ test('顶层 disposer 同步入口：旧实例停在 lifecycle.stop 时新实例
   assert.equal(concurrency.pendingReviews[0].callKey, 'call-park:1', '条目带当前在等的调用');
   assert.equal(concurrency.pendingReviews[0].sessionId, 's1');
   assert.equal(concurrency.unconfirmedStreams, 0);
-  // 兜底再转存一次（runtime.stop 稍后也会调用）：按 reservationId 幂等，不重复占用。
+  // 再补写转存一次（runtime.stop 稍后也会调用）：按 reservationId 幂等，不重复占用。
   assert.equal(first.runtime.reserveInFlightRouteSlotsSync(), 1);
   assert.equal(first.runtime.streamConcurrency().reservedSlots[0].count, 1);
 

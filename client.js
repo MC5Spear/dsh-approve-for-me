@@ -100,7 +100,7 @@ window.__ModuleLoader__.load({
 		/** RPC 端点前缀；全部 RPC 共用同一份 TYPERT 清单（design §7.1）。 */
 		const RPC_CHANNEL = "/api";
 		/**
-		 * `pendingSessions` 单批会话上限（ISS-607）：服务端要求 1..64 个会话 id，整批超限即拒绝；
+		 * `pendingSessions` 单批会话上限：服务端要求 1..64 个会话 id，整批超限即拒绝；
 		 * 侧栏跟踪的会话到期后按此上限切批查询。
 		 */
 		const PENDING_SESSIONS_BATCH = 64;
@@ -411,7 +411,7 @@ window.__ModuleLoader__.load({
 			"dock.initialReadFailed": "暂时无法读取审批状态。正在重新读取。",
 			"pending.runtimeUnavailable": "审批服务尚未就绪，暂时无法显示待答申请。",
 			"pending.reason": "原因：{v}",
-			// 故障定位事实与原位操作（requirements §6.4.4「故障处」「原位操作」两行；ISS-606）：接管卡与记录详情共用。
+			// 故障定位事实与原位操作（requirements §6.4.4「故障处」「原位操作」两行）：接管卡与记录详情共用。
 			"limit.field": "本次限制：{field}",
 			"limit.fieldRow": "（{row}）",
 			"limit.value": "当时生效的上限：{limit}",
@@ -446,7 +446,7 @@ window.__ModuleLoader__.load({
 			"view.detailLoadFailed": "未能读取这条记录的详情。",
 			"view.detailMissing": "未找到这条记录。",
 			"view.partial": "只读到了部分内容。",
-			// 读取完整度三态（ISS-562；requirements §6.4 总表第 402／406 行、§6.4.5 第 592 行）：
+			// 读取完整度三态（requirements §6.4 总表第 402／406 行、§6.4.5 第 592 行）：
 			// partial 另标只读到部分内容，有损坏行或末行不全时按原句说明；unreadable 不显示损坏行数。
 			"view.damagedLines": "部分记录行已损坏，其余可读内容仍可查看。",
 			"view.tornLastLine": "最后一条记录不完整。",
@@ -569,7 +569,7 @@ window.__ModuleLoader__.load({
 			"detail.input": "模型输入",
 			"detail.reasoning": "模型返回的推理文本",
 			"detail.output": "模型输出",
-			// 调查摘要（design §8.4；ISS-549）：逐工具的状态、错误码、截断、未查完、跳过类别与范围。
+			// 调查摘要（design §8.4）：逐工具的状态、错误码、截断、未查完、跳过类别与范围。
 			"invest.calls": "调查次数：{n}",
 			"invest.failures": "失败次数：{n}",
 			"invest.code": "错误码",
@@ -978,7 +978,7 @@ window.__ModuleLoader__.load({
 			"datause.title": "审查会使用哪些资料",
 			"datause.body": "自动审批会将判断所需的命令、相关对话和文件内容发送给所选的审查模型服务。这些资料可能包含项目中的私人信息、密码或密钥。启用前，请确认所选模型服务适合处理这些资料。",
 			"datause.fallback": "所选模型不可用时，插件按已保存的回退规则改用其他已配置的模型（直接尝试全局默认），资料会发给最终实际使用的接收方；插件不会自动新增接收方，也不会在同一次审查的重试中更换供应商。",
-			// 安装状态与本地文件服务不可用的说明（requirements §6.4 第 607–608 行、ISS-612）：来源是 getState.install；
+			// 安装状态与本地文件服务不可用的说明（requirements §6.4 第 607–608 行）：来源是 getState.install；
 			// 0.3.0 线已退役迁移/数据发送接受机制（requirements §5.3.1），不再有逐项清单与效果句。
 			"install.loading": "正在读取安装状态…",
 			"install.incomplete": "安装尚未完成。",
@@ -1277,7 +1277,7 @@ window.__ModuleLoader__.load({
 			"dock.initialReadFailed": "Approval status is unavailable. Trying again.",
 			"pending.runtimeUnavailable": "The approval service is not ready. Pending requests cannot be shown yet.",
 			"pending.reason": "Reason: {v}",
-			// Failure-location facts and in-place actions (requirements §6.4.4; ISS-606), shared by the approval card and the record detail.
+			// Failure-location facts and in-place actions (requirements §6.4.4), shared by the approval card and the record detail.
 			"limit.field": "Limit for this request: {field}",
 			"limit.fieldRow": " ({row})",
 			"limit.value": "Limit in effect: {limit}",
@@ -1434,7 +1434,7 @@ window.__ModuleLoader__.load({
 			"detail.input": "Model input",
 			"detail.reasoning": "Reasoning returned by the model",
 			"detail.output": "Model output",
-			// Investigation summary (design §8.4; ISS-549): per-tool status, code, truncation, incompleteness, skip categories and range.
+			// Investigation summary (design §8.4): per-tool status, code, truncation, incompleteness, skip categories and range.
 			"invest.calls": "Investigation calls: {n}",
 			"invest.failures": "Failed calls: {n}",
 			"invest.code": "Error code",
@@ -2051,7 +2051,7 @@ window.__ModuleLoader__.load({
 			// 设置界面按官方设置表单规格实现（规格来源见 docs/design.md）；失效令牌的零命中
 			// 由测试的负向样本钉住，取色理由见各规则注释。
 			// 外壳：无卡片边框/圆角/底色，只做纵向布局。
-			// 表单本身是宽度容器（ISS-648）：侧栏展开时窗口可能不窄，内容区却已很窄——按容器宽度而不是视口宽度切换布局。
+			// 表单本身是宽度容器：侧栏展开时窗口可能不窄，内容区却已很窄——按容器宽度而不是视口宽度切换布局。
 			".dsafm_form{display:flex;flex-direction:column;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);container-type:inline-size;container-name:dsafm}",
 			// 渐进式披露九组的折叠头（requirements §6.1）：左侧箭头和标题用于开合，原生 button 保持 Tab/Enter 行为；
 			// 收起/展开状态经 ::before 的 ▼ 旋转指示，不只靠颜色；键盘聚焦用品牌色轮廓。
@@ -2099,7 +2099,7 @@ window.__ModuleLoader__.load({
 			".dsafm_helpbtn.dsafm_group_help,.dsafm_helpbtn.dsafm_datause_help{justify-content:center;min-width:24px;min-height:24px;padding:0;border-radius:50%;font-size:13px;line-height:1;color:var(--dsw-alias-label-secondary)}",
 			// 覆盖组：胶囊「已单独设置」（primitives.Tag 自带样式）＋「恢复默认」文本按钮。
 			".dsafm_badges{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}",
-			// 重置按钮整词不拆（ISS-648）：窄栏里「恢复默认」逐字换行不可读；放不下时整块换到下一行。
+			// 重置按钮整词不拆：窄栏里「恢复默认」逐字换行不可读；放不下时整块换到下一行。
 			".dsafm_reset{border:none;background:none;padding:0;font:inherit;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);cursor:pointer;white-space:nowrap}",
 			".dsafm_reset:hover:not(:disabled){color:var(--dsw-alias-label-primary)}",
 			".dsafm_reset:disabled{cursor:default}",
@@ -2163,7 +2163,7 @@ window.__ModuleLoader__.load({
 			".dsafm_map_rowwrap{display:flex;flex-direction:column;gap:4px;min-width:0}",
 			// 单元格与列名（design §10.2「规则表与并发表的窄布局」）：每个单元格是单列 grid——列名元素在上、
 			// 控件在下，同单元格控件的 aria-labelledby 指向列名。宽容器下列名视觉隐藏（读屏仍读到）；窄容器
-			// （≤440px）下由容器查询恢复可见，表头隐藏后每个控件靠列名辨认（ISS-675）。列名沿用表头的 12px；
+			// （≤440px）下由容器查询恢复可见，表头隐藏后每个控件靠列名辨认。列名沿用表头的 12px；
 			// 取色按 requirements §6.5 两主题 ≥4.5:1 实算宿主 0.3.0 主题令牌：三级标签色浅色为 #81858c，对
 			// 白底仅 3.71:1，不达标，故取次级标签色（浅色 #61666b 对白底 5.80:1；深色 #cfd3d6 对 bg-layer-1
 			// #232324 为 9.25:1）。列名允许在自身一行内换行，不截断、不加省略号。
@@ -2369,13 +2369,13 @@ window.__ModuleLoader__.load({
 			".dsafm_review_absent{color:var(--dsw-alias-label-tertiary);font-size:12px}",
 			".dsafm_review_source{color:var(--dsw-alias-label-secondary);font-size:12px;margin:-2px 0 4px;overflow-wrap:anywhere}",
 			".dsafm_review_hint{color:var(--dsw-alias-label-tertiary);font-size:12px;overflow-wrap:anywhere}",
-			// 容器窄于 440px（ISS-648：430px 窗口且侧栏展开时内容区远窄于窗口）：模型与档位下拉改为上下排列；
+			// 容器窄于 440px（430px 窗口且侧栏展开时内容区远窄于窗口）：模型与档位下拉改为上下排列；
 			// 标签组独占一行，「已单独设置／恢复默认」整块换行（右组不收缩会把长标签挤成两三行、断点落在
 			// 括号内）。规则表与并发表（design §10.2）：表头隐藏、行收单列，每个单元格的列名恢复可见并按自身
 			// 宽度换行；相邻行外壳之间加一条随主题的细边线，行内单元格间距（8px）小于行间距，行级提示留在
 			// 行内、分隔线之前。不保留按视口的备用规则：宿主 0.3.0 设置页自身的样式已直接使用容器查询
 			// （无 @supports 保护），不支持容器查询的浏览器连宿主设置页也无法正确呈现；而按视口隐藏表头却
-			// 按容器显示列名，会在视口 ≤520px、容器 >440px 时重现 ISS-675。
+			// 按容器显示列名，会在视口 ≤520px、容器 >440px 时重现前面的列名辨认问题。
 			"@container dsafm (max-width:440px){.dsafm_ctl{flex-direction:column}.dsafm_ctl>*{width:100%}.dsafm_f_head{flex-wrap:wrap}.dsafm_labelgroup{min-width:100%}.dsafm_footer{flex-wrap:wrap}.dsafm_map_head,.dsafm_cmap_head{display:none}.dsafm_map_row,.dsafm_cmap_row{grid-template-columns:minmax(0,1fr)}.dsafm_cell_label{position:static;width:auto;height:auto;margin:0;overflow:visible;clip:auto;white-space:normal}.dsafm_map_rowwrap + .dsafm_map_rowwrap{margin-top:4px;padding-top:10px;border-top:.5px solid var(--dsw-alias-border-l2)}}",
 		].join("");
 		if (typeof document !== "undefined" && document.querySelector('style[data-plugin-css="dsh-approve-for-me"]') === null) {
@@ -3053,7 +3053,7 @@ window.__ModuleLoader__.load({
 			const [open, setOpen] = react.useState(false);
 			const [busy, setBusy] = react.useState(false);
 			const [error, setError] = react.useState("");
-			// 接管条件（ISS-615）：委派子代理还要看委派链根会话是否仍在接管名单。`rootTakeover` null＝尚未确认
+			// 接管条件：委派子代理还要看委派链根会话是否仍在接管名单。`rootTakeover` null＝尚未确认
 			// （仅委派子代理会话消费），未确认不显示控件。
 			const [rootTakeover, setRootTakeover] = react.useState(null);
 			// 损坏文件「备份后重建」的一次性恢复提示（requirements §5.1）：内容＝备份文件名，随
@@ -3115,7 +3115,7 @@ window.__ModuleLoader__.load({
 			const sessionRefOf = react.useRef(sessionId);
 			sessionRefOf.current = sessionId;
 			/**
-			 * 接管条件刷新（ISS-615）：委派链根会话的接管判定（根预设不覆盖子代理）。
+			 * 接管条件刷新：委派链根会话的接管判定（根预设不覆盖子代理）。
 			 * 随状态轮询与预设变化一起重拉；迟到应答按会话代次丢弃。
 			 * @returns {void}
 			 */
@@ -3143,7 +3143,7 @@ window.__ModuleLoader__.load({
 
 			/**
 			 * 拉一次状态；`active` 决定控件显隐，所以预设被切换后必须重新拉（design §7.3）。
-			 * 接管条件（ISS-615）随同一节拍刷新。
+			 * 接管条件随同一节拍刷新。
 			 * @returns {void}
 			 */
 			const refreshState = () => {
@@ -3523,7 +3523,7 @@ window.__ModuleLoader__.load({
 					: null;
 			const followParentIssue =
 				sessionModelRef.length === 0 && sessionIssues.length === 0 && explainingRuleIssue === null && unsetIssue !== null ? unsetIssue : null;
-			// 空全局默认按真实解析分语气（ISS-654）：跟随成功、规则生效与来源不可判定都用中性说明，
+			// 空全局默认按真实解析分语气：跟随成功、规则生效与来源不可判定都用中性说明，
 			// 只有不可用才是警告。
 			const followLayer = followParentIssue?.effectiveLayer;
 			const followModel = typeof followParentIssue?.effectiveModel === "string" ? followParentIssue.effectiveModel : "";
@@ -3883,7 +3883,7 @@ window.__ModuleLoader__.load({
 		};
 
 		/**
-		 * 故障定位事实（ISS-606；requirements §6.4.4「故障处」「原位操作」两行）：待答卡与记录详情共用。
+		 * 故障定位事实（requirements §6.4.4「故障处」「原位操作」两行）：待答卡与记录详情共用。
 		 *
 		 * 文本行：有字段写「本次限制：{field}」（fieldRow 另起括注）；上限／用量有值带单位、没有值或列入
 		 * `missing` 写对应缺失句（不补 0、不猜）；仅插件字段写「上限来源」，来源未知写「上限来源未知。」。
@@ -3974,7 +3974,7 @@ window.__ModuleLoader__.load({
 		}
 
 	/**
-	 * 记录详情读取完整度下的最终结果句（requirements §6.4 总表第 405／406 行；ISS-562）：
+	 * 记录详情读取完整度下的最终结果句（requirements §6.4 总表第 405／406 行）：
 	 * `finalOutcome` 缺席而 `modelOutcome` 在场时，只有整文件读到且无损坏（`readState='complete'`）
 	 * 或确认未找到（`status='not-found'`）才写「本次未记录最终审批结果」；部分可读／读不到
 	 * （`partial`／`unreadable`）或 `missing` 含 `settle` 都只能说「无法确认最终审批结果」。旧服务端
@@ -4027,7 +4027,7 @@ window.__ModuleLoader__.load({
 		};
 
 		/**
-		 * 结构化模型结论的卡片分行（ISS-513／D6；requirements §6.4.4 第 542 行）：只把服务端
+		 * 结构化模型结论的卡片分行（requirements §6.4.4 第 542 行）：只把服务端
 		 * `conclusion` 实报且来源可信的等级各成一行——风险等级、授权程度；没有该字段、值不是
 		 * 非空字符串或来源标为未提供／无效时整行省略，不推断等级（§6.4.5「不替用户指定风险级别」）。
 		 * 等级值按 §6.4.5 第 570 行本地化；目录外的协议值按原值作数据，不冒充未知枚举。
@@ -4316,7 +4316,7 @@ window.__ModuleLoader__.load({
 		 * 语义（requirements H7-6、§6.4.4「发现待审批不以前台访问该会话为前提」）：只有「确认可作答」才亮——
 		 * 在场卡每次状态变化经 `sync` 报告会话与读取状态（stale＝读失败＝未确认 → 撤）；切走/卸载经
 		 * `retire` 转入后台确认（不立即撤，该会话可能仍待决）；侧栏列表里的全部会话经 `track` 进入后台
-		 * 跟踪（未打开的会话新建待答同样点亮，ISS-607），后台按 `pollMs` 对被跟踪的会话分批（每批 ≤64）
+		 * 跟踪（未打开的会话新建待答同样点亮），后台按 `pollMs` 对被跟踪的会话分批（每批 ≤64）
 		 * 查询服务端可作答结论（服务端修订号随条目透出，用于判定是否变化），结算或读失败即撤——未知
 		 * 状态不亮。在场卡的轮询让位由 `lastSyncAt` 承担（刚确认过不重复查询）。徽标 key 按
 		 * 会话限定（宿主按 key 去重、按 sessionId 取投影），kind 用宿主白名单的 "approval"；
@@ -4380,11 +4380,11 @@ window.__ModuleLoader__.load({
 			 * 撤（未知不亮）；未回条目的会话同样按未知撤。成功读取才更新 `lastSyncAt`，
 			 * 避免读失败被当成刚确认而推迟下一次探询。
 			 *
-			 * 分批（ISS-607）：服务端 `pendingSessions` 单批最多 64 个会话，整批超限即拒绝——到期会话按
+			 * 分批：服务端 `pendingSessions` 单批最多 64 个会话，整批超限即拒绝——到期会话按
 			 * 64 切批并行查询，逐批隔离失败（某批读失败只让该批会话按未知撤下，不拖累其余批），合并时按
 			 * 会话去重（同一会话只取首条结论）。
 			 *
-			 * 去重只在「当前显示状态已是服务端结论」时成立（ISS-607）：读失败撤标后 `watched` 仍留着旧修订与
+			 * 去重只在「当前显示状态已是服务端结论」时成立：读失败撤标后 `watched` 仍留着旧修订与
 			 * 旧结论，恢复时若修订号没变，不能因「修订与结论都没变」跳过重发——状态点已不在场就必须重建。
 			 * 不靠少标或用旧状态保持点亮解决。
 			 * @param {string[]} sessionIds - 待确认会话。
@@ -4481,7 +4481,7 @@ window.__ModuleLoader__.load({
 					void refresh([sessionId]);
 				},
 				/**
-				 * 侧栏会话全集跟踪（ISS-607）：发现待审批不以前台访问该会话为前提——列表里的每个会话都进入
+				 * 侧栏会话全集跟踪：发现待审批不以前台访问该会话为前提——列表里的每个会话都进入
 				 * 后台确认，未打开的会话新建待答同样点亮；从列表消失（删除）的会话撤标并停止跟踪。
 				 * 在场卡登记的会话（`sync`）不受列表增删影响。`sessionIds` 为 null（列表未就绪／读不到）时不动。
 				 * @param {string[] | null} sessionIds - 侧栏当前会话 id 全集。
@@ -4673,7 +4673,7 @@ window.__ModuleLoader__.load({
 								const next = new Set([...keys].filter((key) => !present.has(key)));
 								return next.size === keys.size ? keys : next;
 							});
-							// ISS-635：服务端确认同一张卡已恢复可答时清除短时「不可作答」；
+							// 服务端确认同一张卡已恢复可答时清除短时「不可作答」；
 							// 只有投影仍为 answerable=false 的条目保留该句，避免按钮永久消失。
 							setInvalidKeys((keys) => {
 								if (keys.size === 0) return keys;
@@ -4820,7 +4820,7 @@ window.__ModuleLoader__.load({
 								return;
 							}
 							setIssue(issue);
-							// ISS-635：answerable=false 只由服务端投影派生，不写成持久的失效状态；
+							// answerable=false 只由服务端投影派生，不写成持久的失效状态；
 							// 同一张卡恢复可答后按钮随投影恢复，只有实际提交被拒才显示失效答复句。
 							clearUnknown();
 						})
@@ -5160,7 +5160,7 @@ window.__ModuleLoader__.load({
 				return null;
 			}
 
-			// 设置页是否不可写（ISS-606「只读时」）：经注入的 `settingsWritable` 现读生效配置快照；未注入按可写。
+			// 设置页是否不可写（只读时）：经注入的 `settingsWritable` 现读生效配置快照；未注入按可写。
 			const settingsReadonly = typeof props.settingsWritable === "function" && props.settingsWritable() !== true;
 
 			/**
@@ -5192,7 +5192,7 @@ window.__ModuleLoader__.load({
 					readonly: settingsReadonly,
 					openSettings: typeof props.openSettings === "function" ? props.openSettings : undefined,
 				});
-				// 结构化结论分行（ISS-513／D6）：只按服务端实报的可信等级取行；空清单不渲染。
+				// 结构化模型结论分行（requirements §6.4.4 第 542 行）：只按服务端实报的可信等级取行；空清单不渲染。
 				const conclusionLines = conclusionLinesOf(t, entry.conclusion, entry.reason);
 				// 完整动作文本与展开（design §10.4）：摘要标识缺席＝参数无可展示文本，不显示展开；
 				// 预览被服务端按 2048 字节截断或当前宽度放不下时出现展开键。展开态用已取得的全文，
@@ -5374,7 +5374,7 @@ window.__ModuleLoader__.load({
 									status.causeText === null ? null : ` · ${status.causeText}`,
 								],
 							}),
-							// 结构化模型结论分行（ISS-513／D6；requirements §6.4.4 第 542 行）：风险等级、
+							// 结构化模型结论分行（requirements §6.4.4 第 542 行）：风险等级、
 							// 授权程度各按服务端实报分行，无值／来源不可信时整行省略；缺事实与续核位置只按
 							// 服务端 `conclusion.unverifiedFact`／`continueFrom` 的结构化项显示，不补造。
 							// limit 故障定位块仍在下方独立渲染。
@@ -5387,7 +5387,7 @@ window.__ModuleLoader__.load({
 											jsxRuntime.jsx("p", { className: "dsafm_conclusion_line", children: line }, String(index)),
 										),
 									}),
-							// 故障定位事实（ISS-606；requirements §6.4.4「故障处」「原位操作」）：只按服务端 `limit` 事实选句，
+							// 故障定位事实（requirements §6.4.4「故障处」「原位操作」）：只按服务端 `limit` 事实选句，
 							// 不推断危险等级、不补造原因；插件字段可定位到设置（只读页改为说明），服务侧限制说明
 							// 不能在插件中修改；没有事实时整块不渲染。
 							limitBlock,
@@ -5486,7 +5486,7 @@ window.__ModuleLoader__.load({
 			// 列表读取状态（design §8.6）：服务端 status 为 ok/partial/failed。failed 不得显示成
 			// 「没有记录」；partial 必须标注不完整；hasUnpersisted 表示会话内有记录尚未落盘。
 			const [listStatus, setListStatus] = react.useState("");
-		// 列表读取完整度（ISS-562）：`readState` 为 complete/partial/unreadable；旧服务端缺省为空串，按 status 推导。
+		// 列表读取完整度：`readState` 为 complete/partial/unreadable；旧服务端缺省为空串，按 status 推导。
 		const [listReadState, setListReadState] = react.useState("");
 			const [hasUnpersisted, setHasUnpersisted] = react.useState(false);
 			const [openId, setOpenId] = react.useState("");
@@ -5591,7 +5591,7 @@ window.__ModuleLoader__.load({
 						// 服务端真实形状（design §8.6）：status ok/partial/failed + records +
 						// hasUnpersisted；failed 是明确的读取失败，不能显示成空列表——有上次成功内容时
 						// 保留并标旧（列表刷新失败保留旧内容），没有旧内容时才显示空态与失败原因。
-						// ISS-562：`readState='partial'`（有损坏行或末行不全）与 `status='partial'` 同样标注只读到部分内容。
+						// `readState='partial'`（有损坏行或末行不全）与 `status='partial'` 同样标注只读到部分内容。
 						const status = value.status === "partial" || value.readState === "partial" ? "partial" : value.status === "failed" ? "failed" : "ok";
 						if (status === "failed") {
 							setListStatus("failed");
@@ -5705,7 +5705,7 @@ window.__ModuleLoader__.load({
 						}
 						const value = response.value ?? {};
 						const record = value.record ?? null;
-						// 读取完整度三态（ISS-562）：`readState`／`damagedLines`／`tornLastLine`／`missing` 由服务端在
+						// 读取完整度三态：`readState`／`damagedLines`／`tornLastLine`／`missing` 由服务端在
 						// 结果层给出，详情按它选「未记录最终审批结果」还是「无法确认」并标注部分可读；旧服务端缺省。
 						setDetailRead({
 							status: typeof value.status === "string" ? value.status : "",
@@ -6168,7 +6168,7 @@ window.__ModuleLoader__.load({
 					}
 				};
 				/**
-				 * 调查摘要（design §8.4「调查只存工具名、状态、计数与截断说明」；ISS-549）：先给调用与失败计数，
+				 * 调查摘要（design §8.4「调查只存工具名、状态、计数与截断说明」）：先给调用与失败计数，
 				 * 再逐工具列状态、错误码、截断、未查完、还有更早内容、跳过类别计数与范围。完整的 ok／empty
 				 * 只写状态；服务端没给的截断或范围不补「已全查」之类的推断。记录没带 `calls` 计数时，调用数
 				 * 按已列出的工具条目计（零条也如实写 0 次，不把在场的调查段整段隐藏）。
@@ -6230,7 +6230,7 @@ window.__ModuleLoader__.load({
 					return parts.length === 0 ? null : parts.join(zh ? "。" : ". ");
 				};
 				/**
-				 * 材料缺口（ISS-647）：默认记录列出会改变判断的资料为何没取得——补读的结构化说明与材料读取失败。
+				 * 材料缺口：默认记录列出会改变判断的资料为何没取得——补读的结构化说明与材料读取失败。
 				 * 说明按稳定键取两语原句；自动补读失败的原因另接在对应句后，其他读取失败只报数量与首项原因。
 				 * @param {unknown} gaps - 记录的 contextGaps。
 				 * @returns {string | null} 摘要。
@@ -6359,7 +6359,7 @@ window.__ModuleLoader__.load({
 				metaOf("detail.attempts", detail?.attempts);
 				metaOf("detail.failureCategory", sourceRow.failureCategory, (value) => enumText("failureCategory", value));
 				metaOf("detail.failureStage", detail?.failureStage, (value) => enumText("stage", value));
-				// 失败代码（ISS-606／ISS-608）：服务端 W5 失败码按技术值原样显示，不翻译、不从低授权等级推断原因。
+				// 失败代码：服务端 W5 失败码按技术值原样显示，不翻译、不从低授权等级推断原因。
 				metaOf("detail.failureCode", detail?.failureCode);
 				// 转人工前自动阶段的故障/超时（design §8.4「转人工前的事实」、§10.5）：与最终结果的故障分列，两处原因
 				// 都要看得到（例如自动审查超时后人工等待到点）。模型拒绝转人工时没有这份事实，模型结论与理由已在上方。
@@ -6441,7 +6441,7 @@ window.__ModuleLoader__.load({
 										: null,
 									// 只有模型结论、没有最终结算：主位即模型结论，另附「未记录最终审批结果」。
 									!hasOutcome && hasDecision
-										? jsxRuntime.jsx("span", { className: "dsafm_review_decision_sub", children: t(outcomeAbsenceKeyOf({ readState: listReadState, status: listStatus === "partial" ? "partial" : "ok" })) }) // ISS-562：列表 readState 非完整时只写「无法确认最终审批结果」
+										? jsxRuntime.jsx("span", { className: "dsafm_review_decision_sub", children: t(outcomeAbsenceKeyOf({ readState: listReadState, status: listStatus === "partial" ? "partial" : "ok" })) }) // 列表 readState 非完整时只写「无法确认最终审批结果」
 										: null,
 									// 行级标记（design §8.6）：未持久化与旧版本记录在列表即可见，不能只在详情里发现。
 									record.unpersisted === true ? jsxRuntime.jsx("span", { className: "dsafm_tag", children: t("view.unpersistedTag") }) : null,
@@ -6483,7 +6483,7 @@ window.__ModuleLoader__.load({
 												children: [
 													// 部分可读但有实际内容（design B §4）：展示实际取得部分、标注不完整并可重读
 													//（审查视图读取状态：重读失败由此进入 stale 保留形态）。
-													// ISS-562：`readState='partial'` 同样标注只读到了部分内容；有损坏行／末行不全时按原句说明。
+													// `readState='partial'` 同样标注只读到了部分内容；有损坏行／末行不全时按原句说明。
 													detailStatus === "partial" || detailRead.readState === "partial"
 														? jsxRuntime.jsxs("div", {
 															className: "dsafm_review_degraded",
@@ -6536,7 +6536,7 @@ window.__ModuleLoader__.load({
 														})(),
 													}),
 													metaParts.length === 0 ? null : jsxRuntime.jsx("div", { className: "dsafm_review_meta", children: metaParts.join(" · ") }),
-													// 故障定位事实（ISS-606；requirements §6.4.4「故障处」「原位操作」）：已结束记录按当时记录的
+													// 故障定位事实（requirements §6.4.4「故障处」「原位操作」）：已结束记录按当时记录的
 													// `limit` 事实显示字段、上限、用量与来源；可定位字段给「查看设置」入口（只读页改为说明），
 													// 服务侧限制说明不能在插件中修改；不自动保存、不重试，没有事实时不渲染。
 													renderLimitFact(t, detail?.limit, {
@@ -6595,7 +6595,7 @@ window.__ModuleLoader__.load({
 													detail.truncated === true
 														? jsxRuntime.jsx("div", { className: "dsafm_review_degraded dsafm_review_generation_truncated", children: t("detail.generationTruncated") })
 														: null,
-													// 理由保存侧裁剪（ISS-580，design §10.5）：独立于生成截断说明，结论仍有效采用；
+													// 理由保存侧裁剪：独立于生成截断说明，结论仍有效采用；
 													// 不因理由被裁显示生成上限句，也不互相代替。
 													detail.rationaleTruncated === true
 														? jsxRuntime.jsx("div", { className: "dsafm_review_degraded dsafm_review_rationale_truncated", children: t("detail.rationaleTruncated") })
@@ -6821,7 +6821,7 @@ window.__ModuleLoader__.load({
 			// 控制器推送的新快照回读核对通过后才清空。`confirming` 携带本批 ops 与保存时的快照对象
 			// （对象身份判定「新快照」——revision 相同不证明未写入也不证明成功，以回读内容为准）。
 			const [confirming, setConfirming] = react.useState(null);
-			// 保存后的唯一状态行（ISS-561）：saved／unconfirmed／mismatch／effectiveMismatch／unreset。
+			// 保存后的唯一状态行：saved／unconfirmed／mismatch／effectiveMismatch／unreset。
 			// 一次回读可能同时命中多类事实（设计 §10.2 保存确认要求按固定顺序各显示自己的句子），
 			// 因此保存为事实数组；失败由 phase==='failed' + error 承接，不另造第二条 role=status。
 			const [notices, setNotices] = react.useState([]);
@@ -8149,11 +8149,11 @@ window.__ModuleLoader__.load({
 			/**
 			 * 盘符类型查询持续不可用的提示按实际生效的开关判断：共享盘读取开启时盘符表不参与调查，不提示；
 			 * 暂存未保存的选择不算。查询是否恢复只能在之后的审查里体现，配置修订不变；设置页打开期间每 10 秒
-			 * 重取一次 getState，这样连续故障出现时不必重新打开设置页，恢复后提示也能撤除（ISS-645）。
+			 * 重取一次 getState，这样连续故障出现时不必重新打开设置页，恢复后提示也能撤除）。
 			 * 提示是否显示仍按实际生效的开关判断；页面卸载即停止。
 			 */
 			const driveTypesNoticeVisible = driveTypes?.unavailable === true && getPath(value, ["reviewer", "allowShareReads"]) !== true;
-			// 重渲染不重复登记定时器：设置页打开期间只要一个 10 秒重取（ISS-645）。
+			// 重渲染不重复登记定时器：设置页打开期间只要一个 10 秒重取。
 			const driveTypesPollStarted = react.useRef(false);
 			react.useEffect(() => {
 				if (rpcCall === null || driveTypesPollStarted.current === true) return undefined;
@@ -9289,7 +9289,7 @@ window.__ModuleLoader__.load({
 					],
 				});
 			});
-			// 安装视图与本地文件服务（requirements §6.4 第 607–608 行、ISS-612；design §10.3、§4.7）：来源是
+			// 安装视图与本地文件服务（requirements §6.4 第 607–608 行；design §10.3、§4.7）：来源是
 			// `getState.install`，不再经退役的迁移状态。安装未完成／失败／未知时显示最小说明；服务端已确认
 			// `fileService.status='unavailable'` 时显示实际影响原句，`install.status` 仍可为 complete。
 			// 只提示，不提供补装或恢复按钮（没有验证过的恢复办法）。旧服务端无该字段时不显示。
@@ -9659,7 +9659,7 @@ window.__ModuleLoader__.load({
 						key: "footer",
 						className: "dsafm_footer",
 						children: [
-							// 唯一实时状态行（ISS-561）：内容为空时仍挂载，不出现第二个 role=status。
+							// 唯一实时状态行：内容为空时仍挂载，不出现第二个 role=status。
 							statusLine,
 							rereadButton,
 							// 唯一「保存」：无改动/有非法值/保存中/确认中置灰（requirements §6.1；置灰条件与官方 blocked 字段同款）。
@@ -9830,7 +9830,7 @@ window.__ModuleLoader__.load({
 			};
 
 			/**
-			 * 会话来源（ISS-615）：`{ origin, parentId, rootId }`；读不到行时 origin 为 null。委派链根会话按
+			 * 会话来源：`{ origin, parentId, rootId }`；读不到行时 origin 为 null。委派链根会话按
 			 * `parentId` 逐级上溯到非子代理行为止（环或断链时停在已知最上层）。
 			 * @param {string} sessionId - 会话 id。
 			 * @returns {{origin: string | null, parentId: string, rootId: string}} 来源事实。
@@ -9857,7 +9857,7 @@ window.__ModuleLoader__.load({
 			};
 
 			/**
-			 * 侧栏当前会话 id 全集（ISS-607 徽标跟踪）：取 `ids`（宿主列表顺序，即侧栏会显示的会话），剔除
+			 * 侧栏当前会话 id 全集（徽标跟踪）：取 `ids`（宿主列表顺序，即侧栏会显示的会话），剔除
 			 * 委派子代理行（侧栏不显示它们，`origin==='subagent'`）；旧宿主无 `ids` 时退回 `byId` 键集。列表
 			 * 未就绪（`phase==='pending'`）或读不到时返回 null——调用方不得据此清空跟踪。
 			 * @returns {string[] | null} 会话 id 全集。
@@ -9889,7 +9889,7 @@ window.__ModuleLoader__.load({
 			};
 
 			/**
-			 * 委派子代理覆盖设置（`trigger.subagents`，ISS-615）：只读生效配置快照，缺省按 schema 默认 `review`；
+			 * 委派子代理覆盖设置（`trigger.subagents`）：只读生效配置快照，缺省按 schema 默认 `review`；
 			 * 快照读不到或未就绪时返回 null（不能确认覆盖，控件不得宣称自动审查）。
 			 * @returns {"review" | "skip" | null} 覆盖取值。
 			 */
@@ -9900,7 +9900,7 @@ window.__ModuleLoader__.load({
 			};
 
 			/**
-			 * 设置页是否可写（ISS-606「只读时」）：保存须从本机回环地址访问；读不到快照按可写（不凭未知改写说明）。
+			 * 设置页是否可写（只读时）：保存须从本机回环地址访问；读不到快照按可写（不凭未知改写说明）。
 			 * @returns {boolean} 可写为 true。
 			 */
 			const settingsWritableOf = () => configSnapshotOf()?.writable !== false;
@@ -9915,7 +9915,7 @@ window.__ModuleLoader__.load({
 				return Number.isSafeInteger(value) && value >= 0 ? value : null;
 			};
 
-			// 「查看「{field}」设置」的定位请求（ISS-606）：接管卡／记录详情先登记字段，再经宿主 `pluginNavigation`
+			// 「查看「{field}」设置」的定位请求：接管卡／记录详情先登记字段，再经宿主 `pluginNavigation`
 			// 打开本包设置页（旧宿主无该服务时只登记）；设置页挂载时取走请求，展开所在组并定位到字段。
 			let pendingLocateField = null;
 			/**
@@ -9999,7 +9999,7 @@ window.__ModuleLoader__.load({
 			const pendingBadges = createPendingBadgeManager({ publish: publishPending, call });
 			if (publishPending !== null) {
 				ctx.effect(() => () => pendingBadges.dispose(), "approve-for-me: pending badge manager");
-				// 侧栏会话全集跟踪（ISS-607）：发现待审批不以前台访问该会话为前提——列表里每个会话都进入后台
+				// 侧栏会话全集跟踪：发现待审批不以前台访问该会话为前提——列表里每个会话都进入后台
 				// 确认，未打开的会话新建待答同样点亮；列表变化（新增／删除会话）即同步跟踪集合。列表未就绪
 				// （phase=pending）或读不到时传 null，管理器不动既有跟踪。
 				ctx.effect(() => {

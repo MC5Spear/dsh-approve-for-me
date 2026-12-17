@@ -79,7 +79,7 @@ const RETAINED = [
   'public-surface.test.mjs',
   'check-public-surface.test.mjs',
   // 公开文档与设置页九组属于验收方/Phase 3：旧 user-reference 仍列 byParentModel 与 migration 字段，
-  // 新检查器会按当前 schema 判红；这两项在文档更新与九组控件落地后恢复，删除检查器本身不是处置。
+  // 新检查器会按当前 schema 判红；这两项在文档更新与九组控件实现后恢复，删除检查器本身不是处置。
   // 'check-docs.test.mjs',
   'build-dom-dump.test.mjs',
   // DEV-4：真实页面探针在目标页未到达时报未验证并以非零码退出（纯判定与替身会话，不启动浏览器）。

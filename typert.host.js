@@ -273,7 +273,7 @@ export const modelCatalogResultSchema = z.object({
 });
 
 /**
- * 本次故障的定位事实（ISS-606）：真实字段、请求进入时的生效上限（含单位）、本次用量、来源与缺失项。
+ * 本次故障的定位事实：真实字段、请求进入时的生效上限（含单位）、本次用量、来源与缺失项。
  * 卡片与记录共用同一形状；`field` 为 null 表示限制由模型服务决定或没有对应字段。
  */
 export const limitFactSchema = z.object({
@@ -312,7 +312,7 @@ export const continueFromSchema = z.object({
   toSeq: z.number().int().nonnegative(),
 });
 
-/** 模型结论的结构化快照（ISS-608）：拒绝原因只由这些字段推导，不从理由文本反推。 */
+/** 模型结论的结构化快照：拒绝原因只由这些字段推导，不从理由文本反推。 */
 export const conclusionSchema = z.object({
   risk: z.string().nullable().optional(),
   authorization: z.string().nullable().optional(),
@@ -353,7 +353,7 @@ export const pendingEntrySchema = z.object({
   remainingMs: z.number().nullable().optional(),
   answerable: z.boolean(),
   toolName: z.string(),
-  /** 动作种类（ISS-653）：arguments 时 command 是参数摘要（可为空串），其余是命令/程序预览。 */
+  /** 动作种类：arguments 时 command 是参数摘要（可为空串），其余是命令/程序预览。 */
   actionKind: z.enum(['command', 'program', 'arguments', 'none']),
   /** command/program 的全文预览（≤2048 字节）；arguments 的默认摘要；无文本时为空串。 */
   command: z.string(),
@@ -363,11 +363,11 @@ export const pendingEntrySchema = z.object({
   commandBytes: z.number().int().nonnegative(),
   escalationReason: z.string(),
   updatedAt: z.number(),
-  /** 本次故障的定位事实（ISS-606）；模型拒绝的申请为 null。 */
+  /** 本次故障的定位事实；模型拒绝的申请为 null。 */
   limit: limitFactSchema.nullable().optional(),
-  /** 端口故障码（ISS-606），与记录详情同源同值；没有故障码时不带该键。 */
+  /** 端口故障码，与记录详情同源同值；没有故障码时不带该键。 */
   failureCode: z.string().nullable().optional(),
-  /** 模型结论的结构化字段（ISS-608）与复核缺项；转人工时按实际可用字段给出。 */
+  /** 模型结论的结构化字段与复核缺项；转人工时按实际可用字段给出。 */
   conclusion: conclusionSchema.nullable().optional(),
 });
 
@@ -451,7 +451,7 @@ export const traceRecordListRowSchema = z.object({
 /**
  * `traceRecords` 结果：读取失败与部分可读分开，不用空列表冒充读取成功。
  *
- * 读取完整度三态（ISS-562）：`readState` 为 `complete`（整文件读到且无损坏，某行缺最终结果即确认未记录）、
+ * 读取完整度三态：`readState` 为 `complete`（整文件读到且无损坏，某行缺最终结果即确认未记录）、
  * `partial`（读到但有损坏行或末行不全，缺最终结果只能说无法确认）或 `unreadable`（整文件读不到）。
  * `damagedLines`／`tornLastLine` 只在前两态在场：前者是本次读取跳过的解析失败行数（含末行撕裂的残迹），
  * 后者表示文件没有换行结尾。参数非法的回退与运行时未接入时不带 `readState`，按 `status` 推导。
@@ -533,13 +533,13 @@ export const reviewFailureSchema = z.object({
 
 /** 记录详情（design §8.6）：列表字段＋阶段、上下文、路由、用量与写出状态。 */
 export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
-  /** 端口故障码（ISS-606）：与失败类别分开，供定位到具体恢复条件。 */
+  /** 端口故障码：与失败类别分开，供定位到具体恢复条件。 */
   failureCode: z.string().nullable().optional(),
   /** 审查流在请求结束后的退出状态（design §8.4）：未确认退出与事后确认退出分开记录。 */
   streamExit: streamExitSchema.nullable().optional(),
   /** 残留更新行的进程唯一标识（design §7.4、§8.4）：摄取端按它与事件种类去重。 */
   residualId: z.string().nullable().optional(),
-  /** 本次故障的定位事实（ISS-606）：字段、当时上限（含单位）、用量、来源与缺失项。 */
+  /** 本次故障的定位事实：字段、当时上限（含单位）、用量、来源与缺失项。 */
   limit: limitFactSchema.nullable().optional(),
   /** 转人工前自动阶段的故障/超时事实（design §8.4）：与最终结果的故障分列；模型拒绝转人工时为空。 */
   reviewFailure: reviewFailureSchema.nullable().optional(),
@@ -572,7 +572,7 @@ export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
   contextSources: z.unknown().optional(),
   contextOmissions: z.unknown().optional(),
   /**
-   * 材料缺口（ISS-647）：补读的结构化说明（文件不存在、空文件、跳过原因、读取失败）与材料读取失败清单；
+   * 材料缺口：补读的结构化说明（文件不存在、空文件、跳过原因、读取失败）与材料读取失败清单；
    * 默认记录即可解释会改变判断的资料为何没取得，不依赖全文采集。
    */
   contextGaps: z.object({
@@ -615,7 +615,7 @@ export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
 /**
  * `traceRecord` 结果：状态闭集把「确认缺失」与「读取失败」分开。
  *
- * 读取完整度三态与 `traceRecords` 相同（ISS-562）。`missing` 只在 `record` 在场时给出，列该审批里缺席、
+ * 读取完整度三态与 `traceRecords` 相同。`missing` 只在 `record` 在场时给出，列该审批里缺席、
  * 且因读取不完整而无法确认是否记过的部分（`review`／`settle`）；`complete` 下恒为空——此时缺结算行
  * 就是确认未记录。`not-found`（整文件读到且无损坏）与参数非法的回退保持原形态，不带这些字段。
  */
@@ -792,7 +792,7 @@ export const TYPERT = {
             signature: '@Remote("traceRecords") traceRecords(args: { sessionId: string }): TraceRecordsResult',
             summary: 'List one session review and settle records merged by approvalId.',
             jsDoc:
-              '/**\n * List one session review and settle records merged by approvalId (list fields only).\n * @param args - session id.\n * @returns status ok/partial/failed (a first read failure is never an empty success), merged rows, hasUnpersisted for rows lost on restart, and an optional degraded reason. readState (ISS-562) is complete (file read with no damage, so a row with finalOutcome null has confirmed no final outcome recorded), partial (damaged lines or an unterminated last line, so a missing finalOutcome can only be reported as unconfirmable) or unreadable (file could not be read); damagedLines (count of skipped unparsable lines, including a torn residue) and tornLastLine exist only for the first two. The field is absent on the invalid-session fallback. Details are fetched per approval via traceRecord.\n */',
+              '/**\n * List one session review and settle records merged by approvalId (list fields only).\n * @param args - session id.\n * @returns status ok/partial/failed (a first read failure is never an empty success), merged rows, hasUnpersisted for rows lost on restart, and an optional degraded reason. readState is complete (file read with no damage, so a row with finalOutcome null has confirmed no final outcome recorded), partial (damaged lines or an unterminated last line, so a missing finalOutcome can only be reported as unconfirmable) or unreadable (file could not be read); damagedLines (count of skipped unparsable lines, including a torn residue) and tornLastLine exist only for the first two. The field is absent on the invalid-session fallback. Details are fetched per approval via traceRecord.\n */',
           },
           {
             kind: 'method',
@@ -800,7 +800,7 @@ export const TYPERT = {
             signature: '@Remote("traceRecord") traceRecord(args: { sessionId: string; approvalId: string }): TraceRecordResult',
             summary: 'Read one approval merged detail by approvalId with a structured read status.',
             jsDoc:
-              '/**\n * Read one approval merged detail by approvalId.\n * @param args - session id and approvalId from a traceRecords row.\n * @returns status ok/partial/failed/not-found; a confirmed absent record is not-found with record null, read failure is failed with reason, partial means the file is partly corrupt (incompleteness never confirms absence). readState (ISS-562) is complete/partial/unreadable as for traceRecords, with damagedLines and tornLastLine only for the first two; when record is present, missing lists the parts of this approval that are absent and cannot be confirmed as never recorded because the read was incomplete (review/settle; always empty when complete, so finalOutcome null then means confirmed not recorded). not-found and the invalid-arguments fallback keep their original shape without these fields. record.capture is the capture tier at write time (off/summary/full), record.persisted is false when any row is unpersisted, and full-text fields exist only when capture=full captured them. Legacy rows expose known fields only; retired fields are not projected.\n */',
+              '/**\n * Read one approval merged detail by approvalId.\n * @param args - session id and approvalId from a traceRecords row.\n * @returns status ok/partial/failed/not-found; a confirmed absent record is not-found with record null, read failure is failed with reason, partial means the file is partly corrupt (incompleteness never confirms absence). readState is complete/partial/unreadable as for traceRecords, with damagedLines and tornLastLine only for the first two; when record is present, missing lists the parts of this approval that are absent and cannot be confirmed as never recorded because the read was incomplete (review/settle; always empty when complete, so finalOutcome null then means confirmed not recorded). not-found and the invalid-arguments fallback keep their original shape without these fields. record.capture is the capture tier at write time (off/summary/full), record.persisted is false when any row is unpersisted, and full-text fields exist only when capture=full captured them. Legacy rows expose known fields only; retired fields are not projected.\n */',
           },
         ],
         types: [
