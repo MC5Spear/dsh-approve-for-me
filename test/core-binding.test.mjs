@@ -2687,4 +2687,229 @@ test('第3步仅写 ask 且身份未登记：本进程凭据继续接管、独�
   assert.equal(await noProof.gate.onApprovalRequest(escalationReq(noProof.live[1], 'c-custom-ask'), async () => 'host'), 'host');
   assert.match(String(noProof.gate.stats.lastDecision), /custom-without-registered-identity/u);
   assert.deepEqual(noProof.presetWrites, []);
+  assert.equal(noProof.gate.promptFactsOf(noProof.live[1]).covered, false, '无凭据 custom ask 的说明同样不覆盖');
+});
+
+// ── 0.3.0 残余修复：异步凭据失效、目录推导等值与说明一致、离线头缓存、官方 auto 窗口 ──
+
+test('异步初始核实凭据遇到后续自有控制事件即失效：无 events 的会话在同步/装配入口不得复用旧凭据写显式 never', async () => {
+  const headers = new Map([
+    ['root', { id: 'root' }],
+    ['sub', { id: 'sub', origin: 'subagent', parentSession: 'root', delegationDepth: 1, createdAt: 10 }],
+  ]);
+  const initialEvents = [
+    { type: 'sandbox/mode', seq: 0, data: { mode: 'workspace-write', source: 'delegation' } },
+    { type: 'approval/policy', seq: 1, data: { policy: 'never', source: 'delegation' } },
+  ];
+  const cfg = Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } });
+  const h = harness({
+    headers,
+    presets: new Map([['root', 'auto-approve']]),
+    sessions: ['root', 'sub'],
+    config: cfg,
+    services: {
+      sessionQuery: () => ({
+        observeSession: async (id) => ({
+          header: headers.get(id),
+          revision: 1,
+          inheritedEventCount: 0,
+          cursor: initialEvents.length - 1,
+          persistedEventCount: initialEvents.length,
+          events: initialEvents,
+          data: { readEvents: (from, toExclusive) => initialEvents.filter((event) => event.seq >= from && event.seq < toExclusive) },
+          [Symbol.dispose]() {},
+        }),
+        readTitleSnapshot: async (id) => ({ session: headers.get(id) ?? { id } }),
+      }),
+    },
+  });
+  const [root, child] = h.live;
+  assert.equal(root.id, 'root');
+  // 真实 Session 不暴露 events；用独立桩保持有效权限 never，若旧核实被复用就会尝试写 ask。
+  let hidden = child.events;
+  Object.defineProperty(child, 'events', { configurable: true, get: () => undefined });
+  let appendCalls = 0;
+  child.append = (type, data = {}) => {
+    appendCalls += 1;
+    const event = { type, seq: hidden.length, data };
+    hidden.push(event);
+    return event;
+  };
+  h.permissionPresets.current = (session) => (session?.id === 'root' ? 'auto-approve' : 'custom');
+  h.permissionPresets.permissionState = (session) => ({ sandbox: 'workspace-write', approval: session?.id === 'root' ? 'ask' : 'never' });
+  const basis = await h.gate.prepareChildPolicy(child);
+  assert.equal(basis.verified, true);
+  // 后续自有控制事件（用户改动后再改回 never）使异步预核实凭据失效。
+  await h.gate.onSessionEventForPresets(child, { type: 'approval/policy', seq: 2, data: { policy: 'ask' } });
+  await h.gate.onSessionEventForPresets(child, { type: 'approval/policy', seq: 3, data: { policy: 'never', source: 'delegation' } });
+  h.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
+  assert.equal(h.gate.coverAtAssembly(child), false);
+  assert.equal(appendCalls, 0, '后续控制事件后不得借旧凭据写审批 ask');
+  assert.deepEqual(h.approval.policies, []);
+  assert.deepEqual(h.presetWrites, []);
+  assert.equal(h.gate.promptStateOf('sub')?.status === 'covered', false);
+});
+
+test('目录推导等值预设：仅写 ask 的凭据接受目录等值名称，说明与请求一致；无凭据 custom 与 never 不覆盖', async () => {
+  const headers = new Map([
+    ['root', { id: 'root' }],
+    ['sub', { id: 'sub', origin: 'subagent', parentSession: 'root', delegationDepth: 1, createdAt: 20 }],
+  ]);
+  const allow = async () => ({ kind: 'model-allow', modelOutcome: 'allow' });
+  // workspace-write 不在配置名单内，但目录可解析为与 auto-approve 等值的 ask 预设。
+  const cfg = Config({ trigger: { presets: ['auto-approve'] }, language: { agent: 'en' } });
+  const h = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], config: cfg, review: allow });
+  const [root, child] = h.live;
+  h.permissionPresets.set = () => { throw new Error('identity write failed'); };
+  h.permissionPresets.current = (session) => (session?.id === 'root' ? 'auto-approve' : (session?.id === 'sub' ? 'workspace-write' : undefined));
+  h.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
+  assert.equal(h.permissionPresets.permissionState(child).approval, 'ask', '仅写 ask 生效且身份写入失败');
+  assert.deepEqual(h.presetWrites, []);
+  assert.equal(h.gate.promptFactsOf(child).covered, true, '目录推导等值的凭据在说明中也覆盖');
+  assert.equal(h.gate.guidanceItemsOf('root').find((item) => item.id === 'sub')?.covered, true, '父侧说明同样覆盖');
+  h.gate.cache.put('sub', 'c-derived', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await h.gate.onApprovalRequest(escalationReq(child, 'c-derived'), async () => 'host'), 'allowed-once');
+  assert.equal(h.gate.stats.taken, 1);
+  assert.equal(h.gate.promptStateOf('sub')?.status, 'covered');
+  assert.deepEqual(h.presetWrites, []);
+  assert.equal(h.gate.registeredRootPreset.has('sub'), false);
+  // 独立控制事件（即使审批值改回 never/再改 ask 的最终态仍 ask）使凭据失效。
+  await h.gate.onSessionEventForPresets(child, { type: 'approval/policy', data: { policy: 'never' } });
+  await h.gate.onSessionEventForPresets(child, { type: 'approval/policy', data: { policy: 'ask' } });
+  assert.equal(h.gate.promptFactsOf(child).covered, false, '控制事件后说明改口不覆盖');
+  assert.equal(h.gate.guidanceItemsOf('root').find((item) => item.id === 'sub')?.covered, false, '控制事件后父侧说明改口不覆盖');
+  h.gate.cache.put('sub', 'c-derived-after', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await h.gate.onApprovalRequest(escalationReq(child, 'c-derived-after'), async () => 'host'), 'host');
+  assert.equal(h.gate.stats.taken, 1);
+
+  // 未登记但当前为名单内可解析 ask：请求接管与 prompt/父侧说明一致为覆盖。
+  const listedCfg = Config({ trigger: { presets: ['auto-approve', 'workspace-write'] }, language: { agent: 'en' } });
+  const listed = harness({ headers, presets: new Map([['root', 'auto-approve'], ['sub', 'workspace-write']]), sessions: ['root', 'sub'], config: listedCfg, review: allow });
+  const listedChild = listed.live[1];
+  assert.equal(listed.gate.promptFactsOf(listedChild).covered, true, '未登记名单内可解析 ask 说明覆盖');
+  listed.gate.cache.put('sub', 'c-listed-ask', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await listed.gate.onApprovalRequest(escalationReq(listedChild, 'c-listed-ask'), async () => 'host'), 'allowed-once');
+  assert.equal(listed.gate.promptStateOf('sub')?.status, 'covered');
+  assert.deepEqual(listed.presetWrites, []);
+
+  // 未登记、无凭据的 custom ask 仍按 322 不覆盖；未登记的委派 never 也不展示覆盖。
+  const noProof = harness({ headers, presets: new Map([['root', 'auto-approve']]), sessions: ['root', 'sub'], config: listedCfg, review: allow });
+  noProof.permissionPresets.current = (session) => (session?.id === 'root' ? 'auto-approve' : 'custom');
+  noProof.permissionPresets.permissionState = (session) => ({ sandbox: 'workspace-write', approval: session?.id === 'root' ? 'ask' : 'ask' });
+  noProof.gate.onSubagentStart({ id: 'sub', parentSessionId: 'root' });
+  assert.equal(noProof.gate.promptFactsOf(noProof.live[1]).covered, false, '无凭据 custom ask 不展示覆盖');
+  assert.equal(noProof.gate.guidanceItemsOf('root').find((item) => item.id === 'sub')?.covered, false, '无凭据 custom ask 父侧说明不覆盖');
+  const never = harness({ headers, presets: new Map([['root', 'auto-approve'], ['sub', 'workspace-write']]), sessions: ['root', 'sub'], config: listedCfg, review: allow });
+  never.permissionPresets.permissionState = (session) => ({ sandbox: 'workspace-write', approval: session?.id === 'root' ? 'ask' : 'never' });
+  never.permissionPresets.current = (session) => (session?.id === 'root' ? 'auto-approve' : 'workspace-write');
+  assert.equal(never.gate.promptFactsOf(never.live[1]).covered, false, '有效审批 never 不展示覆盖');
+  assert.equal(never.gate.promptFactsOf(never.live[1]).approval, 'never');
+});
+
+test('离线会话头：stat 同版本新实例不复用旧头位置；observe 只用 persistedEventCount 并按实例与版本缓存', async () => {
+  // stat：同 id、同 revision 但不同会话实例必须重新取头与位置。
+  let snapshot = { header: { id: 'M', createdAt: 1, origin: 'subagent', parentSession: 'R' }, revision: 7, eventCount: 3 };
+  let observes = 0;
+  const persistence = { stat: async () => snapshot };
+  const query = { observeSession: async () => { observes += 1; throw new Error('must not observe'); }, readTitleSnapshot: async () => ({ session: { id: 'M' } }), listSessions: async () => [] };
+  const reader = createOfflineHeaderReader({ services: { sessionPersistence: () => persistence, sessionQuery: () => query }, waitMs: 50 });
+  const first = await reader.read('M');
+  assert.equal(first.header.createdAt, 1);
+  assert.equal(first.position, 2);
+  snapshot = { header: { id: 'M', createdAt: 2, origin: 'subagent', parentSession: 'R' }, revision: 7, eventCount: 5 };
+  const second = await reader.read('M');
+  assert.equal(second.header.createdAt, 2, '同版本新实例不复用旧 header');
+  assert.equal(second.position, 4, '同版本新实例不复用旧 position');
+  snapshot = { ...snapshot, eventCount: 8 };
+  const third = await reader.read('M');
+  assert.deepEqual(third, second, '同实例同版本复用旧结果，不随事件计数变化');
+  assert.equal(observes, 0);
+
+  // observe：缺 persistedEventCount 时不回落 cursor；缺失 revision 不缓存，每次重新观察。
+  const disposed = [];
+  let observation = { header: { id: 'O', createdAt: 1 }, cursor: 9, [Symbol.dispose]() { disposed.push('one'); } };
+  const observeOnly = { observeSession: async () => observation };
+  const observeReader = createOfflineHeaderReader({ services: { sessionQuery: () => observeOnly }, waitMs: 50 });
+  const noPosition = await observeReader.read('O');
+  assert.equal(noPosition.position, undefined, '缺已提交计数时不从 cursor 取位置');
+  observation = { header: { id: 'O', createdAt: 1 }, cursor: 9, persistedEventCount: 5, [Symbol.dispose]() { disposed.push('two'); } };
+  const withPosition = await observeReader.read('O');
+  assert.equal(withPosition.position, 4, '使用 persistedEventCount 上界');
+  observation = { header: { id: 'O', createdAt: 1 }, cursor: 9, persistedEventCount: 0, [Symbol.dispose]() { disposed.push('three'); } };
+  assert.equal((await observeReader.read('O')).position, -1, '计数 0 的上界为 -1');
+  assert.deepEqual(disposed, ['one', 'two', 'three']);
+
+  // observe：提供 revision 时按同服务实例、同 id、同会话实例、同 revision 复用并跨读取器共享。
+  let cacheCount = 0;
+  let cacheDisposed = 0;
+  let header = { id: 'C', createdAt: 1, origin: 'subagent', parentSession: 'R' };
+  let revision = 10;
+  let count = 3;
+  const sharedQuery = {
+    observeSession: async () => {
+      cacheCount += 1;
+      return { header, revision, cursor: count + 10, persistedEventCount: count, [Symbol.dispose]() { cacheDisposed += 1; } };
+    },
+  };
+  const sharedReader = createOfflineHeaderReader({ services: { sessionQuery: () => sharedQuery }, waitMs: 50 });
+  const sharedOther = createOfflineHeaderReader({ services: { sessionQuery: () => sharedQuery }, waitMs: 50 });
+  const cached = await sharedReader.read('C');
+  assert.equal(cached.position, 2);
+  assert.equal(cacheCount, 1);
+  count = 100;
+  const reused = await sharedReader.read('C');
+  assert.deepEqual(reused, cached, '同实例同版本复用旧结果，不使用新计数');
+  assert.equal(cacheCount, 2);
+  count = 50;
+  assert.deepEqual(await sharedOther.read('C'), cached, '同服务实例跨读取器共享缓存结果');
+  assert.equal(cacheCount, 3);
+  header = { id: 'C', createdAt: 2, origin: 'subagent', parentSession: 'R' };
+  count = 5;
+  const newInstance = await sharedReader.read('C');
+  assert.equal(newInstance.header.createdAt, 2);
+  assert.equal(newInstance.position, 4, '同版本新实例重新观察并使用新计数');
+  assert.equal(cacheCount, 4);
+  revision = 11;
+  count = 6;
+  const newRevision = await sharedReader.read('C');
+  assert.equal(newRevision.position, 5);
+  assert.equal(cacheCount, 5);
+  revision = undefined;
+  count = 7;
+  const uncached = await sharedReader.read('C');
+  assert.equal(uncached.revision, undefined);
+  assert.equal(uncached.position, 6);
+  count = 8;
+  const uncachedAgain = await sharedReader.read('C');
+  assert.equal(uncachedAgain.position, 7);
+  assert.equal(cacheCount, 7, '无 revision 时不缓存，每次都观察');
+  assert.equal(cacheDisposed, 7);
+});
+
+test('审批请求等待预设解析期间切为官方 auto：再次排除、记 skip 审计、不审查不写身份', async () => {
+  const presets = new Map([['s1', 'auto-approve']]);
+  let reviewCalls = 0;
+  const h = harness({
+    presets,
+    review: async () => { reviewCalls += 1; return { kind: 'model-allow', modelOutcome: 'allow' }; },
+  });
+  const originalCurrent = h.permissionPresets.current;
+  let currentCalls = 0;
+  h.permissionPresets.current = (session) => {
+    const value = originalCurrent(session);
+    if (session?.id === 's1') {
+      currentCalls += 1;
+      if (currentCalls === 2) presets.set('s1', 'auto');
+    }
+    return value;
+  };
+  h.gate.cache.put('s1', 'c-auto-window', { name: 'pwsh', arguments: { command: 'ls' } });
+  assert.equal(await h.gate.onApprovalRequest(escalationReq(h.live[0], 'c-auto-window'), async () => 'host'), 'host');
+  assert.equal(reviewCalls, 0, '窗口内切 auto 后不启动审查');
+  assert.equal(h.gate.stats.taken, 0);
+  assert.equal(h.gate.stats.passthrough, 1);
+  assert.equal(String(h.gate.stats.lastDecision), 'passthrough:official-auto');
+  assert.ok(h.auditEntries.some((entry) => entry.action === 'skip' && entry.reason === 'official-auto'), '窗口内切 auto 记跳过审计');
+  assert.deepEqual(h.presetWrites, []);
+  assert.deepEqual(h.approval.policies, []);
 });

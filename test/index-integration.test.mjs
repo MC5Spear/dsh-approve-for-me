@@ -2050,3 +2050,79 @@ test('ISS-632 入口接线：配置无效时只读 getState 可达——安装/�
   }
 });
 
+test('系统提示装配：关系准备停止或共用总预算耗尽后不进入同步覆盖写入', async () => {
+  const home = tempHome();
+  const childHeader = { id: 'sub', cwd: 'W:/work', agentPreset: 'auto-approve', parentSession: 's1', delegationDepth: 1, origin: 'subagent' };
+  const env = makeCtx(home, { liveSessions: [{ id: 'sub', header: childHeader }] });
+  try {
+    const clock = { now: 10000 };
+    const config = { enabled: true, mode: 'rules', trigger: { presets: ['auto-approve'], subagents: 'review' } };
+    apply(env.ctx, config, { host: { ok: true }, home, now: () => clock.now });
+    const core = coreOf(env.ctx);
+    const assemble = env.listeners.find((entry) => entry.event === 'system-prompt/assemble').handler;
+    const assembly = { sections: [], contexts: [], variables: {} };
+    const session = env.ctx.sessions.get('sub');
+    const originalPrepare = core.runtime.prepareAssemblyRelations;
+    const originalChild = core.runtime.gate.prepareChildPolicy;
+    const originalCover = core.runtime.coverAtAssembly;
+    const calls = { relations: 0, child: 0, cover: 0 };
+    const seen = [];
+    core.runtime.coverAtAssembly = (target) => {
+      calls.cover += 1;
+      return originalCover(target);
+    };
+    try {
+      // 关系准备返回停止（取消/停止/关系预算耗尽），声明为 true 时不得再写。
+      core.runtime.prepareAssemblyRelations = async (target, options) => {
+        calls.relations += 1;
+        seen.push(options);
+        return true;
+      };
+      core.runtime.gate.prepareChildPolicy = async (target, options) => {
+        calls.child += 1;
+        seen.push(options);
+      };
+      await assemble(assembly, { session }, async () => assembly);
+      assert.deepEqual(calls, { relations: 1, child: 0, cover: 0 }, '关系准备停止后不调用来源核实与同步覆盖');
+      assert.deepEqual(env.presetWrites, [], '停止后不写身份或预设');
+
+      // 正常继续时，来源核实与关系准备共用同一个 deadline 与 signal。
+      calls.relations = 0; calls.child = 0; calls.cover = 0;
+      seen.length = 0;
+      core.runtime.coverAtAssembly = () => { calls.cover += 1; };
+      core.runtime.prepareAssemblyRelations = async (target, options) => {
+        calls.relations += 1;
+        seen.push(options);
+        return false;
+      };
+      core.runtime.gate.prepareChildPolicy = async (target, options) => {
+        calls.child += 1;
+        seen.push(options);
+      };
+      await assemble(assembly, { session }, async () => assembly);
+      assert.deepEqual(calls, { relations: 1, child: 1, cover: 1 });
+      assert.equal(seen[0].deadline, seen[1].deadline, '关系准备与子会话来源核实共用同一总预算的截止');
+      assert.equal(seen[0].signal, seen[1].signal);
+      assert.equal(seen[0].deadline, clock.now + 500, '截止从本次装配起算');
+
+      // 关系准备本身未停止，但共享总预算在等待中耗尽：同样不得继续核实或同步写入。
+      calls.relations = 0; calls.child = 0; calls.cover = 0;
+      core.runtime.prepareAssemblyRelations = async (target, options) => {
+        calls.relations += 1;
+        clock.now = options.deadline;
+        return false;
+      };
+      await assemble(assembly, { session }, async () => assembly);
+      assert.deepEqual(calls, { relations: 1, child: 0, cover: 0 }, '总预算耗尽后不调用来源核实与同步覆盖');
+      assert.deepEqual(env.presetWrites, [], '总预算耗尽后不写身份或预设');
+    } finally {
+      core.runtime.prepareAssemblyRelations = originalPrepare;
+      core.runtime.gate.prepareChildPolicy = originalChild;
+      core.runtime.coverAtAssembly = originalCover;
+    }
+  } finally {
+    await env.dispose();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
