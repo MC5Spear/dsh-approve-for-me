@@ -42,6 +42,8 @@ const RETAINED = [
   'core-share-reads.test.mjs',
   // ISS-642：UNC 共享根源字符串两种写法等价（design §4.3 第 4 步、§6.1）。
   'issue-642-unc-root.test.mjs',
+  // ISS-692：非本机执行的沙箱升权申请交回宿主（design §2.2 第 3 行、§2.3 第 2 条）。
+  'issue-692-remote-host.test.mjs',
   'core-w2-bounded.test.mjs',
   'core-w4-output.test.mjs',
   'core-w4-prompt.test.mjs',
