@@ -1,6 +1,8 @@
 // ISS-692：非本机执行的沙箱升权申请交回宿主（design §2.2 第 3 行、§2.3 第 2 条、§2.6「执行主机」）。
-// 对照：缓存命中且 exec.host 有值、exec.parent.host 有值、缓存未命中而理由带远程描述、缓存与理由不一致、
-// 本机申请（exec.host 与 exec.parent 均为空）仍按既有接管流程处理；非本机申请不查询本机同名对象。
+// 来源与对照：旁路缓存的 `exec.host` / `exec.parent.host`（pre-execute 写）、宿主公开服务
+// `toolExecHosts.selectionOf` 的选择快照（switch 风格）、reason 文本的远程描述；缓存本机 + 理由远程不一致；
+// 缓存/选择明确非本机 + 本机形态理由（程序级升权不写 host）仍按非本机交回；本机申请仍按既有接管流程处理；
+// 非本机申请不查询本机同名对象。选择读取抛错不猜成本机、不抛给审批。
 // 远程标识用替身字段模拟（宿主 0.3.0-rc.1/rc.2 的 ToolHostTarget），不依赖真实远程工具实例。
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -21,8 +23,9 @@ const HOST_TARGET = Object.freeze({ id: 'ssh-devbox', cwd: '/home/dev/work' });
 /**
  * 轻量 gate 环境：记录本机服务访问次数，供非本机申请「不查询本机同名对象」的断言使用。
  * `spied` 收集对 sessionQuery/workingDirectory/approval/permissionPresets/sessions 的调用。
+ * `toolExecHosts` 可选：宿主公开服务 `ctx.toolExecHosts` 的替身（`{ selectionOf(session) }`）。
  */
-function gateHarness({ config = Config({}), presets = new Map([['s1', 'auto-approve']]), review, humanHandoff, cwd = 'W:/' } = {}) {
+function gateHarness({ config = Config({}), presets = new Map([['s1', 'auto-approve']]), review, humanHandoff, cwd = 'W:/', toolExecHosts } = {}) {
   const lifecycle = createLifecycle({ stopWaitMs: 100 });
   const live = [session('s1')];
   const spied = [];
@@ -57,6 +60,7 @@ function gateHarness({ config = Config({}), presets = new Map([['s1', 'auto-appr
     sessions: () => ({ list: () => live, get: (id) => live.find((item) => item.id === id) }),
     shell: () => ({ sandboxMode: 'workspace-write' }),
     intake: () => undefined,
+    ...(toolExecHosts === undefined ? {} : { toolExecHosts: () => toolExecHosts }),
   };
   const env = makeCtx();
   const gate = createGate({
@@ -68,7 +72,7 @@ function gateHarness({ config = Config({}), presets = new Map([['s1', 'auto-appr
     log: env.ctx.logger,
     outlets: { audit: (line, entry) => auditEntries.push(entry ?? { reason: line }), notify: (payload) => notices.push(payload) },
   });
-  return { env, gate, spied, notices, auditEntries, reviewCalls, humanCalls };
+  return { env, gate, services: base, spied, notices, auditEntries, reviewCalls, humanCalls };
 }
 
 /** 经 tools/pre-execute 写缓存；`exec` 可带 `host` 与 `parent: { token, host }`（rc.1/rc.2 形状）。 */
@@ -104,6 +108,8 @@ function assertNoLocalLookup(h) {
 }
 
 // ── ① 缓存命中且 exec.host 有值 ──────────────────────────────────────────
+// （对照工具：`run_code` 这类 `host:'bound'` 工具的 `ToolExecution.host` 来自宿主 pre-execute 的入参；
+// 理由为本机形态时同样按 `remote-host` 交回，见 ④）
 
 test('ISS-692 ①：缓存命中且 exec.host 有值（理由为远程描述）→ 原样交回宿主，不送审、不写记录', async () => {
   const h = gateHarness();
@@ -122,6 +128,8 @@ test('ISS-692 ①：缓存命中且 exec.host 有值（理由为远程描述）�
 });
 
 // ── ② exec.parent.host 有值（程序内调用继承外层目标）────────────────────
+// （`dsh-tools/src/pipeline.ts:283–294` 由 `resolveCallHost` 得到嵌套调用的 `exec.parent.host`；远程 `run_code`
+// 程序内的工具调用据此继承外层目标）
 
 test('ISS-692 ②：缓存命中且 exec.parent.host 有值（程序内嵌套调用）→ 原样交回宿主', async () => {
   const h = gateHarness();
@@ -196,17 +204,36 @@ test('ISS-692 ④：缓存显示本机（host/parentHost 为空）而 reason 为
   assertNoLocalLookup(h);
 });
 
-test('ISS-692 ④：缓存带非本机目标而 reason 为本机形态 → 不一致，同样交回并记录不一致', async () => {
+test('ISS-692 ④：缓存带 `exec.host` 非本机目标而 reason 为本机形态（run_code 程序级升权不写 host 的实际形态）→ 按非本机交回，不改判为不一致', async () => {
+  // 依据：`dsh-tool-registry-ptc/src/index.ts:232` 的 `run_code` 声明 `host: 'bound'`，`src/ptc.ts:399–407` 的
+  // 程序级 `approveEscalation` 不带 `host`，所以远程执行主机上的 run_code 升权理由恒为本机形态
+  // （`dsh-sandbox/src/escalation.ts:253–255` 只在 host 有值时写远程句式）。缓存里的 `exec.host` 是
+  // pre-execute 真实收到的 `ToolExecution.host`（`ToolHostTarget`）；理由文本只是可被模型影响的显示文本，
+  // 不能拿它把明确的非本机调用改判回本机。
   const h = gateHarness();
-  await preExecute(h.gate, session('s1'), 'c-mismatch-remote-cache', { host: HOST_TARGET });
+  await preExecute(h.gate, session('s1'), 'c-run-code-host', { name: 'run_code', host: HOST_TARGET });
+  const req = {
+    agent: { session: session('s1') },
+    toolName: 'run_code',
+    callId: 'c-run-code-host',
+    reason: 'escalate sandbox to workspace-write: 编译并把输出写回工作区',
+    signal: new AbortController().signal,
+  };
+  await assertHandedBack(h, req, 'remote-host');
+  assertNoLocalLookup(h);
+});
+
+test('ISS-692 ④：缓存带 `exec.parent.host` 非本机目标而 reason 为本机形态（嵌套工具继承外层目标）→ 按非本机交回，不改判为不一致', async () => {
+  const h = gateHarness();
+  await preExecute(h.gate, session('s1'), 'c-run-code-parent', { name: 'pwsh', parent: { token: { id: 'outer-token' }, host: HOST_TARGET } });
   const req = {
     agent: { session: session('s1') },
     toolName: 'pwsh',
-    callId: 'c-mismatch-remote-cache',
-    reason: 'escalate sandbox to workspace-write: 写入构建产物',
+    callId: 'c-run-code-parent',
+    reason: 'escalate sandbox to workspace-write: 运行测试',
     signal: new AbortController().signal,
   };
-  await assertHandedBack(h, req, 'host-reason-mismatch');
+  await assertHandedBack(h, req, 'remote-parent-host');
   assertNoLocalLookup(h);
 });
 
@@ -287,9 +314,13 @@ test('ISS-692 ⑥：非本机申请不查询本机同名对象——本机会话
   });
   // 包含本机同名路径与本机进程名/命令字样的申请：这些字样不得引来任何本机查询或调查。
   const localLookingReason = 'escalate sandbox to workspace-write: Get-ChildItem C:\\work\\same-named; Stop-Process -Name node';
+  // 这两个是 `ToolExecution.host`/`exec.parent.host` 非本机 + 本机形态理由（程序级升权不写 host）的对照：
+  // 判定不依赖本机服务。非本机目标在缓存里时 verdict 是 remote-host / remote-parent-host。
+  // 具体工具：`run_code`（`dsh-tool-registry-ptc/src/index.ts:232` `host:'bound'`；`src/ptc.ts:399–407` 程序级
+  // 升权请求不带 host）；`pwsh`（`host:'bound'`）在程序内被 `run_code` 调用时继承 `exec.parent.host`。
   const cases = [
-    { callId: 'c-nl-host', host: HOST_TARGET, reason: localLookingReason, verdict: 'host-reason-mismatch' },
-    { callId: 'c-nl-parent', parent: { token: { id: 'outer-token' }, host: HOST_TARGET }, reason: localLookingReason, verdict: 'host-reason-mismatch' },
+    { callId: 'c-nl-host', host: HOST_TARGET, reason: localLookingReason, verdict: 'remote-host' },
+    { callId: 'c-nl-parent', parent: { token: { id: 'outer-token' }, host: HOST_TARGET }, reason: localLookingReason, verdict: 'remote-parent-host' },
     { callId: 'c-nl-reason', cache: false, reason: 'escalate sandbox to workspace-write on devbox in /home/dev/work: Get-ChildItem C:\\work\\same-named; Stop-Process -Name node', verdict: 'remote-reason' },
   ];
   for (const item of cases) {
@@ -333,7 +364,105 @@ test('ISS-692 ⑥ 本机对照：同样字样的本机申请照常进入预设�
   assert.equal(h.reviewCalls.length, 1);
 });
 
-// ── 端到端（运行时 + 记录存储）：不写插件审查记录、跳过按既有口径进入审计 ────
+// ── ⑦ 宿主公开接口 `toolExecHosts.selectionOf` 作为第三个来源 ───────────────
+
+test('ISS-692 ⑦：缓存未命中而宿主公开 `toolExecHosts.selectionOf` 给出会话选择（switch 风格）→ 按非本机交回，理由为本机形态也不接管', async () => {
+  // 依据：`dsh-tool-exec-host/src/service.ts:101–109` 的 `selectionOf(session)` 返回 `{host, cwd}` 或本机 `undefined`；
+  // 只有 `switch` 风格注册该服务（`src/index.ts:93–99`）；`src/selection.ts:91–94` 读 `workingDirectory.host(session)`。
+  const selectionCalls = [];
+  const h = gateHarness({ toolExecHosts: { selectionOf: (s) => { selectionCalls.push(s?.id); return { host: 'ssh-devbox', cwd: '/home/dev/work' }; } } });
+  // 先不写缓存（或写后删掉）：除选择外没有任何信息；理由为本机形态（程序级升权不写 host）。
+  const sessionObj = session('s1');
+  const execution = { name: 'run_code', arguments: { code: 'return 1' }, callId: 'c-selection', agent: { session: sessionObj } };
+  await h.gate.onPreExecute(execution, async () => 'next');
+  h.gate.cache.delete('s1', 'c-selection'); // 模拟缓存未命中/热重载；选择快照仍按同一次调用保留
+  const req = {
+    agent: { session: sessionObj },
+    toolName: 'run_code',
+    callId: 'c-selection',
+    reason: 'escalate sandbox to workspace-write: 编译并把输出写回工作区',
+    signal: new AbortController().signal,
+  };
+  await assertHandedBack(h, req, 'selection-remote-host');
+  assertNoLocalLookup(h);
+  assert.deepEqual(selectionCalls, ['s1'], '只查询一次选择');
+  assert.equal(h.gate.hostSelections.take('s1', 'c-selection', 'run_code').status, 'hit', '快照是普通值、同键可读');
+  // 调用审批入口后不再次查询宿主服务（快照已固定）。
+  assert.deepEqual(selectionCalls, ['s1'], '审批时只用快照');
+});
+
+test('ISS-692 ⑦：缓存带本机 `exec.host`/`exec.parent.host` 而理由为本机形态，但选择说非本机（pre-execute 后选择被切换或缓存旧值）→ 按非本机交回', async () => {
+  // 缓存命中且 host/parentHost 为空（本机工具），理由本机形态；选择快照给出非本机会话。选择是宿主公开的正向非本机证据，
+  // 与缓存本机不矛盾（缓存可能是本机工具/更早的调用状态），选择优先交回，理由见 design §2.3 第 2 条。
+  const selectionCalls = [];
+  const h = gateHarness({ toolExecHosts: { selectionOf: (s) => { selectionCalls.push(s?.id); return { host: 'ssh-devbox', cwd: '/home/dev/work' }; } } });
+  const sessionObj = session('s1');
+  await preExecute(h.gate, sessionObj, 'c-selection-hit-local-cache');
+  const req = {
+    agent: { session: sessionObj },
+    toolName: 'pwsh',
+    callId: 'c-selection-hit-local-cache',
+    reason: 'escalate sandbox to workspace-write: 写入构建产物',
+    signal: new AbortController().signal,
+  };
+  await assertHandedBack(h, req, 'selection-remote-host');
+  assert.deepEqual(selectionCalls, ['s1'], 'pre-execute 取一次选择，审批时不再调用');
+  assert.equal(h.gate.cache.take('s1', 'c-selection-hit-local-cache', 'pwsh').status, 'hit', '缓存仍保留（判定只读）');
+});
+
+test('ISS-692 ⑦：选择读取抛错 → 不抛给审批、不误用选择；缓存未命中且本机形态理由仍进既有本机流程（未知动作按既有口径结算），远程形态理由仍按 remote-reason 交回', async () => {
+  // 选择服务已注册但 selectionOf 抛错：读取失败按「没有结论」处理（不写入快照），判定下一步只有 reason。
+  // 两次都构造「只靠选择（无缓存）」的未命中场景（缓存项在审批前清掉），确保判定确实不能误用选择，
+  // 也不误读 `hostSelections` 里的旧快照。
+  for (const [reason, expected] of [
+    ['escalate sandbox to workspace-write: 写入构建产物', 'allowed-once'],
+    ['escalate sandbox to workspace-write on devbox in /home/dev/work: 写入构建产物', 'passthrough:remote-reason'],
+  ]) {
+    const selectionCalls = [];
+    const h = gateHarness({ toolExecHosts: { selectionOf: (s) => { selectionCalls.push(s?.id); throw new Error('selection unavailable'); } } });
+    const sessionObj = session('s1');
+    await preExecute(h.gate, sessionObj, 'c-selection-throws');
+    assert.equal(h.gate.cache.take('s1', 'c-selection-throws', 'pwsh').status, 'hit', 'pre-execute 缓存仍写入（错误只在选择读取）');
+    assert.equal(h.gate.hostSelections.take('s1', 'c-selection-throws', 'pwsh').status, 'miss', '读取抛错时没有写入选择快照');
+    // 删除缓存项模拟缓存未命中/热重载，只剩 reason。
+    await preExecute(h.gate, sessionObj, 'c-selection-throws');
+    h.gate.cache.delete('s1', 'c-selection-throws');
+    const req = { agent: { session: sessionObj }, toolName: 'pwsh', callId: 'c-selection-throws', reason, signal: new AbortController().signal };
+    if (expected === 'allowed-once') {
+      // 读取选择抛错发生在 pre-execute 期间（try/catch 包住，缓存仍写入）；审批前删除缓存项模拟未命中/热重载，
+      // 只剩本机形态理由。判定进入既有本机接管流程（stats.taken 增加、未交回宿主）；缓存未命中时的动作回退
+      // 按既有流程结算（没有可回退的 tool/call 就是 rejected），不因选择读取失败而抛错或改判为交回。
+      const outcome = await h.gate.onApprovalRequest(req, async () => 'passthrough');
+      assert.equal(outcome, 'rejected', '走既有本机接管流程（未知动作按既有流程结算）');
+      assert.equal(h.gate.stats.taken, 1, '进入本机接管流程，而不是交回宿主');
+      assert.equal(h.gate.stats.passthrough, 0, '不因选择读取失败交回宿主');
+    } else {
+      await assertHandedBack(h, req, 'remote-reason');
+    }
+    assert.deepEqual(selectionCalls, ['s1', 's1'], '每次 pre-execute 尝试读取一次，审批时不重试');
+  }
+});
+
+test('ISS-692 ⑦：选择读取抛错而缓存命中（同次调用已有 exec.host 为空、本机形态理由）→ 不因选择读取失败阻碍既有接管流程，照常送审并结算', async () => {
+  const selectionCalls = [];
+  const h = gateHarness({ toolExecHosts: { selectionOf: (s) => { selectionCalls.push(s?.id); throw new Error('selection unavailable'); } } });
+  const sessionObj = session('s1');
+  await preExecute(h.gate, sessionObj, 'c-selection-throws-cached');
+  const req = {
+    agent: { session: sessionObj },
+    toolName: 'pwsh',
+    callId: 'c-selection-throws-cached',
+    reason: 'escalate sandbox to workspace-write: 写入构建产物',
+    signal: new AbortController().signal,
+  };
+  const outcome = await h.gate.onApprovalRequest(req, async () => 'passthrough');
+  assert.equal(outcome, 'allowed-once', '缓存命中、选择读取失败仍按本机接管并送审获准');
+  assert.equal(h.gate.stats.taken, 1);
+  assert.equal(h.gate.stats.passthrough, 0);
+  assert.equal(h.reviewCalls.length, 1, '读取失败不阻断送审');
+  assert.deepEqual(selectionCalls, ['s1']);
+  assert.equal(h.gate.hostSelections.take('s1', 'c-selection-throws-cached', 'pwsh').status, 'miss');
+});
 
 test('ISS-692 端到端：非本机申请不产生插件审查记录（reviews 无新行），跳过按既有口径聚合进入审计', async () => {
   let reviewCalls = 0;
@@ -344,10 +473,13 @@ test('ISS-692 端到端：非本机申请不产生插件审查记录（reviews �
   });
   try {
     const requestSession = rtSession('s1', {});
-    // ① 缓存带本机以外目标（远程工具形状）；理由为本机形态 → 缓存与理由不一致，同样交回。
-    await h.runtime.onPreExecute({ name: 'pwsh', arguments: { command: 'Get-ChildItem' }, callId: 'c-e2e-host', agent: { session: requestSession }, host: HOST_TARGET }, async () => 'next');
+    // ① 缓存带非本机目标（`ToolExecution.host = ToolHostTarget`，`run_code` 这类 `host:'bound'` 工具的
+    // pre-execute 真实入参形态）；理由为本机形态（程序级升权不写 host）→ 按非本机交回（remote-host）。
+    await h.runtime.onPreExecute({ name: 'run_code', arguments: { code: 'return 1' }, callId: 'c-e2e-host', agent: { session: requestSession }, host: HOST_TARGET }, async () => 'next');
     let nextCalls = 0;
-    const out1 = await h.runtime.onApprovalRequest(rtEscalationReq(requestSession, 'c-e2e-host', 'pwsh'), async () => { nextCalls += 1; return 'allowed-once'; });
+    const out1 = await h.runtime.onApprovalRequest(rtEscalationReq(requestSession, 'c-e2e-host', 'run_code', {
+      reason: 'escalate sandbox to workspace-write: 编译并把输出写回工作区',
+    }), async () => { nextCalls += 1; return 'allowed-once'; });
     assert.equal(out1, 'allowed-once', '交回宿主，不改写 next 结果');
     assert.equal(nextCalls, 1);
     // ③ 缓存未命中、理由带远程描述 → 交回。
@@ -366,8 +498,9 @@ test('ISS-692 端到端：非本机申请不产生插件审查记录（reviews �
     // 跳过按既有口径（sid+reason 聚合）在 flush 后进入审计出口；不要求逐条。
     await h.runtime.audit.flush();
     const skipLines = h.auditLines.filter((line) => /action=skip/u.test(line));
-    assert.ok(skipLines.some((line) => /skipped x\d+: host-reason-mismatch/u.test(line)), `不一致交回有聚合跳过审计，实际：${JSON.stringify(skipLines)}`);
+    assert.ok(skipLines.some((line) => /skipped x\d+: remote-host/u.test(line)), `非本机目标交回有聚合跳过审计，实际：${JSON.stringify(skipLines)}`);
     assert.ok(skipLines.some((line) => /skipped x\d+: remote-reason/u.test(line)), '远程描述交回有聚合跳过审计');
+    assert.equal(skipLines.some((line) => /skipped x\d+: host-reason-mismatch/u.test(line)), false, '这两个对照都不记为不一致');
     for (const line of skipLines) assert.match(line, /sid=s1/u, '跳过审计行带 sid');
   } finally {
     await h.runtime.stop();
