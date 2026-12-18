@@ -517,6 +517,21 @@ test('ISS-696 配置层读取：找到本插件行原样返回，服务缺失／
     { ok: false },
     '真实宿主形态里没有本行时读不到',
   );
+  // 配置层快照不含本行（宿主只列 include 下条目）时退回本行 Entry 的写入层；未覆盖字段按 unknown，不猜。
+  const entryFiber = { entry: { options: { config: { reviewer: { timeoutMs: 240 } } } } };
+  assert.deepEqual(
+    readConfigLayers({ fiber: entryFiber, get: () => ({ configuration: () => [realRow(otherFiber, { inherited: {}, override: {} })] }) }),
+    { ok: true, inherited: undefined, override: { reviewer: { timeoutMs: 240 } } },
+    '快照里没有本行时用本行 Entry 的写入层',
+  );
+  // 同 id 同父树但条目对象不同（宿主重新构造条目）也认。
+  const sameIdParent = {};
+  const ownEntry = { options: { id: 'approve-for-me', config: { mode: 'rules' } }, parent: sameIdParent };
+  assert.deepEqual(
+    readConfigLayers({ fiber: { entry: ownEntry }, get: () => ({ configuration: () => [{ entry: { options: { id: 'approve-for-me' }, parent: sameIdParent }, inherited: { a: 1 }, override: { b: 2 } }] }) }),
+    { ok: true, inherited: { a: 1 }, override: { b: 2 } },
+    '同 id 同父树的条目按行 id 认',
+  );
 });
 
 test('ISS-696 配置来源登记对齐：设置页字段＋两张表、CONFIG_SOURCE_PATHS 与 Typert z.object 键一致', () => {
