@@ -2818,6 +2818,7 @@ test('ISS-694 根会话指针行：保留来源与记录会话标识，详情转
   assert.equal(solo.status, 'ok');
   assert.equal(solo.records[0].recordSessionId, null, '旧记录没有新标识仍照常显示');
   assert.equal((await store.detail('solo', 'as')).record.sessionId, 'solo');
+});
 
 test('ISS-699：专项规则命中的结算行带 ruleHit（H1 H2 H3 三类），模型拒绝与升权上限不写；落盘回读、详情 RPC 与脱敏稳定码一致', async (t) => {
   // allowEscalationTo 设为 workspace-write，供升权上限用例走 guard 拒绝；三类 H 命中各走一次真实判定，
