@@ -168,10 +168,10 @@ test('pendingCommand 结果 schema 与客户端展开取全文一致（design §
 
 test('设置页读取的 getState 字段存在于 typert schema：接管状态、平台、生效层名单、安装视图', () => {
   // 设置页消费的全局状态字段（design §10.2、§10.3）：全部在 GetStateResult schema 内。
-  for (const field of ['takeover', 'platform', 'triggerPresets', 'install', 'driveTypes', 'modelIssues', 'configError']) {
+  for (const field of ['takeover', 'platform', 'triggerPresets', 'install', 'driveTypes', 'modelIssues', 'configError', 'configEffective']) {
     assert.ok(GETSTATE_KEYS.includes(field), `客户端消费 getState.${field}，但 GetStateResult schema 未声明`);
   }
-  for (const read of ['response.value?.takeover', 'response.value?.platform', 'response.value?.triggerPresets', 'response.value?.modelIssues', 'response.value?.driveTypes', 'response.value?.install']) {
+  for (const read of ['response.value?.takeover', 'response.value?.platform', 'response.value?.triggerPresets', 'response.value?.modelIssues', 'response.value?.driveTypes', 'response.value?.install', 'response.value?.configEffective']) {
     assert.ok(CLIENT.includes(read), `设置页必须消费 getState 字段：${read}`);
   }
   // 生效层名单形状：list/readable/catalog；目录行带 isAuto/sandbox/approval（design §10.2“名单中的官方 auto”）。

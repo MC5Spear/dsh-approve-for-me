@@ -10431,6 +10431,13 @@ test('ISS-699 专项规则命中事实：判断理由按界面语言组三句，
   assert.ok(h1.detailText.includes('请改用实质更安全的操作。若只命中了无关的说明文字，可移除这段说明后重新申请。'), '第三句取合规重送句');
   assert.equal(findAllByClass(h1.detailTree, 'dsafm_review_sentence').length, 3, '三句各占一个块级 span');
   assert.equal(h1.detailText.includes(devRationale), false, '有 ruleHit 时不显示给助手的英文理由原文');
+  // 已保存理由被裁短但正文换成三句时，裁短标签须按实际显示的三句定，不能挂在组句旁。
+  const h1WithClippedRationale = await hardCase({
+    ruleHit: { rule: 'H1', form: 'ps-delete-recurse', key: 'script.command', wrapDepth: 2 },
+    rationale: '一段被截短的理由…',
+  });
+  assert.equal(h1WithClippedRationale.detailText.includes('仅显示部分内容。'), false, '三句正文不受已保存理由的裁短标记影响');
+  assert.equal(findAllByClass(h1WithClippedRationale.detailTree, 'dsafm_review_sentence').length, 3, '三句仍完整显示');
   assert.ok(h1.detailText.includes('决定方式：专项规则'), '决定方式仍为专项规则');
   assert.ok(h1.detailText.includes('理由来源：专项规则'), '理由来源仍为专项规则');
   const h2 = await hardCase({ ruleHit: { rule: 'H2', form: 'delete-target-not-literal', key: 'command', wrapDepth: 0 } });
@@ -11119,6 +11126,189 @@ test('ISS-713 无响应后重新读取：configEffective 已等于本批写入�
     assert.equal(h.statusText().includes(h.t('card.failed')), false, '迟到失败不落成未能保存');
     assert.equal(h.saveBtn().props.children, h.t('card.save'), '迟到结算恢复保存入口');
     assert.equal(h.saveBtn().props.disabled, true, '无后续修改时保存置灰');
+  } finally {
+    timers.restore();
+  }
+});
+
+test('ISS-713 快照生效值相符而 configEffective 不符：按尚未生效保留并等新鲜来源追上，不因快照相符提前清', async () => {
+  const timers = fakeSaveTimers();
+  try {
+    let configEffective = { fallback: 'ask' };
+    const h = await mountIss713({
+      call: async (endpoint) => (endpoint === 'approveForMe/getState'
+        ? { ok: true, value: { configEffective } }
+        : { ok: true, value: {} }),
+    });
+    ISS713.editFallback(h.current, 'reject');
+    await h.step();
+    const gate = deferred();
+    h.env.scope.mutate = () => gate.promise;
+    await h.clickSave();
+    // 用户层与快照生效值都已等于本批写入，但新鲜 configEffective 仍是旧值。
+    await h.env.pushSnapshot((next) => {
+      next.user.fallback = 'reject';
+      next.value.fallback = 'reject';
+    });
+    await h.step();
+    await h.step();
+    const effectiveLine = h.t('save.status.effectiveMismatch').replace('{field}', h.t('field.fallback'));
+    assert.ok(h.statusText().includes(effectiveLine), `快照相符但新鲜来源不符时按尚未生效显示：${h.statusText()}`);
+    assert.equal(h.statusText().includes(h.t('save.status.saved')), false, '快照相符不得越过新鲜来源显示已保存');
+    assert.ok(h.rereadBtn() !== undefined, '尚未生效时提供重新读取');
+    assert.equal(h.saveBtn().props.children, h.t('card.saving'), '原请求未结算仍显示保存中…');
+    assert.equal(h.saveBtn().props.disabled, true, '原请求未结算保存仍禁用');
+    // 下一次核对的新鲜来源追上：重新读取确认已保存，原请求仍未结算。
+    configEffective = { fallback: 'reject' };
+    h.rereadBtn().props.onClick();
+    await tick();
+    await tick();
+    h.draw();
+    assert.ok(h.statusText().includes(h.t('save.status.saved')), '新鲜来源追上后显示设置已保存');
+    gate.resolve(true);
+    await h.step();
+    await h.step();
+    assert.equal(h.saveBtn().props.children, h.t('card.save'), '迟到成功只恢复保存入口');
+  } finally {
+    timers.restore();
+  }
+});
+
+test('ISS-713 configEffective 与 configError 同时在场：客户端不把它用于核对，保持无响应句', async () => {
+  const timers = fakeSaveTimers();
+  try {
+    const h = await mountIss713({
+      call: async (endpoint) => (endpoint === 'approveForMe/getState'
+        ? { ok: true, value: { configError: 'config-unreadable', configEffective: { fallback: 'reject' } } }
+        : { ok: true, value: {} }),
+    });
+    ISS713.editFallback(h.current, 'reject');
+    await h.step();
+    const gate = deferred();
+    h.env.scope.mutate = () => gate.promise;
+    await h.clickSave();
+    timers.advance(10000);
+    await h.step();
+    assert.ok(h.statusText().includes(h.t('save.status.noResponse')), '前置：无响应句在场');
+    h.rereadBtn().props.onClick();
+    await tick();
+    await tick();
+    h.draw();
+    assert.ok(h.statusText().includes(h.t('save.status.noResponse')), '带 configError 的生效值不用于核对，保持无响应句');
+    assert.equal(h.statusText().includes(h.t('save.status.saved')), false, '不得按降级来源确认已保存');
+    assert.equal(h.saveBtn().props.children, h.t('card.saving'), '原请求未结算仍显示保存中…');
+    gate.resolve(false);
+    await h.step();
+    assert.equal(h.saveBtn().props.children, h.t('card.save'), '结算失败恢复保存入口');
+  } finally {
+    timers.restore();
+  }
+});
+
+test('ISS-713 模型对象与两张行表经真实设置页保存后无响应：configEffective 键序、行序不同仍按形状确认', async () => {
+  const timers = fakeSaveTimers();
+  try {
+    const initialRules = [
+      { match: { provider: 'deepseek', model: 'deepseek-chat' }, target: { provider: 'zai', model: 'glm-5.3' }, effort: 'low' },
+    ];
+    const initialModels = [{ provider: 'zai', model: 'glm-5.3', max: 2 }];
+    let configEffective = {
+      reviewer: { model: { model: 'zai/glm-5.3', effort: 'low' }, parentModelRules: initialRules },
+      concurrency: { models: initialModels },
+    };
+    const h = await mountIss713({
+      snapshot: {
+        status: 'ready',
+        value: {
+          fallback: 'ask',
+          reviewer: { model: { model: 'zai/glm-5.3', effort: 'low' }, parentModelRules: structuredClone(initialRules) },
+          concurrency: { models: structuredClone(initialModels) },
+        },
+        base: {},
+        user: {
+          fallback: 'ask',
+          reviewer: { model: { model: 'zai/glm-5.3', effort: 'low' }, parentModelRules: structuredClone(initialRules) },
+          concurrency: { models: structuredClone(initialModels) },
+        },
+        revision: 1,
+        writable: true,
+      },
+      call: async (endpoint) => {
+        if (endpoint === 'approveForMe/modelCatalog') {
+          return { ok: true, value: { providers: [
+            { id: 'zai', models: [{ id: 'glm-5.3' }, { id: 'glm-5.3-air' }] },
+            { id: 'deepseek', models: [{ id: 'deepseek-chat' }] },
+          ] } };
+        }
+        if (endpoint === 'approveForMe/modelEfforts') return { ok: true, value: { efforts: [{ id: 'low' }, { id: 'high' }] } };
+        if (endpoint === 'approveForMe/getState') return { ok: true, value: { configEffective } };
+        return { ok: true, value: {} };
+      },
+    });
+    // 默认审查模型对象：模型换新、档位仍为 low。
+    findAllByClass(h.current, 'dsafm_model')[0].props.onChange({ target: { value: 'zai/glm-5.3-air' } });
+    await h.step();
+    await h.step();
+    await h.step();
+    const mapFieldOf = (root) => findAllByClass(root, 'dsafm_field').find((field) => JSON.stringify(field).includes(h.t('card.field.parentModelRules')));
+    findByClass(mapFieldOf(h.current), 'dsafm_map_add').props.onClick();
+    await h.step();
+    let mapRows = findAllByClass(h.current, 'dsafm_map_row');
+    assert.equal(mapRows.length, 2, '父模型规则加到两行');
+    findByClass(mapRows[1], 'dsafm_map_scope_mode').props.onChange({ target: { value: 'named' } });
+    await h.step();
+    mapRows = findAllByClass(h.current, 'dsafm_map_row');
+    findByClass(mapRows[1], 'dsafm_map_provider').props.onChange({ target: { value: 'zai' } });
+    await h.step();
+    mapRows = findAllByClass(h.current, 'dsafm_map_row');
+    findByClass(mapRows[1], 'dsafm_map_parent').props.onChange({ target: { value: 'zai/glm-5.3-air' } });
+    await h.step();
+    mapRows = findAllByClass(h.current, 'dsafm_map_row');
+    cellControl(mapRows[1].props.children[2]).props.onChange({ target: { value: 'zai/glm-5.3-air' } });
+    await h.step();
+    await h.step();
+    mapRows = findAllByClass(h.current, 'dsafm_map_row');
+    cellControl(mapRows[1].props.children[3]).props.onChange({ target: { value: 'high' } });
+    await h.step();
+    // 模型并发行表：两行，第二行同时带 provider／model／max。
+    const concField = findAllByClass(h.current, 'dsafm_field').find((field) => JSON.stringify(field).includes(h.t('card.field.concurrencyModels')));
+    findByClass(concField, 'dsafm_map_add').props.onClick();
+    await h.step();
+    let concRows = findAllByClass(h.current, 'dsafm_cmap_row');
+    assert.equal(concRows.length, 2, '并发行表加到两行');
+    cellControl(concRows[1].props.children[0]).props.onChange({ target: { value: 'zai/glm-5.3-air' } });
+    await h.step();
+    concRows = findAllByClass(h.current, 'dsafm_cmap_row');
+    cellControl(concRows[1].props.children[1]).props.onChange({ target: { value: '3' } });
+    await h.step();
+    assert.equal(h.saveBtn().props.disabled, false, '模型对象、父规则两行与并发行表两行都已暂存');
+    const gate = deferred();
+    h.env.scope.mutate = () => gate.promise;
+    await h.clickSave();
+    timers.advance(10000);
+    await h.step();
+    assert.ok(h.statusText().includes(h.t('save.status.noResponse')), '前置：无响应句在场');
+    // 同一批写入的另一种键序、行序：对象键序与行序都不应影响形状核对。
+    configEffective = {
+      concurrency: { models: [
+        { max: 3, model: 'glm-5.3-air', provider: 'zai' },
+        { max: 2, model: 'glm-5.3', provider: 'zai' },
+      ] },
+      reviewer: {
+        parentModelRules: [
+          { effort: 'high', target: { model: 'glm-5.3-air', provider: 'zai' }, match: { model: 'glm-5.3-air', provider: 'zai' } },
+          { effort: 'low', target: { model: 'glm-5.3', provider: 'zai' }, match: { model: 'deepseek-chat', provider: 'deepseek' } },
+        ],
+        model: { effort: 'low', model: 'zai/glm-5.3-air' },
+      },
+    };
+    h.rereadBtn().props.onClick();
+    await tick();
+    await tick();
+    h.draw();
+    assert.ok(h.statusText().includes(h.t('save.status.saved')), `键序与行序不同仍应确认已保存：${h.statusText()}`);
+    assert.equal(h.statusText().includes(h.t('save.status.noResponse')), false, '确认后无响应句清除');
+    gate.resolve(true);
   } finally {
     timers.restore();
   }
@@ -15527,6 +15717,25 @@ test('requirements §6.4 定稿文案逐项落库（中英，动态占位符只�
   for (const [key, expectedZh, expectedEn] of rows) {
     assert.equal(zh[key], expectedZh, `zh ${key} 必须与 §6.4 逐字一致`);
     assert.equal(en[key], expectedEn, `en ${key} 必须与 §6.4 逐字一致`);
+  }
+  // 专项规则七种形态名称也是 §6.4.6 定稿：直接解析“H 形态”行，不在这里转抄。
+  const formKeys = [
+    'hard.form.posixRmRecursiveForce',
+    'hard.form.psDeleteRecurse',
+    'hard.form.cmdDelForce',
+    'hard.form.cmdRdSubdirsQuiet',
+    'hard.form.deleteTargetNotLiteral',
+    'hard.form.mshtaLoadUrl',
+    'hard.form.rundll32FileprotocolhandlerLoadUrl',
+  ];
+  const { zh: zhFormsCell, en: enFormsCell } = totalTableRowOf('H 形态按实际命中选择，不因目标缺失改变判定；命令名按原文');
+  const zhForms = zhFormsCell.split('<br>');
+  const enForms = enFormsCell.split('<br>');
+  assert.equal(zhForms.length, formKeys.length, '中文 H 形态行应有七项');
+  assert.equal(enForms.length, formKeys.length, '英文 H 形态行应有七项');
+  for (const [index, key] of formKeys.entries()) {
+    assert.equal(zh[key], zhForms[index], `zh ${key} 逐字取需求原稿形态名`);
+    assert.equal(en[key], enForms[index], `en ${key} 逐字取需求原稿形态名`);
   }
 });
 

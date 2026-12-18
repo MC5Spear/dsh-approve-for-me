@@ -6024,7 +6024,9 @@ window.__ModuleLoader__.load({
 							className: "dsafm_review_section",
 							children: [
 								t(titleKey),
-								present && clippedTextOf(value) ? jsxRuntime.jsx("span", { className: "dsafm_tag", children: t("detail.partialText") }) : null,
+								// extra（专项规则三句）在场时正文不是 value，裁短标记须按实际显示的三句判；
+								// 组句只填规则、形态与键路径，不经过字段截断，故不标「仅显示部分内容。」。
+								extra === null && present && clippedTextOf(value) ? jsxRuntime.jsx("span", { className: "dsafm_tag", children: t("detail.partialText") }) : null,
 							],
 						}),
 						note === null ? null : jsxRuntime.jsx("div", { className: "dsafm_review_source", children: note }),
@@ -6537,8 +6539,8 @@ window.__ModuleLoader__.load({
 				const ruleCheckOf = (row) => dataSourceOf(row) === "rule" && legacyRuleReason(row);
 				// 专项规则命中事实（design §8.4「专项规则命中事实」、§10.5）：记录命中规则、形态与命令位置时
 				// 「判断理由」按界面语言组三句，逐字取自需求 §6.4.6；位置 {location} 是命中命令所在的参数键路径，
-				// 原样填入。形态码不在登记表、事实缺失或是无法辨认动作的直拒（key 为 raw）时返回 null，
-				// 页面回退显示已保存的理由原文与来源注记。
+				// 原样填入。形态码不在登记表、事实缺失，或命中的是整段原始参数文本（key 为 raw，参数没有
+				// 解析成对象）时返回 null，页面回退显示已保存的理由原文与来源注记。
 				const HARD_RULE_FORMS = {
 					"posix-rm-recursive-force": "hard.form.posixRmRecursiveForce",
 					"ps-delete-recurse": "hard.form.psDeleteRecurse",
@@ -7138,6 +7140,9 @@ window.__ModuleLoader__.load({
 			// “重新读取”带出的新鲜生效值（design §10.2）：getState 下发的 configEffective 或
 			// 失败时 null（不下发或带 configError 时不用于核对）；null 表示本次读取不提供新鲜来源。
 			const effectiveSourceRef = react.useRef(null);
+			// 生效值来源的更新计数（design §10.2）：getState 带回或清掉 configEffective 后，
+			// 待复核 effect 要以同一份权威来源重跑；仅用 ref 不会触发重渲染，故另记版本。
+			const [effectiveVersion, setEffectiveVersion] = react.useState(0);
 			// 原请求始终不结算时保存入口保持禁用（design §10.2）：渲染读取。
 			const flightPending = saveFlightRef.current !== null;
 			// 生效层待复核：用户层相符而生效值不符（宿主物化滞后）时保留本批
@@ -7323,6 +7328,7 @@ window.__ModuleLoader__.load({
 					&& effective !== null && typeof effective === "object" && !Array.isArray(effective)
 					? effective
 					: null;
+				setEffectiveVersion((value) => value + 1);
 			};
 			/**
 			 * getState 读取失败：清除依赖快照的诊断状态，页面进入“无法确认安装状态/未能读取设置”态。
@@ -7396,6 +7402,54 @@ window.__ModuleLoader__.load({
 		};
 
 		/**
+		 * 回读比较用的值形状（design §10.2）：对象按键名排序；两张行表的行序只是编辑顺序，
+		 * 按行身份排序后再比较（并发行按 provider／model，父模型规则按条件与目标）。字段内容的
+		 * 对象键序、行序不同不代表写入不同，不能因 JSON 文本顺序判成「不符」。
+		 * @param {string} pathKey - 字段路径（"." 连接）。
+		 * @param {unknown} value - 用户层、生效值或本批写入的值。
+		 * @returns {unknown} 可逐字比较的值。
+		 */
+		const readbackShapeOf = (pathKey, value) => {
+			const shape = (item) => {
+				if (Array.isArray(item)) return item.map(shape);
+				if (item !== null && typeof item === "object") {
+					const result = {};
+					for (const key of Object.keys(item).sort()) result[key] = shape(item[key]);
+					return result;
+				}
+				return item;
+			};
+			const normalized = shape(value);
+			if (!Array.isArray(normalized)) return normalized;
+			if (pathKey === "concurrency.models") {
+				return normalized.slice().sort((left, right) => JSON.stringify([
+					left?.provider ?? "", left?.model ?? "", left?.max ?? "",
+				]).localeCompare(JSON.stringify([
+					right?.provider ?? "", right?.model ?? "", right?.max ?? "",
+				])));
+			}
+			if (pathKey === "reviewer.parentModelRules") {
+				return normalized.slice().sort((left, right) => JSON.stringify([
+					left?.match?.provider ?? "", left?.match?.model ?? "",
+					left?.target?.provider ?? "", left?.target?.model ?? "", left?.effort ?? "",
+				]).localeCompare(JSON.stringify([
+					right?.match?.provider ?? "", right?.match?.model ?? "",
+					right?.target?.provider ?? "", right?.target?.model ?? "", right?.effort ?? "",
+				])));
+			}
+			return normalized;
+		};
+		/**
+		 * 本批写入与回读值是否同义（design §10.2「归一方式与现有回读相同」）。
+		 * @param {string} pathKey - 字段路径。
+		 * @param {unknown} actual - 回读值。
+		 * @param {unknown} expected - 本批写入值。
+		 * @returns {boolean} 是否相等。
+		 */
+		const sameReadbackValue = (pathKey, actual, expected) =>
+			JSON.stringify(readbackShapeOf(pathKey, actual)) === JSON.stringify(readbackShapeOf(pathKey, expected));
+
+		/**
 		 * 一次回读的事实（design §10.2）：用户层、生效层与本次回读见过的生效层物化路径。
 		 * 用户层核对在前：set 路径取用户层值，unset 路径只认用户层键是否删除；生效层核对
 		 * 只作补充——`configEffective` 在场时以其为准（宿主快照的生效值可能过期），缺席时按
@@ -7427,16 +7481,16 @@ window.__ModuleLoader__.load({
 				// 否则下一帧用户层恢复而生效值缺席会把曾物化的路径当从未物化。
 				const effValue = getPath(live?.value, op.path);
 				if (effValue !== undefined) effMaterialized.push(pathKey);
-				if (JSON.stringify(userValue) !== JSON.stringify(op.value)) {
+				if (!sameReadbackValue(pathKey, userValue, op.value)) {
 					mismatched.push(pathKey);
 					continue;
 				}
 				if (effective !== null) {
-					if (JSON.stringify(getPath(effective, op.path)) !== JSON.stringify(op.value)) effMismatched.push(pathKey);
+					if (!sameReadbackValue(pathKey, getPath(effective, op.path), op.value)) effMismatched.push(pathKey);
 					continue;
 				}
 				if (effValue !== undefined) {
-					if (JSON.stringify(effValue) !== JSON.stringify(op.value)) effMismatched.push(pathKey);
+					if (!sameReadbackValue(pathKey, effValue, op.value)) effMismatched.push(pathKey);
 					continue;
 				}
 				if (observed.includes(pathKey) || effectiveReadbackOf(batch.snapshot, live, op) === "mismatch") {
@@ -7457,20 +7511,20 @@ window.__ModuleLoader__.load({
 		 * （有新鲜生效值 configEffective 时以其为准）。本批全部相符时显示「设置已保存。」并按草稿代次
 		 * 清暂存；否则只落定最靠前的一类事实（回读不符、生效值未应用、未恢复依次优先）及字段清单。
 		 * @param {object} batch - `{ops, snapshot}`。
-		 * @param {{effective?: object | null}} [options] - 新鲜生效值；缺席时按快照核对。
+		 * @param {{effective?: object | null, observedPaths?: string[]}} [options] - 新鲜生效值；缺席时按快照核对。
 		 * @returns {boolean} 是否已按成功清理。
 		 */
-		const checkBatch = (batch, { effective = null } = {}) => {
+		const checkBatch = (batch, { effective = null, observedPaths = [] } = {}) => {
 			// 新鲜生效值独立于宿主快照：不含 unset 的批次按路径全部相等时即视为已写入并生效，
 			// 不因快照用户层尚未更新而停在“不符”（design §10.2「用户层或新鲜生效值」一行）。
 			const freshAll = effective !== null
 				&& !batch.ops.some((op) => op.op === "unset")
-				&& batch.ops.every((op) => JSON.stringify(getPath(effective, op.path)) === JSON.stringify(op.value));
+				&& batch.ops.every((op) => sameReadbackValue(op.path.join("."), getPath(effective, op.path), op.value));
 			if (freshAll) {
 				settleSaveSuccess();
 				return true;
 			}
-			const facts = readbackFactsOf(batch, scope.getSnapshot(), { effective });
+			const facts = readbackFactsOf(batch, scope.getSnapshot(), { effective, observedPaths });
 			if (facts.mismatched.length === 0 && facts.unreset.length === 0 && facts.effMismatched.length === 0) {
 				settleSaveSuccess();
 				return true;
@@ -7511,7 +7565,7 @@ window.__ModuleLoader__.load({
 			// 用户已继续编辑：旧票据由编辑副作用作废，不再重核（也不得把已清除的说明重新挂回）。
 			if (typeof pendingVerify.draftStamp === "number" && draftsStampRef.current.stamp !== pendingVerify.draftStamp) return;
 			if (snapshot === pendingVerify.snapshot) return;
-			const facts = readbackFactsOf(pendingVerify, snapshot, { observedPaths: pendingVerify.effObservedPaths });
+			const facts = readbackFactsOf(pendingVerify, snapshot, { effective: effectiveSourceRef.current, observedPaths: pendingVerify.effObservedPaths });
 			// 观察面累加：本轮见到物化的路径并入票据（只增不减；更新不改变快照引用）。
 			const observedMerged = mergeObservedPaths(pendingVerify.effObservedPaths, facts.effMaterialized);
 			if (observedMerged.length !== (Array.isArray(pendingVerify.effObservedPaths) ? pendingVerify.effObservedPaths.length : 0)) {
@@ -7525,7 +7579,7 @@ window.__ModuleLoader__.load({
 			}
 			// 仍不符：保持已落定的“已写入配置，但尚未生效”说明，等宿主继续推送快照再重核；
 			// 不在这条路上改写状态行（用户层暂不符可能只是外部写的一帧，观察面仍要累加）。
-		}, [snapshot, pendingVerify]);
+		}, [snapshot, pendingVerify, effectiveVersion]);
 
 		// 确认等待超时（设置保存生效层核对「超时可见」）：宿主收单后迟迟不推新快照时，5 秒后离开「保存中」
 		// 进入失败态并给出专用说明——confirming 保持在场（迟到快照仍按回读核对；保存按钮保持
@@ -7572,7 +7626,7 @@ window.__ModuleLoader__.load({
 			}
 			// 用户层无从核对时应靠新鲜生效值确认；含 unset 的批次不按生效值确认。
 			if (!flight.ops.some((op) => op.op === "unset") && effective !== null) {
-				const freshOk = flight.ops.every((op) => JSON.stringify(getPath(effective, op.path)) === JSON.stringify(op.value));
+				const freshOk = flight.ops.every((op) => sameReadbackValue(op.path.join("."), getPath(effective, op.path), op.value));
 				if (freshOk) {
 					flight.confirmed = true;
 					settleSaveSuccess();
@@ -7659,7 +7713,7 @@ window.__ModuleLoader__.load({
 								setConfirming(null);
 								checkBatch(pendingConfirm, { effective: effectiveSourceRef.current });
 							} else if (pendingVerify !== null) {
-								checkBatch(pendingVerify, { effective: effectiveSourceRef.current });
+								checkBatch(pendingVerify, { effective: effectiveSourceRef.current, observedPaths: pendingVerify.effObservedPaths });
 							}
 						}
 					} catch {
