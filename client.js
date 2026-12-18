@@ -6460,10 +6460,9 @@ window.__ModuleLoader__.load({
 						const failedState = entries.some((entry) => entry.sourceReadState === "unreadable" || entry.sourceReadState === "partial");
 						const failed = failedState || entries.some((entry) => (typeof entry.error === "string" && entry.error.length > 0) || (typeof entry.hostReason === "string" && entry.hostReason.length > 0));
 						if (failed) {
-							// 服务端投影只保留 sourceReadState 与宿主原话，插件侧失败没有 hostReason；旧记录只有 error。
-							const unreadable = entries.some((entry) => entry.sourceReadState === "unreadable");
-							const partial = entries.some((entry) => entry.sourceReadState === "partial");
-							const anyEvents = partial || (!unreadable && eventsCounted > 0);
+							// 失败句按合并后已取事件数选：大于 0 说明读到了部分材料（含窗口不可读、由全覆盖扫描补出事件的情况），
+							// 只有确实 0 事件才写「未能读取会话材料」（design §10.5）。
+							const anyEvents = eventsCounted > 0;
 							parts.push(t(anyEvents ? "degraded.transcript-truncated" : "degraded.transcript"));
 							for (const entry of entries) {
 								if (typeof entry.hostReason === "string" && entry.hostReason.length > 0) {

@@ -10909,14 +10909,36 @@ test('历史读取范围（design §10.5）：同会话同角色合并成块，�
 });
 
 test('读取范围失败（design §8.6/§10.5）：服务端投影后按 sourceReadState 显示块级失败句，插件侧失败不冒充宿主原因', async () => {
+  // 真实投影只保留 sourceReadState 与宿主原话，插件侧内部 error 会被投影删掉；夹具按投影后的形态。
   const pluginView = await mountReviewDetail({}, { record: traceDetail({
     approvalId: 'apR',
     callId: 'call_R',
-    contextSources: [{ sessionId: 's1', role: 'current', via: 'window', events: 0, error: 'plugin-window-no-progress', sourceReadState: 'unreadable' }],
+    contextSources: [{ sessionId: 's1', role: 'current', via: 'window', events: 0, sourceReadState: 'unreadable' }],
     capture: 'summary',
   }) });
   assert.ok(pluginView.detailText.includes('未能读取会话材料。'), '插件侧不可读显示失败句');
   assert.equal(pluginView.detailText.includes('plugin-window-no-progress'), false, '插件内部失败文本不冒充宿主原因');
+
+  // 窗口不可读但同块另有全覆盖扫描补出事件：合并后事件数大于 0，按「只读到了部分会话材料」而不是「未能读取」。
+  const windowFailedWithGuard = await mountReviewDetail({}, { record: traceDetail({
+    approvalId: 'apR2',
+    callId: 'call_R2',
+    contextSources: [
+      { sessionId: 's1', role: 'current', via: 'window', events: 0, sourceReadState: 'unreadable' },
+      { sessionId: 's1', role: 'current', via: 'guard-scan', events: 12, coverageComplete: true, seqRange: [0, 12] },
+    ],
+    capture: 'summary',
+  }) });
+  assert.ok(windowFailedWithGuard.detailText.includes('只读到了部分会话材料。'), '窗口不可读 + 扫描补出事件按部分材料');
+  assert.ok(windowFailedWithGuard.detailText.includes('已取事件数：12'), '事件数沿用全覆盖扫描');
+
+  const partialView = await mountReviewDetail({}, { record: traceDetail({
+    approvalId: 'apR3',
+    callId: 'call_R3',
+    contextSources: [{ sessionId: 's1', role: 'current', via: 'window', events: 3, sourceReadState: 'partial' }],
+    capture: 'summary',
+  }) });
+  assert.ok(partialView.detailText.includes('只读到了部分会话材料。'), 'partial 且有事件显示部分材料');
 
   const oldView = await mountReviewDetail({}, { record: traceDetail({
     approvalId: 'apR',
