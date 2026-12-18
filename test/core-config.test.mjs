@@ -504,18 +504,23 @@ test('ISS-696 配置层读取：找到本插件行原样返回，服务缺失／
   assert.deepEqual(readConfigLayers({ fiber, get: () => ({ configuration: () => [{ entry: { fiber: otherFiber }, inherited: {}, override: {} }] }) }), { ok: false }, '没有本插件行时读不到');
   assert.deepEqual(readConfigLayers({ fiber, get: () => ({ configuration: () => { throw new Error('editor down'); } }) }), { ok: false }, '调用抛错时读不到');
   assert.deepEqual(readConfigLayers({ fiber, get: () => ({}) }), { ok: false }, '没有 configuration 方法时读不到');
-  // 真实宿主的条目没有 `entry.fiber`：行 fiber 在 `entry.parent.tree.ctx.fiber`（dsh-config-editor 的
-  // `configuration()` 形状，见其 `entries()` 用 `entry.parent.tree.ctx.fiber.entry` 过滤）。两种形态都要能认出本行。
-  const realRow = (rowFiber, value) => ({ entry: { options: { id: 'x' }, parent: { tree: { ctx: { fiber: rowFiber } } } }, ...value });
+  // 真实宿主的条目有 `entry.fiber`（cordis-plugin-loader 的 Entry.fiber）。条目 fiber 与 ctx.fiber 相等即本行。
+  const realRow = (rowFiber, value) => ({ entry: { options: { id: 'x' }, fiber: rowFiber }, ...value });
   assert.deepEqual(
     readConfigLayers({ fiber, get: () => ({ configuration: () => [realRow(otherFiber, { inherited: {}, override: {} }), realRow(fiber, layers)] }) }),
     { ok: true, ...layers },
-    '真实宿主形态（entry.parent.tree.ctx.fiber）也能找到本行',
+    '真实宿主形态（entry.fiber）也能找到本行',
   );
   assert.deepEqual(
     readConfigLayers({ fiber, get: () => ({ configuration: () => [realRow(otherFiber, { inherited: {}, override: {} })] }) }),
     { ok: false },
     '真实宿主形态里没有本行时读不到',
+  );
+  // ctx.fiber 缺失时不得把「两边都是 undefined」当匹配。
+  assert.deepEqual(
+    readConfigLayers({ get: () => ({ configuration: () => [{ entry: { options: { id: 'x' }, fiber: undefined }, inherited: {}, override: {} }] }) }),
+    { ok: false },
+    'ctx.fiber 与条目 fiber 都缺失时不误认',
   );
   // 配置层快照不含本行（宿主只列 include 下条目）时退回本行 Entry 的写入层；未覆盖字段按 unknown，不猜。
   const entryFiber = { entry: { options: { config: { reviewer: { timeoutMs: 240 } } } } };
