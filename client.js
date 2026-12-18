@@ -2142,13 +2142,14 @@ window.__ModuleLoader__.load({
 			".dsafm_f_head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
 			".dsafm_labelgroup{display:flex;align-items:center;gap:4px;flex:1;min-width:0}",
 			".dsafm_f_label{font-size:13px;font-weight:500;line-height:1.5;color:var(--dsw-alias-label-primary)}",
-			// 说明按钮（design §7.2）：图标＋可见文字「说明／收起说明」，命中区不小于 24×24，
+			// 帮助按钮基础样式（design §10.2）：组右侧问号与 INV-10 资料用途入口用圆形覆盖；卡片停止步骤
+			// 仍用图标＋可见文字「说明／收起说明」。字段通用行不再挂说明按钮。命中区不小于 24×24，
 			// 依 label-secondary→primary 取色（官方 .helpButton:hover 引用的底色别名在现行宿主令牌表不存在，不得照抄）。
 			".dsafm_helpbtn{display:inline-flex;align-items:center;gap:4px;justify-content:center;flex:none;min-width:24px;min-height:24px;padding:0 8px;border:0;border-radius:6px;background:none;color:var(--dsw-alias-label-secondary);cursor:pointer;font-family:inherit;font-size:12px;line-height:1.5}",
 			".dsafm_helpbtn:hover,.dsafm_helpbtn[aria-expanded='true']{color:var(--dsw-alias-label-primary)}",
 			".dsafm_helpbtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",
 			".dsafm_helpregion{padding:10px 0 0;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
-			// 问号按钮在基础帮助样式之后覆盖为 24px 圆形（同特异性以靠后为准）。
+			// 组右侧问号与 INV-10 资料用途问号在基础帮助样式之后覆盖为 24px 圆形（同特异性以靠后为准）。
 			".dsafm_helpbtn.dsafm_group_help,.dsafm_helpbtn.dsafm_datause_help{justify-content:center;min-width:24px;min-height:24px;padding:0;border-radius:50%;font-size:13px;line-height:1;color:var(--dsw-alias-label-secondary)}",
 			// 覆盖组：胶囊「已单独设置」（primitives.Tag 自带样式）＋「恢复默认」文本按钮。
 			".dsafm_badges{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}",
@@ -7223,10 +7224,9 @@ window.__ModuleLoader__.load({
 			// 不动暂存恢复默认与两张行表的编辑状态。关闭组用 `hidden` 保持字段挂载。
 			// 初次打开只展开基本设置（requirements §6.1）；其余组收起，开合不改值、不丢草稿。
 			const [openGroups, setOpenGroups] = react.useState({ basic: true });
-			// 组详情开合（requirements §6.1、design §10.2）：右侧问号独立于组表单开合，不保存、不清草稿。
+			// 组详情与 INV-10 资料用途问号入口的开合（requirements §6.1、§6.5、design §10.2）：
+			// 问号独立于组表单开合，只改本地展示状态，不保存、不清草稿。
 			const [openGroupHelp, setOpenGroupHelp] = react.useState({});
-			// 字段详细说明开合（requirements §6.5、design §7.2.1）：每个字段标签旁的文字按钮，只改本地展示状态。
-			const [openFieldHelp, setOpenFieldHelp] = react.useState({});
 			const [catalog, setCatalog] = react.useState(null);
 			// 组外故障提示与多选控件共用目录：undefined 尚未读取，null 读取失败。
 			const [presetCatalogState, setPresetCatalogState] = react.useState(undefined);
@@ -8272,31 +8272,23 @@ window.__ModuleLoader__.load({
 			};
 
 		/**
-		 * 字段外壳（requirements §6.1、design §7.2）：标签行（label ＋覆盖组）→ 控件 → 常驻说明。
-		 * 详细说明统一由本组右侧问号的组详情提供，字段行不再各挂帮助按钮；
+		 * 字段外壳（requirements §6.1、§6.5、design §10.2）：标签行（label ＋覆盖组）→ 控件 → 常驻短句与来源行。
+		 * 字段通用行不再挂说明按钮，详细说明由本组右侧问号的组详情按字段名称组织；问号入口仅在 INV-10 两处
+		 * （默认审查模型行与每行模型选择规则）作为资料说明入口。
 		 * 覆盖组＝`Tag`「已单独设置」＋文本按钮「恢复默认」（只暂存 `{clear}`，不写库）。
-		 * `hint` 允许 `null`：数字字段不渲染外壳自己的常驻短句（官方 message 行承载，design §7.2），
+		 * `hint` 允许 `null`：数字字段不渲染外壳自己的常驻短句（官方 message 行承载，design §10.2），
 		 * 此时无 `dsafm_f_hint` 段、`describedby` 不含 `hintId`；其余六类传参不变、行为不变。
 		 * `note` 是常驻说明之后的就地提示（固定槽位：提示增减不改变其后兄弟节点的位置）。
 		 * @param {object} options - `label`/`path`/`hint`/`note`/`onReset` 与 `control(controlId, describedby)`。
 		 * @returns {object} 元素。
 		 */
 		const fieldShell = (options) => {
-				const { label, path, hint, note, onReset, control, warn, after, labelExtra, helpText } = options;
+				const { label, path, hint, note, onReset, control, warn, after, labelExtra } = options;
 				const suffix = path.join("-");
 				const controlId = `${NS}-ctl-${suffix}`;
 				const hintId = `${NS}-hint-${suffix}`;
 				// hint 为 null（数字字段）时无外壳常驻短句段：describedby 不含 hintId，input 关联走官方原生通路。
 				const describedby = hint === null ? "" : hintId;
-				// 字段详细说明（requirements §6.5、design §7.2.1）：标签旁常驻文字按钮，点开在本字段内展开；
-				// 按钮文字「说明／收起说明」，展开态只改本地状态，不动草稿与保存。
-				const helpRegionId = `${NS}-fhelp-${suffix}`;
-				const helpOpen = openFieldHelp[suffix] === true;
-				const helpName = (isOpen) => {
-					const word = t(isOpen ? "help.collapse" : "help.expand");
-					return /[\u3400-\u9fff]/u.test(word) ? `${label}\uFF1A${word}` : `${word} for ${label}`;
-				};
-				const toggleFieldHelp = () => setOpenFieldHelp((prev) => ({ ...prev, [suffix]: !(prev[suffix] === true) }));
 				return jsxRuntime.jsxs("div", {
 					// 稳定 key（React 协调按 key 对位）：.dsafm_form 的兄弟里组外提示（outsideNotices）随首组
 					// 开合增减，无 key 时其后的字段与分组整体按位置前移一位，React 复用 DOM 节点——展开首组后
@@ -8316,25 +8308,6 @@ window.__ModuleLoader__.load({
 									children: [
 										jsxRuntime.jsx("label", { className: "dsafm_f_label", htmlFor: controlId, children: label }),
 										labelExtra ?? null,
-										// 字段说明入口（requirements §6.4.2 名称表、§6.5）：常驻可见文字，不只是小图标。
-										helpText === undefined
-											? null
-											: jsxRuntime.jsxs("button", {
-												type: "button",
-												className: "dsafm_helpbtn dsafm_f_help",
-												"aria-label": helpName(helpOpen),
-												"aria-expanded": helpOpen,
-												"aria-controls": helpRegionId,
-												onClick: toggleFieldHelp,
-												onKeyDown: (event) => {
-													if (event.key !== "Enter" && event.key !== " ") return;
-													event.preventDefault();
-													toggleFieldHelp();
-												},
-												children: [
-													jsxRuntime.jsx("span", { className: "dsafm_helpbtn_text", children: t(helpOpen ? "help.collapse" : "help.expand") }),
-												],
-											}),
 									],
 								}),
 								// 只读字段（onReset null，design B L22-25）：保留覆盖标记展示，不渲染重置按钮——
@@ -8362,16 +8335,6 @@ window.__ModuleLoader__.load({
 							],
 						}),
 						control(controlId, describedby),
-						// 展开说明落在本字段内（requirements §6.5），收起时为空、不占位。
-						helpOpen && helpText !== undefined
-							? jsxRuntime.jsx("div", {
-								id: helpRegionId,
-								className: "dsafm_helpregion dsafm_f_helpregion",
-								role: "region",
-								"aria-label": helpName(true),
-								children: helpText,
-							})
-							: null,
 						hint === null ? null : jsxRuntime.jsx("p", { id: hintId, className: "dsafm_f_hint", children: hint }),
 						// 就地提示（design §10.2“盘符类型查询不可用的提示”）：紧随常驻说明，固定槽位。
 						note ?? null,
@@ -8380,7 +8343,7 @@ window.__ModuleLoader__.load({
 						staged[path.join(".")]?.clear === true
 							? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: t("card.clearStagedNote") })
 							: null,
-					// 条件常驻醒目行（design §7.2）：风险句只在条件成立时出现；
+					// 条件常驻醒目行（design §10.2）：风险句只在条件成立时出现；
 					// 与常驻说明同序（控件 → 常驻说明 → 醒目行）。
 					Array.isArray(warn) && warn.length > 0
 						? jsxRuntime.jsxs("div", {
@@ -8405,7 +8368,7 @@ window.__ModuleLoader__.load({
 
 			/**
 			 * 纯数字字段的输入与校验文案走官方 `SettingsValueField`（其 CSS 无失效令牌）；标签行与覆盖组外置到字段外壳——
-			 * 官方组件不传 label/help/overridden（标签行由外壳自绘，详细说明归本组右侧问号，design §7.2），
+			 * 官方组件不传 label/help/overridden（标签行由外壳自绘，详细说明归本组右侧问号，design §10.2），
 			 * 覆盖组由外壳自绘。不传 label 时官方组件残留的空标签行由 `.dsafm_numhost` 收行选择器收起。
 			 * 读数自绘在官方组件之外——官方 hint 在字段非法时被非法文案整段顶掉，拼进去会让生效值读数消失。
 			 * @param {object} field - 字段定义。
@@ -8422,13 +8385,12 @@ window.__ModuleLoader__.load({
 					path: field.path,
 					hint: null,
 					labelExtra: invalid ? jsxRuntime.jsx("span", { className: "dsafm_field_error", "aria-hidden": true, children: errorIcon() }) : null,
-					helpText: t(`help.${key}`),
 					warn: warnLineOf(field),
 					onReset: () => stageClear(field.path),
 					control: (controlId) =>
 						jsxRuntime.jsxs(react.Fragment, {
 							children: [
-								// 官方组件只承载输入与校验文案（design §7.2）；空标签行与内边距由两条 numhost 承载规则处置。
+								// 官方组件只承载输入与校验文案（design §10.2）；空标签行与内边距由两条 numhost 承载规则处置。
 								jsxRuntime.jsx("div", {
 									className: "dsafm_numhost",
 									children: jsxRuntime.jsx(primitives.SettingsValueField, {
@@ -8484,7 +8446,6 @@ window.__ModuleLoader__.load({
 					path: field.path,
 					// 需求 §6.4.1 定稿：常驻短句与展开说明，范围与 0 的语义都在帮助区。
 					hint: t("todo.temperature.hint"),
-					helpText: t("todo.temperature.help"),
 					onReset: () => stageClear(field.path),
 					control: (controlId, describedby) =>
 						jsxRuntime.jsxs(react.Fragment, {
@@ -8818,7 +8779,6 @@ window.__ModuleLoader__.load({
 					label: t(field.labelKey),
 					path: field.path,
 					hint: t(`hint.${key}`),
-					helpText: t(`help.${key}`),
 					// 共享盘读取开关是平台限制与盘符类型查询提示的座位（requirements 第 442 行、design §10.2）：
 					// 已知当前平台不能识别已挂载的网络目录时（非 Windows）才显示平台限制；查询故障按实际生效值就地提示。
 					note: key === "reviewer.allowShareReads"
@@ -9146,13 +9106,15 @@ window.__ModuleLoader__.load({
 			 * 删除按钮自带文字为名、不加列名。行级重复错误与 rule 作用域醒目提示挂在行网格下方
 			 * （design §10.2）。
 			 */
-			// 资料用途的重复问号入口（design §10.2 INV-10）：默认审查模型与每条规则行旁提供同一份说明，
-			// 不让选模前的用户找不到隐私组；展开状态与组详情共用 openGroupHelp 映射，纯展示、不保存。
-			const datauseEntryOf = (key) => {
+			// 资料用途的问号入口（design §10.2 INV-10）：只在默认审查模型行与每条规则行旁提供同一份
+			// 资料说明与回退说明，不让选模前的用户找不到隐私组；展开状态与组详情共用 openGroupHelp 映射，
+			// 纯展示、不保存。可见文字是 `?`，无障碍名按 requirements §6.4.2 第 601 行取本行字段名。
+			// @param {string} key - 入口状态键与展开区 id 的后缀。
+			// @param {string} label - 本行字段的可见名称，用于 `aria-label` 与展开区名。
+			const datauseEntryOf = (key, label) => {
 				const stateKey = `datause:${key}`;
 				const helpId = `${NS}-datause-${key}`;
 				const open = openGroupHelp[stateKey] === true;
-				const label = t("datause.title");
 				const nameOf = (isOpen) => {
 					const word = t(isOpen ? "help.collapse" : "help.expand");
 					return /[\u3400-\u9fff]/u.test(word) ? `${label}\uFF1A${word}` : `${word} for ${label}`;
@@ -9166,6 +9128,7 @@ window.__ModuleLoader__.load({
 					onClick: () => setOpenGroupHelp((state) => ({ ...state, [stateKey]: state[stateKey] !== true })),
 					children: "?",
 				});
+				const fallbackBody = jsxRuntime.jsx("div", { className: "dsafm_datause_body dsafm_datause_fallback", children: t("datause.fallback") });
 				const region = open
 					? jsxRuntime.jsxs("div", {
 						id: helpId,
@@ -9175,18 +9138,23 @@ window.__ModuleLoader__.load({
 						children: [
 							jsxRuntime.jsx("div", { className: "dsafm_datause_title", children: t("datause.title") }),
 							jsxRuntime.jsx("div", { className: "dsafm_datause_body", children: t("datause.body") }),
+							// 展开后资料说明与回退说明同区显示，与隐私组标题下同一份文字。
+							fallbackBody,
 						],
 					})
 					: null;
-				// 选模前的常驻回退说明（design §10.2，15.1 第 9 项）：不依赖问号展开，紧邻入口显示。
-				const fallback = jsxRuntime.jsx("div", {
-					className: "dsafm_datause_body dsafm_datause_fallback dsafm_datause_fallback_always",
-					children: t("datause.fallback"),
-				});
+				// 选模前的常驻回退说明（design §10.2，15.1 第 9 项）：收起时在行旁常驻，不依赖问号展开；
+				// 展开后并入上面的资料说明区，同一份文字不在本行重复出现。
+				const fallback = open
+					? null
+					: jsxRuntime.jsx("div", {
+						className: "dsafm_datause_body dsafm_datause_fallback dsafm_datause_fallback_always",
+						children: t("datause.fallback"),
+					});
 				return [button, region, fallback];
 			};
 			const mapRows = displayTable.map((row, index) => {
-				const [rowDatauseButton, rowDatauseRegion, rowDatauseFallback] = datauseEntryOf(`rule-${index}`);
+				const [rowDatauseButton, rowDatauseRegion, rowDatauseFallback] = datauseEntryOf(`rule-${index}`, t("card.field.parentModelRules"));
 				const reviewerLabelId = mapLabelId(index, "reviewer");
 				const effortLabelId = mapLabelId(index, "effort");
 				return jsxRuntime.jsxs(
@@ -9246,12 +9214,12 @@ window.__ModuleLoader__.load({
 
 			/**
 			 * 默认审查模型行：模型/档位选择即暂存，保存才写库。requirements §6.4.1 第 453–454 行给出
-			 * 两控件各自的名称、常驻短句与展开说明：模型行与推理强度共用一个外壳，详细说明归入本组
-			 * 右侧问号。推理强度在同外壳内单独渲染标签行、下拉框与常驻短句。
+			 * 两控件各自的名称、常驻短句与展开说明：字段详情归入本组右侧问号，本行标签旁另按 INV-10
+			 * 提供资料说明问号入口。推理强度在同外壳内单独渲染标签行、下拉框与常驻短句。
 			 */
 			const effortHintId = `${NS}-hint-reviewer-effort`;
 			const effortDescribedby = effortHintId;
-			const [modelDatauseButton, modelDatauseRegion, modelDatauseFallback] = datauseEntryOf("model");
+			const [modelDatauseButton, modelDatauseRegion, modelDatauseFallback] = datauseEntryOf("model", t("card.field.defaultModel"));
 			const modelRow = () =>
 				fieldShell({
 					label: t("card.field.defaultModel"),
@@ -9261,7 +9229,6 @@ window.__ModuleLoader__.load({
 					note: issuesOf(issues, "global").some(isGlobalUnsetIssue)
 						? jsxRuntime.jsx("p", { className: "dsafm_noteline", children: t("warn.modelIssue.globalUnset") })
 						: null,
-					helpText: t("help.reviewer.model"),
 					onReset: () => stageClear(["reviewer", "model"]),
 					control: (controlId, describedby) =>
 						jsxRuntime.jsxs(react.Fragment, {
@@ -9295,14 +9262,13 @@ window.__ModuleLoader__.load({
 					}),
 				});
 
-			/** 按执行助手模型映射行：全宽五列规则表，增删改只暂存、保存才写库。 */
+			/** 按执行助手模型映射行：全宽五列规则表，增删改只暂存、保存才写库；每行旁按 INV-10 提供资料说明问号入口。 */
 			const mapRow = () =>
 				fieldShell({
 					label: t("card.field.parentModelRules"),
 					path: RULES_PATH,
 					hint: t("hint.reviewer.parentModelRules"),
-					helpText: t("help.reviewer.parentModelRules"),
-					// 恢复默认：丢弃工作副本（编辑形态标记随行销毁）并暂存整表 clear（design §7.2）。
+					// 恢复默认：丢弃工作副本（编辑形态标记随行销毁）并暂存整表 clear（design §10.2）。
 					onReset: () => {
 						setTableState(null);
 						stageClear(RULES_PATH);
@@ -9519,7 +9485,6 @@ window.__ModuleLoader__.load({
 					label: t("card.field.concurrencyModels"),
 					path: CONCURRENCY_MODELS_PATH,
 					hint: t("hint.concurrency.models"),
-					helpText: t("help.concurrency.models"),
 					// 恢复默认：丢弃工作副本（编辑形态标记随行销毁）并暂存整表 clear。
 					onReset: () => {
 						setConcTableState(null);
@@ -9560,7 +9525,6 @@ window.__ModuleLoader__.load({
 					label: t("card.presets.label"),
 					path: ["trigger", "presets"],
 					hint: t("hint.trigger.presets"),
-					helpText: t("help.trigger.presets"),
 					onReset: () => stageClear(["trigger", "presets"]),
 					control: (controlId, describedby) =>
 						jsxRuntime.jsxs(react.Fragment, {

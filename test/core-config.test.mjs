@@ -16,6 +16,7 @@ import {
   parentModelRuleKey,
   retiredFieldsOf,
   splitModelRef,
+  sourceOfKeyedPath,
   sourceOfPath,
   validateConfigWrite,
   validateEffectiveConfig,
@@ -494,6 +495,16 @@ test('ISS-696 设置字段来源：用户覆盖、宿主配置、插件默认与
   // 继承层不可得（只读到写入层）：未覆盖字段按 unknown，不猜插件默认。
   assert.equal(sourceOfPath({ ok: true, override: { reviewer: { timeoutMs: 1 } } }, 'reviewer.timeoutMs'), 'user-setting');
   assert.equal(sourceOfPath({ ok: true, override: { reviewer: { timeoutMs: 1 } } }, 'reviewer.maxTokens'), 'unknown');
+  // 两张数组表按数组键判定，与逐字段来源同一守卫（design §10.2）。
+  const keyedLayers = {
+    ok: true,
+    override: { concurrency: { models: [{ provider: 'p', model: 'm', max: 1 }] } },
+    inherited: { reviewer: { parentModelRules: [{ match: { model: 'p/m' }, target: { provider: 'q', model: 'n' } }] } },
+  };
+  assert.equal(sourceOfKeyedPath(keyedLayers, 'concurrency', 'models'), 'user-setting', '写入层有键为用户设置');
+  assert.equal(sourceOfKeyedPath({ ok: true, override: {} }, 'concurrency', 'models'), 'unknown', '继承层不可得时未覆盖的表为来源未知');
+  assert.equal(sourceOfKeyedPath(keyedLayers, 'reviewer', 'parentModelRules'), 'host-config', '继承层有键为宿主配置');
+  assert.equal(sourceOfKeyedPath({ ok: true, override: {}, inherited: {} }, 'concurrency', 'models'), 'plugin-default', '两层都没有为插件默认值');
 });
 
 test('ISS-696 配置层读取：按加载器里的本行条目认配置层条目，服务缺失／无本行／调用抛错都按读不到处理', () => {
