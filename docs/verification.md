@@ -123,20 +123,20 @@ C:/Program Files/Microsoft/Edge/Application/msedge.exe
 完整宿主接线测试需要以下包可解析（`<RC>` 为目标 RC，取自 package.json 准入集合成员；逐 RC 验证要求见需求 1.3 和 9.3）：
 
 - `@deepseek-ai/dsh-llm@<RC>`、`@deepseek-ai/dsh-typert-protocol@<RC>`、`@deepseek-ai/dsh-llm-deepseek@<RC>` 与 `@deepseek-ai/dsh-launch-environment@<RC>`（同版同树）
-- `@deepseek-ai/cordis` 满足 `~4.0.4`
-- `@deepseek-ai/schemastery` 满足 `^3.18.4`
+- `@deepseek-ai/cordis` 满足 `~4.2.0`
+- `@deepseek-ai/schemastery` 满足 `~3.20.0`
 - `@deepseek-ai/dsh-client-ui-primitives@<RC>` 与 `@deepseek-ai/dsh-session-format-v3-to-v4@<RC>`
 
-后两包是测试额外读取的宿主制品，不在本插件依赖图内。还需可解析的 zod。CI 与本地装置补装 cordis `4.0.5`、schemastery `3.18.5`。
+后两包是测试额外读取的宿主制品，不在本插件依赖图内。还需可解析的 zod。CI 与本地装置补装 cordis `4.2.0`、schemastery `3.20.0`。
 
-可以指向已有匹配安装树，也可在独立目录安装（以 `0.2.1-rc.3` 为例；换 RC 只替换版本号）：
+可以指向已有匹配安装树，也可在独立目录安装（以 `0.3.0-rc.2` 为例；换 RC 只替换版本号）：
 
 ```powershell
-npm install --prefix "<独立依赖目录>" --no-save --no-package-lock --no-audit --no-fund @deepseek-ai/cordis@4.0.5 @deepseek-ai/dsh-anonymous-user-id@0.2.1-rc.3 @deepseek-ai/dsh-llm@0.2.1-rc.3 @deepseek-ai/dsh-typert-protocol@0.2.1-rc.3 @deepseek-ai/dsh-llm-deepseek@0.2.1-rc.3 @deepseek-ai/dsh-launch-environment@0.2.1-rc.3 @deepseek-ai/schemastery@3.18.5 @deepseek-ai/dsh-client-ui-primitives@0.2.1-rc.3 @deepseek-ai/dsh-session-format-v3-to-v4@0.2.1-rc.3 zod@4.4.3
+npm install --prefix "<独立依赖目录>" --no-save --no-package-lock --no-audit --no-fund @deepseek-ai/cordis@4.2.0 @deepseek-ai/dsh-anonymous-user-id@0.3.0-rc.2 @deepseek-ai/dsh-llm@0.3.0-rc.2 @deepseek-ai/dsh-typert-protocol@0.3.0-rc.2 @deepseek-ai/dsh-llm-deepseek@0.3.0-rc.2 @deepseek-ai/dsh-launch-environment@0.3.0-rc.2 @deepseek-ai/schemastery@3.20.0 @deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.2 @deepseek-ai/dsh-session-format-v3-to-v4@0.3.0-rc.2 zod@4.4.3
 $env:DSAFM_HOST_MODULES = "<独立依赖目录>\node_modules"
 ```
 
-逐 RC 验证用显式版本号安装，安装不写回锁文件；每个 RC 记录实际使用的树来源，不与默认锁树混淆（默认锁树当前为 `0.2.1-rc.5`）。独立目录可按本节命令准备；CI 在一次性 checkout 中安装，并把五个宿主 peer 全部钉到矩阵 RC，覆盖 Node.js 22／24 与所有准入 RC 的交叉组合。装好后可注入期望版本收紧守卫（`$env:DSAFM_EXPECT_HOST = "<RC>"`）：守卫把「实体 ∈ 准入集合」收紧为「实体 = 期望」，装错版本直接判红。此步骤联网并写目标目录。完成后不要把独立依赖目录提交。解析钩子按本机 `hostModules`、`<DSH_HOME>/profiles/node_modules`、Windows npm 全局 DSH 依赖树尝试候选。候选须能读取 zod 和带 `.volatile()` 的 schemastery；没有可用候选时交回 Node 默认解析。目录存在不代表它会被选中。
+逐 RC 验证用显式版本号安装，安装不写回锁文件；每个 RC 记录实际使用的树来源，不与默认锁树混淆（默认锁树当前为 `0.3.0-rc.2`）。独立目录可按本节命令准备；CI 在一次性 checkout 中安装，并把五个宿主 peer 全部钉到矩阵 RC，覆盖 Node.js 22／24 与所有准入 RC 的交叉组合。装好后可注入期望版本收紧守卫（`$env:DSAFM_EXPECT_HOST = "<RC>"`）：守卫把「实体 ∈ 准入集合」收紧为「实体 = 期望」，装错版本直接判红。此步骤联网并写目标目录。完成后不要把独立依赖目录提交。解析钩子按本机 `hostModules`、`<DSH_HOME>/profiles/node_modules`、Windows npm 全局 DSH 依赖树尝试候选。候选须能读取 zod 和带 `.volatile()` 的 schemastery；没有可用候选时交回 Node 默认解析。目录存在不代表它会被选中。
 
 当前活动启动守卫直接检查 `dsh-llm`、`dsh-typert-protocol`、`dsh-llm-deepseek` 和 `dsh-launch-environment` 的实际版本与同树来源。包还声明 `dsh-anonymous-user-id` peer，安装核对须包括它；四包守卫通过不代表全部依赖已核实。缺包、错版和混树都要分别处理，不用跳过或不相干树的通过结果证明当前适配。活动守卫的模块反例在 `test/core-guard-lifecycle.test.mjs`；CI 的 `test/host-tree.test.mjs` 在两包准入／同版／同树断言后调用活动四包守卫，并补核第五个宿主 peer，与矩阵期望版本逐包比较。guard-negatives 保留集合外、异版、混树三种真实安装装置；这些依赖树检查不等于真实宿主加载或模型验证。
 
