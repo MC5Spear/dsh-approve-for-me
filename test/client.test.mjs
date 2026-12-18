@@ -15728,9 +15728,10 @@ test('requirements §6.4 定稿文案逐项落库（中英，动态占位符只�
     'hard.form.mshtaLoadUrl',
     'hard.form.rundll32FileprotocolhandlerLoadUrl',
   ];
-  const { zh: zhFormsCell, en: enFormsCell } = totalTableRowOf('H 形态按实际命中选择，不因目标缺失改变判定；命令名按原文');
-  const zhForms = zhFormsCell.split('<br>');
-  const enForms = enFormsCell.split('<br>');
+  // 该行形态列是七项形态名（design §13.2：整列匹配原稿行，不手抄；copyRowOf 抛错即原稿行缺失）。
+  const formRow = copyRowOf('6.4.6', /^H 形态按实际命中选择，不因目标缺失改变判定；命令名按原文$/u);
+  const zhForms = formRow.zh;
+  const enForms = formRow.en;
   assert.equal(zhForms.length, formKeys.length, '中文 H 形态行应有七项');
   assert.equal(enForms.length, formKeys.length, '英文 H 形态行应有七项');
   for (const [index, key] of formKeys.entries()) {
