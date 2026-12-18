@@ -37,6 +37,31 @@ test('copy-source：表行或句子缺失、小节不存在时抛错（测试红
   assert.equal(parseRequirements('# 6.4 示例\n\n| 位置 | 中文 | English |\n').tables.get('6.4'), undefined);
 });
 
+test('copy-source：只把小节第一张表的表头当表头，数据行里的「中文／English」字样不吞行', () => {
+  // 构造形似 §6.4.2 的数据行：条件列含「中文」「English」字样、中英句数相同的前一行数据带「／」。
+  const sample = [
+    '# 6.4 示例',
+    '',
+    '| 位置及条件 | 中文原文 | English original |',
+    '|---|---|---|',
+    '| 模式选择 | 跟随 DSH<br>中文<br>英文 | Follow DSH<br>Chinese<br>English |',
+    '| 第二行 | 甲 | A |',
+    '',
+  ].join('\n');
+  const parsed = parseRequirements(sample);
+  assert.equal(parsed.tables.get('6.4')?.length, 2, '数据行既不是表头也不是分隔行');
+  assert.equal(parsed.counts['6.4'], 2);
+  // 自备文本里第一行外观像表头但下一行不是分隔行：不算表头，不开始表。
+  const noSep = parseRequirements('# 6.4 示例\n\n| 位置 | 中文 | English |\n| 行一 | 甲 | A |\n');
+  assert.equal(noSep.tables.get('6.4'), undefined);
+  // 真实需求文档：§6.4.2 含「中文」「English」字样的数据行必须在表里。
+  const real = parseRequirements(readFileSync(REQUIREMENTS_URL, 'utf8'));
+  const languageRow = real.tables.get('6.4.2')?.find((row) => row.key.includes('language.ui'));
+  assert.ok(languageRow !== undefined, '§6.4.2 的 language.ui 行应被读出，不被当表头吞掉');
+  assert.deepEqual(languageRow.zh, ['跟随 DSH', '中文', '英文']);
+  assert.deepEqual(languageRow.en, ['Follow DSH', 'Chinese', 'English']);
+});
+
 test('copy-source：只报告中英句数不一致的短句行，不把长句说明误报为结构差异', () => {
   // 结构差异清单可检查（当前需求下应全部不是通知、设置与记录表的结构破损；这里只确认它不含 6.4.6）。
   assert.equal(copyMismatches.filter((key) => key.startsWith('6.4.6 ')).length, 0, `6.4.6 的短句行应对应一致：${copyMismatches.join('; ')}`);
