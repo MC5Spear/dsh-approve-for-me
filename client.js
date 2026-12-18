@@ -2868,7 +2868,7 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 详情字段是否只显示了一部分（相关缺陷；requirements §6.4.5 第 564 行「字段已裁剪」）：
+		 * 详情字段是否只显示了一部分（requirements §6.4.5 第 564 行「字段已裁剪」）：
 		 * 服务端按 `ui.trace.maxBytes` 裁短后追加省略号（字节上限小于 3 时是等量 ASCII 点）。
 		 * 结尾省略号只说明字段不全、不能当全文，**不是**模型生成截断；完整生成也可能显示不全。
 		 * @param {unknown} value - 字段值。
@@ -3192,7 +3192,7 @@ window.__ModuleLoader__.load({
 						if (response?.ok === true) {
 							setCatalog(response.value);
 							setCatalogError(false);
-							// 目录更新后重新解析（相关缺陷）：目录是状态服务求值的输入之一，取得新目录后
+							// 目录更新后重新解析：目录是状态服务求值的输入之一，取得新目录后
 							// 再拉一次状态，让控件的实际接收方与回退原因跟审批侧的同一次求值对齐。
 							refreshState();
 							return;
@@ -3510,7 +3510,7 @@ window.__ModuleLoader__.load({
 			// 不可用条目条件互斥（选择空 vs 已选择且不可用），控件附近至多一条；求值失败或旧宿主
 			// 无 modelIssues 字段时不产生条目。
 			const unsetIssue = issuesOf(state?.modelIssues, "global").find(isGlobalUnsetIssue) ?? null;
-			// 映射层回退（相关缺陷）：本会话没有自己的选择、生效值正是某条执行助手模型规则
+			// 映射层回退：本会话没有自己的选择、生效值正是某条执行助手模型规则
 			// 回退后的结果时，把该规则的不可用原因与实际接收方放在控件旁。只取生效层与引用都与
 			// 当前状态一致的条目，不罗列全部规则行；目录或父模型变化后由状态重解析刷新。
 			const explainingRuleIssue =
@@ -5927,7 +5927,7 @@ window.__ModuleLoader__.load({
 
 			/**
 			 * 详情的一段全文：缺段按分派出的 absent 键显示说明而不是空白；字段本身被显示上限裁短
-			 * （结尾省略号）时标「仅显示部分内容。」。生成截断另在详情顶部整条说明（相关缺陷），
+			 * （结尾省略号）时标「仅显示部分内容。」。生成截断另在详情顶部整条说明，
 			 * 不按段贴「已截断」——完整生成的提示不能被说成截断。
 			 * @param {string} titleKey - 段标题的字典键。
 			 * @param {string} absentKey - 缺段说明的字典键（由 `absentKeyOf` 按事实分派）。
@@ -5981,7 +5981,7 @@ window.__ModuleLoader__.load({
 							? "dsafm_review_decision dsafm_review_decision_deny"
 							: "dsafm_review_decision";
 				/**
-				 * 缺段说明（design §8.6／§10.5；requirements §6.4.5 第 564 行；相关缺陷）：按事实分句——
+				 * 缺段说明（design §8.6／§10.5；requirements §6.4.5 第 564 行）：按事实分句——
 				 * 完整读取且承载该字段的行在场时，缺席才写「本次未记录此项。」；部分可读、坏行、刷新保留
 				 * 的旧详情，或承载该字段的 review/settle 行缺席时只能写「未能读取此项。」。已读到的原因
 				 * （模型未提供、未开启全文采集）本身是记录事实，部分读取不改变它。
@@ -6589,13 +6589,13 @@ window.__ModuleLoader__.load({
 													detail.legacy === true || record.legacy === true
 														? jsxRuntime.jsx("div", { className: "dsafm_review_degraded", children: t("view.legacyRow") })
 														: null,
-													// 生成截断（相关缺陷；requirements §6.4.5 第 591 行）：`truncated` 是模型输出
+													// 生成截断（requirements §6.4.5 第 591 行）：`truncated` 是模型输出
 													// 达到生成上限的记录级事实，整条说明一次；不把它当作每个全文段的状态，
 													// 完整显示的提示词不因此被说成截断。
 													detail.truncated === true
 														? jsxRuntime.jsx("div", { className: "dsafm_review_degraded dsafm_review_generation_truncated", children: t("detail.generationTruncated") })
 														: null,
-													// 理由保存侧裁剪：独立于生成截断说明，结论仍有效采用；
+													// 理由保存侧裁剪（design §10.5）：独立于生成截断说明，结论仍有效采用；
 													// 不因理由被裁显示生成上限句，也不互相代替。
 													detail.rationaleTruncated === true
 														? jsxRuntime.jsx("div", { className: "dsafm_review_degraded dsafm_review_rationale_truncated", children: t("detail.rationaleTruncated") })
@@ -8149,7 +8149,7 @@ window.__ModuleLoader__.load({
 			/**
 			 * 盘符类型查询持续不可用的提示按实际生效的开关判断：共享盘读取开启时盘符表不参与调查，不提示；
 			 * 暂存未保存的选择不算。查询是否恢复只能在之后的审查里体现，配置修订不变；设置页打开期间每 10 秒
-			 * 重取一次 getState，这样连续故障出现时不必重新打开设置页，恢复后提示也能撤除）。
+			 * 重取一次 getState，这样连续故障出现时不必重新打开设置页，恢复后提示也能撤除。
 			 * 提示是否显示仍按实际生效的开关判断；页面卸载即停止。
 			 */
 			const driveTypesNoticeVisible = driveTypes?.unavailable === true && getPath(value, ["reviewer", "allowShareReads"]) !== true;
