@@ -169,6 +169,9 @@ export const getStateResultSchema = z.object({
    * `null` 表示配置层读不到，整个字段不可用；缺键表示该字段来源未知。
    */
   configSources: configSourcesSchema.optional(),
+  /** 生效配置的实时快照（design §10.1、§10.2）：保存无响应后「重新读取」据此核对不含 unset 的批次；
+   *  `configError` 在场（读取降级）或旧服务端时缺席。 */
+  configEffective: z.record(z.string(), z.unknown()).optional(),
   /** 盘符类型查询的健康快照（design §10.2）；服务没有记录器时也下发“没有失败记录”的快照。 */
   driveTypes: driveTypesHealthSchema.optional(),
   /**
@@ -587,10 +590,24 @@ export const reviewFailureSchema = z.object({
   limit: limitFactSchema.nullable().optional(),
 });
 
+/**
+ * 专项规则命中事实（design §8.4「专项规则命中事实」、§5.3）：只在 decisionRuleKind='hard' 的结算行保存，
+ * 取自判定器的同一组事实（规则名、形态码、命中命令所在的参数键路径、包装层数），不含命令正文。
+ * 不进入清单就会在 RPC 边界被剥掉。
+ */
+export const ruleHitSchema = z.object({
+  rule: z.string(),
+  form: z.string(),
+  key: z.string(),
+  wrapDepth: z.number(),
+});
+
 /** 记录详情（design §8.6）：列表字段＋阶段、上下文、路由、用量与写出状态。 */
 export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
   /** 端口故障码：与失败类别分开，供定位到具体恢复条件。 */
   failureCode: z.string().nullable().optional(),
+  /** 专项规则命中事实（design §8.4、§5.3）：详情「判断理由」据它按界面语言组句。 */
+  ruleHit: ruleHitSchema.nullable().optional(),
   /** 审查流在请求结束后的退出状态（design §8.4）：未确认退出与事后确认退出分开记录。 */
   streamExit: streamExitSchema.nullable().optional(),
   /** 残留更新行的进程唯一标识（design §7.4、§8.4）：摄取端按它与事件种类去重。 */
@@ -862,7 +879,7 @@ export const TYPERT = {
           },
         ],
         types: [
-          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionStoreState?: "none" | "set" | "unreadable" | "corrupt" | "damaged"; fallbackReason?: string; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; configHealth?: ConfigHealth | null; platform: string; savedAutoListed?: boolean; currentOfficialAuto?: boolean; triggerPresets?: TriggerPresets | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; configSources?: ConfigSources | null; driveTypes?: DriveTypesHealth; concurrency?: ConcurrencyView; delivery?: DeliveryView; install?: InstallView }' },
+          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionStoreState?: "none" | "set" | "unreadable" | "corrupt" | "damaged"; fallbackReason?: string; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; configHealth?: ConfigHealth | null; platform: string; savedAutoListed?: boolean; currentOfficialAuto?: boolean; triggerPresets?: TriggerPresets | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; configSources?: ConfigSources | null; configEffective?: Record<string, unknown>; driveTypes?: DriveTypesHealth; concurrency?: ConcurrencyView; delivery?: DeliveryView; install?: InstallView }' },
           { name: 'ConfigSourceValue', declaration: 'export type ConfigSourceValue = "plugin-default" | "host-config" | "user-setting" | "session-setting" | "unknown"' },
           { name: 'ConfigSources', declaration: 'export type ConfigSources = Record<string, ConfigSourceValue | null>' },
           { name: 'ConfigHealth', declaration: 'export interface ConfigHealth { status?: string; takeover: "active" | "blocked"; reason?: string; detail?: string }' },
@@ -901,6 +918,7 @@ export const TYPERT = {
           { name: 'PresetCatalog', declaration: 'export interface PresetCatalog { presets: PresetRow[]; configured: string[] }' },
           { name: 'TraceRecordsResult', declaration: 'export interface TraceRecordsResult { status: "ok" | "partial" | "failed"; records: TraceRecordRow[]; hasUnpersisted: boolean; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean }' },
           { name: 'TraceRecordRow', declaration: 'export interface TraceRecordRow { approvalId: string; sessionId: string | null; toolName: string | null; origin: string | null; escalation: string | null; startedAt: number | null; endedAt: number | null; queueMs: number | null; assembleMs?: number | null; reviewMs: number | null; toolMs?: number | null; humanWaitMs: number | null; finalOutcome: string | null; decisionSource: string | null; modelOutcome: string | null; actualModel: string | null; effort: string | null; risk: string | null; riskSource: string | null; authorization: string | null; authorizationSource: string | null; failureCategory: string | null; decisionRuleKind: string | null; unpersisted: boolean; legacy?: boolean; recordSessionId?: string | null; rootSessionId?: string | null; parentSessionId?: string | null }' },
+          { name: 'RuleHit', declaration: 'export interface RuleHit { rule: string; form: string; key: string; wrapDepth: number }' },
           { name: 'TraceRecordResult', declaration: 'export interface TraceRecordResult { status: "ok" | "partial" | "failed" | "not-found"; record: Record<string, unknown> | null; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean; missing?: ("review" | "settle")[]; recordSessionId?: string }' },
           { name: 'StreamExit', declaration: 'export interface StreamExit { status: "unconfirmed" | "exited-late"; waitedMs?: number; error?: string; exitPath?: "window-elapsed" | "unavailable"; waitResult?: "pending" | "unconfirmed" | "unavailable" | "returned" | "completed" | "rejected"; lateChunksDropped?: number; slotReleased?: boolean }' },
           { name: 'InvestigationStopDetail', declaration: 'export interface InvestigationStopDetail { tool?: string; reason?: string; method?: string; direct?: string; descendants?: string; outcome?: "exited" | "still-running" | "untracked-descendant" | "identity-unverified" | "permission-denied" | "recheck-failed" | "pid-reused" | "root-exited" | "unverified"; waitedMs?: number; exitCode?: number; pids?: number[]; status?: "residual" | "unconfirmed" | "exited-late"; tracking?: "expired"; checks?: number; slotReleased?: boolean }' },

@@ -87,11 +87,12 @@ test('H4 身份状态文件：重载后恢复身份与根映射，损坏按空�
 
 test('getState：会话/全局/生效层/接管判定与记录开关；不返回退役字段', async () => {
   const sessionStore = { read: () => ({ model: 'session/p', effort: 'low' }), corrupt: () => false };
+  const settingsSnapshot = () => ({ value: { trigger: { presets: ['auto-approve'], unknown: 'skip' }, mode: 'rules', reviewer: { model: 'p/global' }, ui: { trace: { capture: 'full', ownView: false, turnSummary: true, legacyRow: true } } } });
   const service = makeService({
     deps: {
       sessionStore,
       resolver: { selectFor: async () => ({ provider: 'p', model: 'm', effort: 'low', layer: 'session' }) },
-      settingsSnapshot: () => ({ value: { trigger: { presets: ['auto-approve'], unknown: 'skip' }, mode: 'rules', reviewer: { model: 'p/global' }, ui: { trace: { capture: 'full', ownView: false, turnSummary: true, legacyRow: true } } } }),
+      settingsSnapshot,
     },
     ctx: {
       get: (name) => (name === 'permissionPresets' ? { current: () => 'auto-approve', presets: {}, names: ['auto-approve'] } : undefined),
@@ -118,6 +119,12 @@ test('getState：会话/全局/生效层/接管判定与记录开关；不返回
   const degraded = await broken.getState('s1');
   assert.equal(degraded.active, false);
   assert.equal(degraded.configError, 'config-unavailable');
+  // design §10.2「重新读取」的新鲜来源：读取成功时 getState 带 configEffective（服务端现算的生效配置），
+  // 与 settingsSnapshot 读到的同一份值一致；降级（configError 有值）时不下发（客户端不用于核对）。
+  const healthy = await service.getState('s1');
+  assert.deepEqual(healthy.configEffective, settingsSnapshot().value, 'configEffective 是本次调用的生效配置');
+  assert.equal(healthy.configError, undefined);
+  assert.equal(Object.hasOwn(degraded, 'configEffective'), false, '降级时不带 configEffective');
 });
 
 test('setSessionModel：稳定错误码与成功写入（只写文件载体）', () => {

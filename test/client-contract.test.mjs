@@ -282,7 +282,7 @@ test('设置页写出的父模型规则与并发映射行直接通过服务端 s
 
 test('ISS-549：调查摘要在两语详情里按状态、错误码、截断、跳过类别与范围本地化，字典键两语齐全', () => {
   const review = sectionOf('function ReviewView(', 'function legacyRowDefinition(');
-  assert.match(review, /metaOf\("detail\.investigation", detail\?\.investigation, investigationTextOf\)/u, '调查摘要经本地化格式器输出，不再原样输出 JSON');
+  assert.match(review, /metaOf\("detail\.investigation", (?:rowDetail|detail)\?\.investigation, investigationTextOf\)/u, '调查摘要经本地化格式器输出，不再原样输出 JSON');
   for (const read of ['tool.truncated', 'tool.incomplete', 'tool.hasMore', 'tool.skipped', 'tool.range', 'tool.code', 'investigation.calls', 'investigation.failures']) {
     assert.ok(review.includes(read), `客户端必须读取调查摘要字段 ${read}`);
   }

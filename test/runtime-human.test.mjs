@@ -274,7 +274,7 @@ test('pendingCommand：未结算返回完整动作与摘要；只服务同一会
   human.stopAll('plugin-stopped');
 });
 
-test('ISS-653：动作种类与参数摘要——run_code 只取 code，正文键不默认显示，字符串转义且长度按码点', () => {
+test('ISS-653：动作种类与参数摘要——run_code 只取 code，正文键不默认显示，值原样显示且长度按码点', () => {
   assert.deepEqual(actionTextOf({ command: 'ls' }, 'pwsh'), { kind: 'command', text: 'ls', summary: '' });
   assert.deepEqual(actionTextOf({ command: 'echo', code: 'print(1)' }, 'run_code'), { kind: 'program', text: 'print(1)', summary: '' });
   assert.deepEqual(actionTextOf({ command: 'echo' }, 'run_code'), { kind: 'none', text: '', summary: '' }, 'run_code 不回退到同名 command');
@@ -291,9 +291,11 @@ test('ISS-653：动作种类与参数摘要——run_code 只取 code，正文�
   assert.equal(array.kind, 'arguments');
   assert.equal(array.summary, '', '数组根没有摘要，只有全文');
   assert.deepEqual(actionTextOf({ raw: 'not json' }, 'read_file', { unparsed: true }), { kind: 'arguments', text: 'not json', summary: '' });
-  const escaped = actionSummaryOf({ note: 'a=b\nc' });
-  assert.equal(escaped.includes('\n'), false, '摘要值是单行');
-  assert.match(escaped, /note="a\\u003db\\nc"/u);
+  // design §10.4：字符串值原样显示，不转义反斜杠、引号或 `=`，换行也按真实字符显示。
+  assert.equal(actionSummaryOf({ note: 'a=b\nc' }), 'note="a=b\n    c"', '值里的换行原样保留，续行缩进 4 个空格');
+  assert.equal(actionSummaryOf({ path: 'C:\\probe\\sample' }), 'path="C:\\probe\\sample"', 'Windows 路径按单反斜杠原样显示');
+  assert.equal(actionSummaryOf({ q: 'say "hi"' }), 'q="say "hi""', '引号不转义');
+  assert.equal(actionSummaryOf({ tab: 'a\tb' }), 'tab="a\tb"', '制表符按真实字符显示');
   const atLimit = 'x'.repeat(200);
   const overLimit = 'x'.repeat(201);
   assert.match(actionSummaryOf({ atLimit }), /atLimit=/u);
@@ -303,6 +305,101 @@ test('ISS-653：动作种类与参数摘要——run_code 只取 code，正文�
   assert.equal(actionSummaryOf({ content: '短正文' }), '', '只有被排除的键时摘要为空');
   const reason = 'escaped reason';
   assert.equal(actionSummaryOf({ justification: reason }, reason), '', '与申请理由相同的值不重复显示');
+});
+
+test('ISS-700：操作参数摘要按原样显示值——续行缩进、单值 4 行与摘要 8 行上限、512 字节、对象数组与不可显示字符不进入（design §10.4）', () => {
+  // 单值至多 4 个显示行：第 4 行末尾加省略号，不补收尾引号；其后的键照常加入。
+  const four = actionSummaryOf({ note: '1\n2\n3\n4\n5\n6', path: 'C:\\a' });
+  assert.equal(four, 'note="1\n    2\n    3\n    4…\npath="C:\\a"', '单值在第 4 行截断并加省略号（丢掉收尾引号），后面的键仍可见');
+  // 摘要 8 行按显示后的文本行计：加到会超出的项只保留放得下的整行并在最后一行加省略号，其后键不再加入。
+  // 4 行项 + 4 行项正好占满 8 行，此时两项各自若超出 4 行已被单值限长截断；第三项连一行都放不下时跳过。
+  const eight = actionSummaryOf({ a: '1\n2\n3\n4', b: '5\n6\n7\n8', c: 'x' });
+  assert.equal(eight, 'a="1\n    2\n    3\n    4"\nb="5\n    6\n    7\n    8"', '两项各 4 行占满 8 行，第三项跳过');
+  const nine = actionSummaryOf({ a: '1\n2\n3\n4\n5', b: 'x' });
+  assert.equal(nine, 'a="1\n    2\n    3\n    4…\nb="x"', '单值被截到 4 行后预算未满，后面的键加入');
+  // 预算被前面的项占去一部分时的截断：放不下的这一项只保留放得下的整行，省略号加在最后一个保留行末尾
+  // （与字节截断同一个省略号，不单独占一行），丢掉收尾引号；其后的键都不再加入。数值项首行带 `key=`。
+  const midStop = actionSummaryOf({ a: '1\n2\n3\n4', b: 'x', c: 'y', d: 'z' });
+  assert.equal(midStop, 'a="1\n    2\n    3\n    4"\nb="x"\nc="y"\nd="z"', '8 行预算内的各项依次加入');
+  const oneLeft = actionSummaryOf({ a: '1\n2\n3\n4', b: 'x', c: 'y', d: 'z', e: 'w' });
+  assert.equal(oneLeft.split('\n').length, 8, '八行占满预算');
+  assert.equal(oneLeft, 'a="1\n    2\n    3\n    4"\nb="x"\nc="y"\nd="z"\ne="w"', '八行预算内依次加入至第八行');
+  assert.equal(oneLeft.endsWith('\n'), false, '没有只有省略号的行');
+  // 首行带 `1=` 前缀、单行的字符串项占满 8 行后再加一项：放不下就跳过且不带省略号行。
+  const full8 = actionSummaryOf({ a: '1', b: '2', c: '3', d: '4', e: '5', f: '6', g: '7', h: '8', i: '9' });
+  assert.equal(full8.split('\n').length, 8, '八项占满 8 行，第九项跳过');
+  assert.equal(full8.includes('i='), false, '第九项不再加入');
+  assert.equal(full8.endsWith('…'), false, '完整显示不追加省略号');
+  // 剩下的行放不下这一项：保留放得下的整行并按显示行截断。a 项 4 行 + b 项 4 行正好 8 行；
+  // 再加一项 c 时连第一行都放不下，直接跳过，不留只有省略号的行，其后的键不再加入。
+  const partialItem = actionSummaryOf({ a: '1\n2\n3\n4', b: '5\n6\n7\n8', c: '9', d: '10' });
+  assert.equal(partialItem.split('\n').length, 8, '两项 4 行正好 8 行');
+  assert.equal(partialItem.includes('c='), false, '放不下首行的项直接跳过');
+  // a 为 3 行、b 为 4 行（占 7 行）时 b 完整显示（4 行放得下），c 只剩 1 行放得下。
+  const one = actionSummaryOf({ a: '1\n2\n3', b: '4\n5\n6\n7', c: 'x' });
+  assert.equal(one, 'a="1\n    2\n    3"\nb="4\n    5\n    6\n    7"\nc="x"', '预算内的项完整加入');
+  // 前 6 行已满（6 个单行项）时，g 一项 2 行值正好占满第 7、8 行并完整显示收尾引号。
+  const clippedItem = actionSummaryOf({ a: '1', b: '2', c: '3', d: '4', e: '5', f: '6', g: 'x\ny', h: 'z' });
+  const clippedLines = clippedItem.split('\n');
+  assert.equal(clippedLines.length, 8, '摘要至多 8 个显示行');
+  assert.equal(clippedLines[6], 'g="x', '第 7 行是 g 的首行');
+  assert.equal(clippedLines[7], '    y"', '第 8 行是 g 的续行并补收尾引号（完整显示）');
+  assert.equal(clippedItem.includes('h="z"'), false, '其后键不再加入');
+  // 前 6 行已满时，g 一项 3 行值：第 7 行放得下首行、第 8 行放得下续行，第三行放不下 → 保留前两行的整行，
+  // 省略号加在第 8 行末尾，丢掉收尾引号；其后的键不再加入。
+  const cutItem = actionSummaryOf({ a: '1', b: '2', c: '3', d: '4', e: '5', f: 'z', g: 'x\ny\nw', h: 'z' });
+  const cutLines = cutItem.split('\n');
+  assert.equal(cutLines.length, 8, '摘要至多 8 个显示行');
+  assert.equal(cutLines[6], 'g="x', '第 7 行是 g 的首行');
+  assert.equal(cutLines[7], '    y…', '第 8 行是 g 的续行并加省略号，保留行带收尾引号则换掉');
+  assert.equal(cutLines[7].endsWith('"'), false, '截断落在值中间时丢掉收尾引号，不补造');
+  assert.equal(cutItem.includes('h="z"'), false, '其后键不再加入');
+  // 前 7 行已满时，新项连首行都放不下：直接跳过，不留只有省略号的行，其后键不再加入。
+  const noRoom = actionSummaryOf({ a: '1', b: '2', c: '3', d: '4', e: '5', f: '6', g: '7', h: '8', i: 'x\ny', j: 'z' });
+  assert.equal(noRoom.split('\n').length, 8, '摘要保持 8 行');
+  assert.equal(noRoom.includes('i='), false, '放不下首行的项不出现省略号行');
+  assert.equal(noRoom.includes('j='), false, '其后键不再加入');
+  // 单值已超过 4 行被截到 4 行（末尾省略号，丢掉收尾引号）；其后续行不再有。
+  const cut4 = actionSummaryOf({ g: 'x\ny\nz\nw\nv' });
+  assert.equal(cut4, 'g="x\n    y\n    z\n    w…', '单值截到 4 行并以省略号收尾，丢掉收尾引号');
+  // 未截断字符串项完整保留收尾引号；数字项不加引号。
+  assert.equal(actionSummaryOf({ a: 'x' }), 'a="x"');
+  assert.equal(actionSummaryOf({ a: 3 }), 'a=3');
+  // 单值刚好 4 行且没有超出：保留收尾引号。
+  const exactly = actionSummaryOf({ a: '1\n2\n3\n4' });
+  assert.equal(exactly, 'a="1\n    2\n    3\n    4"', '恰好 4 行时完整显示并补收尾引号');
+  // CRLF 算一行；CR 单独也算一行；续行缩进 4 个空格（显示行按 LF、CR 切分，CRLF 作为一次切分，
+  // 值里的换行分隔符按真实字符保留，不换成别的字符）。
+  assert.equal(actionSummaryOf({ note: 'a\r\nb' }), 'note="a\r\n    b"', 'CRLF 算一行并保留原分隔符（续行缩进 4 个空格）');
+  assert.equal(actionSummaryOf({ note: 'a\rb' }), 'note="a\r    b"', 'CR 算一行并保留，续行缩进');
+  assert.equal(actionSummaryOf({ note: 'a\r\nb\r\nc' }).split(/\r\n|\r|\n/u).length, 3, '两个 CRLF 值占 3 个显示行');
+  assert.equal(actionSummaryOf({ a: '1\r\n2\r\n3\r\n4', b: 'x' }), 'a="1\r\n    2\r\n    3\r\n    4"\nb="x"', 'CRLF 值按 4 个显示行完整显示，后续键仍加入');
+  // 512 字节按最终文本的 UTF-8 字节数：超出时退到完整 UTF-8 边界再加 “…”（省略号本身占 3 字节）。
+  const chinese = '中'.repeat(170); // 510 字节，在 200 码点以内
+  const clip = actionSummaryOf({ k: chinese });
+  assert.ok(Buffer.byteLength(clip, 'utf8') <= 512, '摘要总字节不超过 512');
+  assert.ok(clip.endsWith('…'), '超出字节预算时以省略号收尾');
+  assert.equal(Buffer.byteLength(clip, 'utf8'), 510, '截到完整字符边界：k=" + 166 个汉字 + …');
+  assert.equal(clip.split('\n')[0].length, 172, '不含收尾引号：k=" + 166 个汉字 + …');
+  // 对象与数组不进入摘要；展开后的全文里可见（actionTextOf 返回全文）。
+  const withObject = actionTextOf({ path: 'x', meta: { a: 1 }, list: [1, 2], flag: false, nothing: null, num: 12 }, 'read_file');
+  assert.equal(withObject.summary, 'path="x"\nflag=false\nnothing=null\nnum=12', '对象、数组不进入摘要；数字、布尔与 null 按原值写');
+  assert.equal(withObject.text.includes('meta'), true, '对象在展开后的全文里');
+  // 其他控制字符、DEL、0x80–0x9F 控制字符（含 U+0085）与 U+2028/U+2029 的字符串值不进入摘要。
+  for (const bad of ['a\u0001b', 'a\u0007b', 'a\u001bb', 'a\u007fb', 'a\u0085b', 'a\u2028b', 'a\u2029b']) {
+    assert.equal(actionSummaryOf({ a: bad, b: 'x' }), 'b="x"', `不可显示字符不进入摘要：${JSON.stringify(bad)}`);
+  }
+  assert.equal(actionSummaryOf({ 'k=v': 'x' }), 'k=v="x"', '键名原样');
+  // 让 8 行预算落在第二项的中间，且截断处是续行：首项 6 行，第二项多行 → 只保留第 7、8 行的整行，
+  // 省略号加在第 8 行末尾，收尾引号丢掉。
+  const sixThenMore = actionSummaryOf({ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 'x\ny\nz' });
+  const sixLines = sixThenMore.split('\n');
+  assert.equal(sixLines.length, 8, '摘要至多 8 个显示行');
+  assert.equal(sixLines[6], 'g="x', '第 7 行放 g 的首行');
+  assert.equal(sixLines[7], '    y…', '第 8 行是续行并加省略号，收尾引号丢掉');
+  assert.equal(sixThenMore.includes('g="x"'), false, '截断落在值中间时丢掉收尾引号，不补造');
+  // 显式 trailing 的多行：续行缩进对第二行起每一行都生效。
+  assert.equal(actionSummaryOf({ note: 'l1\nl2\nl3' }), 'note="l1\n    l2\n    l3"');
 });
 
 test('pendingCommand：结算后 30 秒宽限期内可取，之后 not-found 并回收保留项', () => {
