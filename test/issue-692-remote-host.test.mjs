@@ -173,11 +173,27 @@ test('ISS-692 ② 补充：缓存只有 parentHost 非本机（远程程序内�
   );
 });
 
-test('ISS-692 ② 补充：hasHostTarget 只把 ToolHostTarget 对象与非空字符串当作有目标', () => {
+test('ISS-692 ② 补充：hasHostTarget 只有 undefined/null 表示无目标，契约外取值按非本机交回', () => {
   assert.equal(hasHostTarget(HOST_TARGET), true, '对象');
   assert.equal(hasHostTarget('ssh-devbox'), true, '非空字符串');
-  for (const value of [undefined, null, false, '', '   ', 0, true, Number.NaN]) {
-    assert.equal(hasHostTarget(value), false, `无目标：${String(value)}`);
+  assert.equal(hasHostTarget(undefined), false, 'undefined 无目标');
+  assert.equal(hasHostTarget(null), false, 'null 无目标');
+  const contractOut = [false, true, 0, 1, Number.NaN, '', '   ', [], {}, { id: 123 }, { id: '' }];
+  for (const value of contractOut) {
+    assert.equal(hasHostTarget(value), true, `契约外取值按有目标：${JSON.stringify(value)}`);
+  }
+  const local = identifyEscalation({ reason: 'escalate sandbox to workspace-write: 写入构建产物' });
+  for (const value of contractOut) {
+    assert.deepEqual(
+      classifyHost({ cacheStatus: 'hit', record: { host: value, parentHost: undefined }, escalation: local }),
+      { local: false, verdict: HOST_VERDICTS.remoteHost },
+      `host 契约外取值交回：${JSON.stringify(value)}`,
+    );
+    assert.deepEqual(
+      classifyHost({ cacheStatus: 'hit', record: { host: undefined, parentHost: value }, escalation: local }),
+      { local: false, verdict: HOST_VERDICTS.remoteParentHost },
+      `parentHost 契约外取值交回：${JSON.stringify(value)}`,
+    );
   }
 });
 
