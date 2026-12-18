@@ -5,12 +5,13 @@
  * 解析规则（与需求 §6.4 第 434 行「表格的条件、键名和 Markdown 格式不显示」一致）：
  * - 标题编号决定小节（`### 6.4 …` 是 `6.4`，`#### 6.4.6 …` 是 `6.4.6`）。
  * - 三栏文案表表头形如 `| 条件列 | 中文 | English（或 English original） |`（中间栏以「中文」开头，第三栏以
- *   「English」开头），且下一行必须是分隔行（`| --- | --- | --- |`）。只有「小节内第一张表的第一个这样的
- *   表头行」才算表头：数据行即便三栏且含有「中文」「English」字样（如 §6.4.2 的「跟随 DSH／中文／英文」）也不会被吞掉。
- *   表格结束于空行、标题或非表格行。
+ *   「English」开头），且下一行必须是分隔行（`| --- | --- | --- |`）。候选表头只有紧跟分隔行才算表头：
+ *   数据行即便三栏且含有「中文」「English」字样（如 §6.4.2 的「跟随 DSH／中文／英文」）也不会被吞掉。
+ *   同一小节可以有多张表（如 §6.4 总表与恢复说明、§6.4.5 两张表），表之间由空行、标题或非表格行结束，
+ *   后续出现「候选表头＋分隔行」时另起一张表继续读。表格结束于空行、标题或非表格行。
  * - 单元格内的 `<br>` 是同一格的多句原文，拆成数组；`\|` 还原成 `|`。
  * - 表格结构被改坏时（找不到小节、找不到匹配的行、取不到指定的一句）抛出 `CopySourceError`，测试因此失败
- *   而不是静默跳过。小节里第一张表的表头不再匹配时该小节没有文案表，取行同样抛错。
+ *   而不是静默跳过。小节里没有「候选表头＋分隔行」时该小节没有文案表，取行同样抛错。
  * - 条件列列出的多项与中、英原句应对应（第 434 行：「以「／」分隔的是不同的按键、状态或短句」）：对短句行
  *   （条件列按「／」分词后多于一段，且中英原文都是短句）核对句数一致，不一致的行记入 `mismatches`；
  *   长句说明本身会带「／」符号，不当作结构差异。
@@ -100,15 +101,12 @@ export function parseRequirements(text = readFileSync(REQUIREMENTS_URL, 'utf8'))
     return tables.get(section);
   };
   let inTable = false;
-  /** 本节是否已经确认过第一张表的表头（之后出现的「中文｜English」数据行不再当表头）。 */
-  let headerSeen = false;
   /** 上一行是候选表头，等下一行确认是不是分隔行。 */
   let pendingHeader = false;
   for (const line of text.split(/\r?\n/u)) {
     const heading = /^(#{1,6})\s+(.*)$/u.exec(line);
     if (heading) {
       inTable = false;
-      headerSeen = false;
       pendingHeader = false;
       // 标题编号：`6.4 插件…`、`6.4.6 …`、`6.4.1 …`；标题末尾的标点不算编号的一部分。
       const number = /^(\d+(?:\.\d+)*)[\s.：:]?/u.exec(heading[2].trim())?.[1];
@@ -125,16 +123,15 @@ export function parseRequirements(text = readFileSync(REQUIREMENTS_URL, 'utf8'))
     if (pendingHeader) {
       pendingHeader = false;
       if (separatorRow(trimmed)) {
-        // 表头后紧跟分隔行：确认是本节第一张文案表，开始读数据行。
+        // 表头后紧跟分隔行：确认是文案表，开始读数据行。
         inTable = true;
-        headerSeen = true;
         continue;
       }
       // 没有分隔行：不算表头，按普通数据行处理。
     }
     if (!inTable) {
-      // 小节内第一张表只有在出现「候选表头 + 分隔行」时才开始；数据行中间的「中文｜English」字样不会被当表头。
-      if (!headerSeen && headerRowOf(trimmed)) {
+      // 只有出现「候选表头 + 分隔行」才开始一张表；数据行中间的「中文｜English」字样不会被当表头。
+      if (headerRowOf(trimmed)) {
         pendingHeader = true;
         continue;
       }

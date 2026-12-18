@@ -37,7 +37,7 @@ test('copy-source：表行或句子缺失、小节不存在时抛错（测试红
   assert.equal(parseRequirements('# 6.4 示例\n\n| 位置 | 中文 | English |\n').tables.get('6.4'), undefined);
 });
 
-test('copy-source：只把小节第一张表的表头当表头，数据行里的「中文／English」字样不吞行', () => {
+test('copy-source：只以候选表头紧跟分隔行判定表头，小节内可有多张表，数据行里的「中文／English」字样不吞行', () => {
   // 构造形似 §6.4.2 的数据行：条件列含「中文」「English」字样、中英句数相同的前一行数据带「／」。
   const sample = [
     '# 6.4 示例',
@@ -46,20 +46,32 @@ test('copy-source：只把小节第一张表的表头当表头，数据行里的
     '|---|---|---|',
     '| 模式选择 | 跟随 DSH<br>中文<br>英文 | Follow DSH<br>Chinese<br>English |',
     '| 第二行 | 甲 | A |',
+    '说明段落结束第一张表。',
+    '',
+    '| 位置及条件 | 中文 | English |',
+    '| --- | --- | --- |',
+    '| 第三行 | 乙 | B |',
     '',
   ].join('\n');
   const parsed = parseRequirements(sample);
-  assert.equal(parsed.tables.get('6.4')?.length, 2, '数据行既不是表头也不是分隔行');
-  assert.equal(parsed.counts['6.4'], 2);
+  assert.equal(parsed.tables.get('6.4')?.length, 3, '同一小节的两张表都读入，数据行既不是表头也不是分隔行');
+  assert.deepEqual(parsed.tables.get('6.4')?.map((row) => row.key), ['模式选择', '第二行', '第三行']);
+  assert.equal(parsed.counts['6.4'], 3);
   // 自备文本里第一行外观像表头但下一行不是分隔行：不算表头，不开始表。
   const noSep = parseRequirements('# 6.4 示例\n\n| 位置 | 中文 | English |\n| 行一 | 甲 | A |\n');
   assert.equal(noSep.tables.get('6.4'), undefined);
-  // 真实需求文档：§6.4.2 含「中文」「English」字样的数据行必须在表里。
+  // 真实需求文档：§6.4.2 含「中文」「English」字样的数据行必须在表里；§6.4 与 §6.4.5 各有两张表。
   const real = parseRequirements(readFileSync(REQUIREMENTS_URL, 'utf8'));
   const languageRow = real.tables.get('6.4.2')?.find((row) => row.key.includes('language.ui'));
   assert.ok(languageRow !== undefined, '§6.4.2 的 language.ui 行应被读出，不被当表头吞掉');
   assert.deepEqual(languageRow.zh, ['跟随 DSH', '中文', '英文']);
   assert.deepEqual(languageRow.en, ['Follow DSH', 'Chinese', 'English']);
+  const rows64 = real.tables.get('6.4') ?? [];
+  const rows645 = real.tables.get('6.4.5') ?? [];
+  assert.ok(rows64.some((row) => row.key === '默认模型设置'), '§6.4 总表的代表性行在');
+  assert.ok(rows64.some((row) => row.key.includes('确认缺少组件且有已验证补装入口')), '§6.4 恢复说明表的代表性行也在');
+  assert.ok(rows645.some((row) => row.key.includes('视图名')), '§6.4.5 第一张表的代表性行在');
+  assert.ok(rows645.some((row) => row.key.includes('记录读取失败')), '§6.4.5 已知原因表的代表性行也在');
 });
 
 test('copy-source：只报告中英句数不一致的短句行，不把长句说明误报为结构差异', () => {
