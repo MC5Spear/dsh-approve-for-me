@@ -7225,6 +7225,8 @@ window.__ModuleLoader__.load({
 			const [openGroups, setOpenGroups] = react.useState({ basic: true });
 			// 组详情开合（requirements §6.1、design §10.2）：右侧问号独立于组表单开合，不保存、不清草稿。
 			const [openGroupHelp, setOpenGroupHelp] = react.useState({});
+			// 字段详细说明开合（requirements §6.5、design §7.2.1）：每个字段标签旁的文字按钮，只改本地展示状态。
+			const [openFieldHelp, setOpenFieldHelp] = react.useState({});
 			const [catalog, setCatalog] = react.useState(null);
 			// 组外故障提示与多选控件共用目录：undefined 尚未读取，null 读取失败。
 			const [presetCatalogState, setPresetCatalogState] = react.useState(undefined);
@@ -8280,13 +8282,21 @@ window.__ModuleLoader__.load({
 		 * @returns {object} 元素。
 		 */
 		const fieldShell = (options) => {
-				const { label, path, hint, note, onReset, control, warn, after, labelExtra } = options;
+				const { label, path, hint, note, onReset, control, warn, after, labelExtra, helpText } = options;
 				const suffix = path.join("-");
 				const controlId = `${NS}-ctl-${suffix}`;
 				const hintId = `${NS}-hint-${suffix}`;
 				// hint 为 null（数字字段）时无外壳常驻短句段：describedby 不含 hintId，input 关联走官方原生通路。
-				// 详细说明统一放在本组右侧问号的详情区（requirements §6.1、§6.4），字段行不再各挂帮助按钮。
 				const describedby = hint === null ? "" : hintId;
+				// 字段详细说明（requirements §6.5、design §7.2.1）：标签旁常驻文字按钮，点开在本字段内展开；
+				// 按钮文字「说明／收起说明」，展开态只改本地状态，不动草稿与保存。
+				const helpRegionId = `${NS}-fhelp-${suffix}`;
+				const helpOpen = openFieldHelp[suffix] === true;
+				const helpName = (isOpen) => {
+					const word = t(isOpen ? "help.collapse" : "help.expand");
+					return /[\u3400-\u9fff]/u.test(word) ? `${label}\uFF1A${word}` : `${word} for ${label}`;
+				};
+				const toggleFieldHelp = () => setOpenFieldHelp((prev) => ({ ...prev, [suffix]: !(prev[suffix] === true) }));
 				return jsxRuntime.jsxs("div", {
 					// 稳定 key（React 协调按 key 对位）：.dsafm_form 的兄弟里组外提示（outsideNotices）随首组
 					// 开合增减，无 key 时其后的字段与分组整体按位置前移一位，React 复用 DOM 节点——展开首组后
@@ -8306,6 +8316,25 @@ window.__ModuleLoader__.load({
 									children: [
 										jsxRuntime.jsx("label", { className: "dsafm_f_label", htmlFor: controlId, children: label }),
 										labelExtra ?? null,
+										// 字段说明入口（requirements §6.4.2 名称表、§6.5）：常驻可见文字，不只是小图标。
+										helpText === undefined
+											? null
+											: jsxRuntime.jsxs("button", {
+												type: "button",
+												className: "dsafm_helpbtn dsafm_f_help",
+												"aria-label": helpName(helpOpen),
+												"aria-expanded": helpOpen,
+												"aria-controls": helpRegionId,
+												onClick: toggleFieldHelp,
+												onKeyDown: (event) => {
+													if (event.key !== "Enter" && event.key !== " ") return;
+													event.preventDefault();
+													toggleFieldHelp();
+												},
+												children: [
+													jsxRuntime.jsx("span", { className: "dsafm_helpbtn_text", children: t(helpOpen ? "help.collapse" : "help.expand") }),
+												],
+											}),
 									],
 								}),
 								// 只读字段（onReset null，design B L22-25）：保留覆盖标记展示，不渲染重置按钮——
@@ -8333,6 +8362,16 @@ window.__ModuleLoader__.load({
 							],
 						}),
 						control(controlId, describedby),
+						// 展开说明落在本字段内（requirements §6.5），收起时为空、不占位。
+						helpOpen && helpText !== undefined
+							? jsxRuntime.jsx("div", {
+								id: helpRegionId,
+								className: "dsafm_helpregion dsafm_f_helpregion",
+								role: "region",
+								"aria-label": helpName(true),
+								children: helpText,
+							})
+							: null,
 						hint === null ? null : jsxRuntime.jsx("p", { id: hintId, className: "dsafm_f_hint", children: hint }),
 						// 就地提示（design §10.2“盘符类型查询不可用的提示”）：紧随常驻说明，固定槽位。
 						note ?? null,

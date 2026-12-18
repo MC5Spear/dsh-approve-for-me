@@ -493,50 +493,42 @@ test('ISS-696 设置字段来源：用户覆盖、宿主配置、插件默认与
   assert.equal(sourceOfPath(undefined, 'reviewer.timeoutMs'), 'unknown');
 });
 
-test('ISS-696 配置层读取：找到本插件行原样返回，服务缺失／无本行／调用抛错都按读不到处理', () => {
-  const fiber = {};
-  const otherFiber = {};
+test('ISS-696 配置层读取：按加载器里的本行条目认配置层条目，服务缺失／无本行／调用抛错都按读不到处理', () => {
   const layers = { inherited: { reviewer: { maxTokens: 2 } }, override: { reviewer: { timeoutMs: 1 } } };
-  const editor = { configuration: () => [{ entry: { fiber: otherFiber }, inherited: {}, override: {} }, { entry: { fiber }, ...layers }] };
-  const ctx = { fiber, get: (name) => (name === 'configEditor' ? editor : undefined) };
-  assert.deepEqual(readConfigLayers(ctx), { ok: true, ...layers });
-  assert.deepEqual(readConfigLayers({ fiber }), { ok: false }, '服务缺失时读不到');
-  assert.deepEqual(readConfigLayers({ fiber, get: () => ({ configuration: () => [{ entry: { fiber: otherFiber }, inherited: {}, override: {} }] }) }), { ok: false }, '没有本插件行时读不到');
-  assert.deepEqual(readConfigLayers({ fiber, get: () => ({ configuration: () => { throw new Error('editor down'); } }) }), { ok: false }, '调用抛错时读不到');
-  assert.deepEqual(readConfigLayers({ fiber, get: () => ({}) }), { ok: false }, '没有 configuration 方法时读不到');
-  // 真实宿主的条目有 `entry.fiber`（cordis-plugin-loader 的 Entry.fiber）。条目 fiber 与 ctx.fiber 相等即本行。
-  const realRow = (rowFiber, value) => ({ entry: { options: { id: 'x' }, fiber: rowFiber }, ...value });
+  const sameIdParent = { tree: 'x' };
+  const ownEntry = { options: { id: 'approve-for-me', name: 'dsh-approve-for-me', config: { reviewer: { timeoutMs: 240 } } }, parent: sameIdParent };
+  const otherEntry = { options: { id: 'typert-gateway', name: 'typert-gateway' }, parent: {} };
+  const ctxOf = ({ entry, rows, loaderEntries }) => ({
+    fiber: { entry },
+    get: (serviceName) => {
+      if (serviceName === 'configEditor') return { configuration: () => rows ?? [] };
+      if (serviceName === 'loader') return loaderEntries === undefined ? undefined : { entries: () => loaderEntries };
+      return undefined;
+    },
+  });
+  // 1) 加载器条目与 configuration() 条目是同一对象：直接命中。
+  const ownRow = { entry: ownEntry, ...layers };
+  assert.deepEqual(readConfigLayers(ctxOf({ entry: ownEntry, rows: [ownRow], loaderEntries: [ownEntry] })), { ok: true, ...layers });
+  // 2) RPC 服务的 ctx 属于别的 fiber（真实宿主桥接 ctx 的 fiber.entry 是 typert-gateway）：按 loader 行名找回本行。
   assert.deepEqual(
-    readConfigLayers({ fiber, get: () => ({ configuration: () => [realRow(otherFiber, { inherited: {}, override: {} }), realRow(fiber, layers)] }) }),
+    readConfigLayers(ctxOf({ entry: otherEntry, rows: [{ entry: otherEntry, inherited: {}, override: {} }, ownRow], loaderEntries: [otherEntry, ownEntry] })),
     { ok: true, ...layers },
-    '真实宿主形态（entry.fiber）也能找到本行',
+    '桥接 ctx 的 fiber.entry 不是本行时按 loader 找本行',
   );
+  // 3) 宿主重新构造条目对象：同组同 id 也认。
   assert.deepEqual(
-    readConfigLayers({ fiber, get: () => ({ configuration: () => [realRow(otherFiber, { inherited: {}, override: {} })] }) }),
-    { ok: false },
-    '真实宿主形态里没有本行时读不到',
-  );
-  // ctx.fiber 缺失时不得把「两边都是 undefined」当匹配。
-  assert.deepEqual(
-    readConfigLayers({ get: () => ({ configuration: () => [{ entry: { options: { id: 'x' }, fiber: undefined }, inherited: {}, override: {} }] }) }),
-    { ok: false },
-    'ctx.fiber 与条目 fiber 都缺失时不误认',
-  );
-  // 配置层快照不含本行（宿主只列 include 下条目）时退回本行 Entry 的写入层；未覆盖字段按 unknown，不猜。
-  const entryFiber = { entry: { options: { config: { reviewer: { timeoutMs: 240 } } } } };
-  assert.deepEqual(
-    readConfigLayers({ fiber: entryFiber, get: () => ({ configuration: () => [realRow(otherFiber, { inherited: {}, override: {} })] }) }),
-    { ok: true, inherited: undefined, override: { reviewer: { timeoutMs: 240 } } },
-    '快照里没有本行时用本行 Entry 的写入层',
-  );
-  // 同 id 同父树但条目对象不同（宿主重新构造条目）也认。
-  const sameIdParent = {};
-  const ownEntry = { options: { id: 'approve-for-me', config: { mode: 'rules' } }, parent: sameIdParent };
-  assert.deepEqual(
-    readConfigLayers({ fiber: { entry: ownEntry }, get: () => ({ configuration: () => [{ entry: { options: { id: 'approve-for-me' }, parent: sameIdParent }, inherited: { a: 1 }, override: { b: 2 } }] }) }),
+    readConfigLayers(ctxOf({ entry: ownEntry, rows: [{ entry: { options: { id: 'approve-for-me' }, parent: sameIdParent }, inherited: { a: 1 }, override: { b: 2 } }], loaderEntries: [ownEntry] })),
     { ok: true, inherited: { a: 1 }, override: { b: 2 } },
     '同 id 同父树的条目按行 id 认',
   );
+  // 4) 读不到的四态。
+  assert.deepEqual(readConfigLayers({ fiber: { entry: ownEntry }, get: () => undefined }), { ok: false }, '服务缺失时读不到');
+  assert.deepEqual(readConfigLayers(ctxOf({ entry: ownEntry, rows: [{ entry: otherEntry, inherited: {}, override: {} }], loaderEntries: [ownEntry] })), { ok: false }, '没有本插件行时读不到');
+  assert.deepEqual(readConfigLayers({ fiber: { entry: ownEntry }, get: (serviceName) => (serviceName === 'configEditor' ? { configuration: () => { throw new Error('editor down'); } } : undefined) }), { ok: false }, '调用抛错时读不到');
+  assert.deepEqual(readConfigLayers({ fiber: { entry: ownEntry }, get: (serviceName) => (serviceName === 'configEditor' ? {} : undefined) }), { ok: false }, '没有 configuration 方法时读不到');
+  // 5) loader 不可用时退回 ctx 自己的 Entry；两侧都缺失时不得把 undefined 当匹配。
+  assert.deepEqual(readConfigLayers(ctxOf({ entry: ownEntry, rows: [ownRow] })), { ok: true, ...layers }, '没有 loader 服务时退回 ctx.fiber.entry');
+  assert.deepEqual(readConfigLayers({ get: () => ({ configuration: () => [{ entry: { options: { id: 'x' }, fiber: undefined }, inherited: {}, override: {} }] }) }), { ok: false }, '没有本行 Entry 时读不到');
 });
 
 test('ISS-696 配置来源登记对齐：设置页字段＋两张表、CONFIG_SOURCE_PATHS 与 Typert z.object 键一致', () => {
