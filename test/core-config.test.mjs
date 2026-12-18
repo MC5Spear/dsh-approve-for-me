@@ -504,6 +504,19 @@ test('ISS-696 配置层读取：找到本插件行原样返回，服务缺失／
   assert.deepEqual(readConfigLayers({ fiber, get: () => ({ configuration: () => [{ entry: { fiber: otherFiber }, inherited: {}, override: {} }] }) }), { ok: false }, '没有本插件行时读不到');
   assert.deepEqual(readConfigLayers({ fiber, get: () => ({ configuration: () => { throw new Error('editor down'); } }) }), { ok: false }, '调用抛错时读不到');
   assert.deepEqual(readConfigLayers({ fiber, get: () => ({}) }), { ok: false }, '没有 configuration 方法时读不到');
+  // 真实宿主的条目没有 `entry.fiber`：行 fiber 在 `entry.parent.tree.ctx.fiber`（dsh-config-editor 的
+  // `configuration()` 形状，见其 `entries()` 用 `entry.parent.tree.ctx.fiber.entry` 过滤）。两种形态都要能认出本行。
+  const realRow = (rowFiber, value) => ({ entry: { options: { id: 'x' }, parent: { tree: { ctx: { fiber: rowFiber } } } }, ...value });
+  assert.deepEqual(
+    readConfigLayers({ fiber, get: () => ({ configuration: () => [realRow(otherFiber, { inherited: {}, override: {} }), realRow(fiber, layers)] }) }),
+    { ok: true, ...layers },
+    '真实宿主形态（entry.parent.tree.ctx.fiber）也能找到本行',
+  );
+  assert.deepEqual(
+    readConfigLayers({ fiber, get: () => ({ configuration: () => [realRow(otherFiber, { inherited: {}, override: {} })] }) }),
+    { ok: false },
+    '真实宿主形态里没有本行时读不到',
+  );
 });
 
 test('ISS-696 配置来源登记对齐：设置页字段＋两张表、CONFIG_SOURCE_PATHS 与 Typert z.object 键一致', () => {
