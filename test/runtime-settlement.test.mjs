@@ -491,6 +491,29 @@ test('审查总时限到点：按 timeout/审查阶段结算，不产生允许�
   assert.equal(runtime.pendingState('s1').entries.length, 0, '到点后卡片不再可答');
 });
 
+test('上限来源端到端：job.cfgLayers 经 limitFactOf 进入记录与卡片，不靠生效快照另判用户层', async (t) => {
+  const clock = fakeClock();
+  const { runtime, request } = setup(t, {
+    clock,
+    config: { reviewer: { timeoutMs: 100 } },
+    readConfigLayers: () => ({ ok: true, inherited: {}, override: { reviewer: { timeoutMs: 100 } } }),
+    review: (binding, ctx) => {
+      ctx.onStage('reviewing');
+      return new Promise((resolve, reject) => {
+        ctx.signal.addEventListener('abort', () => reject(new Error('aborted by budget')), { once: true });
+      });
+    },
+  });
+  const outcomePromise = request('s1', 'c-layers');
+  await waitFor(() => runtime.pendingState('s1').entries.some((entry) => entry.stage === 'reviewing'), '审查开始');
+  clock.advance(100);
+  assert.equal(await outcomePromise, 'rejected');
+  await runtime.idle();
+  const row = (await runtime.traceRecords('s1')).records[0];
+  const detail = await runtime.traceRecord('s1', row.approvalId);
+  assert.equal(detail.record.limit?.source, 'user-setting', '记录上限来源取自 job.cfgLayers');
+});
+
 test('原始请求取消：唯一 cancelled，不附安全拒绝，不发额外通知', async (t) => {
   const controller = new AbortController();
   const blocked = blockingReview();

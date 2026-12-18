@@ -511,7 +511,6 @@ window.__ModuleLoader__.load({
 			"detail.actualModel": "实际调用的模型",
 			"detail.requestedModel": "请求的模型",
 			"detail.effort": "推理强度",
-			"detail.routeLayer": "模型选择来源",
 			"detail.modelSource": "模型选择来源",
 			"detail.fallbackReason": "回退原因",
 			"detail.fallbackRecovery": "恢复条件",
@@ -1403,7 +1402,6 @@ window.__ModuleLoader__.load({
 			"detail.actualModel": "Model actually used",
 			"detail.requestedModel": "Requested model",
 			"detail.effort": "Reasoning effort",
-			"detail.routeLayer": "Model choice source",
 			"detail.modelSource": "Model choice source",
 			"detail.fallbackReason": "Fallback reason",
 			"detail.fallbackRecovery": "Recovery condition",
@@ -6448,6 +6446,8 @@ window.__ModuleLoader__.load({
 						// 还有更早的内容未读：仅在确有可列出的未覆盖范围时显示；单序号答复未核实不算范围。
 						const hasUnscanned = mergedUnscanned.length > 0;
 						const anchorHasMore = anchor !== undefined && anchor.hasMore === true;
+						// anchorScanReused 的“沿用上次扫描”没有可说明的句子（design §15.1 (g)(4) 已登记）；
+						// 仍按“已确认覆盖”处理，不为它另造文案。
 						const coverageConfirmed = entries.some((entry) => entry.coverageComplete === true)
 							|| entries.some((entry) => entry.via !== "guard-scan" && entry.via !== "anchor-scan" && entry.via !== "extract-cache" && entry.anchorScanReused === true)
 							|| entries.some((entry) => entry.via === "anchor-scan" && (entry.error === undefined || entry.error === null || entry.error === ""));
@@ -6457,9 +6457,13 @@ window.__ModuleLoader__.load({
 							const rangeText = rangeTextOf(pair);
 							if (rangeText !== null) parts.push(fillLiteral(t("contextSource.unscanned"), "{range}", rangeText));
 						}
-						const failed = entries.some((entry) => (typeof entry.error === "string" && entry.error.length > 0) || (typeof entry.hostReason === "string" && entry.hostReason.length > 0));
+						const failedState = entries.some((entry) => entry.sourceReadState === "unreadable" || entry.sourceReadState === "partial");
+						const failed = failedState || entries.some((entry) => (typeof entry.error === "string" && entry.error.length > 0) || (typeof entry.hostReason === "string" && entry.hostReason.length > 0));
 						if (failed) {
-							const anyEvents = eventsCounted > 0;
+							// 服务端投影只保留 sourceReadState 与宿主原话，插件侧失败没有 hostReason；旧记录只有 error。
+							const unreadable = entries.some((entry) => entry.sourceReadState === "unreadable");
+							const partial = entries.some((entry) => entry.sourceReadState === "partial");
+							const anyEvents = partial || (!unreadable && eventsCounted > 0);
 							parts.push(t(anyEvents ? "degraded.transcript-truncated" : "degraded.transcript"));
 							for (const entry of entries) {
 								if (typeof entry.hostReason === "string" && entry.hostReason.length > 0) {
@@ -6665,7 +6669,8 @@ window.__ModuleLoader__.load({
 				metaOf("detail.authorization", sourceRow.authorization, (value) => withSourceOf(value, sourceRow.authorizationSource, levelTextOf("auth")));
 				// 「理由来源」说的是判断理由的出处（requirements §6.4.5），随下方的判断理由段显示（见 `rationaleSourceNote`）。
 				// 不写进这一行：规则核对拒绝时这一行有「规则原因」，其后跟一条「理由来源：模型提供」会被读成规则原因出自模型。
-				metaOf("detail.finishReason", detail?.finishReason, (value) => finishReasonTextOf(t, value));
+				// 流没有报告时也保留该行（design §10.5）：缺席、闭集外与旧值统一写「未记录停止原因」。
+				metaOf("detail.finishReason", finishReasonTextOf(t, sourceRow.finishReason), (value) => value);
 				metaOf("detail.usage", detail?.usage, usageTextOf);
 				metaOf("detail.estimatedInput", detail?.estimatedInput, jsonValueTextOf);
 				metaOf("detail.providerWaitMs", detail?.providerWaitMs, (value) => formatMillis(value, t));

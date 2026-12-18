@@ -3200,6 +3200,98 @@ test('W2 读取来源：只有直接包裹宿主调用的失败标 origin=host�
   abortedReader.release();
 });
 
+test('锚点扫描沿用缓存：窗口未读更早材料但已有锚点块时窗口条目标 anchorScanReused', async () => {
+  const events = [userMsg(0, 'delegation: you may clean the build directory')];
+  appendStream(events, 600, 1);
+  const host = streamHost(events);
+  const cache = createExtractCache();
+  const agent = { inbox: { nextTurn: [], nextStep: [] } };
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const first = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, cache, agent });
+  assert.ok(first.blocks.some((block) => block.obtainedBy === 'anchor-scan'), `首次已取得锚点扫描块：${JSON.stringify(first.materialStatus.sources)}`);
+  events.push(assistant(events.at(-1).seq + 1, 'new event after cached assembly'));
+  const second = await assembleContext({
+    binding: bindingOf('s1'),
+    cfg: {},
+    reader: createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController }),
+    cache,
+    agent,
+  });
+  const window = second.materialStatus.sources.find((source) => source.role === 'current' && source.via !== 'anchor-scan');
+  assert.equal(second.cacheAction, 'incremental', '有新事件时走增量装配');
+  assert.equal(window?.hasMore, true, '窗口仍有更早材料');
+  assert.equal(window?.anchorScanReused, true, '沿用缓存锚点扫描时窗口条目带标记');
+  assert.equal(second.materialStatus.sources.some((source) => source.via === 'anchor-scan'), false, '本次不重复扫描');
+});
+
+test('全覆盖扫描：permissionChanges 时按实际序号覆盖后写 coverageComplete 并产出 guard-scan 条目', async () => {
+  const events = [userMsg(0, 'delegation: keep changes small'), userMsg(1, 'narrowing: only the scratch folder')];
+  appendStream(events, 2, 2);
+  const host = streamHost(events);
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({
+    binding: bindingOf('s1', { arguments: { command: 'chmod 777 /etc/secret' } }),
+    cfg: {},
+    reader,
+  });
+  assert.ok(materials.permissionChanges, '权限变更触发全覆盖扫描');
+  const current = materials.materialStatus.sources.find((source) => source.role === 'current' && source.via !== 'guard-scan');
+  assert.equal(current?.coverageComplete, true, '同会话条目在全覆盖后标 coverageComplete');
+  const guard = materials.materialStatus.sources.find((source) => source.via === 'guard-scan');
+  assert.ok(guard, '全覆盖时产出 guard-scan 条目');
+  assert.deepEqual(guard.seqRange, [0, materials.cutSeq]);
+  assert.equal(guard.events, materials.cutSeq + 1);
+});
+
+test('guard-scan 缺段：读取失败时把缺段追加到同会话锚点/窗口条目的 unscanned', async () => {
+  const events = [userMsg(0, 'delegation: keep changes small')];
+  appendStream(events, 600, 1);
+  const host = fakeHost({ s1: { header: { id: 's1' }, events } }, { pageFails: true, observeFails: ['s1'] });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const scan = reader.scan;
+  const guardedReader = {
+    ...reader,
+    scan: async (id, request) => (request.guardOnly === true
+      ? { ok: false, error: Object.assign(new Error('host scan gap'), { origin: 'host' }), events: [], scanned: 0, pages: 0, complete: false, truncated: false }
+      : scan(id, request)),
+  };
+  const materials = await assembleContext({
+    binding: bindingOf('s1', { arguments: { command: 'chmod 777 /etc/secret' }, intake: { throughSeq: 1200 } }),
+    cfg: {},
+    reader: guardedReader,
+  });
+  const sources = materials.materialStatus.sources;
+  const gapEntry = sources.find((source) => Array.isArray(source.unscanned) && source.unscanned.some(([lo]) => lo === 0));
+  assert.ok(gapEntry, `缺段从最早未读序号起列入未查范围：${JSON.stringify(sources)}`);
+  assert.equal(sources.some((source) => source.via === 'guard-scan'), false, '缺段不产出 guard-scan 全覆盖条目');
+  assert.equal(materials.incomplete, true, '缺段同时标材料不完整');
+  assert.ok(materials.materialStatus.readFailures.some((failure) => failure.kind === 'guard-scan'), '缺段仍留在 readFailures');
+});
+
+test('祖先读取失败：宿主原话进入父/根来源的 hostReason', async () => {
+  const host = fakeHost(
+    {
+      current: { header: { id: 'current', parentSession: 'root', delegationDepth: 1, origin: 'subagent' }, events: [userMsg(0, 'task')] },
+      root: { header: { id: 'root' }, events: [userMsg(0, 'root task')] },
+    },
+    { pageFails: true, observeFails: ['root'] },
+  );
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({
+    binding: bindingOf('current', {
+      sessionInfo: { kind: 'subagent', parentSession: 'root', delegationDepth: 1 },
+      intake: { throughSeq: 0, ancestors: [{ sessionId: 'root', throughSeq: 0, depth: 1 }] },
+    }),
+    cfg: {},
+    reader,
+  });
+  const parentSource = materials.materialStatus.sources.find((source) => source.role === 'parent');
+  assert.equal(parentSource?.hostReason, 'session root unreadable', `祖先读取的宿主原话进入 hostReason：${JSON.stringify(materials.materialStatus.sources)}`);
+  assert.equal(typeof parentSource?.error, 'string');
+  assert.equal(parentSource?.via, 'observation', '观察失败降级路径仍把宿主原话留在来源条目');
+  reader.release();
+});
+
 test('读取范围：当前会话窗口失败写入 error，只有宿主原话进入 hostReason；记录投影丢 error 并标不可读/部分', async () => {
   const host = fakeHost(
     { current: { header: { id: 'current' }, events: [userMsg(0, 'TASK')] } },

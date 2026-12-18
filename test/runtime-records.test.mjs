@@ -2784,6 +2784,66 @@ test('§8.5 恢复：确认未追加的行在后续写入前按原序补写，�
   assert.equal((await reloaded.detail('s1', 'r1')).record.finalOutcome, 'allowed-once');
 });
 
+test('ISS-694 根文件写失败只改指针行状态：子行照常持久化，flush 后指针行未持久化但不串状态', async () => {
+  const base = memStoreFs();
+  const store = createTraceStore({ dir: 'mem-pointer-fail', fs: base });
+  await store.init();
+  base.setAppendErrorFor((path) => path === 'mem-pointer-fail/root.jsonl');
+  const child = entry({ sessionId: 'child', parentSessionId: 'root', rootSessionId: 'root', approvalId: 'ap', callId: 'cp' });
+  assert.equal(await store.record(child), true);
+  assert.equal(await store.record({ ...child, kind: 'settle', finalOutcome: 'allowed-once', decisionSource: 'model', endedAt: 2000 }), true);
+  await store.flush();
+  const childRow = (await store.list('child')).records[0];
+  assert.equal(childRow.finalOutcome, 'allowed-once');
+  assert.equal(childRow.unpersisted, false, '子文件写成功');
+  const pointer = (await store.list('root')).records.find((row) => row.approvalId === 'ap');
+  assert.ok(pointer, '指针行仍在内存窗口');
+  assert.equal(pointer.unpersisted, true, '只有指针行未持久化（writeError 只在内存行，不进入列表投影）');
+  assert.equal((await store.list('child')).records[0].unpersisted, false, '子行结果不被根写失败改写');
+});
+
+test('ISS-694 flush 二次等待：指针行在子行写完后才排队，flush 返回时已落根文件', async () => {
+  const base = memStoreFs();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let blocked = false;
+  const fs = {
+    ...base,
+    async appendFile(path, data) {
+      if (!blocked && path === 'mem-flush/child.jsonl') {
+        blocked = true;
+        await gate;
+      }
+      return base.appendFile(path, data);
+    },
+  };
+  const store = createTraceStore({ dir: 'mem-flush', fs });
+  await store.init();
+  const recording = store.record(entry({ sessionId: 'child', parentSessionId: 'root', rootSessionId: 'root', approvalId: 'af', callId: 'cf' }));
+  const flushing = store.flush();
+  await ticks(1);
+  release();
+  assert.equal(await recording, true);
+  await flushing;
+  const pointer = (await store.list('root')).records.find((row) => row.approvalId === 'af');
+  assert.ok(pointer, '指针行在 flush 返回后可见');
+  assert.equal(pointer.unpersisted, false, 'flush 第二次等待覆盖子行结算后才排队的指针写链');
+});
+
+test('ISS-694 窗口裁剪后指针行：根列表只留最新窗口，详情仍能从文件转到子会话', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir, maxRecords: 1 });
+  await store.init();
+  for (const [approvalId, callId] of [['ao1', 'co1'], ['ao2', 'co2']]) {
+    assert.equal(await store.record(entry({ sessionId: 'child', parentSessionId: 'root', rootSessionId: 'root', approvalId, callId })), true);
+  }
+  await store.flush();
+  const listed = await store.list('root');
+  assert.equal(listed.records.length, 1, '根列表遵守 maxRecords=1');
+  assert.equal(listed.records[0].approvalId, 'ao2', '保留窗口内最新指针');
+  assert.equal((await store.detail('root', 'ao1')).record.sessionId, 'child', '窗口外指针详情仍从根文件重放');
+});
+
 test('ISS-694 根会话指针行：保留来源与记录会话标识，详情转到子会话；旧行没有标识也照常读取', async (t) => {
   const dir = makeDir(t);
   const store = createTraceStore({ dir });
@@ -2791,6 +2851,8 @@ test('ISS-694 根会话指针行：保留来源与记录会话标识，详情转
   const child = entry({ sessionId: 'child', parentSessionId: 'root', rootSessionId: 'root', approvalId: 'ac', callId: 'cc' });
   assert.equal(await store.record(child), true);
   assert.equal(await store.record({ ...child, kind: 'settle', finalOutcome: 'allowed-once', decisionSource: 'model', endedAt: 2000 }), true);
+  // 同一 reviewId 的重复上报只计数，不再写子行或指针行。
+  assert.equal(await store.record(child), false, '同一 reviewId 二次 record 被去重');
   assert.equal(await store.record(entry({ sessionId: 'solo', approvalId: 'as', callId: 'cs' })), true);
   await store.flush();
 
@@ -2818,6 +2880,14 @@ test('ISS-694 根会话指针行：保留来源与记录会话标识，详情转
   assert.equal(solo.status, 'ok');
   assert.equal(solo.records[0].recordSessionId, null, '旧记录没有新标识仍照常显示');
   assert.equal((await store.detail('solo', 'as')).record.sessionId, 'solo');
+
+  // 新实例只从磁盘重放：根文件里的指针仍能把根列表与详情转到子会话。
+  const replay = createTraceStore({ dir });
+  await replay.init();
+  const replayedRoot = await replay.list('root');
+  const replayedPointer = replayedRoot.records.find((row) => row.approvalId === 'ac');
+  assert.equal(replayedPointer?.recordSessionId, 'child', '重启后从根文件重放指针行');
+  assert.equal((await replay.detail('root', 'ac')).record.sessionId, 'child', '重启后详情仍转到子会话');
 });
 
 test('ISS-699：专项规则命中的结算行带 ruleHit（H1 H2 H3 三类），模型拒绝与升权上限不写；落盘回读、详情 RPC 与脱敏稳定码一致', async (t) => {

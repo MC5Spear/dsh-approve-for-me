@@ -22,6 +22,9 @@ import {
   REVIEWER_TIMEOUT_DEFAULT_MS,
 } from '../lib/config.js';
 import { MS_MAX } from '../lib/core/constants.js';
+import { CONFIG_SOURCE_PATHS, readConfigLayers } from '../lib/index.js';
+import { configSourcesSchema } from '../typert.host.js';
+import { readFileSync } from 'node:fs';
 
 const VOLATILE_PATHS = [
   'mode', 'allowEscalationTo', 'unknownSubject', 'fallback',
@@ -488,4 +491,32 @@ test('ISS-696 设置字段来源：用户覆盖、宿主配置、插件默认与
   assert.equal(sourceOfPath(layers, 'concurrency.models[p/m]'), 'user-setting');
   assert.equal(sourceOfPath({ ok: false, reason: 'unreadable' }, 'reviewer.timeoutMs'), 'unknown');
   assert.equal(sourceOfPath(undefined, 'reviewer.timeoutMs'), 'unknown');
+});
+
+test('ISS-696 配置层读取：找到本插件行原样返回，服务缺失／无本行／调用抛错都按读不到处理', () => {
+  const fiber = {};
+  const otherFiber = {};
+  const layers = { inherited: { reviewer: { maxTokens: 2 } }, override: { reviewer: { timeoutMs: 1 } } };
+  const editor = { configuration: () => [{ entry: { fiber: otherFiber }, inherited: {}, override: {} }, { entry: { fiber }, ...layers }] };
+  const ctx = { fiber, get: (name) => (name === 'configEditor' ? editor : undefined) };
+  assert.deepEqual(readConfigLayers(ctx), { ok: true, ...layers });
+  assert.deepEqual(readConfigLayers({ fiber }), { ok: false }, '服务缺失时读不到');
+  assert.deepEqual(readConfigLayers({ fiber, get: () => ({ configuration: () => [{ entry: { fiber: otherFiber }, inherited: {}, override: {} }] }) }), { ok: false }, '没有本插件行时读不到');
+  assert.deepEqual(readConfigLayers({ fiber, get: () => ({ configuration: () => { throw new Error('editor down'); } }) }), { ok: false }, '调用抛错时读不到');
+  assert.deepEqual(readConfigLayers({ fiber, get: () => ({}) }), { ok: false }, '没有 configuration 方法时读不到');
+});
+
+test('ISS-696 配置来源登记对齐：设置页字段＋两张表、CONFIG_SOURCE_PATHS 与 Typert z.object 键一致', () => {
+  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
+  const start = source.indexOf('const FIELDS = [');
+  const end = source.indexOf('];', start);
+  assert.ok(start >= 0 && end > start, 'client.js 应有设置页字段清单');
+  const fields = [...source.slice(start, end).matchAll(/path: \[([^\]]*)\]/gu)]
+    .map((match) => match[1].split(',').map((part) => part.trim().replace(/^"|"$/gu, '')).join('.'));
+  const settings = [...fields, 'trigger.presets', 'reviewer.model', 'reviewer.parentModelRules', 'concurrency.models'].sort();
+  const declared = [...CONFIG_SOURCE_PATHS, 'concurrency.models', 'reviewer.parentModelRules'].sort();
+  assert.deepEqual(declared, settings, '字段清单与 CONFIG_SOURCE_PATHS 对齐，漏登记或名字不一致即失败');
+  const objectSchema = configSourcesSchema._def?.innerType ?? configSourcesSchema;
+  const shape = objectSchema.shape ?? objectSchema._def.shape;
+  assert.deepEqual(Object.keys(shape).sort(), declared, 'Typert configSources z.object 键与登记表一致');
 });

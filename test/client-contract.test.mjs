@@ -243,7 +243,6 @@ test('客户端确实消费新字段（契约测试不是只查缺席）', () =>
     'record.unpersisted',
     'record.legacy',
     'detail.rationale',
-    'detail.routeLayer',
     'detail.investigation',
     'detail.usage',
     'detail.finishReason',

@@ -6876,6 +6876,13 @@ test('ISS-606 接管卡故障定位事实：插件字段按 copy-card 渲染本�
   assert.ok(rendered.text.includes('本次限制：concurrency.queueTimeoutMs（zai/glm-5.3）'), 'fieldRow 随字段括注');
 });
 
+test('卡片辅助名称使用完整 callId：长调用标识不截断，不做省略号', async () => {
+  const longCallId = `call_${'0123456789abcdef'.repeat(12)}`;
+  const { env } = mountLimitDock({ entries: [dockEntry({ callId: longCallId, toolName: 'pwsh' })] });
+  const rendered = await renderDockDict(env, 's1');
+  assert.ok(rendered.text.includes(`pwsh · ${longCallId}：等待审批`), 'aria 卡名含完整工具名与 callId');
+});
+
 test('ISS-606 接管卡故障定位事实：上限／用量缺失按 missing 选句，不补 0、不猜', async () => {
   const limit = { category: 'queue-timeout', field: 'concurrency.queueTimeoutMs', adjustable: 'plugin', value: null, unit: 'ms', source: 'unknown', usage: null, usageUnit: 'ms', missing: ['limit', 'usage'] };
   const { env } = mountLimitDock({ entries: [dockEntry({ cause: 'queue-timeout', reason: '', limit })] });
@@ -7098,8 +7105,11 @@ test('ISS-606 记录详情：已结束记录按当时 limit 事实显示字段�
   client.apply(env.ctx);
   const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
   const originalInject = view.options.inject;
+  const injected = originalInject();
+  assert.equal(typeof injected.openSettings, 'function', '真实 inject 暴露设置定位入口');
+  assert.equal(typeof injected.settingsWritable, 'function', '真实 inject 暴露设置可写判定');
   const dicts = env.dictionaries[0].dicts;
-  const props = { t: (key) => dicts.zh[key] ?? key, ...originalInject(), openSettings: (fieldId) => opened.push(fieldId) };
+  const props = { t: (key) => dicts.zh[key] ?? key, ...injected, openSettings: (fieldId) => opened.push(fieldId) };
   render(view.component, props);
   await tick();
   await tick();
@@ -8368,7 +8378,6 @@ const REVIEW_TEXT = {
   "detail.decisionSource": "决定方式",
   "detail.actualModel": "实际调用的模型",
   "detail.requestedModel": "请求的模型",
-  "detail.routeLayer": "模型选择来源",
   "detail.modelSource": "模型选择来源",
   "detail.sourceLine": "来源：{source}",
   "detail.detailsLine": "详情：{detail}",
@@ -10899,6 +10908,33 @@ test('历史读取范围（design §10.5）：同会话同角色合并成块，�
   assert.equal(text.includes('未查范围：'), true, '未查范围句独立一行');
 });
 
+test('读取范围失败（design §8.6/§10.5）：服务端投影后按 sourceReadState 显示块级失败句，插件侧失败不冒充宿主原因', async () => {
+  const pluginView = await mountReviewDetail({}, { record: traceDetail({
+    approvalId: 'apR',
+    callId: 'call_R',
+    contextSources: [{ sessionId: 's1', role: 'current', via: 'window', events: 0, error: 'plugin-window-no-progress', sourceReadState: 'unreadable' }],
+    capture: 'summary',
+  }) });
+  assert.ok(pluginView.detailText.includes('未能读取会话材料。'), '插件侧不可读显示失败句');
+  assert.equal(pluginView.detailText.includes('plugin-window-no-progress'), false, '插件内部失败文本不冒充宿主原因');
+
+  const oldView = await mountReviewDetail({}, { record: traceDetail({
+    approvalId: 'apR',
+    callId: 'call_R',
+    contextSources: [{ sessionId: 's1', role: 'current', via: 'window', events: 0, error: 'legacy plugin failure' }],
+    capture: 'summary',
+  }) });
+  assert.ok(oldView.detailText.includes('未能读取会话材料。'), '旧记录只有 error 也显示失败句');
+  assert.equal(oldView.detailText.includes('原因：legacy plugin failure'), false, '插件 failure 文本不作宿主原因展示');
+});
+
+test('停止原因缺席（design §10.5）：详情仍显示“未记录停止原因”，闭集外值与缺席同口径', async () => {
+  const absent = await mountReviewDetail({}, { record: traceDetail({ approvalId: 'apR', callId: 'call_R', finishReason: undefined, capture: 'summary' }) });
+  assert.ok(absent.detailText.includes('停止原因：未记录停止原因'), '缺席仍保留停止原因行');
+  const unknown = await mountReviewDetail({}, { record: traceDetail({ approvalId: 'apR', callId: 'call_R', finishReason: 'timeout', capture: 'summary' }) });
+  assert.ok(unknown.detailText.includes('停止原因：未记录停止原因'), '闭集外值不显示内部码');
+});
+
 /** ISS-562／streamExit 用例共用：按给定列表与详情应答挂审查视图，展开首行后返回列表与详情的 JSON 文本与树。 */
 async function mountReviewDetail(listValue, detailValue, { lang = 'zh', keepDetailApprovalId = false } = {}) {
   resetHooks();
@@ -12160,7 +12196,6 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
   assert.equal(zh['detail.decision'], '模型结论');
   assert.equal(zh['detail.effort'], '推理强度');
   assert.equal(zh['detail.decisionSource'], '决定方式');
-  assert.equal(zh['detail.routeLayer'], '模型选择来源');
   assert.equal(zh['detail.usage'], '实际用量');
   assert.ok(zh['view.retention'].length > 0, '保留范围文案应在场');
 
@@ -12262,7 +12297,6 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ["detail.decisionSource", "决定方式", "Decision made by"],
     ["detail.actualModel", "实际调用的模型", "Model actually used"],
     ["detail.requestedModel", "请求的模型", "Requested model"],
-    ["detail.routeLayer", "模型选择来源", "Model choice source"],
     ["detail.usage", "实际用量", "Reported usage"],
     ["detail.investigation", "调查摘要", "Investigation summary"],
     ["detail.finishReason", "停止原因", "Finish reason"],
@@ -15717,6 +15751,8 @@ test('requirements §6.4 定稿文案逐项落库（中英，动态占位符只�
   for (const [key, expectedZh, expectedEn] of rows) {
     assert.equal(zh[key], expectedZh, `zh ${key} 必须与 §6.4 逐字一致`);
     assert.equal(en[key], expectedEn, `en ${key} 必须与 §6.4 逐字一致`);
+    assert.deepEqual(placeholdersOf(zh[key]), placeholdersOf(expectedZh), `zh ${key} 占位符与 §6.4 原稿一致`);
+    assert.deepEqual(placeholdersOf(en[key]), placeholdersOf(expectedEn), `en ${key} 占位符与 §6.4 原稿一致`);
   }
   // 专项规则七种形态名称也是 §6.4.6 定稿：直接解析“H 形态”行，不在这里转抄。
   const formKeys = [
@@ -15757,7 +15793,7 @@ test('记录视图的链接标签来源：合并项中文取需求负责人的�
   assert.equal(en['invest.skip.symlinkFilesSkipped'], 'Linked files not followed', '旧记录文件分类英文：设计建议句，待定稿');
 });
 
-test('requirements §6.4.2–§6.4.5 英文键逐字核对（复核 36 键＋同法补漏 6 键）', () => {
+test('requirements §6.4.2–§6.4.5 英文键逐字核对（复核清单 36 键＋同法补漏 6 键）', () => {
   // 中文侧已逐字落库，这里只锁英文原文。占位符按代码现有实参名保留（{v}／{n}），
   // 不把客户端实参改成需求表里的 {value}／{count}。
   resetHooks();
@@ -15799,7 +15835,6 @@ test('requirements §6.4.2–§6.4.5 英文键逐字核对（复核 36 键＋同
     ['detail.decisionSource', 'Decision made by'],
     ['detail.preset', 'Permission preset'],
     ['detail.rationaleSource', 'Rationale source'],
-    ['detail.routeLayer', 'Model choice source'],
     ['detail.finishReason', 'Finish reason'],
     ['detail.degraded', 'Missing information or errors'],
     ['detail.writeError', 'Write error'],
@@ -15818,8 +15853,8 @@ test('requirements §6.4.2–§6.4.5 英文键逐字核对（复核 36 键＋同
     ['conclusion.source.parent', 'the parent session'],
     ['conclusion.source.root', 'the root session'],
   ];
-  // 37＝原复核 36 键＋记录视图采集档值 capture.off（与设置页选择器 option.ui.trace.capture.off 是两个键）。
-  assert.equal(listed.length, 37, '复核清单恰 37 键');
+  // 36 键含记录视图采集档值 capture.off（与设置页选择器 option.ui.trace.capture.off 是两个键）。
+  assert.equal(listed.length, 36, '复核清单恰 36 键');
   for (const [key, expected] of listed) {
     assert.equal(en[key], expected, `en.${key} 必须与 requirements §6.4.2–§6.4.5 英文原文逐字一致`);
   }
