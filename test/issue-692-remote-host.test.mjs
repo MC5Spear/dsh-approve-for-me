@@ -197,6 +197,29 @@ test('ISS-692 ② 补充：hasHostTarget 只有 undefined/null 表示无目标�
   }
 });
 
+// ── ② 补充：真实入口的 `remote-parent-host`（list_host 嵌套在远程程序内）──────
+
+test('ISS-692 ② 补充：list_host 嵌套在远程程序内（只有 parent.host）经审批入口按 remote-parent-host 原样交回', async () => {
+  // `list_host` 声明 host:'independent'（rc.1/rc.2 `dsh-tool-exec-host/src/list-host.ts:14`）；
+  // 远程程序内嵌套调用时 `pipeline.ts:284` 让本次 `exec.host` 为空，`ptc.ts:576–577` 把外层执行
+  // 主机写进 `parent.host`。这是 `remote-parent-host` 判定码在真实入口上的形态。
+  const h = gateHarness();
+  await preExecute(h.gate, session('s1'), 'c-list-host-parent', { name: 'list_host', arguments: {}, parent: { token: { id: 'outer-token' }, host: HOST_TARGET } });
+  const req = {
+    agent: { session: session('s1') },
+    toolName: 'list_host',
+    callId: 'c-list-host-parent',
+    reason: 'escalate sandbox to workspace-write: 列出 /home/dev/work',
+    signal: new AbortController().signal,
+  };
+  await assertHandedBack(h, req, 'remote-parent-host');
+  assertNoLocalLookup(h);
+  const cached = h.gate.cache.take('s1', 'c-list-host-parent', 'list_host');
+  assert.equal(cached.status, 'hit', '判定只读，缓存仍可读');
+  assert.equal(cached.record.host, undefined, '本次调用没有 host');
+  assert.equal(cached.record.parentHost, HOST_TARGET, '外层程序目标');
+});
+
 // ── ③ 缓存未命中，理由带 ` on <host> in <dir> ` 远程描述 ──────────────────
 
 test('ISS-692 ③：缓存未命中而 reason 带远程描述 → 按非本机交回宿主，解析出目标与理由但不访问本机对象', async () => {
@@ -204,7 +227,7 @@ test('ISS-692 ③：缓存未命中而 reason 带远程描述 → 按非本机�
   const remoteReason = 'escalate sandbox to workspace-write on devbox in /home/dev/work: 写入构建产物: 含冒号';
   const req = {
     agent: { session: session('s1') },
-    toolName: 'pwsh',
+    toolName: 'bash',
     callId: 'c-remote-reason',
     reason: remoteReason,
     signal: new AbortController().signal,
@@ -217,7 +240,7 @@ test('ISS-692 ③ 补充：远程描述主机或目录里带 `: ` 时缓存不�
   const h = gateHarness();
   const req = {
     agent: { session: session('s1') },
-    toolName: 'pwsh',
+    toolName: 'bash',
     callId: 'c-remote-colon',
     reason: 'escalate sandbox to workspace-write on dev:box in /home/dev/work: 写入构建产物',
     signal: new AbortController().signal,
@@ -230,7 +253,7 @@ test('ISS-692 ③ 补充：reason 缺失而展示句为远程句式时同样交�
   const h = gateHarness();
   const req = {
     agent: { session: session('s1') },
-    toolName: 'pwsh',
+    toolName: 'bash',
     callId: 'c-display-remote',
     displayReason: { en: 'Allow this operation on devbox in /home/dev/work with workspace-write permissions: build output' },
     signal: new AbortController().signal,
