@@ -1410,9 +1410,36 @@ test('裁剪按预算逐层保留决定、理由、等级、固定行与命令�
     assert.match(text, prohibited, `${language}/no-reason: 禁止范围句保留`);
     assert.ok(text.indexOf(missing) < text.search(prohibited), `${language}/no-reason: 缺理由句排在禁止句之前`);
   }
+  // 整行会吃满预算的窄带：不预留标记时四行在 462 字节正好用尽，读者看不到还有行被省略；现在必须留出标记。
+  const tightWhole = await send({
+    kind: 'model-deny', language: 'zh', binding: longBinding,
+    conclusion: { risk: 'critical', rationale: '删除了唯一的备份', policyLoaded: true },
+  }, 462);
+  const tightRows = tightWhole.split('\n');
+  assert.ok(Buffer.byteLength(tightWhole, 'utf8') <= 462);
+  assert.deepEqual(tightRows, [headOf('zh'), reasonOf('zh'), SAFETY_CONSTRAINT_EN, '…'],
+    '462：整行不再吃满预算，省略标记有位置');
+  // 内容预算恰好被理由、等级、拒绝句与英文原句用尽：标记由预留字节承担。
+  const exactWhole = await send({
+    kind: 'model-deny', language: 'zh', binding: longBinding,
+    conclusion: { risk: 'critical', rationale: '删除了唯一的备份', policyLoaded: true },
+  }, 466);
+  assert.ok(Buffer.byteLength(exactWhole, 'utf8') <= 466);
+  assert.deepEqual(exactWhole.split('\n'), [headOf('zh'), reasonOf('zh'), levelOf('zh'), SAFETY_CONSTRAINT_EN, '…'],
+    '466：整行恰好用尽内容预算，仍保留省略标记');
+  // 整行文本本身以「…」结尾：它不是一个省略信号；别的行被省略时仍须补标记。
+  const trailingEllipsis = await send({
+    kind: 'model-deny', language: 'zh', binding: longBinding,
+    conclusion: { risk: 'critical', rationale: '删除了唯一的备份…', policyLoaded: true },
+  }, 500);
+  const trailingRows = trailingEllipsis.split('\n');
+  const trailingReason = `${HEAD_ZH}审查模型的理由：删除了唯一的备份…`;
+  assert.ok(trailingRows.includes(trailingReason), '自然以「…」结尾的理由整行保留');
+  assert.deepEqual(trailingRows, [headOf('zh'), trailingReason, levelOf('zh'), SAFETY_CONSTRAINT_EN, '…'],
+    '自然以「…」结尾的整行被选中、另有行省略时仍补标记');
 });
 
-test('预算增加时保留的类别只增不减，理由与等级不被固定行挤掉', async () => {
+test('按 §4.3 次序，高优先级类别不因预算增加而消失', async () => {
   const longBinding = { toolName: 'pwsh', target: 'workspace-write', arguments: { command: `icacls D:\\Q\\proj /grant Users:R ${'x'.repeat(300)}` } };
   const send = async (language, max) => {
     const sent = [];
@@ -1439,9 +1466,12 @@ test('预算增加时保留的类别只增不减，理由与等级不被固定�
     };
   };
   const budgets = {
-    zh: [300, 380, 400, 500, 600, 700, 900, 1000, 1100, 1300],
+    zh: [300, 380, 400, 420, 460, 500, 600, 700, 900, 1000, 1100, 1300],
     en: [300, 380, 420, 480, 500, 660, 760, 1000],
   };
+  const order = ['enWhole', 'reason', 'risk', 'conditions', 'command'];
+  // 只检验选定档位之间：若某类别消失，必须同时有新出现、次序更高的类别来解释（例如理由出现可让等级让位）。
+  // 不保证任意字节边界所有类别都只增不减，也不代替逐行原文与固定行共享余量的断言。
   for (const language of ['zh', 'en']) {
     let previous;
     for (const budget of budgets[language]) {
@@ -1450,17 +1480,23 @@ test('预算增加时保留的类别只增不减，理由与等级不被固定�
       assert.ok(text.split(SAFETY_CONSTRAINT_EN).length - 1 <= 1, `${language}/${budget}: 英文原句最多一次`);
       const current = categoriesOf(text, language);
       if (previous !== undefined) {
-        for (const key of Object.keys(current)) {
-          assert.ok(current[key] >= previous[key], `${language}/${budget}: ${key} 不得因预算增加而消失`);
+        for (const key of order) {
+          if (!previous[key] || current[key]) continue;
+          const higherAppeared = order.slice(0, order.indexOf(key)).some((higher) => current[higher] && !previous[higher]);
+          assert.ok(higherAppeared, `${language}/${budget}: ${key} 消失时没有出现更高优先级类别`);
         }
       }
       previous = current;
     }
   }
-  // 420→500：等级在 420 已保留，500 增加理由而不是把等级挤掉；固定行此时仍整行让位。
+  // 420→460→500：460 增加更高优先级的理由，等级可以为理由让位；500 两者都在，固定行仍整行让位。
   const risk420 = await send('zh', 420);
+  const risk460 = await send('zh', 460);
   const risk500 = await send('zh', 500);
   assert.match(risk420, /风险等级：严重/u, '420：等级保留');
+  assert.match(risk460, /审查模型的理由：删除了唯一的备份/u, '460：更高优先级的理由出现');
+  assert.doesNotMatch(risk460, /风险等级：严重/u, '460：等级为更高优先级的理由让位');
+  assert.ok(risk460.endsWith('\n…'), '460：省略标记仍在');
   assert.match(risk500, /风险等级：严重/u, '500：等级不被后出现的理由或固定行挤掉');
   assert.match(risk500, /审查模型的理由：删除了唯一的备份/u, '500：理由保留');
   assert.doesNotMatch(risk420, /审查模型的理由：/u, '420：理由放不下时整行让位');
