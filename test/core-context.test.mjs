@@ -3164,3 +3164,70 @@ test('接件根关系：已核实根优先于旧祖先 header 指向的无关会
   assert.ok(materials.materialStatus.readFailures.some(failure => failure.sessionId === 'other' && failure.kind === 'root-conflict'));
   reader.release();
 });
+
+// ── 读取失败来源标记（design §10.5 读取范围） ──────────────────────────────
+
+test('W2 读取来源：只有直接包裹宿主调用的失败标 origin=host，插件自身 throw 与中止不带标记', async () => {
+  const hostReader = createSessionReader({
+    sessionQuery: { observeSession: async () => { throw new Error('host observe down'); } },
+    sessionController: { page: async () => { throw new Error('host page down'); } },
+  });
+  const observed = await hostReader.observe('s1');
+  assert.equal(observed.ok, false);
+  assert.equal(observed.error.origin, 'host', '直接宿主观察失败带来源标记');
+  const windowed = await hostReader.window('s1', { cutSeq: 3 });
+  assert.equal(windowed.ok, false);
+  assert.equal(windowed.error.origin, 'host', '分页与观察都失败时保留宿主标记');
+  hostReader.release();
+
+  const pluginReader = createSessionReader({
+    sessionController: { page: async () => ({ records: [], hasMore: true }) },
+  });
+  const pluginWindow = await pluginReader.window('s1', { cutSeq: 3 });
+  assert.equal(pluginWindow.ok, false);
+  assert.equal(pluginReader.failures.some((failure) => failure.error?.message === 'window-no-progress'), true);
+  assert.equal(pluginReader.failures.find((failure) => failure.error?.message === 'window-no-progress').error.origin, undefined, '插件判定的无进展不冒充宿主失败');
+  pluginReader.release();
+
+  const controller = new AbortController();
+  const abortedReader = createSessionReader({
+    sessionController: { page: async () => { controller.abort(); throw new Error('late host page error'); } },
+    signal: controller.signal,
+  });
+  const aborted = await abortedReader.window('s1', { cutSeq: 3 });
+  assert.equal(aborted.cancelled, true);
+  assert.equal(aborted.error.origin, undefined, '中止后宿主抛出的错误不带来源标记');
+  abortedReader.release();
+});
+
+test('读取范围：当前会话窗口失败写入 error，只有宿主原话进入 hostReason；记录投影丢 error 并标不可读/部分', async () => {
+  const host = fakeHost(
+    { current: { header: { id: 'current' }, events: [userMsg(0, 'TASK')] } },
+    { pageFails: true, observeFails: ['current'] },
+  );
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({
+    binding: bindingOf('current', { intake: { throughSeq: 4 } }),
+    cfg: {},
+    reader,
+  });
+  const source = materials.materialStatus.sources.find((entry) => entry.role === 'current');
+  assert.equal(source.error, 'session current unreadable');
+  assert.equal(source.hostReason, 'session current unreadable');
+  assert.equal(source.events, 0);
+  reader.release();
+
+  // 插件自身失败只有 error，没有 hostReason；记录投影据此标 unreadable，但客户端不显示宿主原话。
+  const pluginReader = createSessionReader({
+    sessionController: { page: async () => ({ records: [], hasMore: true }) },
+  });
+  const pluginMaterials = await assembleContext({
+    binding: bindingOf('current', { intake: { throughSeq: 4 } }),
+    cfg: {},
+    reader: pluginReader,
+  });
+  const pluginSource = pluginMaterials.materialStatus.sources.find((entry) => entry.role === 'current');
+  assert.equal(typeof pluginSource.error, 'string');
+  assert.equal(pluginSource.hostReason, undefined, '插件自身失败不写宿主原话');
+  pluginReader.release();
+});

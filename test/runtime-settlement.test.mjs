@@ -574,7 +574,7 @@ test('默认跳过按 sid+reason 聚合为一行，不因 auditEverySkip=false �
   assert.match(skips[0], /mode-off/u);
 });
 
-test('真实 reviewer 超时结论的 finishReason 进入 runtime 记录', async (t) => {
+test('真实 reviewer 的插件超时与取消不把 timeout/cancelled 写进 runtime 记录', async (t) => {
   const actual = createReviewer({
     llm: {},
     services: {},
@@ -587,25 +587,25 @@ test('真实 reviewer 超时结论的 finishReason 进入 runtime 记录', async
   };
   const timeoutVerdict = await actual.review({ approvalId: 'a-real', callId: 'c-real', sessionId: 's1', toolName: 'pwsh', startedAt: 0, cwdKnown: false }, { cfg, signal: new AbortController().signal });
   assert.equal(timeoutVerdict.kind, 'timeout');
-  assert.equal(timeoutVerdict.finishReason, 'timeout', '结论本身由真实 reviewer 产生');
+  assert.equal(timeoutVerdict.finishReason, undefined, '插件超时不冒充模型流停止原因');
   const { runtime, request } = setup(t, { review: async () => timeoutVerdict });
   assert.equal(await request('s1', 'c-joint-timeout'), 'rejected');
   await runtime.idle();
   const row = (await runtime.traceRecords('s1')).records[0];
   const detail = await runtime.traceRecord('s1', row.approvalId);
-  assert.equal(detail.record.finishReason, 'timeout', 'runtime→store 保留超时停止原因');
+  assert.equal(detail.record.finishReason, undefined, 'runtime→store 不保留插件超时作为停止原因');
 
   const controller = new AbortController();
   controller.abort();
   const cancelCfg = { ...cfg, reviewer: { ...cfg.reviewer, timeoutMs: 1000 } };
   const cancelVerdict = await actual.review({ approvalId: 'a-cancel', callId: 'c-cancel-real', sessionId: 's1', toolName: 'pwsh', startedAt: Date.now(), cwdKnown: false }, { cfg: cancelCfg, signal: controller.signal, deadlineAt: Date.now() + 10000 });
-  assert.equal(cancelVerdict.finishReason, 'cancelled');
+  assert.equal(cancelVerdict.finishReason, undefined, '插件取消不冒充模型流停止原因');
   const second = setup(t, { review: async () => cancelVerdict });
   assert.equal(await second.request('s1', 'c-joint-cancel'), 'rejected');
   await second.runtime.idle();
   const cancelRow = (await second.runtime.traceRecords('s1')).records[0];
   const cancelDetail = await second.runtime.traceRecord('s1', cancelRow.approvalId);
-  assert.equal(cancelDetail.record.finishReason, 'cancelled', 'runtime→store 保留取消停止原因');
+  assert.equal(cancelDetail.record.finishReason, undefined, 'runtime→store 不保留插件取消作为停止原因');
 });
 
 test('0 次调用的装配超时记录不把计划路由写成实际调用的模型', async (t) => {
@@ -806,6 +806,7 @@ test('W5 结论不带 stage：装配期间返回 failure/timeout 按时间线的
   assert.equal(timeoutRow.failureCategory, 'assemble-timeout', '未上报 reviewing 的端口超时按装配超时归类');
   const timeoutDetail = await timedOut.runtime.traceRecord('s1', timeoutRow.approvalId);
   assert.equal(timeoutDetail.record.failureStage, 'assembling');
+  assert.equal(timeoutDetail.record.finishReason, undefined, '端口自报的 timeout 不是模型流报告的停止原因，不写入记录');
   assert.equal(timedOut.sent.length, 1);
   // 需求 §6.4.6「状态」行：{stage} timed out. This request has ended.
   assert.match(timedOut.sent[0].text, /Preparing material timed out\. This request has ended\./u, '通知说超时发生在准备材料');

@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  CopySourceError, REQUIREMENTS_URL, copyLine, copyLines, copyMismatches, copyRowCounts, copyRowOf, linesOf, parseRequirements,
+  CopySourceError, REQUIREMENTS_URL, copyLine, copyLines, copyMismatches, copyRowCounts, copyRowOf, linesOf, parseRequirements, placeholdersOf,
 } from './copy-source.mjs';
 
 test('copy-source：按小节与行条件取到的引文逐字出现在需求原文里', () => {
@@ -79,4 +79,15 @@ test('copy-source：只以候选表头紧跟分隔行判定表头，小节内可
 test('copy-source：只报告中英句数不一致的短句行，不把长句说明误报为结构差异', () => {
   // 结构差异清单可检查（当前需求下应全部不是通知、设置与记录表的结构破损；这里只确认它不含 6.4.6）。
   assert.equal(copyMismatches.filter((key) => key.startsWith('6.4.6 ')).length, 0, `6.4.6 的短句行应对应一致：${copyMismatches.join('; ')}`);
+});
+
+test('copy-source：placeholdersOf 取原文里的 {name} 占位符集合，按名字去重', () => {
+  assert.deepEqual([...placeholdersOf('上限来源：{source}')], ['source']);
+  assert.deepEqual([...placeholdersOf('已用 {elapsed} 秒，剩余约 {remaining} 秒，总时限 {total} 秒。')], ['elapsed', 'remaining', 'total']);
+  assert.deepEqual([...placeholdersOf('{v}（{source}）')], ['v', 'source']);
+  assert.deepEqual([...placeholdersOf('没有占位符。')], []);
+  assert.deepEqual([...placeholdersOf(undefined)], []);
+  // 花括号里的普通数据（非名字）不算占位符；`$` 与引号按普通数据逐字保留，不影响占位符提取。
+  assert.deepEqual([...placeholdersOf('${x} 与 {1}')], ['x']);
+  assert.deepEqual([...placeholdersOf('“{reason}”')], ['reason']);
 });

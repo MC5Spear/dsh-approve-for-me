@@ -230,3 +230,16 @@ export const copyMismatches = Object.freeze([...source.mismatches]);
 
 /** 各表格行数（`"6.4.6"` → 行数），供测试核对总表与分表都读到了。 */
 export const copyRowCounts = Object.freeze({ ...source.counts });
+
+/**
+ * 取一段原文里的 `{name}` 占位符名字集合（design §13.2）：供断言字典键与原稿的占位符一致（中英分别核对）。
+ * 花括号本身按普通数据逐字填入，只认形如 `{name}` 的名字，不把正文里的 `$`、引号当成模板。
+ * @param {unknown} text
+ * @returns {Set<string>}
+ */
+export function placeholdersOf(text) {
+  const names = new Set();
+  if (typeof text !== 'string') return names;
+  for (const match of text.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/gu)) names.add(match[1]);
+  return names;
+}

@@ -16,6 +16,7 @@ import {
   parentModelRuleKey,
   retiredFieldsOf,
   splitModelRef,
+  sourceOfPath,
   validateConfigWrite,
   validateEffectiveConfig,
   REVIEWER_TIMEOUT_DEFAULT_MS,
@@ -472,4 +473,19 @@ test('无效配置不冒充默认：整份拒绝并保留上一份有效配置�
   const errors = validateEffectiveConfig(bad);
   assert.deepEqual(errors, ['concurrency.max 必须是非负整数']);
   assert.throws(() => normalizeConfig(bad), /concurrency\.max/u);
+});
+
+test('ISS-696 设置字段来源：用户覆盖、宿主配置、插件默认与读不到四态按同一路径判定', () => {
+  const layers = {
+    ok: true,
+    override: { reviewer: { timeoutMs: 1 }, concurrency: { models: [{ provider: 'p', model: 'm', max: 1 }] } },
+    inherited: { reviewer: { maxTokens: 2 }, human: { timeoutMs: 3 } },
+  };
+  assert.equal(sourceOfPath(layers, 'reviewer.timeoutMs'), 'user-setting');
+  assert.equal(sourceOfPath(layers, 'reviewer.maxTokens'), 'host-config');
+  assert.equal(sourceOfPath(layers, 'human.timeoutMs'), 'host-config');
+  assert.equal(sourceOfPath(layers, 'reviewer.temperature'), 'plugin-default');
+  assert.equal(sourceOfPath(layers, 'concurrency.models[p/m]'), 'user-setting');
+  assert.equal(sourceOfPath({ ok: false, reason: 'unreadable' }, 'reviewer.timeoutMs'), 'unknown');
+  assert.equal(sourceOfPath(undefined, 'reviewer.timeoutMs'), 'unknown');
 });

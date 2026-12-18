@@ -449,12 +449,14 @@ test('审查器：瞬断重试使用同一路由；认证失败与截断不重�
   const authFailure = await authReview.reviewer.review(binding(), { cfg: authReview.cfg, signal: new AbortController().signal });
   assert.equal(authFailure.kind, 'failure');
   assert.equal(authFailure.failureCode, 'login-missing');
+  assert.equal(authFailure.finishReason, 'error', '模型流报告 error 时记录该停止原因');
   assert.equal(auth.calls.length, 1, '认证失败不原样重送');
 
   const truncated = fakeLlm({ streams: [[{ type: 'finish', reason: { kind: 'max-tokens' } }]] });
   const truncReview = makeReviewer({ llm: truncated });
   const truncFailure = await truncReview.reviewer.review(binding(), { cfg: truncReview.cfg, signal: new AbortController().signal });
   assert.equal(truncFailure.failureCode, 'truncated');
+  assert.equal(truncFailure.finishReason, 'max-tokens', '模型流报告 max-tokens 时记录该停止原因');
   assert.equal(truncated.calls.length, 1);
 });
 
@@ -548,7 +550,7 @@ test('审查器：timeoutMs=0 立即超时且不发起模型尝试', async () =>
   const verdict = await reviewer.review(binding(), { cfg: config({ reviewer: { timeoutMs: 0 } }), signal: new AbortController().signal });
   assert.equal(verdict.kind, 'timeout');
   assert.equal(verdict.failureCode, 'timeout');
-  assert.equal(verdict.finishReason, 'timeout', '真实 reviewer 超时也带记录停止原因');
+  assert.equal(verdict.finishReason, undefined, '插件超时不是模型流报告的停止原因（design §10.5）');
   assert.equal(llm.calls.length, 0);
 });
 
@@ -561,7 +563,7 @@ test('审查器：外部取消不变成拒绝', async () => {
   assert.equal(verdict.kind, 'failure');
   assert.equal(verdict.cancelled, true);
   assert.equal(verdict.failureCode, 'cancelled');
-  assert.equal(verdict.finishReason, 'cancelled', '真实 reviewer 取消也带记录停止原因');
+  assert.equal(verdict.finishReason, undefined, '插件取消不是模型流报告的停止原因（design §10.5）');
 });
 
 test('审查器：超时中止在途流并返回 timeout', async () => {
@@ -579,7 +581,7 @@ test('审查器：超时中止在途流并返回 timeout', async () => {
   );
   assert.equal(verdict.kind, 'timeout');
   assert.equal(verdict.timedOut, true);
-  assert.equal(verdict.finishReason, 'timeout');
+  assert.equal(verdict.finishReason, undefined, '超时中止不写模型流停止原因');
   assert.equal(llm.calls.length, 1);
 });
 
@@ -1267,7 +1269,7 @@ test('ISS-599 审查器：中止后迟到的允许结论不采用、不再启动
     const doneAt = Date.now() - startedAt;
     assert.equal(verdict.kind, 'timeout', '迟到的允许结论不采用');
     assert.equal(verdict.timedOut, true);
-    assert.equal(verdict.finishReason, 'timeout');
+    assert.equal(verdict.finishReason, undefined, '超时中止不写模型流停止原因');
     assert.equal(verdict.streamExit, undefined, '窗口内退出不登记');
     assert.equal(state.closed, true, '迭代器确实退出');
     assert.equal(verdict.streamExitNote, undefined, '退出已确认就不添加残留说明');
@@ -1648,10 +1650,8 @@ test('ISS-600 审查器：宿主收到中止后以 finish=aborted 终止段优�
     assert.equal(verdict.kind, 'failure');
     assert.equal(verdict.cancelled, true, '外部中止标 cancelled，不落成 stream-failure/empty-response');
     assert.equal(verdict.failureCode, 'cancelled');
-    assert.equal(verdict.finishReason, 'cancelled');
+    assert.equal(verdict.finishReason, undefined, '插件取消不写模型流停止原因');
     assert.equal(verdict.attempts.length, 1, '一次尝试');
-    assert.equal(verdict.attempts[0].outcome, 'cancelled');
-    assert.equal(verdict.attempts[0].failureCode, 'cancelled');
     assert.equal(verdict.streamExit, undefined, '在途读取已结算且 return() 确认退出');
     assert.match(verdict.reason, /^自动审查已取消。/u);
     assert.equal(llm.calls.length, 1, '不再启动新的模型调用');

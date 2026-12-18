@@ -7,6 +7,7 @@ import { join } from 'node:path';
 // 文本由 lib/reviewer.js 的 DEFAULT_RATIONALE 固定，客户端只按原值识别，不复制其逻辑。
 const DEFAULT_RATIONALE = 'No rationale provided by the reviewer.';
 import { COPY_FACTS, FACT_KINDS, SUBCONDITION_IDS, NEGATIVE_RELATION_IDS, QUANTITY_IDS, PARTICIPANT_IDS, copyFactFailures, tokenRiskDisplayProtected } from './helpers/copy-facts.mjs';
+import { copyRowOf, linesOf, placeholdersOf, parseRequirements } from './helpers/copy-source.mjs';
 import { checkModeHelpFacts } from './helpers/mode-copy-facts.mjs';
 import { Config, normalizeConfig, validateEffectiveConfig } from '../lib/config.js';
 // 记录视图的端到端用例读取真实记录存储（只依赖 Node 文件系统，不接触宿主），核对磁盘上的记录显示成什么。
@@ -7071,7 +7072,7 @@ test('模型拒绝转人工卡片：按 missingScope／unverifiedFact／rational
   assert.ok(rendered.text.includes('授权没有覆盖：旧范围'), '旧 permission-target 待决原因仍按旧字段回读');
 });
 
-test('ISS-606 记录详情：已结束记录按当时 limit 事实显示字段／上限／用量／来源并给「查看设置」入口；失败代码按技术值显示', async () => {
+test('ISS-606 记录详情：已结束记录按当时 limit 事实显示字段／上限／用量／来源并给「查看设置」入口；失败码不显示', async () => {
   resetHooks();
   const client = loadClient();
   const limit = { category: 'review-timeout', field: 'reviewer.timeoutMs', adjustable: 'plugin', value: 60000, unit: 'ms', source: 'unknown', usage: 60000, usageUnit: 'ms', missing: [] };
@@ -7103,10 +7104,11 @@ test('ISS-606 记录详情：已结束记录按当时 limit 事实显示字段�
   hookIndex = 0;
   const tree = render(view.component, props);
   const text = JSON.stringify(tree);
-  for (const expected of ['本次限制：reviewer.timeoutMs', '当时生效的上限：60000 毫秒', '本次用量：60000 毫秒', '上限来源未知。', '失败代码：review-timeout']) {
+  for (const expected of ['本次限制：reviewer.timeoutMs', '当时生效的上限：60000 毫秒', '本次用量：60000 毫秒', '上限来源未知。']) {
     assert.ok(text.includes(expected), `详情应含：${expected}`);
   }
-  assert.ok(text.includes('审查超时（review-timeout）'), '失败类别照常按枚举成词');
+  assert.ok(!text.includes('失败代码'), '失败码不显示（design §10.5：没有它的标签）');
+  assert.ok(text.includes('未能完成的原因：模型审查超时'), '失败类别只用标签，不附内部代码');
   const locate = findByClass(tree, 'dsafm_limit_locate');
   assert.equal(locate.props.children, '查看「reviewer.timeoutMs」设置', '已结束记录同样能定位到设置字段');
   locate.props.onClick();
@@ -8343,6 +8345,13 @@ const REVIEW_TEXT = {
   "time.exec": "业务工具执行：{duration}",
   "time.human": "等待人工：{n}",
   "limit.unit.ms": "毫秒",
+  "limit.source": "上限来源：{source}",
+  "limit.source.plugin-default": "插件默认值",
+  "limit.source.host-config": "DSH 配置",
+  "limit.source.user-setting": "用户设置",
+  "limit.source.session-setting": "本会话设置",
+  "limit.source.unknown": "来源未知",
+  "limit.sourceUnknown": "上限来源未知。",
   "seconds.unit": "秒",
   "persisted.saved": "已保存",
   "persisted.unsaved": "未保存",
@@ -8354,6 +8363,14 @@ const REVIEW_TEXT = {
   "detail.requestedModel": "请求的模型",
   "detail.routeLayer": "模型选择来源",
   "detail.modelSource": "模型选择来源",
+  "detail.sourceLine": "来源：{source}",
+  "detail.detailsLine": "详情：{detail}",
+  "detail.contextSources": "已查范围",
+  "contextSource.events": "已取事件数：{events}",
+  "contextSource.seqRange": "本页事件序号范围：{seqRange}",
+  "contextSource.cutSeq": "本次可读取的最大事件序号：{cutSeq}",
+  "contextSource.unscanned": "未查范围：{range}",
+  "contextSource.reason": "原因：{reason}",
   "detail.fallbackReason": "回退原因",
   "detail.fallbackRecovery": "恢复条件",
   "detail.actualNone": "无",
@@ -8820,19 +8837,20 @@ const REVIEW_TEXT = {
   "stage.rechecking": "核对变化",
   "stage.waiting-human": "等待人工作答",
   "stage.error": "发生错误",
-  "failureCategory.queue-timeout": "排队超时（queue-timeout）",
-  "failureCategory.queue-full": "队列已满（queue-full）",
-  "failureCategory.review-budget": "审查预算耗尽（review-budget）",
-  "failureCategory.assemble-failed": "装配失败（assemble-failed）",
-  "failureCategory.assemble-timeout": "装配超时（assemble-timeout）",
-  "failureCategory.review-timeout": "审查超时（review-timeout）",
-  "failureCategory.review-failed": "审查失败（review-failed）",
-  "failureCategory.human-timeout": "人工等待超时（human-timeout）",
-  "failureCategory.human-unavailable": "人工通道不可用（human-unavailable）",
-  "failureCategory.plugin-stopped": "插件停止（plugin-stopped）",
-  "failureCategory.invalid-verdict": "无效判定（invalid-verdict）",
-  "failureCategory.internal-error": "内部错误（internal-error）",
-  "failureCategory.unknown": "未知（unknown）",
+  "failureCategory.queue-timeout": "排队超时",
+  "failureCategory.queue-full": "队列已满",
+  "failureCategory.review-budget": "总审查时限已到",
+  "failureCategory.assemble-failed": "材料准备失败",
+  "failureCategory.assemble-timeout": "材料准备超时",
+  "failureCategory.review-timeout": "模型审查超时",
+  "failureCategory.review-failed": "自动审查失败",
+  "failureCategory.human-timeout": "人工等待超时",
+  "failureCategory.human-unavailable": "人工审批不可用",
+  "failureCategory.plugin-stopped": "插件已停止",
+  "failureCategory.format-invalid": "模型回复不含有效的审批结论。",
+  "failureCategory.invalid-verdict": "结论无效",
+  "failureCategory.internal-error": "插件内部错误",
+  "failureCategory.unknown": "原因未知",
   "origin.main": "主会话",
   "origin.subagent": "委派子代理",
   "time.investigation": "调查工具：{duration}",
@@ -8896,7 +8914,7 @@ const CONTEXT_GAPS_A = {
 const TRACE_DETAILS = {
   apA: traceDetail({
     ...TRACE_ROWS[0], humanWaitMs: 400, prompt: 'PROMPT-A', output: 'OUTPUT-A', capture: 'full',
-    routeLayer: 'session', attempts: 1, usage: { inputTokens: 12, outputTokens: 20 }, investigation: INVESTIGATION_A, contextGaps: CONTEXT_GAPS_A,
+    routeLayer: 'session', modelSource: 'session', attempts: 1, usage: { inputTokens: 12, outputTokens: 20 }, investigation: INVESTIGATION_A, contextGaps: CONTEXT_GAPS_A,
     rationale: '命令安全', rationaleSource: 'model', preset: 'auto-approve', schemaVersion: 1, persisted: true,
     // toolMs 是审批内调查耗时（design §7.5），记录详情要显示成"调查工具"，不能写成业务工具执行。
     toolMs: 300,
@@ -9024,7 +9042,7 @@ test('审查视图：协议回落理由按界面语言改写，zh 详情无英�
   assert.ok(!text.includes(DEFAULT_RATIONALE), 'zh 记录详情不得出现英文回落行');
 });
 
-test('审查视图详情：停止原因按 finishReason 枚举成词，未知码保留原值并声明未知；truncated 标已截断', async () => {
+test('审查视图详情：停止原因按 finishReason 既有五种枚举成词，闭集外显示「未记录停止原因」；truncated 标已截断', async () => {
   resetHooks();
   const client = loadClient();
   const cases = [
@@ -9053,7 +9071,8 @@ test('审查视图详情：停止原因按 finishReason 枚举成词，未知码
         authorization: 'unknown', authorizationSource: 'not-provided',
       }),
       detail: { finishReason: 'future-stop-code' },
-      expected: /停止原因.*future-stop-code.*含义未知/u,
+      expected: /停止原因：未记录停止原因/u,
+      rejectedCode: 'future-stop-code',
     },
   ];
   const rows = cases.map((entry) => entry.row);
@@ -9089,6 +9108,10 @@ test('审查视图详情：停止原因按 finishReason 枚举成词，未知码
     hookIndex = 0;
     const text = JSON.stringify(render(view.component, props));
     assert.match(text, entry.expected, `${entry.row.approvalId} 的 finishReason 按类别成词`);
+    if (entry.rejectedCode !== undefined) {
+      assert.ok(!text.includes(entry.rejectedCode), '闭集外的停止原因不显示内部代码（design §10.5）');
+      assert.ok(!text.includes('含义未知'), '不再显示「（含义未知）」');
+    }
     if (entry.detail.truncated === true) {
       assert.ok(text.includes('模型达到生成上限，未能给出完整结论。'), 'truncated=true 说明生成截断');
     } else {
@@ -10015,6 +10038,7 @@ test('审查视图：最终审批进主位、模型结论方向相反才并列�
   assert.match(allowText, /模型结论：建议允许/);
   assert.match(allowText, /决定方式：人工作答/);
   assert.match(allowText, /模型选择来源：本会话选择/);
+  assert.equal((allowText.match(/模型选择来源：/g) ?? []).length, 1, '模型选择来源只按 modelSource 显示一次（design §10.5）');
   assert.match(allowText, /尝试次数：1/);
   // 调查摘要（design §8.6；ISS-549）：不再 JSON 倾倒——计数打头，逐工具给状态、错误码、截断、未查完、
   // 跳过类别计数与未查范围；段内分号、段间句号，标点随界面语言。
@@ -10066,7 +10090,8 @@ test('审查视图：最终审批进主位、模型结论方向相反才并列�
   const cText = JSON.stringify(render(view.component, props));
   assert.match(cText, /排队：— · 模型审查：— · 等待人工：—/, '缺失段显示 —，不按 0 计');
   assert.match(cText, /当前阶段：排队/);
-  assert.match(cText, /未能完成的原因：队列已满（queue-full）/);
+  assert.match(cText, /未能完成的原因：队列已满/);
+  assert.ok(!cText.includes('queue-full'), '失败类别不附内部代码（design §10.5）');
   assert.match(cText, /排队队列已满（queueMax=8），未进入审查/, '详情 rationale 显示');
   assert.ok(!cText.includes('工具总耗时'), '匹配不上时不得显示总时长');
   assert.match(cText, /审批耗时：10 毫秒 · 无法确认业务工具的执行时长。/, '匹配不上时必须标注，不猜 X，不显示总时长');
@@ -10250,19 +10275,19 @@ test('审查视图：自动审查未完成后转人工的记录分列两处原�
   });
   const zh = await mountReviewDetail({ records: [row] }, { record });
   assert.ok(zh.detailText.includes('决定方式：超时'), '最终决定方式仍是人工到点对应的超时');
-  assert.ok(zh.detailText.includes('未能完成的原因：人工等待超时（human-timeout）'), '最终结果的故障照常显示');
-  assert.ok(zh.detailText.includes('自动审查未能完成的原因：审查预算耗尽（review-budget）'), '转交前的自动阶段原因单列一行');
+  assert.ok(zh.detailText.includes('未能完成的原因：人工等待超时'), '最终结果的故障照常显示（只显示标签）');
+  assert.ok(zh.detailText.includes('自动审查未能完成的原因：总审查时限已到'), '转交前的自动阶段原因单列一行');
   assert.ok(zh.detailText.includes('自动审查发生问题的阶段：检查接管条件和规则'), '转交前的阶段单列一行');
   assert.ok(zh.detailText.includes('自动审查未能完成时的限制'), '转交前故障的定位事实另起一块');
   assert.ok(zh.detailText.includes('reviewer.timeoutMs') && zh.detailText.includes('human.timeoutMs'), '两处定位事实各自指向自己的字段');
   assert.ok(!zh.detailText.includes('理由来源：模型提供'), '没有模型理由时不写成模型提供');
   const en = await mountReviewDetail({ records: [row] }, { record }, { lang: 'en' });
-  assert.ok(en.detailText.includes('Reason automatic review did not finish: review budget exhausted (review-budget)'), '英文档同样分列');
+  assert.ok(en.detailText.includes('Reason automatic review did not finish: Total review time expired'), '英文档同样分列');
   assert.ok(en.detailText.includes('Affected stage of automatic review: Checking eligibility and rules'));
   assert.ok(en.detailText.includes('Limits in effect when automatic review did not finish'));
   // 旧记录没有 reviewFailure：不补造这一行或这一块；原「未能完成的原因」仍照常显示。
   const legacy = await mountReviewDetail({ records: [row] }, { record: traceDetail({ ...row, schemaVersion: 1, stage: 'waiting-human', failureStage: 'waiting-human', rationale: '人工等待未取得允许（…）', limit: null }) });
-  assert.ok(legacy.detailText.includes('未能完成的原因：人工等待超时（human-timeout）'));
+  assert.ok(legacy.detailText.includes('未能完成的原因：人工等待超时'), '旧记录同样只显示标签');
   assert.ok(!legacy.detailText.includes('自动审查未能完成的原因'), '旧记录不补造转交前原因');
   assert.ok(!legacy.detailText.includes('自动审查未能完成时的限制'), '旧记录不补造转交前定位事实');
 });
@@ -10593,7 +10618,7 @@ test('审查视图：装配环节超时结算行——环节与失败类别按�
   const text = JSON.stringify(render(view.component, props));
   assert.match(text, /当前阶段：准备材料/);
   assert.match(text, /发生问题的阶段：准备材料/);
-  assert.match(text, /未能完成的原因：装配超时（assemble-timeout）/);
+  assert.match(text, /未能完成的原因：材料准备超时/);
   assert.match(text, /装配超时/, '理由段携带服务端 rationale');
 });
 
@@ -10772,6 +10797,22 @@ test('审查视图：无 finalOutcome 时主位回退模型结论并附「未记
   const detailText = JSON.stringify(render(view.component, props));
   assert.match(detailText, /最终审批结果：本次未记录最终审批结果/, '详情同样说明结果缺失');
   assert.match(detailText, /模型结论：建议允许/);
+});
+
+test('历史读取范围（design §10.5）：同会话同角色合并成块，列事件数、分段序号、未查范围、更早未读与宿主原因', async () => {
+  const sources = [
+    { sessionId: 's1', role: 'current', via: 'window', events: 2, seqRange: [0, 2], cutSeq: 2, unscanned: [[1, 2]], hostReason: 'host read failed' },
+    { sessionId: 's1', role: 'current', via: 'anchor-scan', events: 3, seqRange: [3, 5], cutSeq: 5, anchorScanReused: true },
+  ];
+  const view = await mountReviewDetail({}, { record: traceDetail({ approvalId: 'apR', callId: 'call_R', contextSources: sources, capture: 'summary' }) });
+  const text = flatText(findByClass(view.detailTree, 'dsafm_review_detail'));
+  const occurrences = (text.match(/已查范围：/gu) ?? []).length;
+  assert.equal(occurrences, 1, '同会话同角色只显示一块');
+  for (const expected of ['已取事件数：5', '本页事件序号范围：0–2、3–5', '未查范围：', '还有更早的内容未读', '原因：host read failed']) {
+    assert.ok(text.includes(expected), `显示 ${expected}`);
+  }
+  assert.equal(text.includes('读取范围：'), false, '不使用未定稿标题');
+  assert.equal(text.includes('未查范围：'), true, '未查范围句独立一行');
 });
 
 /** ISS-562／streamExit 用例共用：按给定列表与详情应答挂审查视图，展开首行后返回列表与详情的 JSON 文本与树。 */
@@ -11018,7 +11059,7 @@ test('审查视图：未知枚举回落原值，顶层 degraded 多值逐码成�
   const row = traceRow({ ...TRACE_ROWS[0], approvalId: 'apX' });
   const detail = traceDetail({
     ...row, rationale: 'r', rationaleSource: 'model', capture: 'summary',
-    stage: 'made-up', routeLayer: 'made-up-layer', finishReason: 'future-stop',
+    stage: 'made-up', modelSource: 'made-up-layer', finishReason: 'future-stop',
   });
   const env = makeCtx({
     currentSession: 's1',
@@ -11046,8 +11087,9 @@ test('审查视图：未知枚举回落原值，顶层 degraded 多值逐码成�
   hookIndex = 0;
   const text = JSON.stringify(render(view.component, props));
   assert.match(text, /当前阶段：made-up（含义未知）/, '未知 stage 按原值（含义未知）展示');
-  assert.match(text, /模型选择来源：made-up-layer（含义未知）/, '未知 routeLayer 按原值（含义未知）展示');
-  assert.match(text, /停止原因：future-stop（含义未知）/, '未知 finishReason 按原值（含义未知）展示');
+  assert.match(text, /模型选择来源：made-up-layer（含义未知）/, '未知 modelSource 按原值（含义未知）展示');
+  assert.match(text, /停止原因：未记录停止原因/);
+  assert.ok(!text.includes('future-stop'), '闭集外停止原因不显示原码（design §10.5）');
   for (const code of codes) {
     const expected = REVIEW_TEXT[`degraded.${code}`].replace('{item}', REVIEW_TEXT['degraded.item.pendingEntries'] ?? '');
     assert.ok(text.includes(expected), `降级串面 ${code} 应渲染为含义词条`);
@@ -11613,7 +11655,6 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ["detail.failureStage", "发生问题的阶段", "Affected stage"],
     ["detail.reviewFailureCategory", "自动审查未能完成的原因", "Reason automatic review did not finish"],
     ["detail.reviewFailureStage", "自动审查发生问题的阶段", "Affected stage of automatic review"],
-    ["detail.reviewFailureCode", "自动审查失败代码", "Automatic review failure code"],
     ["detail.reviewFailureLimit", "自动审查未能完成时的限制", "Limits in effect when automatic review did not finish"],
     ["detail.capture", "记录内容", "Record contents"],
     ["detail.persisted", "是否已存盘", "Saved to disk"],
@@ -14778,6 +14819,52 @@ test('设置页摘要不把未知当默认：生效值缺失时显示无法确�
   assert.equal(summaryOf(tree, 'basic'), view.dicts['summary.takeover.unknown'], '旧服务端没有 takeover 时显示无法确认');
 });
 
+test('设置页来源行：逐字段取 getState.configSources，null 或缺键写「来源未知」', async () => {
+  const setup = async (configSources) => {
+    resetHooks();
+    const client = loadClient();
+    const env = makeCtx({
+      snapshot: { status: 'ready', value: { mode: 'rules' }, base: {}, user: {}, revision: 1, writable: true },
+      call: async (endpoint) => {
+        if (endpoint === 'approveForMe/getState') {
+          return { ok: true, value: { active: true, blockedBy: null, modelIssues: [], configSources } };
+        }
+        if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
+        return { ok: true, value: { state: 'unknown', terminal: true } };
+      },
+    });
+    client.apply(env.ctx);
+    const dicts = env.dictionaries[0].dicts.zh;
+    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const props = { t: (key) => dicts[key] ?? key, scope: env.scope, ...card.options.inject() };
+    const renderBasic = async () => {
+      let tree = await expandCard(card.component, props);
+      const head = findAllByClass(tree, 'dsafm_group')
+        .map((group) => findByClass(group, 'dsafm_group_head'))
+        .find((node) => node?.props?.['aria-controls'] === 'dsafm-group-scope');
+      assert.ok(head !== undefined, '接管范围组在场');
+      head.props.onClick();
+      hookIndex = 0;
+      tree = render(card.component, props);
+      return tree;
+    };
+    return { dicts, tree: await renderBasic(), card, props };
+  };
+  const sourceOfField = (root, fieldId) => {
+    const field = findAllByClass(root, 'dsafm_field').find((node) => node.props.id === `approve-for-me-field-${fieldId}`);
+    assert.ok(field !== undefined, `字段 ${fieldId} 在场`);
+    const line = findByClass(field, 'dsafm_f_source');
+    assert.ok(line !== undefined, `字段 ${fieldId} 有来源行`);
+    return flatText(line);
+  };
+  let view = await setup({ mode: 'user-setting' });
+  assert.equal(sourceOfField(view.tree, 'mode'), '来源：用户设置', '已知字段来源按 configSources 显示');
+  view = await setup(null);
+  assert.equal(sourceOfField(view.tree, 'mode'), '来源：来源未知', 'configSources 为 null 时写来源未知');
+  view = await setup({});
+  assert.equal(sourceOfField(view.tree, 'mode'), '来源：来源未知', '缺该字段键时写来源未知');
+});
+
 /** 安装说明用例共用：按给定的 `approveForMe/getState` 结果挂设置卡（安装状态只经 `getState.install` 下发）。 */
 function mountInstallCard(getStateValue = {}) {
   const client = loadClient();
@@ -15118,128 +15205,81 @@ test('requirements §6.4.2–§6.4.5 英文键逐字核对（复核 36 键＋同
   }
 });
 
-test('requirements §6.4.1 设置名称、常驻短句与展开说明逐字落库（中英，含行号）', () => {
-  // 来源 docs/requirements.md §6.4.1（第 432–467 行）：每行「名称<br>常驻短句<br>展开说明」
-  // 三个位置对应三个字典键；行号为 requirements.md 的 1-based 行号。字段标签沿用专用控件键
-  // （card.field.*／card.presets.label／card.map.col.effort／todo.temperature.*）。
+test('requirements §6.4.1 设置名称、常驻短句与展开说明逐字落库（中英；原稿行→字典键映射）', () => {
+  // 来源 docs/requirements.md §6.4.1（design §13.2）：需求原稿是唯一来源，映射只写「原稿条件列整列正则 →
+  // 字典键」，不转抄任何文案。每行「名称<br>常驻短句<br>展开说明」三个位置依次对应三个字典键；
+  // 同一名称另被控件键复用（如 card.field.defaultModel／card.map.col.effort／card.presets.label）。
+  // 映射从原稿每一行出发：找不到映射、映射匹配不到原稿行、或文案不一致时测试失败并指出小节与条件列。
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
   client.apply(env.ctx);
   const { zh, en } = env.dictionaries[0].dicts;
-  const rows = [
-    ['card.field.defaultModel', "默认审查模型", "Default review model", 432],
-    ['hint.reviewer.model', "没有适用的会话选择或匹配规则时使用。", "Used when neither a session choice nor a rule applies.", 432],
-    ['help.reviewer.model', "插件先看本会话的选择。委派子代理未单独选择时，再看根会话的选择。之后才查执行模型规则。选定的模型不可用时，直接尝试全局默认。", "The plugin checks this session first. For a delegated agent with no choice, it checks the root session next. It then checks the rules for the acting model. If the selected model is unavailable, it tries the global default directly.", 432],
-    ['card.map.col.effort', "推理强度", "Reasoning effort", 433],
-    ['hint.effort', "自动选择时优先使用低强度。", "Automatic selection prefers low effort.", 433],
-    ['help.effort', "模型不支持低强度时使用供应商默认值。插件只向模型发送它支持的强度。", "If the model does not support low effort, the provider's default applies. The plugin sends only an effort level the model supports.", 433],
-    ['field.mode', "自动审批模式", "Automatic approval mode", 434],
-    ['hint.mode', "选择插件是否处理新的升权申请。", "Choose whether the plugin handles new escalation requests.", 434],
-    ['help.mode', "关闭后由 DSH 处理新申请。更改模式不会撤回已作出的决定，也不会删除记录或会话的模型选择。", "When off, DSH handles new requests. Changing the mode does not revoke earlier decisions or delete records or session model choices.", 434],
-    ['card.presets.label', "启用自动审批的权限预设", "Permission presets for automatic approval", 435],
-    ['hint.trigger.presets', "只有使用所选预设的会话才交给插件审查。", "Only sessions using a selected preset are eligible for review.", 435],
-    ['help.trigger.presets', "官方自动审查（auto）不由本插件接管。空清单不匹配任何已知预设。读不到预设时，使用「无法识别权限预设时」的设置。", "The plugin never handles the official Auto preset (auto). An empty list matches no known preset. When a preset cannot be read, the “When the permission preset is unknown” setting applies.", 435],
-    ['field.trigger.unknown', "无法识别权限预设时", "When the permission preset is unknown", 436],
-    ['hint.trigger.unknown', "默认保留 DSH 的审批方式。", "By default, DSH handles the request.", 436],
-    ['help.trigger.unknown', "选择继续自动审查后，插件仍会检查工具范围和申请的权限。", "If you choose to continue automatic review, the plugin still checks the tool and the requested permission.", 436],
-    ['field.trigger.subagents', "委派子代理的审批", "Approval for delegated agents", 437],
-    ['hint.trigger.subagents', "插件按根会话的权限预设决定是否审查。", "The root session’s permission preset determines eligibility.", 437],
-    ['help.trigger.subagents', "插件不会扩大子代理的沙箱。插件接管的子代理不能转人工；不接管时由 DSH 处理。", "The plugin does not expand a delegated agent’s sandbox. Delegated requests handled by the plugin have no manual fallback; DSH handles requests outside that scope.", 437],
-    ['field.trigger.auditEverySkip', "逐条记录因预设不匹配而跳过的申请", "Log each request skipped because of its preset", 438],
-    ['hint.trigger.auditEverySkip', "默认合并同一会话里原因相同的跳过记录。", "By default, repeated skips for the same reason in one session are grouped.", 438],
-    ['help.trigger.auditEverySkip', "此项只改变审计记录的数量，不改变哪些请求需要审查。", "This changes the number of audit entries, not which requests are reviewed.", 438],
-    ['field.allowEscalationTo', "可批准的最高权限", "Highest permission that can be approved", 441],
-    ['hint.allowEscalationTo', "超过此权限的申请会被直接拒绝。", "Requests above this level are denied directly.", 441],
-    ['help.allowEscalationTo', "权限在上限以内时，插件仍会检查规则并审查本次操作。", "An action within this limit still has to pass the rules and review.", 441],
-    ['field.unknownSubject', "无法识别操作时", "When the action cannot be identified", 442],
-    ['hint.unknownSubject', "默认直接拒绝无法辨认的操作。", "By default, an unidentified action is denied directly.", 442],
-    ['help.unknownSubject', "也可以让模型根据已知参数继续判断。看不到的目标或参数会标为缺失。", "You can instead let the model review the known arguments. Missing targets or arguments are identified as such.", 442],
-    ['field.reviewer.interpreterHints', "提醒模型核对命令解释器", "Remind the model to check the command interpreter", 443],
-    ['hint.reviewer.interpreterHints', "默认提醒模型留意命令实际怎样执行。", "By default, the model gets a reminder about how the command will actually run.", 443],
-    ['help.reviewer.interpreterHints', "提醒涉及变量赋值、路径展开和出错后是否继续。关闭只移除额外提醒，不改变专项规则。", "The reminder covers assignments, path expansion, and what happens after an error. Turning it off does not change the special rules.", 443],
-    ['card.field.parentModelRules', "按执行助手的模型选择审查模型", "Select a reviewer by the assistant’s model", 444],
-    ['hint.reviewer.parentModelRules', "本会话和委派根会话都没选审查模型时，才按当前执行助手的模型匹配。", "Rules use the acting assistant’s model only if neither this session nor its delegation root has a review model choice.", 444],
-    ['help.reviewer.parentModelRules', "先匹配指定供应商和模型，再匹配任意供应商下的同名模型。每个条件只能有一条规则。", "The plugin first matches the exact provider and model, then the same model from any provider. Each condition can have only one rule.", 444],
-    ['field.ui.humanCardDuringReview', "审查期间显示人工审批卡片", "Show the approval card during review", 445],
-    ['hint.ui.humanCardDuringReview', "主会话和分叉会话可在自动审查结束前作答。", "Main and forked sessions can accept a manual answer before automatic review finishes.", 445],
-    ['help.ui.humanCardDuringReview', "关闭后，只有确实转交人工时才显示卡片。有效的人工答复先到，插件就采用该答复。", "When off, the card appears only on a manual handoff. A valid manual answer that arrives first determines the outcome.", 445],
-    ['field.human.timeoutMs', "人工等待时限", "Manual approval time limit", 446],
-    ['hint.human.timeoutMs', "单位为毫秒。0 表示不等待人工答复。", "In milliseconds. Zero means no time to answer manually.", 446],
-    ['help.human.timeoutMs', "人工时限为 0 时不显示可抢答的卡片；如果申请转交人工，就立即拒绝。自动审查仍使用自己的时限。", "At zero, the card is not available for an early manual answer. A manual handoff is denied immediately. Automatic review keeps its own time limit.", 446],
-    ['field.human.timeoutFrom', "人工等待从何时起算", "Start the manual time limit from", 447],
-    ['hint.human.timeoutFrom', "选择从收到申请或转交人工时开始计时。", "Start the clock when the request arrives or when it is handed to a person.", 447],
-    ['help.human.timeoutFrom', "从申请起算时，转交人工只用剩下的时间；从转交时起算则使用完整的人工时限。", "Starting at the request leaves only the remaining time at handoff. Starting at handoff gives the full manual time limit.", 447],
-    ['field.concurrency.max', "同时审查的申请总数", "Concurrent reviews across all sessions", 448],
-    ['hint.concurrency.max', "0 表示不启动新的审查。", "Zero prevents new reviews from starting.", 448],
-    ['help.concurrency.max', "提高上限后，插件会检查等待中的申请；降低上限不会中断正在进行的审查。", "Raising the limit lets the plugin reconsider queued requests. Lowering it does not interrupt active reviews.", 448],
-    ['field.concurrency.perSession', "每个会话的并发上限", "Concurrent reviews per session", 449],
-    ['hint.concurrency.perSession', "默认一次审查一个申请。0 表示不启动该会话的新审查。", "The default is one at a time. Zero prevents new reviews in that session.", 449],
-    ['help.concurrency.perSession', "全局、会话和模型都有空位时，申请才开始审查。", "A review starts only when the global, session, and model limits all allow it.", 449],
-    ['card.field.concurrencyModels', "模型并发上限", "Concurrency limits by model", 450],
-    ['hint.concurrency.models', "每行设置一个审查模型。未列出的模型不受额外限制。", "Set one review model per row. Unlisted models have no extra limit.", 450],
-    ['help.concurrency.models', "0 表示不启动该模型的新审查。其他模型在自己的限制内可以继续。", "Zero prevents new reviews using that model. Other models can continue within their own limits.", 450],
-    ['field.concurrency.queueMax', "最多排队的申请数", "Maximum queued requests", 451],
-    ['hint.concurrency.queueMax', "所有会话共用这个数量。0 表示不排队。", "All sessions share this limit. Zero disables queueing.", 451],
-    ['help.concurrency.queueMax', "有空位的申请仍可直接开始。不能立即开始而又不能排队时，按「自动审查未允许时」处理。", "A request can still start immediately if there is capacity. If it cannot start or queue, the automatic review fallback applies.", 451],
-    ['field.concurrency.queueTimeoutMs', "最长排队时间", "Maximum queue wait", 452],
-    ['hint.concurrency.queueTimeoutMs', "单位为毫秒。0 表示需要排队时立即超时。", "In milliseconds. At zero, a request that needs to queue times out immediately.", 452],
-    ['help.concurrency.queueTimeoutMs', "排队时限绑定在本次申请上。更改设置不会重新计时。", "The queue time limit belongs to this request. Changing the setting does not restart its clock.", 452],
-    ['field.concurrency.queueCountsTowardReview', "排队计入审查时限", "Count queue time toward review", 453],
-    ['hint.concurrency.queueCountsTowardReview', "默认单独计算排队时间。", "Queue time is counted separately by default.", 453],
-    ['help.concurrency.queueCountsTowardReview', "开启后，从收到申请起计算审查总时限；排队等待上限仍然有效，以先到者为准。", "When on, the total review clock starts when the request arrives. The queue limit also applies; the earlier deadline wins.", 453],
-    ['field.reviewer.maxTokens', "模型回复上限（token）", "Model output limit (tokens)", 454],
-    ['hint.reviewer.maxTokens', "0 表示沿用模型服务的输出设置。", "Zero uses the model service’s output setting.", 454],
-    ['help.reviewer.maxTokens', "token 是模型计量文本的单位。推理也可能占用回复额度；上限太小时，模型可能来不及给出结论。", "A token is a unit used to measure model text. Reasoning can use the output allowance and leave too little room for a decision.", 454],
-    ['todo.temperature.label', "模型温度", "Model temperature", 455],
-    ['todo.temperature.hint', "不指定时，插件沿用模型服务的温度设置。", "Leave this unset to use the model service’s temperature setting.", 455],
-    ['todo.temperature.help', "也可以指定 0 至 2 的数值；0 是一个有效值。供应商不接受所填的值时，插件会报告错误，不另换数值。", "Alternatively, enter a number from 0 to 2, including 0. If the provider rejects it, the plugin reports the error instead of substituting another value.", 455],
-    // 共享盘读取开关（§6.4 第 384 行）：需求原文只有名称与常驻说明两个位置。展开说明（design §10.2）
-    // 不在此表，原文见上方“共享盘读取开关的展开说明”用例。
-    ['field.reviewer.allowShareReads', "允许自动审批读取共享盘", "Allow automatic approval to read network shares", 384],
-    ['hint.reviewer.allowShareReads', "开启后，审查器可以按需读取 DSH 有权访问的共享盘资料，并把判断所需的内容发给所选审查模型。此设置不会给执行助手增加权限。", "When enabled, the reviewer can read relevant material from network shares that DSH can access and send what it needs for the decision to the selected review model. This setting does not grant the acting assistant additional permissions.", 384],
-    ['field.ui.trace.ownView', "显示审查记录", "Show review records", 456],
-    ['hint.ui.trace.ownView', "在会话中查看插件的审批结果。", "View the plugin’s approval outcomes in the session.", 456],
-    ['help.ui.trace.ownView', "关闭只隐藏记录页。已保存的记录不会因此删除。", "Turning this off hides the view. It does not delete saved records.", 456],
-    ['field.ui.trace.capture', "记录内容", "Record contents", 457],
-    ['hint.ui.trace.capture', "默认保存摘要。选择全文可能在本机保存私人资料。", "Summaries are saved by default. Full capture may store private information locally.", 457],
-    ['help.ui.trace.capture', "不采详情时仍保留基本结果；全文另保存实际取得的提示、输入和模型回复。减少采集不会删除旧记录。", "With details off, basic outcomes are still kept. Full capture adds the available prompt, input, and model reply. Reducing capture does not delete old records.", 457],
-    ['field.ui.trace.turnSummary', "每轮耗时对照", "Timing comparison by turn", 458],
-    ['hint.ui.trace.turnSummary', "分别查看审批和业务工具执行所用的时间。", "Compare time spent on approval and on the requested tool.", 458],
-    ['help.ui.trace.turnSummary', "两项能够关联时才作对照。不能确认执行时长时只显示已知时间。", "A comparison appears only when the two can be linked. If execution time is unknown, only known durations are shown.", 458],
-    ['field.ui.trace.legacyRow', "在轨迹中显示审批摘要", "Show an approval summary in the trajectory", 459],
-    ['hint.ui.trace.legacyRow', "默认关闭。开启会额外显示一行插件摘要。", "Off by default. Turn it on to add a plugin summary row.", 459],
-    ['help.ui.trace.legacyRow', "这是插件根据审批记录显示的摘要，可能与会话通知重复。", "The plugin derives this row from its records. It may repeat information in a session notification.", 459],
-    ['field.ui.trace.maxRecords', "每次显示的记录数", "Records shown at a time", 460],
-    ['hint.ui.trace.maxRecords', "0 表示不读取历史列表。", "Zero skips reading the history list.", 460],
-    ['help.ui.trace.maxRecords', "只影响此会话一次显示多少条记录，不会删除磁盘文件。", "This affects how many records appear for this session. It does not delete files.", 460],
-    ['field.ui.trace.maxBytes', "每个详情字段的显示上限（字节）", "Display limit per detail field (bytes)", 461],
-    ['hint.ui.trace.maxBytes', "0 表示不裁剪详情。", "Zero leaves the field untrimmed.", 461],
-    ['help.ui.trace.maxBytes', "上限只影响读取时显示的文字，不截短已保存的文件，也不限制送给审查模型的资料。", "This limit affects text shown on read. It does not shorten saved files or limit material sent for review.", 461],
-    ['field.ui.trace.diskKeepSessions', "最多保留多少个已结束会话的记录", "Finished sessions to keep", 462],
-    ['hint.ui.trace.diskKeepSessions', "超过上限会删除最久没有写入的已结束会话记录。0 关闭这项清理。", "Above the limit, the oldest inactive finished-session records are deleted. Zero disables this limit.", 462],
-    ['help.ui.trace.diskKeepSessions', "总占用上限仍单独生效。需要长期保留的记录请先备份。", "The total size limit still applies separately. Back up records you want to keep.", 462],
-    ['field.ui.trace.diskMaxBytes', "记录总占用上限（字节）", "Total record size limit (bytes)", 463],
-    ['hint.ui.trace.diskMaxBytes', "超过上限会清理已结束会话的记录。0 关闭这项清理。", "Above the limit, records of finished sessions are removed. Zero disables this limit.", 463],
-    ['help.ui.trace.diskMaxBytes', "插件优先清理最久没有写入的已结束会话。会话数上限仍单独生效。", "The plugin removes the oldest inactive finished-session records first. The session count limit still applies separately.", 463],
-    ['field.language.ui', "插件界面语言", "Plugin interface language", 464],
-    ['hint.language.ui', "选择插件设置、审批卡和记录使用的语言。", "Choose the language for settings, approval cards, and records.", 464],
-    ['help.language.ui', "选择跟随 DSH 时，插件随宿主界面切换。已有记录中的原始命令和模型回复保持原样。", "With “Follow DSH” selected, the plugin follows the host interface language. Original commands and model replies in existing records are unchanged.", 464],
-    ['field.language.agent', "审查和通知语言", "Review and notification language", 465],
-    ['hint.language.agent', "选择审查提示和发给执行助手的通知使用的语言。", "Choose the language for review prompts and notices sent to the assistant.", 465],
-    ['help.language.agent', "此项对后续请求生效，不改变插件界面的语言。", "This applies to later requests without changing the interface language.", 465],
-    ['field.ui.inject', "给执行助手的审批通知", "Approval notices for the assistant", 466],
-    ['hint.ui.inject', "选择哪些结果要通知发起操作的助手。", "Choose which outcomes to report to the assistant that requested the action.", 466],
-    ['help.ui.inject', "可以不通知允许结果，也可以关闭通知。审查记录另行设置。", "You can omit approvals or turn off notices entirely. Review records are configured separately.", 466],
-    ['field.ui.injectMaxBytes', "单条通知长度（字节）", "Maximum notice length (bytes)", 467],
-    ['hint.ui.injectMaxBytes', "0 表示不限制整条通知的长度。", "Zero removes the overall length limit.", 467],
-    ['help.ui.injectMaxBytes', "通知会标出省略的内容。命令等摘录仍可能缩短。此项不限制审批材料和审查记录。", "Notices indicate omissions. Excerpts such as commands may still be shortened. This setting does not limit review material or review records.", 467],
+  /** 位置 0＝名称，1＝常驻短句，2＝展开说明；每个位置可列多个共享原文的字典键。 */
+  const SETTINGS_ROWS = [
+    [/^`reviewer\.model`$/u, [['card.field.defaultModel'], ['hint.reviewer.model'], ['help.reviewer.model']]],
+    [/^推理强度（模型行与规则行）$/u, [['card.map.col.effort'], ['hint.effort'], ['help.effort']]],
+    [/^`mode`$/u, [['field.mode'], ['hint.mode'], ['help.mode']]],
+    [/^`trigger\.presets`$/u, [['card.presets.label'], ['hint.trigger.presets'], ['help.trigger.presets']]],
+    [/^`trigger\.unknown`$/u, [['field.trigger.unknown'], ['hint.trigger.unknown'], ['help.trigger.unknown']]],
+    [/^`trigger\.subagents`$/u, [['field.trigger.subagents'], ['hint.trigger.subagents'], ['help.trigger.subagents']]],
+    [/^`trigger\.auditEverySkip`$/u, [['field.trigger.auditEverySkip'], ['hint.trigger.auditEverySkip'], ['help.trigger.auditEverySkip']]],
+    [/^`allowEscalationTo`$/u, [['field.allowEscalationTo'], ['hint.allowEscalationTo'], ['help.allowEscalationTo']]],
+    [/^`unknownSubject`$/u, [['field.unknownSubject'], ['hint.unknownSubject'], ['help.unknownSubject']]],
+    [/^`reviewer\.interpreterHints`$/u, [['field.reviewer.interpreterHints'], ['hint.reviewer.interpreterHints'], ['help.reviewer.interpreterHints']]],
+    [/^`reviewer\.parentModelRules`$/u, [['card.field.parentModelRules'], ['hint.reviewer.parentModelRules'], ['help.reviewer.parentModelRules']]],
+    [/^`ui\.humanCardDuringReview`$/u, [['field.ui.humanCardDuringReview'], ['hint.ui.humanCardDuringReview'], ['help.ui.humanCardDuringReview']]],
+    [/^`human\.timeoutMs`$/u, [['field.human.timeoutMs'], ['hint.human.timeoutMs'], ['help.human.timeoutMs']]],
+    [/^`human\.timeoutFrom`$/u, [['field.human.timeoutFrom'], ['hint.human.timeoutFrom'], ['help.human.timeoutFrom']]],
+    [/^`concurrency\.max`$/u, [['field.concurrency.max'], ['hint.concurrency.max'], ['help.concurrency.max']]],
+    [/^`concurrency\.perSession`$/u, [['field.concurrency.perSession'], ['hint.concurrency.perSession'], ['help.concurrency.perSession']]],
+    [/^`concurrency\.models`$/u, [['card.field.concurrencyModels'], ['hint.concurrency.models'], ['help.concurrency.models']]],
+    [/^`concurrency\.queueMax`$/u, [['field.concurrency.queueMax'], ['hint.concurrency.queueMax'], ['help.concurrency.queueMax']]],
+    [/^`concurrency\.queueTimeoutMs`$/u, [['field.concurrency.queueTimeoutMs'], ['hint.concurrency.queueTimeoutMs'], ['help.concurrency.queueTimeoutMs']]],
+    [/^`concurrency\.queueCountsTowardReview`$/u, [['field.concurrency.queueCountsTowardReview'], ['hint.concurrency.queueCountsTowardReview'], ['help.concurrency.queueCountsTowardReview']]],
+    [/^`reviewer\.maxTokens`$/u, [['field.reviewer.maxTokens'], ['hint.reviewer.maxTokens'], ['help.reviewer.maxTokens']]],
+    [/^`reviewer\.temperature`$/u, [['todo.temperature.label'], ['todo.temperature.hint'], ['todo.temperature.help']]],
+    [/^`ui\.trace\.ownView`$/u, [['field.ui.trace.ownView'], ['hint.ui.trace.ownView'], ['help.ui.trace.ownView']]],
+    [/^`ui\.trace\.capture`$/u, [['field.ui.trace.capture'], ['hint.ui.trace.capture'], ['help.ui.trace.capture']]],
+    [/^`ui\.trace\.turnSummary`$/u, [['field.ui.trace.turnSummary'], ['hint.ui.trace.turnSummary'], ['help.ui.trace.turnSummary']]],
+    [/^`ui\.trace\.legacyRow`$/u, [['field.ui.trace.legacyRow'], ['hint.ui.trace.legacyRow'], ['help.ui.trace.legacyRow']]],
+    [/^`ui\.trace\.maxRecords`$/u, [['field.ui.trace.maxRecords'], ['hint.ui.trace.maxRecords'], ['help.ui.trace.maxRecords']]],
+    [/^`ui\.trace\.maxBytes`$/u, [['field.ui.trace.maxBytes'], ['hint.ui.trace.maxBytes'], ['help.ui.trace.maxBytes']]],
+    [/^`ui\.trace\.diskKeepSessions`$/u, [['field.ui.trace.diskKeepSessions'], ['hint.ui.trace.diskKeepSessions'], ['help.ui.trace.diskKeepSessions']]],
+    [/^`ui\.trace\.diskMaxBytes`$/u, [['field.ui.trace.diskMaxBytes'], ['hint.ui.trace.diskMaxBytes'], ['help.ui.trace.diskMaxBytes']]],
+    [/^`language\.ui`$/u, [['field.language.ui'], ['hint.language.ui'], ['help.language.ui']]],
+    [/^`language\.agent`$/u, [['field.language.agent'], ['hint.language.agent'], ['help.language.agent']]],
+    [/^`ui\.inject`$/u, [['field.ui.inject'], ['hint.ui.inject'], ['help.ui.inject']]],
+    [/^`ui\.injectMaxBytes`$/u, [['field.ui.injectMaxBytes'], ['hint.ui.injectMaxBytes'], ['help.ui.injectMaxBytes']]],
   ];
-  for (const [key, expectedZh, expectedEn, line] of rows) {
-    assert.equal(zh[key], expectedZh, `zh ${key} 必须与 requirements §6.4.1 第 ${line} 行逐字一致`);
-    assert.equal(en[key], expectedEn, `en ${key} 必须与 requirements §6.4.1 第 ${line} 行逐字一致`);
+  const table = parseRequirements().tables.get('6.4.1');
+  assert.ok(Array.isArray(table) && table.length > 0, 'requirements.md §6.4.1 应有文案原表');
+  const matched = new Set();
+  for (const row of table) {
+    const entry = SETTINGS_ROWS.find(([pattern]) => pattern.test(row.key));
+    assert.ok(entry, `§6.4.1 原稿行「${row.key}」缺少映射（原稿改稿时请补映射）`);
+    assert.equal(matched.has(entry), false, `§6.4.1 原稿行「${row.key}」被多个映射匹配或重复`);
+    matched.add(entry);
+    const positions = entry[1];
+    assert.equal(row.zh.length, positions.length, `§6.4.1「${row.key}」中文句数与映射位置数一致`);
+    assert.equal(row.en.length, positions.length, `§6.4.1「${row.key}」英文句数与映射位置数一致`);
+    for (let index = 0; index < positions.length; index++) {
+      for (const key of positions[index]) {
+        assert.equal(zh[key], linesOf(row, 'zh', index), `zh ${key} 必须与 requirements §6.4.1「${row.key}」第 ${index} 句逐字一致`);
+        assert.equal(en[key], linesOf(row, 'en', index), `en ${key} 必须与 requirements §6.4.1「${row.key}」第 ${index} 句逐字一致`);
+      }
+    }
   }
-  assert.equal(rows.length, 104, '§6.4.1 全表 34 行 × 3 位置逐键覆盖（已退役的工具名单与文本拒绝规则两行不再有控件文案），另加共享盘读取开关的名称与常驻说明两个位置（该行需求原文没有展开说明）');
+  assert.equal(table.length, SETTINGS_ROWS.length, '§6.4.1 全表每行都有唯一映射');
+  for (const entry of SETTINGS_ROWS) {
+    assert.ok(matched.has(entry), `映射条目 ${entry[0]} 匹配不到 §6.4.1 的任何原稿行`);
+  }
+  // 总表「共享盘读取开关与说明；在选择前可见」行（§6.4 第 448 行）：名称与常驻短句两栏仍逐字取总表原文。
+  const shareRow = copyRowOf('6.4', /^共享盘读取开关与说明；在选择前可见$/u);
+  assert.equal(linesOf(shareRow, 'zh', 0), zh['field.reviewer.allowShareReads']);
+  assert.equal(linesOf(shareRow, 'en', 0), en['field.reviewer.allowShareReads']);
+  assert.equal(linesOf(shareRow, 'zh', 1), zh['hint.reviewer.allowShareReads']);
+  assert.equal(linesOf(shareRow, 'en', 1), en['hint.reviewer.allowShareReads']);
 });
 test('温度三态：未指定不传、显式 0 有效、恢复默认清除覆盖', async () => {
   // 未指定：快照无键，控件为 unset，无输入框；保存无改动。
@@ -15840,42 +15880,27 @@ test('退役 RPC 在客户端不再出现（design §12.3；不新造未定义�
   }
 });
 
-/**
- * requirements §6.4 总表某行的中英两栏。按整行前缀精确取，不在测试里转抄——需求改稿时这里先红。
- * @param {string} label - 表格第一列标签（如「审查时限常驻说明」）。
- * @returns {{zh: string, en: string}} 两栏原文。
- */
-function totalTableRowOf(label) {
-  const requirements = readFileSync(new URL('../docs/requirements.md', import.meta.url), 'utf8');
-  const prefix = `| ${label} |`;
-  const row = requirements.split('\n').find((line) => line.trimStart().startsWith(prefix));
-  assert.ok(row, `requirements.md §6.4 总表应有「${label}」行`);
-  const cells = row.split('|').slice(1, -1).map((cell) => cell.trim());
-  return { zh: cells[1], en: cells[2] };
-}
-
 test('首屏审查时限与人工备用逐字取 requirements §6.4 总表原文（第 445 行要求逐字，中英）', () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
   client.apply(env.ctx);
   const { zh, en } = env.dictionaries[0].dicts;
+  // 条件列整列匹配（design §13.2）：用「原稿行 → 字典键」映射，不取子串；原稿行缺失时 copyRowOf 抛错。
   const pairs = [
-    ['field.reviewer.timeoutMs', '审查时限'],
-    ['hint.reviewer.timeoutMs', '审查时限常驻说明'],
-    ['help.reviewer.timeoutMs', '审查时限详细说明'],
-    ['field.fallback', '自动审查后的处置设置'],
-    ['hint.fallback', '处置方式选择前可见'],
-    ['help.fallback', '人工备用详细说明'],
+    ['field.reviewer.timeoutMs', /^审查时限$/u],
+    ['hint.reviewer.timeoutMs', /^审查时限常驻说明$/u],
+    ['help.reviewer.timeoutMs', /^审查时限详细说明$/u],
+    ['field.fallback', /^自动审查后的处置设置$/u],
+    ['hint.fallback', /^处置方式选择前可见$/u],
+    ['help.fallback', /^人工备用详细说明$/u],
   ];
-  // 需求第八版定稿（dev-030）：审查时限字段名带单位，旧工作树的需求表尚未合并该行。
-  const updated = {
-    'field.reviewer.timeoutMs': { zh: '审查时限（毫秒）', en: 'Review time limit (ms)' },
-  };
-  for (const [key, label] of pairs) {
-    const { zh: zhRow, en: enRow } = totalTableRowOf(label);
-    assert.equal(zh[key], updated[key]?.zh ?? zhRow, `中文 ${key} 逐字取总表「${label}」行`);
-    assert.equal(en[key], updated[key]?.en ?? enRow, `英文 ${key} 逐字取总表「${label}」行`);
+  for (const [key, condition] of pairs) {
+    const row = copyRowOf('6.4', condition);
+    assert.equal(row.zh.length, 1, `总表「${row.key}」中文为单句`);
+    assert.equal(row.en.length, 1, `总表「${row.key}」英文为单句`);
+    assert.equal(zh[key], row.zh[0], `中文 ${key} 逐字取总表「${row.key}」行`);
+    assert.equal(en[key], row.en[0], `英文 ${key} 逐字取总表「${row.key}」行`);
   }
 });
 

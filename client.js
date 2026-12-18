@@ -417,6 +417,11 @@ window.__ModuleLoader__.load({
 			"limit.value": "当时生效的上限：{limit}",
 			"limit.usage": "本次用量：{usage}",
 			"limit.source": "上限来源：{source}",
+			"limit.source.plugin-default": "插件默认值",
+			"limit.source.host-config": "DSH 配置",
+			"limit.source.user-setting": "用户设置",
+			"limit.source.session-setting": "本会话设置",
+			"limit.source.unknown": "来源未知",
 			"limit.valueMissing": "未记录当时的上限。",
 			"limit.usageMissing": "本次用量未知。",
 			"limit.sourceUnknown": "上限来源未知。",
@@ -426,7 +431,6 @@ window.__ModuleLoader__.load({
 			"limit.actionReadonly": "设置可查看，但此处不能修改。",
 			"limit.actionNone": "当前无法打开插件设置。",
 			"limit.actionService": "此限制由模型服务决定，不能在插件中修改。",
-			"detail.failureCode": "失败代码",
 			"dock.refreshFailed": "未能刷新审批状态。当前显示的是上次读取的内容，暂不能在此作答。",
 			// 待答卡只显示实际动作、理由、当前阶段、需要用户决定的事与适用按钮（requirements
 			// §6.4.4）：材料规则与操作说明不常驻；停止步骤复用「说明／收起说明」入口，且只向
@@ -526,6 +530,7 @@ window.__ModuleLoader__.load({
 			"detail.rationale": "判断理由",
 			"detail.rationaleSource": "理由来源",
 			"detail.investigation": "调查摘要",
+			"detail.contextSources": "已查范围",
 			"detail.contextGaps": "材料缺口",
 			"gaps.note.agents-file-skipped-share-off": "当前目录的 AGENTS.md 没有补读：执行目录位于共享盘或其盘符类型无法确认，而共享盘读取已关闭，没有访问该路径。",
 			"gaps.note.agents-file-skipped-unverified": "当前目录的 AGENTS.md 没有补读：到该文件的路径经过符号链接、目录联结点或无法核实的路径段，没有访问该路径。",
@@ -541,7 +546,6 @@ window.__ModuleLoader__.load({
 			// 转人工前自动阶段的故障/超时（design §10.5）：与最终结果的故障分列，两处原因都要看得到。
 			"detail.reviewFailureCategory": "自动审查未能完成的原因",
 			"detail.reviewFailureStage": "自动审查发生问题的阶段",
-			"detail.reviewFailureCode": "自动审查失败代码",
 			"detail.reviewFailureLimit": "自动审查未能完成时的限制",
 			"detail.degraded": "缺失或异常情况",
 			"detail.preset": "接管预设",
@@ -565,6 +569,14 @@ window.__ModuleLoader__.load({
 			"shareReads.notRecorded": "未记录",
 			"detail.callId": "调用标识",
 			"detail.reviewId": "记录标识",
+			// 记录详情与子代理来源沿用 §6.4 原文的标签（design §10.5 历史读取范围；§15.1 第 26 项 (f)）：句在别行有标签时沿用同一句。
+			"detail.sourceLine": "来源：{source}",
+			"detail.detailsLine": "详情：{detail}",
+			"contextSource.events": "已取事件数：{events}",
+			"contextSource.seqRange": "本页事件序号范围：{seqRange}",
+			"contextSource.cutSeq": "本次可读取的最大事件序号：{cutSeq}",
+			"contextSource.unscanned": "未查范围：{range}",
+			"contextSource.reason": "原因：{reason}",
 			"detail.prompt": "提示词",
 			"detail.input": "模型输入",
 			"detail.reasoning": "模型返回的推理文本",
@@ -807,20 +819,20 @@ window.__ModuleLoader__.load({
 			"stage.waiting-human": "等待人工作答",
 			"stage.settled": "审批结束",
 			"stage.error": "发生错误",
-			"failureCategory.queue-timeout": "排队超时（queue-timeout）",
-			"failureCategory.queue-full": "队列已满（queue-full）",
-			"failureCategory.review-budget": "审查预算耗尽（review-budget）",
-			"failureCategory.assemble-failed": "装配失败（assemble-failed）",
-			"failureCategory.assemble-timeout": "装配超时（assemble-timeout）",
-			"failureCategory.review-timeout": "审查超时（review-timeout）",
-			"failureCategory.review-failed": "审查失败（review-failed）",
-			"failureCategory.human-timeout": "人工等待超时（human-timeout）",
-			"failureCategory.human-unavailable": "人工通道不可用（human-unavailable）",
-			"failureCategory.plugin-stopped": "插件停止（plugin-stopped）",
-			"failureCategory.format-invalid": "输出格式不符（format-invalid）",
-			"failureCategory.invalid-verdict": "无效判定（invalid-verdict）",
-			"failureCategory.internal-error": "内部错误（internal-error）",
-			"failureCategory.unknown": "未知（unknown）",
+			"failureCategory.queue-timeout": "排队超时",
+			"failureCategory.queue-full": "队列已满",
+			"failureCategory.review-budget": "总审查时限已到",
+			"failureCategory.assemble-failed": "材料准备失败",
+			"failureCategory.assemble-timeout": "材料准备超时",
+			"failureCategory.review-timeout": "模型审查超时",
+			"failureCategory.review-failed": "自动审查失败",
+			"failureCategory.human-timeout": "人工等待超时",
+			"failureCategory.human-unavailable": "人工审批不可用",
+			"failureCategory.plugin-stopped": "插件已停止",
+			"failureCategory.format-invalid": "模型回复不含有效的审批结论。",
+			"failureCategory.invalid-verdict": "结论无效",
+			"failureCategory.internal-error": "插件内部错误",
+			"failureCategory.unknown": "原因未知",
 			"origin.main": "主会话",
 			"origin.fork": "分叉会话",
 			"origin.subagent": "委派子代理",
@@ -987,6 +999,8 @@ window.__ModuleLoader__.load({
 			"install.fileServiceUnavailable": "DSH 暂时不能为审查读取本地文件。请联系管理员检查文件服务。",
 			"install.detail": "详情：{detail}",
 			"card.clearStagedNote": "保存后取消此处的单独设置。",
+			// 设置页每个字段的来源行（design §10.2 来源行；§6.4.2 「来源：{source}」与五项取值）。
+			"card.source": "来源：{source}",
 			"value.off": "关闭",
 			// 定稿：requirements.md §6.4.1 `reviewer.temperature`（第 455 行）与 §6.4.2 温度行（第 488 行）。
 			"todo.temperature.label": "模型温度",
@@ -1283,6 +1297,11 @@ window.__ModuleLoader__.load({
 			"limit.value": "Limit in effect: {limit}",
 			"limit.usage": "Usage for this request: {usage}",
 			"limit.source": "Limit source: {source}",
+			"limit.source.plugin-default": "Plugin default",
+			"limit.source.host-config": "DSH configuration",
+			"limit.source.user-setting": "User setting",
+			"limit.source.session-setting": "Session setting",
+			"limit.source.unknown": "Unknown source",
 			"limit.valueMissing": "The limit in effect was not recorded.",
 			"limit.usageMissing": "Usage for this request is unknown.",
 			"limit.sourceUnknown": "The limit source is unknown.",
@@ -1292,7 +1311,6 @@ window.__ModuleLoader__.load({
 			"limit.actionReadonly": "You can view the setting but cannot change it here.",
 			"limit.actionNone": "Plugin settings cannot be opened here.",
 			"limit.actionService": "The model service sets this limit. It cannot be changed in the plugin.",
-			"detail.failureCode": "Failure code",
 			"dock.refreshFailed": "Could not refresh approval status. This card shows the last known state. You can’t answer here right now.",
 			// A pending card shows only the actual action, reason, current stage, what the user must
 			// decide and the applicable buttons (requirements 6.4.4); no standing material-rule or
@@ -1390,6 +1408,7 @@ window.__ModuleLoader__.load({
 			"detail.rationale": "Rationale",
 			"detail.rationaleSource": "Rationale source",
 			"detail.investigation": "Investigation summary",
+			"detail.contextSources": "Range checked",
 			"detail.contextGaps": "Material gaps",
 			"gaps.note.agents-file-skipped-share-off": "The current directory’s AGENTS.md was not read: the working directory is on a network share or its drive type cannot be confirmed, and reading network shares is turned off, so the path was not accessed.",
 			"gaps.note.agents-file-skipped-unverified": "The current directory’s AGENTS.md was not read: the path to it passes through a symbolic link, a directory junction, or a segment that could not be verified, so the path was not accessed.",
@@ -1405,7 +1424,6 @@ window.__ModuleLoader__.load({
 			// 转人工前自动阶段的故障/超时（design §10.5）：与最终结果的故障分列，两处原因都要看得到。
 			"detail.reviewFailureCategory": "Reason automatic review did not finish",
 			"detail.reviewFailureStage": "Affected stage of automatic review",
-			"detail.reviewFailureCode": "Automatic review failure code",
 			"detail.reviewFailureLimit": "Limits in effect when automatic review did not finish",
 			"detail.degraded": "Missing information or errors",
 			"detail.preset": "Permission preset",
@@ -1430,6 +1448,14 @@ window.__ModuleLoader__.load({
 			"shareReads.notRecorded": "Not recorded",
 			"detail.callId": "Call ID",
 			"detail.reviewId": "Record ID",
+			// Same labels as the record copy (design §10.5 read scope; §15.1 item 26 (f)).
+			"detail.sourceLine": "Source: {source}",
+			"detail.detailsLine": "Details: {detail}",
+			"contextSource.events": "Events retrieved: {events}",
+			"contextSource.seqRange": "Event number range on this page: {seqRange}",
+			"contextSource.cutSeq": "Highest event number available to this read: {cutSeq}",
+			"contextSource.unscanned": "Not checked: {range}",
+			"contextSource.reason": "Reason: {reason}",
 			"detail.prompt": "Prompt",
 			"detail.input": "Model input",
 			"detail.reasoning": "Reasoning returned by the model",
@@ -1673,20 +1699,20 @@ window.__ModuleLoader__.load({
 			"stage.waiting-human": "Waiting for a manual answer",
 			"stage.settled": "Settled",
 			"stage.error": "Error",
-			"failureCategory.queue-timeout": "queue wait timeout (queue-timeout)",
-			"failureCategory.queue-full": "queue full (queue-full)",
-			"failureCategory.review-budget": "review budget exhausted (review-budget)",
-			"failureCategory.assemble-failed": "assembly failed (assemble-failed)",
-			"failureCategory.assemble-timeout": "assembly timeout (assemble-timeout)",
-			"failureCategory.review-timeout": "review timeout (review-timeout)",
-			"failureCategory.review-failed": "review failed (review-failed)",
-			"failureCategory.human-timeout": "human wait timeout (human-timeout)",
-			"failureCategory.human-unavailable": "human channel unavailable (human-unavailable)",
-			"failureCategory.plugin-stopped": "plugin stopped (plugin-stopped)",
-			"failureCategory.format-invalid": "Invalid output format (format-invalid)",
-			"failureCategory.invalid-verdict": "invalid verdict (invalid-verdict)",
-			"failureCategory.internal-error": "internal error (internal-error)",
-			"failureCategory.unknown": "unknown (unknown)",
+			"failureCategory.queue-timeout": "Queue wait expired",
+			"failureCategory.queue-full": "Queue full",
+			"failureCategory.review-budget": "Total review time expired",
+			"failureCategory.assemble-failed": "Material preparation failed",
+			"failureCategory.assemble-timeout": "Material preparation timed out",
+			"failureCategory.review-timeout": "Model review timed out",
+			"failureCategory.review-failed": "Automatic review failed",
+			"failureCategory.human-timeout": "Manual approval timed out",
+			"failureCategory.human-unavailable": "Manual approval unavailable",
+			"failureCategory.plugin-stopped": "Plugin stopped",
+			"failureCategory.format-invalid": "The model reply contains no valid approval decision.",
+			"failureCategory.invalid-verdict": "Invalid decision",
+			"failureCategory.internal-error": "Internal plugin error",
+			"failureCategory.unknown": "Unknown cause",
 			"origin.main": "Main session",
 			"origin.fork": "Forked session",
 			"origin.subagent": "Delegated agent",
@@ -1844,6 +1870,8 @@ window.__ModuleLoader__.load({
 			"install.fileServiceUnavailable": "DSH cannot currently read local files for review. Ask your administrator to check the file service.",
 			"install.detail": "Details: {detail}",
 			"card.clearStagedNote": "Saving removes the custom value for this setting.",
+			// Per-field source line on the settings page (design §10.2; §6.4.2 "Source: {source}").
+			"card.source": "Source: {source}",
 			"value.off": "Off",
 			// Requirements §6.4.1 `reviewer.temperature` (line 455) and §6.4.2 temperature row (line 488).
 			"todo.temperature.label": "Model temperature",
@@ -2109,6 +2137,8 @@ window.__ModuleLoader__.load({
 			// 毫秒字段的秒数读数行——自绘在官方组件之外（官方 hint 在字段非法时被非法文案顶掉）。
 			// 负 margin 抵 numhost 与读数行之间的外壳 gap（6px），使读数行紧贴官方校验文案行（视觉归属该字段）。
 			".dsafm_f_sec{margin:-6px 0 0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
+			// 设置页逐字段来源行（design §10.2）：普通文字，读屏可读出。
+			".dsafm_f_source{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			// 数字字段承载规则（design §7.2）之一：官方根容器内边距归零——官方 .field 自带 padding:12px 0
 			//（与插件外壳同规格），嵌进外壳后不归零会使「标签行→输入框」间距 18px 且每字段加高约 24px；
 			// 归零后官方根内部 gap:6px 保留，纵向间距回到外壳节奏。
@@ -3003,13 +3033,31 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 模型建议的字典键（requirements §6.4.5）：模型与最终结果共用一套八值标签，
-		 * 「建议允许／建议拒绝」已由取值本身表达；列表以「模型结论」标签区分用途。
+		 * 模型结论的字典键（requirements §6.4.5）：模型结论只取 allow / deny（旧记录里的
+		 * model-allow / model-deny 视同）；timeout、cancelled、error 等旧取值不是模型结论，
+		 * 返回 null 按「没有模型结论」处理（design §8.4、§10.5）。
 		 * @param {unknown} decision - 模型判定值。
-		 * @returns {string | null} 字典键。
+		 * @returns {string | null} 字典键（decision.allow / decision.deny）。
 		 */
 		function recommendationKeyOf(decision) {
-			return decisionKeyOf(decision);
+			if (decision === "allow" || decision === "model-allow") return "decision.allow";
+			if (decision === "deny" || decision === "model-deny") return "decision.deny";
+			return null;
+		}
+
+		/** 模型流报告的停止原因闭集（requirements §6.4.5「输出停止原因」行；design §8.4）：历史值 length 仍可显示。 */
+		const STOP_REASON_KEYS = Object.freeze(["stop", "tool-calls", "length", "max-tokens", "error", "aborted"]);
+
+		/**
+		 * 停止原因文案（requirements §6.4.5「输出停止原因」行）：只显示模型流报告的结束原因；
+		 * 其余旧代码不显示原值，写「未记录停止原因」。
+		 * @param {(key: string) => string} t - 取词函数。
+		 * @param {unknown} value - 记录里的 finishReason。
+		 * @returns {string} 文案。
+		 */
+		function finishReasonTextOf(t, value) {
+			if (typeof value === "string" && STOP_REASON_KEYS.includes(value)) return t(`finishReason.${value}`);
+			return t("finishReason.unknown");
 		}
 
 		/**
@@ -3918,8 +3966,15 @@ window.__ModuleLoader__.load({
 				? t("limit.usageMissing")
 				: fillLiteral(t("limit.usage"), "{usage}", limitQuantityTextOf(t, limit.usage, limit.usageUnit) ?? String(limit.usage)));
 			if (adjustable === "plugin") {
+				// 来源按 §6.4.2「设置来源已知」行五项映射；unknown 或空写「上限来源未知。」；
+				// 闭集之外的值按 §6.4.5 的未知码规则写「{v}（含义未知）」，不猜成五项之一（design §10.5）。
 				const source = typeof limit.source === "string" && limit.source.length > 0 && limit.source !== "unknown" ? limit.source : null;
-				lines.push(source === null ? t("limit.sourceUnknown") : fillLiteral(t("limit.source"), "{source}", source));
+				if (source === null) lines.push(t("limit.sourceUnknown"));
+				else if (["plugin-default", "host-config", "user-setting", "session-setting"].includes(source)) {
+					lines.push(fillLiteral(t("limit.source"), "{source}", t(`limit.source.${source}`)));
+				} else {
+					lines.push(fillLiteral(t("limit.source"), "{source}", fillLiteral(t("enum.unknown"), "{v}", source)));
+				}
 			}
 			let action;
 			if (adjustable === "service") {
@@ -5232,15 +5287,12 @@ window.__ModuleLoader__.load({
 						? t("dock.action.program")
 						: t("dock.command");
 				const commandLabel = previewOnly ? t("dock.commandPreview") : actionTypeLabel;
-				// 卡片辅助名称的 `{action}`：工具名加可区分本次调用的短标识（命令摘要前 8 位或调用标识末段），
-				// 不含完整载荷（requirements §6.4.4）。
-				const digestMatch = typeof entry.commandDigest === "string" ? /^sha256:([0-9a-f]{8})/u.exec(entry.commandDigest) : null;
-				const shortActionId = digestMatch !== null
-					? digestMatch[1]
-					: typeof entry.callId === "string" && entry.callId.length > 0 ? entry.callId.slice(-8) : "";
+				// 卡片辅助名称的 `{action}`：工具名加调用标识（完整 `callId`，与记录详情「调用标识」一行同值；
+				// design §10.4）；callId 缺席时只填工具名。不再取命令摘要，也不截短 callId。
+				const actionCallId = typeof entry.callId === "string" && entry.callId.length > 0 ? entry.callId : "";
 				const actionName = [
 					typeof entry.toolName === "string" && entry.toolName.length > 0 ? entry.toolName : "",
-					shortActionId,
+					actionCallId,
 				].filter((part) => part.length > 0).join(" · ") || t("dock.title");
 				// stale 时不渲染倒计时：截止是旧快照值，冻结显示会误导；恢复或已结束时按新状态重建。
 				const countdown = stale || ended ? null : pendingCountdownOf(t, entry, now, remainingMsOf(entry, nowMono));
@@ -5960,7 +6012,8 @@ window.__ModuleLoader__.load({
 				// 双标注方向谓词（design §8.5）：allow 系（allow/allowed-once）与 deny 系（deny/rejected）同向；
 				// error/cancelled 或两值方向相反 → 并列；模型结论缺失不渲染次级标注。
 				const hasOutcome = typeof record.finalOutcome === "string" && record.finalOutcome.length > 0;
-				const hasDecision = typeof record.modelOutcome === "string" && record.modelOutcome.length > 0;
+				// 模型结论只认 allow / deny（design §8.4、§10.5）：旧记录里的 timeout、cancelled 等按没有模型结论处理。
+				const hasDecision = recommendationKeyOf(record.modelOutcome) !== null;
 				const outcomeDir = hasOutcome ? directionOf(record.finalOutcome) : undefined;
 				const decisionDir = hasDecision ? directionOf(record.modelOutcome) : undefined;
 				const decisionKey = recommendationKeyOf(record.modelOutcome);
@@ -5974,6 +6027,13 @@ window.__ModuleLoader__.load({
 					: hasDecision
 						? fillLiteral(t("list.decision"), "{v}", decisionKey === null ? String(record.modelOutcome) : t(decisionKey))
 						: "-";
+				// 根会话视图里的子代理申请（design §10.5）：列表行另起“来源：{source}”一行；displayTitle 与
+				// 子会话 id 不同时再写“详情：{子会话 id}”一行（displayTitle 取自宿主会话列表快照）。
+				const sourceChildId = typeof record.recordSessionId === "string" && record.recordSessionId.length > 0 ? record.recordSessionId : null;
+				const sourceTitle = sourceChildId === null ? null : (typeof props.sessionTitleOf === "function" ? props.sessionTitleOf(sourceChildId) : null);
+				const sourceShown = sourceChildId === null ? null : (sourceTitle ?? sourceChildId);
+				const sourceLine = sourceShown === null ? null : fillLiteral(t("detail.sourceLine"), "{source}", sourceShown);
+				const sourceDetailLine = sourceShown !== null && sourceShown !== sourceChildId ? fillLiteral(t("detail.detailsLine"), "{detail}", sourceChildId) : null;
 				const decisionClass =
 					primaryKey === "decision.allow" || primaryKey === "decision.allowed-once"
 						? "dsafm_review_decision dsafm_review_decision_allow"
@@ -6230,6 +6290,143 @@ window.__ModuleLoader__.load({
 					return parts.length === 0 ? null : parts.join(zh ? "。" : ". ");
 				};
 				/**
+				 * 历史读取范围（design §10.5 历史读取范围的说明）：按“会话 id + role”把 contextSources 合并成块，
+				 * 只用记录行已有的标签；via、pages、depth、relation、throughSeq、reusedBlocks、coverageComplete、
+				 * anchorScanReused 没有标签，不显示。中间上级（role 为 ancestor:N）与沿用缓存的条目（via
+				 * extract-cache、带 reusedBlocks）不计入“已取事件数”。调用方 / 读取失败附原因与未查范围。
+				 * @param {unknown} sources - 记录的 contextSources。
+				 * @returns {string | null} 摘要；没有可显示条目时 null。
+				 */
+				const contextSourcesTextOf = (sources) => {
+					if (!Array.isArray(sources) || sources.length === 0) return null;
+					const zh = /[\u3400-\u9fff]/u.test(t("detail.contextSources"));
+					const colon = zh ? "：" : ": ";
+					const listSep = zh ? "、" : ", ";
+					const sentenceSep = zh ? "。" : ". ";
+					const roleKeys = { current: "conclusion.source.current", parent: "conclusion.source.parent", root: "conclusion.source.root" };
+					const rangeTextOf = (pair) => {
+						const [lo, hi] = pair;
+						if (typeof lo !== "number" || typeof hi !== "number" || !Number.isFinite(lo) || !Number.isFinite(hi)) return null;
+						return `${lo}–${hi}`;
+					};
+					const seqRangeListOf = (entries) => {
+						const guard = entries.find((entry) => entry.via === "guard-scan");
+						const pairs = [];
+						if (guard !== undefined) {
+							if (Array.isArray(guard.seqRange) && guard.seqRange.length === 2) pairs.push([guard.seqRange[0], guard.seqRange[1]]);
+						} else {
+							for (const entry of entries) {
+								if (entry.via === "extract-cache" || entry.via === "guard-scan") continue;
+								if (Array.isArray(entry.seqRange) && entry.seqRange.length === 2) pairs.push([entry.seqRange[0], entry.seqRange[1]]);
+							}
+						}
+						const valid = pairs.filter((pair) => typeof pair[0] === "number" && typeof pair[1] === "number" && Number.isFinite(pair[0]) && Number.isFinite(pair[1]));
+						valid.sort((a, b) => a[0] - b[0]);
+						const texts = valid.map(rangeTextOf).filter((item) => item !== null);
+						return texts.length === 0 ? null : texts.join(listSep);
+					};
+					const mergedUnscannedOf = (entries) => {
+						const pairs = [];
+						for (const entry of entries) {
+							if (!Array.isArray(entry.unscanned)) continue;
+							for (const pair of entry.unscanned) {
+								if (!Array.isArray(pair) || pair.length !== 2) continue;
+								const [a, b] = pair;
+								if (typeof a !== "number" || typeof b !== "number" || !Number.isFinite(a) || !Number.isFinite(b)) continue;
+								if (a === b) continue; // 单序号不是一段未读材料，不作为范围列出
+								pairs.push(a < b ? [a, b] : [b, a]);
+							}
+						}
+						pairs.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+						const merged = [];
+						for (const pair of pairs) {
+							const last = merged[merged.length - 1];
+							if (last !== undefined && pair[0] <= last[1] + 1) last[1] = Math.max(last[1], pair[1]);
+							else merged.push([pair[0], pair[1]]);
+						}
+						return merged;
+					};
+					const groups = [];
+					for (const source of sources) {
+						if (source === null || typeof source !== "object" || Array.isArray(source)) continue;
+						const roleRaw = typeof source.role === "string" ? source.role : "";
+						if (roleRaw.startsWith("ancestor")) continue; // 中间上级不显示
+						const sessionKey = typeof source.sessionId === "string" ? source.sessionId : "";
+						const key = `${sessionKey}\u0000${roleRaw}`;
+						let group = groups.find((item) => item.key === key);
+						if (group === undefined) {
+							group = { key, role: roleRaw, entries: [] };
+							groups.push(group);
+						}
+						group.entries.push(source);
+					}
+					const blocks = [];
+					for (const group of groups) {
+						const entries = group.entries;
+						const roleLabel = roleKeys[group.role] !== undefined ? t(roleKeys[group.role]) : t("conclusion.source.generic");
+						const parts = [];
+						const guard = entries.find((entry) => entry.via === "guard-scan");
+						const anchor = entries.find((entry) => entry.via === "anchor-scan");
+						const cacheOnly = entries.every((entry) => entry.via === "extract-cache");
+						// 已取事件数：有 guard-scan 条目时只用它；否则窗口与锚点扫描求和；extract-cache 不计入、不单独显示。
+						let eventsCounted = 0;
+						let eventCountKnown = false;
+						if (guard !== undefined) {
+							if (typeof guard.events === "number" && Number.isFinite(guard.events)) {
+								eventsCounted = guard.events;
+								eventCountKnown = true;
+							}
+						} else if (!cacheOnly) {
+							for (const entry of entries) {
+								if (entry.via === "extract-cache") continue;
+								if (typeof entry.events === "number" && Number.isFinite(entry.events)) {
+									eventsCounted += entry.events;
+									eventCountKnown = true;
+								}
+							}
+						}
+						if (eventCountKnown) parts.push(fillLiteral(t("contextSource.events"), "{events}", String(eventsCounted)));
+						const seqRangeText = seqRangeListOf(entries);
+						if (seqRangeText !== null) parts.push(fillLiteral(t("contextSource.seqRange"), "{seqRange}", seqRangeText));
+						const cutValues = [];
+						if (guard !== undefined) {
+							if (typeof guard.cutSeq === "number" && guard.cutSeq >= 0) cutValues.push(guard.cutSeq);
+						} else {
+							for (const entry of entries) {
+								if (entry.via === "guard-scan" || entry.via === "extract-cache") continue;
+								if (typeof entry.cutSeq === "number" && entry.cutSeq >= 0) cutValues.push(entry.cutSeq);
+							}
+						}
+						const maxCut = cutValues.length === 0 ? null : Math.max(...cutValues);
+						if (maxCut !== null) parts.push(fillLiteral(t("contextSource.cutSeq"), "{cutSeq}", String(maxCut)));
+						const mergedUnscanned = mergedUnscannedOf(entries);
+						// 还有更早的内容未读：仅在确有可列出的未覆盖范围时显示；单序号答复未核实不算范围。
+						const hasUnscanned = mergedUnscanned.length > 0;
+						const anchorHasMore = anchor !== undefined && anchor.hasMore === true;
+						const coverageConfirmed = entries.some((entry) => entry.coverageComplete === true)
+							|| entries.some((entry) => entry.via !== "guard-scan" && entry.via !== "anchor-scan" && entry.via !== "extract-cache" && entry.anchorScanReused === true)
+							|| entries.some((entry) => entry.via === "anchor-scan" && (entry.error === undefined || entry.error === null || entry.error === ""));
+						const windowHasMore = entries.some((entry) => entry.via !== "guard-scan" && entry.via !== "anchor-scan" && entry.via !== "extract-cache" && entry.hasMore === true);
+						if (hasUnscanned || anchorHasMore || (windowHasMore && !coverageConfirmed)) parts.push(t("invest.hasMore"));
+						for (const pair of mergedUnscanned) {
+							const rangeText = rangeTextOf(pair);
+							if (rangeText !== null) parts.push(fillLiteral(t("contextSource.unscanned"), "{range}", rangeText));
+						}
+						const failed = entries.some((entry) => (typeof entry.error === "string" && entry.error.length > 0) || (typeof entry.hostReason === "string" && entry.hostReason.length > 0));
+						if (failed) {
+							const anyEvents = eventsCounted > 0;
+							parts.push(t(anyEvents ? "degraded.transcript-truncated" : "degraded.transcript"));
+							for (const entry of entries) {
+								if (typeof entry.hostReason === "string" && entry.hostReason.length > 0) {
+									parts.push(fillLiteral(t("contextSource.reason"), "{reason}", entry.hostReason));
+								}
+							}
+						}
+						if (parts.length > 0) blocks.push(`${roleLabel}${colon}${parts.join(zh ? "；" : "; ")}`);
+					}
+					return blocks.length === 0 ? null : blocks.join(sentenceSep);
+				};
+				/**
 				 * 材料缺口：默认记录列出会改变判断的资料为何没取得——补读的结构化说明与材料读取失败。
 				 * 说明按稳定键取两语原句；自动补读失败的原因另接在对应句后，其他读取失败只报数量与首项原因。
 				 * @param {unknown} gaps - 记录的 contextGaps。
@@ -6294,7 +6491,7 @@ window.__ModuleLoader__.load({
 				} else {
 					metaOf("detail.outcome", sourceRow.finalOutcome, (value) => (decisionKeyOf(value) === null ? String(value) : t(decisionKeyOf(value))));
 				}
-				metaOf("detail.decision", sourceRow.modelOutcome, (value) => (recommendationKeyOf(value) === null ? String(value) : t(recommendationKeyOf(value))));
+				metaOf("detail.decision", sourceRow.modelOutcome, (value) => { const decisionK = recommendationKeyOf(value); return decisionK === null ? null : t(decisionK); });
 				// 决定方式：旧记录被已退役的自定义文本规则拒绝的，按理由句识别为「自定义规则」（design §5.4）；
 				// 已有模型允许建议、规则核对未通过时显示「规则判断」，不标成 H1—H3（需求 §6.4.5 第 622 行）。
 				metaOf("detail.decisionSource", sourceRow.decisionSource, (value) => (ruleCheckOf(sourceRow)
@@ -6310,6 +6507,17 @@ window.__ModuleLoader__.load({
 				}
 				metaOf("detail.stage", detail?.stage, (value) => enumText("stage", value));
 				metaOf("detail.origin", record.origin, (value) => enumText("origin", value));
+				// 根会话视图里的子代理申请（design §10.5）：会话类型之后另起来源与详情两行（子代理的 displayTitle 不是
+				// 子会话 id 时另写「详情：{子会话 id}」；displayTitle 即 id 时不重复）。
+				{
+					const sourceChildId = typeof sourceRow.recordSessionId === "string" && sourceRow.recordSessionId.length > 0 ? sourceRow.recordSessionId : null;
+					if (sourceChildId !== null) {
+						const sourceTitle = typeof props.sessionTitleOf === "function" ? props.sessionTitleOf(sourceChildId) : null;
+						const shownSource = sourceTitle ?? sourceChildId;
+						metaParts.push(fillLiteral(t("detail.sourceLine"), "{source}", shownSource));
+						if (shownSource !== sourceChildId) metaParts.push(fillLiteral(t("detail.detailsLine"), "{detail}", sourceChildId));
+					}
+				}
 				metaOf("detail.escalation", record.escalation, (value) => {
 					const key = `option.allowEscalationTo.${value}`;
 					const text = t(key);
@@ -6334,7 +6542,8 @@ window.__ModuleLoader__.load({
 					? (actualProvider.length > 0 && !actualModel.startsWith(`${actualProvider}/`) ? `${actualProvider}/${actualModel}` : actualModel)
 					: undefined;
 				const attemptCount = typeof sourceRow.attempts === "number" && Number.isFinite(sourceRow.attempts) ? sourceRow.attempts : undefined;
-				const hasModelOutcome = typeof sourceRow.modelOutcome === "string" && sourceRow.modelOutcome.length > 0;
+				// 模型结论只认 allow / deny（design §8.4、§10.5）：旧记录里的 timeout、cancelled 等按没有模型结论处理。
+				const hasModelOutcome = recommendationKeyOf(sourceRow.modelOutcome) !== null;
 				const noCallConfirmed = attemptCount === 0 || (sourceRow.decisionSource === "rule" && !hasModelOutcome);
 				if (actualRoute === undefined) {
 					if (hasFallbackReason) metaOf("detail.actualModel", t("detail.actualNone"));
@@ -6343,7 +6552,8 @@ window.__ModuleLoader__.load({
 					metaOf("detail.actualModel", actualRoute);
 				}
 				metaOf("detail.effort", sourceRow.effort);
-				metaOf("detail.routeLayer", detail?.routeLayer, (value) => enumText("layer", value));
+				// 模型选择来源只显示一次（design §10.5）：按 modelSource（实际使用模型的来源）显示；
+				// routeLayer 是原选择层，没有 §6.4 的独立标签，回退时由原路由、实际路由与回退原因说明，不另起同名行。
 				metaOf("detail.modelSource", detail?.modelSource ?? sourceRow.modelSource, (value) => sourceTextOf(value));
 				metaOf("detail.fallbackReason", detail?.fallbackReason);
 				// 熔断回退的恢复条件（design §10.5）：只按记录保存的 fallbackRecovery 取句，旧记录缺该字段不补造。
@@ -6359,25 +6569,23 @@ window.__ModuleLoader__.load({
 				metaOf("detail.attempts", detail?.attempts);
 				metaOf("detail.failureCategory", sourceRow.failureCategory, (value) => enumText("failureCategory", value));
 				metaOf("detail.failureStage", detail?.failureStage, (value) => enumText("stage", value));
-				// 失败代码：服务端 W5 失败码按技术值原样显示，不翻译、不从低授权等级推断原因。
-				metaOf("detail.failureCode", detail?.failureCode);
 				// 转人工前自动阶段的故障/超时（design §8.4「转人工前的事实」、§10.5）：与最终结果的故障分列，两处原因
 				// 都要看得到（例如自动审查超时后人工等待到点）。模型拒绝转人工时没有这份事实，模型结论与理由已在上方。
 				const reviewFailure = detail?.reviewFailure;
 				if (reviewFailure !== null && reviewFailure !== undefined && typeof reviewFailure === "object") {
 					metaOf("detail.reviewFailureCategory", reviewFailure.failureCategory, (value) => enumText("failureCategory", value));
 					metaOf("detail.reviewFailureStage", reviewFailure.failureStage, (value) => enumText("stage", value));
-					metaOf("detail.reviewFailureCode", reviewFailure.failureCode);
 				}
 				// 风险／授权的来源注记（design §8.4）：模型实报、未提供、非法与插件补写可区分。
 				metaOf("detail.risk", sourceRow.risk, (value) => withSourceOf(value, sourceRow.riskSource, levelTextOf("risk")));
 				metaOf("detail.authorization", sourceRow.authorization, (value) => withSourceOf(value, sourceRow.authorizationSource, levelTextOf("auth")));
 				// 「理由来源」说的是判断理由的出处（requirements §6.4.5），随下方的判断理由段显示（见 `rationaleSourceNote`）。
 				// 不写进这一行：规则核对拒绝时这一行有「规则原因」，其后跟一条「理由来源：模型提供」会被读成规则原因出自模型。
-				metaOf("detail.finishReason", detail?.finishReason, (value) => enumText("finishReason", value));
+				metaOf("detail.finishReason", detail?.finishReason, (value) => finishReasonTextOf(t, value));
 				metaOf("detail.usage", detail?.usage, usageTextOf);
 				metaOf("detail.estimatedInput", detail?.estimatedInput, jsonValueTextOf);
 				metaOf("detail.providerWaitMs", detail?.providerWaitMs, (value) => formatMillis(value, t));
+				metaOf("detail.contextSources", detail?.contextSources, contextSourcesTextOf);
 				metaOf("detail.investigation", detail?.investigation, investigationTextOf);
 				metaOf("detail.contextGaps", detail?.contextGaps, contextGapsTextOf);
 				metaOf("detail.capture", detail?.capture, (value) => enumText("capture", value));
@@ -6452,6 +6660,9 @@ window.__ModuleLoader__.load({
 										: jsxRuntime.jsx("span", { className: "dsafm_review_z", children: t("time.approvalOnly").replace("{duration}", formatMillis(approvalMsOf(record), t)) }),
 								],
 							}),
+							// 子代理申请的来源行（design §10.5）：在列表行按钮之后另起两行，普通文字。
+							sourceLine === null ? null : jsxRuntime.jsx("div", { className: "dsafm_review_source", children: sourceLine }),
+							sourceDetailLine === null ? null : jsxRuntime.jsx("div", { className: "dsafm_review_source", children: sourceDetailLine }),
 							open
 								? jsxRuntime.jsxs("div", {
 									className: "dsafm_review_detail",
@@ -6924,6 +7135,9 @@ window.__ModuleLoader__.load({
 		const [getStatePhase, setGetStatePhase] = react.useState("loading");
 		const [rereading, setRereading] = react.useState(false);
 		const [concurrencyState, setConcurrencyState] = react.useState(null);
+		// 设置页逐字段来源行（design §10.2）：只取 `getState.configSources`，客户端不拿快照 `user`/`base` 另判。
+		// `null` 或缺键＝来源未知；旧服务端无该字段或从未取得时保持 null。
+		const [configSources, setConfigSources] = react.useState(null);
 			react.useEffect(() => scope.subscribe(() => setSnapshot(scope.getSnapshot())), [scope]);
 
 			const catalogBlocked = configState?.blocked === true || installState?.status === "failed" || installState?.status === "unknown" || getStatePhase === "failed";
@@ -6990,6 +7204,8 @@ window.__ModuleLoader__.load({
 				setInstallState(install !== null && typeof install === "object" && typeof install.status === "string" ? install : null);
 				const concurrency = response.value?.concurrency;
 				setConcurrencyState(concurrency !== null && typeof concurrency === "object" ? concurrency : null);
+				const sources = response.value?.configSources;
+				setConfigSources(sources !== null && typeof sources === "object" && !Array.isArray(sources) ? sources : null);
 			};
 			/**
 			 * getState 读取失败：清除依赖快照的诊断状态，页面进入“无法确认安装状态/未能读取设置”态。
@@ -7868,6 +8084,8 @@ window.__ModuleLoader__.load({
 									}),
 								}),
 								field.unit === "ms" ? secondsLine(field) : null,
+								// 来源行（design §10.2）：毫秒字段放在“生效：{value}”“草稿：{value}”之后，普通文字。
+								jsxRuntime.jsx("p", { className: "dsafm_f_source", id: `${NS}-source-${key}`, children: sourceLineOf(key) }),
 							],
 						}),
 				});
@@ -7940,6 +8158,8 @@ window.__ModuleLoader__.load({
 									id: `${controlId}-error`, role: "alert", className: "dsafm_map_dup",
 									children: [errorIcon(), t("todo.temperature.invalid")],
 								}) : null,
+								// 来源行（design §10.2）：紧跟字段控件之后（非法提示下方），普通文字。
+								jsxRuntime.jsx("p", { className: "dsafm_f_source", id: `${NS}-source-${key}`, children: sourceLineOf(key) }),
 							],
 						}),
 				});
@@ -7984,6 +8204,20 @@ window.__ModuleLoader__.load({
 						}),
 					],
 				});
+			};
+
+			/**
+			 * 设置页逐字段来源行（design §10.2 来源行）：`{source}` 只取 `getState.configSources` 的五项之一，
+			 * `null` 或缺路径写「来源未知」；不从快照的 `user`/`base` 另判，草稿不改变这一行（保存后随 revision 重取）。
+			 * @param {string} key - 字段路径（如 `reviewer.model`、`concurrency.models`）。
+			 * @returns {string} 来源行文案。
+			 */
+			const sourceLineOf = (key) => {
+				const raw = configSources !== null && typeof configSources === "object" ? configSources[key] : null;
+				const labelKey = `limit.source.${typeof raw === "string" ? raw : "unknown"}`;
+				const label = t(labelKey);
+				const sourceText = label === labelKey ? t("limit.source.unknown") : label;
+				return fillLiteral(t("card.source"), "{source}", sourceText);
 			};
 
 			/**
@@ -8239,8 +8473,10 @@ window.__ModuleLoader__.load({
 					warn: warnLineOf(field),
 					onReset: () => stageClear(field.path),
 					control: (controlId, describedby) =>
-						field.kind === "select" || field.kind === "bool"
-							? jsxRuntime.jsxs("select", {
+						jsxRuntime.jsxs(react.Fragment, {
+							children: [
+								field.kind === "select" || field.kind === "bool"
+									? jsxRuntime.jsxs("select", {
 									id: controlId,
 									className: "dsafm_input",
 									value: draftOf(field),
@@ -8280,6 +8516,10 @@ window.__ModuleLoader__.load({
 									"aria-describedby": describedby,
 									onChange: (event) => stageText(field, event.target.value),
 								}),
+								// 来源行（design §10.2）：紧随字段控件之后，普通文字。
+								jsxRuntime.jsx("p", { className: "dsafm_f_source", id: `${NS}-source-${field.path.join(".")}`, children: sourceLineOf(field.path.join(".")) }),
+							],
+						}),
 				});
 			};
 
@@ -8663,9 +8903,14 @@ window.__ModuleLoader__.load({
 					helpText: t("help.reviewer.model"),
 					onReset: () => stageClear(["reviewer", "model"]),
 					control: (controlId, describedby) =>
-						jsxRuntime.jsx("div", {
-							className: "dsafm_ctl",
-							children: modelSelect(displayChoice.model, chooseDefaultModel, controlId, describedby),
+						jsxRuntime.jsxs(react.Fragment, {
+							children: [
+								jsxRuntime.jsx("div", {
+									className: "dsafm_ctl",
+									children: modelSelect(displayChoice.model, chooseDefaultModel, controlId, describedby),
+								}),
+								jsxRuntime.jsx("p", { className: "dsafm_f_source", id: `${NS}-source-reviewer.model`, children: sourceLineOf("reviewer.model") }),
+							],
 						}),
 					after: jsxRuntime.jsxs(react.Fragment, {
 						children: [
@@ -8725,6 +8970,7 @@ window.__ModuleLoader__.load({
 									onClick: () => updateRows([...displayTable, { provider: null, model: "", ref: "", effort: "" }]),
 									children: t("card.map.add"),
 								}),
+								jsxRuntime.jsx("p", { className: "dsafm_f_source", id: `${NS}-source-reviewer.parentModelRules`, children: sourceLineOf("reviewer.parentModelRules") }),
 							],
 						}),
 				});
@@ -8940,6 +9186,7 @@ window.__ModuleLoader__.load({
 									onClick: () => updateConcRows([...concDisplayRows, { model: "", max: "", modelCustom: false }]),
 									children: t("card.map.add"),
 								}),
+								jsxRuntime.jsx("p", { className: "dsafm_f_source", id: `${NS}-source-concurrency.models`, children: sourceLineOf("concurrency.models") }),
 							],
 						}),
 				});
@@ -8955,16 +9202,21 @@ window.__ModuleLoader__.load({
 					helpText: t("help.trigger.presets"),
 					onReset: () => stageClear(["trigger", "presets"]),
 					control: (controlId, describedby) =>
-						PresetPicker({
-							t,
-							catalog: presetCatalogState ?? null,
-							open: presetsOpen,
-							setOpen: setPresetsOpen,
-							id: controlId,
-							describedby,
-							selected: displayPresets,
-							writable,
-							onChange: (next) => stageValue(["trigger", "presets"], next),
+						jsxRuntime.jsxs(react.Fragment, {
+							children: [
+								PresetPicker({
+									t,
+									catalog: presetCatalogState ?? null,
+									open: presetsOpen,
+									setOpen: setPresetsOpen,
+									id: controlId,
+									describedby,
+									selected: displayPresets,
+									writable,
+									onChange: (next) => stageValue(["trigger", "presets"], next),
+								}),
+								jsxRuntime.jsx("p", { className: "dsafm_f_source", id: `${NS}-source-trigger.presets`, children: sourceLineOf("trigger.presets") }),
+							],
 						}),
 				});
 
@@ -9830,6 +10082,19 @@ window.__ModuleLoader__.load({
 			};
 
 			/**
+			 * 会话显示标题（只读）：`sessions.list` 快照的 `byId[sessionId].displayTitle`，非空字符串才取，
+			 * 否则 null（来源行退回显示子会话 id）。
+			 * @param {string} sessionId - 会话 id。
+			 * @returns {string | null} 显示标题或 null。
+			 */
+			const sessionTitleOf = (sessionId) => {
+				const snapshot = sessionListSnapshotOf();
+				const byId = snapshot?.byId;
+				const row = byId !== null && typeof byId === "object" ? byId[sessionId] : undefined;
+				return typeof row?.displayTitle === "string" && row.displayTitle.length > 0 ? row.displayTitle : null;
+			};
+
+			/**
 			 * 会话来源：`{ origin, parentId, rootId }`；读不到行时 origin 为 null。委派链根会话按
 			 * `parentId` 逐级上溯到非子代理行为止（环或断链时停在已知最上层）。
 			 * @param {string} sessionId - 会话 id。
@@ -10064,7 +10329,7 @@ window.__ModuleLoader__.load({
 						order: 20,
 						locale: NS,
 						label: reviewViewLabel,
-						inject: () => ({ rpcCall: call, sessionIdOf, subscribeSessions, useNsT, traceMaxRecords: traceMaxRecordsOf }),
+						inject: () => ({ rpcCall: call, sessionIdOf, subscribeSessions, useNsT, traceMaxRecords: traceMaxRecordsOf, openSettings: requestLocateField, settingsWritable: settingsWritableOf, sessionTitleOf }),
 					},
 					ReviewView,
 				);

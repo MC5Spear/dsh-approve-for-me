@@ -2782,3 +2782,39 @@ test('§8.5 恢复：确认未追加的行在后续写入前按原序补写，�
   assert.deepEqual(listed.records.map((row) => row.approvalId), ['r1', 'r2']);
   assert.equal((await reloaded.detail('s1', 'r1')).record.finalOutcome, 'allowed-once');
 });
+
+test('ISS-694 根会话指针行：保留来源与记录会话标识，详情转到子会话；旧行没有标识也照常读取', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir });
+  await store.init();
+  const child = entry({ sessionId: 'child', parentSessionId: 'root', rootSessionId: 'root', approvalId: 'ac', callId: 'cc' });
+  assert.equal(await store.record(child), true);
+  assert.equal(await store.record({ ...child, kind: 'settle', finalOutcome: 'allowed-once', decisionSource: 'model', endedAt: 2000 }), true);
+  assert.equal(await store.record(entry({ sessionId: 'solo', approvalId: 'as', callId: 'cs' })), true);
+  await store.flush();
+
+  const rootList = await store.list('root');
+  assert.equal(rootList.status, 'ok');
+  const pointer = rootList.records.find((row) => row.approvalId === 'ac');
+  assert.ok(pointer, '子代理记录在根会话列表里出现');
+  assert.equal(pointer.recordSessionId, 'child', '指针行指向子会话');
+  assert.equal(pointer.rootSessionId, 'root');
+  assert.equal(pointer.parentSessionId, 'root');
+  assert.equal(pointer.decision, undefined, '指针行不带完整正文');
+  assert.equal(pointer.input, undefined);
+  const childList = await store.list('child');
+  assert.equal(childList.records.length, 1, '子会话按审批合并为一行');
+  assert.equal(childList.records[0].finalOutcome, 'allowed-once');
+  assert.equal(childList.records[0].recordSessionId, null, '子会话原行没有指针标识');
+  assert.equal(readFileSync(join(dir, 'child.jsonl'), 'utf8').trim().split('\n').length, 2, '子会话文件保留 review 与 settle 两行');
+
+  const detail = await store.detail('root', 'ac');
+  assert.equal(detail.status, 'ok');
+  assert.equal(detail.recordSessionId, 'child', '根会话详情转到子会话记录');
+  assert.equal(detail.record.sessionId, 'child');
+
+  const solo = await store.list('solo');
+  assert.equal(solo.status, 'ok');
+  assert.equal(solo.records[0].recordSessionId, null, '旧记录没有新标识仍照常显示');
+  assert.equal((await store.detail('solo', 'as')).record.sessionId, 'solo');
+});
