@@ -524,6 +524,13 @@ test('ISS-696 配置层读取：按加载器里的本行条目认配置层条目
     { ok: true, inherited: { a: 1 }, override: { b: 2 } },
     '同 id 同父树的条目按行 id 认',
   );
+  // 3b) 真实 loader 的 entries() 是生成器（EntryTree.entries），不是数组。
+  const generatorLoader = { entries: function* () { yield otherEntry; yield ownEntry; } };
+  assert.deepEqual(
+    readConfigLayers({ fiber: { entry: otherEntry }, get: (serviceName) => (serviceName === 'configEditor' ? { configuration: () => [ownRow] } : serviceName === 'loader' ? generatorLoader : undefined) }),
+    { ok: true, ...layers },
+    '生成器形态的 loader.entries 也能找到本行',
+  );
   // 4) 读不到的四态。
   assert.deepEqual(readConfigLayers({ fiber: { entry: ownEntry }, get: () => undefined }), { ok: false }, '服务缺失时读不到');
   assert.deepEqual(readConfigLayers(ctxOf({ entry: ownEntry, rows: [{ entry: otherEntry, inherited: {}, override: {} }], loaderEntries: [ownEntry] })), { ok: true, inherited: undefined, override: ownEntry.options.config }, '快照无本行时退回本行条目写入层');
