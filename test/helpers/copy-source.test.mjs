@@ -46,6 +46,7 @@ test('copy-source：只以候选表头紧跟分隔行判定表头，小节内可
     '|---|---|---|',
     '| 模式选择 | 跟随 DSH<br>中文<br>英文 | Follow DSH<br>Chinese<br>English |',
     '| 第二行 | 甲 | A |',
+    '| 表内像表头的行 | 中文数据 | English data |',
     '说明段落结束第一张表。',
     '',
     '| 位置及条件 | 中文 | English |',
@@ -54,9 +55,10 @@ test('copy-source：只以候选表头紧跟分隔行判定表头，小节内可
     '',
   ].join('\n');
   const parsed = parseRequirements(sample);
-  assert.equal(parsed.tables.get('6.4')?.length, 3, '同一小节的两张表都读入，数据行既不是表头也不是分隔行');
-  assert.deepEqual(parsed.tables.get('6.4')?.map((row) => row.key), ['模式选择', '第二行', '第三行']);
-  assert.equal(parsed.counts['6.4'], 3);
+  assert.equal(parsed.tables.get('6.4')?.length, 4, '同一小节的两张表都读入，数据行既不是表头也不是分隔行');
+  assert.deepEqual(parsed.tables.get('6.4')?.map((row) => row.key), ['模式选择', '第二行', '表内像表头的行', '第三行']);
+  assert.deepEqual(parsed.tables.get('6.4')?.[2].zh, ['中文数据'], '表内形似表头的数据行按数据行读出');
+  assert.equal(parsed.counts['6.4'], 4);
   // 自备文本里第一行外观像表头但下一行不是分隔行：不算表头，不开始表。
   const noSep = parseRequirements('# 6.4 示例\n\n| 位置 | 中文 | English |\n| 行一 | 甲 | A |\n');
   assert.equal(noSep.tables.get('6.4'), undefined);
