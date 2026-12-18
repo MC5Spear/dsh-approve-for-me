@@ -491,6 +491,9 @@ test('ISS-696 设置字段来源：用户覆盖、宿主配置、插件默认与
   assert.equal(sourceOfPath(layers, 'concurrency.models[p/m]'), 'user-setting');
   assert.equal(sourceOfPath({ ok: false, reason: 'unreadable' }, 'reviewer.timeoutMs'), 'unknown');
   assert.equal(sourceOfPath(undefined, 'reviewer.timeoutMs'), 'unknown');
+  // 继承层不可得（只读到写入层）：未覆盖字段按 unknown，不猜插件默认。
+  assert.equal(sourceOfPath({ ok: true, override: { reviewer: { timeoutMs: 1 } } }, 'reviewer.timeoutMs'), 'user-setting');
+  assert.equal(sourceOfPath({ ok: true, override: { reviewer: { timeoutMs: 1 } } }, 'reviewer.maxTokens'), 'unknown');
 });
 
 test('ISS-696 配置层读取：按加载器里的本行条目认配置层条目，服务缺失／无本行／调用抛错都按读不到处理', () => {
@@ -523,7 +526,7 @@ test('ISS-696 配置层读取：按加载器里的本行条目认配置层条目
   );
   // 4) 读不到的四态。
   assert.deepEqual(readConfigLayers({ fiber: { entry: ownEntry }, get: () => undefined }), { ok: false }, '服务缺失时读不到');
-  assert.deepEqual(readConfigLayers(ctxOf({ entry: ownEntry, rows: [{ entry: otherEntry, inherited: {}, override: {} }], loaderEntries: [ownEntry] })), { ok: false }, '没有本插件行时读不到');
+  assert.deepEqual(readConfigLayers(ctxOf({ entry: ownEntry, rows: [{ entry: otherEntry, inherited: {}, override: {} }], loaderEntries: [ownEntry] })), { ok: true, inherited: undefined, override: ownEntry.options.config }, '快照无本行时退回本行条目写入层');
   assert.deepEqual(readConfigLayers({ fiber: { entry: ownEntry }, get: (serviceName) => (serviceName === 'configEditor' ? { configuration: () => { throw new Error('editor down'); } } : undefined) }), { ok: false }, '调用抛错时读不到');
   assert.deepEqual(readConfigLayers({ fiber: { entry: ownEntry }, get: (serviceName) => (serviceName === 'configEditor' ? {} : undefined) }), { ok: false }, '没有 configuration 方法时读不到');
   // 5) loader 不可用时退回 ctx 自己的 Entry；两侧都缺失时不得把 undefined 当匹配。
