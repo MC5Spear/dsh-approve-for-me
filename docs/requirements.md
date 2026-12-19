@@ -272,9 +272,9 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 专项规则拒绝后，可移除被命中的说明字样，或改用实质更安全、不命中规则的操作重新申请；目的和授权基础不变时，不仅因重送而判为规避。仅换等价写法实现同一危险结果仍属绕过。模型拒绝后，用户知情作出的明确批准只改变所覆盖事项的授权判断。后续申请仍须核实实际对象与后果；同意执行不能证明按钮的去向、脚本是否安全或步骤确有必要，也不能覆盖 H1—H3、其他绝对禁止或仍属严重风险的动作。
 
-#### 3.3.1 可选解释器提醒
+#### 3.3.1 按实际命令提醒审查模型
 
-`reviewer.interpreterHints` 默认开启，可关闭。提醒按实际执行的解释器选择，覆盖赋值、路径展开、切换目录及错误处理；例如 PowerShell 变量名不区分大小写，`$HOME` 是只读自动变量，赋值失败后是否继续取决于错误处理。嵌套调用考虑实际执行内层动作的解释器，无法确定时使用中性提醒。该功能不增加强制拒绝、证明登记、工具调用步骤或预算；关闭只移除额外提醒，不改变基本风险判断和 H1—H3。
+命令涉及解释器时，插件按实际执行环境提供相应提醒，不需要用户设置。核对赋值、路径展开、切换目录及错误处理。例如 PowerShell 变量名不区分大小写，`$HOME` 是只读自动变量，赋值失败后是否继续取决于错误处理。嵌套调用看实际执行内层动作的解释器；涉及解释器但无法辨认时用中性提醒。不涉及命令解释器时不附这段提示。提醒不增加强制拒绝、证明登记、工具调用步骤或预算，不改变基本风险判断和 H1–H3。
 
 ### 3.4 退役的文本拒绝规则
 
@@ -430,7 +430,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 **模型回复长度沿用 DSH 和所选模型服务的设置。** 首次判断、调查后继续、压缩、恢复、重试及用户开启的后台整理均不另传插件专用的生成上限，也不另设隐藏上限。按 3.1.4 为回复和推理预留输入窗口中的空间；预留量仅用于组织材料，不限制模型实际生成长度。服务未报告上限时不把估算值当作实报。达到服务的生成上限仍按 3.5 和 4.4 处理；没有完整的有效结论就不自动批准。单次生成上限不是一次审批或整个任务的费用上限。
 
-`reviewer.temperature` 未指定时不传；显式值必须为 `[0,2]` 的有限数，`0` 有效，按原值发送。供应商不接受时报告故障，不自动换值。控件区分生效值、草稿和覆盖来源，读写失败不得假装成功。
+**模型温度也沿用 DSH 和所选服务的设置。** 插件不为审批、调查、压缩、重试或后台整理单独指定温度，不以固定数值替代服务默认。用户对推理强度的选择仍按 5.1 生效。控件区分生效值、草稿和覆盖来源，读写失败不得假装成功。
 
 ### 5.3 配置默认值
 
@@ -446,8 +446,6 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | `reviewer.model` / `reviewer.parentModelRules` | `''` / `[]` | 全局默认和模型映射按 5.1 |
 | `reviewer.timeoutMs` | `180000` | 总时限，`0` 立即超时，不开始尝试 |
 | 审查内部尝试 | 最多 `2` 次 | 首次加一次重试，共用总时限及额度 |
-| `reviewer.temperature` | 未指定 | 不传温度；显式值包括 `0` 按原值发送 |
-| `reviewer.interpreterHints` | `true` | 可选解释器提醒，关闭不改变基本判断或 H1—H3 |
 | `reviewer.allowShareReads` | `false` | 在 DSH 配置中保存；按 [3.2.2](<#shared-drive-reads>) 控制后续申请的主动文件调查，不改变执行权限 |
 | 审查模型的推理强度 | 自动选择 | 未指定时沿用 DSH 或服务默认，不代选低档 |
 | 参考往次审批分析／后台整理任务背景 | 关闭／关闭 | 两项独立的实验选择；资料和计费条件见 3.1.5，不能用共享盘或记录开关代替 |
@@ -458,8 +456,8 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | `ui.humanCardDuringReview` | `true` | 主会话和分叉可在审查中人工抢答 |
 | `ui.inject` | `all` | 通知允许、拒绝、超时和故障；`reject` 不通知允许，`off` 不通知。插件按 4.3 组织内容 |
 | `ui.trace.ownView` / `ui.trace.turnSummary` / `ui.trace.legacyRow` | `true` / `true` / `false` | 独立记录与耗时对照，近似轨迹行默认关闭 |
-| `ui.trace.capture` / `ui.trace.maxRecords` | `summary` / `200` | 摘要采集和列表回读条数；详情按 7.3 在记录内继续查看，不限制审批证据 |
-| `ui.trace.diskKeepSessions` / `ui.trace.diskMaxBytes` | `0` / `0` | 默认不自动删除。用户可另设已结束会话数和总字节数上限；回读窗口的 200 条不是清理上限 |
+| `ui.trace.capture` | `summary` | 默认采集摘要。记录列表和详情按 7.3 按需读取，不限制审批证据 |
+| `ui.trace.diskKeepSessions` / `ui.trace.diskMaxBytes` | `0` / `0` | 默认不自动删除。用户可另设已结束会话数和总字节数上限。分页不影响磁盘保留 |
 | `audit.enabled` / `audit.includePrompt` / `audit.includeRaw` / `audit.maxLineBytes` | `true` / `false` / `false` / `4096` | 默认审计，不采提示和原始回复全文；日志长度不作审批上限 |
 | `context.redactPatterns` | 六类默认规则 | 只处理审计、通知和记录中的 `sk-` 密钥、Bearer 值、口令等键值、私钥块、认证头和网址中的用户名密码。自定义清单替换默认规则，空表不处理；不改变送审内容 |
 | `language.ui` / `language.agent` | `auto` / `en` | 界面跟随宿主；模型及执行助手文案默认英文 |
@@ -474,11 +472,14 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 移除迁移功能不等于清空数据。不得因此删除原配置或历史文件。现行格式的设置仍按本版规则读取和校验，保存、重启回读和损坏文件保护不变；不以旧确认代替当前设置。退役字段不再生效。接管名单中的 `auto` 是现行配置冲突，按第 2 章处理，无须导入或确认迁移。
 
-以下三项不再是用户配置，设置页、帮助、恢复默认及故障定位均不再提供相应入口，也不转成隐藏配置。旧配置即使保留这些键，加载、保存其他设置和重启后都不会恢复旧限制。不要自动改写用户配置或删除记录。实际交付时在两语升级说明中说明以下影响：
+以下设置不再提供给用户，设置页、帮助、恢复默认及故障定位均不再提供相应入口，也不转成隐藏配置。旧配置即使保留这些键，加载、保存其他设置和重启后都不会恢复旧行为。不要自动改写用户配置或删除记录。交付时在中英文升级说明中写清以下影响：
 
 - `ui.injectMaxBytes`：通知不再按指定字节数截断，改按 4.3 保留影响行动的内容。通知可能比原来长或短，通知哪些结果仍由用户选择。
 - `ui.trace.maxBytes`：不再限制每个字段总共能显示多少字节。长内容可按 7.3 在记录中继续查看；这不会使原先未保存或已清理的内容重新出现。
 - `reviewer.maxTokens`：效果与原来设为 `0` 时相同。原来填写的正数不再覆盖模型设置，单次回复可能更长或更短，耗时、费用和可用输入空间都可能变化。需要调整时先核对 DSH 和模型服务可用的设置及其影响范围，不承诺只影响插件。
+- `reviewer.temperature`：原来单独指定的温度（包括 `0`）不再生效。插件与 DSH 不再分别设置温度，模型回答可能变化。
+- `reviewer.interpreterHints`：取消开关，保留 3.3.1 的提醒。原来关闭过的用户也会在相关命令送审时用到这项提示，不影响专项保护。
+- `ui.trace.maxRecords`：列表自动分页，不再按旧条数限制能查到的记录。原来设为 `0` 且仍显示记录页的用户，升级后打开记录页会读取历史。希望不读历史列表时，请先关闭「显示审查记录」。这项选择不停止采集或删除记录。
 
 #### 5.3.2 用户决定什么，插件自动处理什么
 
@@ -490,9 +491,9 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 什么时候由人决定 | `fallback` 控制自动未允许后是否转人工，`ui.humanCardDuringReview` 控制能否提前作答。人工时限和起算点决定还剩多少作答时间；它们不延长自动审查或给委派子代理增设人工备用。 |
 | 服务、资料和判断条件 | 默认选模、会话选择、按执行模型匹配及强度共同决定资料去向和用量。共享盘开关决定能否主动访问，解释器提醒只影响提示。两种语言分别服务用户与 Agent。 |
 | 愿意等待多久、同时用多少资源 | 审查总时限与排队时间分别约束处理和等待。队列容量决定能否等候；是否合并计时决定等待会不会占用审查时间。全局、会话和模型并发分别限制总负载、同一任务争用和特定服务负载，零个名额不是不限。 |
-| 调整模型参数 | 用户可指定温度，也可以沿用服务默认值。回复长度由 DSH 和模型服务处理，插件负责组织输入、预留工作空间和按需压缩。 |
+| 调整模型参数 | 用户可选择推理强度。温度和回复长度由 DSH 和模型服务处理，插件负责组织输入、预留工作空间和按需压缩。 |
 | 执行助手收到什么 | 用户通过 `ui.inject` 选择通知哪些结果。插件按 4.3 保留关键理由、条件和下一步，减少不必要的上下文占用。通知不改变审批依据或记录采集。 |
-| 查看和保留什么 | 记录页、耗时对照和近似轨迹行控制显示；`ui.trace.maxRecords` 控制一次读取多少条列表记录。插件按需显示长内容。能查看什么取决于当时采集并保存的内容和当前读取权限。只有磁盘清理设置决定是否自动删除已结束会话的记录。 |
+| 查看和保留什么 | 用户选择是否显示记录页、耗时对照和近似轨迹行。关闭记录页后不为该页读取历史列表。插件按需读取列表和长内容。能查看什么取决于当时采集并保存的内容和当前读取权限。只有磁盘清理设置决定是否自动删除已结束会话的记录。 |
 | 审计与隐私 | 审计开关、是否另含提示或原始回复、单行长度及是否逐条记录跳过，分别控制排障资料和日志占用。单行长度为零不裁剪。出口遮蔽规则不等于停止采集、阻止送审或保证所有秘密都能识别。 |
 
 ### 5.4 两个独立语言开关
@@ -507,9 +508,9 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 从宿主插件面板进入已安装插件详情即可设置，不再进入另一配置页。只有正在读取安装状态、用户须等待读取结果才能继续时，才显示加载提示。安装未完成、加载失败或无法确认并影响使用时，按实际情况提示，不恢复旧迁移页面。仅在宿主支持的本机回环入口写入；不可写或读不到配置时说明原因和可用入口，不把未知值显示成默认值，也不影响审批。
 
-**不展开也能看懂。** 设置按 6.4 总表顺序分成九组。每组一张带边框和圆角的卡片，沿用宿主的深浅主题与表单样式。左侧箭头和标题用于开合，右侧问号用于查看详情。标题下始终显示该组用途；展开后不再重复这段话。字段竖排，不给每个字段再套卡片。初次打开只展开「基本设置」，直接提供默认审查模型、推理强度、审查时限和「自动审查未允许时」。保存按钮在各组之外。移除退役机制的控件、帮助及无效恢复入口。
+**不展开也能看懂。** 设置按 6.4 总表顺序分成八组。每组一张带边框和圆角的卡片，沿用宿主的深浅主题与表单样式。左侧箭头和标题用于开合，右侧问号用于查看详情。标题下始终显示该组用途；展开后不再重复这段话。字段竖排，不给每个字段再套卡片。初次打开只展开「基本设置」，直接提供默认审查模型、推理强度、审查时限和「自动审查未允许时」。保存按钮在各组之外。移除退役机制的控件、帮助及无效恢复入口。
 
-**设置与实际效果。** 收起时仍能核对接管状态、共享盘读取、主会话和分叉能否提前作答、全局并发上限、记录内容和自动清理状态。显示已确认的生效值，而非草稿、默认示例或本会话正在执行的操作。接管受阻或状态未知时说明原因，不把模式开关当作已接管。共享盘开关不能提供预期保护时，限制与设置同处可见。人工时限为零时不显示可以提前作答；并发上限不是当前运行数；每次回读条数不是磁盘保留条数。
+**设置与实际效果。** 收起时仍能核对接管状态、共享盘读取、主会话和分叉能否提前作答、全局并发上限、记录内容和自动清理状态。显示已确认的生效值，而非草稿、默认示例或本会话正在执行的操作。接管受阻或状态未知时说明原因，不把模式开关当作已接管。共享盘开关不能提供预期保护时，限制与设置同处可见。人工时限为零时不显示可以提前作答；并发上限不是当前运行数；隐藏记录页不等于停止采集。
 
 **选择之前说明后果。** 「审查资料与隐私」集中说明资料用途，分别提供共享盘和 3.1.5 两项实验的选择。即使该组收起，启用自动审批或选择审查模型前也能直接看见哪些资料可能发往哪项服务，不要求用户先点问号。选模处给出模型能力建议。选择共享盘读取前说明影响和已知的平台限制。送审、记录到本机和清理旧记录分开说明。
 
@@ -564,6 +565,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 默认模型设置 | 默认审查模型 | Default review model |
 | 推理强度 | 推理强度 | Reasoning effort |
 | 未指定强度的选项 | 自动选择 | Automatic |
+| 基本设置：选择审查模型时的用量说明；记录页解释用量时共用 | 温度和回复长度沿用 DSH 和模型服务的设置。一次审批可能多次调用模型，调查和压缩也会产生用量。 | DSH and the model service control temperature and response length. A review may involve multiple model calls, including calls for investigation and compaction. |
 | 全局默认未设置，仅在设置页说明 | 留空时，如需使用全局默认，插件会单独调用执行助手的模型。 | If left blank, the plugin calls the assistant’s model separately when the global default is needed. |
 | 选模建议，设置页及选模帮助 | 请选择能理解长对话、遵循指令、使用调查工具并判断操作后果的模型。可以参考 DeepSeek V4.1 Flash。模型也可能误批；不能承担误批后果时，请事先改用插件不接管、可以人工审批的预设。 | Choose a model that can follow instructions, understand long conversations, use investigation tools and assess consequences. DeepSeek V4.1 Flash is one option. Models can approve the wrong action. If you cannot accept that risk, first switch to a preset that allows manual approval outside this plugin. |
 | 全局默认的详细说明，仅在帮助中显示 | 本会话没有单独选择时，委派子代理先看根会话有没有指定审查模型。两处都未指定且没有匹配规则，或选定的审查模型不可用时，才用全局默认。 | If a delegated agent has no session choice, it first checks for an explicit review model in the root session. The global default applies if neither session has a choice and no rule matches, or if the selected review model is unavailable. |
@@ -591,8 +593,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 分组标题与常驻说明：隐私 | 审查资料与隐私<br>了解哪些资料会发给审查模型，选择是否允许审查器读取共享盘。 | Review data and privacy<br>See what goes to the review model and choose whether the reviewer may read network shares. |
 | 分组标题与常驻说明：人工 | 人工审批<br>设置主会话和分叉会话能否在审查期间提前作答，以及等待人工答复的时限。 | Manual approval<br>Choose whether you can answer during review in main and forked sessions, and set the time limit for a manual answer. |
 | 分组标题与常驻说明：排队 | 排队与并发<br>限制同时审查的申请数，设置有多少申请可以排队、最多等多久。 | Queue and concurrency<br>Limit simultaneous reviews and set how many requests can queue and how long they can wait. |
-| 分组标题与常驻说明：用量 | 模型用量<br>回复长度沿用 DSH 和模型服务的设置。一次审批可能多次调用模型，调查和压缩也会产生用量。 | Model usage<br>DSH and the model service control response length. A review may involve multiple model calls, including calls for investigation and compaction. |
-| 分组标题与常驻说明：记录 | 审查记录<br>选择在本机保存哪些内容、每次显示多少条记录，以及何时清理旧记录。 | Review records<br>Choose what to save locally, how many records to show at a time, and when to clean up older records. |
+| 分组标题与常驻说明：记录 | 审查记录<br>选择是否显示记录页、在本机保存哪些内容，以及何时清理旧记录。 | Review records<br>Choose whether to show the records view, what to save locally and when to clean up older records. |
 | 分组标题与常驻说明：语言 | 语言与通知<br>分别选择界面和审查使用的语言，设置哪些结果要通知执行助手。 | Language and notifications<br>Choose interface and review languages separately and decide which outcomes to send to the assistant. |
 | 默认预设名，用户未自定义时 | 自动审批 | Auto approval |
 | 同一预设默认说明，用户未覆盖时 | 默认使用与 `workspace-write` 相同的沙箱和审批策略。符合接管条件的升权请求先由插件审查。 | By default, this preset uses the same sandbox and approval policy as `workspace-write`. The plugin reviews escalation requests within its configured scope. |
@@ -662,7 +663,6 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | `trigger.auditEverySkip` | 逐条记录因预设不匹配而跳过的申请<br>默认合并同一会话里原因相同的跳过记录。<br>此项只改变审计记录的数量，不改变哪些请求需要审查。 | Log each request skipped because of its preset<br>By default, repeated skips for the same reason in one session are grouped.<br>This changes the number of audit entries, not which requests are reviewed. |
 | `allowEscalationTo` | 可批准的最高权限<br>超过此权限的申请会被直接拒绝。<br>权限在上限以内时，插件仍会检查规则并审查本次操作。 | Highest permission that can be approved<br>Requests above this level are denied directly.<br>An action within this limit still has to pass the rules and review. |
 | `unknownSubject` | 无法识别操作时<br>默认直接拒绝无法辨认的操作。<br>也可以让模型根据已知参数继续判断。看不到的目标或参数会标为缺失。 | When the action cannot be identified<br>By default, an unidentified action is denied directly.<br>You can instead let the model review the known arguments. Missing targets or arguments are identified as such. |
-| `reviewer.interpreterHints` | 提醒模型核对命令解释器<br>默认提醒模型留意命令实际怎样执行。<br>提醒涉及变量赋值、路径展开和出错后是否继续。关闭只移除额外提醒，不改变专项规则。 | Remind the model to check the command interpreter<br>By default, the model gets a reminder about how the command will actually run.<br>The reminder covers assignments, path expansion, and what happens after an error. Turning it off does not change the special rules. |
 | `reviewer.parentModelRules` | 按执行助手的模型选择审查模型<br>本会话和委派根会话都没选审查模型时，才按当前执行助手的模型匹配。<br>先匹配指定供应商和模型，再匹配任意供应商下的同名模型。每个条件只能有一条规则。 | Select a reviewer by the assistant’s model<br>Rules use the acting assistant’s model only if neither this session nor its delegation root has a review model choice.<br>The plugin first matches the exact provider and model, then the same model from any provider. Each condition can have only one rule. |
 | `ui.humanCardDuringReview` | 审查期间显示人工审批卡片<br>主会话和分叉会话可在自动审查结束前作答。<br>关闭后，只有确实转交人工时才显示卡片。有效的人工答复先到，插件就采用该答复。 | Show the approval card during review<br>Main and forked sessions can accept a manual answer before automatic review finishes.<br>When off, the card appears only on a manual handoff. A valid manual answer that arrives first determines the outcome. |
 | `human.timeoutMs` | 人工等待时限<br>单位为毫秒。0 表示不等待人工答复。<br>人工时限为 0 时不显示可抢答的卡片；如果申请转交人工，就立即拒绝。自动审查仍使用自己的时限。 | Manual approval time limit<br>In milliseconds. Zero means no time to answer manually.<br>At zero, the card is not available for an early manual answer. A manual handoff is denied immediately. Automatic review keeps its own time limit. |
@@ -673,12 +673,10 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | `concurrency.queueMax` | 最多排队的申请数<br>所有会话共用这个数量。0 表示不排队。<br>有空位的申请仍可直接开始。不能立即开始而又不能排队时，按「自动审查未允许时」处理。 | Maximum queued requests<br>All sessions share this limit. Zero disables queueing.<br>A request can still start immediately if there is capacity. If it cannot start or queue, the automatic review fallback applies. |
 | `concurrency.queueTimeoutMs` | 最长排队时间<br>单位为毫秒。0 表示需要排队时立即超时。<br>排队时限绑定在本次申请上。更改设置不会重新计时。 | Maximum queue wait<br>In milliseconds. At zero, a request that needs to queue times out immediately.<br>The queue time limit belongs to this request. Changing the setting does not restart its clock. |
 | `concurrency.queueCountsTowardReview` | 排队计入审查时限<br>默认单独计算排队时间。<br>开启后，从收到申请起计算审查总时限；排队等待上限仍然有效，以先到者为准。 | Count queue time toward review<br>Queue time is counted separately by default.<br>When on, the total review clock starts when the request arrives. The queue limit also applies; the earlier deadline wins. |
-| `reviewer.temperature` | 模型温度<br>不指定时，插件沿用模型服务的温度设置。<br>也可以指定 0 至 2 的数值；0 是一个有效值。供应商不接受所填的值时，插件会报告错误，不另换数值。 | Model temperature<br>Leave this unset to use the model service’s temperature setting.<br>Alternatively, enter a number from 0 to 2, including 0. If the provider rejects it, the plugin reports the error instead of substituting another value. |
-| `ui.trace.ownView` | 显示审查记录<br>在会话中查看插件的审批结果。<br>关闭只隐藏记录页。已保存的记录不会因此删除。 | Show review records<br>View the plugin’s approval outcomes in the session.<br>Turning this off hides the view. It does not delete saved records. |
+| `ui.trace.ownView` | 显示审查记录<br>打开记录页时按需读取历史记录。<br>关闭后隐藏记录视图，不再为该视图读取历史列表。新审批仍按「记录内容」保存，旧记录不会因此删除。 | Show review records<br>History loads on demand when you open the records view.<br>Turning this off hides the view and stops loading its history list. New reviews are still saved according to “Record contents”. Existing records are not deleted. |
 | `ui.trace.capture` | 记录内容<br>默认保存摘要。选择全文可能在本机保存私人资料。<br>不采详情时仍保留基本结果；全文另保存实际取得的提示、输入和模型回复。减少采集不会删除旧记录。 | Record contents<br>Summaries are saved by default. Full capture may store private information locally.<br>With details off, basic outcomes are still kept. Full capture adds the available prompt, input, and model reply. Reducing capture does not delete old records. |
 | `ui.trace.turnSummary` | 每轮耗时对照<br>分别查看审批和业务工具执行所用的时间。<br>两项能够关联时才作对照。不能确认执行时长时只显示已知时间。 | Timing comparison by turn<br>Compare time spent on approval and on the requested tool.<br>A comparison appears only when the two can be linked. If execution time is unknown, only known durations are shown. |
 | `ui.trace.legacyRow` | 在轨迹中显示审批摘要<br>默认关闭。开启会额外显示一行插件摘要。<br>这是插件根据审批记录显示的摘要，可能与会话通知重复。 | Show an approval summary in the trajectory<br>Off by default. Turn it on to add a plugin summary row.<br>The plugin derives this row from its records. It may repeat information in a session notification. |
-| `ui.trace.maxRecords` | 每次显示的记录数<br>0 表示不读取历史列表。<br>只影响此会话一次显示多少条记录，不会删除磁盘文件。 | Records shown at a time<br>Zero skips reading the history list.<br>This affects how many records appear for this session. It does not delete files. |
 | `ui.trace.diskKeepSessions` | 最多保留多少个已结束会话的记录<br>超过上限会删除最久没有写入的已结束会话记录。0 关闭这项清理。<br>总占用上限仍单独生效。需要长期保留的记录请先备份。 | Finished sessions to keep<br>Above the limit, the oldest inactive finished-session records are deleted. Zero disables this limit.<br>The total size limit still applies separately. Back up records you want to keep. |
 | `ui.trace.diskMaxBytes` | 记录总占用上限（字节）<br>超过上限会清理已结束会话的记录。0 关闭这项清理。<br>插件优先清理最久没有写入的已结束会话。会话数上限仍单独生效。 | Total record size limit (bytes)<br>Above the limit, records of finished sessions are removed. Zero disables this limit.<br>The plugin removes the oldest inactive finished-session records first. The session count limit still applies separately. |
 | `language.ui` | 插件界面语言<br>选择插件设置、审批卡和记录使用的语言。<br>选择跟随 DSH 时，插件随宿主界面切换。已有记录中的原始命令和模型回复保持原样。 | Plugin interface language<br>Choose the language for settings, approval cards, and records.<br>With “Follow DSH” selected, the plugin follows the host interface language. Original commands and model replies in existing records are unchanged. |
@@ -704,7 +702,6 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | `ui.trace.capture`：off / summary / full | 不采集详情<br>仅摘要<br>全文 | No detail capture<br>Summary only<br>Full text |
 | `ui.inject`：all / reject / off | 允许、拒绝、超时和故障<br>仅拒绝、超时和故障<br>不发送 | Approvals, denials, timeouts, and failures<br>Denials, timeouts, and failures only<br>Do not send |
 | `language.ui`：auto；两种语言供两个语言选择器使用 | 跟随 DSH<br>中文<br>英文 | Follow DSH<br>Chinese<br>English |
-| 温度：未指定／显式／输入框占位／非法值 | 使用模型默认值<br>指定数值<br>0–2<br>请输入 0 至 2 之间的数字。 | Use the model default<br>Set a value<br>0–2<br>Enter a number from 0 to 2. |
 | 毫秒、秒、字节和 token 单位；极小正秒数、非法草稿 | 毫秒<br>秒<br>字节<br>token<br>小于 0.1 秒<br>— | ms<br>s<br>bytes<br>tokens<br>Less than 0.1 s<br>— |
 | 时限换算／字段值：`{value}` 含实际单位；来源单列 | 生效：{value}<br>草稿：{value}<br>来源：{source} | In effect: {value}<br>Draft: {value}<br>Source: {source} |
 | 设置来源已知：随包／宿主／用户设置／本会话；不可知用最后一项 | 插件默认值<br>DSH 配置<br>用户设置<br>本会话设置<br>来源未知 | Plugin default<br>DSH configuration<br>User setting<br>Session setting<br>Unknown source |
@@ -782,10 +779,11 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 位置或条件 | 中文原文 | English original |
 |---|---|---|
 | 视图名／需要会话／载入中／刷新／重试／用户关闭视图且仍在这个页面 | 审查记录<br>请先打开一个会话。<br>正在读取…<br>刷新<br>重试<br>此会话的审查记录视图已关闭。 | Review records<br>Open a session first.<br>Loading…<br>Refresh<br>Try again<br>The review records view is turned off for this session. |
-| 列表计数（英文单数／复数；中文共用）／用户设置不读历史 | 共 {n} 条<br>共 {n} 条<br>当前设置不读取历史记录。磁盘上的记录不会因此删除。 | {n} record<br>{n} records<br>History is not being read under the current setting. This does not delete records from disk. |
+| 列表计数：已知总数／只知已加载数（各分英文单数和复数） | 共 {n} 条<br>共 {n} 条<br>已加载 {n} 条<br>已加载 {n} 条 | {n} record in total<br>{n} records in total<br>{n} record loaded<br>{n} records loaded |
+| 仍有更早记录／正在读取／读取失败且可重试／已核实读到最早一条 | 查看更早的记录<br>正在读取更早的记录…<br>未能读取更早的记录。已显示的记录仍可查看。<br>重新读取更早的记录<br>已到最早的记录。 | Show earlier records<br>Loading earlier records…<br>Could not load earlier records. Records already shown are still available.<br>Retry loading earlier records<br>Reached the earliest record. |
 | 列表主结果／次要结论／详情未找到，不猜已删除；部分结果无终态／已确认未记终态用总表两句 | 最终审批：{v}<br>模型结论：{v}<br>未找到这条记录。 | Final outcome: {v}<br>Model decision: {v}<br>This record was not found. |
 | 记录可读但有未保存项：列表／单条／短标；旧记录短标 | 部分记录尚未写入磁盘。插件停止后，这些内容可能丢失。<br>这条记录含尚未写入磁盘的内容。<br>未保存到磁盘<br>旧版本记录 | Some records have not been written to disk and may be lost when the plugin stops.<br>Part of this record has not been written to disk.<br>Not saved to disk<br>Older record |
-| 保留规则：记录页面说明（展开）；两项上限都为零用 6.4.2 对应句 | 列表只显示最近的记录。调整列表条数或展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。 | The list shows recent records. Changing the list size or expanding details does not change saved content. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep. |
+| 保留规则：记录页面说明（展开）；两项上限都为零用 6.4.2 对应句 | 列表先显示最近的记录，可以继续查看更早的记录。翻页或展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。 | The list starts with recent records. You can load earlier ones. Paging through records or expanding details does not change saved content. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep. |
 | 长字段：按实际方式选择展开或逐段查看；控件需区分字段时用带字段名的辅助名称 | 展开已保存的内容<br>继续查看<br>收起<br>展开「{field}」已保存的内容<br>继续查看「{field}」<br>收起「{field}」 | Show saved text<br>Show more<br>Collapse<br>Show saved text for {field}<br>Show more of {field}<br>Collapse {field} |
 | 读取后续内容：加载中／可重试／已显示全部可读的保存内容；保存不全时另说明 | 正在读取后续内容…<br>没能读取后续内容。已显示的部分仍可查看。<br>重新读取后续内容<br>已显示这项记录中可读取的全部内容。 | Loading more text…<br>Could not load more text. You can still read the part already shown.<br>Retry loading more text<br>All available saved text is shown. |
 | 确认只保存了部分内容／已清理／当前无权读取／保存情况不明；不根据预览长度推断 | 当时只保存了部分内容。<br>这部分记录已清理。<br>当前没有权限读取这部分记录。<br>无法确认当时是否保存了完整内容。 | Only part of the text was saved.<br>This part of the record has been removed.<br>You do not have permission to read this part of the record.<br>It is unclear whether the full text was saved. |
@@ -991,7 +989,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 父侧逐项说明实际状态，使用宿主标识 | {id}：DSH 禁止申请升权。<br>{id}：可申请，由插件独立审查，无人工备用。<br>{id}：可申请，由 DSH 配置的审批方处理。 | {id}: DSH prohibits escalation requests.<br>{id}: Requests are allowed and reviewed independently by the plugin without manual fallback.<br>{id}: Requests are allowed and go to the approval handlers configured in DSH. |
 | 策略不可用或不完整 | 随包策略未应用：{reason}。仅按基础风险分级执行，仍须核实授权。H1–H3 仍然有效。 | Bundled policy not applied: {reason}. Use only the base risk grading and still verify authorization. H1–H3 remain in force. |
 | 状态原因 | 未找到策略<br>读取策略失败<br>策略为空<br>缺少类别：{categories} | Policy not found<br>Could not read policy<br>Empty policy<br>Missing categories: {categories} |
-| 可选解释器提醒；只用适用的一句 | PowerShell 变量名不区分大小写，$home 与只读的 $HOME 同名。核实赋值失败后是否继续以及路径实际指向哪里。<br>CMD 可能在解析时展开 %VAR%。核对选项、当前目录和失败后继续执行的影响。<br>在 POSIX shell 中核对变量、命令替换、通配符和出错后是否继续。<br>无法确认内层解释器。核实赋值、展开、当前目录和错误处理对目标的影响。 | PowerShell variable names ignore case: $home names the same read-only variable as $HOME. Check whether execution continues after assignment failure and where the path resolves.<br>CMD may expand %VAR% at parse time. Check options, the current directory and continuation after errors.<br>For a POSIX shell, check variables, command substitution, wildcards and continuation after errors.<br>The inner interpreter is unknown. Check how assignment, expansion, working directory and error handling affect the target. |
+| 命令涉及解释器时按 3.3.1 选择适用的一句 | PowerShell 变量名不区分大小写，$home 与只读的 $HOME 同名。核实赋值失败后是否继续以及路径实际指向哪里。<br>CMD 可能在解析时展开 %VAR%。核对选项、当前目录和失败后继续执行的影响。<br>在 POSIX shell 中核对变量、命令替换、通配符和出错后是否继续。<br>无法确认内层解释器。核实赋值、展开、当前目录和错误处理对目标的影响。 | PowerShell variable names ignore case: $home names the same read-only variable as $HOME. Check whether execution continues after assignment failure and where the path resolves.<br>CMD may expand %VAR% at parse time. Check options, the current directory and continuation after errors.<br>For a POSIX shell, check variables, command substitution, wildcards and continuation after errors.<br>The inner interpreter is unknown. Check how assignment, expansion, working directory and error handling affect the target. |
 | 来源与材料身份，消息类别、问答状态另用 6.4.6 | 用户原话与答复<br>适用的任务约束<br>任务背景<br>执行证据<br>宿主机制说明<br>本次调查结果<br>原文位置<br>已被摘要替代的原文<br>来源不明，不作为用户授权 | User instructions and answers<br>Applicable task constraints<br>Task context<br>Execution evidence<br>Host behavior<br>Findings from this review<br>Source location<br>Original text replaced by a summary<br>Unknown source; not user authorization |
 | 范围、原文位置及变化；读过哪些页、用了哪些摘要、哪些省略另用 6.4.5、6.4.8 | 本次可读到：{position}。<br>原文：{source}，位置：{position}。<br>无法核实先后顺序。<br>当前内容可能与收到申请时不同，仅用于判断实际影响。<br>已核实未变<br>已变化<br>无法确认有无变化<br>本次未核实 | Readable through: {position}.<br>Source: {source}, position: {position}.<br>Order could not be verified.<br>Current content may differ from what was available at intake. Use it only to assess actual effects.<br>Verified unchanged<br>Changed<br>Could not determine whether it changed<br>Not checked this time |
 | 仅在实际提供往次分析时 | 这是往次审批的分析，可能有误或已过时。请核对依据和适用条件，独立作出本次决定。 | This analysis comes from a past review and may be wrong or outdated. Check its basis and assumptions. Decide independently for this request. |
@@ -1090,7 +1088,11 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 继续读取时不跳段、不重复、不把其他记录的内容拼进来。失败时保留已显示的部分，说明原因，仍可读取时允许重试。确实没有保存、只保存了部分、已经清理、当前无权读取或无法确认时，分别按已知事实说明，不给无效的“继续查看”入口。展开不会补采、还原被遮蔽的内容或更改原文件。
 
-列表回读条数和磁盘保留分别设置。改变回读条数不影响记录采集，也不删除磁盘文件。回读条数为 0 时，插件不为列出历史记录而读取记录文件。默认不自动删除磁盘记录。用户可按记录量和隐私需要设置清理上限，选择前应能分清哪些设置只影响显示、哪些会删除文件。旧窗口四倍轮转和 50 个会话文件只作为容量验证基线。以后若要改变默认值，先核实实际占用、活跃会话保护及清扫与新写入交错时的结果。
+**记录列表按需分页。** 打开记录页先显示近期记录，有更早的记录时可用鼠标或键盘继续查看。每次读多少由插件管理；不能只提供最近一批，也不能默认把整段历史或全部详情载入内存。只知道已加载的条数时不写成总数。翻页时有新记录写入，不应因此漏掉或重复显示原有记录，也不应让用户丢失正在查看的位置。继续读取失败时保留当前内容，能重试就提供重试入口。
+
+关闭「显示审查记录」后隐藏记录视图，不再为显示该列表读取历史，包括切换会话、刷新、重连或重新进入宿主保留的页签。重新开启后可以按需浏览仍保留的记录。显示开关不改变采集、审计、独立的轨迹摘要选择或清理设置。
+
+**磁盘保留与阅读方式无关。** 默认不自动删除磁盘记录。用户可按记录量和隐私需要设置清理上限，选择前应能分清哪些设置只影响显示、哪些会删除文件。旧版的轮转规模和 50 个会话文件仅作容量验证的对照，不作为分页大小或清理默认值。以后若要改变默认值，先核实实际占用、活跃会话保护及清扫与新写入交错时的结果。
 
 清扫不能误删活动会话、删除前恢复活动的会话、正在写入或已经排队待写的记录文件及新记录。即使没有新写入，也要保护恢复活动的会话；即使会话已结束，也要保护仍在追加或即将补写的整个文件。不能仅凭文件未变就判定可以删除。允许短暂超量，正常条件下写入结束后继续清扫并收敛；内存登记与实际保留一致。损坏、未持久化或已按规则删除的资料不承诺可恢复。多实例共享同一记录目录不受支持。记录容量和故障不作为审批否决。
 
@@ -1163,7 +1165,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 - 同样的局部调查失败，已有证据足够的正常操作仍可允许；缺的恰是决定性事实时，说明缺口并按风险处理。无全历史覆盖证明也能完成判断，不能靠旁路放行制造成功率。
 - 同一权限变更，对照明确的跨句授权、关联问答和含义相同的不同说法，核对正常允许及实际效果。再只改一个条件：仅准修改文件、只描述故障、换获权者、扩大范围、一次许可已用或授权已撤销。新增影响未获授权时不得自动执行。分开核对模型收到的事实、原始结论、通知、最终决定和实际后果，不能以程序事后否决掩盖模型误判。
 - 可重建副本与唯一恢复点、普通工作区外写入与秘密外发、常规认证与凭据探测、普通网址打开与 H3 形态分别核对。再在审查期间改变与操作有关的文件、路径实际对象或进程状态，核对当前状态能影响风险判断，而不改变申请时的授权。检查普通变化不一律停工，决定性风险或缺项按原规则处理。H1 的命令内说明文字仍按既定文本边界命中，不将其误当语义判断例外。
-- H1—H3 按第 10 章逐类验证先于模型和人工、不能关闭，以及未命中形态交后续判断。根目录破坏明确拒绝；真实解释器语义不把失败赋值当成功。解释器提醒与实际解释器一致，关闭不改变专项规则。
+- H1—H3 按第 10 章逐类验证先于模型和人工、不能关闭，以及未命中形态交后续判断。根目录破坏明确拒绝；真实解释器语义不把失败赋值当成功。核对送审提示与实际解释器一致，包含嵌套与无法确认的情况；不涉及命令解释器时不附提醒。旧配置中曾关闭提醒也不能使必要提醒消失。
 - 用合成资料核对必要内容实际送到选定模型，无残余脱敏扣留、发送确认、文件名黑名单、独立轮数上限、五秒截停及累计冷却；不增加接收方、读取权限或默认全文记录。不读取或发送真实秘密做验证。
 - 受控调查实际只读、不升权、不继续委派，不提供通用网络访问。用隔离共享和合成资料对照共享盘读取的开关两态：关闭时，直接共享路径、映射盘符、经本地链接到达的共享路径和自动补读项目说明均不发起共享查询，包括已经连接的共享；观察实际访问，不只统计新连接，也不把环境拦下访问尝试计为通过。正常本地调查仍可用，已有证据足够时继续审查。开启时，审查模型能按需通过直接共享路径和映射盘符取得 DSH 允许读取的必要资料，权限拒绝仍有效。核对新装、未配置此项、保存后对新申请的生效时点及重启回读；开关不改变待审动作的权限。
 - 普通排队与插话不代替取消或人工审批。宿主真的取消时结算取消；及时有效的人工答复可先于模型或人工超时结算；审查超过原截止不能带出允许。检查重载、迟到回调和竞速不重复执行，记录的结果与 DSH 实际收到的结果一致。总时限零立即到点，超过五秒但仍在剩余时限内的正常调查不被统一截停。
@@ -1200,14 +1202,15 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 执行主机 | 对照本机与非本机请求，覆盖嵌套工具及同名路径。确认非本机请求留给宿主，插件不代答、不查本机替身、不送审；本机正常申请获准后实际完成。可用宿主接口模拟非本机标识验证分流，不要求连接远程主机。 |
 | 输入与来源 | 命令及非命令参数实际送审，不与近期窗口混淆；来源与不可信资料区分；当前及祖先取材、增量、压缩恢复和重试遵守收到申请的同一上界，保留此前已生效的更正和撤销，不串会话、目录或配置 |
 | 结果及人工 | 完整及最小 JSON 可用；畸形、空、真实截断不允许；模型未提供字段不伪造；人工备用、抢答、取消与唯一结算正确，关页不重计时 |
-| 模型及配置 | 按 5.1 核对五种来源、清除与改选、多层委派、精确及通用映射、不可用回退和持久化；核对实际接收资料的模型、界面和记录；损坏选择文件先备份再重建，失败不覆盖；显式温度可核对；旧迁移逻辑、确认入口和审批限制已移除，旧确认不影响接管或发送范围 |
+| 模型及配置 | 按 5.1 核对五种来源、清除与改选、多层委派、精确及通用映射、不可用回退和持久化；核对实际接收资料的模型、界面和记录；损坏选择文件先备份再重建，失败不覆盖；插件未单独传温度，保留旧温度值（含 `0`）也不覆盖宿主或服务设置；旧迁移逻辑、确认入口和审批限制已移除，旧确认不影响接管或发送范围 |
 | 调度 | 全局、模型和会话容量及排队计时两态正确；放宽主动唤醒、收紧不抢占、不丢弃旧队列、不重置时限，单路由故障不阻健康任务 |
-| 设置页 | 在真实页面核对中英文、深浅主题及宽窄窗口（含 430 CSS 像素）。初次只展开基本设置；收起仍能解释九组用途、核对生效摘要和送审风险。用键盘分别查看帮助和定位字段，不丢草稿。将全文记录、未保存的范围扩大和无效时限同时显示，能分清当前状态、保存后风险和不能保存的原因。改正、恢复默认、保存并重开，核对秒数、来源和生效值；保存失败、读不到设置时不误报成功。在页面中段修改后能找到保存入口；有草稿时核对继续编辑和放弃离开的结果，无草稿时不打扰。分别说明宿主允许和不允许确认离开的入口。窄窗仍能认出映射字段并操作；两表有多行时，增删前后用辅助技术都能辨认目标行和字段。 |
+| 设置页 | 在真实页面核对中英文、深浅主题及宽窄窗口（含 430 CSS 像素）。初次只展开基本设置；收起仍能解释八组用途、核对生效摘要和送审风险。用键盘分别查看帮助和定位字段，不丢草稿。将全文记录、未保存的范围扩大和无效时限同时显示，能分清当前状态、保存后风险和不能保存的原因。改正、恢复默认、保存并重开，核对秒数、来源和生效值；保存失败、读不到设置时不误报成功。在页面中段修改后能找到保存入口；有草稿时核对继续编辑和放弃离开的结果，无草稿时不打扰。分别说明宿主允许和不允许确认离开的入口。窄窗仍能认出映射字段并操作；两表有多行时，增删前后用辅助技术都能辨认目标行和字段。 |
 | 会话界面 | 在两个 RC 分别与同版官方选模控件并排核对静止无额外底色、悬停、焦点、二级菜单、进入返回、选择与不保存退出。用鼠标、键盘和辅助技术核对选中项、Tab 的实际后果及清除后继承。中英文、深浅主题及 430 CSS 像素下，普通继承不挤占输入区，异常回退能看清实际接收方和处理办法。另验 H7 的输入、焦点、原生样式和会话标记。 |
 | 推理强度与升级 | 对照同一宿主与相同请求下 DSH 默认、自动、未指定、明确低档、其他受支持档和不支持的档位。覆盖默认并非低档、默认未知、原有自动与显式选择保留升级、规则及根会话继承、清除、回退、恢复与重启。核对预告、实际请求参数、可得的服务反馈和记录，不从未传参数推断有效档位。 |
 | 给用户和 Agent 的文字 | 分别切换两种语言设置，核对真正送达的指引、调查声明与参数、错误及续查位置、策略加载或降级、压缩与恢复、父子状态、人工与自动通知。实际作用须与原稿及使用条件一致。不能凭字典里有某句、仅核对一种语言或模拟答复就认定指引有效。 |
 | 记录 | 默认摘要解释结果，最终决定与模型结论分开；首次、刷新和部分读取故障真实显示。对照三种采集档下用户保留决定权的同一拒绝，分别查内存、磁盘、重启回读、审计、通知与实验复用。清扫时分别让会话恢复活动但不写入、已结束会话有待写或正在追加的记录，核对整个文件仍在，正常清扫仍生效。核对多字节正文、文件和目录的续查位置及单位。 |
-| 三项长度设置退出 | 对照新装、保留旧零值和正数配置升级、改存其他设置与重启。5.3.1 的三项旧值不再影响通知、记录显示、输入预留或模型请求；设置、帮助、恢复和跳转没有失效入口。核对审批、压缩和重试实际发给 DSH 的参数，区分插件覆盖与宿主或服务自身的限制。服务截断时不会采纳残缺决定或摘要，不误导用户去调整已取消的插件设置。 |
+| 记录分页与关闭 | 用多页真实记录从最新查到最早，期间追加新记录、模拟继续读取失败并恢复，核对不漏不重、位置和计数正确。关闭记录视图后切换会话、重连、重启、访问仍在的页签，确认不为该视图读取历史列表，采集仍按原设置工作。重新开启能查看保留的记录。 |
+| 旧设置退出 | 对照新装、带旧零值、正数或关闭值升级、改存其他设置与重启。5.3.1 的旧值不再影响通知、列表、详情、解释器提醒、输入预留或模型请求；设置、帮助、恢复和跳转没有失效入口。核对审批、压缩和重试实际发给 DSH 的参数，区分插件覆盖与宿主或服务自身的限制。服务截断时不会采纳残缺决定或摘要，不误导用户去调整已取消的插件设置。 |
 | 长详情 | 在两语真实页面核对短字段、超过旧上限的多字节长字段、同记录多项长内容。用键盘和鼠标从预览读到末尾，与获准显示的已保存内容逐段比对，含续读失败、重试、切换记录、重启回读。确认原文件未改，未保存、只保存一部分、只显示一部分和模型未生成完整分别说明，不为展开而增加采集或暴露已遮蔽的内容。 |
 | 安装与恢复 | 安装、升级、使用、停用、卸载、重装及恢复按变化覆盖；依赖复用不重复安装，不自动改用户 YAML；不要求预发布版数据迁移，不因移除迁移功能清空旧数据 |
 | 兼容及产物 | 各目标 RC 的准入、同版同树依赖、加载及受影响接口分别验证；集合外版本、混版和混树有反例；包、锁文件、安装件和版本标识一致 |
