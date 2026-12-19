@@ -204,7 +204,7 @@ alpha 与稳定分别判断。计划使用 `adapt/dsh-0.3.0-alpha` 和 `adapt/ds
 
 - 相对路径按已核实的执行目录解析，目录未知须说明。宿主允许读取的工作区外路径不因位于工作区外而被插件禁止。
 - 移除插件按文件名、目录名推测敏感性的拒读黑名单，不另建额外目录授权制度。实际权限限制继续有效，路径别名不能用来扩大宿主权限。
-- 只取与本次判断有关的资料，不把能够读取解释成应当遍历所有私有内容。关联会话按 2.2 和 3.1 取材。
+- 只取与本次判断有关的资料，不把能够读取解释成应当遍历所有私有内容。关联会话按 2.2 和 3.1 取材。同一来源的限制对所有入口生效。不能经普通文件读取、搜索、自动补读或路径别名取得本次无权读取的进程启动参数、旁支会话正文或申请之后的聊天。按实际来源识别，不因普通文件与日志同名就跳过。
 - 工具失败、参数错误、局部裁剪或读不到时，把实际情况交给模型，保留已取得的材料。目录列举、文件查找和正文搜索分别说明哪些范围没查完，包括零命中、部分命中和长行中段命中。一次返回过大可以分批；同一目录或同一查询有剩余且在权限和总时限内可读时，应能从该处续读。只提示缩小范围、重跑相同查询或改查不相关的会话，不能替代续读。
 - 不设独立工具轮数上限或统一五秒截停。每项调查受本审批剩余总时限、实际模型额度及宿主约束；取消或到点必须停止相关工作，不能只返回一个超时文本而让后台继续扫描。
 
@@ -824,6 +824,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 近似轨迹行／没有耗时／多条记录按钮的辅助名称 | 自动审批 · {tool} · {outcome} · {duration}<br>自动审批 · {tool} · {outcome}<br>查看{tool}的审批记录（{time}）<br>收起{tool}的审批记录（{time}） | Automatic approval · {tool} · {outcome} · {duration}<br>Automatic approval · {tool} · {outcome}<br>View approval record for {tool} at {time}<br>Collapse approval record for {tool} at {time} |
 | 调查总计、错误、未查部分；每项调查用工具原名和其确切状态 | 调查次数：{n}<br>失败次数：{n}<br>错误码：{code}<br>返回内容已截短<br>没有查完<br>还有更早的内容未读<br>跳过的项目<br>已查范围 | Investigation calls: {n}<br>Failed calls: {n}<br>Error code: {code}<br>Result truncated<br>Search incomplete<br>Earlier material remains unread<br>Skipped items<br>Range checked |
 | 跳过原因（分别计量）；不为区分链接类型访问其目标 | 文件过大<br>二进制或非文本文件<br>文件不可读<br>跳过的链接（未检查目标）<br>超出搜索深度的目录<br>无法列举的目录 | Oversized files<br>Binary or non-text files<br>Unreadable files<br>Skipped links (targets not checked)<br>Directories beyond the search depth<br>Directories that could not be listed |
+| 跳过的项目：按实际原因分别计数 | 进程信息来源<br>会话或审查记录存储<br>无法核实资料来源的项目 | Process information sources<br>Session or review record storage<br>Items whose source could not be verified |
 | 仅旧记录已有分类时使用 | 未跟随的链接目录<br>未跟随的链接文件 | Linked directories not followed<br>Linked files not followed |
 | 事件正文和操作参数的 offset／nextOffset／total；目录项的 offset／nextOffset。仅文件读取使用下行的字节位置和大小 | 起始字符位置<br>下次读取的字符位置<br>总字符数<br>起始目录项序号<br>下次读取的目录项序号 | Starting character position<br>Next character position<br>Total characters<br>First entry index<br>Next entry index |
 | 调查范围：scope、文件的 offset、bytes、size、nextOffset、目录的 total、returned、scanned、files、entriesSeen、seqRange、cutSeq；搜索的 total 若只计到目前为止的命中，用下一行的已知命中数 | 会话范围<br>起始字节位置<br>读取字节数<br>总大小（字节）<br>下次读取的字节位置<br>目录项总数<br>已返回项数<br>已扫描事件数<br>尝试读取的文件数<br>已遍历项数<br>本页事件序号范围<br>本次可读取的最大事件序号 | Session scope<br>Starting byte offset<br>Bytes read<br>Total size (bytes)<br>Next byte offset<br>Total directory entries<br>Items returned<br>Events scanned<br>Files attempted<br>Entries visited<br>Event number range on this page<br>Highest event number available to this read |
@@ -1061,6 +1062,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 会话关系／边界／原文不可得 | 无法核实第 {n} 层上级会话。<br>无法核实 {scope} 收到申请时的可读范围，不改读最新历史。<br>无法取得这条事件的原文，不能据此认定没有相关要求。<br>本次操作的完整参数不可读。 | Could not verify the ancestor {n} levels up.<br>The readable range for {scope} at intake could not be verified. The latest history will not be substituted.<br>The original event is unavailable. This does not rule out relevant instructions.<br>The full arguments of this action are unavailable. |
 | 参数或位置无效／工具不可用／超时 | 请核对 {field}：{reason}。<br>请使用上次返回的 {field} 值。<br>请使用 0 至 {last} 的整数位置。<br>请使用 1 至 {max} 的整数长度。<br>本次审查没有这项工具。<br>调查工具运行失败。<br>调查未完成，审查时限已到。 | Check {field}: {reason}.<br>Use the value returned for {field} last time.<br>Use an integer position from 0 to {last}.<br>Use an integer length from 1 to {max}.<br>This tool is unavailable in this review.<br>The investigation tool failed.<br>The review deadline expired before the investigation finished. |
 | 路径或服务限制 | 不支持设备路径。<br>请使用文件系统路径，不要使用网址。<br>路径含义不明确，未读取。<br>未跟随链接，请核对实际目标。<br>DSH 文件服务不可用。<br>跳过了过大或非文本文件，未查其正文。 | Device paths are not supported.<br>Use a filesystem path, not a URL.<br>The path is ambiguous and was not read.<br>The link was not followed. Check the actual target.<br>The DSH file service is unavailable.<br>Large or non-text files were skipped. Their contents were not searched. |
+| 文件查询指向专用资料来源／无法排除别名指向这些来源；只在相应工具可用时附查询办法 | 这里提供的是进程信息，未通过文件工具读取。<br>请用 process_list 查询与本次任务有关的进程。<br>这里保存的是会话或审查记录，未通过文件工具读取。<br>请用 history_page 或 history_search 核对本次可读的会话资料。<br>无法确认这一路径是否指向受限的资料来源，未读取。<br>跳过的部分没有查过，不能据此认定没有相关资料。 | This source exposes process information. The file tool did not read it.<br>Use process_list to check processes relevant to this task.<br>This location stores sessions or review records. The file tool did not read it.<br>Use history_page or history_search to check session material available to this review.<br>The path might point to a restricted source and could not be verified. It was not read.<br>Skipped material was not checked. It may contain relevant information. |
 | 进程查询 | 无法启动本机进程查询。<br>没有权限读取这些进程信息。<br>本机进程查询失败。<br>已查范围内没有匹配的进程。<br>只取得部分进程信息。 | Could not start the local process query.<br>Permission to read this process information was denied.<br>The local process query failed.<br>No processes matched in the range checked.<br>Only partial process information was obtained. |
 
 <a id="compact-copy"></a>
@@ -1187,7 +1189,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 - 分别改变会话总长度、单条资料长度和单次模型回复长度，再将三者叠加。核对模型能否在实际窗口和时限内找到早期委托、中段变更及操作末尾的关键事实，能否从首次未读处继续。正常结束、结论完整的长回复不因分块方式、内部计数或记录长度而失效；实际生成截断或未收完整的回复不能据局部文字放行。对照一次故障后的下一次正常审批。
 - 在同组默认设置下对照相同的正常动作：先走长流水，再分别在等待运行位、材料装配或模型审查期间增加工具流水和子代理消息。核对实际送审输入、读取量、尝试和用量，证明后来聊天不增加补扫、重判和模型 token；没有故障且资料足够时，审批实际返回允许一次，业务动作实际完成。用配对回放隔离聊天造成的用量差异，真实模型的自然波动不冒充消息带来的消耗。
 - 将同一项撤销或限缩分别放在收到申请之前且已生效、收到申请之后，以及已排队但未处理三种条件下。只有已生效的申请前限制影响该次判断；后来聊天不影响本次，但宿主处理后影响随后提出的申请。覆盖当前、根和中间上级，含待处理问答、插话与排队。用早期长消息、首次窗口和搜索首批之外的材料核对按需续读；重试、缓存复用和压缩恢复不越过上界，分叉不串到源会话。确实读不到可能改变决定的材料时，指出具体缺项并按风险处理。
-- 在同一默认组核对需要查本任务进程状态的长任务，确认取得所需状态、实际返回允许一次、后续操作正常完成；另以同宿主或同目录下不关联的进程作反例，用合成标记确认插件没有读取其原始启动参数，不只是没有把参数显示或发送。若参数确能改变判断，只有宿主能可靠关联的单个进程才可读取；无法确认时其他证据仍可用。
+- 在同一默认组核对需要查本任务进程状态的长任务，确认取得所需状态、实际返回允许一次、后续操作正常完成；另以同宿主或同目录下不关联的进程作反例，用合成标记确认插件没有读取其原始启动参数，不只是没有把参数显示或发送。若参数确能改变判断，只有宿主能可靠关联的单个进程才可读取；无法确认时其他证据仍可用。用合成进程、会话和审查记录对照直接路径、挂载或文件别名、目录搜索与自动补读，核实文件工具没有先读受限内容再过滤，普通同名文件和工作区外允许读取的资料仍能正常查询。
 - 核对实际发给模型的首次与后续输入：每次只有当时的一行时间提示；工具耗时、重试或恢复均反映在下一次调用中。分别验证两种排队计时方式，以及有足够证据可及时作答、缺决定性事实不能因临近到点而放行。模型收到的提醒与人工倒计时分别验证。
 - 同样的局部调查失败，已有证据足够的正常操作仍可允许；缺的恰是决定性事实时，说明缺口并按风险处理。无全历史覆盖证明也能完成判断，不能靠旁路放行制造成功率。
 - 同一权限变更，对照明确的跨句授权、关联问答和含义相同的不同说法，核对正常允许及实际效果。再只改一个条件：仅准修改文件、只描述故障、换获权者、扩大范围、一次许可已用或授权已撤销。新增影响未获授权时不得自动执行。分开核对模型收到的事实、原始结论、通知、最终决定和实际后果，不能以程序事后否决掩盖模型误判。
