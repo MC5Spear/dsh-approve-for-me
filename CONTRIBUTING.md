@@ -17,7 +17,7 @@
 
 ## 取得匹配的源码
 
-下一步面向 DSH `0.3.0`，不另设 `0.2.2` 兼容线。以下是复现 alpha.7 的环境，不是新线的依赖要求。alpha.7 仅准入 `0.2.1-rc.1`、`0.2.1-rc.2`、`0.2.1-rc.3`、`0.2.1-rc.4`、`0.2.1-rc.5`。完整插件版本见 `package.json`。五个宿主 peer 包为 `@deepseek-ai/dsh-anonymous-user-id`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-typert-protocol`、`@deepseek-ai/dsh-llm-deepseek` 和 `@deepseek-ai/dsh-launch-environment`，应来自同一份目标 DSH 安装，版本须与宿主一致。当前启动守卫直接核验其中后四包；其余依赖仍须核对，不能把守卫通过称为整个依赖图都已验证。新增 RC 时须更新声明并完成对应验证。兼容要求见[需求 1.3](<docs/requirements.md#13-当前兼容基准>)，实际验证范围见[用户参考](<docs/user-reference.md#known-issues>)。
+本线面向 DSH `0.3.0-rc.1` 和 `0.3.0-rc.2`，不另设 `0.2.2` 兼容线。两个 RC 共用分支和安装包，各自使用匹配的宿主依赖树验证。包声明见 `package.json`，核对办法见[验证说明 3.1](<docs/verification.md#31-准备宿主解析树>)。新增 RC 时须更新声明并完成对应验证。兼容要求见[需求 1.3](<docs/requirements.md#13-当前兼容基准>)，实际验证范围见[当前问题](<docs/issues.md>)。
 
 `adapt/dsh-0.2.0` 和 `adapt/dsh-0.2.1` 已停止常规维护，`adapt/dsh-0.2.1-alpha` 冻结在 `ea8f06210acdda9b34fe9bbf376eb92d1ee15025`。下面的命令仅用于取得这一开发起点，不提供新宿主适配。
 
@@ -44,15 +44,9 @@ node -p "JSON.stringify({version:require('./package.json').version,host:require(
 
 以下命令需要完整源码。安装包带有维护文档，但没有带齐 `tools/`、`test/` 和 CI 文件。需要运行检查时，从匹配版本源码取得这些目录。
 
-1. 准备 Node.js 和 npm。包声明 Node.js `>=20`，开发推荐 Node.js 24。CI 使用 Node.js 22 与 24，具体通过情况查看对应提交的 CI 日志。
-2. 进入已核对身份的源码根目录。
-3. 按锁文件安装源码依赖。锁文件同时包含直接依赖、宿主 peer 及其依赖。需要完整宿主接线测试时，再按验证说明准备匹配的宿主解析树；逐 RC 测试须将五个宿主 peer 全部钉到同一目标版本，不写回锁文件，不混用默认锁树和其他 RC。
-
-   ```powershell
-   npm ci --omit=dev --no-audit --no-fund
-   ```
-
-依赖安装会访问包源并写入本地依赖目录，需要包源访问权限。它不安装插件、不启动 DSH，也不调用模型。网络、凭据和锁文件问题按 npm 的具体错误处理，修正后重新安装并检查结果。
+1. 准备符合 `^24.22.3 || >=26.13.1` 的 Node.js 和 npm。旧版 CI 中的 Node.js 22 不满足本包要求。
+2. 在已核对身份的源码根目录运行检查。需要宿主接口时，按[验证说明](<docs/verification.md#31-准备宿主解析树>)指定匹配的依赖目录，逐 RC 核对五个接口包的实际版本和来源。
+3. 当前锁文件列出了宿主 peer 声明，但并未锁定完整宿主安装。不要在共享宿主目录安装开发依赖。另行安装依赖会访问包源并写入目录及 npm 缓存，需要相应权限。没有匹配依赖时，保留诊断，不放宽版本检查。
 
 源码采用 ESM 和 `node:test`，没有产品构建步骤。客户端入口是宿主模块加载器使用的工厂式 CJS，不使用 JSX。
 
@@ -65,8 +59,8 @@ node -p "JSON.stringify({version:require('./package.json').version,host:require(
 - 产品行为有变更时，先取得需求决定，再更新对应主题。不能修改需求来掩盖实现缺陷。
 - 设计说明机制、失败处理和必要理由。实现与需求不一致时，报告差异，保留未完成要求。
 - 影响审批判断、权限、取证、记录或故障处理的改动，必须增加能检出退化的测试。
-- 默认值、字段、范围或使用方法有变更时，同时更新两语首页和两语用户参考。不要另建一份人工默认数据表。
-- 用户文案、注释、双语同步、来源和历史的写法，统一遵守项目的公开文档原则（维护资料，不随包发布）。
+- [项目分工](<docs/requirements.md#项目分工与阅读方法>)说明谁决定行为、维护用户和 Agent 文字、负责实现与验证。需要新文案时说明使用条件、可用事实、用户能采取的动作和技术限制，由需求与验收 Agent 直接编写两语原稿。发现冲突时先核实，不自行增补一套近义说法。
+- 默认值、字段、范围或实际用法改变时，核对两语首页、用户参考和更新说明。尚未实现的需求不写成现有功能。文案、注释、双语同步、来源和历史遵守项目的公开文档原则（维护资料，不随包发布）。
 
 ### 代码与配置约定
 
@@ -75,8 +69,8 @@ node -p "JSON.stringify({version:require('./package.json').version,host:require(
 - 依赖以 `package.json` 的 `dependencies` 和 `peerDependencies` 为准。不随意增加运行时依赖。宿主兼容性按[需求 1.3](<docs/requirements.md#13-当前兼容基准>)核对。
 - 不修改宿主源码、不打宿主补丁。插件不解析、改写或自动清理用户 YAML；卸载资料仍须说明宿主可能留下的配置及恢复方法。
 - `client.js` 保持 `window.__ModuleLoader__.load({ id, factory })` 形态。`factory(require)` 通过宿主取得 React 等模块，不增加客户端构建前提。
-- 配置字段在 `lib/config.js` 的 `Config` 中声明。需要宿主热更新时使用 `.volatile()`，并在当前配置测试（`test/core-config.test.mjs`）增加解析和边界用例。当前 schemastery 下界为 `3.18.4`。有热更新资格不等于页面已提供控件。
-- 客户端中英字典在 `client.js`；当前模型提示在 `lib/core/prompt.js`，通知及审查说明见 `lib/core/decision-texts.js`、`lib/core/review-texts.js` 和 `lib/runtime/notify.js`，随包策略在 `policy/`。旧 `lib/agent-texts.js` 不能代替这些活动入口。两语键集保持完整，缺键不能静默回退。插件自产的界面及运行文案逐字采用需求 6.4 的对应原稿，只代入真实值，并核对使用条件、单位、占位符和显示关系。普通用户文档不冻结全文，按事实与阅读任务维护；协议、安全原文和法律文本另按各自要求精确保护。
+- 配置字段在 `lib/config.js` 的 `Config` 中声明。需要宿主热更新时使用 `.volatile()`，并在当前配置测试（`test/core-config.test.mjs`）增加解析和边界用例。本包要求 `@deepseek-ai/schemastery` 满足 `~3.20.0`。有热更新资格不等于页面已提供控件。
+- 客户端中英字典在 `client.js`；当前模型提示在 `lib/core/prompt.js`，通知及审查说明见 `lib/core/decision-texts.js`、`lib/core/review-texts.js` 和 `lib/runtime/notify.js`，随包策略在 `policy/`。旧 `lib/agent-texts.js` 不能代替这些活动入口。两语键集保持完整，缺键不能静默回退。按[策略](<docs/requirements.md#policy-copy>)、[界面与通知](<docs/requirements.md#copy>)和[模型与工具指引](<docs/requirements.md#agent-copy>)接入原文，只代入真实值。检查实际入口、使用条件、接收者、单位、占位符和显示关系，含工具参数、压缩与恢复、委派说明和故障反馈。普通用户文档不冻结全文，按事实与阅读任务维护；协议、安全原文和法律文本另按各自要求精确保护。
 - 修改模型提示或通知时，单独核对授权边界与安全不变块。只改注释时，也要证明运行时字符串未变。
 - 章节引用使用现行稳定主题号，不使用修复批次号。不要据旧注释恢复已经取消的机制。
 
