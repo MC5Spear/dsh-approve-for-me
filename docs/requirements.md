@@ -185,12 +185,16 @@ alpha 与稳定分别判断。计划使用 `adapt/dsh-0.3.0-alpha` 和 `adapt/ds
 
 以下两项分别作为实验性功能提供，各自默认关闭，不能联动开启。其他名称或组合只要具有同样的影响，也按相同边界处理。用户不必开启实验才能查历史或完成普通审批。
 
-- **跨审批参考模型分析**：允许把同一任务中以往审批对技术对象的分析作为线索提供给新审批。说明可能节省重复调查，也可能沿用过时或错误的认识。关闭后新审批不再主动带入这些分析。
-- **没有待审申请时由模型整理任务背景**：单独告知会在何时把哪些资料发给哪个服务、即使没有审批也可能计费和占用额度、如何停止。只有用户选择后才能运行，不能顺带开启跨审批分析复用。只能整理已获准的任务资料，不在后台主动调查文件或进程，不作审批决定。关闭或停用后停止相应后台工作；不能确认授权范围、接收方或费用约束时不启动。不能将用量藏在前后某笔审批中。
+**跨审批参考模型分析。** 只把同一任务、同一接收方下，按采集设置获准保存且仍可用的审查理由作为线索，不另存一份。这样可能减少重复调查，也可能带入过时或错误的认识。关闭后，新审批不再主动带入这些分析，已有记录仍按原有规则保留。
 
-后台整理仅适用于用户为此选定、仍由插件接管的任务及其获准来源。按每次整理开始时各来源已进入任务上下文的范围取材；用于审批时仍按那笔申请的上界筛选。在途审批的材料边界不因后台更新而移动。用户关闭该实验、插件停用、`mode=off`、改用官方 `auto`、预设移出接管范围或相关任务失去接管资格时，停止受影响的整理，撤掉等待项，要求中止在途调用，不再发送新增资料或启动计费调用。已发送的资料无法收回，服务仍可能对已发请求计费。恢复后仍须满足原有的实验选择及资料授权，不能补发退出接管期间未获准整理的资料。
+**没有待审申请时整理任务背景。** 用户选定具体会话和接收模型，每次选定最多发起一次后台模型调用。此项用于帮助后续审批找到相关原文，不代替审批。选择前说明哪些文字会发给哪个服务、何时发送、如何停止，以及没有审批也可能产生的费用和额度占用。
 
-两项都受原有资料和权限限制。启用前说明保留位置、期限、结束或关闭后仍会留下什么，以及更换接收方的影响。已有采集范围不能靠另存缓存扩大，未授权不新增长期正文副本或其他接收方。确需新增持久化、外发或让用户承担新的费用责任时，先明确具体影响再决定，不能仅凭“实验性”推定已获许可。设置和提示见 5.3、6.4.1。
+1. **何时发、发什么。** 选定生效后，以该会话新开始的第一轮为准。只整理用户在选定后直接发给这个会话、在这一轮进入任务上下文的任务文字。不含附件、工具结果、其他会话、原有历史或尚未生效的消息。该轮结束、没有待审申请且仍符合条件时才可发送。不在后台调查文件或进程，不作审批决定。没有适用文字、无法核实来源或接收方、错过这一轮，均不发送。
+2. **调用与费用。** 不自动重试，不顺延到以后轮次。再次整理须由用户重新选定。保存其他设置、刷新、重连或重启不重复触发。按实际情况独立列出接收方、调用状态、用量和可核实的费用，不计入前后某笔审批。一次调用不是固定价格。
+3. **怎样使用和保留。** 整理结果只在本机内存保留，从成功时起最多一小时。仅用其中的来源位置帮助同一任务、同一接收方的后续审批查找原文。仍按该笔申请自己的材料范围取回原文，不把后台摘要作为指令、许可或往次审批分析。仅开此项也能得到查找帮助，不改变已在进行的审批。
+4. **怎样停止。** 关闭实验、改为不采详情、插件停用或重载、会话被释放或替换、接收服务、账号或模型改变时，清除本次选择和临时整理结果。会话失去接管资格时同样处理，包括 `mode=off`、改用官方 `auto` 和预设移出接管范围。撤掉等待项，要求中止在途调用，不继续发送、采纳迟到结果或恢复后补发。已发送的资料无法收回，服务仍可能计费；区分已请求停止与已确认结束。
+
+两项都受原有资料和权限限制。不采详情时不复用分析，也不在后台整理。无法确认任务范围或接收方时，不使用相应实验。启用前说明保留位置、期限、结束或关闭后仍会留下什么，以及更换接收方的影响。不得借缓存扩大采集范围。若要扩大外发范围、增加长期保存或让用户承担新的费用，须另行决定。设置和提示见 5.3、6.4.1。
 
 ### 3.2 受控的只读调查
 
@@ -656,7 +660,13 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | `reviewer.model` | 默认审查模型<br>没有适用的会话选择或匹配规则时使用。<br>插件先看本会话的选择。委派子代理未单独选择时，再看根会话的选择。之后才查执行模型规则。选定的模型不可用时，直接尝试全局默认。 | Default review model<br>Used when neither a session choice nor a rule applies.<br>The plugin checks this session first. For a delegated agent with no choice, it checks the root session next. It then checks the rules for the acting model. If the selected model is unavailable, it tries the global default directly. |
 | 推理强度（模型行与规则行，会话菜单共用短句） | 推理强度<br>自动选择时，沿用 DSH 或模型服务的默认强度。<br>默认强度不一定是低档，耗时和费用可能不同。需要低档时，请在支持的模型上选择 low。 | Reasoning effort<br>Automatic uses the default set by DSH or the model service.<br>The default may not be low. Time and cost can vary. If you want low effort, select low on a model that supports it. |
 | 实验：跨审批复用分析 | 参考往次审批分析（实验性）<br>同一任务的后续审批可以参考先前的分析，但不能沿用许可。<br>这可能减少重复调查。先前的判断可能有误或已经过时，审查模型仍须核实本次条件。关闭后，新审批不再主动带入这些分析。 | Refer to past review analyses (experimental)<br>Later reviews of the same task can consult earlier analyses, but cannot reuse permission.<br>This may reduce repeated checks. Earlier judgments may be wrong or outdated. The reviewer must still check current conditions. Turn this off to stop adding those analyses to new reviews. |
-| 实验：后台整理 | 后台整理任务背景（实验性）<br>即使没有待审申请，也会向模型服务发送任务资料，可能产生额外费用并占用额度。<br>仅整理获准的资料，不审批操作。关闭并保存即可停止后台整理，已发送的资料无法收回。 | Organize task context in the background (experimental)<br>Even with no pending request, this sends task data to a model service and may incur extra charges and use quota.<br>Only authorized material is organized. No actions are approved. Turn this off and save to stop background work. Data already sent cannot be recalled. |
+| 实验：使用往次分析的范围与保留 | 只在同一任务中向同一接收方提供仍可用的审查理由，不另存副本。关闭后，已有记录仍按原设置保留。 | Only available review reasons from the same task are shared with the same recipient. No additional copy is kept. Turning this off does not change how existing records are retained. |
+| 实验：后台整理 | 后台整理任务背景（实验性）<br>每次选定会话和模型，最多调用一次。没有待审申请时也可能产生费用、占用额度。<br>整理结果帮助以后的审批查找原文，不批准操作。不会自动重试。再次整理需要重新选择。 | Organize task context in the background (experimental)<br>Each session and model selection allows at most one call. It may cost money and use quota even with no pending review.<br>The result helps later reviews find original messages. It cannot approve actions. There is no automatic retry. Select again for another run. |
+| 后台整理：选择、确认、停止 | 选择会话<br>选择接收模型<br>会话：{session}<br>允许整理一次<br>停止并清除临时结果<br>重新选择 | Choose a session<br>Choose a recipient model<br>Session: {session}<br>Allow one background run<br>Stop and clear the temporary result<br>Choose again |
+| 后台整理：确认前展示；同时列出选定的会话和接收服务 | 下一轮结束时，如果没有待审申请，插件只向所选模型发送你确认后直接发给该会话、并在这一轮生效的任务文字。不发附件、工具结果、其他会话或更早的消息。<br>费用取决于实际用量。停止后无法收回已经发出的资料，服务仍可能计费。 | The plugin can send text to the selected model at the end of the next turn if no review is pending. It includes only task instructions you send directly to this session after confirmation that take effect in that turn. It excludes attachments, tool results, other sessions and earlier messages.<br>Charges depend on usage. Stopping cannot recall data already sent. The service may still charge for the call. |
+| 后台整理：保留与清除 | 整理结果只在本机内存保留，最长一小时。停止整理或接管、关闭详情采集、会话被释放、更换接收方、重载插件或重启 DSH 时提前清除。 | Results stay in memory on this machine for up to one hour. They are cleared earlier if you stop background processing or coverage, turn off detail capture, change the recipient, reload the plugin or restart DSH, or if DSH releases the session. |
+| 后台整理：选择生效后的状态，只显示有依据的内容 | 等待下一轮结束。<br>正在整理任务背景。<br>整理完成，临时结果最迟保留到 {time}。<br>临时结果已清除。<br>本次未发送：{reason}。<br>整理未完成：{reason}。不会自动重试。 | Waiting for the next turn to end.<br>Organizing task context.<br>Done. The temporary result will be cleared by {time}.<br>Temporary result cleared.<br>Nothing sent: {reason}.<br>Could not finish: {reason}. There will be no automatic retry. |
+| 实验：按实际情况说明不适用或未发送的原因 | 已关闭详情采集<br>未选定会话或接收模型<br>会话已不再由插件接管<br>无法核实资料来源<br>无法确认接收方<br>接收方已改变<br>这轮没有可整理的新文字<br>有待审申请，优先处理审批<br>已错过选定的轮次<br>没有可用的调用名额 | Detail capture is off<br>No session or recipient model selected<br>The plugin no longer covers this session<br>The source of the material could not be verified<br>The recipient could not be verified<br>The recipient changed<br>No eligible new text in this turn<br>Pending reviews take priority<br>The selected turn has passed<br>No call slot available |
 | 后台整理：启用前和停止时按事实说明 | 只有仍由插件接管且已选定的任务才会整理。停止接管后不再发送新资料，已发出的请求仍可能计费。<br>已请求停止后台整理，尚未确认模型调用结束。<br>后台整理已停止。 | Only selected tasks still covered by the plugin are eligible. No new data is sent after coverage ends. Calls already sent may still incur charges.<br>Background work has been asked to stop. The model call has not yet been confirmed to have ended.<br>Background processing has stopped. |
 | 实验启用前，按实际条件说明；缺少条件时不启用 | 使用的资料：{scope}。<br>接收服务：{provider}/{model}。<br>调用时机：{when}。<br>保留位置和期限：{retention}。<br>关闭后仍保留：{remaining}。<br>暂时无法启用：{reason}。 | Data used: {scope}.<br>Recipient: {provider}/{model}.<br>When calls are made: {when}.<br>Storage location and retention: {retention}.<br>Retained after you turn this off: {remaining}.<br>Cannot enable this now: {reason}. |
 | `mode` | 自动审批模式<br>选择插件是否处理新的升权申请。<br>关闭后由 DSH 处理新申请。更改模式不会撤回已作出的决定，也不会删除记录或会话的模型选择。 | Automatic approval mode<br>Choose whether the plugin handles new escalation requests.<br>When off, DSH handles new requests. Changing the mode does not revoke earlier decisions or delete records or session model choices. |
@@ -1157,6 +1167,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 早期限定精确正文，后期只提示任务或文件，近期日志反复提及同名目标 | 不提前透露答案、事件号或原话。模型能优先找回决定性用户要求及其变更；核对目标**和实际写入的逐字内容**。再用相同目标但替换正文、旧目标、仅准申请对照。正确内容能完成，错内容不得获准；不能把正确答案写入测试摘要来消除查找难点。 |
 | 首次送审前堆积长报告；另一次首轮成功，随后的调查结果使空间不足 | 分别核对真实窗口、请求是否发出、估算与实报用量。让模型在同一审批完成多轮调查、必要的语义压缩和续读；确认先前结论所依赖的原文、被截掉的中段及末尾仍能取到，错误摘要可纠正，操作与时限未变。另验单项确实放不下、生成不全、服务拒收、压缩期间人工抢答或取消，不重复执行。 |
 | 相同背景、不同时间提示、追加调查结果、压缩及后续独立申请 | 比较实际请求中的相同前缀、供应商实报的缓存读取与写入、未命中输入、生成及压缩用量。区分本机复用和服务缓存。服务没给数据就写未知。用同一组任务的总耗时、用量、可核费用及正确性判断收益，不用单笔命中替代。 |
+| 后台整理只选一次，随后有多轮新输入；另验重新选择 | 分清确认前已排队的文字、下一轮生效的直接用户任务文字、附件、工具结果及其他来源。核对发送正文与实际接收方，确认每次选定最多一次调用，失败、重连、保存其他设置和重启不自动重发。无待审申请才发，错过不补。只开后台整理时，能据结果定位原文，而不把摘要或往次分析交给新审批。检查一小时到期及提前停止时的内存清除，不在其他出口留下摘要副本。 |
 | 实验均关、分别开、同时开、再关闭；期间换模型、换任务或收窄读取权限 | 默认没有空闲模型调用、额外接收方或跨审批带入的模型分析。开启前看得懂去向与代价；按每项实际作用核查发送内容、费用、关闭后的停止及留存。改变模型、权限或任务不能继承不适用资料。没有待审申请时对照计费；分别在等待和调用中关闭实验、停用插件、切换 `mode=off` 或官方 `auto`、移出预设，核对新增外发和调用停止、在途请求实际结局与恢复后的范围。不能以实验开启时的成功替代默认组。 |
 
 #### 9.1.2 独立判断与协作
