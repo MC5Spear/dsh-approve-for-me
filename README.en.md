@@ -2,110 +2,58 @@
 
 [中文](<README.md>) · English
 
-dsh-approve-for-me is a third-party automatic approval plugin for long-running DeepSeek Harness (DSH) tasks. When an operation needs broader sandbox permissions, the plugin checks mandatory safety rules and then asks an independent model to judge the operation against the task and its likely effects. The aim is to let routine steps proceed within the original request without repeatedly asking for permission.
+dsh-approve-for-me is a third-party approval plugin for DeepSeek Harness (DSH). It keeps the workspace sandbox in place. When the assistant asks for broader permissions, the plugin checks mandatory denial rules, then asks an independent model to assess the request against the user’s instructions, relevant conversation, and the action itself. Approval covers that request only. This project is not affiliated with DeepSeek.
 
-The DSH sandbox remains in place. Each approval covers one operation. The plugin is not affiliated with DeepSeek.
+## Supported versions
 
-## Available version and scope
+**`0.3.0-alpha.17+dsh.0.3.0-rc` is an unpublished test candidate. Do not use it for everyday approval.** The `0.3.0-rc` line accepts only DSH `0.3.0-rc.1` and `0.3.0-rc.2`. Node.js must satisfy `^24.22.3 || >=26.13.1`. Declared compatibility does not mean all workflows have been verified. See [current issues and verification gaps (Chinese)](<docs/issues.md>).
 
-**Routine maintenance has ended for DSH 0.2.0 and 0.2.1.** Alpha.7 is the last test build for the 0.2.1 RC line. It will not be promoted to stable. The old stable branch is for reference only. Development is moving directly to DSH 0.3.0, skipping DSH 0.2.2. The instructions below reproduce the old build and do not apply to either newer host.
+The frozen 0.2.1 branch contains alpha.7, not this candidate. Routine maintenance has ended for 0.2.0 and 0.2.1. There is no 0.2.2 port. The instructions below are for isolated testing with a verified copy of this candidate’s source or archive.
 
-| Component | Requirement |
-| --- | --- |
-| Plugin | `0.2.2-alpha.7+dsh.0.2.1-rc`, runtime code `75f13fc` |
-| DSH compatibility | The `0.2.1-rc` line declares `0.2.1-rc.1` through `0.2.1-rc.5`; this does not mean workflows have been verified on all five versions |
-| Node.js | Requires `>=20` and must also meet the target DSH runtime requirements |
+## Before enabling approval
 
-**This alpha is for isolated Windows testing only. Do not use it for everyday automatic approval.** Keep important files and real accounts out of the test environment.
+**Which actions must you approve in person?** For those actions, first choose a standard permission preset outside plugin coverage that actually lets a person respond. DSH can execute an automatically approved operation immediately. Saying “wait for my approval,” seeing a card, or choosing manual fallback after unsuccessful review does not force a manual decision. Models can make mistakes. Full-access operations that never trigger approval are outside the plugin’s protection.
 
-**Need to approve an action yourself?** Before requesting it, choose a standard preset outside the plugin’s coverage and make sure a human can answer. You can answer while automatic review is in progress. Once the plugin approves an action, DSH can run it without waiting for human confirmation. Saying “wait for my approval” in chat does not switch approval modes. See [usage limits](<docs/user-reference.en.md#known-issues>) and [current issues (Chinese)](<docs/issues.md>).
+**A long task exposed an incorrect approval.** In a test with over 100,000 events, the assistant replaced a single required line with a full report. The reviewer approved it, and the wrong content was written. Do not use this candidate for unattended work on real data. Check file contents, not just the name and “Allowed once.”
 
-**Allow automatic approval to read network shares** is off by default. On Windows, the plugin then skips direct share paths and mapped drives. It no longer asks DSH to access the working directory to verify its location when review starts. This setting does not limit DSH’s own file access or exclude material already in the session. It does not control network mounts on other platforms. Test from a local working directory. See [network shares](<docs/user-reference.en.md#shared-drive-reads>).
+**What information is used for review?** Automatic approval sends the commands, relevant conversations, and file contents needed for its decision to the selected review model service. This information may include private project information, passwords, or keys. Before enabling automatic approval, make sure the selected model service is suitable for handling this information.
 
-When upgrading from a version with a tool list or custom text denial rules, review each nonempty legacy setting separately. Tool names no longer filter covered escalation requests. A model may now allow an action previously blocked by a text rule. DSH handles approvals until acceptance and does not enforce the old rules.
-
-## Before enabling: where information goes
-
-Automatic review sends the commands, relevant conversations, and file contents needed for its decision to the selected review model service. **The plugin no longer redacts this material before sending it. It may include private information, passwords, or keys.** Investigation may read related paths outside the workspace when DSH permits it. Choose a model service suitable for that data, and restrict the files, processes, and networks the reviewer can reach before enabling it. Changing sessions or data directories alone is not isolation. See [usage limits](<docs/user-reference.en.md#known-issues>) for investigation behavior and unverified conditions.
-
-When an upgrade needs a decision, choose **Open plugin settings** in the session. The page does not explain every change to how the plugin sends data. Read [migration](<docs/user-reference.en.md#migration>) first. If you are not ready to accept, choose **Decide later**. Accepting removes the list of changes from the page.
-
-Records default to summaries. Masking can miss private information and does not rewrite old files. Inspect records before sharing and check data-directory permissions before enabling full capture. Review calls may be billed, and investigation and retries increase usage.
-
-## Installation
-
-These instructions use DSH `0.2.1-rc.5` Web. For verified source or an archive, see [local installation](<docs/user-reference.en.md#install-script-approval>).
-
-Before installing or updating:
-
-1. If already installed, open **Approval scope and rules** in plugin settings, set **Automatic approval mode** to **Leave approvals to DSH** (`mode=off`), and save. Switch the default and active-session permission presets to a standard preset such as `workspace-write`.
-2. Wait for tasks to finish or stop them safely. Back up user configuration and needed records. The restart interrupts running work; restart service deployments from a management terminal outside the service process tree.
-3. Confirm the target profile, Git, and pnpm. Check pnpm with `corepack pnpm --version`. The example uses profile `web`.
+- **The session can identify the wrong reviewer.** On both RCs, a session reported the global default while the acting-model rule sent the request to another model. Keep coverage off if you restrict data recipients; do not rely on the session indicator to decide whether to send data.
+- The plugin does not mask review input or ask before each transfer. The reviewer can read relevant material outside the workspace if DSH permits it. Use synthetic data and an isolated environment with restricted file, process, and network access. Model calls, investigation, and retries can incur charges.
+- This build cannot reliably identify the execution location of every remote program. Before using remote execution, turn off plugin coverage and verify that DSH handles the requests.
+- [Reading network shares](<docs/user-reference.en.md#shared-drive-reads>) is off by default. This does not restrict DSH itself or exclude material already in the conversation. Behavior on actual Linux and macOS network mounts is unverified. Do not rely on the switch alone to keep information private.
+- The old tool list, custom text denial rules, and legacy model mapping dictionary no longer apply. **There is no migration confirmation page.** [Back up and check coverage, recipients, and old settings](<docs/user-reference.en.md#migration>) before updating.
 
 <a id="install-web"></a>
-### Install or update in DSH Web
+## Install and check in an isolated instance
 
-**Updating an existing installation?** Follow the [removal instructions](<docs/user-reference.en.md#uninstall>) and uninstall the old version in **Plugins**, keeping your configuration and records. This DSH version has no one-click **Update** for third-party plugins. Skip removal for a new installation.
+Confirm the target DSH installation and separate data directory. Before updating, turn off coverage in the installed version and save. In this build, go to **Approval scope and rules** → **Automatic approval mode** → **Leave approvals to DSH**. Older builds may use different names. Switch the default and active sessions to a standard preset, handle pending requests, and back up settings and records. Restarting interrupts work.
 
-1. Open **Plugins** and select **Add plugin**, or choose **Install a third-party plugin** from the adjacent menu. Both open the same dialog.
-2. Paste **one** of these addresses into **Package name or address**, not a shell command.
+1. For an existing archive, use the [CLI instructions](<docs/user-reference.en.md#install-script-approval>) tested with rc.2. The Web update has not been verified. To try Web instead, open the third-party installation dialog in **Plugins**. Enter the verified `.tgz` archive’s absolute path **on the machine running DSH**, not a shell command. Check the source, version, and dependencies before installing. For an existing installation, see [updates and recovery](<docs/user-reference.en.md#installation>) first.
+2. Alternatively, run the following PowerShell commands from the candidate’s source root to create a package and install it into the target `web` profile. Use just one method. This requires npm and a working pnpm installation for DSH. These are host installation options, not a claim that every channel has been verified.
 
-   **By commit** to reproduce [alpha.7](<https://github.com/MC5Spear/dsh-approve-for-me/commit/ea8f06210acdda9b34fe9bbf376eb92d1ee15025>) exactly:
-
-   ```text
-   github:MC5Spear/dsh-approve-for-me#ea8f06210acdda9b34fe9bbf376eb92d1ee15025
+   ```powershell
+   git rev-parse HEAD
+   $package = (npm pack --ignore-scripts --json | ConvertFrom-Json)[0]
+   if ($LASTEXITCODE -ne 0) { throw "npm pack failed" }
+   $archive = Join-Path $PWD.Path $package.filename
+   Get-FileHash -Algorithm SHA256 $archive
+   dsh plugin --profile web add --ignore-scripts --save-exact $archive
    ```
 
-   **By branch** to install the revision the [branch](<https://github.com/MC5Spear/dsh-approve-for-me/tree/adapt/dsh-0.2.1-alpha>) points to at installation time. It is frozen at alpha.7. This does not enable automatic updates:
+3. Restart safely as instructed by DSH and refresh the page. Open the installed plugin in **Plugins** and check the **full loaded version**, settings, and Auto approval preset. Stop if the source or version is wrong or settings are unavailable. Do not bypass version checks or mix interface packages from different RCs.
+4. Keep a standard preset selected while checking the default reviewer, time limit, and fallback in **Basic settings**, then **Approval scope and rules**. If coverage was turned off, confirm that the review service may receive the data, select **Check rules and review with a model**, and save. Check the effective values after reading them back.
+5. Create a session and choose `auto-approve` (the host may show “自动审批”), not the official `auto` preset. Ask the assistant to total a few synthetic orders in a new file you authorize outside the workspace but inside the isolated test directory. Confirm that it actually requested an escalation. Open **Review records** and check the final decision, actual reviewer, and rationale. Then verify the file and totals. A write inside the workspace may not trigger approval, and approval does not prove execution succeeded.
 
-   ```text
-   github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.2.1-alpha
-   ```
+## During a task
 
-3. Check the repository and branch or commit, then select **Install**. If a confirmation appears, check the source before proceeding. If **Enable now** appears after installation, check the version before enabling. Enabling loads existing settings. Do not assume automatic approval is off. Keep a standard preset selected and check the approval mode, scope, and upgrade notices.
-4. Restart safely or reload the page if prompted, then verify the loaded version as described below. If the source or version differs, do not use automatic approval.
+- By default, only local escalations under `auto-approve` are covered. Reviewer selection checks the session, an explicit choice in the delegation root, acting-model rules, and the global default, in that order. An empty default makes a separate call to the acting model. An unavailable choice can fall straight back to the global default. See [model selection](<docs/user-reference.en.md#models>).
+- Main sessions and ordinary forks allow early human answers by default. Covered delegated agents have no manual fallback. **Sending a message is not an emergency stop.** Reject an answerable request or cancel the original request in DSH. Closing or disconnecting the page does not cancel it.
+- Check the final outcome first in [Review records](<docs/user-reference.en.md#evidence-records>), then who decided and why. “The user rejected” may be a generic host error. A timeout is not a danger assessment. Check [denials and failures](<docs/user-reference.en.md#results>) before granting more access.
+- Summaries are saved by default, without automatic disk cleanup. The number displayed does not determine retention. Check for private content before sharing records. See [configuration and data recovery](<docs/user-reference.en.md#uninstall>) before disabling, removing, or reinstalling the plugin.
 
-### Install from the command line
-
-Skip this if you installed through Web. This command pins alpha.7. To use the branch instead, replace the last argument with the branch address above.
-
-```powershell
-dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#ea8f06210acdda9b34fe9bbf376eb92d1ee15025
-```
-
-Restart DSH safely, then reload the page. See [installation reference](<docs/user-reference.en.md#installation>) for source directories, local packaging, pinned revisions, and troubleshooting. This version no longer requires a plugin-owned `koffi` dependency or install-script permission. Do not install another native component to resolve an old warning.
-
-### Verify and try alpha.7
-
-1. Open Plugins → Installed → `dsh-approve-for-me`. Check the full version and settings form.
-2. Find the plugin's Auto approval preset (`auto-approve`, displayed as “自动审批” in the host menu), but keep a standard preset selected initially. It is different from the host's experimental Auto review (`auto`).
-3. In the isolated environment, read the data-use notice, review any [upgrade changes](<docs/user-reference.en.md#migration>), and check the reviewer and coverage. If you turned approval off, go to **Approval scope and rules**, set **Automatic approval mode** back to **Check rules and review with a model** (`mode=rules`), and save. See [reading network shares](<docs/user-reference.en.md#shared-drive-reads>) before enabling share access.
-4. Create a session and choose **Auto approval** from the permission menu near the composer. Ask the assistant to summarize synthetic data in a new file you authorize outside the workspace but inside the isolated test directory. Confirm that this triggers an escalation request. Check the final decision in **Review records**, then verify that the file exists and its contents are correct. Writing inside the workspace may need no approval.
-
-Host interface packages must match the target RC and come from the same installation tree. Do not bypass version checks or install a separate, mismatched set of host interfaces.
-
-## Use and human intervention
-
-- By default, only sandbox escalations under `auto-approve` are handled. Full-access operations that do not trigger approval are outside protection. A headless session using `workspace-write` is not covered by default; add that preset only if you intend to test it in isolation. See [coverage](<docs/user-reference.en.md#coverage>).
-- Reviewer selection follows session choice → acting-model mapping → global default. An empty global default makes a separate call to the acting assistant's model, not a self-review inside its session.
-- Main and forked sessions show a human card during review by default. A timely Reject or Allow once can win the race. `fallback=ask` separately enables manual decisions after unsuccessful review; it cannot intercept an automatic allow. Covered delegated agents have no human fallback.
-- **A recommendation to allow is not final approval.** Expand the action in **Review records** and check **Final approval outcome** first. If **Decision made by** says **Rule check**, read **Reason for the rule decision**. The **Rationale** below may only explain why the model recommended approval. See [permission checks](<docs/user-reference.en.md#permission-check>).
-- **If the assistant asks again, check what would change.** The notice may omit checks the reviewer suggested. Ask the assistant to investigate within the current scope before granting additional access. See [how to assess a follow-up request](<docs/user-reference.en.md#denial-help>).
-- **Sending a message is not an emergency stop.** Chat after DSH receives a request does not change that review. Reject on a card that still accepts answers, or cancel the original tool request through DSH and check the result. Closing, refreshing, or disconnecting does not cancel approval.
-- Edits are drafts until saved. Failed saves retain drafts; leaving the page discards unsaved changes. Per-field reset also needs Save. See [settings](<docs/user-reference.en.md#settings>) and [results](<docs/user-reference.en.md#results>).
-
-## Disabling, removal, and data
-
-Set **Automatic approval mode** to **Leave approvals to DSH** (`mode=off`), save, handle in-flight requests, and switch default and active sessions to standard presets before disabling or uninstalling. The plugin does not clean user YAML automatically. Host-saved `auto-approve` entries and plugin data may remain. Removing a preset while leaving it selected as the default can make permission settings unreadable; see [removal and recovery](<docs/user-reference.en.md#uninstall>).
-
-Both disk-retention dimensions currently default to `0`, meaning automatic cleanup is disabled. **Records keep growing.** The read-back window is not a disk limit, and reducing capture does not delete old records. Back up and configure retention to suit privacy and storage needs; see [evidence and records](<docs/user-reference.en.md#evidence-records>).
-
-## User documentation
-
-- [Complete user reference](<docs/user-reference.en.md>): installation, migration, every field, models, records, and troubleshooting.
-- [Changelog](<CHANGELOG.en.md>): changes and upgrade actions.
-- [Current issues (Chinese)](<docs/issues.md>): confirmed defects, unverified scope, and completion conditions.
+[User reference](<docs/user-reference.en.md>) · [Changelog](<CHANGELOG.en.md>) · [Current issues (Chinese)](<docs/issues.md>)
 
 ## License
 
-The project uses the [MIT license](<LICENSE>). Some review templates, refusal instructions, and policies come from or are adapted from OpenAI Codex. See [third-party notices](<NOTICE>) and the [Apache-2.0 license](<LICENSES/Apache-2.0.txt>).
+This project uses the [MIT license](<LICENSE>). Some review templates, refusal instructions, and policies come from or are adapted from OpenAI Codex. See [third-party notices](<NOTICE>) and the [Apache-2.0 license](<LICENSES/Apache-2.0.txt>).

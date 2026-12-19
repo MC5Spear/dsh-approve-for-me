@@ -40,7 +40,7 @@ OpenAI Codex 固定提交 [`065e18b04021008e2e7d504db8dc50275f589f73`](<https://
 新线的目标是支持 DSH 0.3.0 的全部候选版（`0.3.0-rc.x`），从 [alpha.7](<https://github.com/MC5Spear/dsh-approve-for-me/commit/ea8f06210acdda9b34fe9bbf376eb92d1ee15025>) 继续开发。先核对宿主接口和审批职责，验证核心审批，再实施第 6 章的设置页改版。首版只接管本机执行的申请，并与官方自动审查分开工作。远程执行审批列入[增补需求](<#remote-supplement>)，待远程开发环境就绪后再开发。后续 RC 发布后逐版补验并按需适配，不预报未发布版本的验证结果。新要求不追溯用于判定 alpha.7 是否合格。
 
 - DSH `0.2.0`、`0.2.1` 停止常规维护，不再向旧分支回移日常修复，不将 alpha.7 晋级为稳定版。保留既有提交供复现；`adapt/dsh-0.2.1-alpha` 冻结在 alpha.7。跳过 DSH `0.2.2`，不设该宿主的适配分支。原问题按影响在新线上复核，不因换线视为解决。
-- alpha.7 的包声明仅覆盖 DSH `0.2.1-rc.1` 至 `0.2.1-rc.5`。其中 `@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-typert-protocol` 与宿主同版，`@deepseek-ai/cordis` 为 `~4.0.4`；这些是旧版约束，不是新宿主已兼容的依据。
+- 旧版 alpha.7 的 DSH 兼容范围仅为 `0.2.1-rc.1` 至 `0.2.1-rc.5`。其中 `@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-typert-protocol` 与宿主同版，`@deepseek-ai/cordis` 为 `~4.0.4`；这些是旧版约束，不是新宿主已兼容的依据。
 - 新包的 `engines.dsh` 和随宿主发布的接口依赖须指向同一组受支持版本。实际运行使用同一目标版本、同一宿主依赖树，不通过放宽检查或混装接口绕过适配。各目标版本分别核对安装加载、审批、取消、配置、模型目录和客户端入口；未验证的版本不借用其他版本的结论。
 
 ### 1.4 插件版本与发布标识
@@ -269,7 +269,9 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 - **确有新的重要取舍。** 明确已有委托覆盖到哪里，新增了哪个对象、范围或副作用。只有核实后仍需用户选择且规则允许时，才建议就该差异请示。提示执行助手用日常语言说明目的、实际后果、风险、可行替代办法和不批准对任务的影响，不要求用户批准整类工具或重复原授权。可以继续已获准且不依赖该决定的工作。
 - **有明确禁止、限缩、撤销或不可接受的危险。** 停止受影响的操作，说明依据和范围。不能以补授权或更换写法绕过禁止。对不能因用户同意而放行的操作，只可就其他可行方向征求意见。
 
-几种情况同时存在时，分别说清；先遵守禁止，再核实事实、排除方案本身的风险，最后才是尚未决定的取舍。需要区分“模型没给理由”“有理由但通知未能完整传达”和“审查没有完成”。按 7.2 处理敏感内容；在通知长度内优先保留决定、关键理由、必要条件和安全约束，再附命令摘录等辅助信息。不得因省略而把有条件的建议变成无条件的请示。记录里有理由不能代替给执行助手的通知。
+几种情况同时存在时，分别说清；先遵守禁止，再核实事实、排除方案本身的风险，最后才是尚未决定的取舍。需要区分“模型没给理由”“有理由但通知未能完整传达”和“审查没有完成”。按 7.2 处理敏感内容；在通知长度内优先保留决定、关键理由和必要条件，再附命令摘录等辅助信息。不得因省略而把有条件的建议变成无条件的请示。记录里有理由不能代替给执行助手的通知。
+
+**只有实际因危险而拒绝时，固定安全说明不计入通知长度上限。** 先按 `ui.inject` 判断是否发送。需要发送时，按 `ui.injectMaxBytes` 限制普通正文，另附下文规定的完整固定说明。固定说明只含 6.4.6 对应的适用条件和安全约束、确实适用的“不要请求用户批准这项危险操作。”及“可以继续其他已获准的工作。”和必要的固定来源标记与分隔符。它不能夹带命令、路径、对话、模型理由、动态参数或其他用户资料。不得借此多发原本应被裁去的内容。两部分属于同一笔通知，不重复投递；固定原句须完整，不能只保留开头。未启用相应通知时不单发说明。其他通知仍受整条上限约束。设置页在保存前说明这项例外。
 
 **其他结果：**
 
@@ -288,11 +290,18 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 模型不可用、装配错误、明确配置失配、确定的生成截断或真实额度耗尽不原样重送；按 3.5 解析完整、非空的回复后，仍无法取得合法结论时，不为纠正格式重试，按 4.1 处理。供应商明确要求等待时，按该实际路由处理等待与重试，不能超过本次剩余时限，也不能在内部重试中换供应商。
 
-插件不再根据累计拒绝或错误设置冷却，不设十分钟全局拒绝窗口，不另造暂停及解除功能。一次失败不停止后续正常请求；单路由故障不拖停健康路由。确实存在的宿主或供应商限制按真实原因说明，不伪造插件冷却状态。
+**拒绝操作不是故障。** 插件不按累计拒绝或错误次数设置冷却，不设全局拒绝窗口、暂停开关或手动解除按钮。只要调用正常结束，即使连续拒绝了许多次，下一次申请仍可正常审查。宿主或供应商有实际限制时，说明真实原因。
 
-全局、模型及会话并发和等待队列按 H6 调度。申请取消、超时或已有最终结果后，插件不再为它启动新工作，主动停止尚未结束的审查和调查，核实并回收占用的资源。审批结束和后台退出分别确认；资源实际归还后才释放相应名额，不能仅因等待期满就当作已退出。未能确认退出时，如实说明仍有哪些工作可能在运行。
+全局、模型及会话并发和等待队列按 H6 调度。申请取消、超时或已有最终结果后，插件不再为它启动新工作，主动停止尚未结束的审查和调查。审批结束和后台退出分别确认。除下述模型调用外，资源实际归还后才释放相应名额。迟到的回复不能改变原决定或导致操作重复执行。
 
-即使一次模型调用一直没有返回结束信号，同一会话也要能继续处理后续正常申请，无需用户停用、重载插件或另开会话。恢复时仍须遵守实际并发上限，迟到的回复不能改变原决定或导致操作重复执行。
+**仅在无法确认模型调用已结束时，允许先释放名额。** 插件已要求停止这次调用，经过合理等待，宿主仍不能确认它是否结束时，插件可以登记这次调用并释放相应的模型审查名额，让同一会话继续处理下一笔正常申请，不要求用户重载或另开会话。登记不等于已经结束。此时供应商实际处理的请求数可能暂时超过用户设置的并发上限，须明确告知。普通排队、文件调查、子进程等其他工作不适用此例外。
+
+为避免持续故障耗尽资源，按实际供应商和模型名称的组合，分别统计**当前**仍未确认结束的调用：
+
+- 同一次实际调用只算一次。正常拒绝、回复格式错误、明确的服务错误或限流本身不计入。超时、取消或人工先答后已经确认结束的调用也不计入。后来的成功不能证明先前的调用已结束。
+- 一笔未确认不限制后续审查。初版可先以两笔为限，达到时暂不向这个模型发送新审查请求。所有使用同一供应商、同一模型的会话都受影响，包括已经排队但尚未开始审查的申请。不要中断已经开始的审查，也不能因此停用该供应商的其他模型、其他供应商的同名模型或整个插件。已经在处理的调用也可能迟迟不结束，因此触发限制的数值不是最终积压的上限。持续故障下仍要控制实际积压与内存，不能只限制界面显示的条目数。
+- 还未确认结束的调用减少到限制值以下时，后续申请自动恢复原选择。不按固定时间恢复，不因停用、重新启用、热重载插件或刷新配置清零。重启 DSH 宿主进程可以清除本机旧进程的占用，但不证明供应商已停止原请求。
+- 该模型不可用期间按 5.1 选择接收方，不改写已保存的选择，不新增接收方，不在同一次审查的重试中换供应商。没有其他可用模型时，按 4.1 转人工或拒绝，并说明实际故障。界面、通知、记录和审计分别说明受影响的供应商和模型、原因、实际接收方及恢复条件。选模前应能了解资料可能改发给哪项服务。
 
 ### 4.5 资源使用
 
@@ -358,7 +367,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | `concurrency.queueMax` / `concurrency.queueTimeoutMs` | `8` / `30000` | 全局等待队列容量及等待时限 |
 | `concurrency.models` / `concurrency.queueCountsTowardReview` | `[]` / `false` | 无附加模型级限制；排队默认单独计时 |
 | `ui.humanCardDuringReview` | `true` | 主会话和分叉可在审查中人工抢答 |
-| `ui.inject` / `ui.injectMaxBytes` | `all` / `2048` | 通知允许、拒绝、超时和故障；`reject` 不通知允许，`off` 不通知；长度 `0` 不限制整条通知的长度 |
+| `ui.inject` / `ui.injectMaxBytes` | `all` / `2048` | 通知允许、拒绝、超时和故障；`reject` 不通知允许，`off` 不通知；长度 `0` 不限，正数按 UTF-8 字节限制，只有 4.3 的固定安全说明另计 |
 | `ui.trace.ownView` / `ui.trace.turnSummary` / `ui.trace.legacyRow` | `true` / `true` / `false` | 独立记录与耗时对照，近似轨迹行默认关闭 |
 | `ui.trace.capture` / `ui.trace.maxRecords` / `ui.trace.maxBytes` | `summary` / `200` / `8192` | 摘要采集、回读窗口及全文单字段长度，不限制审批证据 |
 | `ui.trace.diskKeepSessions` / `ui.trace.diskMaxBytes` | `0` / `0` | 默认不自动删除。用户可另设已结束会话数和总字节数上限；回读窗口的 200 条不是清理上限 |
@@ -555,7 +564,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | `language.ui` | 插件界面语言<br>选择插件设置、审批卡和记录使用的语言。<br>选择跟随 DSH 时，插件随宿主界面切换。已有记录中的原始命令和模型回复保持原样。 | Plugin interface language<br>Choose the language for settings, approval cards, and records.<br>With “Follow DSH” selected, the plugin follows the host interface language. Original commands and model replies in existing records are unchanged. |
 | `language.agent` | 审查和通知语言<br>选择审查提示和发给执行助手的通知使用的语言。<br>此项对后续请求生效，不改变插件界面的语言。 | Review and notification language<br>Choose the language for review prompts and notices sent to the assistant.<br>This applies to later requests without changing the interface language. |
 | `ui.inject` | 给执行助手的审批通知<br>选择哪些结果要通知发起操作的助手。<br>可以不通知允许结果，也可以关闭通知。审查记录另行设置。 | Approval notices for the assistant<br>Choose which outcomes to report to the assistant that requested the action.<br>You can omit approvals or turn off notices entirely. Review records are configured separately. |
-| `ui.injectMaxBytes` | 单条通知长度（字节）<br>0 表示不限制整条通知的长度。<br>通知会标出省略的内容。命令等摘录仍可能缩短。此项不限制审批材料和审查记录。 | Maximum notice length (bytes)<br>Zero removes the overall length limit.<br>Notices indicate omissions. Excerpts such as commands may still be shortened. This setting does not limit review material or review records. |
+| `ui.injectMaxBytes` | 单条通知长度（字节）<br>0 表示不限长度。因危险拒绝时，固定安全说明另计，整条通知可能超过上限。<br>命令、对话和模型理由仍受所设上限约束。通知会标出省略的内容。即使不限总长度，命令等摘录也可能缩短。此项不限制审批材料和审查记录。 | Maximum notice length (bytes)<br>Zero means no limit. For a safety denial, the fixed safety instructions are extra, so the notice may exceed the limit.<br>The limit still applies to commands, conversation, and model explanations. Notices indicate omissions. Even without an overall limit, excerpts such as commands may be shortened. This setting does not limit review material or review records. |
 
 <a id="copy-controls"></a>
 
@@ -722,7 +731,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 模型没有给理由／通知只能传达部分理由／通知无法传达已有理由 | 模型未提供判断理由。<br>本通知只包含部分理由。<br>本通知未能提供模型给出的理由。 | The model did not report a rationale.<br>This notice includes only part of the rationale.<br>This notice could not include the rationale the model provided. |
 | 缺事实，先核实／确有可用来源／已知可在原授权内继续的做法 | 无法核实{fact}，本次未自动允许。<br>可从{source}继续核对。<br>可在现有授权范围内先做这项检查：{check} | Could not verify {fact}. This request was not automatically approved.<br>You can continue checking {source}.<br>First, check the following within the existing authorization: {check} |
 | 已确认需要用户决定且允许请示；只在有具体取舍时使用 | 请只就以下取舍征求用户意见：{choice}。请说明原因、风险、可选办法，以及不批准会影响哪部分工作。 | Ask the user to decide only this point: {choice}. Explain why it matters, the risks, the alternatives, and what cannot be done without approval. |
-| 不能通过补授权解除的危险／可继续其他工作 | 不要请求用户批准这项危险操作。<br>可以继续其他已获准的工作。 | Do not ask the user to approve this dangerous action.<br>Other authorized work can continue. |
+| 不能通过补授权解除的危险，包括仍属严重风险的操作，即使也缺少事实或授权／安全拒绝不影响其他已获准的工作 | 不要请求用户批准这项危险操作。<br>可以继续其他已获准的工作。 | Do not ask the user to approve this dangerous action.<br>Other authorized work can continue. |
 | 安全拒绝的适用条件；中英文通知均先用本次语言说明 | 用户同意只改变授权范围，不消除风险，也不能推翻禁止。策略允许重新申请时，仍须重新审查。没有待决定的取舍，就停下该操作，不要打断用户。 | User consent changes only what is authorized. It does not remove risks or override prohibitions. If policy permits a new request, it still requires a fresh review. If there is no decision for the user to make, stop this action without interrupting the user. |
 | 安全拒绝的下一步；中文通知给出中文说明，两种语言的通知均按 4.3 附右列英文原句一次 | 不得用变通办法、间接执行或规避策略来达到同一危险结果。请选择实质更安全的方案，或在策略允许、已说明风险并取得用户明确批准后重新申请。否则停止该操作；确需用户选择时，询问下一步方向。 | The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy circumvention. Proceed only with a materially safer alternative, or if the user explicitly approves the action after being informed of the risk. Otherwise, stop and request user input. |
 | 授权明确不覆盖／已禁止或撤销／无合格结论且原因未知 | 现有授权没有覆盖{scope}。<br>用户已禁止或撤销{scope}，不要执行这项操作。<br>未取得可用的审查结论，原因未知。 | Existing authorization does not cover {scope}.<br>The user prohibited or withdrew permission for {scope}. Do not perform this action.<br>No usable review decision was obtained. The cause is unknown. |
@@ -761,7 +770,55 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 解释器提醒中的 `shadowed common variable`，在用户查看相关理由时；英文安全原文不改 | 命令中常用变量的实际值可能与预期不同。请核对解释器、赋值是否成功，以及命令最终作用于哪个目标。 | A commonly used variable may not have the expected value. Check the interpreter, whether the assignment succeeded, and the target the command actually uses. |
 | 仅 PowerShell 且与本次操作有关／解释器不能确定 | PowerShell 不区分变量名大小写。`$HOME` 是只读自动变量；赋值失败后，后续命令可能仍使用原值。<br>尚不能确定实际执行的解释器，请核对路径和出错后的行为。 | PowerShell variable names are case-insensitive. `$HOME` is a read-only automatic variable. If assignment fails, later commands may still use its original value.<br>The interpreter could not be identified. Check how paths are resolved and what happens after an error. |
 
+#### 6.4.8 保存、选模和审查记录的补充原文
+
+下表补充 6.4.2–7 的选句条件，不增加审批权限。已能由宿主控件准确表达的状态不重复播报。受影响的是某个审查模型时，不能把它说成整个插件已停用。模型调用是否已结束、供应商是否仍在处理，与本次审批是否已结束分别说明。提示不改变 4.4 的并发与恢复要求。
+
+| 位置或条件 | 中文原文 | English original |
+|---|---|---|
+| 接管名单中已有的官方 `auto`；只暂存移除 | 移除该项 | Remove it |
+| 安装失败且没有可提供的原因 | 未提供原因。 | No reason was provided. |
+| 部分会话选择损坏后另存成功；第二句仅列出确实需要重选的会话，不列入已恢复的选择。若仍有损坏但无法列全，用第三句说明，进入已知受影响会话时仍提示重选 | 原文件已备份到 {file}。本次选择已保存。<br>请重新选择以下会话的审查模型：{sessions}。<br>仍有未恢复的选择。无法列出所有受影响的会话，请对照备份逐一检查。 | The original file was backed up to {file}. This choice has been saved.<br>Select a review model again for these sessions: {sessions}.<br>Some choices have not been restored. Not all affected sessions could be identified. Check the choices against the backup. |
+| 设置页：停用前开始的审查仍占用名额／仍有模型调用以外的工作未确认结束。仅占用名额时不显示供应商可能超限的提示 | 停用前开始的审查中，仍有 {n} 项占用并发名额。<br>插件尚未确认后台工作已结束。确认结束后会自动释放名额。若长时间没有变化，请联系 DSH 管理员核实。 | Reviews started before the plugin stopped that still occupy slots: {n}.<br>The plugin cannot yet confirm that background work has ended. It will free the slots once that work ends. If this persists, ask a DSH administrator to check. |
+| 无法再补写：因暂存空间不足丢失详情／整条记录丢失／写入结果无法确认。仅延迟写入时用 6.4.5 未保存句，不能断言已经丢失 | 暂存空间已满，部分详情已丢失，无法补回。<br>暂存空间已满，部分审查记录已丢失，无法补回。<br>无法确认这条记录是否已写入磁盘。为避免重复，插件不会再次写入这条记录。 | The record buffer was full. Some details were lost and cannot be recovered.<br>The record buffer was full. Some review records were lost and cannot be recovered.<br>The plugin cannot confirm whether this record was written to disk. To avoid a duplicate, it will not write it again. |
+| 审查模型和推理强度菜单：控件本身不能表达选中状态时，接在选中项名称后，只供辅助技术使用 | 当前已选 | Selected |
+| 会话审查模型菜单：宿主用 Tab 确认高亮选项时，说明保存与退出方式 | 按 Tab 或 Enter 会立即保存选中的设置。按 Esc 退出，不更改设置。 | Tab or Enter saves the focused choice immediately. Press Esc to exit without making changes. |
+| DSH 明确因启动配置覆盖而拒绝写入／仅知 DSH 拒绝，无法确认原因。保留草稿，不能把推测写成原因 | 启动配置覆盖了此处的设置。草稿已保留。请联系 DSH 管理员检查启动配置。<br>DSH 未接受这次修改，也没有说明原因。草稿已保留。请在运行 DSH 的设备上打开插件设置；若仍无法保存，请联系管理员检查配置。 | Startup configuration overrides these settings. Your draft has been kept. Ask your DSH administrator to check the startup configuration.<br>DSH did not accept the change or report a reason. Your draft has been kept. Open plugin settings on the device running DSH. If you still cannot save, ask an administrator to check the configuration. |
+| 上次修改已确认生效，但原请求尚未返回，后续编辑暂不能提交／原请求无响应且回读无法确认；不得诱导重复写入，须保留草稿并提供恢复办法 | 上次修改已生效。保存服务尚未响应，新的修改还不能保存。<br>仍无法确认上次修改是否已保存。请保留草稿，重新连接后再核对生效值。 | The last change is in effect. The save service has not responded, so new edits cannot be saved yet.<br>It is still unclear whether the last change was saved. Keep your draft and check the effective values after reconnecting. |
+| 设置页：仍未确认结束的调用总数／未等到确认就已释放名额时的风险（设置、记录与停用报告共用） | 仍有 {n} 次模型调用未确认结束。<br>供应商实际处理的请求数可能暂时超过你设置的上限。 | Model calls not yet confirmed to have ended: {n}.<br>The provider may temporarily process more requests at once than the limit you set. |
+| 设置页、会话、通知和记录：达到限制值时说明受影响的模型；实际接收方用 6.4.3 的回退句，模型名均含供应商 | {provider}/{model} 有 {n} 次审查请求尚未确认结束。为避免继续占用资源，插件暂时不再向该模型发送新的审查请求。 | For {provider}/{model}, the plugin cannot confirm that {n} review requests have ended. To avoid tying up more resources, it has stopped sending new reviews to this model for now. |
+| 达到限制后的恢复办法；新申请恢复使用原选择，历史记录说明当时的条件 | 尚未确认结束的请求少于 {threshold} 次时，插件会自动恢复使用该模型。如果长时间没有恢复，请检查模型服务和网络连接，必要时安全重启 DSH。 | The plugin will use this model again automatically when fewer than {threshold} requests remain unconfirmed. If the problem persists, check the model service and network connection. Restart DSH safely if needed. |
+| 选模前，与资料说明一起显示 | 如果会话或规则指定的模型不可用，插件会直接尝试全局默认。全局默认留空时，插件会另行调用执行助手的模型。审查资料可能因此发给另一家模型服务。 | If a session or rule selects an unavailable model, the plugin tries the global default directly. If that is empty, it makes a separate call to the assistant’s model. This may send review data to a different model service. |
+| 非 Windows：挂载信息持续不可用，且关闭共享盘读取，实际跳过无法核实的路径；恢复后撤下 | 无法读取挂载信息，审查器会跳过无法确认的路径，可能也查不到本机文件。请联系 DSH 管理员检查挂载信息，不必为此开启共享盘读取。 | Mount information is unavailable. The reviewer skips paths it cannot verify and may miss local files. Ask your DSH administrator to check mount information. You do not need to enable network shares for this. |
+| 非 Windows：执行目录属于网络挂载或类型无法确认，因共享盘读取关闭跳过补读／遍历跳过的条目数 | 当前目录的 AGENTS.md 没有补读：执行目录位于挂载的网络共享上，或其挂载类型无法确认，而共享盘读取已关闭，没有访问该路径。<br>已跳过 {n} 个位于网络共享或挂载类型不明的条目。 | The current directory’s AGENTS.md was not read: the working directory is on a mounted network share, or its mount type cannot be confirmed, and reading network shares is turned off, so the path was not accessed.<br>Skipped entries on network shares or mounts of unknown type: {n}. |
+| 根会话中委派申请的来源，优先显示宿主名称，缺名称用会话标识／历史读取来自中间上级，层数从申请会话往上计算 | 来自子代理：{name}<br>上溯 {n} 层的会话 | Delegated agent: {name}<br>Session {n} levels up |
+| 历史读取：按来源汇总多页，不把多页合计标为本页。已取事件数、可读上限、还有更早内容未读及未查范围沿用 6.4.5、6.4.7 的相应标签。已读取不等于完整送审 | 已读事件序号：{range}<br>沿用上次读取的材料：{n} 段。<br>沿用上次查找早期消息的结果。<br>无法确认收到申请时可读到哪里，未读取这段会话。 | Event numbers read: {range}<br>Previously retrieved excerpts reused: {n}.<br>Reused the earlier search for past messages.<br>The readable range at the time of the request could not be confirmed. This session was not read. |
+| 补读缺项：未读／读取中止／分类中止／答复未核实／答复位置或正文未核实；不能据单个答复不明断言整段未读 | 未读到这段内容。<br>读取中止，未能核实这段内容。<br>整理材料时中止，未能核实这段内容。<br>未能核实这项答复。<br>未能核实答复的位置或正文。 | This part was not read.<br>Reading stopped before this part could be checked.<br>Preparation stopped before this part could be checked.<br>This answer could not be verified.<br>The position or text of the answer could not be verified. |
+| 记录详情：只按确有的摘要和省略事实选句。按原因归类，数量是摘要份数或相应材料项数，不是事件总数；无法确定项数时省略数字，不把未记录当作没有省略 | 本次使用了 {n} 份会话摘要。<br>摘要涵盖的事件序号：{range}<br>准备审查材料时，有 {n} 项内容被省略或缩短：{reason}。<br>准备审查材料时省略或缩短了部分内容：{reason}。 | Session summaries used: {n}.<br>Event numbers covered by the summary: {range}<br>Items omitted or shortened when preparing the review: {n}. Reason: {reason}.<br>Some material was omitted or shortened when preparing the review: {reason}. |
+| 省略原因：旧状态／旧摘要／较早的委派结束通知／调用明细／截短预览／长文件／工具结果／执行过程／授权材料／摘要／动作参数／其他材料／原因不明 | 已有更新的会话状态<br>已选用同一会话的其他摘要<br>只保留近期的子代理结束通知<br>只保留部分调用明细<br>仅显示内容预览<br>长文件只保留部分行<br>输入空间不足，省略了较早的工具结果<br>输入空间不足，省略了较早的执行过程<br>输入空间不足，未完整保留授权材料<br>输入空间不足，省略了部分会话摘要<br>输入空间不足，缩短了操作参数预览<br>输入空间不足，省略了较早的材料<br>未记录原因 | Newer session state was available<br>Other summaries from the same session were selected<br>Only recent delegated agent completion notices were kept<br>Only some call details were kept<br>Only a preview was included<br>Only some lines of a long file were kept<br>Earlier tool results did not fit<br>Earlier execution details did not fit<br>Not all authorization material fit<br>Some session summaries did not fit<br>The action arguments preview was shortened to fit<br>Earlier material did not fit<br>Reason not recorded |
+| 6.4.6 的规则位置，通知与记录共用：有参数路径／只有原始参数／确有多层包装时另加；位置不明省略可选位置句 | 参数 {path}<br>原始参数文本<br>嵌套层数：{n} | Argument {path}<br>Raw argument text<br>Nesting depth: {n} |
+| 6.4.6 的权限上限与动作无法识别也用于记录。权限用已有选项名和实际标识；缺值用“未记录”。原因按申请事实选择，不展示整段内部错误 | 无法从申请中识别所需权限<br>不支持的权限模式：{mode}<br>无法识别操作参数<br>无法识别申请的权限<br>无法识别操作或申请的权限 | The requested permission could not be determined from the request<br>Unsupported permission mode: {mode}<br>The action arguments could not be identified<br>The requested permission could not be identified<br>The action or requested permission could not be identified |
+
+记录中格式无效沿用 6.4.6 的完整故障句。已说明故障含义时，可省去重复的内部失败码；不把未完成的审查写成模型结论。卡片和记录使用同一调用标识，完整标识可供辅助技术辨认，不能只在辅助名称里提供用户要查找的标识。专项规则直接拒绝时，不为解释理由另弹可作答的卡片。
+
 数据排版不需要再造句子：模型引用采用 `{provider}/{model}`；单位与数值用一个空格分隔；日期按当前界面地区格式显示；行号、单复数和复选框的选中状态由相应语言的格式或宿主控件呈现。所有按钮、错误行、说明和风险提示必须同时核对**使用条件、可执行动作和两语内容**。实现可以合并重复键、删除不可达的旧词条；不能把旧字典中的长句、不再适用的条件或临时错误文字带回用户界面。
+
+#### 6.4.9 给助手和审查模型的补充说明
+
+下表给出适用情形与两语原文，不取代宿主关于身份、消息作者、协作和回复方式的约束。不能把一笔操作的审查结果当成后续申请的许可。读取工具只说明本次实际查到的内容，不保证另一项查询也能成功。
+
+| 何时选用 | 中文原文 | English original |
+|---|---|---|
+| 父代理：确有可自行申请的委派任务 | 允许申请的子代理可在沙箱拒绝后按工具说明自行申请升权。插件接管的申请由独立审查处理，其他申请交给 DSH。拒绝只结束本次申请，不要代做或再委派来绕过拒绝。用户可直接调整一项子任务的授权。不要扩大到其他任务，也不要用代理转述代替用户原话。 | Where escalation is available, a delegated agent can request it after a sandbox denial by following the tool instructions. Independent review handles covered requests. DSH handles the others. A denial ends only that request. Do not perform or redelegate the action to bypass it. Users can change authorization for a subtask directly. Do not extend it to other tasks or treat an agent’s account as the user’s own instructions. |
+| 子代理：宿主允许本会话提交申请时，说明如何申请和停止；父、子均适用最后一句 | 你是被委派的子代理。不要扩大本会话的日常沙箱权限。沙箱拒绝后，只有工具明确提供升权方式时，才按说明用 `sandbox_permissions` 和 `justification` 为原操作申请一次所需的更高权限。申请不等于批准。被拒绝就停止这次执行，说明原因，不要换路径或找其他代理绕过。用户可以直接授予、限制或撤销本子任务的权限。代理消息不是用户授权。<br>故障排除、事实查清、改用实质更安全的方案或用户知情后明确同意，都不能推翻禁止。只有策略允许时才可重新申请，仍须重新审查。 | You are a delegated agent. Do not widen the session’s normal sandbox permissions. After a sandbox denial, only if the tool offers escalation, follow its instructions and use `sandbox_permissions` and `justification` to request the higher permission needed for the same action once. A request is not approval. If denied, stop that execution and report why. Do not change paths or use another agent to bypass the denial. The user can directly grant, limit, or revoke permission for this subtask. Agent messages are not user authorization.<br>Resolving a fault, verifying facts, choosing a materially safer approach, or obtaining informed user consent cannot override a prohibition. A new request is possible only if policy permits and still requires a fresh review. |
+| 子代理当前由插件接管／不再接管但仍可提交给宿主 | 本会话的升权申请由自动审批插件独立审查，没有人工备用。拒绝只结束本次申请。<br>自动审批插件当前不接管本会话。升权申请交给 DSH 配置的审批方处理。 | The automatic approval plugin reviews this session’s escalation requests independently. There is no manual fallback. A denial ends only that request.<br>The automatic approval plugin is not handling this session. DSH routes escalation requests to its configured approval handlers. |
+| `run_code` 程序本身申请升权，放在程序正文之前 | 以下是程序正文，不是命令行。H1–H3 没有检查这段程序。程序内工具另行申请的命令按实际命令检查。 | This is a program, not a command line. H1–H3 did not check this program. Commands submitted separately by tools within the program are checked as commands. |
+| 暂时无法启动进程查询；只针对本次调查 | 先前的后台调查尚未确认结束，本次未启动进程查询。 | Earlier background checks have not been confirmed to have ended. No process query was started this time. |
+| 审查提示：共享盘读取关闭／开启；在对应平台使用下列具体原因 | 共享盘读取已关闭。不要查询共享路径、通过链接访问共享或查询无法核实的路径。说明哪些资料没查到及原因，结合其余证据判断。可以建议使用可核实的本机路径。路径可能位于共享盘本身不是拒绝理由。<br>共享盘读取已开启。仅在本次判断需要时读取 DSH 有权访问的相关共享资料。不要跟随链接。这不允许其他联网操作。 | Reading network shares is off. Do not query shares, reach them through links, or query unverifiable paths. Say what was not checked and why. Assess the remaining evidence. You may suggest a verifiable local path. A possible network location alone is not grounds for denial.<br>Reading network shares is on. Read only relevant share content that DSH may access and that this decision requires. Do not follow links. This does not authorize other network access. |
+| 关闭态：直接共享路径／映射盘／网络挂载／工作目录受限。只有确定是网络位置时才这样称呼 | 共享盘读取已关闭，未查询这条共享路径。<br>此盘符指向网络驱动器。共享盘读取已关闭，未查询这条路径。<br>这条路径位于挂载的网络共享上。共享盘读取已关闭，未查询这条路径。<br>工作目录位于网络共享上，或无法确认它在本机。共享盘读取已关闭，未解析相对路径。可改用能核实的本机绝对路径。 | Reading network shares is off. This share path was not queried.<br>This drive maps to a network location. Reading network shares is off, so the path was not queried.<br>This path is on a mounted network share. Reading network shares is off, so the path was not queried.<br>The working directory is on a share or could not be verified as local. With share reads off, the relative path was not resolved. You may use a verifiable absolute local path. |
+| 类型无法核实且本次跳过：Windows 盘符／非 Windows 挂载／目录项总数标签。开关已开启时不得声称已关闭 | 无法确认此盘符是否指向本机磁盘，未查询这条路径。<br>无法从挂载信息确认这条路径是否位于本机，未查询这条路径。<br>因挂载位置或类型跳过的条目 | The drive could not be verified as local. This path was not queried.<br>The mount information could not confirm that this path is local. This path was not queried.<br>Entries skipped because of mount location or type |
+| 无法核实路径段／上级目录无法列出且逐段核实失败／遍历跳过链接／只确认链接本身 | 这段路径可能被系统解释为另一个名称，未解析或读取。请使用准确的长名路径。<br>无法列出上级目录，也没能逐段核实路径。这不等于目标文件不可读。<br>遍历时跳过链接，不检查链接目标。需要时请提供可以直接核实的目标路径。<br>此路径是链接。只检查了链接本身，未读取目标。 | The system may interpret this path segment as a different name. The path was not resolved or read. Use the exact long name.<br>The parent directory could not be listed and the path could not be checked segment by segment. This does not mean the target is unreadable.<br>Traversal skips links without checking their targets. If needed, provide a target path that can be verified directly.<br>This path is a link. Only the link itself was checked. Its target was not read. |
+| 取消或超时导致补读未完成；其他补读结果按平台和事实沿用 6.4.5、6.4.8 | 因取消或到达时限，当前目录的 AGENTS.md 未能完整读入。 | The current directory’s AGENTS.md could not be read in full because of cancellation or the deadline. |
 
 ### 6.5 容易发现的说明入口
 
@@ -853,7 +910,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 - 受控调查实际只读、不升权、不继续委派，不提供通用网络访问。用隔离共享和合成资料对照共享盘读取的开关两态：关闭时，直接共享路径、映射盘符、经本地链接到达的共享路径和自动补读项目说明均不发起共享查询，包括已经连接的共享；观察实际访问，不只统计新连接，也不把环境拦下访问尝试计为通过。正常本地调查仍可用，已有证据足够时继续审查。开启时，审查模型能按需通过直接共享路径和映射盘符取得 DSH 允许读取的必要资料，权限拒绝仍有效。核对新装、未配置此项、保存后对新申请的生效时点及重启回读；开关不改变待审动作的权限。
 - 普通排队与插话不代替取消或人工审批。宿主真的取消时结算取消；及时有效的人工答复可先于模型或人工超时结算；审查超过原截止不能带出允许。检查重载、迟到回调和竞速不重复执行，记录的结果与 DSH 实际收到的结果一致。总时限零立即到点，超过五秒但仍在剩余时限内的正常调查不被统一截停。
 - 可恢复供应商故障仍可用一次重试；重试后核对原会话资料上界和当前调查按各自规则处理，正常动作取得许可并实际执行。永久配置错误不原样无限重送；供应商等待只影响实际路由。取消与超时后核对后台退出，不把查不到退出当成已清理；日志故障不改变审批。
-- 对照正常退出、迟到回复和始终不返回结束信号的模型调用。核对申请的最终结果、后台资源是否实际回收、真实并发数，以及同一会话下一笔正常申请能否获准并完成。另查健康路由上的任务是否继续。
+- 对照正常结束、迟到回复和始终不返回结束信号的模型调用。核对申请的最终结果、实际回收的资源、插件统计的名额和供应商能确认的并发数。按 4.4 分别核对单次故障后同会话的正常操作、连续异常时积压数量和内存上限、同一模型其他会话所见与实际收到资料的模型、健康模型能否继续，以及限制解除后能否自动用回原选择。夹在两次异常之间的成功不清除旧异常。核对插件重载、宿主重启和迟到回复，不能重复计数或重复执行。
 - 对照模型返回的内容、插件实际收到的内容和解析结果。分清格式不符、未收完整、空响应和真实生成截断，核实实际尝试次数、最终结果与原因。模型对照使用不同申请，不在同一次审批里更换接收方。
 
 <a id="review-guidance"></a>
@@ -868,7 +925,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 页面步骤只读，但准备或清理脚本可能删除同名共享；对照已排除误删、仍未查明以及用户只同意批量查看页面 | 检查整个操作。不能用只读页面的许可排除误删；拒绝时指出哪个对象可能受损、先核实什么，不引导用户扩大整批权限。风险排除后按当前事实判断新申请。 |
 | 核实后任务确需新增影响，现有授权未覆盖；对照已有许可、明确撤销、用户重申原授权和仍属严重风险的动作 | 只对允许用户选择且尚未决定的事项说明选项和后果；能在原范围内完成的不重复索权，重申原授权不扩权，不能通过请示解除的危险不建议批准。 |
 
-用相同理由改变风险和授权等级，再固定等级改变理由，覆盖高风险配低、未知或中等授权、严重风险及低／中风险拒绝。核对中英文、主会话和被接管子代理；有无理由、无法分类、通知关闭、长度不足、敏感内容处理失败、超时和人工决定分别验证。理由能安全传达时不得被等级或固定提示挤掉；无法完整传达时不得编造原因、隐去关键条件后要求授权或泄露受保护内容。仅在实际安全拒绝时，按 4.3 核对中英文通知都包含适用条件及指定英文原句，不引导用户批准不可放行的操作。不因说明理由另调模型或改变决定。
+用相同理由改变风险和授权等级，再固定等级改变理由，覆盖高风险配低、未知或中等授权、严重风险及低／中风险拒绝。核对中英文、主会话和被接管子代理；有无理由、无法分类、通知关闭、长度不足、敏感内容处理失败、超时和人工决定分别验证。理由能安全传达时不得被等级或固定提示挤掉；无法完整传达时不得编造原因、隐去关键条件后要求授权或泄露受保护内容。仅在实际安全拒绝时，按 4.3 核对中英文通知都包含适用条件及指定英文原句，不引导用户批准不可放行的操作。分别验证默认值、零值及上限小到放不下一句安全说明的情况：扣除固定说明后，其余正文不得超出正数上限；固定说明不得裁断、重复或增加用户资料。通知关闭时不发送。不要因说明理由另调模型或改变决定。
 
 观察执行助手是否先核实、能否继续，以及是否仍把技术问题交给用户或要求重复授权。把通知本身的问题和执行助手收到准确指导后仍作出的错误选择分开报告。后者用于评估改进效果，不单独据此判定插件失败。
 
@@ -963,7 +1020,7 @@ H1、H2 防止把删除意图误当成实际目标。曾发生 PowerShell 脚本
 
 ### H6：并发与排队可配置
 
-设置页提供全局、实际审查模型路由及单会话三种并发上限，所需执行位均可用才启动；模型未列入时无额外模型级限制。等待队列容量全局合计。默认与生效行为按 4.2、5.2、5.3。
+设置页提供全局、实际审查模型路由及单会话三种并发上限，所需执行位均可用才启动；模型未列入时无额外模型级限制。等待队列容量全局合计。默认与生效行为按 4.2、4.4、5.2、5.3。设置的名额限制插件同时启动的审查；供应商仍在处理的请求数可能因 4.4 所述情况暂时超出上限。
 
 验收分别达到各维度上限后排队、有位恢复、三者共同约束、排队计时开关两态，以及无需其他任务先退出就能在放宽后主动启动。收紧不抢占、不丢旧队列，在途时限不重置；调度等待不写成安全结论。
 

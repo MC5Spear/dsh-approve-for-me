@@ -6,6 +6,16 @@ Read [known issues and verification gaps (Chinese)](<docs/issues.md>) at the exa
 
 This file explains version changes, their impact, and upgrade actions. See the [user reference](<docs/user-reference.en.md>) for installation and current usage. Historical entries describe their own versions only.
 
+## 0.3.0-alpha.17+dsh.0.3.0-rc — unpublished test candidate
+
+Targets DSH `0.3.0-rc.1` and `0.3.0-rc.2` and requires Node.js `^24.22.3 || >=26.13.1`. These are changes since the last public build on the old line, not a stable release. Check [usage limits](<docs/user-reference.en.md#known-issues>) and [current issues (Chinese)](<docs/issues.md>) first.
+
+- **Turn off coverage and back up before updating.** The plugin no longer converts prerelease settings or waits for migration confirmation. Legacy tool lists, custom text denial rules, and the old model-mapping dictionary no longer apply. Check which presets trigger review, recreate needed mappings, and confirm that the actual review service may receive the data before reenabling. See [upgrading](<docs/user-reference.en.md#migration>).
+- The official `auto` preset is outside plugin coverage. The plugin leaves recognized non-local requests to DSH. It can still take over a program request incorrectly if execution location information is lost. Ordinary forks use their own presets. Delegated agents can inherit the delegation root’s explicit reviewer choice but have no manual fallback.
+- **There is no second keyword-based authorization check after model approval.** The reviewer interprets the task instructions, including permission changes. Mandatory checks and permission ceilings still apply. Models can miss restrictions. If you must decide in person, select a manual approval method outside plugin coverage beforehand.
+- Nine settings groups distinguish effective values, unsaved edits, and sources. You can reload settings after an unresponsive save. Records add the history range read and delegated request origins. Not every retrieved event necessarily reaches the model. Check the record, tool result, and actual changes when troubleshooting.
+- The reviewer uses mount information to identify network shares on Linux and macOS. Neither platform has been tested with real mounts. Share reading and automatic record cleanup are still off by default.
+
 ## 0.2.2-alpha.7+dsh.0.2.1-rc — isolated Windows testing
 
 **For isolated testing only. Do not use this alpha for everyday automatic approval.** After upgrading from alpha.6, manual decisions no longer overwrite the model’s stated reason for denial. Existing records are not rewritten. See [current issues (Chinese)](<docs/issues.md>).
