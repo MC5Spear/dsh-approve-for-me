@@ -1028,8 +1028,8 @@ test('通知摘录先处理再裁剪：跨越摘录边界的敏感值不残留�
     redact,
   });
   const binding = { toolName: 'pwsh', target: 'workspace-write', arguments: { command: 'x' } };
-  // 理由与范围的起点落在 DETAIL_CLAIM_BYTES（600）之前 10 个字符处：先按摘录上限截短再处理会留下
-  // "password=s" 一类前缀，先处理再裁剪则整段替换为固定占位。
+  // 理由与范围的起点落在原摘要截取边界（600）之前 10 个字符处：若先按长度截短再处理会留下
+  // "password=s" 一类前缀；先处理再拼装则整段替换为固定占位。理由与范围现在完整进入通知，不设内部字节截断。
   const secret = 'password=s3cretpw';
   const rationale = `${'A'.repeat(590)}${secret}`;
   const scope = `${'B'.repeat(590)}${secret}`;
@@ -1045,8 +1045,8 @@ test('通知摘录先处理再裁剪：跨越摘录边界的敏感值不残留�
   });
   const text = sent.at(-1);
   assert.doesNotMatch(text, /passwor|s3cret|3cretpw/u, `通知残留原文前缀：${text}`);
-  assert.match(text, /\[redacted\]/u, '敏感值整段替换后才进入长度截断');
-  // 安全分类下的理由摘录走同一路径：同样先处理再按摘录上限裁剪，不能残留原文前缀。
+  assert.match(text, /\[redacted\]/u, '敏感值整段替换后进入通知，不残留原文前缀');
+  // 安全分类下的理由走同一路径：同样先处理再拼装，不能残留原文前缀。
   await notifier.notify({
     kind: 'model-deny',
     language: 'zh',
@@ -1057,7 +1057,7 @@ test('通知摘录先处理再裁剪：跨越摘录边界的敏感值不残留�
     stage: 'reviewing',
   });
   assert.doesNotMatch(sent.at(-1), /passwor|s3cret/u, `安全分类理由摘录残留原文前缀：${sent.at(-1)}`);
-  assert.match(sent.at(-1), /\[redacted\]/u, '安全分类理由摘录同样先处理再裁剪');
+  assert.match(sent.at(-1), /\[redacted\]/u, '安全分类理由同样先处理再拼装');
   // 通知末尾的命令摘录同样先处理再按 COMMAND_CLAIM_BYTES（240）裁剪。
   await notifier.notify({
     kind: 'allowed',
@@ -1089,14 +1089,18 @@ test('通知摘录先处理再裁剪：跨越摘录边界的敏感值不残留�
   assert.doesNotMatch(sent.at(-1), /passwor|s3cret/u, '处理失败的降级正文不带原文');
 });
 
-test('ISS-657：没有理由、只能传达部分理由与无法传达已有理由分别说明', async () => {
+test('ISS-657：没有理由、完整传达已有理由与无法传达已有理由分别说明', async () => {
   const zhMissing = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'high' } });
   assert.match(zhMissing, /模型未提供判断理由。/u, '没有理由时如实说未提供');
   assert.doesNotMatch(zhMissing, /部分理由|未能提供/u, '不把未提供说成省略');
-  const zhPartial = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'high', rationale: `${'长'.repeat(600)}尾` } });
-  assert.match(zhPartial, /本通知只包含部分理由。/u, '超过单项摘录上限时说明只包含部分');
-  const enPartial = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { risk: 'high', rationale: `${'x'.repeat(600)}tail` } });
-  assert.match(enPartial, /this notice includes only part of the rationale/iu);
+  const longZh = `${'长'.repeat(600)}尾`;
+  const zhFull = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'high', rationale: longZh } });
+  assert.ok(zhFull.includes(`审查模型的理由：${longZh}`), '长理由完整传达，不按固定字节截断');
+  assert.doesNotMatch(zhFull, /只包含部分理由/u, '完整传达时不声明部分理由');
+  const longEn = `${'x'.repeat(600)}tail`;
+  const enFull = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { risk: 'high', rationale: longEn } });
+  assert.ok(enFull.includes(`Reviewer’s reason: ${longEn}`), '英文长理由完整传达');
+  assert.doesNotMatch(enFull, /only part of the rationale/iu);
   // 处理失败：已有理由但通知无法传达，如实说明而不是表现成“没有理由”。
   const sent = [];
   const failing = createNotifier({
@@ -1169,7 +1173,7 @@ test('ISS-657：没有理由、只能传达部分理由与无法传达已有理�
   assert.match(suspended, /已暂停向它发起审查；本次改用 deepseek\/pro（全局默认）/u);
 });
 
-test('通知不再按 injectMaxBytes 截断：旧设置值不消费，仍按 §4.3 控制理由与摘录并完整保留固定说明', async () => {
+test('通知不再按 injectMaxBytes 截断：旧设置值不消费，仍完整保留理由、条件、固定说明与命令摘录', async () => {
   const long = '安'.repeat(400);
   const send = async (settings, spec) => {
     const sent = [];
@@ -1200,7 +1204,8 @@ test('通知不再按 injectMaxBytes 截断：旧设置值不消费，仍按 §4
   assert.ok(longRows.includes(conditionLine('zh')), '适用条件整行保留');
   assert.ok(longRows.includes(constraintLine()), '中文安全说明整行保留');
   const reasonRow = longRows.find((row) => row.startsWith(`${HEAD_ZH}审查模型的理由：`));
-  assert.ok(reasonRow !== undefined && reasonRow.includes('本通知只包含部分理由。'), '§4.3 部分理由声明仍在：理由行超过 600 字节时截短并声明');
+  assert.ok(reasonRow !== undefined && reasonRow.includes(`审查模型的理由：${long}`), '§4.3 理由完整保留：长理由不按内部固定字节截短');
+  assert.doesNotMatch(longText, /本通知只包含部分理由/u, '完整传达不声明部分理由');
   assert.ok(!longRows.some((row) => row === '…'), '不再有整行让位的省略标记');
   assert.ok(longRows.some((row) => row.startsWith('命令：')), '命令摘录按 §4.3 保留');
   // 旧值 64：短理由与固定说明远超 64 字节仍逐行完整输出，旧值不参与裁剪。
@@ -1213,7 +1218,7 @@ test('通知不再按 injectMaxBytes 截断：旧设置值不消费，仍按 §4
   assert.ok(shortRows.includes(conditionLine('en')));
   assert.ok(shortText.includes('Reviewer’s reason: deletes the only backup'), '理由整行保留');
   assert.equal(shortText.split(SAFETY_CONSTRAINT_EN).length - 1, 1);
-  // 命令摘录与理由各按 §4.3 的字段口径截取，互不挤占：长绑定下理由不因命令较长而被删。
+  // 命令摘录按 §4.3 精简，理由保留完整文字，互不挤占：长绑定下理由不因命令较长而被删。
   const longCommand = await send({ language: 'zh', injectMaxBytes: 300 }, {
     kind: 'model-deny', language: 'zh', binding: longBinding,
     conclusion: { risk: 'critical', denialKind: 'unsafe', rationale: '删除了唯一的备份', policyLoaded: true },
@@ -1294,4 +1299,24 @@ test('中文档通知：各通知类别及其处置行都是中文，整行英�
   // 非安全拒绝即使加载了策略文件，也不附指定英文原句。
   const nonSafety = composeNotification({ language: 'zh', binding: command, kind: 'model-deny', conclusion: { risk: 'high', authorization: 'low', rationale: '授权不足', policyLoaded: true } });
   assert.ok(!nonSafety.includes(SAFETY_CONSTRAINT_EN), '授权不足不附指定英文原句');
+});
+
+test('接收方变化故障通知按具体失败码给出一次原句，不重复拼入类别外框', () => {
+  const zh = composeNotification({
+    kind: 'failure', language: 'zh', binding: BINDING, stage: 'reviewing',
+    failureCategory: 'review-failed', failureCode: 'receiver-changed',
+    decision: { reason: '自动审查失败（审查模型接收方在发送前发生了变化，本次没有继续发送请求。）' },
+    limit: null,
+  });
+  assert.match(zh, /审查模型接收方在发送前发生了变化，本次没有继续发送请求。/u);
+  assert.equal(zh.split('审查模型接收方在发送前发生了变化').length - 1, 1, '接收方变化说明只出现一次');
+  assert.doesNotMatch(zh, /自动审查失败（/u, '不把类别外框和原句重复拼在一起');
+  const en = composeNotification({
+    kind: 'failure', language: 'en', binding: BINDING, stage: 'reviewing',
+    failureCategory: 'review-failed', failureCode: 'receiver-changed',
+    decision: { reason: 'Automatic review failed (review model recipient changed).' },
+    limit: null,
+  });
+  assert.match(en, /The review model recipient changed before the request was sent, so the request was not sent\./u);
+  assert.equal(en.split('The review model recipient changed').length - 1, 1);
 });

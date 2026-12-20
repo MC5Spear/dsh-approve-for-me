@@ -1299,6 +1299,81 @@ test('ISS-591 入口接线：排队期间改会话模型只作用于后续请求
   }
 });
 
+test('入口接线：设置文档事件只在插件自身命名空间变化时判为接收方变化', async () => {
+  const home = tempHome();
+  const env = makeCtx(home);
+  try {
+    const calls = [];
+    const llm = env.ctx.llm;
+    const originalPrepare = llm.prepareCall;
+    let armGate = null;
+    let pendingOwnGate = null;
+    let emptyFirstOwn = false;
+    const makePrepareGate = () => {
+      let enter;
+      let release;
+      const entered = new Promise((resolve) => { enter = resolve; });
+      const wait = new Promise((resolve) => { release = resolve; });
+      return { entered, wait, arm: () => enter(), release: () => release() };
+    };
+    llm.stream = (options) => {
+      calls.push(`${options.provider}/${options.model}`);
+      if (emptyFirstOwn) {
+        emptyFirstOwn = false;
+        armGate = pendingOwnGate;
+        return (async function* emptyReply() { yield { type: 'finish', reason: { kind: 'stop' } }; })();
+      }
+      return allowStream();
+    };
+    llm.prepareCall = async (...args) => {
+      if (armGate !== null) {
+        const gate = armGate;
+        armGate = null;
+        gate.arm();
+        await gate.wait;
+      }
+      return originalPrepare(...args);
+    };
+    apply(env.ctx, { enabled: true, reviewer: { model: 'p/global' }, trigger: { presets: ['auto-approve'] } }, { host: { ok: true }, home });
+    const pre = env.listeners.find((entry) => entry.event === 'tools/pre-execute');
+    const approval = env.listeners.find((entry) => entry.event === 'approval/request');
+    const settingsUpdated = env.listeners.find((entry) => entry.event === 'settings/document-updated');
+    const enter = async (callId) => {
+      const request = requestOf('s1', callId);
+      await pre.handler({ name: 'pwsh', definition: { name: 'pwsh' }, arguments: { command: 'Get-ChildItem' }, callId, agent: { session: request.agent.session } }, async () => 'next');
+      return approval.handler(request, async () => 'passthrough');
+    };
+    // 其他命名空间的设置事件不影响在途审查的接收方绑定。
+    const unrelatedGate = makePrepareGate();
+    armGate = unrelatedGate;
+    const unrelated = enter('c-other-settings');
+    await unrelatedGate.entered;
+    settingsUpdated.handler('some-other-plugin', 1);
+    unrelatedGate.release();
+    assert.equal(await unrelated, 'allowed-once', '其他命名空间设置更新不使本次审查失败');
+    assert.deepEqual(calls, ['p/global']);
+    // 本插件命名空间的设置变化在模型发送前被识别，按接收方变化结束且不发送请求。
+    // 第一次空回复触发同一路由重试，第二次准备期间插件配置变化；接收方绑定已建立，重试请求不再发送。
+    emptyFirstOwn = true;
+    const ownGate = makePrepareGate();
+    pendingOwnGate = ownGate;
+    const own = enter('c-own-settings');
+    await ownGate.entered;
+    settingsUpdated.handler('approve-for-me', 2);
+    ownGate.release();
+    assert.equal(await own, 'rejected', '本插件配置变化按接收方变化拒绝');
+    assert.deepEqual(calls, ['p/global', 'p/global'], '第一次尝试后不再发起重试请求');
+    const rows = (await env.provided.approveForMe.traceRecords('s1')).records;
+    const ownRow = rows.at(-1);
+    const ownDetail = await env.provided.approveForMe.traceRecord('s1', ownRow.approvalId);
+    assert.equal(ownDetail.record.callId, 'c-own-settings');
+    assert.equal(ownDetail.record.failureCode, 'receiver-changed', '记录具体失败码');
+  } finally {
+    await env.dispose();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test('ISS-591 入口接线：会话选择进入时不可用时，快照保留回退前 requested 与回退原因；记录 actual 取实际调用', async () => {
   const home = tempHome();
   const env = makeCtx(home);

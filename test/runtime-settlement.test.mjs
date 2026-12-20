@@ -3266,6 +3266,7 @@ test('ISS-691 运行时：重试前重新取得的槽位仍在队列中等待，
   const runHold = env.request('s1', 'c-hold-slot').then((value) => { settledHold = true; return value; });
   await waitFor(() => llm.qStarted && !settledHold, '健康模型持有唯一槽位');
   await waitFor(() => env.runtime.stats().scheduler.queued === 1, '等待结束的重试重新排队申请槽位');
+  assert.ok(env.runtime.pendingState('s1').entries.some((entry) => entry.stage === 'queued'), '重试重新排队时卡片也回到排队阶段');
   assert.equal(settledA, false);
   assert.deepEqual(llm.calls, ['p/reviewer', 'q/healthy'], '槽位仍被占用时不发送重试请求');
   llm.releaseQ();
