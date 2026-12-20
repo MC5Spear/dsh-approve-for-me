@@ -3139,20 +3139,25 @@ function iss691Reviewer(llm) {
   });
 }
 
-function iss691Llm({ pWaitMs, holdQ = false }) {
+function iss691Llm({ pWaitMs, holdQ = false, holdRetry = false }) {
   const calls = [];
   let active = 0;
   let maxActive = 0;
   let pStarted = false;
   let qStarted = false;
+  let pRetryStarted = false;
   let releaseQ;
+  let releaseRetry;
   const qGate = new Promise((resolve) => { releaseQ = resolve; });
+  const retryGate = new Promise((resolve) => { releaseRetry = resolve; });
   const llm = {
     calls,
     get maxActive() { return maxActive; },
     get pStarted() { return pStarted; },
     get qStarted() { return qStarted; },
+    get pRetryStarted() { return pRetryStarted; },
     releaseQ: () => releaseQ(),
+    releaseRetry: () => releaseRetry(),
     listProviders: () => [{ id: 'p' }, { id: 'q' }],
     resolveModelInfo: async (provider, model) => ({
       provider,
@@ -3167,11 +3172,24 @@ function iss691Llm({ pWaitMs, holdQ = false }) {
       calls.push(route);
       active += 1;
       maxActive = Math.max(maxActive, active);
-      if (route === 'p/reviewer' && calls.filter((item) => item === 'p/reviewer').length === 1) {
+      const pCalls = calls.filter((item) => item === 'p/reviewer').length;
+      if (route === 'p/reviewer' && pCalls === 1) {
         pStarted = true;
         return (async function* rateLimited() {
           try {
             yield { type: 'finish', reason: { kind: 'error', failure: { code: 'RATE_LIMIT', status: 429, providerRetryAfterMs: pWaitMs } } };
+          } finally {
+            active -= 1;
+          }
+        })();
+      }
+      if (route === 'p/reviewer' && pCalls === 2 && holdRetry === true) {
+        pRetryStarted = true;
+        return (async function* heldRetry() {
+          try {
+            yield { type: 'block-start', index: 0, blockType: 'text' };
+            await retryGate;
+            for (const chunk of iss691AllowChunks().slice(1)) yield chunk;
           } finally {
             active -= 1;
           }
@@ -3277,6 +3295,24 @@ test('ISS-691 运行时：重试前重新取得的槽位仍在队列中等待，
   assert.ok(llm.maxActive <= 1, `排队期间并发未超限（实际峰值 ${llm.maxActive}）`);
   assert.equal(env.runtime.stats().scheduler.running, 0);
   assert.equal(env.runtime.stats().scheduler.queued, 0);
+});
+
+test('ISS-691 运行时：重试重新取得槽位后卡片回到模型审查并显示审查截止', async (t) => {
+  const llm = iss691Llm({ pWaitMs: 300, holdRetry: true });
+  const env = iss691Setup(t, llm);
+  const run = env.request('s1', 'c-retry-card');
+  try {
+    await waitFor(() => llm.pRetryStarted, '重试流在途');
+    const entry = env.runtime.pendingState('s1').entries.find((item) => item.callId === 'c-retry-card');
+    assert.ok(entry !== undefined, '重试期间卡片仍可答');
+    assert.equal(entry.stage, 'reviewing', '重取槽位后卡片回到模型审查阶段');
+    assert.equal(entry.deadlineKind, 'review', '重试期间显示本次审查的截止');
+    assert.equal(env.runtime.stats().scheduler.running, 1);
+  } finally {
+    llm.releaseRetry();
+  }
+  assert.equal(await run, 'allowed-once');
+  await env.runtime.idle();
 });
 
 test('ISS-691 运行时：等待重试期间人工抢答立即结算并中止等待，之后不重试、不改判、不占槽位', async (t) => {
