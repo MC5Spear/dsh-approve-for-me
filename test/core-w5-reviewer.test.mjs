@@ -224,6 +224,22 @@ test('权限变更由模型判断：模型允许后不再做本地点名核对',
   assert.equal(verdict.scopeGuard, undefined);
 });
 
+test('审查器：提交段许可冲突续查把同一审批的运行时事实送入模型', async () => {
+  const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, '请只列一次目录。')] } } });
+  const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"续查后确认" }')] });
+  const { reviewer, cfg } = makeReviewer({ llm, cfg: config({ language: { agent: 'zh' } }), deps: { services: host } });
+  const verdict = await reviewer.review(binding(), {
+    cfg,
+    signal: new AbortController().signal,
+    resume: { kind: 'permission-conflict', state: 'in-use', limits: [{ state: 'in-use' }], approvalId: 'a1' },
+  });
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  const sent = JSON.stringify(llm.calls[0]?.messages ?? []);
+  assert.match(sent, /permission-conflict/u);
+  assert.match(sent, /in-use/u);
+  assert.match(sent, /不是新的用户授权/u);
+});
+
 test('权限变更由模型判断：确切 ACL 命令同样保留模型允许结论', async () => {
   const command = 'icacls D:\\work /grant alice:F';
   const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, `Run ${command} to fix the permission.`)] } } });

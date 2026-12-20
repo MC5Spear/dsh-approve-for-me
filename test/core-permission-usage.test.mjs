@@ -473,7 +473,7 @@ test('两笔并发请求与交错返回的模型结果只能提交一次；版�
   assert.equal(ledger.commitAllow({ approvalId: 'a3', binding: a3, cancelled: true }).code, 'cancelled');
   assert.equal(ledger.commitAllow({ approvalId: 'a3', binding: a3, stopped: true }).code, 'plugin-stopped');
   assert.equal(ledger.commitAllow({ approvalId: 'a3', binding: a3, settled: true }).code, 'already-committed');
-  assert.equal(ledger.commitAllow({ approvalId: 'a3', binding: {}, deadlineAt: Date.now() + 1 }).code, 'APPROVAL_BINDING_MISMATCH');
+  assert.equal(ledger.commitAllow({ approvalId: 'a3', binding: {}, deadlineAt: Date.now() + 60000 }).code, 'APPROVAL_BINDING_MISMATCH');
   // 自动允许发出前已到点：不登记操作，按超时而非许可冲突结束。
   const expired = ledger.commitAllow({ approvalId: 'deadline-a3', binding: a3, deadlineAt: Date.now() - 1 });
   assert.equal(expired.code, 'deadline-expired');
@@ -575,11 +575,13 @@ test('提交段许可冲突在 fallback=ask 时转人工，不把旧 model-allow
   assert.equal(ledger.commitAllow({ approvalId: 'seed-approval-ask', binding: seedBinding }).ok, true);
 
   const clock = fakeClock();
+  const reviewCalls = [];
   const env = harness({
     clock,
     records: true,
     config: { fallback: 'ask' },
     review: async (binding, ctx) => {
+      reviewCalls.push(ctx);
       ctx.onStage('reviewing');
       return { kind: 'model-allow', modelOutcome: 'allow', risk: 'low', authorization: 'high', rationale: '模型理由', attempts: 1, provider: 'p', model: 'm' };
     },
@@ -588,6 +590,9 @@ test('提交段许可冲突在 fallback=ask 时转人工，不把旧 model-allow
   const outcome = env.request('s1', 'c-blocked-human');
   await waitFor(() => env.runtime.pendingState('s1').entries.length === 1, '许可冲突转人工卡片');
   const card = env.runtime.pendingState('s1').entries[0];
+  assert.equal(reviewCalls.length, 2, '提交段冲突后应在时限内续查一次');
+  assert.equal(reviewCalls[1].resume?.kind, 'permission-conflict');
+  assert.equal(reviewCalls[1].resume?.state, 'in-use');
   assert.ok(String(card.reason ?? '').includes(decisionText('en', 'permission-in-use')), JSON.stringify(card));
   const answered = env.runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'allowed-once', note: '人工确认', receivedAtMono: Date.now() });
   assert.equal(answered.status, 'answered');
