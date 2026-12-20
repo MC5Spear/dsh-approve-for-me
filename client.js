@@ -872,6 +872,17 @@ window.__ModuleLoader__.load({
 			"field.trigger.unknown": "无法识别权限预设时",
 			"field.trigger.auditEverySkip": "逐条记录因预设不匹配而跳过的申请",
 			"field.reviewer.allowShareReads": "允许自动审批读取共享盘",
+			"field.reviewer.reusePastAnalyses": "参考往次审批分析（实验性）",
+			"hint.reviewer.reusePastAnalyses": "同一任务的后续审批可以参考先前的分析，但不能沿用许可。",
+			"help.reviewer.reusePastAnalyses": "这可能减少重复调查。先前的判断可能有误或已经过时，审查模型仍须核实本次条件。关闭后，新审批不再主动带入这些分析。只在同一任务中向同一接收方提供仍可用的审查理由，不另存副本。关闭后，已有记录仍按原设置保留。只在处理新申请时参考已有理由，不另调模型。审查时可能多发一些文字，费用取决于实际用量。更换接收方后，不向新接收方提供原来的分析。",
+			"help.reviewer.reusePastAnalyses.retention": "保留位置和期限：{retention}。",
+			"crossApproval.reason.capture-off": "已关闭详情采集，不能参考往次分析。",
+			"crossApproval.reason.task-unclear": "无法确认是否为同一任务，本次未引用往次分析。",
+			"crossApproval.reason.recipient-unclear": "无法确认接收方相同，本次未引用往次分析。",
+			"crossApproval.reason.no-analysis": "暂无可用的往次分析。",
+			"summary.crossApproval.on": "参考往次审批分析已开启",
+			"summary.crossApproval.off": "参考往次审批分析已关闭",
+			"summary.crossApproval.used": "最近一次审查引用了往次分析",
 			"field.reviewer.timeoutMs": "审查时限（毫秒）",
 			"field.ui.humanCardDuringReview": "审查期间显示人工审批卡片",
 			"field.ui.trace.ownView": "显示审查记录",
@@ -1759,6 +1770,17 @@ window.__ModuleLoader__.load({
 			"field.trigger.unknown": "When the permission preset is unknown",
 			"field.trigger.auditEverySkip": "Log each request skipped because of its preset",
 			"field.reviewer.allowShareReads": "Allow automatic approval to read network shares",
+			"field.reviewer.reusePastAnalyses": "Refer to past review analyses (experimental)",
+			"hint.reviewer.reusePastAnalyses": "Later reviews of the same task can consult earlier analyses, but cannot reuse permission.",
+			"help.reviewer.reusePastAnalyses": "This may reduce repeated checks. Earlier judgments may be wrong or outdated. The reviewer must still check current conditions. Turn this off to stop adding those analyses to new reviews. Only available review reasons from the same task are shared with the same recipient. No additional copy is kept. Turning this off does not change how existing records are retained. Existing reasons are used only when reviewing a new request. There is no separate model call. Extra input may affect the cost of a review. If you change recipients, earlier analyses will not be sent to the new recipient.",
+			"help.reviewer.reusePastAnalyses.retention": "Storage location and retention: {retention}.",
+			"crossApproval.reason.capture-off": "Detail capture is off. Earlier analyses cannot be used.",
+			"crossApproval.reason.task-unclear": "It is unclear whether this is the same task. No earlier analysis was used.",
+			"crossApproval.reason.recipient-unclear": "The recipient could not be confirmed as the same. No earlier analysis was used.",
+			"crossApproval.reason.no-analysis": "No earlier analysis is available.",
+			"summary.crossApproval.on": "Past review analyses on",
+			"summary.crossApproval.off": "Past review analyses off",
+			"summary.crossApproval.used": "The latest review used an earlier analysis",
 			"field.reviewer.timeoutMs": "Review time limit (ms)",
 			"field.ui.humanCardDuringReview": "Show the approval card during review",
 			"field.ui.trace.ownView": "Show review records",
@@ -1939,6 +1961,7 @@ window.__ModuleLoader__.load({
 			// （requirements §6.1／§6.4）；布尔下拉的展开说明解释两个常见问题（design §10.2），盘符类型查询
 			// 持续不可用时在常驻说明之后就地提示（同一处渲染，见 `driveTypesNotice`）。
 			{ section: "advanced", path: ["reviewer", "allowShareReads"], labelKey: "field.reviewer.allowShareReads", kind: "bool" },
+			{ section: "advanced", path: ["reviewer", "reusePastAnalyses"], labelKey: "field.reviewer.reusePastAnalyses", kind: "bool" },
 			{ section: "advanced", path: ["reviewer", "timeoutMs"], labelKey: "field.reviewer.timeoutMs", kind: "number", unit: "ms" },
 			{ section: "advanced", path: ["fallback"], labelKey: "field.fallback", kind: "select", options: ["reject", "ask"] },
 		];
@@ -1982,7 +2005,10 @@ window.__ModuleLoader__.load({
 				id: "privacy",
 				titleKey: "group.privacy",
 				hintKey: "group.privacy.hint",
-				items: [{ path: ["reviewer", "allowShareReads"] }],
+				items: [
+					{ path: ["reviewer", "allowShareReads"] },
+					{ path: ["reviewer", "reusePastAnalyses"] },
+				],
 			},
 			{
 				id: "manual",
@@ -7746,6 +7772,9 @@ window.__ModuleLoader__.load({
 			// 盘符类型查询的健康快照（design §10.2“盘符类型查询不可用的提示”）：随配置修订与定时重取 getState；
 			// 旧服务端没有该字段时保持 null，不渲染提示。只在查询持续不可用、且共享盘读取实际关闭时显示。
 			const [driveTypes, setDriveTypes] = react.useState(null);
+			// 跨审批参考理由（需求 3.1.5、design §12.3）：getState 的开关状态、最近一次实际引用与四类原因；
+			// 旧服务端没有该字段时保持 null，摘要只显示开关的生效值。
+			const [crossApprovalState, setCrossApprovalState] = react.useState(null);
 			// 全局接管状态（getState.takeover，design §10 RPC 边界）：配置健康与生效状态，不按默认预设折算。
 			// 组摘要据此区分已接管、配置受阻与无法确认；不把模式开关当作已接管。读取失败或旧服务端无字段时保持 null。
 			const [configState, setConfigState] = react.useState(null);
@@ -7821,6 +7850,8 @@ window.__ModuleLoader__.load({
 				loadedOnceRef.current = true;
 				if (Array.isArray(response.value?.modelIssues)) setIssues(response.value.modelIssues);
 				applyDriveTypes(response.value?.driveTypes);
+				const cross = response.value?.crossApproval;
+				setCrossApprovalState(cross !== null && typeof cross === "object" && typeof cross.enabled === "boolean" ? cross : null);
 				const takeover = response.value?.takeover;
 				setConfigState(takeover !== null && typeof takeover === "object"
 					&& typeof takeover.active === "boolean" && typeof takeover.blocked === "boolean"
@@ -10198,6 +10229,27 @@ window.__ModuleLoader__.load({
 						],
 					})
 				: null;
+			const crossRetentionTextOf = () => {
+				const retention = crossApprovalState?.retention;
+				if (retention === null || typeof retention !== "object") return null;
+				if (typeof retention.location !== "string" || retention.location.length === 0) return null;
+				const keep = typeof retention.keepSessions === "number" ? retention.keepSessions : 0;
+				const bytes = typeof retention.maxBytes === "number" ? retention.maxBytes : 0;
+				const zh = /[\u3400-\u9fff]/u.test(t("summary.crossApproval.off"));
+				const parts = zh
+					? [
+						`记录目录: ${retention.location}`,
+						keep > 0 ? `已结束会话最多保留 ${keep} 个` : "不按已结束会话数自动清理",
+						bytes > 0 ? `总占用上限 ${bytes} 字节` : "不按总占用自动清理",
+					]
+					: [
+						`records folder: ${retention.location}`,
+						keep > 0 ? `keep the latest ${keep} finished sessions` : "no automatic cleanup by finished-session count",
+						bytes > 0 ? `total size limit ${bytes} bytes` : "no automatic cleanup by total size",
+					];
+				const sentence = t("help.reviewer.reusePastAnalyses.retention");
+				return typeof sentence === "string" ? fillLiteral(sentence, "{retention}", parts.join(zh ? ", " : "; ")) : null;
+			};
 			// 组摘要（requirements §6.1“收起时仍能核对”）：只取已确认的生效值与运行状态，
 			// 接管状态和执行后果始终可见，其他组在展开后由字段承接。
 			const groupSummaryOf = (group) => {
@@ -10230,7 +10282,25 @@ window.__ModuleLoader__.load({
 					if (!snapshotReady) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
 					const reads = getPath(value, ["reviewer", "allowShareReads"]);
 					if (typeof reads !== "boolean") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
-					return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t(reads ? "summary.share.on" : "summary.share.off") });
+					const reuse = getPath(value, ["reviewer", "reusePastAnalyses"]);
+					const parts = [t(reads ? "summary.share.on" : "summary.share.off")];
+					if (typeof reuse === "boolean") {
+						parts.push(t(reuse ? "summary.crossApproval.on" : "summary.crossApproval.off"));
+						const capture = getPath(value, ["ui", "trace", "capture"]);
+						const lastUse = crossApprovalState?.enabled === true && reuse === true ? crossApprovalState?.lastUse : null;
+						if (reuse === true && capture === "off") parts.push(t("crossApproval.reason.capture-off"));
+						else if (lastUse !== null && typeof lastUse === "object") {
+							if (lastUse.outcome === "used") parts.push(t("summary.crossApproval.used"));
+							else if (typeof lastUse.reason === "string") {
+								const key = `crossApproval.reason.${lastUse.reason}`;
+								if (t(key) !== key) parts.push(t(key));
+							}
+						}
+					}
+					return jsxRuntime.jsx("p", {
+						className: "dsafm_group_summary",
+						children: parts.map((text, index) => jsxRuntime.jsx("span", { children: text }, `summary:${index}`)),
+					});
 				}
 				if (group.id === "manual") {
 					if (!snapshotReady) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
@@ -10657,6 +10727,16 @@ window.__ModuleLoader__.load({
 											jsxRuntime.jsx("div", { className: "dsafm_datause_body dsafm_datause_fallback", children: t("datause.fallback") }),
 										],
 									})
+									: null,
+								// 参考往次分析的保留位置与期限取记录设置的实际值（需求 3.1.5 第 659 行）：
+								// 放在隐私组标题下常驻，组收起时仍能看到记录目录与当前清理口径。
+								group.id === "privacy"
+									? (() => {
+										const retentionText = crossRetentionTextOf();
+										return retentionText === null
+											? null
+											: jsxRuntime.jsx("div", { className: "dsafm_noteline dsafm_cross_retention", children: retentionText });
+									})()
 									: null,
 								jsxRuntime.jsx("div", {
 									id: panelId,
