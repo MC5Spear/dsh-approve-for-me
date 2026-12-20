@@ -323,7 +323,7 @@ test('关闭态：已核实的本地路径照常经 ctx.fs 读取（对照正例
   const result = await tools.execute('read_file', { path: 'C:\\a\\x' });
   assert.equal(result.status, 'ok');
   assert.equal(result.content, 'content of C:\\a\\x');
-  assert.deepEqual(fs.calls.map((call) => `${call.method} ${call.path}`), ['resolve C:\\a\\x', 'stat C:\\a\\x', 'readText C:\\a\\x'], '检查与读取用同一个字符串');
+  assert.deepEqual(fs.calls.map((call) => `${call.method} ${call.path}`), ['resolve C:\\a\\x', 'stat C:\\a\\x', 'readByteRange C:\\a\\x', 'stat C:\\a\\x'], '检查与读取用同一个字符串');
 });
 
 test('设备写法两种设置下都按 PATH_DEVICE_UNSUPPORTED 拒绝，零目录项读取、零宿主调用', async () => {
@@ -361,7 +361,7 @@ test('越根写法在根处截止：交给目录项核对与宿主的只有截�
   const onResult = await on.tools.execute('read_file', { path: '\\\\?\\UNC\\srv\\share\\a\\..\\..\\..\\x' });
   assert.equal(onResult.content, 'content of \\\\srv\\share\\x');
   assert.deepEqual(on.entries.reads, ['\\\\srv\\share\\']);
-  assert.deepEqual(on.fs.calls.map((call) => call.path), ['\\\\srv\\share\\x', '\\\\srv\\share\\x', '\\\\srv\\share\\x']);
+  assert.deepEqual(on.fs.calls.map((call) => call.path), ['\\\\srv\\share\\x', '\\\\srv\\share\\x', '\\\\srv\\share\\x', '\\\\srv\\share\\x']);
 });
 
 test('经本地链接到达的共享按 PATH_SYMLINK_UNSUPPORTED 拒绝（祖先段与最终段），零宿主调用；两种设置下相同', async () => {
@@ -444,7 +444,7 @@ test('相对路径 link\\..\\x 的检查对象与读取对象都是归一后的�
   const result = await off.tools.execute('read_file', { path: 'link\\..\\x' });
   assert.equal(result.status, 'ok');
   assert.equal(result.content, 'content of C:\\a\\x');
-  assert.deepEqual(off.fs.calls.map((call) => call.path), ['C:\\a\\x', 'C:\\a\\x', 'C:\\a\\x'], '交给宿主的只有归一后的字符串');
+  assert.deepEqual(off.fs.calls.map((call) => call.path), ['C:\\a\\x', 'C:\\a\\x', 'C:\\a\\x', 'C:\\a\\x'], '交给宿主的只有归一后的字符串');
   assert.equal(off.fs.calls.some((call) => call.path.toLowerCase().includes('link')), false);
   assert.deepEqual(off.entries.reads, ['C:\\', 'C:\\a'], '读 C:\\a 的目录项会看到 link 这一项，不算访问');
   assert.equal(off.entries.reads.some((dir) => dir.toLowerCase().includes('link')), false, '没有读 C:\\a\\link 的目录项');
@@ -519,8 +519,8 @@ test('ISS-643：父目录不可列但逐段 lstat 可核实——按前缀放行
     assert.equal(read.verifiedBy, LSTAT_PREFIXES_MARK);
     assert.equal(read.parentUnlistable, true);
     assert.equal(read.path, 'C:\\a\\b\\f', '交回与交给宿主一致的绝对路径');
-    assert.deepEqual(f.fs.calls.map((call) => call.method), ['resolve', 'stat', 'readText']);
-    assert.deepEqual(f.fs.calls.map((call) => call.path), ['C:\\a\\b\\f', 'C:\\a\\b\\f', 'C:\\a\\b\\f']);
+    assert.deepEqual(f.fs.calls.map((call) => call.method), ['resolve', 'stat', 'readByteRange', 'stat']);
+    assert.deepEqual(f.fs.calls.map((call) => call.path), ['C:\\a\\b\\f', 'C:\\a\\b\\f', 'C:\\a\\b\\f', 'C:\\a\\b\\f']);
     // 正常可列的路径不带核实标记，行为与原来相同。
     const plain = fixture({ shareReads });
     const normal = await plain.tools.execute('read_file', { path: 'C:\\a\\b\\f' });
@@ -1415,7 +1415,7 @@ test('审查入口：同一申请只读一次设置，补读与工具共用同�
   assert.equal(on.verdict.kind, 'model-allow', JSON.stringify(on.verdict));
   assert.equal(on.verdict.shareReads, true);
   assert.equal(on.records[0].shareReads, true);
-  assert.ok(on.fs.calls.some((call) => call.path === '\\\\srv\\share\\f' && call.method === 'readText'), '开启态：UNC 内容经宿主读取');
+  assert.ok(on.fs.calls.some((call) => call.path === '\\\\srv\\share\\f' && call.method === 'readByteRange'), '开启态：UNC 内容经宿主按字节窗口读取');
   assert.ok(on.llm.calls[0].system.includes('Reading network shares is turned on:'), '系统提示带开启句');
   // 配置里没有该字段：按关闭处理并记 false。
   const absent = await reviewWithTools(undefined);
@@ -1588,6 +1588,7 @@ test('真实文件系统：临时目录联结点在两态都返回 PATH_SYMLINK_
       resolve: async (raw, opts) => { calls.push(`resolve ${raw}`); return host.resolve(raw, opts); },
       stat: async (target, signal) => { calls.push(`stat ${target?.targetKey ?? target}`); return host.stat(target, signal); },
       readText: async (target, signal) => { calls.push(`readText ${target?.targetKey ?? target}`); return host.readText(target, signal); },
+      readByteRange: async (target, range, signal) => { calls.push(`readByteRange ${target?.targetKey ?? target}`); return host.readByteRange(target, range, signal); },
     };
     const tools = createFsTools({ fs, platform: 'win32', cwd: { known: true, path: base }, driveTypes: fakeDriveTypes({ [base[0].toUpperCase()]: 'local' }), shareReads });
     const viaJunction = await tools.execute('read_file', { path: join(link, 'secret.txt') });
@@ -1610,7 +1611,7 @@ test('真实文件系统：临时目录联结点在两态都返回 PATH_SYMLINK_
     // 对照：不经链接的真实路径照常可读。
     const direct = await tools.execute('read_file', { path: join(target, 'secret.txt') });
     assert.equal(direct.content, 'from target\n');
-    assert.ok(calls.some((call) => call.startsWith('readText ')));
+    assert.ok(calls.some((call) => call.startsWith('readByteRange ')));
   }
 });
 

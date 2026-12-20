@@ -788,7 +788,7 @@ test('ISS-619：history_page 单条正文分段经审查工具注册——两语
   const materials = { chain: { current: 's1' }, cutSeq: 5 };
   const zh = createReviewToolsOnLinux({ fs: memFs({}), reader, materials, language: 'zh' });
   const pageDef = zh.definitions.find((tool) => tool.name === 'history_page');
-  assert.deepEqual(Object.keys(pageDef.parameters.properties), ['scope', 'beforeSeq', 'maxMessages', 'eventSeq', 'offset', 'maxChars'], '新参数与既有参数同一 schema');
+  assert.deepEqual(Object.keys(pageDef.parameters.properties), ['scope', 'beforeSeq', 'maxMessages', 'eventSeq', 'offset', 'maxChars', 'part'], '新参数与既有参数同一 schema');
   assert.equal(pageDef.parameters.properties.maxChars.maximum, HISTORY_TEXT_MAX_CHARS);
   const first = await zh.execute('history_page', { scope: 'current', eventSeq: 5, offset: 0, maxChars: 10 });
   assert.equal(first.isError, false);

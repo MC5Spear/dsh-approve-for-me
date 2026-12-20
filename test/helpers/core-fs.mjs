@@ -133,6 +133,7 @@ export function memFs(files = {}, options = {}) {
     readByteRange: async (target, range) => {
       calls.readByteRange += 1;
       const entry = lookup(target.targetKey.slice(2));
+      if (entry === BINARY) throw new FsError('not utf-8 text', 'FS_NOT_TEXT');
       if (entry === undefined || typeof entry !== 'string') throw new FsError('not found', 'FS_NOT_FOUND');
       const bytes = Buffer.from(entry, 'utf8').subarray(range.offset, range.offset + range.length);
       return new Uint8Array(bytes);

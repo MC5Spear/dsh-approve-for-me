@@ -132,7 +132,7 @@ test('来源分级：区分直接输入、答复和任务约束；派单为任�
   assert.equal(isHumanMessage(instructions(1, 'AGENTS')), false);
   assert.equal(classifyEvent(devMsg(2, 'dev')).category, 'task-constraint');
   assert.equal(classifyEvent(instructions(3, 'AGENTS.md')).category, 'task-constraint');
-  assert.equal(classifyEvent(reply(4, 'yes')).category, 'user-authority');
+  assert.equal(classifyEvent(reply(4, 'yes')).category, 'task-context', '未核实的询问答复只作线索');
   assert.equal(classifyEvent(agentMessage(5, 'do this', 'root')).category, 'task-context');
   assert.equal(classifyEvent(assistant(6, 'plan')).category, 'tool-evidence');
   assert.equal(classifyEvent(toolCall(7, 'pwsh', { command: 'ls' })).category, 'tool-evidence');
@@ -160,7 +160,7 @@ test('接收边界（ISS-633）：只有 user/message 且顶层 surfaceOp 为 ap
   assert.equal(classifyEvent(checkpoint(6, 'summary text')).category, 'summary', '压缩替代节点按摘要处理');
   // 旧 RC 没有 surfaceOp：按事件类型与 source.kind 分级，不丢授权与任务材料。
   assert.equal(classifyEvent(legacyUser(7, { kind: 'agent-instructions' })).category, 'task-constraint');
-  assert.equal(classifyEvent(legacyUser(8, { kind: 'user-question-reply', callId: 'c1' })).category, 'user-authority');
+  assert.equal(classifyEvent(legacyUser(8, { kind: 'user-question-reply', callId: 'c1' })).category, 'task-context', '旧宿主的未核实答复是线索，不建立授权');
   assert.equal(classifyEvent(legacyUser(9, { kind: 'compact-checkpoint' })).category, 'summary');
   assert.equal(classifyEvent(legacyUser(10, { kind: 'agent-message', senderSessionId: 'root' })).category, 'task-context');
   assert.equal(classifyEvent(legacyUser(11, { kind: 'user', rpcId: 'r1' })).category, 'user-authority');
@@ -181,9 +181,9 @@ test('锚点提取：最早委托、最近用户消息、指令、答复、最�
   assert.equal(anchors.latestSummary.text, 'S');
   assert.equal(anchors.latestSummary.shadowedSeqs, 5, '记录被替代的节点数');
   assert.equal(anchors.dispatches.length, 1);
-  assert.equal(anchors.counts.userAuthority, 3, '两条用户消息与答复');
+  assert.equal(anchors.counts.userAuthority, 2, '两条用户消息；未核实答复不计入授权');
   assert.equal(anchors.counts.toolEvidence, 3, '助手消息、工具调用与结果');
-  assert.equal(anchors.counts.taskContext, 1);
+  assert.equal(anchors.counts.taskContext, 2, '一条派单与一条未核实答复线索');
   assert.equal(anchors.counts.summary, 1);
 });
 
@@ -637,7 +637,7 @@ test('接收边界（ISS-633）：旧 RC 没有 surfaceOp 时指令、询问答�
   const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent: { inbox: { nextTurn: [], nextStep: [] } } });
   const blockAt = (seq) => materials.blocks.find((block) => block.seq === seq && block.type === 'user/message');
   assert.equal(blockAt(0).category, 'task-constraint', '旧宿主的项目指令不能丢');
-  assert.equal(blockAt(1).category, 'user-authority', '旧宿主的询问答复不能丢');
+  assert.equal(blockAt(1).category, 'task-context', '旧宿主的询问答复作为线索保留，未核实资格不建立授权');
   assert.match(blockAt(1).text, /LEGACY REPLY/u);
   assert.equal(blockAt(2).category, 'summary', '旧宿主的压缩检查点按摘要处理');
   assert.match(blockAt(2).text, /LEGACY CHECKPOINT BODY/u);
@@ -1767,10 +1767,11 @@ test('ISS-592：已配对的前台与 PTC 询问答复按授权材料呈现；�
   const agent = { inbox: { nextTurn: [], nextStep: [] } };
   const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent });
   const answer = materials.blocks.find((block) => block.seq === 2);
-  assert.equal(answer.category, 'user-authority', '配对的前台答复建立授权');
+  assert.equal(answer.category, 'task-context', '未核实资格的前台答复仅作线索，不建立授权');
   assert.equal(answer.sourceKind, 'ask-user-question');
   assert.match(answer.text, /May I remove the build directory/u, '原问题与答复一起呈现');
   assert.match(answer.text, /selected=\["Yes"\]/u);
+  assert.match(answer.note, /question-reply-unverified/u);
   for (const seq of [4, 6, 8, 10, 12, 13]) {
     assert.equal(materials.blocks.find((block) => block.seq === seq).category, 'tool-evidence', `seq ${seq} 不是授权`);
   }
@@ -1797,7 +1798,7 @@ test('ISS-592：已配对的前台与 PTC 询问答复按授权材料呈现；�
   const ptcReader = createSessionReader({ sessionQuery: ptcHost.sessionQuery, sessionController: ptcHost.sessionController });
   const ptcMaterials = await assembleContext({ binding: bindingOf('s2'), cfg: {}, reader: ptcReader, agent });
   const ptcAnswer = ptcMaterials.blocks.find((block) => block.seq === 2);
-  assert.equal(ptcAnswer.category, 'user-authority', 'PTC 内层已配对答复建立授权');
+  assert.equal(ptcAnswer.category, 'task-context', '未核实资格的 PTC 内层答复仅作线索，不建立授权');
   assert.equal(ptcAnswer.sourceKind, 'ask-user-question');
   assert.match(ptcAnswer.text, /Which directory/u);
   assert.match(ptcAnswer.text, /only the temporary copy/u);
@@ -1835,7 +1836,7 @@ test('ISS-592：无位置的投影不替换原答复；空答复不建立授权�
   const agent = { inbox: { nextTurn: [], nextStep: [] } };
   const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, agent });
   const settled = materials.blocks.find((block) => block.seq === 2);
-  assert.equal(settled.category, 'user-authority');
+  assert.equal(settled.category, 'task-context', '未核实资格的答复仅作线索');
   assert.equal(settled.sourceKind, 'ask-user-question');
   assert.match(settled.text, /selected=\["Yes"\]/u, '按原始结果');
   assert.doesNotMatch(settled.text, /selected=\["No"\]/u);
@@ -1848,7 +1849,7 @@ test('ISS-592：无位置的投影不替换原答复；空答复不建立授权�
   const replyReader = createSessionReader({ sessionQuery: replyHost.sessionQuery, sessionController: replyHost.sessionController });
   const replyMaterials = await assembleContext({ binding: bindingOf('s3'), cfg: {}, reader: replyReader, agent });
   const late = replyMaterials.blocks.find((block) => block.seq === 2);
-  assert.equal(late.category, 'user-authority');
+  assert.equal(late.category, 'task-context', '未核实资格的晚到答复仅作线索');
   assert.match(late.text, /Proceed with the release/u, '晚到答复与原问题配对');
   assert.match(late.text, /user-question-reply/u, '标明用户来源标记');
 });
@@ -1871,7 +1872,7 @@ test('ISS-592：PTC 内层询问的晚到答复仍结合 start 的原问题呈�
   const agent = { inbox: { nextTurn: [], nextStep: [] } };
   const materials = await assembleContext({ binding: bindingOf('s4'), cfg: {}, reader, agent });
   const late = materials.blocks.find((block) => block.seq === 3);
-  assert.equal(late.category, 'user-authority');
+  assert.equal(late.category, 'task-context', '未核实资格的 PTC 晚到答复仅作线索');
   assert.match(late.text, /Proceed with the PTC release/u, 'PTC 晚到答复必须结合 start 的原问题');
   assert.match(late.text, /user-question-reply/u);
 });
@@ -1888,7 +1889,7 @@ test('ISS-592：切点之后到达的已配对询问答复是相关变化，触�
   const changes = await detectChanges({ materials, reader, agent });
   assert.equal(changes.changed, true);
   assert.equal(changes.incomplete, false);
-  assert.ok(changes.relevant.some((item) => item.seq === 2 && item.category === 'user-authority'), JSON.stringify(changes.relevant));
+  assert.ok(changes.relevant.some((item) => item.seq === 2 && item.category === 'task-context' && /question-reply-unverified/u.test(item.note ?? '')), JSON.stringify(changes.relevant));
 });
 
 test('ISS-592：实时状态不能替换存活祖先与当前会话的原始答复', async () => {
@@ -1915,7 +1916,7 @@ test('ISS-592：实时状态不能替换存活祖先与当前会话的原始答�
     sessionProjections,
   });
   const ancestorAnswer = materials.blocks.find((block) => block.sessionId === 'root' && block.seq === 2);
-  assert.equal(ancestorAnswer.category, 'user-authority');
+  assert.equal(ancestorAnswer.category, 'task-context', '无资格记录时投影不能把答复升为授权');
   assert.equal(ancestorAnswer.sourceKind, 'ask-user-question');
   assert.match(ancestorAnswer.text, /selected=\["Yes"\]/u, '无上界投影不能回填');
 
@@ -1942,7 +1943,7 @@ test('ISS-592：实时状态不能替换存活祖先与当前会话的原始答�
   });
   assert.equal(changes.changed, true);
   const answerChange = changes.relevant.find((item) => item.seq === 2);
-  assert.equal(answerChange.category, 'user-authority');
+  assert.equal(answerChange.category, 'task-context', '未核实资格的答复在变化复核中只作线索');
   assert.match(answerChange.text, /selected=\["Yes"\]/u, '变化复核按原始结果');
 });
 
@@ -2287,7 +2288,7 @@ test('需求 §3.1.2/§9.2：空隙里到达的已配对询问答复由补扫检
   assert.equal(changes.changed, true, '空隙里的询问答复是相关变化');
   assert.equal(changes.incomplete, false);
   const reply = changes.relevant.find((item) => item.seq === 1002);
-  assert.equal(reply?.category, 'user-authority');
+  assert.equal(reply?.category, 'task-context', '未核实资格的答复在变化复核中只作线索');
   assert.equal(reply?.type, 'tool/result');
   assert.equal(reply?.sourceKind, 'ask-user-question', '按切点前登记的询问调用配上对，而不是当作普通工具流水');
   assert.match(reply?.text ?? '', /Allow the cleanup\?[\s\S]*No/u, '条目正文含原问题与答复');
@@ -2303,7 +2304,7 @@ test('需求 §3.1.2/§9.2：空隙里到达的已配对询问答复由补扫检
   appendStream(events2, 600, 803);
   const changes2 = await detectChanges({ materials: materials2, reader: reader2, agent });
   assert.equal(changes2.changed, true);
-  assert.ok(changes2.relevant.some((item) => item.seq === 802 && item.category === 'user-authority'), JSON.stringify(changes2.relevant));
+  assert.ok(changes2.relevant.some((item) => item.seq === 802 && item.category === 'task-context'), JSON.stringify(changes2.relevant));
   assert.equal(changes2.incomplete, false);
 });
 
@@ -2846,7 +2847,7 @@ test('权限续读补中间缺段，原题与结果跨批配对；超界投影�
   const materials = await assembleContext({ binding, reader });
   const block = seq => materials.blocks.find(b => b.seq === seq);
   assert.equal(block(1).text, 'withdraw');
-  assert.equal(block(2).category, 'user-authority');
+  assert.equal(block(2).category, 'task-context', '未核实资格的续读答复仅作线索');
   assert.match(block(2).text, /Change permissions\?[\s\S]*No/u);
   assert.equal(block(3).category, 'tool-evidence');
   assert.equal(materials.userQuestions, undefined);
@@ -2875,7 +2876,7 @@ test('复用调用标识时按来源、轮次和题目区分前台、内层及�
   const history = createHistoryTools({ chain: materials.chain, reader, intake, cutSeq: 11 });
   for (const seq of [1, 3, 5, 7, 8]) {
     const block = materials.blocks.find(b => b.seq === seq);
-    assert.equal(block.category, 'user-authority');
+    assert.equal(block.category, 'task-context', '无资格记录时答复仅作线索');
     const expected = seq === 1 || seq === 5 ? first : second;
     assert.ok(block.text.includes(expected[0].question));
     const event = await history.execute('history_page', { scope: 'current', eventSeq: seq });

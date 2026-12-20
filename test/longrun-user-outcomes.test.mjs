@@ -9,6 +9,7 @@ import { createReviewer } from '../lib/core/reviewer.js';
 import { estimateTokens, planWindow } from '../lib/core/context-assembly.js';
 import { createSessionReader } from '../lib/core/session-read.js';
 import { createIntakeLedger } from '../lib/core/intake.js';
+import { answerDigestOf, questionDigestOf } from '../lib/core/sources.js';
 import { fakeClock, harness } from './helpers/runtime-harness.mjs';
 import { attachHostPrepareCall } from './helpers/host-llm.mjs';
 
@@ -533,6 +534,8 @@ async function checkRuntime(t, events, expected, command = permissionCommand, di
   const llm = makeLlm([() => textStop(allowJson('reviewed'))]);
   if (inspect?.window) llm.resolveModelInfo = async () => ({ ...MODEL_INFO, context: { contextWindow: inspect.window } });
   const { env, world, ledger } = setup(t, { specs: [{ id: 's1', header: { id: 's1' }, events }], llm, withIntake: true });
+  // 宿主核实过的问答资格必须在 asked 时已登记：前台答复具备主体、渠道、原题与答复绑定后才升为授权。
+  for (const record of inspect?.qualifications ?? []) ledger.recordQualification('s1', record);
   ledger.onSessionEvent(world.agent('s1').session, { type: 'approval/asked', seq: world.nextSeq('s1'), data: { id: 'asked-1', toolName: 'pwsh', callId: 'candidate' } });
   inspect?.before?.(world);
   const revision = env.runtime.pendingState('s1').revision;
@@ -590,7 +593,18 @@ function answeredQuestions(seq, questions, answers) {
 test('窗口紧张时先移除普通工具结果，保留已经配对的问答', async (t) => {
   const events = oncePair();
   for (let seq = 2; seq < 22; seq += 1) events.push(toolResultEvent(seq, `bulk-${seq}:` + 'x'.repeat(8192)));
-  const input = await checkRuntime(t, events, 'allowed-once', permissionCommand, false, { window: 24000 });
+  const onceQuestions = [{ id: 'q', question: permissionQuestion }];
+  const input = await checkRuntime(t, events, 'allowed-once', permissionCommand, false, {
+    window: 24000,
+    qualifications: [{
+      sessionId: 's1', callId: 'c1', kind: 'foreground', seq: 0,
+      verified: true, channel: 'host-ui', channelVerified: true,
+      principal: 'user:test', principalVerified: true, sessionAuthority: true,
+      questionSeq: 0, questionDigest: questionDigestOf(onceQuestions),
+      answerSeq: 1, messageId: 't1', answerDigest: answerDigestOf([{ id: 'q', selected: [], custom: '允许一次' }]),
+      consumedTurn: true,
+    }],
+  });
   assert.ok(input.includes('允许一次'));
   assert.ok(!input.includes('bulk-2:'));
 });
@@ -601,6 +615,14 @@ test('普通写入跨批问答：用已读的近期答复和较早原题配对�
   while (events.length < 26) events.push(toolResultEvent(events.length, 'x'.repeat(24000)));
   const pages = [];
   const input = await checkRuntime(t, events, 'allowed-once', 'Set-Content report.txt result', false, {
+    qualifications: [{
+      sessionId: 's1', callId: 'c2', kind: 'foreground', seq: 1,
+      verified: true, channel: 'host-ui', channelVerified: true,
+      principal: 'user:test', principalVerified: true, sessionAuthority: true,
+      questionSeq: 1, questionDigest: questionDigestOf([question]),
+      answerSeq: 2, messageId: 't2', answerDigest: answerDigestOf([{ id: 'q', selected: ['允许'] }]),
+      consumedTurn: true,
+    }],
     before(world) {
       const page = world.controller.page;
       world.controller.page = async (req) => {

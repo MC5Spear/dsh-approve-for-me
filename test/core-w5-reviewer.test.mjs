@@ -10,6 +10,7 @@ import { createModelLimiter } from '../lib/core/review-model.js';
 import { createSessionReader } from '../lib/core/session-read.js';
 import { FS_TOOL_DEFINITIONS } from '../lib/core/fs-tools.js';
 import { HISTORY_TOOL_DEFINITIONS } from '../lib/core/history-tools.js';
+import { answerDigestOf, questionDigestOf } from '../lib/core/sources.js';
 import { ACTION_TOOL_DEFINITIONS, toolSchemaOf } from '../lib/core/review-tools.js';
 import { realFs } from './helpers/core-fs.mjs';
 import { withoutUncaught } from './helpers/core-ctx.mjs';
@@ -1770,7 +1771,16 @@ test('审查器：宿主前台询问答复作为授权材料进入模型输入�
   const host = sessionHost({ sessions: { child: { header: { id: 'child' }, events: [userEvent(0, 'clean the build'), askCall, askResult] } } });
   const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","rationale":"the user answered yes"}')] });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const verdict = await reviewer.review(binding({ sessionId: 'child', callId: 'c9', approvalId: 'a9', requester: { inbox: { nextTurn: [], nextStep: [] } } }), { cfg, signal: new AbortController().signal });
+  // 宿主已核实的作答主体、渠道与绑定记录（设计 §3.2）：随申请 asked 封存，答复才升为授权。
+  const qualification = {
+    sessionId: 'child', callId: 'c1', kind: 'foreground', seq: 1,
+    verified: true, channel: 'host-ui', channelVerified: true,
+    principal: 'user:u1', principalVerified: true, sessionAuthority: true,
+    questionSeq: 1, questionDigest: questionDigestOf(questions),
+    answerSeq: 2, messageId: 't2', answerDigest: answerDigestOf([{ id: 'q1', selected: ['Yes'] }]),
+    consumedTurn: true,
+  };
+  const verdict = await reviewer.review(binding({ sessionId: 'child', callId: 'c9', approvalId: 'a9', intake: { sessionId: 'child', throughSeq: 2, inheritedEventCount: 0, questionQualifications: [qualification] }, requester: { inbox: { nextTurn: [], nextStep: [] } } }), { cfg, signal: new AbortController().signal });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.match(llm.calls[0].messages[0].content[0].text, /May I remove the build directory/u);
   assert.match(llm.calls[0].messages[0].content[0].text, /<user-authority session="child" seq="2"/u);
@@ -1866,10 +1876,10 @@ test('ISS-620 审查器：多轮读取后累计输入超窗时先裁剪再发送
       toolCallRound('t3', 'C:/workspace/big.txt'),
       textStop('{"outcome":"allow","risk_level":"low"}'),
     ],
-    modelInfo: { ...info(), context: { contextWindow: 19600 }, defaultMaxTokens: 2048 },
+    modelInfo: { ...info(), context: { contextWindow: 20100 }, defaultMaxTokens: 2048 },
   });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(19600);
+  const route = boundWindowRoute(20100);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 4, '三次读取后仍以一次结论调用完成，不因累计输入超窗放弃调查');
@@ -1901,9 +1911,9 @@ test('ISS-620 审查器：工具结果裁剪后仍超窗时整轮删除较早调
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
   const host = { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() };
-  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 19600 }, defaultMaxTokens: 2048 } });
+  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 20100 }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(19600);
+  const route = boundWindowRoute(20100);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, rounds + 1);
@@ -2065,9 +2075,9 @@ async function appendedBudgetScenario(rounds) {
     streams.push(toolCallRound(`t${index}`, path));
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
-  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 19600 }, defaultMaxTokens: 2048 } });
+  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 20100 }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() } } });
-  const route = boundWindowRoute(19600);
+  const route = boundWindowRoute(20100);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   return { llm, verdict, route };
 }
