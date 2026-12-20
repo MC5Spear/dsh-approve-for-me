@@ -681,7 +681,7 @@ test('ISS-611：130 KB 动作参数——动作块只保留开头，action_argum
   assert.deepEqual(Object.keys(ACTION_TOOL_DEFINITIONS[0].parameters.properties).sort(), ['maxChars', 'offset']);
   assert.equal(ACTION_TOOL_DEFINITIONS[0].parameters.additionalProperties, false);
   const reviewTools = createReviewToolsOnLinux({ fs: memFs({}), binding: bound, materials: { chain: { current: 's1' } }, language: 'zh' });
-  assert.equal(reviewTools.definitions.at(-1).name, 'action_arguments');
+  assert.equal(reviewTools.definitions.at(-1).name, 'permission_usage');
   // 模型从动作块的截断处接续，按 nextOffset 逐段读到末尾。
   let args = { offset: ACTION_BLOCK_CHARS };
   const chunks = [];

@@ -286,8 +286,8 @@ test('审查器：最小允许结论、独立调用参数与记录回调', async
   assert.equal(options.maxTokens, 2048, '实际回复上限来自宿主 prepared.config（默认上限），不是插件值');
   assert.equal(records[0].attempts[0].request.maxTokensSource, 'adapter-default');
   assert.equal(records[0].attempts[0].request.reasoningEffortSource, 'unset', '未实发强度记为未指定，不是低档');
-  assert.equal(options.tools.length, 9);
-  assert.deepEqual(options.tools.map((tool) => tool.name), ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'history_search', 'history_page', 'action_arguments'], 'ISS-625：Git 查询已移除，动作参数读取入口仍在末位');
+  assert.equal(options.tools.length, 10);
+  assert.deepEqual(options.tools.map((tool) => tool.name), ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'history_search', 'history_page', 'action_arguments', 'permission_usage'], 'ISS-625：Git 查询已移除，动作参数读取入口仍在末位；一次性许可使用查询随后提供');
   assert.ok(options.system.includes('# Output contract'));
   assert.ok(options.system.includes('BUNDLED POLICY TEXT'));
   assert.ok(options.messages[0].content[0].text.includes('<action'));
@@ -1876,10 +1876,10 @@ test('ISS-620 审查器：多轮读取后累计输入超窗时先裁剪再发送
       toolCallRound('t3', 'C:/workspace/big.txt'),
       textStop('{"outcome":"allow","risk_level":"low"}'),
     ],
-    modelInfo: { ...info(), context: { contextWindow: 20100 }, defaultMaxTokens: 2048 },
+    modelInfo: { ...info(), context: { contextWindow: 22030 }, defaultMaxTokens: 2048 },
   });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(20100);
+  const route = boundWindowRoute(22030);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 4, '三次读取后仍以一次结论调用完成，不因累计输入超窗放弃调查');
@@ -1911,9 +1911,9 @@ test('ISS-620 审查器：工具结果裁剪后仍超窗时整轮删除较早调
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
   const host = { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() };
-  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 20100 }, defaultMaxTokens: 2048 } });
+  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 22030 }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(20100);
+  const route = boundWindowRoute(22030);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, rounds + 1);
@@ -1941,9 +1941,9 @@ test('ISS-620 审查器：整轮删除较早工具轮后，续读位置仍写入
   streams.push(toolCallRound('t-small', 'C:/workspace/small.txt'));
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
   const host = { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() };
-  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 30891 }, defaultMaxTokens: 2048 } });
+  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 32530 }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(30891);
+  const route = boundWindowRoute(32530);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   const text = llm.calls.at(-1).messages.map(budgetText).join('\n');
@@ -1973,12 +1973,12 @@ test('ISS-620 审查器：较早的历史搜索结果被省略或整轮删除时
       toolCall('t2', 'history_page', { scope: 'root', maxMessages: 6 }),
       textStop('{"outcome":"allow","risk_level":"low"}'),
     ],
-    modelInfo: { ...info(), context: { contextWindow: 28091 }, defaultMaxTokens: 2048 },
+    modelInfo: { ...info(), context: { contextWindow: 29730 }, defaultMaxTokens: 2048 },
   });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...historyServices, fs: fakeTreeFs(), localPlatform: 'win32', driveTypes: localDriveTypes() } } });
   // 窗口装得下材料加一轮结果，装不下两轮：较早的搜索结果必须被省略，最近的翻页结果保留。
   // 窗口数值随工具定义的长度微调（定义随每次请求发送）；两轮结果相差上千 token，不影响“装得下一轮、装不下两轮”。
-  const route = boundWindowRoute(28091);
+  const route = boundWindowRoute(29730);
   const verdict = await reviewer.review(binding({ sessionInfo: { kind: 'subagent', parentSession: 'root', delegationDepth: 1 } }), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 3, '省略后仍以一次结论调用完成');
@@ -2020,10 +2020,10 @@ test('超长询问答复按上限截断并给出 history_page 续读位置，真
       toolCall('h1', 'history_page', { scope: 'current', eventSeq: 1, offset: 29000, maxChars: 8000 }),
       textStop('{"outcome":"allow","risk_level":"low"}'),
     ],
-    modelInfo: { ...info(), context: { contextWindow: 32768 }, defaultMaxTokens: 2048 },
+    modelInfo: { ...info(), context: { contextWindow: 34370 }, defaultMaxTokens: 2048 },
   });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(32768);
+  const route = boundWindowRoute(34370);
   const verdict = await reviewer.review(binding({ arguments: { command: 'Set-Content sample.txt test' } }), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 2, '超长答复不再使装配失败，模型进入工具轮续读');
@@ -2075,9 +2075,9 @@ async function appendedBudgetScenario(rounds) {
     streams.push(toolCallRound(`t${index}`, path));
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
-  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 20100 }, defaultMaxTokens: 2048 } });
+  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 22030 }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() } } });
-  const route = boundWindowRoute(20100);
+  const route = boundWindowRoute(22030);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   return { llm, verdict, route };
 }

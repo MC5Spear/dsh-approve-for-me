@@ -67,7 +67,7 @@ test('随包策略：缺失/空/不完整/读取失败降级，reload 后重试'
 test('两语系统提示：节顺序一致、工具清单齐全、安全拒绝原文与 H1—H3 说明在场', () => {
   const { store } = storeWith({ zh: fullPolicy('zh'), en: fullPolicy('en') });
   const toolNames = REVIEW_TOOL_DEFINITIONS.map((definition) => definition.name);
-  assert.deepEqual(toolNames, ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'history_search', 'history_page', 'action_arguments']);
+  assert.deepEqual(toolNames, ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'history_search', 'history_page', 'action_arguments', 'permission_usage']);
   const zh = buildSystemPrompt({ language: 'zh', policy: store.load('zh') });
   const en = buildSystemPrompt({ language: 'en', policy: store.load('en') });
   assert.deepEqual(zh.sections.map((section) => section.id), [...PROMPT_SECTION_IDS]);
@@ -111,14 +111,18 @@ test('ISS-611 工具清单：action_arguments 计入总数、两语各有标签�
   const { store } = storeWith({ zh: fullPolicy('zh'), en: fullPolicy('en') });
   const listed = REVIEW_TOOL_DEFINITIONS.map((definition) => definition.name);
   const registered = createReviewTools({ language: 'zh' }).definitions.map((definition) => definition.name);
-  assert.equal(listed.length, 9, '工具总数应为 9');
+  assert.equal(listed.length, 10, '工具总数应为 10');
   assert.deepEqual(listed, registered, '定义清单顺序须与 review-tools.js 实际注册顺序一致');
-  assert.equal(listed.at(-1), 'action_arguments');
+  assert.equal(listed.at(-1), 'permission_usage');
   const zh = buildSystemPrompt({ language: 'zh', policy: store.load('zh') });
   const en = buildSystemPrompt({ language: 'en', policy: store.load('en') });
   // 标签逐字渲染在工具行的冒号后；中文提示若缺标签会回退到英文 description，故直接核对整行。
   assert.ok(zh.text.includes('- action_arguments(offset?, maxChars?): 按字符偏移读取本次动作的参数全文，可分段续读'));
   assert.ok(en.text.includes('- action_arguments(offset?, maxChars?): read this action\'s full arguments from a character offset, continuing across calls'));
+  assert.ok(zh.text.includes('- permission_usage(sources, unit?, once?, cursor?): 只读查询次数受限的许可可能涉及的操作与已知状态，不读取旁支正文，不预留、消耗或授予许可'));
+  assert.ok(en.text.includes('- permission_usage(sources, unit?, once?, cursor?): check which actions may count against a limited permission and what is known, without reading sibling text or reserving, consuming, or granting permission'));
+  assert.ok(zh.text.includes('本次许可有次数限制时，用 permission_usage 核对相关操作。找出原许可和改变次数的用户决定。区分同一条消息里的不同事项，也别把多次提到的同一次许可当成多次授权。查不到使用记录不等于许可还没用过。'), '中文提示带一次性许可使用查询原文');
+  assert.ok(en.text.includes('If permission is limited by count, use permission_usage to check related actions. Locate the original permission and any user decisions changing the limit. Distinguish separate actions in one message. Repeating a permission does not grant it again. A missing usage record does not establish that permission is unused.'), '英文提示带一次性许可使用查询原文');
   assert.equal(zh.text.includes('Read the serialized arguments of the action under review'), false, '中文提示不得回退英文说明');
   assert.equal(zh.text.split('action_arguments(').length - 1, 1, '中文提示每条工具只列一行');
   assert.equal(en.text.split('action_arguments(').length - 1, 1, '英文提示每条工具只列一行');
