@@ -15967,7 +15967,7 @@ test('requirements §6.4.1 设置名称、常驻短句与展开说明逐字落�
   const table = parseRequirements().tables.get('6.4.1');
   assert.ok(Array.isArray(table) && table.length > 0, 'requirements.md §6.4.1 应有文案原表');
   // 跨审批参考理由的实验（§3.1.5、design §12）由独立工作实现；本包只退役旧字段并重排设置页八组，
-  // 不提供实验控件。这里显式列出延后行，避免静默漏配；实验落地时须在本表补映射并删去此清单。
+  // 不提供实验控件。这里显式列出延后行，避免静默漏配；实验实现时须在本表补映射并删去此清单。
   const EXPERIMENT_DEFERRED = [
     '实验：跨审批复用分析',
     '实验：使用往次分析的范围与保留',
