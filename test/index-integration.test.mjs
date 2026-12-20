@@ -912,6 +912,13 @@ test('入口接线：接件与审批监听器注册、bridge 服务与 11 端点
       'loader/volatile-update',
       'internal/config',
       'internal/config',
+      'session/event',
+      'session/disposed',
+      'agent/disposed',
+      'tools/result',
+      'tools/execute',
+      'user-questions/request',
+      'connection/request',
     ]);
     const service = env.provided.approveForMe;
     assert.ok(service !== undefined, 'bridge service 应注册为 approveForMe');
