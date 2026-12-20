@@ -51,6 +51,7 @@ const RETAINED = [
   'core-w4-output.test.mjs',
   'core-w4-prompt.test.mjs',
   'core-w5-reviewer.test.mjs',
+  'core-compression.test.mjs',
   'core-w5-route-stream.test.mjs',
   // 独立验证三条用户结果（需求 §1.1／§3.1.1／§3.1.2／§4.1／H7）：长会话继续、相关撤销阻止执行、
   // 审批期间消息被接收；长事件流经 gate + runtime + 真实审查器驱动。

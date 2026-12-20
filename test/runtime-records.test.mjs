@@ -624,6 +624,30 @@ test('新记录字段 modelSource/fallbackRecovery/rationaleTruncated/executionT
   assert.equal(detail.record.unverifiedFact, '已有授权是否覆盖本次权限变更', '模型未核实事实随记录落盘并可回读');
 });
 
+test('审查内压缩：模型调用与压缩调用次数、步骤、来源映射和续查位置落盘并进详情', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir });
+  await store.init();
+  assert.equal(await store.record(entry({
+    approvalId: 'a1',
+    capture: 'summary',
+    modelCalls: 3,
+    compressionCalls: 1,
+    compression: {
+      label: 'Compacting review context',
+      calls: [{ callSeq: 2, purpose: 'compression', outcome: 'adopted', tools: 'none' }],
+      summaries: [{ sources: [{ kind: 'material-block', sessionId: 's1', seq: 1 }], gaps: [], resume: ['history_page scope=current eventSeq=1 offset=0'] }],
+    },
+  })), true);
+  const detail = await store.detail('s1', 'a1');
+  assert.equal(detail.record.modelCalls, 3);
+  assert.equal(detail.record.compressionCalls, 1);
+  assert.equal(detail.record.compression.label, 'Compacting review context');
+  assert.equal(detail.record.compression.calls[0].purpose, 'compression');
+  assert.equal(detail.record.compression.summaries[0].resume[0], 'history_page scope=current eventSeq=1 offset=0');
+  assert.equal(detail.record.compression.summaries[0].sources[0].seq, 1);
+});
+
 test('ISS-580／design §5.5、§8.4：记录侧先按完整理由脱敏再按 4000 字符限长，只保存了部分时才标 rationaleTruncated；与生成截断分列', async (t) => {
   const dir = makeDir(t);
   const store = createTraceStore({ dir, captureTier: 'summary' });
