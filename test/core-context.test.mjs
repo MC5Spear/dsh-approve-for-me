@@ -11,6 +11,7 @@ import { createIntakeLedger } from '../lib/core/intake.js';
 import { classifySession, resolveRootSession, forkBoundaryOf } from '../lib/core/session-kind.js';
 import { decideTakeover } from '../lib/core/takeover.js';
 import { normalizeConfig } from '../lib/config.js';
+import { attachHostPrepareCall } from './helpers/host-llm.mjs';
 
 // ── 合成事件 ─────────────────────────────────────────────────────────────
 
@@ -260,7 +261,7 @@ test('提取缓存：最近使用有界淘汰（16 会话/4 MiB）；header 身�
 
 // ── 窗口预算 ─────────────────────────────────────────────────────────────
 
-test('窗口预算：已知窗口按公式钳制；显式 maxTokens 不被改写但记录钳制；窗口未知用保守值；无法容纳时判不可行', () => {
+test('窗口预算：已知窗口按公式钳制；生成上限过大时按窗口约四分之一预留；窗口未知用保守值；无法容纳时判不可行', () => {
   const known = planWindow({ contextWindow: 32768, defaultMaxTokens: 8192 });
   assert.equal(known.windowKnown, true);
   assert.equal(known.safetyMargin, 2048);
@@ -269,14 +270,22 @@ test('窗口预算：已知窗口按公式钳制；显式 maxTokens 不被改写
   assert.equal(known.inputBudget, 32768 - 8192 - 2048);
   assert.equal(known.reserveClamped, false);
   const clamped = planWindow({ contextWindow: 8192, maxTokens: 16000 });
-  assert.equal(clamped.rawReserve, 16000, '显式 maxTokens 原值发送');
-  assert.equal(clamped.outputReserve, 8192 - 512 - 2048);
+  assert.equal(clamped.rawReserve, 16000, '实际请求上限原值保留为原始上限');
+  assert.equal(clamped.outputReserve, 8192 / 4, '过大的生成上限按窗口约四分之一组织预留，不推断没有输入空间');
+  assert.equal(clamped.inputBudget, 8192 - 2048 - 512);
   assert.equal(clamped.reserveClamped, true);
   assert.ok(clamped.notes.some((note) => /实际输出上限可能大于/u.test(note)));
   assert.ok(clamped.inputBudget >= clamped.minimumInput);
+  const hugeDefault = planWindow({ contextWindow: 128000, defaultMaxTokens: 256000 });
+  assert.equal(hugeDefault.outputReserve, 32000, '默认回复长度 256000 不能套用到所有模型并挤掉输入');
+  assert.equal(hugeDefault.inputBudget, 128000 - 32000 - 8000);
+  assert.equal(hugeDefault.reserveClamped, true);
+  const smallCap = planWindow({ contextWindow: 128000, maxTokens: 4096 });
+  assert.equal(smallCap.outputReserve, 4096, '已知更小的生成上限取小');
   const unknown = planWindow({});
   assert.equal(unknown.windowKnown, false);
   assert.equal(unknown.contextWindow, 32768);
+  assert.equal(unknown.outputReserve, 8192);
   assert.equal(unknown.notes[0], '窗口未知，按保守值组织');
   const tiny = planWindow({ contextWindow: 600 });
   assert.equal(tiny.infeasible, true);
@@ -726,7 +735,7 @@ test('装配：预算不足时先裁最旧工具结果，再压缩长内容，�
   events.push(toolCall(seq + 1, 'pwsh', { command: 'rm -rf $x' }));
   const host = fakeHost({ s1: { header: { id: 's1' }, events } });
   const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
-  const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, modelInfo: { contextWindow: 8000, defaultMaxTokens: 4096 } });
+  const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, modelInfo: { contextWindow: 6000, defaultMaxTokens: 4096 } });
   assert.ok(materials.budget.assemblyFailed !== true, materials.budget.assemblyFailureReason);
   assert.ok(materials.budget.estimatedTokens <= materials.budget.inputBudget, `${materials.budget.estimatedTokens} > ${materials.budget.inputBudget}`);
   const omissions = materials.materialStatus.omissions;
@@ -2526,7 +2535,7 @@ test('ISS-604：按词搜索首批末尾给出可用续查起点——reader.sca
 function scriptedLlm(scripts, modelInfo = { context: { contextWindow: 102000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } }) {
   const calls = [];
   let index = 0;
-  return {
+  const llm = {
     calls,
     listProviders: () => [{ id: 'p' }],
     resolveModelInfo: async () => ({ ...modelInfo, provider: 'p', id: 'reviewer' }),
@@ -2546,6 +2555,7 @@ function scriptedLlm(scripts, modelInfo = { context: { contextWindow: 102000 }, 
       };
     },
   };
+  return attachHostPrepareCall(llm);
 }
 
 const allowJson = '{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"within the standing delegation"}';
@@ -2564,7 +2574,7 @@ async function reviewWithStream({ scripts, events, bindingExtra = {} }) {
   });
   const cfg = {
     language: { agent: 'en' },
-    reviewer: { model: 'p/reviewer', parentModelRules: [], byParentModel: {}, timeoutMs: 60000, maxTokens: 0, temperature: undefined, interpreterHints: false },
+    reviewer: { model: 'p/reviewer', parentModelRules: [], byParentModel: {}, timeoutMs: 60000 },
     concurrency: { models: [] },
   };
   const binding = bindingOf('s1', { approvalId: 'a1', startedAt: Date.now(), requester: { inbox: { nextTurn: [], nextStep: [] } }, ...bindingExtra });

@@ -14,15 +14,13 @@ import { ACTION_TOOL_DEFINITIONS, toolSchemaOf } from '../lib/core/review-tools.
 import { realFs } from './helpers/core-fs.mjs';
 import { withoutUncaught } from './helpers/core-ctx.mjs';
 import { withBoundedWait } from './helpers/bounded-wait.mjs';
+import { attachHostPrepareCall } from './helpers/host-llm.mjs';
 
 const baseReviewer = {
   model: 'p/reviewer',
   parentModelRules: [],
   byParentModel: {},
   timeoutMs: 10000,
-  maxTokens: 0,
-  temperature: undefined,
-  interpreterHints: false,
 };
 
 function config(overrides = {}) {
@@ -70,7 +68,7 @@ const info = (provider = 'p', model = 'reviewer') => ({
 function fakeLlm({ streams = [], modelInfo = info(), providers = [{ id: 'p' }], onStream } = {}) {
   const calls = [];
   let index = 0;
-  return {
+  const llm = {
     calls,
     listProviders: () => providers,
     async resolveModelInfo(provider, model) {
@@ -87,6 +85,7 @@ function fakeLlm({ streams = [], modelInfo = info(), providers = [{ id: 'p' }], 
       return typeof next === 'function' ? next(options) : chunked(next);
     },
   };
+  return attachHostPrepareCall(llm);
 }
 
 function services() {
@@ -280,9 +279,12 @@ test('审查器：最小允许结论、独立调用参数与记录回调', async
   assert.equal(options.model, 'reviewer');
   assert.equal(options.sessionId, 'a1', '审查请求只带本次审批的随机关联 id，供需要会话头的供应商路由');
   assert.notEqual(options.sessionId, 's1', '不把执行会话标识传给审查供应商');
-  assert.equal(options.reasoningEffort, 'low', '未指定时支持 low 就用 low');
-  assert.equal('temperature' in options, false, '未指定温度不传');
-  assert.equal('maxTokens' in options, false, 'maxTokens=0 不传');
+  assert.equal(options.reasoningEffort, undefined, '未指定时保持自动，不代选 low');
+  assert.equal('reasoningEffort' in options, false, '自动强度不向 DSH 传显式档位');
+  assert.equal('temperature' in options, false, '插件不传温度');
+  assert.equal(options.maxTokens, 2048, '实际回复上限来自宿主 prepared.config（默认上限），不是插件值');
+  assert.equal(records[0].attempts[0].request.maxTokensSource, 'adapter-default');
+  assert.equal(records[0].attempts[0].request.reasoningEffortSource, 'unset', '未实发强度记为未指定，不是低档');
   assert.equal(options.tools.length, 9);
   assert.deepEqual(options.tools.map((tool) => tool.name), ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'history_search', 'history_page', 'action_arguments'], 'ISS-625：Git 查询已移除，动作参数读取入口仍在末位');
   assert.ok(options.system.includes('# Output contract'));
@@ -789,21 +791,26 @@ test('审查器：路由明确拒绝工具后标记 unsupported，后续请求�
   assert.equal(llm.calls.length, 1, '后续绑定阶段跳过该路由，不重复同一失败');
 });
 
-test('审查器：旧温度与长度上限值不再发送，推理强度按路由发送，解释器提醒不受旧关闭值影响', async () => {
+test('审查器：旧 temperature/maxTokens 字段已退役，不发送插件专用参数；显式受支持强度按原值发送', async () => {
   const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')] });
-  const cfg = config({ reviewer: { temperature: 0, maxTokens: 4567, interpreterHints: false } });
-  const { reviewer } = makeReviewer({ llm, cfg });
+  const cfg = config({ reviewer: { temperature: 0, maxTokens: 4567 } });
+  const { reviewer, records } = makeReviewer({ llm, cfg });
   const verdict = await reviewer.review(binding(), {
     cfg,
     signal: new AbortController().signal,
+    route: { provider: 'p', model: 'reviewer', effort: 'high', effortRequested: 'high' },
   });
   assert.equal(verdict.kind, 'model-allow');
-  assert.equal('temperature' in llm.calls[0], false, '旧温度值不再传给模型');
-  assert.equal('maxTokens' in llm.calls[0], false, '旧长度上限不再传给模型');
-  assert.equal(llm.calls[0].reasoningEffort, 'low');
+  assert.equal('temperature' in llm.calls[0], false, '旧 temperature 不发送');
+  assert.equal(llm.calls[0].maxTokens, 2048, '旧 maxTokens 不发送；实际值来自宿主 prepared.config');
+  assert.equal(llm.calls[0].reasoningEffort, 'high', '显式选择的受支持强度按原值发送');
   assert.equal(llm.calls[0].provider, 'p');
   assert.equal(llm.calls[0].model, 'reviewer');
-  assert.match(llm.calls[0].system, /The actual interpreter is PowerShell/u, '旧关闭值不再关闭解释器提醒');
+  const request = records[0].attempts[0].request;
+  assert.equal(request.reasoningEffort, 'high');
+  assert.equal(request.reasoningEffortSource, 'explicit');
+  assert.equal(request.maxTokensSource, 'adapter-default');
+  assert.equal(request.temperatureSource, 'unset');
 });
 
 test('审查器：限流等待在剩余时限内重试且不换路由', async () => {
@@ -826,8 +833,9 @@ test('审查器：限流等待在剩余时限内重试且不换路由', async ()
 });
 
 test('审查器：小窗口连系统提示与工具定义都放不下时明确失败，不发送请求；预留钳制照实记录', async () => {
-  const small = { ...info(), context: { contextWindow: 10000 }, defaultMaxTokens: 8000 };
+  const small = { ...info(), context: { contextWindow: 6000 }, defaultMaxTokens: 8000 };
   const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')], modelInfo: small });
+  // 旧 maxTokens 已退役：预算按宿主实际默认上限与窗口约四分之一取小，不因旧配置 9000 额外挤占输入。
   const cfg = config({ reviewer: { maxTokens: 9000 } });
   const { reviewer } = makeReviewer({ llm, cfg });
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
@@ -871,18 +879,21 @@ test('审查器：模型路由并发上限生效（concurrency.models）', async
   assert.equal(concurrent.max, 1, '同一路由同时最多一个模型调用');
 });
 
-test('审查器：无效审查配置在调用前失败；已退役的长度、温度与提醒开关值不再参与校验', async () => {
-  const invalidLlm = fakeLlm({ streams: [] });
-  const { reviewer } = makeReviewer({ llm: invalidLlm });
-  const verdict = await reviewer.review(binding(), { cfg: config({ reviewer: { timeoutMs: 2.5 } }), signal: new AbortController().signal });
-  assert.equal(verdict.kind, 'failure');
-  assert.equal(verdict.failureCode, 'reviewer-config-invalid');
-  assert.equal(invalidLlm.calls.length, 0);
-  for (const reviewerConfig of [{ maxTokens: -1 }, { temperature: 3 }, { interpreterHints: false }]) {
-    const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')] });
-    const { reviewer: active } = makeReviewer({ llm });
-    const accepted = await active.review(binding(), { cfg: config({ reviewer: reviewerConfig }), signal: new AbortController().signal });
-    assert.equal(accepted.kind, 'model-allow', JSON.stringify(reviewerConfig));
+test('审查器：无效审查配置在调用前失败，旧退役字段不再被拒绝', async () => {
+  const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}'), textStop('{"outcome":"allow"}'), textStop('{"outcome":"allow"}')] });
+  const { reviewer } = makeReviewer({ llm });
+  const invalid = await reviewer.review(binding(), { cfg: config({ reviewer: { timeoutMs: 2.5 } }), signal: new AbortController().signal });
+  assert.equal(invalid.kind, 'failure');
+  assert.equal(invalid.failureCode, 'reviewer-config-invalid');
+  assert.equal(llm.calls.length, 0);
+  for (const legacy of [{ maxTokens: -1 }, { temperature: 3 }, { interpreterHints: false }]) {
+    const verdict = await reviewer.review(binding(), { cfg: config({ reviewer: legacy }), signal: new AbortController().signal });
+    assert.equal(verdict.kind, 'model-allow', `${JSON.stringify(legacy)} 作为已退役旧字段不影响调用`);
+  }
+  assert.equal(llm.calls.length, 3);
+  for (const options of llm.calls) {
+    assert.equal('temperature' in options, false);
+    assert.equal(options.maxTokens, 2048);
   }
 });
 
@@ -1295,7 +1306,9 @@ test('ISS-599 审查器：流在等待上限内未退出时如实记「退出未
     const { reviewer, records } = makeReviewer({ llm, cfg, deps: { modelLimiter: limiter, streamExitWaitMs: 80 } });
     // 同一路由的第二个审查：自身时限足够长，只能是在等第一个归还执行位。
     const secondCfg = config({ reviewer: { timeoutMs: 1000 }, concurrency: { models: [{ provider: 'p', model: 'reviewer', max: 1 }] } });
-    const second = makeReviewer({ llm: { ...llm, stream: (options) => { callsAt.push(Date.now() - startedAt); return llm.stream(options); } }, cfg: secondCfg, deps: { modelLimiter: limiter } });
+    const secondLlm = { ...llm, prepareCall: undefined, stream: (options) => { callsAt.push(Date.now() - startedAt); return llm.stream(options); } };
+    attachHostPrepareCall(secondLlm);
+    const second = makeReviewer({ llm: secondLlm, cfg: secondCfg, deps: { modelLimiter: limiter } });
     const first = reviewer.review(binding(), { cfg, signal: new AbortController().signal });
     await sleep(30);
     const secondRun = second.reviewer.review(binding({ callId: 'c2' }), { cfg: secondCfg, signal: new AbortController().signal });
@@ -1853,9 +1866,10 @@ test('ISS-620 审查器：多轮读取后累计输入超窗时先裁剪再发送
       toolCallRound('t3', 'C:/workspace/big.txt'),
       textStop('{"outcome":"allow","risk_level":"low"}'),
     ],
+    modelInfo: { ...info(), context: { contextWindow: 19000 }, defaultMaxTokens: 2048 },
   });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(19200);
+  const route = boundWindowRoute(19000);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 4, '三次读取后仍以一次结论调用完成，不因累计输入超窗放弃调查');
@@ -1887,7 +1901,7 @@ test('ISS-620 审查器：工具结果裁剪后仍超窗时整轮删除较早调
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
   const host = { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() };
-  const llm = fakeLlm({ streams });
+  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 18606 }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
   const route = boundWindowRoute(19200);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
@@ -1917,7 +1931,7 @@ test('ISS-620 审查器：整轮删除较早工具轮后，续读位置仍写入
   streams.push(toolCallRound('t-small', 'C:/workspace/small.txt'));
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
   const host = { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() };
-  const llm = fakeLlm({ streams });
+  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 30891 }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
   const route = boundWindowRoute(30891);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
@@ -1949,6 +1963,7 @@ test('ISS-620 审查器：较早的历史搜索结果被省略或整轮删除时
       toolCall('t2', 'history_page', { scope: 'root', maxMessages: 6 }),
       textStop('{"outcome":"allow","risk_level":"low"}'),
     ],
+    modelInfo: { ...info(), context: { contextWindow: 28091 }, defaultMaxTokens: 2048 },
   });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...historyServices, fs: fakeTreeFs(), localPlatform: 'win32', driveTypes: localDriveTypes() } } });
   // 窗口装得下材料加一轮结果，装不下两轮：较早的搜索结果必须被省略，最近的翻页结果保留。
@@ -1995,6 +2010,7 @@ test('超长询问答复按上限截断并给出 history_page 续读位置，真
       toolCall('h1', 'history_page', { scope: 'current', eventSeq: 1, offset: 29000, maxChars: 8000 }),
       textStop('{"outcome":"allow","risk_level":"low"}'),
     ],
+    modelInfo: { ...info(), context: { contextWindow: 32768 }, defaultMaxTokens: 2048 },
   });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
   const route = boundWindowRoute(32768);
@@ -2020,16 +2036,16 @@ test('超长询问答复按上限截断并给出 history_page 续读位置，真
 });
 
 test('ISS-620 审查器：裁剪后仍超出输入预算时明确本次不能完成、不发送超窗请求', async () => {
-  const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')] });
+  const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')], modelInfo: { ...info(), context: { contextWindow: 6000 }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm });
-  // 材料装配按 6000 token 窗口成功，但本请求的实际输入预算只有 1：仅材料就放不下，追加内容无从裁剪。
-  const route = boundWindowRoute(6000, { inputBudget: 1 });
+  // 6000 token 窗口的系统提示与工具定义已超过按公式规划的输入预算：装配阶段就明确本次不能完成。
+  const route = boundWindowRoute(6000);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'failure', JSON.stringify(verdict));
   assert.equal(verdict.failureCode, 'context-assembly-failed');
   assert.equal(llm.calls.length, 0, '明知放不下的请求一条也不发出');
-  assert.match(verdict.reason, /could not be assembled within the model input budget/u);
-  assert.match(verdict.reason, /本次输入预算 3440|input budget of 1/u, '原因写清实际预算');
+  assert.match(verdict.reason, /could not be assembled within the model input budget|still does not fit/u);
+  assert.match(verdict.reason, /本次输入预算 \d+|input budget of \d+|system prompt and tool definitions take|系统提示与工具定义约占/u, '原因写清实际预算与占用');
   assert.match(verdict.reason, /无法装入审查材料|material that fits/u, '明确本次不能完成，不冒充安全拒绝');
 });
 
@@ -2040,7 +2056,7 @@ const materialBodyOf = (call) => budgetText(call.messages[0]).split('\n\n').slic
  * ISS-620 整轮删除场景：`rounds` 次小文件读取。工具结果本身不大，换成省略说明后仍会略超预算，
  * 差额接近一个较早工具轮；既能区分「删一轮即停」和「删光所有已追加工具轮」，也能构造确需删多轮的情形。
  */
-async function appendedBudgetScenario(rounds, planOverrides = {}) {
+async function appendedBudgetScenario(rounds) {
   const files = {};
   const streams = [];
   for (let index = 0; index < rounds; index += 1) {
@@ -2049,10 +2065,9 @@ async function appendedBudgetScenario(rounds, planOverrides = {}) {
     streams.push(toolCallRound(`t${index}`, path));
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
-  const llm = fakeLlm({ streams });
+  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 19000 }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() } } });
-  // 窗口按当前系统提示与工具定义占用调定，保证 14 轮材料首次装配可进入预算，累计多轮后仍需裁剪。
-  const route = boundWindowRoute(19200, planOverrides);
+  const route = boundWindowRoute(19000);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   return { llm, verdict, route };
 }
@@ -2066,8 +2081,8 @@ function assertRequestsWithinBudget(llm, route) {
 }
 
 test('ISS-620 审查器：按轮重估、达标即停，最近工具轮及其结果保留', async () => {
-  // 预算按当前系统提示与工具定义占用调定：保留来源和时序说明，并包含授权等级填写条件；须高于只留最近一轮的估算且低于 8 轮总量。
-  const { llm, verdict, route } = await appendedBudgetScenario(8, { inputBudget: 16680 });
+  // 预算按当前系统提示（含始终追加的解释器提醒）与工具定义占用调定：保留来源和时序说明，并包含授权等级填写条件；须高于只留最近一轮的估算且低于 8 轮总量。
+  const { llm, verdict, route } = await appendedBudgetScenario(8);
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   const sent = llm.calls.at(-1);
   const text = sent.messages.map(budgetText).join('\n');
@@ -2184,4 +2199,214 @@ test('审查器：工具轮结束后信号已中止——发起点前核对停�
   assert.equal(verdict.kind, 'failure');
   assert.equal(verdict.cancelled, true);
   assert.ok(verdict.streamExit === undefined || verdict.streamExit.status !== 'unconfirmed', '第一轮已确认结束，没有在等的调用，不构成残留');
+});
+
+// ── 接收方绑定、推理强度来源与逐次 prepared 调用 ─────────────────────────────
+
+test('审查器：prepareCall 只传接收方，自动强度由宿主决定，显式与不支持档位如实记录来源', async () => {
+  const adapterInfo = { ...info(), reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'high' } };
+  const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}'), textStop('{"outcome":"allow"}'), textStop('{"outcome":"allow"}')], modelInfo: adapterInfo });
+  const prepareConfigs = [];
+  const originalPrepare = llm.prepareCall;
+  llm.prepareCall = async (callConfig, signal, configure) => {
+    prepareConfigs.push({ ...callConfig });
+    return originalPrepare(callConfig, signal, configure);
+  };
+  const { reviewer, cfg } = makeReviewer({ llm });
+
+  // 自动：不向 DSH 指定强度，也不传温度或生成上限；宿主物化适配器默认时记录来源而不是当成 low。
+  const automatic = await reviewer.review(binding({ approvalId: 'a-auto' }), { cfg, signal: new AbortController().signal });
+  assert.equal(automatic.kind, 'model-allow', JSON.stringify(automatic));
+  assert.deepEqual(prepareConfigs[0], { provider: 'p', model: 'reviewer' }, 'prepareCall 只提交接收方，不提交插件选择的参数');
+  const autoCall = llm.calls[0];
+  assert.equal(autoCall.reasoningEffort, 'high', '实际发送使用宿主物化的适配器默认强度');
+  assert.equal(autoCall.maxTokens, 2048, '回复上限由宿主 prepareCall 物化');
+  assert.equal(Object.hasOwn(autoCall, 'temperature'), false, '插件不传 temperature');
+  assert.equal(automatic.attempts[0].request.selectedEffort, 'none');
+  assert.equal(automatic.attempts[0].request.requestedEffort, null);
+  assert.equal(automatic.attempts[0].request.reasoningEffort, 'high');
+  assert.equal(automatic.attempts[0].request.reasoningEffortSource, 'adapter-default');
+  assert.equal(automatic.attempts[0].request.reasoningEffortRequested, null);
+  assert.equal(automatic.attempts[0].request.reasoningEffortUnsupported, false);
+  assert.deepEqual(automatic.attempts[0].request.adapterDefaults, { reasoningEffort: true, maxTokens: true });
+  assert.equal(automatic.attempts[0].request.maxTokensSource, 'adapter-default');
+  assert.match(autoCall.system, /The actual interpreter is PowerShell/u, '配置不含旧 interpreterHints 开关时也始终追加解释器提醒');
+
+  // 显式支持：按原值交给宿主，来源记为 explicit，不套用执行助手强度。
+  const explicitRoute = { provider: 'p', model: 'reviewer', effort: 'low', effortRequested: 'low', layer: 'session' };
+  const explicit = await reviewer.review(binding({ approvalId: 'a-explicit' }), { cfg, signal: new AbortController().signal, route: explicitRoute });
+  assert.equal(explicit.kind, 'model-allow', JSON.stringify(explicit));
+  assert.deepEqual(prepareConfigs[1], { provider: 'p', model: 'reviewer' });
+  assert.equal(llm.calls[1].reasoningEffort, 'low');
+  assert.equal(explicit.attempts[0].request.reasoningEffortSource, 'explicit');
+  assert.equal(explicit.attempts[0].request.reasoningEffortRequested, 'low');
+  assert.equal(explicit.attempts[0].request.reasoningEffortUnsupported, false);
+  assert.deepEqual(explicit.attempts[0].request.adapterDefaults, { maxTokens: true });
+  assert.equal(Object.hasOwn(llm.calls[1], 'temperature'), false);
+
+  // 显式不支持：不把不支持的档位交给宿主；仍发宿主决定的值，并记录要求过但未采用。
+  const unsupportedRoute = { provider: 'p', model: 'reviewer', effort: 'none', effortRequested: 'extreme', layer: 'session' };
+  const unsupported = await reviewer.review(binding({ approvalId: 'a-unsupported' }), { cfg, signal: new AbortController().signal, route: unsupportedRoute });
+  assert.equal(unsupported.kind, 'model-allow', JSON.stringify(unsupported));
+  assert.deepEqual(prepareConfigs[2], { provider: 'p', model: 'reviewer' });
+  assert.equal(llm.calls[2].reasoningEffort, 'high', '不提出不支持的档位，由宿主按适配器默认物化');
+  assert.equal(unsupported.attempts[0].request.selectedEffort, 'none');
+  assert.equal(unsupported.attempts[0].request.requestedEffort, 'extreme');
+  assert.equal(unsupported.attempts[0].request.reasoningEffortRequested, 'extreme');
+  assert.equal(unsupported.attempts[0].request.reasoningEffortUnsupported, true);
+  assert.equal(unsupported.attempts[0].request.reasoningEffortSource, 'adapter-default');
+});
+
+test('审查器：工具轮与重试每次实际请求都取得新的 prepared 句柄，不传插件专用参数，旧配置字段被忽略', async () => {
+  // 工具轮：装配前准备一次并由首次请求消费，工具轮后再准备一次新句柄。
+  const toolLlm = fakeLlm({ streams: [toolCallRound('t1', 'C:/workspace/a.txt'), textStop('{"outcome":"allow"}')] });
+  let toolPrepares = 0;
+  const toolPrepare = toolLlm.prepareCall;
+  toolLlm.prepareCall = async (...args) => {
+    toolPrepares += 1;
+    return toolPrepare(...args);
+  };
+  const legacyCfg = config({ reviewer: { ...baseReviewer, maxTokens: 9999, temperature: 0.2, interpreterHints: false } });
+  const tool = makeReviewer({ llm: toolLlm, cfg: legacyCfg });
+  const toolVerdict = await tool.reviewer.review(binding({ approvalId: 'a-tools' }), { cfg: tool.cfg, signal: new AbortController().signal });
+  assert.equal(toolVerdict.kind, 'model-allow', JSON.stringify(toolVerdict));
+  assert.equal(toolPrepares, 2, '两次实际请求各调用一次 prepareCall');
+  assert.equal(toolLlm.calls.length, 2, '一次性 prepared 句柄若被复用会抛 INVALID_PREPARED_CALL，这里必须两次都成功');
+  for (const call of toolLlm.calls) {
+    assert.equal(call.maxTokens, 2048, '旧 reviewer.maxTokens 不覆盖宿主物化的默认上限');
+    assert.equal(Object.hasOwn(call, 'temperature'), false, '旧 reviewer.temperature 不再发送');
+    assert.match(call.system, /The actual interpreter is PowerShell/u, '旧 interpreterHints=false 不再关闭解释器提醒');
+  }
+
+  // 重试：首轮空回复后第二次尝试重新准备接收方，而不是复用首轮句柄。
+  const retryLlm = fakeLlm({
+    streams: [
+      [{ type: 'block-start', index: 0, blockType: 'text' }, { type: 'finish', reason: { kind: 'stop' } }],
+      textStop('{"outcome":"allow"}'),
+    ],
+  });
+  let retryPrepares = 0;
+  const retryPrepare = retryLlm.prepareCall;
+  retryLlm.prepareCall = async (...args) => {
+    retryPrepares += 1;
+    return retryPrepare(...args);
+  };
+  const retry = makeReviewer({ llm: retryLlm });
+  const retryVerdict = await retry.reviewer.review(binding({ approvalId: 'a-retry' }), { cfg: retry.cfg, signal: new AbortController().signal });
+  assert.equal(retryVerdict.kind, 'model-allow', JSON.stringify(retryVerdict));
+  assert.equal(retryPrepares, 2);
+  assert.equal(retryLlm.calls.length, 2);
+  assert.equal(retryVerdict.attempts.length, 2);
+  assert.deepEqual(retryVerdict.attempts.map((attempt) => attempt.request.reasoningEffortSource), ['unset', 'unset']);
+  assert.deepEqual(retryVerdict.attempts.map((attempt) => attempt.request.maxTokensSource), ['adapter-default', 'adapter-default']);
+});
+
+test('审查器：接收方在发送前发生代次、注册、路由或元数据变化时失败且不发送、不重试', async () => {
+  // 代次在装配后、首次发送前变化：不调用 stream。
+  let epoch = 0;
+  const earlyLlm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')] });
+  const early = makeReviewer({ llm: earlyLlm, deps: { receiverEpoch: () => epoch } });
+  const earlyVerdict = await early.reviewer.review(binding({ approvalId: 'a-early' }), {
+    cfg: early.cfg,
+    signal: new AbortController().signal,
+    onStage: (stage) => {
+      if (stage === 'reviewing') epoch = 1;
+    },
+  });
+  assert.equal(earlyVerdict.kind, 'failure');
+  assert.equal(earlyVerdict.failureCode, 'receiver-changed');
+  assert.equal(earlyLlm.calls.length, 0, '发送前代次已变化：不发送旧接收方选择');
+  assert.match(String(earlyVerdict.reason), /settings, adapters, or credentials were updated/u);
+
+  // 工具轮第一轮结束后代次变化：不再准备/发送第二轮。
+  let toolEpoch = 0;
+  const epochLlm = fakeLlm({
+    streams: [
+      async function* () {
+        for (const chunk of toolCallRound('t1', 'C:/workspace/a.txt')) yield chunk;
+        toolEpoch = 1;
+      },
+      textStop('{"outcome":"allow"}'),
+    ],
+  });
+  const epochReview = makeReviewer({ llm: epochLlm, deps: { receiverEpoch: () => toolEpoch } });
+  const epochVerdict = await epochReview.reviewer.review(binding({ approvalId: 'a-epoch' }), { cfg: epochReview.cfg, signal: new AbortController().signal });
+  assert.equal(epochVerdict.kind, 'failure');
+  assert.equal(epochVerdict.failureCode, 'receiver-changed');
+  assert.equal(epochLlm.calls.length, 1, '第二轮之前接收方已失效，不再发送');
+  assert.match(String(epochVerdict.reason), /settings, adapters, or credentials were updated/u);
+
+  // 模型服务注册替换：首轮空回复触发重试，重试准备发现 retryPolicy 对象被替换。
+  const registrationLlm = fakeLlm({
+    streams: [
+      async function* () {
+        yield { type: 'block-start', index: 0, blockType: 'text' };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+        registrationLlm.retryPolicy = {};
+      },
+      textStop('{"outcome":"allow"}'),
+    ],
+  });
+  const registrationReview = makeReviewer({ llm: registrationLlm });
+  const registrationVerdict = await registrationReview.reviewer.review(binding({ approvalId: 'a-registration' }), { cfg: registrationReview.cfg, signal: new AbortController().signal });
+  assert.equal(registrationVerdict.kind, 'failure');
+  assert.equal(registrationVerdict.failureCode, 'receiver-changed');
+  assert.equal(registrationLlm.calls.length, 1);
+  assert.match(String(registrationVerdict.reason), /the model service registration was replaced/u);
+
+  // 注册从可观察变为无法确认（retryPolicy 由对象变为 undefined）。
+  const unconfirmedLlm = fakeLlm({
+    streams: [
+      async function* () {
+        yield { type: 'block-start', index: 0, blockType: 'text' };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+        unconfirmedLlm.retryPolicy = undefined;
+      },
+      textStop('{"outcome":"allow"}'),
+    ],
+  });
+  const unconfirmedReview = makeReviewer({ llm: unconfirmedLlm });
+  const unconfirmedVerdict = await unconfirmedReview.reviewer.review(binding({ approvalId: 'a-unconfirmed' }), { cfg: unconfirmedReview.cfg, signal: new AbortController().signal });
+  assert.equal(unconfirmedVerdict.kind, 'failure');
+  assert.equal(unconfirmedVerdict.failureCode, 'receiver-changed');
+  assert.equal(unconfirmedLlm.calls.length, 1);
+  assert.match(String(unconfirmedVerdict.reason), /the same model service registration could not be confirmed/u);
+
+  // 路由变化：第二次 prepared 返回不同模型。
+  const routeLlm = fakeLlm({
+    streams: [toolCallRound('t1', 'C:/workspace/a.txt'), textStop('{"outcome":"allow"}')],
+  });
+  let routePrepareCalls = 0;
+  const routePrepare = routeLlm.prepareCall;
+  routeLlm.prepareCall = async (callConfig, signal, configure) => {
+    routePrepareCalls += 1;
+    const prepared = await routePrepare(callConfig, signal, configure);
+    if (routePrepareCalls !== 2) return prepared;
+    return Object.freeze({ ...prepared, config: Object.freeze({ ...prepared.config, model: 'other-model' }) });
+  };
+  const routeReview = makeReviewer({ llm: routeLlm });
+  const routeVerdict = await routeReview.reviewer.review(binding({ approvalId: 'a-route' }), { cfg: routeReview.cfg, signal: new AbortController().signal });
+  assert.equal(routeVerdict.kind, 'failure');
+  assert.equal(routeVerdict.failureCode, 'receiver-changed');
+  assert.equal(routeLlm.calls.length, 1);
+  assert.match(String(routeVerdict.reason), /the recipient route changed/u);
+
+  // 模型元数据变化（名称/能力签名）：第二轮准备时捕获到不同目录元数据。
+  let modelName = 'reviewer';
+  const metaLlm = fakeLlm({
+    modelInfo: () => ({ ...info(), name: modelName }),
+    streams: [
+      async function* () {
+        for (const chunk of toolCallRound('t1', 'C:/workspace/a.txt')) yield chunk;
+        modelName = 'reviewer-renamed';
+      },
+      textStop('{"outcome":"allow"}'),
+    ],
+  });
+  const metaReview = makeReviewer({ llm: metaLlm });
+  const metaVerdict = await metaReview.reviewer.review(binding({ approvalId: 'a-meta' }), { cfg: metaReview.cfg, signal: new AbortController().signal });
+  assert.equal(metaVerdict.kind, 'failure');
+  assert.equal(metaVerdict.failureCode, 'receiver-changed');
+  assert.equal(metaLlm.calls.length, 1);
+  assert.match(String(metaVerdict.reason), /model identity or capability metadata changed/u);
 });

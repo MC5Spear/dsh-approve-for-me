@@ -16,6 +16,7 @@ import { createPathBoundary, normalizePathSpelling } from '../lib/core/path-boun
 import { buildSystemPrompt } from '../lib/core/prompt.js';
 import { createReviewTools, toolSchemaOf } from '../lib/core/review-tools.js';
 import { FS_TOOL_DEFINITIONS } from '../lib/core/fs-tools.js';
+import { attachHostPrepareCall } from './helpers/host-llm.mjs';
 import { MATERIAL_NOTE_TEXTS, SHARE_OFF_ONLY_CODES, localizedToolMessage, mountSkippedText } from '../lib/core/review-texts.js';
 import { createReviewer } from '../lib/core/reviewer.js';
 import { createSessionReader } from '../lib/core/session-read.js';
@@ -1257,7 +1258,7 @@ test('ISS-647：空文件与读取故障分别记录；故障带步骤码、原�
 function fakeLlm(streams) {
   const calls = [];
   let index = 0;
-  return {
+  const llm = {
     calls,
     listProviders: () => [{ id: 'p' }],
     resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model, context: { contextWindow: 100000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } }),
@@ -1269,6 +1270,7 @@ function fakeLlm(streams) {
       return { async *[Symbol.asyncIterator]() { for (const chunk of next) yield chunk; } };
     },
   };
+  return attachHostPrepareCall(llm);
 }
 
 const toolCallRound = (id, name, args) => [
@@ -1306,7 +1308,7 @@ async function reviewWithTools(input) {
     sessionController: { page: async () => ({ records: [], hasMore: false }) },
   };
   const reviewer = createReviewer({ llm, services, policyStore: { load: () => ({ status: 'applied', language: 'en', text: 'POLICY', digest: 'd1' }) }, sessionChoiceOf: async () => undefined, log: { warn: () => {} }, record: (summary) => records.push(summary) });
-  const cfg = { language: { agent: language }, reviewer: { model: 'p/reviewer', parentModelRules: [], byParentModel: {}, timeoutMs: 10000, maxTokens: 0, temperature: undefined, interpreterHints: false, ...(allowShareReads === undefined ? {} : { allowShareReads }) }, concurrency: { models: [] } };
+  const cfg = { language: { agent: language }, reviewer: { model: 'p/reviewer', parentModelRules: [], byParentModel: {}, timeoutMs: 10000, ...(allowShareReads === undefined ? {} : { allowShareReads }) }, concurrency: { models: [] } };
   const binding = { sessionId: 's1', callId: 'c1', toolName: 'pwsh', arguments: { command: 'Get-Date' }, cwdKnown: true, cwd, approvalId: 'a1', startedAt: Date.now(), requester: { inbox: { nextTurn: [], nextStep: [] } } };
   const verdict = await reviewer.review(binding, { cfg, signal: new AbortController().signal });
   return { verdict, records, llm, fs, entries, reviewer, binding, path, driveTypesHealth };

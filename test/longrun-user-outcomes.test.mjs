@@ -10,6 +10,7 @@ import { estimateTokens, planWindow } from '../lib/core/context-assembly.js';
 import { createSessionReader } from '../lib/core/session-read.js';
 import { createIntakeLedger } from '../lib/core/intake.js';
 import { fakeClock, harness } from './helpers/runtime-harness.mjs';
+import { attachHostPrepareCall } from './helpers/host-llm.mjs';
 
 const POLICY = Object.freeze({ status: 'applied', language: 'en', text: 'BUNDLED POLICY TEXT', digest: 'policy-1' });
 const MODEL_INFO = Object.freeze({
@@ -197,7 +198,7 @@ function textOfMessages(options) {
 function makeLlm(steps) {
   const calls = [];
   let index = 0;
-  return {
+  const llm = {
     calls,
     listProviders: () => [{ id: 'p' }],
     resolveModelInfo: async (provider, model) => ({ ...MODEL_INFO, provider, id: model }),
@@ -209,6 +210,7 @@ function makeLlm(steps) {
       return chunked(step(call));
     },
   };
+  return attachHostPrepareCall(llm);
 }
 
 // ── 真实审查器：记录每次变化复核，供测试核对检出与重判材料 ────────────────────
@@ -478,6 +480,7 @@ test('ISS-639/需求 §4.1：1.6 万事件长会话的审查任务续查中人�
       })();
     },
   };
+  attachHostPrepareCall(llm);
   // 出口处理挂起：审查行与结算行停在写链里，放行前写入不会完成。
   let releaseOutlet;
   const outletGate = new Promise((resolve) => { releaseOutlet = resolve; });

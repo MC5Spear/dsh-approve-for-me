@@ -11,6 +11,7 @@ import { Config as PluginConfig } from '../lib/config.js';
 import { resetResidualRegistry } from '../lib/runtime/runtime.js';
 import { RPC_METHODS, ReadOnlyApproveForMeService } from '../lib/bridge.js';
 import { getStateResultSchema } from '../typert.host.js';
+import { attachHostPrepareCall } from './helpers/host-llm.mjs';
 
 const ALLOW_JSON = '{"outcome":"allow","risk_level":"low","user_authorization":"medium","rationale":"The command is a read-only listing within the recorded workspace delegation."}';
 
@@ -82,6 +83,7 @@ function makeCtx(home, { liveSessions = [], filesystem = true, driveTypes } = {}
     listModels: () => [{ id: 'reviewer' }],
     stream: () => allowStream(),
   };
+  attachHostPrepareCall(llm);
   // 文件读取服务（design §4.7）：`filesystem=false` 模拟宿主没有 `ctx.fs`，此时调查工具会返回 FS_UNAVAILABLE。
   const fs = filesystem
     ? {
@@ -898,6 +900,12 @@ test('入口接线：接件与审批监听器注册、bridge 服务与 11 端点
       'agent/created',
       'subagent/start',
       'subagent/end',
+      'llm/adapters-updated',
+      'llm/models-updated',
+      'settings/document-updated',
+      'app-boot/config-reload',
+      'credentials/reference-updated',
+      'credentials/record-updated',
       'system-prompt/assemble',
       'agent/disposed',
       'session/event',
@@ -1314,7 +1322,7 @@ test('ISS-591 入口接线：会话选择进入时不可用时，快照保留回
     assert.equal(detail.record.actualModel, 'global');
     assert.equal(detail.record.routeLayer, 'global');
     assert.equal(detail.record.fallbackReason, 'session:unknown-provider');
-    assert.equal(detail.record.effort, 'low', '强度取实际发送值（全局默认未指定时支持 low）');
+    assert.equal(detail.record.effort, 'none', '未指定强度时不代选 low，记录保持未指定（自动）');
   } finally {
     await env.dispose();
     rmSync(home, { recursive: true, force: true });

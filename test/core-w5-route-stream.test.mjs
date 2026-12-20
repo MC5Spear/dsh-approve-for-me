@@ -9,6 +9,7 @@ import {
   resolveReviewerRoute,
 } from '../lib/core/review-model.js';
 import { withBoundedWait } from './helpers/bounded-wait.mjs';
+import { attachHostPrepareCall } from './helpers/host-llm.mjs';
 import {
   assembleReviewStream,
   classifyStreamFailure,
@@ -26,14 +27,14 @@ const baseInfo = (provider = 'p', model = 'reviewer') => ({
 });
 
 function fakeLlm({ providers = [{ id: 'p' }, { id: 'q' }], info = baseInfo(), unavailable = new Map(), resolveError = new Map() } = {}) {
-  return {
+  return attachHostPrepareCall({
     listProviders: () => providers,
     async resolveModelInfo(provider, model) {
       if (resolveError.has(`${provider}/${model}`)) throw resolveError.get(`${provider}/${model}`);
       if (unavailable.has(`${provider}/${model}`)) throw Object.assign(new Error('model not found'), { code: 'MODEL_NOT_FOUND' });
       return typeof info === 'function' ? info(provider, model) : { ...info, provider, id: model };
     },
-  };
+  });
 }
 
 const reviewerBase = {
@@ -167,7 +168,7 @@ test('路由：目录为空、登录缺失、窗口放不下与工具能力不�
   assert.equal(skipped.notes.some((note) => note.code === 'tools-unsupported'), true);
 });
 
-test('路由：推理强度显式支持/不支持与未指定时 low 优先', async () => {
+test('路由：推理强度显式支持/不支持与未指定时保持自动（不代选 low）', async () => {
   const explicit = await resolveReviewerRoute({
     llm: fakeLlm(),
     reviewer: reviewerBase,
@@ -184,9 +185,11 @@ test('路由：推理强度显式支持/不支持与未指定时 low 优先', as
     toolSupport: createToolSupportTable(),
   });
   assert.equal(unsupported.route.effort, 'none');
+  assert.equal(unsupported.route.effortRequested, 'extreme');
   assert.equal(unsupported.notes.some((note) => note.code === 'effort-unsupported'), true);
   const automatic = await resolveReviewerRoute({ llm: fakeLlm(), reviewer: reviewerBase, parent, toolSupport: createToolSupportTable() });
-  assert.equal(automatic.route.effort, 'low');
+  assert.equal(automatic.route.effort, 'none', '未指定时保持自动，由 DSH/服务默认决定，不代选 low');
+  assert.equal(automatic.notes.some((note) => note.code === 'effort-unsupported'), false);
   const noLow = await resolveReviewerRoute({
     llm: fakeLlm({ info: { ...baseInfo(), reasoning: { efforts: [{ id: 'high' }] } } }),
     reviewer: reviewerBase,
@@ -194,6 +197,7 @@ test('路由：推理强度显式支持/不支持与未指定时 low 优先', as
     toolSupport: createToolSupportTable(),
   });
   assert.equal(noLow.route.effort, 'none');
+  assert.equal(noLow.notes.some((note) => note.code === 'effort-unsupported'), false);
 });
 
 test('路由：模型选择归一与父模型读取（请求头优先，agent.options 备用来源）', () => {

@@ -331,7 +331,7 @@ test('解释器提醒：按实际执行解释器分类，非 shell 与未知不�
   }
 });
 
-test('解释器提醒：开关打开时仅追加在提示末尾，其余内容逐字不变', () => {
+test('解释器提醒：由审查器按实际解释器传入后追加在提示末尾，其余内容逐字不变', () => {
   const { store } = storeWith({ zh: fullPolicy('zh'), en: fullPolicy('en') });
   for (const language of ['zh', 'en']) {
     const base = buildSystemPrompt({ language, policy: store.load(language) });

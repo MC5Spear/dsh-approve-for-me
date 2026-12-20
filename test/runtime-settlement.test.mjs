@@ -14,6 +14,7 @@ import { pendingStateResultSchema } from '../typert.host.js';
 import { withBoundedWait } from './helpers/bounded-wait.mjs';
 import { copyLine, copyLines } from './helpers/copy-source.mjs';
 import { escalationReq, fakeClock, harness } from './helpers/runtime-harness.mjs';
+import { attachHostPrepareCall } from './helpers/host-llm.mjs';
 
 /** 等一个微任务轮次，直到条件成立（真实计时器，测试专用）。 */
 async function waitFor(predicate, label, timeoutMs = 2000) {
@@ -641,6 +642,7 @@ test('0 次调用的装配超时记录不把计划路由写成实际调用的模
     },
     stream: () => { throw new Error('model must not be called'); },
   };
+  attachHostPrepareCall(llm);
   const limiter = createModelLimiter();
   const actual = createReviewer({
     llm,
@@ -1584,12 +1586,14 @@ test('ISS-599 运行时：端口报告流退出未确认时立即登记残留并
   }
   const calls = [];
   const stream = { closed: false };
+  const llm = {
+    listProviders: () => [{ id: 'p' }],
+    resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model, context: { contextWindow: 100000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }] } }),
+    stream: (options) => { calls.push(`${options.provider}/${options.model}`); return stuckStream(); },
+  };
+  attachHostPrepareCall(llm);
   const actual = createReviewer({
-    llm: {
-      listProviders: () => [{ id: 'p' }],
-      resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model, context: { contextWindow: 100000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }] } }),
-      stream: (options) => { calls.push(`${options.provider}/${options.model}`); return stuckStream(); },
-    },
+    llm,
     services: { sessionQuery: { observeSession: async (id) => ({ header: { id }, events: [], cursor: -1 }) }, sessionController: { page: async () => ({ records: [], hasMore: false }) } },
     policyStore: { load: () => ({ status: 'applied', language: 'en', text: 'POLICY', digest: 'd' }) },
     log: { warn: () => {} },
@@ -1643,12 +1647,14 @@ test('第七版：流永不退出时残留不占执行位，同会话后续申�
     await new Promise(() => {});
   }
   const calls = [];
+  const llm = {
+    listProviders: () => [{ id: 'p' }],
+    resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model, context: { contextWindow: 100000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }] } }),
+    stream: (options) => { calls.push(`${options.provider}/${options.model}`); return stuckStream(); },
+  };
+  attachHostPrepareCall(llm);
   const actual = createReviewer({
-    llm: {
-      listProviders: () => [{ id: 'p' }],
-      resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model, context: { contextWindow: 100000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }] } }),
-      stream: (options) => { calls.push(`${options.provider}/${options.model}`); return stuckStream(); },
-    },
+    llm,
     services: { sessionQuery: { observeSession: async (id) => ({ header: { id }, events: [], cursor: -1 }) }, sessionController: { page: async () => ({ records: [], hasMore: false }) } },
     policyStore: { load: () => ({ status: 'applied', language: 'en', text: 'POLICY', digest: 'd' }) },
     log: { warn: () => {} },
@@ -1676,12 +1682,14 @@ test('第七版：流永不退出时残留不占执行位，同会话后续申�
 /** 真实审查器的未确认流场景共用替身：卡住的模型流、`p/reviewer` 路由与 20ms 退出窗口。 */
 function stuckReviewer(streamOf) {
   const calls = [];
+  const llm = {
+    listProviders: () => [{ id: 'p' }],
+    resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model, context: { contextWindow: 100000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }] } }),
+    stream: (options) => { calls.push(`${options.provider}/${options.model}`); return streamOf(options); },
+  };
+  attachHostPrepareCall(llm);
   const actual = createReviewer({
-    llm: {
-      listProviders: () => [{ id: 'p' }],
-      resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model, context: { contextWindow: 100000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }] } }),
-      stream: (options) => { calls.push(`${options.provider}/${options.model}`); return streamOf(options); },
-    },
+    llm,
     services: { sessionQuery: { observeSession: async (id) => ({ header: { id }, events: [], cursor: -1 }) }, sessionController: { page: async () => ({ records: [], hasMore: false }) } },
     policyStore: { load: () => ({ status: 'applied', language: 'en', text: 'POLICY', digest: 'd' }) },
     log: { warn: () => {} },
@@ -1865,12 +1873,14 @@ test('ISS-599 运行时：流在记录写定后实际退出，追加 exited-late
     }
   }
   const calls = [];
+  const llm = {
+    listProviders: () => [{ id: 'p' }],
+    resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model, context: { contextWindow: 100000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }] } }),
+    stream: (options) => { calls.push(`${options.provider}/${options.model}`); return lateExitStream(); },
+  };
+  attachHostPrepareCall(llm);
   const actual = createReviewer({
-    llm: {
-      listProviders: () => [{ id: 'p' }],
-      resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model, context: { contextWindow: 100000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }] } }),
-      stream: (options) => { calls.push(`${options.provider}/${options.model}`); return lateExitStream(); },
-    },
+    llm,
     services: { sessionQuery: { observeSession: async (id) => ({ header: { id }, events: [], cursor: -1 }) }, sessionController: { page: async () => ({ records: [], hasMore: false }) } },
     policyStore: { load: () => ({ status: 'applied', language: 'en', text: 'POLICY', digest: 'd' }) },
     log: { warn: () => {} },
@@ -1959,12 +1969,14 @@ function gracefulAbortIterable(signal, state) {
 test('ISS-600 运行时：审查中人工先拒绝，宿主以 finish=aborted 优雅收尾的模型流不落成模型失败', async (t) => {
   const state = { deliveredFinish: false, returned: false, done: false };
   const calls = [];
+  const llm = {
+    listProviders: () => [{ id: 'p' }],
+    resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model, context: { contextWindow: 100000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }] } }),
+    stream: (options) => { calls.push(`${options.provider}/${options.model}`); return gracefulAbortIterable(options.signal, state); },
+  };
+  attachHostPrepareCall(llm);
   const actual = createReviewer({
-    llm: {
-      listProviders: () => [{ id: 'p' }],
-      resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model, context: { contextWindow: 100000 }, defaultMaxTokens: 2048, reasoning: { efforts: [{ id: 'low' }] } }),
-      stream: (options) => { calls.push(`${options.provider}/${options.model}`); return gracefulAbortIterable(options.signal, state); },
-    },
+    llm,
     services: { sessionQuery: { observeSession: async (id) => ({ header: { id }, events: [], cursor: -1 }) }, sessionController: { page: async () => ({ records: [], hasMore: false }) } },
     policyStore: { load: () => ({ status: 'applied', language: 'en', text: 'POLICY', digest: 'd' }) },
     log: { warn: () => {} },
@@ -3101,4 +3113,218 @@ for (const [dimension, max, perSession, routeCap, sid] of [
   assert.equal(await next, 'allowed-once');
   assert.equal(calls, 2);
   assert.equal((await runtime.traceRecord('s1', card.approvalId)).record.finalOutcome, 'rejected');
+});
+
+// ── ISS-691：供应商限流等待期间归还槽位，重试前重新取得 ──────────────────────
+
+function iss691AllowChunks() {
+  return [
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text: '{"outcome":"allow","risk_level":"low"}' },
+    { type: 'usage', usage: { inputTokens: 5, outputTokens: 1 } },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ];
+}
+
+function iss691Reviewer(llm) {
+  return createReviewer({
+    llm,
+    services: {
+      sessionQuery: { observeSession: async (id) => ({ header: { id }, events: [], cursor: -1 }) },
+      sessionController: { page: async () => ({ records: [], hasMore: false }) },
+    },
+    policyStore: { load: () => ({ status: 'applied', language: 'en', text: 'POLICY', digest: 'd' }) },
+    log: { warn: () => {} },
+    streamExitWaitMs: 80,
+  });
+}
+
+function iss691Llm({ pWaitMs, holdQ = false }) {
+  const calls = [];
+  let active = 0;
+  let maxActive = 0;
+  let pStarted = false;
+  let qStarted = false;
+  let releaseQ;
+  const qGate = new Promise((resolve) => { releaseQ = resolve; });
+  const llm = {
+    calls,
+    get maxActive() { return maxActive; },
+    get pStarted() { return pStarted; },
+    get qStarted() { return qStarted; },
+    releaseQ: () => releaseQ(),
+    listProviders: () => [{ id: 'p' }, { id: 'q' }],
+    resolveModelInfo: async (provider, model) => ({
+      provider,
+      id: model,
+      name: model,
+      context: { contextWindow: 100000 },
+      defaultMaxTokens: 2048,
+      reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] },
+    }),
+    stream(options) {
+      const route = `${options.provider}/${options.model}`;
+      calls.push(route);
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      if (route === 'p/reviewer' && calls.filter((item) => item === 'p/reviewer').length === 1) {
+        pStarted = true;
+        return (async function* rateLimited() {
+          try {
+            yield { type: 'finish', reason: { kind: 'error', failure: { code: 'RATE_LIMIT', status: 429, providerRetryAfterMs: pWaitMs } } };
+          } finally {
+            active -= 1;
+          }
+        })();
+      }
+      if (route === 'q/healthy' && holdQ === true) {
+        qStarted = true;
+        return (async function* heldHealthy() {
+          try {
+            yield { type: 'block-start', index: 0, blockType: 'text' };
+            await qGate;
+            for (const chunk of iss691AllowChunks().slice(1)) yield chunk;
+          } finally {
+            active -= 1;
+          }
+        })();
+      }
+      if (route === 'q/healthy') qStarted = true;
+      return (async function* allowStream() {
+        try {
+          for (const chunk of iss691AllowChunks()) yield chunk;
+        } finally {
+          active -= 1;
+        }
+      })();
+    },
+  };
+  return attachHostPrepareCall(llm);
+}
+
+function iss691Setup(t, llm, { queueTimeoutMs = 2000, timeoutMs = 4000 } = {}) {
+  const actual = iss691Reviewer(llm);
+  return setupReal(t, {
+    config: {
+      reviewer: { model: 'p/reviewer', timeoutMs },
+      concurrency: {
+        max: 1,
+        perSession: 1,
+        queueTimeoutMs,
+        models: [{ provider: 'p', model: 'reviewer', max: 1 }, { provider: 'q', model: 'healthy', max: 1 }],
+      },
+    },
+    resolveRoute: async (binding) => (binding.callId.startsWith('c-healthy') || binding.callId.startsWith('c-hold')
+      ? { provider: 'q', model: 'healthy', layer: 'session' }
+      : { provider: 'p', model: 'reviewer', layer: 'global' }),
+    review: actual.review,
+  });
+}
+
+test('ISS-691 运行时：供应商等待期间释放三维槽位，同会话健康模型在等待中完成，重试重新取得槽位并只结算一次', async (t) => {
+  const llm = iss691Llm({ pWaitMs: 500 });
+  const env = iss691Setup(t, llm);
+  let settledA = false;
+  const runA = env.request('s1', 'c-wait').then((value) => { settledA = true; return value; });
+  await waitFor(() => llm.pStarted && env.runtime.stats().scheduler.running === 0, '限流等待期间槽位已归还');
+  assert.equal(settledA, false, '第一笔仍在等待重试');
+  assert.equal(env.runtime.stats().scheduler.queued, 0);
+  const outcomeB = await env.request('s1', 'c-healthy-during-wait');
+  assert.equal(outcomeB, 'allowed-once', '健康模型取得释放出的全局与会话槽位并完成审查');
+  assert.equal(settledA, false, '健康模型在等待期间完成，不需等第一笔重试');
+  assert.deepEqual(llm.calls, ['p/reviewer', 'q/healthy'], '健康模型先于等待后的重试发起');
+  assert.equal(env.runtime.stats().scheduler.running, 0, '健康模型结束后槽位再次归还');
+  const outcomeA = await runA;
+  assert.equal(outcomeA, 'allowed-once');
+  await env.runtime.idle();
+  assert.deepEqual(llm.calls, ['p/reviewer', 'q/healthy', 'p/reviewer'], '等待结束后重试仍走原路由');
+  assert.ok(llm.maxActive <= 1, `全局并发 1 未被突破（实际峰值 ${llm.maxActive}）`);
+  assert.equal(env.runtime.stats().scheduler.running, 0);
+  assert.equal(env.runtime.stats().scheduler.queued, 0);
+  const records = await env.runtime.traceRecords('s1');
+  assert.equal(records.records.length, 2);
+  const details = await Promise.all(records.records.map(async (row) => (await env.runtime.traceRecord('s1', row.approvalId)).record));
+  assert.deepEqual(details.map((record) => record.callId).sort(), ['c-healthy-during-wait', 'c-wait']);
+  const rowA = records.records.find((row, index) => details[index].callId === 'c-wait');
+  assert.equal(rowA.finalOutcome, 'allowed-once');
+  assert.equal(rowA.decisionSource, 'model');
+  const detail = { record: details.find((record) => record.callId === 'c-wait') };
+  assert.equal(detail.record.attempts, 2, '限流失败与成功后重试共两次尝试');
+  assert.equal(detail.record.effort, 'none', '自动强度未变成 low');
+  assert.equal(detail.record.actualProvider, 'p');
+  assert.equal(detail.record.actualModel, 'reviewer');
+  assert.equal(env.runtime.pendingState('s1').entries.length, 0, '两笔审批均只结算一次且无残留待决');
+});
+
+test('ISS-691 运行时：重试前重新取得的槽位仍在队列中等待，队列规则与单次审查预算继续生效', async (t) => {
+  const llm = iss691Llm({ pWaitMs: 300, holdQ: true });
+  const env = iss691Setup(t, llm);
+  let settledA = false;
+  const runA = env.request('s1', 'c-wait-queued').then((value) => { settledA = true; return value; });
+  await waitFor(() => llm.pStarted && env.runtime.stats().scheduler.running === 0, '第一笔进入限流等待并释放槽位');
+  let settledHold = false;
+  const runHold = env.request('s1', 'c-hold-slot').then((value) => { settledHold = true; return value; });
+  await waitFor(() => llm.qStarted && !settledHold, '健康模型持有唯一槽位');
+  await waitFor(() => env.runtime.stats().scheduler.queued === 1, '等待结束的重试重新排队申请槽位');
+  assert.equal(settledA, false);
+  assert.deepEqual(llm.calls, ['p/reviewer', 'q/healthy'], '槽位仍被占用时不发送重试请求');
+  llm.releaseQ();
+  assert.equal(await runHold, 'allowed-once');
+  assert.equal(await runA, 'allowed-once');
+  await env.runtime.idle();
+  assert.deepEqual(llm.calls, ['p/reviewer', 'q/healthy', 'p/reviewer'], '槽位归还后重试才发起，路由不变');
+  assert.ok(llm.maxActive <= 1, `排队期间并发未超限（实际峰值 ${llm.maxActive}）`);
+  assert.equal(env.runtime.stats().scheduler.running, 0);
+  assert.equal(env.runtime.stats().scheduler.queued, 0);
+});
+
+test('ISS-691 运行时：等待重试期间人工抢答立即结算并中止等待，之后不重试、不改判、不占槽位', async (t) => {
+  const llm = iss691Llm({ pWaitMs: 500 });
+  const env = iss691Setup(t, llm);
+  let settledA = false;
+  const runA = env.request('s1', 'c-wait-human').then((value) => { settledA = true; return value; });
+  await waitFor(() => llm.pStarted && env.runtime.stats().scheduler.running === 0, '第一笔进入限流等待并释放槽位');
+  const card = env.runtime.pendingState('s1').entries[0];
+  assert.ok(card, '审查中卡片存在，可人工抢答');
+  assert.equal(env.runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'allowed-once', note: '人工先答' }).status, 'answered');
+  assert.equal(await withBoundedWait(() => runA, 1000), 'allowed-once');
+  assert.equal(settledA, true, '人工答复立即结算');
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  await env.runtime.idle();
+  assert.equal(llm.calls.length, 1, '等待被中止，之后没有重试调用');
+  assert.deepEqual(llm.calls, ['p/reviewer']);
+  assert.equal(env.runtime.stats().scheduler.running, 0);
+  assert.equal(env.runtime.stats().scheduler.queued, 0);
+  const row = (await env.runtime.traceRecords('s1')).records[0];
+  const detail = await env.runtime.traceRecord('s1', row.approvalId);
+  assert.equal(detail.record.callId, 'c-wait-human');
+  assert.equal(row.finalOutcome, 'allowed-once');
+  assert.equal(row.decisionSource, 'human');
+  assert.equal(env.runtime.pendingState('s1').entries.length, 0);
+});
+
+test('ISS-691 运行时：重试重新取得槽位时排队超时按失败结束，不发送重试请求也不占槽位', async (t) => {
+  const llm = iss691Llm({ pWaitMs: 200, holdQ: true });
+  const env = iss691Setup(t, llm, { queueTimeoutMs: 80 });
+  const runA = env.request('s1', 'c-wait-queue-timeout');
+  await waitFor(() => llm.pStarted && env.runtime.stats().scheduler.running === 0, '第一笔进入限流等待并释放槽位');
+  const runHold = env.request('s1', 'c-hold-timeout');
+  await waitFor(() => llm.qStarted, '健康模型持有唯一槽位');
+  const outcomeA = await withBoundedWait(() => runA, 2000);
+  assert.equal(outcomeA, 'rejected', '重试前槽位排队超时按失败结束');
+  assert.deepEqual(llm.calls, ['p/reviewer', 'q/healthy'], '排队超时后没有发送第二次模型请求');
+  const records = await env.runtime.traceRecords('s1');
+  const rows = records.records;
+  const details = await Promise.all(rows.map(async (row) => (await env.runtime.traceRecord('s1', row.approvalId)).record));
+  const rowA = rows.find((row, index) => details[index].callId === 'c-wait-queue-timeout');
+  const recordA = details.find((record) => record.callId === 'c-wait-queue-timeout');
+  assert.equal(rowA.finalOutcome, 'rejected');
+  assert.equal(recordA.attempts, 1, '只完成一次实际模型尝试，重试在取得槽位前结束');
+  assert.ok(['queue-timeout', 'review-failed'].includes(rowA.failureCategory), `失败类别 ${rowA.failureCategory}`);
+  llm.releaseQ();
+  assert.equal(await runHold, 'allowed-once');
+  await env.runtime.idle();
+  assert.equal((await env.runtime.traceRecords('s1')).records.length, 2, '两笔审批各结算一次');
+  assert.equal(env.runtime.stats().scheduler.running, 0);
+  assert.equal(env.runtime.stats().scheduler.queued, 0);
 });
