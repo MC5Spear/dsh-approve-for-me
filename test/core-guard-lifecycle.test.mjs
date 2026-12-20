@@ -22,21 +22,28 @@ const pkgOf = (engines = SET, ...rest) => ({
 const LATEST = '0.3.0-rc.4';
 
 /** 假宿主树：每个包一个物理目录，可指定版本与树名。 */
-function fakeTree({ version = LATEST, trees = {}, names = {}, missing = [] } = {}) {
-  const roots = {};
+function fakeTree({ version = LATEST, trees = {}, names = {}, missing = [], hostVersion, hostName = '@deepseek-ai/dsh', hostTree } = {}) {
+  const hostTreeName = hostTree ?? 'host';
   const resolve = (specifier) => {
     const short = specifier.split('/').at(-1);
     if (missing.includes(specifier)) throw new Error(`Cannot find package '${specifier}'`);
     const tree = trees[specifier] ?? 'host';
-    const root = roots[tree] ??= pathToFileURL(`D:/fake/${tree}/node_modules/`).href;
-    return `${root}${specifier}/lib/index.js`;
+    return `D:/fake/${tree}/node_modules/${specifier}/lib/index.js`;
   };
   const readManifest = (packageDir) => {
     const short = packageDir.split('/').filter(Boolean).at(-1);
+    if (short === 'dsh') {
+      return { name: hostName, version: hostVersion ?? (typeof version === 'string' ? version : version['@deepseek-ai/dsh'] ?? LATEST) };
+    }
     const spec = GUARD_PACKAGES.find((name) => name.endsWith(`/${short}`));
     return { name: names[spec] ?? spec, version: typeof version === 'string' ? version : version[spec] };
   };
-  return { resolve, readManifest, realpath: (p) => p };
+  return {
+    resolve,
+    readManifest,
+    realpath: (p) => p,
+    installAnchor: `D:/fake/${hostTreeName}/node_modules/@deepseek-ai/dsh/package.json`,
+  };
 }
 
 // ── 宿主守卫 ───────────────────────────────────────────────────────────
@@ -73,9 +80,10 @@ test('树根推导（独立反例）：rc 与 pnpm 布局通过；符号链接�
   assert.equal(treeRootOf('/app/node_modules/.pnpm/@deepseek-ai+dsh-llm@0.3.0-rc.2/node_modules/@deepseek-ai/dsh-llm'), '/app/node_modules', 'pnpm 各包展开后落在同一 node_modules 下');
   assert.equal(treeRootOf('/no/modules/here'), '/no/modules/here');
   const readManifest = (packageDir) => ({ name: `@deepseek-ai/${String(packageDir.replace(/\\/g, '/')).split('/').at(-1)}`, version: LATEST });
-  const resolve = (name) => `file:///app/node_modules/${name}/lib/index.js`;
+  const resolve = (name) => `/app/node_modules/${name}/lib/index.js`;
+  const installAnchor = '/app/node_modules/@deepseek-ai/dsh/package.json';
   // pnpm 布局：解析结果是符号链接，realpath 落到同一 .pnpm 下 → 同树通过（旧法按字面 treeDir 比较也能过，这里核对物理路径比较不放行错树）。
-  const pnpm = checkHostTree({ pkg: pkgOf(), resolve, readManifest, realpath: (p) => `/app/node_modules/.pnpm/@deepseek-ai+${String(p).split('/').at(-1)}@${LATEST}/node_modules/@deepseek-ai/${String(p).split('/').at(-1)}` });
+  const pnpm = checkHostTree({ pkg: pkgOf(), resolve, readManifest, realpath: (p) => `/app/node_modules/.pnpm/@deepseek-ai+${String(p).split('/').at(-1)}@${LATEST}/node_modules/@deepseek-ai/${String(p).split('/').at(-1)}`, installAnchor });
   assert.equal(pnpm.ok, true);
   assert.equal(pnpm.packages[0].tree, '/app/node_modules');
   // 同一字面 node_modules，但部分包的符号链接指向 rc.1 发布目录、另一些指向 rc.2：版本相同也必须判混树。
@@ -85,15 +93,16 @@ test('树根推导（独立反例）：rc 与 pnpm 布局通过；符号链接�
     resolve,
     readManifest,
     realpath: (p) => `/releases/${['dsh-llm', 'dsh-typert-protocol'].includes(shortOf(p)) ? 'rc.1' : 'rc.2'}/node_modules/@deepseek-ai/${shortOf(p)}`,
+    installAnchor,
   });
   assert.equal(split.ok, false);
   assert.match(split.reason, /混树/u);
   assert.match(split.reason, /rc\.1 ≠ \/releases\/rc\.2|rc\.2 ≠ \/releases\/rc\.1/u, '原因写明两个物理树');
   // realpath 抛错：退回字面路径，不因此放行或误拒同树。
-  const fallback = checkHostTree({ pkg: pkgOf(), resolve, readManifest, realpath: () => { throw new Error('EPERM'); } });
+  const fallback = checkHostTree({ pkg: pkgOf(), resolve, readManifest, realpath: () => { throw new Error('EPERM'); }, installAnchor });
   assert.equal(fallback.ok, true);
   // 混版仍先于混树报告（按包序逐项核对）。
-  const mixed = checkHostTree({ pkg: pkgOf(), resolve, readManifest: (packageDir) => ({ name: readManifest(packageDir).name, version: shortOf(packageDir) === 'dsh-llm' ? '0.3.0-rc.1' : LATEST }), realpath: (p) => `/releases/${shortOf(p) === 'dsh-llm' ? 'rc.1' : 'rc.2'}/node_modules/@deepseek-ai/${shortOf(p)}` });
+  const mixed = checkHostTree({ pkg: pkgOf(), resolve, readManifest: (packageDir) => ({ name: readManifest(packageDir).name, version: shortOf(packageDir) === 'dsh-llm' ? '0.3.0-rc.1' : LATEST }), realpath: (p) => `/releases/${shortOf(p) === 'dsh-llm' ? 'rc.1' : 'rc.2'}/node_modules/@deepseek-ai/${shortOf(p)}`, installAnchor });
   assert.equal(mixed.ok, false);
   assert.match(mixed.reason, /混版/u);
 });
@@ -132,6 +141,37 @@ test('守卫判定：同版同树通过；混版、混树、不在集合、解�
   const badAdmission = checkHostTree({ pkg: pkgOf(SET, '^0.3.0-rc.2', SET, SET, SET, SET), ...fakeTree() });
   assert.equal(badAdmission.ok, false);
   assert.match(badAdmission.reason, /准入声明不可解析/u);
+
+  // 运行宿主：必须从 profileContext.installAnchor 读到同版、同树的 @deepseek-ai/dsh。
+  const okHost = checkHostTree({ pkg: pkgOf(), ...fakeTree() });
+  assert.equal(okHost.ok, true, okHost.reason);
+  assert.equal(okHost.host.name, '@deepseek-ai/dsh');
+  assert.equal(okHost.host.version, LATEST);
+  const noAnchor = checkHostTree({ pkg: pkgOf(), ...fakeTree(), installAnchor: undefined });
+  assert.equal(noAnchor.ok, false);
+  assert.match(noAnchor.reason, /installAnchor|运行中的宿主/u);
+  const hostOutside = checkHostTree({ pkg: pkgOf(), ...fakeTree({ hostVersion: '0.3.0-rc.5' }) });
+  assert.equal(hostOutside.ok, false);
+  assert.match(hostOutside.reason, /运行中的宿主.*不在准入集合/u);
+  const hostMixed = checkHostTree({ pkg: pkgOf(), ...fakeTree({ hostVersion: '0.3.0-rc.1' }) });
+  assert.equal(hostMixed.ok, false);
+  assert.match(hostMixed.reason, /混版.*运行中的宿主/u);
+  const hostTreeMixed = checkHostTree({ pkg: pkgOf(), ...fakeTree({ hostTree: 'other' }) });
+  assert.equal(hostTreeMixed.ok, false);
+  assert.match(hostTreeMixed.reason, /混树.*运行中的宿主/u);
+  const hostRenamed = checkHostTree({ pkg: pkgOf(), ...fakeTree({ hostName: 'someone-else/dsh' }) });
+  assert.equal(hostRenamed.ok, false);
+  assert.match(hostRenamed.reason, /不是 @deepseek-ai\/dsh/u);
+  const hostUnreadable = checkHostTree({
+    pkg: pkgOf(),
+    ...fakeTree(),
+    readManifest: (packageDir) => {
+      if (packageDir.endsWith('/@deepseek-ai/dsh')) throw new Error('EACCES');
+      return fakeTree().readManifest(packageDir);
+    },
+  });
+  assert.equal(hostUnreadable.ok, false);
+  assert.match(hostUnreadable.reason, /运行中的宿主 package\.json 不可读/u);
 });
 
 test('守卫判定（真实解析树）：判定与实际解析到的版本、树一致；混版环境必须被拒绝', async (t) => {
@@ -150,11 +190,13 @@ test('守卫判定（真实解析树）：判定与实际解析到的版本、�
     return;
   }
   const { readFileSync, realpathSync } = await import('node:fs');
+  const { dirname } = await import('node:path');
   const { fileURLToPath } = await import('node:url');
   const { checkHostTree: check, readManifestFromUrl, defaultRealpath, locatePackage, treeRootOf } = await import('../lib/core/host-guard.js');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  const result = check({ pkg, resolve: (s) => import.meta.resolve(s), readManifest: readManifestFromUrl, realpath: defaultRealpath });
-  // 独立核对：按同样方式解析四个包，推导期望判定，再与守卫结论比对——不预设环境一定合法。
+  const anchorPath = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh/package.json'));
+  const result = check({ pkg, resolve: (s) => import.meta.resolve(s), readManifest: readManifestFromUrl, realpath: defaultRealpath, installAnchor: anchorPath });
+  // 独立核对：按同样方式解析五个 peer 与运行宿主，推导期望判定，再与守卫结论比对——不预设环境一定合法。
   const facts = GUARD_PACKAGES.map((name) => {
     const located = locatePackage(import.meta.resolve(name), name);
     const version = JSON.parse(readFileSync(new URL('package.json', `${located.packageDir}/`), 'utf8')).version;
@@ -166,13 +208,26 @@ test('守卫判定（真实解析树）：判定与实际解析到的版本、�
     }
     return { name, version, tree: treeRootOf(tree) };
   });
+  const hostDir = dirname(anchorPath);
+  let hostReal = hostDir;
+  try {
+    hostReal = realpathSync(hostDir);
+  } catch {
+    hostReal = hostDir;
+  }
+  const hostManifest = JSON.parse(readFileSync(anchorPath, 'utf8'));
+  const hostFact = { name: hostManifest.name, version: hostManifest.version, tree: treeRootOf(hostReal) };
   const members = admissionOf(pkg).members;
-  const expectedOk = facts.every((fact) => members.includes(fact.version) && fact.version === facts[0].version && fact.tree === facts[0].tree);
-  assert.equal(result.ok, expectedOk, `守卫判定应为 ${expectedOk}：${result.ok ? '' : result.reason}；实际 ${facts.map((f) => `${f.name}=${f.version}@${f.tree}`).join(' | ')}`);
+  const expectedOk = facts.every((fact) => members.includes(fact.version) && fact.version === facts[0].version && fact.tree === facts[0].tree)
+    && hostFact.name === '@deepseek-ai/dsh' && members.includes(hostFact.version) && hostFact.version === facts[0].version && hostFact.tree === facts[0].tree;
+  assert.equal(result.ok, expectedOk, `守卫判定应为 ${expectedOk}：${result.ok ? `host=${result.host?.name}@${result.host?.version}` : result.reason}；实际 ${facts.map((f) => `${f.name}=${f.version}@${f.tree}`).join(' | ')} | host=${hostFact.name}=${hostFact.version}@${hostFact.tree}`);
   if (!result.ok) {
     t.diagnostic(`当前解析环境不是合法准入环境（守卫已拒绝）：${result.reason}`);
-    assert.match(result.reason, /混版|混树|不在准入集合/u);
+    assert.match(result.reason, /混版|混树|不在准入集合|运行中的宿主/u);
     assert.equal(result.packages.length >= 2, true, '失败时仍返回已核对的实体');
+  } else {
+    assert.equal(result.host.version, hostFact.version);
+    assert.equal(result.host.tree, hostFact.tree);
   }
 });
 

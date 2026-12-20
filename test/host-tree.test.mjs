@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 import { loadAdmission, admits } from '../tools/host-admission.mjs';
 import { checkHostTree, defaultRealpath, readManifestFromUrl } from '../lib/core/host-guard.js';
@@ -73,10 +74,15 @@ test('守卫：宿主解析实体构成合法准入环境（∈ 准入集合、�
     'dsh-llm 与 dsh-typert-protocol 解析自不同 node_modules 树（混树）',
   );
 
-  // 两包反例先验证原有判据；有效正例还须经过当前四包启动守卫及其余宿主 peer 核对。
+  // 两包反例先验证原有判据；有效正例还须经过当前四包启动守卫、运行宿主及其余宿主 peer 核对。
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  const guarded = checkHostTree({ pkg, resolve: (name) => import.meta.resolve(name), readManifest: readManifestFromUrl, realpath: defaultRealpath });
+  const hostAnchor = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh/package.json'));
+  const guarded = checkHostTree({ pkg, resolve: (name) => import.meta.resolve(name), readManifest: readManifestFromUrl, realpath: defaultRealpath, installAnchor: hostAnchor });
   assert.ok(guarded.ok, `当前启动守卫失败：${guarded.reason ?? ''}`);
+  const hostManifest = JSON.parse(readFileSync(hostAnchor, 'utf8'));
+  assert.equal(guarded.host.name, '@deepseek-ai/dsh');
+  assert.equal(guarded.host.version, llm.version, '运行中的宿主版本须与宿主接口同版');
+  assert.equal(hostManifest.version, llm.version, '运行宿主清单版本与宿主接口实体同版本');
   const anonymous = resolvedPackageVersion('@deepseek-ai/dsh-anonymous-user-id');
   assert.equal(anonymous.version, llm.version, 'dsh-anonymous-user-id 必须与其他宿主 peer 同版');
   assert.equal(treePrefix(anonymous.resolved, 'dsh-anonymous-user-id'), treePrefix(llm.resolved, 'dsh-llm'), 'dsh-anonymous-user-id 必须来自同一宿主树');
@@ -91,6 +97,7 @@ test('守卫：宿主解析实体构成合法准入环境（∈ 准入集合、�
     assert.equal(llm.version, expected, `dsh-llm 实体 ${llm.version} ≠ 期望版本 ${expected}（锚点树装错版本）`);
     assert.equal(typert.version, expected, `dsh-typert-protocol 实体 ${typert.version} ≠ 期望版本 ${expected}（锚点树装错版本）`);
     assert.equal(anonymous.version, expected, 'dsh-anonymous-user-id 与矩阵 RC 不一致');
+    assert.equal(guarded.host.version, expected, '运行中的宿主与矩阵 RC 不一致');
     for (const entry of guarded.packages) assert.equal(entry.version, expected, `${entry.name} 与矩阵 RC 不一致`);
   }
 });
