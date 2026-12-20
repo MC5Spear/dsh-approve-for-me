@@ -559,6 +559,44 @@ test('运行时把许可冲突写入结算、原因与通知：模型允许被�
   assert.equal(ledger._state.approvals.get(row.approvalId).committed, undefined, '被拦下的模型允许没有登记操作');
 });
 
+test('提交段许可冲突在 fallback=ask 时转人工，不把旧 model-allow 当本次允许', async (t) => {
+  resetPermissionUsageLedger();
+  const ledger = permissionUsageLedger();
+  const seedBinding = { sessionId: 's1', callId: 'seed-call-ask', toolName: 'pwsh', arguments: { command: 'seed' }, language: 'en' };
+  ledger.query({
+    approvalId: 'seed-approval-ask',
+    binding: seedBinding,
+    sources: [{ sessionId: 's1', eventSeq: 0, scope: 'current', offset: 0, offsetProvided: true, requestedEventSeq: 0 }],
+    unit: 'attempt',
+    once: true,
+    onceProvided: true,
+    now: 1,
+  });
+  assert.equal(ledger.commitAllow({ approvalId: 'seed-approval-ask', binding: seedBinding }).ok, true);
+
+  const clock = fakeClock();
+  const env = harness({
+    clock,
+    records: true,
+    config: { fallback: 'ask' },
+    review: async (binding, ctx) => {
+      ctx.onStage('reviewing');
+      return { kind: 'model-allow', modelOutcome: 'allow', risk: 'low', authorization: 'high', rationale: '模型理由', attempts: 1, provider: 'p', model: 'm' };
+    },
+  });
+  t.after(async () => { await env.runtime.stop(); env.cleanup(); });
+  const outcome = env.request('s1', 'c-blocked-human');
+  await waitFor(() => env.runtime.pendingState('s1').entries.length === 1, '许可冲突转人工卡片');
+  const card = env.runtime.pendingState('s1').entries[0];
+  assert.ok(String(card.reason ?? '').includes(decisionText('en', 'permission-in-use')), JSON.stringify(card));
+  const answered = env.runtime.answerPending({ sessionId: 's1', approvalId: card.approvalId, outcome: 'allowed-once', note: '人工确认', receivedAtMono: Date.now() });
+  assert.equal(answered.status, 'answered');
+  assert.equal(await outcome, 'allowed-once');
+  await env.runtime.idle();
+  const commit = ledger.inspectApproval(card.approvalId).committed;
+  assert.equal(commit.kind, 'human');
+});
+
 test('自动允许在提交段发现审查截止已过：按超时结束，不登记操作', async (t) => {
   resetPermissionUsageLedger();
   const ledger = permissionUsageLedger();

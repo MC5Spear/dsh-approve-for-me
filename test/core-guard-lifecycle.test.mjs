@@ -12,9 +12,9 @@ import { Config, normalizeConfig } from '../lib/config.js';
 import { apply, coreOf, createConfigGate, rawUserConfigOf } from '../lib/index.js';
 import { makeCtx, memFs, withoutUncaught, putLocal } from './helpers/core-ctx.mjs';
 
-// 准入集合按 0.3.0 适配线（design §11.1）：engines.dsh 与五项宿主 peer 枚举 rc.1 至 rc.4。
+// 准入集合按 0.3.0 适配线（design §11.1）：engines.dsh 与七项宿主 peer 枚举 rc.1 至 rc.4。
 const SET = '0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4';
-const PEERS = ['@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-typert-protocol', '@deepseek-ai/dsh-user-approval', '@deepseek-ai/dsh-sandbox-policy', '@deepseek-ai/dsh-permission-presets'];
+const PEERS = ['@deepseek-ai/dsh-app-boot', '@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-official-bundles', '@deepseek-ai/dsh-typert-protocol', '@deepseek-ai/dsh-user-approval', '@deepseek-ai/dsh-sandbox-policy', '@deepseek-ai/dsh-permission-presets'];
 const pkgOf = (engines = SET, ...rest) => ({
   engines: { dsh: engines },
   peerDependencies: Object.fromEntries(PEERS.map((name, index) => [name, rest[index] ?? SET])),
@@ -57,11 +57,11 @@ test('准入声明归一：精确版本以 || 连接；缺席、范围、前导 
   const diverged = admissionOf(pkgOf(`${SET} || 0.3.0-rc.5`));
   assert.equal(diverged.ok, false);
   assert.match(diverged.errors.join('；'), /仅 engines\.dsh 有 0\.3\.0-rc\.5/u);
-  // 五项 peer 逐项声明；缺任一项都按该项「未声明任何版本」拒绝，不取并集补齐。
+  // 七项 peer 逐项声明；缺任一项都按该项「未声明任何版本」拒绝，不取并集补齐。
   const missing = { engines: { dsh: SET }, peerDependencies: { '@deepseek-ai/dsh-llm': SET } };
-  assert.equal(admissionOf(missing).errors[0], 'peerDependencies.@deepseek-ai/dsh-typert-protocol 未声明任何版本');
-  const onlyFour = { engines: { dsh: SET }, peerDependencies: Object.fromEntries(PEERS.slice(0, 4).map((name) => [name, SET])) };
-  assert.equal(admissionOf(onlyFour).errors[0], 'peerDependencies.@deepseek-ai/dsh-permission-presets 未声明任何版本');
+  assert.equal(admissionOf(missing).errors[0], 'peerDependencies.@deepseek-ai/dsh-app-boot 未声明任何版本');
+  const onlySix = { engines: { dsh: SET }, peerDependencies: Object.fromEntries(PEERS.slice(0, 6).map((name) => [name, SET])) };
+  assert.equal(admissionOf(onlySix).errors[0], 'peerDependencies.@deepseek-ai/dsh-permission-presets 未声明任何版本');
   // 0.2.x 声明不再保留：旧线成员不在准入集合内。
   assert.equal(admits(admissionOf(pkgOf()).members, '0.2.1-rc.5'), false);
 });
@@ -111,12 +111,12 @@ test('守卫判定：同版同树通过；混版、混树、不在集合、解�
   const ok = checkHostTree({ pkg: pkgOf(), ...fakeTree() });
   assert.equal(ok.ok, true);
   assert.equal(ok.packages.length, GUARD_PACKAGES.length);
-  assert.equal(ok.packages.length, 5, 'dsh 与五项 peer 之外的旧 0.2.x 守卫包不再核对');
+  assert.equal(ok.packages.length, 7, 'dsh 与七项 peer 之外的旧 0.2.x 守卫包不再核对');
   assert.equal(ok.packages[0].version, LATEST);
   for (const name of PEERS) assert.ok(GUARD_PACKAGES.includes(name), `${name} 在守卫集合内`);
   for (const gone of ['@deepseek-ai/dsh-llm-deepseek', '@deepseek-ai/dsh-launch-environment']) assert.equal(GUARD_PACKAGES.includes(gone), false, `${gone} 已随 0.2.x 退出守卫集合`);
 
-  const mixedVersion = checkHostTree({ pkg: pkgOf(), ...fakeTree({ version: { '@deepseek-ai/dsh-llm': '0.3.0-rc.1', '@deepseek-ai/dsh-typert-protocol': LATEST, '@deepseek-ai/dsh-user-approval': LATEST, '@deepseek-ai/dsh-sandbox-policy': LATEST, '@deepseek-ai/dsh-permission-presets': LATEST } }) });
+  const mixedVersion = checkHostTree({ pkg: pkgOf(), ...fakeTree({ version: { '@deepseek-ai/dsh-app-boot': LATEST, '@deepseek-ai/dsh-llm': '0.3.0-rc.1', '@deepseek-ai/dsh-official-bundles': LATEST, '@deepseek-ai/dsh-typert-protocol': LATEST, '@deepseek-ai/dsh-user-approval': LATEST, '@deepseek-ai/dsh-sandbox-policy': LATEST, '@deepseek-ai/dsh-permission-presets': LATEST } }) });
   assert.equal(mixedVersion.ok, false);
   assert.match(mixedVersion.reason, /混版/u);
   assert.equal(mixedVersion.packages.length, GUARD_PACKAGES.length, '先核对全部实体再判定，失败时仍返回每个包的实际版本与来源');
@@ -138,7 +138,7 @@ test('守卫判定：同版同树通过；混版、混树、不在集合、解�
   assert.equal(renamed.ok, false);
   assert.match(renamed.reason, /包名为/u);
 
-  const badAdmission = checkHostTree({ pkg: pkgOf(SET, '^0.3.0-rc.2', SET, SET, SET, SET), ...fakeTree() });
+  const badAdmission = checkHostTree({ pkg: pkgOf(SET, '^0.3.0-rc.2', ...Array(6).fill(SET)), ...fakeTree() });
   assert.equal(badAdmission.ok, false);
   assert.match(badAdmission.reason, /准入声明不可解析/u);
 
@@ -185,7 +185,7 @@ test('守卫判定（真实解析树）：判定与实际解析到的版本、�
     }
   }
   if (!resolvable) {
-    t.diagnostic('五项宿主 peer 未全部解析：离线/旧宿主环境，跳过真实树核对');
+    t.diagnostic('七项宿主 peer 未全部解析：离线/旧宿主环境，跳过真实树核对');
     t.skip('host peer packages not all resolvable');
     return;
   }
@@ -196,7 +196,7 @@ test('守卫判定（真实解析树）：判定与实际解析到的版本、�
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const anchorPath = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh/package.json'));
   const result = check({ pkg, resolve: (s) => import.meta.resolve(s), readManifest: readManifestFromUrl, realpath: defaultRealpath, installAnchor: anchorPath });
-  // 独立核对：按同样方式解析五个 peer 与运行宿主，推导期望判定，再与守卫结论比对——不预设环境一定合法。
+  // 独立核对：按同样方式解析七个 peer 与运行宿主，推导期望判定，再与守卫结论比对——不预设环境一定合法。
   const facts = GUARD_PACKAGES.map((name) => {
     const located = locatePackage(import.meta.resolve(name), name);
     const version = JSON.parse(readFileSync(new URL('package.json', `${located.packageDir}/`), 'utf8')).version;

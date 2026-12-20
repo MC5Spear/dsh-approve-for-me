@@ -1,8 +1,8 @@
 /**
  * 宿主准入声明的共享归一模块（design §10.4）。
  *
- * 准入集合只允许「|| 连接的精确版本」这一种声明形态：engines.dsh 与五项宿主 peer
- * 六处各自归一后必须是同一集合。守卫（test/host-tree.test.mjs）、文档检查器
+ * 准入集合只允许「|| 连接的精确版本」这一种声明形态：engines.dsh 与七项宿主 peer
+ * 八处各自归一后必须是同一集合。守卫（test/host-tree.test.mjs）、文档检查器
  * （tools/check-docs.mjs）与 CI 矩阵生成（.github/workflows/ci.yml）都从本模块取
  * 集合，不在各自实现里重写解析。宿主侧的加载准入由 dsh-app-boot 执行（design §1.3.1），
  * 本模块只做声明归一与判定，不接触实体解析。
@@ -13,10 +13,12 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-/** 六处声明位置：engines.dsh 与五项宿主 peer，报错时用位置名定位。 */
+/** 八处声明位置：engines.dsh 与七项宿主 peer，报错时用位置名定位。 */
 export const ADMISSION_SOURCES = [
   { key: 'engines.dsh', read: (pkg) => pkg?.engines?.dsh },
+  { key: 'peerDependencies.@deepseek-ai/dsh-app-boot', read: (pkg) => pkg?.peerDependencies?.['@deepseek-ai/dsh-app-boot'] },
   { key: 'peerDependencies.@deepseek-ai/dsh-llm', read: (pkg) => pkg?.peerDependencies?.['@deepseek-ai/dsh-llm'] },
+  { key: 'peerDependencies.@deepseek-ai/dsh-official-bundles', read: (pkg) => pkg?.peerDependencies?.['@deepseek-ai/dsh-official-bundles'] },
   { key: 'peerDependencies.@deepseek-ai/dsh-typert-protocol', read: (pkg) => pkg?.peerDependencies?.['@deepseek-ai/dsh-typert-protocol'] },
   { key: 'peerDependencies.@deepseek-ai/dsh-user-approval', read: (pkg) => pkg?.peerDependencies?.['@deepseek-ai/dsh-user-approval'] },
   { key: 'peerDependencies.@deepseek-ai/dsh-sandbox-policy', read: (pkg) => pkg?.peerDependencies?.['@deepseek-ai/dsh-sandbox-policy'] },

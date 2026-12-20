@@ -43,6 +43,10 @@ const RETAINED = [
   'core-rules.test.mjs',
   // 共享盘读取开关两态（需求 3.2.2；design §4.3、§4.4、§13.3）：关闭态在访问前拒绝、开启态经宿主读取、补读与记录。
   'core-share-reads.test.mjs',
+  // 跨审批参考理由实验（design §12.2）：发送、采纳与失效路径。
+  'core-cross-approval.test.mjs',
+  // 用户确认后补入缺失的预设（design §11.3）：只读核对、预览、确认与取消。
+  'preset-repair.test.mjs',
   // ISS-642：UNC 共享根源字符串两种写法等价（design §4.3 第 4 步、§6.1）。
   'issue-642-unc-root.test.mjs',
   // ISS-692：非本机执行的沙箱升权申请交回宿主（design §2.2 第 3 行、§2.3 第 2 条）。

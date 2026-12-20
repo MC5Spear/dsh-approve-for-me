@@ -418,6 +418,48 @@ test('实际发送：只带入一份同一任务的原理由，保留出处与�
   assert.equal(rechecks, 2, '发送前与采纳前各核对一次');
 });
 
+test('正常引用：发送与采纳复核都有效时，模型输入与记录都标为实际引用', async () => {
+  const ref = {
+    approvalId: 'a9', sessionId: 's1', toolName: 'pwsh', startedAt: 1,
+    rationale: '旧理由已核实。', rationaleSource: 'model', rationaleTruncated: false, capture: 'summary',
+    conditions: {
+      task: {
+        key: 'k1', start: { messageId: 'm1', seq: 1, sourceKind: 'user' }, goal: null, plan: null, planMode: null,
+        session: { id: 's1', createdAt: '2026-12-21T00:00:00.000Z', origin: 'main', parentSession: null, isSeeded: false, cwd: 'C:/workspace', delegationDepth: 0 },
+      },
+      permission: { preset: 'ask', sandbox: 'workspace-write', approval: 'ask', shareReads: false },
+      sources: { complete: true, sessions: [{ sessionId: 's1', role: 'current', relation: 'current' }] },
+      recipient: 'r1',
+    },
+    recipient: 'r1',
+  };
+  const llm = modelFake('{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"within the standing delegation"}');
+  const port = {
+    currentConfig: () => reviewerCfg(),
+    async select() {
+      return {
+        status: 'used', refs: [ref], recipientCode: 'r1', conditions: ref.conditions,
+        record: { setting: 'on', outcome: 'used', recipient: 'r1', references: [{ approvalId: 'a9', sessionId: 's1' }], conditions: ref.conditions },
+      };
+    },
+    async recheck() { return { ok: true }; },
+  };
+  const reviewer = createReviewer({
+    llm,
+    services: { ...reviewContext(reviewerHost()), crossApproval: port },
+    policyStore: { load: () => ({ status: 'applied', language: 'en', text: 'POLICY', digest: 'd1' }) },
+    sessionChoiceOf: async () => undefined,
+    log: { warn: () => {} },
+    record: () => {},
+  });
+  const verdict = await reviewer.review(callBinding(), { cfg: reviewerCfg(), signal: new AbortController().signal });
+  assert.equal(llm.calls.length, 1);
+  assert.ok(sentMaterialsText(llm.calls[0]).includes('Past analysis source: approval a9'));
+  assert.equal(verdict.kind, 'model-allow');
+  assert.equal(verdict.crossApproval?.outcome, 'used');
+  assert.deepEqual(verdict.crossApproval?.references?.map((item) => item.approvalId), ['a9']);
+});
+
 test('发送前复核失效：不发出已带入旧分析的模型请求，也不把旧结论当本次结论', async () => {
   const ref = {
     approvalId: 'a9', sessionId: 's1', toolName: 'pwsh', startedAt: 1,

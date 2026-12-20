@@ -12,7 +12,9 @@ import { normalizeDeclaration, admissionFromPackage, deriveLine, admits, loadAdm
 const SET = '0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4';
 
 const PEERS = {
+  '@deepseek-ai/dsh-app-boot': SET,
   '@deepseek-ai/dsh-llm': SET,
+  '@deepseek-ai/dsh-official-bundles': SET,
   '@deepseek-ai/dsh-typert-protocol': SET,
   '@deepseek-ai/dsh-user-approval': SET,
   '@deepseek-ai/dsh-sandbox-policy': SET,
@@ -69,7 +71,7 @@ test('归一：空字符串与全空白的拆分空段同样按非法段计，�
   }
 });
 
-test('六处一致：一处缺席、一处集合不同都报可定位差异，不取并集', () => {
+test('八处一致：一处缺席、一处集合不同都报可定位差异，不取并集', () => {
   const base = { engines: { dsh: SET }, peerDependencies: { ...PEERS } };
   assert.ok(admissionFromPackage(base).ok);
   const missing = structuredClone(base);
