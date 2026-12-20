@@ -1866,10 +1866,10 @@ test('ISS-620 审查器：多轮读取后累计输入超窗时先裁剪再发送
       toolCallRound('t3', 'C:/workspace/big.txt'),
       textStop('{"outcome":"allow","risk_level":"low"}'),
     ],
-    modelInfo: { ...info(), context: { contextWindow: 19000 }, defaultMaxTokens: 2048 },
+    modelInfo: { ...info(), context: { contextWindow: 19600 }, defaultMaxTokens: 2048 },
   });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(19000);
+  const route = boundWindowRoute(19600);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 4, '三次读取后仍以一次结论调用完成，不因累计输入超窗放弃调查');
@@ -1901,9 +1901,9 @@ test('ISS-620 审查器：工具结果裁剪后仍超窗时整轮删除较早调
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
   const host = { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() };
-  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 18606 }, defaultMaxTokens: 2048 } });
+  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 19600 }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(19200);
+  const route = boundWindowRoute(19600);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, rounds + 1);
@@ -2065,9 +2065,9 @@ async function appendedBudgetScenario(rounds) {
     streams.push(toolCallRound(`t${index}`, path));
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
-  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 19000 }, defaultMaxTokens: 2048 } });
+  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 19600 }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() } } });
-  const route = boundWindowRoute(19000);
+  const route = boundWindowRoute(19600);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   return { llm, verdict, route };
 }
