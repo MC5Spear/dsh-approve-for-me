@@ -50,6 +50,8 @@ const RETAINED = [
   'core-w2-bounded.test.mjs',
   'core-w4-output.test.mjs',
   'core-w4-prompt.test.mjs',
+  // WP-030：一次性许可使用查询、原子提交与运行时结算通知（design §7.1、§7.2、§7.5）。
+  'core-permission-usage.test.mjs',
   'core-w5-reviewer.test.mjs',
   'core-w5-route-stream.test.mjs',
   // 独立验证三条用户结果（需求 §1.1／§3.1.1／§3.1.2／§4.1／H7）：长会话继续、相关撤销阻止执行、
