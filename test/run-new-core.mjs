@@ -36,6 +36,7 @@ const RETAINED = [
   'goal-plan.test.mjs',
   'core-fs-tools.test.mjs',
   'core-retrieval-030.test.mjs',
+  'core-question-qualification-030.test.mjs',
   'core-investigation-boundary.test.mjs',
   'core-guard-lifecycle.test.mjs',
   'core-rules.test.mjs',
