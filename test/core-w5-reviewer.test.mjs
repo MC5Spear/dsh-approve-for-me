@@ -1850,7 +1850,7 @@ test('ISS-620 审查器：多轮读取后累计输入超窗时先裁剪再发送
     ],
   });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(18606);
+  const route = boundWindowRoute(19200);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 4, '三次读取后仍以一次结论调用完成，不因累计输入超窗放弃调查');
@@ -1884,7 +1884,7 @@ test('ISS-620 审查器：工具结果裁剪后仍超窗时整轮删除较早调
   const host = { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() };
   const llm = fakeLlm({ streams });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(18606);
+  const route = boundWindowRoute(19200);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, rounds + 1);
@@ -2046,7 +2046,8 @@ async function appendedBudgetScenario(rounds, planOverrides = {}) {
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
   const llm = fakeLlm({ streams });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() } } });
-  const route = boundWindowRoute(18606, planOverrides);
+  // 窗口按当前系统提示与工具定义占用调定，保证 14 轮材料首次装配可进入预算，累计多轮后仍需裁剪。
+  const route = boundWindowRoute(19200, planOverrides);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   return { llm, verdict, route };
 }

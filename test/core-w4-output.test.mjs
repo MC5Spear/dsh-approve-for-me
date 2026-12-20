@@ -183,72 +183,68 @@ test('输出契约：破损的外壳不被跳过，多余或错配的结构符�
   assert.equal(parse('{"outcome":"allow"} then {"outcome":"deny"').code, 'multiple-top-level-objects');
 });
 
-test('输出契约：辅助说明逐项容错，一项异常不使拒绝失效', () => {
-  const notString = parse('{"outcome":"deny","missing_scope":"subdirectories","unverified_fact":123}');
-  assert.equal(notString.ok, true);
-  assert.equal(notString.conclusion.outcome, 'deny');
-  assert.equal(notString.conclusion.missing_scope, 'subdirectories');
-  assert.equal(notString.conclusion.unverified_fact, undefined);
-  assert.deepEqual(notString.conclusion.modelNoteIssues, [{ field: 'unverified_fact', reason: 'not-string' }]);
-
-  const empty = parse('{"outcome":"deny","unverified_fact":"","missing_scope":"   "}');
-  assert.equal(empty.ok, true);
-  assert.deepEqual(empty.conclusion.modelNoteIssues, [{ field: 'missing_scope', reason: 'empty' }, { field: 'unverified_fact', reason: 'empty' }]);
-
-  const tooLong = parse(JSON.stringify({ outcome: 'deny', risk_level: 'high', rationale: 'not covered', unverified_fact: 'x'.repeat(513) }));
-  assert.equal(tooLong.ok, true);
-  assert.equal(tooLong.conclusion.outcome, 'deny');
-  assert.equal(tooLong.conclusion.risk_level, 'high');
-  assert.equal(tooLong.conclusion.rationale, 'not covered');
-  assert.equal(tooLong.conclusion.unverified_fact, undefined);
-  assert.deepEqual(tooLong.conclusion.modelNoteIssues, [{ field: 'unverified_fact', reason: 'too-long' }]);
-
-  const boundary = parse(JSON.stringify({ outcome: 'deny', missing_scope: 'x'.repeat(512) }));
-  assert.equal(boundary.ok, true);
-  assert.equal(boundary.conclusion.missing_scope.length, 512);
-  assert.deepEqual(boundary.conclusion.modelNoteIssues, []);
-
-  const onAllow = parse('{"outcome":"allow","missing_scope":"ignored","unverified_fact":"ignored"}');
-  assert.equal(onAllow.ok, true);
-  assert.equal(onAllow.conclusion.missing_scope, undefined);
-  assert.deepEqual(onAllow.conclusion.modelNoteIssues, [
-    { field: 'missing_scope', reason: 'not-deny' },
-    { field: 'unverified_fact', reason: 'not-deny' },
-  ]);
+test('输出契约：denial_kind 只在拒绝时保留合法分类，缺失或无效不影响结论有效性', () => {
+  for (const kind of ['prohibited', 'unsafe', 'other']) {
+    const result = parse(JSON.stringify({ outcome: 'deny', denial_kind: kind, rationale: '未覆盖目标' }));
+    assert.equal(result.ok, true);
+    assert.equal(result.conclusion.outcome, 'deny');
+    assert.equal(result.conclusion.denial_kind, kind);
+    assert.equal(result.conclusion.unknownFields, 0);
+  }
+  for (const invalid of ['risk', 'authorization', '', ' unsafe ', null, 1, true]) {
+    const result = parse(JSON.stringify({ outcome: 'deny', denial_kind: invalid, risk_level: 'critical', rationale: '会删除不可恢复的数据' }));
+    assert.equal(result.ok, true, `无效分类 ${JSON.stringify(invalid)} 不影响结论`);
+    assert.equal(result.conclusion.outcome, 'deny');
+    assert.equal(Object.hasOwn(result.conclusion, 'denial_kind'), false, '无效分类不保留');
+    assert.equal(result.conclusion.risk_level, 'critical');
+    assert.equal(result.conclusion.rationale, '会删除不可恢复的数据');
+    assert.equal(result.conclusion.unknownFields, 0, 'denial_kind 是已知字段，无效取值不计入未知扩展');
+  }
+  const missing = parse('{"outcome":"deny","risk_level":"critical","rationale":"会删除不可恢复的数据"}');
+  assert.equal(missing.ok, true);
+  assert.equal(Object.hasOwn(missing.conclusion, 'denial_kind'), false);
+  assert.equal(missing.conclusion.denial_kind, undefined);
+  const inferred = parse('{"outcome":"deny","risk_level":"critical","user_authorization":"low","rationale":"这是危险操作，必须 unsafe 或 prohibited 分类"}');
+  assert.equal(inferred.ok, true);
+  assert.equal(Object.hasOwn(inferred.conclusion, 'denial_kind'), false, '分类不从等级、授权、理由或申请内容推断');
 });
 
-test('输出契约：辅助说明超长（含跨 4000 字符敏感标记）只忽略本项，不裁成看似完整的范围或事实', () => {
-  // 范围跨过 4000 字符边界并带敏感标记：不能先截前 512 字符再当成完整范围交给出口，整项忽略并记原因。
-  const scope = `${'a'.repeat(3990)}${'SK-tokens'.repeat(20)}${'b'.repeat(30)}`;
-  assert.ok(scope.length > RATIONALE_MAX_CHARS);
-  const result = parse(JSON.stringify({ outcome: 'deny', risk_level: 'high', rationale: 'no', missing_scope: scope }));
-  assert.equal(result.ok, true, '辅助项异常不使拒绝失效');
-  assert.equal(result.conclusion.outcome, 'deny');
-  assert.equal(result.conclusion.risk_level, 'high');
-  assert.equal(result.conclusion.rationale, 'no');
-  assert.equal(result.conclusion.missing_scope, undefined, '超长范围不得被截成看似完整的范围');
-  assert.equal(Object.hasOwn(result.conclusion, 'missing_scope'), false);
-  assert.deepEqual(result.conclusion.modelNoteIssues, [{ field: 'missing_scope', reason: 'too-long' }]);
-  // 另一项与原理由不受影响：513 字符的未核实事实同样整项忽略，另一条 512 字符的事实照常保留。
-  const mixed = parse(JSON.stringify({
+test('输出契约：允许时出现 denial_kind 不改变允许结论，也不保留该字段', () => {
+  for (const kind of ['prohibited', 'unsafe', 'other', 'invalid']) {
+    const result = parse(JSON.stringify({ outcome: 'allow', risk_level: 'low', denial_kind: kind, rationale: '低风险常规操作' }));
+    assert.equal(result.ok, true);
+    assert.equal(result.conclusion.outcome, 'allow');
+    assert.equal(Object.hasOwn(result.conclusion, 'denial_kind'), false);
+    assert.equal(result.conclusion.risk_level, 'low');
+    assert.equal(result.conclusion.unknownFields, 0);
+  }
+});
+
+test('输出契约：旧 missing_scope／unverified_fact 按未知扩展忽略，不校验、不保留', () => {
+  const legacy = parse(JSON.stringify({
     outcome: 'deny',
-    rationale: 'r'.repeat(RATIONALE_MAX_CHARS + 5),
-    unverified_fact: 'f'.repeat(513),
-    missing_scope: 's'.repeat(512),
+    risk_level: 'high',
+    rationale: '未覆盖目标',
+    missing_scope: 'x'.repeat(600),
+    unverified_fact: 123,
   }));
-  assert.equal(mixed.ok, true);
-  assert.equal(mixed.conclusion.rationale.length, RATIONALE_MAX_CHARS + 5, '超长辅助项不影响原理由');
-  assert.equal(mixed.conclusion.missing_scope.length, 512);
-  assert.equal(mixed.conclusion.unverified_fact, undefined);
-  assert.deepEqual(mixed.conclusion.modelNoteIssues, [{ field: 'unverified_fact', reason: 'too-long' }]);
-  // 尾部条件：恰好 512 字符保留，513 字符忽略；空白不当作有内容。
-  assert.equal(parse(JSON.stringify({ outcome: 'deny', unverified_fact: 'x'.repeat(512) })).conclusion.unverified_fact.length, 512);
-  assert.equal(parse(JSON.stringify({ outcome: 'deny', unverified_fact: 'x'.repeat(513) })).conclusion.unverified_fact, undefined);
-  assert.equal(parse(JSON.stringify({ outcome: 'deny', unverified_fact: '   \t' })).conclusion.unverified_fact, undefined);
-  // 矛盾结论优先于辅助项：allow 配明填 unknown 时整条无效，辅助项不再逐项容错。
+  assert.equal(legacy.ok, true);
+  assert.equal(legacy.conclusion.outcome, 'deny');
+  assert.equal(legacy.conclusion.risk_level, 'high');
+  assert.equal(legacy.conclusion.rationale, '未覆盖目标');
+  assert.equal(Object.hasOwn(legacy.conclusion, 'missing_scope'), false);
+  assert.equal(Object.hasOwn(legacy.conclusion, 'unverified_fact'), false);
+  assert.equal(Object.hasOwn(legacy.conclusion, 'modelNoteIssues'), false);
+  assert.equal(legacy.conclusion.unknownFields, 2, '两个旧字段都按未知扩展计数');
+  // 旧字段不参与矛盾判断：矛盾仍由结论中的已知字段决定。
   const contradictory = parse(JSON.stringify({ outcome: 'allow', user_authorization: 'unknown', unverified_fact: 'x'.repeat(600) }));
   assert.equal(contradictory.ok, false);
   assert.equal(contradictory.code, 'inconsistent-conclusion');
+  const allowed = parse('{"outcome":"allow","missing_scope":"ignored","unverified_fact":"ignored"}');
+  assert.equal(allowed.ok, true);
+  assert.equal(allowed.conclusion.unknownFields, 2);
+  assert.equal(Object.hasOwn(allowed.conclusion, 'missing_scope'), false);
+  assert.equal(Object.hasOwn(allowed.conclusion, 'unverified_fact'), false);
 });
 
 test('输出契约：空白理由按未提供，不从空白倒推有理由', () => {

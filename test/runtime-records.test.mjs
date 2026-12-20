@@ -695,6 +695,43 @@ test('ISS-580：capture=off 不保存理由，也不标记录裁剪；未脱敏�
   assert.equal(red.record.rationaleTruncated, undefined, '仅脱敏不标记录裁剪');
 });
 
+test('design §8.1：capture=off 的首次行与残留更新行都不保存旧 missingScope／unverifiedFact 模型字段', async (t) => {
+  const dir = makeDir(t);
+  const store = createTraceStore({ dir });
+  await store.init();
+  await store.record(entry({
+    approvalId: 'off-old',
+    capture: 'off',
+    missingScope: '生产配置的写入',
+    unverifiedFact: '该项操作是否属于本次任务',
+  }));
+  assert.equal(await store.record({
+    sessionId: 's1',
+    approvalId: 'off-old',
+    callId: 'c1',
+    kind: 'settle',
+    capture: 'off',
+    finalOutcome: 'allowed-once',
+    decisionSource: 'model',
+    update: true,
+    residualId: 'r-old',
+    streamExit: { status: 'unconfirmed', waitedMs: 5, exitPath: 'window-elapsed' },
+    missingScope: '更新行里的旧范围',
+    unverifiedFact: '更新行里的旧事实',
+  }), true);
+  const lines = readFileSync(join(dir, 's1.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.equal(lines.length, 2, '初次行与更新行都已写入');
+  for (const [index, row] of lines.entries()) {
+    assert.equal(row.missingScope, undefined, `第 ${index + 1} 行不得带旧 missingScope`);
+    assert.equal(row.unverifiedFact, undefined, `第 ${index + 1} 行不得带旧 unverifiedFact`);
+    assert.equal(row.rationale, undefined, `第 ${index + 1} 行仍按 off 不保存理由`);
+  }
+  const detail = await store.detail('s1', 'off-old');
+  assert.equal(detail.record.missingScope, undefined);
+  assert.equal(detail.record.unverifiedFact, undefined);
+  assert.equal(detail.record.streamExit.status, 'unconfirmed', '更新行的非正文事实仍保留');
+});
+
 test('ISS-601／design §9.2：读取类设置热改后下一次读取即生效——maxBytes 为 0 或放大不裁剪详情、磁盘不变；maxRecords 缩窗只影响列表；写入档仍按行上的请求快照', async (t) => {
   const dir = makeDir(t);
   // 设置页保存后的热改：只改 config 读取器的返回值，不调用 runtime.reconfigure()（生产里设置保存也不经过它）。

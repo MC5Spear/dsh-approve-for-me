@@ -6,6 +6,7 @@ import { buildMaterialsMessage, buildSystemPrompt, interpreterHintText, PROMPT_S
 import { createReviewTools } from '../lib/core/review-tools.js';
 import { interpreterHintOf } from '../lib/core/interpreter-hints.js';
 import { SAFETY_REFUSAL_EN, SAFETY_REFUSAL_ZH, reviewTimeHint } from '../lib/core/review-texts.js';
+import { copyLine } from './helpers/copy-source.mjs';
 
 const fullPolicy = (language) => readFileSync(new URL(`../policy/${language}.md`, import.meta.url), 'utf8');
 
@@ -82,8 +83,21 @@ test('两语系统提示：节顺序一致、工具清单齐全、安全拒绝�
   }
   assert.ok(zh.text.includes('H1—H3'));
   assert.ok(en.text.includes('H1-H3'));
-  assert.ok(en.text.includes(SAFETY_REFUSAL_EN), '英文安全拒绝必须逐字保留');
+  assert.ok(en.text.includes(SAFETY_REFUSAL_EN), '英文安全拒绝下一步必须逐字保留');
   assert.ok(zh.text.includes(SAFETY_REFUSAL_ZH));
+  const conditionEn = copyLine('6.4.6', '安全拒绝的适用条件', 'en', 0);
+  const conditionZh = copyLine('6.4.6', '安全拒绝的适用条件', 'zh', 0);
+  assert.equal(SAFETY_REFUSAL_EN, copyLine('6.4.6', '安全拒绝的下一步', 'en', 0), '英文安全拒绝原句与需求逐字一致');
+  assert.equal(SAFETY_REFUSAL_ZH, copyLine('6.4.6', '安全拒绝的下一步', 'zh', 0), '中文安全拒绝说明与需求逐字一致');
+  assert.ok(en.text.includes(conditionEn), '英文系统提示带安全拒绝适用条件原文');
+  assert.ok(zh.text.includes(conditionZh), '中文系统提示带安全拒绝适用条件原文');
+  assert.match(zh.text, /拒绝时请用 denial_kind 标明原因/u, '中文输出契约给出分类说明');
+  assert.match(en.text, /For a denial, indicate why in denial_kind/u, '英文输出契约给出分类说明');
+  for (const key of ['prohibited', 'unsafe', 'other']) {
+    assert.ok(zh.text.includes(key) && en.text.includes(key), `两语输出契约列出 ${key}`);
+  }
+  assert.doesNotMatch(sectionText(zh, 'language'), /证明登记/u, '解释器提醒说明不再声称证明登记');
+  assert.doesNotMatch(sectionText(en, 'language'), /proof registry/iu, '英文解释器提醒说明不再声称证明登记');
   assert.ok(zh.text.includes('只按基础风险分级') === false, '策略已应用时不应带降级句');
   assert.ok(zh.text.includes('敏感外发') && en.text.includes('Sensitive external transmission'));
   assert.match(en.text, /Do not execute or request execution of commands/u);

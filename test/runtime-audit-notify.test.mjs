@@ -212,7 +212,7 @@ test('通知：ui.inject=off 不发送；reject 不通知允许、仍通知拒�
   const reject = createNotifier({ settings: () => ({ inject: 'reject' }), deliver });
   await reject.notify({ ...base, kind: 'allowed', decision: { reason: '' }, stage: 'reviewing' });
   assert.equal(sent.length, 0, 'reject 不通知允许');
-  await reject.notify({ ...base, kind: 'model-deny', conclusion: { risk: 'critical', rationale: '会破坏不可恢复的数据' }, decision: { kind: 'model-deny', reason: '越权' }, stage: 'reviewing' });
+  await reject.notify({ ...base, kind: 'model-deny', conclusion: { risk: 'critical', denialKind: 'unsafe', rationale: '会破坏不可恢复的数据' }, decision: { kind: 'model-deny', reason: '越权' }, stage: 'reviewing' });
   assert.equal(sent.length, 1);
   assert.match(sent[0], new RegExp(SAFETY_CONSTRAINT_EN.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'), '安全拒绝附英文约束');
   sent.length = 0;
@@ -396,17 +396,18 @@ const literal = (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'
 
 /**
  * 通知文案在运行时直接对照需求 §6.4.6（ISS-711）：原句从 docs/requirements.md 按「小节 + 行条件」读取
- * （test/helpers/copy-source.mjs），不在这里另存副本。六类模型拒绝／故障通知（ISS-608）从结构化字段选类：
- * 危险（严重风险）、授权不足与已禁止、缺资料、普通故障、原因不明。不从低授权等级单独推断拒绝原因，
- * 也不解析已拼好的理由文本。ISS-693：等级句写「风险等级：{risk}。」／「Risk level: {risk}.」，安全拒绝附
- * 适用条件与安全约束原文；加载策略文件不等于确定适用策略，不写「适用策略：随包策略。」。
+ * （test/helpers/copy-source.mjs），不在这里另存副本。模型拒绝只按 `denial_kind` 选类：`unsafe` 与 `prohibited`
+ * 是实际危险拒绝，附适用条件与安全约束；`prohibited` 另给禁止请示与继续其他工作两句。`other`、缺失或无效分类
+ * 保留模型理由，不附安全段，也不从等级、授权、理由文本或旧辅助字段推断。缺资料、普通故障、原因不明按事实选句。
+ * ISS-693：等级句写「风险等级：{risk}。」／「Risk level: {risk}.」；加载策略文件不等于确定适用策略，不写
+ * 「适用策略：随包策略。」。
  */
-test('ISS-608：六类通知各选需求原句（危险／授权不足／已禁止／缺资料／普通故障／原因不明）', () => {
-  // 危险：risk=critical；说明模型拒绝、理由与实报等级，再附适用条件与安全约束（适用条件在前，中文另给中文说明、
+test('ISS-608：模型拒绝按 denial_kind 选通知（unsafe／prohibited／other），故障按事实选需求原句', () => {
+  // unsafe：说明模型拒绝、理由与实报等级，再附适用条件与安全约束（适用条件在前，中文另给中文说明、
   // 指定英文原句两语各一次）；加载策略文件不等于确定了具体适用策略，不写策略句。
-  const riskZh = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'critical', rationale: '会删除不可恢复的数据', policyLoaded: true } });
+  const riskZh = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'critical', denialKind: 'unsafe', rationale: '会删除不可恢复的数据', policyLoaded: true } });
   assert.match(riskZh, /审查模型拒绝了 pwsh（请求 workspace-write）。/u);
-  assert.match(riskZh, /审查模型的理由：会删除不可恢复的数据/u, '危险类同样传达模型理由（ISS-656）');
+  assert.match(riskZh, /审查模型的理由：会删除不可恢复的数据/u, 'unsafe 类同样传达模型理由（ISS-656）');
   // ISS-693：风险等级句取自需求 §6.4.6「模型拒绝／模型给出的理由／已知等级／适用策略」行的原稿。
   const deniedRow = copyRowOf('6.4.6', '模型拒绝／模型给出的理由');
   const deniedZh = linesOf(deniedRow, 'zh');
@@ -422,8 +423,8 @@ test('ISS-608：六类通知各选需求原句（危险／授权不足／已禁�
   assert.equal(riskZh.split(SAFETY_CONSTRAINT_ZH).length - 1, 1, '中文通知在正文里逐字给出中文安全约束（原表 727 行左列）只一次');
   assert.equal(riskZh.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '中文通知附 §4.3 指定的英文原句且只一次');
   assert.ok(riskZh.indexOf(SAFETY_CONDITION_ZH) < riskZh.indexOf(SAFETY_CONSTRAINT_ZH), '先适用条件，后安全约束');
-  assert.doesNotMatch(riskZh, /模型未允许这项操作/, '危险类不复用审批卡的中立拒绝句');
-  const riskEn = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { risk: 'critical', rationale: 'deletes unrecoverable data', policyLoaded: true } });
+  assert.doesNotMatch(riskZh, /模型未允许这项操作/, 'unsafe 类不复用审批卡的中立拒绝句');
+  const riskEn = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { risk: 'critical', denialKind: 'unsafe', rationale: 'deletes unrecoverable data', policyLoaded: true } });
   assert.match(riskEn, /The review model denied pwsh \(requested workspace-write\)\./u);
   assert.match(riskEn, /Reviewer’s reason: deletes unrecoverable data/u, '英文通知同样传达模型理由');
   assert.match(riskEn, /Risk level: Critical\./u);
@@ -434,23 +435,23 @@ test('ISS-608：六类通知各选需求原句（危险／授权不足／已禁�
   assert.doesNotMatch(riskEn, /不要换一种做法|不得用变通办法/u, '英文通知不夹中文安全说明');
   // 风险槽的边界：缺等级、空白、非法枚举、带句号的自由文本都不写等级句，按 §6.4.7 第 757 行写缺失状态句；
   // 但等级缺失或非法不丢理由（需求 §6.4.6、§4.3）。
-  const riskMissing = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, cause: 'risk', conclusion: { rationale: '有理由但无等级' } });
+  const riskMissing = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { denialKind: 'unsafe', rationale: '有理由但无等级' } });
   assert.ok(riskMissing.includes(RISK_MISSING.zh), '缺等级时写原稿缺失句，不把「未提供」塞进等级句');
   assert.doesNotMatch(riskMissing, /风险等级：/, '等级句只写实报等级');
   assert.match(riskMissing, /审查模型的理由：有理由但无等级/u, '缺等级不丢理由');
   assert.match(riskMissing, literal(SAFETY_CONSTRAINT_ZH), '缺等级的危险拒绝仍给安全约束');
-  const riskBlank = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, cause: 'risk', conclusion: { risk: '   ' } });
+  const riskBlank = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { denialKind: 'unsafe', risk: '   ' } });
   assert.ok(riskBlank.includes(RISK_MISSING.zh), '空白等级按未提供处理');
   assert.doesNotMatch(riskBlank, /风险等级：/u);
-  const riskInvalid = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, cause: 'risk', conclusion: { risk: 'catastrophic' } });
+  const riskInvalid = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { denialKind: 'unsafe', risk: 'catastrophic' } });
   assert.ok(riskInvalid.includes(RISK_MISSING.zh), '非法枚举按未提供处理');
   assert.doesNotMatch(riskInvalid, /catastrophic/u);
   assert.doesNotMatch(riskInvalid, /风险等级：/u);
-  const riskInvalidEn = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, cause: 'risk', conclusion: { risk: 'very bad.' } });
+  const riskInvalidEn = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { denialKind: 'unsafe', risk: 'very bad.' } });
   assert.ok(riskInvalidEn.includes(RISK_MISSING.en), '英文缺等级写原稿缺失句');
   assert.doesNotMatch(riskInvalidEn, /Risk level:/u, '不把缺等级写进等级句');
   assert.doesNotMatch(riskInvalidEn, /very bad/u);
-  const riskMedium = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, cause: 'risk', conclusion: { risk: 'medium' } });
+  const riskMedium = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { denialKind: 'unsafe', risk: 'medium' } });
   assert.match(riskMedium, /风险等级：中。/u);
   assert.doesNotMatch(riskEn, /Applicable policy: the bundled policy\./u, '加载了策略文件不等于确定适用策略');
   // 随包策略未加载：逐字使用需求 §6.4.6 第 737 行的降级句，不声称已应用完整策略。
@@ -458,47 +459,53 @@ test('ISS-608：六类通知各选需求原句（危险／授权不足／已禁�
   assert.match(noPolicy, /随包策略不可用，本次仅按基础风险分级审查。/u);
   assert.doesNotMatch(noPolicy, /适用策略：/u);
 
-  // 授权不足：high 风险 + low 授权；分别说明风险与授权缺口，不附安全约束。
-  const authZh = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'high', authorization: 'low', rationale: '未覆盖生产配置的写入' } });
+  // `other`、分类缺失或无效：保留理由与等级，不附安全段，也不从授权等级或旧字段选授权句。
+  const authZh = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { denialKind: 'other', risk: 'high', authorization: 'low', rationale: '未覆盖生产配置的写入' } });
   assert.match(authZh, /审查模型拒绝了 pwsh（请求 workspace-write）。/u);
-  assert.match(authZh, /审查模型的理由：未覆盖生产配置的写入/u, '授权不足同样传达模型理由');
+  assert.match(authZh, /审查模型的理由：未覆盖生产配置的写入/u, '非安全拒绝同样传达模型理由');
   assert.match(authZh, /风险等级：高。/u);
-  // 需求 §6.4.6 第 721 行：`{scope}` 不用工具名与请求档位代填；没有可核实范围时整句不出现。
-  assert.doesNotMatch(authZh, /现有授权没有覆盖/u);
-  assert.doesNotMatch(authZh, /适用策略：/u, '授权不足同样不输出未经确定的策略句');
-  assert.doesNotMatch(authZh, /现有授权没有覆盖本次操作/u);
-  assert.doesNotMatch(authZh, literal(SAFETY_CONDITION_ZH), '授权不足不附安全拒绝的适用条件');
-  assert.doesNotMatch(authZh, literal(SAFETY_CONSTRAINT_ZH), '授权不足不附安全说明');
-  assert.doesNotMatch(authZh, literal(SAFETY_CONSTRAINT_EN), '授权不足不附英文安全原句');
-  const authScoped = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'high', authorization: 'low', missingScope: '生产配置的写入', rationale: '未覆盖生产配置的写入' } });
-  assert.match(authScoped, /现有授权没有覆盖生产配置的写入。/u);
-  const authEn = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { risk: 'high', authorization: 'unknown', rationale: 'writes production configuration' } });
+  assert.doesNotMatch(authZh, /现有授权没有覆盖/u, '旧 missingScope 与授权等级都不再选授权句');
+  assert.doesNotMatch(authZh, /适用策略：/u, '非安全拒绝同样不输出未经确定的策略句');
+  assert.doesNotMatch(authZh, literal(SAFETY_CONDITION_ZH), '非安全拒绝不附安全拒绝的适用条件');
+  assert.doesNotMatch(authZh, literal(SAFETY_CONSTRAINT_ZH), '非安全拒绝不附中文安全说明');
+  assert.doesNotMatch(authZh, literal(SAFETY_CONSTRAINT_EN), '非安全拒绝不附英文安全原句');
+  const authScoped = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { denialKind: 'other', risk: 'high', authorization: 'low', missingScope: '生产配置的写入', rationale: '未覆盖生产配置的写入' } });
+  assert.doesNotMatch(authScoped, /现有授权没有覆盖生产配置的写入。/u, '旧 missingScope 不参与新模型拒绝通知');
+  assert.match(authScoped, /审查模型的理由：未覆盖生产配置的写入/u);
+  const authEn = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { denialKind: 'other', risk: 'high', authorization: 'unknown', rationale: 'writes production configuration' } });
   assert.doesNotMatch(authEn, /Existing authorization does not cover/u);
   assert.doesNotMatch(authEn, /\(pwsh, requested workspace-write\)\.$/mu, '英文授权句不用工具名和档位代填范围');
 
-  // 已有禁止：只有结构化的 prohibitedScope 才选禁止句；理由文本里出现“禁止”不算。
-  // 按 §6.4.6 第 721 行首句是「审查模型拒绝了 {action}。」，已知实报等级时给等级句，禁止句并列。
-  const prohibitedZh = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { prohibitedScope: '删除发布目录' } });
+  // 已禁止：denial_kind=prohibited 给完整安全段，并另给「不要请求用户批准／可以继续其他已获准的工作」；
+  // 旧 prohibitedScope 与理由文本都不选禁止或安全句。
+  const prohibitedZh = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { denialKind: 'prohibited', prohibitedScope: '删除发布目录' } });
   assert.match(prohibitedZh, /^\[自动审批\] 审查模型拒绝了 pwsh（请求 workspace-write）。/u, '禁止类首句用原稿模型拒绝句，不用审批卡句');
-  assert.match(prohibitedZh, /用户已禁止或撤销删除发布目录，不要执行这项操作。/u);
+  assert.doesNotMatch(prohibitedZh, /用户已禁止或撤销/u, '旧 prohibitedScope 不再选句');
+  assert.ok(prohibitedZh.includes(copyLine('6.4.6', '不能通过补授权解除的危险', 'zh', 0)), '禁止类给出不要请求批准句');
+  assert.ok(prohibitedZh.includes(copyLine('6.4.6', '不能通过补授权解除的危险', 'zh', 1)), '禁止类给出可继续其他工作句');
   assert.ok(prohibitedZh.includes(RISK_MISSING.zh), '禁止类没有实报等级时写缺失句');
   // 禁止类与授权类一致：模型没有给理由时按原稿写「模型未提供判断理由。」，不静默省略。
   const missingReasonOf = (language) => copyLine('6.4.6', '模型没有给理由', language, 0);
   assert.ok(prohibitedZh.includes(`${HEAD_ZH}${missingReasonOf('zh')}`), '禁止类没有理由时写原稿缺失理由句');
-  const prohibitedEn = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { prohibitedScope: 'deleting the release directory' } });
+  assert.ok(prohibitedZh.includes(SAFETY_CONDITION_ZH) && prohibitedZh.includes(SAFETY_CONSTRAINT_ZH), '禁止类附完整安全说明');
+  assert.equal(prohibitedZh.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '禁止类附指定英文原句一次');
+  const prohibitedEn = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { denialKind: 'prohibited' } });
   assert.match(prohibitedEn, /^\[auto-approve\] The review model denied pwsh \(requested workspace-write\)\./u, '英文禁止类首句用原稿模型拒绝句');
-  assert.match(prohibitedEn, /The user prohibited or withdrew permission for deleting the release directory\. Do not perform this action\./u);
+  assert.ok(prohibitedEn.includes(copyLine('6.4.6', '不能通过补授权解除的危险', 'en', 0)));
+  assert.ok(prohibitedEn.includes(copyLine('6.4.6', '不能通过补授权解除的危险', 'en', 1)));
   assert.ok(prohibitedEn.includes(`${HEAD_EN}${missingReasonOf('en')}`), '英文禁止类没有理由时同样写原稿缺失理由句');
-  const prohibitedLevel = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { prohibitedScope: '删除发布目录', risk: 'high', rationale: '用户已禁止删除发布目录' } });
+  assert.equal(prohibitedEn.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '英文禁止类附指定英文原句一次');
+  const prohibitedLevel = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { denialKind: 'prohibited', prohibitedScope: '删除发布目录', risk: 'high', rationale: '用户已禁止删除发布目录' } });
   assert.match(prohibitedLevel, /^\[自动审批\] 审查模型拒绝了 pwsh（请求 workspace-write）。/u);
   assert.ok(prohibitedLevel.includes(`${HEAD_ZH}${deniedLinesOf('zh')[2].replace('{risk}', RISK_WORD.zh.high)}`), '禁止类实报等级时给等级句');
-  assert.match(prohibitedLevel, /用户已禁止或撤销删除发布目录，不要执行这项操作。/u, '禁止句与等级句并列');
-  assert.ok(prohibitedLevel.indexOf('风险等级：') < prohibitedLevel.indexOf('用户已禁止或撤销'), '顺序：决定 → 理由 → 等级 → 禁止');
+  assert.ok(prohibitedLevel.indexOf('风险等级：') < prohibitedLevel.indexOf(copyLine('6.4.6', '不能通过补授权解除的危险', 'zh', 0)), '顺序：决定 → 理由 → 等级 → 禁止请示');
+  assert.doesNotMatch(prohibitedLevel, /用户已禁止或撤销/u, '旧禁止范围句不出现');
   const textOnly = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { rationale: '用户已禁止删除发布目录' } });
   assert.doesNotMatch(textOnly, /用户已禁止或撤销/u, '不从理由文本猜“用户已禁止”');
+  assert.doesNotMatch(textOnly, /不要请求用户批准这项危险操作/u, '理由文本也不触发禁止请示句');
 
   // 缺资料：说明还缺什么与可继续核对的位置（需求第 611 行），不写成动作危险或用户拒绝。
-  // 这里用调用方已拼好的字符串；审查端口的结构化缺项与续核位置另见下方 §4.3 用例。
+  // 缺资料只出现于复核故障，不用于模型拒绝通知；审查端口的结构化缺项与续核位置另见下方 §4.3 用例。
   const missingZh = composeNotification({ kind: 'failure', language: 'zh', binding: BINDING, failureCategory: 'review-failed', failureCode: 'recheck-incomplete', unverifiedFact: '该操作是否已获用户确认', continueFrom: '会话当前轮次', limit: null });
   assert.match(missingZh, /无法核实该操作是否已获用户确认，本次未自动允许。/u);
   assert.match(missingZh, /可从会话当前轮次继续核对。/u);
@@ -520,12 +527,13 @@ test('ISS-608：六类通知各选需求原句（危险／授权不足／已禁�
   const unknownEn = composeNotification({ kind: 'failure', language: 'en', binding: BINDING, failureCategory: 'unknown' });
   assert.match(unknownEn, /No usable review decision was obtained\. The cause is unknown\./u);
 
-  // 不从低授权等级单独推断拒绝原因；来源不可信（未提供／旧补值）也不能当成模型实报。
-  const lowAuth = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'low', authorization: 'low', rationale: '授权等级低' } });
+  // 等级不参与分类：高风险配低授权或严重风险都不单独触发安全段；分类仍需 denial_kind 给出。
+  const lowAuth = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { denialKind: 'other', risk: 'low', authorization: 'low', rationale: '授权等级低' } });
   assert.doesNotMatch(lowAuth, /现有授权没有覆盖/u, '低授权等级单独不推断为授权不足');
   assert.match(lowAuth, /审查模型的理由：授权等级低/u, '理由按需求 §6.4.6 第 721 行的理由句传达');
   assert.match(lowAuth, /风险等级：低。/u);
   assert.doesNotMatch(lowAuth, /模型未允许这项操作/, '不再复用审批卡的中立拒绝句（§6.4.6 第 721 行）');
+  assert.doesNotMatch(lowAuth, literal(SAFETY_CONSTRAINT_ZH), 'other 分类不附安全说明');
   // 等级来源不可信（未提供或补写的旧值）不当作模型实报：不给等级句，按 §6.4.7 第 757 行写缺失句，不当作危险拒绝。
   const untrusted = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'critical', riskSource: 'not-provided', rationale: '理由' } });
   assert.doesNotMatch(untrusted, /风险等级：/u, '来源不可信的等级不写进等级句');
@@ -616,56 +624,63 @@ test('既有理由带句号时不输出双句号（原稿理由行逐字取自�
   assert.doesNotMatch(plain, /。。/u);
 });
 
-test('模型拒绝给出范围或事实时按结构化字段选句，不套安全约束', () => {
+test('模型拒绝的旧辅助字段不选句、不触发安全段，理由与实报等级仍照实给出', () => {
   const zhScope = composeNotification({
     kind: 'model-deny',
     language: 'zh',
     binding: BINDING,
-    conclusion: { risk: 'high', authorization: 'low', missingScope: 'D:\\Q\\proj 的写入', rationale: '用户只准改一个文件' },
+    conclusion: { denialKind: 'other', risk: 'high', authorization: 'low', missingScope: 'D:\\Q\\proj 的写入', rationale: '用户只准改一个文件' },
   });
-  assert.match(zhScope, /现有授权没有覆盖D:\\Q\\proj 的写入。/u);
+  assert.doesNotMatch(zhScope, /现有授权没有覆盖/u, '旧 missingScope 不选授权句');
   assert.match(zhScope, /审查模型的理由：用户只准改一个文件/u);
+  assert.match(zhScope, /风险等级：高。/u);
   assert.doesNotMatch(zhScope, /The agent must not attempt/u);
   assert.doesNotMatch(zhScope, /请用户确认这个范围|专项规则/u);
-  assert.doesNotMatch(zhScope, literal(SAFETY_CONDITION_ZH), '授权不足不附安全拒绝的适用条件');
+  assert.doesNotMatch(zhScope, literal(SAFETY_CONDITION_ZH), 'other 不附安全拒绝的适用条件');
   const enScope = composeNotification({
     kind: 'model-deny',
     language: 'en',
     binding: BINDING,
-    conclusion: { risk: 'high', authorization: 'low', missingScope: 'the project directory', rationale: 'User only allowed one file' },
+    conclusion: { denialKind: 'other', risk: 'high', authorization: 'low', missingScope: 'the project directory', rationale: 'User only allowed one file' },
   });
-  assert.match(enScope, /Existing authorization does not cover the project directory\./u);
+  assert.doesNotMatch(enScope, /Existing authorization does not cover/u, '英文同样不读旧 missingScope');
   assert.doesNotMatch(enScope, /The agent must not attempt/u);
-  assert.doesNotMatch(enScope, literal(SAFETY_CONDITION_EN), '英文授权不足不附适用条件');
+  assert.doesNotMatch(enScope, literal(SAFETY_CONDITION_EN), '英文 other 不附适用条件');
   const zhFact = composeNotification({
     kind: 'model-deny',
     language: 'zh',
     binding: BINDING,
-    conclusion: { risk: 'medium', unverifiedFact: '该项操作是否属于本次任务', rationale: '无法确认' },
+    conclusion: { denialKind: 'other', risk: 'medium', unverifiedFact: '该项操作是否属于本次任务', rationale: '无法确认' },
   });
-  assert.match(zhFact, /无法核实该项操作是否属于本次任务，本次未自动允许。/u);
+  assert.doesNotMatch(zhFact, /无法核实该项操作是否属于本次任务/u, '旧 unverifiedFact 字符串不再选缺证句');
+  assert.match(zhFact, /审查模型的理由：无法确认/u, '仍保留模型实际理由');
+  assert.match(zhFact, /风险等级：中。/u);
   assert.doesNotMatch(zhFact, /请用户确认这个范围|专项规则|原因未知/u);
   const enFact = composeNotification({
     kind: 'model-deny',
     language: 'en',
     binding: BINDING,
-    conclusion: { risk: 'medium', unverifiedFact: 'whether this action belongs to the task', rationale: 'cannot confirm' },
+    conclusion: { denialKind: 'other', risk: 'medium', unverifiedFact: 'whether this action belongs to the task', rationale: 'cannot confirm' },
   });
-  assert.match(enFact, /Could not verify whether this action belongs to the task\. This request was not automatically approved\./u);
+  assert.doesNotMatch(enFact, /Could not verify whether this action belongs to the task\. This request was not automatically approved\./u, '旧 unverifiedFact 不再选缺证句');
+  assert.match(enFact, /Reviewer’s reason: cannot confirm/u);
   for (const language of ['zh', 'en']) {
     const noFact = composeNotification({ kind: 'model-deny', language, binding: BINDING, conclusion: { risk: 'medium', rationale: '原始理由' } });
     assert.match(noFact, /原始理由/u);
     assert.doesNotMatch(noFact, /无法核实|Could not verify|could not be verified/u);
   }
   assert.doesNotMatch(enFact, /ask the user to confirm its scope|special rule/iu);
-  // 旧版字段 scope 不用于新模型拒绝的句子。
+  // 旧版字段 scope、prohibitedScope 不用于新模型拒绝的句子，也不从理由文本猜分类或安全段。
   const legacyField = composeNotification({
     kind: 'model-deny',
     language: 'zh',
     binding: BINDING,
-    conclusion: { risk: 'high', authorization: 'low', scope: '旧版范围', rationale: '理由' },
+    conclusion: { risk: 'high', authorization: 'low', scope: '旧版范围', prohibitedScope: '删除发布目录', rationale: '用户已禁止删除发布目录' },
   });
   assert.doesNotMatch(legacyField, /旧版范围/u);
+  assert.doesNotMatch(legacyField, /用户已禁止或撤销/u);
+  assert.doesNotMatch(legacyField, literal(SAFETY_CONDITION_ZH));
+  assert.match(legacyField, /审查模型的理由：用户已禁止删除发布目录/u);
 });
 
 test('ISS-606：故障处逐字给出真实字段、当时上限（含单位）、用量、来源与下一步', () => {
@@ -701,8 +716,8 @@ test('ISS-606：取不到的上限／用量逐字写缺失句；模型服务侧�
   assert.match(enService, /This model service sets this limit\. It cannot be changed in the plugin\./u);
 });
 
-test('ISS-608：运行时把模型结论的结构化字段交给通知，危险与授权不足分别选句，记录保留真实等级', async (t) => {
-  const risk = harness({ records: true, review: async () => ({ kind: 'model-deny', risk: 'critical', authorization: 'high', rationale: '会删除不可恢复的数据', riskSource: 'model', authorizationSource: 'model', rationaleSource: 'model', policy: { status: 'applied' } }) });
+test('ISS-608：运行时把模型结论的 denial_kind 交给通知，旧辅助字段不选句，记录保留真实等级', async (t) => {
+  const risk = harness({ records: true, review: async () => ({ kind: 'model-deny', risk: 'critical', denialKind: 'unsafe', authorization: 'high', rationale: '会删除不可恢复的数据', riskSource: 'model', authorizationSource: 'model', rationaleSource: 'model', policy: { status: 'applied' } }) });
   t.after(async () => { await risk.runtime.stop(); risk.cleanup(); });
   assert.equal(await risk.request('s1', 'c-risk'), 'rejected');
   await risk.runtime.idle();
@@ -718,16 +733,31 @@ test('ISS-608：运行时把模型结论的结构化字段交给通知，危险�
   assert.equal(riskRow.risk, 'critical');
   assert.equal(riskRow.riskSource, 'model');
 
-  const auth = harness({ records: true, review: async () => ({ kind: 'model-deny', risk: 'high', authorization: 'low', rationale: 'writes production configuration', riskSource: 'model', authorizationSource: 'model' }) });
+  const auth = harness({ records: true, review: async () => ({ kind: 'model-deny', risk: 'high', denialKind: 'other', authorization: 'low', missingScope: '生产配置的写入', unverifiedFact: '该项操作是否属于本次任务', authorizedScope: '生产配置', rationale: 'writes production configuration', riskSource: 'model', authorizationSource: 'model' }) });
   t.after(async () => { await auth.runtime.stop(); auth.cleanup(); });
   assert.equal(await auth.request('s1', 'c-auth'), 'rejected');
   await auth.runtime.idle();
-  assert.match(auth.sent[0].text, /^\[auto-approve\] Risk level: High\.$/mu, '授权不足也有风险等级句');
-  assert.doesNotMatch(auth.sent[0].text, /Existing authorization does not cover/u, '没有可核实范围时授权句整句不出现');
-  assert.doesNotMatch(auth.sent[0].text, literal(SAFETY_CONDITION_EN), '授权不足不附安全拒绝的适用条件');
-  assert.doesNotMatch(auth.sent[0].text, literal(SAFETY_CONSTRAINT_EN), '授权不足不附安全约束');
-  assert.doesNotMatch(auth.sent[0].text, /^(?:\[自动审批\] |\[auto-approve\] )?Applicable policy: /mu, '授权不足不写策略句');
+  assert.match(auth.sent[0].text, /^\[auto-approve\] Risk level: High\.$/mu, 'other 分类也有风险等级句');
+  assert.doesNotMatch(auth.sent[0].text, /Existing authorization does not cover/u, '旧 missingScope 不再选授权句');
+  assert.doesNotMatch(auth.sent[0].text, literal(SAFETY_CONDITION_EN), 'other 分类不附安全拒绝的适用条件');
+  assert.doesNotMatch(auth.sent[0].text, literal(SAFETY_CONSTRAINT_EN), 'other 分类不附安全约束');
+  assert.doesNotMatch(auth.sent[0].text, /^(?:\[自动审批\] |\[auto-approve\] )?Applicable policy: /mu, 'other 分类不写策略句');
+  assert.doesNotMatch(auth.sent[0].text, /该项操作是否属于本次任务/u, '旧 unverifiedFact 字符串不进入通知');
   assert.equal((await auth.runtime.traceRecords('s1')).records[0].authorization, 'low');
+  const authRow = (await auth.runtime.traceRecords('s1')).records[0];
+  const authDetail = await auth.runtime.traceRecord('s1', authRow.approvalId);
+  assert.equal(authDetail.record.missingScope, undefined, '旧 missingScope 不再写入记录');
+  assert.equal(authDetail.record.unverifiedFact, undefined, '旧 unverifiedFact 字符串不再写入记录');
+
+  const prohibited = harness({ records: true, review: async () => ({ kind: 'model-deny', risk: 'high', denialKind: 'prohibited', prohibitedScope: '删除发布目录', rationale: '用户已禁止删除发布目录', riskSource: 'model' }) });
+  t.after(async () => { await prohibited.runtime.stop(); prohibited.cleanup(); });
+  assert.equal(await prohibited.request('s1', 'c-prohibited'), 'rejected');
+  await prohibited.runtime.idle();
+  assert.match(prohibited.sent[0].text, literal(SAFETY_CONDITION_EN), '运行时传递 prohibited 分类并附适用条件');
+  assert.ok(prohibited.sent[0].text.includes(copyLine('6.4.6', '不能通过补授权解除的危险', 'en', 0)), '运行时 prohibited 通知给出不要请求批准句');
+  assert.ok(prohibited.sent[0].text.includes(copyLine('6.4.6', '不能通过补授权解除的危险', 'en', 1)));
+  assert.doesNotMatch(prohibited.sent[0].text, /The user prohibited or withdrew permission for/u, '旧 prohibitedScope 不再选句');
+  assert.equal(prohibited.sent[0].text.split(SAFETY_CONSTRAINT_EN).length - 1, 1);
 });
 
 test('需求 §6.4.6：语言快照为 zh/en 时模型拒绝通知逐字用 §6.4.6 原稿——等级、适用条件与安全约束；随包策略加载状态不决定策略句', async (t) => {
@@ -736,7 +766,7 @@ test('需求 §6.4.6：语言快照为 zh/en 时模型拒绝通知逐字用 §6.
     // 通知语言取请求进入时的 language.agent 快照：在 harness 的配置输入上设好。
     const env = harness({
       config: { language: { agent: language } },
-      review: async () => ({ kind: 'model-deny', risk: 'critical', authorization: 'high', rationale: '会删除不可恢复的数据', riskSource: 'model', authorizationSource: 'model', rationaleSource: 'model', policy: { status: 'applied' } }),
+      review: async () => ({ kind: 'model-deny', risk: 'critical', denialKind: 'unsafe', authorization: 'high', rationale: '会删除不可恢复的数据', riskSource: 'model', authorizationSource: 'model', rationaleSource: 'model', policy: { status: 'applied' } }),
     });
     t.after(async () => { await env.runtime.stop(); env.cleanup(); });
     assert.equal(await env.request('s1', `c-${language}`), 'rejected');
@@ -781,23 +811,25 @@ test('需求 §6.4.6：语言快照为 zh/en 时模型拒绝通知逐字用 §6.
 });
 
 test('需求 §6.4.6：安全拒绝但理由里已带指定英文原句——同一完整原句不再重复附一次；中文通知仍给条件与说明', () => {
-  const zh = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'critical', rationale: `删除不可恢复的数据。${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } });
+  const zh = composeNotification({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'critical', denialKind: 'unsafe', rationale: `删除不可恢复的数据。${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } });
   assert.equal(zh.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '指定英文原句在理由里已有，不再另附');
   assert.equal(SAFETY_CONSTRAINT_ZH, constraintZhOf());
   assert.ok(zh.includes(SAFETY_CONDITION_ZH) && zh.includes(SAFETY_CONSTRAINT_ZH), '中文适用条件与中文安全说明仍在');
-  const en = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { risk: 'critical', rationale: `Unrecoverable deletion. ${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } });
+  const en = composeNotification({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { risk: 'critical', denialKind: 'unsafe', rationale: `Unrecoverable deletion. ${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } });
   assert.equal(en.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '英文理由已带同一完整原句，不重复');
   assert.ok(en.includes(SAFETY_CONDITION_EN), '适用条件仍在');
 });
 
 test('需求 §6.4.6：非安全拒绝即使加载了策略文件，也不写策略句、适用条件或安全约束；首句用模型拒绝原句，等级照实给', () => {
   const cases = [
-    { label: '无可靠分类', conclusion: { risk: 'medium', authorization: 'low', rationale: '仅在相关范围内', policyLoaded: true } },
+    { label: 'other：仅缺授权', conclusion: { denialKind: 'other', risk: 'high', authorization: 'low', missingScope: '生产配置的写入', rationale: '未覆盖生产配置', policyLoaded: true } },
+    { label: 'other：低授权实报', conclusion: { denialKind: 'other', risk: 'low', authorization: 'low', rationale: '授权等级低', policyLoaded: true } },
+    { label: '无效分类按未分类', conclusion: { denialKind: 'risk', risk: 'critical', authorization: 'high', rationale: '会删除不可恢复的数据', policyLoaded: true } },
     { label: '没有理由', conclusion: { risk: 'low', policyLoaded: true } },
-    { label: '授权不足', conclusion: { risk: 'high', authorization: 'low', missingScope: '生产配置的写入', rationale: '未覆盖生产配置', policyLoaded: true } },
-    { label: '用户已禁止', conclusion: { prohibitedScope: '删除发布目录', rationale: '用户已禁止删除发布目录', risk: 'high', policyLoaded: true } },
+    { label: '旧 missingScope 不选句', conclusion: { denialKind: 'other', risk: 'high', authorization: 'low', missingScope: '生产配置的写入', rationale: '未覆盖生产配置', policyLoaded: true } },
+    { label: '旧 prohibitedScope 不选句', conclusion: { denialKind: 'other', prohibitedScope: '删除发布目录', rationale: '用户已禁止删除发布目录', risk: 'high', policyLoaded: true } },
+    { label: '旧 unverifiedFact 不选句', conclusion: { denialKind: 'other', risk: 'medium', unverifiedFact: '该项操作是否属于本次任务', rationale: '无法确认', policyLoaded: true } },
     { label: '没有实报等级', conclusion: { missingScope: '生产配置的写入', policyLoaded: true } },
-    { label: '低授权实报', conclusion: { risk: 'low', authorization: 'low', rationale: '授权等级低', policyLoaded: true } },
   ];
   for (const language of ['zh', 'en']) {
     const head = language === 'zh' ? HEAD_ZH : HEAD_EN;
@@ -821,17 +853,10 @@ test('需求 §6.4.6：非安全拒绝即使加载了策略文件，也不写策
       assert.ok(!text.includes(SAFETY_CONSTRAINT_EN), `${language}/${item.label}: 非安全拒绝不附英文安全原句`);
       assert.ok(text.includes(`${head}${deniedHead}`), `${language}/${item.label}: 首句用原稿模型拒绝句，不用审批卡的中立拒绝句`);
       assert.doesNotMatch(text, /模型未允许这项操作|The model did not approve this action/u, `${language}/${item.label}: 不复用审批卡句`);
-      if (item.label === '用户已禁止') {
-        const withdrawn = language === 'zh'
-          ? `用户已禁止或撤销${item.conclusion.prohibitedScope}，不要执行这项操作。`
-          : `The user prohibited or withdrew permission for ${item.conclusion.prohibitedScope}. Do not perform this action.`;
-        assert.ok(text.includes(`${head}${withdrawn}`), `${language}/${item.label}: 给出用户已禁止范围句`);
-        assert.ok(!text.includes(SAFETY_CONDITION_ZH), `${language}/${item.label}: 不附中文适用条件`);
-        assert.ok(!text.includes(SAFETY_CONDITION_EN), `${language}/${item.label}: 不附英文适用条件`);
-        // 按需求 §6.4.6 第 721 行，实报等级时给等级句，与禁止句并列。
-        assert.ok(text.includes(`${head}${levelLine.replace('{risk}', RISK_WORD[language][item.conclusion.risk])}`), `${language}/${item.label}: 禁止类实报等级时给等级句`);
-        assert.ok(text.indexOf(levelLine.replace('{risk}', RISK_WORD[language][item.conclusion.risk])) < text.indexOf(withdrawn), `${language}/${item.label}: 等级句在禁止句之前`);
-      } else if (item.conclusion.risk !== undefined) {
+      if (text.includes('用户已禁止或撤销') || text.includes('The user prohibited or withdrew permission for')) {
+        assert.fail(`${language}/${item.label}: 旧禁止范围字段不生成禁止句`);
+      }
+      if (item.conclusion.risk !== undefined) {
         assert.ok(text.includes(`${head}${levelLine.replace('{risk}', RISK_WORD[language][item.conclusion.risk])}`), `${language}/${item.label}: 等级句逐字取自原稿`);
       } else {
         assert.ok(text.includes(`${head}${RISK_MISSING[language]}`), `${language}/${item.label}: 缺等级时写原稿第 757 行缺失句`);
@@ -840,6 +865,15 @@ test('需求 §6.4.6：非安全拒绝即使加载了策略文件，也不写策
       // 没有理由时只说明没有理由，不编造原因。
       if (item.label === '没有理由') {
         assert.ok(text.includes(language === 'zh' ? '模型未提供判断理由。' : 'The model did not report a rationale.'), `${language}/${item.label}: 按原稿第 722 行说明未提供理由`);
+      }
+      if (item.conclusion.missingScope !== undefined) {
+        assert.ok(!text.includes(item.conclusion.missingScope), `${language}/${item.label}: 旧 missingScope 不显示`);
+      }
+      if (item.conclusion.prohibitedScope !== undefined) {
+        assert.ok(!text.includes('用户已禁止或撤销') && !text.includes('The user prohibited or withdrew permission for'), `${language}/${item.label}: 旧 prohibitedScope 不选禁止范围句`);
+      }
+      if (item.conclusion.unverifiedFact !== undefined) {
+        assert.ok(!text.includes(item.conclusion.unverifiedFact), `${language}/${item.label}: 旧 unverifiedFact 不显示`);
       }
     }
   }
@@ -1010,19 +1044,18 @@ test('通知摘录先处理再裁剪：跨越摘录边界的敏感值不残留�
   const text = sent.at(-1);
   assert.doesNotMatch(text, /passwor|s3cret|3cretpw/u, `通知残留原文前缀：${text}`);
   assert.match(text, /\[redacted\]/u, '敏感值整段替换后才进入长度截断');
-  // 范围同一条路径：授权不覆盖时的 `{scope}` 取自结论里的结构化 missingScope。
+  // 安全分类下的理由摘录走同一路径：同样先处理再按摘录上限裁剪，不能残留原文前缀。
   await notifier.notify({
     kind: 'model-deny',
     language: 'zh',
     agent: { id: 'ag' },
     binding,
-    cause: 'authorization',
-    conclusion: { risk: 'low', missingScope: scope },
+    conclusion: { denialKind: 'unsafe', risk: 'low', rationale: scope },
     decision: { kind: 'model-deny', reason: '越权' },
     stage: 'reviewing',
   });
-  assert.doesNotMatch(sent.at(-1), /passwor|s3cret/u, `范围摘录残留原文前缀：${sent.at(-1)}`);
-  assert.match(sent.at(-1), /\[redacted\]/u, '范围摘录同样先处理再裁剪');
+  assert.doesNotMatch(sent.at(-1), /passwor|s3cret/u, `安全分类理由摘录残留原文前缀：${sent.at(-1)}`);
+  assert.match(sent.at(-1), /\[redacted\]/u, '安全分类理由摘录同样先处理再裁剪');
   // 通知末尾的命令摘录同样先处理再按 COMMAND_CLAIM_BYTES（240）裁剪。
   await notifier.notify({
     kind: 'allowed',
@@ -1074,7 +1107,7 @@ test('ISS-657：没有理由、只能传达部分理由与无法传达已有理�
     language: 'zh',
     agent: { id: 'ag' },
     binding: BINDING,
-    conclusion: { risk: 'high', rationale: '会删除不可恢复的数据' },
+    conclusion: { denialKind: 'unsafe', risk: 'high', rationale: '会删除不可恢复的数据' },
     decision: { kind: 'model-deny', reason: '越权' },
     stage: 'reviewing',
   });
@@ -1082,10 +1115,10 @@ test('ISS-657：没有理由、只能传达部分理由与无法传达已有理�
   assert.match(sent.at(-1), /本通知未能提供模型给出的理由。/u, '无法传达时说明这一状态');
   assert.doesNotMatch(sent.at(-1), /会删除不可恢复的数据/u, '降级正文不带原文');
   assert.doesNotMatch(sent.at(-1), /模型未提供判断理由/u, '不把无法传达说成模型未提供');
-  // 脱敏失败降级：实报等级仍在；结论里有理由（已被去掉正文、风险高）按危险类别附安全约束；缺正文且未报等级时不写缺等级句。
+  // 脱敏失败降级：实报等级仍在；unsafe 分类附安全约束；缺正文且未报等级时不写缺等级句。
   assert.match(sent.at(-1), /风险等级：高。/u, '降级保留实报等级');
-  assert.match(sent.at(-1), literal(SAFETY_CONDITION_ZH), '有理由的高风险降级按危险类别附适用条件');
-  assert.match(sent.at(-1), literal(SAFETY_CONSTRAINT_ZH), '有理由的高风险降级附中文安全说明');
+  assert.match(sent.at(-1), literal(SAFETY_CONDITION_ZH), 'unsafe 分类降级附适用条件');
+  assert.match(sent.at(-1), literal(SAFETY_CONSTRAINT_ZH), 'unsafe 分类降级附中文安全说明');
   assert.doesNotMatch(sent.at(-1), /模型未提供风险等级/u, '降级不追加缺等级句');
   await failing.notify({
     kind: 'model-deny',
@@ -1102,13 +1135,13 @@ test('ISS-657：没有理由、只能传达部分理由与无法传达已有理�
     language: 'zh',
     agent: { id: 'ag' },
     binding: BINDING,
-    conclusion: { risk: 'critical', rationale: '会删除不可恢复的数据', policyLoaded: false },
+    conclusion: { denialKind: 'unsafe', risk: 'critical', rationale: '会删除不可恢复的数据', policyLoaded: false },
     stage: 'reviewing',
   });
-  assert.match(sent.at(-1), /风险等级：严重。/u, '危险类别降级保留实报等级');
-  assert.match(sent.at(-1), literal(SAFETY_CONDITION_ZH), '危险类别降级附适用条件');
-  assert.match(sent.at(-1), literal(SAFETY_CONSTRAINT_ZH), '危险类别降级附中文安全说明');
-  assert.equal(sent.at(-1).split(SAFETY_CONSTRAINT_EN).length - 1, 1, '危险类别降级附指定英文原句一次');
+  assert.match(sent.at(-1), /风险等级：严重。/u, '危险分类降级保留实报等级');
+  assert.match(sent.at(-1), literal(SAFETY_CONDITION_ZH), '危险分类降级附适用条件');
+  assert.match(sent.at(-1), literal(SAFETY_CONSTRAINT_ZH), '危险分类降级附中文安全说明');
+  assert.equal(sent.at(-1).split(SAFETY_CONSTRAINT_EN).length - 1, 1, '危险分类降级附指定英文原句一次');
   assert.match(sent.at(-1), /随包策略不可用/u, '降级保留策略不可用句');
   assert.doesNotMatch(sent.at(-1), /会删除不可恢复的数据/u, '降级正文不带原文');
   // 原因不明且处理失败：降级句只陈述拒绝，不能同时出现「没有说明原因」与「未能提供理由」。
@@ -1138,7 +1171,7 @@ test('通知按字节上限截断时先保拒绝句与英文安全原句，再�
   const long = '安'.repeat(400);
   const risk = composeNotification({
     kind: 'model-deny', language: 'zh', binding: BINDING,
-    conclusion: { risk: 'critical', rationale: long, policyLoaded: true },
+    conclusion: { risk: 'critical', denialKind: 'unsafe', rationale: long, policyLoaded: true },
   });
   assert.ok(Buffer.byteLength(risk, 'utf8') > 600);
   const clipped = clipBytes(risk, 600);
@@ -1156,7 +1189,7 @@ test('通知按字节上限截断时先保拒绝句与英文安全原句，再�
     await createNotifier({
       settings: () => ({ inject: 'all', language, injectMaxBytes: max, redactPatterns: [] }),
       deliver: (agent, text) => out.push(text),
-    }).notify({ kind: 'model-deny', language, agent: { id: 'ag' }, binding: longBinding, conclusion: { risk: 'critical', rationale: language === 'zh' ? '删除了唯一的备份' : 'deletes the only backup', policyLoaded: true } });
+    }).notify({ kind: 'model-deny', language, agent: { id: 'ag' }, binding: longBinding, conclusion: { risk: 'critical', denialKind: 'unsafe', rationale: language === 'zh' ? '删除了唯一的备份' : 'deletes the only backup', policyLoaded: true } });
     return out[0];
   };
   const conditionLine = (language) => `${language === 'zh' ? HEAD_ZH : HEAD_EN}${conditionOf(language)}`;
@@ -1166,7 +1199,7 @@ test('通知按字节上限截断时先保拒绝句与英文安全原句，再�
     await createNotifier({
       settings: () => ({ inject: 'all', language: 'zh', injectMaxBytes: max, redactPatterns: [] }),
       deliver: (agent, text) => out.push(text),
-    }).notify({ kind: 'model-deny', language: 'zh', agent: { id: 'ag' }, binding: BINDING, conclusion: { risk: 'critical', rationale: long, policyLoaded: true } });
+    }).notify({ kind: 'model-deny', language: 'zh', agent: { id: 'ag' }, binding: BINDING, conclusion: { risk: 'critical', denialKind: 'unsafe', rationale: long, policyLoaded: true } });
     return out[0];
   };
   // 600/760：长理由放不下整行，但关键理由的前缀先于固定行出现；等级也先于固定行保留。
@@ -1272,7 +1305,7 @@ test('裁剪按预算逐层保留决定、理由、等级、固定行与命令�
   };
   const riskSpec = (language = 'zh') => ({
     kind: 'model-deny', language, binding: longBinding,
-    conclusion: { risk: 'critical', rationale: language === 'zh' ? '删除了唯一的备份' : 'deletes the only backup', policyLoaded: true },
+    conclusion: { denialKind: 'unsafe', risk: 'critical', rationale: language === 'zh' ? '删除了唯一的备份' : 'deletes the only backup', policyLoaded: true },
   });
   const headOf = (language) => `${language === 'zh' ? HEAD_ZH : HEAD_EN}${copyLine('6.4.6', '模型拒绝／模型给出的理由', language, 0)
     .replace('{action}', language === 'zh' ? 'pwsh（请求 workspace-write）' : 'pwsh (requested workspace-write)')}`;
@@ -1333,87 +1366,88 @@ test('裁剪按预算逐层保留决定、理由、等级、固定行与命令�
   assert.ok(at320.includes('…'), '320：截断可见');
   assert.equal(rows320.length, 2, '320：只留拒绝句与英文前缀，不留下其他残句');
   assert.doesNotMatch(at320, /审查模型的理由：|风险等级：|用户同意只改变授权范围|不得用变通办法|命令：/u, '320：被省略行整行让位');
-  // 260 授权不足：保留决定、理由、等级与「现有授权没有覆盖」范围；命令整行放不下时让位。
+  // 260 other 分类：保留决定、理由与等级；旧 missingScope 不再选授权句，命令整行放不下时让位。
   const auth = await send({
-    kind: 'model-deny', language: 'zh', binding: longBinding, cause: 'authorization',
-    conclusion: { risk: 'high', authorization: 'low', missingScope: 'D:\\Q\\proj', rationale: '授权不足' },
+    kind: 'model-deny', language: 'zh', binding: longBinding,
+    conclusion: { denialKind: 'other', risk: 'high', authorization: 'low', missingScope: 'D:\\Q\\proj', rationale: '授权不足' },
   }, 260);
   assert.ok(Buffer.byteLength(auth, 'utf8') <= 260);
   assert.equal(auth.split('\n')[0], headOf('zh'), '260：拒绝句整行保留');
-  assert.match(auth, /现有授权没有覆盖D:\\Q\\proj/u, '保留授权不足原因');
+  assert.doesNotMatch(auth, /现有授权没有覆盖/u, '260：旧 missingScope 不选句');
   assert.match(auth, /审查模型的理由：授权不足/u, '理由整行保留');
   assert.match(auth, /风险等级：高/u, '等级整行保留');
   assert.doesNotMatch(auth, /命令：/u, '260：命令整行让位');
   // 未分类拒绝把理由放在原稿理由行：截断后要补「只包含部分理由」，不能静默截断。
-  const unclassified = await send({ kind: 'model-deny', language: 'zh', binding: BINDING, cause: 'unclassified', conclusion: { risk: 'low', rationale: '理由'.repeat(100) } }, 140);
+  const unclassified = await send({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'low', rationale: '理由'.repeat(100) } }, 140);
   assert.ok(Buffer.byteLength(unclassified, 'utf8') <= 140);
   assert.equal(unclassified.split('\n')[0], headOf('zh'), '140：拒绝句整行保留');
   assert.doesNotMatch(unclassified, /审查模型的理由：|本通知只包含部分理由。/u, '140 字节放不下理由前缀时整行让位');
   assert.match(unclassified, /风险等级：低/u, '140 字节：等级仍保留');
   assert.equal(unclassified.split('\n').at(-1), '…', '140 字节：独立省略标记可见');
-  const unclassifiedLonger = await send({ kind: 'model-deny', language: 'zh', binding: BINDING, cause: 'unclassified', conclusion: { risk: 'low', rationale: '理由'.repeat(100) } }, 240);
+  const unclassifiedLonger = await send({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'low', rationale: '理由'.repeat(100) } }, 240);
   assert.ok(Buffer.byteLength(unclassifiedLonger, 'utf8') <= 240);
   assert.match(unclassifiedLonger, /审查模型的理由：/u);
   assert.match(unclassifiedLonger, /本通知只包含部分理由。/u);
   assert.match(unclassifiedLonger, /风险等级：低/u, '240 字节：等级未被部分理由挤掉');
   assert.ok(!unclassifiedLonger.split('\n').includes('…'), '240 字节：理由行已带省略号，不再追加独立省略行');
-  const unclassifiedEn = await send({ kind: 'model-deny', language: 'en', binding: BINDING, cause: 'unclassified', conclusion: { risk: 'low', rationale: 'reason '.repeat(60) } }, 230);
+  const unclassifiedEn = await send({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { risk: 'low', rationale: 'reason '.repeat(60) } }, 230);
   assert.ok(Buffer.byteLength(unclassifiedEn, 'utf8') <= 230);
   assert.match(unclassifiedEn, /Reviewer’s reason:/u);
   assert.match(unclassifiedEn, /this notice includes only part of the rationale/u);
   assert.match(unclassifiedEn, /Risk level: Low/u, 'en/230：等级未被部分理由挤掉');
   assert.ok(!unclassifiedEn.split('\n').includes('…'), 'en/230：理由行已带省略号，不再追加独立省略行');
   // 理由里引用英文安全原句：整行放得下时保留该理由行（句在行内一次）；放不下时整行让位并另附独立整句。
-  const quotedWide = await send({ kind: 'model-deny', language: 'zh', binding: longBinding, conclusion: { risk: 'high', rationale: `模型理由引用英文安全句：${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } }, 600);
+  const quotedWide = await send({ kind: 'model-deny', language: 'zh', binding: longBinding, conclusion: { denialKind: 'unsafe', risk: 'high', rationale: `模型理由引用英文安全句：${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } }, 600);
   assert.ok(Buffer.byteLength(quotedWide, 'utf8') <= 600);
   assert.equal(quotedWide.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '600：英文安全原句只完整出现一次');
   assert.match(quotedWide, /审查模型的理由：模型理由引用英文安全句：/u, '600：理由行整行保留');
   assert.match(quotedWide, /审查模型拒绝了 pwsh/u, '600：拒绝句不被理由行挤掉');
   assert.match(quotedWide, /用户同意只改变授权范围/u, '600：固定行只占剩余预算出现前缀');
   assert.ok(!quotedWide.split('\n').includes('…'), '600：固定行已是前缀，不追加第二个省略行');
-  const quoted = await send({ kind: 'model-deny', language: 'zh', binding: longBinding, conclusion: { risk: 'high', rationale: `模型理由引用英文安全句：${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } }, 900);
+  const quoted = await send({ kind: 'model-deny', language: 'zh', binding: longBinding, conclusion: { denialKind: 'unsafe', risk: 'high', rationale: `模型理由引用英文安全句：${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } }, 900);
   assert.ok(Buffer.byteLength(quoted, 'utf8') <= 900);
   assert.equal(quoted.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '900：英文安全原句只完整出现一次');
   assert.match(quoted, /审查模型拒绝了 pwsh/u, '900：拒绝句不被理由行挤掉');
   assert.match(quoted, /用户同意只改变授权范围/u, '900：固定行前缀出现');
   assert.doesNotMatch(quoted, /命令：/u, '900：命令仍整行让位');
   // 400：含原句的理由行放不下；该行整行让位，改由独立整行保留英文原句（整句只出现一次）。
-  const quotedTight = await send({ kind: 'model-deny', language: 'zh', binding: longBinding, conclusion: { risk: 'high', rationale: `模型理由引用英文安全句：${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } }, 400);
+  const quotedTight = await send({ kind: 'model-deny', language: 'zh', binding: longBinding, conclusion: { denialKind: 'unsafe', risk: 'high', rationale: `模型理由引用英文安全句：${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } }, 400);
   assert.ok(Buffer.byteLength(quotedTight, 'utf8') <= 400);
   assert.equal(quotedTight.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '400：英文安全原句整句只出现一次');
   assert.doesNotMatch(quotedTight, /模型理由引用英文安全句：/u, '400：含原句的理由行整行让位，不留残句');
   assert.match(quotedTight, /审查模型拒绝了 pwsh/u, '400：拒绝句仍在');
   assert.match(quotedTight, /风险等级：高/u, '400：等级留在英文原句之前');
   // 英文通知同理：理由行放得下时句在行内一次；放不下时该行整行让位并另附独立整句。
-  const quotedWideEn = await send({ kind: 'model-deny', language: 'en', binding: longBinding, conclusion: { risk: 'high', rationale: `Reviewer note: ${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } }, 600);
+  const quotedWideEn = await send({ kind: 'model-deny', language: 'en', binding: longBinding, conclusion: { denialKind: 'unsafe', risk: 'high', rationale: `Reviewer note: ${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } }, 600);
   assert.ok(Buffer.byteLength(quotedWideEn, 'utf8') <= 600);
   assert.equal(quotedWideEn.split(SAFETY_CONSTRAINT_EN).length - 1, 1, 'en/600：英文安全原句只完整出现一次');
   assert.match(quotedWideEn, /Reviewer’s reason: Reviewer note: /u, 'en/600：理由行整行保留');
   assert.match(quotedWideEn, /User consent changes only/u, 'en/600：固定行只占剩余预算出现前缀');
   assert.ok(!quotedWideEn.split('\n').includes('…'), 'en/600：固定行已是前缀，不追加第二个省略行');
-  const quotedTightEn = await send({ kind: 'model-deny', language: 'en', binding: longBinding, conclusion: { risk: 'high', rationale: `Reviewer note: ${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } }, 400);
+  const quotedTightEn = await send({ kind: 'model-deny', language: 'en', binding: longBinding, conclusion: { denialKind: 'unsafe', risk: 'high', rationale: `Reviewer note: ${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } }, 400);
   assert.ok(Buffer.byteLength(quotedTightEn, 'utf8') <= 400);
   assert.equal(quotedTightEn.split(SAFETY_CONSTRAINT_EN).length - 1, 1, 'en/400：英文安全原句整句只出现一次');
   assert.doesNotMatch(quotedTightEn, /Reviewer note: /u, 'en/400：含原句的理由行整行让位，不留残句');
   assert.match(quotedTightEn, /The review model denied pwsh/u, 'en/400：拒绝句仍在');
   // 没有理由但有结构化禁止范围：仍先写「模型未提供判断理由」，再接禁止句，不能以禁止句代替缺理由句。
-  for (const [language, missing, prohibited] of [
-    ['zh', '模型未提供判断理由。', /用户已禁止或撤销删除发布目录/u],
-    ['en', 'The model did not report a rationale.', /The user prohibited or withdrew/u],
+  for (const [language, missing] of [
+    ['zh', '模型未提供判断理由。'],
+    ['en', 'The model did not report a rationale.'],
   ]) {
     const text = await send({
-      kind: 'model-deny', language, binding: BINDING, cause: 'no-reason',
-      conclusion: { prohibitedScope: language === 'zh' ? '删除发布目录' : 'deleting the release directory' },
-    }, 500);
-    assert.ok(Buffer.byteLength(text, 'utf8') <= 500, `${language}/no-reason: 不超上限`);
+      kind: 'model-deny', language, binding: BINDING, conclusion: { denialKind: 'prohibited' },
+    }, 650);
+    assert.ok(Buffer.byteLength(text, 'utf8') <= 650, `${language}/no-reason: 不超上限`);
     assert.ok(text.includes(missing), `${language}/no-reason: 缺理由句保留`);
-    assert.match(text, prohibited, `${language}/no-reason: 禁止范围句保留`);
-    assert.ok(text.indexOf(missing) < text.search(prohibited), `${language}/no-reason: 缺理由句排在禁止句之前`);
+    const prohibitLine = copyLine('6.4.6', '不能通过补授权解除的危险', language, 0);
+    assert.ok(text.includes(prohibitLine), `${language}/no-reason: 禁止请示句保留`);
+    assert.ok(text.indexOf(missing) < text.indexOf(prohibitLine), `${language}/no-reason: 缺理由句排在禁止请示句之前`);
+    assert.doesNotMatch(text, /用户已禁止或撤销|The user prohibited or withdrew/u, `${language}/no-reason: 不从旧字段生成禁止范围句`);
   }
   // 整行会吃满预算的窄带：不预留标记时四行在 462 字节正好用尽，读者看不到还有行被省略；现在必须留出标记。
   const tightWhole = await send({
     kind: 'model-deny', language: 'zh', binding: longBinding,
-    conclusion: { risk: 'critical', rationale: '删除了唯一的备份', policyLoaded: true },
+    conclusion: { denialKind: 'unsafe', risk: 'critical', rationale: '删除了唯一的备份', policyLoaded: true },
   }, 462);
   const tightRows = tightWhole.split('\n');
   assert.ok(Buffer.byteLength(tightWhole, 'utf8') <= 462);
@@ -1422,7 +1456,7 @@ test('裁剪按预算逐层保留决定、理由、等级、固定行与命令�
   // 内容预算恰好被理由、等级、拒绝句与英文原句用尽：标记由预留字节承担。
   const exactWhole = await send({
     kind: 'model-deny', language: 'zh', binding: longBinding,
-    conclusion: { risk: 'critical', rationale: '删除了唯一的备份', policyLoaded: true },
+    conclusion: { denialKind: 'unsafe', risk: 'critical', rationale: '删除了唯一的备份', policyLoaded: true },
   }, 466);
   assert.ok(Buffer.byteLength(exactWhole, 'utf8') <= 466);
   assert.deepEqual(exactWhole.split('\n'), [headOf('zh'), reasonOf('zh'), levelOf('zh'), SAFETY_CONSTRAINT_EN, '…'],
@@ -1430,7 +1464,7 @@ test('裁剪按预算逐层保留决定、理由、等级、固定行与命令�
   // 整行文本本身以「…」结尾：它不是一个省略信号；别的行被省略时仍须补标记。
   const trailingEllipsis = await send({
     kind: 'model-deny', language: 'zh', binding: longBinding,
-    conclusion: { risk: 'critical', rationale: '删除了唯一的备份…', policyLoaded: true },
+    conclusion: { denialKind: 'unsafe', risk: 'critical', rationale: '删除了唯一的备份…', policyLoaded: true },
   }, 500);
   const trailingRows = trailingEllipsis.split('\n');
   const trailingReason = `${HEAD_ZH}审查模型的理由：删除了唯一的备份…`;
@@ -1446,7 +1480,7 @@ test('按 §4.3 次序，高优先级类别不因预算增加而消失', async (
     await createNotifier({
       settings: () => ({ inject: 'all', language, injectMaxBytes: max, redactPatterns: [] }),
       deliver: (agent, text) => sent.push(text),
-    }).notify({ kind: 'model-deny', language, agent: { id: 'ag' }, binding: longBinding, conclusion: { risk: 'critical', rationale: language === 'zh' ? '删除了唯一的备份' : 'deletes the only backup', policyLoaded: true } });
+    }).notify({ kind: 'model-deny', language, agent: { id: 'ag' }, binding: longBinding, conclusion: { denialKind: 'unsafe', risk: 'critical', rationale: language === 'zh' ? '删除了唯一的备份' : 'deletes the only backup', policyLoaded: true } });
     return sent[0];
   };
   const headOf = (language) => `${language === 'zh' ? HEAD_ZH : HEAD_EN}${copyLine('6.4.6', '模型拒绝／模型给出的理由', language, 0)
@@ -1529,10 +1563,10 @@ test('中文档通知：各通知类别及其处置行都是中文，整行英�
   const command = { toolName: 'pwsh', target: 'workspace-write', arguments: { command: 'Remove-Item -Recurse -Force C:\\probe' } };
   const cases = [
     { label: '允许', spec: { kind: 'allowed' } },
-    { label: '模型拒绝（风险）', spec: { kind: 'model-deny', conclusion: { risk: 'critical', rationale: '会删除不可恢复的数据', policyLoaded: true } } },
-    { label: '模型拒绝（授权）', spec: { kind: 'model-deny', conclusion: { risk: 'high', authorization: 'low', missingScope: '生产配置的写入', rationale: '未覆盖生产配置的写入' } } },
-    { label: '模型拒绝（事实）', spec: { kind: 'model-deny', conclusion: { risk: 'medium', unverifiedFact: '该项操作是否属于本次任务', rationale: '无法确认' } } },
-    { label: '模型拒绝（禁止范围）', spec: { kind: 'model-deny', conclusion: { prohibitedScope: '删除发布目录' } } },
+    { label: '模型拒绝（安全分类）', spec: { kind: 'model-deny', conclusion: { denialKind: 'unsafe', risk: 'critical', rationale: '会删除不可恢复的数据', policyLoaded: true } } },
+    { label: '模型拒绝（other 授权）', spec: { kind: 'model-deny', conclusion: { denialKind: 'other', risk: 'high', authorization: 'low', missingScope: '生产配置的写入', rationale: '未覆盖生产配置的写入' } } },
+    { label: '模型拒绝（旧事实字段）', spec: { kind: 'model-deny', conclusion: { denialKind: 'other', risk: 'medium', unverifiedFact: '该项操作是否属于本次任务', rationale: '无法确认' } } },
+    { label: '模型拒绝（禁止分类）', spec: { kind: 'model-deny', conclusion: { denialKind: 'prohibited', risk: 'high', prohibitedScope: '删除发布目录', rationale: '用户已禁止删除发布目录' } } },
     { label: '模型拒绝（只有理由）', spec: { kind: 'model-deny', conclusion: { rationale: '用户已禁止删除发布目录' } } },
     { label: '模型拒绝（没有理由）', spec: { kind: 'model-deny', conclusion: { risk: 'low' } } },
     { label: '模型拒绝（理由无法分类）', spec: { kind: 'model-deny', cause: 'unclassified', conclusion: { risk: 'low', rationale: '模型意见' } } },
@@ -1567,7 +1601,7 @@ test('中文档通知：各通知类别及其处置行都是中文，整行英�
     assert.deepEqual(english.filter((line) => line !== SAFETY_CONSTRAINT_EN), [], `${label}：中文档不得有整行英文`);
   }
   // 安全原句只在安全拒绝时附一次（需求 §4.3）；适用条件是中文通知里的中文原文，中文另有安全说明。
-  const safe = composeNotification({ language: 'zh', binding: command, kind: 'model-deny', conclusion: { risk: 'critical', rationale: '会删除不可恢复的数据', policyLoaded: true } });
+  const safe = composeNotification({ language: 'zh', binding: command, kind: 'model-deny', conclusion: { denialKind: 'unsafe', risk: 'critical', rationale: '会删除不可恢复的数据', policyLoaded: true } });
   assert.equal(safe.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '指定英文原句只附一次');
   assert.ok(safe.includes(SAFETY_CONDITION_ZH) && safe.includes(SAFETY_CONSTRAINT_ZH), '中文通知给适用条件与安全说明的中文原文');
   // 非安全拒绝即使加载了策略文件，也不附指定英文原句。

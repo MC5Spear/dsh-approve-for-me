@@ -1383,21 +1383,32 @@ test('入口接线：apply 登记接件、配置与审批监听器（approval/re
   });
 });
 
-// ISS-608：模型拒绝原因只从结构化字段推导（需求 §3.3、§6.4.6 通知表），不解析理由文本、不从低授权单独推断。
-test('ISS-608：denyCauseOf 按结构化字段分类且只返回闭集值', () => {
-  assert.ok(DENY_CAUSES.includes(denyCauseOf({ risk: 'critical' })), '严重风险 → 危险');
-  assert.equal(denyCauseOf({ risk: 'critical', authorization: 'high' }), 'risk');
-  assert.equal(denyCauseOf({ risk: 'critical', riskSource: 'not-provided' }), 'no-reason', '未提供的等级不当作实报危险');
-  assert.equal(denyCauseOf({ risk: 'critical', riskSource: 'filled-in' }), 'no-reason', '旧版补写的等级不当作实报危险');
-  assert.equal(denyCauseOf({ risk: 'high', authorization: 'low' }), 'authorization', '高风险配低授权 → 授权不足');
-  assert.equal(denyCauseOf({ risk: 'high', authorization: 'unknown' }), 'authorization');
-  assert.equal(denyCauseOf({ risk: 'high', authorization: 'high', rationale: '破坏不可恢复' }), 'risk', '高风险配足够授权 → 危险');
-  assert.equal(denyCauseOf({ risk: 'medium', authorization: 'low', rationale: '仅在相关范围内' }), 'unclassified', '中风险配低授权不单独推断拒绝原因');
-  assert.equal(denyCauseOf({ authorization: 'low', rationale: '关联但未覆盖目标' }), 'unclassified', '没有风险等级时低授权不单独推断');
-  assert.equal(denyCauseOf({ prohibitedScope: '删除发布目录' }), 'prohibited', '结构化撤销范围 → 已禁止');
-  assert.equal(denyCauseOf({ rationale: '用户已禁止或撤销删除' }), 'unclassified', '理由文本不解析成禁止类别');
-  assert.equal(denyCauseOf({}), 'no-reason');
-  assert.equal(denyCauseOf(null), 'no-reason');
+// ISS-608：模型拒绝原因只按 denial_kind 选择通知（需求 §3.5、§4.3、§6.4.6），不从等级、理由或旧字段推断。
+test('ISS-608：denyCauseOf 只按 denial_kind 分类且只返回闭集值', () => {
+  assert.deepEqual([...DENY_CAUSES], ['prohibited', 'unsafe', 'other', 'unclassified']);
+  for (const kind of ['prohibited', 'unsafe', 'other']) {
+    assert.equal(denyCauseOf({ denialKind: kind }), kind);
+    assert.equal(denyCauseOf({ denial_kind: kind }), kind, '解析结论的字段写法也可识别');
+  }
+  assert.equal(denyCauseOf({ denialKind: 'risk' }), 'unclassified', '非契约分类值归入未分类');
+  assert.equal(denyCauseOf({ denialKind: ' unsafe ' }), 'unclassified', '无效分类不修剪后采用');
+  for (const stale of [
+    { risk: 'critical' },
+    { risk: 'critical', authorization: 'high' },
+    { risk: 'critical', riskSource: 'not-provided' },
+    { risk: 'high', authorization: 'low' },
+    { risk: 'high', authorization: 'high', rationale: '破坏不可恢复' },
+    { risk: 'medium', authorization: 'low', rationale: '仅在相关范围内' },
+    { authorization: 'low', rationale: '关联但未覆盖目标' },
+    { prohibitedScope: '删除发布目录' },
+    { missingScope: '生产配置的写入' },
+    { unverifiedFact: '该项操作是否属于本次任务' },
+    { rationale: '用户已禁止或撤销删除，这是危险操作' },
+  ]) {
+    assert.equal(denyCauseOf(stale), 'unclassified', `不从其他字段推断分类：${JSON.stringify(stale)}`);
+  }
+  assert.equal(denyCauseOf({}), 'unclassified');
+  assert.equal(denyCauseOf(null), 'unclassified');
 });
 
 test('独立审查返修：停止接管后的状态句、装载重判、根跟随、无身份 ask、读回与本地子会话边界', async () => {

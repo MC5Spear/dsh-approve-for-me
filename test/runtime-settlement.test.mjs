@@ -186,16 +186,16 @@ test('记录契约：W5 的逐次尝试数组、来源、上下文、finish 与 
   assert.equal(detail.record.output, 'OUTPUT');
 });
 
-test('模型拒绝（fallback=reject）：直接 rejected，通知含安全约束原文，不改判', async (t) => {
+test('模型拒绝（fallback=reject）：直接 rejected，unsafe 分类通知含完整安全说明，不改判', async (t) => {
   const { runtime, sent, request } = setup(t, {
-    review: async () => ({ kind: 'model-deny', risk: 'high', rationale: '越权写入', attempts: 1 }),
+    review: async () => ({ kind: 'model-deny', risk: 'high', denialKind: 'unsafe', rationale: '越权写入', attempts: 1 }),
   });
   const outcome = await request('s1', 'c-deny');
   assert.equal(outcome, 'rejected');
   await runtime.idle();
   assert.equal(sent.length, 1);
   // 需求 §6.4.6「模型拒绝／模型给出的理由／已知等级／适用策略」行：denied {action} → 理由 → Risk level: {risk}；
-  // ISS-656：等级不挤掉理由；§4.3：实际安全拒绝（high 且没有低授权）附适用条件与指定英文约束原文一次。
+  // ISS-656：等级不挤掉理由；§4.3：实际危险拒绝按 denial_kind=unsafe 附适用条件与指定英文约束原文一次。
   // （原稿逐字取自 §6.4.6；文案源读取见 test/helpers/copy-source.mjs。）
   const deniedEn = copyLines('6.4.6', '模型拒绝／模型给出的理由', 'en');
   const conditionEn = copyLine('6.4.6', '安全拒绝的适用条件', 'en', 0);
@@ -949,7 +949,7 @@ test('模型拒绝转人工且人工时限为 0：立即按人工等待超时结
   const { runtime, sent, request } = setup(t, {
     clock: fakeClock(),
     config: { fallback: 'ask', language: { agent: 'zh' }, human: { timeoutMs: 0, timeoutFrom: 'handoff' } },
-    review: async (binding, ctx) => { ctx.onStage('reviewing'); return { kind: 'model-deny', reason: '拒绝', rationale: '会删除发布目录', rationaleSource: 'model', risk: 'high', riskSource: 'model' }; },
+    review: async (binding, ctx) => { ctx.onStage('reviewing'); return { kind: 'model-deny', reason: '拒绝', rationale: '会删除发布目录', rationaleSource: 'model', risk: 'high', riskSource: 'model', denialKind: 'prohibited' }; },
   });
   assert.equal(await request('s1', 'c-deny-zero-human'), 'rejected');
   await runtime.idle();
