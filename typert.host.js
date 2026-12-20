@@ -654,6 +654,18 @@ export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
   stage: z.string().nullable().optional(),
   stages: z.array(z.object({ stage: z.string(), startedAt: z.number(), endedAt: z.number(), ms: z.number() })).optional(),
   attempts: z.number().nullable().optional(),
+  /** 实际模型调用次数与其中用于压缩的次数（需求 §6.4.6、§6.6），与尝试次数分开。 */
+  modelCalls: z.number().nullable().optional(),
+  compressionCalls: z.number().nullable().optional(),
+  /**
+   * 审查内语义压缩的步骤与来源映射（design §6.5）：只有实际压缩调用时出现；不含摘要正文。
+   * 对象内步骤字段随实现演进，按 looseObject 透传，避免新增字段时详情读取整体失败。
+   */
+  compression: z.looseObject({
+    label: z.string().optional(),
+    calls: z.array(z.looseObject({})).optional(),
+    summaries: z.array(z.looseObject({})).optional(),
+  }).nullable().optional(),
   failureStage: z.string().nullable().optional(),
   /** 模型给出的范围与事实（design §5.5、§10.5）：只在模型填写时出现，旧记录或没有填写时缺失。 */
   missingScope: z.string().nullable().optional(),
