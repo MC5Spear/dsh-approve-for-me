@@ -583,7 +583,7 @@ test('提交段许可冲突在 fallback=ask 时转人工，不把旧 model-allow
     review: async (binding, ctx) => {
       reviewCalls.push(ctx);
       ctx.onStage('reviewing');
-      return { kind: 'model-allow', modelOutcome: 'allow', risk: 'low', authorization: 'high', rationale: '模型理由', attempts: 1, provider: 'p', model: 'm' };
+      return { kind: 'model-allow', modelOutcome: 'allow', risk: 'low', authorization: 'high', rationale: '模型理由', attempts: 1, modelCalls: 1, provider: 'p', model: 'm' };
     },
   });
   t.after(async () => { await env.runtime.stop(); env.cleanup(); });
@@ -600,6 +600,10 @@ test('提交段许可冲突在 fallback=ask 时转人工，不把旧 model-allow
   await env.runtime.idle();
   const commit = ledger.inspectApproval(card.approvalId).committed;
   assert.equal(commit.kind, 'human');
+  const row = (await env.runtime.traceRecords('s1')).records[0];
+  const detail = await env.runtime.traceRecord('s1', row.approvalId);
+  assert.equal(detail.record.attempts, 2, '续查计入第二次真实模型调用');
+  assert.equal(detail.record.modelCalls, 2, '实际模型调用次数累计两次');
 });
 
 test('自动允许在提交段发现审查截止已过：按超时结束，不登记操作', async (t) => {
