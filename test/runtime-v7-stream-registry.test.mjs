@@ -419,7 +419,7 @@ test('残留出口独立交付：审计确认未追加重试成功，连续三�
   await waitFor(() => second.runtime.deliveryState().events.length === 0, '出口交付到终态');
   assert.equal(attempts.exitedLate, 2, '退出审计首次确认未追加、第二次成功');
   assert.equal(delivered.filter((line) => line.includes('action=stream-exited-late')).length, 1, '只写出一条完整退出审计');
-  assert.equal(second.runtime.deliveryState().fileWriters.length, 0, '文件写队列空闲');
+  await waitFor(() => second.runtime.deliveryState().fileWriters.length === 0, '文件写队列空闲');
   await pending;
 });
 
