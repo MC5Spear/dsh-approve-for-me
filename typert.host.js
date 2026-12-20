@@ -80,6 +80,7 @@ export const configSourcesSchema = z.object({
   'trigger.presets': configSourceValueSchema.optional(),
   'reviewer.model': configSourceValueSchema.optional(),
   'reviewer.allowShareReads': configSourceValueSchema.optional(),
+  'reviewer.reusePastAnalyses': configSourceValueSchema.optional(),
   'reviewer.timeoutMs': configSourceValueSchema.optional(),
   'reviewer.parentModelRules': configSourceValueSchema.optional(),
   'fallback': configSourceValueSchema.optional(),
@@ -168,6 +169,25 @@ export const getStateResultSchema = z.object({
   configEffective: z.record(z.string(), z.unknown()).optional(),
   /** 盘符类型查询的健康快照（design §10.2）；服务没有记录器时也下发“没有失败记录”的快照。 */
   driveTypes: driveTypesHealthSchema.optional(),
+  /**
+   * 跨审批参考理由（需求 3.1.5、design §12.3）：设置页只据此区分“已允许引用”与“最近一次实际引用”，
+   * 以及四类原因之一；引用记录的标识、适用条件与正文仍在审查记录/审计和原记录中核对。
+   */
+  crossApproval: z.object({
+    enabled: z.boolean(),
+    capture: z.enum(['off', 'summary', 'full']),
+    lastUse: z.object({
+      at: z.number(),
+      outcome: z.enum(['used', 'none']),
+      reason: z.string().optional(),
+      referenceCount: z.number(),
+    }).nullable(),
+    retention: z.object({
+      location: z.string(),
+      keepSessions: z.number(),
+      maxBytes: z.number(),
+    }).nullable().optional(),
+  }).optional(),
   /**
    * 配置健康（design §6.6、§10.2）：正常 `takeover='active'`；配置无效 `takeover='blocked'`、
    * `reason='config-invalid'` 并带校验原因 `detail`。
@@ -596,8 +616,24 @@ export const ruleHitSchema = z.object({
   wrapDepth: z.number(),
 });
 
+/**
+ * 跨审批参考理由的实际引用事实（需求 3.1.5、design §12）：只保存引用编号、接收方代号、任务/权限/来源条件与
+ * 结果，不保存被引用记录的理由正文。关闭详情采集时记录不写该字段；旧记录没有它按未记录处理。
+ */
+export const crossApprovalSchema = z.looseObject({
+  setting: z.string().optional(),
+  outcome: z.string().optional(),
+  reason: z.string().optional(),
+  detail: z.string().optional(),
+  recipient: z.string().optional(),
+  references: z.array(z.looseObject({ approvalId: z.string().optional(), sessionId: z.string().optional(), toolName: z.string().optional(), startedAt: z.number().optional(), rationaleTruncated: z.boolean().optional() })).optional(),
+  conditions: z.looseObject({}).nullable().optional(),
+});
+
 /** 记录详情（design §8.6）：列表字段＋阶段、上下文、路由、用量与写出状态。 */
 export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
+  /** 跨审批参考事实：开关开启时的实际引用与条件；不进入清单会被 RPC 边界剥掉。 */
+  crossApproval: crossApprovalSchema.nullable().optional(),
   /** 端口故障码：与失败类别分开，供定位到具体恢复条件。 */
   failureCode: z.string().nullable().optional(),
   /** 专项规则命中事实（design §8.4、§5.3）：详情「判断理由」据它按界面语言组句。 */
@@ -873,7 +909,8 @@ export const TYPERT = {
           },
         ],
         types: [
-          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionStoreState?: "none" | "set" | "unreadable" | "corrupt" | "damaged"; fallbackReason?: string; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; configHealth?: ConfigHealth | null; platform: string; savedAutoListed?: boolean; currentOfficialAuto?: boolean; triggerPresets?: TriggerPresets | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; configSources?: ConfigSources | null; configEffective?: Record<string, unknown>; driveTypes?: DriveTypesHealth; concurrency?: ConcurrencyView; delivery?: DeliveryView; install?: InstallView }' },
+          { name: 'CrossApprovalView', declaration: 'export interface CrossApprovalView { enabled: boolean; capture: "off" | "summary" | "full"; lastUse: { at: number; outcome: "used" | "none"; reason?: string; referenceCount: number } | null; retention?: { location: string; keepSessions: number; maxBytes: number } | null }' },
+          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionStoreState?: "none" | "set" | "unreadable" | "corrupt" | "damaged"; fallbackReason?: string; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; configHealth?: ConfigHealth | null; platform: string; savedAutoListed?: boolean; currentOfficialAuto?: boolean; triggerPresets?: TriggerPresets | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; configSources?: ConfigSources | null; configEffective?: Record<string, unknown>; driveTypes?: DriveTypesHealth; crossApproval?: CrossApprovalView; concurrency?: ConcurrencyView; delivery?: DeliveryView; install?: InstallView }' },
           { name: 'ConfigSourceValue', declaration: 'export type ConfigSourceValue = "plugin-default" | "host-config" | "user-setting" | "session-setting" | "unknown"' },
           { name: 'ConfigSources', declaration: 'export type ConfigSources = Record<string, ConfigSourceValue | null>' },
           { name: 'ConfigHealth', declaration: 'export interface ConfigHealth { status?: string; takeover: "active" | "blocked"; reason?: string; detail?: string }' },

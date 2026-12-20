@@ -700,10 +700,10 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
   assert.equal(serialized.includes('card.section.'), false, '不得出现分区标题');
   assert.equal(serialized.includes('card.resolved'), false, '不得出现「当前生效值」灰字行');
   // 字段竖排：每个字段各一个 dsafm_field 壳——client.js FIELDS 的普通行（design §9.1 八组字段）
-  // ＋接管预设、默认模型行、父模型映射、模型并发映射表 4 个专用控件；合计 30（由下方断言钉住）。
+  // ＋接管预设、默认模型行、父模型映射、模型并发映射表 4 个专用控件；合计 31（由下方断言钉住）。
   // 数字字段的输入仍走官方组件（外套标签行外置的外壳）；覆盖字段有「已单独设置」＋「恢复默认」。
   const fields = findAllByClass(form, 'dsafm_field');
-  assert.equal(fields.length, 30, `字段壳数量应＝30（26 个普通字段＋4 个专用控件），实际 ${fields.length}`);
+  assert.equal(fields.length, 31, `字段壳数量应＝31（27 个普通字段＋4 个专用控件），实际 ${fields.length}`);
   const markers = findAllNodes(form, (node) => node.type === primitivesStub.SettingsValueField);
   assert.equal(markers.length, 8, '数字字段应走官方 SettingsValueField（8 个数字字段；旧温度等专用控件已随字段退役）');
   assert.equal(findAllByClass(form, 'dsafm_readonly').length, 0, '设置表单不再有只读展示字段');
@@ -757,7 +757,7 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
     'card.field.defaultModel', 'field.reviewer.timeoutMs', 'field.fallback',
     'field.mode', 'field.allowEscalationTo', 'field.unknownSubject',
     'card.presets.label', 'field.trigger.unknown', 'field.trigger.subagents', 'field.trigger.auditEverySkip',
-    'card.field.parentModelRules', 'field.reviewer.allowShareReads',
+    'card.field.parentModelRules', 'field.reviewer.allowShareReads', 'field.reviewer.reusePastAnalyses',
     'field.ui.humanCardDuringReview', 'field.human.timeoutMs', 'field.human.timeoutFrom',
     'field.concurrency.max', 'field.concurrency.perSession', 'card.field.concurrencyModels',
     'field.concurrency.queueMax', 'field.concurrency.queueTimeoutMs', 'field.concurrency.queueCountsTowardReview',
@@ -1508,7 +1508,7 @@ test('设置页空全局默认提示（§7.2.0）：旧宿主无 modelIssues 字
   const tree = await expandCard(card.component, props);
   assert.equal(findAllByClass(tree, 'dsafm_warnline').length, 0, '旧宿主无模型诊断时不渲染模型提示');
   assert.equal(findByClass(tree, 'dsafm_out_risk'), undefined, '旧宿主不下发平台信息时不显示非 Windows 平台限制');
-  assert.equal(findAllByClass(tree, 'dsafm_field').length, 30, '表单本体不受影响（30 个字段壳）');
+  assert.equal(findAllByClass(tree, 'dsafm_field').length, 31, '表单本体不受影响（31 个字段壳）');
 });
 
 test('设置页组外提示：非 Windows 平台限制与盘符查询故障在隐私组收起时可见并可定位（requirements §6.1、§10.2）', async () => {
@@ -15595,7 +15595,7 @@ test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字�
   // 逐个核：字段外壳（dsafm_field）与分组（dsafm_group）必须带 key，且 key 与其 id/面板 id 一致。
   const fields = findAllByClass(tree, 'dsafm_field');
   const groups = findAllByClass(tree, 'dsafm_group');
-  assert.equal(fields.length, 30, '字段外壳应 30 个');
+  assert.equal(fields.length, 31, '字段外壳应 31 个');
   assert.equal(groups.length, 8, '分组应 8 个');
   for (const field of fields) {
     const id = String(field.props.id ?? '');
@@ -15966,21 +15966,45 @@ test('requirements §6.4.1 设置名称、常驻短句与展开说明逐字落�
   ];
   const table = parseRequirements().tables.get('6.4.1');
   assert.ok(Array.isArray(table) && table.length > 0, 'requirements.md §6.4.1 应有文案原表');
-  // 跨审批参考理由的实验（§3.1.5、design §12）由独立工作实现；本包只退役旧字段并重排设置页八组，
-  // 不提供实验控件。这里显式列出延后行，避免静默漏配；实验实现时须在本表补映射并删去此清单。
-  const EXPERIMENT_DEFERRED = [
+  // 跨审批参考理由的实验（§3.1.5、design §12）：名称、常驻短句与展开说明逐字落库。
+  // 第 658、659 行的范围、费用与保留说明并入同一展开说明；`{retention}` 句由设置页按记录设置实值填写。
+  const EXPERIMENT_ROWS = [
     '实验：跨审批复用分析',
     '实验：使用往次分析的范围与保留',
     '实验：调用与费用；保留说明接用记录设置的实际位置和期限',
     '实验：不适用的原因；暂时没有可用分析不等于设置已关闭',
   ];
-  const deferred = [];
   const matched = new Set();
+  const experimentRows = [];
   for (const row of table) {
-    if (EXPERIMENT_DEFERRED.includes(row.key)) {
-      deferred.push(row.key);
-      for (const label of [linesOf(row, 'zh', 0), linesOf(row, 'en', 0)]) {
-        assert.equal(Object.values(zh).includes(label) || Object.values(en).includes(label), false, `延后的实验行当前不得已有界面文案：${row.key}`);
+    if (EXPERIMENT_ROWS.includes(row.key)) {
+      experimentRows.push(row.key);
+      if (row.key === '实验：跨审批复用分析') {
+        assert.equal(zh['field.reviewer.reusePastAnalyses'], linesOf(row, 'zh', 0));
+        assert.equal(en['field.reviewer.reusePastAnalyses'], linesOf(row, 'en', 0));
+        assert.equal(zh['hint.reviewer.reusePastAnalyses'], linesOf(row, 'zh', 1));
+        assert.equal(en['hint.reviewer.reusePastAnalyses'], linesOf(row, 'en', 1));
+        assert.ok(zh['help.reviewer.reusePastAnalyses'].includes(linesOf(row, 'zh', 2), `§6.4.1「${row.key}」中文展开说明应落库`));
+        assert.ok(en['help.reviewer.reusePastAnalyses'].includes(linesOf(row, 'en', 2), `§6.4.1「${row.key}」英文展开说明应落库`));
+      } else if (row.key === '实验：使用往次分析的范围与保留') {
+        assert.ok(zh['help.reviewer.reusePastAnalyses'].includes(linesOf(row, 'zh', 0), `§6.4.1「${row.key}」中文展开说明应落库`));
+        assert.ok(en['help.reviewer.reusePastAnalyses'].includes(linesOf(row, 'en', 0), `§6.4.1「${row.key}」英文展开说明应落库`));
+      } else if (row.key === '实验：调用与费用；保留说明接用记录设置的实际位置和期限') {
+        for (let index = 0; index < 2; index++) {
+          assert.ok(zh['help.reviewer.reusePastAnalyses'].includes(linesOf(row, 'zh', index), `§6.4.1「${row.key}」中文展开说明第 ${index + 1} 句应落库`));
+          assert.ok(en['help.reviewer.reusePastAnalyses'].includes(linesOf(row, 'en', index), `§6.4.1「${row.key}」英文展开说明第 ${index + 1} 句应落库`));
+        }
+        assert.equal(zh['help.reviewer.reusePastAnalyses.retention'], linesOf(row, 'zh', 2));
+        assert.equal(en['help.reviewer.reusePastAnalyses.retention'], linesOf(row, 'en', 2));
+      } else {
+        assert.equal(zh['crossApproval.reason.capture-off'], linesOf(row, 'zh', 0));
+        assert.equal(zh['crossApproval.reason.task-unclear'], linesOf(row, 'zh', 1));
+        assert.equal(zh['crossApproval.reason.recipient-unclear'], linesOf(row, 'zh', 2));
+        assert.equal(zh['crossApproval.reason.no-analysis'], linesOf(row, 'zh', 3));
+        assert.equal(en['crossApproval.reason.capture-off'], linesOf(row, 'en', 0));
+        assert.equal(en['crossApproval.reason.task-unclear'], linesOf(row, 'en', 1));
+        assert.equal(en['crossApproval.reason.recipient-unclear'], linesOf(row, 'en', 2));
+        assert.equal(en['crossApproval.reason.no-analysis'], linesOf(row, 'en', 3));
       }
       continue;
     }
@@ -15998,8 +16022,8 @@ test('requirements §6.4.1 设置名称、常驻短句与展开说明逐字落�
       }
     }
   }
-  assert.deepEqual(deferred, EXPERIMENT_DEFERRED, '§6.4.1 延后的实验行仍是预期四项');
-  assert.equal(table.length, SETTINGS_ROWS.length + deferred.length, '§6.4.1 全表每行都有唯一映射或列入延后');
+  assert.deepEqual(experimentRows, EXPERIMENT_ROWS, '§6.4.1 实验行仍是预期四项');
+  assert.equal(table.length, SETTINGS_ROWS.length + experimentRows.length, '§6.4.1 全表每行都有唯一映射或实验行处理');
   for (const entry of SETTINGS_ROWS) {
     assert.ok(matched.has(entry), `映射条目 ${entry[0]} 匹配不到 §6.4.1 的任何原稿行`);
   }

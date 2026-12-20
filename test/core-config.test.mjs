@@ -30,7 +30,7 @@ import { readFileSync } from 'node:fs';
 const VOLATILE_PATHS = [
   'mode', 'allowEscalationTo', 'unknownSubject', 'fallback',
   'trigger.presets', 'trigger.unknown', 'trigger.subagents', 'trigger.auditEverySkip',
-  'reviewer.model', 'reviewer.parentModelRules', 'reviewer.timeoutMs', 'reviewer.allowShareReads',
+  'reviewer.model', 'reviewer.parentModelRules', 'reviewer.timeoutMs', 'reviewer.allowShareReads', 'reviewer.reusePastAnalyses',
   'human.timeoutMs', 'human.timeoutFrom',
   'concurrency.max', 'concurrency.perSession', 'concurrency.models', 'concurrency.queueMax', 'concurrency.queueTimeoutMs', 'concurrency.queueCountsTowardReview',
   'ui.humanCardDuringReview', 'ui.inject',
@@ -123,6 +123,20 @@ test('共享盘读取开关 reviewer.allowShareReads：默认关闭、只有严�
   raw.reviewer.allowShareReads = Config({ reviewer: { allowShareReads: true } }).reviewer.allowShareReads;
   assert.equal(normalizeConfig(raw).reviewer.allowShareReads, true, '热改生效');
   assert.equal(normalizeConfig(Config({})).reviewer.allowShareReads, false, '另一份配置仍是默认关闭');
+});
+
+test('跨审批参考往次分析开关 reviewer.reusePastAnalyses：默认关闭、只有严格 true 开启、与共享盘读取独立、非布尔拒绝', () => {
+  assert.equal(normalizeConfig(Config({})).reviewer.reusePastAnalyses, false, '缺席即关闭');
+  assert.equal(normalizeConfig(Config({ reviewer: { allowShareReads: true } })).reviewer.reusePastAnalyses, false, '开启共享盘读取不等于同意复用分析');
+  assert.equal(normalizeConfig(Config({ reviewer: { reusePastAnalyses: true } })).reviewer.reusePastAnalyses, true);
+  assert.equal(normalizeConfig(Config({ reviewer: { reusePastAnalyses: false } })).reviewer.reusePastAnalyses, false);
+  for (const bad of ['true', 1, 'yes']) {
+    const value = { reviewer: { reusePastAnalyses: bad } };
+    assert.throws(() => Config(value), undefined, `reviewer.reusePastAnalyses=${JSON.stringify(bad)} 装载必须拒绝`);
+    assert.equal(validateConfigWrite(value).ok, false, `reviewer.reusePastAnalyses=${JSON.stringify(bad)} 写通道必须拒绝`);
+  }
+  assert.equal(normalizeConfig(Config({ reviewer: { reusePastAnalyses: null } })).reviewer.reusePastAnalyses, false, 'null 装载按缺席：关闭');
+  assert.equal(validateConfigWrite({ reviewer: { reusePastAnalyses: null } }).ok, false, 'null 写通道拒绝');
 });
 
 // ── 零值与范围（requirements §5.2；INV-11） ───────────────────────────────
