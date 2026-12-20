@@ -3054,7 +3054,7 @@ window.__ModuleLoader__.load({
 			if (
 				typeof startedAt === "number" && Number.isFinite(startedAt)
 				&& typeof endedAt === "number" && Number.isFinite(endedAt)
-				&& endedAt >= startedA
+				&& endedAt >= startedAt
 			) {
 				return endedAt - startedAt;
 			}
@@ -4723,7 +4723,7 @@ window.__ModuleLoader__.load({
 				const cached = remainingAnchorRef.current.get(key);
 				const base = cached !== undefined
 					&& cached.remainingMs === entry.remainingMs
-					&& cached.deadlineAt === entry.deadlineA
+					&& cached.deadlineAt === entry.deadlineAt
 					? cached
 					: { mono: monoNowMsOf(), remainingMs: entry.remainingMs, deadlineAt: entry.deadlineAt };
 				if (base !== cached) remainingAnchorRef.current.set(key, base);
@@ -5363,7 +5363,7 @@ window.__ModuleLoader__.load({
 				// 视觉溢出，全文已完整取得，仍按动作种类标「关联命令／程序内容／操作参数」
 				// （requirements §6.4.4）。
 				const previewOnly = !argumentsKind && digest !== null && fullTextShown !== true && previewTruncated;
-				const actionTypeLabel = argumentsKind || noDisplayableTex
+				const actionTypeLabel = argumentsKind || noDisplayableText
 					? t("dock.action.arguments")
 					: actionKind === "program"
 						? t("dock.action.program")
@@ -5397,7 +5397,7 @@ window.__ModuleLoader__.load({
 				// 理由缺席同观感——不渲染理由行，按「{tool} 申请使用更高权限。」模板回落。
 				const reasonText = resolveEscalationReason(props.resolveLocalized, entry.escalationReason);
 				const reason = reasonText !== null && reasonText.length > 0
-					? reasonTex
+					? reasonText
 					: typeof entry.toolName === "string" && entry.toolName.length > 0
 						? fillLiteral(t("dock.reasonFallback"), "{tool}", entry.toolName)
 						: null;
@@ -5426,7 +5426,7 @@ window.__ModuleLoader__.load({
 								reason,
 							],
 						}),
-							noDisplayableTex
+							noDisplayableText
 								? jsxRuntime.jsxs("div", {
 										className: "dsafm_dock_cmdwrap",
 										children: [
@@ -5481,7 +5481,7 @@ window.__ModuleLoader__.load({
 												: null,
 											// 全文读取状态各自成句（requirements §6.4.4）：加载中／读取失败／暂不可取／
 											// 已确证结束；失败与暂不可取提供「重新读取全文」，保留预览但不冒充全文。
-											loadingFullTex
+											loadingFullText
 												? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue", children: t("dock.commandLoading") })
 												: commandIssue === "ended"
 													? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue dsafm_dock_cmdissue_ended", children: t("dock.commandEnded") })
@@ -5490,7 +5490,7 @@ window.__ModuleLoader__.load({
 														: commandIssue === "unavailable"
 															? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue", children: t("dock.commandUnavailable") })
 															: null,
-											canRetryFullTex
+											canRetryFullText
 												? jsxRuntime.jsx("button", {
 													type: "button",
 													className: "dsafm_button",
@@ -6220,7 +6220,7 @@ window.__ModuleLoader__.load({
 				if (current?.loading === true) return;
 				if (current !== undefined && (current.complete === true || current.state === "removed" || current.state === "no-permission")) return;
 				const offset = current !== undefined && Number.isSafeInteger(current.offset)
-					? current.offse
+					? current.offset
 					: (Number.isSafeInteger(desc.previewChars) ? desc.previewChars : Array.from(base).length);
 				if (offset < 0) return;
 				if (current === undefined && desc.totalChars !== null && desc.totalChars <= offset) return;
@@ -6252,9 +6252,9 @@ window.__ModuleLoader__.load({
 					error: false,
 				};
 				setFieldView(field, loadingView);
-				const isCurrent = () => requestSession === sessionRefOf.curren
-					&& requestEpoch === accessEpochRef.curren
-					&& requestGen === fieldGenRef.curren
+				const isCurrent = () => requestSession === sessionRefOf.current
+					&& requestEpoch === accessEpochRef.current
+					&& requestGen === fieldGenRef.current
 					&& openIdRef.current === approvalId;
 				Promise.resolve()
 					.then(() => props.rpcCall("approveForMe/traceRecord", { sessionId: requestSession, approvalId, field, offset, version: desc.version }))
@@ -6289,7 +6289,7 @@ window.__ModuleLoader__.load({
 							}
 							return;
 						}
-						if (segment.field !== field || segment.offset !== offse
+						if (segment.field !== field || segment.offset !== offset
 							|| (typeof segment.version === "string" && segment.version !== desc.version)) {
 							setFieldView(field, { ...latest, loading: false, error: true, expanded: true });
 							return;
@@ -6300,8 +6300,8 @@ window.__ModuleLoader__.load({
 						const savedPart = segment.savedPart === true || latest.savedPart === true || fieldState === "saved-part" || desc.savedPart === true;
 						const unknownComplete = segment.unknownComplete === true || latest.unknownComplete === true
 							|| fieldState === "unknown-complete" || desc.unknownComplete === true;
-						const nextOffset = Number.isSafeInteger(segment.nextOffset) && segment.nextOffset >= offse
-							? segment.nextOffse
+						const nextOffset = Number.isSafeInteger(segment.nextOffset) && segment.nextOffset >= offset
+							? segment.nextOffset
 							: offset + Array.from(segment.text).length;
 						const state = complete
 							? (savedPart ? "saved-part" : unknownComplete ? "unknown-complete" : "complete")
@@ -6479,7 +6479,7 @@ window.__ModuleLoader__.load({
 						}),
 						note === null ? null : jsxRuntime.jsx("div", { className: "dsafm_review_source", children: note }),
 						extra === null
-							? (presen
+							? (present
 								? jsxRuntime.jsx("div", { className: "dsafm_review_text", children: value })
 								: jsxRuntime.jsx("div", { className: "dsafm_review_absent", children: t(absentKey) }))
 							: jsxRuntime.jsx("div", { className: "dsafm_review_text", children: extra }),
