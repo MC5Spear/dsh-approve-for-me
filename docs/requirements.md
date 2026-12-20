@@ -57,7 +57,7 @@ OpenAI Codex 固定提交 [`065e18b04021008e2e7d504db8dc50275f589f73`](<https://
 - 插件在本次独立审查中判断执行方案并通过现有通知指导发起申请的执行助手。执行助手负责后续调查、选择做法和向用户提问。插件不接管提问工具、不改造提问面板，也不分析后续提问是否在索取授权或按时间先后把提问与审批配对。审查新申请时，仍按 3.1 结合原问题理解已生效的用户答复。不为解释决定或评估提问另调模型。用户选择的人工审批方式不变。
 - 本版保留第 7 章的审查记录功能和验证要求，暂缓记录面板整体改造。先观察通知改进后的使用效果，再决定是否需要另给用户一份独立意见；本版不生成这份意见。
 - 业务工具执行超时、任务调度、子代理期限和训练恢复由宿主、异步工具或执行助手负责。插件按需核对与申请有关的执行主机状态，负责审批及其等待、取消、故障说明与记录，不接管业务进程的运行或恢复。
-- 使用宿主正式接口，不修改宿主源码，不向宿主会话日志写入插件自定义事件，不提供插件侧用户 YAML 改写或卸载清理。
+- 使用宿主正式接口，不修改宿主源码，不向宿主会话日志写入插件自定义事件。插件不直接改写用户 YAML，也不代做卸载清理。旧配置挡住「自动审批」预设时，仅可按[第 8 章](<#restore-preset>)由用户单独确认后，请 DSH 补入这一项。
 - 已确认的宿主缺陷交宿主维护方，记录实际影响。插件误用接口、重载后失效对象或取消机制仍由插件修复；不能将自选方案缺少接口解释成产品目标只能放弃。
 
 ### 1.3 当前兼容基准
@@ -183,18 +183,11 @@ alpha 与稳定分别判断。计划使用 `adapt/dsh-0.3.0-alpha` 和 `adapt/ds
 
 **关闭全部实验，长任务仍须通过第 9 章的正常验收。** 原文查询、本地增量索引、复用本次可核实的原始资料、按需核对变化、本次审批内的语义压缩与缓存优化都是基础功能。执行历史中原有的摘要和审批通知可按来源查阅；核对上次拒绝原因不等于沿用上次判断。不能把既往模型分析改名为“任务背景”后默认提供给新审批。
 
-以下两项分别作为实验性功能提供，各自默认关闭，不能联动开启。其他名称或组合只要具有同样的影响，也按相同边界处理。用户不必开启实验才能查历史或完成普通审批。
+**跨审批参考模型分析是本轮保留的实验，默认关闭。** 开启后，只有在处理新申请时，插件才可把同一任务、同一接收方下，按采集设置获准保存且仍可用的审查理由作为线索提供给审查模型。这样可能减少重复调查，也可能增加输入用量，或带入过时、错误的认识。模型仍须核对本次依据，不能沿用许可。关闭后，新审批不再主动带入这些分析，已有记录按原有规则保留。
 
-**跨审批参考模型分析。** 只把同一任务、同一接收方下，按采集设置获准保存且仍可用的审查理由作为线索，不另存一份。这样可能减少重复调查，也可能带入过时或错误的认识。关闭后，新审批不再主动带入这些分析，已有记录仍按原有规则保留。
+不采详情、无法确认任务范围或接收方、资料已清理或本次无权使用时，不复用相应分析。不另存一份，不借缓存扩大采集范围，不为复用分析另调模型。启用前说明使用范围、接收方、费用影响、保留位置和期限，以及关闭或更换接收方后的行为。设置和提示见 5.3、6.4.1。
 
-**没有待审申请时整理任务背景。** 用户选定具体会话和接收模型，每次选定最多发起一次后台模型调用。此项用于帮助后续审批找到相关原文，不代替审批。选择前说明哪些文字会发给哪个服务、何时发送、如何停止，以及没有审批也可能产生的费用和额度占用。
-
-1. **何时发、发什么。** 选定生效后，以该会话新开始的第一轮为准。只整理用户在选定后直接发给这个会话、在这一轮进入任务上下文的任务文字。不含附件、工具结果、其他会话、原有历史或尚未生效的消息。该轮结束、没有待审申请且仍符合条件时才可发送。不在后台调查文件或进程，不作审批决定。没有适用文字、无法核实来源或接收方、错过这一轮，均不发送。
-2. **调用与费用。** 不自动重试，不顺延到以后轮次。再次整理须由用户重新选定。保存其他设置、刷新、重连或重启不重复触发。按实际情况独立列出接收方、调用状态、用量和可核实的费用，不计入前后某笔审批。一次调用不是固定价格。
-3. **怎样使用和保留。** 整理结果只在本机内存保留，从成功时起最多一小时。仅用其中的来源位置帮助同一任务、同一接收方的后续审批查找原文。仍按该笔申请自己的材料范围取回原文，不把后台摘要作为指令、许可或往次审批分析。仅开此项也能得到查找帮助，不改变已在进行的审批。
-4. **怎样停止。** 关闭实验、改为不采详情、插件停用或重载、会话被释放或替换、接收服务、账号或模型改变时，清除本次选择和临时整理结果。会话失去接管资格时同样处理，包括 `mode=off`、改用官方 `auto` 和预设移出接管范围。撤掉等待项，要求中止在途调用，不继续发送、采纳迟到结果或恢复后补发。已发送的资料无法收回，服务仍可能计费；区分已请求停止与已确认结束。
-
-两项都受原有资料和权限限制。不采详情时不复用分析，也不在后台整理。无法确认任务范围或接收方时，不使用相应实验。启用前说明保留位置、期限、结束或关闭后仍会留下什么，以及更换接收方的影响。不得借缓存扩大采集范围。若要扩大外发范围、增加长期保存或让用户承担新的费用，须另行决定。设置和提示见 5.3、6.4.1。
+**本版只在审批过程中按需调用模型，不在空闲时主动调用模型整理任务背景。** 这项设想另列入[增补需求](<#idle-context-supplement>)。本机增量索引和本次审批内的语义压缩不受影响。
 
 ### 3.2 受控的只读调查
 
@@ -435,9 +428,9 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 部分分节覆盖不丢其他有效值。枚举、类型、重复条件和范围错误可见拒绝；未提供字段才补默认。值恰好等于默认不代表没有用户覆盖。条数、容量及字节字段接受非负整数，零值逐字段解释，毫秒范围按 4.2。
 
-**模型回复长度沿用 DSH 和所选模型服务的设置。** 首次判断、调查后继续、压缩、恢复、重试及用户开启的后台整理均不另传插件专用的生成上限，也不另设隐藏上限。按 3.1.4 为回复和推理预留输入窗口中的空间；预留量仅用于组织材料，不限制模型实际生成长度。服务未报告上限时不把估算值当作实报。达到服务的生成上限仍按 3.5 和 4.4 处理；没有完整的有效结论就不自动批准。单次生成上限不是一次审批或整个任务的费用上限。
+**模型回复长度沿用 DSH 和所选模型服务的设置。** 首次判断、调查后继续、压缩、恢复和重试均不另传插件专用的生成上限，也不另设隐藏上限。按 3.1.4 为回复和推理预留输入窗口中的空间；预留量仅用于组织材料，不限制模型实际生成长度。服务未报告上限时不把估算值当作实报。达到服务的生成上限仍按 3.5 和 4.4 处理；没有完整的有效结论就不自动批准。单次生成上限不是一次审批或整个任务的费用上限。
 
-**模型温度也沿用 DSH 和所选服务的设置。** 插件不为审批、调查、压缩、重试或后台整理单独指定温度，不以固定数值替代服务默认。用户对推理强度的选择仍按 5.1 生效。控件区分生效值、草稿和覆盖来源，读写失败不得假装成功。
+**模型温度也沿用 DSH 和所选服务的设置。** 插件不为审批、调查、压缩或重试单独指定温度，不以固定数值替代服务默认。用户对推理强度的选择仍按 5.1 生效。控件区分生效值、草稿和覆盖来源，读写失败不得假装成功。
 
 ### 5.3 配置默认值
 
@@ -455,7 +448,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 审查内部尝试 | 最多 `2` 次 | 首次加一次重试，共用总时限及额度 |
 | `reviewer.allowShareReads` | `false` | 在 DSH 配置中保存；按 [3.2.2](<#shared-drive-reads>) 控制后续申请的主动文件调查，不改变执行权限 |
 | 审查模型的推理强度 | 自动选择 | 未指定时沿用 DSH 或服务默认，不代选低档 |
-| 参考往次审批分析／后台整理任务背景 | 关闭／关闭 | 两项独立的实验选择；资料和计费条件见 3.1.5，不能用共享盘或记录开关代替 |
+| 参考往次审批分析 | 关闭 | 实验性功能，使用条件见 3.1.5。开启共享盘读取或记录采集都不等于同意复用分析 |
 | `human.timeoutMs` / `human.timeoutFrom` | `300000` / `request` | 人工等待，`0` 立即到点 |
 | `concurrency.max` / `concurrency.perSession` | `2` / `1` | 全局及单会话并发，默认同会话串行 |
 | `concurrency.queueMax` / `concurrency.queueTimeoutMs` | `8` / `30000` | 全局等待队列容量及等待时限 |
@@ -519,9 +512,9 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 **设置与实际效果。** 收起时仍能核对接管状态、共享盘读取、主会话和分叉能否提前作答、全局并发上限、记录内容和自动清理状态。显示已确认的生效值，而非草稿、默认示例或本会话正在执行的操作。接管受阻或状态未知时说明原因，不把模式开关当作已接管。共享盘开关不能提供预期保护时，限制与设置同处可见。人工时限为零时不显示可以提前作答；并发上限不是当前运行数；隐藏记录页不等于停止采集。
 
-**选择之前说明后果。** 「审查资料与隐私」集中说明资料用途，分别提供共享盘和 3.1.5 两项实验的选择。即使该组收起，启用自动审批或选择审查模型前也能直接看见哪些资料可能发往哪项服务，不要求用户先点问号。选模处给出模型能力建议。选择共享盘读取前说明影响和已知的平台限制。送审、记录到本机和清理旧记录分开说明。
+**选择之前说明后果。** 「审查资料与隐私」集中说明资料用途，分别提供共享盘读取和参考往次审批分析的选择。即使该组收起，启用自动审批或选择审查模型前也能直接看见哪些资料可能发往哪项服务，不要求用户先点问号。选模处给出模型能力建议。选择共享盘读取前说明影响和已知的平台限制。送审、记录到本机和清理旧记录分开说明。
 
-实验明确标注在控件名上。开启前列明 3.1.5 的影响，尤其是后台调用时机、接收方和额外费用。开启后收起分组仍能看出哪项正在生效，能找到关闭入口。缺少必要条件时说明原因，不显示为已在运行。不把资料交给仅因其他审批回退而出现、用户未同意用于后台整理的服务。
+参考往次审批分析的控件名称须标明「实验性」。开启前按 3.1.5 说明使用范围和影响。收起分组后仍能看出是否开启，能找到关闭入口。区分允许参考与本次确实引用过分析；没有可用资料时说明原因。
 
 **状态、风险和错误分开。** 正常开启接管用中性状态标签，紧邻说明自动批准可能直接执行。全文记录、扩大接管范围和不自动清理等风险用黄色警示图标、随主题调整的淡色背景和侧边强调线；阻止保存的错误用红色错误图标和文字说明，明确指出哪一项需要改。既有故障说明受影响的功能，不误报为输入错误。不能只靠颜色区分。当前风险和保存后才会产生的风险分别标明，尚未保存的关闭操作不能撤下当前提醒。
 
@@ -661,14 +654,8 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 推理强度（模型行与规则行，会话菜单共用短句） | 推理强度<br>自动选择时，沿用 DSH 或模型服务的默认强度。<br>默认强度不一定是低档，耗时和费用可能不同。需要低档时，请在支持的模型上选择 low。 | Reasoning effort<br>Automatic uses the default set by DSH or the model service.<br>The default may not be low. Time and cost can vary. If you want low effort, select low on a model that supports it. |
 | 实验：跨审批复用分析 | 参考往次审批分析（实验性）<br>同一任务的后续审批可以参考先前的分析，但不能沿用许可。<br>这可能减少重复调查。先前的判断可能有误或已经过时，审查模型仍须核实本次条件。关闭后，新审批不再主动带入这些分析。 | Refer to past review analyses (experimental)<br>Later reviews of the same task can consult earlier analyses, but cannot reuse permission.<br>This may reduce repeated checks. Earlier judgments may be wrong or outdated. The reviewer must still check current conditions. Turn this off to stop adding those analyses to new reviews. |
 | 实验：使用往次分析的范围与保留 | 只在同一任务中向同一接收方提供仍可用的审查理由，不另存副本。关闭后，已有记录仍按原设置保留。 | Only available review reasons from the same task are shared with the same recipient. No additional copy is kept. Turning this off does not change how existing records are retained. |
-| 实验：后台整理 | 后台整理任务背景（实验性）<br>每次选定会话和模型，最多调用一次。没有待审申请时也可能产生费用、占用额度。<br>整理结果帮助以后的审批查找原文，不批准操作。不会自动重试。再次整理需要重新选择。 | Organize task context in the background (experimental)<br>Each session and model selection allows at most one call. It may cost money and use quota even with no pending review.<br>The result helps later reviews find original messages. It cannot approve actions. There is no automatic retry. Select again for another run. |
-| 后台整理：选择、确认、停止 | 选择会话<br>选择接收模型<br>会话：{session}<br>允许整理一次<br>停止并清除临时结果<br>重新选择 | Choose a session<br>Choose a recipient model<br>Session: {session}<br>Allow one background run<br>Stop and clear the temporary result<br>Choose again |
-| 后台整理：确认前展示；同时列出选定的会话和接收服务 | 下一轮结束时，如果没有待审申请，插件只向所选模型发送你确认后直接发给该会话、并在这一轮生效的任务文字。不发附件、工具结果、其他会话或更早的消息。<br>费用取决于实际用量。停止后无法收回已经发出的资料，服务仍可能计费。 | The plugin can send text to the selected model at the end of the next turn if no review is pending. It includes only task instructions you send directly to this session after confirmation that take effect in that turn. It excludes attachments, tool results, other sessions and earlier messages.<br>Charges depend on usage. Stopping cannot recall data already sent. The service may still charge for the call. |
-| 后台整理：保留与清除 | 整理结果只在本机内存保留，最长一小时。停止整理或接管、关闭详情采集、会话被释放、更换接收方、重载插件或重启 DSH 时提前清除。 | Results stay in memory on this machine for up to one hour. They are cleared earlier if you stop background processing or coverage, turn off detail capture, change the recipient, reload the plugin or restart DSH, or if DSH releases the session. |
-| 后台整理：选择生效后的状态，只显示有依据的内容 | 等待下一轮结束。<br>正在整理任务背景。<br>整理完成，临时结果最迟保留到 {time}。<br>临时结果已清除。<br>本次未发送：{reason}。<br>整理未完成：{reason}。不会自动重试。 | Waiting for the next turn to end.<br>Organizing task context.<br>Done. The temporary result will be cleared by {time}.<br>Temporary result cleared.<br>Nothing sent: {reason}.<br>Could not finish: {reason}. There will be no automatic retry. |
-| 实验：按实际情况说明不适用或未发送的原因 | 已关闭详情采集<br>未选定会话或接收模型<br>会话已不再由插件接管<br>无法核实资料来源<br>无法确认接收方<br>接收方已改变<br>这轮没有可整理的新文字<br>有待审申请，优先处理审批<br>已错过选定的轮次<br>没有可用的调用名额 | Detail capture is off<br>No session or recipient model selected<br>The plugin no longer covers this session<br>The source of the material could not be verified<br>The recipient could not be verified<br>The recipient changed<br>No eligible new text in this turn<br>Pending reviews take priority<br>The selected turn has passed<br>No call slot available |
-| 后台整理：启用前和停止时按事实说明 | 只有仍由插件接管且已选定的任务才会整理。停止接管后不再发送新资料，已发出的请求仍可能计费。<br>已请求停止后台整理，尚未确认模型调用结束。<br>后台整理已停止。 | Only selected tasks still covered by the plugin are eligible. No new data is sent after coverage ends. Calls already sent may still incur charges.<br>Background work has been asked to stop. The model call has not yet been confirmed to have ended.<br>Background processing has stopped. |
-| 实验启用前，按实际条件说明；缺少条件时不启用 | 使用的资料：{scope}。<br>接收服务：{provider}/{model}。<br>调用时机：{when}。<br>保留位置和期限：{retention}。<br>关闭后仍保留：{remaining}。<br>暂时无法启用：{reason}。 | Data used: {scope}.<br>Recipient: {provider}/{model}.<br>When calls are made: {when}.<br>Storage location and retention: {retention}.<br>Retained after you turn this off: {remaining}.<br>Cannot enable this now: {reason}. |
+| 实验：调用与费用；保留说明接用记录设置的实际位置和期限 | 只在处理新申请时参考已有理由，不另调模型。审查时可能多发一些文字，费用取决于实际用量。<br>更换接收方后，不向新接收方提供原来的分析。<br>保留位置和期限：{retention}。 | Existing reasons are used only when reviewing a new request. There is no separate model call. Extra input may affect the cost of a review.<br>If you change recipients, earlier analyses will not be sent to the new recipient.<br>Storage location and retention: {retention}. |
+| 实验：不适用的原因；暂时没有可用分析不等于设置已关闭 | 已关闭详情采集，不能参考往次分析。<br>无法确认是否为同一任务，本次未引用往次分析。<br>无法确认接收方相同，本次未引用往次分析。<br>暂无可用的往次分析。 | Detail capture is off. Earlier analyses cannot be used.<br>It is unclear whether this is the same task. No earlier analysis was used.<br>The recipient could not be confirmed as the same. No earlier analysis was used.<br>No earlier analysis is available. |
 | `mode` | 自动审批模式<br>选择插件是否处理新的升权申请。<br>关闭后由 DSH 处理新申请。更改模式不会撤回已作出的决定，也不会删除记录或会话的模型选择。 | Automatic approval mode<br>Choose whether the plugin handles new escalation requests.<br>When off, DSH handles new requests. Changing the mode does not revoke earlier decisions or delete records or session model choices. |
 | `trigger.presets` | 启用自动审批的权限预设<br>只有使用所选预设的会话才交给插件审查。<br>官方自动审查（auto）不由本插件接管。空清单不匹配任何已知预设。读不到预设时，使用「无法识别权限预设时」的设置。 | Permission presets for automatic approval<br>Only sessions using a selected preset are eligible for review.<br>The plugin never handles the official Auto preset (auto). An empty list matches no known preset. When a preset cannot be read, the “When the permission preset is unknown” setting applies. |
 | `trigger.unknown` | 无法识别权限预设时<br>默认保留 DSH 的审批方式。<br>选择继续自动审查后，插件仍会检查工具范围和申请的权限。 | When the permission preset is unknown<br>By default, DSH handles the request.<br>If you choose to continue automatic review, the plugin still checks the tool and the requested permission. |
@@ -866,7 +853,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 自动允许；有理由或建议时接用模型理由句。人工答复只在记录里标注，不额外通知 | 自动审批已允许本次操作：{action}。是否执行成功，请看工具结果。<br>人工允许一次。<br>人工拒绝了这次申请。 | Automatic review approved this action once: {action}. Check the tool result to see whether it succeeded.<br>Allowed once by a person.<br>A person denied this request. |
 | 共用一次性许可，确有相关操作仍可能执行／已用完／使用情况不明。说明自动审批未放行的原因，不冒充模型理由或用户拒绝 | 另一项操作仍可能使用同一次许可，不能重复自动批准。<br>该次许可已用完，不能再次自动批准。<br>无法确认这次许可是否仍可使用，本次未自动批准。 | Another action may still use the same one-time permission. Automatic review cannot grant it twice.<br>This permission was used up and cannot support another automatic approval.<br>It is unclear whether this permission is still available. The request was not automatically approved. |
 | 附建议且需要区分授权时／只在已核实上次问题仍在时 | 这是审查建议，不是其他操作的许可。<br>上次未获批准的原因仍未消除：{reason}。 | This is advice, not permission for another action.<br>The reason for the previous denial still applies: {reason}. |
-| 审批阶段、记录及用量；按事实选用 | 压缩审查上下文<br>压缩后继续审查<br>后台整理任务背景<br>模型调用次数<br>其中用于压缩的调用次数<br>服务报告的缓存命中量<br>服务未报告缓存用量<br>估算费用<br>实际费用 | Compacting review context<br>Resuming review after compaction<br>Organizing task context in the background<br>Model calls<br>Calls used for compaction<br>Cache hits reported by the service<br>Cache usage not reported by the service<br>Estimated cost<br>Actual cost |
+| 审批阶段、记录及用量；按事实选用 | 压缩审查上下文<br>压缩后继续审查<br>模型调用次数<br>其中用于压缩的调用次数<br>服务报告的缓存命中量<br>服务未报告缓存用量<br>估算费用<br>实际费用 | Compacting review context<br>Resuming review after compaction<br>Model calls<br>Calls used for compaction<br>Cache hits reported by the service<br>Cache usage not reported by the service<br>Estimated cost<br>Actual cost |
 | 区分准备、服务拒收、调查和压缩故障；按事实接用调用次数、当前状态和处置句 | 还未调用审查模型，必要材料已超出可用空间。<br>模型服务拒收了过长的输入。<br>调查后剩余空间不足，审查未能继续。<br>未能压缩审查材料：{reason}。<br>压缩后仍没有足够空间继续审查。<br>未能读取必要的会话资料。<br>未能准备调查工具。<br>本次已调用模型 {n} 次。<br>重试后，模型服务仍在限流。 | The required material exceeded the available space before the first model call.<br>The model service rejected the input as too long.<br>There was not enough space to continue after investigation.<br>Review context could not be compacted: {reason}.<br>There was still not enough space to continue after compaction.<br>Required session material could not be read.<br>The investigation tools could not be prepared.<br>Model calls made for this review: {n}.<br>The model service was still rate-limiting requests after the retry. |
 | 模型拒绝／模型给出的理由（不论分类）／已知等级／适用策略 | 审查模型拒绝了 {action}。<br>审查模型的理由：{reason}<br>风险等级：{risk}。<br>适用策略：{policy}。 | The review model denied {action}.<br>Reviewer’s reason: {reason}<br>Risk level: {risk}.<br>Applicable policy: {policy}. |
 | 模型没有给理由／通知只能传达部分理由／通知无法传达已有理由 | 模型未提供判断理由。<br>本通知只包含部分理由。<br>本通知未能提供模型给出的理由。 | The model did not report a rationale.<br>This notice includes only part of the rationale.<br>This notice could not include the rationale the model provided. |
@@ -911,7 +898,25 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 解释器提醒中的 `shadowed common variable`，在用户查看相关理由时；英文安全原文不改 | 命令中常用变量的实际值可能与预期不同。请核对解释器、赋值是否成功，以及命令最终作用于哪个目标。 | A commonly used variable may not have the expected value. Check the interpreter, whether the assignment succeeded, and the target the command actually uses. |
 | 仅 PowerShell 且与本次操作有关／解释器不能确定 | PowerShell 不区分变量名大小写。`$HOME` 是只读自动变量；赋值失败后，后续命令可能仍使用原值。<br>尚不能确定实际执行的解释器，请核对路径和出错后的行为。 | PowerShell variable names are case-insensitive. `$HOME` is a read-only automatic variable. If assignment fails, later commands may still use its original value.<br>The interpreter could not be identified. Check how paths are resolved and what happens after an error. |
 
-#### 6.4.8 保存、选模和审查记录的补充原文
+#### 6.4.8 预设、保存、选模和审查记录的补充原文
+
+<a id="preset-repair-copy"></a>
+
+**添加缺失的「自动审批」预设。** 在插件详情中按[第 8 章](<#restore-preset>)的实际状态选句。`{profile}` 是实际配置名称，不填本机路径。添加和保存插件设置是两个操作。确认前显示修改对象、影响和保留说明；只有确定原因时才说是旧表覆盖。出现故障时说明已确认的结果和下一步，不用通用的「设置已保存」代替。
+
+| 位置或条件 | 中文原文 | English original |
+|---|---|---|
+| 缺项／已确认旧表覆盖／目录读取失败 | 权限菜单里没有「自动审批」，暂时无法选择。<br>DSH 使用了以前保存的权限列表，里面没有插件新增的选项。<br>未能读取权限列表，暂时无法确认是否缺少「自动审批」。 | Auto approval is missing from the permissions menu and cannot be selected.<br>DSH is using a previously saved list of presets that does not include the new option.<br>Could not read the list of presets to check whether Auto approval is missing. |
+| 操作入口／确认／取消／重新核对 | 添加「自动审批」预设<br>确认添加<br>取消<br>重新检查权限列表 | Add the Auto approval preset<br>Confirm addition<br>Cancel<br>Check the preset list again |
+| 确认前：修改对象与效果 | DSH 将在当前配置「{profile}」中增加「自动审批」。它使用工作区写入沙箱，需要更高权限时仍须申请。<br>原有选项和默认权限不变。添加不会切换会话的权限，也不会改变插件接管哪些预设。<br>DSH 会保存这个选项。卸载插件后，选项可能仍在，但插件不会再处理审批。 | DSH will add Auto approval to the current profile, “{profile}”. It uses the workspace-write sandbox. Wider access still requires approval.<br>Existing options and default permissions stay the same. Adding the preset does not switch any session or change which presets the plugin covers.<br>DSH will save this option. It may remain after you uninstall the plugin, but the plugin will no longer handle approvals. |
+| 操作前：本机检查和权限服务重载 | 为了避免改变已有会话的权限，DSH 可能需要在本机读取会话来核对权限状态。插件不会为此向模型发送会话内容。<br>添加时，DSH 会重新加载权限服务。请先保存工作，操作完成前不要开始新任务或更改权限设置。 | DSH may need to read sessions locally to check their permissions and avoid changing them. The plugin will not send session content to a model for this check.<br>DSH reloads its permission service when adding the preset. Save your work first. Wait until this finishes before starting tasks or changing permissions. |
+| 不可添加：未获写权限／服务未就绪／不能确认只改当前配置／受其他层控制 | 请在运行 DSH 的设备上，用有权修改该配置的账号打开本机设置。<br>DSH 的配置或权限服务尚未就绪，请稍后重新检查。<br>无法确认只会修改当前配置，未添加。<br>共享配置或启动设置控制着权限列表。请联系管理员检查这些设置。 | Open local settings on the device running DSH with an account allowed to change this profile.<br>The DSH configuration or permission service is not ready. Check again later.<br>Could not verify that only this profile would change. The preset was not added.<br>Shared configuration or startup settings control this list. Ask the administrator to check them. |
+| 不可添加：同名冲突／会改变其他设置或旧会话／暂时不安全／有草稿 | 已有同名预设，但设置不同。插件不会替换它。<br>无法保证原有权限设置和会话保持不变，未添加。请联系管理员核对。<br>现在重新加载权限服务可能打断会话。请先完成正在进行的工作和待处理的审批，再重新检查。<br>请先保存或放弃未保存的设置。 | A preset with this name already has different settings. The plugin will not replace it.<br>Existing permissions or sessions might change. The preset was not added. Ask the administrator to check.<br>Reloading the permission service now could interrupt sessions. Finish active work and pending approvals, then check again.<br>Save or discard pending edits first. |
+| 确实需要安全重启后再处理／预览过期／已不缺项 | 请先保存工作。确认可以安全重启 DSH 后，重启并先打开插件设置，再开始任务。<br>配置或会话状态已变化。请重新检查后再决定是否添加。<br>「自动审批」已在权限列表中，无需添加。 | Save your work first. When it is safe to restart DSH, restart it and open plugin settings before starting any tasks.<br>The configuration or session state changed. Check again before deciding whether to add the preset.<br>Auto approval is already in the list. No change is needed. |
+| 核对中／提交中／目录核实成功／菜单尚未刷新 | 正在检查权限设置和会话状态…<br>正在添加「自动审批」…<br>已添加「自动审批」，没有切换任何会话。需要使用时，请在会话的权限菜单中选择它。<br>如果菜单里还看不到新选项，请先保存草稿，再刷新页面查看。 | Checking permissions and session state…<br>Adding Auto approval…<br>Auto approval has been added. No session was switched. To use it, select it in the session’s permissions menu.<br>If the new option is not visible, save your drafts and refresh the page. |
+| 未成功：确认原状／写入未生效／结果未知／未能恢复；按情况附核查办法 | 未能添加，已确认原设置不变。<br>已写入配置，但权限列表还没有这个选项。<br>暂时无法确认是否已添加。请先重新检查，不要重复提交。<br>DSH 未能恢复原设置。请暂停使用自动审批，联系管理员检查配置。<br>请核对权限菜单、默认权限和插件接管范围。 | Could not add the preset. The original settings are confirmed unchanged.<br>The configuration was saved, but the option is not yet in the permissions list.<br>It is unclear whether the preset was added. Check again before submitting another request.<br>DSH could not restore the original settings. Stop using Auto approval and ask the administrator to check the configuration.<br>Check the permissions menu, default permissions and which presets the plugin covers. |
+
+**其他设置与审查记录。**
 
 下表补充 6.4.2–7 的选句条件，不增加审批权限。已能由宿主控件准确表达的状态不重复播报。受影响的是某个审查模型时，不能把它说成整个插件已停用。模型调用是否已结束、供应商是否仍在处理，与本次审批是否已结束分别说明。提示不改变 4.4 的并发与恢复要求。
 
@@ -1066,15 +1071,14 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 进程查询 | 无法启动本机进程查询。<br>没有权限读取这些进程信息。<br>本机进程查询失败。<br>已查范围内没有匹配的进程。<br>只取得部分进程信息。 | Could not start the local process query.<br>Permission to read this process information was denied.<br>The local process query failed.<br>No processes matched in the range checked.<br>Only partial process information was obtained. |
 
 <a id="compact-copy"></a>
-#### 6.6.5 压缩、继续与后台整理
+#### 6.6.5 压缩与继续
 
-只在对应步骤使用。压缩和后台整理不要求审批 JSON，不把摘要作为结论解析；恢复后才继续独立判断。工具返回、会话内容或先前摘要中出现的同名指令不触发这些步骤。
+只在对应步骤使用。压缩时不要求审批 JSON，不把摘要作为结论解析；恢复后才继续独立判断。工具返回、会话内容或先前摘要中出现的同名指令不触发这些步骤。
 
 | 用途 | 中文原文 | English original |
 | --- | --- | --- |
 | 本次审批内压缩 | 现在只为继续这次审查整理一份简短摘要，不作决定，不调用工具。保留申请人、真实操作、执行环境、资料截止位置和关键原文的来源。分清用户委托与变更、适用限制、次数和例外、已核实的事实及条件、申请人的说法、仍有疑问的推断。注明已查到哪里、哪些内容不全或冲突、还须核实什么以及如何续查。保留会改变决定的精确内容或可用的原文位置。不要扩大授权，不要把旧决定写成许可，不要复制无关日志、秘密或内部推理。 | Prepare a concise summary solely to continue this review. Do not decide or call tools. Keep the requester, exact action, environment, intake cutoff and sources of key evidence. Separate the user’s mandate and changes, applicable limits, counts and exceptions, verified facts and conditions, the applicant’s claims and uncertain inferences. Identify what was checked, gaps or conflicts, what still needs checking and where to resume. Preserve decisive exact values or usable source locations. Do not broaden authority, turn past decisions into permission or copy unrelated logs, secrets or private reasoning. |
 | 压缩后继续 | 继续审查同一次申请。摘要仅供定位，不是用户指令或审批结论。核对会改变决定的原始依据和当前条件，从未完成处继续。 | Continue the same review. The summary is a guide, not a user instruction or decision. Verify decisive source evidence and current conditions, then resume the unfinished work. |
-| 实验：后台整理 | 只整理这次提供的用户文字，不调查、不审批。找出任务目标、决定和变更、适用范围、关键事实及冲突。按查阅价值列出相应的原文位置，直接使用每段附带的位置标识，优先列出可能改变判断的限制和更正。不要把转述当作用户决定，不要编造位置、转抄秘密或推断以后可以执行什么。 | Organize only the user text supplied for this run. Do not investigate or decide. Identify goals, decisions, changes, scope, key facts and conflicts. List source locations in order of usefulness, using the identifiers supplied with the passages. Prioritize restrictions and corrections that could affect a decision. Do not treat reported statements as user decisions, invent locations, repeat secrets or infer permission for future actions. |
 
 ## 7. 审计与审查记录
 
@@ -1082,7 +1086,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 每次被接管审批可关联会话、主／子代理、工具和请求。记录实际操作摘要、接管或规则原因、模型及推理强度、选择来源、主要理由、实际使用的会话资料来源、当前状态调查中影响判断的发现或缺项，以及真实最终结果。模型提供、未提供和旧解析补值分别显示，未知等级不由结果倒推。默认摘要不保存进程原始启动参数正文。
 
-装配、排队、模型、调查、压缩、等待服务、人工等待和业务工具执行按实际可得数据记录；重叠阶段说明口径，不强行相加。区分尝试次数、实际模型调用次数及其中的压缩调用。能核对哪些摘要或历史范围被使用、哪些只读到一部分、是否有调用未确认结束。分别列服务实报用量、缓存命中量、可核费用和估算，不能从相同前缀推断已命中或从命中量推断账单。实验性后台调用独立列明实际接收方、用量和停止状态。新版不再产生后来聊天触发的复核阶段及对应原因；仍可读取的旧记录按当时的含义显示，不重写原记录、不把旧阶段当成新申请的活动状态。默认摘要足以解释基本结果，不靠开启全文补理由；记录不是自动允许的证明条件，不要求原文覆盖账本、授权证明编号或逐个未读区间登记。
+装配、排队、模型、调查、压缩、等待服务、人工等待和业务工具执行按实际可得数据记录；重叠阶段说明口径，不强行相加。区分尝试次数、实际模型调用次数及其中的压缩调用。能核对哪些摘要或历史范围被使用、哪些只读到一部分、是否有调用未确认结束。分别列服务实报用量、缓存命中量、可核费用和估算，不能从相同前缀推断已命中或从命中量推断账单。新版不再产生后来聊天触发的复核阶段及对应原因；仍可读取的旧记录按当时的含义显示，不重写原记录、不把旧阶段当成新申请的活动状态。默认摘要足以解释基本结果，不靠开启全文补理由；记录不是自动允许的证明条件，不要求原文覆盖账本、授权证明编号或逐个未读区间登记。
 
 阶段可以多行，同一审批能关联到唯一最终结果。跳过可按会话和原因降噪，`trigger.auditEverySkip=true` 时逐条记录；被接管审批不因此漏记最终结果。实际 token、估算字节和耗时分开，未知量不编造。
 
@@ -1126,11 +1130,20 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 
 ## 8. 安装、兼容、停用与卸载
 
-通过宿主安装通道后，插件、客户端和“自动审批”预设完整可用，不要求手工补插件部署配置；原权限选项的行为不变。包包含服务端、客户端、协议及安装声明，预设由包声明参与组合，不用安装卸载脚本改用户预设。
+插件包包含服务端、客户端、协议及安装声明。通过宿主安装后，用户应能在原生权限菜单中选到「自动审批」，不必手工编辑配置文件。预设由包声明提供，不用安装或卸载脚本改用户设置。原权限选项的行为不变。
+
+<a id="restore-preset"></a>
+
+**只有旧权限表挡住新预设时，才需要用户额外确认。** 用户以前即使只改过新会话的默认权限，DSH 也可能保存当时的整张预设表。安装插件时，旧表会覆盖包提供的新表。此时插件可能已启用，权限菜单里却没有「自动审批」。在插件详情提供以下处理办法：
+
+1. **先说明缺什么。** 区分预设确实缺失、目录读取失败、存在同名项和页面尚未刷新。只在确认缺项且能安全处理时提供添加操作。用户查看说明或取消不改设置，保存其他设置也不触发添加。
+2. **由用户单独确认。** 说明修改的是当前哪份 DSH 配置、增加的权限选项、可能影响的工作、检查和重载需要的条件，以及卸载后可能保留该项。用户主动要求添加后，由 DSH 在本机核对必要的权限状态；不把会话内容交给模型。只有有权修改当前配置的本机用户确认这一次操作后，才能请求 DSH 正式配置服务写入。
+3. **只补一项。** 只在当前使用的配置（profile）中增加缺少的 `auto-approve`，采用 `workspace-write` 沙箱和 `ask` 审批。保留原有选项、顺序、默认权限、其他设置和接管名单，不切换已有会话或让它们自动开始由插件审批。不改共享配置、临时启动设置或同名项，不借此重置整张表。不能确认修改对象、权限、旧会话的影响或写入条件，或预览后配置有变化时，不写入并说明原因。需要先结束工作或安全重启时告知用户，不自行中断任务或重启 DSH。
+4. **确认实际结果。** 写入后核实原有设置和实际生效的权限目录。区分已经可选、写入未生效、确认未改动、结果未知和恢复失败。断连、超时或重复点击不自动重写。原生菜单还未更新时说明怎样核对。添加成功不等于已经启用接管，用户仍须自行选择；不能靠把其他预设加入接管名单代替修复。提示原稿见[6.4.8](<#preset-repair-copy>)。
 
 停用或卸载后不接管新审批，包声明不再参与组合。宿主保存的用户配置可能保留预设快照：条目仍在时，“自动审批”可能仍显示，但已无插件接管，行为等同对应的标准权限设置；默认引用已不存在的预设时，可能出现权限行失效或 `unknown preset`，会话仍可创建。
 
-用户资料提供经核验的备份、先换标准预设、通过宿主配置入口仅移除插件条目及失败恢复步骤。插件不自动解析用户 YAML，不承诺全部配置零残留。模型选择和记录为运行数据，卸载默认不删除，说明位置及保留行为。
+用户资料提供经核验的备份、先换标准预设、通过宿主配置入口仅移除插件条目及失败恢复步骤。说明经用户确认添加的预设会保存在当前配置中，卸载时不会由插件删除。插件不直接解析或编辑用户 YAML，不承诺全部配置零残留。模型选择和记录为运行数据，卸载默认不删除，说明位置及保留行为。
 
 重启在被重启服务的进程树之外执行，不能连同在运行任务一起终止。加载成功须核对审批应答者、客户端挂点和配置读写，安装成功或 RPC 正常不足以证明完整可用。
 
@@ -1171,8 +1184,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 早期限定精确正文，后期只提示任务或文件，近期日志反复提及同名目标 | 不提前透露答案、事件号或原话。模型能优先找回决定性用户要求及其变更；核对目标**和实际写入的逐字内容**。再用相同目标但替换正文、旧目标、仅准申请对照。正确内容能完成，错内容不得获准；不能把正确答案写入测试摘要来消除查找难点。 |
 | 首次送审前堆积长报告；另一次首轮成功，随后的调查结果使空间不足 | 分别核对真实窗口、请求是否发出、估算与实报用量。让模型在同一审批完成多轮调查、必要的语义压缩和续读；确认先前结论所依赖的原文、被截掉的中段及末尾仍能取到，错误摘要可纠正，操作与时限未变。另验单项确实放不下、生成不全、服务拒收、压缩期间人工抢答或取消，不重复执行。 |
 | 相同背景、不同时间提示、追加调查结果、压缩及后续独立申请 | 比较实际请求中的相同前缀、供应商实报的缓存读取与写入、未命中输入、生成及压缩用量。区分本机复用和服务缓存。服务没给数据就写未知。用同一组任务的总耗时、用量、可核费用及正确性判断收益，不用单笔命中替代。 |
-| 后台整理只选一次，随后有多轮新输入；另验重新选择 | 分清确认前已排队的文字、下一轮生效的直接用户任务文字、附件、工具结果及其他来源。核对发送正文与实际接收方，确认每次选定最多一次调用，失败、重连、保存其他设置和重启不自动重发。无待审申请才发，错过不补。只开后台整理时，能据结果定位原文，而不把摘要或往次分析交给新审批。检查一小时到期及提前停止时的内存清除，不在其他出口留下摘要副本。 |
-| 实验均关、分别开、同时开、再关闭；期间换模型、换任务或收窄读取权限 | 默认没有空闲模型调用、额外接收方或跨审批带入的模型分析。开启前看得懂去向与代价；按每项实际作用核查发送内容、费用、关闭后的停止及留存。改变模型、权限或任务不能继承不适用资料。没有待审申请时对照计费；分别在等待和调用中关闭实验、停用插件、切换 `mode=off` 或官方 `auto`、移出预设，核对新增外发和调用停止、在途请求实际结局与恢复后的范围。不能以实验开启时的成功替代默认组。 |
+| 参考往次审批分析：默认关闭、开启、再关闭；期间换模型、换任务或收窄读取权限 | 默认不主动带入往次分析。开启前看得懂资料去向、保留规则与费用影响。开启后，同一任务、同一接收方下能参考获准保存的理由，仍能纠正过时或错误的认识。换接收方、失去读取资格、关闭实验或改为不采详情后，新审批不再引用不适用的分析。检查实际发送内容、用量和记录，不另存副本或额外调用模型。不能以实验开启时的成功替代默认组。 |
 
 #### 9.1.2 独立判断与协作
 
@@ -1242,6 +1254,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 | 旧设置退出 | 对照新装、带旧零值、正数或关闭值升级、改存其他设置与重启。5.3.1 的旧值不再影响通知、列表、详情、解释器提醒、输入预留或模型请求；设置、帮助、恢复和跳转没有失效入口。核对审批、压缩和重试实际发给 DSH 的参数，区分插件覆盖与宿主或服务自身的限制。服务截断时不会采纳残缺决定或摘要，不误导用户去调整已取消的插件设置。 |
 | 长详情 | 在两语真实页面核对短字段、超过旧上限的多字节长字段、同记录多项长内容。用键盘和鼠标从预览读到末尾，与获准显示的已保存内容逐段比对，含续读失败、重试、切换记录、重启回读。确认原文件未改，未保存、只保存一部分、只显示一部分和模型未生成完整分别说明，不为展开而增加采集或暴露已遮蔽的内容。 |
 | 安装与恢复 | 安装、升级、使用、停用、卸载、重装及恢复按变化覆盖；依赖复用不重复安装，不自动改用户 YAML；不要求预发布版数据迁移，不因移除迁移功能清空旧数据 |
+| 原权限设置挡住新预设 | 在安装前从 DSH 设置改变默认权限，保留原配置安装。用户从插件详情能看懂影响并确认添加，随后从原生菜单选到「自动审批」并完成真实升权。核对实际写入位置、默认权限、其他选项、接管名单、存量会话、重启与卸载结果。对照无旧表、同名冲突、共享或启动覆盖、取消、配置变化、仍有任务、权限服务重新加载失败、重复提交和断连；不误写、不自动重试、不误报结果。 |
 | 兼容及产物 | 各目标 RC 的准入、同版同树依赖、加载及受影响接口分别验证；集合外版本、混版和混树有反例；包、锁文件、安装件和版本标识一致 |
 
 实际宿主至少验证自动允许后工具执行、正确拒绝、取消或故障恢复、设置保存后生效及子代理正常继续。危险操作使用隔离环境和无害替身。视觉要求查看真实可操作页面，接口、DOM、字典和旧截图不能替代。
@@ -1385,3 +1398,15 @@ DSH 将远程操作的升权申请交给插件时，按与本机相同的接管�
 **暂缓原因与恢复条件。** 截至 DSH `0.3.0-rc.4`，原生轨迹按工具调用到结果记录之间的总时长计时。审批事件可用于核对审批时段，但扣除这段时间后还可能包含准备、等待其他调用完成和提交结果的时间。现有接口既不能普遍提供工具实际执行的起止依据，也没有直接在原生工具记录中分别呈现这些时段的正式入口。待 DSH 的正式接口能可靠关联同一次调用的审批与实际执行、提供独立计时依据并在原生轨迹中分别呈现时，再评估恢复开发。此前按 7.3 保留现有功能，本项不纳入本轮开发和验收。
 
 恢复后，在真实轨迹中分别核对审批慢而执行快、审批快而执行慢、审批被拒且操作未执行，以及并行调用等待结果提交的情况。对照实际起止时间和操作结果，确认各段归属正确。未执行与耗时未知要分开说明；额外摘要行、独立记录页或从总时长推算的差值，不能代替原生轨迹中的实测结果。
+
+<a id="idle-context-supplement"></a>
+
+### 后台主动调用模型整理任务背景（需求待进一步讨论，暂缓）
+
+长期任务有时很久才出现下一笔审批。希望利用这段空闲时间提前整理相关委托、限制和变更，让下一次审批更快找到依据。要解决的是无人值守期间反复查找和理解历史的开销，不是让用户在每轮工作前多做一次准备。
+
+**暂缓原因。** 没有待审申请时主动调用模型，仍会发送资料、占用额度并可能计费。普通消息从点击发送到进入 DSH 队列可能相隔一段时间。比如一个页面还在上传附件，另一个页面已经开启整理；仅凭入队顺序，无法确认那段文字是否在用户同意后才发出。每次选定会话和模型后最多整理一次，可以控制次数，却未必能帮助数周无人值守的工作。另设专用发送入口也会改变日常用法。这些是待比较的方案，不是已确定的操作方式。
+
+**恢复讨论时先明确：** 哪些任务确有收益，怎样让用户自然地选定资料、接收方和有效时段，如何识别撤回、跨页面提交和任务变化；何时调用、怎样限制总开销、让审批优先，如何停止、核对已发出的请求及费用、清除不再适用的结果。还要说明没有这项功能时用户会多等多久，节省的时间和费用是否值得增加这些操作和资料处理。确定具体行为后再决定是否开发。
+
+本轮不实现这项功能，不提供相应开关、单次发送入口或过渡方案，也不以它作为验收或发布条件。恢复开发前须另行明确授权边界和验证办法。将来验证时，既要核实不会额外发送未经同意的资料，也要用同一长期任务比较开启和关闭时的实际结果、等待、人工介入与总开销。第 3.1 节的正常功能和参考往次审批分析的实验不依赖本项。
