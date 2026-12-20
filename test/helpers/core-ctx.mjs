@@ -127,6 +127,44 @@ export async function withoutUncaught(body) {
   }
 }
 
+// 宿主声明 host:'bound' 的内置工具（0.3.0-rc.1–rc.4）；本地调用时 exec.host 为 undefined。
+const BOUND_TOOLS = new Set([
+  'bash', 'write', 'read', 'edit', 'apply_patch', 'read_image', 'glob', 'grep', 'run_code',
+]);
+// 宿主声明 host:'independent' 的内置工具：不能凭 exec.host 为空认定本机。
+const INDEPENDENT_TOOLS = new Set(['list_host', 'web_fetch', 'web_search', 'ask_user', 'todo_write', 'plan_mode']);
+
+/** 模拟宿主为本地调用解析出的工具定义（与真实工具定义声明的 host 模式一致）。 */
+export function localToolDefinition(name) {
+  if (BOUND_TOOLS.has(name)) return { name, host: 'bound' };
+  if (INDEPENDENT_TOOLS.has(name)) return { name, host: 'independent' };
+  return { name };
+}
+
+/**
+ * 补上本地执行证据的缓存记录，模拟经 tools/pre-execute 写入的本地动作。仅用于测试中直接预置缓存；
+ * 需要未知位置、旧缓存形态或 explicit/independent 的用例不要经过本函数。
+ */
+export function localActionRecord(record) {
+  if (record === null || record === undefined || typeof record !== 'object') return record;
+  return {
+    hostCaptured: true,
+    definitionName: record.name,
+    definitionHost: 'omitted',
+    executionToken: undefined,
+    parentPresent: false,
+    parentToken: undefined,
+    host: undefined,
+    parentHost: undefined,
+    ...record,
+  };
+}
+
+/** 以本地执行证据写入动作缓存；返回值与 cache.put 相同。 */
+export function putLocal(cache, sessionId, callId, record) {
+  return cache.put(sessionId, callId, localActionRecord(record));
+}
+
 /** 内存文件系统：覆盖 config-migration 用到的 node:fs 子集。 */
 export function memFs(initial = {}) {
   const files = new Map(Object.entries(initial));

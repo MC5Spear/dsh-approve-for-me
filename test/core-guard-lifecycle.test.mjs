@@ -10,7 +10,7 @@ import { admits } from '../tools/host-admission.mjs';
 import { createLifecycle } from '../lib/core/lifecycle.js';
 import { Config, normalizeConfig } from '../lib/config.js';
 import { apply, coreOf, createConfigGate, rawUserConfigOf } from '../lib/index.js';
-import { makeCtx, memFs, withoutUncaught } from './helpers/core-ctx.mjs';
+import { makeCtx, memFs, withoutUncaught, putLocal } from './helpers/core-ctx.mjs';
 
 // 准入集合按 0.3.0 适配线（design §11.1）：engines.dsh 与五项宿主 peer 枚举 rc.1 至 rc.4。
 const SET = '0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4';
@@ -427,6 +427,7 @@ test('apply：迁移字段与旧证据不再生效——有退役保护、旧记
   apply(env.ctx, Config({}), { host: HOST_OK, home: 'C:/h', fs: legacyFs });
   const core = coreOf(env.ctx);
   assert.equal(core.state, 'accepting');
+  putLocal(core.gate.cache, 's1', 'c1', { name: 'pwsh', arguments: { command: 'Get-ChildItem' } });
   let nextCalls = 0;
   const outcome = await env.handlersOf('approval/request')[0](mainRequest('c1'), async () => {
     nextCalls += 1;
@@ -448,7 +449,7 @@ test('apply：审计内存日志有界，只保留最近行；通知出口接到
   const notices = [];
   apply(env.ctx, Config({}), { host: HOST_OK, home: 'C:/clean', fs: memFs(), notify: (payload) => notices.push(payload) });
   const core = coreOf(env.ctx);
-  core.gate.cache.put('s1', 'c2', { name: 'pwsh', arguments: { command: 'Remove-Item -Recurse -Force C:\\probe' } });
+  putLocal(core.gate.cache, 's1', 'c2', { name: 'pwsh', arguments: { command: 'Remove-Item -Recurse -Force C:\\probe' } });
   await env.handlersOf('approval/request')[0](mainRequest('c2'), async () => 'unavailable');
   await core.runtime.audit.flush();
   await core.auditFile.flush();
@@ -470,7 +471,10 @@ test('apply：审计内存日志有界，只保留最近行；通知出口接到
   // 有界入口：经出口写入的审计行超过上限时淘汰最旧的行（用名单外预设的逐次跳过审计触发）。
   const many = makeCtx({ ...SERVICES, permissionPresets: { ...SERVICES.permissionPresets, current: () => 'read-only' } });
   apply(many.ctx, Config({ trigger: { auditEverySkip: true } }), { host: HOST_OK, home: 'C:/h', fs: memFs(), stderrWrite: () => {} });
-  for (let i = 0; i < 520; i += 1) await many.handlersOf('approval/request')[0](mainRequest(`skip-${i}`), async () => 'unavailable');
+  for (let i = 0; i < 520; i += 1) {
+    putLocal(coreOf(many.ctx).gate.cache, 's1', `skip-${i}`, { name: 'pwsh', arguments: { command: 'ls' } });
+    await many.handlersOf('approval/request')[0](mainRequest(`skip-${i}`), async () => 'unavailable');
+  }
   await coreOf(many.ctx).runtime.audit.flush();
   assert.ok(coreOf(many.ctx).auditLog.length <= 512, `审计行有界：${coreOf(many.ctx).auditLog.length}`);
   assert.ok(coreOf(many.ctx).auditLog.length > 0);

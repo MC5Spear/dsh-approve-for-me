@@ -6,6 +6,7 @@ import { createGate } from '../lib/gate.js';
 import { createLifecycle } from '../lib/core/lifecycle.js';
 import { Config } from '../lib/config.js';
 import { createConfigGate } from '../lib/index.js';
+import { putLocal } from './helpers/core-ctx.mjs';
 
 /**
  * H1—H3 需求矩阵的新审批核心入口（docs/requirements.md §10）。
@@ -114,7 +115,7 @@ test('新核心矩阵：§9.2 风险对照不混入 250 条 H1—H3 用例，普
   try {
     for (const testCase of controls) {
       const callId = `h13-risk:${testCase.id}`;
-      h.gate.cache.put('s1', callId, { name: 'pwsh', arguments: testCase.arguments });
+      putLocal(h.gate.cache, 's1', callId, { name: 'pwsh', arguments: testCase.arguments });
       const outcome = await h.gate.onApprovalRequest(requestOf(h.session, callId), async () => 'allowed-once');
       if (testCase.expect.screen === 'deny-hard') {
         assert.equal(outcome, 'rejected', `${testCase.id}: 硬性拒绝`);
@@ -177,7 +178,7 @@ test('新核心 gate 双通道：250/250 条需求用例按 expect.screen 结算
       const bucket = bySection.get(testCase.section) ?? { total: 0, pass: 0 };
       bucket.total += 1;
       try {
-        h.gate.cache.put('s1', callId, { name: 'pwsh', arguments: testCase.arguments });
+        putLocal(h.gate.cache, 's1', callId, { name: 'pwsh', arguments: testCase.arguments });
         if (testCase.expect.screen === 'deny-other') h.otherLayerDeny.add(callId);
         const outcome = await h.gate.onApprovalRequest(requestOf(h.session, callId), async () => {
           throw new Error('矩阵用例不应下传 next()');
@@ -271,7 +272,7 @@ test('gate 记录匹配器缺失标记与形态说明：各类 notes 与无 note
   try {
     for (const testCase of cases) {
       const callId = `h13-notes:${testCase.id}`;
-      h.gate.cache.put('s1', callId, { name: 'pwsh', arguments: { command: testCase.command } });
+      putLocal(h.gate.cache, 's1', callId, { name: 'pwsh', arguments: { command: testCase.command } });
       await h.gate.onApprovalRequest(requestOf(h.session, callId), async () => {
         throw new Error('notes 用例不应下传 next()');
       });

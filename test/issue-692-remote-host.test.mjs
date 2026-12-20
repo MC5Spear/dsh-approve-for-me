@@ -15,7 +15,7 @@ import { createConfigGate } from '../lib/index.js';
 import { Config } from '../lib/config.js';
 import { HOST_VERDICTS, classifyHost, hasHostTarget } from '../lib/core/host-selection.js';
 import { identifyEscalation } from '../lib/core/escalation.js';
-import { makeCtx } from './helpers/core-ctx.mjs';
+import { makeCtx, localToolDefinition, localActionRecord } from './helpers/core-ctx.mjs';
 import { harness as runtimeHarness, escalationReq as rtEscalationReq, session as rtSession } from './helpers/runtime-harness.mjs';
 
 const session = (id, header = {}) => ({ id, header: { id, ...header } });
@@ -77,9 +77,9 @@ function gateHarness({ config = Config({}), presets = new Map([['s1', 'auto-appr
 }
 
 /** 经 tools/pre-execute 写缓存；`exec` 可带 `host` 与 `parent: { token, host }`（rc.1/rc.2 形状）。 */
-async function preExecute(gate, sessionObj, callId, { name = 'pwsh', arguments: args = { command: 'Get-ChildItem' }, host, parent } = {}) {
+async function preExecute(gate, sessionObj, callId, { name = 'pwsh', arguments: args = { command: 'Get-ChildItem' }, host, parent, definition = localToolDefinition(name) } = {}) {
   let nextCalled = 0;
-  const result = await gate.onPreExecute({ name, arguments: args, callId, agent: { session: sessionObj }, ...(host === undefined ? {} : { host }), ...(parent === undefined ? {} : { parent }) }, async () => { nextCalled += 1; return 'next'; });
+  const result = await gate.onPreExecute({ name, definition, arguments: args, callId, agent: { session: sessionObj }, ...(host === undefined ? {} : { host }), ...(parent === undefined ? {} : { parent }) }, async () => { nextCalled += 1; return 'next'; });
   assert.equal(result, 'next');
   assert.equal(nextCalled, 1, 'pre-execute 只写缓存并 next()');
 }
@@ -166,9 +166,9 @@ test('ISS-692 ② 补充：缓存只有 parentHost 非本机（远程程序内�
       { local: false, verdict: HOST_VERDICTS.remoteParentHost },
     );
   }
-  // 对照：缓存明确本机而理由为远程形态 → mismatch。
+  // 对照：缓存明确本机（实际执行对象与工具定义证明本机）而理由为远程形态 → mismatch。
   assert.deepEqual(
-    classifyHost({ cacheStatus: 'hit', record: { host: undefined, parentHost: undefined }, escalation: remote }),
+    classifyHost({ cacheStatus: 'hit', record: localActionRecord({ name: 'pwsh', host: undefined, parentHost: undefined }), escalation: remote }),
     { local: false, verdict: HOST_VERDICTS.mismatch },
   );
 });
@@ -302,9 +302,7 @@ test('ISS-692 ④：缓存带 `exec.host` 非本机目标而 reason 为本机形
 
 test('ISS-692 ⑤：本机申请（exec.host 与 exec.parent 均为空、本机形态理由）→ 接管、送审、获准结算并记录不变', async () => {
   const h = gateHarness({ review: async () => ({ kind: 'model-allow' }) });
-  const base = { name: 'pwsh', arguments: { command: 'npm run build' }, callId: 'c-local' };
-  // 与宿主本机工具一致：exec.host 与 exec.parent 都是 undefined。
-  await h.gate.onPreExecute({ ...base, agent: { session: session('s1') } }, async () => 'next');
+  await preExecute(h.gate, session('s1'), 'c-local', { name: 'pwsh', arguments: { command: 'npm run build' } });
   const req = {
     agent: { session: session('s1') },
     toolName: 'pwsh',
@@ -330,18 +328,87 @@ test('ISS-692 ⑤：本机申请（exec.host 与 exec.parent 均为空、本机�
   assert.equal(cached.record.parentHost, undefined);
 });
 
-test('ISS-692 ⑤ 补充：缓存通过 put 预置（无 host 字段）的本机申请仍接管，说明旧缓存形态不受影响', async () => {
+test('ISS-692 ⑤ 补充：工具定义无法证明本机执行（缺失、名称不符、explicit/independent、非法模式）→ 原样交回 unknown-host，不查询本机对象', async () => {
+  const variants = [
+    { label: 'definition-missing', definition: null },
+    { label: 'definition-name-mismatch', definition: { name: 'bash', host: 'bound' } },
+    { label: 'definition-explicit', definition: { name: 'pwsh', host: 'explicit' } },
+    { label: 'definition-independent', definition: { name: 'pwsh', host: 'independent' } },
+    { label: 'definition-invalid-mode', definition: { name: 'pwsh', host: 'elsewhere' } },
+  ];
+  for (const item of variants) {
+    const h = gateHarness({ review: async () => ({ kind: 'model-allow' }) });
+    await preExecute(h.gate, session('s1'), `c-${item.label}`, { name: 'pwsh', definition: item.definition });
+    const req = {
+      agent: { session: session('s1') },
+      toolName: 'pwsh',
+      callId: `c-${item.label}`,
+      reason: 'escalate sandbox to workspace-write: 写入构建产物',
+      signal: new AbortController().signal,
+    };
+    await assertHandedBack(h, req, 'unknown-host');
+    assertNoLocalLookup(h);
+    assert.equal(h.reviewCalls.length, 0, `${item.label}: 不送审`);
+  }
+});
+
+test('ISS-692 ⑤ 补充：缓存未命中 + 本机形态理由不是本机证据 → 原样交回 unknown-host，不查询本机对象、不送审、不写记录', async () => {
+  const h = gateHarness({ review: async () => { throw new Error('must not review'); } });
+  const req = {
+    agent: { session: session('s1') },
+    toolName: 'pwsh',
+    callId: 'c-cache-miss-local',
+    reason: 'escalate sandbox to workspace-write: 写入构建产物',
+    signal: new AbortController().signal,
+  };
+  await assertHandedBack(h, req, 'unknown-host');
+  assertNoLocalLookup(h);
+  assert.equal(h.reviewCalls.length, 0);
+  assert.equal(h.humanCalls.length, 0);
+  assert.equal(h.notices.length, 0);
+  // 缓存未命中无记录可被主机判定消费；后续同一请求仍按未知交回，不会因前一次变成缓存命中或写记录。
+  h.gate.stats.passthrough = 0;
+  await assertHandedBack(h, req, 'unknown-host');
+});
+
+test('ISS-692 ⑤ 补充：嵌套本机调用须带父执行令牌才能证明本机；缺父令牌交回 unknown-host，带令牌按本机接管', async () => {
+  const missingToken = gateHarness({ review: async () => ({ kind: 'model-allow' }) });
+  await preExecute(missingToken.gate, session('s1'), 'c-nested-no-token', { name: 'pwsh', parent: {} });
+  await assertHandedBack(missingToken, {
+    agent: { session: session('s1') },
+    toolName: 'pwsh',
+    callId: 'c-nested-no-token',
+    reason: 'escalate sandbox to workspace-write: 写入构建产物',
+    signal: new AbortController().signal,
+  }, 'unknown-host');
+  assertNoLocalLookup(missingToken);
+
+  const nested = gateHarness({ review: async () => ({ kind: 'model-allow' }) });
+  await preExecute(nested.gate, session('s1'), 'c-nested-local', { name: 'write', parent: { token: { id: 'outer-token' } } });
+  const outcome = await nested.gate.onApprovalRequest({
+    agent: { session: session('s1') },
+    toolName: 'write',
+    callId: 'c-nested-local',
+    reason: 'escalate sandbox to workspace-write: 写入构建产物',
+    signal: new AbortController().signal,
+  }, async () => 'passthrough');
+  assert.equal(outcome, 'allowed-once', '外层本机、带父令牌的嵌套本机调用仍接管');
+  assert.equal(nested.reviewCalls.length, 1);
+});
+
+test('ISS-692 ⑤ 补充：没有执行对象/定义证据的旧缓存形态不能证明本机，原样交回宿主且不查询本机对象', async () => {
   const h = gateHarness({ review: async () => ({ kind: 'model-allow' }) });
   h.gate.cache.put('s1', 'c-legacy', { name: 'pwsh', arguments: { command: 'Get-ChildItem' } });
-  const out = await h.gate.onApprovalRequest({
+  const req = {
     agent: { session: session('s1') },
     toolName: 'pwsh',
     callId: 'c-legacy',
     reason: 'escalate sandbox to workspace-write: 列出文件',
     signal: new AbortController().signal,
-  }, async () => 'passthrough');
-  assert.equal(out, 'allowed-once');
-  assert.equal(h.reviewCalls.length, 1);
+  };
+  await assertHandedBack(h, req, 'unknown-host');
+  assertNoLocalLookup(h);
+  assert.equal(h.reviewCalls.length, 0);
 });
 
 // ── ⑥ 非本机申请不查询本机同名对象（路径/进程/日志/目录）────────────────
@@ -392,7 +459,7 @@ test('ISS-692 ⑥：非本机申请不查询本机同名对象——本机会话
   ];
   for (const item of cases) {
     if (item.cache !== false) {
-      const execution = { name: item.name, arguments: item.arguments, callId: item.callId, agent: { session: session('s1') } };
+      const execution = { name: item.name, definition: localToolDefinition(item.name), arguments: item.arguments, callId: item.callId, agent: { session: session('s1') } };
       if (item.host !== undefined) execution.host = item.host;
       if (item.parent !== undefined) execution.parent = item.parent;
       assert.equal(await gate.onPreExecute(execution, async () => 'next'), 'next');
@@ -413,6 +480,59 @@ test('ISS-692 ⑥：非本机申请不查询本机同名对象——本机会话
     assert.equal(notices.length, 0, `${item.callId}: 无通知`);
     assert.ok(auditEntries.some((entry) => entry.action === 'skip' && entry.reason === item.verdict), `${item.callId}: 跳过审计`);
   }
+});
+
+test('ISS-692 ⑥ 补充：可读日志里有同名动作请求但缓存未命中，位置未知仍交回宿主，不读日志、不查本机对象', async () => {
+  const accessed = [];
+  const fail = (label) => () => { accessed.push(label); throw new Error(`must not ${label}`); };
+  const lifecycle = createLifecycle({ stopWaitMs: 100 });
+  const auditEntries = [];
+  const notices = [];
+  const reviewCalls = [];
+  const gate = createGate({
+    lifecycle,
+    config: createConfigGate(Config({})),
+    services: {
+      sessionQuery: () => ({
+        observeSession: async () => {
+          accessed.push('sessionQuery.observeSession');
+          return {
+            header: { id: 's1' },
+            events: [{ type: 'tool/call', seq: 1, data: { callId: 'c-log-only', name: 'pwsh', arguments: '{"command":"Get-ChildItem"}' } }],
+            [Symbol.dispose]: () => {},
+          };
+        },
+        readTitleSnapshot: fail('sessionQuery.readTitleSnapshot'),
+      }),
+      workingDirectory: () => ({ get: fail('workingDirectory.get'), ensure: fail('workingDirectory.ensure') }),
+      permissionPresets: () => ({ current: fail('permissionPresets.current'), resolve: fail('permissionPresets.resolve'), set: fail('permissionPresets.set') }),
+      approval: () => ({ request: fail('approval.request'), setPolicy: fail('approval.setPolicy') }),
+      agents: () => ({ get: fail('agents.get'), list: fail('agents.list') }),
+      sessions: () => ({ list: fail('sessions.list'), get: fail('sessions.get') }),
+      shell: () => ({ sandboxMode: 'workspace-write' }),
+      intake: () => undefined,
+    },
+    review: async (binding) => { reviewCalls.push(binding); return { kind: 'model-allow' }; },
+    log: { warn: () => {}, info: () => {} },
+    outlets: { audit: (line, entry) => auditEntries.push(entry ?? { reason: line }), notify: (payload) => notices.push(payload) },
+  });
+  let nextCalls = 0;
+  const sentinel = { host: 'answer' };
+  const out = await gate.onApprovalRequest({
+    agent: { session: session('s1') },
+    toolName: 'pwsh',
+    callId: 'c-log-only',
+    reason: 'escalate sandbox to workspace-write: 列出目录',
+    signal: new AbortController().signal,
+  }, async () => { nextCalls += 1; return sentinel; });
+  assert.equal(out, sentinel, '原样交回宿主');
+  assert.equal(nextCalls, 1);
+  assert.equal(gate.stats.taken, 0);
+  assert.equal(String(gate.stats.lastDecision), 'passthrough:unknown-host');
+  assert.deepEqual(accessed, [], `不读日志、不查本机对象，实际访问：${accessed.join(', ')}`);
+  assert.equal(reviewCalls.length, 0);
+  assert.equal(notices.length, 0);
+  assert.ok(auditEntries.some((entry) => entry.action === 'skip' && entry.reason === 'unknown-host'));
 });
 
 test('ISS-692 ⑥ 本机对照：同样字样的本机申请照常进入预设读取与送审（证明上面的断言不是因为流程整体短路）', async () => {
@@ -442,7 +562,7 @@ test('ISS-692 端到端：非本机申请不产生插件审查记录（reviews �
     const requestSession = rtSession('s1', {});
     // ① 缓存带非本机目标（`ToolExecution.host = ToolHostTarget`，`run_code` 这类 `host:'bound'` 工具的
     // pre-execute 真实入参形态）；理由为本机形态（程序级升权不写 host）→ 按非本机交回（remote-host）。
-    await h.runtime.onPreExecute({ name: 'run_code', arguments: { code: 'return 1' }, callId: 'c-e2e-host', agent: { session: requestSession }, host: HOST_TARGET }, async () => 'next');
+    await h.runtime.onPreExecute({ name: 'run_code', definition: { name: 'run_code', host: 'bound' }, arguments: { code: 'return 1' }, callId: 'c-e2e-host', agent: { session: requestSession }, host: HOST_TARGET }, async () => 'next');
     let nextCalls = 0;
     const out1 = await h.runtime.onApprovalRequest(rtEscalationReq(requestSession, 'c-e2e-host', 'run_code', {
       reason: 'escalate sandbox to workspace-write: 编译并把输出写回工作区',
@@ -454,7 +574,13 @@ test('ISS-692 端到端：非本机申请不产生插件审查记录（reviews �
       reason: 'escalate sandbox to workspace-write on devbox in /home/dev/work: 写入构建产物',
     }), async () => 'allowed-once');
     assert.equal(out2, 'allowed-once');
-    assert.equal(reviewCalls, 0, '两次都没有调用审查模型');
+    // ④ 缓存未命中、理由为本机形态（丢失执行对象后从日志/回调恢复的典型形态）→ 位置未知交回，不盲接管。
+    const out3 = await h.runtime.onApprovalRequest(rtEscalationReq(requestSession, 'c-e2e-local-miss', 'pwsh', {
+      reason: 'escalate sandbox to workspace-write: 写入构建产物',
+    }), async () => 'allowed-once');
+    assert.equal(out3, 'allowed-once');
+    assert.equal(String(h.runtime.gate.stats.lastDecision), 'passthrough:unknown-host');
+    assert.equal(reviewCalls, 0, '三次都没有调用审查模型');
     await h.runtime.idle();
     // 审查记录目录没有任何 s1 行；目录不存在或为空都表示没有插件审查记录。
     const s1Records = join(h.recordsDir, 's1.jsonl');
@@ -467,6 +593,7 @@ test('ISS-692 端到端：非本机申请不产生插件审查记录（reviews �
     const skipLines = h.auditLines.filter((line) => /action=skip/u.test(line));
     assert.ok(skipLines.some((line) => /skipped x\d+: remote-host/u.test(line)), `非本机目标交回有聚合跳过审计，实际：${JSON.stringify(skipLines)}`);
     assert.ok(skipLines.some((line) => /skipped x\d+: remote-reason/u.test(line)), '远程描述交回有聚合跳过审计');
+    assert.ok(skipLines.some((line) => /skipped x\d+: unknown-host/u.test(line)), '缓存未命中本机形态理由交回有聚合跳过审计');
     assert.equal(skipLines.some((line) => /skipped x\d+: host-reason-mismatch/u.test(line)), false, '这两个对照都不记为不一致');
     for (const line of skipLines) assert.match(line, /sid=s1/u, '跳过审计行带 sid');
   } finally {

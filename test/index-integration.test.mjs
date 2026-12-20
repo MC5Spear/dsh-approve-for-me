@@ -333,7 +333,7 @@ test('apply：模型发起后宿主立即取消且没有退出路径，结算记
     const core = coreOf(env.ctx);
     const req = { ...requestOf(), signal: controller.signal };
     const handler = (name) => env.listeners.find((entry) => entry.event === name).handler;
-    await handler('tools/pre-execute')({ name: 'pwsh', arguments: { command: 'Get-ChildItem' }, callId: req.callId, agent: req.agent }, async () => 'next');
+    await handler('tools/pre-execute')({ name: 'pwsh', definition: { name: 'pwsh' }, arguments: { command: 'Get-ChildItem' }, callId: req.callId, agent: req.agent }, async () => 'next');
     const outcome = await handler('approval/request')(req, async () => 'passthrough');
     await waitFor(() => core.runtime.streamConcurrency().unconfirmedStreams === 1 && !core.runtime.deliveryState().events.length, '残留已登记且两出口交付完成');
     await core.runtime.idle();
@@ -644,7 +644,7 @@ function entererOf(env) {
   const approval = env.listeners.find((entry) => entry.event === 'approval/request');
   return async (sessionId, callId, command = 'Get-ChildItem') => {
     const request = requestOf(sessionId, callId);
-    await pre.handler({ name: 'pwsh', arguments: { command }, callId, agent: { session: request.agent.session } }, async () => 'next');
+    await pre.handler({ name: 'pwsh', definition: { name: 'pwsh' }, arguments: { command }, callId, agent: { session: request.agent.session } }, async () => 'next');
     return approval.handler(request, async () => 'passthrough');
   };
 }
@@ -691,7 +691,7 @@ for (const language of ['zh', 'en']) {
       const check = async (id, during, after) => {
         const request = requestOf(id, `request-${prompts.length}`);
         request.agent.session = env.ctx.sessions.get(id);
-        await listener('tools/pre-execute')({ name: 'pwsh', arguments: { command: 'Get-ChildItem' }, callId: request.callId, agent: request.agent }, async () => 'next');
+        await listener('tools/pre-execute')({ name: 'pwsh', definition: { name: 'pwsh' }, arguments: { command: 'Get-ChildItem' }, callId: request.callId, agent: request.agent }, async () => 'next');
         const count = prompts.length;
         assert.equal(await listener('approval/request')(request, async () => 'host'), 'allowed-once');
         assert.equal(prompts.length, count + 1);
@@ -1169,7 +1169,7 @@ test('入口接线：pre-execute 写缓存后 approval/request 命中并走 W5 �
     const pre = env.listeners.find((entry) => entry.event === 'tools/pre-execute');
     const approval = env.listeners.find((entry) => entry.event === 'approval/request');
     assert.ok(pre !== undefined && approval !== undefined);
-    assert.equal(await pre.handler({ name: 'pwsh', arguments: { command: 'Get-ChildItem' }, callId: 'c-cache', agent: { session: request.agent.session } }, async () => 'next'), 'next');
+    assert.equal(await pre.handler({ name: 'pwsh', definition: { name: 'pwsh' }, arguments: { command: 'Get-ChildItem' }, callId: 'c-cache', agent: { session: request.agent.session } }, async () => 'next'), 'next');
     const outcome = await approval.handler(request, async () => 'passthrough');
     assert.equal(outcome, 'allowed-once');
     const core = coreOf(env.ctx);
@@ -1199,7 +1199,7 @@ test('通知语言：设置页把 language.agent 改成 zh 后（宿主原地更
         injected.push(message.content[0].text);
         return message;
       };
-      await pre.handler({ name: 'pwsh', arguments: { command: 'Get-ChildItem' }, callId, agent: { session: request.agent.session } }, async () => 'next');
+      await pre.handler({ name: 'pwsh', definition: { name: 'pwsh' }, arguments: { command: 'Get-ChildItem' }, callId, agent: { session: request.agent.session } }, async () => 'next');
       return approval.handler(request, async () => 'passthrough');
     };
     // 没有设置语言时是默认档 en（requirements §6.1）。通知在结算后异步注入，等它送达再核对。
@@ -1253,7 +1253,7 @@ test('ISS-591 入口接线：排队期间改会话模型只作用于后续请求
     const approval = env.listeners.find((entry) => entry.event === 'approval/request');
     const enter = async (sessionId, callId) => {
       const request = requestOf(sessionId, callId);
-      await pre.handler({ name: 'pwsh', arguments: { command: 'Get-ChildItem' }, callId, agent: { session: request.agent.session } }, async () => 'next');
+      await pre.handler({ name: 'pwsh', definition: { name: 'pwsh' }, arguments: { command: 'Get-ChildItem' }, callId, agent: { session: request.agent.session } }, async () => 'next');
       return approval.handler(request, async () => 'passthrough');
     };
     // 两个会话都选了 q/chosen；全局默认 p/global 只在没有会话选择时参与。
@@ -1303,7 +1303,7 @@ test('ISS-591 入口接线：会话选择进入时不可用时，快照保留回
     const pre = env.listeners.find((entry) => entry.event === 'tools/pre-execute');
     const approval = env.listeners.find((entry) => entry.event === 'approval/request');
     const request = requestOf('s1', 'c-fallback');
-    await pre.handler({ name: 'pwsh', arguments: { command: 'Get-ChildItem' }, callId: 'c-fallback', agent: { session: request.agent.session } }, async () => 'next');
+    await pre.handler({ name: 'pwsh', definition: { name: 'pwsh' }, arguments: { command: 'Get-ChildItem' }, callId: 'c-fallback', agent: { session: request.agent.session } }, async () => 'next');
     assert.equal(await approval.handler(request, async () => 'passthrough'), 'allowed-once');
     await core.runtime.idle();
     const row = (await service.traceRecords('s1')).records[0];
@@ -1445,12 +1445,12 @@ test('ISS-593 入口接线：agent/disposed 先清 gate 缓存，再释放记录
     const disposed = env.listeners.find((entry) => entry.event === 'agent/disposed');
     assert.ok(pre !== undefined && approval !== undefined && disposed !== undefined);
     const request = requestOf('s1', 'c-dispose');
-    await pre.handler({ name: 'pwsh', arguments: { command: 'Get-ChildItem' }, callId: 'c-dispose', agent: { session: request.agent.session } }, async () => 'next');
+    await pre.handler({ name: 'pwsh', definition: { name: 'pwsh' }, arguments: { command: 'Get-ChildItem' }, callId: 'c-dispose', agent: { session: request.agent.session } }, async () => 'next');
     assert.equal(await approval.handler(request, async () => 'passthrough'), 'allowed-once');
     await core.runtime.idle();
     assert.equal(core.runtime.store.stats().sessions, 1, '审批记录写入后登记项驻留内存');
     // 再登记一个旁路缓存：事件路径仍须先调用 gate 的清理，而不是只做存储释放。
-    await pre.handler({ name: 'pwsh', arguments: { command: 'Get-ChildItem' }, callId: 'c-after-dispose', agent: { session: request.agent.session } }, async () => 'next');
+    await pre.handler({ name: 'pwsh', definition: { name: 'pwsh' }, arguments: { command: 'Get-ChildItem' }, callId: 'c-after-dispose', agent: { session: request.agent.session } }, async () => 'next');
     assert.ok(core.gate.cache.size > 0, '事件前存在 gate 缓存的会话登记');
     disposed.handler({ agent: { session: request.agent.session } });
     assert.equal(core.gate.cache.size, 0, '运行时先调用 gate.onAgentDisposed');
@@ -1488,7 +1488,7 @@ test('ISS-593 入口接线：有未持久化行时 agent/disposed 只登记待�
     const approval = env.listeners.find((entry) => entry.event === 'approval/request');
     const disposed = env.listeners.find((entry) => entry.event === 'agent/disposed');
     const request = requestOf('s1', 'c-unpersisted');
-    await pre.handler({ name: 'pwsh', arguments: { command: 'Get-ChildItem' }, callId: 'c-unpersisted', agent: { session: request.agent.session } }, async () => 'next');
+    await pre.handler({ name: 'pwsh', definition: { name: 'pwsh' }, arguments: { command: 'Get-ChildItem' }, callId: 'c-unpersisted', agent: { session: request.agent.session } }, async () => 'next');
     assert.equal(await approval.handler(request, async () => 'passthrough'), 'allowed-once');
     await core.runtime.idle();
     assert.equal(core.runtime.store.stats().sessions, 1);

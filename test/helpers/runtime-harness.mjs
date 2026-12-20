@@ -7,6 +7,7 @@ import { isDelegatedSessionHeader } from '../../lib/core/session-kind.js';
 import { normalizeConfig, Config } from '../../lib/config.js';
 import { createConfigGate } from '../../lib/index.js';
 import { createRuntime } from '../../lib/runtime/runtime.js';
+import { localToolDefinition } from './core-ctx.mjs';
 
 /** 宿主审批请求替身：升权 reason 按 dsh-sandbox 的固定句式。 */
 export const escalationReq = (session, callId, toolName = 'pwsh', extra = {}) => ({
@@ -194,7 +195,7 @@ export function harness(options = {}) {
   /** 先经 pre-execute 写旁路缓存，再发起审批。 */
   const request = async (sessionId, callId, { command = 'Get-ChildItem', toolName = 'pwsh', extra = {} } = {}) => {
     const requestSession = session(sessionId, options.headers?.get(sessionId) ?? {});
-    await runtime.onPreExecute({ name: toolName, arguments: { command }, callId, agent: { session: requestSession } }, async () => 'next');
+    await runtime.onPreExecute({ name: toolName, definition: localToolDefinition(toolName), arguments: { command }, callId, agent: { session: requestSession } }, async () => 'next');
     return runtime.onApprovalRequest(escalationReq(requestSession, callId, toolName, extra), async () => 'passthrough');
   };
   return {

@@ -44,6 +44,8 @@ const RETAINED = [
   'issue-642-unc-root.test.mjs',
   // ISS-692：非本机执行的沙箱升权申请交回宿主（design §2.2 第 3 行、§2.3 第 2 条）。
   'issue-692-remote-host.test.mjs',
+  // ISS-705：动作绑定与执行位置使用进入判定时的同一份记录，同键多笔执行不混合（design §2.2 第 1–2 条、§2.3）。
+  'issue-705-action-binding.test.mjs',
   'core-w2-bounded.test.mjs',
   'core-w4-output.test.mjs',
   'core-w4-prompt.test.mjs',
