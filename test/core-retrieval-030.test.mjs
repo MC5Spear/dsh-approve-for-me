@@ -429,6 +429,15 @@ test('history_page part：按申请、来源、事件与版本读取材料，按
   const eventText = await tools.execute('history_page', { scope: 'current', eventSeq: 0 });
   assert.equal(eventText.text, '原始事件正文 EVENT-BODY');
   assert.equal(eventText.part, undefined);
+  // 全文读取也按码点窗口，不把代理对拆开，也不把长正文展开成第二份数组。
+  const astralRecord = { ...record, text: '😀😀😀😀' };
+  const astral = await partTools(new Map([['p1', astralRecord]]))
+    .execute('history_page', { scope: 'current', eventSeq: 0, part: 'p1', offset: 1, maxChars: 2 });
+  assert.equal(astral.status, 'ok');
+  assert.equal(astral.text, '😀😀');
+  assert.equal(astral.total, 4);
+  assert.equal(astral.nextOffset, 3);
+  assert.equal(astral.hasMore, true);
 });
 
 test('history_page part：登记缺失、归属/版本/审批不符、过期、撤销、无权、已变与不可读分别说明', async () => {
@@ -482,6 +491,19 @@ test('history_page part：登记缺失、归属/版本/审批不符、过期、�
   assert.equal(dynamic.text, '123');
   assert.equal(dynamic.chars, 3);
   assert.equal(dynamic.nextOffset, 4);
+  // 窗口契约：record.read 已按 offset/maxChars 切好并交回 total 时，不再二次切片。
+  const windowedRecord = { ...base, text: undefined, read: async (request) => {
+    assert.equal(request.offset, 5);
+    assert.equal(request.maxChars, 3);
+    return { ok: true, text: 'abc', total: 20, windowed: true };
+  } };
+  const windowed = await partTools(new Map([['p1', windowedRecord]]))
+    .execute('history_page', { scope: 'current', eventSeq: 0, part: 'p1', offset: 5, maxChars: 3 });
+  assert.equal(windowed.status, 'ok');
+  assert.equal(windowed.text, 'abc');
+  assert.equal(windowed.total, 20);
+  assert.equal(windowed.chars, 3);
+  assert.equal(windowed.nextOffset, 8);
   const failingRead = { ...base, text: undefined, read: async () => ({ ok: false, code: 'PART_UNAVAILABLE', message: '附件存储不可读' }) };
   assert.equal((await partTools(new Map([['p1', failingRead]])).execute('history_page', { scope: 'current', eventSeq: 0, part: 'p1' })).code, 'PART_UNAVAILABLE');
   const throwingRead = { ...base, text: undefined, read: async () => { throw new Error('boom'); } };
@@ -539,11 +561,21 @@ test('受限来源表：按路径段匹配、Windows 忽略大小写与分隔符
   assert.equal(table.check('/r/att2/file').status, 'unrestricted');
   assert.equal(table.check('/r/cmd2/file').status, 'unrestricted');
   assert.equal(table.check('relative/path').status, 'unrestricted');
+  assert.equal(table.configured, true, '有部署根时来源表处于 configured 状态');
+  assert.deepEqual(table.gaps, [], '完整来源表不留缺项');
   assert.equal(restrictedSourceCode('restricted'), 'SOURCE_RESTRICTED');
   assert.equal(restrictedSourceCode('unknown'), 'SOURCE_UNVERIFIED');
   assert.equal(restrictedSourceCode('unrestricted'), undefined);
   const noDefaults = createRestrictedSources({ platform: 'linux', defaults: false, entries: [] });
   assert.equal(noDefaults.check('/proc/1/mem').status, 'unrestricted');
+  assert.equal(noDefaults.configured, false, '未配置部署根不能伪称来源表已配置');
+  const relative = createRestrictedSources({ platform: 'linux', defaults: false, entries: [{ kind: 'attachment-store', roots: ['relative/att'] }] });
+  assert.equal(relative.configured, false, '相对根没有可比较的实际位置，不能当作已配置');
+  assert.deepEqual(relative.gaps, ['attachment-store-root-relative']);
+  assert.equal(relative.entries.length, 0, '相对根不进入可比较的来源表');
+  const missing = createRestrictedSources({ platform: 'linux', defaults: false, entries: [{ kind: 'spill-store', roots: [] }] });
+  assert.equal(missing.configured, false);
+  assert.deepEqual(missing.gaps, ['spill-store-root-missing']);
   assert.equal(createRestrictedSources({ platform: 'win32', defaults: false, entries: [{ kind: 'plugin-private', root: 'C:\\P\\.dsh' }] }).check('c:\\p\\.dsh\\state').status, 'restricted');
 });
 
@@ -651,7 +683,7 @@ test('已绑定单对象：只允许 read_file 按精确路径读取该对象，
   const tools = createFsToolsOnLinux({
     fs, cwd: { known: true, path: '/w' },
     restrictedEntries: [{ kind: 'attachment-store', roots: ['/w/att'] }],
-    boundObjects: [{ path: '/w/att/bound.txt', kind: 'attachment' }],
+    boundObjects: [{ path: '/w/att/bound.txt', version: 'v:/w/att/bound.txt', kind: 'attachment' }],
   });
   const ok = await tools.execute('read_file', { path: '/w/att/bound.txt' });
   assert.equal(ok.status, 'ok');
@@ -660,6 +692,13 @@ test('已绑定单对象：只允许 read_file 按精确路径读取该对象，
   assert.equal((await tools.execute('file_info', { path: '/w/att/bound.txt' })).code, 'SOURCE_RESTRICTED');
   assert.equal((await tools.execute('list_dir', { path: '/w/att' })).code, 'SOURCE_RESTRICTED');
   assert.equal((await tools.execute('search_files', { path: '/w/att', query: 'bound' })).code, 'SOURCE_RESTRICTED');
+  // 没有宿主版本的白名单条目不放行；受限根中的对象仍按来源拒绝，不能只凭路径白名单读取。
+  const unversioned = createFsToolsOnLinux({
+    fs, cwd: { known: true, path: '/w' },
+    restrictedEntries: [{ kind: 'attachment-store', roots: ['/w/att'] }],
+    boundObjects: [{ path: '/w/att/bound.txt', kind: 'attachment' }],
+  });
+  assert.equal((await unversioned.execute('read_file', { path: '/w/att/bound.txt' })).code, 'SOURCE_RESTRICTED');
 });
 
 // ── 不进入测试语料的辅助校验 ───────────────────────────────────────────────
