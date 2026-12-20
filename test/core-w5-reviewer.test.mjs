@@ -789,20 +789,21 @@ test('审查器：路由明确拒绝工具后标记 unsupported，后续请求�
   assert.equal(llm.calls.length, 1, '后续绑定阶段跳过该路由，不重复同一失败');
 });
 
-test('审查器：显式温度 0、maxTokens 原值与推理强度按路由发送', async () => {
+test('审查器：旧温度与长度上限值不再发送，推理强度按路由发送，解释器提醒不受旧关闭值影响', async () => {
   const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')] });
-  const cfg = config({ reviewer: { temperature: 0, maxTokens: 4567 } });
+  const cfg = config({ reviewer: { temperature: 0, maxTokens: 4567, interpreterHints: false } });
   const { reviewer } = makeReviewer({ llm, cfg });
   const verdict = await reviewer.review(binding(), {
     cfg,
     signal: new AbortController().signal,
   });
   assert.equal(verdict.kind, 'model-allow');
-  assert.equal(llm.calls[0].temperature, 0, '显式 0 必须按原值发送');
-  assert.equal(llm.calls[0].maxTokens, 4567);
+  assert.equal('temperature' in llm.calls[0], false, '旧温度值不再传给模型');
+  assert.equal('maxTokens' in llm.calls[0], false, '旧长度上限不再传给模型');
   assert.equal(llm.calls[0].reasoningEffort, 'low');
   assert.equal(llm.calls[0].provider, 'p');
   assert.equal(llm.calls[0].model, 'reviewer');
+  assert.match(llm.calls[0].system, /The actual interpreter is PowerShell/u, '旧关闭值不再关闭解释器提醒');
 });
 
 test('审查器：限流等待在剩余时限内重试且不换路由', async () => {
@@ -870,15 +871,19 @@ test('审查器：模型路由并发上限生效（concurrency.models）', async
   assert.equal(concurrent.max, 1, '同一路由同时最多一个模型调用');
 });
 
-test('审查器：无效审查配置在调用前失败', async () => {
-  const llm = fakeLlm({ streams: [] });
-  const { reviewer } = makeReviewer({ llm });
-  for (const reviewerConfig of [{ maxTokens: -1 }, { temperature: 3 }, { timeoutMs: 2.5 }]) {
-    const verdict = await reviewer.review(binding(), { cfg: config({ reviewer: reviewerConfig }), signal: new AbortController().signal });
-    assert.equal(verdict.kind, 'failure');
-    assert.equal(verdict.failureCode, 'reviewer-config-invalid');
+test('审查器：无效审查配置在调用前失败；已退役的长度、温度与提醒开关值不再参与校验', async () => {
+  const invalidLlm = fakeLlm({ streams: [] });
+  const { reviewer } = makeReviewer({ llm: invalidLlm });
+  const verdict = await reviewer.review(binding(), { cfg: config({ reviewer: { timeoutMs: 2.5 } }), signal: new AbortController().signal });
+  assert.equal(verdict.kind, 'failure');
+  assert.equal(verdict.failureCode, 'reviewer-config-invalid');
+  assert.equal(invalidLlm.calls.length, 0);
+  for (const reviewerConfig of [{ maxTokens: -1 }, { temperature: 3 }, { interpreterHints: false }]) {
+    const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')] });
+    const { reviewer: active } = makeReviewer({ llm });
+    const accepted = await active.review(binding(), { cfg: config({ reviewer: reviewerConfig }), signal: new AbortController().signal });
+    assert.equal(accepted.kind, 'model-allow', JSON.stringify(reviewerConfig));
   }
-  assert.equal(llm.calls.length, 0);
 });
 
 // ── ISS-594：审查收尾归还宿主观察 lease ─────────────────────────────────────

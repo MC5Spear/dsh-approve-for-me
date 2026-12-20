@@ -3,7 +3,7 @@
  *
  * 检查方式：短概念＋条件关系，不做长整句冻结——每条规则是「同一子句（句号／分号／换行切分）
  * 内若干概念共现」或「全文若干概念共现」的谓词；中英各自独立谓词，顺序无关，等义改写措辞
- * 应通过。协议值（provider/model、/source/flags、ui.trace.maxRecords、占位符、200 条）仍精确。
+ * 应通过。协议值（provider/model、/source/flags、占位符、200 条）仍精确。
  * 只证明所列明确事实在场／缺失与所批准正反例的行为，不证明自然语言全等义。
  * 自然语言完整性仍须人工阅读。
  *
@@ -13,10 +13,10 @@
  * `hint/help.trigger.unknown`、`hint/help.trigger.auditEverySkip`、`hint/help.tools`、
  * `hint/help.allowEscalationTo`、`hint/help.unknownSubject`、
  * `hint/help.reviewer.parentModelRules`、`hint/help.ui.humanCardDuringReview`、
- * `hint/help.human.timeoutFrom`、`hint.reviewer.maxTokens`、`hint.language.ui`、
- * `hint.language.agent`、`help.language.agent`、`hint/help.ui.inject`、
- * `hint/help.ui.injectMaxBytes`。仍成立的登记（含 `help.reviewer.maxTokens` 的 token 单位、
- * `help.language.ui` 的跟随宿主、人工时限与拒绝规则）保持不变。
+ * `hint/help.human.timeoutFrom`、`hint.language.ui`、
+ * `hint.language.agent`、`help.language.agent`、`hint/help.ui.inject`。
+ * 仍成立的登记（含 `help.language.ui` 的跟随宿主、人工时限与拒绝规则）保持不变。
+ * 已退役字段的文案登记（`hint/help.reviewer.maxTokens`、`hint/help.ui.injectMaxBytes`）随控件一并移除。
  */
 
 // ── 概念组合子（子句＝句号／分号／换行切分；冒号与逗号不切，保持条件关系同子句） ──
@@ -212,13 +212,6 @@ function conditionFactFailures(key, lang, text) {
     if (!(lang === 'zh' ? /执行助手/u : /agent|assistant/iu).test(text)) failures.push('仅全局落层条件');
   }
   if (/^warn\.modelIssue\.(?:global|rule|session)$/u.test(key)) check('模型不可用条件', lang === 'zh' ? /不可用|无法|不能|失败/u : /unavailable|cannot|failed/iu, lang === 'zh' ? /模型[^。；:：]{0,20}(?<!不)可用/u : /(?<!un)\bavailable\b/iu, lang === 'zh' ? /模型/u : /model/iu);
-  const zeroKey = /^(?:hint\.reviewer\.(?:timeoutMs|maxTokens)|(?:hint|help)\.human\.timeoutMs|(?:hint|help)\.ui\.injectMaxBytes)$/u.test(key);
-  if (zeroKey) {
-    for (const clause of sents(text).filter((part) => /\b0\b/u.test(part))) {
-      if (/maxTokens$/u.test(key) && (lang === 'zh' ? /不是不|并非不|仍(?:向模型)?传|仍发送/u : /not\s+(?:send\s+)?(?:no|omit)|still sends?\s+(?:a|the)\s+cap/iu).test(clause)) failures.push('零不传额度动作反转');
-      if (/injectMaxBytes$/u.test(key) && (lang === 'zh' ? /不是不|并非不|仍裁剪/u : /not\s+(?:no|not)|still trims?/iu).test(clause)) failures.push('零不裁剪动作反转');
-    }
-  }
   if (key === 'help.ui.humanCardDuringReview') check('关闭才交人工条件', lang === 'zh' ? /关闭/u : /\boff\b/iu, lang === 'zh' ? /开启/u : /\bon\b/iu, lang === 'zh' ? /仅在确实|只[^。；]{0,8}真正/u : /only[^.;]{0,40}(?:truly|actually|really)/iu);
   if (key === 'help.ui.inject') check('关闭零通知条件', lang === 'zh' ? /(?:选|选择)[「“"]?不发送[」”"]?[＝=]/u : /(?:pick\s*["']?)?send none/iu, lang === 'zh' ? /(?:选|选择)[「“"]?(?:四类都发送|全部发送)[」”"]?[＝=]/u : /send all[^.;]{0,15}(?:no notices|nothing|not a)/iu, lang === 'zh' ? /(?:一条|任何)[^。；]{0,8}(?:不发送|不发)/u : /no notices|nothing|not a single/iu);
   if (key === 'help.trigger.auditEverySkip') {
@@ -231,19 +224,6 @@ function conditionFactFailures(key, lang, text) {
 // ── 跨键共用事实组 ──
 
 const shared = {
-  token: [
-    r('token 文本计量单位', S(/token/iu, /单位|计量|衡量|度量/u, /文本|文字/u), S(/token/iu, /unit|measure/iu, /text/iu)),
-    r('零不传上限', S(/\b0\b/u, /不|省|无/u, /上限|额度|限制/u), S(/\b0\b/u, /no|not|omit|never|without/iu, /cap|limit/iu)),
-    // 两个供给候选（模型、供应商）都必须在同子句在场：只留其一＝事实缺失。
-    r('采用模型或供应商默认', S(/模型/u, /供应商/u, /默认/u), S(/model/iu, /provider/iu, /default/iu)),
-    // 方向性共现：先「推理」后「先／优先」再「额度／预算」，防只提推理不提额度。
-    r('额度可能先用于推理', S(/推理/u, /先|优先|首先/u, /额度|预算/u), S(/reasoning/iu, /first|before|spend|eat/iu, /budget|tokens?/iu)),
-    r(
-      '过小上限可能无有效结论',
-      S(/过小|太低|太小|不足/u, /可能|或许|会|将/u, /没有|无|得不到|不产生|难以/u, /有效|可用/u, /结论|结果/u),
-      S(/too small|too low|insufficient/iu, /can|may|might/iu, /no|without/iu, /usable|valid/iu, /conclusion|answer/iu),
-    ),
-  ],
   timeout: [r('毫秒单位', S(/毫秒|\bms\b/iu), S(/\bms\b|millisecond/iu))],
   tools: [
     r('每行一个工具', S(/每行|一行/u, /一个|1\s*个/u), S(/\bone\b/iu, /per|each|every/iu, /line/iu)),
@@ -265,7 +245,6 @@ export const COPY_FACTS = {
     r('直接拒绝不转人工', T(/直接拒绝/u, /不会转给人工|不转给人工|不会转人工/u), T(/denied directly/iu, /don.t go to manual|not go to manual|no manual/iu)),
     r('委派会话不转人工', S(/委派|子代理/u, /不会|没有|无|不/u, /人工/u), S(/delegated|subagent/iu, /no|without|not|neither/iu, /human|manual/iu)),
   ],
-  'help.reviewer.maxTokens': [shared.token[0]],
   'help.reviewer.timeoutMs': [
     // requirements §6.4 定稿说明只保留排队计时与重试两条行为事实。
     r('排队计耗随开关', T(/排队/u, /单独计时|单独/u, /开启/u, /占用|计入/u), T(/queue/iu, /separately/iu, /when .*on|turn.*on|switch/iu, /count|occupy/iu)),
@@ -330,11 +309,11 @@ export const COPY_FACTS = {
   ],
   'card.presets.missing': [r('配置在场但当前表缺失', S(/已配置|配置/u, /当前/u, /预设/u, /没有|不在|缺失/u), S(/configured/iu, /preset/iu, /not in|absent|missing/iu, /catalog/iu))],
   'view.retention': [
-    r('列表只显示最近记录', S(/列表/u, /最近/u, /记录/u), T(/list/iu, /recent/iu, /records?/iu)),
+    r('列表从最近记录开始', S(/列表/u, /最近/u, /记录/u), T(/list/iu, /recent/iu, /records?/iu)),
     r(
-      '改显示不删文件',
-      S(/显示数量|详情长度|列表大小/u, /不.{0,4}删除/u, /文件/u),
-      T(/(?:list|display)[^.;]{0,30}(?:size|length)/iu, /not/iu, /delet/iu, /files?/iu),
+      '查看详情不改内容',
+      S(/详情/u, /不.{0,4}(?:修改|改变|删除)/u, /内容|保存/u),
+      T(/detail/iu, /not|never/iu, /(?:change|modify|alter)/iu, /content|saved/iu),
     ),
     r(
       '清理只删最久未写',
@@ -346,13 +325,13 @@ export const COPY_FACTS = {
 };
 // 每个不同事实只列一个主类；行为/状态与精确记号的测试职责分开。
 export const FACT_KINDS = {
-  positive: '跟随宿主|原因后实际模型|检查服务后重试|列表只显示最近记录|清理只删最久未写|备份保留记录|自动审查保留时限|默认落层跟随执行助手|会话按规则使用模型'.split('|'),
-  negative: '默认模型不可用|规则模型不可用|会话配置不可用|未选模型不保存|模型拒绝非最终结果|超时无结论|故障不是安全判定|目录不可读|配置在场但当前表缺失|改显示不删文件|独立调用失败'.split('|'),
+  positive: '跟随宿主|原因后实际模型|检查服务后重试|列表从最近记录开始|清理只删最久未写|备份保留记录|自动审查保留时限|默认落层跟随执行助手|会话按规则使用模型'.split('|'),
+  negative: '默认模型不可用|规则模型不可用|会话配置不可用|未选模型不保存|模型拒绝非最终结果|超时无结论|故障不是安全判定|目录不可读|配置在场但当前表缺失|查看详情不改内容|独立调用失败'.split('|'),
   condition: '零立即超时|空清单已知不接管|排队计耗随开关|默认未设置|仅本会话选择|分叉会话同样转人工|委派会话不转人工|直接拒绝不转人工|转人工立即拒绝|重试不重置时限|零不显示抢答卡片|零不等待人工答复'.split('|'),
   direction: '审查独立调用'.split('|'),
   quantity: '毫秒单位|每条件唯一'.split('|'),
   format: [],
-  object: 'token 文本计量单位|本会话审查模型|来源说明'.split('|'),
+  object: '本会话审查模型|来源说明'.split('|'),
 };
 
 /** 行为极性只作用于该事实的对象子句，不能从无关分句借否定或动作。 */
@@ -805,7 +784,6 @@ function normalizeFactCounts(key, text) {
   if (key === 'help.trigger.auditEverySkip') value = value.replace(/只记录1条/gu, '只记录一条').replace(/\b1 line\b/giu, 'one line');
   if (key === 'help.reviewer.parentModelRules' || key === 'card.map.duplicate') value = value.replace(/(?:只能有|只允许)1条规则/gu, (part) => part.replace('1', '一')).replace(/\b1 rule\b/giu, 'one rule');
   if (key === 'help.ui.inject') value = value.replace(/4类/gu, '四类').replace(/\ball 4\b/giu, 'all four');
-  if (key === 'view.retention') value = value.replace(/默认\s*(?:二百|两百)\s*条/gu, '默认 200 条').replace(/\btwo hundred entries\b/giu, '200 entries').replace(/窗口(?:的)?4倍/gu, '窗口四倍').replace(/\b4 times\b/giu, 'four times').replace(/最近1个窗口/gu, '最近一个窗口').replace(/latest 1\b/giu, 'latest one');
   return value;
 }
 
@@ -843,7 +821,6 @@ export function copyFactFailures(key, lang, text) {
   failures.push(...conditionFactFailures(key, lang, normalized));
   // 委派无人工的关系由 hint.fallback 的事实项直接检查。
   // 人工时限的定稿零值语义由 COPY_FACTS 的事实项检查；通用「零＝立即拒绝」只仍适用于审查时限。
-  const zeroClause = sents(normalized).find((clause) => /\b0\b/u.test(clause));
   const zeroParts = sents(normalized).flatMap((part) => /\.human\.timeoutMs$/u.test(key)
     ? part.split(/(?=直接拒绝模式下|交给人工决定模式下|with fallback\s*=\s*(?:reject|ask))/iu) : [part]);
   if (/^(?:hint|help)\.reviewer\.timeoutMs$/u.test(key)) for (const clause of zeroParts.filter((part) => /\b0\b/u.test(part))) {
@@ -854,7 +831,6 @@ export function copyFactFailures(key, lang, text) {
       if (/(?:不|不会|并非|不是).{0,3}立即|(?:不|不会|并非|不是)\s*(?:拒绝|超时)|\b(?:does not|do not|doesn't|don't|not|never)\b.{0,15}(?:immediate|at once|reject|time out)|\b(?:reject|timeout)\b.{0,8}\b(?:not|never)\b/iu.test(relation)) failures.push('零值含义反转');
     }
   }
-  if (zeroClause && /injectMaxBytes$/u.test(key) && /不是不|并非不|not untrimmed|not without trimming/iu.test(zeroClause)) failures.push('零值含义反转');
   if (/tools$/u.test(key) && emptyToolsReversed(normalized, lang)) failures.push('空清单含义反转');
   const actual = [...text.matchAll(/\{([a-zA-Z][\w]*)\}/gu)].map((hit) => hit[1]).sort();
   const expected = [...(PLACEHOLDERS[key] ?? [])].sort();

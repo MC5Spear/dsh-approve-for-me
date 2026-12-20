@@ -198,10 +198,8 @@ window.__ModuleLoader__.load({
 			"group.manual.hint": "设置主会话和分叉会话能否在审查期间提前作答，以及等待人工答复的时限。",
 			"group.queue": "排队与并发",
 			"group.queue.hint": "限制同时审查的申请数，设置有多少申请可以排队、最多等多久。",
-			"group.modelUsage": "模型用量",
-			"group.modelUsage.hint": "设置每次模型回复的长度上限和温度。回复上限不限制总费用。",
 			"group.records": "审查记录",
-			"group.records.hint": "选择在本机保存哪些内容、每次显示多少条记录，以及何时清理旧记录。",
+			"group.records.hint": "选择是否显示记录页、在本机保存哪些内容，以及何时清理旧记录。",
 			"group.language": "语言与通知",
 			"group.language.hint": "分别选择界面和审查使用的语言，设置哪些结果要通知执行助手。",
 			"summary.takeover.on": "自动审批已开启",
@@ -248,19 +246,15 @@ window.__ModuleLoader__.load({
 			"help.trigger.auditEverySkip": "此项只改变审计记录的数量，不改变哪些请求需要审查。",
 			"help.reviewer.parentModelRules": "先匹配指定供应商和模型，再匹配任意供应商下的同名模型。每个条件只能有一条规则。",
 			"help.reviewer.model": "插件先看本会话的选择。委派子代理未单独选择时，再看根会话的选择。之后才查执行模型规则。选定的模型不可用时，直接尝试全局默认。",
-			"help.effort": "模型不支持低强度时使用供应商默认值。插件只向模型发送它支持的强度。",
+			"help.effort": "默认强度不一定是低档，耗时和费用可能不同。需要低档时，请在支持的模型上选择 low。",
 			"help.reviewer.timeoutMs": "排队通常单独计时。开启「排队计入审查时限」后，排队也占用这段时间。重试不会重新计时。",
-			// 「没有有效结论」内嵌 \u2060 词连接符：中文逐字换行会把「有效」拆开（如「没有有／效结论」），
-			// 连接符把该短语钉成不可断整体；此处是转义写法，运行时等价于不可见连接符，词义不变。
-			"help.reviewer.maxTokens": "token 是模型计量文本的单位。推理也可能占用回复额度；上限太小时，模型可能来不及给出结论。",
 			"help.human.timeoutMs": "人工时限为 0 时不显示可抢答的卡片；如果申请转交人工，就立即拒绝。自动审查仍使用自己的时限。",
 			"help.human.timeoutFrom": "从申请起算时，转交人工只用剩下的时间；从转交时起算则使用完整的人工时限。",
 			"help.mode": "关闭后由 DSH 处理新申请。更改模式不会撤回已作出的决定，也不会删除记录或会话的模型选择。",
 			"help.allowEscalationTo": "权限在上限以内时，插件仍会检查规则并审查本次操作。",
 			"help.unknownSubject": "也可以让模型根据已知参数继续判断。看不到的目标或参数会标为缺失。",
 			"help.fallback": "分叉会话可像主会话一样转给人工。这两类会话能否在审查结束前作答，由「审查期间显示人工审批卡片」另行设置。",
-			"help.ui.inject": "可以不通知允许结果，也可以关闭通知。审查记录另行设置。",
-			"help.ui.injectMaxBytes": "通知会标出省略的内容。命令等摘录仍可能缩短。此项不限制审批材料和审查记录。",
+			"help.ui.inject": "通知会说明决定、关键理由和适用的下一步。可以不通知允许结果，也可以关闭通知。审查记录另行设置。",
 			"composer.label": "审查模型",
 			"composer.openSettings": "打开插件设置",
 			"composer.officialAuto": "当前使用官方自动审查（auto），本插件不生效。",
@@ -442,7 +436,6 @@ window.__ModuleLoader__.load({
 			"view.review": "审查记录",
 			"view.needSession": "请先打开一个会话。",
 			"view.empty": "当前没有可显示的审查记录。",
-			"view.historyOff": "当前设置不读取历史记录。磁盘上的记录不会因此删除。",
 			"view.loading": "正在读取…",
 			// 列表刷新失败但已有上次成功内容：旧结果保留且必须明确标旧（requirements §7.3），
 			// 与详情侧的 view.staleDetail 同口径；失败原因由 view.readFailedEmpty 同行保留。
@@ -472,7 +465,7 @@ window.__ModuleLoader__.load({
 			"view.recordUnpersisted": "这条记录含尚未写入磁盘的内容。",
 			"view.unpersistedTag": "未保存到磁盘",
 			"view.legacyRow": "旧版本记录",
-			"view.retention": "列表只显示最近的记录。改变显示数量或详情长度不会删除文件。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。",
+			"view.retention": "列表从最近的记录开始显示，也可以查看更早的记录。展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。",
 			"list.outcome": "最终审批：{v}",
 			"list.decision": "模型结论：{v}",
 			"view.noOutcome": "本次未记录最终审批结果。",
@@ -859,11 +852,10 @@ window.__ModuleLoader__.load({
 			"field.trigger.auditEverySkip": "逐条记录因预设不匹配而跳过的申请",
 			"field.reviewer.allowShareReads": "允许自动审批读取共享盘",
 			"field.reviewer.timeoutMs": "审查时限（毫秒）",
-			"field.reviewer.maxTokens": "模型回复上限（token）",
 			"field.ui.humanCardDuringReview": "审查期间显示人工审批卡片",
 			"field.ui.trace.ownView": "显示审查记录",
-			"help.ui.trace.ownView": "关闭只隐藏记录页。已保存的记录不会因此删除。",
-			"hint.ui.trace.ownView": "在会话中查看插件的审批结果。",
+			"help.ui.trace.ownView": "关闭后隐藏记录视图，不再为该视图读取历史列表。新审批仍按「记录内容」保存，旧记录不会因此删除。",
+			"hint.ui.trace.ownView": "打开记录页时按需读取历史记录。",
 			"field.ui.trace.capture": "记录内容",
 			"help.ui.trace.capture": "不采详情时仍保留基本结果；全文另保存实际取得的提示、输入和模型回复。减少采集不会删除旧记录。",
 			"hint.ui.trace.capture": "默认保存摘要。选择全文可能在本机保存私人资料。",
@@ -873,17 +865,12 @@ window.__ModuleLoader__.load({
 			"field.ui.trace.legacyRow": "在轨迹中显示审批摘要",
 			"help.ui.trace.legacyRow": "这是插件根据审批记录显示的摘要，可能与会话通知重复。",
 			"hint.ui.trace.legacyRow": "默认关闭。开启会额外显示一行插件摘要。",
-			"field.ui.trace.maxRecords": "每次显示的记录数",
-			"help.ui.trace.maxRecords": "只影响此会话一次显示多少条记录，不会删除磁盘文件。",
-			"hint.ui.trace.maxRecords": "0 表示不读取历史列表。",
-			// 三项热生效记录设置（design B §3）：读窗只管回读；轮转阈值与文件数上限属磁盘保留，保存热生效。
+			// 三项热生效记录设置（design B §3）：磁盘保留按会话数与总字节两个维度，保存热生效；
+			// 读取不再受旧条数或单字段字节上限限制，按需分页与长内容分段属记录页后续工作。
 			"field.ui.trace.diskKeepSessions": "最多保留多少个已结束会话的记录",
 			"help.ui.trace.diskKeepSessions": "总占用上限仍单独生效。需要长期保留的记录请先备份。",
 			"hint.ui.trace.diskKeepSessions": "超过上限会删除最久没有写入的已结束会话记录。0 关闭这项清理。",
 			"validate.min": "{label} 需要不小于 {min} 的整数。",
-			"field.ui.trace.maxBytes": "每个详情字段的显示上限（字节）",
-			"help.ui.trace.maxBytes": "上限只影响读取时显示的文字，不截短已保存的文件，也不限制送给审查模型的资料。",
-			"hint.ui.trace.maxBytes": "0 表示不裁剪详情。",
 			"option.ui.trace.capture.off": "不采集详情",
 			"option.ui.trace.capture.summary": "仅摘要",
 			"option.ui.trace.capture.full": "全文",
@@ -894,13 +881,11 @@ window.__ModuleLoader__.load({
 			"field.unknownSubject": "无法识别操作时",
 			"field.fallback": "自动审查未允许时",
 			"field.ui.inject": "给执行助手的审批通知",
-			"field.ui.injectMaxBytes": "单条通知长度（字节）",
 			"field.concurrency.max": "同时审查的申请总数",
 			"field.concurrency.perSession": "每个会话的并发上限",
 			"field.concurrency.queueMax": "最多排队的申请数",
 			"field.concurrency.queueTimeoutMs": "最长排队时间",
 			"field.concurrency.queueCountsTowardReview": "排队计入审查时限",
-			"field.reviewer.interpreterHints": "提醒模型核对命令解释器",
 			"field.language.ui": "插件界面语言",
 			"field.language.agent": "审查和通知语言",
 			"validate.number": "{label} 需要非负整数。",
@@ -925,7 +910,7 @@ window.__ModuleLoader__.load({
 			"hint.trigger.subagents": "插件按根会话的权限预设决定是否审查。",
 			"help.trigger.subagents": "插件不会扩大子代理的沙箱。插件接管的子代理不能转人工；不接管时由 DSH 处理。",
 			"hint.reviewer.model": "没有适用的会话选择或匹配规则时使用。",
-			"hint.effort": "自动选择时优先使用低强度。",
+			"hint.effort": "自动选择时，沿用 DSH 或模型服务的默认强度。",
 			"hint.reviewer.parentModelRules": "本会话和委派根会话都没选审查模型时，才按当前执行助手的模型匹配。",
 			"hint.language.ui": "选择插件设置、审批卡和记录使用的语言。",
 			"hint.language.agent": "选择审查提示和发给执行助手的通知使用的语言。",
@@ -944,9 +929,6 @@ window.__ModuleLoader__.load({
 			"shareReads.driveTypesReason.bad-result": "查询没有返回可用的结果",
 			"shareReads.driveTypesUnavailableNoReason": "审查器连续 {count} 次未能确认磁盘类型。",
 			"shareReads.driveTypesImpact": "审查器会跳过这些路径，可能也查不到本机文件。其他资料足够时，审查仍可继续。请联系 DSH 管理员检查磁盘查询，不必为此开启共享盘读取。",
-			"hint.reviewer.interpreterHints": "默认提醒模型留意命令实际怎样执行。",
-			// 同 help.reviewer.maxTokens：「没有有效结论」内嵌 \u2060 词连接符防中文逐字换行拆词。
-			"hint.reviewer.maxTokens": "0 表示沿用模型服务的输出设置。",
 			"hint.ui.humanCardDuringReview": "主会话和分叉会话可在自动审查结束前作答。",
 			"hint.human.timeoutMs": "单位为毫秒。0 表示不等待人工答复。",
 			"hint.human.timeoutFrom": "选择从收到申请或转交人工时开始计时。",
@@ -955,14 +937,13 @@ window.__ModuleLoader__.load({
 			"hint.unknownSubject": "默认直接拒绝无法辨认的操作。",
 			"hint.fallback": "有些请求会直接拒绝，例如命中拒绝规则。这些请求不会转给人工。由插件接管的委派子代理请求也不会转给人工。",
 			"hint.ui.inject": "选择哪些结果要通知发起操作的助手。",
-			"hint.ui.injectMaxBytes": "0 表示不限制整条通知的长度。",
 			"hint.concurrency.models": "每行设置一个审查模型。未列出的模型不受额外限制。",
 			"hint.concurrency.max": "0 表示不启动新的审查。",
 			"hint.concurrency.perSession": "默认一次审查一个申请。0 表示不启动该会话的新审查。",
 			"hint.concurrency.queueMax": "所有会话共用这个数量。0 表示不排队。",
 			"hint.concurrency.queueTimeoutMs": "单位为毫秒。0 表示需要排队时立即超时。",
 			"hint.concurrency.queueCountsTowardReview": "默认单独计算排队时间。",
-			// 「补取」内嵌 \u2060 词连接符（同 help.reviewer.maxTokens 手法）：中文逐字换行不把术语拆成
+			// 「补取」内嵌 \u2060 词连接符：中文逐字换行不把术语拆成
 			// 「补／取」孤字（可信上下文与补取各说明句在窄栏下实测发生过句末拆词）。
 			// 证据预算 14 键的常驻说明（design §3.6/§7.2）：单位、生效缺省与 0 值语义。
 			"help.concurrency.models": "0 表示不启动该模型的新审查。其他模型在自己的限制内可以继续。",
@@ -974,7 +955,6 @@ window.__ModuleLoader__.load({
 			// 预算、时限与轮次的展开帮助（design §3.6/§7.2）：生效值来源（未显式设置＝生效缺省）、
 			// 单位、合法区间（非负整数；毫秒键上界 2147483647）、0 值语义与到界后果；
 			// 帮助只陈述当前生效缺省、显式覆盖、恢复默认与下一请求生效（design §7.2）。
-			"help.reviewer.interpreterHints": "提醒涉及变量赋值、路径展开和出错后是否继续。关闭只移除额外提醒，不改变专项规则。",
 			"auth.risk": "开启后，由审查模型核对旧授权是否仍适用于本次操作。如果模型判断错误，可能允许不该执行的操作。只有在模型能可靠核对时才开启。",
 			// 四类风险双分支（design B 风险表）：当前生效句与「本次保存将开启或扩大」句各自按适用
 			// 事实出现，共同风险句两分支同时适用时不重复。
@@ -1015,14 +995,6 @@ window.__ModuleLoader__.load({
 			// 设置页每个字段的来源行（design §10.2 来源行；§6.4.2 「来源：{source}」与五项取值）。
 			"card.source": "来源：{source}",
 			"value.off": "关闭",
-			// 定稿：requirements.md §6.4.1 `reviewer.temperature`（第 455 行）与 §6.4.2 温度行（第 488 行）。
-			"todo.temperature.label": "模型温度",
-			"todo.temperature.unset": "使用模型默认值",
-			"todo.temperature.explicit": "指定数值",
-			"todo.temperature.placeholder": "0–2",
-			"todo.temperature.hint": "不指定时，插件沿用模型服务的温度设置。",
-			"todo.temperature.help": "也可以指定 0 至 2 的数值；0 是一个有效值。供应商不接受所填的值时，插件会报告错误，不另换数值。",
-			"todo.temperature.invalid": "请输入 0 至 2 之间的数字。",
 			"field.ui.trace.diskMaxBytes": "记录总占用上限（字节）",
 			"help.ui.trace.diskMaxBytes": "插件优先清理最久没有写入的已结束会话。会话数上限仍单独生效。",
 			"hint.ui.trace.diskMaxBytes": "超过上限会清理已结束会话的记录。0 关闭这项清理。",
@@ -1096,10 +1068,8 @@ window.__ModuleLoader__.load({
 			"group.manual.hint": "Choose whether you can answer during review in main and forked sessions, and set the time limit for a manual answer.",
 			"group.queue": "Queue and concurrency",
 			"group.queue.hint": "Limit simultaneous reviews and set how many requests can queue and how long they can wait.",
-			"group.modelUsage": "Model usage",
-			"group.modelUsage.hint": "Set the output limit per model response and the temperature. The output limit does not cap total cost.",
 			"group.records": "Review records",
-			"group.records.hint": "Choose what to save locally, how many records to show at a time, and when to clean up older records.",
+			"group.records.hint": "Choose whether to show the records page, what to save on this computer, and when to clean up old records.",
 			"group.language": "Language and notifications",
 			"group.language.hint": "Choose interface and review languages separately and decide which outcomes to send to the assistant.",
 			"summary.takeover.on": "Automatic approval is on",
@@ -1146,17 +1116,15 @@ window.__ModuleLoader__.load({
 			"help.trigger.auditEverySkip": "This changes the number of audit entries, not which requests are reviewed.",
 			"help.reviewer.parentModelRules": "The plugin first matches the exact provider and model, then the same model from any provider. Each condition can have only one rule.",
 			"help.reviewer.model": "The plugin checks this session first. For a delegated agent with no choice, it checks the root session next. It then checks the rules for the acting model. If the selected model is unavailable, it tries the global default directly.",
-			"help.effort": "If the model does not support low effort, the provider's default applies. The plugin sends only an effort level the model supports.",
+			"help.effort": "The default may not be low. Time and cost can vary. If you want low effort, select low on a model that supports it.",
 			"help.reviewer.timeoutMs": "Queueing is timed separately by default. If you turn on “Count queue time toward review,” time in the queue also counts toward this limit. A retry does not reset the timer.",
-			"help.reviewer.maxTokens": "A token is a unit used to measure model text. Reasoning can use the output allowance and leave too little room for a decision.",
 			"help.human.timeoutMs": "At zero, the card is not available for an early manual answer. A manual handoff is denied immediately. Automatic review keeps its own time limit.",
 			"help.human.timeoutFrom": "Starting at the request leaves only the remaining time at handoff. Starting at handoff gives the full manual time limit.",
 			"help.mode": "When off, DSH handles new requests. Changing the mode does not revoke earlier decisions or delete records or session model choices.",
 			"help.allowEscalationTo": "An action within this limit still has to pass the rules and review.",
 			"help.unknownSubject": "You can instead let the model review the known arguments. Missing targets or arguments are identified as such.",
 			"help.fallback": "Forked sessions can go to manual approval just like main sessions. In both, the separate “Show the approval card during review” setting controls whether you can answer before review finishes.",
-			"help.ui.inject": "You can omit approvals or turn off notices entirely. Review records are configured separately.",
-			"help.ui.injectMaxBytes": "Notices indicate omissions. Excerpts such as commands may still be shortened. This setting does not limit review material or review records.",
+			"help.ui.inject": "Notices explain the decision, key reasons and applicable next steps. You can omit approvals or turn off notices entirely. Review records are configured separately.",
 			"composer.label": "Review model",
 			"composer.openSettings": "Open plugin settings",
 			"composer.officialAuto": "Official Auto (auto) is active. This plugin is inactive in this session.",
@@ -1336,7 +1304,6 @@ window.__ModuleLoader__.load({
 			"view.review": "Review records",
 			"view.needSession": "Open a session first.",
 			"view.empty": "There are no review records to show.",
-			"view.historyOff": "History is not being read under the current setting. This does not delete records from disk.",
 			"view.loading": "Loading…",
 			// A failed refresh with previous content keeps the old list but marks it stale
 			// (requirements §7.3:788), same contract as view.staleDetail.
@@ -1363,7 +1330,7 @@ window.__ModuleLoader__.load({
 			"view.recordUnpersisted": "Part of this record has not been written to disk.",
 			"view.unpersistedTag": "Not saved to disk",
 			"view.legacyRow": "Older record",
-			"view.retention": "The list shows recent records. Changing the list size or detail length does not delete files. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.",
+			"view.retention": "The list starts with recent records, and you can view earlier ones. Expanding details does not change saved content. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.",
 			"list.outcome": "Final outcome: {v}",
 			"list.decision": "Model decision: {v}",
 			"view.noOutcome": "No final approval outcome was recorded.",
@@ -1751,11 +1718,10 @@ window.__ModuleLoader__.load({
 			"field.trigger.auditEverySkip": "Log each request skipped because of its preset",
 			"field.reviewer.allowShareReads": "Allow automatic approval to read network shares",
 			"field.reviewer.timeoutMs": "Review time limit (ms)",
-			"field.reviewer.maxTokens": "Model output limit (tokens)",
 			"field.ui.humanCardDuringReview": "Show the approval card during review",
 			"field.ui.trace.ownView": "Show review records",
-			"help.ui.trace.ownView": "Turning this off hides the view. It does not delete saved records.",
-			"hint.ui.trace.ownView": "View the plugin’s approval outcomes in the session.",
+			"help.ui.trace.ownView": "Turning this off hides the view and stops loading its history list. New reviews are still saved according to “Record contents”. Existing records are not deleted.",
+			"hint.ui.trace.ownView": "History loads on demand when you open the records view.",
 			"field.ui.trace.capture": "Record contents",
 			"help.ui.trace.capture": "With details off, basic outcomes are still kept. Full capture adds the available prompt, input, and model reply. Reducing capture does not delete old records.",
 			"hint.ui.trace.capture": "Summaries are saved by default. Full capture may store private information locally.",
@@ -1765,16 +1731,10 @@ window.__ModuleLoader__.load({
 			"field.ui.trace.legacyRow": "Show an approval summary in the trajectory",
 			"help.ui.trace.legacyRow": "The plugin derives this row from its records. It may repeat information in a session notification.",
 			"hint.ui.trace.legacyRow": "Off by default. Turn it on to add a plugin summary row.",
-			"field.ui.trace.maxRecords": "Records shown at a time",
-			"help.ui.trace.maxRecords": "This affects how many records appear for this session. It does not delete files.",
-			"hint.ui.trace.maxRecords": "Zero skips reading the history list.",
 			"field.ui.trace.diskKeepSessions": "Finished sessions to keep",
 			"help.ui.trace.diskKeepSessions": "The total size limit still applies separately. Back up records you want to keep.",
 			"hint.ui.trace.diskKeepSessions": "Above the limit, the oldest inactive finished-session records are deleted. Zero disables this limit.",
 			"validate.min": "Enter an integer of at least {min} for {label}.",
-			"field.ui.trace.maxBytes": "Display limit per detail field (bytes)",
-			"help.ui.trace.maxBytes": "This limit affects text shown on read. It does not shorten saved files or limit material sent for review.",
-			"hint.ui.trace.maxBytes": "Zero leaves the field untrimmed.",
 			"option.ui.trace.capture.off": "No detail capture",
 			"option.ui.trace.capture.summary": "Summary only",
 			"option.ui.trace.capture.full": "Full text",
@@ -1785,14 +1745,12 @@ window.__ModuleLoader__.load({
 			"field.unknownSubject": "When the action cannot be identified",
 			"field.fallback": "When automatic review does not approve",
 			"field.ui.inject": "Approval notices for the assistant",
-			"field.ui.injectMaxBytes": "Maximum notice length (bytes)",
 			"field.concurrency.max": "Concurrent reviews across all sessions",
 			"field.concurrency.perSession": "Concurrent reviews per session",
 			"field.concurrency.queueMax": "Maximum queued requests",
 			"field.concurrency.queueTimeoutMs": "Maximum queue wait",
 			"field.concurrency.queueCountsTowardReview": "Count queue time toward review",
 			// Trusted context & limited history backfill (design §3.2); wording mirrors the zh pair.
-			"field.reviewer.interpreterHints": "Remind the model to check the command interpreter",
 			"field.language.ui": "Plugin interface language",
 			"field.language.agent": "Review and notification language",
 			"validate.number": "Enter a nonnegative integer for {label}.",
@@ -1817,7 +1775,7 @@ window.__ModuleLoader__.load({
 			"hint.trigger.subagents": "The root session’s permission preset determines eligibility.",
 			"help.trigger.subagents": "The plugin does not expand a delegated agent’s sandbox. Delegated requests handled by the plugin have no manual fallback; DSH handles requests outside that scope.",
 			"hint.reviewer.model": "Used when neither a session choice nor a rule applies.",
-			"hint.effort": "Automatic selection prefers low effort.",
+			"hint.effort": "Automatic uses the default set by DSH or the model service.",
 			"hint.reviewer.parentModelRules": "Rules use the acting assistant’s model only if neither this session nor its delegation root has a review model choice.",
 			"hint.language.ui": "Choose the language for settings, approval cards, and records.",
 			"hint.language.agent": "Choose the language for review prompts and notices sent to the assistant.",
@@ -1832,8 +1790,6 @@ window.__ModuleLoader__.load({
 			"shareReads.driveTypesReason.bad-result": "the check returned no usable result",
 			"shareReads.driveTypesUnavailableNoReason": "The reviewer could not identify the drive type in the last {count} checks.",
 			"shareReads.driveTypesImpact": "The reviewer skips these paths and may miss local files. Review can continue if other evidence is sufficient. Ask your DSH administrator to check the drive lookup. You do not need to enable network shares for this.",
-			"hint.reviewer.interpreterHints": "By default, the model gets a reminder about how the command will actually run.",
-			"hint.reviewer.maxTokens": "Zero uses the model service’s output setting.",
 			"hint.ui.humanCardDuringReview": "Main and forked sessions can accept a manual answer before automatic review finishes.",
 			"hint.human.timeoutMs": "In milliseconds. Zero means no time to answer manually.",
 			"hint.human.timeoutFrom": "Start the clock when the request arrives or when it is handed to a person.",
@@ -1842,7 +1798,6 @@ window.__ModuleLoader__.load({
 			"hint.unknownSubject": "By default, an unidentified action is denied directly.",
 			"hint.fallback": "Some requests are denied directly, for example when they match a denial rule. Those requests don’t go to manual approval, and neither do requests the plugin handles for delegated agents.",
 			"hint.ui.inject": "Choose which outcomes to report to the assistant that requested the action.",
-			"hint.ui.injectMaxBytes": "Zero removes the overall length limit.",
 			"hint.concurrency.models": "Set one review model per row. Unlisted models have no extra limit.",
 			"hint.concurrency.max": "Zero prevents new reviews from starting.",
 			"hint.concurrency.perSession": "The default is one at a time. Zero prevents new reviews in that session.",
@@ -1861,7 +1816,6 @@ window.__ModuleLoader__.load({
 			// value comes from (unset = effective default), unit, legal range (non-negative integers;
 			// ms keys capped at 2147483647), zero-value semantics and on-limit consequences; help
 			// states only the current default, explicit override, reset, and next-request effect.
-			"help.reviewer.interpreterHints": "The reminder covers assignments, path expansion, and what happens after an error. Turning it off does not change the special rules.",
 			// Evidence & authorization fields (design §3.2/§6.1/§7.2); wording mirrors the zh pair.
 			"auth.risk": "When enabled, the review model checks whether earlier permission still covers this action. A mistaken judgment could allow an action that should not run. Enable this only if the model can make the check reliably.",
 			// draft-category sentence are pending-acceptance copy per design 7.2).
@@ -1898,14 +1852,6 @@ window.__ModuleLoader__.load({
 			// Per-field source line on the settings page (design §10.2; §6.4.2 "Source: {source}").
 			"card.source": "Source: {source}",
 			"value.off": "Off",
-			// Requirements §6.4.1 `reviewer.temperature` (line 455) and §6.4.2 temperature row (line 488).
-			"todo.temperature.label": "Model temperature",
-			"todo.temperature.unset": "Use the model default",
-			"todo.temperature.explicit": "Set a value",
-			"todo.temperature.placeholder": "0–2",
-			"todo.temperature.hint": "Leave this unset to use the model service’s temperature setting.",
-			"todo.temperature.help": "Alternatively, enter a number from 0 to 2, including 0. If the provider rejects it, the plugin reports the error instead of substituting another value.",
-			"todo.temperature.invalid": "Enter a number from 0 to 2.",
 			"field.ui.trace.diskMaxBytes": "Total record size limit (bytes)",
 			"help.ui.trace.diskMaxBytes": "The plugin removes the oldest inactive finished-session records first. The session count limit still applies separately.",
 			"hint.ui.trace.diskMaxBytes": "Above the limit, records of finished sessions are removed. Zero disables this limit.",
@@ -1926,7 +1872,6 @@ window.__ModuleLoader__.load({
 			{ section: "scope", path: ["trigger", "unknown"], labelKey: "field.trigger.unknown", kind: "select", options: ["skip", "review"] },
 			{ section: "scope", path: ["trigger", "subagents"], labelKey: "field.trigger.subagents", kind: "select", options: ["review", "skip"] },
 			{ section: "scope", path: ["trigger", "auditEverySkip"], labelKey: "field.trigger.auditEverySkip", kind: "bool" },
-			{ section: "scope", path: ["reviewer", "interpreterHints"], labelKey: "field.reviewer.interpreterHints", kind: "bool" },
 			// 人工审批：fallback 归基本设置（requirements §6.1），不在本组重复渲染。
 			{ section: "manual", path: ["ui", "humanCardDuringReview"], labelKey: "field.ui.humanCardDuringReview", kind: "bool" },
 			{ section: "manual", path: ["human", "timeoutMs"], labelKey: "field.human.timeoutMs", kind: "number", unit: "ms" },
@@ -1937,23 +1882,17 @@ window.__ModuleLoader__.load({
 			{ section: "queue", path: ["concurrency", "queueMax"], labelKey: "field.concurrency.queueMax", kind: "number" },
 			{ section: "queue", path: ["concurrency", "queueTimeoutMs"], labelKey: "field.concurrency.queueTimeoutMs", kind: "number", unit: "ms" },
 			{ section: "queue", path: ["concurrency", "queueCountsTowardReview"], labelKey: "field.concurrency.queueCountsTowardReview", kind: "bool" },
-			// 模型用量：maxTokens 与温度（温度未指定不传，0 有效）。
-			{ section: "advanced", path: ["reviewer", "maxTokens"], labelKey: "field.reviewer.maxTokens", kind: "number" },
-			{ section: "advanced", path: ["reviewer", "temperature"], labelKey: "todo.temperature.label", kind: "temperature" },
-			// 审查记录：回读窗口、单字段详情长度与两个独立磁盘保留维度；0 按字段分别解释。
+			// 审查记录：呈现开关、采集档、两组保留上限；读取不再受旧条数窗口或单字段字节上限限制。
 			{ section: "records", path: ["ui", "trace", "ownView"], labelKey: "field.ui.trace.ownView", kind: "bool" },
 			{ section: "records", path: ["ui", "trace", "capture"], labelKey: "field.ui.trace.capture", kind: "select", options: ["off", "summary", "full"] },
 			{ section: "records", path: ["ui", "trace", "turnSummary"], labelKey: "field.ui.trace.turnSummary", kind: "bool" },
 			{ section: "records", path: ["ui", "trace", "legacyRow"], labelKey: "field.ui.trace.legacyRow", kind: "bool" },
-			{ section: "records", path: ["ui", "trace", "maxRecords"], labelKey: "field.ui.trace.maxRecords", kind: "number" },
-			{ section: "records", path: ["ui", "trace", "maxBytes"], labelKey: "field.ui.trace.maxBytes", kind: "number", unit: "bytes" },
 			{ section: "records", path: ["ui", "trace", "diskKeepSessions"], labelKey: "field.ui.trace.diskKeepSessions", kind: "number" },
 			{ section: "records", path: ["ui", "trace", "diskMaxBytes"], labelKey: "field.ui.trace.diskMaxBytes", kind: "number", unit: "bytes" },
 			// 语言与通知。
 			{ section: "language", path: ["language", "ui"], labelKey: "field.language.ui", kind: "select", options: ["auto", "zh", "en"] },
 			{ section: "language", path: ["language", "agent"], labelKey: "field.language.agent", kind: "select", options: ["zh", "en"] },
 			{ section: "language", path: ["ui", "inject"], labelKey: "field.ui.inject", kind: "select", options: ["all", "reject", "off"] },
-			{ section: "language", path: ["ui", "injectMaxBytes"], labelKey: "field.ui.injectMaxBytes", kind: "number" },
 			// 基本设置与隐私组字段（模型行由专用控件渲染）。共享盘读取开关在隐私组，资料说明是组内常驻块
 			// （requirements §6.1／§6.4）；布尔下拉的展开说明解释两个常见问题（design §10.2），盘符类型查询
 			// 持续不可用时在常驻说明之后就地提示（同一处渲染，见 `driveTypesNotice`）。
@@ -1963,13 +1902,13 @@ window.__ModuleLoader__.load({
 		];
 
 		/**
-		 * 设置页分组（requirements §6.1、design §9.1）：按 6.4 总表顺序九组，初次只展开基本设置。
+		 * 设置页分组（requirements §6.1、design §9.1）：按 6.4 总表顺序八组，初次只展开基本设置。
 		 * 每项 `paths` 按设计表显示顺序列字段路径（FIELDS 按路径寻位），`special` 是挂进该组的
 		 * 专用行（渲染函数名）；基本设置专用行是模型行（模型＋强度）。资料用途块在隐私组标题下常驻，
 		 * 保证组收起时仍可见。折叠组用 `hidden` 保持挂载——fieldShell 含钩子，关闭只隐藏不卸载，
 		 * 调用数量及顺序在任何渲染中不变（design B §1 挂载不变量）。
-		 * `records` 组（ui.trace 八键：两项呈现开关组＋两项近似行开关＋读窗＋单字段字节上限＋
-		 * 文件数上限与总占用上限；design B §3 三项热生效记录设置在列）。
+		 * `records` 组（ui.trace 六键：两项呈现开关组＋两项近似行开关＋文件数上限与总占用上限；
+		 * design B §3 三项热生效记录设置在列）。
 		 */
 		const GROUPS = [
 			{
@@ -1994,7 +1933,6 @@ window.__ModuleLoader__.load({
 					{ path: ["trigger", "unknown"] },
 					{ path: ["trigger", "subagents"] },
 					{ path: ["trigger", "auditEverySkip"] },
-					{ path: ["reviewer", "interpreterHints"] },
 				],
 			},
 			{ id: "modelRules", titleKey: "group.modelRules", hintKey: "group.modelRules.hint", items: [{ special: "map" }] },
@@ -2028,15 +1966,6 @@ window.__ModuleLoader__.load({
 				],
 			},
 			{
-				id: "modelUsage",
-				titleKey: "group.modelUsage",
-				hintKey: "group.modelUsage.hint",
-				items: [
-					{ path: ["reviewer", "maxTokens"] },
-					{ path: ["reviewer", "temperature"] },
-				],
-			},
-			{
 				id: "records",
 				titleKey: "group.records",
 				hintKey: "group.records.hint",
@@ -2045,8 +1974,6 @@ window.__ModuleLoader__.load({
 					{ path: ["ui", "trace", "capture"] },
 					{ path: ["ui", "trace", "turnSummary"] },
 					{ path: ["ui", "trace", "legacyRow"] },
-					{ path: ["ui", "trace", "maxRecords"] },
-					{ path: ["ui", "trace", "maxBytes"] },
 					{ path: ["ui", "trace", "diskKeepSessions"] },
 					{ path: ["ui", "trace", "diskMaxBytes"] },
 				],
@@ -2059,7 +1986,6 @@ window.__ModuleLoader__.load({
 					{ path: ["language", "ui"] },
 					{ path: ["language", "agent"] },
 					{ path: ["ui", "inject"] },
-					{ path: ["ui", "injectMaxBytes"] },
 				],
 			},
 		];
@@ -2106,7 +2032,7 @@ window.__ModuleLoader__.load({
 			// 外壳：无卡片边框/圆角/底色，只做纵向布局。
 			// 表单本身是宽度容器：侧栏展开时窗口可能不窄，内容区却已很窄——按容器宽度而不是视口宽度切换布局。
 			".dsafm_form{display:flex;flex-direction:column;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);container-type:inline-size;container-name:dsafm}",
-			// 渐进式披露九组的折叠头（requirements §6.1）：左侧箭头和标题用于开合，原生 button 保持 Tab/Enter 行为；
+			// 渐进式披露八组的折叠头（requirements §6.1）：左侧箭头和标题用于开合，原生 button 保持 Tab/Enter 行为；
 			// 收起/展开状态经 ::before 的 ▼ 旋转指示，不只靠颜色；键盘聚焦用品牌色轮廓。
 			".dsafm_group{margin-top:8px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px}",
 			".dsafm_group_head{display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;padding:10px 0;border:none;background:none;font-family:inherit;font-size:13px;font-weight:500;line-height:1.5;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left}",
@@ -2547,14 +2473,6 @@ window.__ModuleLoader__.load({
 				}
 				return { ok: true, value };
 			}
-			if (field.kind === "temperature") {
-				if (raw.trim().length === 0) return { ok: true, value: undefined };
-				const value = Number(raw);
-				if (!Number.isFinite(value) || value < 0 || value > 2) {
-					return { ok: false, error: t("todo.temperature.invalid") };
-				}
-				return { ok: true, value };
-			}
 			if (field.kind === "lines") {
 				const lines = raw.split(/\r?\n/u).map((line) => line.trim()).filter((line) => line.length > 0);
 				return { ok: true, value: lines };
@@ -2926,11 +2844,11 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 详情字段是否只显示了一部分（requirements §6.4.5 第 564 行「字段已裁剪」）：
-		 * 服务端按 `ui.trace.maxBytes` 裁短后追加省略号（字节上限小于 3 时是等量 ASCII 点）。
-		 * 结尾省略号只说明字段不全、不能当全文，**不是**模型生成截断；完整生成也可能显示不全。
+		 * 详情字段是否只显示了一部分（requirements §6.4.5「字段已裁剪」）：
+		 * 记录写入时已截短（如理由超过保存上限）并追加省略号，读取端不再按旧字节上限裁剪。
+		 * 结尾省略号只说明字段不全、不能当全文，**不是**模型生成截断。
 		 * @param {unknown} value - 字段值。
-		 * @returns {boolean} 是否被显示上限裁剪。
+		 * @returns {boolean} 是否带裁剪标记。
 		 */
 		function clippedTextOf(value) {
 			return typeof value === "string" && (value.endsWith("…") || /^\.{1,2}$/u.test(value));
@@ -5538,7 +5456,7 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 会话视图「审查记录」（design §8.5 呈现层第一落点）：本会话最近回读窗口内的自动审批记录（默认 200 条、随 ui.trace.maxRecords 可配置，更早记录或已按轮转规则删除）+ 单次详情 + 每轮耗时对照。
+		 * 会话视图「审查记录」（design §8.5 呈现层第一落点）：本会话已保存的自动审批记录（不再按旧条数窗口限制；已按轮转规则删除的除外）+ 单次详情 + 每轮耗时对照。按需分页与长内容分段属后续工作。
 		 *
 		 * 列表走 `approveForMe/traceRecords`（只回摘要字段），点开一条再按需拉 `approveForMe/traceRecord` 全文；
 		 * X（工具调用在记录表里的总时长）从标准 prop `useTrajectory` 取、按 `callId` 匹配工具行
@@ -5905,13 +5823,6 @@ window.__ModuleLoader__.load({
 			// 只有 status=ok 的空列表才显示 0 条与空文案。
 			const listUnavailable = records !== null && records.length === 0 && listStatus === "failed";
 			const listPartialEmpty = records !== null && records.length === 0 && listStatus === "partial";
-			// 用户设置不读历史（requirements §6.4.5）：读得到生效配置且 maxRecords=0 时显示专句；
-			// 配置快照不可读时按未知处理，不把空列表冒充「已确认为空」以外的结论。
-			const traceMaxRecords = typeof props.traceMaxRecords === "function" ? props.traceMaxRecords() : null;
-			const historyOff = traceMaxRecords === 0;
-			// 只有「读取成功且空」时才用关闭句替代空态；仍有记录时照常列条数并展示记录
-			//（旧写入的文件不会因当前设置为 0 而消失，列表仍应可读）。
-			const historyOffEmpty = historyOff && records !== null && records.length === 0 && listStatus === "ok";
 			const bar = jsxRuntime.jsxs("div", {
 				className: "dsafm_review_bar",
 				children: [
@@ -5919,7 +5830,7 @@ window.__ModuleLoader__.load({
 						className: "dsafm_review_count",
 						children: records === null
 							? error === "" ? t("view.loading") : null
-							: listUnavailable || listPartialEmpty || historyOffEmpty
+							: listUnavailable || listPartialEmpty
 								? null
 								: records.length === 1
 									? t("view.count.one").replace("{n}", "1")
@@ -5949,9 +5860,7 @@ window.__ModuleLoader__.load({
 							? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.readFailedEmpty") })
 							: listPartialEmpty
 								? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.partial") })
-								: historyOffEmpty
-									? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.historyOff") })
-									: jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.empty") }),
+								: jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.empty") }),
 					],
 				});
 			}
@@ -8017,12 +7926,6 @@ window.__ModuleLoader__.load({
 						if (getPath(user, field.path) !== undefined) ops.push({ op: "unset", path: field.path });
 						continue;
 					}
-					// 温度控件只有「未指定」和「显式数值」两种生效状态：用户选了显式值却未填数字
-					// 时按非法草稿处理，不静默保存为 unset（0 是有效值，空串不是）。
-					if (field.kind === "temperature" && entry.explicit === true && String(entry.text ?? "").trim().length === 0) {
-						invalid = true;
-						continue;
-					}
 					const parsed = fromDraft(entry.text, field, t);
 					if (parsed.ok !== true) {
 						invalid = true;
@@ -8395,8 +8298,8 @@ window.__ModuleLoader__.load({
 									className: "dsafm_numhost",
 									children: jsxRuntime.jsx(primitives.SettingsValueField, {
 										id: controlId,
-										// 生效值为 0 时短句就用字段自己的说明（design §10.2）：「0 表示不读取历史列表。」
-										// 写清实际作用，不写「关闭」——0 不关闭记录，也不删除文件。
+										// 生效值为 0 时短句就用字段自己的说明（design §10.2）：「0 表示立即超时。」
+										// 写清实际作用，不把 0 简化成「关闭」。
 										hint: t(`hint.${key}`),
 										invalidLabel,
 										numeric: true,
@@ -8414,78 +8317,6 @@ window.__ModuleLoader__.load({
 				});
 			};
 
-
-			/**
-			 * 温度三态控件（design §9.1/§9.4/§10.2）：未指定、显式数值与「恢复默认」清除覆盖分开。
-			 * 未指定不写键、不传温度；显式 `0` 是有效值；恢复默认只清除覆盖，结果回到未指定。
-			 * 需求 §6.4.1 `reviewer.temperature`（第 455 行）给出名称、常驻短句与展开说明，
-			 * §6.4.2 温度行（第 488 行）给出两种状态、占位与非法值原句；界面逐字使用。
-			 * @param {object} field - 字段定义（kind "temperature"）。
-			 * @returns {object} 元素。
-			 */
-			const temperatureField = (field) => {
-				const key = field.path.join(".");
-				const entry = staged[key];
-				const current = getPath(value, field.path);
-				const explicit = entry === undefined
-					? current !== undefined
-					: entry.clear === true
-						? false
-						: entry.explicit === true;
-				const invalid = entry !== undefined && entry.clear !== true && entry.explicit === true
-					&& (String(entry.text ?? "").trim() === "" || fromDraft(entry.text, field, t).ok !== true);
-				const chooseState = (mode) => {
-					if (mode === "explicit") {
-						stageEntry(key, { text: current === undefined ? "" : String(current), explicit: true });
-						return;
-					}
-					stageClear(field.path);
-				};
-				return fieldShell({
-					label: t(field.labelKey),
-					path: field.path,
-					// 需求 §6.4.1 定稿：常驻短句与展开说明，范围与 0 的语义都在帮助区。
-					hint: t("todo.temperature.hint"),
-					onReset: () => stageClear(field.path),
-					control: (controlId, describedby) =>
-						jsxRuntime.jsxs(react.Fragment, {
-							children: [
-								jsxRuntime.jsx("select", {
-									id: controlId,
-									className: "dsafm_input",
-									value: explicit ? "explicit" : "unset",
-									disabled: !writable,
-									"aria-describedby": describedby,
-									onChange: (event) => chooseState(event.target.value),
-									children: [
-										jsxRuntime.jsx("option", { value: "unset", children: t("todo.temperature.unset") }),
-										jsxRuntime.jsx("option", { value: "explicit", children: t("todo.temperature.explicit") }),
-									],
-								}),
-								explicit
-									? jsxRuntime.jsx("input", {
-										type: "text",
-										inputMode: "decimal",
-										className: "dsafm_input",
-										value: draftOf(field),
-										placeholder: t("todo.temperature.placeholder"),
-										"aria-label": t(field.labelKey),
-										"aria-describedby": invalid ? `${controlId}-error` : describedby,
-										"aria-invalid": invalid,
-										disabled: !writable,
-										onChange: (event) => stageEntry(key, { text: event.target.value, explicit: true }),
-									})
-									: null,
-								invalid ? jsxRuntime.jsxs("div", {
-									id: `${controlId}-error`, role: "alert", className: "dsafm_map_dup",
-									children: [errorIcon(), t("todo.temperature.invalid")],
-								}) : null,
-								// 来源行（design §10.2）：紧跟字段控件之后（非法提示下方），普通文字。
-								jsxRuntime.jsx("p", { className: "dsafm_f_source", id: `${NS}-source-${key}`, children: sourceLineOf(key) }),
-							],
-						}),
-				});
-			};
 
 			/**
 			 * 毫秒字段的秒数读数行（requirements §6.1）：生效值读数＝快照生效值（常驻，不随草稿变化）；
@@ -8763,7 +8594,6 @@ window.__ModuleLoader__.load({
 			 */
 			const fieldRow = (field) => {
 				if (field.kind === "number") return numberField(field);
-				if (field.kind === "temperature") return temperatureField(field);
 				const key = field.path.join(".");
 				/**
 				 * 选项的中文文案：`option.<字段路径>.<值>`；字典缺该键时退回原值（外部来源的值保持原样，design §7.2）。
@@ -9545,8 +9375,8 @@ window.__ModuleLoader__.load({
 						}),
 				});
 
-			// 字段顺序（requirements §6.1 字段类目；FIELDS 与专用控件按九组放置）：
-			// 九组按 design §9.1 排列：基本设置含默认审查模型行、审查时限、自动审查未允许时的处置；
+			// 字段顺序（requirements §6.1 字段类目；FIELDS 与专用控件按八组放置）：
+			// 八组按 design §9.1 排列：基本设置含默认审查模型行、审查时限、自动审查未允许时的处置；
 			// 隐私组含资料用途常驻块与共享盘读取开关。
 			// 插件标题/描述由宿主页面自己画。
 			// global 作用域的醒目提示渲染在表单顶部、第一个字段之前（design §7.2）；
@@ -9621,16 +9451,15 @@ window.__ModuleLoader__.load({
 			const rowTag = (text, rowId) => `${text}${/[\u3400-\u9fff]/u.test(text) ? `（行 ${rowId + 1}）` : ` (row ${rowId + 1})`}`;
 			const errorNotices = [];
 			for (const field of FIELDS) {
-				if (field.kind !== "number" && field.kind !== "temperature") continue;
+				if (field.kind !== "number") continue;
 				const entry = staged[field.path.join(".")];
 				if (entry === undefined || entry.clear === true) continue;
-				const emptyExplicit = field.kind === "temperature" && entry.explicit === true && String(entry.text ?? "").trim().length === 0;
-				const parsed = emptyExplicit ? { ok: false, error: t("todo.temperature.invalid") } : fromDraft(entry.text, field, t);
+				const parsed = fromDraft(entry.text, field, t);
 				if (parsed.ok !== true) {
 					errorNotices.push({
 						severity: "error",
 						fieldId: field.path.join("."),
-						node: field.kind === "temperature" ? t("todo.temperature.invalid") : parsed.error,
+						node: parsed.error,
 					});
 				}
 			}
@@ -9741,8 +9570,7 @@ window.__ModuleLoader__.load({
 						entries.push([t(labelKey), t("help.reviewer.allowShareReads.platform")]);
 						continue;
 					}
-					const helpKey = fieldId === "reviewer.temperature" ? "todo.temperature.help" : `help.${fieldId}`;
-					entries.push([t(labelKey), t(helpKey)]);
+					entries.push([t(labelKey), t(`help.${fieldId}`)]);
 				}
 				return entries;
 			};
@@ -10166,7 +9994,7 @@ window.__ModuleLoader__.load({
 					...globalWarns,
 					installNotice,
 					...outsideNotices,
-					// 渐进式披露（requirements §6.1、design §9.1）：九组卡片按 6.4 顺序排列，初次只展开
+					// 渐进式披露（requirements §6.1、design §9.1）：八组卡片按 6.4 顺序排列，初次只展开
 					// 基本设置。组头是原生 button，aria-expanded/aria-controls 关联具名面板；面板 hidden
 					// 保持挂载（fieldShell 钩子调用序列不变；开合是纯展示状态，不保存、不清草稿与行表编辑）。
 					...GROUPS.map((group) => {
@@ -10508,16 +10336,6 @@ window.__ModuleLoader__.load({
 			 */
 			const settingsWritableOf = () => configSnapshotOf()?.writable !== false;
 
-			/**
-			 * 生效配置里的记录列表读取上限（`ui.trace.maxRecords`）：记录视图据此区分
-			 * 「设置为不读历史」与「确认为空」。快照未就绪或字段缺失时返回 null（未知），不猜 0。
-			 * @returns {number | null} 非负整数；未知时 null。
-			 */
-			const traceMaxRecordsOf = () => {
-				const value = configSnapshotOf()?.value?.ui?.trace?.maxRecords;
-				return Number.isSafeInteger(value) && value >= 0 ? value : null;
-			};
-
 			// 「查看「{field}」设置」的定位请求：接管卡／记录详情先登记字段，再经宿主 `pluginNavigation`
 			// 打开本包设置页（旧宿主无该服务时只登记）；设置页挂载时取走请求，展开所在组并定位到字段。
 			let pendingLocateField = null;
@@ -10667,7 +10485,7 @@ window.__ModuleLoader__.load({
 						order: 20,
 						locale: NS,
 						label: reviewViewLabel,
-						inject: () => ({ rpcCall: call, sessionIdOf, subscribeSessions, useNsT, traceMaxRecords: traceMaxRecordsOf, openSettings: requestLocateField, settingsWritable: settingsWritableOf, sessionTitleOf }),
+						inject: () => ({ rpcCall: call, sessionIdOf, subscribeSessions, useNsT, openSettings: requestLocateField, settingsWritable: settingsWritableOf, sessionTitleOf }),
 					},
 					ReviewView,
 				);

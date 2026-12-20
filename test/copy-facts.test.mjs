@@ -3,13 +3,12 @@
  *
  * 正例＝真正换措辞的中英文文案（非原句重排：概念顺序、句式、用词均与 client.js 现行文案不同），
  * 经同一 copyFactFailures 必须通过；反例＝逐项缺事实、零空含义反转、改单位、删占位符／改次数、
- * 丢条件，同一检查必须报出对应失败。U+2060 显示保护独立检验：语义归一后事实仍过，但删掉
- * 连接符的中文 token 文案必须红显示检查；带防拆连接符的换措辞正例显示检查也过。
+ * 丢条件，同一检查必须报出对应失败。已退役字段（模型长度上限等）的文案登记随控件一并移除。
  * 只证明所列事实与正反例，不证明自然语言全等义；普通短句不做整句冻结。
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { COPY_FACTS, FACT_KINDS, copyFactFailures, tokenRiskDisplayProtected } from './helpers/copy-facts.mjs';
+import { COPY_FACTS, FACT_KINDS, copyFactFailures } from './helpers/copy-facts.mjs';
 import { checkModeHelpFacts, checkEmptyGlobalReasonFacts } from './helpers/mode-copy-facts.mjs';
 
 const fails = (key, lang, text) => copyFactFailures(key, lang, text);
@@ -17,7 +16,7 @@ const fails = (key, lang, text) => copyFactFailures(key, lang, text);
 test('登记事实职责完整：每项事实恰好属于一个主类', () => {
   const actual = [...new Set(Object.values(COPY_FACTS).flatMap((facts) => facts.map((fact) => fact.id)))].sort();
   const classified = Object.values(FACT_KINDS).flat();
-  assert.equal(actual.length, 38);
+  assert.equal(actual.length, 37);
   assert.equal(new Set(classified).size, classified.length, '分类不能重复占位');
   assert.deepEqual(classified.sort(), actual, '所有当前事实都须显式分类，不以分类代替行为反例');
 });
@@ -85,12 +84,12 @@ test('composer.title 换措辞正例：本会话范围＋独立调用中英通�
   assert.deepEqual(fails('composer.title', 'en', 'This session\'s reviewer model: review calls go out independently of the agent; pick one here to override the model for this session only.'), []);
 });
 
-test('保留说明换措辞正例：view.retention 中英通过（列表、显示不删、清理最旧、备份）', () => {
+test('保留说明换措辞正例：view.retention 中英通过（列表从最近开始、查看不改内容、清理最旧、备份）', () => {
   assert.deepEqual(
     fails(
       'view.retention',
       'zh',
-      '列表只显示最近的记录。改变显示数量或详情长度不会删除文件。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。',
+      '列表从最近的记录开始显示，也可以查看更早的记录。展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。',
     ),
     [],
   );
@@ -98,51 +97,10 @@ test('保留说明换措辞正例：view.retention 中英通过（列表、显�
     fails(
       'view.retention',
       'en',
-      'The list shows recent records. Changing the list size or detail length does not delete files. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.',
+      'The list starts with recent records, and you can view earlier ones. Expanding details does not change saved content. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.',
     ),
     [],
   );
-});
-
-// ── token 类：语义归一过 U+2060、显示保护独立检验 ────────────────────────────
-
-test('token 类：现行中文文案删连接符后事实仍过、显示保护必红', () => {
-  const hintZh = '审查输出的 token 上限（token 是模型计量文本的单位）；0 不向模型传输出上限，由模型或供应商默认值决定；推理模型可能先把额度用于推理，上限过小可能导致没有有效结论。';
-  const helpZh = 'token 是模型计量文本的单位。本项设置审查输出的 token 上限。0 不向模型传输出上限，由模型或供应商默认值决定。推理模型可能先把额度用于推理，上限过小可能导致没有有效结论（正文为空，按审查故障处理）；具体数值因模型与推理强度而异。';
-  for (const [key, text] of [['hint.reviewer.maxTokens', hintZh], ['help.reviewer.maxTokens', helpZh]]) {
-    assert.deepEqual(fails(key, 'zh', text), [], `${key} 删连接符后语义事实应仍过（U+2060 只影响显示）`);
-    assert.equal(tokenRiskDisplayProtected(text), false, `${key} 删连接符后显示保护必须红`);
-  }
-});
-
-test('token 类：带防拆连接符的换措辞正例事实与显示保护都过', () => {
-  const rewordedZh = '审查输出最多允许多少 token（token 是模型用来计量文本大小的单位）。上限填 0 时不传任何输出上限，改由所用模型或供应商的默认值决定；推理可能先把额度耗在推理上，上限设得过小可能得\u2060不\u2060到\u2060有\u2060效\u2060结\u2060论。具体阈值随所用模型与推理强度而变。';
-  assert.deepEqual(fails('help.reviewer.maxTokens', 'zh', rewordedZh), []);
-  assert.equal(tokenRiskDisplayProtected(rewordedZh), true, '换措辞正例保留防拆连接符，显示保护应过');
-  const alternative = rewordedZh.replace('得\u2060不\u2060到\u2060有\u2060效\u2060结\u2060论', '无\u2060可\u2060用\u2060结\u2060论');
-  assert.deepEqual(fails('help.reviewer.maxTokens', 'zh', alternative), []);
-  assert.equal(tokenRiskDisplayProtected(alternative), true, '无可用结论等义表达的整段保护也应通过');
-  assert.deepEqual(
-    fails(
-      'hint.reviewer.maxTokens',
-      'en',
-      'A token is the unit a model uses to measure text; this sets how many tokens the review output may use. At 0 no cap is sent to the model — the model or provider default applies instead. Reasoning may eat the budget before anything else, so too small a cap can end with no usable conclusion.',
-    ),
-    [],
-  );
-});
-
-test('显示反例：防拆字符错位或只覆盖风险的一部分都不能通过', () => {
-  const bare = '审查输出的 token 上限（token 是模型计量文本的单位）；0 不向模型传输出上限，由模型或供应商默认值决定；推理模型可能先把额度用于推理，上限过小可能导致没有有效结论。';
-  for (const wrong of [
-    bare.replace('上限过小', '上\u2060限\u2060过小'),
-    bare.replace('没有有效结论', '没\u2060有有效结论'),
-    bare.replace('没有有效结论', '没有有\u2060效\u2060结\u2060论'),
-    bare.replace('没有有效结论', '没\u2060有\u2060有\u2060效结论'),
-  ]) {
-    assert.deepEqual(fails('hint.reviewer.maxTokens', 'zh', wrong), [], '错位显示不应误报语义事实');
-    assert.equal(tokenRiskDisplayProtected(wrong), false, '否定、有效性及结论须位于同一防拆段');
-  }
 });
 
 // ── 反例：同一 copyFactFailures 必须报出对应失败（能失败性） ──────────────────
@@ -246,19 +204,6 @@ test('条件等义正例：Ask与Reject邻句各自绑定动作', () => {
 test('确定行为极性只绑定对应对象，不被无关否定分句误拒', () => {
   assert.deepEqual(fails('help.allowEscalationTo', 'zh', '本项设定自动批准所能给出的最高权限，只是圈定可送审、可允许的升权范围；范围内的请求照样要过规则检查和模型审查，绝不是无条件全批。默认的完全访问最宽；选工作区内修改时，比工作区写入更高的升权一律不放行。未命中并不代表安全。'), []);
   assert.deepEqual(fails('help.allowEscalationTo', 'en', 'This sets the highest permission auto-approval may hand out; it bounds which escalations may be reviewed or allowed. Anything in range still passes the rule checks and the model review — never a blanket approval of everything. Full access is the widest default; workspace write never lets an escalation beyond workspace writes through. This is not the final approval outcome.'), []);
-});
-
-test('三项可能性的局部否定作用域：可能不与无关cannot邻句不消除原风险', () => {
-  const zh = '审查输出的 token 上限（token 是模型计量文本的单位）；0 不向模型传输出上限，由模型或供应商默认值决定；推理模型可能先把额度用于推理，上限过小可能导致没有有效结论。';
-  const en = 'Review output cap in tokens (a token is the unit models use to measure text); 0 sends no cap, leaving the model or provider default; reasoning models may spend the budget on reasoning first — too small a cap can leave no usable conclusion.';
-  for (const [lang, original, from, to] of [
-    ['zh', zh, '可能先把', '可能不会先把'],
-    ['en', en, 'may spend', 'may not spend'],
-    ['zh', zh, '可能导致', '可能不导致'],
-    ['en', en, 'can leave', 'may or may not leave'],
-  ]) assert.deepEqual(fails('hint.reviewer.maxTokens', lang, original.replace(from, to)), [], '可能发生或可能不发生均不等于不能发生');
-  assert.deepEqual(fails('hint.reviewer.maxTokens', 'zh', zh + '无法识别的操作不能自动批准。'), [], '无关对象否定不反转额度风险');
-  assert.deepEqual(fails('hint.reviewer.maxTokens', 'en', en + ' An unknown action cannot be approved.'), [], 'unrelated cannot does not negate the token event');
 });
 
 test('mode有限关系正反例：开关分支与两个审查动作各自绑定，正确关态邻句保留', () => {
@@ -380,8 +325,8 @@ test('fallback 换措辞正例：条件拆成自然句仍通过，缺事实反�
 });
 
 test('保留说明只绑定已结束会话的最久未写文件淘汰，其他删除句不污染', () => {
-  const zh = '列表只显示最近的记录。改变显示数量或详情长度不会删除文件。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。';
-  const en = 'The list shows recent records. Changing the list size or detail length does not delete files. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.';
+  const zh = '列表从最近的记录开始显示，也可以查看更早的记录。展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。';
+  const en = 'The list starts with recent records, and you can view earlier ones. Expanding details does not change saved content. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.';
   const neighbor = { zh: '备份文件不删除。', en: 'Backup files are not deleted.' };
   for (const [lang, current] of [['zh', zh], ['en', en]]) {
     assert.deepEqual(fails('view.retention', lang, current + ' ' + neighbor[lang]), []);
@@ -389,8 +334,8 @@ test('保留说明只绑定已结束会话的最久未写文件淘汰，其他�
   }
   assert.ok(fails('view.retention', 'zh', zh.replace('已结束会话中最久没有写入', '所有会话中最久没有写入')).includes('清理只删最久未写'));
   assert.ok(fails('view.retention', 'en', en.replace('files of finished sessions', 'files of all sessions')).includes('清理只删最久未写'));
-  assert.ok(fails('view.retention', 'zh', zh.replace('不会删除文件', '会删除文件')).includes('改显示不删文件'));
-  assert.ok(fails('view.retention', 'en', en.replace('does not delete files', 'deletes files')).includes('改显示不删文件'));
+  assert.ok(fails('view.retention', 'zh', zh.replace('不会修改已保存的内容', '会修改已保存的内容')).includes('查看详情不改内容'));
+  assert.ok(fails('view.retention', 'en', en.replace('does not change saved content', 'changes saved content')).includes('查看详情不改内容'));
 });
 
 test('零立即动作不能被可能性弱化', () => {

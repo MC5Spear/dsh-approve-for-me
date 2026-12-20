@@ -6,7 +6,7 @@ import { join } from 'node:path';
 // 客户端测试不加载服务端审阅器（W0 基线下 lib/ 正在迁移）：该回落句是记录协议常量，
 // 文本由 lib/reviewer.js 的 DEFAULT_RATIONALE 固定，客户端只按原值识别，不复制其逻辑。
 const DEFAULT_RATIONALE = 'No rationale provided by the reviewer.';
-import { COPY_FACTS, FACT_KINDS, SUBCONDITION_IDS, NEGATIVE_RELATION_IDS, QUANTITY_IDS, PARTICIPANT_IDS, copyFactFailures, tokenRiskDisplayProtected } from './helpers/copy-facts.mjs';
+import { COPY_FACTS, FACT_KINDS, SUBCONDITION_IDS, NEGATIVE_RELATION_IDS, QUANTITY_IDS, PARTICIPANT_IDS, copyFactFailures } from './helpers/copy-facts.mjs';
 import { copyRowOf, linesOf, placeholdersOf, parseRequirements } from './helpers/copy-source.mjs';
 import { checkModeHelpFacts } from './helpers/mode-copy-facts.mjs';
 import { Config, normalizeConfig, validateEffectiveConfig } from '../lib/config.js';
@@ -624,7 +624,7 @@ test('中英字典齐备：每个字段都有 help 与 hint 键，覆盖组文�
   // 下列 18 项是基础字段抽查，不是 FIELDS 全集：15 个 FIELDS 普通行样例＋预设/模型/父映射 3 个结构化字段，
   // 每项必须有常驻说明 `hint.<path>` 与展开帮助 `help.<path>`；FIELDS 当前行集（含并发、上下文、可信
   // 补取、证据开关与预算键）以 client.js 的 FIELDS 定义为准，help/hint 覆盖不由此循环断言。
-  for (const path of ['trigger.presets', 'trigger.unknown', 'trigger.auditEverySkip', 'reviewer.model', 'reviewer.parentModelRules', 'language.ui', 'language.agent', 'reviewer.timeoutMs', 'reviewer.maxTokens', 'ui.humanCardDuringReview', 'human.timeoutMs', 'human.timeoutFrom', 'mode', 'allowEscalationTo', 'unknownSubject', 'fallback', 'ui.inject', 'ui.injectMaxBytes']) {
+  for (const path of ['trigger.presets', 'trigger.unknown', 'trigger.auditEverySkip', 'reviewer.model', 'reviewer.parentModelRules', 'language.ui', 'language.agent', 'reviewer.timeoutMs', 'reviewer.allowShareReads', 'ui.humanCardDuringReview', 'human.timeoutMs', 'human.timeoutFrom', 'mode', 'allowEscalationTo', 'unknownSubject', 'fallback', 'ui.inject', 'ui.trace.diskKeepSessions']) {
     assert.ok(dicts.zh[`help.${path}`], `缺中文 help 键 help.${path}`);
     assert.ok(dicts.en[`help.${path}`], `缺英文 help 键 help.${path}`);
     assert.ok(dicts.zh[`hint.${path}`], `缺中文 hint 键 hint.${path}`);
@@ -699,13 +699,13 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
   assert.equal(serialized.includes('card.resetAll'), false, '不得出现「重置全部覆盖」');
   assert.equal(serialized.includes('card.section.'), false, '不得出现分区标题');
   assert.equal(serialized.includes('card.resolved'), false, '不得出现「当前生效值」灰字行');
-  // 字段竖排：每个字段各一个 dsafm_field 壳——client.js FIELDS 的普通行（design §9.1 九组字段）
-  // ＋接管预设、默认模型行、父模型映射、模型并发映射表 4 个专用控件；合计 36（由下方断言钉住）。
+  // 字段竖排：每个字段各一个 dsafm_field 壳——client.js FIELDS 的普通行（design §9.1 八组字段）
+  // ＋接管预设、默认模型行、父模型映射、模型并发映射表 4 个专用控件；合计 30（由下方断言钉住）。
   // 数字字段的输入仍走官方组件（外套标签行外置的外壳）；覆盖字段有「已单独设置」＋「恢复默认」。
   const fields = findAllByClass(form, 'dsafm_field');
-  assert.equal(fields.length, 36, `字段壳数量应＝36（32 个普通字段＋4 个专用控件），实际 ${fields.length}`);
+  assert.equal(fields.length, 30, `字段壳数量应＝30（26 个普通字段＋4 个专用控件），实际 ${fields.length}`);
   const markers = findAllNodes(form, (node) => node.type === primitivesStub.SettingsValueField);
-  assert.equal(markers.length, 12, '数字字段应走官方 SettingsValueField（12 个数字字段；温度控件为专用三态控件）');
+  assert.equal(markers.length, 8, '数字字段应走官方 SettingsValueField（8 个数字字段；旧温度等专用控件已随字段退役）');
   assert.equal(findAllByClass(form, 'dsafm_readonly').length, 0, '设置表单不再有只读展示字段');
   const overridden = fields.filter((field) => JSON.stringify(field).includes('card.override'));
   assert.equal(overridden.length, 1, '只有 user 层带键的 fallback 字段显示覆盖组');
@@ -720,10 +720,10 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
   assert.equal(findAllByClass(form, 'dsafm_save').length, 1, '只有一个保存按钮');
   assert.match(save.props.children, /card\.save/);
   assert.doesNotMatch(serialized, /card\.readonly/);
-  // 渐进式披露（requirements §6.1／design §9.1）：九组，仅基本设置初次展开——组头原生 button、
+  // 渐进式披露（requirements §6.1／design §9.1）：八组，仅基本设置初次展开——组头原生 button、
   // aria-expanded 如实反映开合、面板 hidden 但字段照常挂载（fieldShell 钩子序列不变，字段计数仍成立）。
   const groupHeads = findAllByClass(form, 'dsafm_group_head');
-  assert.equal(groupHeads.length, 9, `折叠组应恰 9 个，实际 ${groupHeads.length}`);
+  assert.equal(groupHeads.length, 8, `折叠组应恰 8 个，实际 ${groupHeads.length}`);
   assert.equal(groupHeads[0].props['aria-expanded'], true, '初次只展开基本设置');
   for (const head of groupHeads.slice(1)) {
     assert.equal(head.props['aria-expanded'], false, '其余组默认收起');
@@ -732,12 +732,12 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
     assert.equal(typeof head.props['aria-controls'], 'string', '组头关联具名面板');
   }
   const panels = findAllByClass(form, 'dsafm_group_panel');
-  assert.equal(panels.length, 9);
+  assert.equal(panels.length, 8);
   assert.equal(panels[0].props.hidden, false, '基本设置面板展开');
   assert.ok(panels.slice(1).every((panel) => panel.props.hidden === true), '其余面板 hidden（挂载不变量：不卸载字段）');
   // 组常驻用途与隐私组资料用途块必须留在面板外：面板收起（hidden）时用户仍能读到。
   const sections = findAllByClass(form, 'dsafm_group');
-  assert.equal(sections.length, 9);
+  assert.equal(sections.length, 8);
   for (const section of sections) {
     assert.ok(findByClass(section, 'dsafm_group_hint'), '每组标题下应有常驻用途');
     const panel = findByClass(section, 'dsafm_group_panel');
@@ -748,7 +748,7 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
   assert.equal(findAllByClass(privacy, 'dsafm_datause').length, 1, '资料用途块只在隐私组标题下出现一次');
   assert.equal(findAllByClass(privacy, 'dsafm_datause')[0].props.key, 'datause', '资料用途块使用稳定 key');
   // 顺序（design §9.1）：basic（模型行→审查时限→回退处置）→ scope → modelRules → privacy（共享盘开关）→
-  // manual → queue → modelUsage → records → language；资料用途块在 privacy 组内常驻。
+  // manual → queue → records → language；资料用途块在 privacy 组内常驻。
   const labels = fields.map((field) => {
     const label = findByClass(field, 'dsafm_f_label');
     return label === null ? '' : String(label.props.children ?? '');
@@ -756,15 +756,14 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
   const ordered = [
     'card.field.defaultModel', 'field.reviewer.timeoutMs', 'field.fallback',
     'field.mode', 'field.allowEscalationTo', 'field.unknownSubject',
-    'card.presets.label', 'field.trigger.unknown', 'field.trigger.auditEverySkip', 'field.reviewer.interpreterHints',
+    'card.presets.label', 'field.trigger.unknown', 'field.trigger.subagents', 'field.trigger.auditEverySkip',
     'card.field.parentModelRules', 'field.reviewer.allowShareReads',
     'field.ui.humanCardDuringReview', 'field.human.timeoutMs', 'field.human.timeoutFrom',
     'field.concurrency.max', 'field.concurrency.perSession', 'card.field.concurrencyModels',
     'field.concurrency.queueMax', 'field.concurrency.queueTimeoutMs', 'field.concurrency.queueCountsTowardReview',
-    'field.reviewer.maxTokens', 'todo.temperature.label',
     'field.ui.trace.ownView', 'field.ui.trace.capture', 'field.ui.trace.turnSummary', 'field.ui.trace.legacyRow',
-    'field.ui.trace.maxRecords', 'field.ui.trace.maxBytes', 'field.ui.trace.diskKeepSessions', 'field.ui.trace.diskMaxBytes',
-    'field.language.ui', 'field.language.agent', 'field.ui.inject', 'field.ui.injectMaxBytes',
+    'field.ui.trace.diskKeepSessions', 'field.ui.trace.diskMaxBytes',
+    'field.language.ui', 'field.language.agent', 'field.ui.inject',
   ];
   let cursor = -1;
   for (const key of ordered) {
@@ -775,13 +774,16 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
   }
 });
 
-test('设置页：ui.trace.maxRecords=0 时控件仍显示字段自己的说明，不换成「关闭」标签（需求 §6.4.2 第 420 行；design §10.2）', async () => {
+test('设置页：退役字段不渲染控件、说明或零值提示；旧配置值仍可在快照中加载但不显示', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({
     snapshot: {
       status: 'ready',
-      value: { ui: { trace: { maxRecords: 0 } } },
+      value: {
+        ui: { injectMaxBytes: 64, trace: { maxRecords: 0, maxBytes: 1024, legacyRow: false } },
+        reviewer: { maxTokens: 0, temperature: 0.5, interpreterHints: false },
+      },
       base: {},
       user: { ui: { trace: { maxRecords: 0 } } },
       revision: 1,
@@ -791,18 +793,24 @@ test('设置页：ui.trace.maxRecords=0 时控件仍显示字段自己的说明�
   client.apply(env.ctx);
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
   const tree = await expandCard(card.component, { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall });
-  const field = findAllByClass(tree, 'dsafm_field').find((node) => JSON.stringify(node).includes('approve-for-me-ctl-ui-trace-maxRecords'));
-  assert.ok(field, 'maxRecords 字段在场');
-  const valueField = findAllNodes(field, (node) => node.type === primitivesStub.SettingsValueField)[0];
-  assert.equal(valueField.props.hint, 'hint.ui.trace.maxRecords', '0 显示字段自己的短句，不显示 value.off');
-  assert.equal(valueField.props.hint === 'value.off', false, '不显示「关闭」');
+  const serialized = JSON.stringify(tree);
+  const retiredControls = [
+    'approve-for-me-ctl-reviewer-maxTokens', 'approve-for-me-ctl-reviewer-temperature',
+    'approve-for-me-ctl-reviewer-interpreterHints',
+    'approve-for-me-ctl-ui-trace-maxRecords', 'approve-for-me-ctl-ui-trace-maxBytes',
+    'approve-for-me-ctl-ui-injectMaxBytes',
+  ];
+  for (const id of retiredControls) assert.equal(serialized.includes(id), false, `退役控件不得渲染：${id}`);
+  for (const key of ['todo.temperature', 'field.ui.trace.maxRecords', 'field.ui.trace.maxBytes', 'field.ui.injectMaxBytes', 'field.reviewer.maxTokens', 'field.reviewer.interpreterHints']) {
+    assert.equal(serialized.includes(key), false, `退役字段文案不得渲染：${key}`);
+  }
+  // 现行字段与零语义保持不变：legacyRow 仍在记录组，默认值可正常回显。
+  assert.ok(findAllByClass(tree, 'dsafm_field').some((node) => JSON.stringify(node).includes('approve-for-me-ctl-ui-trace-legacyRow')), '现行 legacyRow 字段仍在场');
   const dicts = env.dictionaries[0].dicts;
-  assert.equal(dicts.zh['hint.ui.trace.maxRecords'], '0 表示不读取历史列表。', '中文原句直接说明实际作用');
-  assert.equal(dicts.en['hint.ui.trace.maxRecords'], 'Zero skips reading the history list.', '英文原句直接说明实际作用');
-  // 同一字段带说明：help 仍是字段自己的原句（不改成「关闭」），hint 才是 0 的作用说明。
-  assert.equal(env.dictionaries[0].dicts.zh['help.ui.trace.maxRecords'], '只影响此会话一次显示多少条记录，不会删除磁盘文件。', 'help 原句保持字段自己的说明');
-  assert.equal(dicts.zh['hint.ui.trace.maxRecords'], '0 表示不读取历史列表。', '中文短句逐字取需求 §6.4.2');
-  assert.equal(dicts.en['hint.ui.trace.maxRecords'], 'Zero skips reading the history list.', '英文短句逐字取需求 §6.4.2');
+  for (const key of ['hint.ui.trace.maxRecords', 'help.ui.trace.maxRecords', 'hint.ui.injectMaxBytes', 'help.reviewer.maxTokens', 'todo.temperature.label', 'view.historyOff']) {
+    assert.equal(dicts.zh[key], undefined, `退役字典键不得存在（zh）：${key}`);
+    assert.equal(dicts.en[key], undefined, `退役字典键不得存在（en）：${key}`);
+  }
 });
 
 test('设置页：隐私组常驻资料说明与共享盘读取开关，基本设置含审查时限；布尔下拉两语取 §6.4.2 原文，常驻说明经 aria-describedby 关联，组右侧问号；暂存与恢复默认同其他布尔字段', async () => {
@@ -1500,7 +1508,7 @@ test('设置页空全局默认提示（§7.2.0）：旧宿主无 modelIssues 字
   const tree = await expandCard(card.component, props);
   assert.equal(findAllByClass(tree, 'dsafm_warnline').length, 0, '旧宿主无模型诊断时不渲染模型提示');
   assert.equal(findByClass(tree, 'dsafm_out_risk'), undefined, '旧宿主不下发平台信息时不显示非 Windows 平台限制');
-  assert.equal(findAllByClass(tree, 'dsafm_field').length, 36, '表单本体不受影响（36 个字段壳）');
+  assert.equal(findAllByClass(tree, 'dsafm_field').length, 30, '表单本体不受影响（30 个字段壳）');
 });
 
 test('设置页组外提示：非 Windows 平台限制与盘符查询故障在隐私组收起时可见并可定位（requirements §6.1、§10.2）', async () => {
@@ -1593,7 +1601,7 @@ test('设置页组外提示：非 Windows 平台限制与盘符查询故障在�
   assert.equal(findAllByClass(view.tree, 'dsafm_out_risk').some((node) => flatText(node).includes(view.dicts['shareReads.platformLimit'])), false, '平台未知时不显示平台限制');
 });
 
-test('说明入口（§6.1、§6.5、§10.2）：九组右侧问号＋模型行与规则行资料用途问号，通用字段行无文字说明按钮，aria 成对，键盘 Enter/Space 可达', async () => {
+test('说明入口（§6.1、§6.5、§10.2）：八组右侧问号＋模型行与规则行资料用途问号，通用字段行无文字说明按钮，aria 成对，键盘 Enter/Space 可达', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
@@ -1605,7 +1613,7 @@ test('说明入口（§6.1、§6.5、§10.2）：九组右侧问号＋模型行�
   // 字段通用行不再挂文字「说明／收起说明」按钮（requirements §6.5）。
   const buttons = findAllByClass(first, 'dsafm_helpbtn');
   const groupButtons = buttons.filter((button) => String(button.props.className).includes('dsafm_group_help'));
-  assert.equal(groupButtons.length, 9, `组问号 9 个，实际 ${groupButtons.length}`);
+  assert.equal(groupButtons.length, 8, `组问号 8 个，实际 ${groupButtons.length}`);
   const datauseButtons = buttons.filter((button) => String(button.props.className).includes('dsafm_datause_help'));
   assert.equal(datauseButtons.length, 1, '无规则行时模型行资料用途问号 1 个');
   assert.equal(findAllByClass(first, 'dsafm_f_help').length, 0, '字段通用行没有文字说明按钮');
@@ -1618,7 +1626,7 @@ test('说明入口（§6.1、§6.5、§10.2）：九组右侧问号＋模型行�
   assert.equal(labelHelpButtons.filter((button) => String(button.props.className).includes('dsafm_datause_help')).length, 1, '标签行保留模型行的资料用途问号');
   assert.equal(labelHelpButtons.filter((button) => String(button.props.className).includes('dsafm_f_help')).length, 0, '字段标签行不再有文字说明按钮（requirements §6.5）');
   assert.equal(JSON.stringify(first).includes('Tooltip'), false, '设置界面不用 Tooltip');
-  const groupIds = ['basic', 'scope', 'modelRules', 'privacy', 'manual', 'queue', 'modelUsage', 'records', 'language'];
+  const groupIds = ['basic', 'scope', 'modelRules', 'privacy', 'manual', 'queue', 'records', 'language'];
   for (const groupId of groupIds) {
     const button = groupButtons.find((node) => node.props['aria-controls'] === `dsafm-group-help-${groupId}`);
     assert.ok(button, `${groupId}：组右侧问号在场`);
@@ -8375,7 +8383,6 @@ const REVIEW_TEXT = {
   "view.loading": "正在读取…",
   'view.loadFailed': '未能读取审查记录。',
   'view.readFailedEmpty': '未能读取审查记录。',
-  'view.historyOff': '当前设置不读取历史记录。磁盘上的记录不会因此删除。',
   "view.staleList": "未能刷新。当前显示的是上次读取的内容。",
   "view.staleDetail": "未能刷新。当前显示的是上次读取的内容。",
   "view.damagedLines": "部分记录行已损坏，其余可读内容仍可查看。",
@@ -8391,7 +8398,7 @@ const REVIEW_TEXT = {
   "view.count.one": "共 {n} 条",
   'view.writeFailed': '部分记录尚未写入磁盘。插件停止后，这些内容可能丢失。',
   "view.recordUnpersisted": "这条记录含尚未写入磁盘的内容。",
-  "view.retention": "列表只显示最近的记录。改变显示数量或详情长度不会删除文件。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。",
+  "view.retention": "列表从最近的记录开始显示，也可以查看更早的记录。展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。",
   "list.outcome": "最终审批：{v}",
   "list.decision": "模型结论：{v}",
   "view.noOutcome": "本次未记录最终审批结果。",
@@ -8925,7 +8932,6 @@ const REVIEW_TEXT = {
   "origin.subagent": "委派子代理",
   "time.investigation": "调查工具：{duration}",
   "source.custom": "自定义规则",
-  "view.historyOff": "当前设置不读取历史记录。磁盘上的记录不会因此删除。",
   "degraded.item.entries": "执行记录",
   "degraded.item.trustedEntries": "授权材料",
   "degraded.item.pendingEntries": "待处理输入",
@@ -9041,8 +9047,8 @@ test('审查视图：空会话只显示提示，空列表显示空文案', async
   assert.match(JSON.stringify(tree), /共 0 条/);
 });
 
-test('审查视图：maxRecords=0 且确认为空时用「不读取历史」句替代空态，仍有记录时照常列条数', async () => {
-  /** 以指定 maxRecords 与记录列表渲染一次记录视图，返回文本。 */
+test('审查视图：旧 maxRecords=0 不再换用「不读取历史」句，确认空列表显示正常空态，仍有记录时照常列条数', async () => {
+  /** 以旧 maxRecords=0 配置与记录列表渲染一次记录视图，返回文本。 */
   const listTextOf = async (records) => {
     resetHooks();
     const env = makeCtx({
@@ -9064,13 +9070,12 @@ test('审查视图：maxRecords=0 且确认为空时用「不读取历史」句�
     hookIndex = 0;
     return JSON.stringify(render(view.component, props));
   };
-  const off = await listTextOf([]);
-  assert.ok(off.includes(REVIEW_TEXT['view.historyOff']), '空列表且设置为不读历史时显示关闭句');
-  assert.ok(!off.includes('共 0 条'), '不读历史不得显示 0 条');
-  assert.ok(!off.includes(REVIEW_TEXT['view.empty']), '不读历史不得冒充已确认为空');
+  const empty = await listTextOf([]);
+  assert.ok(empty.includes(REVIEW_TEXT['view.empty']), '确认空列表显示正常空态');
+  assert.ok(empty.includes('共 0 条'), '正常空列表仍列 0 条');
+  assert.equal(empty.includes('view.historyOff'), false, '退役关闭句不再出现');
   const kept = await listTextOf([{ ...TRACE_ROWS[0], approvalId: 'ap-off', toolName: 'pwsh-off' }]);
   assert.ok(kept.includes('共 1 条'), '仍有记录时照常列条数');
-  assert.ok(!kept.includes(REVIEW_TEXT['view.historyOff']), '非空列表不显示关闭句');
 });
 
 test('审查视图：协议回落理由按界面语言改写，zh 详情无英文行', async () => {
@@ -10790,7 +10795,7 @@ test('审查视图：status=partial 标注不完整，详情缺段按一级缺�
   hookIndex = 0;
   const listText = JSON.stringify(render(view.component, props));
   assert.match(listText, /只读到了部分内容。/, '列表部分可读必须标注');
-  assert.match(listText, /列表只显示最近的记录/, '读取降级时保留范围说明仍在场');
+  assert.match(listText, /列表从最近的记录开始显示/, '读取降级时保留范围说明仍在场');
   findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
   hookIndex = 0;
   render(view.component, props);
@@ -11767,7 +11772,7 @@ test('ISS-623 生成截断与显示裁剪分开：完整生成只有字段标「
   };
   // 完整生成＋短显示：只有被裁剪的输出段标「仅显示部分内容。」，不出现生成截断说明。
   const short = await mount({ truncated: false, prompt: 'PROMPT-COMPLETE', output: 'OUTPUT-CLIPPED…' });
-  assert.ok(short.text.includes('仅显示部分内容。'), '被 maxBytes 裁短且带省略号的字段标「仅显示部分内容。」');
+  assert.ok(short.text.includes('仅显示部分内容。'), '存储裁剪后带省略号的字段标「仅显示部分内容。」');
   assert.ok(short.sections.some((line) => line.includes('输出') && line.includes('仅显示部分内容。')), '标记落在被裁剪的字段上');
   assert.ok(short.sections.some((line) => line.includes('提示词') && !line.includes('仅显示部分内容。')), '完整显示的提示词不标字段裁剪');
   assert.ok(!short.text.includes('模型达到生成上限，未能给出完整结论。'), '完整生成不说明生成截断');
@@ -12191,36 +12196,6 @@ test('人工时限定稿：零值不显示抢答卡片、转交人工立即拒�
   assert.match(en['help.human.timeoutMs'], /Automatic review keeps its own time limit/iu);
 });
 
-test('当前token风险显示：原生字典源码错位和部分保护变异必须失败', () => {
-  for (const key of ['hint.reviewer.maxTokens', 'help.reviewer.maxTokens']) {
-    resetHooks();
-    const originalEnv = makeCtx();
-    loadClient().apply(originalEnv.ctx);
-    const bare = originalEnv.dictionaries[0].dicts.zh[key].replace(/\u2060/gu, '');
-    for (const mutated of [
-      bare.replace('上限过小', '上\u2060限\u2060过小'),
-      bare.replace('没有有效结论', '没\u2060有有效结论'),
-      bare.replace('没有有效结论', '没有有\u2060效\u2060结\u2060论'),
-      bare.replace('没有有效结论', '没\u2060有\u2060有\u2060效结论'),
-    ]) {
-      let count = 0;
-      const source = SOURCE.replace(/("(?:hint|help)\.reviewer\.maxTokens":\s*)"((?:[^"\\]|\\.)*)"/gu, (whole, prefix, body) => {
-        if (!prefix.includes(`"${key}"`) || !/[\u3400-\u9fff]/u.test(body)) return whole;
-        count++;
-        return prefix + JSON.stringify(mutated);
-      });
-      assert.equal(count, 1, '只替换指定的当前中文定义');
-      resetHooks();
-      const env = makeCtx();
-      loadClient(source).apply(env.ctx);
-      const actual = env.dictionaries[0].dicts.zh[key];
-      assert.equal(actual, mutated, '错位连接符确已进入真实加载字典');
-      assert.deepEqual(copyFactFailures(key, 'zh', actual), [], '必要风险事实仍在，不能拿语义失败替代显示检查');
-      assert.equal(tokenRiskDisplayProtected(actual), false, '实际风险三个语义片段未共同防拆必须失败');
-    }
-  }
-});
-
 test('字典按职责保护：稳定名称精确、普通说明事实与占位符', async () => {
   resetHooks();
   const client = loadClient();
@@ -12316,7 +12291,6 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ["field.language.ui", "插件界面语言", "Plugin interface language"],
     ["field.language.agent", "审查和通知语言", "Review and notification language"],
     ["field.reviewer.timeoutMs", "审查时限（毫秒）", "Review time limit (ms)"],
-    ["field.reviewer.maxTokens", "模型回复上限（token）", "Model output limit (tokens)"],
     ["field.ui.humanCardDuringReview", "审查期间显示人工审批卡片", "Show the approval card during review"],
     ["field.human.timeoutMs", "人工等待时限", "Manual approval time limit"],
     ["field.human.timeoutFrom", "人工等待从何时起算", "Start the manual time limit from"],
@@ -12330,7 +12304,6 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ["option.ui.inject.all", "允许、拒绝、超时和故障", "Approvals, denials, timeouts, and failures"],
     ["option.ui.inject.reject", "仅拒绝、超时和故障", "Denials, timeouts, and failures only"],
     ["option.ui.inject.off", "不发送", "Do not send"],
-    ["field.ui.injectMaxBytes", "单条通知长度（字节）", "Maximum notice length (bytes)"],
     ["card.override", "已单独设置", "Custom setting"],
     ["effort.default", "自动选择", "Automatic"],
     ["composer.fallbackBadge", "已回退", "Fallback"],
@@ -12682,7 +12655,7 @@ test('设置分组开合（design B §1）：点击组头展开对应面板、�
   tree = render(card.component, props);
   assert.equal(findAllByClass(tree, 'dsafm_group_head').find((node) => node.props.children === 'group.language').props['aria-expanded'], true, 'aria-expanded 随开合');
   assert.equal(langPanel().props.hidden, false, '展开后面板可见');
-  assert.equal(findAllByClass(tree, 'dsafm_group_panel').filter((node) => node.props.hidden !== false).length, 7, '其余七组仍收起（基本设置默认展开）');
+  assert.equal(findAllByClass(tree, 'dsafm_group_panel').filter((node) => node.props.hidden !== false).length, 6, '其余六组仍收起（基本设置默认展开）');
   // 组内字段在场且可编辑：language.ui 切到 en 只暂存，保存可点。
   const uiField = findAllByClass(tree, 'dsafm_field').find((field) => JSON.stringify(field).includes('"approve-for-me-ctl-language-ui"'));
   assert.ok(uiField, '组内字段在展开树中');
@@ -13237,7 +13210,7 @@ test('秒数读数只属毫秒字段：恰好三行，字节／令牌字段无�
       'approve-for-me-sec-human-timeoutMs',
       'approve-for-me-sec-reviewer-timeoutMs',
     ],
-    '读数行恰好三个 ms 字段各一行（maxTokens／injectMaxBytes／字节字段不做换算）',
+    '读数行恰好三个 ms 字段各一行（其它数值字段不做秒换算）',
   );
   // 快照缺值时生效值读数走占位（不报错、不隐藏）。
   const resolvedSpans = findAllByClass(tree, 'dsafm_sec_resolved');
@@ -15337,9 +15310,9 @@ test('审查视图首读状态（审查视图读取状态/requirements §7.3:788
   assert.ok(!empty.text.includes(empty.zh['view.readFailedEmpty']), '成功空列表不得显示读取失败');
 });
 
-// ── W8：设置九组、§6.4 定稿文案、温度三态与退役面 ─────────────────────────────
+// ── W8：设置八组、§6.4 定稿文案与退役面 ─────────────────────────────────────
 
-test('设置页恰九个折叠组，顺序与 requirements §6.1/design §9.1 一致且无退役组', async () => {
+test('设置页恰八个折叠组，顺序与 requirements §6.1/design §9.1 一致且无退役组', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
@@ -15349,11 +15322,11 @@ test('设置页恰九个折叠组，顺序与 requirements §6.1/design §9.1 �
   const heads = findAllByClass(tree, 'dsafm_group_head');
   assert.deepEqual(
     heads.map((head) => head.props.children),
-    ['group.basic', 'group.scope', 'group.modelRules', 'group.privacy', 'group.manual', 'group.queue', 'group.modelUsage', 'group.records', 'group.language'],
-    '九组顺序固定；evidence 与 reviewProtection 不再存在',
+    ['group.basic', 'group.scope', 'group.modelRules', 'group.privacy', 'group.manual', 'group.queue', 'group.records', 'group.language'],
+    '八组顺序固定；evidence、reviewProtection 与 modelUsage 不再存在',
   );
   const serialized = JSON.stringify(tree);
-  for (const retired of ['group.evidence', 'group.reviewProtection', 'card.field.extraDirectories', 'field.reviewProtection', 'field.evidence', 'field.authorization', 'field.reviewer.toolTimeoutMs']) {
+  for (const retired of ['group.evidence', 'group.reviewProtection', 'group.modelUsage', 'card.field.extraDirectories', 'field.reviewProtection', 'field.evidence', 'field.authorization', 'field.reviewer.toolTimeoutMs', 'field.reviewer.maxTokens', 'field.reviewer.temperature', 'field.reviewer.interpreterHints', 'field.ui.trace.maxRecords', 'field.ui.trace.maxBytes', 'field.ui.injectMaxBytes']) {
     assert.equal(serialized.includes(retired), false, `退役键/组不得回潮：${retired}`);
   }
 });
@@ -15425,7 +15398,7 @@ test('设置页收起摘要（requirements §6.1）：只取生效值显示接�
   }
 });
 
-test('设置页组详情在强制中文与英文下完整渲染：温度详细说明取需求原文，不出现缺失键名（requirements §6.4.1）', async () => {
+test('设置页组详情在强制中文与英文下完整渲染：八组问号入口与记录组说明在场，不出现退役键名（requirements §6.4.1）', async () => {
   for (const lang of ['zh', 'en']) {
     resetHooks();
     const client = loadClient();
@@ -15450,16 +15423,18 @@ test('设置页组详情在强制中文与英文下完整渲染：温度详细�
     const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
     let tree = await expandCard(card.component, props);
     const groupButtons = findAllByClass(tree, 'dsafm_helpbtn').filter((button) => String(button.props.className).includes('dsafm_group_help'));
-    assert.equal(groupButtons.length, 9, `${lang}：九组各有一个问号入口`);
+    assert.equal(groupButtons.length, 8, `${lang}：八组各有一个问号入口`);
     for (const button of groupButtons) button.props.onClick();
     hookIndex = 0;
     tree = render(card.component, props);
-    const modelUsage = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-modelUsage');
-    const region = findByClass(modelUsage, 'dsafm_helpregion');
-    assert.ok(region, `${lang}：模型用量组详情已展开`);
+    const recordsGroup = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-records');
+    const region = findByClass(recordsGroup, 'dsafm_helpregion');
+    assert.ok(region, `${lang}：记录组详情已展开`);
     const text = flatText(region);
-    assert.ok(text.includes(dicts['todo.temperature.help']), `${lang}：温度详细说明按需求原文显示`);
-    assert.equal(text.includes('reviewer.temperature'), false, `${lang}：不显示缺失的字典键名`);
+    assert.ok(text.includes(dicts['field.ui.trace.diskKeepSessions']), `${lang}：记录组字段名按当前语言显示`);
+    assert.ok(text.includes(dicts['help.ui.trace.diskKeepSessions']), `${lang}：记录组字段说明按当前语言显示`);
+    assert.equal(text.includes('reviewer.temperature'), false, `${lang}：不显示退役字段键名`);
+    assert.equal(text.includes('ui.trace.maxRecords'), false, `${lang}：不显示退役记录字段键名`);
   }
 });
 
@@ -15503,9 +15478,9 @@ test('设置页摘要不把未知当默认：生效值缺失时显示无法确�
   assert.equal(summaryOf(tree, 'manual'), view.dicts['summary.takeover.unknown'], '人工组生效值缺失时不按默认显示');
   assert.equal(summaryOf(tree, 'queue'), view.dicts['summary.takeover.unknown'], '并发组生效值缺失时显示无法确认');
   assert.equal(summaryOf(tree, 'records'), view.dicts['summary.takeover.unknown'], '记录组部分缺失时不只显示已知部分');
-  // 配置受阻：整页转为配置无效阻断，不渲染九组、组摘要或保存入口，只保留安装行、接管状态短句与重新读取。
+  // 配置受阻：整页转为配置无效阻断，不渲染八组、组摘要或保存入口，只保留安装行、接管状态短句与重新读取。
   view = await setup({ value: { reviewer: { allowShareReads: false }, human: { timeoutMs: 300000 }, concurrency: { max: 2 }, ui: { humanCardDuringReview: true, trace: { capture: 'summary', diskKeepSessions: 0, diskMaxBytes: 0 } } }, getState: { active: false, blockedBy: 'config-blocked', takeover: { active: false, blocked: true, reason: 'config-blocked' }, modelIssues: [] } });
-  assert.equal(findAllByClass(view.tree, 'dsafm_group').length, 0, '配置受阻时不渲染九组');
+  assert.equal(findAllByClass(view.tree, 'dsafm_group').length, 0, '配置受阻时不渲染八组');
   assert.equal(findAllByClass(view.tree, 'dsafm_save').length, 0, '配置受阻时没有保存入口');
   assert.ok(flatText(view.tree).includes(view.dicts['summary.takeover.blocked']), '配置受阻时显示插件配置无效短句');
   assert.ok(flatText(view.tree).includes(view.dicts['install.failed']), '配置受阻时显示安装行');
@@ -15520,7 +15495,7 @@ test('设置页摘要不把未知当默认：生效值缺失时显示无法确�
   assert.ok(onByGlobal.includes(view.dicts['summary.takeover.scope']), '正常开启仍提供查看接管范围按钮');
   // 配置受阻同时默认预设不在名单：全局阻断优先，不因会话级原因盖成未知，也仍按阻断页处理。
   view = await setup({ value: {}, getState: { active: false, blockedBy: 'preset-not-listed', takeover: { active: false, blocked: true, reason: 'config-blocked' }, modelIssues: [] } });
-  assert.equal(findAllByClass(view.tree, 'dsafm_group').length, 0, '全局配置阻断优先时不渲染九组');
+  assert.equal(findAllByClass(view.tree, 'dsafm_group').length, 0, '全局配置阻断优先时不渲染八组');
   assert.ok(flatText(view.tree).includes(view.dicts['summary.takeover.blocked']), '会话级原因不掩盖配置受阻');
   // 模式为关闭：即使 getState 未确认全局接管也显示关闭。
   view = await setup({ mode: 'off', value: {}, getState: { takeover: { active: false, blocked: false, reason: null }, modelIssues: [] } });
@@ -15530,7 +15505,7 @@ test('设置页摘要不把未知当默认：生效值缺失时显示无法确�
   assert.equal(summaryOf(tree, 'basic'), view.dicts['summary.takeover.off'], '模式关闭时显示自动审批已关闭');
   // 首次 getState 失败（design §10.2/需求 584、620）：不渲染空表单，显示无法确认安装状态并提供重新读取。
   view = await setup({ value: {}, getState: undefined, getStateFailure: true });
-  assert.equal(findAllByClass(view.tree, 'dsafm_group').length, 0, '首次 getState 读取失败时不渲染九组空表单');
+  assert.equal(findAllByClass(view.tree, 'dsafm_group').length, 0, '首次 getState 读取失败时不渲染八组空表单');
   const failedText = flatText(view.tree);
   assert.ok(failedText.includes(view.dicts['install.unknown']), '首次读取失败显示无法确认安装状态');
   assert.ok(failedText.includes(view.dicts['save.reread']), '提供重新读取入口');
@@ -15604,7 +15579,7 @@ test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字�
   // 其后兄弟整体前移一位——React 对无 key 的兄弟按位置复用 DOM 节点，被点的标题节点内容被换写成
   // 下一组标题，document.activeElement 跟着错位；收起后焦点掉到 body。
   // 本替身不做 React 协调，证明不了真浏览器的焦点行为；但能锁住修复的结构前提——.dsafm_form 的直接
-  // 子节点中，凡不属于"数量可变的提示行"的都必须带稳定 key（九个分组、页脚，以及在场时的安装说明块），
+  // 子节点中，凡不属于"数量可变的提示行"的都必须带稳定 key（八个分组、页脚，以及在场时的安装说明块），
   // 且 key 在同一次渲染内唯一；组外提示的 key 按字段命名。
   // 去掉 client.js 里任一固定兄弟的 key，本用例即红（变异验证过）。
   resetHooks();
@@ -15615,13 +15590,13 @@ test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字�
   const tree = await expandCard(card.component, { t: (key) => key, scope: env.scope, ...card.options.inject() });
   const form = findAllByClass(tree, 'dsafm_form')[0];
   assert.ok(form, '设置表单应在场');
-  // 组外提示（dsafm_out_*）是数量可变的兄弟；九个分组与页脚都排在它之后。
+  // 组外提示（dsafm_out_*）是数量可变的兄弟；八个分组与页脚都排在它之后。
   // 默认态（无风险）组外提示本身可能为 0——本用例核的是"其后的兄弟都有 key"，与提示数无关。
   // 逐个核：字段外壳（dsafm_field）与分组（dsafm_group）必须带 key，且 key 与其 id/面板 id 一致。
   const fields = findAllByClass(tree, 'dsafm_field');
   const groups = findAllByClass(tree, 'dsafm_group');
-  assert.equal(fields.length, 36, '字段外壳应 36 个');
-  assert.equal(groups.length, 9, '分组应 9 个');
+  assert.equal(fields.length, 30, '字段外壳应 30 个');
+  assert.equal(groups.length, 8, '分组应 8 个');
   for (const field of fields) {
     const id = String(field.props.id ?? '');
     assert.match(id, /^approve-for-me-field-(.+)$/u, `字段外壳应带 id（实得 ${JSON.stringify(id)}）`);
@@ -15670,8 +15645,8 @@ test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字�
   const quiet = audit('默认态', form);
   assert.deepEqual(
     quiet.classCounts,
-    { dsafm_group: 9, dsafm_footer: 1 },
-    '默认态固定兄弟的类别与数量：九分组、页脚',
+    { dsafm_group: 8, dsafm_footer: 1 },
+    '默认态固定兄弟的类别与数量：八分组、页脚',
   );
   const quietPrivacy = findAllByClass(form, 'dsafm_group').find((group) => JSON.stringify(group).includes('dsafm-group-privacy'));
   assert.equal(findByClass(quietPrivacy, 'dsafm_datause')?.props.key, 'datause', '资料使用提醒在隐私组内且带 key');
@@ -15761,10 +15736,8 @@ test('requirements §6.4 定稿文案逐项落库（中英，动态占位符只�
     ['group.manual.hint', '设置主会话和分叉会话能否在审查期间提前作答，以及等待人工答复的时限。', 'Choose whether you can answer during review in main and forked sessions, and set the time limit for a manual answer.'],
     ['group.queue', '排队与并发', 'Queue and concurrency'],
     ['group.queue.hint', '限制同时审查的申请数，设置有多少申请可以排队、最多等多久。', 'Limit simultaneous reviews and set how many requests can queue and how long they can wait.'],
-    ['group.modelUsage', '模型用量', 'Model usage'],
-    ['group.modelUsage.hint', '设置每次模型回复的长度上限和温度。回复上限不限制总费用。', 'Set the output limit per model response and the temperature. The output limit does not cap total cost.'],
     ['group.records', '审查记录', 'Review records'],
-    ['group.records.hint', '选择在本机保存哪些内容、每次显示多少条记录，以及何时清理旧记录。', 'Choose what to save locally, how many records to show at a time, and when to clean up older records.'],
+    ['group.records.hint', '选择是否显示记录页、在本机保存哪些内容，以及何时清理旧记录。', 'Choose whether to show the records page, what to save on this computer, and when to clean up old records.'],
     ['group.language', '语言与通知', 'Language and notifications'],
     ['group.language.hint', '分别选择界面和审查使用的语言，设置哪些结果要通知执行助手。', 'Choose interface and review languages separately and decide which outcomes to send to the assistant.'],
     ['countdown.review', '正在审查，还剩 {n} 秒', 'Reviewing · {n} s left'],
@@ -15963,7 +15936,7 @@ test('requirements §6.4.1 设置名称、常驻短句与展开说明逐字落�
   /** 位置 0＝名称，1＝常驻短句，2＝展开说明；每个位置可列多个共享原文的字典键。 */
   const SETTINGS_ROWS = [
     [/^`reviewer\.model`$/u, [['card.field.defaultModel'], ['hint.reviewer.model'], ['help.reviewer.model']]],
-    [/^推理强度（模型行与规则行）$/u, [['card.map.col.effort'], ['hint.effort'], ['help.effort']]],
+    [/^推理强度（模型行与规则行，会话菜单共用短句）$/u, [['card.map.col.effort'], ['hint.effort'], ['help.effort']]],
     [/^`mode`$/u, [['field.mode'], ['hint.mode'], ['help.mode']]],
     [/^`trigger\.presets`$/u, [['card.presets.label'], ['hint.trigger.presets'], ['help.trigger.presets']]],
     [/^`trigger\.unknown`$/u, [['field.trigger.unknown'], ['hint.trigger.unknown'], ['help.trigger.unknown']]],
@@ -15971,7 +15944,6 @@ test('requirements §6.4.1 设置名称、常驻短句与展开说明逐字落�
     [/^`trigger\.auditEverySkip`$/u, [['field.trigger.auditEverySkip'], ['hint.trigger.auditEverySkip'], ['help.trigger.auditEverySkip']]],
     [/^`allowEscalationTo`$/u, [['field.allowEscalationTo'], ['hint.allowEscalationTo'], ['help.allowEscalationTo']]],
     [/^`unknownSubject`$/u, [['field.unknownSubject'], ['hint.unknownSubject'], ['help.unknownSubject']]],
-    [/^`reviewer\.interpreterHints`$/u, [['field.reviewer.interpreterHints'], ['hint.reviewer.interpreterHints'], ['help.reviewer.interpreterHints']]],
     [/^`reviewer\.parentModelRules`$/u, [['card.field.parentModelRules'], ['hint.reviewer.parentModelRules'], ['help.reviewer.parentModelRules']]],
     [/^`ui\.humanCardDuringReview`$/u, [['field.ui.humanCardDuringReview'], ['hint.ui.humanCardDuringReview'], ['help.ui.humanCardDuringReview']]],
     [/^`human\.timeoutMs`$/u, [['field.human.timeoutMs'], ['hint.human.timeoutMs'], ['help.human.timeoutMs']]],
@@ -15982,25 +15954,36 @@ test('requirements §6.4.1 设置名称、常驻短句与展开说明逐字落�
     [/^`concurrency\.queueMax`$/u, [['field.concurrency.queueMax'], ['hint.concurrency.queueMax'], ['help.concurrency.queueMax']]],
     [/^`concurrency\.queueTimeoutMs`$/u, [['field.concurrency.queueTimeoutMs'], ['hint.concurrency.queueTimeoutMs'], ['help.concurrency.queueTimeoutMs']]],
     [/^`concurrency\.queueCountsTowardReview`$/u, [['field.concurrency.queueCountsTowardReview'], ['hint.concurrency.queueCountsTowardReview'], ['help.concurrency.queueCountsTowardReview']]],
-    [/^`reviewer\.maxTokens`$/u, [['field.reviewer.maxTokens'], ['hint.reviewer.maxTokens'], ['help.reviewer.maxTokens']]],
-    [/^`reviewer\.temperature`$/u, [['todo.temperature.label'], ['todo.temperature.hint'], ['todo.temperature.help']]],
     [/^`ui\.trace\.ownView`$/u, [['field.ui.trace.ownView'], ['hint.ui.trace.ownView'], ['help.ui.trace.ownView']]],
     [/^`ui\.trace\.capture`$/u, [['field.ui.trace.capture'], ['hint.ui.trace.capture'], ['help.ui.trace.capture']]],
     [/^`ui\.trace\.turnSummary`$/u, [['field.ui.trace.turnSummary'], ['hint.ui.trace.turnSummary'], ['help.ui.trace.turnSummary']]],
     [/^`ui\.trace\.legacyRow`$/u, [['field.ui.trace.legacyRow'], ['hint.ui.trace.legacyRow'], ['help.ui.trace.legacyRow']]],
-    [/^`ui\.trace\.maxRecords`$/u, [['field.ui.trace.maxRecords'], ['hint.ui.trace.maxRecords'], ['help.ui.trace.maxRecords']]],
-    [/^`ui\.trace\.maxBytes`$/u, [['field.ui.trace.maxBytes'], ['hint.ui.trace.maxBytes'], ['help.ui.trace.maxBytes']]],
     [/^`ui\.trace\.diskKeepSessions`$/u, [['field.ui.trace.diskKeepSessions'], ['hint.ui.trace.diskKeepSessions'], ['help.ui.trace.diskKeepSessions']]],
     [/^`ui\.trace\.diskMaxBytes`$/u, [['field.ui.trace.diskMaxBytes'], ['hint.ui.trace.diskMaxBytes'], ['help.ui.trace.diskMaxBytes']]],
     [/^`language\.ui`$/u, [['field.language.ui'], ['hint.language.ui'], ['help.language.ui']]],
     [/^`language\.agent`$/u, [['field.language.agent'], ['hint.language.agent'], ['help.language.agent']]],
     [/^`ui\.inject`$/u, [['field.ui.inject'], ['hint.ui.inject'], ['help.ui.inject']]],
-    [/^`ui\.injectMaxBytes`$/u, [['field.ui.injectMaxBytes'], ['hint.ui.injectMaxBytes'], ['help.ui.injectMaxBytes']]],
   ];
   const table = parseRequirements().tables.get('6.4.1');
   assert.ok(Array.isArray(table) && table.length > 0, 'requirements.md §6.4.1 应有文案原表');
+  // 跨审批参考理由的实验（§3.1.5、design §12）由独立工作实现；本包只退役旧字段并重排设置页八组，
+  // 不提供实验控件。这里显式列出延后行，避免静默漏配；实验落地时须在本表补映射并删去此清单。
+  const EXPERIMENT_DEFERRED = [
+    '实验：跨审批复用分析',
+    '实验：使用往次分析的范围与保留',
+    '实验：调用与费用；保留说明接用记录设置的实际位置和期限',
+    '实验：不适用的原因；暂时没有可用分析不等于设置已关闭',
+  ];
+  const deferred = [];
   const matched = new Set();
   for (const row of table) {
+    if (EXPERIMENT_DEFERRED.includes(row.key)) {
+      deferred.push(row.key);
+      for (const label of [linesOf(row, 'zh', 0), linesOf(row, 'en', 0)]) {
+        assert.equal(Object.values(zh).includes(label) || Object.values(en).includes(label), false, `延后的实验行当前不得已有界面文案：${row.key}`);
+      }
+      continue;
+    }
     const entry = SETTINGS_ROWS.find(([pattern]) => pattern.test(row.key));
     assert.ok(entry, `§6.4.1 原稿行「${row.key}」缺少映射（原稿改稿时请补映射）`);
     assert.equal(matched.has(entry), false, `§6.4.1 原稿行「${row.key}」被多个映射匹配或重复`);
@@ -16015,7 +15998,8 @@ test('requirements §6.4.1 设置名称、常驻短句与展开说明逐字落�
       }
     }
   }
-  assert.equal(table.length, SETTINGS_ROWS.length, '§6.4.1 全表每行都有唯一映射');
+  assert.deepEqual(deferred, EXPERIMENT_DEFERRED, '§6.4.1 延后的实验行仍是预期四项');
+  assert.equal(table.length, SETTINGS_ROWS.length + deferred.length, '§6.4.1 全表每行都有唯一映射或列入延后');
   for (const entry of SETTINGS_ROWS) {
     assert.ok(matched.has(entry), `映射条目 ${entry[0]} 匹配不到 §6.4.1 的任何原稿行`);
   }
@@ -16026,103 +16010,6 @@ test('requirements §6.4.1 设置名称、常驻短句与展开说明逐字落�
   assert.equal(linesOf(shareRow, 'zh', 1), zh['hint.reviewer.allowShareReads']);
   assert.equal(linesOf(shareRow, 'en', 1), en['hint.reviewer.allowShareReads']);
 });
-test('温度三态：未指定不传、显式 0 有效、恢复默认清除覆盖', async () => {
-  // 未指定：快照无键，控件为 unset，无输入框；保存无改动。
-  resetHooks();
-  let client = loadClient();
-  let env = makeCtx();
-  client.apply(env.ctx);
-  let card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  let props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
-  let tree = await expandCard(card.component, props);
-  let field = findAllByClass(tree, 'dsafm_field').find((node) => JSON.stringify(node).includes('todo.temperature.label'));
-  let select = findAllByClass(field, 'dsafm_input').find((node) => node.type === 'select');
-  assert.equal(select.props.value, 'unset', '快照无温度时显示未指定');
-  assert.equal(findAllByClass(field, 'dsafm_input').filter((node) => node.type === 'input').length, 0, '未指定时不渲染数值输入');
-  // requirements §6.4.1 第 455 行与 §6.4.2 第 488 行定稿：名称、两种状态、占位与非法值逐字落库。
-  const tempDicts = env.dictionaries[0].dicts;
-  assert.equal(tempDicts.zh['todo.temperature.label'], '模型温度');
-  assert.equal(tempDicts.en['todo.temperature.label'], 'Model temperature');
-  assert.equal(tempDicts.zh['todo.temperature.unset'], '使用模型默认值');
-  assert.equal(tempDicts.en['todo.temperature.unset'], 'Use the model default');
-  assert.equal(tempDicts.zh['todo.temperature.explicit'], '指定数值');
-  assert.equal(tempDicts.en['todo.temperature.explicit'], 'Set a value');
-  assert.equal(tempDicts.zh['todo.temperature.placeholder'], '0–2');
-  assert.equal(tempDicts.en['todo.temperature.placeholder'], '0–2');
-  assert.equal(tempDicts.zh['todo.temperature.hint'], '不指定时，插件沿用模型服务的温度设置。');
-  assert.equal(tempDicts.en['todo.temperature.hint'], 'Leave this unset to use the model service’s temperature setting.');
-  assert.equal(tempDicts.zh['todo.temperature.help'], '也可以指定 0 至 2 的数值；0 是一个有效值。供应商不接受所填的值时，插件会报告错误，不另换数值。');
-  assert.equal(tempDicts.en['todo.temperature.help'], 'Alternatively, enter a number from 0 to 2, including 0. If the provider rejects it, the plugin reports the error instead of substituting another value.');
-  assert.equal(tempDicts.zh['todo.temperature.invalid'], '请输入 0 至 2 之间的数字。');
-  assert.equal(tempDicts.en['todo.temperature.invalid'], 'Enter a number from 0 to 2.');
-  assert.equal(tempDicts.zh['todo.temperature.effective'], undefined, '自拟「生效值」文案已移除');
-  assert.equal(tempDicts.en['todo.temperature.effective'], undefined, '自拟「生效值」文案已移除（en）');
-  assert.ok(!JSON.stringify(tree).includes('todo.temperature.effective'), '界面不得渲染自拟生效值句');
-
-  // 显式 0：切到显式数值，输入 0，保存写入 0（不被当成未设置）。
-  select.props.onChange({ target: { value: 'explicit' } });
-  await tick();
-  hookIndex = 0;
-  tree = render(card.component, props);
-  field = findAllByClass(tree, 'dsafm_field').find((node) => JSON.stringify(node).includes('todo.temperature.label'));
-  const inputs = findAllByClass(field, 'dsafm_input');
-  const input = inputs.find((node) => node.type === 'input');
-  assert.ok(input, '显式态渲染数值输入');
-  assert.equal(input.props.type, 'text', '数值输入为文本类型（inputMode decimal）');
-  const group = findAllByClass(tree, 'dsafm_group_head').find((node) => node.props['aria-controls'] === 'dsafm-group-modelUsage');
-  group.props.onClick();
-  for (const value of ['', '3']) {
-    input.props.onChange({ target: { value } });
-    const invalid = render(card.component, props);
-    const invalidField = findAllByClass(invalid, 'dsafm_field').find((node) => JSON.stringify(node).includes('todo.temperature.label'));
-    assert.match(flatText(invalidField), /todo.temperature.invalid/);
-    assert.equal(findAllByClass(invalidField, 'dsafm_input').find((node) => node.type === 'input').props['aria-invalid'], true);
-    assert.equal(findByClass(invalid, 'dsafm_save').props.disabled, true);
-  }
-  input.props.onChange({ target: { value: '0' } });
-  await tick();
-  hookIndex = 0;
-  tree = render(card.component, props);
-  assert.equal(findByClass(tree, 'dsafm_save').props.disabled, false, '合法显式值可保存');
-  findByClass(tree, 'dsafm_save').props.onClick();
-  await tick();
-  const writes = env.writes.filter((op) => op.path.join('.') === 'reviewer.temperature');
-  assert.equal(writes.length, 1, '温度恰一条写入');
-  assert.equal(writes[0].op, 'set');
-  assert.equal(writes[0].value, 0, '0 是有效显式值');
-
-  // 恢复默认：已有覆盖 0.7 时点恢复默认，保存写 unset。
-  resetHooks();
-  client = loadClient();
-  env = makeCtx({
-    snapshot: {
-      status: 'ready',
-      value: { reviewer: { temperature: 0.7 } },
-      base: {},
-      user: { reviewer: { temperature: 0.7 } },
-      revision: 1,
-      writable: true,
-    },
-  });
-  client.apply(env.ctx);
-  card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
-  tree = await expandCard(card.component, props);
-  field = findAllByClass(tree, 'dsafm_field').find((node) => JSON.stringify(node).includes('todo.temperature.label'));
-  select = findAllByClass(field, 'dsafm_input').find((node) => node.type === 'select');
-  assert.equal(select.props.value, 'explicit', '已有覆盖显示为显式值');
-  assert.equal(findAllByClass(field, 'dsafm_input').find((node) => node.type === 'input').props.value, '0.7', '回显显式值');
-  findByClass(field, 'dsafm_reset').props.onClick();
-  await tick();
-  hookIndex = 0;
-  tree = render(card.component, props);
-  findByClass(tree, 'dsafm_save').props.onClick();
-  await tick();
-  const cleared = env.writes.filter((op) => op.path.join('.') === 'reviewer.temperature');
-  assert.equal(cleared.length, 1, '恢复默认恰一条写入');
-  assert.equal(cleared[0].op, 'unset', '恢复默认清除覆盖，不回写 0');
-});
-
 test('磁盘保留为 0 时保持需求常驻短句，不显示不保留/不设上限；帮助文本按新零语义', async () => {
   for (const [lang, keepHint, maxBytesHint] of [
     [
@@ -16364,7 +16251,7 @@ test('同页恢复：按 effect 依赖重读目录，轮询更新占用且不覆
   }
 });
 
-test('配置整体无效：设置页显示插件未能加载、校验原因与接管状态短句，不渲染九组表单或保存入口', async () => {
+test('配置整体无效：设置页显示插件未能加载、校验原因与接管状态短句，不渲染八组表单或保存入口', async () => {
   const sentence = {
     zh: '插件配置无效，暂由 DSH 审批。',
     en: 'The plugin configuration is invalid. DSH is handling approvals.',
@@ -16386,7 +16273,7 @@ test('配置整体无效：设置页显示插件未能加载、校验原因与�
     const dicts = env.dictionaries[0].dicts;
     const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
     const tree = await expandCard(card.component, { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() });
-    assert.equal(findAllByClass(tree, 'dsafm_group').length, 0, `${lang} 不渲染九组表单与组摘要`);
+    assert.equal(findAllByClass(tree, 'dsafm_group').length, 0, `${lang} 不渲染八组表单与组摘要`);
     assert.equal(findAllByClass(tree, 'dsafm_auto_notice').length, 0, `${lang} 不渲染 auto 警示`);
     assert.equal(findAllByClass(tree, 'dsafm_save').length, 0, `${lang} 没有保存按钮`);
     const notice = findByClass(tree, 'dsafm_install_notice');
@@ -17818,7 +17705,7 @@ test('安装状态与首读：loading/incomplete/failed（缺原因）/unknown/g
   // incomplete：状态句＋正常可编辑表单。
   const incomplete = await mountInstall({ status: 'incomplete' });
   assert.ok(incomplete.text.includes('安装尚未完成。'), 'incomplete 显示状态句');
-  assert.equal(findAllByClass(incomplete.tree, 'dsafm_group').length, 9, 'incomplete 仍渲染九组表单');
+  assert.equal(findAllByClass(incomplete.tree, 'dsafm_group').length, 8, 'incomplete 仍渲染八组表单');
   assert.equal(findAllByClass(incomplete.tree, 'dsafm_form_blocked').length, 0, 'incomplete 不是阻断页');
   // failed 缺 detail 时只报安装状态，不补原因。
   const failed = await mountInstall({ status: 'failed', reason: 'unavailable' });

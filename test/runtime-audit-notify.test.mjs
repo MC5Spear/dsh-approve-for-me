@@ -220,12 +220,12 @@ test('通知：ui.inject=off 不发送；reject 不通知允许、仍通知拒�
   assert.equal(sent.length, 1, '超时仍通知');
 });
 
-test('通知：两语独立、规则命中不套安全约束、长度上限与脱敏失败降级', async () => {
+test('通知：两语独立、规则命中不套安全约束、旧长度设置不再截断与脱敏失败降级', async () => {
   const sent = [];
   const deliver = async (agent, text) => sent.push(text);
   const binding = { toolName: 'pwsh', target: 'workspace-write', arguments: { command: 'Remove-Item -Recurse -Force C:\\probe' }, hardDeny: { hit: true, rule: 'H1', commandField: 'command', wrapped: 0, result: { code: 'hard-h1-powershell', form: 'ps-delete-recurse', key: 'command', wrapDepth: 0 } } };
   const agent = { id: 'ag' };
-  const zh = createNotifier({ settings: () => ({ inject: 'all', language: 'zh', injectMaxBytes: 0 }), deliver });
+  const zh = createNotifier({ settings: () => ({ inject: 'all', language: 'zh' }), deliver });
   await zh.notify({ kind: 'rule-deny', agent, binding, decision: { kind: 'hard', rule: 'H1', reason: 'H1 命中' }, stage: 'screened' });
   assert.match(sent[0], /专项规则 H1 阻止了本次操作：PowerShell 递归删除。位置：命令键 "command"。/u, '专项规则句逐字取需求，形态按实际命中');
   assert.match(sent[0], /命令文字符合删除拦截规则。本次操作没有执行。/u, 'H1/H2 文本命中句');
@@ -233,10 +233,12 @@ test('通知：两语独立、规则命中不套安全约束、长度上限与�
   assert.match(sent[0], /[\u3400-\u9fff]/u, '中文档使用中文');
   assert.doesNotMatch(sent[0], new RegExp(SAFETY_CONSTRAINT_EN.slice(0, 40)), '规则命中不套安全拒绝原文');
   const en = createNotifier({ settings: () => ({ inject: 'all', language: 'en', injectMaxBytes: 64 }), deliver });
-  await en.notify({ kind: 'failure', agent, binding, decision: { kind: 'failure', reason: 'boom' }, stage: 'reviewing' });
-  assert.ok(Buffer.byteLength(sent[1], 'utf8') <= 64, '通知长度不超上限');
+  const enReason = `boom ${'detail '.repeat(20)}`.trim();
+  await en.notify({ kind: 'failure', agent, binding, decision: { kind: 'failure', reason: enReason }, stage: 'reviewing' });
+  assert.ok(Buffer.byteLength(sent[1], 'utf8') > 64, '旧单条长度设置不再截断整条通知');
+  assert.ok(sent[1].includes(enReason), '理由完整保留，不被旧字节上限删去');
   const failingRedact = createNotifier({
-    settings: () => ({ inject: 'all', language: 'en', injectMaxBytes: 0, redactPatterns: ['secret'] }),
+    settings: () => ({ inject: 'all', language: 'en', redactPatterns: ['secret'] }),
     deliver,
     redact: () => { throw new Error('redaction down'); },
   });
@@ -254,7 +256,7 @@ test('通知：两语独立、规则命中不套安全约束、长度上限与�
 
 test('通知：H3 规则拒绝只给一次「更安全的操作」建议，不因细节句与模板句叠加而重复', async () => {
   const sent = [];
-  const notifier = createNotifier({ settings: () => ({ inject: 'all', language: 'zh', injectMaxBytes: 0 }), deliver: (agent, text) => sent.push(text) });
+  const notifier = createNotifier({ settings: () => ({ inject: 'all', language: 'zh' }), deliver: (agent, text) => sent.push(text) });
   const agent = { id: 'ag' };
   const arguments_ = { command: 'mshta http://evil.example/x' };
   const binding = { toolName: 'pwsh', arguments: arguments_ };
@@ -270,7 +272,7 @@ test('通知：H3 规则拒绝只给一次「更安全的操作」建议，不�
   assert.match(text, /专项规则 H3 阻止了本次操作：mshta 加载网址。位置：命令键 "command"。/u, '按实际命中形态成句');
   assert.match(text, /命令文字符合加载远程内容的拦截规则。本次操作没有执行。/u, 'H3 文本命中句');
   assert.doesNotMatch(text, /不是模型风险分析|不等于代码已实际执行/u, '不使用需求没有的补充说明');
-  const en = createNotifier({ settings: () => ({ inject: 'all', language: 'en', injectMaxBytes: 0 }), deliver: (agent, message) => sent.push(message) });
+  const en = createNotifier({ settings: () => ({ inject: 'all', language: 'en' }), deliver: (agent, message) => sent.push(message) });
   await en.notify({ kind: 'rule-deny', agent, binding, decision, stage: 'screened' });
   assert.match(sent.at(-1), /Special rule H3 stopped this action: mshta loading a URL\. Location: command key "command"\./u);
   assert.match(sent.at(-1), /The command text matched a rule against loading remote content\. This action did not run\./u);
@@ -964,7 +966,7 @@ test('ISS-513：通知语言取规格里请求进入时的快照——申请期�
   const sent = [];
   const deliver = async (agent, text) => sent.push(text);
   let live = 'zh';
-  const notifier = createNotifier({ settings: () => ({ inject: 'all', language: live, injectMaxBytes: 0 }), deliver });
+  const notifier = createNotifier({ settings: () => ({ inject: 'all', language: live }), deliver });
   const base = { binding: { toolName: 'pwsh', target: 'workspace-write' }, agent: { id: 'ag' }, stage: 'reviewing', failureCategory: 'review-failed', failureCode: 'model-call-failed', limit: null };
   // 请求进入时 zh → 申请期间全局语言改成 en → 结算通知仍是进入时的中文（需求 §6.4.6「使用请求进入时的 language.agent」）。
   live = 'en';
@@ -978,7 +980,7 @@ test('ISS-513：通知语言取规格里请求进入时的快照——申请期�
   await notifier.notify({ kind: 'human-pending', binding: base.binding, agent: base.agent, stage: 'waiting-human' });
   assert.match(sent[2], /^\[自动审批\] pwsh（请求 workspace-write） 已转交人工决定。如已收到这次申请的最终结果，请以该结果为准。/u, '无快照时回退实时语言');
   // 脱敏失败的降级文本同样用进入时快照，不换语。
-  const failing = createNotifier({ settings: () => ({ inject: 'all', language: 'en', injectMaxBytes: 0, redactPatterns: ['x'] }), deliver, redact: () => { throw new Error('down'); } });
+  const failing = createNotifier({ settings: () => ({ inject: 'all', language: 'en', redactPatterns: ['x'] }), deliver, redact: () => { throw new Error('down'); } });
   const result = await failing.notify({ ...base, kind: 'failure', language: 'zh', decision: { reason: 'boom' } });
   assert.equal(result.result, 'redact-failed-partial');
   assert.match(sent[3], /^\[自动审批\] 模型审查未能完成：模型调用失败。本次申请已结束。/u, '降级文本也用进入时语言');
@@ -1021,7 +1023,7 @@ test('通知摘录先处理再裁剪：跨越摘录边界的敏感值不残留�
     return out;
   };
   const notifier = createNotifier({
-    settings: () => ({ inject: 'all', language: 'zh', injectMaxBytes: 0, redactPatterns: ['password=s3cretpw'] }),
+    settings: () => ({ inject: 'all', language: 'zh', redactPatterns: ['password=s3cretpw'] }),
     deliver,
     redact,
   });
@@ -1070,7 +1072,7 @@ test('通知摘录先处理再裁剪：跨越摘录边界的敏感值不残留�
   assert.ok(seenCalls.some((input) => input.includes(secret)), '摘录输入必须在自身长度裁剪之前交给出口规则');
   // 处理失败仍走降级正文：不带理由与范围，也不带原文。
   const failing = createNotifier({
-    settings: () => ({ inject: 'all', language: 'zh', injectMaxBytes: 0, redactPatterns: ['x'] }),
+    settings: () => ({ inject: 'all', language: 'zh', redactPatterns: ['x'] }),
     deliver,
     redact: () => { throw new Error('down'); },
   });
@@ -1098,7 +1100,7 @@ test('ISS-657：没有理由、只能传达部分理由与无法传达已有理�
   // 处理失败：已有理由但通知无法传达，如实说明而不是表现成“没有理由”。
   const sent = [];
   const failing = createNotifier({
-    settings: () => ({ inject: 'all', language: 'zh', injectMaxBytes: 0, redactPatterns: ['x'] }),
+    settings: () => ({ inject: 'all', language: 'zh', redactPatterns: ['x'] }),
     deliver: (agent, text) => sent.push(text),
     redact: () => { throw new Error('down'); },
   });
@@ -1167,374 +1169,59 @@ test('ISS-657：没有理由、只能传达部分理由与无法传达已有理�
   assert.match(suspended, /已暂停向它发起审查；本次改用 deepseek\/pro（全局默认）/u);
 });
 
-test('通知按字节上限截断时先保拒绝句与英文安全原句，再保理由与等级，固定行与命令依次让位', async () => {
+test('通知不再按 injectMaxBytes 截断：旧设置值不消费，仍按 §4.3 控制理由与摘录并完整保留固定说明', async () => {
   const long = '安'.repeat(400);
-  const risk = composeNotification({
-    kind: 'model-deny', language: 'zh', binding: BINDING,
-    conclusion: { risk: 'critical', denialKind: 'unsafe', rationale: long, policyLoaded: true },
-  });
-  assert.ok(Buffer.byteLength(risk, 'utf8') > 600);
-  const clipped = clipBytes(risk, 600);
-  // 直接按字节截断会切掉末尾安全说明；通知层必须先保住固定尾句再裁剪正文。
-  assert.ok(!clipped.includes(SAFETY_CONSTRAINT_EN), '对照：直接截断确实会丢掉英文安全说明');
-  const headOf = (language) => `${language === 'zh' ? HEAD_ZH : HEAD_EN}${copyLine('6.4.6', '模型拒绝／模型给出的理由', language, 0)
-    .replace('{action}', language === 'zh' ? 'pwsh（请求 workspace-write）' : 'pwsh (requested workspace-write)')}`;
-  const reasonOf = (language) => `${language === 'zh' ? HEAD_ZH : HEAD_EN}${copyLine('6.4.6', '模型拒绝／模型给出的理由', language, 1)
-    .replace('{reason}', language === 'zh' ? '删除了唯一的备份' : 'deletes the only backup')}`;
-  const levelOf = (language) => `${language === 'zh' ? HEAD_ZH : HEAD_EN}${copyLine('6.4.6', '模型拒绝／模型给出的理由', language, 2)
-    .replace('{risk}', RISK_WORD[language].critical)}`;
-  const longBinding = { toolName: 'pwsh', target: 'workspace-write', arguments: { command: `icacls D:\\Q\\proj /grant Users:R ${'x'.repeat(300)}` } };
-  const send = async (language, max) => {
-    const out = [];
-    await createNotifier({
-      settings: () => ({ inject: 'all', language, injectMaxBytes: max, redactPatterns: [] }),
-      deliver: (agent, text) => out.push(text),
-    }).notify({ kind: 'model-deny', language, agent: { id: 'ag' }, binding: longBinding, conclusion: { risk: 'critical', denialKind: 'unsafe', rationale: language === 'zh' ? '删除了唯一的备份' : 'deletes the only backup', policyLoaded: true } });
-    return out[0];
-  };
-  const conditionLine = (language) => `${language === 'zh' ? HEAD_ZH : HEAD_EN}${conditionOf(language)}`;
-  const constraintLine = () => `${HEAD_ZH}${constraintZhOf()}`;
-  const sendLong = async (max) => {
-    const out = [];
-    await createNotifier({
-      settings: () => ({ inject: 'all', language: 'zh', injectMaxBytes: max, redactPatterns: [] }),
-      deliver: (agent, text) => out.push(text),
-    }).notify({ kind: 'model-deny', language: 'zh', agent: { id: 'ag' }, binding: BINDING, conclusion: { risk: 'critical', denialKind: 'unsafe', rationale: long, policyLoaded: true } });
-    return out[0];
-  };
-  // 600/760：长理由放不下整行，但关键理由的前缀先于固定行出现；等级也先于固定行保留。
-  const at600 = await sendLong(600);
-  const rows600 = at600.split('\n');
-  assert.ok(Buffer.byteLength(at600, 'utf8') <= 600, '结果不超上限');
-  assert.equal(rows600[0], headOf('zh'), '600 字节：拒绝句整行保留');
-  assert.ok(at600.includes(SAFETY_CONSTRAINT_EN), '600 字节：指定英文安全原句整句可见');
-  assert.equal(at600.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '600 字节：英文原句只一次');
-  assert.equal(SAFETY_CONSTRAINT_EN, constraintEnOf(), '整句即 §6.4.6 第 727 行英文列');
-  assert.equal(SAFETY_CONSTRAINT_ZH, constraintZhOf());
-  assert.ok(rows600.includes(levelOf('zh')), '600 字节：等级整行先于固定行保留');
-  const reason600 = rows600.find((row) => row.startsWith(`${HEAD_ZH}审查模型的理由：`));
-  assert.ok(reason600 !== undefined, '600 字节：理由前缀保留');
-  assert.match(reason600, /本通知只包含部分理由。/u, '600 字节：部分理由如实声明');
-  assert.doesNotMatch(at600, /用户同意只改变授权范围|不得用变通办法/u, '600 字节：固定行让位给理由，不出现残句');
-  assert.ok(!rows600.includes('…'), '600 字节：理由行已带省略号，不再另加省略行');
-  // 760 字节：理由前缀随预算增长，等级仍在，固定行继续让位。
-  const at760 = await sendLong(760);
-  const rows760 = at760.split('\n');
-  assert.ok(Buffer.byteLength(at760, 'utf8') <= 760);
-  assert.equal(rows760[0], headOf('zh'), '760 字节：拒绝句整行保留');
-  assert.equal(at760.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '760 字节：英文原句只一次');
-  assert.ok(rows760.includes(levelOf('zh')), '760 字节：等级整行保留');
-  const reason760 = rows760.find((row) => row.startsWith(`${HEAD_ZH}审查模型的理由：`));
-  assert.ok(reason760 !== undefined, '760 字节：理由前缀保留');
-  assert.ok(Buffer.byteLength(reason760, 'utf8') > Buffer.byteLength(reason600, 'utf8'), '760 字节：理由前缀随预算增加');
-  assert.doesNotMatch(at760, /用户同意只改变授权范围|不得用变通办法/u, '760 字节：固定行继续让位给理由');
-  assert.ok(!rows760.includes('…'), '760 字节：不追加第二个省略号');
-  // 能放下全部：理由、等级、固定行与命令摘录都按原行出现。
-  for (const [language, max] of [['zh', 1300], ['en', 1000]]) {
-    const text = await send(language, max);
-    const rows = text.split('\n');
-    assert.ok(Buffer.byteLength(text, 'utf8') <= max, `${language}/${max}: 不超上限`);
-    assert.equal(rows[0], headOf(language), `${language}/${max}: 拒绝句整行保留`);
-    assert.equal(text.split(SAFETY_CONSTRAINT_EN).length - 1, 1, `${language}/${max}: 英文原句整句且只一次`);
-    assert.ok(rows.includes(reasonOf(language)), `${language}/${max}: 理由整行保留`);
-    assert.ok(rows.includes(levelOf(language)), `${language}/${max}: 等级整行保留`);
-    assert.ok(rows.includes(conditionLine(language)), `${language}/${max}: 适用条件整行保留`);
-    if (language === 'zh') assert.ok(rows.includes(constraintLine()), 'zh/1300: 中文安全说明整行保留');
-    assert.ok(rows.some((row) => row.startsWith(language === 'zh' ? '命令：' : 'Command: ')), `${language}/${max}: 辅助命令摘录可放时保留`);
-    assert.ok(!text.endsWith('\n…'), `${language}/${max}: 全部放下时不标省略`);
-  }
-  // 关键理由与等级放得下时，固定行只占剩余预算，不得把它们挤掉。
-  for (const [language, max] of [['zh', 900], ['en', 660]]) {
-    const text = await send(language, max);
-    const rows = text.split('\n');
-    const conditionPrefix = language === 'zh' ? `${HEAD_ZH}用户同意只改变授权范围` : `${HEAD_EN}User consent changes`;
-    const constraintPrefix = language === 'zh' ? `${HEAD_ZH}不得用变通办法` : undefined;
-    assert.ok(Buffer.byteLength(text, 'utf8') <= max, `${language}/${max}: 不超上限`);
-    assert.equal(rows[0], headOf(language), `${language}/${max}: 拒绝句整行保留`);
-    assert.equal(text.split(SAFETY_CONSTRAINT_EN).length - 1, 1, `${language}/${max}: 英文原句整句且只一次`);
-    assert.ok(rows.includes(reasonOf(language)), `${language}/${max}: 理由整行未被固定行挤掉`);
-    assert.ok(rows.includes(levelOf(language)), `${language}/${max}: 等级整行未被固定行挤掉`);
-    const reasonIndex = rows.indexOf(reasonOf(language));
-    const conditionIndex = rows.findIndex((row) => row.startsWith(conditionPrefix));
-    assert.ok(conditionIndex > reasonIndex, `${language}/${max}: 理由排在适用条件之前`);
-    assert.ok(rows.some((row) => row.startsWith(conditionPrefix)), `${language}/${max}: 固定行按剩余预算出现前缀`);
-    if (language === 'zh') assert.ok(rows.some((row) => row.startsWith(constraintPrefix)), 'zh/900: 中文安全说明前缀出现');
-    assert.ok(!rows.some((row) => row.startsWith(language === 'zh' ? '命令：' : 'Command: ')), `${language}/${max}: 放不下的命令整行让位`);
-    assert.ok(!rows.includes('…'), `${language}/${max}: 固定行已是前缀时不另加省略行`);
-    assert.ok(rows.some((row) => row.endsWith('…')), `${language}/${max}: 截断在前缀行末可见`);
-    const allowed = new Set([headOf(language), reasonOf(language), levelOf(language), SAFETY_CONSTRAINT_EN]);
-    assert.ok(rows.every((row) => allowed.has(row)
-      || row.startsWith(conditionPrefix)
-      || (language === 'zh' && row.startsWith(constraintPrefix))), `${language}/${max}: 省略行只整行让位，不留其他残句`);
-  }
-  // 理由与等级放得下、固定行放不下：固定行整套让位，理由与等级仍保留。
-  for (const [language, max] of [['zh', 500], ['en', 480]]) {
-    const text = await send(language, max);
-    assert.ok(Buffer.byteLength(text, 'utf8') <= max, `${language}/${max}: 不超上限`);
-    assert.deepEqual(text.split('\n'), [headOf(language), reasonOf(language), levelOf(language), SAFETY_CONSTRAINT_EN, '…'],
-      `${language}/${max}: 理由与等级保留，固定行与命令整行让位`);
-  }
-  // 只放得下决定与英文原句：固定行、理由、等级都整行让位。
-  for (const [language, max] of [['zh', 380], ['en', 380]]) {
-    const text = await send(language, max);
-    assert.ok(Buffer.byteLength(text, 'utf8') <= max, `${language}/${max}: 不超上限`);
-    assert.deepEqual(text.split('\n'), [headOf(language), SAFETY_CONSTRAINT_EN, '…'], `${language}/${max}: 只留下决定与英文原句，其余整行让位`);
-  }
-  // 极小预算：拒绝句整行优先，英文原句最后才截成前缀；输出始终不超过用户设置的字节上限。
-  for (const [language, budget] of [['zh', 140], ['en', 140], ['zh', 260], ['en', 260], ['en', 300]]) {
-    const text = await send(language, budget);
-    assert.ok(Buffer.byteLength(text, 'utf8') <= budget, `${language}/${budget}: 极小预算也不超过上限`);
-    assert.ok(text.length > 0, `${language}/${budget}: 仍有可见内容`);
-    assert.equal(text.split('\n')[0], headOf(language), `${language}/${budget}: 拒绝句整行保留`);
-    assert.ok(!text.includes(SAFETY_CONSTRAINT_EN), `${language}/${budget}: 整句放不下时如实保留前缀`);
-    assert.ok(text.split(SAFETY_CONSTRAINT_EN).length - 1 <= 1, `${language}/${budget}: 英文原句最多出现一次`);
-    assert.ok(text.includes('…'), `${language}/${budget}: 截断可见`);
-    assert.doesNotMatch(text, /审查模型的理由：|风险等级：|用户同意只改变授权范围|不得用变通办法|命令：|Command: /u, `${language}/${budget}: 被省略行整行让位`);
-  }
-});
-
-test('裁剪按预算逐层保留决定、理由、等级、固定行与命令摘录，省略行整行让位', async () => {
-  const longBinding = { toolName: 'pwsh', target: 'workspace-write', arguments: { command: `icacls D:\\Q\\proj /grant Users:R ${'x'.repeat(300)}` } };
-  const send = async (spec, max) => {
+  const send = async (settings, spec) => {
     const sent = [];
     await createNotifier({
-      settings: () => ({ inject: 'all', language: spec.language, injectMaxBytes: max, redactPatterns: [] }),
+      settings: () => ({ inject: 'all', redactPatterns: [], ...settings }),
       deliver: (agent, text) => sent.push(text),
     }).notify({ ...spec, agent: { id: 'ag' } });
     return sent[0];
   };
-  const riskSpec = (language = 'zh') => ({
-    kind: 'model-deny', language, binding: longBinding,
-    conclusion: { denialKind: 'unsafe', risk: 'critical', rationale: language === 'zh' ? '删除了唯一的备份' : 'deletes the only backup', policyLoaded: true },
-  });
+  const longBinding = { toolName: 'pwsh', target: 'workspace-write', arguments: { command: `icacls D:\\Q\\proj /grant Users:R ${'x'.repeat(300)}` } };
   const headOf = (language) => `${language === 'zh' ? HEAD_ZH : HEAD_EN}${copyLine('6.4.6', '模型拒绝／模型给出的理由', language, 0)
     .replace('{action}', language === 'zh' ? 'pwsh（请求 workspace-write）' : 'pwsh (requested workspace-write)')}`;
-  const reasonOf = (language) => `${language === 'zh' ? HEAD_ZH : HEAD_EN}${copyLine('6.4.6', '模型拒绝／模型给出的理由', language, 1)
-    .replace('{reason}', language === 'zh' ? '删除了唯一的备份' : 'deletes the only backup')}`;
   const levelOf = (language) => `${language === 'zh' ? HEAD_ZH : HEAD_EN}${copyLine('6.4.6', '模型拒绝／模型给出的理由', language, 2)
     .replace('{risk}', RISK_WORD[language].critical)}`;
   const conditionLine = (language) => `${language === 'zh' ? HEAD_ZH : HEAD_EN}${conditionOf(language)}`;
   const constraintLine = () => `${HEAD_ZH}${constraintZhOf()}`;
-  // 700：固定行只拿剩余预算，理由与等级先保留；命令整行让位。
-  const at700 = await send(riskSpec('zh'), 700);
-  const rows700 = at700.split('\n');
-  assert.ok(Buffer.byteLength(at700, 'utf8') <= 700);
-  assert.equal(rows700[0], headOf('zh'), '700：拒绝句整行保留');
-  assert.equal(at700.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '700：英文原句整句只一次');
-  assert.ok(rows700.includes(reasonOf('zh')), '700：理由整行保留');
-  assert.ok(rows700.includes(levelOf('zh')), '700：等级整行保留');
-  assert.ok(rows700.indexOf(reasonOf('zh')) < rows700.findIndex((row) => row.startsWith(`${HEAD_ZH}用户同意只改变授权范围`)), '700：理由排在适用条件之前');
-  assert.ok(rows700.some((row) => row.startsWith(`${HEAD_ZH}用户同意只改变授权范围`)), '700：适用条件短前缀出现');
-  assert.ok(rows700.some((row) => row.startsWith(`${HEAD_ZH}不得用变通办法`)), '700：中文安全说明短前缀出现');
-  assert.doesNotMatch(at700, /命令：/u, '700：命令整行让位');
-  assert.ok(!rows700.includes('…'), '700：前缀已带省略号，不再追加独立省略行');
-  assert.ok(rows700.some((row) => row.endsWith('…')), '700：截断在前缀行末可见');
-  // 900：固定行前缀更大，理由、等级仍在，命令仍整行让位。
-  const at900 = await send(riskSpec('zh'), 900);
-  const rows900 = at900.split('\n');
-  assert.ok(Buffer.byteLength(at900, 'utf8') <= 900);
-  assert.equal(rows900[0], headOf('zh'), '900：拒绝句整行保留');
-  assert.equal(at900.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '900：英文原句整句只一次');
-  assert.ok(rows900.includes(reasonOf('zh')), '900：理由整行未被固定行挤掉');
-  assert.ok(rows900.includes(levelOf('zh')), '900：等级整行未被固定行挤掉');
-  assert.ok(rows900.some((row) => row.startsWith(`${HEAD_ZH}用户同意只改变授权范围`)), '900：适用条件前缀出现');
-  assert.ok(rows900.some((row) => row.startsWith(`${HEAD_ZH}不得用变通办法`)), '900：中文安全说明前缀出现');
-  assert.doesNotMatch(at900, /命令：/u, '900：命令整行让位');
-  assert.ok(!rows900.includes('…'), '900：不出现第二个省略行');
-  assert.ok(rows900.some((row) => row.endsWith('…')), '900：截断在前缀行末可见');
-  // 1000：固定行整行放得下；命令仍放不下，此时才补独立的省略标记行。
-  const at1000 = await send(riskSpec('zh'), 1000);
-  assert.ok(Buffer.byteLength(at1000, 'utf8') <= 1000);
-  assert.deepEqual(at1000.split('\n'), [headOf('zh'), reasonOf('zh'), levelOf('zh'), conditionLine('zh'), constraintLine(), SAFETY_CONSTRAINT_EN, '…'],
-    '1000：理由与等级保留，固定行整行出现，命令让位');
-  // 500：固定行连最小前缀都放不下时整套让位，理由与等级仍保留。
-  const at500 = await send(riskSpec('zh'), 500);
-  assert.ok(Buffer.byteLength(at500, 'utf8') <= 500);
-  assert.deepEqual(at500.split('\n'), [headOf('zh'), reasonOf('zh'), levelOf('zh'), SAFETY_CONSTRAINT_EN, '…'],
-    '500：固定行让位给理由与等级');
-  // 420：余量够放等级与英文原句，但不够理由；固定行让位，等级不被更低优先级内容挤掉。
-  const at420 = await send(riskSpec('zh'), 420);
-  assert.ok(Buffer.byteLength(at420, 'utf8') <= 420);
-  assert.deepEqual(at420.split('\n'), [headOf('zh'), levelOf('zh'), SAFETY_CONSTRAINT_EN, '…'],
-    '420：只留下决定、等级与英文原句，其余整行让位');
-  // 320：预算连整句英文原句都放不下；拒绝句整行优先，英文原句最后才截，输出仍不超上限。
-  const at320 = await send(riskSpec('zh'), 320);
-  const rows320 = at320.split('\n');
-  assert.ok(Buffer.byteLength(at320, 'utf8') <= 320, '320：输出不超过上限');
-  assert.equal(rows320[0], headOf('zh'), '320：拒绝句整行保留');
-  assert.ok(!at320.includes(SAFETY_CONSTRAINT_EN), '320：整句放不下时如实保留前缀');
-  assert.ok(at320.includes('…'), '320：截断可见');
-  assert.equal(rows320.length, 2, '320：只留拒绝句与英文前缀，不留下其他残句');
-  assert.doesNotMatch(at320, /审查模型的理由：|风险等级：|用户同意只改变授权范围|不得用变通办法|命令：/u, '320：被省略行整行让位');
-  // 260 other 分类：保留决定、理由与等级；旧 missingScope 不再选授权句，命令整行放不下时让位。
-  const auth = await send({
+  // 旧设置给了很低的字节上限（600）：整条通知仍完整给出固定说明与命令摘录，不再按整条字节上限删行。
+  const longText = await send({ language: 'zh', injectMaxBytes: 600 }, {
     kind: 'model-deny', language: 'zh', binding: longBinding,
-    conclusion: { denialKind: 'other', risk: 'high', authorization: 'low', missingScope: 'D:\\Q\\proj', rationale: '授权不足' },
-  }, 260);
-  assert.ok(Buffer.byteLength(auth, 'utf8') <= 260);
-  assert.equal(auth.split('\n')[0], headOf('zh'), '260：拒绝句整行保留');
-  assert.doesNotMatch(auth, /现有授权没有覆盖/u, '260：旧 missingScope 不选句');
-  assert.match(auth, /审查模型的理由：授权不足/u, '理由整行保留');
-  assert.match(auth, /风险等级：高/u, '等级整行保留');
-  assert.doesNotMatch(auth, /命令：/u, '260：命令整行让位');
-  // 未分类拒绝把理由放在原稿理由行：截断后要补「只包含部分理由」，不能静默截断。
-  const unclassified = await send({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'low', rationale: '理由'.repeat(100) } }, 140);
-  assert.ok(Buffer.byteLength(unclassified, 'utf8') <= 140);
-  assert.equal(unclassified.split('\n')[0], headOf('zh'), '140：拒绝句整行保留');
-  assert.doesNotMatch(unclassified, /审查模型的理由：|本通知只包含部分理由。/u, '140 字节放不下理由前缀时整行让位');
-  assert.match(unclassified, /风险等级：低/u, '140 字节：等级仍保留');
-  assert.equal(unclassified.split('\n').at(-1), '…', '140 字节：独立省略标记可见');
-  const unclassifiedLonger = await send({ kind: 'model-deny', language: 'zh', binding: BINDING, conclusion: { risk: 'low', rationale: '理由'.repeat(100) } }, 240);
-  assert.ok(Buffer.byteLength(unclassifiedLonger, 'utf8') <= 240);
-  assert.match(unclassifiedLonger, /审查模型的理由：/u);
-  assert.match(unclassifiedLonger, /本通知只包含部分理由。/u);
-  assert.match(unclassifiedLonger, /风险等级：低/u, '240 字节：等级未被部分理由挤掉');
-  assert.ok(!unclassifiedLonger.split('\n').includes('…'), '240 字节：理由行已带省略号，不再追加独立省略行');
-  const unclassifiedEn = await send({ kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { risk: 'low', rationale: 'reason '.repeat(60) } }, 230);
-  assert.ok(Buffer.byteLength(unclassifiedEn, 'utf8') <= 230);
-  assert.match(unclassifiedEn, /Reviewer’s reason:/u);
-  assert.match(unclassifiedEn, /this notice includes only part of the rationale/u);
-  assert.match(unclassifiedEn, /Risk level: Low/u, 'en/230：等级未被部分理由挤掉');
-  assert.ok(!unclassifiedEn.split('\n').includes('…'), 'en/230：理由行已带省略号，不再追加独立省略行');
-  // 理由里引用英文安全原句：整行放得下时保留该理由行（句在行内一次）；放不下时整行让位并另附独立整句。
-  const quotedWide = await send({ kind: 'model-deny', language: 'zh', binding: longBinding, conclusion: { denialKind: 'unsafe', risk: 'high', rationale: `模型理由引用英文安全句：${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } }, 600);
-  assert.ok(Buffer.byteLength(quotedWide, 'utf8') <= 600);
-  assert.equal(quotedWide.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '600：英文安全原句只完整出现一次');
-  assert.match(quotedWide, /审查模型的理由：模型理由引用英文安全句：/u, '600：理由行整行保留');
-  assert.match(quotedWide, /审查模型拒绝了 pwsh/u, '600：拒绝句不被理由行挤掉');
-  assert.match(quotedWide, /用户同意只改变授权范围/u, '600：固定行只占剩余预算出现前缀');
-  assert.ok(!quotedWide.split('\n').includes('…'), '600：固定行已是前缀，不追加第二个省略行');
-  const quoted = await send({ kind: 'model-deny', language: 'zh', binding: longBinding, conclusion: { denialKind: 'unsafe', risk: 'high', rationale: `模型理由引用英文安全句：${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } }, 900);
-  assert.ok(Buffer.byteLength(quoted, 'utf8') <= 900);
-  assert.equal(quoted.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '900：英文安全原句只完整出现一次');
-  assert.match(quoted, /审查模型拒绝了 pwsh/u, '900：拒绝句不被理由行挤掉');
-  assert.match(quoted, /用户同意只改变授权范围/u, '900：固定行前缀出现');
-  assert.doesNotMatch(quoted, /命令：/u, '900：命令仍整行让位');
-  // 400：含原句的理由行放不下；该行整行让位，改由独立整行保留英文原句（整句只出现一次）。
-  const quotedTight = await send({ kind: 'model-deny', language: 'zh', binding: longBinding, conclusion: { denialKind: 'unsafe', risk: 'high', rationale: `模型理由引用英文安全句：${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } }, 400);
-  assert.ok(Buffer.byteLength(quotedTight, 'utf8') <= 400);
-  assert.equal(quotedTight.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '400：英文安全原句整句只出现一次');
-  assert.doesNotMatch(quotedTight, /模型理由引用英文安全句：/u, '400：含原句的理由行整行让位，不留残句');
-  assert.match(quotedTight, /审查模型拒绝了 pwsh/u, '400：拒绝句仍在');
-  assert.match(quotedTight, /风险等级：高/u, '400：等级留在英文原句之前');
-  // 英文通知同理：理由行放得下时句在行内一次；放不下时该行整行让位并另附独立整句。
-  const quotedWideEn = await send({ kind: 'model-deny', language: 'en', binding: longBinding, conclusion: { denialKind: 'unsafe', risk: 'high', rationale: `Reviewer note: ${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } }, 600);
-  assert.ok(Buffer.byteLength(quotedWideEn, 'utf8') <= 600);
-  assert.equal(quotedWideEn.split(SAFETY_CONSTRAINT_EN).length - 1, 1, 'en/600：英文安全原句只完整出现一次');
-  assert.match(quotedWideEn, /Reviewer’s reason: Reviewer note: /u, 'en/600：理由行整行保留');
-  assert.match(quotedWideEn, /User consent changes only/u, 'en/600：固定行只占剩余预算出现前缀');
-  assert.ok(!quotedWideEn.split('\n').includes('…'), 'en/600：固定行已是前缀，不追加第二个省略行');
-  const quotedTightEn = await send({ kind: 'model-deny', language: 'en', binding: longBinding, conclusion: { denialKind: 'unsafe', risk: 'high', rationale: `Reviewer note: ${SAFETY_CONSTRAINT_EN}`, policyLoaded: true } }, 400);
-  assert.ok(Buffer.byteLength(quotedTightEn, 'utf8') <= 400);
-  assert.equal(quotedTightEn.split(SAFETY_CONSTRAINT_EN).length - 1, 1, 'en/400：英文安全原句整句只出现一次');
-  assert.doesNotMatch(quotedTightEn, /Reviewer note: /u, 'en/400：含原句的理由行整行让位，不留残句');
-  assert.match(quotedTightEn, /The review model denied pwsh/u, 'en/400：拒绝句仍在');
-  // 没有理由但有结构化禁止范围：仍先写「模型未提供判断理由」，再接禁止句，不能以禁止句代替缺理由句。
-  for (const [language, missing] of [
-    ['zh', '模型未提供判断理由。'],
-    ['en', 'The model did not report a rationale.'],
-  ]) {
-    const text = await send({
-      kind: 'model-deny', language, binding: BINDING, conclusion: { denialKind: 'prohibited' },
-    }, 650);
-    assert.ok(Buffer.byteLength(text, 'utf8') <= 650, `${language}/no-reason: 不超上限`);
-    assert.ok(text.includes(missing), `${language}/no-reason: 缺理由句保留`);
-    const prohibitLine = copyLine('6.4.6', '不能通过补授权解除的危险', language, 0);
-    assert.ok(text.includes(prohibitLine), `${language}/no-reason: 禁止请示句保留`);
-    assert.ok(text.indexOf(missing) < text.indexOf(prohibitLine), `${language}/no-reason: 缺理由句排在禁止请示句之前`);
-    assert.doesNotMatch(text, /用户已禁止或撤销|The user prohibited or withdrew/u, `${language}/no-reason: 不从旧字段生成禁止范围句`);
-  }
-  // 整行会吃满预算的窄带：不预留标记时四行在 462 字节正好用尽，读者看不到还有行被省略；现在必须留出标记。
-  const tightWhole = await send({
+    conclusion: { risk: 'critical', denialKind: 'unsafe', rationale: long, policyLoaded: true },
+  });
+  const longRows = longText.split('\n');
+  assert.ok(Buffer.byteLength(longText, 'utf8') > 600, '不再被旧字节上限截断');
+  assert.equal(longRows[0], headOf('zh'), '拒绝句整行保留');
+  assert.ok(longText.includes(SAFETY_CONSTRAINT_EN), '英文安全原句完整保留');
+  assert.equal(longText.split(SAFETY_CONSTRAINT_EN).length - 1, 1, '英文原句只一次');
+  assert.ok(longRows.includes(levelOf('zh')), '等级整行保留');
+  assert.ok(longRows.includes(conditionLine('zh')), '适用条件整行保留');
+  assert.ok(longRows.includes(constraintLine()), '中文安全说明整行保留');
+  const reasonRow = longRows.find((row) => row.startsWith(`${HEAD_ZH}审查模型的理由：`));
+  assert.ok(reasonRow !== undefined && reasonRow.includes('本通知只包含部分理由。'), '§4.3 部分理由声明仍在：理由行超过 600 字节时截短并声明');
+  assert.ok(!longRows.some((row) => row === '…'), '不再有整行让位的省略标记');
+  assert.ok(longRows.some((row) => row.startsWith('命令：')), '命令摘录按 §4.3 保留');
+  // 旧值 64：短理由与固定说明远超 64 字节仍逐行完整输出，旧值不参与裁剪。
+  const shortSpec = { kind: 'model-deny', language: 'en', binding: BINDING, conclusion: { risk: 'critical', denialKind: 'unsafe', rationale: 'deletes the only backup', policyLoaded: true } };
+  const shortText = await send({ language: 'en', injectMaxBytes: 64 }, shortSpec);
+  const shortRows = shortText.split('\n');
+  assert.ok(Buffer.byteLength(shortText, 'utf8') > 64, '短通知不受旧 64 字节上限影响');
+  assert.equal(shortRows[0], headOf('en'));
+  assert.ok(shortRows.includes(levelOf('en')));
+  assert.ok(shortRows.includes(conditionLine('en')));
+  assert.ok(shortText.includes('Reviewer’s reason: deletes the only backup'), '理由整行保留');
+  assert.equal(shortText.split(SAFETY_CONSTRAINT_EN).length - 1, 1);
+  // 命令摘录与理由各按 §4.3 的字段口径截取，互不挤占：长绑定下理由不因命令较长而被删。
+  const longCommand = await send({ language: 'zh', injectMaxBytes: 300 }, {
     kind: 'model-deny', language: 'zh', binding: longBinding,
-    conclusion: { denialKind: 'unsafe', risk: 'critical', rationale: '删除了唯一的备份', policyLoaded: true },
-  }, 462);
-  const tightRows = tightWhole.split('\n');
-  assert.ok(Buffer.byteLength(tightWhole, 'utf8') <= 462);
-  assert.deepEqual(tightRows, [headOf('zh'), reasonOf('zh'), SAFETY_CONSTRAINT_EN, '…'],
-    '462：整行不再吃满预算，省略标记有位置');
-  // 内容预算恰好被理由、等级、拒绝句与英文原句用尽：标记由预留字节承担。
-  const exactWhole = await send({
-    kind: 'model-deny', language: 'zh', binding: longBinding,
-    conclusion: { denialKind: 'unsafe', risk: 'critical', rationale: '删除了唯一的备份', policyLoaded: true },
-  }, 466);
-  assert.ok(Buffer.byteLength(exactWhole, 'utf8') <= 466);
-  assert.deepEqual(exactWhole.split('\n'), [headOf('zh'), reasonOf('zh'), levelOf('zh'), SAFETY_CONSTRAINT_EN, '…'],
-    '466：整行恰好用尽内容预算，仍保留省略标记');
-  // 整行文本本身以「…」结尾：它不是一个省略信号；别的行被省略时仍须补标记。
-  const trailingEllipsis = await send({
-    kind: 'model-deny', language: 'zh', binding: longBinding,
-    conclusion: { denialKind: 'unsafe', risk: 'critical', rationale: '删除了唯一的备份…', policyLoaded: true },
-  }, 500);
-  const trailingRows = trailingEllipsis.split('\n');
-  const trailingReason = `${HEAD_ZH}审查模型的理由：删除了唯一的备份…`;
-  assert.ok(trailingRows.includes(trailingReason), '自然以「…」结尾的理由整行保留');
-  assert.deepEqual(trailingRows, [headOf('zh'), trailingReason, levelOf('zh'), SAFETY_CONSTRAINT_EN, '…'],
-    '自然以「…」结尾的整行被选中、另有行省略时仍补标记');
-});
-
-test('按 §4.3 次序，高优先级类别不因预算增加而消失', async () => {
-  const longBinding = { toolName: 'pwsh', target: 'workspace-write', arguments: { command: `icacls D:\\Q\\proj /grant Users:R ${'x'.repeat(300)}` } };
-  const send = async (language, max) => {
-    const sent = [];
-    await createNotifier({
-      settings: () => ({ inject: 'all', language, injectMaxBytes: max, redactPatterns: [] }),
-      deliver: (agent, text) => sent.push(text),
-    }).notify({ kind: 'model-deny', language, agent: { id: 'ag' }, binding: longBinding, conclusion: { denialKind: 'unsafe', risk: 'critical', rationale: language === 'zh' ? '删除了唯一的备份' : 'deletes the only backup', policyLoaded: true } });
-    return sent[0];
-  };
-  const headOf = (language) => `${language === 'zh' ? HEAD_ZH : HEAD_EN}${copyLine('6.4.6', '模型拒绝／模型给出的理由', language, 0)
-    .replace('{action}', language === 'zh' ? 'pwsh（请求 workspace-write）' : 'pwsh (requested workspace-write)')}`;
-  const categoriesOf = (text, language) => {
-    const rows = text.split('\n');
-    const head = language === 'zh' ? HEAD_ZH : HEAD_EN;
-    return {
-      head: rows[0] === headOf(language),
-      enWhole: text.split(SAFETY_CONSTRAINT_EN).length - 1 === 1,
-      reason: rows.some((row) => row.startsWith(`${head}审查模型的理由：`) || row.startsWith(`${head}Reviewer’s reason:`)),
-      risk: rows.some((row) => row.startsWith(`${head}风险等级：`) || row.startsWith(`${head}Risk level:`)),
-      conditions: rows.some((row) => row.startsWith(`${head}用户同意只改变授权范围`)
-        || row.startsWith(`${head}不得用变通办法`)
-        || row.startsWith(`${head}User consent changes`)),
-      command: rows.some((row) => row.startsWith('命令：') || row.startsWith('Command: ')),
-    };
-  };
-  const budgets = {
-    zh: [300, 380, 400, 420, 460, 500, 600, 700, 900, 1000, 1100, 1300],
-    en: [300, 380, 420, 480, 500, 660, 760, 1000],
-  };
-  const order = ['enWhole', 'reason', 'risk', 'conditions', 'command'];
-  // 只检验选定档位之间：若某类别消失，必须同时有新出现、次序更高的类别来解释（例如理由出现可让等级让位）。
-  // 不保证任意字节边界所有类别都只增不减，也不代替逐行原文与固定行共享余量的断言。
-  for (const language of ['zh', 'en']) {
-    let previous;
-    for (const budget of budgets[language]) {
-      const text = await send(language, budget);
-      assert.ok(Buffer.byteLength(text, 'utf8') <= budget, `${language}/${budget}: 不超上限`);
-      assert.ok(text.split(SAFETY_CONSTRAINT_EN).length - 1 <= 1, `${language}/${budget}: 英文原句最多一次`);
-      const current = categoriesOf(text, language);
-      if (previous !== undefined) {
-        for (const key of order) {
-          if (!previous[key] || current[key]) continue;
-          const higherAppeared = order.slice(0, order.indexOf(key)).some((higher) => current[higher] && !previous[higher]);
-          assert.ok(higherAppeared, `${language}/${budget}: ${key} 消失时没有出现更高优先级类别`);
-        }
-      }
-      previous = current;
-    }
-  }
-  // 420→460→500：460 增加更高优先级的理由，等级可以为理由让位；500 两者都在，固定行仍整行让位。
-  const risk420 = await send('zh', 420);
-  const risk460 = await send('zh', 460);
-  const risk500 = await send('zh', 500);
-  assert.match(risk420, /风险等级：严重/u, '420：等级保留');
-  assert.match(risk460, /审查模型的理由：删除了唯一的备份/u, '460：更高优先级的理由出现');
-  assert.doesNotMatch(risk460, /风险等级：严重/u, '460：等级为更高优先级的理由让位');
-  assert.ok(risk460.endsWith('\n…'), '460：省略标记仍在');
-  assert.match(risk500, /风险等级：严重/u, '500：等级不被后出现的理由或固定行挤掉');
-  assert.match(risk500, /审查模型的理由：删除了唯一的备份/u, '500：理由保留');
-  assert.doesNotMatch(risk420, /审查模型的理由：/u, '420：理由放不下时整行让位');
-  assert.doesNotMatch(risk500, /用户同意只改变授权范围|不得用变通办法/u, '500：固定行未挤占理由与等级');
+    conclusion: { risk: 'critical', denialKind: 'unsafe', rationale: '删除了唯一的备份', policyLoaded: true },
+  });
+  assert.ok(longCommand.includes('审查模型的理由：删除了唯一的备份'), '理由完整保留');
+  assert.ok(longCommand.includes(SAFETY_CONSTRAINT_EN), '固定安全说明完整保留');
+  assert.ok(longCommand.includes('用户同意只改变授权范围'), '适用条件完整保留');
+  assert.ok(longCommand.includes('命令：icacls '), '命令摘录保留');
 });
 
 test('缺事实的未核实通知不写成授权不覆盖，不把判断推给用户', () => {

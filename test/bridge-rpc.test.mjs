@@ -285,7 +285,7 @@ test('bridge → 真实运行时：卡片全文、人工应答、宽限期与记
   assert.deepEqual(traceRecordResultSchema.parse(await service.traceRecord('s1', '')), { status: 'failed', record: null, reason: 'invalid-arguments' });
 });
 
-test('bridge → 真实运行时：记录列表按 maxRecords 取最近窗口，窗口外的详情仍经完整文件核对为 ok', async (t) => {
+test('bridge → 真实运行时：旧 maxRecords=1 配置下记录列表仍返回全部条目，详情经完整文件核对为 ok', async (t) => {
   const env = harness({ records: true, config: { ui: { trace: { maxRecords: 1 } } }, review: async () => MODEL_ALLOW });
   t.after(async () => {
     await env.runtime.stop();
@@ -299,11 +299,12 @@ test('bridge → 真实运行时：记录列表按 maxRecords 取最近窗口，
   await env.runtime.idle();
   const list = traceRecordsResultSchema.parse(await service.traceRecords('s1'));
   assert.equal(list.status, 'ok');
-  assert.equal(list.records.length, 1, '窗口只保留最近 1 条');
-  assert.notEqual(list.records[0].approvalId, first, '窗口内是最新的一条');
-  assert.equal((traceRecordResultSchema.parse(await service.traceRecord('s1', list.records[0].approvalId))).status, 'ok');
-  // 窗口外的那条：列表不显示不等于不存在，详情经完整文件核对仍为 ok。
-  assert.equal((traceRecordResultSchema.parse(await service.traceRecord('s1', first))).status, 'ok', '窗口外的详情经完整文件核对仍为 ok');
+  assert.equal(list.records.length, 2, '旧 maxRecords 不再裁剪列表条目');
+  assert.ok(list.records.some((row) => row.approvalId === first), '较早的一条仍在列表');
+  const latest = list.records.at(-1);
+  assert.notEqual(latest.approvalId, first, '列表仍包含最新的一条');
+  assert.equal((traceRecordResultSchema.parse(await service.traceRecord('s1', latest.approvalId))).status, 'ok');
+  assert.equal((traceRecordResultSchema.parse(await service.traceRecord('s1', first))).status, 'ok', '较早的详情同样经文件核对为 ok');
 });
 
 test('运行时已停止：6 个端点仍返回结构化结果而不是异常，卡片与全文已回收', async (t) => {
