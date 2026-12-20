@@ -3736,6 +3736,100 @@ test('拼接标点封闭白名单（design §7.5）：英文字典零全角、cl
   assert.deepEqual(violations, [], `client.js 全角字符出现在封闭白名单之外（design §7.5，新增拼接点须同步清单与断言）：\n${violations.join('\n')}`);
 });
 
+test('设置页补入缺失预设：旧表说明、添加按钮、确认文案、一次性标识和成功提示按需求原文显示', async () => {
+  resetHooks();
+  const calls = [];
+  const env = makeCtx({
+    call: async (endpoint, args) => {
+      calls.push({ endpoint, args });
+      if (endpoint === 'approveForMe/getState') {
+        return { ok: true, value: { takeover: { active: true, blocked: false, reason: null }, modelIssues: [], install: { status: 'complete', fileService: { status: 'available' } } } };
+      }
+      if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
+      if (endpoint === 'approveForMe/presetCatalog') return { ok: true, value: { presets: [], configured: [] } };
+      if (endpoint === 'approveForMe/presetRepairState') {
+        return { ok: true, value: { status: 'old-table', canAdd: true, profile: '工作', oldTableOverride: true } };
+      }
+      if (endpoint === 'approveForMe/presetRepairPreview') {
+        return { ok: true, value: { status: 'preview', operationId: 'op-0123456789abcdef', profile: '工作' } };
+      }
+      if (endpoint === 'approveForMe/presetRepairConfirm') return { ok: true, value: { status: 'added', profile: '工作' } };
+      if (endpoint === 'approveForMe/presetRepairCancel') return { ok: true, value: { status: 'cancelled' } };
+      return { ok: true, value: {} };
+    },
+  });
+  loadClient().apply(env.ctx);
+  const dicts = env.dictionaries[0].dicts;
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
+  const draw = () => render(card.component, props);
+  let tree = await expandCard(card.component, props);
+  const repair = () => findAllByClass(tree, 'dsafm_repair')[0];
+  assert.ok(repair(), '缺项说明在表单顶部');
+  assert.ok(flatText(repair()).includes(dicts.zh['presetRepair.oldTable']));
+  assert.equal(calls.some((item) => item.endpoint === 'approveForMe/presetRepairPreview'), false, '未点添加前不核对会话/不预览');
+  const add = findAllByClass(tree, 'dsafm_button').find((button) => button.props.children === dicts.zh['presetRepair.add']);
+  assert.ok(add, '提供添加按钮');
+  add.props.onClick();
+  await tick();
+  await tick();
+  tree = draw();
+  assert.ok(calls.some((item) => item.endpoint === 'approveForMe/presetRepairPreview' && item.args.pageId.startsWith('page-')));
+  assert.ok(flatText(tree).includes(dicts.zh['presetRepair.confirmNeed'].replace('{profile}', '工作')));
+  assert.ok(flatText(tree).includes(dicts.zh['presetRepair.confirmPreserve']));
+  assert.ok(flatText(tree).includes(dicts.zh['presetRepair.confirmUninstall']));
+  assert.ok(flatText(tree).includes(dicts.zh['presetRepair.sessionRead']));
+  assert.ok(flatText(tree).includes(dicts.zh['presetRepair.reload']));
+  const confirm = findAllByClass(tree, 'dsafm_button').find((button) => button.props.children === dicts.zh['presetRepair.confirm']);
+  assert.ok(confirm, '确认按钮');
+  confirm.props.onClick();
+  await tick();
+  await tick();
+  tree = draw();
+  assert.ok(flatText(tree).includes(dicts.zh['presetRepair.added']));
+  assert.ok(flatText(tree).includes(dicts.zh['presetRepair.menuHint']));
+  const confirmCall = calls.find((item) => item.endpoint === 'approveForMe/presetRepairConfirm');
+  assert.ok(confirmCall);
+  assert.deepEqual(confirmCall.args, { pageId: calls.find((item) => item.endpoint === 'approveForMe/presetRepairPreview').args.pageId, operationId: 'op-0123456789abcdef' });
+  assert.equal(findAllByClass(tree, 'dsafm_button').some((button) => button.props.children === dicts.zh['presetRepair.add']), false, '成功后不再显示添加按钮');
+});
+
+test('设置页补入缺失预设：未保存草稿时点添加只显示先保存说明，不发起预览', async () => {
+  resetHooks();
+  const calls = [];
+  const env = makeCtx({
+    call: async (endpoint) => {
+      calls.push(endpoint);
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { takeover: { active: true, blocked: false, reason: null }, modelIssues: [], install: { status: 'complete', fileService: { status: 'available' } } } };
+      if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
+      if (endpoint === 'approveForMe/presetRepairState') return { ok: true, value: { status: 'old-table', canAdd: true, profile: '工作' } };
+      if (endpoint === 'approveForMe/presetCatalog') return { ok: true, value: { presets: [{ id: 'workspace-write', label: 'workspace-write', description: '', isDefault: true, isAuto: false, sandbox: 'workspace-write', approval: 'ask' }], configured: [] } };
+      return { ok: true, value: {} };
+    },
+  });
+  loadClient().apply(env.ctx);
+  const dicts = env.dictionaries[0].dicts;
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  // 打开接管名单选择面板并切换一项，形成未保存草稿。
+  findByClass(tree, 'dsafm_picker').props.onClick();
+  await tick();
+  hookIndex = 0;
+  const opened = render(card.component, props);
+  findByClass(opened, 'dsafm_check').props.onChange();
+  await tick();
+  hookIndex = 0;
+  const current = render(card.component, props);
+  const addButton = findAllByClass(current, 'dsafm_button').find((button) => button.props.children === dicts.zh['presetRepair.add']);
+  assert.ok(addButton);
+  addButton.props.onClick();
+  await tick();
+  assert.equal(calls.includes('approveForMe/presetRepairPreview'), false, '有草稿不发起预览');
+  const next = render(card.component, props);
+  assert.ok(flatText(next).includes(dicts.zh['presetRepair.dirty']));
+});
+
 test('composer 分置提示（§7.2.0）：无 modelIssues 字段（旧宿主）时不渲染提示行，也不显示资料提醒', async () => {
   resetHooks();
   const client = loadClient();

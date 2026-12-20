@@ -885,12 +885,13 @@ test('入口接线：委派子会话经 subagent/start 覆盖后，以子会话�
   }
 });
 
-test('入口接线：接件与审批监听器注册、bridge 服务与 11 端点、卸载幂等', async () => {
+test('入口接线：接件与审批监听器注册、bridge 服务与 15 端点、卸载幂等', async () => {
   const home = tempHome();
   const env = makeCtx(home);
   try {
     apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' } }, { host: { ok: true }, home });
     assert.deepEqual(env.listeners.map((entry) => entry.event), [
+      'connection/request',
       'session/event',
       'session/disposed',
       'agent/created',
@@ -929,7 +930,8 @@ test('入口接线：接件与审批监听器注册、bridge 服务与 11 端点
     assert.ok(service !== undefined, 'bridge service 应注册为 approveForMe');
     assert.deepEqual(RPC_METHODS, [
       'getState', 'setSessionModel', 'modelEfforts', 'modelCatalog', 'pendingState', 'pendingCommand', 'answerPending',
-      'pendingSessions', 'presetCatalog', 'traceRecords', 'traceRecord',
+      'pendingSessions', 'presetCatalog', 'presetRepairState', 'presetRepairPreview', 'presetRepairConfirm',
+      'presetRepairCancel', 'traceRecords', 'traceRecord',
     ]);
     for (const method of RPC_METHODS) assert.equal(typeof service[method], 'function', `RPC ${method} 必须存在`);
     assert.ok(coreOf(env.ctx)?.runtime !== undefined);

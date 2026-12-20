@@ -291,6 +291,38 @@ window.__ModuleLoader__.load({
 			"card.presets.none": "没有已知预设会使用自动审批。",
 			"card.presets.missing": "当前目录没有这个已配置的预设：{preset}。请检查它是否仍在 DSH 中启用。",
 			"card.presets.unavailable": "未能读取权限预设目录。请检查 DSH 的权限预设服务后重试。",
+			"presetRepair.missing": "权限菜单里没有「自动审批」，暂时无法选择。",
+			"presetRepair.oldTable": "DSH 使用了以前保存的权限列表，里面没有插件新增的选项。",
+			"presetRepair.catalogUnreadable": "未能读取权限列表，暂时无法确认是否缺少「自动审批」。",
+			"presetRepair.add": "添加「自动审批」预设",
+			"presetRepair.confirm": "确认添加",
+			"presetRepair.cancel": "取消",
+			"presetRepair.recheck": "重新检查权限列表",
+			"presetRepair.confirmNeed": "DSH 将在当前配置「{profile}」中增加「自动审批」。它使用工作区写入沙箱，需要更高权限时仍须申请。",
+			"presetRepair.confirmPreserve": "原有选项和默认权限不变。添加不会切换会话的权限，也不会改变插件接管哪些预设。",
+			"presetRepair.confirmUninstall": "DSH 会保存这个选项。卸载插件后，选项可能仍在，但插件不会再处理审批。",
+			"presetRepair.sessionRead": "为了避免改变已有会话的权限，DSH 可能需要在本机读取会话来核对权限状态。插件不会为此向模型发送会话内容。",
+			"presetRepair.reload": "添加时，DSH 会重新加载权限服务。请先保存工作，操作完成前不要开始新任务或更改权限设置。",
+			"presetRepair.notWritable": "请在运行 DSH 的设备上，用有权修改该配置的账号打开本机设置。",
+			"presetRepair.notReady": "DSH 的配置或权限服务尚未就绪，请稍后重新检查。",
+			"presetRepair.cannotConfirm": "无法确认只会修改当前配置，未添加。",
+			"presetRepair.shared": "共享配置或启动设置控制着权限列表。请联系管理员检查这些设置。",
+			"presetRepair.sameName": "已有同名预设，但设置不同。插件不会替换它。",
+			"presetRepair.wouldChange": "无法保证原有权限设置和会话保持不变，未添加。请联系管理员核对。",
+			"presetRepair.unsafeNow": "现在重新加载权限服务可能打断会话。请先完成正在进行的工作和待处理的审批，再重新检查。",
+			"presetRepair.dirty": "请先保存或放弃未保存的设置。",
+			"presetRepair.restart": "请先保存工作。确认可以安全重启 DSH 后，重启并先打开插件设置，再开始任务。",
+			"presetRepair.stale": "配置或会话状态已变化。请重新检查后再决定是否添加。",
+			"presetRepair.already": "「自动审批」已在权限列表中，无需添加。",
+			"presetRepair.checking": "正在检查权限设置和会话状态…",
+			"presetRepair.submitting": "正在添加「自动审批」…",
+			"presetRepair.added": "已添加「自动审批」，没有切换任何会话。需要使用时，请在会话的权限菜单中选择它。",
+			"presetRepair.menuHint": "如果菜单里还看不到新选项，请先保存草稿，再刷新页面查看。",
+			"presetRepair.notAdded": "未能添加，已确认原设置不变。",
+			"presetRepair.writtenNotEffective": "已写入配置，但权限列表还没有这个选项。",
+			"presetRepair.unknown": "暂时无法确认是否已添加。请先重新检查，不要重复提交。",
+			"presetRepair.recoveryFailed": "DSH 未能恢复原设置。请暂停使用自动审批，联系管理员检查配置。",
+			"presetRepair.guidance": "请核对权限菜单、默认权限和插件接管范围。",
 			"preset.builtin.auto-approve.label": "自动审批",
 			"preset.builtin.auto-approve.description": "默认使用与 `workspace-write` 相同的沙箱和审批策略。符合接管条件的升权请求先由插件审查。",
 			// 官方自动审查（auto）在多选里的标记（design §10.2）：不作为可新增选项，已在名单中时可见。
@@ -1193,6 +1225,38 @@ window.__ModuleLoader__.load({
 			"card.presets.none": "No known preset will use automatic approval.",
 			"card.presets.missing": "This configured preset is not in the catalog: {preset}. Check whether it is still enabled in DSH.",
 			"card.presets.unavailable": "Could not load the permission preset catalog. Check the DSH permission preset service and try again.",
+			"presetRepair.missing": "Auto approval is missing from the permissions menu and cannot be selected.",
+			"presetRepair.oldTable": "DSH is using a previously saved list of presets that does not include the new option.",
+			"presetRepair.catalogUnreadable": "Could not read the list of presets to check whether Auto approval is missing.",
+			"presetRepair.add": "Add the Auto approval preset",
+			"presetRepair.confirm": "Confirm addition",
+			"presetRepair.cancel": "Cancel",
+			"presetRepair.recheck": "Check the preset list again",
+			"presetRepair.confirmNeed": "DSH will add Auto approval to the current profile, “{profile}”. It uses the workspace-write sandbox. Wider access still requires approval.",
+			"presetRepair.confirmPreserve": "Existing options and default permissions stay the same. Adding the preset does not switch any session or change which presets the plugin covers.",
+			"presetRepair.confirmUninstall": "DSH will save this option. It may remain after you uninstall the plugin, but the plugin will no longer handle approvals.",
+			"presetRepair.sessionRead": "DSH may need to read sessions locally to check their permissions and avoid changing them. The plugin will not send session content to a model for this check.",
+			"presetRepair.reload": "DSH reloads its permission service when adding the preset. Save your work first. Wait until this finishes before starting tasks or changing permissions.",
+			"presetRepair.notWritable": "Open local settings on the device running DSH with an account allowed to change this profile.",
+			"presetRepair.notReady": "The DSH configuration or permission service is not ready. Check again later.",
+			"presetRepair.cannotConfirm": "Could not verify that only this profile would change. The preset was not added.",
+			"presetRepair.shared": "Shared configuration or startup settings control this list. Ask the administrator to check them.",
+			"presetRepair.sameName": "A preset with this name already has different settings. The plugin will not replace it.",
+			"presetRepair.wouldChange": "Existing permissions or sessions might change. The preset was not added. Ask the administrator to check.",
+			"presetRepair.unsafeNow": "Reloading the permission service now could interrupt sessions. Finish active work and pending approvals, then check again.",
+			"presetRepair.dirty": "Save or discard pending edits first.",
+			"presetRepair.restart": "Save your work first. When it is safe to restart DSH, restart it and open plugin settings before starting any tasks.",
+			"presetRepair.stale": "The configuration or session state changed. Check again before deciding whether to add the preset.",
+			"presetRepair.already": "Auto approval is already in the list. No change is needed.",
+			"presetRepair.checking": "Checking permissions and session state…",
+			"presetRepair.submitting": "Adding Auto approval…",
+			"presetRepair.added": "Auto approval has been added. No session was switched. To use it, select it in the session’s permissions menu.",
+			"presetRepair.menuHint": "If the new option is not visible, save your drafts and refresh the page.",
+			"presetRepair.notAdded": "Could not add the preset. The original settings are confirmed unchanged.",
+			"presetRepair.writtenNotEffective": "The configuration was saved, but the option is not yet in the permissions list.",
+			"presetRepair.unknown": "It is unclear whether the preset was added. Check again before submitting another request.",
+			"presetRepair.recoveryFailed": "DSH could not restore the original settings. Stop using Auto approval and ask the administrator to check the configuration.",
+			"presetRepair.guidance": "Check the permissions menu, default permissions, and the plugin’s takeover scope.",
 			"preset.builtin.auto-approve.label": "Auto approval",
 			"preset.builtin.auto-approve.description": "By default, this preset uses the same sandbox and approval policy as `workspace-write`. The plugin reviews escalation requests within its configured scope.",
 			"preset.officialAuto.label": "Official Auto (auto)",
@@ -2128,6 +2192,10 @@ window.__ModuleLoader__.load({
 			".dsafm_datause{margin:4px 0 8px;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-bg-module-platform);font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_datause_title{font-weight:600;color:var(--dsw-alias-label-primary);margin-bottom:2px}",
 			".dsafm_readonly{margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}",
+			".dsafm_repair{margin:0 0 12px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;font-size:12px;line-height:1.6}",
+			".dsafm_repair p{margin:0 0 6px}",
+			".dsafm_repair p:last-child{margin-bottom:0}",
+			".dsafm_repair_actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}",
 			// 安装说明块（requirements §6.4 第 607–608 行；design §10.3）：只读说明行，不进入保存计划。
 			".dsafm_rp_state{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}",
 			// 字段：竖排，标签行 → 控件 → 常驻说明；相邻字段 0.5px 分隔线（见官方 fields.module.css）。
@@ -7782,6 +7850,14 @@ window.__ModuleLoader__.load({
 			// 插件所在宿主平台（getState.platform）：非 Windows 才显示共享盘平台限制（requirements 第 442 行）；
 			// 旧服务端不下发或读取失败时保持 null，不凭猜测显示该限制。
 			const [hostPlatform, setHostPlatform] = react.useState(null);
+			// 补入缺失预设（requirements §6.4.8、design §11.3）：状态请求本身只读；
+			// 只有用户点「添加」后才开始核对会话，确认必须携带服务端一次性标识。
+			const [presetRepairState, setPresetRepairState] = react.useState(undefined);
+			const [presetRepairPhase, setPresetRepairPhase] = react.useState("idle");
+			const [presetRepairResult, setPresetRepairResult] = react.useState(null);
+			const presetRepairIdsRef = react.useRef({ pageId: null, operationId: null });
+			const presetRepairSeqRef = react.useRef(0);
+			const presetRepairPreviewPendingRef = react.useRef(false);
 		// 生效层接管名单与宿主预设目录快照（getState.triggerPresets，design §10.2“名单中的官方 `auto`”）：
 		// 只按生效层判定名单是否含 `auto`，不看草稿；旧服务端无该字段时为 null，不猜名单。
 		// 重取失败时保留上一次成功取得的快照（见下方 getState effect）。
@@ -8645,6 +8721,213 @@ window.__ModuleLoader__.load({
 
 			const planNow = plan();
 			const dirty = planNow.ops.length > 0 || planNow.invalid || planNow.checkingEffort;
+			const presetRepairDirty = dirty;
+			const presetRepairAliveRef = react.useRef(true);
+			react.useEffect(() => {
+				if (!presetRepairDirty && presetRepairResult?.status === "dirty-form") setPresetRepairResult(null);
+			}, [presetRepairDirty, presetRepairResult]);
+			react.useEffect(() => () => { presetRepairAliveRef.current = false; }, []);
+			const presetRepairStatus = presetRepairPhase === "loading" || presetRepairPhase === "checking"
+				? "checking"
+				: presetRepairPhase === "submitting"
+					? "submitting"
+					: (presetRepairResult?.status ?? presetRepairState?.status);
+			const newPresetRepairPageId = () => {
+				try {
+					if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return `page-${crypto.randomUUID()}`;
+				} catch { /* 没有随机源时用页面本地值; 服务端只校验形状 */ }
+				return `page-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+			};
+			const forgetPresetRepairIds = () => {
+				presetRepairIdsRef.current = { pageId: null, operationId: null };
+			};
+			const cancelPresetRepair = () => {
+				const ids = presetRepairIdsRef.current;
+				presetRepairSeqRef.current += 1;
+				presetRepairPreviewPendingRef.current = presetRepairPhase === "checking";
+				forgetPresetRepairIds();
+				setPresetRepairResult(null);
+				setPresetRepairPhase("idle");
+				if (rpcCall !== null && typeof ids.operationId === "string") {
+					try {
+						Promise.resolve(rpcCall("approveForMe/presetRepairCancel", { pageId: ids.pageId, operationId: ids.operationId })).catch(() => {});
+					} catch { /* 取消失败不阻断页面 */ }
+				}
+			};
+			const recheckPresetRepair = () => {
+				cancelPresetRepair();
+				if (rpcCall === null) return;
+				const token = presetRepairSeqRef.current + 1;
+				presetRepairSeqRef.current = token;
+				setPresetRepairPhase("checking");
+				Promise.resolve()
+					.then(() => rpcCall("approveForMe/presetRepairState", {}))
+					.then((response) => {
+						if (!presetRepairAliveRef.current || token !== presetRepairSeqRef.current) return;
+						setPresetRepairState(response?.ok === true ? response.value ?? null : null);
+					})
+					.catch(() => {
+						if (!presetRepairAliveRef.current || token !== presetRepairSeqRef.current) return;
+						setPresetRepairState(null);
+					})
+					.finally(() => {
+						if (presetRepairAliveRef.current && token === presetRepairSeqRef.current) setPresetRepairPhase("idle");
+					});
+			};
+			const startPresetRepair = () => {
+				if (presetRepairDirty) {
+					setPresetRepairResult({ status: "dirty-form" });
+					return;
+				}
+				if (rpcCall === null) return;
+				const pageId = newPresetRepairPageId();
+				const token = presetRepairSeqRef.current + 1;
+				presetRepairSeqRef.current = token;
+				presetRepairIdsRef.current = { pageId, operationId: null };
+				presetRepairPreviewPendingRef.current = false;
+				setPresetRepairResult(null);
+				setPresetRepairPhase("checking");
+				Promise.resolve()
+					.then(() => rpcCall("approveForMe/presetRepairPreview", { pageId }))
+					.then((response) => {
+						const value = response?.ok === true ? response.value ?? null : null;
+						if (!presetRepairAliveRef.current || token !== presetRepairSeqRef.current || presetRepairPreviewPendingRef.current) {
+							// 离开页面或用户已取消：立即注销已生成的预览，不把标识留在服务端。
+							if (value?.status === "preview" && typeof value.operationId === "string") {
+								try {
+									Promise.resolve(rpcCall("approveForMe/presetRepairCancel", { pageId, operationId: value.operationId })).catch(() => {});
+								} catch { /* 已离开页面 */ }
+							}
+							return;
+						}
+						if (value?.status === "preview" && typeof value.operationId === "string") {
+							presetRepairIdsRef.current = { pageId, operationId: value.operationId };
+							setPresetRepairResult(value);
+						} else {
+							setPresetRepairResult(value ?? { status: "unknown" });
+						}
+						setPresetRepairPhase("idle");
+					})
+					.catch(() => {
+						if (!presetRepairAliveRef.current || token !== presetRepairSeqRef.current) return;
+						setPresetRepairResult({ status: "not-ready" });
+						setPresetRepairPhase("idle");
+					});
+			};
+			const confirmPresetRepair = () => {
+				if (presetRepairDirty) {
+					setPresetRepairResult({ status: "dirty-form" });
+					return;
+				}
+				const ids = presetRepairIdsRef.current;
+				if (rpcCall === null || typeof ids.pageId !== "string" || typeof ids.operationId !== "string") {
+					setPresetRepairResult({ status: "stale" });
+					return;
+				}
+				const token = presetRepairSeqRef.current + 1;
+				presetRepairSeqRef.current = token;
+				setPresetRepairPhase("submitting");
+				Promise.resolve()
+					.then(() => rpcCall("approveForMe/presetRepairConfirm", { pageId: ids.pageId, operationId: ids.operationId }))
+					.then((response) => {
+						if (!presetRepairAliveRef.current || token !== presetRepairSeqRef.current) return;
+						setPresetRepairResult(response?.ok === true ? response.value ?? { status: "unknown" } : { status: "unknown" });
+						forgetPresetRepairIds();
+						setPresetRepairPhase("idle");
+					})
+					.catch(() => {
+						if (!presetRepairAliveRef.current || token !== presetRepairSeqRef.current) return;
+						setPresetRepairResult({ status: "unknown" });
+						forgetPresetRepairIds();
+						setPresetRepairPhase("idle");
+					});
+			};
+			const presetRepairCopy = (status) => {
+				switch (status) {
+					case "missing": {
+						const reason = presetRepairResult?.missingReason
+							?? (presetRepairState?.missingReason ?? (presetRepairState?.oldTableOverride === true ? "old-table" : "plain"));
+						if (reason === "old-table") return [t("presetRepair.oldTable")];
+						if (reason === "catalog") return [t("presetRepair.catalogUnreadable")];
+						return [t("presetRepair.missing")];
+					}
+					case "old-table": return [t("presetRepair.oldTable")];
+					case "checking": return [t("presetRepair.checking")];
+					case "submitting": return [t("presetRepair.submitting")];
+					case "catalog-unreadable": return [t("presetRepair.catalogUnreadable")];
+					case "not-writable": return [t("presetRepair.notWritable")];
+					case "not-ready": return [t("presetRepair.notReady")];
+					case "cannot-confirm": return [t("presetRepair.cannotConfirm")];
+					case "shared-control": return [t("presetRepair.shared")];
+					case "same-name": return [t("presetRepair.sameName")];
+					case "would-change": return [t("presetRepair.wouldChange")];
+					case "unsafe-now": return [t("presetRepair.unsafeNow")];
+					case "restart-needed": return [t("presetRepair.restart")];
+					case "stale": return [t("presetRepair.stale")];
+					case "already-present": return [t("presetRepair.already")];
+					case "added": return [t("presetRepair.added"), t("presetRepair.menuHint")];
+					case "written-not-effective": return [t("presetRepair.writtenNotEffective"), t("presetRepair.guidance")];
+					case "not-added": return [t("presetRepair.notAdded"), t("presetRepair.guidance")];
+					case "unknown": return [t("presetRepair.unknown"), t("presetRepair.guidance")];
+					case "recovery-failed": return [t("presetRepair.recoveryFailed"), t("presetRepair.guidance")];
+					case "dirty-form": return [t("presetRepair.dirty")];
+					case "cancelled": return [];
+					default: return [];
+				}
+			};
+			const presetRepairPanel = () => {
+				if (presetRepairStatus === undefined || presetRepairStatus === null) return null;
+				// 初始状态只显示设置页能操作的情形；只读/未就绪不把表单再无谓加长。
+				if (presetRepairResult === null && (presetRepairStatus === "not-writable" || presetRepairStatus === "not-ready")) return null;
+				if (presetRepairPhase === "loading") return null;
+				if (presetRepairStatus === "preview") {
+					const profile = presetRepairResult?.profile ?? presetRepairState?.profile ?? "";
+					return jsxRuntime.jsxs("div", {
+						className: "dsafm_repair dsafm_repair_confirm",
+						role: "status",
+						children: [
+							jsxRuntime.jsx("p", { children: fillLiteral(t("presetRepair.confirmNeed"), "{profile}", profile) }),
+							jsxRuntime.jsx("p", { children: t("presetRepair.confirmPreserve") }),
+							jsxRuntime.jsx("p", { children: t("presetRepair.confirmUninstall") }),
+							jsxRuntime.jsx("p", { children: t("presetRepair.sessionRead") }),
+							jsxRuntime.jsx("p", { children: t("presetRepair.reload") }),
+							jsxRuntime.jsxs("div", {
+								className: "dsafm_repair_actions",
+								children: [
+									jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: confirmPresetRepair, children: t("presetRepair.confirm") }),
+									jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: cancelPresetRepair, children: t("presetRepair.cancel") }),
+									jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: recheckPresetRepair, children: t("presetRepair.recheck") }),
+								],
+							}),
+						],
+					});
+				}
+				if (presetRepairStatus === "checking" || presetRepairStatus === "submitting") {
+					return jsxRuntime.jsxs("div", { className: "dsafm_repair", role: "status", children: [
+						jsxRuntime.jsx("p", { children: presetRepairCopy(presetRepairStatus)[0] }),
+						jsxRuntime.jsxs("div", {
+							className: "dsafm_repair_actions",
+							children: [jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: cancelPresetRepair, children: t("presetRepair.cancel") })],
+						}),
+					] });
+				}
+				const copy = presetRepairCopy(presetRepairStatus);
+				if (copy.length === 0) return null;
+				const canStart = (presetRepairStatus === "missing" || presetRepairStatus === "old-table")
+					&& (presetRepairResult?.canAdd ?? presetRepairState?.canAdd) === true;
+				const canRecheck = ["missing", "old-table", "catalog-unreadable", "already-present", "stale", "not-writable", "not-ready", "cannot-confirm", "shared-control",
+					"same-name", "would-change", "unsafe-now", "restart-needed", "written-not-effective", "not-added", "unknown", "recovery-failed"].includes(presetRepairStatus);
+				return jsxRuntime.jsxs("div", { className: "dsafm_repair", role: "status", children: [
+					copy.map((text, index) => jsxRuntime.jsx("p", { children: text }, `repair:${index}`)),
+					jsxRuntime.jsxs("div", {
+						className: "dsafm_repair_actions",
+						children: [
+							canStart ? jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: startPresetRepair, children: t("presetRepair.add") }) : null,
+							canRecheck ? jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: recheckPresetRepair, children: t("presetRepair.recheck") }) : null,
+						],
+					}),
+				] });
+			};
 			const blocked = planNow.ops.length === 0 || planNow.invalid || planNow.checkingEffort || phase === "saving" || confirming !== null || flightPending;
 
 			// 离开确认（requirements §6.1、design §10.2）：仅在草稿与生效层有差异时注册浏览器原生 beforeunload；
@@ -10576,6 +10859,37 @@ window.__ModuleLoader__.load({
 					.catch(() => { if (alive) setPresetCatalogState(null); });
 				return () => { alive = false; };
 			}, [formVisible, rpcCall]);
+			// 只读状态在表单可见时取一次；失败或旧宿主没有该端点时保持 undefined，不渲染补入口。
+			react.useEffect(() => {
+				if (!formVisible || rpcCall === null) return undefined;
+				let alive = true;
+				Promise.resolve()
+					.then(() => rpcCall("approveForMe/presetRepairState", {}))
+					.then((response) => {
+						if (!alive) return;
+						setPresetRepairState(response?.ok === true ? response.value ?? null : null);
+						setPresetRepairPhase("idle");
+					})
+					.catch(() => {
+						if (!alive) return;
+						setPresetRepairState(null);
+						setPresetRepairPhase("idle");
+					});
+				return () => { alive = false; };
+			}, [formVisible, rpcCall]);
+			// 离开设置页时注销尚未确认的预览；若预览回包晚到，也在回包处立即取消。
+			react.useEffect(() => {
+				if (rpcCall === null) return undefined;
+				return () => {
+					const ids = presetRepairIdsRef.current;
+					presetRepairIdsRef.current = { pageId: null, operationId: null };
+					if (typeof ids.operationId === "string") {
+						try {
+							Promise.resolve(rpcCall("approveForMe/presetRepairCancel", { pageId: ids.pageId, operationId: ids.operationId })).catch(() => {});
+						} catch { /* 页面销毁时取消失败不阻断退出 */ }
+					}
+				};
+			}, [rpcCall]);
 			// 表单挂载后才取走跨页请求。组展开并提交到 DOM 后再滚动和聚焦。
 			react.useEffect(() => {
 				if (!formVisible) return;
@@ -10664,6 +10978,7 @@ window.__ModuleLoader__.load({
 					...globalWarns,
 					installNotice,
 					...outsideNotices,
+					presetRepairPanel(),
 					// 渐进式披露（requirements §6.1、design §9.1）：八组卡片按 6.4 顺序排列，初次只展开
 					// 基本设置。组头是原生 button，aria-expanded/aria-controls 关联具名面板；面板 hidden
 					// 保持挂载（fieldShell 钩子调用序列不变；开合是纯展示状态，不保存、不清草稿与行表编辑）。

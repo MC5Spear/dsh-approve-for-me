@@ -1,4 +1,4 @@
-// runtime-rpc.test.mjs — W7 RPC 服务：11 个当前端点（0.3.0 线没有迁移接受端点；design §10）。
+// runtime-rpc.test.mjs — W7 RPC 服务：15 个当前端点（0.3.0 线没有迁移接受端点；design §10、§11.3）。
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,10 +34,10 @@ const configGate = (overrides = {}) => {
   return { read: () => ({ ok: true, cfg }) };
 };
 
-test('RPC 面：11 个当前端点；迁移端点与 7 个退役端点不再注册', () => {
+test('RPC 面：15 个当前端点；迁移端点与 9 个退役端点不再注册', () => {
   const descriptor = ApproveForMeService.prototype['@deepseek-ai/dsh-typert-protocol/remote-methods'];
   assert.deepEqual(descriptor.methods.map((entry) => entry.method), RPC_METHODS);
-  assert.equal(RPC_METHODS.length, 11);
+  assert.equal(RPC_METHODS.length, 15);
   assert.equal(RETIRED_RPC_METHODS.length, 9);
   for (const retired of RETIRED_RPC_METHODS) {
     assert.equal(typeof ApproveForMeService.prototype[retired], 'undefined', `退役 RPC ${retired} 不应再是服务方法`);

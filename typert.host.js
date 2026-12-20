@@ -483,6 +483,17 @@ export const presetCatalogResultSchema = z.object({
   configured: z.array(z.string()),
 });
 
+/** 补入缺失预设的状态/预览/确认结果（design §11.3）；只带页面可显示的事实和一次性标识。 */
+export const presetRepairResultSchema = z.object({
+  status: z.string(),
+  canAdd: z.boolean().optional(),
+  profile: z.string().optional(),
+  oldTableOverride: z.boolean().optional(),
+  missingReason: z.string().optional(),
+  reason: z.string().optional(),
+  operationId: z.string().optional(),
+});
+
 /**
  * 记录列表行（design §8.6 列表字段）：模型给出的 `null` 表示该行未携带该字段，
  * 不从最终结果倒推；`legacy` 标记旧版本记录。
@@ -822,6 +833,7 @@ export const TYPERT = {
     { name: 'AnswerPendingResult', create: () => answerPendingResultSchema },
     { name: 'PendingSessionsResult', create: () => pendingSessionsResultSchema },
     { name: 'PresetCatalog', create: () => presetCatalogResultSchema },
+    { name: 'PresetRepairResult', create: () => presetRepairResultSchema },
     { name: 'TraceRecordsResult', create: () => traceRecordsResultSchema },
     { name: 'TraceRecordResult', create: () => traceRecordResultSchema },
   ],
@@ -846,6 +858,16 @@ export const TYPERT = {
     ]), 'AnswerPendingResult', answerPendingResultSchema),
     invocationOf('pendingSessions', params([{ name: 'sessionIds', schema: z.array(z.string()) }]), 'PendingSessionsResult', pendingSessionsResultSchema),
     invocationOf('presetCatalog', params([]), 'PresetCatalog', presetCatalogResultSchema),
+    invocationOf('presetRepairState', params([]), 'PresetRepairResult', presetRepairResultSchema),
+    invocationOf('presetRepairPreview', params([{ name: 'pageId', schema: z.string() }]), 'PresetRepairResult', presetRepairResultSchema),
+    invocationOf('presetRepairConfirm', params([
+      { name: 'pageId', schema: z.string() },
+      { name: 'operationId', schema: z.string() },
+    ]), 'PresetRepairResult', presetRepairResultSchema),
+    invocationOf('presetRepairCancel', params([
+      { name: 'pageId', schema: z.string() },
+      { name: 'operationId', schema: z.string(), optional: true },
+    ]), 'PresetRepairResult', presetRepairResultSchema),
     invocationOf('traceRecords', params([
       { name: 'sessionId', schema: z.string() },
       { name: 'cursor', schema: z.string(), optional: true },
@@ -940,6 +962,34 @@ export const TYPERT = {
           },
           {
             kind: 'method',
+            name: 'presetRepairState',
+            signature: '@Remote("presetRepairState") presetRepairState(args: {}): Promise<PresetRepairResult>',
+            summary: 'Read whether Auto approval is missing and whether this local page may add it.',
+            jsDoc: '/**\n * Read the safe repair status without writing.\n * @returns the requirement copy status, profile name when confirmed, and no local paths or raw config.\n */',
+          },
+          {
+            kind: 'method',
+            name: 'presetRepairPreview',
+            signature: '@Remote("presetRepairPreview") presetRepairPreview(args: { pageId: string }): Promise<PresetRepairResult>',
+            summary: 'Check local state and sessions, then stage one short-lived addition preview.',
+            jsDoc: '/**\n * Start one explicit repair check.\n * @param args - page-generated random correlation value.\n * @returns preview status with a short-lived unpredictable operation id, or a rejection status.\n */',
+          },
+          {
+            kind: 'method',
+            name: 'presetRepairConfirm',
+            signature: '@Remote("presetRepairConfirm") presetRepairConfirm(args: { pageId: string; operationId: string }): Promise<PresetRepairResult>',
+            summary: 'Claim one preview and append the missing host preset declaration.',
+            jsDoc: '/**\n * Confirm one staged preview; only the two ids cross the wire.\n * @param args - page correlation value and server operation id.\n * @returns the actual added/unchanged/unknown result; never a second write.\n */',
+          },
+          {
+            kind: 'method',
+            name: 'presetRepairCancel',
+            signature: '@Remote("presetRepairCancel") presetRepairCancel(args: { pageId: string; operationId?: string }): Promise<PresetRepairResult>',
+            summary: 'Revoke this page staged preview; never writes configuration.',
+            jsDoc: '/**\n * Revoke one page preview.\n * @param args - page correlation value and optional operation id.\n * @returns cancelled status.\n */',
+          },
+          {
+            kind: 'method',
             name: 'traceRecords',
             signature: '@Remote("traceRecords") traceRecords(args: { sessionId: string; cursor?: string }): TraceRecordsResult',
             summary: 'List one session review and settle records merged by approvalId, one bounded page at a time.',
@@ -957,6 +1007,7 @@ export const TYPERT = {
         ],
         types: [
           { name: 'CrossApprovalView', declaration: 'export interface CrossApprovalView { enabled: boolean; capture: "off" | "summary" | "full"; lastUse: { at: number; outcome: "used" | "none"; reason?: string; referenceCount: number } | null; retention?: { location: string; keepSessions: number; maxBytes: number } | null }' },
+          { name: 'PresetRepairResult', declaration: 'export interface PresetRepairResult { status: string; canAdd?: boolean; profile?: string; oldTableOverride?: boolean; missingReason?: "old-table" | "catalog" | "plain" | string; reason?: string; operationId?: string }' },
           { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionStoreState?: "none" | "set" | "unreadable" | "corrupt" | "damaged"; fallbackReason?: string; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; configHealth?: ConfigHealth | null; platform: string; savedAutoListed?: boolean; currentOfficialAuto?: boolean; triggerPresets?: TriggerPresets | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; configSources?: ConfigSources | null; configEffective?: Record<string, unknown>; driveTypes?: DriveTypesHealth; crossApproval?: CrossApprovalView; concurrency?: ConcurrencyView; delivery?: DeliveryView; install?: InstallView }' },
           { name: 'ConfigSourceValue', declaration: 'export type ConfigSourceValue = "plugin-default" | "host-config" | "user-setting" | "session-setting" | "unknown"' },
           { name: 'ConfigSources', declaration: 'export type ConfigSources = Record<string, ConfigSourceValue | null>' },

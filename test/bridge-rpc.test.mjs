@@ -3,7 +3,7 @@
  *
  * `test/typert-manifest.test.mjs` 核对注册与清单，`test/runtime-rpc.test.mjs` 用桩运行时核对委托形状；
  * 本文件补两件事：
- * 1. 11 个 RPC 在运行时**未注入**（`undefined`）、**未就绪**（`null`——装配早期 `core.runtime` 的初值；
+ * 1. 15 个 RPC 在运行时**未注入**（`undefined`）、**未就绪**（`null`——装配早期 `core.runtime` 的初值；
  *    缺方法的空对象）与**已停止**时的真实失败形态：依赖运行时的 6 个端点返回 `runtime-unavailable` 而不是
  *    抛未捕获异常，其余 5 个不依赖运行时；每个返回值都能被 Typert strict schema 接受（网关不会在
  *    序列化时二次报错）。迁移 RPC 已退役（design §12.2），不在清单内。
@@ -33,6 +33,7 @@ import {
   pendingSessionsResultSchema,
   pendingStateResultSchema,
   presetCatalogResultSchema,
+  presetRepairResultSchema,
   setSessionModelResultSchema,
   traceRecordResultSchema,
   traceRecordsResultSchema,
@@ -53,6 +54,10 @@ const ARGS = Object.freeze({
   answerPending: ['s1', 'a1', 'rejected'],
   pendingSessions: [['s1']],
   presetCatalog: [],
+  presetRepairState: [],
+  presetRepairPreview: ['page-0000000000'],
+  presetRepairConfirm: ['page-0000000000', 'op-0000000000'],
+  presetRepairCancel: ['page-0000000000', 'op-0000000000'],
   traceRecords: ['s1'],
   traceRecord: ['s1', 'a1'],
 });
@@ -68,6 +73,10 @@ const SCHEMA = Object.freeze({
   answerPending: answerPendingResultSchema,
   pendingSessions: pendingSessionsResultSchema,
   presetCatalog: presetCatalogResultSchema,
+  presetRepairState: presetRepairResultSchema,
+  presetRepairPreview: presetRepairResultSchema,
+  presetRepairConfirm: presetRepairResultSchema,
+  presetRepairCancel: presetRepairResultSchema,
   traceRecords: traceRecordsResultSchema,
   traceRecord: traceRecordResultSchema,
 });
@@ -133,7 +142,7 @@ test('RPC 清单与 schema 一一对应；运行时端点闭集恰为 6 个', ()
   for (const method of RUNTIME_RPC) assert.ok(RPC_METHODS.includes(method), method);
 });
 
-test('运行时未注入／未就绪：11 个 RPC 都不抛异常，依赖运行时的 6 个返回 runtime-unavailable 且结果过 strict schema', async () => {
+test('运行时未注入／未就绪：15 个 RPC 都不抛异常，依赖运行时的 6 个返回 runtime-unavailable 且结果过 strict schema', async () => {
   const states = [
     { label: '未注入（core.runtime 缺省）', runtime: undefined, omit: true },
     { label: '未就绪（core.runtime 为 null，即装配早期的初值）', runtime: null },
