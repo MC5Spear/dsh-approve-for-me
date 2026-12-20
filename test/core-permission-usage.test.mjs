@@ -559,6 +559,47 @@ test('运行时把许可冲突写入结算、原因与通知：模型允许被�
   assert.equal(ledger._state.approvals.get(row.approvalId).committed, undefined, '被拦下的模型允许没有登记操作');
 });
 
+test('续查改判拒绝时记录累计两次真实模型调用', async (t) => {
+  resetPermissionUsageLedger();
+  const ledger = permissionUsageLedger();
+  const seedBinding = { sessionId: 's1', callId: 'seed-call-deny', toolName: 'pwsh', arguments: { command: 'seed-deny' }, language: 'en' };
+  ledger.query({
+    approvalId: 'seed-approval-deny',
+    binding: seedBinding,
+    sources: [{ sessionId: 's1', eventSeq: 0, scope: 'current', offset: 0, offsetProvided: true, requestedEventSeq: 0 }],
+    unit: 'attempt',
+    once: true,
+    onceProvided: true,
+    now: 1,
+  });
+  assert.equal(ledger.commitAllow({ approvalId: 'seed-approval-deny', binding: seedBinding }).ok, true);
+
+  const reviewCalls = [];
+  const env = harness({
+    clock: fakeClock(),
+    records: true,
+    config: { fallback: 'reject' },
+    review: async (binding, ctx) => {
+      reviewCalls.push(ctx);
+      ctx.onStage('reviewing');
+      if (ctx.resume) return { kind: 'model-deny', modelOutcome: 'deny', risk: 'high', rationale: '续查改判拒绝', attempts: 1, modelCalls: 1, provider: 'p', model: 'm' };
+      return { kind: 'model-allow', modelOutcome: 'allow', risk: 'low', authorization: 'high', rationale: '模型理由', attempts: 1, modelCalls: 1, provider: 'p', model: 'm' };
+    },
+  });
+  t.after(async () => { await env.runtime.stop(); env.cleanup(); });
+  const outcome = await env.request('s1', 'c-deny-resume');
+  assert.equal(outcome, 'rejected');
+  assert.equal(reviewCalls.length, 2);
+  assert.equal(reviewCalls[1].resume?.kind, 'permission-conflict');
+  await env.runtime.idle();
+  const row = (await env.runtime.traceRecords('s1')).records[0];
+  const detail = await env.runtime.traceRecord('s1', row.approvalId);
+  assert.equal(detail.record.attempts, 2);
+  assert.equal(detail.record.modelCalls, 2);
+  assert.equal(detail.record.modelOutcome, 'deny');
+  assert.equal(env.sent.length, 1);
+});
+
 test('提交段许可冲突在 fallback=ask 时转人工，不把旧 model-allow 当本次允许', async (t) => {
   resetPermissionUsageLedger();
   const ledger = permissionUsageLedger();
