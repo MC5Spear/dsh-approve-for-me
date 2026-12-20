@@ -459,13 +459,20 @@ window.__ModuleLoader__.load({
 			"view.retry": "重试",
 			"view.count": "共 {n} 条",
 			"view.count.one": "共 {n} 条",
+			"view.count.loaded": "已加载 {n} 条",
+			"view.count.loaded.one": "已加载 {n} 条",
+			"view.loadEarlier": "查看更早的记录",
+			"view.loadingEarlier": "正在读取更早的记录…",
+			"view.loadEarlierFailed": "未能读取更早的记录。已显示的记录仍可查看。",
+			"view.retryLoadEarlier": "重新读取更早的记录",
+			"view.earliest": "已到最早的记录。",
 			"view.refresh": "刷新",
 			"view.disabled": "此会话的审查记录视图已关闭。",
 			"view.unpersistedBanner": "部分记录尚未写入磁盘。插件停止后，这些内容可能丢失。",
 			"view.recordUnpersisted": "这条记录含尚未写入磁盘的内容。",
 			"view.unpersistedTag": "未保存到磁盘",
 			"view.legacyRow": "旧版本记录",
-			"view.retention": "列表从最近的记录开始显示，也可以查看更早的记录。展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。",
+			"view.retention": "列表先显示最近的记录，可以继续查看更早的记录。翻页或展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。",
 			"list.outcome": "最终审批：{v}",
 			"list.decision": "模型结论：{v}",
 			"view.noOutcome": "本次未记录最终审批结果。",
@@ -641,6 +648,20 @@ window.__ModuleLoader__.load({
 			"absent.unknown": "本次未记录此项。",
 			"absent.unreadable": "未能读取此项。",
 			"detail.partialText": "仅显示部分内容。",
+			"detail.showSaved": "展开已保存的内容",
+			"detail.showMore": "继续查看",
+			"detail.collapse": "收起",
+			"detail.showSaved.field": "展开「{field}」已保存的内容",
+			"detail.showMore.field": "继续查看「{field}」",
+			"detail.collapse.field": "收起「{field}」",
+			"detail.loadingMore": "正在读取后续内容…",
+			"detail.moreFailed": "没能读取后续内容。已显示的部分仍可查看。",
+			"detail.retryMore": "重新读取后续内容",
+			"detail.allShown": "已显示这项记录中可读取的全部内容。",
+			"detail.savedPart": "当时只保存了部分内容。",
+			"detail.removed": "这部分记录已清理。",
+			"detail.noPermission": "当前没有权限读取这部分记录。",
+			"detail.unknownComplete": "无法确认当时是否保存了完整内容。",
 			// 生成截断的独立说明（requirements §6.4.5 第 591 行「确定达到生成上限」）：
 			// 只说明本次模型输出被截断，不给任何一段全文贴「已截断」。
 			"detail.generationTruncated": "模型达到生成上限，未能给出完整结论。",
@@ -1294,7 +1315,7 @@ window.__ModuleLoader__.load({
 			"limit.actionNone": "Plugin settings cannot be opened here.",
 			"limit.actionService": "The model service sets this limit. It cannot be changed in the plugin.",
 			"dock.refreshFailed": "Could not refresh approval status. This card shows the last known state. You can’t answer here right now.",
-			// A pending card shows only the actual action, reason, current stage, what the user must
+			// A pending card shows only the actual action, reason, current stage, what the user mus
 			// decide and the applicable buttons (requirements 6.4.4); no standing material-rule or
 			// operation paragraphs. Stopping steps use the same Help/Hide help entry and only
 			// appear for operations the user actually has. The retired “messages sent afterwards do
@@ -1322,15 +1343,22 @@ window.__ModuleLoader__.load({
 			"view.streamExit.exited-late": "The model call was confirmed to have ended after the request ended.",
 			"view.reload": "Reload",
 			"view.retry": "Try again",
-			"view.count": "{n} records",
-			"view.count.one": "{n} record",
+			"view.count": "{n} records in total",
+			"view.count.one": "{n} record in total",
+			"view.count.loaded": "{n} records loaded",
+			"view.count.loaded.one": "{n} record loaded",
+			"view.loadEarlier": "Show earlier records",
+			"view.loadingEarlier": "Loading earlier records…",
+			"view.loadEarlierFailed": "Could not load earlier records. Records already shown are still available.",
+			"view.retryLoadEarlier": "Retry loading earlier records",
+			"view.earliest": "Reached the earliest record.",
 			"view.refresh": "Refresh",
 			"view.disabled": "The review records view is turned off for this session.",
 			"view.unpersistedBanner": "Some records have not been written to disk and may be lost when the plugin stops.",
 			"view.recordUnpersisted": "Part of this record has not been written to disk.",
 			"view.unpersistedTag": "Not saved to disk",
 			"view.legacyRow": "Older record",
-			"view.retention": "The list starts with recent records, and you can view earlier ones. Expanding details does not change saved content. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.",
+			"view.retention": "The list starts with recent records. You can load earlier ones. Paging through records or expanding details does not change saved content. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.",
 			"list.outcome": "Final outcome: {v}",
 			"list.decision": "Model decision: {v}",
 			"view.noOutcome": "No final approval outcome was recorded.",
@@ -1463,7 +1491,7 @@ window.__ModuleLoader__.load({
 			"invest.skip.filesSkippedLarge": "Oversized files",
 			"invest.skip.filesBinary": "Binary or non-text files",
 			"invest.skip.filesUnreadable": "Unreadable files",
-			// Link skip labels: new records carry only the merged count symlinksSkipped; the skipped targets are not
+			// Link skip labels: new records carry only the merged count symlinksSkipped; the skipped targets are no
 			// examined (design §4.3). The last two keys serve records written by alpha.6 and earlier and keep their
 			// directory/file split.
 			"invest.skip.symlinksSkipped": "Skipped links (targets not checked)",
@@ -1507,6 +1535,20 @@ window.__ModuleLoader__.load({
 			"absent.unknown": "This item was not recorded.",
 			"absent.unreadable": "This item could not be read.",
 			"detail.partialText": "Only part of the text is shown.",
+			"detail.showSaved": "Show saved text",
+			"detail.showMore": "Show more",
+			"detail.collapse": "Collapse",
+			"detail.showSaved.field": "Show saved text for {field}",
+			"detail.showMore.field": "Show more of {field}",
+			"detail.collapse.field": "Collapse {field}",
+			"detail.loadingMore": "Loading more text…",
+			"detail.moreFailed": "Could not load more text. You can still read the part already shown.",
+			"detail.retryMore": "Retry loading more text",
+			"detail.allShown": "All available saved text is shown.",
+			"detail.savedPart": "Only part of the text was saved.",
+			"detail.removed": "This part of the record has been removed.",
+			"detail.noPermission": "You do not have permission to read this part of the record.",
+			"detail.unknownComplete": "It is unclear whether the full text was saved.",
 			// Separate generation-limit notice (requirements §6.4.5 line 591, "generation limit reached"):
 			// it describes the model output only; no full-text section is tagged as truncated.
 			"detail.generationTruncated": "The model reached its generation limit before completing a decision.",
@@ -1625,7 +1667,7 @@ window.__ModuleLoader__.load({
 			"eligibility.cross-turn-enabled": "usable across turns (cross-turn-enabled) ×{n}",
 			"eligibility.history-only": "history reference only (history-only) ×{n}",
 			"eligibility.unverified": "unverified (unverified) ×{n}",
-			// §8.2 identity bindings / evidence queries / coverage / material scope / settlement
+			// §8.2 identity bindings / evidence queries / coverage / material scope / settlemen
 			// checks fragments: protocol values (ref tokens, seq, versions, stable codes) shown
 			// verbatim, enum meanings localized; legacy refs counts render as the legacy line.
 			"absent.unrecordedUnknown": "Not recorded for this approval; the reason is unknown",
@@ -2918,7 +2960,7 @@ window.__ModuleLoader__.load({
 			if (
 				typeof startedAt === "number" && Number.isFinite(startedAt)
 				&& typeof endedAt === "number" && Number.isFinite(endedAt)
-				&& endedAt >= startedAt
+				&& endedAt >= startedA
 			) {
 				return endedAt - startedAt;
 			}
@@ -2967,7 +3009,7 @@ window.__ModuleLoader__.load({
 
 		/**
 		 * 判定文案的字典键：兼容 verdict 词汇（allow/deny/error，现行 host 落盘值）与
-		 * 结局词汇（allowed-once/rejected/cancelled/unavailable，design §8.2/§8.4 的字段口径；timed-out
+		 * 结局词汇（allowed-once/rejected/cancelled/unavailable，design §8.2/§8.4 的字段口径；timed-ou
 		 * 为防御性兼容显示）；其余原样返回 null。
 		 * @param {unknown} decision - 判定值。
 		 * @returns {string | null} 字典键。
@@ -4587,7 +4629,7 @@ window.__ModuleLoader__.load({
 				const cached = remainingAnchorRef.current.get(key);
 				const base = cached !== undefined
 					&& cached.remainingMs === entry.remainingMs
-					&& cached.deadlineAt === entry.deadlineAt
+					&& cached.deadlineAt === entry.deadlineA
 					? cached
 					: { mono: monoNowMsOf(), remainingMs: entry.remainingMs, deadlineAt: entry.deadlineAt };
 				if (base !== cached) remainingAnchorRef.current.set(key, base);
@@ -5227,7 +5269,7 @@ window.__ModuleLoader__.load({
 				// 视觉溢出，全文已完整取得，仍按动作种类标「关联命令／程序内容／操作参数」
 				// （requirements §6.4.4）。
 				const previewOnly = !argumentsKind && digest !== null && fullTextShown !== true && previewTruncated;
-				const actionTypeLabel = argumentsKind || noDisplayableText
+				const actionTypeLabel = argumentsKind || noDisplayableTex
 					? t("dock.action.arguments")
 					: actionKind === "program"
 						? t("dock.action.program")
@@ -5261,7 +5303,7 @@ window.__ModuleLoader__.load({
 				// 理由缺席同观感——不渲染理由行，按「{tool} 申请使用更高权限。」模板回落。
 				const reasonText = resolveEscalationReason(props.resolveLocalized, entry.escalationReason);
 				const reason = reasonText !== null && reasonText.length > 0
-					? reasonText
+					? reasonTex
 					: typeof entry.toolName === "string" && entry.toolName.length > 0
 						? fillLiteral(t("dock.reasonFallback"), "{tool}", entry.toolName)
 						: null;
@@ -5290,7 +5332,7 @@ window.__ModuleLoader__.load({
 								reason,
 							],
 						}),
-							noDisplayableText
+							noDisplayableTex
 								? jsxRuntime.jsxs("div", {
 										className: "dsafm_dock_cmdwrap",
 										children: [
@@ -5345,7 +5387,7 @@ window.__ModuleLoader__.load({
 												: null,
 											// 全文读取状态各自成句（requirements §6.4.4）：加载中／读取失败／暂不可取／
 											// 已确证结束；失败与暂不可取提供「重新读取全文」，保留预览但不冒充全文。
-											loadingFullText
+											loadingFullTex
 												? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue", children: t("dock.commandLoading") })
 												: commandIssue === "ended"
 													? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue dsafm_dock_cmdissue_ended", children: t("dock.commandEnded") })
@@ -5354,7 +5396,7 @@ window.__ModuleLoader__.load({
 														: commandIssue === "unavailable"
 															? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue", children: t("dock.commandUnavailable") })
 															: null,
-											canRetryFullText
+											canRetryFullTex
 												? jsxRuntime.jsx("button", {
 													type: "button",
 													className: "dsafm_button",
@@ -5504,7 +5546,67 @@ window.__ModuleLoader__.load({
 			// lastDetailKeyRef 区分换行（清空详情）与同键重试（保留旧内容直到新结果到达）。
 			const detailRef = react.useRef(null);
 			const lastDetailKeyRef = react.useRef("");
-			const [viewOff, setViewOff] = react.useState(false);
+			// 分页详情的长字段描述符与逐字段续读状态；切换记录/重取详情时按代次撤销旧续读请求。
+			const [detailFields, setDetailFields] = react.useState([]);
+			const [fieldViews, setFieldViews] = react.useState({});
+			const detailFieldsRef = react.useRef([]);
+			const fieldViewsRef = react.useRef({});
+			const fieldGenRef = react.useRef(0);
+			const openIdRef = react.useRef(openId);
+			openIdRef.current = openId;
+			detailFieldsRef.current = detailFields;
+			fieldViewsRef.current = fieldViews;
+			const setFieldView = (field, next) => {
+				const updated = { ...fieldViewsRef.current, [field]: next };
+				fieldViewsRef.current = updated;
+				setFieldViews(updated);
+			};
+			const resetFieldViews = () => {
+				detailFieldsRef.current = [];
+				setDetailFields([]);
+				fieldViewsRef.current = {};
+				setFieldViews({});
+				fieldGenRef.current += 1;
+			};
+			const detailFieldsFrom = (value) => (Array.isArray(value?.fields) ? value.fields : [])
+				.filter((item) => item !== null && typeof item === "object" && typeof item.field === "string" && item.field.length > 0 && typeof item.version === "string")
+				.map((item) => ({
+					field: item.field,
+					version: item.version,
+					totalChars: Number.isFinite(item.totalChars) ? item.totalChars : null,
+					previewChars: Number.isSafeInteger(item.previewChars) && item.previewChars >= 0 ? item.previewChars : 0,
+					savedPart: item.savedPart === true,
+					unknownComplete: item.unknownComplete === true,
+				}));
+			const applyDetailFields = (value) => {
+				const fields = detailFieldsFrom(value);
+				fieldGenRef.current += 1;
+				detailFieldsRef.current = fields;
+				setDetailFields(fields);
+				fieldViewsRef.current = {};
+				setFieldViews({});
+			};			const [viewOff, setViewOff] = react.useState(false);
+			// 分页只在服务端给出分页元数据时启用；旧服务端/旧桩返回完整数组，继续按已知总数显示。
+			const [pageMode, setPageMode] = react.useState(false);
+			const [pageHasMore, setPageHasMore] = react.useState(false);
+			const [pageCursor, setPageCursor] = react.useState(null);
+			const [totalKnown, setTotalKnown] = react.useState(false);
+			const [earliestReached, setEarliestReached] = react.useState(false);
+			const [earlierLoading, setEarlierLoading] = react.useState(false);
+			const [earlierFailed, setEarlierFailed] = react.useState(false);
+			const viewOffRef = react.useRef(false);
+			const pageModeRef = react.useRef(false);
+			const pageHasMoreRef = react.useRef(false);
+			const pageCursorRef = react.useRef(null);
+			const totalKnownRef = react.useRef(false);
+			const earliestRef = react.useRef(false);
+			const earlierLoadingRef = react.useRef(false);
+			pageModeRef.current = pageMode;
+			pageHasMoreRef.current = pageHasMore;
+			pageCursorRef.current = pageCursor;
+			totalKnownRef.current = totalKnown;
+			earliestRef.current = earliestReached;
+			earlierLoadingRef.current = earlierLoading;
 			// 会话键守卫：同一会话只做一次「重置 + 首拉」（效果对 sessionId 幂等，避免重渲染把已展开行冲掉）。
 			const loadedRef = react.useRef("");
 			// 详情键守卫：同一 (会话, reviewId) 只拉一次，关闭行时清空缓存；detailGenRef 记请求
@@ -5551,13 +5653,28 @@ window.__ModuleLoader__.load({
 			 * 改回错误态；最新一轮失败照旧保留旧列表并标旧。
 			 * @returns {void}
 			 */
+			const recordKeyOf = (record) => {
+				if (typeof record?.approvalId === "string" && record.approvalId.length > 0) return `a:${record.approvalId}`;
+				return "x:" + JSON.stringify(record ?? null);
+			};
+			const dedupeByKey = (list) => {
+				const map = new Map();
+				for (const record of Array.isArray(list) ? list : []) {
+					const key = recordKeyOf(record);
+					if (!map.has(key)) map.set(key, record);
+				}
+				return [...map.values()];
+			};
 			const refresh = () => {
 				if (typeof sessionId !== "string" || sessionId.length === 0) return;
 				if (typeof props.rpcCall !== "function") return;
+				if (viewOffRef.current === true) return;
 				const requestSession = sessionId;
 				const requestEpoch = accessEpochRef.current;
 				const requestGen = listGenRef.current + 1;
 				listGenRef.current = requestGen;
+				const SKIP = { skip: true };
+				const FAIL = { fail: true };
 				/** 本次应答是否仍可应用：会话与访问代次未变，且没有更新的结论已应用
 				 *（旧成功/旧失败一律丢弃；A→B→A 后旧 A 的应答即使 id 相同也丢弃）。 */
 				const claim = () => {
@@ -5568,13 +5685,41 @@ window.__ModuleLoader__.load({
 					listAppliedRef.current = { epoch: requestEpoch, gen: requestGen };
 					return true;
 				};
+				const failList = () => {
+					if (claim() !== true) return;
+					if (recordsRef.current !== null) {
+						// 合法失败信封与 Promise 拒绝同观：已有上次成功内容时在列表栏提示失败并标旧
+						//（数据可能已过期）；没有旧内容时进入失败空态，由同一失败句显示一次，不重复。
+						setError(t("view.readFailedEmpty"));
+						setListStale(true);
+					} else {
+						setError("");
+						setListStatus("failed");
+						setRecords([]);
+					}
+				};
+				// 先核显示开关再读历史：视图关闭时（刷新/重连/重进保留页签）不得为显示去读记录。
 				Promise.resolve()
-					.then(() => props.rpcCall("approveForMe/traceRecords", { sessionId }))
+					.then(() => props.rpcCall("approveForMe/getState", { sessionId }))
+					.then((stateResponse) => {
+						if (requestSession !== sessionRefOf.current || requestEpoch !== accessEpochRef.current) return SKIP;
+						if (stateResponse?.ok === true && stateResponse.value?.trace?.ownView === false) {
+							viewOffRef.current = true;
+							setViewOff(true);
+							return SKIP;
+						}
+						if (stateResponse?.ok !== true) return FAIL;
+						return Promise.resolve().then(() => props.rpcCall("approveForMe/traceRecords", { sessionId }));
+					})
 					.then((response) => {
+						if (response === SKIP) return;
+						if (response === FAIL) {
+							failList();
+							return;
+						}
 						if (claim() !== true) return; // 过期响应：换会话或已有更新的结论生效，不更新。
+						if (viewOffRef.current === true) return; // 请求在途时显示已关闭：丢弃回报，不为关闭视图回填历史。
 						if (response?.ok !== true) {
-							// 合法失败信封与 Promise 拒绝同观：已有上次成功内容时在列表栏提示失败并标旧
-							//（数据可能已过期）；没有旧内容时进入失败空态，由同一失败句显示一次，不重复。
 							if (recordsRef.current !== null) {
 								setError(t("view.readFailedEmpty"));
 								setListStale(true);
@@ -5604,7 +5749,89 @@ window.__ModuleLoader__.load({
 							}
 							return;
 						}
-						setRecords(Array.isArray(value.records) ? value.records : []);
+						const incoming = Array.isArray(value.records) ? dedupeByKey(value.records) : [];
+						const pagedResponse = Object.prototype.hasOwnProperty.call(value, "hasMore") || Object.prototype.hasOwnProperty.call(value, "cursor");
+						if (pagedResponse !== true) {
+							// 旧服务端/旧桩返回完整记录数组：总数已知，按原样展示。
+							const next = dedupeByKey(incoming);
+							recordsRef.current = next;
+							setRecords(next);
+							pageModeRef.current = false;
+							setPageMode(false);
+							pageHasMoreRef.current = false;
+							setPageHasMore(false);
+							pageCursorRef.current = null;
+							setPageCursor(null);
+							totalKnownRef.current = true;
+							setTotalKnown(true);
+							earliestRef.current = false;
+							setEarliestReached(false);
+							setEarlierFailed(false);
+						} else if (recordsRef.current === null || pageModeRef.current !== true) {
+							// 首次按页读取：只保存这一页与它的冻结快照游标。
+							const next = dedupeByKey(incoming);
+							recordsRef.current = next;
+							setRecords(next);
+							pageModeRef.current = true;
+							setPageMode(true);
+							const more = value.hasMore === true && typeof value.cursor === "string" && value.cursor.length > 0;
+							const known = value.hasMore !== true;
+							pageHasMoreRef.current = more;
+							setPageHasMore(more);
+							pageCursorRef.current = typeof value.cursor === "string" && value.cursor.length > 0 ? value.cursor : null;
+							setPageCursor(pageCursorRef.current);
+							totalKnownRef.current = known;
+							setTotalKnown(known);
+							earliestRef.current = value.hasMore === false;
+							setEarliestReached(earliestRef.current);
+							setEarlierFailed(false);
+						} else {
+							// 已有已加载页：新写入只并入顶部；旧页与旧快照游标保持不动，避免漏读、
+							// 重复或旧页位置漂移。已加载的旧记录保留原位置，重复键只更新字段。
+							const existing = recordsRef.current;
+							const freshByKey = new Map();
+							for (const record of incoming) freshByKey.set(recordKeyOf(record), record);
+							const existingKeys = new Set(existing.map(recordKeyOf));
+							const merged = existing.map((record) => freshByKey.get(recordKeyOf(record)) ?? record);
+							for (const record of incoming) {
+								const key = recordKeyOf(record);
+								if (existingKeys.has(key)) continue;
+								existingKeys.add(key);
+								merged.push(record);
+							}
+							recordsRef.current = merged;
+							setRecords(merged);
+							const overlap = incoming.some((record) => existing.some((old) => recordKeyOf(old) === recordKeyOf(record)));
+							const oldHasMore = pageHasMoreRef.current === true;
+							if (oldHasMore) {
+								// 旧快照还有更早页未读：原游标继续负责更早页。
+								setEarlierFailed(false);
+							} else if (overlap || value.hasMore !== true) {
+								// 顶页与已加载内容重叠或已是完整快照：全部可见，不提供假翻页。
+								pageHasMoreRef.current = false;
+								setPageHasMore(false);
+								pageCursorRef.current = null;
+								setPageCursor(null);
+								totalKnownRef.current = true;
+								setTotalKnown(true);
+								earliestRef.current = value.hasMore !== true ? true : earliestRef.current;
+								setEarliestReached(earliestRef.current);
+								setEarlierFailed(false);
+							} else {
+								// 旧页本已读到最早，但顶页全为新记录且服务端仍报有更早页：可能存在顶页与
+								// 旧内容之间的新记录，接受新快照游标按需继续，由同一标识去重。
+								const more = typeof value.cursor === "string" && value.cursor.length > 0;
+								pageHasMoreRef.current = more;
+								setPageHasMore(more);
+								pageCursorRef.current = more ? value.cursor : null;
+								setPageCursor(pageCursorRef.current);
+								totalKnownRef.current = !more;
+								setTotalKnown(!more);
+								earliestRef.current = !more;
+								setEarliestReached(!more);
+								setEarlierFailed(false);
+							}
+						}
 						setListStatus(status);
 						setListReadState(["complete", "partial", "unreadable"].includes(value.readState) ? value.readState : "");
 						setHasUnpersisted(value.hasUnpersisted === true);
@@ -5612,15 +5839,83 @@ window.__ModuleLoader__.load({
 						setListStale(false);
 					})
 					.catch(() => {
-						if (claim() !== true) return;
-						if (recordsRef.current !== null) {
-							setError(t("view.readFailedEmpty"));
-							setListStale(true);
-						} else {
-							setError("");
-							setListStatus("failed");
-							setRecords([]);
+						failList();
+					});
+			};
+			// 读取更早的一页：只带服务端快照游标，不重取全历史；失败保留已显示内容并可重试同一游标。
+			const loadEarlier = () => {
+				if (typeof sessionId !== "string" || sessionId.length === 0) return;
+				if (typeof props.rpcCall !== "function") return;
+				if (viewOffRef.current === true) return;
+				if (earlierLoadingRef.current === true) return;
+				const cursor = pageCursorRef.current;
+				if (pageHasMoreRef.current !== true || typeof cursor !== "string" || cursor.length === 0) return;
+				const requestSession = sessionId;
+				const requestEpoch = accessEpochRef.current;
+				earlierLoadingRef.current = true;
+				setEarlierLoading(true);
+				setEarlierFailed(false);
+				Promise.resolve()
+					.then(() => props.rpcCall("approveForMe/traceRecords", { sessionId, cursor }))
+					.then((response) => {
+						if (requestSession !== sessionRefOf.current || requestEpoch !== accessEpochRef.current) return;
+						if (viewOffRef.current === true) {
+							earlierLoadingRef.current = false;
+							setEarlierLoading(false);
+							return;
 						}
+						if (response?.ok !== true) {
+							earlierLoadingRef.current = false;
+							setEarlierLoading(false);
+							setEarlierFailed(true);
+							return;
+						}
+						const value = response.value;
+						if (value === null || typeof value !== "object" || value.status === "failed" || value.readState === "unreadable") {
+							earlierLoadingRef.current = false;
+							setEarlierLoading(false);
+							setEarlierFailed(true);
+							return;
+						}
+						const incoming = dedupeByKey(Array.isArray(value.records) ? value.records : []);
+						const existing = recordsRef.current ?? [];
+						const existingKeys = new Set(existing.map(recordKeyOf));
+						const older = [];
+						for (const record of incoming) {
+							const key = recordKeyOf(record);
+							if (existingKeys.has(key)) continue;
+							existingKeys.add(key);
+							older.push(record);
+						}
+						const next = [...older, ...existing];
+						recordsRef.current = next;
+						setRecords(next);
+						const more = value.hasMore === true && typeof value.cursor === "string" && value.cursor.length > 0;
+						pageHasMoreRef.current = more;
+						setPageHasMore(more);
+						pageCursorRef.current = more ? value.cursor : null;
+						setPageCursor(pageCursorRef.current);
+						const known = value.hasMore !== true;
+						totalKnownRef.current = known;
+						setTotalKnown(known);
+						earliestRef.current = known;
+						setEarliestReached(known);
+						earlierLoadingRef.current = false;
+						setEarlierLoading(false);
+						setEarlierFailed(false);
+						setHasUnpersisted((old) => old === true || value.hasUnpersisted === true);
+						setListStatus((old) => (old === "partial" || value.status === "partial" || value.readState === "partial" ? "partial" : "ok"));
+						setListReadState((old) => (old === "partial" || value.readState === "partial" ? "partial" : old === "unreadable" ? "unreadable" : ["complete", "partial", "unreadable"].includes(value.readState) ? value.readState : ""));
+					})
+					.catch(() => {
+						if (requestSession !== sessionRefOf.current || requestEpoch !== accessEpochRef.current || viewOffRef.current === true) {
+							earlierLoadingRef.current = false;
+							setEarlierLoading(false);
+							return;
+						}
+						earlierLoadingRef.current = false;
+						setEarlierLoading(false);
+						setEarlierFailed(true);
 					});
 			};
 			// 会话最新值 ref（列表代次守卫）：then/catch 闭包持请求时快照，与最新会话比对拦迟到响应。
@@ -5647,17 +5942,26 @@ window.__ModuleLoader__.load({
 				setDetailStatus("");
 				setDetailRead({ status: "", reason: "", degraded: "", readState: "", damagedLines: null, tornLastLine: false, missing: [] });
 				setAnswerableIds(new Set());
+				// 关闭态/刷新/重进保留页签都不为显示读取历史：refresh 先核显示开关；关闭后轮询也不再读取。
+				viewOffRef.current = false;
+				setViewOff(false);
+				pageModeRef.current = false;
+				setPageMode(false);
+				pageHasMoreRef.current = false;
+				setPageHasMore(false);
+				pageCursorRef.current = null;
+				setPageCursor(null);
+				totalKnownRef.current = false;
+				setTotalKnown(false);
+				earliestRef.current = false;
+				setEarliestReached(false);
+				earlierLoadingRef.current = false;
+				setEarlierLoading(false);
+				setEarlierFailed(false);
 				refresh();
-				// 档位读取同属本次访问的投影：A→B→A 后旧访问的迟到应答不得在新访问里改显示档。
-				const viewEpoch = accessEpochRef.current;
-				Promise.resolve()
-					.then(() => props.rpcCall("approveForMe/getState", { sessionId }))
-					.then((response) => {
-						if (viewEpoch !== accessEpochRef.current) return;
-						if (response?.ok === true && response.value?.trace?.ownView === false) setViewOff(true);
-					})
-					.catch(() => {});
-				const poll = setInterval(refresh, 10000);
+				const poll = setInterval(() => {
+					if (viewOffRef.current !== true) refresh();
+				}, 10000);
 				return () => clearInterval(poll);
 			}, [sessionId]);
 
@@ -5670,14 +5974,15 @@ window.__ModuleLoader__.load({
 				detailKeyRef.current = key;
 				const generation = detailGenRef.current + 1;
 				detailGenRef.current = generation;
+				fieldGenRef.current += 1;
 				// 详情同样属于本次访问：A→B→A 后旧 A 的迟到详情不得回填到新访问的同一行。
 				const requestEpoch = accessEpochRef.current;
 				const isCurrent = () => detailGenRef.current === generation && accessEpochRef.current === requestEpoch;
-				if (key === "" || typeof props.rpcCall !== "function") {
-					setDetail(null);
+				if (key === "" || typeof props.rpcCall !== "function" || viewOffRef.current === true) {					setDetail(null);
 					detailRef.current = null;
 					setDetailStatus("");
 					setDetailRead({ status: "", reason: "", degraded: "", readState: "", damagedLines: null, tornLastLine: false, missing: [] });
+					resetFieldViews();
 					return undefined;
 				}
 				// 换行（或首次展开）清空旧详情；同键重试保留旧内容——失败时以 stale 形态标注保留
@@ -5685,13 +5990,14 @@ window.__ModuleLoader__.load({
 				if (lastDetailKeyRef.current !== key) {
 					setDetail(null);
 					detailRef.current = null;
+					resetFieldViews();
 				}
 				lastDetailKeyRef.current = key;
 				setDetailStatus("loading");
 				Promise.resolve()
 					.then(() => props.rpcCall("approveForMe/traceRecord", { sessionId, approvalId: openId }))
 					.then((response) => {
-						if (isCurrent() !== true) return; // 过期成功：详情已属新代次，不更新。
+						if (isCurrent() !== true || viewOffRef.current === true) return; // 过期或显示已关闭：不把历史回填到关闭视图。
 						if (response?.ok !== true) {
 							// 失败信封：有旧内容时保留并标 stale（审查视图读取状态标记保留的旧结果），否则错误态给重试。
 							if (detailRef.current !== null) {
@@ -5719,6 +6025,13 @@ window.__ModuleLoader__.load({
 						// 不凭部分读取确认缺失）。旧后端无 status 字段时按旧形态回落（record null＝missing）。
 						if (typeof value.status === "string") {
 							if (value.status === "failed") {
+								if (value.permissionDenied === true || value.reason === "not-authorized") {
+									setDetail(null);
+									detailRef.current = null;
+									setDetailStatus("no-permission");
+									resetFieldViews();
+									return;
+								}
 								if (detailRef.current !== null) {
 									setDetailStatus("stale");
 									return;
@@ -5726,26 +6039,32 @@ window.__ModuleLoader__.load({
 								setDetail(null);
 								detailRef.current = null;
 								setDetailStatus("error");
+								resetFieldViews();
 								return;
 							}
 							if (value.status === "not-found") {
 								setDetail(null);
 								detailRef.current = null;
 								setDetailStatus("missing");
+								resetFieldViews();
 								return;
 							}
 							// ok / partial：record 在场即展示（partial 附带不完整标注由渲染层处理）。
 							setDetail(record);
 							detailRef.current = record;
+							if (record !== null && typeof record === "object") applyDetailFields(value);
+							else resetFieldViews();
 							setDetailStatus(record === null ? "unconfirmed" : value.status === "partial" ? "partial" : "ready");
 							return;
 						}
 						setDetail(record);
 						detailRef.current = record;
+						if (record !== null && typeof record === "object") applyDetailFields(value);
+						else resetFieldViews();
 						setDetailStatus(record === null ? "missing" : "ready");
 					})
 					.catch(() => {
-						if (isCurrent() !== true) return; // 过期错误同样不更新当前详情。
+						if (isCurrent() !== true || viewOffRef.current === true) return; // 过期错误同样不更新当前详情。
 						if (detailRef.current !== null) {
 							setDetailStatus("stale");
 							return;
@@ -5787,6 +6106,132 @@ window.__ModuleLoader__.load({
 				setDetailRetry((value) => value + 1);
 			};
 
+			/**
+			 * 读取某字段的下一段已保存内容：从当前已显示字符位置续读，带服务端给出的字段版本。
+			 * 失败保留已显示文本并允许重试同一位置；切记录、关行或重取详情按代次丢弃迟到响应。
+			 * @param {string} field - 字段名。
+			 * @returns {void}
+			 */
+			const loadField = (field) => {
+				if (typeof props.rpcCall !== "function") return;
+				if (typeof openId !== "string" || openId.length === 0) return;
+				if (typeof sessionId !== "string" || sessionId.length === 0) return;
+				if (viewOffRef.current === true) return;
+				const desc = detailFieldsRef.current.find((item) => item.field === field);
+				if (desc === undefined || typeof desc.version !== "string") return;
+				const record = detailRef.current;
+				if (record === null || typeof record !== "object" || record.approvalId !== openId) return;
+				const base = typeof record[field] === "string" ? record[field] : "";
+				const current = fieldViewsRef.current[field];
+				if (current?.loading === true) return;
+				if (current !== undefined && (current.complete === true || current.state === "removed" || current.state === "no-permission")) return;
+				const offset = current !== undefined && Number.isSafeInteger(current.offset)
+					? current.offse
+					: (Number.isSafeInteger(desc.previewChars) ? desc.previewChars : Array.from(base).length);
+				if (offset < 0) return;
+				if (current === undefined && desc.totalChars !== null && desc.totalChars <= offset) return;
+				const approvalId = openId;
+				const requestSession = sessionId;
+				const requestEpoch = accessEpochRef.current;
+				const requestGen = fieldGenRef.current;
+				const previous = current ?? {
+					field,
+					text: base,
+					offset,
+					complete: false,
+					savedPart: desc.savedPart === true,
+					unknownComplete: desc.unknownComplete === true,
+					state: "",
+					loading: false,
+					error: false,
+					expanded: false,
+					version: desc.version,
+					totalChars: desc.totalChars,
+					previewChars: desc.previewChars,
+				};
+				const loadingView = {
+					...previous,
+					text: typeof previous.text === "string" ? previous.text : base,
+					offset,
+					loading: true,
+					expanded: true,
+					error: false,
+				};
+				setFieldView(field, loadingView);
+				const isCurrent = () => requestSession === sessionRefOf.curren
+					&& requestEpoch === accessEpochRef.curren
+					&& requestGen === fieldGenRef.curren
+					&& openIdRef.current === approvalId;
+				Promise.resolve()
+					.then(() => props.rpcCall("approveForMe/traceRecord", { sessionId: requestSession, approvalId, field, offset, version: desc.version }))
+					.then((response) => {
+						if (isCurrent() !== true) return;
+						const latest = fieldViewsRef.current[field] ?? loadingView;
+						if (response?.ok !== true) {
+							setFieldView(field, { ...latest, loading: false, error: true, expanded: true });
+							return;
+						}
+						const value = response.value;
+						if (value === null || typeof value !== "object") {
+							setFieldView(field, { ...latest, loading: false, error: true, expanded: true });
+							return;
+						}
+						const fieldState = typeof value.fieldState === "string" ? value.fieldState : "";
+						if (fieldState === "no-permission" || value.permissionDenied === true || (value.status === "failed" && value.reason === "not-authorized")) {
+							setFieldView(field, { ...latest, loading: false, error: false, state: "no-permission", expanded: true });
+							return;
+						}
+						if (fieldState === "removed" || value.status === "not-found") {
+							setFieldView(field, { ...latest, loading: false, error: false, state: "removed", expanded: true });
+							return;
+						}
+						const segment = value.segment;
+						const terminalState = fieldState === "saved-part" || fieldState === "unknown-complete" || fieldState === "complete";
+						if (value.status === "failed" || segment === null || typeof segment !== "object" || typeof segment.text !== "string") {
+							if (terminalState) {
+								setFieldView(field, { ...latest, loading: false, error: false, state: fieldState, complete: true, expanded: true });
+							} else {
+								setFieldView(field, { ...latest, loading: false, error: true, expanded: true });
+							}
+							return;
+						}
+						if (segment.field !== field || segment.offset !== offse
+							|| (typeof segment.version === "string" && segment.version !== desc.version)) {
+							setFieldView(field, { ...latest, loading: false, error: true, expanded: true });
+							return;
+						}
+						const text = (typeof latest.text === "string" ? latest.text : base) + segment.text;
+						const complete = segment.complete === true
+							|| fieldState === "complete" || fieldState === "saved-part" || fieldState === "unknown-complete";
+						const savedPart = segment.savedPart === true || latest.savedPart === true || fieldState === "saved-part" || desc.savedPart === true;
+						const unknownComplete = segment.unknownComplete === true || latest.unknownComplete === true
+							|| fieldState === "unknown-complete" || desc.unknownComplete === true;
+						const nextOffset = Number.isSafeInteger(segment.nextOffset) && segment.nextOffset >= offse
+							? segment.nextOffse
+							: offset + Array.from(segment.text).length;
+						const state = complete
+							? (savedPart ? "saved-part" : unknownComplete ? "unknown-complete" : "complete")
+							: (fieldState === "more" ? "more" : fieldState);
+						setFieldView(field, {
+							...latest,
+							text,
+							offset: nextOffset,
+							complete,
+							savedPart,
+							unknownComplete,
+							state,
+							loading: false,
+							error: false,
+							expanded: true,
+						});
+					})
+					.catch(() => {
+						if (isCurrent() !== true) return;
+						const latest = fieldViewsRef.current[field] ?? loadingView;
+						setFieldView(field, { ...latest, loading: false, error: true, expanded: true });
+					});
+			};
+
 			// `viewRequest` 只是「打开本视图」的请求（`{view, focus}`）：本视图没有可聚焦的子目标，收到即完成。
 			const viewRequest = props.viewRequest ?? null;
 			react.useEffect(() => {
@@ -5823,6 +6268,7 @@ window.__ModuleLoader__.load({
 			// 只有 status=ok 的空列表才显示 0 条与空文案。
 			const listUnavailable = records !== null && records.length === 0 && listStatus === "failed";
 			const listPartialEmpty = records !== null && records.length === 0 && listStatus === "partial";
+			const loadedOnly = pageMode && totalKnown !== true;
 			const bar = jsxRuntime.jsxs("div", {
 				className: "dsafm_review_bar",
 				children: [
@@ -5833,8 +6279,8 @@ window.__ModuleLoader__.load({
 							: listUnavailable || listPartialEmpty
 								? null
 								: records.length === 1
-									? t("view.count.one").replace("{n}", "1")
-									: t("view.count").replace("{n}", String(records.length)),
+									? t(loadedOnly ? "view.count.loaded.one" : "view.count.one").replace("{n}", "1")
+									: t(loadedOnly ? "view.count.loaded" : "view.count").replace("{n}", String(records.length)),
 					}),
 					error === "" ? null : jsxRuntime.jsx("span", { className: "dsafm_hint dsafm_warn", children: error }),
 					// 刷新失败但保留旧列表：明确标旧——旧内容不得看起来仍是当前结果；
@@ -5939,10 +6385,130 @@ window.__ModuleLoader__.load({
 						}),
 						note === null ? null : jsxRuntime.jsx("div", { className: "dsafm_review_source", children: note }),
 						extra === null
-							? (present
+							? (presen
 								? jsxRuntime.jsx("div", { className: "dsafm_review_text", children: value })
 								: jsxRuntime.jsx("div", { className: "dsafm_review_absent", children: t(absentKey) }))
 							: jsxRuntime.jsx("div", { className: "dsafm_review_text", children: extra }),
+					],
+				});
+			};
+
+			/**
+			 * 详情中带分页描述符的字段：先显示服务端给出的预览；按展开/继续查看逐段取回已出口处理的稳定文本。
+			 * 无描述符（短字段或旧服务端）保持一次显示的原行为。
+			 * @param {string} field - 字段名。
+			 * @param {string} titleKey - 段标题字典键。
+			 * @param {string} absentKey - 缺段说明字典键。
+			 * @param {unknown} value - 预览或完整值（仅字符串算采到）。
+			 * @param {string | null} [note] - 出处注记。
+			 * @param {unknown} [extra] - 专项规则三句覆盖正文。
+			 * @param {Array<object>} descriptors - 当前详情返回的长字段描述符。
+			 * @returns {object} 段元素。
+			 */
+			const savedFieldSectionOf = (field, titleKey, absentKey, value, note, extra, descriptors) => {
+				if (extra !== null || typeof value !== "string" || !Array.isArray(descriptors)) return sectionOf(titleKey, absentKey, value, note, extra);
+				const desc = descriptors.find((item) => item.field === field && typeof item.version === "string");
+				if (desc === undefined) return sectionOf(titleKey, absentKey, value, note, extra);
+				const fieldTitle = t(titleKey);
+				const ariaOf = (key) => t(key).replace("{field}", fieldTitle);
+				const view = fieldViews[field];
+				const base = value;
+				const previewChars = Number.isSafeInteger(desc.previewChars) ? desc.previewChars : Array.from(base).length;
+				const totalChars = desc.totalChars;
+				const shownText = view !== undefined && typeof view.text === "string" ? view.text : base;
+				const expanded = view?.expanded === true;
+				const loading = view?.loading === true;
+				const error = view?.error === true;
+				const complete = view?.complete === true;
+				const terminal = view?.state === "removed" || view?.state === "no-permission";
+				const offset = view !== undefined && Number.isSafeInteger(view.offset) ? view.offset : previewChars;
+				const savedPart = view?.savedPart === true || desc.savedPart === true;
+				const unknownComplete = view?.unknownComplete === true || desc.unknownComplete === true;
+				const hasMore = !complete && !terminal && (totalChars === null || offset < totalChars);
+				const hasStoredText = view !== undefined && Number.isSafeInteger(view.offset) && view.offset > previewChars;
+				const visibleText = expanded ? shownText : base;
+				const collapse = () => {
+					const latest = fieldViewsRef.current[field];
+					if (latest === undefined) return;
+					setFieldView(field, { ...latest, expanded: false });
+				};
+				const expand = () => {
+					const latest = fieldViewsRef.current[field];
+					if (latest !== undefined && latest.loading !== true && latest.error !== true
+						&& Number.isSafeInteger(latest.offset) && latest.offset > previewChars) {
+						setFieldView(field, { ...latest, expanded: true });
+						return;
+					}
+					loadField(field);
+				};
+				const statusNodes = [];
+				if (savedPart) statusNodes.push(jsxRuntime.jsx("div", { className: "dsafm_review_hint dsafm_warn", children: t("detail.savedPart") }, "saved-part"));
+				if (unknownComplete) statusNodes.push(jsxRuntime.jsx("div", { className: "dsafm_review_hint dsafm_warn", children: t("detail.unknownComplete") }, "unknown-complete"));
+				if (terminal) {
+					statusNodes.push(jsxRuntime.jsx("div", {
+						className: "dsafm_review_hint",
+						children: t(view.state === "removed" ? "detail.removed" : "detail.noPermission"),
+					}, "terminal"));
+				}
+				const controls = [];
+				if (expanded) {
+					if (loading) {
+						controls.push(jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("detail.loadingMore") }, "loading"));
+					} else if (error) {
+						controls.push(jsxRuntime.jsxs("div", { className: "dsafm_review_hint", children: [
+							jsxRuntime.jsx("span", { className: "dsafm_hint dsafm_warn", children: t("detail.moreFailed") }),
+							jsxRuntime.jsx("button", {
+								type: "button",
+								className: "dsafm_button",
+								"aria-label": ariaOf("detail.showMore.field"),
+								onClick: () => loadField(field),
+								children: t("detail.retryMore"),
+							}),
+						] }, "error"));
+					} else if (!terminal) {
+						if (complete) {
+							controls.push(jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("detail.allShown") }, "all-shown"));
+						} else if (hasMore) {
+							controls.push(jsxRuntime.jsx("button", {
+								type: "button",
+								className: "dsafm_button",
+								"aria-label": ariaOf("detail.showMore.field"),
+								onClick: () => loadField(field),
+								children: t("detail.showMore"),
+							}, "show-more"));
+						}
+						if (!loading) {
+							controls.push(jsxRuntime.jsx("button", {
+								type: "button",
+								className: "dsafm_button",
+								"aria-label": ariaOf("detail.collapse.field"),
+								onClick: collapse,
+								children: t("detail.collapse"),
+							}, "collapse"));
+						}
+					}
+				} else if (hasMore || hasStoredText) {
+					controls.push(jsxRuntime.jsx("button", {
+						type: "button",
+						className: "dsafm_button",
+						"aria-label": ariaOf("detail.showSaved.field"),
+						onClick: expand,
+						children: t("detail.showSaved"),
+					}, "show-saved"));
+				}
+				return jsxRuntime.jsxs("div", {
+					children: [
+						jsxRuntime.jsxs("div", {
+							className: "dsafm_review_section",
+							children: [
+								fieldTitle,
+								view === undefined && clippedTextOf(value) ? jsxRuntime.jsx("span", { className: "dsafm_tag", children: t("detail.partialText") }) : null,
+							],
+						}),
+						note === null ? null : jsxRuntime.jsx("div", { className: "dsafm_review_source", children: note }),
+						jsxRuntime.jsx("div", { className: "dsafm_review_text", children: visibleText }),
+						...statusNodes,
+						...controls,
 					],
 				});
 			};
@@ -6624,10 +7190,11 @@ window.__ModuleLoader__.load({
 				// 专项规则命中事实齐全时「判断理由」按界面语言组三句（design §8.4、§10.5）；否则用已保存的理由原文与来源注记。
 				const hardSentences = hardRuleSentencesOf(rowDetail);
 				const rationaleAbsentKey = absentKeyOf("rationale");
+				const rationaleValue = rowDetail?.rationale === REASON_DEFAULTED ? t("view.reasonDefaulted") : rowDetail?.rationale;
 				const reasoningSection = hardSentences === null
-					? sectionOf("detail.rationale", rationaleAbsentKey, rowDetail?.rationale === REASON_DEFAULTED ? t("view.reasonDefaulted") : rowDetail?.rationale, rationaleSourceNote)
-					: sectionOf("detail.rationale", rationaleAbsentKey, rowDetail?.rationale, rationaleSourceNote,
-						hardSentences.map((sentence, index) => jsxRuntime.jsx("span", { className: "dsafm_review_sentence", children: sentence }, `hard:${index}`)));
+					? savedFieldSectionOf("rationale", "detail.rationale", rationaleAbsentKey, rationaleValue, rationaleSourceNote, null, detailFields)
+					: savedFieldSectionOf("rationale", "detail.rationale", rationaleAbsentKey, rowDetail?.rationale, rationaleSourceNote,
+						hardSentences.map((sentence, index) => jsxRuntime.jsx("span", { className: "dsafm_review_sentence", children: sentence }, `hard:${index}`)), detailFields);
 				return jsxRuntime.jsxs(
 					"div",
 					{
@@ -6680,6 +7247,8 @@ window.__ModuleLoader__.load({
 													jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: retryDetail, children: t("view.retry") }),
 												],
 											})
+											: detailStatus === "no-permission"
+												? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("detail.noPermission") })
 											: detailStatus === "missing"
 												? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.detailMissing") })
 											: detailStatus === "unconfirmed"
@@ -6818,10 +7387,23 @@ window.__ModuleLoader__.load({
 														: null,
 													// 协议回落值按界面语言改写，中文界面不出现英文行；专项规则命中事实齐全时按三句组句。
 													reasoningSection,
-													sectionOf("detail.prompt", absentKeyOf("prompt"), rowDetail.prompt),
-													sectionOf("detail.input", absentKeyOf("input"), rowDetail.input),
-													sectionOf("detail.reasoning", absentKeyOf("reasoning"), rowDetail.reasoning),
-													sectionOf("detail.output", absentKeyOf("output"), rowDetail.output),
+													savedFieldSectionOf("prompt", "detail.prompt", absentKeyOf("prompt"), rowDetail.prompt, null, null, detailFields),
+													savedFieldSectionOf("input", "detail.input", absentKeyOf("input"), rowDetail.input, null, null, detailFields),
+													savedFieldSectionOf("reasoning", "detail.reasoning", absentKeyOf("reasoning"), rowDetail.reasoning, null, null, detailFields),
+													savedFieldSectionOf("output", "detail.output", absentKeyOf("output"), rowDetail.output, null, null, detailFields),
+													...(detailFields
+														.filter((item) => item.field === "requestReason" || item.field === "toolArgsSummary")
+														.map((item) => jsxRuntime.jsx("div", {
+															children: savedFieldSectionOf(
+																item.field,
+																item.field === "requestReason" ? "detail.requestReason" : "detail.toolArgsSummary",
+																absentKeyOf(item.field),
+																rowDetail[item.field],
+																null,
+																null,
+																detailFields,
+															),
+														}, `long:${item.field}`))),
 												],
 											}),
 									],
@@ -6833,9 +7415,27 @@ window.__ModuleLoader__.load({
 				);
 			});
 
+			const pagingControls = pageMode && records.length > 0
+				? earlierLoading
+					? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.loadingEarlier") })
+					: earlierFailed
+						? jsxRuntime.jsxs("div", {
+							className: "dsafm_review_hint",
+							children: [
+								jsxRuntime.jsx("span", { className: "dsafm_hint dsafm_warn", children: t("view.loadEarlierFailed") }),
+								jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: loadEarlier, children: t("view.retryLoadEarlier") }),
+							],
+						})
+						: pageHasMore === true && typeof pageCursor === "string" && pageCursor.length > 0
+							? jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: loadEarlier, children: t("view.loadEarlier") })
+							: earliestReached
+								? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.earliest") })
+								: null
+				: null;
+
 			return jsxRuntime.jsxs("div", {
 				className: "dsafm_review",
-				children: [bar, retentionLine, jsxRuntime.jsx("div", { className: "dsafm_review_list", children: rows })],
+				children: [bar, retentionLine, jsxRuntime.jsx("div", { className: "dsafm_review_list", children: rows }), pagingControls],
 			});
 		}
 
@@ -10492,27 +11092,56 @@ window.__ModuleLoader__.load({
 				viewTabDispose = dispose;
 				return dispose;
 			};
+
+			const ownViewEnabled = () => {
+				try {
+					const own = controllerOf()?.getSnapshot?.()?.value?.ui?.trace?.ownView;
+					return own !== false;
+				} catch {
+					return true;
+				}
+			};
 			ctx.slots.inject("conversation.view", registerReviewView);
 
-			// 页签标签随插件界面语言换词（design §7.5 页签合同）：宿主 viewTabs/refreshViews 只在
-			// slots.subscribe、ctx.locale、开发者工具开关三类触发上重投影（rc.5 实码），插件语言档
-			// 不在其中——label thunk 虽然每次投影现读，但没人触发投影就永远不重读。这里在设置行被
-			// 服务期间（其挂载由宿主设置镜像 hydration 驱动，与是否打开设置页无关）订阅控制器快照：
+			// 页签标签随插件界面语言换词（design §7.5 页签合同），显示开关关闭时注销页签、重新打开时再按需注册：
+			// 宿主 viewTabs/refreshViews 只在 slots.subscribe、ctx.locale、开发者工具开关三类触发上重投影
+			//（rc.5 实码），插件语言档不在其中——label thunk 虽然每次投影现读，但没人触发投影就永远不重读。
+			// 这里在设置行被服务期间（其挂载由宿主设置镜像 hydration 驱动，与是否打开设置页无关）订阅控制器快照：
 			// nsT 文本与**页签当前投影文本**（viewTabLabel）不同时——保存换档，或受服务挂点对表
 			//（语言档可能早已是强制档而页签仍停在 auto 投影，如整页重载后）——先注销旧条目再按同 id
 			// 重注册：两次条目表变更各自触发 slots.subscribe（宿主微任务批量合并），refreshViews 现读
 			// 新 thunk 换词；直接同 id 重注册会被宿主碰撞检查抛错，必须先注销旧条目再按同 id 重注册。
-			// 文本未变、保存失败（快照不变）、auto 档（文本
-			// 由宿主 locale 决定，宿主自己会触发）都不动条目。
+			// 文本未变、保存失败（快照不变）、auto 档（文本由宿主 locale 决定，宿主自己会触发）都不动条目。
 			ctx.effect(
 				() =>
 					ctx.configForms.whileServed([NS], () => {
 						const controller = controllerOf();
 						if (typeof controller?.subscribe !== "function") return () => {};
-						/** 快照变更与受服务挂点共用的对表：与页签投影文本不同才换词；未投影过（null）
-						 *  先静默钉基线——尚无可见页签就无错位可修，首次投影本就现读 thunk。 */
+						/** 快照变更与受服务挂点共用的对表：显示关闭即注销页签（不读历史）；重新打开时注册并
+						 *  等用户打开页签按需加载。文本未变且仍显示时不换词。 */
 						const reconcile = () => {
+							if (ownViewEnabled() !== true) {
+								const oldDispose = viewTabDispose;
+								viewTabDispose = null;
+								viewTabLabel = null;
+								try {
+									oldDispose?.();
+								} catch {
+									// 注销器宿主侧幂等；失败不影响关闭显示。
+								}
+								return;
+							}
 							const next = nsT("view.review");
+							if (viewTabDispose === null) {
+								try {
+									registerReviewView();
+								} catch {
+									viewTabLabel = null;
+									return;
+								}
+								viewTabLabel = next;
+								return;
+							}
 							if (next === viewTabLabel) return;
 							if (viewTabLabel === null) {
 								viewTabLabel = next;
@@ -10536,7 +11165,7 @@ window.__ModuleLoader__.load({
 						};
 						const disposeConfig = controller.subscribe(reconcile);
 						// 受服务挂点即对表一次：覆盖「语言档早已换而页签从未跟随」的存量错位
-						//（整页重载后、或换档保存发生在设置行从未被服务的会话里）。
+						//（整页重载后、或换档保存发生在设置行从未被服务的会话里），以及显示开关恢复默认。
 						reconcile();
 						return () => {
 							disposeConfig();

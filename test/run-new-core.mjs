@@ -61,6 +61,7 @@ const RETAINED = [
   // 运行时集成
   'runtime-human.test.mjs',
   'runtime-records.test.mjs',
+  'runtime-records-paging.test.mjs',
   'runtime-rpc.test.mjs',
   'bridge-rpc.test.mjs',
   'runtime-scheduler.test.mjs',

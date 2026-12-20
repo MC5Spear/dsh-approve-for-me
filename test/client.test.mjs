@@ -8383,6 +8383,7 @@ const REVIEW_TEXT = {
   "view.loading": "正在读取…",
   'view.loadFailed': '未能读取审查记录。',
   'view.readFailedEmpty': '未能读取审查记录。',
+  "view.disabled": "此会话的审查记录视图已关闭。",
   "view.staleList": "未能刷新。当前显示的是上次读取的内容。",
   "view.staleDetail": "未能刷新。当前显示的是上次读取的内容。",
   "view.damagedLines": "部分记录行已损坏，其余可读内容仍可查看。",
@@ -8396,9 +8397,16 @@ const REVIEW_TEXT = {
   "view.retry": "重试",
   "view.count": "共 {n} 条",
   "view.count.one": "共 {n} 条",
+  "view.count.loaded": "已加载 {n} 条",
+  "view.count.loaded.one": "已加载 {n} 条",
+  "view.loadEarlier": "查看更早的记录",
+  "view.loadingEarlier": "正在读取更早的记录…",
+  "view.loadEarlierFailed": "未能读取更早的记录。已显示的记录仍可查看。",
+  "view.retryLoadEarlier": "重新读取更早的记录",
+  "view.earliest": "已到最早的记录。",
   'view.writeFailed': '部分记录尚未写入磁盘。插件停止后，这些内容可能丢失。',
   "view.recordUnpersisted": "这条记录含尚未写入磁盘的内容。",
-  "view.retention": "列表从最近的记录开始显示，也可以查看更早的记录。展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。",
+  "view.retention": "列表先显示最近的记录，可以继续查看更早的记录。翻页或展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。",
   "list.outcome": "最终审批：{v}",
   "list.decision": "模型结论：{v}",
   "view.noOutcome": "本次未记录最终审批结果。",
@@ -8659,6 +8667,20 @@ const REVIEW_TEXT = {
   'detail.truncated': '已截断',
   "detail.generationTruncated": "模型达到生成上限，未能给出完整结论。",
   "detail.partialText": "仅显示部分内容。",
+  "detail.showSaved": "展开已保存的内容",
+  "detail.showMore": "继续查看",
+  "detail.collapse": "收起",
+  "detail.showSaved.field": "展开「{field}」已保存的内容",
+  "detail.showMore.field": "继续查看「{field}」",
+  "detail.collapse.field": "收起「{field}」",
+  "detail.loadingMore": "正在读取后续内容…",
+  "detail.moreFailed": "没能读取后续内容。已显示的部分仍可查看。",
+  "detail.retryMore": "重新读取后续内容",
+  "detail.allShown": "已显示这项记录中可读取的全部内容。",
+  "detail.savedPart": "当时只保存了部分内容。",
+  "detail.removed": "这部分记录已清理。",
+  "detail.noPermission": "当前没有权限读取这部分记录。",
+  "detail.unknownComplete": "无法确认当时是否保存了完整内容。",
   'detail.authorizationMode': '授权模式',
   'detail.evidenceSources': '来源与轮次',
   'detail.authorizationBasis': '允许依据',
@@ -10795,7 +10817,7 @@ test('审查视图：status=partial 标注不完整，详情缺段按一级缺�
   hookIndex = 0;
   const listText = JSON.stringify(render(view.component, props));
   assert.match(listText, /只读到了部分内容。/, '列表部分可读必须标注');
-  assert.match(listText, /列表从最近的记录开始显示/, '读取降级时保留范围说明仍在场');
+  assert.match(listText, /列表先显示最近的记录/, '读取降级时保留范围说明仍在场');
   findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
   hookIndex = 0;
   render(view.component, props);
@@ -12335,8 +12357,29 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ["list.decision", "模型结论：{v}", "Model decision: {v}"],
     ["view.noOutcome", "本次未记录最终审批结果。", "No final approval outcome was recorded."],
     ["view.reasonDefaulted", "模型未提供判断理由。", "The model did not report a rationale."],
-    ["view.count", "共 {n} 条", "{n} records"],
-    ["view.count.one", "共 {n} 条", "{n} record"],
+    ["view.count", "共 {n} 条", "{n} records in total"],
+    ["view.count.one", "共 {n} 条", "{n} record in total"],
+    ["view.count.loaded", "已加载 {n} 条", "{n} records loaded"],
+    ["view.count.loaded.one", "已加载 {n} 条", "{n} record loaded"],
+    ["view.loadEarlier", "查看更早的记录", "Show earlier records"],
+    ["view.loadingEarlier", "正在读取更早的记录…", "Loading earlier records…"],
+    ["view.loadEarlierFailed", "未能读取更早的记录。已显示的记录仍可查看。", "Could not load earlier records. Records already shown are still available."],
+    ["view.retryLoadEarlier", "重新读取更早的记录", "Retry loading earlier records"],
+    ["view.earliest", "已到最早的记录。", "Reached the earliest record."],
+    ["detail.showSaved", "展开已保存的内容", "Show saved text"],
+    ["detail.showMore", "继续查看", "Show more"],
+    ["detail.collapse", "收起", "Collapse"],
+    ["detail.showSaved.field", "展开「{field}」已保存的内容", "Show saved text for {field}"],
+    ["detail.showMore.field", "继续查看「{field}」", "Show more of {field}"],
+    ["detail.collapse.field", "收起「{field}」", "Collapse {field}"],
+    ["detail.loadingMore", "正在读取后续内容…", "Loading more text…"],
+    ["detail.moreFailed", "没能读取后续内容。已显示的部分仍可查看。", "Could not load more text. You can still read the part already shown."],
+    ["detail.retryMore", "重新读取后续内容", "Retry loading more text"],
+    ["detail.allShown", "已显示这项记录中可读取的全部内容。", "All available saved text is shown."],
+    ["detail.savedPart", "当时只保存了部分内容。", "Only part of the text was saved."],
+    ["detail.removed", "这部分记录已清理。", "This part of the record has been removed."],
+    ["detail.noPermission", "当前没有权限读取这部分记录。", "You do not have permission to read this part of the record."],
+    ["detail.unknownComplete", "无法确认当时是否保存了完整内容。", "It is unclear whether the full text was saved."],
     ["absent.noContext", "未读取会话上下文。", "No session context was read."],
     ["absent.noProbes", "本次没有调用调查工具。", "No investigation tools were called."],
     ["absent.modelNotProvided", "模型未提供", "Not provided by the model"],
@@ -18116,4 +18159,221 @@ test('记录详情（v7/v8）：模型来源与回退恢复条件、无回退实
     record: traceDetail({ fallbackReason: 'route-suspended', fallbackRecovery: null, streamSuspendThreshold: 3 }),
   });
   assert.ok(!old.blockText.includes('恢复条件：'), '没有 fallbackRecovery 时不显示恢复条件');
+});
+
+test('审查视图分页：触底加载更早记录、逐页去重、已加载数与已知总数分列，读到最早一条即停', async () => {
+  resetHooks();
+  const client = loadClient();
+  const rows = Array.from({ length: 25 }, (_, index) => traceRow({
+    approvalId: `page${index + 1}`,
+    callId: `call_page${index + 1}`,
+    toolName: `T${index + 1}`,
+  }));
+  const pageOf = (from, to) => rows.slice(from - 1, to);
+  const calls = [];
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint, args) => {
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
+      if (endpoint === 'approveForMe/traceRecords') {
+        calls.push(args?.cursor ?? null);
+        if (args?.cursor === undefined) return { ok: true, value: { status: 'ok', records: pageOf(21, 25), hasUnpersisted: false, hasMore: true, cursor: 'p2', readState: 'complete' } };
+        if (args.cursor === 'p2') return { ok: true, value: { status: 'ok', records: pageOf(16, 20), hasUnpersisted: false, hasMore: true, cursor: 'p3', readState: 'complete' } };
+        if (args.cursor === 'p3') return { ok: true, value: { status: 'ok', records: pageOf(11, 15), hasUnpersisted: false, hasMore: true, cursor: 'p4', readState: 'complete' } };
+        if (args.cursor === 'p4') return { ok: true, value: { status: 'ok', records: pageOf(6, 10), hasUnpersisted: false, hasMore: true, cursor: 'p5', readState: 'complete' } };
+        return { ok: true, value: { status: 'ok', records: pageOf(1, 5), hasUnpersisted: false, hasMore: false, cursor: null, readState: 'complete' } };
+      }
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+  const props = { t: reviewT, ...view.options.inject() };
+  const buttonByText = (tree, text) => findAllNodes(tree, (node) => node.type === 'button' && String(node.props?.children ?? '') === text)[0];
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  let tree = render(view.component, props);
+  let text = JSON.stringify(tree);
+  assert.ok(text.includes('已加载 5 条'), '总数未知时只报已加载数');
+  assert.ok(text.includes('查看更早的记录'));
+  assert.ok(!text.includes('共 25 条'), '未读到最早前不冒充已知总数');
+  for (let page = 0; page < 4; page += 1) {
+    buttonByText(tree, '查看更早的记录').props.onClick();
+    hookIndex = 0;
+    tree = render(view.component, props);
+    assert.ok(JSON.stringify(tree).includes('正在读取更早的记录…'), '读取期间给出进行中说明');
+    await tick();
+    await tick();
+    hookIndex = 0;
+    tree = render(view.component, props);
+    text = JSON.stringify(tree);
+  }
+  assert.deepEqual(calls, [null, 'p2', 'p3', 'p4', 'p5'], '只按服务端游标逐页读取');
+  assert.ok(text.includes('共 25 条'), '读到最早后报已知总数');
+  assert.ok(text.includes('已到最早的记录。'), '已核实读到最早一条');
+  assert.equal(buttonByText(tree, '查看更早的记录'), undefined, '没有更早记录时不显示假翻页按钮');
+  const toolOrder = ['T25', 'T20', 'T16', 'T11', 'T6', 'T1'].map((tool) => text.indexOf(`\"${tool}\"`));
+  assert.ok(toolOrder.every((at, index) => at >= 0 && (index === 0 || at > toolOrder[index - 1])), '新记录在前，逐页向更早连续排列');
+});
+
+test('审查视图关闭：先读显示状态，不为隐藏视图读取历史；保留旧视图也不读', async () => {
+  resetHooks();
+  const client = loadClient();
+  let listReads = 0;
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: false, turnSummary: true } } };
+      if (endpoint === 'approveForMe/traceRecords') {
+        listReads += 1;
+        return { ok: true, value: { status: 'ok', records: [], hasUnpersisted: false } };
+      }
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+  const props = { t: reviewT, ...view.options.inject() };
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  let text = JSON.stringify(render(view.component, props));
+  assert.ok(text.includes(REVIEW_TEXT['view.disabled']), '关闭态只说明视图已关闭');
+  assert.equal(listReads, 0, '关闭时不读取历史列表');
+  // 宿主保留旧视图再渲染一次（切会话、刷新或重连的等价形态）仍不得读历史。
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  text = JSON.stringify(render(view.component, props));
+  assert.ok(text.includes(REVIEW_TEXT['view.disabled']));
+  assert.equal(listReads, 0, '保留的旧视图也不得重新读取历史');
+});
+
+test('审查详情无权读取：按事实说明无权限，不给无效重试，不显示正文', async () => {
+  resetHooks();
+  const client = loadClient();
+  const row = traceRow({ approvalId: 'apDenied', callId: 'call_D', toolName: 'pwsh-D' });
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'full', ownView: true, turnSummary: true } } };
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: [row], hasUnpersisted: false } };
+      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'failed', record: null, reason: 'not-authorized', permissionDenied: true, fieldState: 'no-permission' } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+  const props = { t: reviewT, ...view.options.inject() };
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  let tree = render(view.component, props);
+  findAllByClass(tree, 'dsafm_review_head')[0].props.onClick();
+  hookIndex = 0;
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  tree = render(view.component, props);
+  const text = JSON.stringify(tree);
+  assert.ok(text.includes(REVIEW_TEXT['detail.noPermission']), '无权读取按事实说明');
+  assert.equal(findAllNodes(tree, (node) => node.type === 'button' && String(node.props?.children ?? '') === REVIEW_TEXT['view.retry']).length, 0, '无权限不给无效重试');
+});
+
+test('长详情原地展开与续读：预览→展开→继续→全部显示，失败保留已显示文本', async () => {
+  resetHooks();
+  const client = loadClient();
+  const preview = 'A'.repeat(512);
+  const first = 'B'.repeat(4096);
+  const second = 'C'.repeat(4392);
+  const row = traceRow({ approvalId: 'apLong', callId: 'call_L', toolName: 'pwsh-L' });
+  const detail = traceDetail({
+    approvalId: 'apLong',
+    callId: 'call_L',
+    rationale: '理由',
+    prompt: preview,
+    fields: [{ field: 'prompt', version: 'v1', totalChars: 9000, previewChars: 512, savedPart: false, unknownComplete: false }],
+  });
+  let segmentCalls = 0;
+  let failNext = false;
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint, args) => {
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'full', ownView: true, turnSummary: true } } };
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: [row], hasUnpersisted: false } };
+      if (endpoint === 'approveForMe/traceRecord') {
+        if (args?.field !== 'prompt') return { ok: true, value: { status: 'ok', record: detail, fields: detail.fields } };
+        segmentCalls += 1;
+        if (failNext) {
+          failNext = false;
+          return { ok: false, error: { code: 'gateway/internal', message: 'read interrupted', details: {} } };
+        }
+        if (args.offset === 512) return { ok: true, value: { status: 'ok', record: null, segment: { field: 'prompt', offset: 512, nextOffset: 4608, text: first, totalChars: 9000, complete: false, version: 'v1', savedPart: false, unknownComplete: false }, fieldState: 'more' } };
+        return { ok: true, value: { status: 'ok', record: null, segment: { field: 'prompt', offset: 4608, nextOffset: 9000, text: second, totalChars: 9000, complete: true, version: 'v1', savedPart: false, unknownComplete: false }, fieldState: 'complete' } };
+      }
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+  const props = { t: reviewT, ...view.options.inject() };
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  let tree = render(view.component, props);
+  findAllByClass(tree, 'dsafm_review_head')[0].props.onClick();
+  hookIndex = 0;
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  tree = render(view.component, props);
+  const savedButton = () => findAllNodes(tree, (node) => node.type === 'button' && String(node.props?.children ?? '') === REVIEW_TEXT['detail.showSaved'])[0];
+  assert.ok(savedButton(), '长字段先给预览并给展开入口');
+  savedButton().props.onClick();
+  hookIndex = 0;
+  tree = render(view.component, props);
+  assert.ok(JSON.stringify(tree).includes(REVIEW_TEXT['detail.loadingMore']), '读取后续时说明正在读取');
+  await tick();
+  await tick();
+  hookIndex = 0;
+  tree = render(view.component, props);
+  assert.ok(JSON.stringify(tree).includes(first), '展开后读到下一段');
+  const more = findAllNodes(tree, (node) => node.type === 'button' && String(node.props?.children ?? '') === REVIEW_TEXT['detail.showMore'])[0];
+  assert.ok(more, '还有未读内容时给继续查看入口');
+  // 下一段读取失败：保留已显示的预览与上一段，提示失败并允许重试同一位置。
+  failNext = true;
+  more.props.onClick();
+  hookIndex = 0;
+  tree = render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  tree = render(view.component, props);
+  assert.ok(JSON.stringify(tree).includes(REVIEW_TEXT['detail.moreFailed']), '段读取失败说明已显示部分仍可查看');
+  assert.ok(JSON.stringify(tree).includes(preview), '失败保留已显示的预览');
+  assert.ok(JSON.stringify(tree).includes(first), '失败保留已显示的上一段');
+  const retry = findAllNodes(tree, (node) => node.type === 'button' && String(node.props?.children ?? '') === REVIEW_TEXT['detail.retryMore'])[0];
+  assert.ok(retry, '读取后续失败可重试');
+  failNext = false;
+  retry.props.onClick();
+  hookIndex = 0;
+  tree = render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  tree = render(view.component, props);
+  const textNode = findAllByClass(tree, 'dsafm_review_text').find((node) => typeof node.props?.children === 'string' && node.props.children.startsWith('A'.repeat(16)));
+  assert.equal(textNode?.props?.children, preview + first + second, '展开后显示已保存的全部内容（预览与续读连续拼接）');
+  assert.ok(JSON.stringify(tree).includes(REVIEW_TEXT['detail.allShown']), '读完声明已显示全部可读内容');
+  assert.equal(findAllNodes(tree, (node) => node.type === 'button' && String(node.props?.children ?? '') === REVIEW_TEXT['detail.showMore']).length, 0, '读完不再提供继续查看');
+  assert.ok(JSON.stringify(tree).includes(REVIEW_TEXT['detail.collapse']), '展开态可收起');
+  assert.equal(segmentCalls, 3, '读取三段：首段成功、失败重试同一位置一次、末段成功');
 });

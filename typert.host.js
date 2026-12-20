@@ -518,6 +518,9 @@ export const traceRecordsResultSchema = z.object({
   readState: z.enum(['complete', 'partial', 'unreadable']).optional(),
   damagedLines: z.number().int().nonnegative().optional(),
   tornLastLine: z.boolean().optional(),
+  /** 分页读取：还有更早记录、下一页短游标；旧版结果不带时按没有更多处理。 */
+  hasMore: z.boolean().optional(),
+  cursor: z.string().nullable().optional(),
 });
 
 /**
@@ -697,6 +700,29 @@ export const traceRecordResultSchema = z.object({
   missing: z.array(z.enum(['review', 'settle'])).optional(),
   /** 指针行详情读子会话文件时带回的来源会话 id（design §8.5）；非指针记录不出现。 */
   recordSessionId: z.string().optional(),
+  /** 长字段描述符（design §8.4）：只用于首段预览，续读按字段版本与起始位置取下一段。 */
+  fields: z.array(z.object({
+    field: z.string(),
+    version: z.string(),
+    totalChars: z.number().int().nonnegative(),
+    previewChars: z.number().int().nonnegative(),
+    savedPart: z.boolean(),
+    unknownComplete: z.boolean(),
+  })).optional(),
+  /** 长字段续读结果的一段连续已出口处理文本；失败或已到末尾时为 null/缺省。 */
+  segment: z.object({
+    field: z.string(),
+    offset: z.number().int().nonnegative(),
+    nextOffset: z.number().int().nonnegative(),
+    text: z.string(),
+    totalChars: z.number().int().nonnegative(),
+    complete: z.boolean(),
+    version: z.string(),
+    savedPart: z.boolean(),
+    unknownComplete: z.boolean(),
+  }).nullable().optional(),
+  fieldState: z.enum(['more', 'complete', 'saved-part', 'unknown-complete', 'removed', 'no-permission']).optional(),
+  permissionDenied: z.boolean().optional(),
 });
 
 /**
@@ -772,8 +798,17 @@ export const TYPERT = {
     ]), 'AnswerPendingResult', answerPendingResultSchema),
     invocationOf('pendingSessions', params([{ name: 'sessionIds', schema: z.array(z.string()) }]), 'PendingSessionsResult', pendingSessionsResultSchema),
     invocationOf('presetCatalog', params([]), 'PresetCatalog', presetCatalogResultSchema),
-    invocationOf('traceRecords', params([{ name: 'sessionId', schema: z.string() }]), 'TraceRecordsResult', traceRecordsResultSchema),
-    invocationOf('traceRecord', params([{ name: 'sessionId', schema: z.string() }, { name: 'approvalId', schema: z.string() }]), 'TraceRecordResult', traceRecordResultSchema),
+    invocationOf('traceRecords', params([
+      { name: 'sessionId', schema: z.string() },
+      { name: 'cursor', schema: z.string(), optional: true },
+    ]), 'TraceRecordsResult', traceRecordsResultSchema),
+    invocationOf('traceRecord', params([
+      { name: 'sessionId', schema: z.string() },
+      { name: 'approvalId', schema: z.string() },
+      { name: 'field', schema: z.string(), optional: true },
+      { name: 'offset', schema: z.number().int().nonnegative(), optional: true },
+      { name: 'version', schema: z.string(), optional: true },
+    ]), 'TraceRecordResult', traceRecordResultSchema),
   ],
   model: {
     services: [
@@ -858,18 +893,18 @@ export const TYPERT = {
           {
             kind: 'method',
             name: 'traceRecords',
-            signature: '@Remote("traceRecords") traceRecords(args: { sessionId: string }): TraceRecordsResult',
-            summary: 'List one session review and settle records merged by approvalId.',
+            signature: '@Remote("traceRecords") traceRecords(args: { sessionId: string; cursor?: string }): TraceRecordsResult',
+            summary: 'List one session review and settle records merged by approvalId, one bounded page at a time.',
             jsDoc:
-              '/**\n * List one session review and settle records merged by approvalId (list fields only).\n * @param args - session id.\n * @returns status ok/partial/failed (a first read failure is never an empty success), merged rows, hasUnpersisted for rows lost on restart, and an optional degraded reason. readState is complete (file read with no damage, so a row with finalOutcome null has confirmed no final outcome recorded), partial (damaged lines or an unterminated last line, so a missing finalOutcome can only be reported as unconfirmable) or unreadable (file could not be read); damagedLines (count of skipped unparsable lines, including a torn residue) and tornLastLine exist only for the first two. The field is absent on the invalid-session fallback. Details are fetched per approval via traceRecord.\n */',
+              '/**\n * List one session review and settle records merged by approvalId (list fields only), one bounded page at a time starting with the most recent records.\n * @param args - session id and an optional opaque cursor from the previous page.\n * @returns status ok/partial/failed (a first read failure is never an empty success), merged rows, hasUnpersisted for rows lost on restart, hasMore/cursor for earlier pages, and an optional degraded reason. readState is complete (file read with no damage, so a row with finalOutcome null has confirmed no final outcome recorded), partial (damaged lines or an unterminated last line, so a missing finalOutcome can only be reported as unconfirmable) or unreadable (file could not be read); damagedLines (count of skipped unparsable lines, including a torn residue) and tornLastLine exist only for the first two. The field is absent on the invalid-session fallback. The cursor is bound to the caller, session, file generation and frozen upper bound; writes during browsing do not move earlier page boundaries. Details are fetched per approval via traceRecord.\n */',
           },
           {
             kind: 'method',
             name: 'traceRecord',
-            signature: '@Remote("traceRecord") traceRecord(args: { sessionId: string; approvalId: string }): TraceRecordResult',
-            summary: 'Read one approval merged detail by approvalId with a structured read status.',
+            signature: '@Remote("traceRecord") traceRecord(args: { sessionId: string; approvalId: string; field?: string; offset?: number; version?: string }): TraceRecordResult',
+            summary: 'Read one approval merged detail by approvalId, or continue one long field by field version and start offset.',
             jsDoc:
-              '/**\n * Read one approval merged detail by approvalId.\n * @param args - session id and approvalId from a traceRecords row.\n * @returns status ok/partial/failed/not-found; a confirmed absent record is not-found with record null, read failure is failed with reason, partial means the file is partly corrupt (incompleteness never confirms absence). readState is complete/partial/unreadable as for traceRecords, with damagedLines and tornLastLine only for the first two; when record is present, missing lists the parts of this approval that are absent and cannot be confirmed as never recorded because the read was incomplete (review/settle; always empty when complete, so finalOutcome null then means confirmed not recorded). not-found and the invalid-arguments fallback keep their original shape without these fields. record.capture is the capture tier at write time (off/summary/full), record.persisted is false when any row is unpersisted, and full-text fields exist only when capture=full captured them. Legacy rows expose known fields only; retired fields are not projected.\n */',
+              '/**\n * Read one approval merged detail by approvalId, with long fields reduced to a bounded preview and continue descriptors; pass field, offset and version to read the next bounded segment of the same processed field text.\n * @param args - session id, approvalId from a traceRecords row, and optional field continuation parameters.\n * @returns status ok/partial/failed/not-found; a confirmed absent record is not-found with record null, read failure is failed with reason, partial means the file is partly corrupt (incompleteness never confirms absence). readState is complete/partial/unreadable as for traceRecords, with damagedLines and tornLastLine only for the first two; when record is present, missing lists the parts of this approval that are absent and cannot be confirmed as never recorded because the read was incomplete (review/settle; always empty when complete, so finalOutcome null then means confirmed not recorded). not-found and the invalid-arguments fallback keep their original shape without these fields. record.capture is the capture tier at write time (off/summary/full), record.persisted is false when any row is unpersisted, and full-text fields exist only when capture=full captured them; long fields carry preview text plus fields descriptors (version, totalChars, previewChars, savedPart, unknownComplete). A continuation returns segment (contiguous text, nextOffset, complete, version, savedPart, unknownComplete) and fieldState; the server rechecks permission, file identity, field version and offset each time, and never regenerates missing text from notices, audit or a model. Legacy rows expose known fields only; retired fields are not projected.\n */',
           },
         ],
         types: [
@@ -910,10 +945,12 @@ export const TYPERT = {
           { name: 'AnswerPendingResult', declaration: 'export interface AnswerPendingResult { status: "answered" | "no-pending" | "not-answerable" | "failed"; late?: boolean; reason?: string }' },
           { name: 'PendingSessionsResult', declaration: 'export interface PendingSessionsResult { status: "ok" | "failed"; revision: number; entries: { sessionId: string; actionable: boolean; revision: number }[]; reason?: string }' },
           { name: 'PresetCatalog', declaration: 'export interface PresetCatalog { presets: PresetRow[]; configured: string[] }' },
-          { name: 'TraceRecordsResult', declaration: 'export interface TraceRecordsResult { status: "ok" | "partial" | "failed"; records: TraceRecordRow[]; hasUnpersisted: boolean; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean }' },
+          { name: 'TraceRecordsResult', declaration: 'export interface TraceRecordsResult { status: "ok" | "partial" | "failed"; records: TraceRecordRow[]; hasUnpersisted: boolean; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean; hasMore?: boolean; cursor?: string | null }' },
           { name: 'TraceRecordRow', declaration: 'export interface TraceRecordRow { approvalId: string; sessionId: string | null; toolName: string | null; origin: string | null; escalation: string | null; startedAt: number | null; endedAt: number | null; queueMs: number | null; assembleMs?: number | null; reviewMs: number | null; toolMs?: number | null; humanWaitMs: number | null; finalOutcome: string | null; decisionSource: string | null; modelOutcome: string | null; actualModel: string | null; effort: string | null; risk: string | null; riskSource: string | null; authorization: string | null; authorizationSource: string | null; failureCategory: string | null; decisionRuleKind: string | null; unpersisted: boolean; legacy?: boolean; recordSessionId?: string | null; rootSessionId?: string | null; parentSessionId?: string | null }' },
           { name: 'RuleHit', declaration: 'export interface RuleHit { rule: string; form: string; key: string; wrapDepth: number }' },
-          { name: 'TraceRecordResult', declaration: 'export interface TraceRecordResult { status: "ok" | "partial" | "failed" | "not-found"; record: Record<string, unknown> | null; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean; missing?: ("review" | "settle")[]; recordSessionId?: string }' },
+          { name: 'TraceRecordField', declaration: 'export interface TraceRecordField { field: string; version: string; totalChars: number; previewChars: number; savedPart: boolean; unknownComplete: boolean }' },
+          { name: 'TraceRecordSegment', declaration: 'export interface TraceRecordSegment { field: string; offset: number; nextOffset: number; text: string; totalChars: number; complete: boolean; version: string; savedPart: boolean; unknownComplete: boolean }' },
+          { name: 'TraceRecordResult', declaration: 'export interface TraceRecordResult { status: "ok" | "partial" | "failed" | "not-found"; record: Record<string, unknown> | null; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean; missing?: ("review" | "settle")[]; recordSessionId?: string; fields?: TraceRecordField[]; segment?: TraceRecordSegment | null; fieldState?: "more" | "complete" | "saved-part" | "unknown-complete" | "removed" | "no-permission"; permissionDenied?: boolean }' },
           { name: 'StreamExit', declaration: 'export interface StreamExit { status: "unconfirmed" | "exited-late"; waitedMs?: number; error?: string; exitPath?: "window-elapsed" | "unavailable"; waitResult?: "pending" | "unconfirmed" | "unavailable" | "returned" | "completed" | "rejected"; lateChunksDropped?: number; slotReleased?: boolean }' },
           { name: 'InvestigationStopDetail', declaration: 'export interface InvestigationStopDetail { tool?: string; reason?: string; method?: string; direct?: string; descendants?: string; outcome?: "exited" | "still-running" | "untracked-descendant" | "identity-unverified" | "permission-denied" | "recheck-failed" | "pid-reused" | "root-exited" | "unverified"; waitedMs?: number; exitCode?: number; pids?: number[]; status?: "residual" | "unconfirmed" | "exited-late"; tracking?: "expired"; checks?: number; slotReleased?: boolean }' },
           { name: 'InvestigationStop', declaration: 'export interface InvestigationStop { occurrences?: number; unconfirmed?: number; residual?: number; waitedMs?: number; details?: InvestigationStopDetail[]; detailsOmitted?: number }' },

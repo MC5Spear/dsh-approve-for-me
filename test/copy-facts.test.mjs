@@ -89,7 +89,7 @@ test('保留说明换措辞正例：view.retention 中英通过（列表从最�
     fails(
       'view.retention',
       'zh',
-      '列表从最近的记录开始显示，也可以查看更早的记录。展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。',
+      '列表先显示最近的记录，可以继续查看更早的记录。翻页或展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。',
     ),
     [],
   );
@@ -97,7 +97,7 @@ test('保留说明换措辞正例：view.retention 中英通过（列表从最�
     fails(
       'view.retention',
       'en',
-      'The list starts with recent records, and you can view earlier ones. Expanding details does not change saved content. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.',
+      'The list starts with recent records. You can load earlier ones. Paging through records or expanding details does not change saved content. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.',
     ),
     [],
   );
@@ -325,8 +325,8 @@ test('fallback 换措辞正例：条件拆成自然句仍通过，缺事实反�
 });
 
 test('保留说明只绑定已结束会话的最久未写文件淘汰，其他删除句不污染', () => {
-  const zh = '列表从最近的记录开始显示，也可以查看更早的记录。展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。';
-  const en = 'The list starts with recent records, and you can view earlier ones. Expanding details does not change saved content. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.';
+  const zh = '列表先显示最近的记录，可以继续查看更早的记录。翻页或展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。';
+  const en = 'The list starts with recent records. You can load earlier ones. Paging through records or expanding details does not change saved content. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.';
   const neighbor = { zh: '备份文件不删除。', en: 'Backup files are not deleted.' };
   for (const [lang, current] of [['zh', zh], ['en', en]]) {
     assert.deepEqual(fails('view.retention', lang, current + ' ' + neighbor[lang]), []);
