@@ -15,8 +15,8 @@ import { checkHostTree, defaultRealpath, readManifestFromUrl } from '../lib/core
  * 2. `dsh-typert-protocol` 解析实体版本与 `dsh-llm` 相同——两包须来自同一目标 RC；
  * 3. 两包解析自同一棵 node_modules（树前缀比较，防混树解析）。
  *
- * 合法正例再调用当前四包启动守卫，并核对 dsh-anonymous-user-id，使五个宿主 peer
- * 均与矩阵目标同版同树；负向装置仍先由上面三项判定各自的错误。
+ * 合法正例再调用当前七包启动守卫（七项宿主 peer 同版同树，见 lib/core/host-guard.js），并核对
+ * dsh-anonymous-user-id 与矩阵目标同版同树；负向装置仍先由上面三项判定各自的错误。
  *
  * 声明本身的归一失败同样判红（准入声明不可解析时守卫没有可依据的集合）。
  * 环境变量 `DSAFM_EXPECT_HOST` 提供可选期望版本：提供时期望须 ∈ 准入集合，且全部宿主 peer
@@ -74,7 +74,7 @@ test('守卫：宿主解析实体构成合法准入环境（∈ 准入集合、�
     'dsh-llm 与 dsh-typert-protocol 解析自不同 node_modules 树（混树）',
   );
 
-  // 两包反例先验证原有判据；有效正例还须经过当前四包启动守卫、运行宿主及其余宿主 peer 核对。
+  // 两包反例先验证原有判据；有效正例还须经过当前七包启动守卫、运行宿主及其余宿主 peer 核对。
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const hostAnchor = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh/package.json'));
   const guarded = checkHostTree({ pkg, resolve: (name) => import.meta.resolve(name), readManifest: readManifestFromUrl, realpath: defaultRealpath, installAnchor: hostAnchor });

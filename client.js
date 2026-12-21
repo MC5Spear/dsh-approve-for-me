@@ -1985,10 +1985,11 @@ window.__ModuleLoader__.load({
 			"hint.ui.trace.diskMaxBytes": "Above the limit, records of finished sessions are removed. Zero disables this limit.",
 		};
 
-		/** 字段按 FIELDS 的 section 标记（trigger/concurrency/context/evidence/advanced）分组排序；触发区「接管预设」、审查模型两行（默认模型、映射）、并发区模型并发映射表与取证区额外目录行表共五个专用控件；不渲染分区标题（requirements §6.1）。 */
+		/** 字段带 section 标记（scope/manual/queue/records/language/advanced）说明所属分区；页面分组以 GROUPS 为准（其项按 path 寻位，见下）。默认模型行、「接管预设」、按执行模型映射表与模型并发映射表共四个专用控件经 GROUPS 的 `special` 项渲染；不渲染分区标题（requirements §6.1）。 */
 
 		/**
-		 * 普通字段行；触发区的「接管预设」（多选下拉，requirements §6.1）、审查模型分区的两行（默认模型行＝模型/档位合一、映射行）与并发区的模型并发映射表（concurrencyModelsRow）由专用控件渲染（design §7.2），不在本表内。
+		 * 普通字段行；基本设置的默认模型行（模型＋强度）、接管范围的「接管预设」（多选下拉，requirements §6.1）、
+		 * 模型选择规则的按执行模型映射表与排队并发的模型并发映射表（concurrencyModelsRow）由专用控件渲染（design §7.2），不在本表内。
 		 * path 指向命名空间分节内的路径；标签与校验文案走字典（键 `field.<path.join('.')>`），helpKey 由 path 推导；
 		 * `optionLabels` 走字典，键为 `option.<path.join('.')>.<值>`（design §7.2）。
 		 */
@@ -3459,7 +3460,7 @@ window.__ModuleLoader__.load({
 			const model = typeof state.effective === "string" ? state.effective : "";
 			// 档位随生效层取值（design §7.3）：会话层生效（`layer === 'session'`，即会话选择被实际采用）
 			// 取会话档位原值——未指定即「自动选择」，显式不被支持仍显示所选原值；回退与未单独选择形态
-			// 取生效档位原值（解析器实际采用的档位：未指定且模型支持 low 即 low，空串即「自动选择」）。
+			// 取生效档位原值（解析器实际采用的档位：未指定时不代选 low、跟随 DSH 或模型服务默认，空串即「自动选择」）。
 			// 档位段显隐跟随所取来源：所取来源为 undefined 即不显示档位段（另一字段有值不补显）；
 			// 旧宿主无 `layer` 字段按生效档位。
 			const effortSource = state.layer === "session" ? state.sessionEffort : state.effectiveEffort;
