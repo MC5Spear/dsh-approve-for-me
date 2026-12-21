@@ -9,7 +9,7 @@ import { createLifecycle } from '../lib/core/lifecycle.js';
 import { createFsTools } from '../lib/core/fs-tools.js';
 import { createPathBoundary } from '../lib/core/path-boundary.js';
 import { investigationEntryOf } from '../lib/core/reviewer.js';
-import { RECORD_BIG_ROW_WAIT_MS, RECORD_BUFFER_LIMITS, RECORD_RETRY_DELAY_MS, RECORD_FIELDS, OUTLET_OBJECT_FIELDS, clipText, createTraceStore, fileWritersSnapshot, resetRecordBuffer, reviewIdOf, runWithFileWriteQueue } from '../lib/runtime/trace-store.js';
+import { RECORD_BIG_ROW_WAIT_MS, RECORD_BUFFER_LIMITS, RECORD_RETRY_DELAY_MS, RECORD_FIELDS, OUTLET_OBJECT_FIELDS, clipText, createTraceStore, fileWritersSnapshot, keyOf, resetRecordBuffer, reviewIdOf, runWithFileWriteQueue } from '../lib/runtime/trace-store.js';
 import { TYPERT } from '../typert.host.js';
 import { RATIONALE_MAX_CHARS } from '../lib/core/output-contract.js';
 import { createRuntime, argsSummaryOf } from '../lib/runtime/runtime.js';
@@ -449,6 +449,67 @@ test('采集档：off 不采详情，summary 保留结果与理由，full 才写
   detail = await full.detail('s1', 'a1');
   assert.equal(detail.record.prompt, 'P');
   assert.equal(detail.record.output, 'O');
+});
+
+test('ISS-669：capture=summary/off 时提示、输入、推理、原始输出与压缩来源里的工具参数/续查结果不落盘；摘要仍能解释结果', async (t) => {
+  const bodies = {
+    prompt: 'SECRET-PROMPT-BODY',
+    input: 'SECRET-INPUT-BODY',
+    reasoning: 'SECRET-REASONING-BODY',
+    output: 'SECRET-OUTPUT-BODY',
+  };
+  const compression = {
+    label: 'Compacting review context',
+    calls: [{ callSeq: 2, purpose: 'compression', outcome: 'adopted', tools: 'none' }],
+    summaries: [{
+      sources: [
+        {
+          kind: 'investigation-round', sessionId: 's1', role: 'current', round: 1, coverage: 'complete-round', gaps: [],
+          resume: ['history_page scope=current eventSeq=1 offset=0'],
+          calls: [{ id: 'call-1', name: 'read_file', arguments: '{"path":"C:/private/SECRET-PATH.txt","query":"SECRET-QUERY"}' }],
+          continuations: [{ id: 'call-1', name: 'read_file', continuation: { path: 'C:/private/SECRET-PATH.txt', line: 7 } }],
+        },
+        { kind: 'material-block', sessionId: 's1', seq: 2, role: 'current', coverage: 'complete-block', gaps: [], resume: ['history_page scope=current eventSeq=2 offset=0'] },
+      ],
+      gaps: [],
+      resume: ['history_page scope=current eventSeq=1 offset=0'],
+      coverage: 'generated summary; program-supplied source map and resume points',
+    }],
+  };
+  for (const tier of ['summary', 'off']) {
+    const dir = makeDir(t);
+    const store = createTraceStore({ dir, capture: tier });
+    const reviewRow = entry({ kind: 'review', capture: tier, rationale: '委托范围内', ...bodies, compression });
+    assert.equal(await store.record(reviewRow), true);
+    assert.equal(await store.record(entry({
+      kind: 'settle', capture: tier, finalOutcome: 'allowed-once', decisionSource: 'model', rationale: '委托范围内', ...bodies, compression,
+    })), true);
+    await store.flush();
+    const raw = readFileSync(join(dir, 's1.jsonl'), 'utf8');
+    for (const [field, text] of Object.entries(bodies)) {
+      assert.equal(raw.includes(text), false, `${tier}：${field} 正文不落盘`);
+    }
+    assert.equal(raw.includes('SECRET-PATH') || raw.includes('SECRET-QUERY'), false, `${tier}：压缩来源不保存工具参数与续查结果正文`);
+    const rows = raw.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const detail = await store.detail('s1', 'a1');
+    assert.equal(detail.record.prompt, undefined);
+    assert.equal(detail.record.input, undefined);
+    assert.equal(detail.record.reasoning, undefined);
+    assert.equal(detail.record.output, undefined);
+    assert.equal(detail.record.finalOutcome, 'allowed-once', `${tier}：已保存的结果仍能解释发生了什么`);
+    if (tier === 'off') {
+      assert.equal(rows.some((row) => row.compression !== undefined), false, 'off 不保存压缩摘要');
+      assert.equal(detail.record.compression, undefined);
+      assert.equal(detail.record.rationale, undefined, 'off 不保存理由');
+    } else {
+      assert.equal(rows.every((row) => row.compression !== undefined), true, 'summary 保留压缩来源与范围');
+      assert.equal(detail.record.rationale, '委托范围内', 'summary 保留能解释结果的理由');
+      assert.equal(detail.record.compression.summaries[0].sources[0].calls[0].name, 'read_file');
+      assert.equal(detail.record.compression.summaries[0].sources[0].calls[0].arguments, undefined, 'summary 不保存完整工具参数');
+      assert.equal(detail.record.compression.summaries[0].sources[0].continuations, undefined, 'summary 不保存续查结果正文');
+      assert.equal(detail.record.compression.summaries[0].sources[0].resume[0], 'history_page scope=current eventSeq=1 offset=0', '程序生成的来源定位仍可解释');
+    }
+  }
 });
 
 test('0/0 默认关闭两个磁盘清扫维度：已结束会话文件全部保留', async (t) => {
@@ -904,6 +965,20 @@ function fakeTimers() {
 /** 让微任务与立即执行的异步段落跑完。 */
 async function ticks(rounds = 30) {
   for (let index = 0; index < rounds; index += 1) await new Promise((resolve) => setImmediate(resolve));
+}
+
+/** 读取类调用必须有界：超时按失败报告，不让测试或页面无限等待。 */
+async function within(promise, label, timeoutMs = 2000) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} 超过 ${timeoutMs} ms 未返回`)), timeoutMs);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** 等到条件成立（真实 setImmediate 轮转，测试专用）。 */
@@ -1423,6 +1498,68 @@ test('ISS-596：复核后、删除中到达的写入等删除结束再追加，�
   assert.equal(store.hasUnpersisted('b'), false);
 });
 
+test('V3：删除前最后一次文件检查期间恢复活动的会话保留整个文件；始终结束的会话仍按策略清理', async () => {
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  const live = new Set();
+  const store = createTraceStore({
+    dir: 'mem', fs, now: clock.now, diskKeepSessions: 1, activeGraceMs: 0, newFileGraceMs: 0,
+    isSessionLive: (sessionId) => live.has(keyOf(sessionId)),
+  });
+  for (const session of ['a', 'b', 'c']) {
+    assert.equal(await store.record(entry({ sessionId: session, approvalId: session, callId: session })), true);
+    clock.advance(60_000);
+  }
+  clock.advance(11 * 60_000);
+  // b 在排队后的最后一次 stat（删除判定的最后一次文件检查）期间恢复活动，且尚未写新记录。
+  let bStats = 0;
+  fs.hooks.beforeStat = async (path) => {
+    if (!path.endsWith('/b.jsonl')) return;
+    bStats += 1;
+    if (bStats === 2) live.add('b');
+  };
+  const report = await store.sweep();
+  fs.hooks.beforeStat = null;
+  assert.deepEqual(report.deleted, ['a', 'c'], '始终结束的会话仍被清理');
+  assert.equal(report.skipped, 1, '重新启用但未写新记录的会话在删除前被复核为活动');
+  assert.equal(fs.files.has('mem/b.jsonl'), true, '恢复活动的会话整个文件保留');
+  assert.equal(fs.files.has('mem/a.jsonl') || fs.files.has('mem/c.jsonl'), false);
+  assert.equal((await store.list('b')).records.length > 0, true, '保留的旧记录仍可读');
+});
+
+test('V3：宿主未提供会话存活判断时不做磁盘清理，不按文件时间猜“已结束”', async () => {
+  const clock = steppingClock();
+  const fs = memStoreFs(clock.now);
+  const store = createTraceStore({ dir: 'mem', fs, now: clock.now, diskKeepSessions: 1, activeGraceMs: 0, newFileGraceMs: 0 });
+  for (const session of ['a', 'b']) {
+    assert.equal(await store.record(entry({ sessionId: session, approvalId: session, callId: session })), true);
+  }
+  clock.advance(11 * 60_000);
+  const report = await store.sweep();
+  assert.equal(report.ran, false);
+  assert.equal(report.reason, 'liveness-unavailable');
+  assert.deepEqual(report.deleted, []);
+  assert.equal(fs.files.has('mem/a.jsonl') && fs.files.has('mem/b.jsonl'), true, '没有存活事实时保留全部文件');
+});
+
+test('清扫：检测到另一个存活写者时不做自动清理——本进程看不到对方的活动会话', async (t) => {
+  const dir = makeDir(t);
+  const old = new Date(Date.now() - 60 * 60 * 1000);
+  for (const name of ['a', 'b']) {
+    const file = join(dir, `${name}.jsonl`);
+    writeFileSync(file, `${JSON.stringify({ reviewId: `${name}:x:review:1`, schemaVersion: SCHEMA_VERSION, approvalId: '1', kind: 'review' })}\n`, 'utf8');
+    utimesSync(file, old, old);
+  }
+  writeFileSync(join(dir, '.writer.json'), JSON.stringify({ pid: process.pid + 1, startedAt: 1 }), 'utf8');
+  const store = createTraceStore({ dir, diskKeepSessions: 1, isSessionLive: () => false, isPidAlive: () => true });
+  await store.init();
+  const report = await store.sweep();
+  assert.equal(report.ran, false);
+  assert.equal(report.reason, 'multi-writer');
+  assert.deepEqual(report.deleted, []);
+  assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith('.jsonl')).sort(), ['a.jsonl', 'b.jsonl'], '另一个存活写者存在时不删记录');
+});
+
 // ── v13／design §8.5：清扫候选读进程级残留登记表 ──────────────────────────────
 
 test('v13 清扫：登记表里仍有未终态残留交付事件或停用转存保留位的会话不列为候选；事件到终态后下一次清扫按策略删除', async () => {
@@ -1601,6 +1738,8 @@ function retentionRuntime(dir, initialTrace) {
     config: { read: () => ({ ok: true, cfg: { ui: { trace } } }) },
     lifecycle: createLifecycle({ stopWaitMs: 500 }),
     recordsDir: dir,
+    // 这些用例只写入已结束的会话文件；清扫需要“已结束”的宿主事实，不能按文件时间猜。
+    isSessionLive: () => false,
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
     writeAudit: () => {},
@@ -2551,7 +2690,11 @@ test('§8.5 永久写卡住：非结算行到限先淘汰最早的未写阶段�
   assert.equal(state.rows, 4, '淘汰一行后才放行，合计仍为 4');
   assert.equal(state.dropped.stage, 1, '最早的未写阶段行被淘汰');
   assert.ok(events.some((event) => event.degraded === 'record-dropped' && event.reason === 'stage-row-evicted' && event.reviewId === reviewIdOf('s1', 'c2', 'review', 'a2')));
-  assert.equal((await store.detail('s1', 'a2')).status, 'not-found', '被淘汰的行不再出现在详情里');
+  const droppedDetail = await store.detail('s1', 'a2');
+  assert.equal(droppedDetail.status, 'partial', '容量确认丢弃的行不报 not-found，不能当成从未记录');
+  assert.equal(droppedDetail.degraded, 'record-dropped');
+  assert.equal(droppedDetail.record, null);
+  assert.deepEqual(droppedDetail.missing, ['review'], '详情说明缺的是这条审批的评审行');
   // 结算行不含正文：用保留容量进入，不淘汰其他行。
   void store.record(settleRow({ approvalId: 'a6', callId: 'c6' }));
   void store.record(settleRow({ approvalId: 'a7', callId: 'c7' }));
@@ -2591,6 +2734,68 @@ test('§8.5 永久写卡住：非结算行到限先淘汰最早的未写阶段�
   const listed = await store.list('s1');
   assert.equal(listed.hasUnpersisted, true);
   assert.equal(listed.records.length, 6);
+  assert.equal(listed.status, 'partial', '列表不能把容量丢弃的行当成从未记录');
+  assert.equal(listed.readState, 'partial', '列表行缺最终结果时按无法确认而不是已确认未记录');
+  assert.equal(listed.degraded, 'record-dropped');
+  const paged = await store.listPage('s1', { pageSize: 3 });
+  assert.equal(paged.status, 'partial');
+  assert.equal(paged.readState, 'partial');
+  assert.equal(paged.degraded, 'record-dropped');
+  assert.equal(paged.records.some((row) => row.approvalId === 'a2'), false);
+  assert.equal(
+    listed.records.some((row) => row.approvalId === 'a2'),
+    false,
+    '被淘汰审批不伪造行，只标记录不完整',
+  );
+});
+
+test('§8.5 容量丢弃的行不落盘；列表/详情标 partial 且读取有界；重启后磁盘与列表一致', async (t) => {
+  resetRecordBuffer();
+  const fs = memStoreFs();
+  let release = () => {};
+  const gate = new Promise((resolve) => { release = resolve; });
+  t.after(() => release());
+  const append = fs.appendFile.bind(fs);
+  let held = true;
+  fs.appendFile = async (path, data) => {
+    if (held) await gate;
+    return append(path, data);
+  };
+  // 行数上界 3，其中 1 行只留给结算行：非结算容量 2 行；第 3 条 review 行会淘汰已排队但尚未开始写的 a2。
+  const limits = { rows: 3, bytes: 64 * 1024, reservedRows: 1, reservedBytes: 16 * 1024 };
+  const store = createTraceStore({ dir: 'mem-drop', fs, bufferLimits: limits });
+  await store.init();
+  const writes = [];
+  for (const approvalId of ['a1', 'a2', 'a3']) {
+    writes.push(store.record(entry({ approvalId, callId: approvalId })));
+  }
+  await ticks();
+  assert.equal(store.bufferState().dropped.stage, 1, 'a2 已确认从暂存中淘汰');
+  const listed = await within(store.list('s1'), '有丢弃时列表读取');
+  assert.equal(listed.status, 'partial', '列表不把丢弃当完整');
+  assert.equal(listed.readState, 'partial', '列表行缺最终结果时按无法确认');
+  assert.equal(listed.degraded, 'record-dropped');
+  assert.equal(listed.records.some((row) => row.approvalId === 'a2'), false, '列表不伪造已丢弃的行');
+  const detail = await within(store.detail('s1', 'a2'), '有丢弃时详情读取');
+  assert.equal(detail.status, 'partial', '详情不能把丢弃报成从未记录');
+  assert.equal(detail.degraded, 'record-dropped');
+  assert.deepEqual(detail.missing, ['review']);
+  // 释放写闸后，被淘汰的 a2 不得补写；只留仍被受理的 a1、a3。
+  held = false;
+  release();
+  await Promise.allSettled(writes);
+  await store.flush();
+  const content = fs.files.get('mem-drop/s1.jsonl')?.content ?? '';
+  const diskRows = content.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.deepEqual(diskRows.map((row) => row.approvalId).sort(), ['a1', 'a3'], '容量丢弃的行没有借写链复活');
+  // 模拟宿主重启：进程级暂存与内存标记清空，列表按磁盘实况回读，前后一致。
+  resetRecordBuffer();
+  const restarted = createTraceStore({ dir: 'mem-drop', fs });
+  const reread = await within(restarted.list('s1'), '重启后列表读取');
+  assert.equal(reread.status, 'ok');
+  assert.equal(reread.readState, 'complete');
+  assert.equal(reread.degraded, undefined);
+  assert.deepEqual(reread.records.map((row) => row.approvalId).sort(), ['a1', 'a3'], '重启后列表与磁盘已存行一致');
 });
 
 test('§8.5 全部已在写或单条基础行仍过大：没有可淘汰的行时本行不能暂存，按基础行计数、不占容量', async (t) => {

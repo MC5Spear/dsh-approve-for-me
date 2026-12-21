@@ -1006,7 +1006,18 @@ test('转人工后人工等待按实际转交时刻起算：humanWaitMs 与人�
   assert.equal(record.rationale ?? undefined, undefined, '自动阶段的故障句不冒充模型理由');
 });
 
-test('审计 includePrompt/includeRaw：运行时有真实写入点，开关关闭时不外泄', async (t) => {
+test('审计 includePrompt/includeRaw 关闭：真实运行时的提示与原始回复不写审计行', async (t) => {
+  const { runtime, request, auditLines } = setup(t, {
+    config: { audit: { enabled: true, includePrompt: false, includeRaw: false } },
+    review: async () => ({ kind: 'model-allow', prompt: 'OFF-PROMPT-CONTENT', output: 'OFF-RAW-CONTENT', attempts: 1 }),
+  });
+  assert.equal(await request('s1', 'c-audit-off'), 'allowed-once');
+  await runtime.stop();
+  assert.equal(auditLines.some((line) => line.includes('OFF-PROMPT-CONTENT')), false, '关闭 includePrompt 时不写提示正文');
+  assert.equal(auditLines.some((line) => line.includes('OFF-RAW-CONTENT')), false, '关闭 includeRaw 时不写原始回复');
+});
+
+test('审计 includePrompt/includeRaw：运行时有真实写入点，开关开启时写入', async (t) => {
   const { runtime, request, auditLines } = setup(t, {
     config: { audit: { includePrompt: true, includeRaw: true } },
     review: async () => ({ kind: 'model-allow', prompt: 'PROMPT-CONTENT', output: 'RAW-CONTENT', attempts: 1 }),

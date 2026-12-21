@@ -8643,6 +8643,7 @@ const REVIEW_TEXT = {
   "capture.summary": "摘要",
   "capture.full": "全文",
   "degraded.read-failed": "未能读取记录。",
+  "degraded.record-dropped": "容量不足，部分记录未能保存。",
   "degraded.corrupt-lines": "部分记录行已损坏，其余可读内容仍可查看。",
   "degraded.torn-line": "最后一条记录不完整。",
   "degraded.file-store-failed": "记录未能写入磁盘。",
@@ -10923,6 +10924,37 @@ test('审查视图：status=partial 标注不完整，详情缺段按一级缺�
   assert.ok(!detailText.includes('本次未记录此项。'), '部分可读时不得把缺段说成确定未记录');
   assert.ok(!detailText.includes('模型未提供'), '部分可读时不得归模型未提供');
   assert.match(detailText, /缺失或异常情况：部分记录行已损坏，其余可读内容仍可查看。（corrupt-lines）/, '顶层 degraded 码成词并附原码');
+});
+
+test('审查视图：容量丢弃的详情按 degraded.record-dropped 成词，不显示未知码', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'partial', records: [TRACE_ROWS[0]], hasUnpersisted: false, readState: 'partial', degraded: 'record-dropped' } };
+      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'partial', record: TRACE_DETAILS.apA, readState: 'complete', degraded: 'record-dropped', missing: ['settle'] } };
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+  const props = { t: reviewT, ...view.options.inject() };
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  const listText = JSON.stringify(render(view.component, props));
+  assert.match(listText, /只读到了部分内容。/, '列表标注不完整');
+  findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
+  hookIndex = 0;
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  const detailText = JSON.stringify(render(view.component, props));
+  assert.match(detailText, /缺失或异常情况：容量不足，部分记录未能保存。（record-dropped）/, '详情按当前语言解释丢弃原因，不显示未知码');
 });
 
 test('审查视图：hasUnpersisted 显示未持久化横幅，详情 persisted=false 显示行级标注', async () => {
