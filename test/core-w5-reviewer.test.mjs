@@ -1925,7 +1925,11 @@ test('ISS-620 审查器：多轮读取后累计输入超窗时先裁剪再发送
   assert.equal(text.includes('x'.repeat(60000)), false, '超窗的工具返回正文不原样发送');
   assert.equal(text.includes('x'.repeat(500)), true, '最近一轮保留开头正文，不整段丢弃');
   assert.equal(sent.messages.at(-1).role, 'tool', '工具结果消息仍在原位置，只替换了正文');
-  assert.match(sent.messages.at(-1).content[0].text, /\[Truncated\] Only the first 1200 \/ \d+ characters of the latest read_file result/u);
+  const previewNote = sent.messages.at(-1).content[0].text;
+  assert.match(previewNote, /\[Truncated\] Only the beginning of the latest read_file result/u);
+  const preview = JSON.parse(previewNote.split('\n\n')[0]);
+  assert.equal(preview.nextOffset, Buffer.byteLength(preview.content, 'utf8'), '续读位置按实际交付的文件内容字节重算，不是完整结果的页尾');
+  assert.ok(preview.nextOffset < 60000, `不指向未交付的页尾：nextOffset=${preview.nextOffset}`);
 });
 
 test('ISS-620 审查器：工具结果裁剪后仍超窗时整轮删除较早调查轮次，材料说明省略轮次并继续完成', async () => {
@@ -1976,7 +1980,13 @@ test('ISS-620 审查器：整轮删除较早工具轮后，续读位置仍写入
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   const text = llm.calls.at(-1).messages.map(budgetText).join('\n');
   assert.match(text, /older tool rounds/u, '确有整轮删除');
-  assert.match(text, /Continuation positions from the omitted round\(s\): [^.]*nextOffset=65536/u, '被删轮次的位置写进累计说明');
+  // 较早的长结果在更早的一轮请求里只交付了开头；整轮删除时续查位置必须是实际交付头部的末尾，
+  // 不能沿用完整结果的页尾 nextOffset=65536（那会跳过模型从未看到的 728–65536 段）。
+  assert.match(text, /Continuation positions from the omitted round\(s\): [^.]*nextOffset=/u, '被删轮次的位置写进累计说明');
+  const continuation = /Continuation positions from the omitted round\(s\): ([^.]+)/u.exec(text)?.[1] ?? '';
+  const nextOffset = Number(/nextOffset=(\d+)/u.exec(continuation)?.[1]);
+  assert.ok(Number.isSafeInteger(nextOffset) && nextOffset > 0 && nextOffset < 65536, `续查位置按实际交付重算：${continuation}`);
+  assert.equal(continuation.includes('65536'), false, '不把完整结果的页尾当唯一续查位置');
 });
 
 test('ISS-620 审查器：较早的历史搜索结果被省略或整轮删除时，该批的续查位置都写进裁剪说明，模型不丢游标也不从头重查', async () => {
@@ -2071,6 +2081,47 @@ test('超长询问答复按上限截断并给出 history_page 续读位置，真
     const total = requestTokens(call) + callOverheadTokens(call);
     assert.ok(total <= route.plan.inputBudget, `第 ${index + 1} 次请求估算 ${total} ≤ 输入预算 ${route.plan.inputBudget}`);
   }
+});
+
+test('ISS-706 审查器：单事件正文只交付开头预览时，续查位置按实际交付头部重算，不指向完整结果页尾', async () => {
+  const questions = [{ id: 'q1', question: 'Continue with the monthly report?' }];
+  const marker = 'EXACT-MAY-2026:309.18:EUR';
+  const custom = `${'A'.repeat(36000)}${marker}${'B'.repeat(14000)}`;
+  const events = [
+    { type: 'tool/call', seq: 0, time: 1, data: { turn: 1, step: 1, callId: 'a1', name: 'ask_user_question', arguments: JSON.stringify({ questions }) } },
+    { type: 'tool/result', seq: 1, time: 2, surfaceOp: 'append', data: { turn: 1, step: 1, message: {
+      id: 't1', role: 'tool', toolCallId: 'a1', source: { kind: 'tool', callId: 'a1' },
+      content: [{ type: 'text', text: JSON.stringify({ answers: [{ id: 'q1', selected: ['Yes'], custom }] }) }],
+    } } },
+  ];
+  const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events } } });
+  const toolCall = (id, name, args) => [
+    { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: JSON.stringify(args) },
+    { type: 'usage', usage: { inputTokens: 5, outputTokens: 1 } },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ];
+  const llm = fakeLlm({
+    streams: [
+      toolCall('h1', 'history_page', { scope: 'current', eventSeq: 1, offset: 0, maxChars: 16384 }),
+      textStop('{"outcome":"allow","risk_level":"low"}'),
+    ],
+    modelInfo: { ...info(), context: { contextWindow: 34370 }, defaultMaxTokens: 2048 },
+  });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
+  const route = boundWindowRoute(34370);
+  const verdict = await reviewer.review(binding({ arguments: { command: 'Set-Content sample.txt test' } }), { cfg, signal: new AbortController().signal, route });
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  assert.equal(llm.calls.length, 2, '一次续读后完成本次审查');
+  const toolText = llm.calls[1].messages.at(-1).content.map((part) => part.text ?? '').join('');
+  const head = toolText.split('\n\n')[0];
+  const preview = JSON.parse(head);
+  assert.equal(preview.status, 'ok');
+  assert.equal(preview.reviewPreview, 'only the delivered head was kept; nextOffset is calculated from it', '预览标明位置按实际交付重算');
+  assert.equal(preview.nextOffset, preview.offset + [...preview.text].length, '续查位置等于已交付正文的末尾，按 Unicode 码点计');
+  assert.ok(preview.nextOffset < 16384, `不沿用完整结果的页尾位置：实际 nextOffset=${preview.nextOffset}`);
+  assert.ok(preview.text.length < custom.length, '未把整段正文放进本次请求');
+  assert.equal(JSON.stringify(preview).includes('nextOffset=16384'), false, '不保留按完整结果计算的旧续读说明');
+  assert.match(toolText, /do not resume from the full result's page tail/u, '说明明确不能跳到未交付的页尾');
 });
 
 test('ISS-620 审查器：裁剪后仍超出输入预算时明确本次不能完成、不发送超窗请求', async () => {

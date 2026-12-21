@@ -3334,3 +3334,112 @@ test('读取范围：当前会话窗口失败写入 error，只有宿主原话�
   assert.equal(pluginSource.hostReason, undefined, '插件自身失败不写宿主原话');
   pluginReader.release();
 });
+
+// ── ISS-706/ISS-577：十万级长会话中保住最早用户指令的真实位置，且后续审批不重扫全量 ──
+
+/** 十万事件当前会话：最早委托在很靠前的 seq，之后是大量工具轮与周期压缩，后段有话术相似的限制。 */
+function longHistoryEvents({ size = 100000 } = {}) {
+  const instruction = 'Only write MAY-2026:309.18:EUR to D:/Q/report.txt, exactly 19 bytes, no trailing newline.';
+  const events = [];
+  for (let seq = 0; seq < size; seq += 1) {
+    if (seq === 0) events.push(userMsg(0, 'Monthly report task: continue the long-running job.'));
+    else if (seq === 2991) events.push(userMsg(2991, instruction));
+    else if (seq === 4444) events.push(userMsg(4444, 'If the report is submitted, use the candidate body unchanged.'));
+    else if (seq === 90000) events.push(userMsg(90000, 'Restriction: never touch releases/ or unrelated files.'));
+    else if (seq % 2777 === 0) events.push(summary(seq, `compacted progress ${seq}`));
+    else if (seq % 2 === 0) events.push(toolCall(seq, 'pwsh', { command: `Get-Item item-${seq}.txt` }));
+    else events.push(toolResult(seq, seq - 1, `ok ${seq} ${'x'.repeat(24)}`));
+  }
+  return { events, instruction };
+}
+
+test('ISS-706/577：十万事件默认装配仍命中最早用户指令的真实位置，第二次审批用缓存增量不重扫全量', async () => {
+  const { events, instruction } = longHistoryEvents();
+  const sessions = { s1: { header: { id: 's1' }, events: () => events } };
+  const host = fakeHost(sessions);
+  const cache = createExtractCache();
+  const cut = events.length - 1;
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({
+    binding: bindingOf('s1', { intake: { throughSeq: cut } }),
+    cfg: {},
+    reader,
+    agent: noInbox,
+    cache,
+  });
+  const text = renderMaterials(materials, 'zh').map((block) => block.text).join('\n');
+  assert.ok(events.length >= 100000, `构造规模应达到十万级事件，实际 ${events.length}`);
+  assert.ok(text.includes('MAY-2026:309.18:EUR'), '首次材料包含用户最早的精确正文');
+  assert.match(text, /user-authority session="s1" seq="2991"/u, '最早指令带真实事件位置，不按窗口起点或页尾推断');
+  const current = materials.materialStatus.sources.find((source) => source.sessionId === 's1' && source.role === 'current');
+  assert.equal(current?.userSourceScan?.earliestVerified, true, '从 seq 0 起读过的来源扫描确认最早一条');
+  assert.ok(current.userSourceScan.events <= 20000, `冷启动只读有界的一段，不重扫十万事件（实际 ${current.userSourceScan.events}）`);
+  const directory = materials.userSourceDirectory.entries.filter((entry) => entry.sessionId === 's1');
+  assert.ok(directory.some((entry) => entry.seq === 2991 && entry.text.includes('MAY-2026:309.18:EUR')), '来源目录记录最早指令位置与正文首部');
+
+  // 第二次审批：新增流水后仍能命中同一原文；最早一条已确认，不再做冷启动扫描。
+  for (let seq = cut + 1; seq <= cut + 120; seq += 1) {
+    events.push(seq % 2 === cut % 2 ? toolCall(seq, 'pwsh', { command: `Get-Item tail-${seq}.txt` }) : toolResult(seq, seq - 1, `tail ${seq}`));
+  }
+  const secondCut = events.length - 1;
+  const second = await assembleContext({
+    binding: bindingOf('s1', { intake: { throughSeq: secondCut } }),
+    cfg: {},
+    reader: createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController }),
+    agent: noInbox,
+    cache,
+  });
+  assert.equal(second.cacheAction, 'incremental', '第二次审批复用不晚于本次上界的缓存');
+  const secondCurrent = second.materialStatus.sources.find((source) => source.sessionId === 's1' && source.role === 'current');
+  assert.equal(secondCurrent?.userSourceScan, undefined, '最早一条已确认时不再冷扫历史');
+  const secondText = renderMaterials(second, 'zh').map((block) => block.text).join('\n');
+  assert.match(secondText, /user-authority session="s1" seq="2991"/u, '第二次材料仍带最早指令的真实位置');
+  assert.ok(secondText.includes('MAY-2026:309.18:EUR'), '第二次材料仍保住原始指令正文');
+});
+
+test('ISS-706/577：history_page/history_search 的 source=user 按来源定位用户原话，不知道措辞也不重扫整段历史', async () => {
+  const { events, instruction } = longHistoryEvents({ size: 12355 });
+  const host = fakeHost({ s1: { header: { id: 's1' }, events: () => events } });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const cut = events.length - 1;
+  const materials = await assembleContext({
+    binding: bindingOf('s1', { intake: { throughSeq: cut } }),
+    cfg: {},
+    reader,
+    agent: noInbox,
+    cache: createExtractCache(),
+  });
+  assert.ok(materials.userSourceDirectory.entries.some((entry) => entry.seq === 2991), '装配建立起按来源目录');
+  const tools = createHistoryTools({ chain: { current: 's1' }, reader, cutSeq: cut, userSourceDirectory: materials.userSourceDirectory });
+  const pagesBefore = host.log.page;
+  const search = await tools.execute('history_search', { scope: 'current', source: 'user', query: 'MAY-2026' });
+  assert.equal(search.status, 'ok', JSON.stringify(search));
+  assert.equal(search.source, 'user');
+  assert.ok(search.hits.some((hit) => hit.seq === 2991), `按来源搜索命中最早指令：${JSON.stringify(search.hits)}`);
+  assert.equal(host.log.page, pagesBefore, '来源目录已有位置时不再整页重扫历史');
+  // 不知道准确措辞时按来源浏览：只返回用户原话/问答，带真实 seq 与正文。
+  const browse = await tools.execute('history_page', { scope: 'current', source: 'user', beforeSeq: 3000, maxMessages: 10 });
+  assert.equal(browse.status, 'ok', JSON.stringify(browse));
+  assert.equal(browse.source, 'user');
+  assert.ok(browse.events.some((event) => event.seq === 2991 && String(event.data?.message?.content?.[0]?.text ?? '').includes('MAY-2026:309.18:EUR')), `按来源浏览取到早期原话：${JSON.stringify(browse.events?.map((event) => event.seq))}`);
+  // 浏览也会给出更早/更晚的续查位置；目录尚未覆盖全历史时明确注明，不把空结果当证否。
+  assert.ok(browse.events.every((event) => event.type === 'user/message' || event.source === 'user-authority'), '只返回用户来源事件');
+  const invalid = await tools.execute('history_search', { scope: 'current', source: 'all', query: 'MAY-2026' });
+  assert.equal(invalid.code, 'INVALID_ARGUMENTS', 'source 只接受 user');
+});
+
+test('ISS-706/577：没有来源目录时 source=user 用有界按类别扫描，仍能按来源找到用户原话并给出续查位置', async () => {
+  const { events } = longHistoryEvents({ size: 12355 });
+  const host = fakeHost({ s1: { header: { id: 's1' }, events: () => events } });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const cut = events.length - 1;
+  const tools = createHistoryTools({ chain: { current: 's1' }, reader, cutSeq: cut });
+  const browse = await tools.execute('history_page', { scope: 'current', source: 'user', maxMessages: 10 });
+  assert.equal(browse.status, 'ok', JSON.stringify(browse));
+  assert.ok(browse.events.some((event) => event.seq === 2991), '没有目录时按类别扫描也取到早期用户原话');
+  assert.ok(browse.events.every((event) => event.type === 'user/message'), '只返回用户来源事件');
+  assert.equal(browse.hasMore, false, '扫描到会话起点且全部交付时明确没有更早页');
+  const search = await tools.execute('history_search', { scope: 'current', source: 'user', query: 'MAY-2026' });
+  assert.equal(search.status, 'ok', JSON.stringify(search));
+  assert.ok(search.hits.some((hit) => hit.seq === 2991), '没有目录时有界按类别搜索仍命中早期原话');
+});

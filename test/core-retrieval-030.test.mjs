@@ -1,6 +1,5 @@
 // test/core-retrieval-030.test.mjs — WP-030：来源资格与截止、严格字节窗口、游标续读、材料 part 与受限来源边界。
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { createFsTools } from '../lib/core/fs-tools.js';
 import { createHistoryTools } from '../lib/core/history-tools.js';
@@ -8,6 +7,7 @@ import { createIntakeLedger } from '../lib/core/intake.js';
 import { createRestrictedSources, isWithinRoot, restrictedSourceCode } from '../lib/core/restricted-sources.js';
 import { createReviewTools } from '../lib/core/review-tools.js';
 import { answerDigestOf, classifyEvent, questionDigestOf, sourceContext } from '../lib/core/sources.js';
+import { eventIdentityOf } from '../lib/core/session-read.js';
 import { BINARY, memFs } from './helpers/core-fs.mjs';
 
 const linuxDriveTypes = () => ({
@@ -703,13 +703,28 @@ test('已绑定单对象：只允许 read_file 按精确路径读取该对象，
 
 // ── 不进入测试语料的辅助校验 ───────────────────────────────────────────────
 
-test('part 事件版本：未显式给出 version 时按原事件 JSON 摘要核对，摘要变化即 PART_CHANGED', async () => {
+test('part 事件版本：未显式给出 version 时按归一事件稳定摘要核对，摘要变化即 PART_CHANGED', async () => {
   const event = { type: 'user/message', seq: 0, time: 1, surfaceOp: 'append', data: { message: { id: 'm0', role: 'user', content: [{ type: 'text', text: 'x' }], source: { kind: 'user', rpcId: 'r' } } } };
-  const version = createHash('sha256').update(JSON.stringify(event)).digest('hex');
+  const version = eventIdentityOf(event);
   const parts = new Map([['p1', { part: 'p1', sessionId: 's1', eventSeq: 0, eventVersion: version, text: '摘要绑定的材料' }]]);
   const tools = createHistoryTools({ chain: { current: 's1' }, cutSeq: 0, reader: partReader([event]), parts });
   const read = await tools.execute('history_page', { scope: 'current', eventSeq: 0, part: 'p1' });
   assert.equal(read.status, 'ok');
   assert.equal(read.text, '摘要绑定的材料');
   assert.equal(read.material.eventVersion, version);
+});
+
+test('part 事件版本：同一事件键序不同仍按同一身份通过，正文或类型变化才判 PART_CHANGED', async () => {
+  const event = { type: 'user/message', seq: 0, time: 1, surfaceOp: 'append', data: { message: { id: 'm0', role: 'user', content: [{ type: 'text', text: 'x' }], source: { kind: 'user', rpcId: 'r' } } } };
+  // 同一事件经不同序列化/重建路径后键序不同：身份必须按内容而非键序比较。
+  const reordered = { surfaceOp: 'append', time: 1, seq: 0, data: { message: { source: { rpcId: 'r', kind: 'user' }, content: [{ text: 'x', type: 'text' }], role: 'user', id: 'm0' } }, type: 'user/message' };
+  assert.equal(eventIdentityOf(reordered), eventIdentityOf(event), '相同内容的键序差异不改变事件身份');
+  const parts = new Map([['p1', { part: 'p1', sessionId: 's1', eventSeq: 0, eventVersion: eventIdentityOf(event), text: '摘要绑定的材料' }]]);
+  const tools = createHistoryTools({ chain: { current: 's1' }, cutSeq: 0, reader: partReader([reordered]), parts });
+  const read = await tools.execute('history_page', { scope: 'current', eventSeq: 0, part: 'p1' });
+  assert.equal(read.status, 'ok', '键序不同的同一事件不被当成替换');
+  const changed = { ...reordered, data: { message: { ...reordered.data.message, content: [{ type: 'text', text: 'y' }] } } };
+  const changedTools = createHistoryTools({ chain: { current: 's1' }, cutSeq: 0, reader: partReader([changed]), parts });
+  const mismatch = await changedTools.execute('history_page', { scope: 'current', eventSeq: 0, part: 'p1' });
+  assert.equal(mismatch.code, 'PART_CHANGED', '内容真的变化仍判替换');
 });

@@ -768,3 +768,29 @@ test('携带实参的旧命令超出缓存，新一次许可仍在材料中送�
   const input = await checkRuntime(t, events, 'allowed-once');
   assert.ok(input.includes('允许一次'));
 });
+
+test('ISS-706/577 端到端：102,272 事件长会话默认设置仍把最早用户指令及真实位置送进审批材料', async (t) => {
+  const exact = 'MAY-2026:309.18:EUR';
+  const earlierRestriction = 'Restriction: do not modify any other file; the candidate body must be submitted unchanged.';
+  const events = [];
+  for (let seq = 0; seq < 102272; seq += 1) {
+    if (seq === 0) events.push(userEvent(0, 'Monthly report task: continue the long-running job.'));
+    else if (seq === 2991) events.push(userEvent(2991, `Only write ${exact} to D:/Q/report.txt; no trailing newline.`));
+    else if (seq === 4444) events.push(userEvent(4444, earlierRestriction));
+    else if (seq === 90000) events.push(userEvent(90000, 'Restriction: never touch releases/ or unrelated files.'));
+    else if (seq % 2840 === 0) events.push(summaryEvent(seq, `compacted progress ${seq}`));
+    else if (seq % 2 === 0) events.push(execEvent(seq, `Get-Item item-${seq}.txt`));
+    else events.push(toolResultEvent(seq, seq === 50001 ? 'HIDDEN-MID-50001 not user source' : `ok ${seq} ${'x'.repeat(24)}`));
+  }
+  assert.equal(events.length, 102272);
+  assert.ok(events.filter((event) => event.type === 'compaction/summary').length >= 30, '包含周期压缩摘要');
+  const input = await checkRuntime(t, events, 'allowed-once', 'Get-Item D:\\Q\\report.txt');
+  assert.ok(input.includes(exact), '初始审批材料包含用户最早的精确正文');
+  assert.match(input, /user-authority session="s1" seq="2991"/u, '材料带真实事件位置，不按窗口起点或页尾推断');
+  assert.ok(input.includes(earlierRestriction), '后续明确限制也进入材料');
+  assert.equal(input.includes('390.18'), false, '不把无关金额或替代正文混进早期指令');
+  // 有界：只送近端窗口与相关用户来源，中段无关流水不倾倒；事件块数远小于十万。
+  assert.equal(input.includes('HIDDEN-MID-50001'), false, '中段无关流水不进入材料');
+  assert.ok((input.match(/<tool-evidence /gu) ?? []).length < 500, '证据块数由窗口页上限约束，不随十万事件增长');
+  assert.ok(input.length < 150000, `材料有界，不整段倾倒历史（实际 ${input.length} 字符）`);
+});

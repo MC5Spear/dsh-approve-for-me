@@ -9,6 +9,7 @@ import { createMaterialCatalog, fileAttachmentsOf, parseSpillNotice, sessionDirN
 import { createMaterialObserver } from '../lib/core/material-observer.js';
 import { createReviewTools } from '../lib/core/review-tools.js';
 import { createReviewer } from '../lib/core/reviewer.js';
+import { eventIdentityOf } from '../lib/core/session-read.js';
 import { memFs } from './helpers/core-fs.mjs';
 import { attachHostPrepareCall } from './helpers/host-llm.mjs';
 
@@ -19,7 +20,8 @@ const linuxDriveTypes = () => ({
   mountState: { status: 'ok' },
 });
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
-const eventVersionOf = (event) => (event?.version === undefined ? sha256(JSON.stringify(event)) : String(event.version));
+// 与材料目录、观察器、历史工具使用同一身份口径：没有宿主版本令牌时按归一事件稳定摘要，键序不影响绑定。
+const eventVersionOf = (event) => eventIdentityOf(event);
 const attachmentIdOf = (bytes) => `sha256:${sha256(bytes)}`;
 const bytesOf = (value) => (Buffer.isBuffer(value) ? value : Buffer.from(value, 'utf8'));
 
