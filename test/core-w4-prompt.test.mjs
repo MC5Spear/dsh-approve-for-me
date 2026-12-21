@@ -6,7 +6,7 @@ import { buildMaterialsMessage, buildSystemPrompt, interpreterHintText, PROMPT_S
 import { createReviewTools } from '../lib/core/review-tools.js';
 import { interpreterHintOf } from '../lib/core/interpreter-hints.js';
 import { SAFETY_REFUSAL_EN, SAFETY_REFUSAL_ZH, reviewTimeHint } from '../lib/core/review-texts.js';
-import { copyLine } from './helpers/copy-source.mjs';
+import { copyLine, copyLines } from './helpers/copy-source.mjs';
 
 const fullPolicy = (language) => readFileSync(new URL(`../policy/${language}.md`, import.meta.url), 'utf8');
 
@@ -93,13 +93,9 @@ test('两语系统提示：节顺序一致、工具清单齐全、安全拒绝�
   assert.ok(zh.text.includes(conditionZh), '中文系统提示带安全拒绝适用条件原文');
   assert.match(zh.text, /拒绝时请用 denial_kind 标明原因/u, '中文输出契约给出分类说明');
   assert.match(en.text, /For a denial, indicate why in denial_kind/u, '英文输出契约给出分类说明');
-  // 需求 4.3：审批意见是交付成果——拒绝写决定性缺项与可执行下一步；允许也写有依据的重要提醒，但不附条件。
-  assert.match(zh.text, /允许时也把材料中已有明确依据/u, '中文提示要求允许时给出有依据的重要提醒');
-  assert.match(en.text, /When allowing, still put important issues/u, '英文提示要求允许时给出有依据的重要提醒');
-  assert.match(zh.text, /决定性缺项/u);
-  assert.match(en.text, /decisive gap/u);
-  assert.match(zh.text, /裁剪或压缩也不证明安全/u);
-  assert.match(en.text, /trimming or compaction is not proof of safety/u);
+  // 需求 6.6.1：审批意见是交付成果，交付行逐字在场——拒绝写具体原因与后果，允许也写有依据的重要提醒。
+  assert.ok(zh.text.includes(copyLine('6.6.1', '交付', 'zh', 0)), '中文提示逐字使用 6.6.1 交付行');
+  assert.ok(en.text.includes(copyLine('6.6.1', '交付', 'en', 0)), '英文提示逐字使用 6.6.1 交付行');
   for (const key of ['prohibited', 'unsafe', 'other']) {
     assert.ok(zh.text.includes(key) && en.text.includes(key), `两语输出契约列出 ${key}`);
   }
@@ -107,11 +103,33 @@ test('两语系统提示：节顺序一致、工具清单齐全、安全拒绝�
   assert.doesNotMatch(sectionText(en, 'language'), /proof registry/iu, '英文解释器提醒说明不再声称证明登记');
   assert.ok(zh.text.includes('只按基础风险分级') === false, '策略已应用时不应带降级句');
   assert.ok(zh.text.includes('敏感外发') && en.text.includes('Sensitive external transmission'));
-  assert.match(en.text, /Do not execute or request execution of commands/u);
-  assert.match(zh.text, /不得执行或请求执行命令/u);
+  assert.match(en.text, /Do not perform or commission commands/u);
+  assert.match(zh.text, /不能执行或要求代为执行命令/u);
   assert.match(en.text, /sandbox_permissions/u);
   assert.match(zh.text, /sandbox_permissions/u);
   assert.equal(zh.interpreterHint, undefined);
+});
+
+test('需求 6.6.1：系统指引按用途逐行使用原稿，不另写同义句', () => {
+  const { store } = storeWith({ zh: fullPolicy('zh'), en: fullPolicy('en') });
+  const prompts = { zh: buildSystemPrompt({ language: 'zh', policy: store.load('zh') }), en: buildSystemPrompt({ language: 'en', policy: store.load('en') }) };
+  const bySection = {
+    role: ['身份与任务', '申请不是授权', '谁作的决定', '时点与范围'],
+    risk: ['风险'],
+    decision: ['能否判断', '授权及决定'],
+    investigation: ['目的与手段', '复用与重送', '调查', '次数限制'],
+    'output-contract': ['交付', '拒绝原因', '最终答复'],
+  };
+  for (const [section, keys] of Object.entries(bySection)) {
+    for (const key of keys) {
+      for (const language of ['zh', 'en']) {
+        const text = sectionText(prompts[language], section);
+        for (const line of copyLines('6.6.1', key, language)) {
+          assert.ok(text.includes(line), `${language} 节 ${section} 缺少 6.6.1「${key}」原稿：${line.slice(0, 40)}`);
+        }
+      }
+    }
+  }
 });
 
 test('ISS-611 工具清单：action_arguments 计入总数、两语各有标签、顺序与 review-tools 注册一致', () => {
@@ -252,17 +270,22 @@ test('ISS-655 授权节：新文案只在授权节展开，判断规则节不重
   const { store } = storeWith({ zh: fullPolicy('zh'), en: fullPolicy('en') });
   const prompts = { zh: buildSystemPrompt({ language: 'zh', policy: store.load('zh') }), en: buildSystemPrompt({ language: 'en', policy: store.load('en') }) };
   for (const [language, phrases] of [
-    ['zh', ['两个维度', 'justification', '先读它', '不替用户放宽']],
-    ['en', ['two dimensions', 'justification', 'read it first', "widening the user's scope"]],
+    ['zh', ['两个维度', '先读它', '不替用户放宽']],
+    ['en', ['two dimensions', 'read it first', "widening the user's scope"]],
   ]) {
     for (const phrase of phrases) assert.equal(prompts[language].text.split(phrase).length - 1, 1, `${language} 提示里「${phrase}」应只在授权节出现一次`);
   }
+  // 「申请不是授权」按 6.6.1 原稿进入角色段，授权节之外只允许这一处提到申请理由（justification）。
+  assert.equal(prompts.en.text.split('justification').length - 1, 2, 'en 的 justification 出现在 6.6.1 申请不是授权行与授权节');
+  assert.ok(sectionText(prompts.en, 'role').includes(copyLine('6.6.1', '申请不是授权', 'en', 0)));
   const decision = { zh: sectionText(prompts.zh, 'decision'), en: sectionText(prompts.en, 'decision') };
-  // 判断规则节保持原样：不另写一份授权要点，「明确禁止、限缩和撤销必须遵守」这一条仍在。
+  // 判断规则节按 6.6.1 逐字使用「能否判断」「授权及决定」两行，不另写一份授权要点。
+  assert.ok(decision.zh.includes(copyLine('6.6.1', '能否判断', 'zh', 0)));
+  assert.ok(decision.zh.includes(copyLine('6.6.1', '授权及决定', 'zh', 0)));
+  assert.ok(decision.en.includes(copyLine('6.6.1', '能否判断', 'en', 0)));
+  assert.ok(decision.en.includes(copyLine('6.6.1', '授权及决定', 'en', 0)));
   assert.equal(decision.zh.includes('改变目标或副作用而超出委托'), false, 'zh 判断规则节不应再写超出委托的那一条');
   assert.equal(decision.en.includes('changes the target or side effect beyond the mandate'), false, 'en 判断规则节不应再写超出委托的那一条');
-  assert.ok(decision.zh.includes('明确禁止、限缩和撤销必须遵守。'));
-  assert.ok(decision.en.includes('Obey explicit prohibitions, narrowing, and revocation.'));
 });
 
 test('ISS-655 策略降级时授权节仍完整', () => {

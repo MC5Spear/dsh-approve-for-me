@@ -1892,11 +1892,11 @@ test('ISS-620 审查器：多轮读取后累计输入超窗时先裁剪再发送
       toolCallRound('t3', 'C:/workspace/big.txt'),
       textStop('{"outcome":"allow","risk_level":"low"}'),
     ],
-    // 窗口按净输入预算调定：输入预算减去系统提示与工具定义占用。提示词加长后同步上调。
-    modelInfo: { ...info(), context: { contextWindow: 22630 }, defaultMaxTokens: 2048 },
+    // 窗口按净输入预算调定：输入预算减去系统提示与工具定义占用。提示词按 6.6.1 原稿加长后同步上调。
+    modelInfo: { ...info(), context: { contextWindow: 23755 }, defaultMaxTokens: 2048 },
   });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(22630);
+  const route = boundWindowRoute(23755);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 4, '三次读取后仍以一次结论调用完成，不因累计输入超窗放弃调查');
@@ -1928,9 +1928,9 @@ test('ISS-620 审查器：工具结果裁剪后仍超窗时整轮删除较早调
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
   const host = { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() };
-  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 22030 }, defaultMaxTokens: 2048 } });
+  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 23155 }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(22030);
+  const route = boundWindowRoute(23155);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, rounds + 1);
@@ -1958,9 +1958,9 @@ test('ISS-620 审查器：整轮删除较早工具轮后，续读位置仍写入
   streams.push(toolCallRound('t-small', 'C:/workspace/small.txt'));
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
   const host = { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() };
-  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 32530 }, defaultMaxTokens: 2048 } });
+  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 33655 }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(32530);
+  const route = boundWindowRoute(33655);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   const text = llm.calls.at(-1).messages.map(budgetText).join('\n');
@@ -1990,12 +1990,12 @@ test('ISS-620 审查器：较早的历史搜索结果被省略或整轮删除时
       toolCall('t2', 'history_page', { scope: 'root', maxMessages: 6 }),
       textStop('{"outcome":"allow","risk_level":"low"}'),
     ],
-    modelInfo: { ...info(), context: { contextWindow: 30330 }, defaultMaxTokens: 2048 },
+    modelInfo: { ...info(), context: { contextWindow: 31455 }, defaultMaxTokens: 2048 },
   });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...historyServices, fs: fakeTreeFs(), localPlatform: 'win32', driveTypes: localDriveTypes() } } });
   // 窗口装得下材料加一轮结果，装不下两轮：较早的搜索结果必须被省略，最近的翻页结果保留。
   // 窗口数值随系统提示与工具定义的长度微调（两者随每次请求发送）；两轮结果相差上千 token，不影响“装得下一轮、装不下两轮”。
-  const route = boundWindowRoute(30330);
+  const route = boundWindowRoute(31455);
   const verdict = await reviewer.review(binding({ sessionInfo: { kind: 'subagent', parentSession: 'root', delegationDepth: 1 } }), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 3, '省略后仍以一次结论调用完成');
@@ -2092,9 +2092,9 @@ async function appendedBudgetScenario(rounds) {
     streams.push(toolCallRound(`t${index}`, path));
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
-  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 22630 }, defaultMaxTokens: 2048 } });
+  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 23755 }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() } } });
-  const route = boundWindowRoute(22630);
+  const route = boundWindowRoute(23755);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   return { llm, verdict, route };
 }
