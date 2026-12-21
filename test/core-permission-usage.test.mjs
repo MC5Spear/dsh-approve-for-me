@@ -600,6 +600,57 @@ test('续查改判拒绝时记录累计两次真实模型调用', async (t) => {
   assert.equal(env.sent.length, 1);
 });
 
+test('提交段冲突续查后名额归还给下一笔，续查用量与调用累计两轮', async (t) => {
+  resetPermissionUsageLedger();
+  const ledger = permissionUsageLedger();
+  const seedBinding = { sessionId: 's1', callId: 'seed-call-slot', toolName: 'pwsh', arguments: { command: 'seed-slot' }, language: 'en' };
+  ledger.query({
+    approvalId: 'seed-approval-slot',
+    binding: seedBinding,
+    sources: [{ sessionId: 's1', eventSeq: 0, scope: 'current', offset: 0, offsetProvided: true, requestedEventSeq: 0 }],
+    unit: 'attempt',
+    once: true,
+    onceProvided: true,
+    now: 1,
+  });
+  assert.equal(ledger.commitAllow({ approvalId: 'seed-approval-slot', binding: seedBinding }).ok, true);
+
+  const clock = fakeClock();
+  const reviewCalls = [];
+  const env = harness({
+    clock,
+    records: true,
+    // 只有一个全局模型名额：第一笔续查若没归还名额，下一笔只能等到 30 秒排队超时，等不出正常结论。
+    config: { fallback: 'reject', concurrency: { max: 1, queueTimeoutMs: 30000 }, reviewer: { model: 'p/reviewer', timeoutMs: 60000 } },
+    review: async (binding, ctx) => {
+      reviewCalls.push(ctx);
+      ctx.onStage('reviewing');
+      if (ctx.resume) return { kind: 'model-deny', modelOutcome: 'deny', risk: 'high', rationale: '续查仍冲突，拒绝', attempts: 1, modelCalls: 1, provider: 'p', model: 'm', usage: { inputTokens: 70, outputTokens: 7, totalTokens: 77 } };
+      return { kind: 'model-allow', modelOutcome: 'allow', risk: 'low', authorization: 'high', rationale: '模型理由', attempts: 1, modelCalls: 1, provider: 'p', model: 'm', usage: { inputTokens: 30, outputTokens: 3, totalTokens: 33 } };
+    },
+  });
+  t.after(async () => { await env.runtime.stop(); env.cleanup(); });
+  const first = await env.request('s1', 'c-slot-one');
+  assert.equal(first, 'rejected');
+  assert.equal(reviewCalls.length, 2, '第一笔：允许→提交段冲突→续查拒绝');
+  const rows = (await env.runtime.traceRecords('s1')).records;
+  const one = await env.runtime.traceRecord('s1', rows[0].approvalId);
+  assert.equal(one.record.attempts, 2, '续查计入第二次真实调用');
+  assert.equal(one.record.modelCalls, 2);
+  assert.deepEqual(one.record.usage, { inputTokens: 100, outputTokens: 10, totalTokens: 110 }, '两轮用量按实际报告累计');
+
+  // 名额是否归还：第二笔要能在真实等待预算内正常完成，而不是排到队列超时。
+  const second = await Promise.race([
+    env.request('s1', 'c-slot-two'),
+    new Promise((resolve) => setTimeout(() => resolve('timeout'), 2000)),
+  ]);
+  assert.notEqual(second, 'timeout', '续查结束后全局名额已归还，下一笔不排队等到超时');
+  assert.equal(second, 'rejected');
+  assert.equal(reviewCalls.length, 4, '第二笔同样两轮');
+  await env.runtime.idle();
+  assert.equal(env.runtime.stats().scheduler.running, 0, '结算后没有残留占位');
+});
+
 test('提交段许可冲突在 fallback=ask 时转人工，不把旧 model-allow 当本次允许', async (t) => {
   resetPermissionUsageLedger();
   const ledger = permissionUsageLedger();

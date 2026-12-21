@@ -1600,13 +1600,15 @@ test('ISS-599 运行时：端口报告流退出未确认时立即登记残留并
     streamExitWaitMs: 80,
   });
   const { runtime, request, auditLines } = setupReal(t, {
-    config: { reviewer: { model: 'p/reviewer', timeoutMs: 30 }, concurrency: { max: 1, queueTimeoutMs: 10000 } },
+    config: { reviewer: { model: 'p/reviewer', timeoutMs: 150 }, concurrency: { max: 1, queueTimeoutMs: 10000 } },
     review: actual.review,
   });
   const startedAt = Date.now();
   assert.equal(await withBoundedWait(() => request('s1', 'c-exit')), 'rejected', '超时按默认 fallback=reject 结束');
   const elapsed = Date.now() - startedAt;
-  assert.ok(elapsed >= 100, `到点后又等到退出上限（实际 ${elapsed}ms），不是中止即归还执行位`);
+  // 装配本身也计入审查预算；30ms 的预算会被装配耗掉而根本到不了流中止，退出确认的路径就测不到（实测随机失败）。
+  // 这里留出装配余量：到点后仍应等满退出窗口，未确认才登记。
+  assert.ok(elapsed >= 200, `到点后又等到退出上限（实际 ${elapsed}ms），不是中止即归还执行位`);
   await runtime.idle();
   await waitFor(() => runtime.deliveryState().events.length === 0, '初始更新交付到终态');
   assert.deepEqual(calls, ['p/reviewer'], '本请求没有再启动新的模型调用');
