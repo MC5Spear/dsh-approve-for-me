@@ -72,6 +72,8 @@ function makeCtx(home, { liveSessions = [], filesystem = true, driveTypes } = {}
   ]);
   const llm = {
     listProviders: () => [{ id: 'p' }],
+    // 可配置供应商目录（design §6.2）：供应商设置命名空间用于接收方代次；此替身与默认路由 p 对应。
+    listConfigurableProviders: () => [{ provider: 'p', settingsNs: 'llm-pi-ai/p' }],
     resolveModelInfo: async (provider, model) => ({
       provider,
       id: model,
@@ -1358,30 +1360,46 @@ test('入口接线：设置文档事件只在插件自身命名空间变化时�
       return approval.handler(request, async () => 'passthrough');
     };
     // 其他命名空间的设置事件不影响在途审查的接收方绑定。
-    const unrelatedGate = makePrepareGate();
-    armGate = unrelatedGate;
-    const unrelated = enter('c-other-settings');
-    await unrelatedGate.entered;
-    settingsUpdated.handler('some-other-plugin', 1);
-    unrelatedGate.release();
-    assert.equal(await unrelated, 'allowed-once', '其他命名空间设置更新不使本次审查失败');
-    assert.deepEqual(calls, ['p/global']);
-    // 本插件命名空间的设置变化在模型发送前被识别，按接收方变化结束且不发送请求。
-    // 第一次空回复触发同一路由重试，第二次准备期间插件配置变化；接收方绑定已建立，重试请求不再发送。
-    emptyFirstOwn = true;
-    const ownGate = makePrepareGate();
-    pendingOwnGate = ownGate;
-    const own = enter('c-own-settings');
-    await ownGate.entered;
-    settingsUpdated.handler('approve-for-me', 2);
-    ownGate.release();
-    assert.equal(await own, 'rejected', '本插件配置变化按接收方变化拒绝');
-    assert.deepEqual(calls, ['p/global', 'p/global'], '第一次尝试后不再发起重试请求');
-    const rows = (await env.provided.approveForMe.traceRecords('s1')).records;
-    const ownRow = rows.at(-1);
-    const ownDetail = await env.provided.approveForMe.traceRecord('s1', ownRow.approvalId);
-    assert.equal(ownDetail.record.callId, 'c-own-settings');
-    assert.equal(ownDetail.record.failureCode, 'receiver-changed', '记录具体失败码');
+    const runGated = async (callId, fire) => {
+      emptyFirstOwn = true;
+      armGate = null;
+      const gate = makePrepareGate();
+      pendingOwnGate = gate;
+      const promise = enter(callId);
+      await gate.entered;
+      fire();
+      gate.release();
+      return promise;
+    };
+    const unrelated = await runGated('c-other-settings', () => settingsUpdated.handler('some-other-plugin', 1));
+    assert.equal(unrelated, 'allowed-once', '其他命名空间设置更新不使本次审查失败');
+    assert.equal(calls.length, 2, '空回复后按原路由重试一次');
+    // 本插件自己的设置（界面语言、记录档位、时限）按进入时快照生效，不改变在途接收方（需求 5.3、7.4）。
+    const beforeOwn = calls.length;
+    const own = await runGated('c-own-settings', () => settingsUpdated.handler('approve-for-me', 2));
+    assert.equal(own, 'allowed-once', '本插件配置变化不影响在途审查');
+    assert.equal(calls.length, beforeOwn + 2, '重试请求照常按原路由发送');
+    // 被使用供应商的设置命名空间变化才改变接收方：同一模型同一路由，但实际服务绑定可能已变。
+    const beforeProvider = calls.length;
+    const provider = await runGated('c-provider-settings', () => settingsUpdated.handler('llm-pi-ai/p', 3));
+    assert.equal(provider, 'rejected', '供应商设置变化按接收方变化拒绝');
+    assert.equal(calls.length, beforeProvider + 1, '第一次尝试后不再发起重试请求');
+    const providerRow = (await env.provided.approveForMe.traceRecords('s1')).records.at(-1);
+    const providerDetail = await env.provided.approveForMe.traceRecord('s1', providerRow.approvalId);
+    assert.equal(providerDetail.record.failureCode, 'receiver-changed', '记录具体失败码');
+    // Web 登录/设备凭据记录与模型路由无关；该路由自己的凭据记录变化才改变接收方。
+    const credentialUpdated = env.listeners.find((entry) => entry.event === 'credentials/record-updated');
+    const beforeLogin = calls.length;
+    const browserLogin = await runGated('c-browser-login', () => credentialUpdated.handler('client-connection/browser-session'));
+    assert.equal(browserLogin, 'allowed-once', '新增 Web 登录记录不中断在途审查');
+    assert.equal(calls.length, beforeLogin + 2);
+    const beforeCredential = calls.length;
+    const providerCredential = await runGated('c-provider-credential', () => credentialUpdated.handler('llm-pi-ai/p'));
+    assert.equal(providerCredential, 'rejected', '该路由凭据记录变化按接收方变化拒绝');
+    assert.equal(calls.length, beforeCredential + 1);
+    const credentialRow = (await env.provided.approveForMe.traceRecords('s1')).records.at(-1);
+    const credentialDetail = await env.provided.approveForMe.traceRecord('s1', credentialRow.approvalId);
+    assert.equal(credentialDetail.record.failureCode, 'receiver-changed');
   } finally {
     await env.dispose();
     rmSync(home, { recursive: true, force: true });
