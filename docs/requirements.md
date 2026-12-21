@@ -45,6 +45,8 @@ OpenAI Codex 固定提交 [`065e18b04021008e2e7d504db8dc50275f589f73`](<https://
 
 插件在内部参考 Agent Harness 的运行方式，不提供跨平台的通用 Harness。优先复用 DSH 成熟的调用、计量、压缩、历史、调度和恢复机制，先核实权限、资料去向、费用和副作用。不得因此改动执行助手的工作上下文、给审批 Agent 执行权或悄悄换服务。具体接口和算法由设计选择。
 
+**默认设置要让大多数用户直接完成日常任务。** 有特殊需要的用户，大多也应能通过自定义设置完成任务。不为极端情况另加要求，不让用户逐笔调参，也不因无关变化中断已经获准的工作。判断一项保护是否合适，既要看能否避免实际损失，也要看正常操作还能不能完成。
+
 **只引入值得付出代价的复杂度。** 先说明机制能避免什么实际损失，再比较更简单的办法，并核对多项限制叠加后对正常任务、等待、用量、隐私、用户理解和维护的影响。以能胜任审批的模型为前提（5.1、9.1），不为迁就能力明显不足的模型另建语义判定程序，或妨碍其他模型调查。模型会误判，所以真实操作绑定、权限隔离、H1–H3 和唯一结算不靠模型自觉遵守。
 
 不恢复送审文本自动改写及脱敏失败扣留、插件敏感路径黑名单、独立工具轮数上限、统一单工具时限、累计拒绝或错误触发的冷却。不能以关键词、全拒、反复确认或全局停用代替独立审查。
@@ -926,6 +928,7 @@ H1—H3 是优先于模型和人工的专项危险拦截，具体边界见第 10
 |---|---|---|
 | 接管名单中已有的官方 `auto`；只暂存移除 | 移除该项 | Remove it |
 | 安装失败且没有可提供的原因 | 未提供原因。 | No reason was provided. |
+| 审查记录和给执行助手的通知：确认接收方改变／不能确认仍是原接收方。前两句按事实选一句，仅有无关设置或登录变化不使用。后两句分别用于确认从未发出／确认此前已发送；发送情况不明时不补写 | 审查服务已变更，已停止发送。<br>无法确认接收方仍是原来的审查服务，已停止发送。<br>本次审查尚未发出任何请求。<br>此前已向 {provider}/{model} 发送过审查资料。 | The review service changed. No further requests will be sent.<br>The original recipient could not be confirmed. No further requests will be sent.<br>No request was sent for this review.<br>Review data was already sent to {provider}/{model}. |
 | 部分会话选择损坏后另存成功；第二句仅列出确实需要重选的会话，不列入已恢复的选择。若仍有损坏但无法列全，用第三句说明，进入已知受影响会话时仍提示重选 | 原文件已备份到 {file}。本次选择已保存。<br>请重新选择以下会话的审查模型：{sessions}。<br>仍有未恢复的选择。无法列出所有受影响的会话，请对照备份逐一检查。 | The original file was backed up to {file}. This choice has been saved.<br>Select a review model again for these sessions: {sessions}.<br>Some choices have not been restored. Not all affected sessions could be identified. Check the choices against the backup. |
 | 设置页：停用前开始的审查仍占用名额／仍有模型调用以外的工作未确认结束。仅占用名额时不显示供应商可能超限的提示 | 停用前开始的审查中，仍有 {n} 项占用并发名额。<br>插件尚未确认后台工作已结束。确认结束后会自动释放名额。若长时间没有变化，请联系 DSH 管理员核实。 | Reviews started before the plugin stopped that still occupy slots: {n}.<br>The plugin cannot yet confirm that background work has ended. It will free the slots once that work ends. If this persists, ask a DSH administrator to check. |
 | 无法再补写：因暂存空间不足丢失详情／整条记录丢失／写入结果无法确认。仅延迟写入时用 6.4.5 未保存句，不能断言已经丢失 | 暂存空间已满，部分详情已丢失，无法补回。<br>暂存空间已满，部分审查记录已丢失，无法补回。<br>无法确认这条记录是否已写入磁盘。为避免重复，插件不会再次写入这条记录。 | The record buffer was full. Some details were lost and cannot be recovered.<br>The record buffer was full. Some review records were lost and cannot be recovered.<br>The plugin cannot confirm whether this record was written to disk. To avoid a duplicate, it will not write it again. |
