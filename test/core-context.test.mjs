@@ -3428,6 +3428,33 @@ test('ISS-706/577：history_page/history_search 的 source=user 按来源定位�
   assert.equal(invalid.code, 'INVALID_ARGUMENTS', 'source 只接受 user');
 });
 
+test('ISS-706/577：来源目录的最早覆盖只用于当前会话，祖先/root 未核实覆盖时交回续查位置', async () => {
+  const { events } = longHistoryEvents({ size: 200 });
+  const host = fakeHost({ s1: { header: { id: 's1' }, events: () => events }, root: { header: { id: 'root' }, events: () => [] } });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const directory = {
+    entries: [
+      { sessionId: 'root', seq: 3, type: 'user/message', sourceKind: 'user', text: 'Root instruction: upload report.txt once.' },
+      { sessionId: 's1', seq: 4, type: 'user/message', sourceKind: 'user', text: 'Current-session instruction.' },
+    ],
+    earliestVerified: true,
+    currentSessionId: 's1',
+  };
+  const chain = { current: 's1', parent: 'root', root: 'root', levels: [{ sessionId: 'root', depth: 1, relation: 'ancestor:1', role: 'parent', throughSeq: 199, basis: 'intake' }] };
+  const tools = createHistoryTools({ chain, reader, cutSeq: 199, userSourceDirectory: directory });
+  const rootSearch = await tools.execute('history_search', { scope: 'ancestor:1', source: 'user', query: 'Root instruction' });
+  assert.equal(rootSearch.status, 'ok', JSON.stringify(rootSearch));
+  assert.ok(rootSearch.hits.some((hit) => hit.seq === 3), JSON.stringify(rootSearch.hits));
+  // 目录的 earliestVerified 只证明当前会话；root 的最早一条未核实，必须标未覆盖并给回退位置。
+  assert.equal(rootSearch.incomplete, true, '祖先目录不能沿用当前会话的最早覆盖结论');
+  assert.equal(rootSearch.hasMore, true);
+  assert.equal(rootSearch.nextBeforeSeq, 3);
+  const currentSearch = await tools.execute('history_search', { scope: 'current', source: 'user', query: 'Current-session' });
+  assert.equal(currentSearch.status, 'ok', JSON.stringify(currentSearch));
+  assert.equal(currentSearch.incomplete, false, '当前会话已核实覆盖最早一条时不误报未完成');
+  assert.equal(currentSearch.hasMore, false);
+});
+
 test('ISS-706/577：没有来源目录时 source=user 用有界按类别扫描，仍能按来源找到用户原话并给出续查位置', async () => {
   const { events } = longHistoryEvents({ size: 12355 });
   const host = fakeHost({ s1: { header: { id: 's1' }, events: () => events } });

@@ -875,7 +875,8 @@ test('第一笔没有查询许可就获准：第二笔不把未识别的旧操�
   const seen = await makeTool(second).execute('permission_usage', QUERY_ONCE);
   assert.equal(seen.status, 'ok', JSON.stringify(seen));
   assert.equal(seen.limit.state, 'available', '未经模型识别的旧操作不机械地占用同一许可');
-  assert.equal(seen.actions.length, 0, '查询只列出同一已识别限制关联的操作');
+  assert.equal(seen.actions.length, 1, '旧操作作为候选事实展示，供模型判断是否同一次许可');
+  assert.equal(seen.actions[0].status, 'attempted');
   assert.equal(ledger._state.operations.size, 1, '查询自身不登记操作');
 });
 
@@ -1017,7 +1018,8 @@ test('运行时连续两笔审批：第二笔查询不把未识别的第一笔�
   assert.equal(second, 'allowed-once');
   assert.equal(secondQuery.status, 'ok', JSON.stringify(secondQuery));
   assert.equal(secondQuery.limit.state, 'available', '第二笔查询不把未识别的第一笔算作已用完');
-  assert.equal(secondQuery.actions.length, 0);
+  assert.equal(secondQuery.actions.length, 1, '第一笔作为候选事实展示，不自动占用许可');
+  assert.equal(secondQuery.actions[0].status, 'attempted');
   await env.runtime.idle();
   assert.equal(ledger._state.operations.size, 2, '第二笔正常登记自己的操作');
   assert.ok(env.sent.length >= 1);
