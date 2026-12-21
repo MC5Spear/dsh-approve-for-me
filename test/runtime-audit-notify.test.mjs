@@ -1301,22 +1301,30 @@ test('中文档通知：各通知类别及其处置行都是中文，整行英�
   assert.ok(!nonSafety.includes(SAFETY_CONSTRAINT_EN), '授权不足不附指定英文原句');
 });
 
-test('接收方变化故障通知按具体失败码给出一次原句，不重复拼入类别外框', () => {
+test('接收方变化故障通知按具体失败码给出一次原句，并分清尚未发出与已发送', () => {
   const zh = composeNotification({
     kind: 'failure', language: 'zh', binding: BINDING, stage: 'reviewing',
     failureCategory: 'review-failed', failureCode: 'receiver-changed',
-    decision: { reason: '自动审查失败（审查模型接收方在发送前发生了变化，本次没有继续发送请求。）' },
+    decision: { reason: '自动审查失败（设置、适配器或凭据已更新。）' },
     limit: null,
   });
-  assert.match(zh, /审查模型接收方在发送前发生了变化，本次没有继续发送请求。/u);
-  assert.equal(zh.split('审查模型接收方在发送前发生了变化').length - 1, 1, '接收方变化说明只出现一次');
+  assert.match(zh, /审查服务已变更，已停止发送。本次审查尚未发出任何请求。/u);
+  assert.equal(zh.split('审查服务已变更').length - 1, 1, '接收方变化说明只出现一次');
   assert.doesNotMatch(zh, /自动审查失败（/u, '不把类别外框和原句重复拼在一起');
   const en = composeNotification({
     kind: 'failure', language: 'en', binding: BINDING, stage: 'reviewing',
     failureCategory: 'review-failed', failureCode: 'receiver-changed',
-    decision: { reason: 'Automatic review failed (review model recipient changed).' },
+    decision: { reason: 'Automatic review failed (settings, adapters, or credentials were updated).' },
     limit: null,
   });
-  assert.match(en, /The review model recipient changed before the request was sent, so the request was not sent\./u);
-  assert.equal(en.split('The review model recipient changed').length - 1, 1);
+  assert.match(en, /The review service changed\. No further requests will be sent\. No request was sent for this review\./u);
+  assert.equal(en.split('The review service changed').length - 1, 1);
+  // 已向原接收方发出过请求时不能再说“没有发送”；无法确认接收方时用另一句首句。
+  const sent = composeNotification({
+    kind: 'failure', language: 'zh', binding: BINDING, stage: 'reviewing',
+    failureCategory: 'review-failed', failureCode: 'receiver-changed',
+    decision: { reason: '自动审查失败（无法确认接收方当前版本。）' },
+    provider: 'p', model: 'reviewer', modelCalls: 2, limit: null,
+  });
+  assert.match(sent, /无法确认接收方仍是原来的审查服务，已停止发送。此前已向 p\/reviewer 发送过审查资料。/u);
 });

@@ -847,7 +847,7 @@ test('账本为进程级单例，可重置；重新建立工具不会沿用已�
   assert.equal(after.actions.length, 0, '重置后不把旧操作当成当前使用记录');
 });
 
-test('第一笔没有查询许可就获准并执行后，第二笔查询同一来源能看到这次真实尝试，且只登记一次', async () => {
+test('第一笔没有查询许可就获准：第二笔不把未识别的旧操作机械地算成同一许可', async () => {
   resetPermissionUsageLedger();
   const ledger = permissionUsageLedger();
   // 真实审查器装配后会把可见的用户授权来源交给提交段；这里用同一整理入口模拟其最小形状。
@@ -867,26 +867,16 @@ test('第一笔没有查询许可就获准并执行后，第二笔查询同一�
   assert.equal(ledger.inspectOperation(committed.operationId).status, 'attempted');
   assert.equal(ledger._state.operations.size, 1, '一次允许只登记一个操作');
 
+  // 需求 3.1.3：程序只在模型已识别共用许可时防止重复使用，不靠来源或命令匹配判断两笔授权相同。
+  // 第一笔从未查询许可，第二笔查询这条来源时不能凭来源相交把第一笔算作本限制的使用；
+  // 同一条消息里的另一事项也不会因此被永久占用。模型仍会看到材料中的真实尝试吗？不会：
+  // 未识别的关系不进入本限制的操作列表，两个模型都漏识别时仍是设计声明的残余风险。
   const second = makeBinding('noquery-second');
   const seen = await makeTool(second).execute('permission_usage', QUERY_ONCE);
   assert.equal(seen.status, 'ok', JSON.stringify(seen));
-  assert.equal(seen.limit.state, 'exhausted', '按尝试计次时已尝试一次即用完');
-  assert.equal(seen.limit.unit, 'attempt', '计次单位来自本次查询');
-  assert.equal(seen.actions.length, 1);
-  assert.equal(seen.actions[0].status, 'attempted');
-  assert.ok(seen.actions[0].evidence.includes('host-tool-succeeded-effect-unconfirmed'));
-  assert.deepEqual(seen.gaps, [], '材料里已有这次调用时不再报告没有相关操作');
-  assert.notEqual(seen.message, 'No related actions were found in the range checked. This does not establish that permission remains available.');
+  assert.equal(seen.limit.state, 'available', '未经模型识别的旧操作不机械地占用同一许可');
+  assert.equal(seen.actions.length, 0, '查询只列出同一已识别限制关联的操作');
   assert.equal(ledger._state.operations.size, 1, '查询自身不登记操作');
-
-  // 同一对象再来一笔：查询能看到已用完，提交段也不会重复放行。
-  const third = makeBinding('noquery-third');
-  const again = await makeTool(third).execute('permission_usage', QUERY_ONCE);
-  assert.equal(again.limit.state, 'exhausted');
-  const blocked = ledger.commitAllow({ approvalId: 'noquery-third', binding: third, now: 1001 });
-  assert.equal(blocked.ok, false);
-  assert.equal(blocked.state, 'exhausted');
-  assert.equal(ledger._state.operations.size, 1, '被拦下的第二笔没有登记第二个操作');
 });
 
 test('独立对象的持续授权不被另一对象已用完的单次许可拦下，同一对象仍只能放行一次', async () => {
@@ -972,7 +962,7 @@ test('旧占用且本笔未查询任何来源：不因同一条原文的旧限�
   assert.equal(ledger.inspectApproval('old-no-query').limits.length, 0, '本笔没有识别限制时不登记到旧限制');
 });
 
-test('运行时连续两笔审批：第二笔查询能看到第一笔的真实尝试，固定答允许也被提交段拦住', async (t) => {
+test('运行时连续两笔审批：第二笔查询不把未识别的第一笔算作占用，各自正常放行', async (t) => {
   resetPermissionUsageLedger();
   const ledger = permissionUsageLedger();
   const clock = fakeClock();
@@ -1021,15 +1011,16 @@ test('运行时连续两笔审批：第二笔查询能看到第一笔的真实�
   ledger.observeToolResult({ name: firstBinding.toolName, callId: firstBinding.callId, agent: { session: { id: 's1' } } }, { isError: false });
 
   const second = await env.request('s1', 'c-once-2');
-  assert.equal(second, 'rejected');
+  // 第一笔从未查询许可，第二笔查询这条来源也不能把第一笔机械地算成同一许可：
+  // 需求 3.1.3 只要求防止已识别的同一次许可被并发使用；未识别时由模型判断，两个模型
+  // 都漏识别是设计声明的残余风险，不能反过来把同条消息里的其他授权永久锁住。
+  assert.equal(second, 'allowed-once');
   assert.equal(secondQuery.status, 'ok', JSON.stringify(secondQuery));
-  assert.equal(secondQuery.limit.state, 'exhausted', '第二笔查询看到第一笔已尝试，不再报告可用');
-  assert.equal(secondQuery.actions.length, 1);
-  assert.equal(secondQuery.actions[0].status, 'attempted');
+  assert.equal(secondQuery.limit.state, 'available', '第二笔查询不把未识别的第一笔算作已用完');
+  assert.equal(secondQuery.actions.length, 0);
   await env.runtime.idle();
-  assert.equal(ledger._state.operations.size, 1, '第二笔没有登记第二个操作');
+  assert.equal(ledger._state.operations.size, 2, '第二笔正常登记自己的操作');
   assert.ok(env.sent.length >= 1);
-  assert.ok(env.sent.at(-1).text.includes(decisionText('en', 'permission-exhausted')), env.sent.at(-1).text);
 });
 
 test('运行时独立对象的持续授权不被另一对象已用完的单次许可拦下', async (t) => {

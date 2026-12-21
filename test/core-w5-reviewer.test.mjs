@@ -2499,3 +2499,13 @@ test('审查器：接收方在发送前发生代次、注册、路由或元数�
   assert.equal(metaLlm.calls.length, 1);
   assert.match(String(metaVerdict.reason), /model identity or capability metadata changed/u);
 });
+
+test('接收方代次在首次准备就读不到时停止，不发出请求', async () => {
+  const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')] });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { receiverEpoch: () => undefined } });
+  const verdict = await reviewer.review(binding({ approvalId: 'a-epoch-unconfirmed' }), { cfg, signal: new AbortController().signal });
+  assert.equal(verdict.kind, 'failure');
+  assert.equal(verdict.failureCode, 'receiver-changed');
+  assert.match(String(verdict.reason), /could not be confirmed/u);
+  assert.equal(llm.calls.length, 0, '无法确认接收方时不发送任何模型请求');
+});

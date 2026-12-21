@@ -73,7 +73,7 @@ function makeCtx(home, { liveSessions = [], filesystem = true, driveTypes } = {}
   const llm = {
     listProviders: () => [{ id: 'p' }],
     // 可配置供应商目录（design §6.2）：供应商设置命名空间用于接收方代次；此替身与默认路由 p 对应。
-    listConfigurableProviders: () => [{ provider: 'p', settingsNs: 'llm-pi-ai/p' }],
+    listConfigurableProviders: () => [{ provider: 'p', settingsNs: 'llm-pi-ai/p', nativeAuth: { env: ['P_API_KEY'], oauth: false } }],
     resolveModelInfo: async (provider, model) => ({
       provider,
       id: model,
@@ -1400,6 +1400,16 @@ test('入口接线：设置文档事件只在插件自身命名空间变化时�
     const credentialRow = (await env.provided.approveForMe.traceRecords('s1')).records.at(-1);
     const credentialDetail = await env.provided.approveForMe.traceRecord('s1', credentialRow.approvalId);
     assert.equal(credentialDetail.record.failureCode, 'receiver-changed');
+    // 环境凭据引用按供应商归属：其他引用的变化不中断在途审查；该路由认证读取的引用变化才停。
+    const referenceUpdated = env.listeners.find((entry) => entry.event === 'credentials/reference-updated');
+    const beforeUnrelatedRef = calls.length;
+    const unrelatedRef = await runGated('c-unrelated-ref', () => referenceUpdated.handler('OTHER_API_KEY'));
+    assert.equal(unrelatedRef, 'allowed-once', '其他供应商/无关凭据引用变化不中断在途审查');
+    assert.equal(calls.length, beforeUnrelatedRef + 2, '无关引用变化后仍按原路由重试');
+    const beforeProviderRef = calls.length;
+    const providerRef = await runGated('c-provider-ref', () => referenceUpdated.handler('P_API_KEY'));
+    assert.equal(providerRef, 'rejected', '该路由认证读取的引用变化按接收方变化拒绝');
+    assert.equal(calls.length, beforeProviderRef + 1, '第一次尝试后不再发起重试请求');
   } finally {
     await env.dispose();
     rmSync(home, { recursive: true, force: true });
