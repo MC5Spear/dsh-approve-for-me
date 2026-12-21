@@ -38,6 +38,17 @@ function loaderEntry(name, inject = '') {
   return { name, fiber: { state: 2, inject: injectMap } };
 }
 
+/**
+ * 真实宿主装载条目形状（cordis-plugin-loader Entry）：配置文件模块名在 `options.name`，
+ * 插件导出的运行名在 `fiber.runtime.name`。两者通常不同（认证组件包
+ * `@deepseek-ai/dsh-host-authentication-token` 的运行名是 `host-authentication-token`）。
+ */
+function realLoaderEntry(packageName, inject = '') {
+  const runtimeName = packageName.replace(/^@deepseek-ai\/dsh-/u, '');
+  const injectMap = typeof inject === 'string' && inject.length > 0 ? { [inject]: {} } : {};
+  return { options: { id: runtimeName, name: packageName }, fiber: { state: 2, inject: injectMap, runtime: { name: runtimeName } } };
+}
+
 function defaultEntries() {
   return [
     loaderEntry('dsh-client-connection', 'connection'),
@@ -454,6 +465,20 @@ test('前台答复：待答、失败、取消、空答复、修复结果与不�
   const extension = makeProducer({ entries: [...defaultEntries(), loaderEntry('dsh-unknown-auth', 'connection.authentication')] });
   await driveForeground(extension.producer, extension.state, session, agent, { callId: 'c-ext' });
   assert.equal(extension.ledger.qualificationOf('s1', 'foreground', 'c-ext')?.gap, 'question-reply-channel-unverified');
+
+  // 真实宿主条目形状：包名与运行名不同时仍认得出标准认证组件（ISS-720 关联的渠道误判）。
+  const realShape = makeProducer({
+    entries: [
+      realLoaderEntry('@deepseek-ai/dsh-client-connection', 'connection'),
+      realLoaderEntry('@deepseek-ai/dsh-host-authentication-token', 'connection.authentication'),
+      realLoaderEntry('@deepseek-ai/dsh-client-remote-connection', 'connection.authentication'),
+      realLoaderEntry('@deepseek-ai/dsh-api-remotes'),
+      realLoaderEntry('@deepseek-ai/dsh-api-gateway'),
+    ],
+  });
+  await driveForeground(realShape.producer, realShape.state, session, agent, { callId: 'c-real-shape' });
+  assert.equal(realShape.ledger.qualificationOf('s1', 'foreground', 'c-real-shape')?.verified, true);
+  assert.equal(realShape.ledger.qualificationOf('s1', 'foreground', 'c-real-shape')?.gap, undefined);
 
   // 本机/ SDK 应答者。
   for (const localPackage of ['dsh-cua-mcp', 'dsh-sdk-jsonrpc-server']) {
