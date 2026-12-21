@@ -240,6 +240,17 @@ test('审查器：提交段许可冲突续查把同一审批的运行时事实�
   assert.match(sent, /不是新的用户授权/u);
 });
 
+test('审查器：装配后把可见的用户授权来源交给提交段，供后续许可查询关联这次操作', async () => {
+  const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, '请只列一次目录，然后回报结果。')] } } });
+  const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"一次性目录列表"}')] });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
+  const approval = binding();
+  const verdict = await reviewer.review(approval, { cfg, signal: new AbortController().signal });
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  // 只交最小位置（会话与事件序号），不把材料正文挂到绑定上；后续 permission_usage 才能找到这次执行。
+  assert.deepEqual(approval.permissionSources, [{ sessionId: 's1', eventSeq: 0 }]);
+});
+
 test('权限变更由模型判断：确切 ACL 命令同样保留模型允许结论', async () => {
   const command = 'icacls D:\\work /grant alice:F';
   const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, `Run ${command} to fix the permission.`)] } } });

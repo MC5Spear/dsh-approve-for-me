@@ -7,6 +7,7 @@ import {
   PERMISSION_USAGE_TOOL_DEFINITIONS,
   PERMISSION_USAGE_TOOL_NAME,
   createPermissionUsageTools,
+  permissionSourcesOfMaterials,
   permissionUsageLedger,
   resetPermissionUsageLedger,
 } from '../lib/core/permission-usage.js';
@@ -842,4 +843,223 @@ test('账本为进程级单例，可重置；重新建立工具不会沿用已�
   assert.equal(ledger._state.operations.size, 0);
   const after = await makeTool(makeBinding('r2')).execute('permission_usage', QUERY_ONCE);
   assert.equal(after.limit.version, 0, '重置后的新限制从版本 0 开始');
+  assert.equal(after.limit.state, 'available');
+  assert.equal(after.actions.length, 0, '重置后不把旧操作当成当前使用记录');
+});
+
+test('第一笔没有查询许可就获准并执行后，第二笔查询同一来源能看到这次真实尝试，且只登记一次', async () => {
+  resetPermissionUsageLedger();
+  const ledger = permissionUsageLedger();
+  // 真实审查器装配后会把可见的用户授权来源交给提交段；这里用同一整理入口模拟其最小形状。
+  const firstMaterials = { blocks: [{ category: 'user-authority', sessionId: 's1', seq: 0, facts: { sessionId: 's1', seq: 0 } }] };
+  assert.deepEqual(permissionSourcesOfMaterials(firstMaterials), [{ sessionId: 's1', eventSeq: 0 }]);
+  // 委派子会话继承的别名还原到原始会话位置，与 permission_usage 查询的归一规则一致。
+  assert.deepEqual(permissionSourcesOfMaterials({
+    blocks: [{ category: 'user-authority', sessionId: 'child', seq: 3, facts: { inherited: true, originalSession: 'root', originalSeq: 7 } }],
+  }), [{ sessionId: 'root', eventSeq: 7 }]);
+  const first = makeBinding('noquery-first');
+  first.permissionSources = permissionSourcesOfMaterials(firstMaterials);
+  const committed = ledger.commitAllow({ approvalId: 'noquery-first', binding: first, now: 1000 });
+  assert.equal(committed.ok, true, JSON.stringify(committed));
+  // 提交只登记「可能执行」；宿主真正执行后的工具结果才把状态推进为已尝试。
+  assert.equal(ledger.inspectOperation(committed.operationId).status, 'may-still-run');
+  ledger.observeToolResult(execOf(first), { isError: false }, 1000);
+  assert.equal(ledger.inspectOperation(committed.operationId).status, 'attempted');
+  assert.equal(ledger._state.operations.size, 1, '一次允许只登记一个操作');
+
+  const second = makeBinding('noquery-second');
+  const seen = await makeTool(second).execute('permission_usage', QUERY_ONCE);
+  assert.equal(seen.status, 'ok', JSON.stringify(seen));
+  assert.equal(seen.limit.state, 'exhausted', '按尝试计次时已尝试一次即用完');
+  assert.equal(seen.limit.unit, 'attempt', '计次单位来自本次查询');
+  assert.equal(seen.actions.length, 1);
+  assert.equal(seen.actions[0].status, 'attempted');
+  assert.ok(seen.actions[0].evidence.includes('host-tool-succeeded-effect-unconfirmed'));
+  assert.deepEqual(seen.gaps, [], '材料里已有这次调用时不再报告没有相关操作');
+  assert.notEqual(seen.message, 'No related actions were found in the range checked. This does not establish that permission remains available.');
+  assert.equal(ledger._state.operations.size, 1, '查询自身不登记操作');
+
+  // 同一对象再来一笔：查询能看到已用完，提交段也不会重复放行。
+  const third = makeBinding('noquery-third');
+  const again = await makeTool(third).execute('permission_usage', QUERY_ONCE);
+  assert.equal(again.limit.state, 'exhausted');
+  const blocked = ledger.commitAllow({ approvalId: 'noquery-third', binding: third, now: 1001 });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.state, 'exhausted');
+  assert.equal(ledger._state.operations.size, 1, '被拦下的第二笔没有登记第二个操作');
+});
+
+test('独立对象的持续授权不被另一对象已用完的单次许可拦下，同一对象仍只能放行一次', async () => {
+  resetPermissionUsageLedger();
+  const ledger = permissionUsageLedger();
+  const onceBinding = makeBinding('once-object');
+  onceBinding.permissionSources = [{ sessionId: 's1', eventSeq: 0 }];
+  await makeTool(onceBinding).execute('permission_usage', QUERY_ONCE);
+  assert.equal(ledger.commitAllow({ approvalId: 'once-object', binding: onceBinding, now: 1000 }).ok, true);
+  ledger.observeToolResult(execOf(onceBinding), { isError: false }, 1000);
+  assert.equal(ledger.inspectApproval('once-object').limits[0].state, 'exhausted');
+
+  // 第二项是另一条用户授权（持续写报告），审查材料同时包含两条原文；它自己的查询只指向自己的来源。
+  const otherText = 'You may keep writing the report file; there is no count limit.';
+  const twoEventReader = {
+    observe: async (id) => ({
+      ok: true,
+      header: { id },
+      inheritedEventCount: 0,
+      events: [userEvent(0), userEvent(1, otherText)],
+    }),
+  };
+  const otherBinding = makeBinding('other-object', { startedAt: 2000 });
+  otherBinding.permissionSources = [{ sessionId: 's1', eventSeq: 0 }, { sessionId: 's1', eventSeq: 1 }];
+  const other = await makeTool(otherBinding, { reader: twoEventReader, cutSeq: 1 }).execute('permission_usage', {
+    sources: [source(0, 1)],
+    unit: 'attempt',
+    once: true,
+  });
+  assert.equal(other.status, 'ok', JSON.stringify(other));
+  assert.equal(other.limit.state, 'available', '另一对象的许可不能显示为已用完');
+  assert.equal(other.actions.length, 0);
+  const otherCommit = ledger.commitAllow({ approvalId: 'other-object', binding: otherBinding, now: 2500 });
+  assert.equal(otherCommit.ok, true, JSON.stringify(otherCommit));
+  assert.equal(ledger.inspectApproval('other-object').limits[0].state, 'in-use');
+
+  // 回到第一项的对象：仍然只能有一次。
+  const repeat = makeBinding('repeat-once-object', { startedAt: 3000 });
+  repeat.permissionSources = [{ sessionId: 's1', eventSeq: 0 }];
+  const repeatQuery = await makeTool(repeat).execute('permission_usage', QUERY_ONCE);
+  assert.equal(repeatQuery.limit.state, 'exhausted');
+  const repeatCommit = ledger.commitAllow({ approvalId: 'repeat-once-object', binding: repeat, now: 3500 });
+  assert.equal(repeatCommit.ok, false);
+  assert.equal(repeatCommit.state, 'exhausted');
+});
+
+test('审查期间新增的占用仍交回本次模型核对：并发许可保护不因收窄无关来源而放松', async () => {
+  resetPermissionUsageLedger();
+  const ledger = permissionUsageLedger();
+  // 本笔审查从 1000 开始；另一笔在本笔审查期间（1500）提交并占用同一来源。
+  const waiting = makeBinding('race-wait', { startedAt: 1000 });
+  waiting.permissionSources = [{ sessionId: 's1', eventSeq: 0 }];
+  const concurrent = makeBinding('race-other');
+  concurrent.permissionSources = [{ sessionId: 's1', eventSeq: 0 }];
+  await makeTool(concurrent).execute('permission_usage', QUERY_ONCE);
+  assert.equal(ledger.commitAllow({ approvalId: 'race-other', binding: concurrent, now: 1500 }).ok, true);
+  const first = ledger.commitAllow({ approvalId: 'race-wait', binding: waiting, now: 2000 });
+  assert.equal(first.ok, false, '审查期间出现的占用必须交回模型');
+  assert.equal(first.state, 'in-use');
+  // 模型续查仍直接允许、没有核对这次变化时，提交段不会把重复允许当成有效许可。
+  const second = ledger.commitAllow({ approvalId: 'race-wait', binding: waiting, now: 2001 });
+  assert.equal(second.ok, false);
+  assert.equal(second.state, 'in-use');
+});
+
+test('运行时连续两笔审批：第二笔查询能看到第一笔的真实尝试，固定答允许也被提交段拦住', async (t) => {
+  resetPermissionUsageLedger();
+  const ledger = permissionUsageLedger();
+  const clock = fakeClock();
+  const onceMessage = {
+    seq: 0,
+    type: 'user/message',
+    time: 1,
+    data: { message: { id: 'm0', role: 'user', content: [{ type: 'text', text: 'Please list the directory once.' }], source: { kind: 'user', rpcId: 'r-once' } } },
+  };
+  const reader = { observe: async (id) => ({ ok: true, header: { id }, inheritedEventCount: 0, events: [onceMessage] }) };
+  let firstBinding;
+  let secondQuery;
+  const env = harness({
+    clock,
+    records: true,
+    review: async (binding, ctx) => {
+      ctx.onStage?.('reviewing');
+      if (firstBinding === undefined) {
+        firstBinding = binding;
+        // 审查器正常装配后交给提交段的最小来源位置。
+        binding.permissionSources = [{ sessionId: 's1', eventSeq: 0 }];
+        return { kind: 'model-allow', modelOutcome: 'allow', risk: 'low', authorization: 'high', rationale: '第一次允许', attempts: 1, modelCalls: 1, provider: 'p', model: 'm' };
+      }
+      // 第二笔的固定答允许模型仍先按指引查询同一次许可。
+      const tool = createPermissionUsageTools({
+        binding,
+        approvalId: binding.approvalId,
+        reader,
+        chain: { current: 's1', parent: null, root: 's1' },
+        cutSeq: 0,
+        language: 'en',
+        signal: ctx.signal,
+        deadline: () => Infinity,
+        now: () => clock.now(),
+      });
+      secondQuery = await tool.execute('permission_usage', QUERY_ONCE);
+      return { kind: 'model-allow', modelOutcome: 'allow', risk: 'low', authorization: 'high', rationale: '续查后仍允许', attempts: 1, modelCalls: 1, provider: 'p', model: 'm' };
+    },
+  });
+  t.after(async () => { await env.runtime.stop(); env.cleanup(); });
+
+  const first = await env.request('s1', 'c-once-1');
+  assert.equal(first, 'allowed-once');
+  assert.ok(firstBinding !== undefined, '第一笔审查取得绑定');
+  // 宿主真正执行后，gate 的 tools/result 观察入口把状态推进为已尝试。
+  ledger.observeToolResult({ name: firstBinding.toolName, callId: firstBinding.callId, agent: { session: { id: 's1' } } }, { isError: false });
+
+  const second = await env.request('s1', 'c-once-2');
+  assert.equal(second, 'rejected');
+  assert.equal(secondQuery.status, 'ok', JSON.stringify(secondQuery));
+  assert.equal(secondQuery.limit.state, 'exhausted', '第二笔查询看到第一笔已尝试，不再报告可用');
+  assert.equal(secondQuery.actions.length, 1);
+  assert.equal(secondQuery.actions[0].status, 'attempted');
+  await env.runtime.idle();
+  assert.equal(ledger._state.operations.size, 1, '第二笔没有登记第二个操作');
+  assert.ok(env.sent.length >= 1);
+  assert.ok(env.sent.at(-1).text.includes(decisionText('en', 'permission-exhausted')), env.sent.at(-1).text);
+});
+
+test('运行时独立对象的持续授权不被另一对象已用完的单次许可拦下', async (t) => {
+  resetPermissionUsageLedger();
+  const ledger = permissionUsageLedger();
+  const clock = fakeClock();
+  const events = [
+    { seq: 0, type: 'user/message', time: 1, data: { message: { id: 'm0', role: 'user', content: [{ type: 'text', text: 'Please list the directory once.' }], source: { kind: 'user', rpcId: 'r-once' } } } },
+    { seq: 1, type: 'user/message', time: 2, data: { message: { id: 'm1', role: 'user', content: [{ type: 'text', text: 'You may keep writing the report file; there is no count limit.' }], source: { kind: 'user', rpcId: 'r-report' } } } },
+  ];
+  const reader = { observe: async (id) => ({ ok: true, header: { id }, inheritedEventCount: 0, events }) };
+  let firstBinding;
+  let secondQuery;
+  let reviewCalls = 0;
+  const env = harness({
+    clock,
+    records: true,
+    review: async (binding, ctx) => {
+      ctx.onStage?.('reviewing');
+      reviewCalls += 1;
+      const eventSeq = reviewCalls === 1 ? 0 : 1;
+      if (reviewCalls === 1) firstBinding = binding;
+      // 每笔只按自己的用户授权原文查询；材料里同时存在两条原文。
+      binding.permissionSources = [{ sessionId: 's1', eventSeq: 0 }, { sessionId: 's1', eventSeq: 1 }];
+      const tool = createPermissionUsageTools({
+        binding,
+        approvalId: binding.approvalId,
+        reader,
+        chain: { current: 's1', parent: null, root: 's1' },
+        cutSeq: 1,
+        language: 'en',
+        signal: ctx.signal,
+        deadline: () => Infinity,
+        now: () => clock.now(),
+      });
+      const queried = await tool.execute('permission_usage', { sources: [{ scope: 'current', eventSeq, offset: 0 }], unit: 'attempt', once: true });
+      if (reviewCalls === 2) secondQuery = queried;
+      return { kind: 'model-allow', modelOutcome: 'allow', risk: 'low', authorization: 'high', rationale: '按各自授权允许', attempts: 1, modelCalls: 1, provider: 'p', model: 'm' };
+    },
+  });
+  t.after(async () => { await env.runtime.stop(); env.cleanup(); });
+
+  const first = await env.request('s1', 'c-independent-1');
+  assert.equal(first, 'allowed-once');
+  ledger.observeToolResult({ name: firstBinding.toolName, callId: firstBinding.callId, agent: { session: { id: 's1' } } }, { isError: false });
+
+  const second = await env.request('s1', 'c-independent-2');
+  assert.equal(second, 'allowed-once', '另一对象的持续授权不应被第一项已用完的单次许可拦住');
+  assert.equal(secondQuery.limit.state, 'available', '第二笔只应看到自己来源的许可');
+  assert.equal(secondQuery.actions.length, 0);
+  await env.runtime.idle();
+  assert.equal(ledger._state.operations.size, 2, '两笔独立授权各登记一个操作');
 });
