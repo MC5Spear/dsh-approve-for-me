@@ -2,13 +2,13 @@
  * strict codec 与 invocation 契约的单一判据源（离线、纯对象检查，无外部依赖）。
  *
  * 依据两处宿主源（@deepseek-ai/dsh-typert-loader 与 @deepseek-ai/dsh-typert-registry
- * 均 0.2.1-rc.5，行号以该版本 lib/index.js 为准）：
+ * 在 DSH 0.3.0-rc.1 至 rc.4 四版中 lib/index.js 逐字节相同，行号以该文件为准）：
  *   - `dsh-typert-loader/lib/index.js`：`requireInvocation`（157-218，注册期校验）——
  *     invocation 的 id/service/namespace/method 非空、receiver 为 direct 或 context、
- *     wire 字段不重复、json 参数不得声明 lookup；`requireStrictCodec` 连同
- *     `requireSchemaProjection`（219-235）——codec 须 `mode:'strict'`、`typeSymbol` 非空、
- *     `create` 是函数；`decode`/`encode` 存在则须为函数。
- *   - `dsh-typert-registry/lib/index.js` 的 `materializeSchema`（564-573，消费约定）：
+ *     wire 字段不重复、json 参数不得声明 lookup；`requireSchemaProjection`（219-228）与
+ *     `requireStrictCodec`（229-235，内部调用前者）——codec 须 `mode:'strict'`、`typeSymbol`
+ *     非空、`create` 是函数；`decode`/`encode` 存在则须为函数。
+ *   - `dsh-typert-registry/lib/index.js` 的 `materializeSchema`（571-580，消费约定）：
  *     `create()` 的返回值就是 schema，本仓库约定该返回值必须是 zod v4 实例
  *     （判据 `'_zod' in 返回值`）。
  *

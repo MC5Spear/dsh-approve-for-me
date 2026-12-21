@@ -98,7 +98,7 @@ export function loadAdmission(root) {
 /**
  * 导出兼容线主版本（design §9.3）：集合成员须全形如 `X.Y.Z-rc.N` 且主三段一致。
  * @param {string[]} members 准入集合成员。
- * @returns {{ok: true, line: string}} 线主版本（如 `0.2.1`）。
+ * @returns {{ok: true, line: string}} 线主版本（如 `0.3.0`）。
  * @returns {{ok: false, error: string}} 不是单一 RC 线（混线、混通道或缺预发布段）。
  */
 export function deriveLine(members) {
