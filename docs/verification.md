@@ -115,11 +115,11 @@ C:/Program Files/Microsoft/Edge/Application/msedge.exe
 
 ### 3.1 准备宿主解析树
 
-按[需求 1.3](<requirements.md#13-当前兼容基准>)逐版核对目标宿主。先检查 `package.json` 中的 `engines.dsh` 和五个接口包的版本声明是否覆盖同一组目标版本。若少列某个 RC，应指出缺少的版本，不能只测试声明中已有的版本。宿主接入测试需要能解析以下依赖：
+按[需求 1.3](<requirements.md#13-当前兼容基准>)逐版核对目标宿主。先检查 `package.json` 中的 `engines.dsh` 和七个接口包的版本声明是否覆盖同一组目标版本（`tools/host-admission.mjs` 把这八处声明归一后必须相等）。若少列某个 RC，应指出缺少的版本，不能只测试声明中已有的版本。宿主接入测试需要能解析以下依赖：
 
-- 同一目标版本和同一棵宿主依赖树中的五个接口包：`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-typert-protocol`、`@deepseek-ai/dsh-user-approval`、`@deepseek-ai/dsh-sandbox-policy` 和 `@deepseek-ai/dsh-permission-presets`。
+- 同一目标版本和同一棵宿主依赖树中的七个接口包：`@deepseek-ai/dsh-app-boot`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-official-bundles`、`@deepseek-ai/dsh-typert-protocol`、`@deepseek-ai/dsh-user-approval`、`@deepseek-ai/dsh-sandbox-policy` 和 `@deepseek-ai/dsh-permission-presets`。`lib/core/host-guard.js` 的启动守卫按同一组七包核对实际解析到的版本与依赖树。
 - `@deepseek-ai/cordis` 满足 `~4.2.0`，`@deepseek-ai/schemastery` 满足 `~3.20.0`，`zod` 满足 `^4.4.3`。
-- 单独核对客户端控件或旧会话格式时，相应测试还可能读取 `@deepseek-ai/dsh-client-ui-primitives` 或 `@deepseek-ai/dsh-session-format-v3-to-v4`，不能把这些测试依赖当成上述五项。
+- 单独核对客户端控件或旧会话格式时，相应测试还可能读取 `@deepseek-ai/dsh-client-ui-primitives` 或 `@deepseek-ai/dsh-session-format-v3-to-v4`，不能把这些测试依赖当成上述七项。
 
 优先使用经过核对的完整目标 DSH 安装。以下命令只在当前 PowerShell 进程中指定测试用目录，替换路径后运行。切换 RC 时改用另一棵匹配的树并重新启动测试进程。
 
@@ -128,7 +128,7 @@ $env:DSAFM_HOST_MODULES = "<目标 DSH 的完整依赖目录>\node_modules"
 node --import ./tools/_host-hooks.mjs --test --experimental-test-isolation=none test/core-guard-lifecycle.test.mjs
 ```
 
-解析钩子按本机 `hostModules`、`<DSH_HOME>/profiles/node_modules`、Windows npm 全局 DSH 依赖树尝试候选。候选须能读取 zod 和带 `.volatile()` 的 schemastery；没有可用候选时交回 Node 默认解析。设置目录不等于实际使用了该目录。分别核对五个接口包解析到的位置和版本，记录真实宿主与依赖来源。测试结束恢复原有环境变量或关闭专用终端。
+解析钩子按本机 `hostModules`、`<DSH_HOME>/profiles/node_modules`、Windows npm 全局 DSH 依赖树尝试候选。候选须能读取 zod 和带 `.volatile()` 的 schemastery；没有可用候选时交回 Node 默认解析。设置目录不等于实际使用了该目录。分别核对七个接口包解析到的位置和版本，记录真实宿主与依赖来源。测试结束恢复原有环境变量或关闭专用终端。
 
 上述命令是启动检查的模块测试，含可控反例，不证明已加载目标宿主。旧 CI 和 `test/host-tree.test.mjs` 仍涉及上一条兼容线的依赖，不能用它们代替本线的同版、同树核对。分别验证缺包、准入范围外、不同版本和混用安装树；正常加载与审批另走第 9 节。
 

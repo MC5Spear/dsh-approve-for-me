@@ -612,9 +612,9 @@ const stream = prepared.stream({ ...prepared.config, system, messages, ...toolOp
 
 ### 11.1 版本与接口证据
 
-目标是 DSH `0.3.0-rc.1` 至 `0.3.0-rc.4`，使用同一份安装件。把 `package.json` 中 `engines.dsh` 与五项宿主 peer（`dsh-llm`、`dsh-typert-protocol`、`dsh-user-approval`、`dsh-sandbox-policy`、`dsh-permission-presets`）同步为四个精确版本的 `||` 集合。`lib/core/host-guard.js` 比较集合相等并核对真实加载版本、清单和物理依赖树，识别 pnpm 布局与符号链接；还要同运行宿主版本核对，不能让另一棵内部一致的树冒充。新引入的宿主接口也须与本次宿主同版同树。不能用删除 peer、放宽范围或在 profile 安装另一套宿主来消除冲突。
+目标是 DSH `0.3.0-rc.1` 至 `0.3.0-rc.4`，使用同一份安装件。把 `package.json` 中 `engines.dsh` 与七项宿主 peer（`dsh-app-boot`、`dsh-llm`、`dsh-official-bundles`、`dsh-typert-protocol`、`dsh-user-approval`、`dsh-sandbox-policy`、`dsh-permission-presets`）同步为四个精确版本的 `||` 集合（`tools/host-admission.mjs` 归一这八处声明）。`lib/core/host-guard.js` 比较集合相等并核对真实加载版本、清单和物理依赖树，识别 pnpm 布局与符号链接；还要同运行宿主版本核对，不能让另一棵内部一致的树冒充。新引入的宿主接口也须与本次宿主同版同树。不能用删除 peer、放宽范围或在 profile 安装另一套宿主来消除冲突。
 
-四个官方 `@deepseek-ai/dsh` 包的 Node 范围均为 `^24.22.3 || >=26.13.1`。对照发布包的源码和类型声明，五个直接接口以及 `dsh-session`、`dsh-session-query`、`dsh-subagent`、`dsh-system-prompt`、`dsh-subprocess`、`dsh-tool-registry-ptc`、`dsh-token-meter` 和 `dsh-llm-retry` 在所查四版间无源码或声明变更。`dsh-api-remotes` 仍以 waterfall 转发 `approval/request` 和 `user-questions/request`。接口相同不保证加载顺序、客户端、部署和依赖解算相同。
+四个官方 `@deepseek-ai/dsh` 包的 Node 范围均为 `^24.22.3 || >=26.13.1`。对照发布包的源码和类型声明，`dsh-llm`、`dsh-typert-protocol`、`dsh-user-approval`、`dsh-sandbox-policy`、`dsh-permission-presets` 五项以及 `dsh-session`、`dsh-session-query`、`dsh-subagent`、`dsh-system-prompt`、`dsh-subprocess`、`dsh-tool-registry-ptc`、`dsh-token-meter` 和 `dsh-llm-retry` 在所查四版间无源码或声明变更。`dsh-api-remotes` 仍以 waterfall 转发 `approval/request` 和 `user-questions/request`。接口相同不保证加载顺序、客户端、部署和依赖解算相同。
 
 | 版本 | 同一包怎样适配、验证什么 |
 | --- | --- |
