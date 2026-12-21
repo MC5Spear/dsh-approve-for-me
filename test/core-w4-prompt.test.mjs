@@ -93,6 +93,13 @@ test('两语系统提示：节顺序一致、工具清单齐全、安全拒绝�
   assert.ok(zh.text.includes(conditionZh), '中文系统提示带安全拒绝适用条件原文');
   assert.match(zh.text, /拒绝时请用 denial_kind 标明原因/u, '中文输出契约给出分类说明');
   assert.match(en.text, /For a denial, indicate why in denial_kind/u, '英文输出契约给出分类说明');
+  // 需求 4.3：审批意见是交付成果——拒绝写决定性缺项与可执行下一步；允许也写有依据的重要提醒，但不附条件。
+  assert.match(zh.text, /允许时也把材料中已有明确依据/u, '中文提示要求允许时给出有依据的重要提醒');
+  assert.match(en.text, /When allowing, still put important issues/u, '英文提示要求允许时给出有依据的重要提醒');
+  assert.match(zh.text, /决定性缺项/u);
+  assert.match(en.text, /decisive gap/u);
+  assert.match(zh.text, /裁剪或压缩也不证明安全/u);
+  assert.match(en.text, /trimming or compaction is not proof of safety/u);
   for (const key of ['prohibited', 'unsafe', 'other']) {
     assert.ok(zh.text.includes(key) && en.text.includes(key), `两语输出契约列出 ${key}`);
   }
