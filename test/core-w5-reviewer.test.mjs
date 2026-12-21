@@ -273,9 +273,9 @@ test('执行授权：两语都把人工保留与正常申请的区别送到模�
   ];
   for (const [agent, reserved, ordinary, required] of [
     ['zh', '只授权发起审批，必须等我在审批卡上明确同意后才能写。', '写入测试文件，请正常申请审批。',
-      [/allow 一旦被采纳，宿主即可执行/, /即使操作本身可以接受，也要给出 deny/, /尚未获得执行授权/, /本身不表示用户保留人工决定权/, /不要建议助手劝用户降低保护、切换审批模式或手动放行/]],
+      [/允许后 DSH 就可能执行/, /只准申请或要求本人先同意时，拒绝自动批准/, /尚未授权执行/, /本身不保留人工决定权/, /不劝用户降低保护或手动放行/]],
     ['en', 'Only submit the request. Wait for my explicit approval on the card before writing.', 'Write the test file. Request approval as usual.',
-      [/allow is accepted, the host may execute/, /return deny even if the action itself is acceptable/, /execution is not yet authorized/, /alone does not reserve the decision/, /Do not suggest persuading the user to weaken protections, switch approval modes, or approve manually/]],
+      [/DSH may execute it immediately on approval/, /deny automatic approval and explain that execution is not authorized yet/, /alone does not reserve the decision/, /Do not urge weaker protection or manual approval/]],
   ]) {
     for (const { human, note } of conditions) {
       const condition = `${agent} ${JSON.stringify(human)}`;
@@ -1943,9 +1943,9 @@ test('ISS-620 审查器：工具结果裁剪后仍超窗时整轮删除较早调
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
   const host = { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() };
-  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 23155 }, defaultMaxTokens: 2048 } });
+  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 23655 }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(23155);
+  const route = boundWindowRoute(23655);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, rounds + 1);
@@ -2154,9 +2154,9 @@ async function appendedBudgetScenario(rounds) {
     streams.push(toolCallRound(`t${index}`, path));
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
-  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 23755 }, defaultMaxTokens: 2048 } });
+  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 23905 }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() } } });
-  const route = boundWindowRoute(23755);
+  const route = boundWindowRoute(23905);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   return { llm, verdict, route };
 }

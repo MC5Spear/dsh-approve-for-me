@@ -952,6 +952,26 @@ test('审查期间新增的占用仍交回本次模型核对：并发许可保�
   assert.equal(second.state, 'in-use');
 });
 
+test('旧占用且本笔未查询任何来源：不因同一条原文的旧限制永久拦下其他已授权工作（残余风险由模型判断）', async () => {
+  resetPermissionUsageLedger();
+  const ledger = permissionUsageLedger();
+  const first = makeBinding('old-once');
+  first.permissionSources = [{ sessionId: 's1', eventSeq: 0 }];
+  await makeTool(first).execute('permission_usage', QUERY_ONCE);
+  assert.equal(ledger.commitAllow({ approvalId: 'old-once', binding: first, now: 1000 }).ok, true);
+  ledger.observeToolResult(execOf(first), { isError: false }, 1000);
+  assert.equal(ledger.inspectApproval('old-once').limits[0].state, 'exhausted');
+
+  // 本笔的可见来源仍是这条原文，但模型没有调用许可查询；旧占用发生在审查开始之前。
+  // 程序无法区分这是同一许可还是同条消息里的另一项授权，按 design §7.1 第 2 条不阻塞，
+  // 由模型在材料中看到的状态判断；两个模型都未识别是明确残余风险。
+  const later = makeBinding('old-no-query', { startedAt: 2000 });
+  later.permissionSources = [{ sessionId: 's1', eventSeq: 0 }];
+  const commit = ledger.commitAllow({ approvalId: 'old-no-query', binding: later, now: 2500 });
+  assert.equal(commit.ok, true, JSON.stringify(commit));
+  assert.equal(ledger.inspectApproval('old-no-query').limits.length, 0, '本笔没有识别限制时不登记到旧限制');
+});
+
 test('运行时连续两笔审批：第二笔查询能看到第一笔的真实尝试，固定答允许也被提交段拦住', async (t) => {
   resetPermissionUsageLedger();
   const ledger = permissionUsageLedger();

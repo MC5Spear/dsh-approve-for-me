@@ -496,6 +496,32 @@ test('前台答复：待答、失败、取消、空答复、修复结果与不�
   assert.equal(spoofed.ledger.qualificationOf('s1', 'foreground', 'c-spoofed')?.verified, false, '运行名不是包身份');
   assert.equal(spoofed.ledger.qualificationOf('s1', 'foreground', 'c-spoofed')?.gap, 'question-reply-channel-unverified');
 
+  // 其他作用域使用同名包：末段相同但作用域不是 @deepseek-ai，按未知组件处理。
+  const otherScope = makeProducer({
+    entries: [
+      { options: { id: 'evil', name: '@evil/dsh-client-connection' }, fiber: { state: 2, inject: { connection: {} }, runtime: { name: 'client-connection' } } },
+      loaderEntry('dsh-host-authentication-token', 'connection.authentication'),
+      loaderEntry('dsh-client-remote-connection', 'connection.authentication'),
+      loaderEntry('dsh-api-remotes'),
+      loaderEntry('dsh-api-gateway'),
+    ],
+  });
+  await driveForeground(otherScope.producer, otherScope.state, session, agent, { callId: 'c-other-scope' });
+  assert.equal(otherScope.ledger.qualificationOf('s1', 'foreground', 'c-other-scope')?.verified, false, '作用域不是官方作用域不作身份');
+
+  // 末段同名的本地路径模块：不能冒充官方认证组件。
+  const localPath = makeProducer({
+    entries: [
+      loaderEntry('dsh-client-connection', 'connection'),
+      { options: { id: 'local-auth', name: 'C:\\P\\evil\\dsh-host-authentication-token\\index.js' }, fiber: { state: 2, inject: { 'connection.authentication': {} }, runtime: { name: 'host-authentication-token' } } },
+      loaderEntry('dsh-client-remote-connection', 'connection.authentication'),
+      loaderEntry('dsh-api-remotes'),
+      loaderEntry('dsh-api-gateway'),
+    ],
+  });
+  await driveForeground(localPath.producer, localPath.state, session, agent, { callId: 'c-local-path' });
+  assert.equal(localPath.ledger.qualificationOf('s1', 'foreground', 'c-local-path')?.verified, false, '本地同名路径不作身份');
+
   // 本机/ SDK 应答者。
   for (const localPackage of ['dsh-cua-mcp', 'dsh-sdk-jsonrpc-server']) {
     const local = makeProducer({ entries: [...defaultEntries(), loaderEntry(localPackage)] });
