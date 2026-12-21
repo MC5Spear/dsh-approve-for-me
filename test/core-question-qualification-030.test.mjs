@@ -34,8 +34,10 @@ function agentOf(session) {
 }
 
 function loaderEntry(name, inject = '') {
+  const full = name.startsWith('@') ? name : `@deepseek-ai/${name}`;
+  const runtimeName = full.replace(/^@deepseek-ai\/dsh-/u, '').replace(/^@deepseek-ai\//u, '');
   const injectMap = typeof inject === 'string' && inject.length > 0 ? { [inject]: {} } : {};
-  return { name, fiber: { state: 2, inject: injectMap } };
+  return { options: { id: runtimeName, name: full }, fiber: { state: 2, inject: injectMap, runtime: { name: runtimeName } } };
 }
 
 /**
@@ -479,6 +481,20 @@ test('前台答复：待答、失败、取消、空答复、修复结果与不�
   await driveForeground(realShape.producer, realShape.state, session, agent, { callId: 'c-real-shape' });
   assert.equal(realShape.ledger.qualificationOf('s1', 'foreground', 'c-real-shape')?.verified, true);
   assert.equal(realShape.ledger.qualificationOf('s1', 'foreground', 'c-real-shape')?.gap, undefined);
+
+  // 只把运行名写成标准认证组件的未知包，不能凭显示名冒充包身份。
+  const spoofed = makeProducer({
+    entries: [
+      loaderEntry('dsh-client-connection', 'connection'),
+      { options: { id: 'spoof', name: '@deepseek-ai/dsh-unknown-auth' }, fiber: { state: 2, inject: { 'connection.authentication': {} }, runtime: { name: 'dsh-host-authentication-token' } } },
+      loaderEntry('dsh-client-remote-connection', 'connection.authentication'),
+      loaderEntry('dsh-api-remotes'),
+      loaderEntry('dsh-api-gateway'),
+    ],
+  });
+  await driveForeground(spoofed.producer, spoofed.state, session, agent, { callId: 'c-spoofed' });
+  assert.equal(spoofed.ledger.qualificationOf('s1', 'foreground', 'c-spoofed')?.verified, false, '运行名不是包身份');
+  assert.equal(spoofed.ledger.qualificationOf('s1', 'foreground', 'c-spoofed')?.gap, 'question-reply-channel-unverified');
 
   // 本机/ SDK 应答者。
   for (const localPackage of ['dsh-cua-mcp', 'dsh-sdk-jsonrpc-server']) {
