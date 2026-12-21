@@ -196,32 +196,38 @@ export function checkDocLinks(root, docs) {
 
 // ── 配置事实（真实 schema 树派生，不建第二份表） ────────────────────────────
 
-/** FIELDS 之外的专用设置控件；是否可编辑还须核对渲染和保存路径。 */
+/** FIELDS 之外的专用设置控件；全部经设置页分组（GROUPS 的 `special` 项）渲染，是否可编辑还须核对渲染和保存路径。 */
 export const DEDICATED_CONTROLS = ['trigger.presets', 'reviewer.model', 'reviewer.parentModelRules', 'concurrency.models'];
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const pathArray = (key) => `\\[\\s*${key.split('.').map((part) => `"${part}"`).join('\\s*,\\s*')}\\s*\\]`;
 
-/** 专用控件必须既被渲染，又进入保存计划；仅在字典或 schema 中出现路径不算入口。 */
+/**
+ * 专用控件必须同时满足三点，仅在字典或 schema 中出现路径不算入口：
+ * 1. 挂进设置页分组（GROUPS 的 `special: "<名>"` 项），并经 `specialOf[item.special]()` 取该行的渲染函数；
+ * 2. 该行自己的第一个 `fieldShell({...})` 调用里写明本字段的 `path`——扫描不越过下一个 `fieldShell(`，
+ *    删掉行内路径后不能借别处的同一路径蒙混；
+ * 3. 进入保存计划：两张映射表经各自路径常数写 `ops.push({ op: "set", ... })`；默认模型与接管预设列在
+ *    `SPECIAL_PLAN` 数组字面量内（扫描到收尾的 `];` 即止），由 `spec.path` 统一写出操作。
+ */
 export function dedicatedControlsEditable(clientSource) {
   const out = [];
-  for (const [key, row, alias, special] of [
-    ['reviewer.model', 'modelRow'],
-    ['trigger.presets', 'presetsRow', undefined, 'presets'],
-    ['reviewer.parentModelRules', 'mapRow', 'RULES_PATH', 'map'],
-    ['concurrency.models', 'concurrencyModelsRow', 'CONCURRENCY_MODELS_PATH', 'concurrencyModels'],
+  for (const [key, row, special, alias] of [
+    ['reviewer.model', 'modelRow', 'model'],
+    ['trigger.presets', 'presetsRow', 'presets'],
+    ['reviewer.parentModelRules', 'mapRow', 'map', 'RULES_PATH'],
+    ['concurrency.models', 'concurrencyModelsRow', 'concurrencyModels', 'CONCURRENCY_MODELS_PATH'],
   ]) {
     const target = alias ?? pathArray(key);
-    const attached = special
-      ? new RegExp(`\\b${special}: ${row}\\b`).test(clientSource)
-        && new RegExp(`special: "${special}"`).test(clientSource)
-        && /specialOf\[item\.special\]\(\)/u.test(clientSource)
-      : new RegExp(`\\b${row}\\(\\)`).test(clientSource);
-    const rendered = attached && new RegExp(`const ${row} = \\(\\) =>\\s*fieldShell\\(\\{[^]*?path:\\s*${target}\\s*,`).test(clientSource);
+    const grouped = new RegExp(`special: "${special}"`).test(clientSource)
+      && new RegExp(`\\b${special}: ${row}\\b`).test(clientSource)
+      && /specialOf\[item\.special\]\(\)/u.test(clientSource);
+    const rendered = grouped
+      && new RegExp(`const ${row} = \\(\\) =>\\s*fieldShell\\(\\{(?:(?!\\bfieldShell\\()[^])*?path:\\s*${target}\\s*,`).test(clientSource);
     const saved = alias
       ? new RegExp(`const ${alias} = ${pathArray(key)};`).test(clientSource)
         && new RegExp(`ops\\.push\\(\\{ op: "set", path: ${alias}, value:`).test(clientSource)
-      : new RegExp(`const SPECIAL_PLAN = \\[[^]*?path:\\s*${target}`).test(clientSource)
+      : new RegExp(`const SPECIAL_PLAN = \\[(?:(?!\\];)[^])*?path:\\s*${target}`).test(clientSource)
         && /ops\.push\(\{ op: "set", path: spec\.path, value: nextValue \}\)/u.test(clientSource);
     if (rendered && saved) out.push(key);
   }

@@ -52,6 +52,17 @@ const expectIssue = (issues, key, message) => assert.ok(
   issues.some((issue) => issue.problem.includes(key) && issue.problem.includes(message)),
   `应检出 ${key} / ${message}，实际：${JSON.stringify(issues)}`,
 );
+/** needle 在 text 中出现的次数。 */
+const occurrences = (text, needle) => text.split(needle).length - 1;
+/** 删掉第 index 处（从 0 起）出现的 needle，其余原样保留；不足时断言失败。 */
+function removeNth(text, needle, index) {
+  let at = -1;
+  for (let i = 0; i <= index; i++) {
+    at = text.indexOf(needle, at + 1);
+    assert.ok(at >= 0, `"${needle}" 至少出现 ${index + 1} 次`);
+  }
+  return text.slice(0, at) + text.slice(at + needle.length);
+}
 
 test('配置事实与 schema 生效叶、完整生效默认逐项一致，退役占位不冒充字段', () => {
   const leavesOf = (value, prefix, out) => {
@@ -81,32 +92,62 @@ test('配置事实与 schema 生效叶、完整生效默认逐项一致，退役
   assert.ok(retired.length > 0);
   for (const key of retired) assert.equal(facts.has(key), false, key);
   for (const key of facts.keys()) assert.equal(retired.some((path) => path.startsWith(`${key}.`)), false, key);
-  assert.equal(facts.get('reviewer.temperature').default, undefined);
-  assert.deepEqual(facts.get('reviewer.temperature').numericRange, [0, 2]);
-  assert.equal(facts.get('reviewer.temperature').integer, false);
+  // 0.3.0 线退役的温度、回复上限、旧字典与迁移状态不再是生效字段。
+  for (const key of ['reviewer.temperature', 'reviewer.maxTokens', 'reviewer.byParentModel', 'migration.dataSendingAccepted']) assert.equal(facts.has(key), false, key);
+  // 生效数值字段按 schema 与写入校验给出整数性和范围：毫秒字段上限 2^31-1，计数字段到安全整数上界。
+  assert.equal(facts.get('reviewer.timeoutMs').integer, true);
   assert.deepEqual(facts.get('reviewer.timeoutMs').numericRange, [0, 2147483647]);
-  assert.deepEqual(facts.get('reviewer.maxTokens').numericRange, [0, Number.MAX_SAFE_INTEGER]);
-  assert.equal(facts.get('migration.dataSendingAccepted').max, 128);
-  assert.equal(facts.get('reviewer.temperature').effective, 'A');
-  assert.equal(facts.get('reviewer.byParentModel').effective, 'A');
+  assert.equal(facts.get('reviewer.timeoutMs').boundClass, 'T');
+  assert.deepEqual(facts.get('concurrency.max').numericRange, [0, Number.MAX_SAFE_INTEGER]);
+  assert.equal(facts.get('concurrency.max').boundClass, 'N+S');
+  // 默认审查模型有真实页面控件（基本设置）并走保存路径，生效档是 A 而不是「仅宿主热更新」。
+  assert.equal(facts.get('reviewer.model').default, '');
+  assert.equal(facts.get('reviewer.model').page, true);
+  assert.equal(facts.get('reviewer.model').effective, 'A');
   assert.equal(facts.get('context.redactPatterns').effective, 'C');
 });
 
-test('客户端入口必须来自当前FIELDS、真实专用控件与保存路径，普通字典提及不算', () => {
+test('客户端入口必须来自当前FIELDS、经分组渲染的真实专用控件与保存路径，普通字典提及不算', () => {
   const client = readFileSync(path.join(ROOT, 'client.js'), 'utf8');
   const paths = parseClientFields(client);
-  assert.ok(paths.includes('reviewer.temperature'));
-  assert.ok(paths.includes('ui.trace.maxBytes'));
+  assert.ok(paths.includes('reviewer.timeoutMs'));
+  assert.ok(paths.includes('ui.trace.diskMaxBytes'));
+  // 退役字段与专用控件都不在 FIELDS 普通行里。
   assert.equal(paths.includes('reviewer.toolTimeoutMs'), false);
+  assert.equal(paths.includes('reviewer.model'), false);
   assert.deepEqual(parseClientFields('const unrelated = [{section: "x", path: ["fake"]}];'), []);
-  assert.deepEqual([...dedicatedControlsEditable(client)].sort(), [
-    'concurrency.models', 'reviewer.model', 'reviewer.parentModelRules', 'trigger.presets',
-  ]);
-  assert.deepEqual(compatMappingEditable(client), ['reviewer.byParentModel']);
-  assert.deepEqual(compatMappingEditable('// reviewer.byParentModel'), []);
-  assert.equal(dedicatedControlsEditable(client.replace('path: CONCURRENCY_MODELS_PATH, value: persistable', 'path: removedPath, value: persistable')).includes('concurrency.models'), false);
-  assert.equal(dedicatedControlsEditable(client.replace('concurrencyModels: concurrencyModelsRow', 'concurrencyModels: removedRow')).includes('concurrency.models'), false);
-  assert.deepEqual(compatMappingEditable(client.replace('path: LEGACY_PATH, value: projection.legacy', 'path: removedPath, value: projection.legacy')), []);
+  // 四个专用控件都经 GROUPS 的 special 项与 specialOf[item.special]() 渲染，并进入保存计划。
+  const all = ['concurrency.models', 'reviewer.model', 'reviewer.parentModelRules', 'trigger.presets'];
+  const editableOf = (source) => [...dedicatedControlsEditable(source)].sort();
+  assert.deepEqual(editableOf(client), all);
+  // 旧字典行的兼容入口已退役：源码里即使保留写入形态，也没有可编辑入口。
+  assert.deepEqual(compatMappingEditable(client), []);
+  assert.deepEqual(compatMappingEditable('ops.push({ op: "set", path: ["reviewer", "byParentModel"], value: x })'), []);
+  // 分组挂载被移除：specialOf 表里不再有该行，或 GROUPS 里没有该项。
+  for (const [key, needle] of [
+    ['reviewer.model', 'model: modelRow'],
+    ['trigger.presets', 'presets: presetsRow'],
+    ['reviewer.parentModelRules', 'map: mapRow'],
+    ['concurrency.models', 'concurrencyModels: concurrencyModelsRow'],
+  ]) {
+    assert.equal(occurrences(client, needle), 1, needle);
+    assert.deepEqual(editableOf(client.replace(needle, 'removed')), all.filter((name) => name !== key), needle);
+  }
+  for (const [key, special] of [['reviewer.model', 'model'], ['trigger.presets', 'presets'], ['reviewer.parentModelRules', 'map'], ['concurrency.models', 'concurrencyModels']]) {
+    assert.equal(occurrences(client, `{ special: "${special}" }`), 1, special);
+    assert.deepEqual(editableOf(client.replace(`{ special: "${special}" }`, '{ path: ["gone"] }')), all.filter((name) => name !== key), special);
+  }
+  // 行内 path 被删：扫描不得越过本行的 fieldShell 借用别处的同一路径（第二处是 modelRow 自己的 path）。
+  assert.equal(occurrences(client, 'path: ["reviewer", "model"],'), 2);
+  assert.equal(editableOf(removeNth(client, 'path: ["reviewer", "model"],', 1)).includes('reviewer.model'), false);
+  assert.equal(editableOf(client.replace('path: RULES_PATH,', 'path: removedPath,')).includes('reviewer.parentModelRules'), false);
+  assert.equal(editableOf(client.replace('path: CONCURRENCY_MODELS_PATH,', 'path: removedPath,')).includes('concurrency.models'), false);
+  // 保存路径被删：SPECIAL_PLAN 条目、映射表写入口与两表共用的 spec.path 写出各自只使对应控件失效。
+  assert.equal(editableOf(client.replace('{ path: ["reviewer", "model"], toValue:', '{ toValue:')).includes('reviewer.model'), false);
+  assert.equal(editableOf(client.replace('{ path: ["trigger", "presets"], toValue:', '{ toValue:')).includes('trigger.presets'), false);
+  assert.deepEqual(editableOf(client.replace('path: CONCURRENCY_MODELS_PATH, value: persistable', 'path: removedPath, value: persistable')), all.filter((name) => name !== 'concurrency.models'));
+  assert.deepEqual(editableOf(client.replace('path: RULES_PATH, value: projection.rules', 'path: removedPath, value: projection.rules')), all.filter((name) => name !== 'reviewer.parentModelRules'));
+  assert.deepEqual(editableOf(client.replace('ops.push({ op: "set", path: spec.path, value: nextValue })', 'ops.push({ op: "set", path: "x", value: nextValue })')), ['concurrency.models', 'reviewer.parentModelRules']);
 });
 
 test('当前两语完整五列表不误报；JSON默认空白和联合类型转义可等义表达', (t) => {
@@ -120,7 +161,7 @@ test('每一个当前字段都检查类型和默认，缺失、退役、重复�
     expectIssue(checkPair(t, (text) => setCell(text, key, 1, 'wrong-type')), key, '类型列');
     expectIssue(checkPair(t, (text) => setCell(text, key, 2, '`"wrong-default"`')), key, '默认值');
   }
-  expectIssue(checkPair(t, (text) => changeRow(text, 'reviewer.maxTokens', () => '')), 'reviewer.maxTokens', '缺少字段');
+  expectIssue(checkPair(t, (text) => changeRow(text, 'concurrency.queueMax', () => '')), 'concurrency.queueMax', '缺少字段');
   expectIssue(checkPair(t, (text) => changeRow(text, 'reviewer.timeoutMs', (cells) => `| ${cells.join(' | ')} |\n| \`reviewer.toolTimeoutMs\` | integer | \`5000\` | 毫秒，0立即到点 | 保存 |`)), 'reviewer.toolTimeoutMs', '不是实现中的配置键');
   // 退役键若被种回两语参考表，每份文档都必须各自报出，不能只在一份里检出。
   for (const key of Object.keys(RETIRED_FIELDS)) {
@@ -130,25 +171,25 @@ test('每一个当前字段都检查类型和默认，缺失、退役、重复�
   expectIssue(checkPair(t, (text) => changeRow(text, 'mode', (cells) => `| ${cells.join(' | ')} |\n| ${cells.join(' | ')} |`)), 'mode', '重复出现');
 });
 
-test('枚举全部值及非法附加值、默认温度缺席、范围上下界和单位均可检出', (t) => {
+test('枚举全部值及非法附加值、数组默认空白、范围上下界和单位均可检出', (t) => {
   for (const key of ['mode', 'language.ui', 'ui.trace.capture']) {
     const values = facts.get(key).enumValues;
     expectIssue(checkPair(t, (text) => setCell(text, key, 3, values.slice(1).join(' / '))), key, '允许值集合');
     expectIssue(checkPair(t, (text) => setCell(text, key, 3, `${values.join(' / ')} / illegal`)), key, '允许值集合');
   }
-  expectIssue(checkPair(t, (text) => setCell(text, 'reviewer.temperature', 2, '')), 'reviewer.temperature', '默认值');
-  for (const range of ['[1,2]，0有效', '[0,3]，0有效']) {
-    expectIssue(checkPair(t, (text) => setCell(text, 'reviewer.temperature', 3, range)), 'reviewer.temperature', '范围');
+  expectIssue(checkPair(t, (text) => setCell(text, 'trigger.presets', 2, '')), 'trigger.presets', '默认值');
+  // 计数字段的范围继承自表格前言（0–9007199254740991）：行内写成别的区间即报范围不符。
+  for (const range of ['[1,2]，0不提供名额', '[0,9007199254740990]，0不提供名额']) {
+    expectIssue(checkPair(t, (text) => setCell(text, 'concurrency.max', 3, range)), 'concurrency.max', '范围');
   }
   expectIssue(checkPair(t, (text) => setCell(text, 'reviewer.timeoutMs', 3, '毫秒 10–2147483647，0立即超时')), 'reviewer.timeoutMs', '范围');
   expectIssue(checkPair(t, (text) => setCell(text, 'reviewer.timeoutMs', 3, '毫秒 0–9007199254740991，0立即超时')), 'reviewer.timeoutMs', '范围');
-  expectIssue(checkPair(t, (text) => text.replaceAll('9007199254740991', '9007199254740990')), 'reviewer.maxTokens', '范围');
+  expectIssue(checkPair(t, (text) => text.replaceAll('9007199254740991', '9007199254740990')), 'concurrency.max', '范围');
   expectIssue(checkPair(t, (text) => text.replaceAll('0–2147483647', '1–2147483647')), 'reviewer.timeoutMs', '范围');
   expectIssue(checkPair(t, (text) => setCell(text, 'reviewer.timeoutMs', 3, '0立即超时')), 'reviewer.timeoutMs', '单位');
-  expectIssue(checkPair(t, (text) => setCell(text, 'ui.trace.maxBytes', 3, '0不裁剪')), 'ui.trace.maxBytes', '单位');
-  expectIssue(checkPair(t, (text) => setCell(text, 'migration.dataSendingAccepted', 3, '最多127字符')), 'migration.dataSendingAccepted', '长度上限');
+  expectIssue(checkPair(t, (text) => setCell(text, 'ui.trace.diskMaxBytes', 3, '0不裁剪')), 'ui.trace.diskMaxBytes', '单位');
   expectIssue(checkPair(t, (text) => setCell(text, 'reviewer.parentModelRules', 3, '任意非空规则行')), 'reviewer.parentModelRules', '容量');
-  expectIssue(checkPair(t, (text) => setCell(text, 'reviewer.byParentModel', 3, '任意非空旧字典')), 'reviewer.byParentModel', '容量');
+  expectIssue(checkPair(t, (text) => setCell(text, 'trigger.presets', 3, '任意非空清单')), 'trigger.presets', '容量');
   expectIssue(checkPair(t, (text) => setCell(text, 'context.redactPatterns', 3, '最多 64 条、每条 256 字符')), 'context.redactPatterns', '容量');
   expectIssue(checkPair(t, (text) => setCell(text, 'concurrency.models', 3, '最多 31 行')), 'concurrency.models', '容量');
   expectIssue(checkPair(t, (text) => setCell(text, 'context.redactPatterns', 2, 'Five bundled rules')), 'context.redactPatterns', '默认值');
