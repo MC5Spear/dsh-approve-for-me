@@ -6,6 +6,16 @@ Read [known issues and verification gaps (Chinese)](<docs/issues.md>) at the exa
 
 This file explains version changes, their impact, and upgrade actions. See the [user reference](<docs/user-reference.en.md>) for installation and current usage. Historical entries describe their own versions only.
 
+## 0.3.0-alpha.21+dsh.0.3.0-rc — unpublished test candidate
+
+DSH `0.3.0-rc.1` through `0.3.0-rc.4` use the same archive. These changes are relative to alpha.17. **Turn off coverage and back up settings, session choices and records first. Do not use this candidate for unattended work with real data.** Check the [upgrade steps](<docs/user-reference.en.md#migration>) and [known issues (Chinese)](<docs/issues.md>).
+
+- **Automatic reasoning effort no longer favors low.** It follows DSH or the service default, not the acting assistant’s effort. Time, cost and decisions may change. Supported explicit choices remain in effect. To keep low effort, select `low` on a model that supports it.
+- `reviewer.maxTokens` no longer overrides reply length. Positive values stop applying; the previous `0` behavior is unchanged. Reply length, room for input and cost may change. `reviewer.temperature` no longer overrides the host, even at `0`. Setting `reviewer.interpreterHints` to `false` no longer disables reminders for applicable commands.
+- `ui.injectMaxBytes` no longer sets notice length. Long fields can be read in parts without the old `ui.trace.maxBytes` display limit. Automatic paging replaces `ui.trace.maxRecords`. **Opening the view loads history even if the old value was `0`.** Turn off **Show review records** to avoid loading the list. This does not stop capture, delete records or recover missing content.
+- Settings now have eight groups. Changing the default permissions before installation can hide Auto approval. **This build’s new repair feature failed to restore the missing preset.** [Keep the existing settings and use manual approval](<docs/user-reference.en.md#restore-preset>). Do not change other presets to compensate.
+- New checks cover answer sources, related attachments and one-time permission. The plugin can still miss valid answers or previous uses, or block unrelated work. Summarizing material during a review may require additional calls. **Refer to past review analyses (experimental)** is off by default. It may increase input and cost; an earlier reason is never a new grant of permission.
+
 ## 0.3.0-alpha.17+dsh.0.3.0-rc — unpublished test candidate
 
 Targets DSH `0.3.0-rc.1` and `0.3.0-rc.2` and requires Node.js `^24.22.3 || >=26.13.1`. These are changes since the last public build on the old line, not a stable release. Check [usage limits](<docs/user-reference.en.md#known-issues>) and [current issues (Chinese)](<docs/issues.md>) first.
