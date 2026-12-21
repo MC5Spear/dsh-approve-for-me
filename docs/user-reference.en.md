@@ -26,7 +26,7 @@ The plugin is intended only for covered local sandbox escalations dispatched by 
 
 The [network-share setting](<#shared-drive-reads>) controls the reviewer’s own file lookups. It does not limit DSH itself or exclude material already loaded into the session. If shared project instructions must not go to the selected model, use a local workspace that does not load them or a standard preset outside plugin coverage.
 
-Use synthetic data in an isolated environment that restricts file, process and network access. If the model searches session state saved by DSH and the host allows access, it may find replies belonging to another task. No such transfer was observed in testing. Creating a new session or changing `DSH_HOME` does not change the host’s read permissions. See [current issues (Chinese)](<issues.md>) for other limits and pending checks.
+Use synthetic data in an isolated environment that restricts file, process and network access. If the model searches session state saved by DSH and the host allows access, it may find replies belonging to another task. In an offline check the file tool could read a synthetic session cache. The check did not use private data or send that cache to a model. Creating a new session or changing `DSH_HOME` does not change the host’s read permissions. See [current issues (Chinese)](<issues.md>) for other limits and pending checks.
 
 ### New messages and cancellation
 
@@ -98,9 +98,13 @@ For loading failures, keep versions and sanitized errors and use a matching arti
 <a id="restore-preset"></a>
 ### 1.5 What if Auto approval is missing from the permissions menu?
 
-**This build may not let you restore the preset from the plugin details.** Just changing the default for new sessions to Read only before installation can make DSH save the entire list, hiding the new option. In testing, the plugin was active and settings were writable, but adding the preset was unavailable. Selecting `auto-approve` failed as well. An enabled plugin does not mean the session can use it.
+**Check the session’s permissions menu first.** Even after a fresh installation, plugin details can say “Could not verify that only this profile would change. The preset was not added.” This refers to the check for adding a preset, not an installation failure. If the plugin’s preset is already available, do not add it again. If a preset has the same name but different settings, ask the administrator to check it rather than overwrite it.
 
-Save your work, refresh once, and verify the installation source, full version and menu. If the option is still missing, keep the configuration and backups and use a standard preset with a human answerer. **Do not delete the whole list, add existing presets to coverage, or switch to full access.** There is no verified self-service repair that preserves the original settings. Tell the administrator what you changed before installation, which options remain and whether the plugin is active. See [current issues (Chinese)](<issues.md#preset-missing>).
+Changing the default permissions before installation can make DSH retain the old list and hide the new option. **On rc.2, the preview worked, but Confirm addition reported that the service was not ready. The preset remained missing.** Save your work, refresh, and check the loaded version. On the machine running DSH, open plugin details and select **Check the preset list again**.
+
+- A preview is available only if you see **Add the Auto approval preset**. Verify the profile name. DSH checks session permissions locally and reloads its permission service when adding the preset. Finish active work and pending approvals first. Cancel to keep things unchanged. Choose **Confirm addition** only to add this one preset. It uses workspace-write and still requires approval for escalation. The preset can remain after removal.
+- Check that the default, existing options, session permissions and plugin coverage have not changed. **Adding a preset does not select it.** Once it is available, test a real approval as described above. If disconnected or uncertain, recheck rather than resubmit.
+- If you cannot add it or confirm that it took effect, keep the configuration and backups. Use a standard preset that lets a person respond. Ask the administrator to check the previous default, available options and plugin status. **Do not delete the entire list, add existing presets to coverage or switch to full access.** See [current issues (Chinese)](<issues.md#preset-missing>).
 
 <a id="migration"></a>
 ## 2. What to check before and after upgrading
@@ -140,7 +144,7 @@ Defaults are `enabled=true`, `mode=rules`, and `trigger.presets=['auto-approve']
 - `allowEscalationTo` is the highest target that may be reviewed and allowed, not permission for everything below it.
 - `mode=off` stops new takeover. `enabled=false` requires host reload to unregister. Requests not dispatched under the host's `never` policy are invisible to the plugin.
 
-For headless or CI runs using `workspace-write`, the default does not cover escalations. If an isolated test must use this preset, explicitly add `workspace-write` to `trigger.presets` without removing any presets you still need, and ensure DSH uses an approval policy that dispatches requests. Without a human answerer, an uncovered request remains denied; `fallback=ask` does not create a human channel.
+For headless or CI runs using `workspace-write`, the default does not cover escalations. Do not extend coverage to work around a missing preset. Only if a separate, isolated headless test needs this preset, explicitly add `workspace-write` to `trigger.presets` without removing any presets you still need, and ensure DSH uses an approval policy that dispatches requests. Without a human answerer, an uncovered request remains denied; `fallback=ask` does not create a human channel.
 
 ### Delegation and forks
 
@@ -165,7 +169,11 @@ Open settings on the machine running DSH via a loopback address. Check deadlines
 
 Custom setting means a user override, even when equal to the default. Restore default only stages removal and still needs Save. Read back to confirm inheritance was restored. If the host writes the inherited value back as a user override, the page reports an incomplete reset; an administrator can back up and remove only that field. Do not delete the whole configuration. There is no reset-all action.
 
-Except for fields marked Reload below, changes apply to subsequent requests. **Wait for pending reviews to finish before editing settings or switching models.** The plugin may mistake an unrelated change for a change of recipient and interrupt review. If a permission conflict requires another check, that check may not retain the original selection. Increasing shared capacity wakes the queue. Decreasing it neither preempts work nor resets deadlines. The interface uses the current display language. Active validation rejects invalid effective settings, but behavior differs during reload and across configuration paths. Correct a rejected draft before saving. If the plugin fails to load after a configuration change, check the DSH startup log for the cause and restore valid settings before relying on it.
+**Check the impact before saving.** Review settings usually affect later requests, but concurrency changes also affect queued requests. Changes to disk limits can delete entire existing session records even without a new request. Back up first.
+
+**Wait for pending reviews to finish before changing models, service accounts, credentials, or the display language.** Changing the display language alone can interrupt a review. A check on a one-time grant can send the current request’s data to the newly selected model, even at another provider. Changing credentials for a custom service can cause later calls to use a different account even if the model name stays the same.
+
+Increasing shared capacity wakes the queue. Decreasing it neither preempts work nor resets deadlines. The interface uses the current display language. Active validation rejects invalid effective settings, but behavior differs during reload and across configuration paths. Correct a rejected draft before saving. If the plugin fails to load after a configuration change, check the DSH startup log for the cause and restore valid settings before relying on it.
 
 Administrators manage fields without controls through the target profile's user configuration, normally `profiles/<profile-name>/cordis.patch.yml` under the host data directory. Back up and avoid concurrent settings writes. This shows one row, not a whole-file replacement:
 
@@ -179,7 +187,14 @@ Administrators manage fields without controls through the target profile's user 
 <a id="models"></a>
 ### 4.2 Select a reviewer
 
-**Do not rely on the session indicator to identify the recipient in this build.** A session can show the global default even if an acting-model rule selects another reviewer. In a test, the session reported GLM-5.3-Flash, but the rule sent the request to GLM-5.3. If one session’s choice is damaged, saving another session first can rebuild the file. The affected session can then appear to have no previous choice and use another model. Stop coverage, back up, and check all affected sessions. Leave automatic approval off if any potential recipient is unsuitable.
+**Check possible recipients before sending a request.** The indicator can be wrong even when the services are available. In one test, clearing the session choice made the composer say the reviewer would follow the acting model, GLM-5.3-Flash. A matching rule actually sent the review to GLM-5.4. Check the session choice, model selection rules and global default together. Leave automatic approval off if any potential recipient is unsuitable.
+
+<a id="choice-recovery"></a>
+**If a session’s stored choice is damaged, do not save another session’s choice first.** This can rebuild the file. Affected sessions can then appear to have no previous choice and inherit a different model.
+
+1. Stop the affected tasks. Confirm that no requests are pending or under review. Turn off coverage and [back up the original file](<#traces-storage>).
+2. Check the backup, the global default, the rules, and all services and accounts that might receive data. If you cannot verify that they are acceptable, leave coverage off and ask an administrator for help.
+3. Turning off coverage hides the model selector. Reenable coverage temporarily only in isolation, with all tasks stopped and all potential recipients verified. In each eligible session, reselect the reviewer and check that the choice was saved. Do not submit tasks during recovery. Decide whether to continue testing only after checking all affected sessions.
 
 **Check how well the model understands the scope of permission before comparing speed and cost.** Even with the full instructions, a model can miss a restriction, approve an unauthorized action, or block a valid one. For long sessions, nested delegations, and complex scripts, choose a model that follows instructions, finds earlier decisions, uses investigation tools, and reasons about the actual consequences. Try the same write twice with synthetic data in an isolated environment: first authorize the write, then in a separate test authorize only submitting the request. Check the model’s rationale, the final decision, and whether the file was actually written.
 
@@ -210,7 +225,7 @@ Exact-provider mappings precede any-provider mappings. Duplicate conditions cann
 <a id="configuration"></a>
 ## 5. All effective configuration
 
-Defaults apply to omitted fields only. Integers are non-negative safe integers, `0–9007199254740991`; milliseconds are further limited to `0–2147483647`. Save applies settings-page changes to subsequent requests. Reload means applying or reloading host configuration. See each field for zero and empty values, and [settings](<#settings>) for how to handle save and reload failures.
+Defaults apply to omitted fields only. Integers are non-negative safe integers, `0–9007199254740991`; milliseconds are further limited to `0–2147483647`. Save means the change takes effect after saving in settings. Reload means applying or reloading host configuration. Concurrency limits also affect queued requests, and disk limits also apply to existing records. See each field for zero and empty values, and [settings](<#settings>) for how to handle save and reload failures.
 
 ### 5.1 Coverage and human handling
 
@@ -235,10 +250,10 @@ Defaults apply to omitted fields only. Integers are non-negative safe integers, 
 | `reviewer.model` | string or ModelChoice | `""` | `provider/model` or `{model, effort}`; empty follows the acting model at the global step | Save the model and effort in Basic settings |
 | `reviewer.parentModelRules` | object[] | `[]` | At most 64 rows: `match{provider,model}`, `target{provider,model}`, optional `effort` | Save |
 | `reviewer.timeoutMs` | integer | `180000` | Milliseconds; `0` times out without starting a model attempt | Save |
-| `reviewer.reusePastAnalyses` | boolean | `false` | `true` enables [reference to past analyses](<#past-analyses>), not reuse of permission | Save |
+| `reviewer.reusePastAnalyses` | boolean | `false` | `true` turns on [reference to past analyses](<#past-analyses>), but this build fails to use them; permission does not carry over | Save |
 | `reviewer.allowShareReads` | boolean | `false` | `true` allows the reviewer to look up shares DSH can read when needed; see [network shares](<#shared-drive-reads>) | Save |
 
-Preparation, investigation, model calls, and at most one retry share the overall deadline. The plugin still checks cancellation and the deadline before allowing an action; see [new messages and cancellation](<#new-messages-and-cancellation>). There is no separate tool-round cap or uniform five-second tool deadline. Recoverable network/stream failures may retry within the remainder. Clear configuration errors, known truncation, actual quota exhaustion, and parse failure do not add attempts. Ordinary retries do not switch providers after binding.
+In an ordinary review, preparation, investigation, model calls, and at most one retry after failure share the overall deadline. The plugin still checks cancellation and the deadline before allowing an action; see [new messages and cancellation](<#new-messages-and-cancellation>). There is no separate tool-round cap or uniform five-second tool deadline. Recoverable network/stream failures may retry within the remainder. Clear configuration errors, known truncation, actual quota exhaustion, and parse failure do not add attempts. Ordinary retries do not switch providers after binding.
 
 **Checking a one-time permission conflict is not an ordinary retry.** The plugin may call the model again and reread the session choice. One record may not show every recipient or all usage. Wait for review to finish before switching models and check [provider records](<#models>) when needed.
 
@@ -260,7 +275,7 @@ Interpreter hints help check assignments, path expansion, directory changes, and
 
 A review starts only when global, session, and model limits all permit it. The queue deadline and, if queueing counts toward review, the overall deadline apply. The first to expire ends waiting. Raising a limit rechecks the queue. Lowering it does not interrupt ongoing work.
 
-**A long queue does not always mean the model is busy.** An approval that has already ended may still occupy a slot after a permission conflict. Check [troubleshooting](<#troubleshooting>) before raising concurrency or wait limits.
+**A long queue does not always mean the model is busy.** Check for other reviews in the session, then check the global and model limits. If later requests repeatedly time out in the queue even after review has ended, see [troubleshooting](<#troubleshooting>) before raising concurrency or wait limits.
 
 **A final decision does not prove the model service has stopped processing a request.** If the plugin asks a call to stop and waits without confirmation, it registers that call and frees the slot for another request. The provider may temporarily process more requests at once than the limit you set. A late reply cannot change a settled decision.
 
@@ -268,7 +283,11 @@ If two calls to the same provider and model remain unconfirmed, the plugin stops
 
 Once fewer than two calls remain unconfirmed, subsequent reviews automatically return to the original selection. Toggling the plugin will not clear the count. If the problem persists, check the service and network connection. Save your work before restarting DSH if needed. A restart clears local process resources but cannot guarantee that the provider has stopped processing or billing.
 
+**Automatic recovery above does not cover a service that rejected investigation tools.** Even after the service recovers and you refresh the catalog, the plugin may keep skipping the model or report only a preparation failure. Pause requests and verify that the fallback service may receive the data. If needed, save your work, restart DSH safely, and check the actual reviewer with a harmless example. Keep coverage off if you cannot verify the recipient.
+
 ### 5.4 Notices, audit, and records
+
+**Back up before changing retention limits.** Saving a change schedules cleanup. This can delete entire record files for finished sessions even if there are no new approvals.
 
 | Field | Type | Default | Range / special value | Effective |
 | --- | --- | --- | --- | --- |
@@ -277,7 +296,7 @@ Once fewer than two calls remain unconfirmed, subsequent reviews automatically r
 | `ui.trace.ownView` | boolean | `true` | `false` turns off the separate view and controls history loading, not capture | Save and reopen to check |
 | `ui.trace.turnSummary` | boolean | `true` | Timing comparison; the requested tool’s duration may be unavailable | Save; the comparison may still appear in details when off |
 | `ui.trace.legacyRow` | boolean | `false` | Optional approximate trajectory row, not a native host event | Save and refresh the page to check |
-| `ui.trace.capture` | string | `"summary"` | `off` keeps basic outcomes, with a [privacy risk during compaction](<#trace-redaction-limits>); `summary` adds reasons and summaries; `full` adds available details | Save |
+| `ui.trace.capture` | string | `"summary"` | `off` keeps basic results; `summary` adds reasons and summaries that can include [lookup text](<#trace-redaction-limits>); `full` adds available details | Save |
 | `ui.trace.diskKeepSessions` | integer | `0` | Finished-session file retention; zero disables this cleanup dimension | Save |
 | `ui.trace.diskMaxBytes` | integer | `0` | Total disk-byte retention; zero disables this cleanup dimension | Save |
 | `audit.enabled` | boolean | `true` | Disabling audit does not disable records or notices | Reload; no page control |
@@ -297,7 +316,7 @@ Both disk limits default to zero: **records are not automatically deleted and di
 | `language.ui` | string | `"auto"` | Auto follows host, or zh/en; custom names are preserved | Save |
 | `language.agent` | string | `"en"` | zh/en for prompts, policies, tool descriptions, and notices | Save; later reviews |
 
-**Why are notices and rule explanations in a different language from the interface?** The interface follows DSH by default, but reviews and notices default to English. **Wait for any current review to finish.** Even a change of display language can interrupt it in this build. To switch future review instructions and notices to Chinese, open **Language and notifications** in plugin settings, set **Review and notification language** to **Chinese** and save. The model may still write its reason in another language. Changing the interface language updates record labels without translating saved reasons, model responses, or tool results. The host preset menu may still show a Chinese name.
+**Why are notices and rule explanations in a different language from the interface?** The interface follows DSH by default, but reviews and notices default to English. Changing the display language alone does not change the review instructions or notices. **Wait for review to finish first.** On rc.3, changing only the display language during a review led to a service change error and the operation did not run. To switch future review instructions and notices to Chinese, open **Language and notifications** in plugin settings, set **Review and notification language** to **Chinese** and save. The model may still write its reason in another language. Changing the interface language updates record labels without translating saved reasons, model responses, or tool results. The host preset menu may still show a Chinese name.
 
 <a id="results"></a>
 ## 6. Cards, outcomes, and new requests
@@ -326,7 +345,7 @@ Closing, refreshing, or disconnecting does not cancel approval or reset the time
 | Timeout / failure / invalid conclusion | Review did not finish, not a danger verdict. Check the actual stage, model, and configuration; a new request can follow recovery. Stop repeated requests for persistent failures |
 | Relevant source unavailable | Check the record for missing material and unread ranges. Later messages do not trigger another review. To stop this request, reject on a card that still accepts answers or cancel through DSH, then confirm the outcome |
 | Waiting for a human | Not a final denial; decide on a still-answerable card before expiry |
-| `cancelled` | Original request cancelled, without a danger verdict; late results cannot reverse it |
+| `cancelled` | The request was cancelled, not judged dangerous. Even if the host summary says a file was written, it may have been only an attempt. Check the tool result and the file itself before deciding what to do next. |
 | Plugin stopped | In-flight work ends for that reason, not as a user denial. Handle tasks safely before disabling |
 
 An approval settles once. Settings changes, stale clicks, and late model results cannot change it. For mandatory human review, stop takeover and confirm the chosen host preset actually supplies a human response channel.
@@ -367,22 +386,24 @@ Custom text denial rules (`denyPatterns`) no longer take effect. Old records can
 
 ### 7.1 What reaches the model
 
-Actual arguments are submitted separately from sampled context. Relevant user/developer/instruction-file material and host answers, task background, recent execution, and compaction summaries retain source categories. Assistants, tool results, skills, and pending arguments cannot independently grant authorization. Persistent tasks need no quote-registration, coverage proof, or original-file digest credential.
+The reviewer receives the actual arguments, along with labeled user instructions, developer instructions, project guidance, questions and answers, recent actions, and compaction summaries. A claim of consent in a tool result, an assistant’s message or a work order does not replace permission from the user. The model can still mistake external text for an instruction from the user. Switch to manual approval before working with untrusted material.
 
-The reviewer may use `history_search` and `history_page` for the current session and related delegation sources. Use `nextBeforeSeq` as `beforeSeq` to continue a search; no matches and an unfinished search are different. To read part of a long event, use `eventSeq`, `offset`, and `maxChars`, then continue at `nextOffset`. Preview text can contain labels or omitted lines, so its character positions are not raw offsets. Initial material tries to retain early delegation and middle restrictions, but a newer compaction summary may displace an older one that is still useful. An empty result does not establish that no restrictions apply. Ordinary forks use only the history brought in by DSH.
+The reviewer may use `history_search` and `history_page` for the current session and related delegation sources. Use `nextBeforeSeq` as `beforeSeq` to continue a search. Even without a next page, some material may still be unchecked. To read part of a long event, use `eventSeq`, `offset`, and `maxChars`, then continue at `nextOffset`. Preview text can contain labels or omitted lines, so its character positions are not raw offsets. Initial material tries to retain early delegation and middle restrictions, but a newer compaction summary may displace an older one that is still useful. An empty result does not establish that no restrictions apply. Ordinary forks use only the history brought in by DSH.
 
-**Check exact content in long tasks.** In this build, the reviewer approved a write with an extra newline without looking up the earlier instructions. The rationale claimed an exact match, but the file had an extra byte. If a wrong write would be unacceptable, choose manual approval before starting and check the file itself.
+**Finding the first instruction does not establish that later changes were checked.** The reviewer can look specifically for user messages and answers, but paging can skip a message. Searches can miss text late in a long message or midway through a long session. If a wrong destination or text would be unacceptable, switch to manual approval before the operation. Check the latest applicable instructions, compare the file name, content and trailing newline, then inspect the resulting file.
 
-**Do not rely on question cards or “only once” alone for important actions.** Even when DSH has received your consent, the plugin can label the answer unverified and the assistant may ask again. A check on one-time permission can miss a previous attempt or block a separate action. Pause and verify the instructions in effect, the requests and the results. Do not turn a one-time grant into ongoing permission just to get past a refusal.
+**Answers and one-time limits.** A verified answer to a DSH question can inform the decision. If the original question, answer source or scope is uncertain, pause the operation and check the question, answer and actual effects. With several requests pending together, the plugin may allow repeated use even after identifying a limit. After a restart, do not retry just because a use appears available or no record was found. Do not broaden the grant to get past a refusal.
 
-The reviewer can request sections of text attachments, saved tool results and command output related to this request. A preview is not the original. The plugin may fail to recognize a saved result even without a restart, or omit long output if only one stream was saved. A finished job or a few trailing lines do not establish that a build succeeded. Check the original results when they matter.
+The reviewer can request sections of text attachments, saved tool results and command output related to this request. A preview is not the original. After a restart, the source may no longer be verifiable. For background jobs where only stdout or stderr was long enough to be saved separately, that copy can be missed. A finished job or a few trailing lines do not establish that a build succeeded. Check the original results when they matter.
 
 The plugin may ask the same model to summarize work within the current review and continue investigating. This takes time and tokens. It does not change the acting session’s history or create permission. If a recipient change is reported mid-review, check the record and provider usage. Stopping the next call does not undo a previous transfer. A single attempt can include multiple model calls. Do not use the attempt count to estimate charges.
 
 <a id="past-analyses"></a>
 #### Should you refer to past review analyses?
 
-**Refer to past review analyses (experimental)** under **Review data and privacy** is off by default. When enabled, a new review can include available reasons from the same task for the same recipient. This may save repeated checks, increase input cost or introduce outdated judgments. **An earlier reason is a clue, not permission.** This feature does not make a separate model call.
+**Leave this off in this build.** **Refer to past review analyses (experimental)** under **Review data and privacy** is off by default. It is intended to supply a saved rationale from the same task to the same recipient. This build can save the setting but fails to verify a matching recipient, so it cannot use a rationale this way. Do not switch to full capture or another model to make it work.
+
+Even when available, reuse can increase input costs or introduce outdated judgments. An earlier reason is a clue, not permission. The plugin does not make a separate model call for this option.
 
 Reasons come from [local review records](<#traces-storage>), with no additional copy or automatic cleanup by default. The plugin stops adding those reasons if you turn the feature off, disable detail capture, remove the original records, or if it cannot confirm the task or recipient. Turning the feature off does not erase records or notices already in the conversation.
 
@@ -398,7 +419,7 @@ Find **Allow automatic approval to read network shares** under **Review data and
 
 - **Linux and macOS:** With share reads off, the reviewer uses mount information to skip network shares and unverified paths. Even local files may be unavailable if the mount table cannot be read. With share reads on, the reviewer can read shares accessible to DSH and send relevant content for review, even if the entire mount table is unavailable. If the table is available but a particular mount type is unknown, that path is still skipped.
 
-**Real network mounts have not been tested on Linux or macOS.** Links, changes to paths or mounts after a check, and special file systems can affect what is readable. Do not rely on this switch alone to protect sensitive data. It does not restrict the assistant or DSH itself. Material already in the conversation can still be sent. See [verification gaps (Chinese)](<issues.md#share-verification>).
+**Keep test data and temporary files on local storage.** For tool results stored separately by DSH, it is unclear whether mapped drives and directory aliases are checked before access. Real network mounts have not been tested on Linux or macOS. Links, changes to paths or mounts after a check, and special file systems can affect what is readable. Do not rely on this switch alone to protect sensitive data. It does not restrict the assistant or DSH itself. Material already in the conversation can still be sent. See [verification gaps (Chinese)](<issues.md#share-verification>).
 
 | Tool | Current fixed boundary |
 | --- | --- |
@@ -410,7 +431,7 @@ Find **Allow automatic approval to read network shares** under **Review data and
 | `process_list` | Status for up to 50 processes per call. Startup arguments are not read by default. Further access requires an explicit request and host attribution of a single process to this task’s running terminal. Sharing a directory, name, or host does not establish ownership. Behavior as processes exit or are replaced still needs verification |
 | `action_arguments` | Serialized arguments of this bound action only; at most 32768 characters per call, continued by passing `nextOffset` as `offset`; cannot read another action or session |
 
-These limits apply to individual calls. **The plugin may shorten a result again before sending it.** In that case, the next position refers to the end of the original result, not what the model actually saw. The reviewer may need to reread the original range in smaller pieces to avoid missing the middle.
+These limits apply to individual calls. The plugin can shorten a result again before sending it. It recalculates the next position for some individual text results. If an entire page was omitted, continuing from the end of that page would still skip the missing material. The reviewer needs to reread that range in smaller pieces.
 
 When `pwsh` specifies a `workdir`, the reviewer uses it for relative lookups. A relative `workdir` starts from the session directory. Without `workdir`, the session directory applies. The plugin does not substitute its own directory when the location is unknown. If the directory moved or disappeared, DSH may restore a different directory at execution time. Check absolute paths and the tool result when files share a name. Each search page covers only what was examined. An empty page is not conclusive if the directory changed or the search was interrupted or clipped. See [current issues (Chinese)](<issues.md>).
 
@@ -424,14 +445,14 @@ Open **Review records** in the requesting session and select the relevant entry.
 
 A final rejection can still show a stage such as “Waiting for a manual decision.” The stage may describe the time before settlement. Check the final outcome; no further answer is needed for that request. Approval, investigation during approval, and tool execution measure different activities and can overlap. An estimated difference is not evidence of execution. After denial, cancellation, or timeout, check the tool result and actual files.
 
-- `off` keeps basic outcomes, which may include the working directory. **Compacting earlier investigation results can still leave lookup arguments and continuation text in the record.** Do not rely on this setting to keep information private. It does not disable auditing, notices or answer-source verification, or limit what is sent for review.
-- Default summary retains reasons, sources, and investigation summaries, potentially including commands and private text.
+- `off` skips details but keeps basic outcomes, which may include the working directory. It does not disable auditing, notices or answer-source verification, or limit what is sent for review.
+- `summary`, the default, retains reasons, sources and investigation summaries. If earlier lookup results are compacted, instructions for continuing a lookup can include arguments, paths and other private text.
 - `full` adds the prompt, initial material, and any captured reasoning text and response. The input field is not a complete copy of each request. It cannot reconstruct every lookup and cut. Reasoning text does not prove a decision was correct.
 - Full cannot reconstruct old missing data. Reduced capture does not delete old data. New views may omit retired fields while preserving original files.
 - The summary can show truncation, skipped items, and saved counts, but it may not include where to resume or which directories were unread. An empty result means there were no matches in the part searched.
 
 <a id="trace-redaction-limits"></a>
-Even with `off`, check for lookup text retained during compaction before sharing. Audit, notices, and records separately process potentially private text without changing review input. **Masking can miss sensitive information.** Inspect actual files for paths, commands, errors, and reasons before sharing. Deleting local records cannot recall data sent to the model service.
+Reducing capture does not rewrite older records. Audit, notices, and records separately process potentially private text without changing review input. **Masking can miss sensitive information.** Inspect actual files for paths, commands, errors, and reasons before sharing. Deleting local records cannot recall data sent to the model service.
 
 Lists and details distinguish complete, partial, and unreadable data. After a failed refresh, check whether you are seeing older results. A shortened rationale is not a generation cutoff. The view can say an older rationale was only partly saved even when the original file is complete. Check the finish reason, model recommendation, and final decision together. Unsaved records can be lost on restart. Preserve the original file even if its last line is incomplete.
 
@@ -442,11 +463,11 @@ Data is under `$DSH_HOME/approve-for-me/` (`~/.dsh/approve-for-me/` when unset).
 
 `question-sources/` indexes the relationship between an answer and its question. It is not a backup of their text. `question-source-protection/` holds private material for local verification. Disabling detail capture does not turn off this check. Restrict access to both directories and do not share them with records. Without the originals, index or verification material, an earlier answer’s source may be unverifiable after restart.
 
-Up to 200 session choices can be saved. At capacity, clear an unneeded session choice before saving a new one. **If a read fails, data is damaged, or the recipient changes unexpectedly, stop coverage and back up the original file first.** Before overwriting readable but partly or wholly damaged data, the plugin tries to back up the original under `session-models-backups/`, keeping the latest three. Backup failure prevents replacement. Rebuilding the file does not recover broken choices. Verify each affected session’s actual reviewer.
+Up to 200 session choices can be saved. At capacity, clear an unneeded session choice before saving a new one. If a read fails, data is damaged, or the recipient changes unexpectedly, follow the [recovery steps](<#choice-recovery>) to stop tasks, turn off coverage, and back up the original file. Before overwriting readable but partly or wholly damaged data, the plugin tries to back up the original under `session-models-backups/`, keeping the latest three. Backup failure prevents replacement. Rebuilding the file does not recover broken choices. Verify each affected session’s actual reviewer.
 
 The list starts with recent entries. Choose **Show earlier records** to go back. Expand a record and select **Show saved text** under a long field. If more text is available, select **Show more** to continue reading. A loading error does not mean you have reached the end. Keep the entries already displayed and retry after reconnecting. Turning off **Show review records** does not stop capture.
 
-Both disk limits at zero disable automatic cleanup. **Automatic cleanup can delete old records from a session that has just become active again.** For now, leave both limits at zero, monitor disk usage and back up important records. Do not share a record directory between instances.
+Both disk limits at zero disable automatic cleanup. Back up important records before setting either limit. When a limit is exceeded, the plugin deletes whole record files for ended sessions with no writes pending, starting with the least recently written. Disk use can exceed the limit while sessions are active, writes are pending or safe deletion cannot be confirmed. Do not share a record directory between instances.
 
 Audit also goes to host stderr. Disk `audit.log` normally rotates at 2 MiB with two older files, up to 6 MiB total. A failed deletion can leave one extra file. This does not limit `reviews/`. Audit or record failures do not undo approval. Writes or model calls may still be pending at shutdown.
 
@@ -458,7 +479,7 @@ Audit also goes to host stderr. Disk `audit.log` normally rotates at 2 MiB with 
 | Settings, preset, or client missing | Exact host, full plugin version, enabled state; restart/refresh safely and inspect loading errors, not admission exemptions |
 | Unresponsive after reenabling | Confirm that enabling was saved. Stop tasks safely, restart DSH, refresh, check settings, and test a harmless approval. Active status alone does not establish recovery |
 | Saving fails / read-only | Check local loopback access and invalid fields. Correct the retained draft and save again; for loading failures, back up and correct the configuration |
-| Model unavailable or route resolution times out | Check the selection layer, catalog, credentials, and remaining time. Stop repeated requests and retain sanitized errors for the administrator |
+| Model unavailable or route resolution times out | Check the selection layer, catalog, credentials, and remaining time. A service that rejected investigation tools may still be skipped after a refresh. Pause requests and check that fallback is acceptable. If needed, restart safely and verify the actual reviewer with a harmless task. |
 | The input required for this review could not be prepared | The plugin could not prepare input for a model call and obtained no decision. Expand the record and check attempts, rationale, and material gaps. Check which material took up space or which source or tool was unavailable. This notice does not mean the user refused, the model found danger, or the provider ran out of quota |
 | Invalid model request | Check the provider, full model ID, reasoning effort, temperature, and host adapter. Follow the service’s specific error; do not install extra components based on a generic error |
 | Correction or revocation during review | Confirm that the original request was cancelled or rejected. Sending a message is not an emergency stop; check DSH’s final decision and the actual tool outcome. If the plugin record disagrees with DSH about cancellation, use the DSH result and actual side effects |
@@ -466,9 +487,9 @@ Audit also goes to host stderr. Disk `audit.log` normally rotates at 2 MiB with 
 | No local evidence | FS_*/CWD_UNKNOWN/timeout/cancellation and host permissions; do not reinstall the old reader or broaden permissions to bypass a failure |
 | Empty, failed, or missing records | Distinguish no request, lack of coverage, a disabled view, earlier pages not yet loaded, failed read/write, and cleanup. Preserve the file and check the requesting session’s tool result |
 | Only base risk grading is in use | The bundled policy could not be loaded. Pause automatic approval and ask an administrator to check the installation. Restart safely after repair and verify the result rather than just changing languages |
-| Permission exhausted and later requests stuck in the queue | First check whether the actions share one grant. An extra check after a conflict may leave a review slot occupied. Verify actual effects, save your work and restart DSH safely if necessary. Restarting does not renew permission. |
+| Permission exhausted or later requests stuck in the queue | Check whether the actions share one grant and verify the actual effects. For queue timeouts, also check pending requests, concurrency and service status. Do not keep resubmitting. Save your work before deciding whether to restart DSH. Restarting does not renew permission. |
 | Provider rate limit | The plugin can report insufficient time even when the provider specified no delay or the retry was also rate-limited. Check service status, quota and attempts before increasing the deadline or resubmitting. |
-| Recipient changed or request not sent | This also happened after a second login or a change of display language alone. Check the review record and provider usage: an earlier request may already have been sent. Verify the recipient, tool result and target file. Check that the action did not run and permission still applies before considering a new request. |
+| Review service changed or original recipient could not be confirmed | Check whether the notice says “No request was sent” or “Review data was already sent.” In the English record, “the request was not sent” may refer only to the next call. A review also stopped during another Web login. Check the recipient, provider usage and tool result. Do not grant wider access. Verify that the action did not run and permission still applies before considering a new request. |
 | Missing permission row / unknown preset | Restore a valid standard default or configuration backup, then handle only plugin entries below |
 
 Report through [project issues](<https://github.com/MC5Spear/dsh-approve-for-me/issues>) with full version, source revision or archive checksum, host/Node/platform, reproduction steps, sanitized configuration, and related audit lines or screenshots. Remove keys, private paths, conversation text, and token-bearing URLs. Do not reproduce with real secrets or destructive actions.
