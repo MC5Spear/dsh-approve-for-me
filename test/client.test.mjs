@@ -16491,6 +16491,23 @@ test('ISS-612 安装详情：本地文件服务不可用时显示需求原句，
   resetHooks();
   rendered = await renderInstallCard(mountInstallCard({ install: { status: 'failed', reason: 'host guard failed' } }));
   assert.deepEqual(hintLines(rendered.notices[0]), ['插件未能加载。'], '不显示内部错误原文');
+  // ⑤ 宿主启动后才启用：如实显示重启说明（复用需求 §6.4.8 的 restart-needed 原句），
+  // 不写成“安装尚未完成”或“已恢复”；表单仍可见，便于先核对设置。
+  resetHooks();
+  const restart = mountInstallCard({ install: { status: 'restart-required', reason: 'enabled-after-host-start' } });
+  assert.equal(restart.env.dictionaries[0].dicts.zh['presetRepair.restart'],
+    '请先保存工作。确认可以安全重启 DSH 后，重启并先打开插件设置，再开始任务。', '重启说明取已批准原文');
+  for (const lang of ['zh', 'en']) {
+    const mount = { ...restart, env: restart.env };
+    const view = await expandCard(mount.card.component, { t: (key) => mount.env.dictionaries[0].dicts[lang][key] ?? key, scope: mount.env.scope, ...mount.card.options.inject() });
+    const notice = findAllByClass(view, 'dsafm_install_notice')[0];
+    assert.ok(notice, `${lang} 显示安装说明块`);
+    const text = flatText(notice);
+    assert.ok(text.includes(mount.env.dictionaries[0].dicts[lang]['presetRepair.restart']), `${lang} 显示重启要求`);
+    assert.ok(!text.includes('安装尚未完成') && !text.includes('Installation is not complete'), `${lang} 不写成安装未完成`);
+    assert.ok(!text.includes('插件未能加载') && !text.includes('The plugin could not load'), `${lang} 不写成加载失败`);
+    assert.equal(findAllNodes(notice, (node) => node.type === 'button').length, 0, `${lang} 不提供未验证的恢复按钮`);
+  }
   // ④ available／unknown／没有 fileService 字段：正常环境不提示文件服务问题。
   for (const install of [{ status: 'complete', fileService: { status: 'available' } }, { status: 'complete', fileService: { status: 'unknown' } }, { status: 'complete' }]) {
     resetHooks();

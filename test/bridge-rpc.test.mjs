@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Worker } from 'node:worker_threads';
 
-import { ApproveForMeService, ReadOnlyApproveForMeService, RPC_METHODS, concurrencySnapshotOf, deliverySnapshotOf, pendingReviewsSnapshotOf, reconcileModelIssues } from '../lib/bridge.js';
+import { ApproveForMeService, ReadOnlyApproveForMeService, RPC_METHODS, concurrencySnapshotOf, deliverySnapshotOf, installStatusOf, pendingReviewsSnapshotOf, reconcileModelIssues } from '../lib/bridge.js';
 import { runWithFileWriteQueue } from '../lib/runtime/trace-store.js';
 import { createDriveTypesHealth } from '../lib/core/drive-types.js';
 import { createToolSupportTable, resolveReviewerRoute } from '../lib/core/review-model.js';
@@ -205,6 +205,37 @@ test('不依赖运行时的 5 个端点在运行时缺席时返回各自的真�
   assert.equal(typeof service.migrationState, 'undefined');
   assert.equal(typeof service.acceptDataSending, 'undefined');
 });
+
+test('ISS-702 启用路径：宿主启动时已装配为 complete；运行中才启用如实报 restart-required，不把启用写成服务已恢复', () => {
+  assert.deepEqual(installStatusOf({ state: 'accepting', startedAtBoot: true }), { status: 'complete' },
+    '启动时已在 startedBundles 中的插件可按完整安装呈现');
+  assert.deepEqual(installStatusOf({ state: 'accepting', startedAtBoot: false }), {
+    status: 'restart-required', reason: 'enabled-after-host-start',
+  }, '宿主启动后才启用时带出重启要求，不报 complete');
+  assert.deepEqual(installStatusOf({ state: 'disabled' }), { status: 'incomplete', reason: 'plugin-disabled' },
+    '停用状态不写成安装完成');
+  // 未提供 startedBundles（旧装配/替身）时不额外加重启要求，保持原状态。
+  assert.deepEqual(installStatusOf({ state: 'accepting' }), { status: 'complete' });
+});
+
+test('presetCatalog：官方 auto 存活时名称/说明与 resolve 的实时声明同源，不退回匿名 id', () => {
+  const liveAuto = { sandbox: 'danger-full-access', approval: 'never', name: '自动审查', description: '官方自动审查' };
+  const permissionPresets = {
+    presets: { 'auto-approve': { sandbox: 'workspace-write', approval: 'ask' }, 'workspace-write': { sandbox: 'workspace-write', approval: 'ask' } },
+    names: ['auto-approve', 'workspace-write', 'auto'],
+    defaultPreset: 'auto-approve',
+    resolve: (name) => (name === 'auto' ? liveAuto : permissionPresets.presets[name]),
+  };
+  const service = makeService({ core: { state: 'accepting', runtime: null }, ctx: makeCtx({ permissionPresets }), config: configGate({ trigger: { presets: ['auto-approve'] } }) });
+  const catalog = presetCatalogResultSchema.parse(service.presetCatalog());
+  const auto = catalog.presets.find((row) => row.id === 'auto');
+  assert.equal(auto?.label, '自动审查', '官方 auto 的名称取实时声明');
+  assert.equal(auto?.description, '官方自动审查', '说明同样取实时声明');
+  assert.equal(auto?.sandbox, 'danger-full-access');
+  assert.equal(auto?.approval, 'never');
+  assert.equal(catalog.presets.find((row) => row.id === 'auto-approve')?.label, 'auto-approve', '配置项仍按原名称呈现');
+});
+
 
 test('参数校验在进入运行时前拒绝：缺 id、非法 outcome、会话名单不是 1..64 个字符串', () => {
   const calls = [];

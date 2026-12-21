@@ -92,7 +92,7 @@ class PermissionPresetService {
   get defaultPreset() { return this.config.defaultPreset; }
 
   optionOf(name) {
-    const spec = this.config.presets[name];
+    const spec = this.resolve(name);
     const option = { value: name, name: typeof spec?.name === 'string' ? spec.name : name };
     if (spec?.description !== undefined) option.description = spec.description;
     return option;
@@ -153,13 +153,22 @@ class ConfigEditor {
   }
 }
 
-async function makeWorld(profileContext, { sessions = [], agents = [], stored = [] } = {}) {
+async function makeWorld(profileContext, { sessions = [], agents = [], stored = [], localWeb = false } = {}) {
   let composition;
   let service;
   let editor;
+  let localListener;
   const holder = {};
   const get = (name) => holder[name];
-  const ctx = { get, on: undefined };
+  const ctx = {
+    get,
+    on: (event, handler) => {
+      if (event === 'connection/request') localListener = handler;
+      return () => {
+        if (localListener === handler) localListener = undefined;
+      };
+    },
+  };
   const sessionServices = {
     list: () => sessions,
     readonlyView: undefined,
@@ -200,21 +209,48 @@ async function makeWorld(profileContext, { sessions = [], agents = [], stored = 
     holder.configEditor = editor;
   };
   await ready();
-  const repair = () => createPresetRepair(ctx, {
-    services: get,
-    hostModules: host,
-    ownPatchPath: OWN_PATCH,
-    verifyService: true,
-    testOwner: true,
-    localAccess: true,
-    random: () => Buffer.alloc(32, 7),
-    operationTtlMs: 60_000,
-    log: () => {},
+  const repair = () => {
+    const instance = createPresetRepair(ctx, {
+      services: get,
+      hostModules: host,
+      ownPatchPath: OWN_PATCH,
+      verifyService: true,
+      testOwner: !localWeb,
+      localAccess: localWeb ? undefined : true,
+      random: () => Buffer.alloc(32, 7),
+      operationTtlMs: 60_000,
+      log: () => {},
+    });
+    if (localWeb) instance.start();
+    return instance;
+  };
+  /** 走一遍真实的 connection/request waterfall：用同一 req 标记，再在标记内执行 RPC。 */
+  const localRequest = (method, call) => {
+    assert.equal(typeof localListener, 'function', 'connection/request 监听应已登记');
+    const req = {
+      method: 'POST',
+      url: `/api/approveForMe/${method}`,
+      headers: { host: '127.0.0.1:9' },
+      socket: { remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' },
+    };
+    return localListener(req, {}, call);
+  };
+  const invocation = (method) => ({
+    ctx: {
+      invocation: {
+        service: 'approveForMe',
+        request: { namespace: 'approveForMe', method },
+        peer: { id: 'peer-local', principal: { kind: 'owner' } },
+        signal: new AbortController().signal,
+      },
+    },
   });
   return {
     holder,
     ready,
     repair,
+    localRequest,
+    invocation,
     composition: () => composition,
     editor: () => editor,
     async dispose() { rmSync(profileContext.dir, { recursive: true, force: true }); },
@@ -313,9 +349,57 @@ test('确认前依次进入空闲 Agent 维护，维护期间仍能完成写入�
   }
 });
 
+test('本机 Web 入口：connection/request 标记与 RPC 方法名同源，state/preview/confirm/cancel 都不再因短名被拒', async () => {
+  const profile = makeProfile();
+  const world = await makeWorld(profile.profileContext, { localWeb: true });
+  try {
+    const repair = world.repair();
+    const state = await world.localRequest('presetRepairState', () => repair.state(world.invocation('presetRepairState'), {}));
+    assert.equal(state.status, REPAIR_STATUS.OLD_TABLE, `真实 POST 路由与同名 Remote 方法应通过本机入口检查（${state.reason ?? ''}）`);
+    assert.equal(state.canAdd, true);
+
+    // 反例：同一路径的标记是 presetRepairState，但调用声明成短名 state 时必须被拒。
+    const mismatched = await world.localRequest('presetRepairState', () => repair.state(world.invocation('state'), {}));
+    assert.equal(mismatched.status, REPAIR_STATUS.NOT_WRITABLE);
+    assert.equal(mismatched.reason, 'wrong-method');
+
+    const preview = await world.localRequest('presetRepairPreview', () => repair.preview(world.invocation('presetRepairPreview'), PAGE, {}));
+    assert.equal(preview.status, REPAIR_STATUS.PREVIEW);
+    const cancelled = await world.localRequest('presetRepairCancel', () => repair.cancel(world.invocation('presetRepairCancel'), PAGE, preview.operationId));
+    assert.equal(cancelled.status, REPAIR_STATUS.CANCELLED);
+    const confirmed = await world.localRequest('presetRepairConfirm', () => repair.confirm(world.invocation('presetRepairConfirm'), PAGE, preview.operationId));
+    assert.equal(confirmed.status, REPAIR_STATUS.STALE, '取消后不写入');
+    assert.equal(world.editor().edits, 0);
+  } finally {
+    await world.dispose();
+    rmSync(profile.root, { recursive: true, force: true });
+  }
+});
+
+test('宿主官方 auto 存活时按 resolve 的实时声明核对目录，不因配置表没有 auto 而拒绝补项', async () => {
+  const profile = makeProfile();
+  const world = await makeWorld(profile.profileContext);
+  try {
+    const base = world.holder.permissionPresets;
+    const live = new PermissionPresetService(world.composition().current);
+    live.extraNames = ['auto'];
+    const resolveConfigured = base.resolve.bind(base);
+    live.resolve = (name) => (name === 'auto'
+      ? { sandbox: 'danger-full-access', approval: 'never', name: '自动审查', description: '官方自动审查' }
+      : resolveConfigured(name));
+    world.holder.permissionPresets = live;
+    const repair = world.repair();
+    const state = await repair.state({}, {});
+    assert.equal(state.status, REPAIR_STATUS.OLD_TABLE, '官方 auto 的实时名称不应被当成配置表里的匿名项');
+    assert.equal(state.canAdd, true);
+  } finally {
+    await world.dispose();
+    rmSync(profile.root, { recursive: true, force: true });
+  }
+});
+
 test('预览核对当前会话权限：缺 auto-approve 时补入会改变已有会话，拒绝写入', async () => {
   const profile = makeProfile();
-  // 会话记录的是缺项期间的 auto-approve，只能按等值 workspace-write 显示；补入会让它重新生效。
   const session = {
     id: 's1',
     seq: 1,

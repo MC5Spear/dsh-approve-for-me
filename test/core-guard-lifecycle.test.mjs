@@ -371,6 +371,26 @@ test('apply：enabled=false 时不注册监听（先于守卫）；配置无效�
   assert.ok(guarded.warnings.some((line) => /混树/u.test(line)), '守卫失败原因写日志');
 });
 
+test('ISS-702 入口接线：按 profileContext.startedBundles 区分启动时已装配与运行中才启用', async () => {
+  const profileContext = (startedBundles) => ({
+    name: 'web', dir: 'C:/profile', patchPath: 'C:/profile/cordis.patch.yml', home: 'C:/empty-home',
+    installAnchor: 'C:/host/package.json', overlayPaths: [], startedBundles,
+  });
+  const atBoot = makeCtx({ profileContext: profileContext(['dsh-approve-for-me']) });
+  apply(atBoot.ctx, Config({}), OVERRIDES);
+  const bootState = await atBoot.provided.approveForMe.getState('s1');
+  assert.equal(bootState.install.status, 'complete', '启动时已在 startedBundles 中可按完整安装呈现');
+
+  const afterStart = makeCtx({ profileContext: profileContext([]) });
+  apply(afterStart.ctx, Config({}), OVERRIDES);
+  const laterState = await afterStart.provided.approveForMe.getState('s1');
+  assert.equal(laterState.install.status, 'restart-required', '运行中才启用时如实要求重启，不报 complete');
+  assert.equal(laterState.install.reason, 'enabled-after-host-start');
+  await atBoot.unload();
+  await afterStart.unload();
+});
+
+
 test('apply：正常接管时登记 lifecycle effect，卸载后状态 stopped，重复卸载无异常', async () => {
   const env = makeCtx();
   await withoutUncaught(async () => {

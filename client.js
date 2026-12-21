@@ -10667,13 +10667,15 @@ window.__ModuleLoader__.load({
 					|| configState?.reason === "config-blocked" || configState?.reason === "config-invalid";
 				if (view === null && failedRead !== true && !configBlockedState) return null;
 				const status = view === null ? (configBlockedState ? "failed" : "unknown") : typeof view.status === "string" ? view.status : "unknown";
-				const issueKey = status === "incomplete" || status === "pending"
-					? "install.incomplete"
-					: status === "failed"
-						? "install.failed"
-						: status === "unknown"
-							? "install.unknown"
-							: null;
+				const issueKey = status === "restart-required"
+					? "presetRepair.restart"
+					: status === "incomplete" || status === "pending"
+						? "install.incomplete"
+						: status === "failed"
+							? "install.failed"
+							: status === "unknown"
+								? "install.unknown"
+								: null;
 				const rawDetail = view !== null && typeof view.detail === "string" && view.detail.length > 0
 					? view.detail.slice(0, 200)
 					: "";
@@ -10686,7 +10688,9 @@ window.__ModuleLoader__.load({
 					|| /^(?:enabled|trigger|reviewer|human|concurrency|context|audit|ui|ui\.trace|language|reviewer\.model(?:\.(?:model|effort))?|(?:trigger\.presets|context\.redactPatterns)(?:\[\d+\])?|concurrency\.models(?:\[\d+\](?:\.(?:provider|model|max))?)?|reviewer\.parentModelRules(?:\[\d+\](?:\.(?:(?:match|target)\.(?:provider|model)|effort))?)?)$/u.test(rawDetail);
 				const reasonSource = knownPath ? rawDetail : "";
 				let issueText = "";
-				if (status === "incomplete" || status === "pending") {
+				if (status === "restart-required") {
+					issueText = t("presetRepair.restart");
+				} else if (status === "incomplete" || status === "pending") {
 					issueText = t("install.incomplete");
 				} else if (status === "failed") {
 					const reasonText = reasonSource.length > 0
