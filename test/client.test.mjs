@@ -537,7 +537,7 @@ test('设置加载期间保留跨页定位请求，展开后聚焦表格字段�
   try {
     globalThis.document = { getElementById: (id) => ({ tabIndex: -1, scrollIntoView: () => actions.push('scroll'), focus: () => actions.push(id) }) };
     const tree = draw();
-    assert.equal(findAllByClass(tree, 'dsafm_group_head').find((node) => node.props['aria-controls'] === 'dsafm-group-queue').props['aria-expanded'], true);
+    assert.equal(findAllByClass(tree, 'dsafm_group_head').find((node) => node.props['aria-controls'] === 'dsafm-group-concurrency').props['aria-expanded'], true);
     assert.deepEqual(actions, ['scroll', 'approve-for-me-field-concurrency-models']);
     assert.equal(env.writes.length, 0);
   } finally {
@@ -624,7 +624,7 @@ test('中英字典齐备：每个字段都有 help 与 hint 键，覆盖组文�
   // 下列 18 项是基础字段抽查，不是 FIELDS 全集：15 个 FIELDS 普通行样例＋预设/模型/父映射 3 个结构化字段，
   // 每项必须有常驻说明 `hint.<path>` 与展开帮助 `help.<path>`；FIELDS 当前行集（含并发、上下文、可信
   // 补取、证据开关与预算键）以 client.js 的 FIELDS 定义为准，help/hint 覆盖不由此循环断言。
-  for (const path of ['trigger.presets', 'trigger.unknown', 'trigger.auditEverySkip', 'reviewer.model', 'reviewer.parentModelRules', 'language.ui', 'language.agent', 'reviewer.timeoutMs', 'reviewer.allowShareReads', 'ui.humanCardDuringReview', 'human.timeoutMs', 'human.timeoutFrom', 'mode', 'allowEscalationTo', 'unknownSubject', 'fallback', 'ui.inject', 'ui.trace.diskKeepSessions']) {
+  for (const path of ['mode', 'fallback', 'reviewer.timeoutMs', 'rules.h2Mode', 'reviewer.allowShareReads', 'ui.cardStyleDuringReview', 'trigger.subagents', 'allowEscalationTo', 'concurrency.max', 'concurrency.perTask', 'reviewer.parentModelRules', 'concurrency.models', 'language.ui', 'ui.inject', 'ui.trace.capture', 'ui.trace.diskKeepSessions', 'ui.trace.ownView', 'reviewer.model', 'trigger.presets']) {
     assert.ok(dicts.zh[`help.${path}`], `缺中文 help 键 help.${path}`);
     assert.ok(dicts.en[`help.${path}`], `缺英文 help 键 help.${path}`);
     assert.ok(dicts.zh[`hint.${path}`], `缺中文 hint 键 hint.${path}`);
@@ -635,8 +635,8 @@ test('中英字典齐备：每个字段都有 help 与 hint 键，覆盖组文�
   for (const key of Object.keys(dicts.zh)) {
     assert.equal(key.startsWith('card.help.'), false, `前缀写错的 help 键：${key}`);
   }
-  // 覆盖组文案（官方词表）：「已单独设置」「恢复默认」（含字段级无障碍名称）与数字校验提示，中英成对。
-  for (const key of ['card.override', 'card.resetField', 'card.resetField.aria', 'validate.number', 'validate.numberMs', 'validate.min']) {
+  // 覆盖组文案（官方词表）：「已单独设置」「恢复默认」（含字段级无障碍名称）与新校验提示，中英成对。
+  for (const key of ['card.override', 'card.resetField', 'card.resetField.aria', 'card.save', 'card.clearUnlimited', 'validate.positiveInt', 'validate.seconds', 'validate.unlimited', 'validate.rowMaxRequired', 'option.unlimited', 'configFix.concurrency.max', 'configFix.concurrency.models.max', 'group.core', 'group.safety', 'group.concurrency', 'group.records', 'summary.core', 'summary.safety', 'summary.concurrency', 'summary.records']) {
     assert.ok(dicts.zh[key], `缺中文 ${key}`);
     assert.ok(dicts.en[key], `缺英文 ${key}`);
   }
@@ -1874,14 +1874,14 @@ test('composer 下拉：有当前会话时渲染 Menu 并可清除本会话选�
   const tree = render(dropdown.component, props);
   const menu = findNode(tree, primitivesStub.Menu);
   assert.ok(menu, '未渲染 Menu');
-  assert.equal(menu.props.items[0].id, '__follow_global__');
+  assert.equal(menu.props.items[0].id, '__restore_default__');
   assert.ok(JSON.stringify(menu.props.anchor).includes('zai/glm-5.3'), '触发按钮未显示生效值');
 
-  menu.props.onSelect('__follow_global__');
+  menu.props.onSelect('__restore_default__');
   await tick();
   assert.ok(
     calls.some(([endpoint, args]) => endpoint === 'approveForMe/setSessionModel' && args.model === null),
-    '清除选择应当写 model=null',
+    '恢复默认应当写 model=null',
   );
 });
 
@@ -2069,7 +2069,7 @@ test('显式填回继承值会新增覆盖，没有覆盖时清空不写 unset',
   input.props.onEdit('');
   mode.props.onChange({ target: { value: '' } });
   assert.equal(save().props.disabled, true);
-  input.props.onEdit('15000');
+  input.props.onEdit('15');
   assert.equal(save().props.disabled, false);
   save().props.onClick();
   await tick();
@@ -2292,7 +2292,7 @@ test('用户文案三档：auto 沿用宿主绑定，zh/en 直查字典且互不
   assert.throws(() => en.t('no.such.key'), /missing "no\.such\.key" in "en"/u);
 });
 
-test('composer 下拉：两段式菜单，档位项来自 modelEfforts', async () => {
+test('composer 下拉：两级模型菜单，模型项只显示 provider / model，二级含自动与档位（experimental）', async () => {
   resetHooks();
   const client = loadClient();
   const calls = [];
@@ -2341,26 +2341,21 @@ test('composer 下拉：两段式菜单，档位项来自 modelEfforts', async (
   const tree = render(dropdown.component, props);
   const menu = findNode(tree, primitivesStub.Menu);
   assert.ok(menu, '未渲染 Menu');
-  const ids = menu.props.items.filter((item) => typeof item.id === 'string').map((item) => item.id);
-  assert.ok(ids.includes('__effort__'), '缺「自动选择」推理强度项');
-  assert.ok(ids.includes('__effort__:low') && ids.includes('__effort__:high'), '缺模型支持的档位项');
-  // 触发器为两段结构（design §7.3.2）：两段文本直接相连与单段写法逐字相同；档位段不参与省略。
-  const anchor = menu.props.anchor;
-  assert.equal(flatText(anchor), '审查模型：zai/glm-5.3 · low', '两段相连应等于单段写法');
-  const modelSpan = findByClass(anchor, 'dsafm_seat_model');
-  const effortSpan = findByClass(anchor, 'dsafm_seat_effort');
-  assert.ok(modelSpan, '缺模型段');
-  assert.ok(effortSpan, '缺档位段');
-  assert.equal(flatText(modelSpan), '审查模型：zai/glm-5.3');
-  assert.equal(flatText(effortSpan), ' · low');
-  assert.match(String(anchor.props['aria-label']), /^审查模型：zai\/glm-5\.3 · low；/, '无障碍名应含完整当前选择与中文分隔符');
-  // 中文点位断言全角（design §7.5）：菜单推理强度项冒号；未单独选择形态不出回退标识段。
-  const zhItemOf = (id) => menu.props.items.find((entry) => entry.id === id);
-  assert.equal(zhItemOf('__effort__').label, '推理强度：自动选择', '中文菜单「自动选择」项用全角冒号');
-  assert.equal(zhItemOf('__effort__:low').label, '推理强度：low', '中文菜单档位项用全角冒号');
-  assert.equal(findAllByClass(anchor, 'dsafm_badge').length, 0, '未单独选择形态不得出现回退标识段');
-
-  menu.props.onSelect('__effort__:high');
+  const ids = menu.props.items.map((item) => item.id);
+  assert.equal(ids[0], '__restore_default__', '首项应为恢复默认（跟随执行模型）');
+  assert.equal(menu.props.items[0].label, dicts.zh['composer.restoreDefault']);
+  const modelItem = menu.props.items.find((item) => item.id === 'zai/glm-5.3');
+  assert.ok(modelItem, '缺模型项');
+  assert.equal(modelItem.label, 'zai / glm-5.3', '模型项只显示目录原名');
+  assert.deepEqual(modelItem.submenu.map((item) => item.id), ['zai/glm-5.3::__auto__', 'zai/glm-5.3::__default_note__', 'zai/glm-5.3::low', 'zai/glm-5.3::high']);
+  assert.equal(modelItem.submenu[0].label, dicts.zh['effort.default'], '二级首项为自动（模型默认）');
+  assert.equal(modelItem.submenu[1].type, 'label');
+  assert.equal(modelItem.submenu[1].text, '模型默认 low');
+  const seat = menu.props.anchor;
+  assert.equal(flatText(seat), '审查模型：zai/glm-5.3 · low');
+  // 选中项由当前模型与档位组合。
+  assert.equal(menu.props.selectedIds.includes('zai/glm-5.3::low'), true);
+  menu.props.onSelect('zai/glm-5.3::high');
   await tick();
   const written = calls.find(([endpoint]) => endpoint === 'approveForMe/setSessionModel');
   assert.deepEqual(written[1], { sessionId: 's1', model: 'zai/glm-5.3', effort: 'high' });
@@ -2407,11 +2402,12 @@ test('composer 下拉：没有生效模型时档位段不出现', async () => {
   const tree = render(dropdown.component, props);
   const menu = findNode(tree, primitivesStub.Menu);
   const ids = menu.props.items.filter((item) => typeof item.id === 'string').map((item) => item.id);
-  assert.equal(ids.includes('__effort__'), false, '无模型时不应出现档位段');
-  // 无生效模型的形态（design §7.3.2）：只有模型段一段，文本为未指定；无障碍名以该文本开头。
-  assert.equal(flatText(menu.props.anchor), '未指定', '未配置时触发器应当显示未指定');
-  assert.equal(findByClass(menu.props.anchor, 'dsafm_seat_model') !== undefined, true, '无模型时仍有模型段');
-  assert.equal(findByClass(menu.props.anchor, 'dsafm_seat_effort'), undefined, '无生效模型时不渲染档位段');
+  assert.equal(ids.includes('__restore_default__'), true, '恢复默认项恒在场');
+  const modelItem = menu.props.items.find((item) => item.id === 'zai/glm-5.3');
+  assert.ok(modelItem && Array.isArray(modelItem.submenu), '模型项带二级档位菜单');
+  // 无生效模型的形态（design §7.3）：只有模型段一段，文本为未指定；无障碍名以该文本开头。
+  assert.equal(flatText(menu.props.anchor), '未指定', '未配置时触发器显示未指定');
+  assert.equal(findByClass(menu.props.anchor, 'dsafm_seat_effort'), undefined, '无生效模型时不显示档位段');
   assert.match(String(menu.props.anchor.props['aria-label']), /^未指定；/, '无模型时无障碍名以未指定与中文分隔符开头');
 });
 
@@ -2445,15 +2441,13 @@ test('composer 下拉：未指定档位显示自动选择；英文界面标点�
   const tree = render(dropdown.component, props);
   const menu = findNode(tree, primitivesStub.Menu);
   const anchor = menu.props.anchor;
-  assert.equal(flatText(anchor), 'Review model: zai/glm-5.3 · Automatic', '未指定档位显示自动选择；英文模型段冒号是半角冒号加空格');
-  assert.equal(flatText(findByClass(anchor, 'dsafm_seat_effort')), ' · Automatic');
-  assert.match(String(anchor.props['aria-label']), /^Review model: zai\/glm-5\.3 · Automatic; /, '英文界面无障碍名用半角冒号与半角分号加空格');
-  assert.ok(!String(anchor.props['aria-label']).includes('；'), '英文界面无障碍名不得出现中文分隔符');
+  // 英文界面：模型项只显示目录原名，二级首项为 Auto (model default)。
+  const modelItem = menu.props.items.find((item) => item.id === 'zai/glm-5.3');
+  assert.ok(modelItem && Array.isArray(modelItem.submenu), '缺模型二级菜单');
+  assert.equal(modelItem.label, 'zai / glm-5.3');
+  assert.equal(modelItem.submenu[0].label, dicts.en['effort.default']);
+  assert.match(flatText(anchor), /^Review model: zai\/glm-5\.3/, '英文触发器模型段用半角冒号加空格');
   assert.ok(!flatText(anchor).includes('：'), '英文界面可见文本不得出现全角冒号');
-  // 菜单推理强度项的冒号同样随界面语言（design §7.5 封闭清单）。
-  const itemOf = (id) => menu.props.items.find((entry) => entry.id === id);
-  assert.equal(itemOf('__effort__').label, 'Reasoning effort: Automatic', '英文菜单「自动选择」项用半角冒号加空格');
-  assert.equal(itemOf('__effort__:low').label, 'Reasoning effort: low', '英文菜单档位项用半角冒号加空格');
 });
 
 test('composer 下拉：宿主不提供档位时不渲染档位段（design §7.3.2）', async () => {
@@ -2787,7 +2781,7 @@ test('composer 下拉：写入失败时触发器出现 dsafm_badge 错误徽标�
   assert.match(String(seat.props.title), /未能更改本会话的审查模型。/, '悬停标题应当显示失败句');
   assert.match(String(seat.props.title), /无法写入本地模型选择，原设置未变。/, 'zh 档按字典解释 session-store-unwritable');
   assert.ok(!String(seat.props.title).includes('session-store-unwritable'), 'zh 档不得直显错误码');
-  assert.match(JSON.stringify(seat.props.children), /dsafm_badge/, '触发器上应当出现错误徽标');
+  assert.match(JSON.stringify(seat.props.children), /dsafm_seat_err/, '触发器上应当出现错误徽标');
   assert.match(JSON.stringify(seat.props.children), /未能更改本会话的审查模型。/, '徽标文案用 composer.failed');
 });
 
@@ -5450,11 +5444,12 @@ test('设置项文案：每个 select/bool 字段的选项都有中文标签键�
   const dicts = env.dictionaries[0].dicts;
   // 与 client.js 的 FIELDS 逐项对应：字段路径 → 选项集合（bool 是 true/false）。
   const expected = {
-    'trigger.unknown': ['skip', 'review'],
-    'human.timeoutFrom': ['request', 'handoff'],
+    'rules.h2Mode': ['strict', 'recurse-and-autovar'],
+    'ui.cardStyleDuringReview': ['compact', 'expanded'],
+    'trigger.subagents': ['review', 'skip'],
     mode: ['rules', 'off'],
     allowEscalationTo: ['workspace-write', 'danger-full-access'],
-    unknownSubject: ['reject', 'review'],
+    'language.ui': ['auto', 'zh', 'en'],
     fallback: ['reject', 'ask'],
     'ui.inject': ['all', 'reject', 'off'],
     'ui.trace.capture': ['off', 'summary', 'full'],
@@ -6036,33 +6031,29 @@ const DOCK_TEXT = {
   "dock.statusUnknown": "未能确认审批状态。",
   "dock.answerInvalid": "这次申请已不能作答。",
   "dock.answerFailed": "答复未能提交。请先确认申请仍待答，再重试。",
-  'dock.answerEvidencePhase': '该审批正在等待发送确认，接管卡暂不可作答',
-  // 发送确认挑战面板（发送确认暂停恢复浏览器接线；与 client.js zh 字典同值）。
-  'dock.evidenceTitle': '发送确认',
-  'dock.evidenceRecipient': '接收方',
-  'dock.evidenceItem': '{kind} · {locator} · 字节 {start}–{end} · 用途 {check}',
-  'dock.evidenceSend': '发送',
-  'dock.evidenceWithhold': '不发送',
-  'dock.evidenceAnswered': '已记录确认选择',
-  'dock.evidenceAnsweredNote': '该确认只代表已同意发送；原文是否已发出不可从本卡观测。',
-  'dock.evidenceFailed': '确认选择提交失败，可重试',
-  'dock.evidenceStale': '确认状态读取失败，暂不能在此作答',
-  'dock.evidenceResuming': '已同意发送，等待继续审查；原文尚未发送。',
-  'dock.evidenceReason': '发送资料以核验：{checks}',
-  'dock.evidenceReasonUnavailable': '发送理由暂不可用：未读取到本次确认的资料范围。',
-  'cardstate.waitingEvidence': '等待确认发送取证资料（接管卡暂不可答）',
-  'cardstate.resumingEvidence': '已收到确认，正在恢复审查',
+  "dock.answerEvidencePhase": "该审批正在等待发送确认，接管卡暂不可作答",
+  "dock.evidenceTitle": "发送确认",
+  "dock.evidenceRecipient": "接收方",
+  "dock.evidenceItem": "{kind} · {locator} · 字节 {start}–{end} · 用途 {check}",
+  "dock.evidenceSend": "发送",
+  "dock.evidenceWithhold": "不发送",
+  "dock.evidenceAnswered": "已记录确认选择",
+  "dock.evidenceAnsweredNote": "该确认只代表已同意发送；原文是否已发出不可从本卡观测。",
+  "dock.evidenceFailed": "确认选择提交失败，可重试",
+  "dock.evidenceStale": "确认状态读取失败，暂不能在此作答",
+  "dock.evidenceResuming": "已同意发送，等待继续审查；原文尚未发送。",
+  "dock.evidenceReason": "发送资料以核验：{checks}",
+  "dock.evidenceReasonUnavailable": "发送理由暂不可用：未读取到本次确认的资料范围。",
+  "cardstate.waitingEvidence": "等待确认发送取证资料（接管卡暂不可答）",
+  "cardstate.resumingEvidence": "已收到确认，正在恢复审查",
   "dock.initialReadFailed": "暂时无法读取审批状态。正在重新读取。",
   "dock.refreshFailed": "未能刷新审批状态。当前显示的是上次读取的内容，暂不能在此作答。",
   "pending.runtimeUnavailable": "审批服务尚未就绪，暂时无法显示待答申请。",
   "pending.reason": "原因：{v}",
-  // 待答卡只显示实际动作/理由/阶段/决定/按钮；停止步骤走「说明／收起说明」入口
-  // （requirements §6.4.4 定稿原文；与 client.js zh 字典同值）。
   "help.expand": "说明",
   "help.collapse": "收起说明",
   "dock.stop.reject": "要阻止这次操作，请在审批结束前选择「拒绝」。",
   "dock.stop.host": "要取消原申请，请使用 DSH 的取消操作并确认结果。发送消息不会取消申请。",
-  // 评分投影行（评分投影来源区分；与 client.js zh 字典同值）。
   "score.note.model": "模型提供",
   "score.note.pluginDefault": "模型未提供；旧版插件补写",
   "score.note.missing": "模型未提供",
@@ -6090,15 +6081,15 @@ const DOCK_TEXT = {
   "source.failure": "审批故障",
   "source.unknown": "未知",
   "score.value": "{v}（{note}）",
-  'score.risk': '风险：{v}',
-  'score.auth': '授权：{v}',
-  'score.reportedOutcome': '模型原建议：{v}',
-  'score.outcome.allow': '允许',
-  'score.outcome.deny': '拒绝',
-  'score.reason.reported': '理由：模型已给出',
-  'score.reason.missing': '理由：模型未给出',
-  'score.nonChannelVeto': '非通道否决：{v}',
-  'score.veto.risk-policy-contradiction': '风险与结论矛盾（risk-policy-contradiction）',
+  "score.risk": "风险：{v}",
+  "score.auth": "授权：{v}",
+  "score.reportedOutcome": "模型原建议：{v}",
+  "score.outcome.allow": "允许",
+  "score.outcome.deny": "拒绝",
+  "score.reason.reported": "理由：模型已给出",
+  "score.reason.missing": "理由：模型未给出",
+  "score.nonChannelVeto": "非通道否决：{v}",
+  "score.veto.risk-policy-contradiction": "风险与结论矛盾（risk-policy-contradiction）",
   "dock.action.program": "程序内容",
   "dock.action.arguments": "操作参数",
   "dock.action.reason": "申请理由",
@@ -6109,6 +6100,805 @@ const DOCK_TEXT = {
   "dock.aria.allowOnce": "仅本次允许{action}",
   "cardstate.waiting.risk": "模型指出风险：{reason}",
   "cardstate.waiting.authorization": "授权没有覆盖：{scope}",
+  "cardstate.waiting.providerRateLimited": "模型接口触发并发限流，短退避重试后仍不可用，本次未自动放行。请稍后重试，或降低该模型的并发上限。",
+  "cardline.reviewing": "自动审批审查中 · {model} · 还剩 {s} 秒",
+  "cardline.reviewing.noModel": "自动审批审查中 · 还剩 {s} 秒",
+  "cardline.reviewing.noTime": "自动审批审查中 · {model}",
+  "cardline.reviewing.noTimeNoModel": "自动审批审查中",
+  "cardline.queued": "自动审批排队中（前面还有 {n} 条）",
+  "cardline.queued.noCount": "自动审批排队中",
+  "cardline.handoff": "需要你决定 · 自动审批未放行",
+  "cardline.handoffRemaining": "剩余 {n} 秒",
+  "cardline.handoffReasonTitle": "AI 审查未放行原因（{model}）",
+  "cardline.handoffReasonTitle.noModel": "AI 审查未放行原因",
+  "cardline.handoffTimeout": "超时未答将自动拒绝",
+  "cardline.effortSuffix": "· {effort}",
+  "dock.takeover": "查看 / 人工接管",
+  "dock.takeoverCollapse": "收起",
+  "dock.takeoverHint": "不想等 AI？可直接抢答",
+  "dock.submitting": "正在提交…",
+  "dock.commandSummary": "命令摘要",
+  "card.unset": "默认（跟随当前执行模型）",
+  "card.map.parent": "执行助手模型",
+  "card.map.add": "添加一行",
+  "card.map.remove": "删除",
+  "card.map.col.scope": "作用范围",
+  "card.map.col.parent": "执行助手模型",
+  "card.map.col.reviewer": "审查模型",
+  "card.map.col.effort": "推理强度",
+  "card.map.col.action": "操作",
+  "card.map.custom": "自定义…",
+  "card.map.placeholder.parent": "执行助手模型 ID",
+  "card.map.placeholder.provider": "供应商 ID",
+  "card.map.duplicate": "每种供应商和执行助手模型组合只能有一条规则。",
+  "card.map.incomplete": "此行没有执行助手模型，保存时不会保留。",
+  "card.map.targetIncomplete": "此行没有完整的审查模型，保存时不会保留。",
+  "card.map.backToList": "返回列表选择",
+  "option.scope.any": "任意供应商",
+  "option.scope.named": "指定供应商",
+  "warn.modelIssue.global": "默认审查模型不可用：{reason}。",
+  "warn.modelIssue.rule": "规则所选模型不可用：{reason}。",
+  "warn.modelIssue.session": "本会话所选的 {model} 不可用：{reason}。",
+  "warn.modelIssue.root": "根会话所选的 {model} 不可用：{reason}。",
+  "warn.modelIssue.effortUnsupported": "此模型不支持 {effort}，插件不会发送这项强度设置。",
+  "warn.modelIssue.fallback": "改用 {model}（{source}）。",
+  "warn.modelIssue.noFallback": "没有其他可用的审查模型。",
+  "warn.modelIssue.globalUnset": "默认审查模型未设置。若用到这一设置，插件会用执行助手当前的模型发起独立审查，不在执行助手的会话里作判断。",
+  "warn.modelIssue.followFailed": "无法用执行助手当前的模型发起独立审查。",
+  "warn.modelIssue.globalSuspended": "默认审查模型不可用，本次没有其他可用模型。",
+  "warn.modelIssue.suspendedReason": "仍有 {n} 个模型调用未确认退出，已暂停发起审查",
+  "warn.modelIssue.recovery": "未确认的模型调用减少到低于 {threshold} 个后自动恢复原选择；若一直未减少到该数量，需重启 DSH。",
+  "health.unconfirmedTotal": "仍有 {n} 个模型调用未确认退出。",
+  "health.limitExceeded": "供应商实际处理的请求数可能暂时超过你设置的上限。",
+  "health.routeSuspended": "{provider}/{model}：已暂停发起审查（仍有 {n} 个模型调用未确认退出）",
+  "health.recovery": "未确认的模型调用减少到低于 {threshold} 个后自动恢复；若一直未减少到该数量，需重启 DSH。",
+  "health.reservedTotal": "仍有 {n} 个停用前开始的审查尚未结束，占用着并发名额。",
+  "health.reservedRecovery": "尚未确认后台工作已结束。确认结束后会自动释放名额。若长时间没有变化，请联系 DSH 管理员核实。",
+  "a11y.rowField": "第 {row} 行：{field}",
+  "a11y.removeRow": "删除第 {row} 行",
+  "a11y.expandGroup": "展开{group}",
+  "a11y.collapseGroup": "收起{group}",
+  "a11y.viewField": "查看{field}",
+  "composer.ruleNext": "此会话按规则使用 {model}。",
+  "card.field.defaultModel": "默认审查模型",
+  "card.field.parentModelRules": "按执行模型匹配审查模型",
+  "card.field.concurrencyModels": "按模型单独限速",
+  "card.cmap.unset": "未选择",
+  "card.cmap.col.model": "审查模型",
+  "card.cmap.col.max": "并发上限",
+  "card.cmap.placeholder": "供应商/模型 ID",
+  "card.cmap.duplicate": "同一供应商和模型只能设置一个并发上限。",
+  "card.cmap.badRoute": "请填写完整的供应商和模型 ID。",
+  "card.cmap.badMax": "请输入不小于 1 的整数作为并发上限。",
+  "card.cmap.incomplete": "此行未选模型，保存时不会保留。",
+  "card.effort.unsupported": "不支持",
+  "effort.default": "自动（模型默认）",
+  "card.override": "已单独设置",
+  "group.core": "核心设置",
+  "group.core.hint": "启用自动审批，选择默认审查模型与推理强度，设置未允许时的处置和单次审查时限。",
+  "group.safety": "安全边界与外观",
+  "group.safety.hint": "设置删除类规则的严格度、共享盘读取、审查中的卡片样式和子代理申请的接管。",
+  "group.concurrency": "并发与模型规则",
+  "group.concurrency.hint": "限制同时审查的申请数，按执行模型选择审查模型，按模型单独限速。",
+  "group.records": "记录、语言与通知",
+  "group.records.hint": "选择界面与理由语言、通知执行助手的结果、记录采集档与保留数量。",
+  "summary.on": "开启",
+  "summary.off": "关闭",
+  "summary.core": "自动审批：{on} · 模型：{model} · 时限：{limit}",
+  "summary.core.modelFollow": "跟随执行模型",
+  "summary.core.limit": "{n} 秒",
+  "summary.safety": "H2：{h2} · 共享盘：{share} · 卡片：{card} · 子代理：{subagent}",
+  "summary.safety.h2Strict": "严格字面",
+  "summary.safety.h2Recurse": "递归与自动变量",
+  "summary.safety.cardCompact": "简洁状态条",
+  "summary.safety.cardExpanded": "直接展开",
+  "summary.safety.subagentReview": "审",
+  "summary.safety.subagentSkip": "不审",
+  "summary.concurrency": "全局上限：{max} · 同任务：{task} · 规则 {rules} 条 · 限速 {limits} 条",
+  "summary.concurrency.serial": "串行",
+  "summary.concurrency.parallel": "并发 {n}",
+  "summary.records": "界面：{lang} · 记录：{capture} · 保留：{keep}",
+  "summary.records.langAuto": "跟随 DSH",
+  "summary.records.langZh": "中文",
+  "summary.records.langEn": "英文",
+  "summary.records.captureOff": "关闭",
+  "summary.records.captureSummary": "摘要",
+  "summary.records.captureFull": "全文",
+  "summary.enabled.off": "自动审批已在配置文件中关闭（enabled=false），需改配置文件并重启 DSH 才能开启。",
+  "summary.autoInList": "名单含官方 auto",
+  "configError.title": "插件配置无效，暂由 DSH 审批。以下字段需要修正后重新加载：",
+  "configError.other": "字段 {path} 的取值无效。请在配置文件里改为合法值，或删除该键。",
+  "configFix.concurrency.max": "在配置文件里把 concurrency.max 改为不小于 1 的整数，或删除该键。",
+  "configFix.concurrency.models.max": "在配置文件里把该行的 max 补为不小于 1 的整数，或删除该行。",
+  "summary.takeover.blocked": "插件配置无效，暂由 DSH 审批。",
+  "summary.takeover.scope": "查看接管范围",
+  "card.resetField": "恢复默认",
+  "card.resetField.aria": "{field}：恢复默认",
+  "card.clearUnlimited": "清空设为「不限」",
+  "card.save": "保存设置",
+  "card.saving": "保存中…",
+  "card.failed": "未能保存。修改内容已保留，可以重试。",
+  "card.unsaved": "有未保存的修改。",
+  "card.leaveWarning": "离开此页会丢失未保存的修改。",
+  "save.status.rereadFailed": "未能读取设置。",
+  "save.status.noResponse": "设置服务没有响应。请先重新读取，确认是否已保存。",
+  "save.status.rereadLoading": "正在重新读取…",
+  "save.status.saved": "设置已保存。",
+  "save.status.unconfirmed": "保存请求已提交，尚未确认生效。请重新读取设置。",
+  "save.status.mismatch": "读回的设置与修改不符：{field}。草稿已保留。",
+  "save.status.effectiveMismatch": "{field} 已写入配置，但尚未生效。请重新读取。",
+  "save.status.unreset": "{field} 仍有单独设置，尚未恢复继承。",
+  "save.status.unresetNext": "请通过 DSH 配置移除此字段的覆盖。其他字段不需要改动。",
+  "save.reread": "重新读取",
+  "card.readonly": "此页面只读。请在运行 DSH 的设备上打开插件设置。",
+  "help.trigger.presets": "官方自动审查（auto）不由本插件接管。空清单不匹配任何已知预设。读不到预设时，使用「无法识别权限预设时」的设置。",
+  "help.reviewer.parentModelRules": "先匹配指定供应商和模型，再匹配任意供应商下的同名模型。每个条件只能有一条规则。",
+  "help.reviewer.model": "插件先看本会话的选择。委派子代理未单独选择时，再看根会话的选择。之后才查执行模型规则。选定的模型不可用时，直接尝试全局默认。",
+  "help.effort": "默认强度不一定是低档，耗时和费用可能不同。需要低档时，请在支持的模型上选择 low。",
+  "help.reviewer.timeoutMs": "重试不会重新计时。填 0 表示立即超时，插件不会发出审查请求。",
+  "help.mode": "关闭后由 DSH 处理新申请。更改模式不会撤回已作出的决定，也不会删除记录或会话的模型选择。",
+  "help.allowEscalationTo": "权限在上限以内时，插件仍会检查规则并审查本次操作。",
+  "option.rules.h2Mode.strict": "严格字面路径（默认：递归或强制删除含变量一律拦截）",
+  "option.rules.h2Mode.recurse-and-autovar": "递归与自动变量（实验：仅拦递归变量与 `$HOME` 等只读自动变量，单文件 `-Force $tmp` 交模型判）",
+  "field.rules.h2Mode": "H2 静态规则严格度",
+  "hint.rules.h2Mode": "控制删除类命令（H2 规则）拦得多严。实验档更宽松，可能放行更多带变量的删除。",
+  "help.rules.h2Mode": "严格档：递归或强制删除的目标路径含变量时一律拦截。实验档：只拦递归变量删除与 `$HOME` 等只读自动变量，单文件 `-Force $tmp` 交给审查模型判断。",
+  "field.ui.cardStyleDuringReview": "自动审查进行时的卡片样式",
+  "option.ui.cardStyleDuringReview.compact": "简洁状态条",
+  "option.ui.cardStyleDuringReview.expanded": "直接展开人工按钮",
+  "hint.ui.cardStyleDuringReview": "简洁状态条只显示状态与命令摘要，点「查看 / 人工接管」才展开按钮。",
+  "help.ui.cardStyleDuringReview": "无论选哪种，真正需要你决定时卡片都会切换为黄色警示卡并置顶。",
+  "field.concurrency.perTask": "允许同一任务并发审批",
+  "field.concurrency.perTaskCount": "单个任务最多同时审查",
+  "hint.concurrency.perTask": "默认同一任务串行审查。开启后可设 2 或更多；请留意上方风险提醒。",
+  "help.concurrency.perTask": "同一任务的申请默认一条审完再审下一条，避免并发重复执行。开启后同一任务的多条申请可同时审查。",
+  "risk.taskConcurrency.title": "风险提醒（并发竞态风险）",
+  "risk.taskConcurrency.order": "执行顺序与前提错乱：两条操作同一目录或文件的命令并发审过后，实际执行顺序可能颠倒，或一条改掉了另一条审查时依赖的前提（例如一条刚写入目录，另一条并行把该目录删掉）。",
+  "risk.taskConcurrency.duplicate": "一次性授权被重复消费：遇到「只做一次」的不可逆操作，两条并发申请各自审查时都以为尚未执行，可能各自放行一次。",
+  "option.safety.advanced": "接管预设与最高权限",
+  "option.concurrency.modelRules": "按执行模型匹配审查模型",
+  "option.concurrency.rateLimits": "按模型单独限速",
+  "tag.experimental": "实验性",
+  "tag.subagent": "子代理",
+  "option.unlimited": "不限",
+  "hint.timeoutZero": "0 秒＝立即超时。",
+  "help.fallback": "分叉会话可像主会话一样转给人工。这两类会话能否在审查结束前作答，由「审查期间显示人工审批卡片」另行设置。",
+  "help.ui.inject": "通知会说明决定、关键理由和适用的下一步。可以不通知允许结果，也可以关闭通知。审查记录另行设置。",
+  "composer.label": "审查模型",
+  "composer.openSettings": "打开插件设置",
+  "composer.officialAuto": "当前使用官方自动审查（auto），本插件不生效。",
+  "composer.title": "为本会话选择审查模型。根会话的选择也适用于没有单独选择的委派子代理。",
+  "composer.rootChoice": "根会话选择：{model}",
+  "composer.actualModel": "实际使用：{model}",
+  "composer.actualUnknown": "尚不能确定实际模型。",
+  "composer.source": "来源：{source}",
+  "composer.unspecified": "未指定",
+  "composer.empty": "没有可选模型",
+  "composer.catalogFailed": "未能读取模型目录。请检查模型服务后重试。",
+  "composer.failed": "未能更改本会话的审查模型。",
+  "composer.error.invalidModelRef": "请填写供应商和完整的模型 ID。",
+  "composer.error.storeUnwritable": "无法写入本地模型选择，原设置未变。",
+  "composer.error.storeCapacityFull": "已达到存储上限。本次选择没有保存，已有选择未变。",
+  "composer.error.storeBackupFailed": "未能备份损坏的选择文件，原文件未被覆盖。请检查本地存储后重试。",
+  "composer.storeReadFailed": "未能读取会话的审查模型选择。请检查本地存储。",
+  "composer.storeCorrupt": "会话模型选择文件已损坏。下次保存会先备份该文件；原有选择需要重新设置。",
+  "composer.storeDamaged": "部分会话的审查模型选择已损坏。下次保存前，插件会先备份原文件。",
+  "composer.storeReselect": "请重新选择本会话的审查模型。",
+  "composer.storeRecovered": "原文件已备份到 {file}。本次选择已保存，其余会话的选择需要重新设置。",
+  "composer.storeRecoveredDamaged": "原文件已备份到 {file}。本次选择已保存。",
+  "composer.fallbackBadge": "已回退",
+  "composer.pendingSession": "会话开始后将使用此设置。",
+  "composer.restoreDefault": "恢复默认（跟随当前执行模型）",
+  "composer.effortDefaultNote": "模型默认 {id}",
+  "composer.takeoverNext": "插件将独立调用 {model} 审查下一次申请。",
+  "card.presets.label": "接管预设",
+  "card.presets.empty": "未选择预设",
+  "card.presets.count": "已选 {n} 个",
+  "card.presets.default": "默认",
+  "card.presets.none": "没有已知预设会使用自动审批。",
+  "card.presets.missing": "当前目录没有这个已配置的预设：{preset}。请检查它是否仍在 DSH 中启用。",
+  "card.presets.unavailable": "未能读取权限预设目录。请检查 DSH 的权限预设服务后重试。",
+  "presetRepair.missing": "权限菜单里没有「自动审批」，暂时无法选择。",
+  "presetRepair.oldTable": "DSH 使用了以前保存的权限列表，里面没有插件新增的选项。",
+  "presetRepair.catalogUnreadable": "未能读取权限列表，暂时无法确认是否缺少「自动审批」。",
+  "presetRepair.add": "添加「自动审批」预设",
+  "presetRepair.confirm": "确认添加",
+  "presetRepair.cancel": "取消",
+  "presetRepair.recheck": "重新检查权限列表",
+  "presetRepair.confirmNeed": "DSH 将在当前配置「{profile}」中增加「自动审批」。它使用工作区写入沙箱，需要更高权限时仍须申请。",
+  "presetRepair.confirmPreserve": "原有选项和默认权限不变。添加不会切换会话的权限，也不会改变插件接管哪些预设。",
+  "presetRepair.confirmUninstall": "DSH 会保存这个选项。卸载插件后，选项可能仍在，但插件不会再处理审批。",
+  "presetRepair.sessionRead": "为了避免改变已有会话的权限，DSH 可能需要在本机读取会话来核对权限状态。插件不会为此向模型发送会话内容。",
+  "presetRepair.reload": "添加时，DSH 会重新加载权限服务。请先保存工作，操作完成前不要开始新任务或更改权限设置。",
+  "presetRepair.notWritable": "请在运行 DSH 的设备上，用有权修改该配置的账号打开本机设置。",
+  "presetRepair.notReady": "DSH 的配置或权限服务尚未就绪，请稍后重新检查。",
+  "presetRepair.cannotConfirm": "无法确认只会修改当前配置，未添加。",
+  "presetRepair.shared": "共享配置或启动设置控制着权限列表。请联系管理员检查这些设置。",
+  "presetRepair.sameName": "已有同名预设，但设置不同。插件不会替换它。",
+  "presetRepair.wouldChange": "无法保证原有权限设置和会话保持不变，未添加。请联系管理员核对。",
+  "presetRepair.unsafeNow": "现在重新加载权限服务可能打断会话。请先完成正在进行的工作和待处理的审批，再重新检查。",
+  "presetRepair.dirty": "请先保存或放弃未保存的设置。",
+  "presetRepair.restart": "请先保存工作。确认可以安全重启 DSH 后，重启并先打开插件设置，再开始任务。",
+  "presetRepair.stale": "配置或会话状态已变化。请重新检查后再决定是否添加。",
+  "presetRepair.already": "「自动审批」已在权限列表中，无需添加。",
+  "presetRepair.checking": "正在检查权限设置和会话状态…",
+  "presetRepair.submitting": "正在添加「自动审批」…",
+  "presetRepair.added": "已添加「自动审批」，没有切换任何会话。需要使用时，请在会话的权限菜单中选择它。",
+  "presetRepair.menuHint": "如果菜单里还看不到新选项，请先保存草稿，再刷新页面查看。",
+  "presetRepair.notAdded": "未能添加，已确认原设置不变。",
+  "presetRepair.writtenNotEffective": "已写入配置，但权限列表还没有这个选项。",
+  "presetRepair.unknown": "暂时无法确认是否已添加。请先重新检查，不要重复提交。",
+  "presetRepair.recoveryFailed": "DSH 未能恢复原设置。请暂停使用自动审批，联系管理员检查配置。",
+  "presetRepair.guidance": "请核对权限菜单、默认权限和插件接管范围。",
+  "preset.builtin.auto-approve.label": "自动审批",
+  "preset.builtin.auto-approve.description": "默认使用与 `workspace-write` 相同的沙箱和审批策略。符合接管条件的升权请求先由插件审查。",
+  "preset.officialAuto.label": "官方自动审查（auto）",
+  "preset.officialAuto.tag": "本插件不接管",
+  "card.valueUnset": "未设置",
+  "unit.bytes": "字节",
+  "card.bool.on": "开启",
+  "card.bool.off": "关闭",
+  "card.value.unset": "未设置，沿用默认值",
+  "option.mode.rules": "开启",
+  "option.mode.off": "关闭（交回 DSH 原生审批）",
+  "option.allowEscalationTo.workspace-write": "工作区内修改",
+  "option.allowEscalationTo.danger-full-access": "完全访问",
+  "option.fallback.reject": "直接拒绝",
+  "option.fallback.ask": "交给人工决定",
+  "option.ui.inject.all": "允许、拒绝、超时和故障",
+  "option.ui.inject.reject": "仅拒绝、超时和故障",
+  "option.ui.inject.off": "不发送",
+  "conclusion.riskLevel": "风险等级",
+  "conclusion.authorizationLevel": "授权程度",
+  "conclusion.line": "{label}：{value}",
+  "conclusion.unverifiedFact": "仍需核对：{fact}",
+  "conclusion.permissionTarget": "已有授权是否覆盖本次权限变更",
+  "conclusion.continueFrom": "可从{source}继续核对。",
+  "conclusion.continueFrom.source": "{source} 事件序号 {from} 起",
+  "conclusion.unverified.session-material": "{source} 在审查材料固定后新增的会话材料",
+  "conclusion.unverified.pending-input": "{source} 已接收但尚未处理的输入",
+  "conclusion.unverified.other": "复核本次结论所需的审查材料",
+  "conclusion.source.current": "当前会话",
+  "conclusion.source.parent": "父会话",
+  "conclusion.source.root": "根会话",
+  "conclusion.source.ancestor": "祖先会话",
+  "conclusion.source.generic": "会话",
+  "level.authorization.unknown": "未知",
+  "level.authorization.low": "低",
+  "level.authorization.medium": "中",
+  "level.authorization.high": "高",
+  "limit.field": "本次限制：{field}",
+  "limit.fieldRow": "（{row}）",
+  "limit.value": "当时生效的上限：{limit}",
+  "limit.usage": "本次用量：{usage}",
+  "limit.source": "上限来源：{source}",
+  "limit.source.plugin-default": "插件默认值",
+  "limit.source.host-config": "DSH 配置",
+  "limit.source.user-setting": "用户设置",
+  "limit.source.session-setting": "本会话设置",
+  "limit.source.unknown": "来源未知",
+  "limit.valueMissing": "未记录当时的上限。",
+  "limit.usageMissing": "本次用量未知。",
+  "limit.sourceUnknown": "上限来源未知。",
+  "limit.unit.ms": "毫秒",
+  "limit.unit.tokens": "token",
+  "limit.actionLocate": "查看「{field}」设置",
+  "limit.actionReadonly": "设置可查看，但此处不能修改。",
+  "limit.actionNone": "当前无法打开插件设置。",
+  "limit.actionService": "此限制由模型服务决定，不能在插件中修改。",
+  "view.review": "审查记录",
+  "view.needSession": "请先打开一个会话。",
+  "view.empty": "当前没有可显示的审查记录。",
+  "view.loading": "正在读取…",
+  "view.staleList": "未能刷新。当前显示的是上次读取的内容。",
+  "view.readFailedEmpty": "未能读取审查记录。",
+  "view.detailLoadFailed": "未能读取这条记录的详情。",
+  "view.detailMissing": "未找到这条记录。",
+  "view.partial": "只读到了部分内容。",
+  "view.damagedLines": "部分记录行已损坏，其余可读内容仍可查看。",
+  "view.tornLastLine": "最后一条记录不完整。",
+  "view.staleDetail": "未能刷新。当前显示的是上次读取的内容。",
+  "view.noOutcomeUnknown": "无法确认最终审批结果。",
+  "view.streamExit.unconfirmed.waited": "已等待 {ms} 毫秒，仍未确认模型调用已结束。",
+  "view.streamExit.unconfirmed": "尚未确认模型调用已结束。",
+  "view.streamExit.error": "模型调用在退出时出错：{reason}。",
+  "view.streamExit.exited-late": "请求结束后，模型调用才确认退出。",
+  "view.reload": "重新读取",
+  "view.retry": "重试",
+  "view.count": "共 {n} 条",
+  "view.count.one": "共 {n} 条",
+  "view.count.loaded": "已加载 {n} 条",
+  "view.count.loaded.one": "已加载 {n} 条",
+  "view.loadEarlier": "加载更早记录",
+  "view.loadingEarlier": "正在读取更早的记录…",
+  "view.loadEarlierFailed": "未能读取更早的记录。已显示的记录仍可查看。",
+  "view.retryLoadEarlier": "重新读取更早的记录",
+  "view.earliest": "已到最早的记录。",
+  "view.refresh": "刷新",
+  "view.filter.all": "全部",
+  "view.filter.denied": "仅拒绝与故障",
+  "view.filter.human": "仅人工",
+  "view.filterEmpty": "当前筛选条件下没有审查记录。",
+  "view.filterLabel": "筛选审查记录",
+  "view.calls": "{n} 次调用",
+  "view.disabled": "此会话的审查记录视图已关闭。",
+  "view.unpersistedBanner": "部分记录尚未写入磁盘。插件停止后，这些内容可能丢失。",
+  "view.recordUnpersisted": "这条记录含尚未写入磁盘的内容。",
+  "view.unpersistedTag": "未保存到磁盘",
+  "view.noOutcome": "本次未记录最终审批结果。",
+  "decision.allow": "建议允许",
+  "decision.allowed-once": "允许一次",
+  "decision.deny": "建议拒绝",
+  "decision.rejected": "已拒绝",
+  "badge.allow": "允许",
+  "badge.modelDeny": "模型拒绝",
+  "badge.rule": "规则拦截",
+  "badge.failed": "审查故障",
+  "badge.humanAllow": "人工允许",
+  "badge.humanDeny": "人工拒绝",
+  "badge.cancelled": "已取消",
+  "badge.unsettled": "未结算",
+  "badge.unknown": "未知",
+  "badge.modelDenyNote": "模型曾拒绝",
+  "note.handoff.timeout": "审查超时后转人工",
+  "note.handoff.failure": "审查故障后转人工",
+  "note.humanTimeout": "人工等待超时，已自动拒绝",
+  "note.ruleKind": "{kind}",
+  "detail.unavailable": "审批不可用",
+  "enum.ruleKind.hard": "硬性危险拦截",
+  "enum.ruleKind.guard": "保护性拦截",
+  "decision.timed-out": "已超时",
+  "decision.error": "失败",
+  "decision.cancelled": "已取消",
+  "decision.unavailable": "不可用",
+  "time.total": "工具总耗时：{duration}",
+  "time.approvalOnly": "审批耗时：{duration}",
+  "time.execEstimated": "业务工具执行（估算）：{duration}",
+  "time.execUnknown": "无法确认业务工具的执行时长。",
+  "time.unit.s": "s",
+  "time.queue": "排队：{n}",
+  "time.review": "模型审查：{n}",
+  "time.human": "等待人工：{n}",
+  "persisted.saved": "已保存",
+  "persisted.unsaved": "未保存",
+  "persisted.unknown": "未知",
+  "time.prepare": "准备材料：{duration}",
+  "time.investigation": "调查工具：{duration}",
+  "time.exec": "业务工具执行：{duration}",
+  "detail.outcome": "最终审批结果",
+  "detail.decision": "模型结论",
+  "detail.decisionSource": "决定方式",
+  "detail.decisionRule": "规则原因",
+  "detail.manualNote": "人工备注",
+  "detail.noModelCall": "本次没有调用审查模型。",
+  "detail.unknownModelCall": "无法确认是否调用了审查模型。",
+  "detail.actualModel": "实际调用的模型",
+  "detail.requestedModel": "请求的模型",
+  "detail.effort": "推理强度",
+  "detail.modelSource": "模型选择来源",
+  "detail.fallbackReason": "回退原因",
+  "detail.fallbackRecovery": "恢复条件",
+  "detail.actualNone": "无",
+  "detail.fallbackRecoveryText": "未确认的模型调用减少到低于 {threshold} 个后自动恢复原选择；若一直未减少到该数量，需重启 DSH。",
+  "detail.rationaleTruncated": "仅保存了部分判断理由。",
+  "detail.programCheckScope": "程序内容未经过 H1–H3 命令专项检查。",
+  "detail.checkScope": "检查范围",
+  "detail.attempts": "尝试次数",
+  "detail.usage": "实际用量",
+  "detail.estimatedInput": "估算输入",
+  "detail.providerWaitMs": "等待供应商",
+  "detail.risk": "风险等级",
+  "detail.riskSource": "风险等级来源",
+  "detail.authorization": "授权程度",
+  "detail.authorizationSource": "授权判断来源",
+  "detail.rationale": "判断理由",
+  "detail.rationaleSource": "理由来源",
+  "hard.rule.sentence1": "专项规则 {rule} 阻止了本次操作：{form}。位置：{location}。",
+  "hard.rule.sentence2Delete": "命令文字符合删除拦截规则。本次操作没有执行。",
+  "hard.rule.sentence2Remote": "命令文字符合加载远程内容的拦截规则。本次操作没有执行。",
+  "hard.rule.sentence3": "请改用实质更安全的操作。若只命中了无关的说明文字，可移除这段说明后重新申请。",
+  "hard.form.posixRmRecursiveForce": "强制递归删除",
+  "hard.form.psDeleteRecurse": "PowerShell 递归删除",
+  "hard.form.cmdDelForce": "CMD 强制删除文件",
+  "hard.form.cmdRdSubdirsQuiet": "CMD 静默删除目录及子目录",
+  "hard.form.deleteTargetNotLiteral": "删除目标需要运行时求值",
+  "hard.form.mshtaLoadUrl": "mshta 加载网址",
+  "hard.form.rundll32FileprotocolhandlerLoadUrl": "rundll32 通过 FileProtocolHandler 加载网址",
+  "detail.investigation": "调查摘要",
+  "detail.contextSources": "已查范围",
+  "detail.contextGaps": "材料缺口",
+  "gaps.note.agents-file-skipped-share-off": "当前目录的 AGENTS.md 没有补读：执行目录位于共享盘或其盘符类型无法确认，而共享盘读取已关闭，没有访问该路径。",
+  "gaps.note.agents-file-skipped-unverified": "当前目录的 AGENTS.md 没有补读：到该文件的路径经过符号链接、目录联结点或无法核实的路径段，没有访问该路径。",
+  "gaps.note.agents-file-missing": "当前目录没有 AGENTS.md，没有补读。",
+  "gaps.note.agents-file-empty": "当前目录的 AGENTS.md 是空文件，没有可补读的内容。",
+  "gaps.note.agents-file-read-failed": "当前目录的 AGENTS.md 读取失败，没有取得内容。",
+  "gaps.agentsFileReadFailureReason": "读取失败原因：{reason}",
+  "gaps.otherReadFailures": "另有 {n} 项材料未能读取。",
+  "gaps.otherReadFailuresReason": "另有 {n} 项材料未能读取；首项原因：{reason}。",
+  "detail.finishReason": "停止原因",
+  "detail.failureCategory": "未能完成的原因",
+  "detail.failureStage": "发生问题的阶段",
+  "detail.reviewFailureCategory": "自动审查未能完成的原因",
+  "detail.reviewFailureStage": "自动审查发生问题的阶段",
+  "detail.reviewFailureLimit": "自动审查未能完成时的限制",
+  "detail.degraded": "缺失或异常情况",
+  "detail.preset": "接管预设",
+  "detail.origin": "会话类型",
+  "detail.escalation": "申请的权限",
+  "detail.capture": "记录内容",
+  "detail.persisted": "是否已存盘",
+  "detail.writeError": "写入失败原因",
+  "detail.recordedAt": "记录时间",
+  "detail.schemaVersion": "记录格式版本",
+  "detail.toolArgsSummary": "参数摘要",
+  "detail.requestReason": "申请理由",
+  "detail.cwd": "工作目录",
+  "detail.cwdUnknown": "工作目录未知",
+  "detail.shareReads": "本次审查允许读取共享盘",
+  "shareReads.allowed": "是",
+  "shareReads.disallowed": "否",
+  "shareReads.notRecorded": "未记录",
+  "detail.callId": "调用标识",
+  "detail.reviewId": "记录标识",
+  "detail.sourceLine": "来源：{source}",
+  "detail.detailsLine": "详情：{detail}",
+  "contextSource.events": "已取事件数：{events}",
+  "contextSource.seqRange": "本页事件序号范围：{seqRange}",
+  "contextSource.cutSeq": "本次可读取的最大事件序号：{cutSeq}",
+  "contextSource.unscanned": "未查范围：{range}",
+  "contextSource.reason": "原因：{reason}",
+  "detail.prompt": "提示词",
+  "detail.input": "模型输入",
+  "detail.reasoning": "模型返回的推理文本",
+  "detail.output": "模型输出",
+  "invest.calls": "调查次数：{n}",
+  "invest.failures": "失败次数：{n}",
+  "invest.code": "错误码",
+  "invest.truncated": "返回内容已截短",
+  "invest.incomplete": "没有查完",
+  "invest.hasMore": "还有更早的内容未读",
+  "invest.skipped": "跳过的项目",
+  "invest.skip.filesSkippedLarge": "文件过大",
+  "invest.skip.filesBinary": "二进制或非文本文件",
+  "invest.skip.filesUnreadable": "文件不可读",
+  "invest.skip.symlinksSkipped": "跳过的链接（未检查目标）",
+  "invest.skip.symlinkDirsSkipped": "未跟随的链接目录",
+  "invest.skip.symlinkFilesSkipped": "未跟随的链接文件",
+  "invest.skip.mountsSkipped": "位于网络挂载或无法确认挂载类型的挂载上、已跳过的子项",
+  "invest.skip.depthCuts": "超出搜索深度的目录",
+  "invest.skip.dirErrors": "无法列举的目录",
+  "invest.range": "已查范围",
+  "invest.range.scope": "会话范围",
+  "invest.scope.current": "当前会话",
+  "invest.scope.parent": "父会话",
+  "invest.scope.root": "根会话",
+  "invest.range.offset": "起始字节位置",
+  "invest.range.bytes": "读取字节数",
+  "invest.range.size": "总大小（字节）",
+  "invest.range.nextOffset": "下次读取的字节位置",
+  "invest.range.total": "目录项总数",
+  "invest.range.matchesFound": "已找到的匹配项数",
+  "invest.range.returned": "已返回项数",
+  "invest.range.scanned": "已扫描事件数",
+  "invest.range.files": "尝试读取的文件数",
+  "invest.range.entriesSeen": "已遍历项数",
+  "invest.range.seqRange": "本页事件序号范围",
+  "invest.range.cutSeq": "本次可读取的最大事件序号",
+  "invest.status.ok": "调用成功",
+  "invest.status.empty": "没有匹配项",
+  "invest.status.error": "调用出错",
+  "invest.status.cancelled": "已取消",
+  "invest.status.timeout": "已超时",
+  "invest.status.unavailable": "不可用",
+  "invest.partialEmpty": "只查了部分范围，已查部分没有匹配项。",
+  "invest.partialMatches": "只查了部分范围，已返回其中的匹配项。",
+  "absent.noContext": "未读取会话上下文。",
+  "absent.noProbes": "本次没有调用调查工具。",
+  "absent.modelNotProvided": "模型未提供",
+  "absent.notFullCapture": "本次未开启全文采集。",
+  "absent.unknown": "本次未记录此项。",
+  "absent.unreadable": "未能读取此项。",
+  "detail.partialText": "仅显示部分内容。",
+  "detail.showSaved": "展开已保存的内容",
+  "detail.showMore": "继续查看",
+  "detail.collapse": "收起",
+  "detail.showSaved.field": "展开「{field}」已保存的内容",
+  "detail.showMore.field": "继续查看「{field}」",
+  "detail.collapse.field": "收起「{field}」",
+  "drawer.label": "调试与审计",
+  "drawer.reasoning": "推理过程",
+  "drawer.input": "模型输入",
+  "drawer.prompt": "系统提示词",
+  "drawer.output": "原始输出 JSON",
+  "drawer.tech": "技术与审计标识",
+  "action.copy": "复制",
+  "action.copied": "已复制",
+  "action.copyFailed": "复制失败",
+  "action.expandAll": "展开全部",
+  "reason.title": "判断理由",
+  "reason.manualNote": "人工备注",
+  "reason.modelRationale": "模型判断理由",
+  "reason.cwd": "工作目录",
+  "reason.requestReason": "申请理由",
+  "reason.command": "待审命令",
+  "reason.requestedPermission": "申请权限",
+  "reason.inferred": "（推断）",
+  "reason.sourceNote": "（{source}）",
+  "reason.rationaleSource": "理由来源：{source}",
+  "detail.delegationDepth": "委派深度：{n}",
+  "detail.failureCode": "故障码：{code}",
+  "detail.ruleHit": "命中规则：{rule} / {form} / {key}",
+  "detail.residualId": "残留标识：{id}",
+  "detail.readState": "读取状态：{state}",
+  "detail.damagedLinesCount": "损坏行数：{n}",
+  "detail.missingParts": "缺失部分：{parts}",
+  "detail.degradedCodes": "读取降级：{codes}",
+  "detail.loadingMore": "正在读取后续内容…",
+  "detail.moreFailed": "没能读取后续内容。已显示的部分仍可查看。",
+  "detail.retryMore": "重新读取后续内容",
+  "detail.allShown": "已显示这项记录中可读取的全部内容。",
+  "detail.savedPart": "当时只保存了部分内容。",
+  "detail.removed": "这部分记录已清理。",
+  "detail.noPermission": "当前没有权限读取这部分记录。",
+  "detail.unknownComplete": "无法确认当时是否保存了完整内容。",
+  "detail.generationTruncated": "模型达到生成上限，未能给出完整结论。",
+  "layer.session": "本会话选择",
+  "layer.root": "继承根会话选择",
+  "layer.parent-map": "执行助手模型规则",
+  "layer.global": "全局默认",
+  "layer.follow-parent": "跟随执行助手的模型",
+  "layer.unavailable": "没有可用的审查模型",
+  "usage.inputTokens": "输入：{n} token",
+  "usage.outputTokens": "输出：{n} token",
+  "usage.totalTokens": "合计：{n} token",
+  "usage.cacheReadTokens": "缓存读取：{n} token",
+  "usage.cacheWriteTokens": "缓存写入：{n} token",
+  "usage.reasoningTokens": "推理：{n} token",
+  "metric.title.model": "审查模型",
+  "metric.title.decision": "决定来源",
+  "metric.title.timing": "耗时拆解",
+  "metric.title.usage": "Token 用量",
+  "metric.calls.total": "共调用 {n} 次",
+  "metric.calls.attempts": "尝试 {a}",
+  "metric.calls.formatRepairs": "格式修复 {b}",
+  "metric.calls.rateLimitRetries": "限流退避 {c}",
+  "metric.reviewFailure": "转人工前：{text}",
+  "metric.usage.input": "输入 {v}",
+  "metric.usage.output": "输出 {v}",
+  "metric.usage.cacheRead": "（缓存命中 {v}）",
+  "metric.usage.none": "未记录用量",
+  "metric.timing.total": "审批总计 {v}",
+  "metric.timing.queue": "排队 {v}",
+  "metric.timing.assemble": "准备材料 {v}",
+  "metric.timing.review": "模型审查 {v}",
+  "metric.timing.human": "等待人工 {v}",
+  "metric.timing.investigation": "调查 {v}",
+  "metric.timing.execEstimated": "业务工具执行（估算）{v}",
+  "metric.timing.execUnknown": "无法确认业务工具的执行时长",
+  "metric.timing.totalTrajectory": "工具行总时长 {v}",
+  "metric.originalChoice": "原选 {requested}，{reason}",
+  "metric.denialKind": "拒绝类型：{kind}",
+  "finishReason.stop": "已正常结束",
+  "finishReason.tool-calls": "模型请求调用工具",
+  "finishReason.length": "达到生成上限",
+  "finishReason.max-tokens": "达到生成上限",
+  "finishReason.error": "模型响应出错",
+  "finishReason.aborted": "模型响应已中止",
+  "finishReason.unknown": "未记录停止原因",
+  "capture.off": "不采详情",
+  "capture.summary": "摘要",
+  "capture.full": "全文",
+  "degraded.command": "无法辨认本次操作。",
+  "degraded.cwd": "工作目录未知。",
+  "degraded.session-cwd": "工作目录未知。",
+  "degraded.transcript": "未能读取会话材料。",
+  "degraded.transcript-read-failed": "未能读取会话材料。",
+  "degraded.transcript-truncated": "只读到了部分会话材料。",
+  "degraded.entry": "这条材料只保留了一部分。",
+  "degraded.redaction-failed": "旧版未能遮蔽这段内容。",
+  "degraded.redaction-ambiguous": "旧版无法确定这段内容的遮蔽范围。",
+  "degraded.all": "模型没有给出结论。",
+  "degraded.output-truncated": "未能收全模型回复。",
+  "degraded.output-empty": "模型没有给出结论。",
+  "degraded.superseded": "这次申请已有最终决定。",
+  "degraded.queue-overflow": "队列已满（queue-overflow）",
+  "degraded.queue-timeout": "排队超时（queue-timeout）",
+  "degraded.queue-full": "队列已满（queue-full）",
+  "degraded.read-failed": "未能读取记录。",
+  "degraded.record-dropped": "容量不足，部分记录未能保存。",
+  "degraded.corrupt-lines": "部分记录行已损坏，其余可读内容仍可查看。",
+  "degraded.torn-line": "最后一条记录不完整。",
+  "degraded.file-store-failed": "记录未能写入磁盘。",
+  "degraded.multi-writer": "另一个实例正在写入这个记录目录。请为每个实例使用独立目录。",
+  "degraded.dir-unavailable": "记录目录不可用。",
+  "degraded.runtime-unavailable": "审批运行时未接入（runtime-unavailable）",
+  "degraded.inject-fail": "通知未送达执行助手。",
+  "degraded.entries-omitted": "旧记录省略了部分{item}。",
+  "degraded.transcript-disabled": "旧版按当时的设置关闭了这项读取。",
+  "degraded.trusted-entries-omitted": "旧记录省略了部分{item}。",
+  "degraded.trusted-entry": "这条材料只保留了一部分。",
+  "degraded.trusted-bytes-truncated": "旧记录省略了部分{item}。",
+  "degraded.trusted-disabled": "旧版按当时的设置关闭了这项读取。",
+  "degraded.backfill-failed": "旧版补读历史失败。",
+  "degraded.legacy-history-disabled": "旧版按当时的设置关闭了这项读取。",
+  "degraded.ref-bindings-omitted": "旧记录省略了部分{item}。",
+  "degraded.evidence-queries-omitted": "旧记录省略了部分{item}。",
+  "degraded.budget-exhausted": "旧版达到当时的用量上限：{item}。",
+  "degraded.pending-entries-omitted": "旧记录省略了部分{item}。",
+  "degraded.pending-entry": "这条材料只保留了一部分。",
+  "degraded.source-unverified": "无法确认这条材料的来源。",
+  "degraded.turn-unverified": "无法确认这条材料属于哪一轮。",
+  "degraded.workspace-unavailable": "发起会话无已确认工作目录，本地取证无获准根（workspace-unavailable）",
+  "degraded.root-changed": "获准根身份改变或句柄失效，同名替换不当作新授权（root-changed）",
+  "degraded.root-rejected": "获准根命中敏感围栏，该根不可用（root-rejected）",
+  "degraded.delegation-brief": "委派会话的上级派单来源，可检索但不是授权来源（delegation-brief）",
+  "degraded.fixed-version-unavailable": "该段正文不可用。",
+  "degraded.pending-unavailable": "已接受待处理输入无法核验，旧宿主形态兼容（pending-unavailable）",
+  "degraded.history-partial": "无法读取本次任务的相关历史。",
+  "degraded.history-unavailable": "无法读取本次任务的相关历史。",
+  "degraded.history-exhausted": "旧版达到当时的用量上限：{item}。",
+  "degraded.breaker-open": "旧版处于冷却期，本次没有启动审查。",
+  "degraded.material-scope-incomplete": "旧版未能固定所需的材料范围。",
+  "degraded.external-condition-unverified": "未能核对影响本次决定的外部条件。",
+  "degraded.authorization-basis-missing": "旧版未取得可采用的授权依据。",
+  "degraded.context-changed": "用户在审查期间更改了与本次操作有关的要求。",
+  "degraded.recheck-incomplete": "要求已改变，原结论不再适用；本次未能完成重新审查。",
+  "degraded.recheck-failed": "未能核实一项可能改变决定的信息：{fact}。",
+  "degraded.item.entries": "执行记录",
+  "degraded.item.trustedEntries": "授权材料",
+  "degraded.item.pendingEntries": "待处理输入",
+  "degraded.item.evidenceQueries": "历史查询结果",
+  "degraded.item.refBindings": "引文关联",
+  "degraded.item.trustedBytes": "已取正文（字节）",
+  "backfill.none": "旧版没有启动历史补读。",
+  "backfill.ok": "旧版已补读历史。",
+  "backfill.no-match": "旧版在已查范围内没有找到可信消息。",
+  "backfill.failed": "旧版补读历史失败。",
+  "backfill.exhausted": "旧版达到当时的用量上限：{item}。",
+  "backfill.disabled": "旧版按当时的设置关闭了这项读取。",
+  "backfill.omittedNone": "未省略。",
+  "backfill.rangeKnown": "省略的事件序号：{range}",
+  "backfill.rangeUnknown": "无法确认省略了哪一段。",
+  "authzMode.crossOn": "跨轮授权开启（{name}）",
+  "authzMode.crossOff": "跨轮授权关闭（{name}）",
+  "eligibility.current-turn": "本轮可信（current-turn）×{n}",
+  "eligibility.cross-turn-enabled": "跨轮可采用（cross-turn-enabled）×{n}",
+  "eligibility.history-only": "仅历史参考（history-only）×{n}",
+  "eligibility.unverified": "未核验（unverified）×{n}",
+  "absent.unrecordedUnknown": "本次未记录该项，原因未知",
+  "budgetItem.toolRounds": "工具轮（toolRounds，审批内累计）＝{n} 轮",
+  "budgetItem.toolCalls": "取证工具调用（toolCalls，审批内累计）＝{n} 次",
+  "budgetItem.modelCalls": "模型流（modelCalls，含重试与复核）＝{n} 次",
+  "budgetItem.capturedEvents": "捕获事件（capturedEvents，含重复扫描）＝{n} 条",
+  "budgetItem.scannedEvents": "扫描事件（scannedEvents，审批内累计）＝{n} 条",
+  "budgetItem.capturedBytes": "捕获正文（capturedBytes，脱敏前原文）＝{n} 字节",
+  "budgetItem.scannedBytes": "扫描字节（scannedBytes，历史与本地累计）＝{n} 字节",
+  "budgetItem.directories": "目录（directories，审批内累计）＝{n} 个",
+  "budgetItem.fileCandidates": "文件候选（fileCandidates，审批内累计）＝{n} 个",
+  "budgetItem.modelOutputBytes": "单流模型输出（modelOutputBytes，单次上限）＝{n} 字节",
+  "budgetItem.cumulativeModelOutputBytes": "模型输出（cumulativeModelOutputBytes，累计）＝{n} 字节",
+  "budgetItem.resultBytes": "单次返回（resultBytes，单次上限）＝{n} 字节",
+  "budgetItem.returnedBytes": "返回字节（returnedBytes，累计）＝{n} 字节",
+  "budgetItem.modelInputBytes": "单次模型输入（modelInputBytes，单次上限）＝{n} 字节",
+  "budgetItem.cumulativeModelInputBytes": "模型输入（cumulativeModelInputBytes，累计）＝{n} 字节",
+  "enum.unknown": "{v}（含义未知）",
+  "source.rule": "专项规则",
+  "source.ruleCheck": "规则判断",
+  "source.custom": "自定义规则",
+  "source.hard": "专项规则",
+  "source.llm": "审查模型",
+  "source.human": "人工作答",
+  "source.timeout": "超时",
+  "source.gateway": "人工通道已关闭",
+  "source.signal": "原请求已取消",
+  "source.error": "审批故障",
+  "failureCategory.queue-timeout": "排队超时",
+  "failureCategory.queue-full": "队列已满",
+  "failureCategory.review-budget": "总审查时限已到",
+  "failureCategory.assemble-failed": "材料准备失败",
+  "failureCategory.assemble-timeout": "材料准备超时",
+  "failureCategory.review-timeout": "模型审查超时",
+  "failureCategory.review-failed": "自动审查失败",
+  "failureCategory.human-timeout": "人工等待超时",
+  "failureCategory.human-unavailable": "人工审批不可用",
+  "failureCategory.plugin-stopped": "插件已停止",
+  "failureCategory.format-invalid": "模型回复不含有效的审批结论。",
+  "failureCategory.invalid-verdict": "结论无效",
+  "failureCategory.internal-error": "插件内部错误",
+  "failureCategory.unknown": "原因未知",
+  "origin.main": "主会话",
+  "origin.fork": "分叉会话",
+  "origin.subagent": "委派子代理",
+  "origin.ambiguous": "无法确认会话类型",
+  "legacy.row": "自动审批 · {tool} · {outcome} · {duration}",
+  "legacy.outcome.allowed-once": "允许一次",
+  "legacy.outcome.rejected": "已拒绝",
+  "legacy.outcome.cancelled": "已取消",
+  "legacy.outcome.unavailable": "不可用",
+  "field.reviewer.allowShareReads": "允许审查器读取共享盘",
+  "field.reviewer.timeoutMs": "单次审查时限（秒）",
+  "field.ui.trace.ownView": "显示审查记录页",
+  "help.ui.trace.ownView": "关闭后隐藏记录视图，不再为该视图读取历史列表。新审批仍按「记录内容」保存，旧记录不会因此删除。",
+  "hint.ui.trace.ownView": "打开记录页时按需读取历史记录。",
+  "field.ui.trace.capture": "审查记录采集",
+  "help.ui.trace.capture": "不采详情时仍保留基本结果；全文另保存实际取得的提示、输入和模型回复。减少采集不会删除旧记录。",
+  "hint.ui.trace.capture": "默认保存摘要。选择全文可能在本机保存私人资料。",
+  "field.ui.trace.diskKeepSessions": "保留已结束会话数",
+  "help.ui.trace.diskKeepSessions": "设正整数后，超过数量的最久未写已结束会话记录会被清理。留空不自动删除。",
+  "hint.ui.trace.diskKeepSessions": "留空表示不自动删除。",
+  "validate.min": "{label} 需要不小于 {min} 的整数。",
+  "validate.positiveInt": "请输入不小于 {min} 的整数。",
+  "validate.seconds": "请输入不小于 1 的秒数（建议不小于 10 秒）。",
+  "validate.unlimited": "留空表示不限。",
+  "validate.rowMaxRequired": "每行须填不小于 1 的上限，清空即删除该行。",
+  "option.ui.trace.capture.off": "不采集详情",
+  "option.ui.trace.capture.summary": "仅摘要",
+  "option.ui.trace.capture.full": "全文",
+  "field.mode": "启用自动审批",
+  "field.allowEscalationTo": "最高可批权限",
+  "field.fallback": "自动审查未允许时",
+  "field.ui.inject": "给执行助手的审批通知",
+  "field.concurrency.max": "全局同时审查上限",
+  "field.language.ui": "界面与理由语言",
+  "validate.number": "{label} 需要非负整数。",
+  "validate.option": "请选择 {label} 支持的选项。",
+  "validate.duplicate": "{label} 中有重复项：{item}。",
+  "validate.limit": "{label} 超过允许的上限（{limit}）。",
+  "validate.ruleRow": "第 {row} 条规则无效：{reason}。尚未保存。",
+  "option.language.ui.auto": "跟随 DSH",
+  "option.language.ui.zh": "中文",
+  "option.language.ui.en": "英文",
+  "help.language.ui": "选择跟随 DSH 时，插件随宿主界面切换。已有记录中的原始命令和模型回复保持原样。",
+  "hint.trigger.presets": "只有使用所选预设的会话才交给插件审查。",
+  "field.trigger.subagents": "自动审批子代理的提权申请",
+  "option.trigger.subagents.review": "开启",
+  "option.trigger.subagents.skip": "关闭",
+  "hint.trigger.subagents": "开启后，只要主会话处于「自动审批」模式，它派出的子代理发起提权也会一并自动审查。你可以在子代理自己的子会话里单独切换它的审查模型；若审查未通过，子代理无法弹出人工确认卡，会直接拒绝。",
+  "help.trigger.subagents": "插件不会扩大子代理的沙箱。插件接管的子代理申请不能转人工；关闭时由 DSH 处理。",
+  "hint.reviewer.model": "没有适用的会话选择或匹配规则时使用。",
+  "hint.effort": "选择「自动（模型默认）」时，沿用 DSH 或模型服务的默认强度。",
+  "hint.reviewer.parentModelRules": "本会话和委派根会话都没选审查模型时，才按当前执行助手的模型匹配。",
+  "hint.language.ui": "选择插件设置、审批卡和记录使用的语言。",
+  "hint.reviewer.timeoutMs": "准备材料、调查和模型判断共用这段时间，排队不占用。建议不小于 10 秒。",
+  "hint.reviewer.allowShareReads": "关闭时自动跳过 UNC（`\\\\server\\share`）、映射网络盘与符号链接；开启后仅在本次判断需要时只读查看，不扩大执行助手权限。",
+  "help.reviewer.allowShareReads": "关闭后，审查器不再主动读取共享盘。已进入会话的资料仍可能用于审查，已发送的内容也不会收回。",
+  "help.reviewer.allowShareReads.platform": "此平台无法识别已挂载的网络目录。即使关闭共享盘读取，审查器也可能读取其中的文件并将有关内容发给所选模型。已进入会话的资料仍可能用于审查，已发送的内容也不会收回。此开关不改变执行助手的权限或哪些操作需要审批。",
+  "shareReads.platformLimit": "此平台无法识别已挂载的网络目录。即使关闭共享盘读取，审查器也可能读取其中的文件并将有关内容发给所选模型。",
+  "hint.mode": "开启后，符合条件的升权申请由插件先审查，通过后直接执行；关闭则全部交回 DSH 原生审批。",
+  "hint.allowEscalationTo": "超过此权限的申请会被直接拒绝。",
+  "hint.fallback": "有些请求会直接拒绝，例如命中拒绝规则。这些请求不会转给人工。由插件接管的委派子代理请求也不会转给人工。",
+  "hint.ui.inject": "选择哪些结果要通知发起操作的助手。",
+  "hint.concurrency.models": "每行填完整的供应商/模型与不小于 1 的并发上限；清空上限即删除该行。",
+  "hint.concurrency.max": "留空表示不限。提高上限会立即唤醒排队的申请；降低不中断正在进行的审查。",
+  "help.concurrency.models": "按模型单独限制同时进行的审查数，与全局上限同时生效。",
+  "help.concurrency.max": "同一时刻最多同时进行的审查数。按模型的单独限速在下方另行设置。",
+  "auth.risk": "开启后，由审查模型核对旧授权是否仍适用于本次操作。如果模型判断错误，可能允许不该执行的操作。只有在模型能可靠核对时才开启。",
+  "risk.takeover.configBlocked": "插件配置无效，暂由 DSH 审批。请检查 DSH 启动日志，修正配置后再试。",
+  "risk.autoInList": "接管名单里有官方自动审查（auto）。本插件不会接管该预设。请从名单中移除 auto 并保存。",
+  "risk.autoInList.remove": "移除该项",
+  "risk.takeover.expanded": "保存后，更多升权申请将交给插件审查。",
+  "risk.capture.current": "正在保存全文记录",
+  "risk.capture.full": "保存后将开始保存全文记录。",
+  "risk.capture.risk": "本机记录可能包含私人对话、命令和模型回复。",
+  "risk.records.view": "查看记录设置",
+  "risk.locate": "检查「{field}」",
+  "native.missing": "缺少 {component}，暂时不能读取本地文件来审查。请联系 DSH 管理员核对安装。",
+  "native.unsupportedVersion": "暂时不能读取本地文件来审查。当前组件版本为 {installedVersion}，需要 {supportedVersions}。请检查 DSH 是否需要更新或修复。",
+  "native.loadFailed": "本地文件取证组件未能加载。请查看加载错误，并请 DSH 管理员检查安装。",
+  "native.unknown": "暂时不能读取本地文件来审查。原因未确认，请联系 DSH 管理员排查。",
+  "native.impact": "目前不能用本地文件取证。如果其他证据足以核实本次操作，审查仍可继续；确实缺少必要证据时，不会自动允许。",
+  "datause.title": "审查会使用哪些资料",
+  "datause.recommend": "建议选用能读懂长对话与脚本的模型（如 DeepSeek V4.1 Flash、GLM-5.4）。",
+  "datause.body": "送审时会把判断所需的命令、相关对话和文件内容发给所选模型服务，启用前请确认所选服务适合处理这些资料。",
+  "install.loading": "正在读取安装状态…",
+  "install.incomplete": "安装尚未完成。",
+  "install.failed": "插件未能加载。",
+  "install.unknown": "无法确认安装状态。",
+  "install.fileServiceUnavailable": "DSH 暂时不能为审查读取本地文件。请联系管理员检查文件服务。",
+  "install.detail": "详情：{detail}",
+  "card.clearStagedNote": "保存后取消此处的单独设置。",
+  "card.source": "来源：{source}",
+  "value.off": "关闭"
 };
 
 /** 构造一条待决条目（design §12.5 条目形状）。默认截止取构造时刻 +90s：未冻结时钟的用例
@@ -6157,9 +6947,10 @@ test('接管审批卡：渲染标题、理由、关联命令、状态行、倒�
     assert.match(text, /需要越权安装依赖/, '升权申请理由必须渲染');
     assert.match(text, /关联命令/, '命令块缺少标签');
     assert.match(text, /rm -rf \/tmp\/x/, '关联命令必须渲染');
-    assert.match(text, /等待你决定/, '缺少「等待你决定」状态行');
+    assert.match(text, /需要你决定 · 自动审批未放行/, '缺少转人工状态行');
     assert.match(text, /模型未允许这项操作。理由：删除系统目录。/, '原因子句必须点明自动审查结论并带理由');
-    assert.match(text, /等待你决定。若未作答，90 秒后自动拒绝/, '缺少人工等待倒计时（requirements §6.4 定稿句）');
+    assert.match(text, /剩余 90 秒/, '缺少人工等待倒计时（requirements §6.4 定稿句）');
+    assert.match(text, /超时未答将自动拒绝/, '缺少转人工超时后果句');
     // 按钮行：拒绝与允许一次两个实体按钮（用词与宿主面板一致）。
     const buttons = findAllNodes(tree, (node) => node.type === 'button');
     assert.ok(buttons.some((button) => flatText(button) === '拒绝'), '缺少「拒绝」按钮');
@@ -6198,6 +6989,12 @@ test('接管审批卡 §6.4.4：待答卡不常驻材料规则或操作说明；
       assert.equal(findAllByClass(tree, 'dsafm_dock_notice').length, 0, `${shape.name}：停止说明不常驻（未展开前无说明区）`);
       // 说明入口复用「说明／收起说明」：折叠 → 展开显示对应停止步骤 → 再收起。
       const helpButton = () => findAllNodes(tree, (node) => node.type === 'button' && String(node.props.className ?? '') === 'dsafm_helpbtn')[0];
+      if (shape.entry.state === 'reviewing') {
+        // 中性简洁状态条不常驻说明入口；可展开接管按钮在场。
+        assert.equal(helpButton(), undefined, `${shape.name}：简洁状态条不渲染说明入口`);
+        assert.ok(findByClass(tree, 'dsafm_takeoverbtn'), `${shape.name}：简洁状态条带「查看 / 人工接管」入口`);
+        continue;
+      }
       assert.ok(helpButton(), `${shape.name}：说明入口在场`);
       assert.equal(helpButton().props['aria-expanded'], false, `${shape.name}：说明默认收起`);
       assert.equal(flatText(helpButton()), '说明', `${shape.name}：入口可见文字为「说明」`);
@@ -6245,7 +7042,7 @@ test('接管审批卡 §6.4.4 对照：真实更正、不变排队消息、只�
       assert.equal(text.includes('不改变本次自动判断'), false, `${scenario.name}：不得宣称后发消息不改变判断`);
       assert.equal(text.includes('仍会影响本次判断'), false, `${scenario.name}：不得宣称材料固定时点规则`);
       assert.equal(text.includes('此后发送'), false, `${scenario.name}：不得出现旧固定窗口说法`);
-      const stageTitles = ['正在审查', '正在等待审查空位', '正在准备审查材料', '等待你决定'];
+      const stageTitles = ['自动审批审查中', '自动审批排队中'];
       assert.ok(stageTitles.some((title) => text.includes(title)), `${scenario.name}：仍显示真实阶段`);
       assert.equal(findAllByClass(tree, 'dsafm_dock_notice').length, 0, `${scenario.name}：不常驻操作说明`);
     } finally {
@@ -6336,8 +7133,8 @@ test('接管审批卡 §7.4 首帧：带截止条目晚到时，首帧剩余按�
     render(dock.component, props);
     hookIndex = 0;
     const text = JSON.stringify(render(dock.component, props));
-    assert.match(text, /若未作答，90 秒后自动拒绝/, '首帧剩余＝截止−当前时刻（100s−10s＝90s）');
-    assert.equal(text.includes('剩余 1 分 40 秒'), false, '不得沿用挂载时缓存的旧时刻（会显示 100 秒＝1 分 40 秒）');
+    assert.match(text, /剩余 90 秒/, '首帧剩余＝截止−当前时刻（100s−10s＝90s）');
+    assert.equal(text.includes('100 秒'), false, '不得沿用挂载时缓存的旧时刻（会显示 100 秒）');
   } finally {
     Date.now = realNow;
   }
@@ -6405,8 +7202,8 @@ test('接管审批卡 §12.5 理由 union：auto 档按宿主当前 locale 解�
   assert.match(enPage.text, /Allow this operation with danger-full-access permissions: run build/, '宿主 locale=en 的页面显示 en 分支');
   assert.ok(!enPage.text.includes('运行构建'), 'en 页不得显示 zh 分支文本');
   // 共用 approvalId、截止与唯一应答：两页倒计时同文（同一截止时刻），应答双按钮两页齐备。
-  assert.match(zhPage.text, /若未作答，90 秒后自动拒绝/);
-  assert.match(enPage.text, /若未作答，90 秒后自动拒绝/, '两页共用同一条目的截止时刻');
+  assert.match(zhPage.text, /剩余 90 秒/);
+  assert.match(enPage.text, /剩余 90 秒/, '两页共用同一条目的截止时刻');
   assert.ok(zhPage.hasReject && zhPage.hasAllowOnce, 'zh 页有应答双按钮');
   assert.ok(enPage.hasReject && enPage.hasAllowOnce, 'en 页有应答双按钮');
 });
@@ -6463,9 +7260,9 @@ test('接管审批卡：审查中显示审查时限倒计时；截止缺失不�
   client.apply(env.ctx);
   const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
   const text = JSON.stringify(await renderDock(dock, { sessionId: 's1', t: (key) => key, ...dock.options.inject() }));
-  assert.match(text, /cardstate\.reviewing/);
+  assert.match(text, /cardline\.reviewing/, '审查中显示定稿状态句');
   assert.ok(!text.includes('countdown.unlimited'), '退役文案 countdown.unlimited 不得出现');
-  assert.ok(!text.includes('countdown.review'), '缺失截止不得渲染倒计时');
+  assert.ok(!text.includes('还剩'), '缺失截止不得渲染倒计时');
 });
 
 test('接管审批卡：非审查状态的 null 截止不渲染任何无时限等待文案（design §7.4）', async () => {
@@ -6479,7 +7276,7 @@ test('接管审批卡：非审查状态的 null 截止不渲染任何无时限�
   const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
   const t = (key) => ({ ...DOCK_TEXT, 'cardcause.other': '其他通道故障（{v}）', 'countdown.unlimited': '审查无时限', 'countdown.none': '无自动拒绝时限，将一直等待你的决定' })[key] ?? key;
   const text = JSON.stringify(await renderDock(dock, { sessionId: 's1', t, ...dock.options.inject() }));
-  assert.match(text, /等待你决定/);
+  assert.match(text, /需要你决定 · 自动审批未放行/);
   assert.match(text, /自动审查未能完成。这不是操作危险的判定。/, '故障态显示 §6.4 定稿句');
   assert.ok(!text.includes('其他通道故障'), '故障定稿句不追加原因类别');
   assert.ok(!text.includes('风险高'), '故障定稿句不追加原文原因');
@@ -7559,7 +8356,7 @@ test('接管审批卡：approvalId 空串（无法寻址）不渲染应答按钮
   const tree = await renderDock(dock, { sessionId: 's1', t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() });
   const buttons = findAllNodes(tree, (node) => node.type === 'button').map(flatText);
   assert.ok(!buttons.includes('拒绝') && !buttons.includes('允许一次'), '无法寻址时不渲染应答按钮（不伪造可应答状态）');
-  assert.match(JSON.stringify(tree), /等待你决定/, '状态行照常展示');
+  assert.match(JSON.stringify(tree), /需要你决定 · 自动审批未放行/, '状态行照常展示');
 });
 
 test('接管审批卡：多条目逐卡渲染，展开与应答按条目互不串扰（design §12.5）', async () => {
@@ -8276,7 +9073,7 @@ test('接管审批卡：刷新失败保留旧卡但禁用作答、快捷键与�
   Date.now = () => 1_700_000_000_000;
   try {
   let tree = await renderDock(dock, props);
-  assert.match(JSON.stringify(tree), /若未作答，90 秒后自动拒绝/, '正常态显示实时倒计时');
+  assert.match(JSON.stringify(tree), /剩余 90 秒/, '正常态显示实时倒计时');
   const answerButtons = () => findAllNodes(tree, (node) => node.type === 'button' && String(node.props.className ?? '').includes('dsafm_dock_btn'));
   assert.ok(answerButtons().length > 0 && answerButtons().every((button) => button.props.disabled === false), '正常态可作答');
   // 刷新失败：保留旧卡（上次内容仍在）并标 stale——禁答、无倒计时、区域提示。
@@ -8291,7 +9088,7 @@ test('接管审批卡：刷新失败保留旧卡但禁用作答、快捷键与�
   const staleText = JSON.stringify(tree);
   assert.match(staleText, /未能刷新审批状态/, 'stale 区域提示在场');
   assert.match(staleText, /rm -rf \/tmp\/x/, '旧卡内容保留');
-  assert.ok(!/若未作答，\d+ 秒后自动拒绝/.test(staleText), 'stale 不显示实时倒计时');
+  assert.ok(!/剩余 \d+ 秒/.test(staleText), 'stale 不显示实时倒计时');
   assert.ok(answerButtons().every((button) => button.props.disabled === true), 'stale 禁用作答按钮');
   // 键盘：stale 卡消费按键但不作答。
   const card = findByClass(tree, 'dsafm_dockcard');
@@ -8340,7 +9137,7 @@ test('接管审批卡：人工截止已过不渲染作答按钮，截止前渲�
     assert.ok(findByClass(tree, 'dsafm_dockcard'), '过期卡仍显示最后一次快照（等待服务端结算撤回）');
     const answerButtonTexts = () => findAllNodes(tree, (node) => node.type === 'button').map(flatText);
     assert.ok(!answerButtonTexts().includes('拒绝') && !answerButtonTexts().includes('允许一次'), '人工截止已过：不渲染作答按钮');
-    assert.match(JSON.stringify(tree), /若未作答，0 秒后自动拒绝/, '倒计时归零，不显示虚假剩余时间');
+    assert.match(JSON.stringify(tree), /剩余 0 秒/, '倒计时归零，不显示虚假剩余时间');
 
     // 情形二：截止前挂载（按钮在场）→ 时钟越过截止后点击旧按钮：按到达时刻拒绝，不派发 RPC。
     clock = 1_700_000_000_000;
@@ -8421,7 +9218,7 @@ test('接管审批卡：remainingMs 单调锚点——墙钟回拨不复活过�
     const allowBefore = findAllNodes(tree, (node) => node.type === 'button' && flatText(node) === '允许一次')[0];
     assert.ok(allowBefore, '截止前渲染「允许一次」按钮');
     // 服务端 remainingMs 与墙钟截止同刻：90 秒倒计时。
-    assert.match(JSON.stringify(tree), /若未作答，90 秒后自动拒绝/u);
+    assert.match(JSON.stringify(tree), /剩余 90 秒/u);
     // 单调推进越过截止，同时把系统墙钟回拨两分钟（旧实现在此处会把截止算回未来）。
     mono += 90_001;
     wall -= 120_000;
@@ -8430,7 +9227,7 @@ test('接管审批卡：remainingMs 单调锚点——墙钟回拨不复活过�
     tree = render(dock.component, props);
     const allowAfter = findAllNodes(tree, (node) => node.type === 'button' && flatText(node) === '允许一次');
     assert.equal(allowAfter.length, 0, '墙钟回拨后仍按单调剩余判为过期：不渲染作答按钮');
-    assert.match(JSON.stringify(tree), /若未作答，0 秒后自动拒绝/u, '倒计时按单调剩余归零');
+    assert.match(JSON.stringify(tree), /剩余 0 秒/u, '倒计时按单调剩余归零');
     allowBefore.props.onClick();
     await tick();
     assert.deepEqual(answers, [], '截止前渲染的旧按钮在墙钟回拨后点击也不派发应答');
@@ -8475,8 +9272,8 @@ const REVIEW_TEXT = {
   "view.needSession": "请先打开一个会话。",
   "view.empty": "当前没有可显示的审查记录。",
   "view.loading": "正在读取…",
-  'view.loadFailed': '未能读取审查记录。',
-  'view.readFailedEmpty': '未能读取审查记录。',
+  "view.loadFailed": "未能读取审查记录。",
+  "view.readFailedEmpty": "未能读取审查记录。",
   "view.disabled": "此会话的审查记录视图已关闭。",
   "view.staleList": "未能刷新。当前显示的是上次读取的内容。",
   "view.staleDetail": "未能刷新。当前显示的是上次读取的内容。",
@@ -8493,14 +9290,14 @@ const REVIEW_TEXT = {
   "view.count.one": "共 {n} 条",
   "view.count.loaded": "已加载 {n} 条",
   "view.count.loaded.one": "已加载 {n} 条",
-  "view.loadEarlier": "查看更早的记录",
+  "view.loadEarlier": "加载更早记录",
   "view.loadingEarlier": "正在读取更早的记录…",
   "view.loadEarlierFailed": "未能读取更早的记录。已显示的记录仍可查看。",
   "view.retryLoadEarlier": "重新读取更早的记录",
   "view.earliest": "已到最早的记录。",
-  'view.writeFailed': '部分记录尚未写入磁盘。插件停止后，这些内容可能丢失。',
+  "view.writeFailed": "部分记录尚未写入磁盘。插件停止后，这些内容可能丢失。",
   "view.recordUnpersisted": "这条记录含尚未写入磁盘的内容。",
-  "view.retention": "列表先显示最近的记录，可以继续查看更早的记录。翻页或展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。",
+  "view.retention": "列表先显示最近的记录，可以继续加载更早记录。翻页或展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。",
   "list.outcome": "最终审批：{v}",
   "list.decision": "模型结论：{v}",
   "view.noOutcome": "本次未记录最终审批结果。",
@@ -8510,11 +9307,11 @@ const REVIEW_TEXT = {
   "decision.deny": "建议拒绝",
   "decision.rejected": "已拒绝",
   "decision.error": "失败",
-  'recommendation.allow': '建议允许',
-  'recommendation.allowed-once': '允许一次',
-  'recommendation.deny': '建议拒绝',
-  'recommendation.rejected': '已拒绝',
-  'recommendation.error': '失败',
+  "recommendation.allow": "建议允许",
+  "recommendation.allowed-once": "允许一次",
+  "recommendation.deny": "建议拒绝",
+  "recommendation.rejected": "已拒绝",
+  "recommendation.error": "失败",
   "time.total": "工具总耗时：{duration}",
   "time.approvalOnly": "审批耗时：{duration}",
   "time.execEstimated": "业务工具执行（估算）：{duration}",
@@ -8575,11 +9372,9 @@ const REVIEW_TEXT = {
   "detail.rationaleSource": "理由来源",
   "detail.investigation": "调查摘要",
   "detail.contextGaps": "材料缺口",
-  // 材料缺口（ISS-647）：与 client.js 中文字典同文。
   "gaps.note.agents-file-read-failed": "当前目录的 AGENTS.md 读取失败，没有取得内容。",
   "gaps.agentsFileReadFailureReason": "读取失败原因：{reason}",
   "gaps.otherReadFailuresReason": "另有 {n} 项材料未能读取；首项原因：{reason}。",
-  // 调查摘要的逐工具文案（design §8.6；ISS-549）：与 client.js 中文字典同文。
   "invest.calls": "调查次数：{n}",
   "invest.failures": "失败次数：{n}",
   "invest.code": "错误码",
@@ -8658,23 +9453,22 @@ const REVIEW_TEXT = {
   "degraded.fixed-version-unavailable": "该段正文不可用。",
   "degraded.history-partial": "无法读取本次任务的相关历史。",
   "degraded.budget-exhausted": "旧版达到当时的用量上限：{item}。",
-  'detail.source': '决定方式',
+  "detail.source": "决定方式",
   "detail.stage": "当前阶段",
   "detail.origin": "会话类型",
   "detail.escalation": "申请的权限",
   "option.allowEscalationTo.workspace-write": "工作区内修改",
   "option.allowEscalationTo.danger-full-access": "完全访问",
   "detail.preset": "接管预设",
-  'detail.model': '模型',
+  "detail.model": "模型",
   "detail.effort": "推理强度",
-  'detail.layer': '模型选择来源',
+  "detail.layer": "模型选择来源",
   "detail.attempts": "尝试次数",
-  'detail.tokens': '推理 token 用量',
+  "detail.tokens": "推理 token 用量",
   "detail.risk": "风险等级",
-  'detail.auth': '授权',
-  'detail.fieldsDefaulted': '自动补全的字段',
+  "detail.auth": "授权",
+  "detail.fieldsDefaulted": "自动补全的字段",
   "detail.degraded": "缺失或异常情况",
-  // 评分投影与送审例外（评分投影来源区分／风险规则矛盾否决／送审保护来源措辞；与 client.js zh 字典同值）。
   "score.note.model": "模型提供",
   "score.note.pluginDefault": "模型未提供；旧版插件补写",
   "score.note.missing": "模型未提供",
@@ -8698,68 +9492,62 @@ const REVIEW_TEXT = {
   "stage.waiting-human": "等待人工作答",
   "stage.settled": "审批结束",
   "stage.error": "发生错误",
-  "source.model": "审查模型",
-  "source.failure": "审批故障",
-  "source.unknown": "未知",
   "score.value": "{v}（{note}）",
-  'score.risk': '风险：{v}',
-  'score.auth': '授权：{v}',
-  'score.reportedOutcome': '模型原建议：{v}',
-  'score.outcome.allow': '允许',
-  'score.outcome.deny': '拒绝',
-  'score.reason.reported': '理由：模型已给出',
-  'score.reason.missing': '理由：模型未给出',
-  'score.nonChannelVeto': '非通道否决：{v}',
-  'score.veto.risk-policy-contradiction': '风险与结论矛盾（risk-policy-contradiction）',
-  'detail.reportedOutcome': '模型原建议',
-  'detail.nonChannelVeto': '非通道否决',
-  // 模型回复停流归因（与 client.js zh 字典同值；详情按类别选句，未记录／未知不借用截停原句）。
-  'detail.stopCause': '停流原因',
-  'stopCause.configured-zero-reject': '模型回复被显式旧零值拒收（保留旧行为）',
-  'stopCause.configured-zero-reject.unknown': '模型回复被生效的旧零值拒收（配置来源未核实；不声称显式设置）',
-  'stopCause.plugin-limit-exceeded': '模型回复达到配置的输出上限而停止（记录的上限与已计入量已核对）',
-  'stopCause.plugin-limit-exceeded.unverified': '记录称输出上限到界，但上限或已计入量未核实——不能确认已超过配置上限',
-  'stopCause.reservation-held': '模型回复为后续必要工作保留输出额度而停止（未超过配置上限）',
-  'stopCause.stream-protocol-fault': '模型流未正常终止（协议故障，不是字节截停）',
-  'stopCause.provider-generation-truncated': '供应商按生成上限截断（不是插件字节截停）',
-  'stopCause.detail-not-recorded': '记录未留下具体停流原因（只有输出预算到界标记）',
-  'stopCause.unknown': '停流原因未知（记录码：{code}）',
-  'detail.modelReason': '模型原理由（脱敏摘要）',
-
-  'rd.modeLine': '{kind}：{mode}（来源 {source}）',
-  'rd.kind.operation': '操作命令（operation）',
-  'rd.kind.history': '会话历史（history）',
-  'rd.kind.local': '本地取证（local）',
-  'rd.mode.redacted': '保护模式：脱敏后送审',
-  'rd.mode.configured-original': '保护模式：按配置以原文送审',
-  'rd.mode.confirmed-original': '保护模式：经确认的原文送审（是否已发出另行显示）',
-  'rd.failures': '脱敏失败细因：{v}',
-  'rd.asked.no': '发送确认面未询问过',
-  'rd.asked.unknown': '是否询问过发送确认：未记录/未知',
-  'rd.decision': '发送确认决定：选择 {choice}，{result}',
-  'rd.decision.send': '发送（send）',
-  'rd.decision.withhold': '不发送（withhold）',
-  'rd.decision.effective': '同意发送已生效（同意不等于已发出）',
-  'rd.decision.ineffective': '发送同意已失效，未发送原文（{code}）',
-  'rd.delivery.unknown': '无法确认这部分原文是否已发出。',
-  'rd.delivery.sent': '经确认，已发送此范围的未脱敏资料供审查。',
-  'rd.absent': '未取得细因/未知（未保存送审例外摘要，不倒推）',
-  // 脱敏失败细因走需求 6.4.3 批准文案（evidenceReason.*；与 client.js zh 字典同值）。
-  'evidenceReason.redaction-ambiguous': '无法确定哪些文字需要遮蔽。',
-  'evidenceReason.redaction-timeout': '未能在时限内完成脱敏。',
-  'evidenceReason.redaction-failed': '脱敏处理失败。',
-  'evidenceReason.redaction-resource': '脱敏所需的资源不足，未能处理这份资料。',
-  'detail.tools': '取证工具调用',
-  'detail.configTag': '配置标识',
-  'detail.policyTag': '策略标识',
-  'detail.evidence': '上下文证据',
-  'detail.probes': '只读取证',
-  'detail.reason': '理由',
+  "score.risk": "风险：{v}",
+  "score.auth": "授权：{v}",
+  "score.reportedOutcome": "模型原建议：{v}",
+  "score.outcome.allow": "允许",
+  "score.outcome.deny": "拒绝",
+  "score.reason.reported": "理由：模型已给出",
+  "score.reason.missing": "理由：模型未给出",
+  "score.nonChannelVeto": "非通道否决：{v}",
+  "score.veto.risk-policy-contradiction": "风险与结论矛盾（risk-policy-contradiction）",
+  "detail.reportedOutcome": "模型原建议",
+  "detail.nonChannelVeto": "非通道否决",
+  "detail.stopCause": "停流原因",
+  "stopCause.configured-zero-reject": "模型回复被显式旧零值拒收（保留旧行为）",
+  "stopCause.configured-zero-reject.unknown": "模型回复被生效的旧零值拒收（配置来源未核实；不声称显式设置）",
+  "stopCause.plugin-limit-exceeded": "模型回复达到配置的输出上限而停止（记录的上限与已计入量已核对）",
+  "stopCause.plugin-limit-exceeded.unverified": "记录称输出上限到界，但上限或已计入量未核实——不能确认已超过配置上限",
+  "stopCause.reservation-held": "模型回复为后续必要工作保留输出额度而停止（未超过配置上限）",
+  "stopCause.stream-protocol-fault": "模型流未正常终止（协议故障，不是字节截停）",
+  "stopCause.provider-generation-truncated": "供应商按生成上限截断（不是插件字节截停）",
+  "stopCause.detail-not-recorded": "记录未留下具体停流原因（只有输出预算到界标记）",
+  "stopCause.unknown": "停流原因未知（记录码：{code}）",
+  "detail.modelReason": "模型原理由（脱敏摘要）",
+  "rd.modeLine": "{kind}：{mode}（来源 {source}）",
+  "rd.kind.operation": "操作命令（operation）",
+  "rd.kind.history": "会话历史（history）",
+  "rd.kind.local": "本地取证（local）",
+  "rd.mode.redacted": "保护模式：脱敏后送审",
+  "rd.mode.configured-original": "保护模式：按配置以原文送审",
+  "rd.mode.confirmed-original": "保护模式：经确认的原文送审（是否已发出另行显示）",
+  "rd.failures": "脱敏失败细因：{v}",
+  "rd.asked.no": "发送确认面未询问过",
+  "rd.asked.unknown": "是否询问过发送确认：未记录/未知",
+  "rd.decision": "发送确认决定：选择 {choice}，{result}",
+  "rd.decision.send": "发送（send）",
+  "rd.decision.withhold": "不发送（withhold）",
+  "rd.decision.effective": "同意发送已生效（同意不等于已发出）",
+  "rd.decision.ineffective": "发送同意已失效，未发送原文（{code}）",
+  "rd.delivery.unknown": "无法确认这部分原文是否已发出。",
+  "rd.delivery.sent": "经确认，已发送此范围的未脱敏资料供审查。",
+  "rd.absent": "未取得细因/未知（未保存送审例外摘要，不倒推）",
+  "evidenceReason.redaction-ambiguous": "无法确定哪些文字需要遮蔽。",
+  "evidenceReason.redaction-timeout": "未能在时限内完成脱敏。",
+  "evidenceReason.redaction-failed": "脱敏处理失败。",
+  "evidenceReason.redaction-resource": "脱敏所需的资源不足，未能处理这份资料。",
+  "detail.tools": "取证工具调用",
+  "detail.configTag": "配置标识",
+  "detail.policyTag": "策略标识",
+  "detail.evidence": "上下文证据",
+  "detail.probes": "只读取证",
+  "detail.reason": "理由",
   "detail.prompt": "提示词",
   "detail.input": "模型输入",
   "detail.reasoning": "模型返回的推理文本",
   "detail.output": "模型输出",
-  'detail.truncated': '已截断',
+  "detail.truncated": "已截断",
   "detail.generationTruncated": "模型达到生成上限，未能给出完整结论。",
   "detail.partialText": "仅显示部分内容。",
   "detail.showSaved": "展开已保存的内容",
@@ -8776,148 +9564,148 @@ const REVIEW_TEXT = {
   "detail.removed": "这部分记录已清理。",
   "detail.noPermission": "当前没有权限读取这部分记录。",
   "detail.unknownComplete": "无法确认当时是否保存了完整内容。",
-  'detail.authorizationMode': '授权模式',
-  'detail.evidenceSources': '来源与轮次',
-  'detail.authorizationBasis': '允许依据',
-  'detail.revalidated': '允许前复核',
-  'detail.revalidateBaseline': '复核基线',
-  'detail.revalidateFailed': '复核失败',
-  'detail.budgetUsage': '资源用量',
+  "detail.authorizationMode": "授权模式",
+  "detail.evidenceSources": "来源与轮次",
+  "detail.authorizationBasis": "允许依据",
+  "detail.revalidated": "允许前复核",
+  "detail.revalidateBaseline": "复核基线",
+  "detail.revalidateFailed": "复核失败",
+  "detail.budgetUsage": "资源用量",
   "authzMode.crossOn": "跨轮授权开启（{name}）",
   "authzMode.crossOff": "跨轮授权关闭（{name}）",
-  'evidenceSources.currentTurn': '当前轮次 {n}',
-  'evidenceSources.noTurn': '当前轮次未知',
+  "evidenceSources.currentTurn": "当前轮次 {n}",
+  "evidenceSources.noTurn": "当前轮次未知",
   "eligibility.current-turn": "本轮可信（current-turn）×{n}",
   "eligibility.cross-turn-enabled": "跨轮可采用（cross-turn-enabled）×{n}",
   "eligibility.history-only": "仅历史参考（history-only）×{n}",
   "eligibility.unverified": "未核验（unverified）×{n}",
-  'evidenceSources.trustedDisabled': '可信采集已主动关闭',
-  'evidenceSources.historyOn': '历史工具开放（scope {scopes}，委派链 {chain}）',
-  'evidenceSources.historyOff': '历史工具未开放',
-  'evidenceSources.insufficient': '委派链不足（{at}）',
-  'authzBasis.refs': '引用 {n} 条',
-  'authzBasis.basis.risk-rule': '风险规则（risk-rule）',
-  'authzBasis.basis.trusted-original': '可信原文（trusted-original）',
-  'authzBasis.effect.routine-read': '例行只读（routine-read）',
-  'authzBasis.effect.substantive': '实质操作（substantive）',
-  'authzBasis.effect.unknown': '未归类（unknown）',
-  'authzBasis.registeredBy.model': '模型登记（model）',
-  'authzBasis.registeredBy.json-field': '模型答复字段登记（json-field）',
-  'authzBasis.registeredBy.program': '程序登记（program）',
-  'authzBasis.registeredBy': '{v} 登记',
-  'authzBasis.missing': '缺依据（{v}）',
-  'authzBasis.refsLegacy': '引用 {n} 条（旧记录未保存引用身份）',
-  'authzBasis.refsBindings': '引用绑定 {n} 条',
-  'authzBasis.refsOmitted': '另有 {n} 条超防御上限省略',
+  "evidenceSources.trustedDisabled": "可信采集已主动关闭",
+  "evidenceSources.historyOn": "历史工具开放（scope {scopes}，委派链 {chain}）",
+  "evidenceSources.historyOff": "历史工具未开放",
+  "evidenceSources.insufficient": "委派链不足（{at}）",
+  "authzBasis.refs": "引用 {n} 条",
+  "authzBasis.basis.risk-rule": "风险规则（risk-rule）",
+  "authzBasis.basis.trusted-original": "可信原文（trusted-original）",
+  "authzBasis.effect.routine-read": "例行只读（routine-read）",
+  "authzBasis.effect.substantive": "实质操作（substantive）",
+  "authzBasis.effect.unknown": "未归类（unknown）",
+  "authzBasis.registeredBy.model": "模型登记（model）",
+  "authzBasis.registeredBy.json-field": "模型答复字段登记（json-field）",
+  "authzBasis.registeredBy.program": "程序登记（program）",
+  "authzBasis.registeredBy": "{v} 登记",
+  "authzBasis.missing": "缺依据（{v}）",
+  "authzBasis.refsLegacy": "引用 {n} 条（旧记录未保存引用身份）",
+  "authzBasis.refsBindings": "引用绑定 {n} 条",
+  "authzBasis.refsOmitted": "另有 {n} 条超防御上限省略",
   "absent.unrecordedUnknown": "本次未记录该项，原因未知",
-  'detail.bindings': '引用身份绑定',
-  'detail.evidenceQueries': '取证查询',
-  'detail.coverage': '查询覆盖',
-  'detail.materialScope': '材料范围',
-  'detail.settlementChecks': '结算检查',
-  'detail.evidenceQueriesOmitted': '取证查询省略',
-  'binding.ref': 'ref {v}',
-  'binding.seqRef': 'seq {n}（初始可信行）',
-  'binding.inputIndex': '逐输入条目 {n}',
-  'binding.session': '会话 {v}',
-  'binding.sessionUnknown': '会话未知',
-  'binding.origin.this-session': '本会话（this-session）',
-  'binding.origin.unknown': '来源未知',
-  'binding.version': '证据版本 {v}',
-  'binding.versionUnknown': '证据版本未知',
-  'binding.turn': '轮次 {n}',
-  'binding.turnUnknown': '轮次未知',
-  'binding.provenTurn': '派出轮 {n}',
-  'binding.eligibility.current-turn': '本轮可信（current-turn）',
-  'binding.eligibility.cross-turn-enabled': '跨轮可采用（cross-turn-enabled）',
-  'binding.eligibility.history-only': '仅历史参考（history-only）',
-  'binding.eligibility.unverified': '未核验（unverified）',
-  'binding.sourceVerified': '识别已核',
-  'binding.sourceUnverified': '识别未核',
-  'binding.hash': '哈希 {v}',
-  'binding.hashUnavailable': '哈希缺席（hashUnavailable）',
-  'binding.delivered': '送达 {v}',
-  'binding.totalBytes': '共 {n} 字节',
-  'binding.deliveredComplete': '采集行完整送达',
-  'binding.deliveredIncomplete': '采集行不完整',
-  'binding.segment': '片段 {n}（{path}）',
-  'binding.designated': '指定关联 localRef={local} 父={parent}（{source}）',
-  'binding.designated.model': '模型自附',
-  'binding.designated.program': '程序锚定',
-  'binding.excerpt': '摘录：{v}',
-  'binding.excerptTruncated': '（截断）',
-  'binding.quote': '引文：{v}',
-  'binding.quoteCheck.ok': '引文核对通过（ok）',
-  'binding.quoteCheck.quote-not-in-row': '引文不是所引行正文的连续子串（quote-not-in-row）',
-  'binding.quoteCheck.quote-not-in-segment': '引文未落在所引片段自身正文内（quote-not-in-segment）',
-  'binding.quoteCheck.quote-no-granting-wording': '引文无许可语标记（quote-no-granting-wording）',
-  'binding.quoteUnrecorded': '引文：本次未保存，原因未知',
-  'binding.unresolved': '投影时点不可解析（unresolved）',
-  'query.status.ok': '成功',
-  'query.status.partial': '部分结果（partial）',
-  'query.status.stale': '证据版本过期（stale）',
-  'query.status.exhausted': '到界（exhausted）',
-  'query.status.failed': '失败',
-  'query.status.disabled': '未开放（disabled）',
-  'query.query': '检索「{v}」',
-  'query.cursorOpen': '续查游标未走完',
-  'query.code': '码 {v}',
-  'query.redactionSkipped': '跳过脱敏失败的文件 {v} 个',
-  'query.skipFamily.large': '跳过超过大小上限的文件 {v} 个',
-  'query.skipFamily.unverified': '跳过无法核验的文件 {v} 个',
-  'query.skipFamily.redaction': '跳过脱敏失败的文件 {v} 个',
-  'query.skipFamily.long': '跳过超长行 {v} 行',
-  'query.skipFamily.unknown': '跳过未知类别 {code} {v} 项',
-  'query.truncCandidates': '候选文件截断为前 {v} 个',
-  'query.truncHits': '命中数达到上限 {v} 条',
-  'query.truncLongSegments': '超长行按有界片段部分覆盖 {v} 行',
-  'query.truncTraversal': '遍历或读取提前停止，部分候选未搜索',
-  'queries.omitted': '另有 {n} 条超防御上限省略',
-  'queries.none': '未发起取证查询',
-  'coverage.scanned': '已扫描 seq {v}',
-  'coverage.unscanned': '未扫描 seq {v}',
-  'coverage.range': '{start}-{end}',
-  'coverage.rangeOpen': '{start}-末尾',
-  'coverage.reachedStart': '已到最早事件',
-  'coverage.reachedEnd': '已到最新事件',
-  'coverage.notQueried': '该范围未查询',
-  'coverage.citationsComplete': '被引事件全部完整送达',
-  'coverage.citationsIncomplete': '被引事件 {bad}/{n} 条不完整送达',
-  'coverage.scopeHead': '{origin} · 会话 {session}',
-  'coverage.scopeUnknownSession': '{origin} · 会话未知',
-  'ms.coverage.complete': '覆盖完整',
-  'ms.coverage.incomplete': '覆盖不完整',
-  'ms.coverage.unavailable': '覆盖不可得',
-  'ms.sealedAt': '封存于 {v}',
-  'ms.sourceLine': '{order}：{origin} · 会话 {session} · 事件 {events} 条 · 版本 {ver}',
-  'ms.sourceCoverageUnavailable': '（该来源覆盖不可得）',
-  'ms.retentionKept': '固定版本保留',
-  'ms.retentionUnavailable': '固定版本未保留',
-  'ms.note': '注：{v}',
-  'ms.chain': '委派链 {n} 层',
-  'ms.insufficient': '关系证明不足（{at}）',
-  'ms.pendingDigest': '已接受待处理输入摘要 {v}',
-  'ms.pendingUnavailable': '待处理输入摘要不可得',
-  'check.passed': '通过',
-  'check.failed': '未通过',
-  'check.basis': '依据',
-  'check.basis.reason.authorization-basis-missing': '缺依据标记在场',
-  'check.basis.reason.basis-status-not-ok': '依据结论非 ok',
-  'check.budget': '预算',
-  'check.budget.items': '（到界：{items}）',
-  'check.cancel': '取消',
-  'check.identity': '身份',
-  'check.fixedVersion': '固定版本',
-  'check.fixedVersion.reason.fixed-version-unavailable': '固定版本不可得',
-  'check.fixedVersion.reason.material-scope-incomplete': '材料范围不完整',
-  'check.designated': '指定再核',
-  'check.designated.allPassed': '全部通过（{n} 个 token）',
-  'check.designated.tokenFailed': '{token}：未通过（{reason}）',
-  'check.designated.reason.root-changed': 'root-changed——该路径此刻不再映射到签发时的授权根',
-  'check.designated.reason.identity-changed': 'identity-changed——文件对象身份与登记时不一致（同名替换为新对象）',
-  'check.designated.reason.budget': 'budget——扫描预算余量不足，再核未执行',
-  'check.designated.reason.unknown': '含义未知（{v}）',
-  'check.designated.pending-integration': '结果待接入（pending-integration）',
+  "detail.bindings": "引用身份绑定",
+  "detail.evidenceQueries": "取证查询",
+  "detail.coverage": "查询覆盖",
+  "detail.materialScope": "材料范围",
+  "detail.settlementChecks": "结算检查",
+  "detail.evidenceQueriesOmitted": "取证查询省略",
+  "binding.ref": "ref {v}",
+  "binding.seqRef": "seq {n}（初始可信行）",
+  "binding.inputIndex": "逐输入条目 {n}",
+  "binding.session": "会话 {v}",
+  "binding.sessionUnknown": "会话未知",
+  "binding.origin.this-session": "本会话（this-session）",
+  "binding.origin.unknown": "来源未知",
+  "binding.version": "证据版本 {v}",
+  "binding.versionUnknown": "证据版本未知",
+  "binding.turn": "轮次 {n}",
+  "binding.turnUnknown": "轮次未知",
+  "binding.provenTurn": "派出轮 {n}",
+  "binding.eligibility.current-turn": "本轮可信（current-turn）",
+  "binding.eligibility.cross-turn-enabled": "跨轮可采用（cross-turn-enabled）",
+  "binding.eligibility.history-only": "仅历史参考（history-only）",
+  "binding.eligibility.unverified": "未核验（unverified）",
+  "binding.sourceVerified": "识别已核",
+  "binding.sourceUnverified": "识别未核",
+  "binding.hash": "哈希 {v}",
+  "binding.hashUnavailable": "哈希缺席（hashUnavailable）",
+  "binding.delivered": "送达 {v}",
+  "binding.totalBytes": "共 {n} 字节",
+  "binding.deliveredComplete": "采集行完整送达",
+  "binding.deliveredIncomplete": "采集行不完整",
+  "binding.segment": "片段 {n}（{path}）",
+  "binding.designated": "指定关联 localRef={local} 父={parent}（{source}）",
+  "binding.designated.model": "模型自附",
+  "binding.designated.program": "程序锚定",
+  "binding.excerpt": "摘录：{v}",
+  "binding.excerptTruncated": "（截断）",
+  "binding.quote": "引文：{v}",
+  "binding.quoteCheck.ok": "引文核对通过（ok）",
+  "binding.quoteCheck.quote-not-in-row": "引文不是所引行正文的连续子串（quote-not-in-row）",
+  "binding.quoteCheck.quote-not-in-segment": "引文未落在所引片段自身正文内（quote-not-in-segment）",
+  "binding.quoteCheck.quote-no-granting-wording": "引文无许可语标记（quote-no-granting-wording）",
+  "binding.quoteUnrecorded": "引文：本次未保存，原因未知",
+  "binding.unresolved": "投影时点不可解析（unresolved）",
+  "query.status.ok": "成功",
+  "query.status.partial": "部分结果（partial）",
+  "query.status.stale": "证据版本过期（stale）",
+  "query.status.exhausted": "到界（exhausted）",
+  "query.status.failed": "失败",
+  "query.status.disabled": "未开放（disabled）",
+  "query.query": "检索「{v}」",
+  "query.cursorOpen": "续查游标未走完",
+  "query.code": "码 {v}",
+  "query.redactionSkipped": "跳过脱敏失败的文件 {v} 个",
+  "query.skipFamily.large": "跳过超过大小上限的文件 {v} 个",
+  "query.skipFamily.unverified": "跳过无法核验的文件 {v} 个",
+  "query.skipFamily.redaction": "跳过脱敏失败的文件 {v} 个",
+  "query.skipFamily.long": "跳过超长行 {v} 行",
+  "query.skipFamily.unknown": "跳过未知类别 {code} {v} 项",
+  "query.truncCandidates": "候选文件截断为前 {v} 个",
+  "query.truncHits": "命中数达到上限 {v} 条",
+  "query.truncLongSegments": "超长行按有界片段部分覆盖 {v} 行",
+  "query.truncTraversal": "遍历或读取提前停止，部分候选未搜索",
+  "queries.omitted": "另有 {n} 条超防御上限省略",
+  "queries.none": "未发起取证查询",
+  "coverage.scanned": "已扫描 seq {v}",
+  "coverage.unscanned": "未扫描 seq {v}",
+  "coverage.range": "{start}-{end}",
+  "coverage.rangeOpen": "{start}-末尾",
+  "coverage.reachedStart": "已到最早事件",
+  "coverage.reachedEnd": "已到最新事件",
+  "coverage.notQueried": "该范围未查询",
+  "coverage.citationsComplete": "被引事件全部完整送达",
+  "coverage.citationsIncomplete": "被引事件 {bad}/{n} 条不完整送达",
+  "coverage.scopeHead": "{origin} · 会话 {session}",
+  "coverage.scopeUnknownSession": "{origin} · 会话未知",
+  "ms.coverage.complete": "覆盖完整",
+  "ms.coverage.incomplete": "覆盖不完整",
+  "ms.coverage.unavailable": "覆盖不可得",
+  "ms.sealedAt": "封存于 {v}",
+  "ms.sourceLine": "{order}：{origin} · 会话 {session} · 事件 {events} 条 · 版本 {ver}",
+  "ms.sourceCoverageUnavailable": "（该来源覆盖不可得）",
+  "ms.retentionKept": "固定版本保留",
+  "ms.retentionUnavailable": "固定版本未保留",
+  "ms.note": "注：{v}",
+  "ms.chain": "委派链 {n} 层",
+  "ms.insufficient": "关系证明不足（{at}）",
+  "ms.pendingDigest": "已接受待处理输入摘要 {v}",
+  "ms.pendingUnavailable": "待处理输入摘要不可得",
+  "check.passed": "通过",
+  "check.failed": "未通过",
+  "check.basis": "依据",
+  "check.basis.reason.authorization-basis-missing": "缺依据标记在场",
+  "check.basis.reason.basis-status-not-ok": "依据结论非 ok",
+  "check.budget": "预算",
+  "check.budget.items": "（到界：{items}）",
+  "check.cancel": "取消",
+  "check.identity": "身份",
+  "check.fixedVersion": "固定版本",
+  "check.fixedVersion.reason.fixed-version-unavailable": "固定版本不可得",
+  "check.fixedVersion.reason.material-scope-incomplete": "材料范围不完整",
+  "check.designated": "指定再核",
+  "check.designated.allPassed": "全部通过（{n} 个 token）",
+  "check.designated.tokenFailed": "{token}：未通过（{reason}）",
+  "check.designated.reason.root-changed": "root-changed——该路径此刻不再映射到签发时的授权根",
+  "check.designated.reason.identity-changed": "identity-changed——文件对象身份与登记时不一致（同名替换为新对象）",
+  "check.designated.reason.budget": "budget——扫描预算余量不足，再核未执行",
+  "check.designated.reason.unknown": "含义未知（{v}）",
+  "check.designated.pending-integration": "结果待接入（pending-integration）",
   "budgetItem.toolRounds": "工具轮（toolRounds，审批内累计）＝{n} 轮",
   "budgetItem.toolCalls": "取证工具调用（toolCalls，审批内累计）＝{n} 次",
   "budgetItem.modelCalls": "模型流（modelCalls，含重试与复核）＝{n} 次",
@@ -8933,11 +9721,11 @@ const REVIEW_TEXT = {
   "budgetItem.returnedBytes": "返回字节（returnedBytes，累计）＝{n} 字节",
   "budgetItem.modelInputBytes": "单次模型输入（modelInputBytes，单次上限）＝{n} 字节",
   "budgetItem.cumulativeModelInputBytes": "模型输入（cumulativeModelInputBytes，累计）＝{n} 字节",
-  'budgetUsage.exceeded': '到界：{items}',
-  'budgetUsage.unfinished': '未完成：{v}',
-  'revalidate.baseline': '（基线回退）',
-  'revalidate.failed.observe': '复核观察失败',
-  'revalidate.failed.unstable': '复核观察不稳定',
+  "budgetUsage.exceeded": "到界：{items}",
+  "budgetUsage.unfinished": "未完成：{v}",
+  "revalidate.baseline": "（基线回退）",
+  "revalidate.failed.observe": "复核观察失败",
+  "revalidate.failed.unstable": "复核观察不稳定",
   "absent.noContext": "未读取会话上下文。",
   "absent.noProbes": "本次没有调用调查工具。",
   "absent.modelNotProvided": "模型未提供",
@@ -8949,16 +9737,13 @@ const REVIEW_TEXT = {
   "layer.global": "全局默认",
   "layer.follow-parent": "跟随执行助手的模型",
   "layer.unavailable": "没有可用的审查模型",
-  'fieldsDefaulted.risk': '风险分级（risk）',
-  'fieldsDefaulted.auth': '授权分级（auth）',
-  'fieldsDefaulted.reason': '理由（reason）',
-  "degraded.command": "无法辨认本次操作。",
-  "degraded.cwd": "工作目录未知。",
+  "fieldsDefaulted.risk": "风险分级（risk）",
+  "fieldsDefaulted.auth": "授权分级（auth）",
+  "fieldsDefaulted.reason": "理由（reason）",
   "degraded.session-cwd": "工作目录未知。",
   "degraded.transcript": "未能读取会话材料。",
   "degraded.transcript-read-failed": "未能读取会话材料。",
   "degraded.transcript-truncated": "只读到了部分会话材料。",
-  "degraded.entry": "这条材料只保留了一部分。",
   "degraded.all": "模型没有给出结论。",
   "degraded.output-truncated": "未能收全模型回复。",
   "degraded.output-empty": "模型没有给出结论。",
@@ -8978,20 +9763,14 @@ const REVIEW_TEXT = {
   "degraded.legacy-history-disabled": "旧版按当时的设置关闭了这项读取。",
   "degraded.history-unavailable": "无法读取本次任务的相关历史。",
   "degraded.history-exhausted": "旧版达到当时的用量上限：{item}。",
-  "degraded.budget-exhausted": "旧版达到当时的用量上限：{item}。",
   "degraded.ref-bindings-omitted": "旧记录省略了部分{item}。",
   "degraded.evidence-queries-omitted": "旧记录省略了部分{item}。",
-  // §8.2 生产码集补齐（design §7.5）：待处理输入两键＋12 个稳定状态码（与 client.js zh 字典同值）。
   "degraded.pending-entries-omitted": "旧记录省略了部分{item}。",
   "degraded.pending-entry": "这条材料只保留了一部分。",
-  "degraded.source-unverified": "无法确认这条材料的来源。",
-  "degraded.turn-unverified": "无法确认这条材料属于哪一轮。",
   "degraded.workspace-unavailable": "发起会话无已确认工作目录，本地取证无获准根（workspace-unavailable）",
   "degraded.root-changed": "获准根身份改变或句柄失效，同名替换不当作新授权（root-changed）",
   "degraded.root-rejected": "获准根命中敏感围栏，该根不可用（root-rejected）",
-  "degraded.history-partial": "无法读取本次任务的相关历史。",
   "degraded.delegation-brief": "委派会话的上级派单来源，可检索但不是授权来源（delegation-brief）",
-  "degraded.fixed-version-unavailable": "该段正文不可用。",
   "degraded.pending-unavailable": "已接受待处理输入无法核验，旧宿主形态兼容（pending-unavailable）",
   "degraded.material-scope-incomplete": "旧版未能固定所需的材料范围。",
   "degraded.external-condition-unverified": "未能核对影响本次决定的外部条件。",
@@ -9005,12 +9784,12 @@ const REVIEW_TEXT = {
   "backfill.omittedNone": "未省略。",
   "backfill.rangeKnown": "省略的事件序号：{range}",
   "backfill.rangeUnknown": "无法确认省略了哪一段。",
-  'detail.trusted': '可信上下文摘要',
-  'detail.backfill': '历史补取结果',
-  'cardcause.modelUnavailable': '审查模型不可用（model unavailable）',
-  'cardcause.outputInvalid': '输出无有效结论（{v}）',
-  'cardcause.other': '其他通道故障（{v}）',
-  'cardcause.timeout': '审查超时（review timeout）',
+  "detail.trusted": "可信上下文摘要",
+  "detail.backfill": "历史补取结果",
+  "cardcause.modelUnavailable": "审查模型不可用（model unavailable）",
+  "cardcause.outputInvalid": "输出无有效结论（{v}）",
+  "cardcause.other": "其他通道故障（{v}）",
+  "cardcause.timeout": "审查超时（review timeout）",
   "enum.unknown": "{v}（含义未知）",
   "source.llm": "审查模型",
   "source.human": "人工作答",
@@ -9020,17 +9799,10 @@ const REVIEW_TEXT = {
   "source.gateway": "人工通道已关闭",
   "source.signal": "原请求已取消",
   "source.error": "审批故障",
-  'stage.queue': '排队（queue）',
-  'stage.assembly': '装配（assembly）',
-  'stage.review': '审查（review）',
-  'stage.human': '人工（human）',
-  "stage.screened": "检查接管条件和规则",
-  "stage.queued": "排队",
-  "stage.assembling": "准备材料",
-  "stage.reviewing": "模型审查",
-  "stage.rechecking": "核对变化",
-  "stage.waiting-human": "等待人工作答",
-  "stage.error": "发生错误",
+  "stage.queue": "排队（queue）",
+  "stage.assembly": "装配（assembly）",
+  "stage.review": "审查（review）",
+  "stage.human": "人工（human）",
   "failureCategory.queue-timeout": "排队超时",
   "failureCategory.queue-full": "队列已满",
   "failureCategory.review-budget": "总审查时限已到",
@@ -9055,6 +9827,544 @@ const REVIEW_TEXT = {
   "degraded.item.evidenceQueries": "历史查询结果",
   "degraded.item.refBindings": "引文关联",
   "degraded.item.trustedBytes": "已取正文（字节）",
+  "card.unset": "默认（跟随当前执行模型）",
+  "card.map.parent": "执行助手模型",
+  "card.map.add": "添加一行",
+  "card.map.remove": "删除",
+  "card.map.col.scope": "作用范围",
+  "card.map.col.parent": "执行助手模型",
+  "card.map.col.reviewer": "审查模型",
+  "card.map.col.effort": "推理强度",
+  "card.map.col.action": "操作",
+  "card.map.custom": "自定义…",
+  "card.map.placeholder.parent": "执行助手模型 ID",
+  "card.map.placeholder.provider": "供应商 ID",
+  "card.map.duplicate": "每种供应商和执行助手模型组合只能有一条规则。",
+  "card.map.incomplete": "此行没有执行助手模型，保存时不会保留。",
+  "card.map.targetIncomplete": "此行没有完整的审查模型，保存时不会保留。",
+  "card.map.backToList": "返回列表选择",
+  "option.scope.any": "任意供应商",
+  "option.scope.named": "指定供应商",
+  "warn.modelIssue.global": "默认审查模型不可用：{reason}。",
+  "warn.modelIssue.rule": "规则所选模型不可用：{reason}。",
+  "warn.modelIssue.session": "本会话所选的 {model} 不可用：{reason}。",
+  "warn.modelIssue.root": "根会话所选的 {model} 不可用：{reason}。",
+  "warn.modelIssue.effortUnsupported": "此模型不支持 {effort}，插件不会发送这项强度设置。",
+  "warn.modelIssue.fallback": "改用 {model}（{source}）。",
+  "warn.modelIssue.noFallback": "没有其他可用的审查模型。",
+  "warn.modelIssue.globalUnset": "默认审查模型未设置。若用到这一设置，插件会用执行助手当前的模型发起独立审查，不在执行助手的会话里作判断。",
+  "warn.modelIssue.followFailed": "无法用执行助手当前的模型发起独立审查。",
+  "warn.modelIssue.globalSuspended": "默认审查模型不可用，本次没有其他可用模型。",
+  "warn.modelIssue.suspendedReason": "仍有 {n} 个模型调用未确认退出，已暂停发起审查",
+  "warn.modelIssue.recovery": "未确认的模型调用减少到低于 {threshold} 个后自动恢复原选择；若一直未减少到该数量，需重启 DSH。",
+  "health.unconfirmedTotal": "仍有 {n} 个模型调用未确认退出。",
+  "health.limitExceeded": "供应商实际处理的请求数可能暂时超过你设置的上限。",
+  "health.routeSuspended": "{provider}/{model}：已暂停发起审查（仍有 {n} 个模型调用未确认退出）",
+  "health.recovery": "未确认的模型调用减少到低于 {threshold} 个后自动恢复；若一直未减少到该数量，需重启 DSH。",
+  "health.reservedTotal": "仍有 {n} 个停用前开始的审查尚未结束，占用着并发名额。",
+  "health.reservedRecovery": "尚未确认后台工作已结束。确认结束后会自动释放名额。若长时间没有变化，请联系 DSH 管理员核实。",
+  "a11y.rowField": "第 {row} 行：{field}",
+  "a11y.removeRow": "删除第 {row} 行",
+  "a11y.expandGroup": "展开{group}",
+  "a11y.collapseGroup": "收起{group}",
+  "a11y.viewField": "查看{field}",
+  "composer.ruleNext": "此会话按规则使用 {model}。",
+  "card.field.defaultModel": "默认审查模型",
+  "card.field.parentModelRules": "按执行模型匹配审查模型",
+  "card.field.concurrencyModels": "按模型单独限速",
+  "card.cmap.unset": "未选择",
+  "card.cmap.col.model": "审查模型",
+  "card.cmap.col.max": "并发上限",
+  "card.cmap.placeholder": "供应商/模型 ID",
+  "card.cmap.duplicate": "同一供应商和模型只能设置一个并发上限。",
+  "card.cmap.badRoute": "请填写完整的供应商和模型 ID。",
+  "card.cmap.badMax": "请输入不小于 1 的整数作为并发上限。",
+  "card.cmap.incomplete": "此行未选模型，保存时不会保留。",
+  "card.effort.unsupported": "不支持",
+  "effort.default": "自动（模型默认）",
+  "card.override": "已单独设置",
+  "group.core": "核心设置",
+  "group.core.hint": "启用自动审批，选择默认审查模型与推理强度，设置未允许时的处置和单次审查时限。",
+  "group.safety": "安全边界与外观",
+  "group.safety.hint": "设置删除类规则的严格度、共享盘读取、审查中的卡片样式和子代理申请的接管。",
+  "group.concurrency": "并发与模型规则",
+  "group.concurrency.hint": "限制同时审查的申请数，按执行模型选择审查模型，按模型单独限速。",
+  "group.records": "记录、语言与通知",
+  "group.records.hint": "选择界面与理由语言、通知执行助手的结果、记录采集档与保留数量。",
+  "summary.on": "开启",
+  "summary.off": "关闭",
+  "summary.core": "自动审批：{on} · 模型：{model} · 时限：{limit}",
+  "summary.core.modelFollow": "跟随执行模型",
+  "summary.core.limit": "{n} 秒",
+  "summary.safety": "H2：{h2} · 共享盘：{share} · 卡片：{card} · 子代理：{subagent}",
+  "summary.safety.h2Strict": "严格字面",
+  "summary.safety.h2Recurse": "递归与自动变量",
+  "summary.safety.cardCompact": "简洁状态条",
+  "summary.safety.cardExpanded": "直接展开",
+  "summary.safety.subagentReview": "审",
+  "summary.safety.subagentSkip": "不审",
+  "summary.concurrency": "全局上限：{max} · 同任务：{task} · 规则 {rules} 条 · 限速 {limits} 条",
+  "summary.concurrency.serial": "串行",
+  "summary.concurrency.parallel": "并发 {n}",
+  "summary.records": "界面：{lang} · 记录：{capture} · 保留：{keep}",
+  "summary.records.langAuto": "跟随 DSH",
+  "summary.records.langZh": "中文",
+  "summary.records.langEn": "英文",
+  "summary.records.captureOff": "关闭",
+  "summary.records.captureSummary": "摘要",
+  "summary.records.captureFull": "全文",
+  "summary.enabled.off": "自动审批已在配置文件中关闭（enabled=false），需改配置文件并重启 DSH 才能开启。",
+  "summary.autoInList": "名单含官方 auto",
+  "configError.title": "插件配置无效，暂由 DSH 审批。以下字段需要修正后重新加载：",
+  "configError.other": "字段 {path} 的取值无效。请在配置文件里改为合法值，或删除该键。",
+  "configFix.concurrency.max": "在配置文件里把 concurrency.max 改为不小于 1 的整数，或删除该键。",
+  "configFix.concurrency.models.max": "在配置文件里把该行的 max 补为不小于 1 的整数，或删除该行。",
+  "summary.takeover.blocked": "插件配置无效，暂由 DSH 审批。",
+  "summary.takeover.scope": "查看接管范围",
+  "card.resetField": "恢复默认",
+  "card.resetField.aria": "{field}：恢复默认",
+  "card.clearUnlimited": "清空设为「不限」",
+  "card.save": "保存设置",
+  "card.saving": "保存中…",
+  "card.failed": "未能保存。修改内容已保留，可以重试。",
+  "card.unsaved": "有未保存的修改。",
+  "card.leaveWarning": "离开此页会丢失未保存的修改。",
+  "save.status.rereadFailed": "未能读取设置。",
+  "save.status.noResponse": "设置服务没有响应。请先重新读取，确认是否已保存。",
+  "save.status.rereadLoading": "正在重新读取…",
+  "save.status.saved": "设置已保存。",
+  "save.status.unconfirmed": "保存请求已提交，尚未确认生效。请重新读取设置。",
+  "save.status.mismatch": "读回的设置与修改不符：{field}。草稿已保留。",
+  "save.status.effectiveMismatch": "{field} 已写入配置，但尚未生效。请重新读取。",
+  "save.status.unreset": "{field} 仍有单独设置，尚未恢复继承。",
+  "save.status.unresetNext": "请通过 DSH 配置移除此字段的覆盖。其他字段不需要改动。",
+  "save.reread": "重新读取",
+  "card.readonly": "此页面只读。请在运行 DSH 的设备上打开插件设置。",
+  "help.expand": "说明",
+  "help.collapse": "收起说明",
+  "help.trigger.presets": "官方自动审查（auto）不由本插件接管。空清单不匹配任何已知预设。读不到预设时，使用「无法识别权限预设时」的设置。",
+  "help.reviewer.parentModelRules": "先匹配指定供应商和模型，再匹配任意供应商下的同名模型。每个条件只能有一条规则。",
+  "help.reviewer.model": "插件先看本会话的选择。委派子代理未单独选择时，再看根会话的选择。之后才查执行模型规则。选定的模型不可用时，直接尝试全局默认。",
+  "help.effort": "默认强度不一定是低档，耗时和费用可能不同。需要低档时，请在支持的模型上选择 low。",
+  "help.reviewer.timeoutMs": "重试不会重新计时。填 0 表示立即超时，插件不会发出审查请求。",
+  "help.mode": "关闭后由 DSH 处理新申请。更改模式不会撤回已作出的决定，也不会删除记录或会话的模型选择。",
+  "help.allowEscalationTo": "权限在上限以内时，插件仍会检查规则并审查本次操作。",
+  "option.rules.h2Mode.strict": "严格字面路径（默认：递归或强制删除含变量一律拦截）",
+  "option.rules.h2Mode.recurse-and-autovar": "递归与自动变量（实验：仅拦递归变量与 `$HOME` 等只读自动变量，单文件 `-Force $tmp` 交模型判）",
+  "field.rules.h2Mode": "H2 静态规则严格度",
+  "hint.rules.h2Mode": "控制删除类命令（H2 规则）拦得多严。实验档更宽松，可能放行更多带变量的删除。",
+  "help.rules.h2Mode": "严格档：递归或强制删除的目标路径含变量时一律拦截。实验档：只拦递归变量删除与 `$HOME` 等只读自动变量，单文件 `-Force $tmp` 交给审查模型判断。",
+  "field.ui.cardStyleDuringReview": "自动审查进行时的卡片样式",
+  "option.ui.cardStyleDuringReview.compact": "简洁状态条",
+  "option.ui.cardStyleDuringReview.expanded": "直接展开人工按钮",
+  "hint.ui.cardStyleDuringReview": "简洁状态条只显示状态与命令摘要，点「查看 / 人工接管」才展开按钮。",
+  "help.ui.cardStyleDuringReview": "无论选哪种，真正需要你决定时卡片都会切换为黄色警示卡并置顶。",
+  "field.concurrency.perTask": "允许同一任务并发审批",
+  "field.concurrency.perTaskCount": "单个任务最多同时审查",
+  "hint.concurrency.perTask": "默认同一任务串行审查。开启后可设 2 或更多；请留意上方风险提醒。",
+  "help.concurrency.perTask": "同一任务的申请默认一条审完再审下一条，避免并发重复执行。开启后同一任务的多条申请可同时审查。",
+  "risk.taskConcurrency.title": "风险提醒（并发竞态风险）",
+  "risk.taskConcurrency.order": "执行顺序与前提错乱：两条操作同一目录或文件的命令并发审过后，实际执行顺序可能颠倒，或一条改掉了另一条审查时依赖的前提（例如一条刚写入目录，另一条并行把该目录删掉）。",
+  "risk.taskConcurrency.duplicate": "一次性授权被重复消费：遇到「只做一次」的不可逆操作，两条并发申请各自审查时都以为尚未执行，可能各自放行一次。",
+  "option.safety.advanced": "接管预设与最高权限",
+  "option.concurrency.modelRules": "按执行模型匹配审查模型",
+  "option.concurrency.rateLimits": "按模型单独限速",
+  "tag.experimental": "实验性",
+  "tag.subagent": "子代理",
+  "option.unlimited": "不限",
+  "hint.timeoutZero": "0 秒＝立即超时。",
+  "help.fallback": "分叉会话可像主会话一样转给人工。这两类会话能否在审查结束前作答，由「审查期间显示人工审批卡片」另行设置。",
+  "help.ui.inject": "通知会说明决定、关键理由和适用的下一步。可以不通知允许结果，也可以关闭通知。审查记录另行设置。",
+  "composer.label": "审查模型",
+  "composer.openSettings": "打开插件设置",
+  "composer.officialAuto": "当前使用官方自动审查（auto），本插件不生效。",
+  "composer.title": "为本会话选择审查模型。根会话的选择也适用于没有单独选择的委派子代理。",
+  "composer.rootChoice": "根会话选择：{model}",
+  "composer.actualModel": "实际使用：{model}",
+  "composer.actualUnknown": "尚不能确定实际模型。",
+  "composer.source": "来源：{source}",
+  "composer.unspecified": "未指定",
+  "composer.empty": "没有可选模型",
+  "composer.catalogFailed": "未能读取模型目录。请检查模型服务后重试。",
+  "composer.failed": "未能更改本会话的审查模型。",
+  "composer.error.invalidModelRef": "请填写供应商和完整的模型 ID。",
+  "composer.error.storeUnwritable": "无法写入本地模型选择，原设置未变。",
+  "composer.error.storeCapacityFull": "已达到存储上限。本次选择没有保存，已有选择未变。",
+  "composer.error.storeBackupFailed": "未能备份损坏的选择文件，原文件未被覆盖。请检查本地存储后重试。",
+  "composer.storeReadFailed": "未能读取会话的审查模型选择。请检查本地存储。",
+  "composer.storeCorrupt": "会话模型选择文件已损坏。下次保存会先备份该文件；原有选择需要重新设置。",
+  "composer.storeDamaged": "部分会话的审查模型选择已损坏。下次保存前，插件会先备份原文件。",
+  "composer.storeReselect": "请重新选择本会话的审查模型。",
+  "composer.storeRecovered": "原文件已备份到 {file}。本次选择已保存，其余会话的选择需要重新设置。",
+  "composer.storeRecoveredDamaged": "原文件已备份到 {file}。本次选择已保存。",
+  "composer.fallbackBadge": "已回退",
+  "composer.pendingSession": "会话开始后将使用此设置。",
+  "composer.restoreDefault": "恢复默认（跟随当前执行模型）",
+  "composer.effortDefaultNote": "模型默认 {id}",
+  "composer.takeoverNext": "插件将独立调用 {model} 审查下一次申请。",
+  "card.presets.label": "接管预设",
+  "card.presets.empty": "未选择预设",
+  "card.presets.count": "已选 {n} 个",
+  "card.presets.default": "默认",
+  "card.presets.none": "没有已知预设会使用自动审批。",
+  "card.presets.missing": "当前目录没有这个已配置的预设：{preset}。请检查它是否仍在 DSH 中启用。",
+  "card.presets.unavailable": "未能读取权限预设目录。请检查 DSH 的权限预设服务后重试。",
+  "presetRepair.missing": "权限菜单里没有「自动审批」，暂时无法选择。",
+  "presetRepair.oldTable": "DSH 使用了以前保存的权限列表，里面没有插件新增的选项。",
+  "presetRepair.catalogUnreadable": "未能读取权限列表，暂时无法确认是否缺少「自动审批」。",
+  "presetRepair.add": "添加「自动审批」预设",
+  "presetRepair.confirm": "确认添加",
+  "presetRepair.cancel": "取消",
+  "presetRepair.recheck": "重新检查权限列表",
+  "presetRepair.confirmNeed": "DSH 将在当前配置「{profile}」中增加「自动审批」。它使用工作区写入沙箱，需要更高权限时仍须申请。",
+  "presetRepair.confirmPreserve": "原有选项和默认权限不变。添加不会切换会话的权限，也不会改变插件接管哪些预设。",
+  "presetRepair.confirmUninstall": "DSH 会保存这个选项。卸载插件后，选项可能仍在，但插件不会再处理审批。",
+  "presetRepair.sessionRead": "为了避免改变已有会话的权限，DSH 可能需要在本机读取会话来核对权限状态。插件不会为此向模型发送会话内容。",
+  "presetRepair.reload": "添加时，DSH 会重新加载权限服务。请先保存工作，操作完成前不要开始新任务或更改权限设置。",
+  "presetRepair.notWritable": "请在运行 DSH 的设备上，用有权修改该配置的账号打开本机设置。",
+  "presetRepair.notReady": "DSH 的配置或权限服务尚未就绪，请稍后重新检查。",
+  "presetRepair.cannotConfirm": "无法确认只会修改当前配置，未添加。",
+  "presetRepair.shared": "共享配置或启动设置控制着权限列表。请联系管理员检查这些设置。",
+  "presetRepair.sameName": "已有同名预设，但设置不同。插件不会替换它。",
+  "presetRepair.wouldChange": "无法保证原有权限设置和会话保持不变，未添加。请联系管理员核对。",
+  "presetRepair.unsafeNow": "现在重新加载权限服务可能打断会话。请先完成正在进行的工作和待处理的审批，再重新检查。",
+  "presetRepair.dirty": "请先保存或放弃未保存的设置。",
+  "presetRepair.restart": "请先保存工作。确认可以安全重启 DSH 后，重启并先打开插件设置，再开始任务。",
+  "presetRepair.stale": "配置或会话状态已变化。请重新检查后再决定是否添加。",
+  "presetRepair.already": "「自动审批」已在权限列表中，无需添加。",
+  "presetRepair.checking": "正在检查权限设置和会话状态…",
+  "presetRepair.submitting": "正在添加「自动审批」…",
+  "presetRepair.added": "已添加「自动审批」，没有切换任何会话。需要使用时，请在会话的权限菜单中选择它。",
+  "presetRepair.menuHint": "如果菜单里还看不到新选项，请先保存草稿，再刷新页面查看。",
+  "presetRepair.notAdded": "未能添加，已确认原设置不变。",
+  "presetRepair.writtenNotEffective": "已写入配置，但权限列表还没有这个选项。",
+  "presetRepair.unknown": "暂时无法确认是否已添加。请先重新检查，不要重复提交。",
+  "presetRepair.recoveryFailed": "DSH 未能恢复原设置。请暂停使用自动审批，联系管理员检查配置。",
+  "presetRepair.guidance": "请核对权限菜单、默认权限和插件接管范围。",
+  "preset.builtin.auto-approve.label": "自动审批",
+  "preset.builtin.auto-approve.description": "默认使用与 `workspace-write` 相同的沙箱和审批策略。符合接管条件的升权请求先由插件审查。",
+  "preset.officialAuto.label": "官方自动审查（auto）",
+  "preset.officialAuto.tag": "本插件不接管",
+  "card.valueUnset": "未设置",
+  "unit.bytes": "字节",
+  "card.bool.on": "开启",
+  "card.bool.off": "关闭",
+  "card.value.unset": "未设置，沿用默认值",
+  "option.mode.rules": "开启",
+  "option.mode.off": "关闭（交回 DSH 原生审批）",
+  "option.fallback.reject": "直接拒绝",
+  "option.fallback.ask": "交给人工决定",
+  "option.ui.inject.all": "允许、拒绝、超时和故障",
+  "option.ui.inject.reject": "仅拒绝、超时和故障",
+  "option.ui.inject.off": "不发送",
+  "cardstate.waiting.deny": "模型未允许这项操作。理由：{reason}。",
+  "cardstate.waiting.denyNoReason": "模型未允许这项操作，但没有说明原因。",
+  "cardstate.waiting.timeout": "自动审查超时，未取得结论。",
+  "cardstate.waiting.queueTimeout": "排队时间已到，模型尚未开始审查。",
+  "cardstate.waiting.queueFull": "队列已满，本次申请未进入模型审查。",
+  "cardstate.waiting.queueDisabled": "申请不能立即开始，当前设置不允许排队。",
+  "cardstate.waiting.assembleTimeout": "准备材料超时，模型尚未开始审查。",
+  "cardstate.waiting.risk": "模型指出风险：{reason}",
+  "cardstate.waiting.authorization": "授权没有覆盖：{scope}",
+  "conclusion.riskLevel": "风险等级",
+  "conclusion.authorizationLevel": "授权程度",
+  "conclusion.line": "{label}：{value}",
+  "conclusion.unverifiedFact": "仍需核对：{fact}",
+  "conclusion.permissionTarget": "已有授权是否覆盖本次权限变更",
+  "conclusion.continueFrom": "可从{source}继续核对。",
+  "conclusion.continueFrom.source": "{source} 事件序号 {from} 起",
+  "conclusion.unverified.session-material": "{source} 在审查材料固定后新增的会话材料",
+  "conclusion.unverified.pending-input": "{source} 已接收但尚未处理的输入",
+  "conclusion.unverified.other": "复核本次结论所需的审查材料",
+  "conclusion.source.current": "当前会话",
+  "conclusion.source.parent": "父会话",
+  "conclusion.source.root": "根会话",
+  "conclusion.source.ancestor": "祖先会话",
+  "conclusion.source.generic": "会话",
+  "level.authorization.unknown": "未知",
+  "level.authorization.low": "低",
+  "level.authorization.medium": "中",
+  "level.authorization.high": "高",
+  "cardstate.waiting.error": "自动审查未能完成。这不是操作危险的判定。",
+  "cardstate.waiting.providerRateLimited": "模型接口触发并发限流，短退避重试后仍不可用，本次未自动放行。请稍后重试，或降低该模型的并发上限。",
+  "dock.title": "等待审批",
+  "dock.reasonFallback": "{tool} 申请使用更高权限。",
+  "dock.command": "关联命令",
+  "dock.action.program": "程序内容",
+  "dock.action.arguments": "操作参数",
+  "dock.action.reason": "申请理由",
+  "dock.commandPreview": "命令预览",
+  "dock.commandLoading": "正在读取全文…",
+  "dock.commandMissing": "此操作没有可显示的命令文本。",
+  "dock.commandReadFailed": "未能读取全文，当前显示的是预览。",
+  "dock.commandUnavailable": "暂时无法取得这次申请的全文。",
+  "dock.commandEnded": "这次审批已结束，全文已不可用。",
+  "dock.reloadFull": "重新读取全文",
+  "dock.expand": "展开",
+  "dock.collapse": "收起",
+  "dock.reject": "拒绝",
+  "dock.allowOnce": "允许一次",
+  "dock.aria.card": "{action}：等待审批",
+  "dock.aria.expand": "展开{action}的全文",
+  "dock.aria.collapse": "收起{action}的全文",
+  "dock.aria.reject": "拒绝{action}",
+  "dock.aria.allowOnce": "仅本次允许{action}",
+  "dock.ended": "这次审批已结束。",
+  "dock.statusUnknown": "未能确认审批状态。",
+  "dock.answerInvalid": "这次申请已不能作答。",
+  "dock.answerFailed": "答复未能提交。请先确认申请仍待答，再重试。",
+  "dock.initialReadFailed": "暂时无法读取审批状态。正在重新读取。",
+  "pending.runtimeUnavailable": "审批服务尚未就绪，暂时无法显示待答申请。",
+  "pending.reason": "原因：{v}",
+  "cardline.reviewing": "自动审批审查中 · {model} · 还剩 {s} 秒",
+  "cardline.reviewing.noModel": "自动审批审查中 · 还剩 {s} 秒",
+  "cardline.reviewing.noTime": "自动审批审查中 · {model}",
+  "cardline.reviewing.noTimeNoModel": "自动审批审查中",
+  "cardline.queued": "自动审批排队中（前面还有 {n} 条）",
+  "cardline.queued.noCount": "自动审批排队中",
+  "cardline.handoff": "需要你决定 · 自动审批未放行",
+  "cardline.handoffRemaining": "剩余 {n} 秒",
+  "cardline.handoffReasonTitle": "AI 审查未放行原因（{model}）",
+  "cardline.handoffReasonTitle.noModel": "AI 审查未放行原因",
+  "cardline.handoffTimeout": "超时未答将自动拒绝",
+  "cardline.effortSuffix": "· {effort}",
+  "dock.takeover": "查看 / 人工接管",
+  "dock.takeoverCollapse": "收起",
+  "dock.takeoverHint": "不想等 AI？可直接抢答",
+  "dock.submitting": "正在提交…",
+  "dock.commandSummary": "命令摘要",
+  "limit.field": "本次限制：{field}",
+  "limit.fieldRow": "（{row}）",
+  "limit.value": "当时生效的上限：{limit}",
+  "limit.usage": "本次用量：{usage}",
+  "limit.valueMissing": "未记录当时的上限。",
+  "limit.usageMissing": "本次用量未知。",
+  "limit.unit.tokens": "token",
+  "limit.actionLocate": "查看「{field}」设置",
+  "limit.actionReadonly": "设置可查看，但此处不能修改。",
+  "limit.actionNone": "当前无法打开插件设置。",
+  "limit.actionService": "此限制由模型服务决定，不能在插件中修改。",
+  "dock.refreshFailed": "未能刷新审批状态。当前显示的是上次读取的内容，暂不能在此作答。",
+  "dock.stop.reject": "要阻止这次操作，请在审批结束前选择「拒绝」。",
+  "dock.stop.host": "要取消原申请，请使用 DSH 的取消操作并确认结果。发送消息不会取消申请。",
+  "view.review": "审查记录",
+  "view.filter.all": "全部",
+  "view.filter.denied": "仅拒绝与故障",
+  "view.filter.human": "仅人工",
+  "view.filterEmpty": "当前筛选条件下没有审查记录。",
+  "view.filterLabel": "筛选审查记录",
+  "view.calls": "{n} 次调用",
+  "badge.allow": "允许",
+  "badge.modelDeny": "模型拒绝",
+  "badge.rule": "规则拦截",
+  "badge.failed": "审查故障",
+  "badge.humanAllow": "人工允许",
+  "badge.humanDeny": "人工拒绝",
+  "badge.cancelled": "已取消",
+  "badge.unsettled": "未结算",
+  "badge.unknown": "未知",
+  "badge.modelDenyNote": "模型曾拒绝",
+  "note.handoff.timeout": "审查超时后转人工",
+  "note.handoff.failure": "审查故障后转人工",
+  "note.humanTimeout": "人工等待超时，已自动拒绝",
+  "note.ruleKind": "{kind}",
+  "detail.unavailable": "审批不可用",
+  "enum.ruleKind.hard": "硬性危险拦截",
+  "enum.ruleKind.guard": "保护性拦截",
+  "decision.timed-out": "已超时",
+  "decision.cancelled": "已取消",
+  "decision.unavailable": "不可用",
+  "time.unit.s": "s",
+  "detail.decisionRule": "规则原因",
+  "detail.manualNote": "人工备注",
+  "detail.noModelCall": "本次没有调用审查模型。",
+  "detail.unknownModelCall": "无法确认是否调用了审查模型。",
+  "hard.rule.sentence1": "专项规则 {rule} 阻止了本次操作：{form}。位置：{location}。",
+  "hard.rule.sentence2Delete": "命令文字符合删除拦截规则。本次操作没有执行。",
+  "hard.rule.sentence2Remote": "命令文字符合加载远程内容的拦截规则。本次操作没有执行。",
+  "hard.rule.sentence3": "请改用实质更安全的操作。若只命中了无关的说明文字，可移除这段说明后重新申请。",
+  "hard.form.posixRmRecursiveForce": "强制递归删除",
+  "hard.form.psDeleteRecurse": "PowerShell 递归删除",
+  "hard.form.cmdDelForce": "CMD 强制删除文件",
+  "hard.form.cmdRdSubdirsQuiet": "CMD 静默删除目录及子目录",
+  "hard.form.deleteTargetNotLiteral": "删除目标需要运行时求值",
+  "hard.form.mshtaLoadUrl": "mshta 加载网址",
+  "hard.form.rundll32FileprotocolhandlerLoadUrl": "rundll32 通过 FileProtocolHandler 加载网址",
+  "gaps.note.agents-file-skipped-share-off": "当前目录的 AGENTS.md 没有补读：执行目录位于共享盘或其盘符类型无法确认，而共享盘读取已关闭，没有访问该路径。",
+  "gaps.note.agents-file-skipped-unverified": "当前目录的 AGENTS.md 没有补读：到该文件的路径经过符号链接、目录联结点或无法核实的路径段，没有访问该路径。",
+  "gaps.note.agents-file-missing": "当前目录没有 AGENTS.md，没有补读。",
+  "gaps.note.agents-file-empty": "当前目录的 AGENTS.md 是空文件，没有可补读的内容。",
+  "gaps.otherReadFailures": "另有 {n} 项材料未能读取。",
+  "detail.reviewFailureCategory": "自动审查未能完成的原因",
+  "detail.reviewFailureStage": "自动审查发生问题的阶段",
+  "detail.reviewFailureLimit": "自动审查未能完成时的限制",
+  "invest.skip.filesUnreadable": "文件不可读",
+  "invest.skip.symlinkDirsSkipped": "未跟随的链接目录",
+  "invest.skip.symlinkFilesSkipped": "未跟随的链接文件",
+  "invest.skip.mountsSkipped": "位于网络挂载或无法确认挂载类型的挂载上、已跳过的子项",
+  "invest.skip.depthCuts": "超出搜索深度的目录",
+  "invest.skip.dirErrors": "无法列举的目录",
+  "invest.scope.parent": "父会话",
+  "invest.scope.root": "根会话",
+  "invest.range.offset": "起始字节位置",
+  "invest.range.size": "总大小（字节）",
+  "invest.range.scanned": "已扫描事件数",
+  "invest.range.entriesSeen": "已遍历项数",
+  "invest.range.seqRange": "本页事件序号范围",
+  "invest.range.cutSeq": "本次可读取的最大事件序号",
+  "invest.status.cancelled": "已取消",
+  "invest.status.timeout": "已超时",
+  "invest.status.unavailable": "不可用",
+  "drawer.label": "调试与审计",
+  "drawer.reasoning": "推理过程",
+  "drawer.input": "模型输入",
+  "drawer.prompt": "系统提示词",
+  "drawer.output": "原始输出 JSON",
+  "drawer.tech": "技术与审计标识",
+  "action.copy": "复制",
+  "action.copied": "已复制",
+  "action.copyFailed": "复制失败",
+  "action.expandAll": "展开全部",
+  "reason.title": "判断理由",
+  "reason.manualNote": "人工备注",
+  "reason.modelRationale": "模型判断理由",
+  "reason.cwd": "工作目录",
+  "reason.requestReason": "申请理由",
+  "reason.command": "待审命令",
+  "reason.requestedPermission": "申请权限",
+  "reason.inferred": "（推断）",
+  "reason.sourceNote": "（{source}）",
+  "reason.rationaleSource": "理由来源：{source}",
+  "detail.delegationDepth": "委派深度：{n}",
+  "detail.failureCode": "故障码：{code}",
+  "detail.ruleHit": "命中规则：{rule} / {form} / {key}",
+  "detail.residualId": "残留标识：{id}",
+  "detail.readState": "读取状态：{state}",
+  "detail.damagedLinesCount": "损坏行数：{n}",
+  "detail.missingParts": "缺失部分：{parts}",
+  "detail.degradedCodes": "读取降级：{codes}",
+  "layer.root": "继承根会话选择",
+  "metric.title.model": "审查模型",
+  "metric.title.decision": "决定来源",
+  "metric.title.timing": "耗时拆解",
+  "metric.title.usage": "Token 用量",
+  "metric.calls.total": "共调用 {n} 次",
+  "metric.calls.attempts": "尝试 {a}",
+  "metric.calls.formatRepairs": "格式修复 {b}",
+  "metric.calls.rateLimitRetries": "限流退避 {c}",
+  "metric.reviewFailure": "转人工前：{text}",
+  "metric.usage.input": "输入 {v}",
+  "metric.usage.output": "输出 {v}",
+  "metric.usage.cacheRead": "（缓存命中 {v}）",
+  "metric.usage.none": "未记录用量",
+  "metric.timing.total": "审批总计 {v}",
+  "metric.timing.queue": "排队 {v}",
+  "metric.timing.assemble": "准备材料 {v}",
+  "metric.timing.review": "模型审查 {v}",
+  "metric.timing.human": "等待人工 {v}",
+  "metric.timing.investigation": "调查 {v}",
+  "metric.timing.execEstimated": "业务工具执行（估算）{v}",
+  "metric.timing.execUnknown": "无法确认业务工具的执行时长",
+  "metric.timing.totalTrajectory": "工具行总时长 {v}",
+  "metric.originalChoice": "原选 {requested}，{reason}",
+  "metric.denialKind": "拒绝类型：{kind}",
+  "degraded.redaction-failed": "旧版未能遮蔽这段内容。",
+  "degraded.redaction-ambiguous": "旧版无法确定这段内容的遮蔽范围。",
+  "degraded.context-changed": "用户在审查期间更改了与本次操作有关的要求。",
+  "degraded.recheck-incomplete": "要求已改变，原结论不再适用；本次未能完成重新审查。",
+  "degraded.recheck-failed": "未能核实一项可能改变决定的信息：{fact}。",
+  "source.ruleCheck": "规则判断",
+  "origin.fork": "分叉会话",
+  "origin.ambiguous": "无法确认会话类型",
+  "legacy.row": "自动审批 · {tool} · {outcome} · {duration}",
+  "legacy.outcome.allowed-once": "允许一次",
+  "legacy.outcome.rejected": "已拒绝",
+  "legacy.outcome.cancelled": "已取消",
+  "legacy.outcome.unavailable": "不可用",
+  "field.reviewer.allowShareReads": "允许审查器读取共享盘",
+  "field.reviewer.timeoutMs": "单次审查时限（秒）",
+  "field.ui.trace.ownView": "显示审查记录页",
+  "help.ui.trace.ownView": "关闭后隐藏记录视图，不再为该视图读取历史列表。新审批仍按「记录内容」保存，旧记录不会因此删除。",
+  "hint.ui.trace.ownView": "打开记录页时按需读取历史记录。",
+  "field.ui.trace.capture": "审查记录采集",
+  "help.ui.trace.capture": "不采详情时仍保留基本结果；全文另保存实际取得的提示、输入和模型回复。减少采集不会删除旧记录。",
+  "hint.ui.trace.capture": "默认保存摘要。选择全文可能在本机保存私人资料。",
+  "field.ui.trace.diskKeepSessions": "保留已结束会话数",
+  "help.ui.trace.diskKeepSessions": "设正整数后，超过数量的最久未写已结束会话记录会被清理。留空不自动删除。",
+  "hint.ui.trace.diskKeepSessions": "留空表示不自动删除。",
+  "validate.min": "{label} 需要不小于 {min} 的整数。",
+  "validate.positiveInt": "请输入不小于 {min} 的整数。",
+  "validate.seconds": "请输入不小于 1 的秒数（建议不小于 10 秒）。",
+  "validate.unlimited": "留空表示不限。",
+  "validate.rowMaxRequired": "每行须填不小于 1 的上限，清空即删除该行。",
+  "option.ui.trace.capture.off": "不采集详情",
+  "option.ui.trace.capture.summary": "仅摘要",
+  "option.ui.trace.capture.full": "全文",
+  "field.mode": "启用自动审批",
+  "field.allowEscalationTo": "最高可批权限",
+  "field.fallback": "自动审查未允许时",
+  "field.ui.inject": "给执行助手的审批通知",
+  "field.concurrency.max": "全局同时审查上限",
+  "field.language.ui": "界面与理由语言",
+  "validate.number": "{label} 需要非负整数。",
+  "validate.option": "请选择 {label} 支持的选项。",
+  "validate.duplicate": "{label} 中有重复项：{item}。",
+  "validate.limit": "{label} 超过允许的上限（{limit}）。",
+  "validate.ruleRow": "第 {row} 条规则无效：{reason}。尚未保存。",
+  "option.language.ui.auto": "跟随 DSH",
+  "option.language.ui.zh": "中文",
+  "option.language.ui.en": "英文",
+  "help.language.ui": "选择跟随 DSH 时，插件随宿主界面切换。已有记录中的原始命令和模型回复保持原样。",
+  "hint.trigger.presets": "只有使用所选预设的会话才交给插件审查。",
+  "field.trigger.subagents": "自动审批子代理的提权申请",
+  "option.trigger.subagents.review": "开启",
+  "option.trigger.subagents.skip": "关闭",
+  "hint.trigger.subagents": "开启后，只要主会话处于「自动审批」模式，它派出的子代理发起提权也会一并自动审查。你可以在子代理自己的子会话里单独切换它的审查模型；若审查未通过，子代理无法弹出人工确认卡，会直接拒绝。",
+  "help.trigger.subagents": "插件不会扩大子代理的沙箱。插件接管的子代理申请不能转人工；关闭时由 DSH 处理。",
+  "hint.reviewer.model": "没有适用的会话选择或匹配规则时使用。",
+  "hint.effort": "选择「自动（模型默认）」时，沿用 DSH 或模型服务的默认强度。",
+  "hint.reviewer.parentModelRules": "本会话和委派根会话都没选审查模型时，才按当前执行助手的模型匹配。",
+  "hint.language.ui": "选择插件设置、审批卡和记录使用的语言。",
+  "hint.reviewer.timeoutMs": "准备材料、调查和模型判断共用这段时间，排队不占用。建议不小于 10 秒。",
+  "hint.reviewer.allowShareReads": "关闭时自动跳过 UNC（`\\\\server\\share`）、映射网络盘与符号链接；开启后仅在本次判断需要时只读查看，不扩大执行助手权限。",
+  "help.reviewer.allowShareReads": "关闭后，审查器不再主动读取共享盘。已进入会话的资料仍可能用于审查，已发送的内容也不会收回。",
+  "help.reviewer.allowShareReads.platform": "此平台无法识别已挂载的网络目录。即使关闭共享盘读取，审查器也可能读取其中的文件并将有关内容发给所选模型。已进入会话的资料仍可能用于审查，已发送的内容也不会收回。此开关不改变执行助手的权限或哪些操作需要审批。",
+  "shareReads.platformLimit": "此平台无法识别已挂载的网络目录。即使关闭共享盘读取，审查器也可能读取其中的文件并将有关内容发给所选模型。",
+  "hint.mode": "开启后，符合条件的升权申请由插件先审查，通过后直接执行；关闭则全部交回 DSH 原生审批。",
+  "hint.allowEscalationTo": "超过此权限的申请会被直接拒绝。",
+  "hint.fallback": "有些请求会直接拒绝，例如命中拒绝规则。这些请求不会转给人工。由插件接管的委派子代理请求也不会转给人工。",
+  "hint.ui.inject": "选择哪些结果要通知发起操作的助手。",
+  "hint.concurrency.models": "每行填完整的供应商/模型与不小于 1 的并发上限；清空上限即删除该行。",
+  "hint.concurrency.max": "留空表示不限。提高上限会立即唤醒排队的申请；降低不中断正在进行的审查。",
+  "help.concurrency.models": "按模型单独限制同时进行的审查数，与全局上限同时生效。",
+  "help.concurrency.max": "同一时刻最多同时进行的审查数。按模型的单独限速在下方另行设置。",
+  "auth.risk": "开启后，由审查模型核对旧授权是否仍适用于本次操作。如果模型判断错误，可能允许不该执行的操作。只有在模型能可靠核对时才开启。",
+  "risk.takeover.configBlocked": "插件配置无效，暂由 DSH 审批。请检查 DSH 启动日志，修正配置后再试。",
+  "risk.autoInList": "接管名单里有官方自动审查（auto）。本插件不会接管该预设。请从名单中移除 auto 并保存。",
+  "risk.autoInList.remove": "移除该项",
+  "risk.takeover.expanded": "保存后，更多升权申请将交给插件审查。",
+  "risk.capture.current": "正在保存全文记录",
+  "risk.capture.full": "保存后将开始保存全文记录。",
+  "risk.capture.risk": "本机记录可能包含私人对话、命令和模型回复。",
+  "risk.records.view": "查看记录设置",
+  "risk.locate": "检查「{field}」",
+  "native.missing": "缺少 {component}，暂时不能读取本地文件来审查。请联系 DSH 管理员核对安装。",
+  "native.unsupportedVersion": "暂时不能读取本地文件来审查。当前组件版本为 {installedVersion}，需要 {supportedVersions}。请检查 DSH 是否需要更新或修复。",
+  "native.loadFailed": "本地文件取证组件未能加载。请查看加载错误，并请 DSH 管理员检查安装。",
+  "native.unknown": "暂时不能读取本地文件来审查。原因未确认，请联系 DSH 管理员排查。",
+  "native.impact": "目前不能用本地文件取证。如果其他证据足以核实本次操作，审查仍可继续；确实缺少必要证据时，不会自动允许。",
+  "datause.title": "审查会使用哪些资料",
+  "datause.recommend": "建议选用能读懂长对话与脚本的模型（如 DeepSeek V4.1 Flash、GLM-5.4）。",
+  "datause.body": "送审时会把判断所需的命令、相关对话和文件内容发给所选模型服务，启用前请确认所选服务适合处理这些资料。",
+  "install.loading": "正在读取安装状态…",
+  "install.incomplete": "安装尚未完成。",
+  "install.failed": "插件未能加载。",
+  "install.unknown": "无法确认安装状态。",
+  "install.fileServiceUnavailable": "DSH 暂时不能为审查读取本地文件。请联系管理员检查文件服务。",
+  "install.detail": "详情：{detail}",
+  "card.clearStagedNote": "保存后取消此处的单独设置。",
+  "card.source": "来源：{source}",
+  "value.off": "关闭"
 };
 const reviewT = (key) => REVIEW_TEXT[key] ?? key;
 
@@ -12037,10 +13347,12 @@ test('接管审批卡 §10.2：原因子句（含排队超时）与 deny 空理�
   assert.match(denyEmpty, /模型未允许这项操作，但没有说明原因。/, 'deny 空理由使用定稿无理由句');
   // timeout：定稿句，不带理由位。
   const timeout = await renderEntry(dockEntry({ cause: 'timeout', reason: 'ignored', deadlineAt: null, deadlineKind: null }));
-  assert.match(timeout, /等待你决定[^。]{0,20}自动审查超时，未取得结论。/);
+  assert.ok(timeout.includes('需要你决定 · 自动审批未放行'));
+  assert.ok(timeout.includes('自动审查超时，未取得结论。'));
   // queue-timeout：排队等待时限到点，按排队环节表述，不冒充审查超时。
   const queueTimeout = await renderEntry(dockEntry({ cause: 'queue-timeout', reason: '', deadlineAt: null, deadlineKind: null }));
-  assert.match(queueTimeout, /等待你决定[^。]{0,20}排队时间已到，模型尚未开始审查。/);
+  assert.ok(queueTimeout.includes('需要你决定 · 自动审批未放行'));
+  assert.ok(queueTimeout.includes('排队时间已到，模型尚未开始审查。'));
   assert.ok(!queueTimeout.includes('自动审查超时'), '排队超时不得误称审查超时');
   // 队列已满：新服务端直接给 cause=queue-full；旧服务端曾归到 queue-timeout，但 limit 仍给出
   // 真实类别 queue-full；必须选「队列已满」句，不折成排队超时（requirements §6.4.4 第 543 行）。
@@ -12100,16 +13412,16 @@ test('接管审批卡 §7.4：倒计时按状态锚定，deadlineKind 与状态�
     Date.now = () => 1_000_000;
     // 矛盾组合一：交人工却标 review 截止 → 按状态取人工语义（自动拒绝倒计时），不得串显审查时限。
     const swappedKind = await renderEntry(dockEntry({ cause: 'error', reason: 'r', deadlineAt: 1_090_000, deadlineKind: 'review' }));
-    assert.match(swappedKind, /若未作答，90 秒后自动拒绝/, 'waiting-human 一律按人工截止渲染自动拒绝倒计时');
-    assert.ok(!swappedKind.includes('正在审查，还剩'), 'deadlineKind 与状态矛盾时不得串显审查倒计时文案');
+    assert.match(swappedKind, /剩余 90 秒/, 'waiting-human 一律按人工截止渲染自动拒绝倒计时');
+    assert.ok(!swappedKind.includes('自动审批审查中') && !swappedKind.includes('还剩'), 'deadlineKind 与状态矛盾时不得串显审查倒计时文案');
     // 矛盾组合二：审查中却标 human 截止 → 按状态取审查语义（审查倒计时），不得串显自动拒绝。
     const swappedKind2 = await renderEntry(dockEntry({ state: 'reviewing', reason: null, deadlineAt: 1_090_000, deadlineKind: 'human' }));
-    assert.match(swappedKind2, /正在审查，还剩 90 秒/, 'reviewing 一律按审查截止渲染审查倒计时');
-    assert.ok(!swappedKind2.includes('若未作答'), 'deadlineKind 与状态矛盾时不得串显自动拒绝倒计时');
+    assert.match(swappedKind2, /自动审批审查中[^]{0,40}还剩 90 秒/, 'reviewing 一律按审查截止渲染审查倒计时');
+    assert.ok(!swappedKind2.includes('超时未答将自动拒绝'), 'deadlineKind 与状态矛盾时不得串显自动拒绝倒计时');
     // 常规组合仍按各自语义：reviewing + review + null 截止 → 回退防御（无倒计时、无退役的无时限文案）。
     const noDeadline = await renderEntry(dockEntry({ state: 'reviewing', reason: null, deadlineAt: null, deadlineKind: 'review' }));
     assert.ok(!noDeadline.includes('审查无时限'), '退役文案 countdown.unlimited 不得出现');
-    assert.ok(!noDeadline.includes('正在审查，还剩'), '缺失截止不得渲染倒计时');
+    assert.ok(!noDeadline.includes('还剩'), '缺失截止不得渲染倒计时');
   } finally {
     Date.now = realNow;
   }
@@ -12487,7 +13799,7 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ["view.count.one", "共 {n} 条", "{n} record in total"],
     ["view.count.loaded", "已加载 {n} 条", "{n} records loaded"],
     ["view.count.loaded.one", "已加载 {n} 条", "{n} record loaded"],
-    ["view.loadEarlier", "查看更早的记录", "Show earlier records"],
+    ["view.loadEarlier", "加载更早记录", "Show earlier records"],
     ["view.loadingEarlier", "正在读取更早的记录…", "Loading earlier records…"],
     ["view.loadEarlierFailed", "未能读取更早的记录。已显示的记录仍可查看。", "Could not load earlier records. Records already shown are still available."],
     ["view.retryLoadEarlier", "重新读取更早的记录", "Retry loading earlier records"],
@@ -13396,7 +14708,7 @@ test('中英字典整表键集奇偶：zh 与 en 键集排序后相等（require
   const zhKeys = Object.keys(dicts.zh).sort();
   const enKeys = Object.keys(dicts.en).sort();
   assert.deepEqual(zhKeys, enKeys, 'zh/en 字典键集必须一一对应（删任一侧一键即红）');
-  for (const key of ['seconds.resolved', 'seconds.draft', 'seconds.unit']) {
+  for (const key of ['cardline.reviewing', 'cardline.queued', 'cardline.handoff', 'view.filter.all', 'drawer.tech', 'validate.seconds']) {
     assert.ok(zhKeys.includes(key), `zh 侧应有键 ${key}`);
     assert.ok(typeof dicts.zh[key] === 'string' && dicts.zh[key].length > 0, `zh.${key} 应有非空文案`);
     assert.ok(typeof dicts.en[key] === 'string' && dicts.en[key].length > 0, `en.${key} 应有非空文案`);
@@ -13745,7 +15057,7 @@ test('接管审批卡 §5.4：强制语言档优先于宿主 t（language.ui=en 
   // 槽位必须注入 useNsT，卡片才能在强制语言档下取到插件字典；手写桩只保证本用例可判别。
   assert.equal(typeof dock.options.inject().useNsT, 'function', '接管审批卡槽位应注入 useNsT');
   const text = JSON.stringify(await renderDock(dock, props));
-  assert.match(text, /Waiting for your decision/, '强制英文档时卡片状态句为英文');
+  assert.match(text, /Your decision needed · Not auto-approved/, '强制英文档时卡片状态句为英文');
   assert.ok(text.includes('Automatic review could not finish. This is not a determination that the action is unsafe.'), '强制英文档时故障定稿句为英文');
   assert.ok(!text.includes('等待你决定'), '强制英文档不得混入中文卡片文案');
 });
@@ -16570,8 +17882,8 @@ test('委派子代理接管方式设置（trigger.subagents）：两种取值成
   assert.ok(select, '委派子代理接管方式字段在场');
   assert.equal(select.props.value, 'review', '回显当前生效值');
   const optionTexts = (select.props.children ?? []).map((option) => option.props?.children);
-  assert.deepEqual(optionTexts, ['未设置，沿用默认值', '审查符合条件的申请', '不接管子代理申请'], '默认项与两取值按字典文案成对显示');
-  assert.ok(JSON.stringify(tree).includes('委派子代理'), '字段标签在场');
+  assert.deepEqual(optionTexts, ['未设置，沿用默认值', '开启', '关闭'], '默认项与两取值按字典文案成对显示');
+  assert.ok(JSON.stringify(tree).includes('自动审批子代理的提权申请'), '字段标签在场');
   select.props.onChange({ target: { value: 'skip' } });
   await tick();
   hookIndex = 0;
@@ -16584,32 +17896,24 @@ test('委派子代理接管方式设置（trigger.subagents）：两种取值成
   assert.equal(written[0].value, 'skip', '保存新取值');
 });
 
-test('记录保留两个磁盘上限都为 0 时显示磁盘增长风险提示（仅一个 0 或非零不显示，中英两语按 §6.4.2 原文）', async () => {
-  const renderWith = async (lang, trace) => {
-    resetHooks();
-    const client = loadClient();
-    const env = makeCtx({
-      snapshot: { status: 'ready', value: { ui: { trace } }, base: {}, user: {}, revision: 1, writable: true },
-      call: async () => ({ ok: true, value: {} }),
-    });
-    client.apply(env.ctx);
-    const dicts = env.dictionaries[0].dicts;
-    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-    const tree = await expandCard(card.component, { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() });
-    return { text: JSON.stringify(tree), expected: dicts[lang]['risk.disk.none'] };
-  };
-  for (const [lang, expected] of [
-    ['zh', '记录不会自动删除，磁盘占用会继续增长。'],
-    ['en', 'Records are not deleted automatically. Disk use will keep growing.'],
-  ]) {
-    const both = await renderWith(lang, { diskKeepSessions: 0, diskMaxBytes: 0 });
-    assert.equal(both.expected, expected, `${lang} 磁盘增长风险句逐字取 §6.4.2 第 589 行原文`);
-    assert.ok(both.text.includes(expected), `${lang} 两个维度都为 0：显示磁盘增长风险`);
-    const one = await renderWith(lang, { diskKeepSessions: 0, diskMaxBytes: 1048576 });
-    assert.ok(!one.text.includes(expected), `${lang} 仅一个维度为 0 时不显示双零风险`);
-    const none = await renderWith(lang, { diskKeepSessions: 10, diskMaxBytes: 1048576 });
-    assert.ok(!none.text.includes(expected), `${lang} 两维度非零时不显示双零风险`);
-  }
+test('记录保留上限按新语义（design §2.3）：diskMaxBytes 不进页面，diskKeepSessions 留空显示「不限」且不再有双零风险句', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    snapshot: { status: 'ready', value: { ui: { trace: { diskKeepSessions: 0, diskMaxBytes: 0 } } }, base: {}, user: {}, revision: 1, writable: true },
+    call: async () => ({ ok: true, value: {} }),
+  });
+  client.apply(env.ctx);
+  const dicts = env.dictionaries[0].dicts;
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const tree = await expandCard(card.component, { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() });
+  const text = JSON.stringify(tree);
+  assert.equal(text.includes('risk.disk.none'), false, '不再显示双零磁盘增长风险句');
+  const keep = findAllNodes(tree, (node) => node.props?.id === 'approve-for-me-ctl-ui-trace-diskKeepSessions')[0];
+  assert.ok(keep, '保留已结束会话数字段仍在场');
+  assert.equal(keep.props.value, '', '旧值 0 读作留空（不限）');
+  assert.equal(keep.props.placeholder, dicts.zh['option.unlimited'], '占位显示「不限」');
+  assert.equal(findAllNodes(tree, (node) => node.props?.id === 'approve-for-me-ctl-ui-trace-diskMaxBytes').length, 0, 'diskMaxBytes 不在页面');
 });
 
 test('英文界面的内置自动审批预设：中文默认名与说明按界面语言本地化，用户覆盖项保持原值', async () => {
@@ -16648,57 +17952,40 @@ test('英文界面的内置自动审批预设：中文默认名与说明按界�
   assert.ok(openText.includes('由审查模型决定'), '用户覆盖的说明保持原值，不按语言改写');
 });
 
-test('审查视图 §10.5：审批仍可作答时指向审批卡，已结束才声明结果不变；读取未确认时两者都不显示', async () => {
-  const renderOne = async (row) => {
-    resetHooks();
-    const client = loadClient();
-    const detail = traceDetail({ ...row, rationale: 'r', rationaleSource: 'model', capture: 'summary' });
-    const env = makeCtx({
-      currentSession: 's1',
-      call: async (endpoint) => {
-        if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: [row], hasUnpersisted: false } };
-        if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: detail } };
-        if (endpoint === 'approveForMe/pendingState') {
-          return row.pending === 'failed'
-            ? { ok: true, value: { status: 'failed', entries: [], revision: 0, reason: 'runtime-unavailable' } }
-            : { ok: true, value: { status: 'ok', entries: [pendingEntry({ approvalId: row.approvalId, answerable: row.pending === 'answerable' })], revision: 1 } };
-        }
-        if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
-        return { ok: true, value: {} };
-      },
-    });
-    client.apply(env.ctx);
-    const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-    const props = { t: reviewT, ...view.options.inject() };
-    render(view.component, props);
-    await tick();
-    await tick();
-    hookIndex = 0;
-    findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
-    hookIndex = 0;
-    render(view.component, props);
-    await tick();
-    await tick();
-    hookIndex = 0;
-    return JSON.stringify(render(view.component, props));
-  };
-  const liveRow = traceRow({
-    approvalId: 'apLive', callId: 'call_Live', toolName: 'pwsh-Live', finalOutcome: null, decisionSource: null, modelOutcome: null,
+test('审查视图 §10.5（新设计）：详情不再查询 pendingState，不渲染「仍可作答/审批已结束」入口；无终态显示未结算徽章', async () => {
+  resetHooks();
+  const client = loadClient();
+  const row = traceRow({ approvalId: 'apLive', callId: 'call_Live', toolName: 'pwsh-Live', finalOutcome: null, decisionSource: null, modelOutcome: null });
+  const detail = traceDetail({ ...row, rationale: 'r', rationaleSource: 'model', capture: 'summary' });
+  let pendingCalls = 0;
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: [row], hasUnpersisted: false } };
+      if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: detail } };
+      if (endpoint === 'approveForMe/pendingState') { pendingCalls += 1; return { ok: true, value: { status: 'ok', entries: [], revision: 1 } }; }
+      if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
+      return { ok: true, value: {} };
+    },
   });
-  liveRow.pending = 'answerable';
-  const live = await renderOne(liveRow);
-  assert.ok(live.includes(REVIEW_TEXT['view.stillAnswerable']), 'pendingState 有 answerable 条目：指向审批卡');
-  assert.ok(!live.includes(REVIEW_TEXT['view.approvalEnded']), '仍可作答时不得声明审批已结束');
-  const endedRow = traceRow({ ...liveRow, finalOutcome: 'rejected', modelOutcome: 'deny', decisionSource: 'model' });
-  endedRow.pending = 'ended';
-  const ended = await renderOne(endedRow);
-  assert.ok(ended.includes(REVIEW_TEXT['view.approvalEnded']), '已记录最终结果且无 answerable 条目：声明审批已结束');
-  assert.ok(!ended.includes(REVIEW_TEXT['view.stillAnswerable']), '已结束不显示可作答入口');
-  const unknownRow = traceRow({ ...liveRow, finalOutcome: null, decisionSource: null, modelOutcome: null });
-  unknownRow.pending = 'failed';
-  const unknown = await renderOne(unknownRow);
-  assert.ok(!unknown.includes(REVIEW_TEXT['view.stillAnswerable']), 'pendingState 读取失败时不得声称仍可作答');
-  assert.ok(!unknown.includes(REVIEW_TEXT['view.approvalEnded']), 'pendingState 读取失败且无最终结果时不得声称已结束');
+  client.apply(env.ctx);
+  const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
+  const props = { t: reviewT, ...view.options.inject() };
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
+  hookIndex = 0;
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  const text = JSON.stringify(render(view.component, props));
+  assert.equal(pendingCalls, 0, '记录页不再查询 pendingState');
+  assert.ok(text.includes(REVIEW_TEXT['badge.unsettled']), '无终态记录显示未结算徽章');
+  assert.equal(text.includes('view.stillAnswerable'), false, '不再渲染仍可作答入口');
+  assert.equal(text.includes('view.approvalEnded'), false, '不再渲染审批已结束句');
 });
 
 test('退役 RPC 在客户端不再出现（design §12.3；不新造未定义端点）', () => {
@@ -18364,10 +19651,10 @@ test('审查视图分页：触底加载更早记录、逐页去重、已加载�
   let tree = render(view.component, props);
   let text = JSON.stringify(tree);
   assert.ok(text.includes('已加载 5 条'), '总数未知时只报已加载数');
-  assert.ok(text.includes('查看更早的记录'));
+  assert.ok(text.includes('加载更早记录'));
   assert.ok(!text.includes('共 25 条'), '未读到最早前不冒充已知总数');
   for (let page = 0; page < 4; page += 1) {
-    buttonByText(tree, '查看更早的记录').props.onClick();
+    buttonByText(tree, '加载更早记录').props.onClick();
     hookIndex = 0;
     tree = render(view.component, props);
     assert.ok(JSON.stringify(tree).includes('正在读取更早的记录…'), '读取期间给出进行中说明');
@@ -18380,7 +19667,7 @@ test('审查视图分页：触底加载更早记录、逐页去重、已加载�
   assert.deepEqual(calls, [null, 'p2', 'p3', 'p4', 'p5'], '只按服务端游标逐页读取');
   assert.ok(text.includes('共 25 条'), '读到最早后报已知总数');
   assert.ok(text.includes('已到最早的记录。'), '已核实读到最早一条');
-  assert.equal(buttonByText(tree, '查看更早的记录'), undefined, '没有更早记录时不显示假翻页按钮');
+  assert.equal(buttonByText(tree, '加载更早记录'), undefined, '没有更早记录时不显示假翻页按钮');
   const toolOrder = ['T25', 'T20', 'T16', 'T11', 'T6', 'T1'].map((tool) => text.indexOf(`\"${tool}\"`));
   assert.ok(toolOrder.every((at, index) => at >= 0 && (index === 0 || at > toolOrder[index - 1])), '新记录在前，逐页向更早连续排列');
 });
@@ -18500,6 +19787,11 @@ test('长详情原地展开与续读：预览→展开→继续→全部显示�
   render(view.component, props);
   await tick();
   await tick();
+  hookIndex = 0;
+  tree = render(view.component, props);
+  const promptTab = findAllNodes(tree, (node) => node.type === 'button' && String(node.props?.children ?? '') === REVIEW_TEXT['drawer.prompt'])[0];
+  assert.ok(promptTab, '第三层抽屉默认收起：系统提示词抽屉标签在场');
+  promptTab.props.onClick();
   hookIndex = 0;
   tree = render(view.component, props);
   const savedButton = () => findAllNodes(tree, (node) => node.type === 'button' && String(node.props?.children ?? '') === REVIEW_TEXT['detail.showSaved'])[0];

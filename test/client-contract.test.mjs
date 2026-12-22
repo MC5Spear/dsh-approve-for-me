@@ -106,7 +106,7 @@ test('迁移机制已退役：清单没有 MigrationState schema，blockedBy 闭
 });
 
 test('记录视图读取的字段全部存在于 typert 记录 schema', () => {
-  const review = sectionOf('function ReviewView(', 'function legacyRowDefinition(');
+  const review = sectionOf('function ReviewView(', 'function SettingsCard(');
   // 列表结果顶层与详情结果顶层（不按属性扫描：value 是段内通用变量名）。
   for (const field of ['status', 'records', 'hasUnpersisted', 'reason', 'degraded']) {
     assert.ok(Object.keys(recordsSchema.shape).includes(field), `traceRecords 结果字段 ${field} 不在 typert schema`);
@@ -168,10 +168,10 @@ test('pendingCommand 结果 schema 与客户端展开取全文一致（design §
 
 test('设置页读取的 getState 字段存在于 typert schema：接管状态、平台、生效层名单、安装视图', () => {
   // 设置页消费的全局状态字段（design §10.2、§10.3）：全部在 GetStateResult schema 内。
-  for (const field of ['takeover', 'platform', 'triggerPresets', 'install', 'driveTypes', 'modelIssues', 'configError', 'configEffective']) {
+  for (const field of ['takeover', 'platform', 'triggerPresets', 'install', 'modelIssues', 'configError', 'configHealth', 'configEffective']) {
     assert.ok(GETSTATE_KEYS.includes(field), `客户端消费 getState.${field}，但 GetStateResult schema 未声明`);
   }
-  for (const read of ['response.value?.takeover', 'response.value?.platform', 'response.value?.triggerPresets', 'response.value?.modelIssues', 'response.value?.driveTypes', 'response.value?.install', 'response.value?.configEffective']) {
+  for (const read of ['response.value?.takeover', 'response.value?.platform', 'response.value?.triggerPresets', 'response.value?.modelIssues', 'response.value?.configHealth', 'response.value?.install', 'response.value?.configEffective']) {
     assert.ok(CLIENT.includes(read), `设置页必须消费 getState 字段：${read}`);
   }
   // 生效层名单形状：list/readable/catalog；目录行带 isAuto/sandbox/approval（design §10.2“名单中的官方 auto”）。
@@ -240,8 +240,8 @@ test('客户端确实消费新字段（契约测试不是只查缺席）', () =>
     'sourceRow.actualModel',
     'sourceRow.authorization',
     'sourceRow.riskSource',
-    'record.unpersisted',
-    'record.legacy',
+    'rowDetail.unpersisted',
+    'record.origin',
     'detail.rationale',
     'detail.investigation',
     'detail.usage',
@@ -249,7 +249,10 @@ test('客户端确实消费新字段（契约测试不是只查缺席）', () =>
     'detail.persisted',
     'detail.capture',
     'value.hasUnpersisted',
-    'entry?.stage',
+    'entry.stage',
+    'entry.deadlineKind',
+    'entry.queueAhead',
+    'entry.effort',
   ]) {
     assert.ok(CLIENT.includes(read), `客户端必须消费服务端字段/标记：${read}`);
   }
@@ -280,8 +283,8 @@ test('设置页写出的父模型规则与并发映射行直接通过服务端 s
 });
 
 test('ISS-549：调查摘要在两语详情里按状态、错误码、截断、跳过类别与范围本地化，字典键两语齐全', () => {
-  const review = sectionOf('function ReviewView(', 'function legacyRowDefinition(');
-  assert.match(review, /metaOf\("detail\.investigation", (?:rowDetail|detail)\?\.investigation, investigationTextOf\)/u, '调查摘要经本地化格式器输出，不再原样输出 JSON');
+  const review = sectionOf('function ReviewView(', 'function SettingsCard(');
+  assert.match(review, /addTech\("detail\.investigation", investigationTextOf\(rowDetail\?\.investigation\)\)/u, '调查摘要经本地化格式器输出，不再原样输出 JSON');
   for (const read of ['tool.truncated', 'tool.incomplete', 'tool.hasMore', 'tool.skipped', 'tool.range', 'tool.code', 'investigation.calls', 'investigation.failures']) {
     assert.ok(review.includes(read), `客户端必须读取调查摘要字段 ${read}`);
   }

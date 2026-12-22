@@ -130,7 +130,7 @@ window.__ModuleLoader__.load({
 		]);
 
 		const zh = {
-			"card.unset": "未设置",
+			"card.unset": "默认（跟随当前执行模型）",
 			"card.map.parent": "执行助手模型",
 			"card.map.add": "添加一行",
 			"card.map.remove": "删除",
@@ -173,53 +173,61 @@ window.__ModuleLoader__.load({
 			"a11y.viewField": "查看{field}",
 			"composer.ruleNext": "此会话按规则使用 {model}。",
 			"card.field.defaultModel": "默认审查模型",
-			"card.field.parentModelRules": "按执行助手的模型选择审查模型",
-			"card.field.concurrencyModels": "模型并发上限",
+			"card.field.parentModelRules": "按执行模型匹配审查模型",
+			"card.field.concurrencyModels": "按模型单独限速",
 			"card.cmap.unset": "未选择",
 			"card.cmap.col.model": "审查模型",
 			"card.cmap.col.max": "并发上限",
 			"card.cmap.placeholder": "供应商/模型 ID",
 			"card.cmap.duplicate": "同一供应商和模型只能设置一个并发上限。",
 			"card.cmap.badRoute": "请填写完整的供应商和模型 ID。",
-			"card.cmap.badMax": "请输入非负整数作为并发上限。",
+			"card.cmap.badMax": "请输入不小于 1 的整数作为并发上限。",
 			"card.cmap.incomplete": "此行未选模型，保存时不会保留。",
 			"card.effort.unsupported": "不支持",
-			"effort.default": "自动选择",
+			"effort.default": "自动（模型默认）",
 			"card.override": "已单独设置",
-			"group.basic": "基本设置",
-			"group.basic.hint": "选择默认审查模型和推理强度，设置审查时限，以及自动审查未允许时如何处理。",
-			"group.scope": "接管范围与审批规则",
-			"group.scope.hint": "选择哪些权限预设使用自动审批，设置可批准的最高权限。命中强制拒绝规则的申请不会交给模型或人工。",
-			"group.modelRules": "模型选择规则",
-			"group.modelRules.hint": "根据执行助手使用的模型选择审查模型和推理强度。会话里单独选择的模型优先。",
-			"group.privacy": "审查资料与隐私",
-			"group.privacy.hint": "了解哪些资料会发给审查模型，选择是否允许审查器读取共享盘。",
-			"group.manual": "人工审批",
-			"group.manual.hint": "设置主会话和分叉会话能否在审查期间提前作答，以及等待人工答复的时限。",
-			"group.queue": "排队与并发",
-			"group.queue.hint": "限制同时审查的申请数，设置有多少申请可以排队、最多等多久。",
-			"group.records": "审查记录",
-			"group.records.hint": "选择是否显示记录页、在本机保存哪些内容，以及何时清理旧记录。",
-			"group.language": "语言与通知",
-			"group.language.hint": "分别选择界面和审查使用的语言，设置哪些结果要通知执行助手。",
-			"summary.takeover.on": "自动审批已开启",
-			"summary.takeover.off": "自动审批已关闭",
+			"group.core": "核心设置",
+			"group.core.hint": "启用自动审批，选择默认审查模型与推理强度，设置未允许时的处置和单次审查时限。",
+			"group.safety": "安全边界与外观",
+			"group.safety.hint": "设置删除类规则的严格度、共享盘读取、审查中的卡片样式和子代理申请的接管。",
+			"group.concurrency": "并发与模型规则",
+			"group.concurrency.hint": "限制同时审查的申请数，按执行模型选择审查模型，按模型单独限速。",
+			"group.records": "记录、语言与通知",
+			"group.records.hint": "选择界面与理由语言、通知执行助手的结果、记录采集档与保留数量。",
+			"summary.on": "开启",
+			"summary.off": "关闭",
+			"summary.core": "自动审批：{on} · 模型：{model} · 时限：{limit}",
+			"summary.core.modelFollow": "跟随执行模型",
+			"summary.core.limit": "{n} 秒",
+			"summary.safety": "H2：{h2} · 共享盘：{share} · 卡片：{card} · 子代理：{subagent}",
+			"summary.safety.h2Strict": "严格字面",
+			"summary.safety.h2Recurse": "递归与自动变量",
+			"summary.safety.cardCompact": "简洁状态条",
+			"summary.safety.cardExpanded": "直接展开",
+			"summary.safety.subagentReview": "审",
+			"summary.safety.subagentSkip": "不审",
+			"summary.concurrency": "全局上限：{max} · 同任务：{task} · 规则 {rules} 条 · 限速 {limits} 条",
+			"summary.concurrency.serial": "串行",
+			"summary.concurrency.parallel": "并发 {n}",
+			"summary.records": "界面：{lang} · 记录：{capture} · 保留：{keep}",
+			"summary.records.langAuto": "跟随 DSH",
+			"summary.records.langZh": "中文",
+			"summary.records.langEn": "英文",
+			"summary.records.captureOff": "关闭",
+			"summary.records.captureSummary": "摘要",
+			"summary.records.captureFull": "全文",
+			"summary.enabled.off": "自动审批已在配置文件中关闭（enabled=false），需改配置文件并重启 DSH 才能开启。",
+			"summary.autoInList": "名单含官方 auto",
+			"configError.title": "插件配置无效，暂由 DSH 审批。以下字段需要修正后重新加载：",
+			"configError.other": "字段 {path} 的取值无效。请在配置文件里改为合法值，或删除该键。",
+			"configFix.concurrency.max": "在配置文件里把 concurrency.max 改为不小于 1 的整数，或删除该键。",
+			"configFix.concurrency.models.max": "在配置文件里把该行的 max 补为不小于 1 的整数，或删除该行。",
 			"summary.takeover.blocked": "插件配置无效，暂由 DSH 审批。",
-			"summary.takeover.unknown": "暂时无法确认生效设置。",
-			"summary.takeover.onDetail": "插件会审查符合条件的升权申请。自动批准后，DSH 可以直接执行，不再等待人工确认。",
 			"summary.takeover.scope": "查看接管范围",
-			"summary.share.on": "共享盘读取已开启",
-			"summary.share.off": "共享盘读取已关闭",
-			"summary.manual.early": "允许提前作答",
-			"summary.manual.off": "不允许提前作答",
-			"summary.manual.zero": "人工等待时限为 0，不等待人工答复。",
-			"summary.concurrency.limit": "全局并发上限：{count}",
-			"summary.concurrency.zero": "不启动新审查",
-			"summary.records.cleanupSet": "已设置自动清理上限",
-			"summary.records.cleanupNone": "不自动清理",
 			"card.resetField": "恢复默认",
 			"card.resetField.aria": "{field}：恢复默认",
-			"card.save": "保存",
+			"card.clearUnlimited": "清空设为「不限」",
+			"card.save": "保存设置",
 			"card.saving": "保存中…",
 			"card.failed": "未能保存。修改内容已保留，可以重试。",
 			"card.unsaved": "有未保存的修改。",
@@ -234,32 +242,45 @@ window.__ModuleLoader__.load({
 			"save.status.unreset": "{field} 仍有单独设置，尚未恢复继承。",
 			"save.status.unresetNext": "请通过 DSH 配置移除此字段的覆盖。其他字段不需要改动。",
 			"save.reread": "重新读取",
-			"seconds.resolved": "生效：{v}",
-			"seconds.draft": "草稿：{v}",
-			"seconds.unit": "秒",
-			"seconds.below": "小于 0.1 秒",
 			"card.readonly": "此页面只读。请在运行 DSH 的设备上打开插件设置。",
 			"help.expand": "说明",
 			"help.collapse": "收起说明",
 			"help.trigger.presets": "官方自动审查（auto）不由本插件接管。空清单不匹配任何已知预设。读不到预设时，使用「无法识别权限预设时」的设置。",
-			"help.trigger.unknown": "选择继续自动审查后，插件仍会检查工具范围和申请的权限。",
-			"help.trigger.auditEverySkip": "此项只改变审计记录的数量，不改变哪些请求需要审查。",
 			"help.reviewer.parentModelRules": "先匹配指定供应商和模型，再匹配任意供应商下的同名模型。每个条件只能有一条规则。",
 			"help.reviewer.model": "插件先看本会话的选择。委派子代理未单独选择时，再看根会话的选择。之后才查执行模型规则。选定的模型不可用时，直接尝试全局默认。",
 			"help.effort": "默认强度不一定是低档，耗时和费用可能不同。需要低档时，请在支持的模型上选择 low。",
-			"help.reviewer.timeoutMs": "排队通常单独计时。开启「排队计入审查时限」后，排队也占用这段时间。重试不会重新计时。",
-			"help.human.timeoutMs": "人工时限为 0 时不显示可抢答的卡片；如果申请转交人工，就立即拒绝。自动审查仍使用自己的时限。",
-			"help.human.timeoutFrom": "从申请起算时，转交人工只用剩下的时间；从转交时起算则使用完整的人工时限。",
+			"help.reviewer.timeoutMs": "重试不会重新计时。填 0 表示立即超时，插件不会发出审查请求。",
 			"help.mode": "关闭后由 DSH 处理新申请。更改模式不会撤回已作出的决定，也不会删除记录或会话的模型选择。",
 			"help.allowEscalationTo": "权限在上限以内时，插件仍会检查规则并审查本次操作。",
-			"help.unknownSubject": "也可以让模型根据已知参数继续判断。看不到的目标或参数会标为缺失。",
+			"option.rules.h2Mode.strict": "严格字面路径（默认：递归或强制删除含变量一律拦截）",
+			"option.rules.h2Mode.recurse-and-autovar": "递归与自动变量（实验：仅拦递归变量与 `$HOME` 等只读自动变量，单文件 `-Force $tmp` 交模型判）",
+			"field.rules.h2Mode": "H2 静态规则严格度",
+			"hint.rules.h2Mode": "控制删除类命令（H2 规则）拦得多严。实验档更宽松，可能放行更多带变量的删除。",
+			"help.rules.h2Mode": "严格档：递归或强制删除的目标路径含变量时一律拦截。实验档：只拦递归变量删除与 `$HOME` 等只读自动变量，单文件 `-Force $tmp` 交给审查模型判断。",
+			"field.ui.cardStyleDuringReview": "自动审查进行时的卡片样式",
+			"option.ui.cardStyleDuringReview.compact": "简洁状态条",
+			"option.ui.cardStyleDuringReview.expanded": "直接展开人工按钮",
+			"hint.ui.cardStyleDuringReview": "简洁状态条只显示状态与命令摘要，点「查看 / 人工接管」才展开按钮。",
+			"help.ui.cardStyleDuringReview": "无论选哪种，真正需要你决定时卡片都会切换为黄色警示卡并置顶。",
+			"field.concurrency.perTask": "允许同一任务并发审批",
+			"field.concurrency.perTaskCount": "单个任务最多同时审查",
+			"hint.concurrency.perTask": "默认同一任务串行审查。开启后可设 2 或更多；请留意上方风险提醒。",
+			"help.concurrency.perTask": "同一任务的申请默认一条审完再审下一条，避免并发重复执行。开启后同一任务的多条申请可同时审查。",
+			"risk.taskConcurrency.title": "风险提醒（并发竞态风险）",
+			"risk.taskConcurrency.order": "执行顺序与前提错乱：两条操作同一目录或文件的命令并发审过后，实际执行顺序可能颠倒，或一条改掉了另一条审查时依赖的前提（例如一条刚写入目录，另一条并行把该目录删掉）。",
+			"risk.taskConcurrency.duplicate": "一次性授权被重复消费：遇到「只做一次」的不可逆操作，两条并发申请各自审查时都以为尚未执行，可能各自放行一次。",
+			"option.safety.advanced": "接管预设与最高权限",
+			"option.concurrency.modelRules": "按执行模型匹配审查模型",
+			"option.concurrency.rateLimits": "按模型单独限速",
+			"tag.experimental": "实验性",
+			"tag.subagent": "子代理",
+			"option.unlimited": "不限",
+			"hint.timeoutZero": "0 秒＝立即超时。",
 			"help.fallback": "分叉会话可像主会话一样转给人工。这两类会话能否在审查结束前作答，由「审查期间显示人工审批卡片」另行设置。",
 			"help.ui.inject": "通知会说明决定、关键理由和适用的下一步。可以不通知允许结果，也可以关闭通知。审查记录另行设置。",
 			"composer.label": "审查模型",
 			"composer.openSettings": "打开插件设置",
 			"composer.officialAuto": "当前使用官方自动审查（auto），本插件不生效。",
-			"composer.followGlobal": "使用继承设置（清除本会话选择）",
-			"composer.followGlobalShort": "使用继承设置",
 			"composer.title": "为本会话选择审查模型。根会话的选择也适用于没有单独选择的委派子代理。",
 			"composer.rootChoice": "根会话选择：{model}",
 			"composer.actualModel": "实际使用：{model}",
@@ -281,10 +302,10 @@ window.__ModuleLoader__.load({
 			"composer.storeRecoveredDamaged": "原文件已备份到 {file}。本次选择已保存。",
 			"composer.fallbackBadge": "已回退",
 			"composer.pendingSession": "会话开始后将使用此设置。",
+			"composer.restoreDefault": "恢复默认（跟随当前执行模型）",
+			"composer.effortDefaultNote": "模型默认 {id}",
 			"composer.takeoverNext": "插件将独立调用 {model} 审查下一次申请。",
-			"composer.section.model": "模型",
-			"composer.section.effort": "推理强度",
-			"card.presets.label": "启用自动审批的权限预设",
+			"card.presets.label": "接管预设",
 			"card.presets.empty": "未选择预设",
 			"card.presets.count": "已选 {n} 个",
 			"card.presets.default": "默认",
@@ -333,28 +354,17 @@ window.__ModuleLoader__.load({
 			"card.bool.on": "开启",
 			"card.bool.off": "关闭",
 			"card.value.unset": "未设置，沿用默认值",
-			"option.trigger.unknown.skip": "保留 DSH 的审批方式",
-			"option.trigger.unknown.review": "继续自动审查",
-			"option.human.timeoutFrom.request": "收到审批申请时",
-			"option.human.timeoutFrom.handoff": "转交人工时",
-			"option.mode.rules": "规则检查和模型审查",
-			"option.mode.off": "不接管审批",
+			"option.mode.rules": "开启",
+			"option.mode.off": "关闭（交回 DSH 原生审批）",
 			"option.allowEscalationTo.workspace-write": "工作区内修改",
 			"option.allowEscalationTo.danger-full-access": "完全访问",
-			"option.unknownSubject.reject": "直接拒绝",
-			"option.unknownSubject.review": "标出缺失信息并继续审查",
 			"option.fallback.reject": "直接拒绝",
 			"option.fallback.ask": "交给人工决定",
 			"option.ui.inject.all": "允许、拒绝、超时和故障",
 			"option.ui.inject.reject": "仅拒绝、超时和故障",
 			"option.ui.inject.off": "不发送",
-			"help.ui.humanCardDuringReview": "关闭后，只有确实转交人工时才显示卡片。有效的人工答复先到，插件就采用该答复。",
-			"cardstate.reviewing": "正在审查",
-			"cardstate.reviewingQueued": "正在等待审查空位",
-			"cardstate.reviewingAssembling": "正在准备审查材料",
 			// 发送确认两相的状态行：等待相标题用 6.4.3 批准原文并说明接管卡不可答（应答入口在
 			// 发送确认卡）；恢复相用 6.4.3 的「已同意发送」原文（原文尚未交给传输层）。
-			"cardstate.waiting": "等待你决定",
 			"cardstate.waiting.deny": "模型未允许这项操作。理由：{reason}。",
 			"cardstate.waiting.denyNoReason": "模型未允许这项操作，但没有说明原因。",
 			"cardstate.waiting.timeout": "自动审查超时，未取得结论。",
@@ -393,8 +403,7 @@ window.__ModuleLoader__.load({
 			"level.authorization.medium": "中",
 			"level.authorization.high": "高",
 			"cardstate.waiting.error": "自动审查未能完成。这不是操作危险的判定。",
-			"countdown.seconds": "等待你决定。若未作答，{n} 秒后自动拒绝。",
-			"countdown.review": "正在审查，还剩 {n} 秒",
+			"cardstate.waiting.providerRateLimited": "模型接口触发并发限流，短退避重试后仍不可用，本次未自动放行。请稍后重试，或降低该模型的并发上限。",
 			"dock.title": "等待审批",
 			"dock.reasonFallback": "{tool} 申请使用更高权限。",
 			"dock.command": "关联命令",
@@ -438,6 +447,23 @@ window.__ModuleLoader__.load({
 			"dock.initialReadFailed": "暂时无法读取审批状态。正在重新读取。",
 			"pending.runtimeUnavailable": "审批服务尚未就绪，暂时无法显示待答申请。",
 			"pending.reason": "原因：{v}",
+			"cardline.reviewing": "自动审批审查中 · {model} · 还剩 {s} 秒",
+			"cardline.reviewing.noModel": "自动审批审查中 · 还剩 {s} 秒",
+			"cardline.reviewing.noTime": "自动审批审查中 · {model}",
+			"cardline.reviewing.noTimeNoModel": "自动审批审查中",
+			"cardline.queued": "自动审批排队中（前面还有 {n} 条）",
+			"cardline.queued.noCount": "自动审批排队中",
+			"cardline.handoff": "需要你决定 · 自动审批未放行",
+			"cardline.handoffRemaining": "剩余 {n} 秒",
+			"cardline.handoffReasonTitle": "AI 审查未放行原因（{model}）",
+			"cardline.handoffReasonTitle.noModel": "AI 审查未放行原因",
+			"cardline.handoffTimeout": "超时未答将自动拒绝",
+			"cardline.effortSuffix": "· {effort}",
+			"dock.takeover": "查看 / 人工接管",
+			"dock.takeoverCollapse": "收起",
+			"dock.takeoverHint": "不想等 AI？可直接抢答",
+			"dock.submitting": "正在提交…",
+			"dock.commandSummary": "命令摘要",
 			// 故障定位事实与原位操作（requirements §6.4.4「故障处」「原位操作」两行）：接管卡与记录详情共用。
 			"limit.field": "本次限制：{field}",
 			"limit.fieldRow": "（{row}）",
@@ -493,26 +519,45 @@ window.__ModuleLoader__.load({
 			"view.count.one": "共 {n} 条",
 			"view.count.loaded": "已加载 {n} 条",
 			"view.count.loaded.one": "已加载 {n} 条",
-			"view.loadEarlier": "查看更早的记录",
+			"view.loadEarlier": "加载更早记录",
 			"view.loadingEarlier": "正在读取更早的记录…",
 			"view.loadEarlierFailed": "未能读取更早的记录。已显示的记录仍可查看。",
 			"view.retryLoadEarlier": "重新读取更早的记录",
 			"view.earliest": "已到最早的记录。",
 			"view.refresh": "刷新",
+			"view.filter.all": "全部",
+			"view.filter.denied": "仅拒绝与故障",
+			"view.filter.human": "仅人工",
+			"view.filterEmpty": "当前筛选条件下没有审查记录。",
+			"view.filterLabel": "筛选审查记录",
+			"view.calls": "{n} 次调用",
 			"view.disabled": "此会话的审查记录视图已关闭。",
 			"view.unpersistedBanner": "部分记录尚未写入磁盘。插件停止后，这些内容可能丢失。",
 			"view.recordUnpersisted": "这条记录含尚未写入磁盘的内容。",
 			"view.unpersistedTag": "未保存到磁盘",
-			"view.legacyRow": "旧版本记录",
-			"view.retention": "列表先显示最近的记录，可以继续查看更早的记录。翻页或展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。",
-			"list.outcome": "最终审批：{v}",
-			"list.decision": "模型结论：{v}",
 			"view.noOutcome": "本次未记录最终审批结果。",
 			"view.reasonDefaulted": "模型未提供判断理由。",
 			"decision.allow": "建议允许",
 			"decision.allowed-once": "允许一次",
 			"decision.deny": "建议拒绝",
 			"decision.rejected": "已拒绝",
+			"badge.allow": "允许",
+			"badge.modelDeny": "模型拒绝",
+			"badge.rule": "规则拦截",
+			"badge.failed": "审查故障",
+			"badge.humanAllow": "人工允许",
+			"badge.humanDeny": "人工拒绝",
+			"badge.cancelled": "已取消",
+			"badge.unsettled": "未结算",
+			"badge.unknown": "未知",
+			"badge.modelDenyNote": "模型曾拒绝",
+			"note.handoff.timeout": "审查超时后转人工",
+			"note.handoff.failure": "审查故障后转人工",
+			"note.humanTimeout": "人工等待超时，已自动拒绝",
+			"note.ruleKind": "{kind}",
+			"detail.unavailable": "审批不可用",
+			"enum.ruleKind.hard": "硬性危险拦截",
+			"enum.ruleKind.guard": "保护性拦截",
 			"decision.timed-out": "已超时",
 			"decision.error": "失败",
 			"decision.cancelled": "已取消",
@@ -523,6 +568,7 @@ window.__ModuleLoader__.load({
 			"time.approvalOnly": "审批耗时：{duration}",
 			"time.execEstimated": "业务工具执行（估算）：{duration}",
 			"time.execUnknown": "无法确认业务工具的执行时长。",
+			"time.unit.s": "s",
 			"time.queue": "排队：{n}",
 			"time.review": "模型审查：{n}",
 			"time.human": "等待人工：{n}",
@@ -539,7 +585,6 @@ window.__ModuleLoader__.load({
 			"detail.manualNote": "人工备注",
 			"detail.noModelCall": "本次没有调用审查模型。",
 			"detail.unknownModelCall": "无法确认是否调用了审查模型。",
-			"detail.stage": "当前阶段",
 			"detail.actualModel": "实际调用的模型",
 			"detail.requestedModel": "请求的模型",
 			"detail.effort": "推理强度",
@@ -686,6 +731,34 @@ window.__ModuleLoader__.load({
 			"detail.showSaved.field": "展开「{field}」已保存的内容",
 			"detail.showMore.field": "继续查看「{field}」",
 			"detail.collapse.field": "收起「{field}」",
+			"drawer.label": "调试与审计",
+			"drawer.reasoning": "推理过程",
+			"drawer.input": "模型输入",
+			"drawer.prompt": "系统提示词",
+			"drawer.output": "原始输出 JSON",
+			"drawer.tech": "技术与审计标识",
+			"action.copy": "复制",
+			"action.copied": "已复制",
+			"action.copyFailed": "复制失败",
+			"action.expandAll": "展开全部",
+			"reason.title": "判断理由",
+			"reason.manualNote": "人工备注",
+			"reason.modelRationale": "模型判断理由",
+			"reason.cwd": "工作目录",
+			"reason.requestReason": "申请理由",
+			"reason.command": "待审命令",
+			"reason.requestedPermission": "申请权限",
+			"reason.inferred": "（推断）",
+			"reason.sourceNote": "（{source}）",
+			"reason.rationaleSource": "理由来源：{source}",
+			"detail.delegationDepth": "委派深度：{n}",
+			"detail.failureCode": "故障码：{code}",
+			"detail.ruleHit": "命中规则：{rule} / {form} / {key}",
+			"detail.residualId": "残留标识：{id}",
+			"detail.readState": "读取状态：{state}",
+			"detail.damagedLinesCount": "损坏行数：{n}",
+			"detail.missingParts": "缺失部分：{parts}",
+			"detail.degradedCodes": "读取降级：{codes}",
 			"detail.loadingMore": "正在读取后续内容…",
 			"detail.moreFailed": "没能读取后续内容。已显示的部分仍可查看。",
 			"detail.retryMore": "重新读取后续内容",
@@ -716,6 +789,30 @@ window.__ModuleLoader__.load({
 			"usage.cacheReadTokens": "缓存读取：{n} token",
 			"usage.cacheWriteTokens": "缓存写入：{n} token",
 			"usage.reasoningTokens": "推理：{n} token",
+			"metric.title.model": "审查模型",
+			"metric.title.decision": "决定来源",
+			"metric.title.timing": "耗时拆解",
+			"metric.title.usage": "Token 用量",
+			"metric.calls.total": "共调用 {n} 次",
+			"metric.calls.attempts": "尝试 {a}",
+			"metric.calls.formatRepairs": "格式修复 {b}",
+			"metric.calls.rateLimitRetries": "限流退避 {c}",
+			"metric.reviewFailure": "转人工前：{text}",
+			"metric.usage.input": "输入 {v}",
+			"metric.usage.output": "输出 {v}",
+			"metric.usage.cacheRead": "（缓存命中 {v}）",
+			"metric.usage.none": "未记录用量",
+			"metric.timing.total": "审批总计 {v}",
+			"metric.timing.queue": "排队 {v}",
+			"metric.timing.assemble": "准备材料 {v}",
+			"metric.timing.review": "模型审查 {v}",
+			"metric.timing.human": "等待人工 {v}",
+			"metric.timing.investigation": "调查 {v}",
+			"metric.timing.execEstimated": "业务工具执行（估算）{v}",
+			"metric.timing.execUnknown": "无法确认业务工具的执行时长",
+			"metric.timing.totalTrajectory": "工具行总时长 {v}",
+			"metric.originalChoice": "原选 {requested}，{reason}",
+			"metric.denialKind": "拒绝类型：{kind}",
 			"source.model": "审查模型",
 			"source.failure": "审批故障",
 			"source.unknown": "未知",
@@ -902,59 +999,34 @@ window.__ModuleLoader__.load({
 			"legacy.outcome.rejected": "已拒绝",
 			"legacy.outcome.cancelled": "已取消",
 			"legacy.outcome.unavailable": "不可用",
-			"field.trigger.unknown": "无法识别权限预设时",
-			"field.trigger.auditEverySkip": "逐条记录因预设不匹配而跳过的申请",
-			"field.reviewer.allowShareReads": "允许自动审批读取共享盘",
-			"field.reviewer.reusePastAnalyses": "参考往次审批分析（实验性）",
-			"hint.reviewer.reusePastAnalyses": "同一任务的后续审批可以参考先前的分析，但不能沿用许可。",
-			"help.reviewer.reusePastAnalyses": "这可能减少重复调查。先前的判断可能有误或已经过时，审查模型仍须核实本次条件。关闭后，新审批不再主动带入这些分析。只在同一任务中向同一接收方提供仍可用的审查理由，不另存副本。关闭后，已有记录仍按原设置保留。只在处理新申请时参考已有理由，不另调模型。审查时可能多发一些文字，费用取决于实际用量。更换接收方后，不向新接收方提供原来的分析。",
-			"help.reviewer.reusePastAnalyses.retention": "保留位置和期限：{retention}。",
-			"crossApproval.reason.capture-off": "已关闭详情采集，不能参考往次分析。",
-			"crossApproval.reason.task-unclear": "无法确认是否为同一任务，本次未引用往次分析。",
-			"crossApproval.reason.recipient-unclear": "无法确认接收方相同，本次未引用往次分析。",
-			"crossApproval.reason.no-analysis": "暂无可用的往次分析。",
-			"summary.crossApproval.on": "参考往次审批分析已开启",
-			"summary.crossApproval.off": "参考往次审批分析已关闭",
-			"summary.crossApproval.used": "最近一次审查引用了往次分析",
-			"field.reviewer.timeoutMs": "审查时限（毫秒）",
-			"field.ui.humanCardDuringReview": "审查期间显示人工审批卡片",
-			"field.ui.trace.ownView": "显示审查记录",
+			"field.reviewer.allowShareReads": "允许审查器读取共享盘",
+			"field.reviewer.timeoutMs": "单次审查时限（秒）",
+			"field.ui.trace.ownView": "显示审查记录页",
 			"help.ui.trace.ownView": "关闭后隐藏记录视图，不再为该视图读取历史列表。新审批仍按「记录内容」保存，旧记录不会因此删除。",
 			"hint.ui.trace.ownView": "打开记录页时按需读取历史记录。",
-			"field.ui.trace.capture": "记录内容",
+			"field.ui.trace.capture": "审查记录采集",
 			"help.ui.trace.capture": "不采详情时仍保留基本结果；全文另保存实际取得的提示、输入和模型回复。减少采集不会删除旧记录。",
 			"hint.ui.trace.capture": "默认保存摘要。选择全文可能在本机保存私人资料。",
-			"field.ui.trace.turnSummary": "每轮耗时对照",
-			"help.ui.trace.turnSummary": "两项能够关联时才作对照。不能确认执行时长时只显示已知时间。",
-			"hint.ui.trace.turnSummary": "分别查看审批和业务工具执行所用的时间。",
-			"field.ui.trace.legacyRow": "在轨迹中显示审批摘要",
-			"help.ui.trace.legacyRow": "这是插件根据审批记录显示的摘要，可能与会话通知重复。",
-			"hint.ui.trace.legacyRow": "默认关闭。开启会额外显示一行插件摘要。",
 			// 三项热生效记录设置（design B §3）：磁盘保留按会话数与总字节两个维度，保存热生效；
 			// 读取不再受旧条数或单字段字节上限限制，按需分页与长内容分段属记录页后续工作。
-			"field.ui.trace.diskKeepSessions": "最多保留多少个已结束会话的记录",
-			"help.ui.trace.diskKeepSessions": "总占用上限仍单独生效。需要长期保留的记录请先备份。",
-			"hint.ui.trace.diskKeepSessions": "超过上限会删除最久没有写入的已结束会话记录。0 关闭这项清理。",
+			"field.ui.trace.diskKeepSessions": "保留已结束会话数",
+			"help.ui.trace.diskKeepSessions": "设正整数后，超过数量的最久未写已结束会话记录会被清理。留空不自动删除。",
+			"hint.ui.trace.diskKeepSessions": "留空表示不自动删除。",
 			"validate.min": "{label} 需要不小于 {min} 的整数。",
+			"validate.positiveInt": "请输入不小于 {min} 的整数。",
+			"validate.seconds": "请输入不小于 1 的秒数（建议不小于 10 秒）。",
+			"validate.unlimited": "留空表示不限。",
+			"validate.rowMaxRequired": "每行须填不小于 1 的上限，清空即删除该行。",
 			"option.ui.trace.capture.off": "不采集详情",
 			"option.ui.trace.capture.summary": "仅摘要",
 			"option.ui.trace.capture.full": "全文",
-			"field.human.timeoutMs": "人工等待时限",
-			"field.human.timeoutFrom": "人工等待从何时起算",
-			"field.mode": "自动审批模式",
-			"field.allowEscalationTo": "可批准的最高权限",
-			"field.unknownSubject": "无法识别操作时",
+			"field.mode": "启用自动审批",
+			"field.allowEscalationTo": "最高可批权限",
 			"field.fallback": "自动审查未允许时",
 			"field.ui.inject": "给执行助手的审批通知",
-			"field.concurrency.max": "同时审查的申请总数",
-			"field.concurrency.perSession": "每个会话的并发上限",
-			"field.concurrency.queueMax": "最多排队的申请数",
-			"field.concurrency.queueTimeoutMs": "最长排队时间",
-			"field.concurrency.queueCountsTowardReview": "排队计入审查时限",
-			"field.language.ui": "插件界面语言",
-			"field.language.agent": "审查和通知语言",
+			"field.concurrency.max": "全局同时审查上限",
+			"field.language.ui": "界面与理由语言",
 			"validate.number": "{label} 需要非负整数。",
-			"validate.numberMs": "请为「{label}」输入 0 至 2,147,483,647 之间的整数毫秒数，最长约 24.9 天。",
 			"validate.option": "请选择 {label} 支持的选项。",
 			"validate.duplicate": "{label} 中有重复项：{item}。",
 			"validate.limit": "{label} 超过允许的上限（{limit}）。",
@@ -962,61 +1034,37 @@ window.__ModuleLoader__.load({
 			"option.language.ui.auto": "跟随 DSH",
 			"option.language.ui.zh": "中文",
 			"option.language.ui.en": "英文",
-			"option.language.agent.zh": "中文",
-			"option.language.agent.en": "英文",
 			"help.language.ui": "选择跟随 DSH 时，插件随宿主界面切换。已有记录中的原始命令和模型回复保持原样。",
-			"help.language.agent": "此项对后续请求生效，不改变插件界面的语言。",
 			"hint.trigger.presets": "只有使用所选预设的会话才交给插件审查。",
-			"hint.trigger.unknown": "默认保留 DSH 的审批方式。",
-			"hint.trigger.auditEverySkip": "默认合并同一会话里原因相同的跳过记录。",
-			"field.trigger.subagents": "委派子代理的审批",
-			"option.trigger.subagents.review": "审查符合条件的申请",
-			"option.trigger.subagents.skip": "不接管子代理申请",
-			"hint.trigger.subagents": "插件按根会话的权限预设决定是否审查。",
-			"help.trigger.subagents": "插件不会扩大子代理的沙箱。插件接管的子代理不能转人工；不接管时由 DSH 处理。",
+			"field.trigger.subagents": "自动审批子代理的提权申请",
+			"option.trigger.subagents.review": "开启",
+			"option.trigger.subagents.skip": "关闭",
+			"hint.trigger.subagents": "开启后，只要主会话处于「自动审批」模式，它派出的子代理发起提权也会一并自动审查。你可以在子代理自己的子会话里单独切换它的审查模型；若审查未通过，子代理无法弹出人工确认卡，会直接拒绝。",
+			"help.trigger.subagents": "插件不会扩大子代理的沙箱。插件接管的子代理申请不能转人工；关闭时由 DSH 处理。",
 			"hint.reviewer.model": "没有适用的会话选择或匹配规则时使用。",
-			"hint.effort": "自动选择时，沿用 DSH 或模型服务的默认强度。",
+			"hint.effort": "选择「自动（模型默认）」时，沿用 DSH 或模型服务的默认强度。",
 			"hint.reviewer.parentModelRules": "本会话和委派根会话都没选审查模型时，才按当前执行助手的模型匹配。",
 			"hint.language.ui": "选择插件设置、审批卡和记录使用的语言。",
-			"hint.language.agent": "选择审查提示和发给执行助手的通知使用的语言。",
-			"hint.reviewer.timeoutMs": "准备材料、调查和模型判断共用这段时间。0 表示立即超时。",
-			"hint.reviewer.allowShareReads": "开启后，审查器可以按需读取 DSH 有权访问的共享盘资料，并把判断所需的内容发给所选审查模型。此设置不会给执行助手增加权限。",
+			"hint.reviewer.timeoutMs": "准备材料、调查和模型判断共用这段时间，排队不占用。建议不小于 10 秒。",
+			"hint.reviewer.allowShareReads": "关闭时自动跳过 UNC（`\\\\server\\share`）、映射网络盘与符号链接；开启后仅在本次判断需要时只读查看，不扩大执行助手权限。",
 			// 共享盘读取开关的展开说明（design §10.2）：不重复常驻短句，解释关闭开关对已有资料和执行助手权限的影响。
-			"help.reviewer.allowShareReads": "关闭后，审查器不再主动查询共享盘。已进入会话的资料仍可能用于审查，已发送的内容也不会收回。此开关不改变执行助手的权限或哪些操作需要审批。",
+			"help.reviewer.allowShareReads": "关闭后，审查器不再主动读取共享盘。已进入会话的资料仍可能用于审查，已发送的内容也不会收回。",
 			// 非 Windows 上开关不限制主动读取（requirements 第 441—442 行）：仍须说明已有会话资料、已发送内容与权限范围；
 			// 只删掉“关闭后不再主动查询共享盘”这一句，平台限制与仍为真的后果同处可见。
 			"help.reviewer.allowShareReads.platform": "此平台无法识别已挂载的网络目录。即使关闭共享盘读取，审查器也可能读取其中的文件并将有关内容发给所选模型。已进入会话的资料仍可能用于审查，已发送的内容也不会收回。此开关不改变执行助手的权限或哪些操作需要审批。",
 			"shareReads.platformLimit": "此平台无法识别已挂载的网络目录。即使关闭共享盘读取，审查器也可能读取其中的文件并将有关内容发给所选模型。",
 			// 盘符类型查询持续不可用时的就地提示（requirements §6.4 第 443—444 行、design §10.2）：用平常话说明原因、影响和处理办法，不显示错误码。
-			"shareReads.driveTypesUnavailable": "审查器连续 {count} 次未能确认磁盘类型：{reason}。",
-			"shareReads.driveTypesReason.start-failed": "Windows PowerShell 没能启动",
-			"shareReads.driveTypesReason.timeout": "查询超时",
-			"shareReads.driveTypesReason.bad-result": "查询没有返回可用的结果",
-			"shareReads.driveTypesUnavailableNoReason": "审查器连续 {count} 次未能确认磁盘类型。",
-			"shareReads.driveTypesImpact": "审查器会跳过这些路径，可能也查不到本机文件。其他资料足够时，审查仍可继续。请联系 DSH 管理员检查磁盘查询，不必为此开启共享盘读取。",
-			"hint.ui.humanCardDuringReview": "主会话和分叉会话可在自动审查结束前作答。",
-			"hint.human.timeoutMs": "单位为毫秒。0 表示不等待人工答复。",
-			"hint.human.timeoutFrom": "选择从收到申请或转交人工时开始计时。",
-			"hint.mode": "选择插件是否处理新的升权申请。",
+			"hint.mode": "开启后，符合条件的升权申请由插件先审查，通过后直接执行；关闭则全部交回 DSH 原生审批。",
 			"hint.allowEscalationTo": "超过此权限的申请会被直接拒绝。",
-			"hint.unknownSubject": "默认直接拒绝无法辨认的操作。",
 			"hint.fallback": "有些请求会直接拒绝，例如命中拒绝规则。这些请求不会转给人工。由插件接管的委派子代理请求也不会转给人工。",
 			"hint.ui.inject": "选择哪些结果要通知发起操作的助手。",
-			"hint.concurrency.models": "每行设置一个审查模型。未列出的模型不受额外限制。",
-			"hint.concurrency.max": "0 表示不启动新的审查。",
-			"hint.concurrency.perSession": "默认一次审查一个申请。0 表示不启动该会话的新审查。",
-			"hint.concurrency.queueMax": "所有会话共用这个数量。0 表示不排队。",
-			"hint.concurrency.queueTimeoutMs": "单位为毫秒。0 表示需要排队时立即超时。",
-			"hint.concurrency.queueCountsTowardReview": "默认单独计算排队时间。",
+			"hint.concurrency.models": "每行填完整的供应商/模型与不小于 1 的并发上限；清空上限即删除该行。",
+			"hint.concurrency.max": "留空表示不限。提高上限会立即唤醒排队的申请；降低不中断正在进行的审查。",
 			// 「补取」内嵌 \u2060 词连接符：中文逐字换行不把术语拆成
 			// 「补／取」孤字（可信上下文与补取各说明句在窄栏下实测发生过句末拆词）。
 			// 证据预算 14 键的常驻说明（design §3.6/§7.2）：单位、生效缺省与 0 值语义。
-			"help.concurrency.models": "0 表示不启动该模型的新审查。其他模型在自己的限制内可以继续。",
-			"help.concurrency.max": "提高上限后，插件会检查等待中的申请；降低上限不会中断正在进行的审查。",
-			"help.concurrency.perSession": "全局、会话和模型都有空位时，申请才开始审查。",
-			"help.concurrency.queueMax": "有空位的申请仍可直接开始。不能立即开始而又不能排队时，按「自动审查未允许时」处理。",
-			"help.concurrency.queueTimeoutMs": "排队时限绑定在本次申请上。更改设置不会重新计时。",
-			"help.concurrency.queueCountsTowardReview": "开启后，从收到申请起计算审查总时限；排队等待上限仍然有效，以先到者为准。",
+			"help.concurrency.models": "按模型单独限制同时进行的审查数，与全局上限同时生效。",
+			"help.concurrency.max": "同一时刻最多同时进行的审查数。按模型的单独限速在下方另行设置。",
 			// 预算、时限与轮次的展开帮助（design §3.6/§7.2）：生效值来源（未显式设置＝生效缺省）、
 			// 单位、合法区间（非负整数；毫秒键上界 2147483647）、0 值语义与到界后果；
 			// 帮助只陈述当前生效缺省、显式覆盖、恢复默认与下一请求生效（design §7.2）。
@@ -1034,8 +1082,6 @@ window.__ModuleLoader__.load({
 			"risk.capture.full": "保存后将开始保存全文记录。",
 			"risk.capture.risk": "本机记录可能包含私人对话、命令和模型回复。",
 			"risk.records.view": "查看记录设置",
-			"risk.disk.none": "记录不会自动删除，磁盘占用会继续增长。",
-			"risk.disk.afterSave": "保存后，记录将不再自动删除，磁盘占用会继续增长。",
 			"risk.locate": "检查「{field}」",
 			// 送审内容分组（requirements §6.4.3「选择发给审查模型的内容」原文；语义按 design §7.2 送审内容分组）。
 			"native.missing": "缺少 {component}，暂时不能读取本地文件来审查。请联系 DSH 管理员核对安装。",
@@ -1043,11 +1089,9 @@ window.__ModuleLoader__.load({
 			"native.loadFailed": "本地文件取证组件未能加载。请查看加载错误，并请 DSH 管理员检查安装。",
 			"native.unknown": "暂时不能读取本地文件来审查。原因未确认，请联系 DSH 管理员排查。",
 			"native.impact": "目前不能用本地文件取证。如果其他证据足以核实本次操作，审查仍可继续；确实缺少必要证据时，不会自动允许。",
-			"view.approvalEnded": "这次审批已结束。更改设置不会改变本次结果。",
-			"view.stillAnswerable": "仍可在这张审批卡片上决定。",
 			"datause.title": "审查会使用哪些资料",
-			"datause.body": "自动审批会将判断所需的命令、相关对话和文件内容发送给所选的审查模型服务。这些资料可能包含项目中的私人信息、密码或密钥。启用前，请确认所选模型服务适合处理这些资料。",
-			"datause.fallback": "所选模型不可用时，插件按已保存的回退规则改用其他已配置的模型（直接尝试全局默认），资料会发给最终实际使用的接收方；插件不会自动新增接收方，也不会在同一次审查的重试中更换供应商。",
+			"datause.recommend": "建议选用能读懂长对话与脚本的模型（如 DeepSeek V4.1 Flash、GLM-5.4）。",
+			"datause.body": "送审时会把判断所需的命令、相关对话和文件内容发给所选模型服务，启用前请确认所选服务适合处理这些资料。",
 			// 安装状态与本地文件服务不可用的说明（requirements §6.4 第 607–608 行）：来源是 getState.install；
 			// 0.3.0 线已退役迁移/数据发送接受机制（requirements §5.3.1），不再有逐项清单与效果句。
 			"install.loading": "正在读取安装状态…",
@@ -1060,12 +1104,9 @@ window.__ModuleLoader__.load({
 			// 设置页每个字段的来源行（design §10.2 来源行；§6.4.2 「来源：{source}」与五项取值）。
 			"card.source": "来源：{source}",
 			"value.off": "关闭",
-			"field.ui.trace.diskMaxBytes": "记录总占用上限（字节）",
-			"help.ui.trace.diskMaxBytes": "插件优先清理最久没有写入的已结束会话。会话数上限仍单独生效。",
-			"hint.ui.trace.diskMaxBytes": "超过上限会清理已结束会话的记录。0 关闭这项清理。",
 		};
 		const en = {
-			"card.unset": "Not set",
+			"card.unset": "Default (follow acting model)",
 			"card.map.parent": "Assistant model",
 			"card.map.add": "Add row",
 			"card.map.remove": "Remove",
@@ -1108,53 +1149,61 @@ window.__ModuleLoader__.load({
 			"a11y.viewField": "View {field}",
 			"composer.ruleNext": "This session uses {model} according to its matching rule.",
 			"card.field.defaultModel": "Default review model",
-			"card.field.parentModelRules": "Select a reviewer by the assistant’s model",
-			"card.field.concurrencyModels": "Concurrency limits by model",
+			"card.field.parentModelRules": "Match review model by acting model",
+			"card.field.concurrencyModels": "Rate-limit individual models",
 			"card.cmap.unset": "Not selected",
 			"card.cmap.col.model": "Review model",
 			"card.cmap.col.max": "Concurrency limit",
 			"card.cmap.placeholder": "Provider/model ID",
 			"card.cmap.duplicate": "Each provider and model can have only one concurrency limit.",
 			"card.cmap.badRoute": "Enter both the provider and the model ID.",
-			"card.cmap.badMax": "Enter a nonnegative integer for the concurrency limit.",
-			"card.cmap.incomplete": "No model is selected. This row will not be saved.",
+			"card.cmap.badMax": "Enter a whole number of at least 1 as the limit.",
+			"card.cmap.incomplete": "This row has no model and will not be saved.",
 			"card.effort.unsupported": "Unsupported",
-			"effort.default": "Automatic",
+			"effort.default": "Auto (model default)",
 			"card.override": "Custom setting",
-			"group.basic": "Basic settings",
-			"group.basic.hint": "Choose the default review model and reasoning effort, set a time limit, and decide what happens if automatic review does not approve.",
-			"group.scope": "Approval scope and rules",
-			"group.scope.hint": "Choose which permission presets use automatic approval and the highest permission it can grant. Mandatory denials go to neither a model nor a person.",
-			"group.modelRules": "Model selection rules",
-			"group.modelRules.hint": "Choose a review model and reasoning effort based on the assistant’s model. A model selected for the session takes priority.",
-			"group.privacy": "Review data and privacy",
-			"group.privacy.hint": "See what goes to the review model and choose whether the reviewer may read network shares.",
-			"group.manual": "Manual approval",
-			"group.manual.hint": "Choose whether you can answer during review in main and forked sessions, and set the time limit for a manual answer.",
-			"group.queue": "Queue and concurrency",
-			"group.queue.hint": "Limit simultaneous reviews and set how many requests can queue and how long they can wait.",
-			"group.records": "Review records",
-			"group.records.hint": "Choose whether to show the records page, what to save on this computer, and when to clean up old records.",
-			"group.language": "Language and notifications",
-			"group.language.hint": "Choose interface and review languages separately and decide which outcomes to send to the assistant.",
-			"summary.takeover.on": "Automatic approval is on",
-			"summary.takeover.off": "Automatic approval is off",
+			"group.core": "Core settings",
+			"group.core.hint": "Turn on auto approval, choose the default review model and reasoning effort, and set what happens when a request is not approved and how long a review may take.",
+			"group.safety": "Safety & appearance",
+			"group.safety.hint": "Set how strictly delete rules are blocked, network share access, the card shown during review, and whether delegated agent escalations are reviewed.",
+			"group.concurrency": "Concurrency & model rules",
+			"group.concurrency.hint": "Limit how many reviews run at once, pick review models by acting model, and rate-limit individual models.",
+			"group.records": "Records, language & notices",
+			"group.records.hint": "Choose the UI and rationale language, which results are announced to the assistant, what is recorded, and how many finished sessions are kept.",
+			"summary.on": "On",
+			"summary.off": "Off",
+			"summary.core": "Auto approval: {on} · Model: {model} · Limit: {limit}",
+			"summary.core.modelFollow": "follow acting model",
+			"summary.core.limit": "{n} s",
+			"summary.safety": "H2: {h2} · Shares: {share} · Card: {card} · Subagents: {subagent}",
+			"summary.safety.h2Strict": "strict literal",
+			"summary.safety.h2Recurse": "recursive & auto-vars",
+			"summary.safety.cardCompact": "compact bar",
+			"summary.safety.cardExpanded": "expanded",
+			"summary.safety.subagentReview": "review",
+			"summary.safety.subagentSkip": "skip",
+			"summary.concurrency": "Global limit: {max} · Per task: {task} · {rules} rule(s) · {limits} rate limit(s)",
+			"summary.concurrency.serial": "serial",
+			"summary.concurrency.parallel": "{n} at once",
+			"summary.records": "UI: {lang} · Records: {capture} · Keep: {keep}",
+			"summary.records.langAuto": "follow DSH",
+			"summary.records.langZh": "Chinese",
+			"summary.records.langEn": "English",
+			"summary.records.captureOff": "off",
+			"summary.records.captureSummary": "summary",
+			"summary.records.captureFull": "full",
+			"summary.enabled.off": "Auto approval is turned off in the config file (enabled=false). Edit the config file and restart DSH to turn it on.",
+			"summary.autoInList": "Official auto listed",
+			"configError.title": "The plugin configuration is invalid, so DSH is handling approvals. Fix these fields and reload:",
+			"configError.other": "The value of {path} is invalid. Correct it in the config file or remove the key.",
+			"configFix.concurrency.max": "In the config file, set concurrency.max to an integer of at least 1, or remove the key.",
+			"configFix.concurrency.models.max": "In the config file, set that row's max to an integer of at least 1, or remove the row.",
 			"summary.takeover.blocked": "The plugin configuration is invalid. DSH is handling approvals.",
-			"summary.takeover.unknown": "Could not confirm which settings are in effect.",
-			"summary.takeover.onDetail": "The plugin reviews eligible escalation requests. Once it approves a request, DSH can proceed without waiting for human confirmation.",
 			"summary.takeover.scope": "View approval scope",
-			"summary.share.on": "Network share reads on",
-			"summary.share.off": "Network share reads off",
-			"summary.manual.early": "Early answers allowed",
-			"summary.manual.off": "Early answers off",
-			"summary.manual.zero": "The manual time limit is zero. There is no time to answer.",
-			"summary.concurrency.limit": "Global review limit: {count} at a time",
-			"summary.concurrency.zero": "No new reviews will start",
-			"summary.records.cleanupSet": "Cleanup limits set",
-			"summary.records.cleanupNone": "No automatic cleanup",
 			"card.resetField": "Restore default",
 			"card.resetField.aria": "Restore the default for {field}",
-			"card.save": "Save",
+			"card.clearUnlimited": "Clear to unlimited",
+			"card.save": "Save settings",
 			"card.saving": "Saving…",
 			"card.failed": "Could not save. Your edits are still here. Try again.",
 			"card.unsaved": "You have unsaved changes.",
@@ -1169,32 +1218,45 @@ window.__ModuleLoader__.load({
 			"save.status.unreset": "{field} still has a custom setting and is not inheriting its value.",
 			"save.status.unresetNext": "Remove this field’s override in DSH configuration. Leave other fields unchanged.",
 			"save.reread": "Reload",
-			"seconds.resolved": "In effect: {v}",
-			"seconds.draft": "Draft: {v}",
-			"seconds.unit": "s",
-			"seconds.below": "Less than 0.1 s",
 			"card.readonly": "This page is read-only. Open plugin settings on the device running DSH.",
 			"help.expand": "Help",
 			"help.collapse": "Hide help",
 			"help.trigger.presets": "The plugin never handles the official Auto preset (auto). An empty list matches no known preset. When a preset cannot be read, the “When the permission preset is unknown” setting applies.",
-			"help.trigger.unknown": "If you choose to continue automatic review, the plugin still checks the tool and the requested permission.",
-			"help.trigger.auditEverySkip": "This changes the number of audit entries, not which requests are reviewed.",
 			"help.reviewer.parentModelRules": "The plugin first matches the exact provider and model, then the same model from any provider. Each condition can have only one rule.",
 			"help.reviewer.model": "The plugin checks this session first. For a delegated agent with no choice, it checks the root session next. It then checks the rules for the acting model. If the selected model is unavailable, it tries the global default directly.",
 			"help.effort": "The default may not be low. Time and cost can vary. If you want low effort, select low on a model that supports it.",
-			"help.reviewer.timeoutMs": "Queueing is timed separately by default. If you turn on “Count queue time toward review,” time in the queue also counts toward this limit. A retry does not reset the timer.",
-			"help.human.timeoutMs": "At zero, the card is not available for an early manual answer. A manual handoff is denied immediately. Automatic review keeps its own time limit.",
-			"help.human.timeoutFrom": "Starting at the request leaves only the remaining time at handoff. Starting at handoff gives the full manual time limit.",
+			"help.reviewer.timeoutMs": "Retries do not restart the timer. 0 times out immediately, so no review request is sent.",
 			"help.mode": "When off, DSH handles new requests. Changing the mode does not revoke earlier decisions or delete records or session model choices.",
 			"help.allowEscalationTo": "An action within this limit still has to pass the rules and review.",
-			"help.unknownSubject": "You can instead let the model review the known arguments. Missing targets or arguments are identified as such.",
+			"option.rules.h2Mode.strict": "Strict literal paths (default: block recursive or forced deletes with non-literal targets)",
+			"option.rules.h2Mode.recurse-and-autovar": "Recursive & auto-vars (experimental: block recursive non-literal deletes and read-only auto-vars like `$HOME`; let model judge single-file `-Force $tmp`)",
+			"field.rules.h2Mode": "H2 static rule strictness",
+			"hint.rules.h2Mode": "Controls how strictly delete commands (the H2 rule) are blocked. The experimental tier is looser and may allow more deletes with variables.",
+			"help.rules.h2Mode": "Strict: recursive or forced deletes whose target path contains a variable are always blocked. Experimental: only recursive non-literal deletes and read-only auto-vars like `$HOME` are blocked; single-file `-Force $tmp` goes to the review model.",
+			"field.ui.cardStyleDuringReview": "Card style during review",
+			"option.ui.cardStyleDuringReview.compact": "Compact status bar",
+			"option.ui.cardStyleDuringReview.expanded": "Expanded with manual buttons",
+			"hint.ui.cardStyleDuringReview": "The compact bar shows the status and a command summary; the buttons appear after you choose Inspect / Take over.",
+			"help.ui.cardStyleDuringReview": "Either way, the card switches to a yellow warning card at the top when your decision is needed.",
+			"field.concurrency.perTask": "Allow parallel reviews within one task",
+			"field.concurrency.perTaskCount": "Max simultaneous reviews per task",
+			"hint.concurrency.perTask": "By default, reviews within one task run one at a time. Turn on to allow 2 or more; mind the risk notice above.",
+			"help.concurrency.perTask": "Requests within one task are reviewed one at a time by default to avoid duplicate concurrent execution. When on, several requests from the same task can be reviewed at once.",
+			"risk.taskConcurrency.title": "Risk notice (concurrency race conditions)",
+			"risk.taskConcurrency.order": "Order and state races: Two actions touching the same files or directory may execute out of order or invalidate each other's assumptions after parallel approval.",
+			"risk.taskConcurrency.duplicate": "Duplicate one-time actions: Two concurrent requests for a one-time irreversible operation may each be approved because neither sees the other as completed yet.",
+			"option.safety.advanced": "Takeover presets & maximum permission",
+			"option.concurrency.modelRules": "Match review model by acting model",
+			"option.concurrency.rateLimits": "Rate-limit individual models",
+			"tag.experimental": "Experimental",
+			"tag.subagent": "Subagent",
+			"option.unlimited": "Unlimited",
+			"hint.timeoutZero": "0 s = time out immediately.",
 			"help.fallback": "Forked sessions can go to manual approval just like main sessions. In both, the separate “Show the approval card during review” setting controls whether you can answer before review finishes.",
 			"help.ui.inject": "Notices explain the decision, key reasons and applicable next steps. You can omit approvals or turn off notices entirely. Review records are configured separately.",
 			"composer.label": "Review model",
 			"composer.openSettings": "Open plugin settings",
 			"composer.officialAuto": "Official Auto (auto) is active. This plugin is inactive in this session.",
-			"composer.followGlobal": "Inherit settings (clear this session’s choice)",
-			"composer.followGlobalShort": "Inherit settings",
 			"composer.title": "Choose a review model for this session. A root session’s choice also applies to delegated agents without their own choice.",
 			"composer.rootChoice": "Root session choice: {model}",
 			"composer.actualModel": "Model used: {model}",
@@ -1216,10 +1278,10 @@ window.__ModuleLoader__.load({
 			"composer.storeRecoveredDamaged": "The original file was backed up to {file}. This choice has been saved.",
 			"composer.fallbackBadge": "Fallback",
 			"composer.pendingSession": "This setting will apply when the session starts.",
+			"composer.restoreDefault": "Restore default (follow acting model)",
+			"composer.effortDefaultNote": "Model default {id}",
 			"composer.takeoverNext": "The plugin will make a separate call to {model} for the next review.",
-			"composer.section.model": "Model",
-			"composer.section.effort": "Reasoning effort",
-			"card.presets.label": "Permission presets for automatic approval",
+			"card.presets.label": "Takeover presets",
 			"card.presets.empty": "No presets selected",
 			"card.presets.count": "Selected: {n}",
 			"card.presets.default": "Default",
@@ -1267,28 +1329,17 @@ window.__ModuleLoader__.load({
 			"card.bool.on": "On",
 			"card.bool.off": "Off",
 			"card.value.unset": "Not set; using the default",
-			"option.trigger.unknown.skip": "Use DSH approval",
-			"option.trigger.unknown.review": "Continue automatic review",
-			"option.human.timeoutFrom.request": "When the request arrives",
-			"option.human.timeoutFrom.handoff": "At manual handoff",
-			"option.mode.rules": "Check rules and review with a model",
-			"option.mode.off": "Leave approvals to DSH",
+			"option.mode.rules": "On",
+			"option.mode.off": "Off (DSH handles approvals)",
 			"option.allowEscalationTo.workspace-write": "Workspace write access",
 			"option.allowEscalationTo.danger-full-access": "Full access",
-			"option.unknownSubject.reject": "Reject",
-			"option.unknownSubject.review": "Identify what is missing and continue review",
 			"option.fallback.reject": "Reject",
 			"option.fallback.ask": "Ask for a manual decision",
 			"option.ui.inject.all": "Approvals, denials, timeouts, and failures",
 			"option.ui.inject.reject": "Denials, timeouts, and failures only",
 			"option.ui.inject.off": "Do not send",
-			"help.ui.humanCardDuringReview": "When off, the card appears only on a manual handoff. A valid manual answer that arrives first determines the outcome.",
-			"cardstate.reviewing": "Reviewing",
-			"cardstate.reviewingQueued": "Waiting for review capacity",
-			"cardstate.reviewingAssembling": "Preparing review material",
 			// Evidence-send phases (approved copy from requirements 6.4.3; the waiting phase adds
 			// where to answer since the take-over card itself stays muted).
-			"cardstate.waiting": "Waiting for your decision",
 			"cardstate.waiting.deny": "The model did not approve this action. Reason: {reason}.",
 			"cardstate.waiting.denyNoReason": "The model did not approve this action and gave no reason.",
 			"cardstate.waiting.timeout": "Automatic review timed out without a decision.",
@@ -1326,8 +1377,7 @@ window.__ModuleLoader__.load({
 			"level.authorization.medium": "Medium",
 			"level.authorization.high": "High",
 			"cardstate.waiting.error": "Automatic review could not finish. This is not a determination that the action is unsafe.",
-			"countdown.seconds": "Waiting for your decision. If you do not answer, the request will be denied in {n} s.",
-			"countdown.review": "Reviewing · {n} s left",
+			"cardstate.waiting.providerRateLimited": "The model service rate-limited the review even after short backoff retries. Retry later or lower the concurrency limit for this model.",
 			"dock.title": "Waiting for approval",
 			"dock.reasonFallback": "{tool} is requesting additional permission.",
 			"dock.command": "Command",
@@ -1370,6 +1420,23 @@ window.__ModuleLoader__.load({
 			"dock.initialReadFailed": "Approval status is unavailable. Trying again.",
 			"pending.runtimeUnavailable": "The approval service is not ready. Pending requests cannot be shown yet.",
 			"pending.reason": "Reason: {v}",
+			"cardline.reviewing": "Reviewing · {model} · {s} s left",
+			"cardline.reviewing.noModel": "Reviewing · {s} s left",
+			"cardline.reviewing.noTime": "Reviewing · {model}",
+			"cardline.reviewing.noTimeNoModel": "Reviewing",
+			"cardline.queued": "Queued for review ({n} ahead)",
+			"cardline.queued.noCount": "Queued for review",
+			"cardline.handoff": "Your decision needed · Not auto-approved",
+			"cardline.handoffRemaining": "{n} s left",
+			"cardline.handoffReasonTitle": "Not auto-approved by {model}",
+			"cardline.handoffReasonTitle.noModel": "Not auto-approved",
+			"cardline.handoffTimeout": "Auto-denied when time runs out",
+			"cardline.effortSuffix": "· {effort}",
+			"dock.takeover": "Inspect / Take over",
+			"dock.takeoverCollapse": "Collapse",
+			"dock.takeoverHint": "Don't want to wait? Answer now",
+			"dock.submitting": "Submitting…",
+			"dock.commandSummary": "Command summary",
 			// Failure-location facts and in-place actions (requirements §6.4.4), shared by the approval card and the record detail.
 			"limit.field": "Limit for this request: {field}",
 			"limit.fieldRow": " ({row})",
@@ -1423,26 +1490,45 @@ window.__ModuleLoader__.load({
 			"view.count.one": "{n} record in total",
 			"view.count.loaded": "{n} records loaded",
 			"view.count.loaded.one": "{n} record loaded",
-			"view.loadEarlier": "Show earlier records",
+			"view.loadEarlier": "Load earlier records",
 			"view.loadingEarlier": "Loading earlier records…",
 			"view.loadEarlierFailed": "Could not load earlier records. Records already shown are still available.",
 			"view.retryLoadEarlier": "Retry loading earlier records",
 			"view.earliest": "Reached the earliest record.",
 			"view.refresh": "Refresh",
+			"view.filter.all": "All",
+			"view.filter.denied": "Denied & failed",
+			"view.filter.human": "Manual",
+			"view.filterEmpty": "No review records match this filter.",
+			"view.filterLabel": "Filter review records",
+			"view.calls": "{n} model calls",
 			"view.disabled": "The review records view is turned off for this session.",
 			"view.unpersistedBanner": "Some records have not been written to disk and may be lost when the plugin stops.",
 			"view.recordUnpersisted": "Part of this record has not been written to disk.",
 			"view.unpersistedTag": "Not saved to disk",
-			"view.legacyRow": "Older record",
-			"view.retention": "The list starts with recent records. You can load earlier ones. Paging through records or expanding details does not change saved content. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.",
-			"list.outcome": "Final outcome: {v}",
-			"list.decision": "Model decision: {v}",
 			"view.noOutcome": "No final approval outcome was recorded.",
 			"view.reasonDefaulted": "The model did not report a rationale.",
 			"decision.allow": "Allow",
 			"decision.allowed-once": "Allowed once",
 			"decision.deny": "Deny",
 			"decision.rejected": "Rejected",
+			"badge.allow": "Allowed",
+			"badge.modelDeny": "Model denied",
+			"badge.rule": "Rule blocked",
+			"badge.failed": "Review failed",
+			"badge.humanAllow": "Allowed manually",
+			"badge.humanDeny": "Denied manually",
+			"badge.cancelled": "Cancelled",
+			"badge.unsettled": "Unsettled",
+			"badge.unknown": "Unknown",
+			"badge.modelDenyNote": "Model denied first",
+			"note.handoff.timeout": "Handed over after review timeout",
+			"note.handoff.failure": "Handed over after review failure",
+			"note.humanTimeout": "No answer in time; auto-denied",
+			"note.ruleKind": "{kind}",
+			"detail.unavailable": "Approval unavailable",
+			"enum.ruleKind.hard": "Hard safety block",
+			"enum.ruleKind.guard": "Guard block",
 			"decision.timed-out": "Timed out",
 			"decision.error": "Failed",
 			"decision.cancelled": "Cancelled",
@@ -1453,6 +1539,7 @@ window.__ModuleLoader__.load({
 			"time.approvalOnly": "Approval time: {duration}",
 			"time.execEstimated": "Tool execution (estimated): {duration}",
 			"time.execUnknown": "Tool execution time could not be confirmed.",
+			"time.unit.s": "s",
 			"time.queue": "Queue: {n}",
 			"time.review": "Model review: {n}",
 			"time.human": "Manual wait: {n}",
@@ -1469,7 +1556,6 @@ window.__ModuleLoader__.load({
 			"detail.manualNote": "Manual note",
 			"detail.noModelCall": "No review model was called for this request.",
 			"detail.unknownModelCall": "It is unclear whether a review model was called.",
-			"detail.stage": "Stage",
 			"detail.actualModel": "Model actually used",
 			"detail.requestedModel": "Requested model",
 			"detail.effort": "Reasoning effort",
@@ -1617,6 +1703,34 @@ window.__ModuleLoader__.load({
 			"detail.showSaved.field": "Show saved text for {field}",
 			"detail.showMore.field": "Show more of {field}",
 			"detail.collapse.field": "Collapse {field}",
+			"drawer.label": "Debug & audit",
+			"drawer.reasoning": "Reasoning",
+			"drawer.input": "Model input",
+			"drawer.prompt": "System prompt",
+			"drawer.output": "Raw output JSON",
+			"drawer.tech": "Technical & audit IDs",
+			"action.copy": "Copy",
+			"action.copied": "Copied",
+			"action.copyFailed": "Copy failed",
+			"action.expandAll": "Show all",
+			"reason.title": "Verdict rationale",
+			"reason.manualNote": "Manual note",
+			"reason.modelRationale": "Model rationale",
+			"reason.cwd": "Working directory",
+			"reason.requestReason": "Request reason",
+			"reason.command": "Requested command",
+			"reason.requestedPermission": "Requested permission",
+			"reason.inferred": "(inferred)",
+			"reason.sourceNote": "({source})",
+			"reason.rationaleSource": "Rationale source: {source}",
+			"detail.delegationDepth": "Delegation depth: {n}",
+			"detail.failureCode": "Failure code: {code}",
+			"detail.ruleHit": "Rule hit: {rule} / {form} / {key}",
+			"detail.residualId": "Residual ID: {id}",
+			"detail.readState": "Read state: {state}",
+			"detail.damagedLinesCount": "Damaged lines: {n}",
+			"detail.missingParts": "Missing parts: {parts}",
+			"detail.degradedCodes": "Read degradation: {codes}",
 			"detail.loadingMore": "Loading more text…",
 			"detail.moreFailed": "Could not load more text. You can still read the part already shown.",
 			"detail.retryMore": "Retry loading more text",
@@ -1647,6 +1761,30 @@ window.__ModuleLoader__.load({
 			"usage.cacheReadTokens": "Cache read tokens: {n}",
 			"usage.cacheWriteTokens": "Cache write tokens: {n}",
 			"usage.reasoningTokens": "Reasoning tokens: {n}",
+			"metric.title.model": "Review model",
+			"metric.title.decision": "Decision source",
+			"metric.title.timing": "Time breakdown",
+			"metric.title.usage": "Token usage",
+			"metric.calls.total": "{n} model calls",
+			"metric.calls.attempts": "{a} attempts",
+			"metric.calls.formatRepairs": "{b} format repairs",
+			"metric.calls.rateLimitRetries": "{c} rate-limit retries",
+			"metric.reviewFailure": "Before handoff: {text}",
+			"metric.usage.input": "Input {v}",
+			"metric.usage.output": "Output {v}",
+			"metric.usage.cacheRead": "(cache hits {v})",
+			"metric.usage.none": "No usage recorded",
+			"metric.timing.total": "Approval total {v}",
+			"metric.timing.queue": "Queued {v}",
+			"metric.timing.assemble": "Preparing {v}",
+			"metric.timing.review": "Model review {v}",
+			"metric.timing.human": "Waiting for human {v}",
+			"metric.timing.investigation": "Investigation {v}",
+			"metric.timing.execEstimated": "Tool execution (estimated) {v}",
+			"metric.timing.execUnknown": "Tool execution time could not be confirmed",
+			"metric.timing.totalTrajectory": "Tool row total {v}",
+			"metric.originalChoice": "Originally {requested}, {reason}",
+			"metric.denialKind": "Denial kind: {kind}",
 			"source.model": "Review model",
 			"source.failure": "Approval failure",
 			"source.unknown": "Unknown",
@@ -1833,58 +1971,33 @@ window.__ModuleLoader__.load({
 			"legacy.outcome.rejected": "Rejected",
 			"legacy.outcome.cancelled": "Cancelled",
 			"legacy.outcome.unavailable": "Unavailable",
-			"field.trigger.unknown": "When the permission preset is unknown",
-			"field.trigger.auditEverySkip": "Log each request skipped because of its preset",
-			"field.reviewer.allowShareReads": "Allow automatic approval to read network shares",
-			"field.reviewer.reusePastAnalyses": "Refer to past review analyses (experimental)",
-			"hint.reviewer.reusePastAnalyses": "Later reviews of the same task can consult earlier analyses, but cannot reuse permission.",
-			"help.reviewer.reusePastAnalyses": "This may reduce repeated checks. Earlier judgments may be wrong or outdated. The reviewer must still check current conditions. Turn this off to stop adding those analyses to new reviews. Only available review reasons from the same task are shared with the same recipient. No additional copy is kept. Turning this off does not change how existing records are retained. Existing reasons are used only when reviewing a new request. There is no separate model call. Extra input may affect the cost of a review. If you change recipients, earlier analyses will not be sent to the new recipient.",
-			"help.reviewer.reusePastAnalyses.retention": "Storage location and retention: {retention}.",
-			"crossApproval.reason.capture-off": "Detail capture is off. Earlier analyses cannot be used.",
-			"crossApproval.reason.task-unclear": "It is unclear whether this is the same task. No earlier analysis was used.",
-			"crossApproval.reason.recipient-unclear": "The recipient could not be confirmed as the same. No earlier analysis was used.",
-			"crossApproval.reason.no-analysis": "No earlier analysis is available.",
-			"summary.crossApproval.on": "Past review analyses on",
-			"summary.crossApproval.off": "Past review analyses off",
-			"summary.crossApproval.used": "The latest review used an earlier analysis",
-			"field.reviewer.timeoutMs": "Review time limit (ms)",
-			"field.ui.humanCardDuringReview": "Show the approval card during review",
-			"field.ui.trace.ownView": "Show review records",
+			"field.reviewer.allowShareReads": "Allow reviewer to read network shares",
+			"field.reviewer.timeoutMs": "Review time limit (seconds)",
+			"field.ui.trace.ownView": "Show review records tab",
 			"help.ui.trace.ownView": "Turning this off hides the view and stops loading its history list. New reviews are still saved according to “Record contents”. Existing records are not deleted.",
 			"hint.ui.trace.ownView": "History loads on demand when you open the records view.",
-			"field.ui.trace.capture": "Record contents",
+			"field.ui.trace.capture": "Review record capture",
 			"help.ui.trace.capture": "With details off, basic outcomes are still kept. Full capture adds the available prompt, input, and model reply. Reducing capture does not delete old records.",
 			"hint.ui.trace.capture": "Summaries are saved by default. Full capture may store private information locally.",
-			"field.ui.trace.turnSummary": "Timing comparison by turn",
-			"help.ui.trace.turnSummary": "A comparison appears only when the two can be linked. If execution time is unknown, only known durations are shown.",
-			"hint.ui.trace.turnSummary": "Compare time spent on approval and on the requested tool.",
-			"field.ui.trace.legacyRow": "Show an approval summary in the trajectory",
-			"help.ui.trace.legacyRow": "The plugin derives this row from its records. It may repeat information in a session notification.",
-			"hint.ui.trace.legacyRow": "Off by default. Turn it on to add a plugin summary row.",
 			"field.ui.trace.diskKeepSessions": "Finished sessions to keep",
-			"help.ui.trace.diskKeepSessions": "The total size limit still applies separately. Back up records you want to keep.",
-			"hint.ui.trace.diskKeepSessions": "Above the limit, the oldest inactive finished-session records are deleted. Zero disables this limit.",
+			"help.ui.trace.diskKeepSessions": "With a positive number, the least recently written finished-session records beyond it are cleaned up. Leave blank for no automatic deletion.",
+			"hint.ui.trace.diskKeepSessions": "Leave blank for no automatic deletion.",
 			"validate.min": "Enter an integer of at least {min} for {label}.",
+			"validate.positiveInt": "Enter a whole number of at least {min}.",
+			"validate.seconds": "Enter a whole number of seconds, at least 1 (10 or more recommended).",
+			"validate.unlimited": "Leave blank for no limit.",
+			"validate.rowMaxRequired": "Each row needs a limit of at least 1; clear it to delete the row.",
 			"option.ui.trace.capture.off": "No detail capture",
 			"option.ui.trace.capture.summary": "Summary only",
 			"option.ui.trace.capture.full": "Full text",
-			"field.human.timeoutMs": "Manual approval time limit",
-			"field.human.timeoutFrom": "Start the manual time limit from",
-			"field.mode": "Automatic approval mode",
-			"field.allowEscalationTo": "Highest permission that can be approved",
-			"field.unknownSubject": "When the action cannot be identified",
+			"field.mode": "Enable auto approval",
+			"field.allowEscalationTo": "Maximum approvable permission",
 			"field.fallback": "When automatic review does not approve",
 			"field.ui.inject": "Approval notices for the assistant",
-			"field.concurrency.max": "Concurrent reviews across all sessions",
-			"field.concurrency.perSession": "Concurrent reviews per session",
-			"field.concurrency.queueMax": "Maximum queued requests",
-			"field.concurrency.queueTimeoutMs": "Maximum queue wait",
-			"field.concurrency.queueCountsTowardReview": "Count queue time toward review",
+			"field.concurrency.max": "Global concurrent review limit",
 			// Trusted context & limited history backfill (design §3.2); wording mirrors the zh pair.
-			"field.language.ui": "Plugin interface language",
-			"field.language.agent": "Review and notification language",
+			"field.language.ui": "UI and rationale language",
 			"validate.number": "Enter a nonnegative integer for {label}.",
-			"validate.numberMs": "Enter a whole number of milliseconds from 0 to 2,147,483,647 for {label}. The maximum is about 24.9 days.",
 			"validate.option": "Choose a supported option for {label}.",
 			"validate.duplicate": "Duplicate entry in {label}: {item}.",
 			"validate.limit": "{label} exceeds the limit ({limit}).",
@@ -1892,56 +2005,32 @@ window.__ModuleLoader__.load({
 			"option.language.ui.auto": "Follow DSH",
 			"option.language.ui.zh": "Chinese",
 			"option.language.ui.en": "English",
-			"option.language.agent.zh": "Chinese",
-			"option.language.agent.en": "English",
 			"help.language.ui": "With “Follow DSH” selected, the plugin follows the host interface language. Original commands and model replies in existing records are unchanged.",
-			"help.language.agent": "This applies to later requests without changing the interface language.",
 			"hint.trigger.presets": "Only sessions using a selected preset are eligible for review.",
-			"hint.trigger.unknown": "By default, DSH handles the request.",
-			"hint.trigger.auditEverySkip": "By default, repeated skips for the same reason in one session are grouped.",
-			"field.trigger.subagents": "Approval for delegated agents",
-			"option.trigger.subagents.review": "Review eligible requests",
-			"option.trigger.subagents.skip": "Leave delegated requests to DSH",
-			"hint.trigger.subagents": "The root session’s permission preset determines eligibility.",
-			"help.trigger.subagents": "The plugin does not expand a delegated agent’s sandbox. Delegated requests handled by the plugin have no manual fallback; DSH handles requests outside that scope.",
+			"field.trigger.subagents": "Auto-approve delegated agent escalations",
+			"option.trigger.subagents.review": "On",
+			"option.trigger.subagents.skip": "Off",
+			"hint.trigger.subagents": "When enabled, escalations from delegated agents are also reviewed whenever the root session uses Auto approval. Each subagent session can still override its review model; denials for delegated agents cannot hand off to a human and are rejected directly.",
+			"help.trigger.subagents": "The plugin does not expand a delegated agent's sandbox. Delegated requests it handles cannot hand off to a human; when off, DSH handles them.",
 			"hint.reviewer.model": "Used when neither a session choice nor a rule applies.",
-			"hint.effort": "Automatic uses the default set by DSH or the model service.",
+			"hint.effort": "Auto (model default) uses the default set by DSH or the model service.",
 			"hint.reviewer.parentModelRules": "Rules use the acting assistant’s model only if neither this session nor its delegation root has a review model choice.",
 			"hint.language.ui": "Choose the language for settings, approval cards, and records.",
-			"hint.language.agent": "Choose the language for review prompts and notices sent to the assistant.",
-			"hint.reviewer.timeoutMs": "Preparing material, investigating, and reaching a model decision share this time limit. A value of 0 times out immediately.",
-			"hint.reviewer.allowShareReads": "When enabled, the reviewer can read relevant material from network shares that DSH can access and send what it needs for the decision to the selected review model. This setting does not grant the acting assistant additional permissions.",
-			"help.reviewer.allowShareReads": "When this is off, the reviewer does not look up network shares. Material already in the session may still be used for review. Turning this off cannot recall anything already sent. It does not change the assistant’s permissions or which actions need approval.",
+			"hint.reviewer.timeoutMs": "Preparing material, investigating, and reaching a model decision share this time limit; queueing does not count toward it. 10 seconds or more is recommended.",
+			"hint.reviewer.allowShareReads": "When off, UNC paths, mapped network drives, and symlinks are skipped. When on, read-only access is used only as needed without widening assistant permissions.",
+			"help.reviewer.allowShareReads": "When this is off, the reviewer does not read network shares. Material already in the session may still be used for review, and anything already sent is not retracted.",
 			"help.reviewer.allowShareReads.platform": "This platform cannot identify mounted network directories. Even with network share reads off, the reviewer may read files there and send relevant content to the selected model. Material already in the session may still be used for review. Turning this off cannot recall anything already sent. It does not change the assistant’s permissions or which actions need approval.",
 			"shareReads.platformLimit": "This platform cannot identify mounted network directories. Even with network share reads off, the reviewer may read files there and send relevant content to the selected model.",
-			"shareReads.driveTypesUnavailable": "The reviewer could not identify the drive type in the last {count} checks: {reason}.",
-			"shareReads.driveTypesReason.start-failed": "Windows PowerShell could not be started",
-			"shareReads.driveTypesReason.timeout": "the check timed out",
-			"shareReads.driveTypesReason.bad-result": "the check returned no usable result",
-			"shareReads.driveTypesUnavailableNoReason": "The reviewer could not identify the drive type in the last {count} checks.",
-			"shareReads.driveTypesImpact": "The reviewer skips these paths and may miss local files. Review can continue if other evidence is sufficient. Ask your DSH administrator to check the drive lookup. You do not need to enable network shares for this.",
-			"hint.ui.humanCardDuringReview": "Main and forked sessions can accept a manual answer before automatic review finishes.",
-			"hint.human.timeoutMs": "In milliseconds. Zero means no time to answer manually.",
-			"hint.human.timeoutFrom": "Start the clock when the request arrives or when it is handed to a person.",
-			"hint.mode": "Choose whether the plugin handles new escalation requests.",
+			"hint.mode": "When on, eligible escalation requests are reviewed by the plugin first and run directly once approved; when off, DSH handles every approval itself.",
 			"hint.allowEscalationTo": "Requests above this level are denied directly.",
-			"hint.unknownSubject": "By default, an unidentified action is denied directly.",
 			"hint.fallback": "Some requests are denied directly, for example when they match a denial rule. Those requests don’t go to manual approval, and neither do requests the plugin handles for delegated agents.",
 			"hint.ui.inject": "Choose which outcomes to report to the assistant that requested the action.",
-			"hint.concurrency.models": "Set one review model per row. Unlisted models have no extra limit.",
-			"hint.concurrency.max": "Zero prevents new reviews from starting.",
-			"hint.concurrency.perSession": "The default is one at a time. Zero prevents new reviews in that session.",
-			"hint.concurrency.queueMax": "All sessions share this limit. Zero disables queueing.",
-			"hint.concurrency.queueTimeoutMs": "In milliseconds. At zero, a request that needs to queue times out immediately.",
-			"hint.concurrency.queueCountsTowardReview": "Queue time is counted separately by default.",
+			"hint.concurrency.models": "For each row, enter the full provider/model and a limit of at least 1; clear the limit to delete the row.",
+			"hint.concurrency.max": "Leave blank for no limit. Raising the limit wakes queued requests at once; lowering it does not interrupt active reviews.",
 			// Standing hints for the fourteen shared-budget keys (design §3.6/§7.2): unit, effective
 			// default and zero-value semantics.
-			"help.concurrency.models": "Zero prevents new reviews using that model. Other models can continue within their own limits.",
-			"help.concurrency.max": "Raising the limit lets the plugin reconsider queued requests. Lowering it does not interrupt active reviews.",
-			"help.concurrency.perSession": "A review starts only when the global, session, and model limits all allow it.",
-			"help.concurrency.queueMax": "A request can still start immediately if there is capacity. If it cannot start or queue, the automatic review fallback applies.",
-			"help.concurrency.queueTimeoutMs": "The queue time limit belongs to this request. Changing the setting does not restart its clock.",
-			"help.concurrency.queueCountsTowardReview": "When on, the total review clock starts when the request arrives. The queue limit also applies; the earlier deadline wins.",
+			"help.concurrency.models": "Limits concurrent reviews per model; it applies together with the global limit.",
+			"help.concurrency.max": "The maximum number of reviews running at the same time. Per-model limits are set separately below.",
 			// Expanded help for budget, timeout and step keys (design §3.6/§7.2): where the effective
 			// value comes from (unset = effective default), unit, legal range (non-negative integers;
 			// ms keys capped at 2147483647), zero-value semantics and on-limit consequences; help
@@ -1963,14 +2052,10 @@ window.__ModuleLoader__.load({
 			"risk.capture.full": "Saving will turn on full-text recording.",
 			"risk.capture.risk": "Local records may contain private conversations, commands, and model replies.",
 			"risk.records.view": "View record settings",
-			"risk.disk.none": "Records are not deleted automatically. Disk use will keep growing.",
-			"risk.disk.afterSave": "After saving, records will no longer be deleted automatically. Disk use will keep growing.",
 			"risk.locate": "Check “{field}”",
-			"view.approvalEnded": "This approval has ended. Changing settings won’t change its outcome.",
-			"view.stillAnswerable": "You can still decide on this approval card.",
 			"datause.title": "What information is used for review",
-			"datause.body": "Automatic approval sends the commands, relevant conversations, and file contents needed for its decision to the selected review model service. This information may include private project information, passwords, or keys. Before enabling automatic approval, make sure the selected model service is suitable for handling this information.",
-			"datause.fallback": "If the selected model is unavailable, the plugin falls back as documented to another configured model (it tries the global default directly) and sends the material to the receiver actually used; it never adds a receiver on its own or switches providers within the retries of the same review.",
+			"datause.recommend": "Choose a model that handles long conversations and scripts well (e.g., DeepSeek V4.1 Flash, GLM-5.4).",
+			"datause.body": "Relevant commands, conversation history, and files are sent to the selected review service.",
 			// are no longer used.
 			"install.loading": "Checking installation status…",
 			"install.incomplete": "Installation is not complete.",
@@ -1982,122 +2067,79 @@ window.__ModuleLoader__.load({
 			// Per-field source line on the settings page (design §10.2; §6.4.2 "Source: {source}").
 			"card.source": "Source: {source}",
 			"value.off": "Off",
-			"field.ui.trace.diskMaxBytes": "Total record size limit (bytes)",
-			"help.ui.trace.diskMaxBytes": "The plugin removes the oldest inactive finished-session records first. The session count limit still applies separately.",
-			"hint.ui.trace.diskMaxBytes": "Above the limit, records of finished sessions are removed. Zero disables this limit.",
 		};
 
-		/** 字段带 section 标记（scope/manual/queue/records/language/advanced）说明所属分区；页面分组以 GROUPS 为准（其项按 path 寻位，见下）。默认模型行、「接管预设」、按执行模型映射表与模型并发映射表共四个专用控件经 GROUPS 的 `special` 项渲染；不渲染分区标题（requirements §6.1）。 */
-
 		/**
-		 * 普通字段行；基本设置的默认模型行（模型＋强度）、接管范围的「接管预设」（多选下拉，requirements §6.1）、
-		 * 模型选择规则的按执行模型映射表与排队并发的模型并发映射表（concurrencyModelsRow）由专用控件渲染（design §7.2），不在本表内。
-		 * path 指向命名空间分节内的路径；标签与校验文案走字典（键 `field.<path.join('.')>`），helpKey 由 path 推导；
-		 * `optionLabels` 走字典，键为 `option.<path.join('.')>.<值>`（design §7.2）。
+		 * 设置页字段（requirements §5.3、§6.1；design §2.1/§2.2）：四组约 14 项。
+		 * 条目形状 `{ section, path, labelKey, kind, options?, unit?, min?, blank? }`：
+		 * - 标签与校验文案走字典（`field.<path>`、`hint.<path>`、`help.<path>`），选项文案 `option.<path>.<值>`；
+		 * - `unit: "s"`：输入即秒，写入 `× 1000` 毫秒，`min: 1`（存量 `0` 原样显示、未改动不校验，见 `fromDraft`）；
+		 * - `blank: "unlimited"`：上限类，清空输入＝显式写 `""`（不限），恢复默认另走 `unset`（design §2.3）。
+		 * 默认模型行、接管预设、按执行模型映射表、同任务并发开关行与模型限速表由专用控件渲染（GROUPS 的 `special`）。
+		 * 不在页面的后台默认（`human.timeoutMs`、`trigger.unknown`、`audit.*`、`context.redactPatterns`、
+		 * `language.prompt`、`ui.trace.diskMaxBytes`、`ui.trace.turnSummary`）不在此表。
 		 */
 		const FIELDS = [
-			// 接管范围与审批规则（design §9.1 顺序）。
-			{ section: "scope", path: ["mode"], labelKey: "field.mode", kind: "select", options: ["rules", "off"] },
-			{ section: "scope", path: ["allowEscalationTo"], labelKey: "field.allowEscalationTo", kind: "select", options: ["workspace-write", "danger-full-access"] },
-			{ section: "scope", path: ["unknownSubject"], labelKey: "field.unknownSubject", kind: "select", options: ["reject", "review"] },
-			{ section: "scope", path: ["trigger", "unknown"], labelKey: "field.trigger.unknown", kind: "select", options: ["skip", "review"] },
-			{ section: "scope", path: ["trigger", "subagents"], labelKey: "field.trigger.subagents", kind: "select", options: ["review", "skip"] },
-			{ section: "scope", path: ["trigger", "auditEverySkip"], labelKey: "field.trigger.auditEverySkip", kind: "bool" },
-			// 人工审批：fallback 归基本设置（requirements §6.1），不在本组重复渲染。
-			{ section: "manual", path: ["ui", "humanCardDuringReview"], labelKey: "field.ui.humanCardDuringReview", kind: "bool" },
-			{ section: "manual", path: ["human", "timeoutMs"], labelKey: "field.human.timeoutMs", kind: "number", unit: "ms" },
-			{ section: "manual", path: ["human", "timeoutFrom"], labelKey: "field.human.timeoutFrom", kind: "select", options: ["request", "handoff"] },
-			// 排队与并发。
-			{ section: "queue", path: ["concurrency", "max"], labelKey: "field.concurrency.max", kind: "number" },
-			{ section: "queue", path: ["concurrency", "perSession"], labelKey: "field.concurrency.perSession", kind: "number" },
-			{ section: "queue", path: ["concurrency", "queueMax"], labelKey: "field.concurrency.queueMax", kind: "number" },
-			{ section: "queue", path: ["concurrency", "queueTimeoutMs"], labelKey: "field.concurrency.queueTimeoutMs", kind: "number", unit: "ms" },
-			{ section: "queue", path: ["concurrency", "queueCountsTowardReview"], labelKey: "field.concurrency.queueCountsTowardReview", kind: "bool" },
-			// 审查记录：呈现开关、采集档、两组保留上限；读取不再受旧条数窗口或单字段字节上限限制。
-			{ section: "records", path: ["ui", "trace", "ownView"], labelKey: "field.ui.trace.ownView", kind: "bool" },
+			// 组 1 核心设置（模型行由专用控件渲染，见 SPECIAL_FIELD_PATHS.model）。
+			{ section: "core", path: ["mode"], labelKey: "field.mode", kind: "select", options: ["rules", "off"] },
+			{ section: "core", path: ["fallback"], labelKey: "field.fallback", kind: "select", options: ["reject", "ask"] },
+			{ section: "core", path: ["reviewer", "timeoutMs"], labelKey: "field.reviewer.timeoutMs", kind: "number", unit: "s", min: 1 },
+			// 组 2 安全边界与外观。
+			{ section: "safety", path: ["rules", "h2Mode"], labelKey: "field.rules.h2Mode", kind: "select", options: ["strict", "recurse-and-autovar"] },
+			{ section: "safety", path: ["reviewer", "allowShareReads"], labelKey: "field.reviewer.allowShareReads", kind: "bool" },
+			{ section: "safety", path: ["ui", "cardStyleDuringReview"], labelKey: "field.ui.cardStyleDuringReview", kind: "select", options: ["compact", "expanded"] },
+			{ section: "safety", path: ["trigger", "subagents"], labelKey: "field.trigger.subagents", kind: "select", options: ["review", "skip"] },
+			{ section: "safety", path: ["allowEscalationTo"], labelKey: "field.allowEscalationTo", kind: "select", options: ["workspace-write", "danger-full-access"] },
+			// 组 3 并发与模型规则：全局上限留空＝不限（显式写 ""）；同任务并发由派生开关行渲染（special taskConcurrency）。
+			{ section: "concurrency", path: ["concurrency", "max"], labelKey: "field.concurrency.max", kind: "number", min: 1, blank: "unlimited" },
+			// 组 4 记录、语言与通知。
+			{ section: "records", path: ["language", "ui"], labelKey: "field.language.ui", kind: "select", options: ["auto", "zh", "en"] },
+			{ section: "records", path: ["ui", "inject"], labelKey: "field.ui.inject", kind: "select", options: ["all", "reject", "off"] },
 			{ section: "records", path: ["ui", "trace", "capture"], labelKey: "field.ui.trace.capture", kind: "select", options: ["off", "summary", "full"] },
-			{ section: "records", path: ["ui", "trace", "turnSummary"], labelKey: "field.ui.trace.turnSummary", kind: "bool" },
-			{ section: "records", path: ["ui", "trace", "legacyRow"], labelKey: "field.ui.trace.legacyRow", kind: "bool" },
-			{ section: "records", path: ["ui", "trace", "diskKeepSessions"], labelKey: "field.ui.trace.diskKeepSessions", kind: "number" },
-			{ section: "records", path: ["ui", "trace", "diskMaxBytes"], labelKey: "field.ui.trace.diskMaxBytes", kind: "number", unit: "bytes" },
-			// 语言与通知。
-			{ section: "language", path: ["language", "ui"], labelKey: "field.language.ui", kind: "select", options: ["auto", "zh", "en"] },
-			{ section: "language", path: ["language", "agent"], labelKey: "field.language.agent", kind: "select", options: ["zh", "en"] },
-			{ section: "language", path: ["ui", "inject"], labelKey: "field.ui.inject", kind: "select", options: ["all", "reject", "off"] },
-			// 基本设置与隐私组字段（模型行由专用控件渲染）。共享盘读取开关在隐私组，资料说明是组内常驻块
-			// （requirements §6.1／§6.4）；布尔下拉的展开说明解释两个常见问题（design §10.2），盘符类型查询
-			// 持续不可用时在常驻说明之后就地提示（同一处渲染，见 `driveTypesNotice`）。
-			{ section: "advanced", path: ["reviewer", "allowShareReads"], labelKey: "field.reviewer.allowShareReads", kind: "bool" },
-			{ section: "advanced", path: ["reviewer", "reusePastAnalyses"], labelKey: "field.reviewer.reusePastAnalyses", kind: "bool" },
-			{ section: "advanced", path: ["reviewer", "timeoutMs"], labelKey: "field.reviewer.timeoutMs", kind: "number", unit: "ms" },
-			{ section: "advanced", path: ["fallback"], labelKey: "field.fallback", kind: "select", options: ["reject", "ask"] },
+			{ section: "records", path: ["ui", "trace", "diskKeepSessions"], labelKey: "field.ui.trace.diskKeepSessions", kind: "number", min: 1, blank: "unlimited" },
+			{ section: "records", path: ["ui", "trace", "ownView"], labelKey: "field.ui.trace.ownView", kind: "bool" },
 		];
 
 		/**
-		 * 设置页分组（requirements §6.1、design §9.1）：按 6.4 总表顺序八组，初次只展开基本设置。
-		 * 每项 `paths` 按设计表显示顺序列字段路径（FIELDS 按路径寻位），`special` 是挂进该组的
-		 * 专用行（渲染函数名）；基本设置专用行是模型行（模型＋强度）。资料用途块在隐私组标题下常驻，
-		 * 保证组收起时仍可见。折叠组用 `hidden` 保持挂载——fieldShell 含钩子，关闭只隐藏不卸载，
-		 * 调用数量及顺序在任何渲染中不变（design B §1 挂载不变量）。
-		 * `records` 组（ui.trace 六键：两项呈现开关组＋两项近似行开关＋文件数上限与总占用上限；
-		 * design B §3 三项热生效记录设置在列）。
+		 * 设置页分组（requirements §6.1；design §2.1/§2.8）：四组，初次只展开第 1 组「核心设置」，
+		 * 其余收起并带一行生效摘要。每项按显示顺序列字段路径（FIELDS 按路径寻位）或 `special` 专用行；
+		 * `fold` 标记的连续项收进组内二级折叠（原生 `<details>`，默认收起）。
+		 * 折叠组用 `hidden` 保持挂载——fieldShell 含钩子，关闭只隐藏不卸载，调用数量及顺序在任何渲染中不变。
 		 */
 		const GROUPS = [
 			{
-				id: "basic",
-				titleKey: "group.basic",
-				hintKey: "group.basic.hint",
-				items: [
-					{ special: "model" },
-					{ path: ["reviewer", "timeoutMs"] },
-					{ path: ["fallback"] },
-				],
-			},
-			{
-				id: "scope",
-				titleKey: "group.scope",
-				hintKey: "group.scope.hint",
+				id: "core",
+				titleKey: "group.core",
+				hintKey: "group.core.hint",
 				items: [
 					{ path: ["mode"] },
-					{ path: ["allowEscalationTo"] },
-					{ path: ["unknownSubject"] },
-					{ special: "presets" },
-					{ path: ["trigger", "unknown"] },
-					{ path: ["trigger", "subagents"] },
-					{ path: ["trigger", "auditEverySkip"] },
+					{ special: "model" },
+					{ path: ["fallback"] },
+					{ path: ["reviewer", "timeoutMs"] },
 				],
 			},
-			{ id: "modelRules", titleKey: "group.modelRules", hintKey: "group.modelRules.hint", items: [{ special: "map" }] },
 			{
-				id: "privacy",
-				titleKey: "group.privacy",
-				hintKey: "group.privacy.hint",
+				id: "safety",
+				titleKey: "group.safety",
+				hintKey: "group.safety.hint",
 				items: [
+					{ path: ["rules", "h2Mode"] },
 					{ path: ["reviewer", "allowShareReads"] },
-					{ path: ["reviewer", "reusePastAnalyses"] },
+					{ path: ["ui", "cardStyleDuringReview"] },
+					{ path: ["trigger", "subagents"] },
+					{ special: "presets", fold: "safety.advanced" },
+					{ path: ["allowEscalationTo"], fold: "safety.advanced" },
 				],
 			},
 			{
-				id: "manual",
-				titleKey: "group.manual",
-				hintKey: "group.manual.hint",
-				items: [
-					{ path: ["ui", "humanCardDuringReview"] },
-					{ path: ["human", "timeoutMs"] },
-					{ path: ["human", "timeoutFrom"] },
-				],
-			},
-			{
-				id: "queue",
-				titleKey: "group.queue",
-				hintKey: "group.queue.hint",
+				id: "concurrency",
+				titleKey: "group.concurrency",
+				hintKey: "group.concurrency.hint",
 				items: [
 					{ path: ["concurrency", "max"] },
-					{ path: ["concurrency", "perSession"] },
-					{ special: "concurrencyModels" },
-					{ path: ["concurrency", "queueMax"] },
-					{ path: ["concurrency", "queueTimeoutMs"] },
-					{ path: ["concurrency", "queueCountsTowardReview"] },
+					{ special: "taskConcurrency" },
+					{ special: "map", fold: "concurrency.modelRules" },
+					{ special: "concurrencyModels", fold: "concurrency.rateLimits" },
 				],
 			},
 			{
@@ -2105,25 +2147,16 @@ window.__ModuleLoader__.load({
 				titleKey: "group.records",
 				hintKey: "group.records.hint",
 				items: [
-					{ path: ["ui", "trace", "ownView"] },
-					{ path: ["ui", "trace", "capture"] },
-					{ path: ["ui", "trace", "turnSummary"] },
-					{ path: ["ui", "trace", "legacyRow"] },
-					{ path: ["ui", "trace", "diskKeepSessions"] },
-					{ path: ["ui", "trace", "diskMaxBytes"] },
-				],
-			},
-			{
-				id: "language",
-				titleKey: "group.language",
-				hintKey: "group.language.hint",
-				items: [
 					{ path: ["language", "ui"] },
-					{ path: ["language", "agent"] },
 					{ path: ["ui", "inject"] },
+					{ path: ["ui", "trace", "capture"] },
+					{ path: ["ui", "trace", "diskKeepSessions"] },
+					{ path: ["ui", "trace", "ownView"] },
 				],
 			},
 		];
+		/** 初次展开的组（requirements §6.1：只展开第 1 组）。 */
+		const INITIAL_OPEN_GROUP = "core";
 
 		/**
 		 * 字段 → 所属折叠组（design §9.1）：专用控件的字段身份以其 fieldShell 路径为准；
@@ -2134,6 +2167,7 @@ window.__ModuleLoader__.load({
 			presets: "trigger.presets",
 			map: "reviewer.parentModelRules",
 			concurrencyModels: "concurrency.models",
+			taskConcurrency: "concurrency.perTask",
 		};
 		/** @type {Map<string, string>} 字段路径（"." 连接）→ 组 id。 */
 		const FIELD_GROUP_OF = new Map(
@@ -2144,8 +2178,8 @@ window.__ModuleLoader__.load({
 				]),
 			),
 		);
-		// 推理强度与模型共用一个外壳，不是独立渲染项；定位错误时仍归基本设置。
-		FIELD_GROUP_OF.set("reviewer.effort", "basic");
+		// 推理强度与模型共用一个外壳，不是独立渲染项；定位错误时仍归核心设置。
+		FIELD_GROUP_OF.set("reviewer.effort", "core");
 		/** 表单字段序（按组序，推理强度紧随模型）：组外提示按此顺序列出。 */
 		const FORM_FIELD_ORDER = GROUPS.flatMap((group) =>
 			group.items.map((item) => (item.special !== undefined ? SPECIAL_FIELD_PATHS[item.special] : item.path.join("."))),
@@ -2157,6 +2191,7 @@ window.__ModuleLoader__.load({
 			["reviewer.effort", "card.map.col.effort"],
 			["trigger.presets", "card.presets.label"],
 			["reviewer.parentModelRules", "card.field.parentModelRules"],
+			["concurrency.perTask", "field.concurrency.perTask"],
 			["concurrency.models", "card.field.concurrencyModels"],
 		]);
 
@@ -2251,7 +2286,7 @@ window.__ModuleLoader__.load({
 			".dsafm_input:disabled{color:var(--dsw-alias-label-tertiary);cursor:default}",
 			".dsafm_area{min-height:64px;height:auto;padding:8px 12px;white-space:pre;overflow:auto;box-sizing:border-box}",
 			// 底部：唯一「保存」（实心，不可保存置灰）；失败文案用现行错误别名（官方 .failed 笔误不照抄）。
-			".dsafm_footer{display:flex;align-items:center;gap:8px;padding:10px 0;flex-wrap:wrap;position:sticky;bottom:0;z-index:2;background:var(--dsw-alias-bg-module-platform);border-top:.5px solid var(--dsw-alias-border-l2)}",
+			".dsafm_footer{display:flex;align-items:center;gap:8px;padding:10px 0;flex-wrap:wrap;border-top:.5px solid var(--dsw-alias-border-l2)}",
 			".dsafm_unsaved{color:var(--dsw-alias-label-primary);font-weight:600}",
 			".dsafm_leavewarn{color:var(--dsw-alias-label-secondary)}",
 			".dsafm_form_blocked .dsafm_footer{position:static}",
@@ -2406,19 +2441,25 @@ window.__ModuleLoader__.load({
 			// 排在前面会被 .dsafm_button 的 border:none/background:none/padding:0 覆盖回纯文本形态。
 			".dsafm_map_add{align-self:flex-start;display:inline-flex;align-items:center;padding:4px 14px;border:.5px solid var(--dsw-alias-border-l4);border-radius:8px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary)}",
 			".dsafm_map_add:hover:not(:disabled){color:var(--dsw-alias-label-primary)}",
-			".dsafm_badge{flex:none;font-size:11px;color:#92400e;margin-left:6px}",
-			"body[data-ds-dark-theme] .dsafm_badge{color:var(--dsw-alias-state-warn-primary)}",
+			".dsafm_badge{flex:none;display:inline-flex;align-items:center;font-size:11px;line-height:16px;padding:1px 7px;border-radius:8px;white-space:nowrap;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary)}",
+			".dsafm_badge_allow{background:var(--dsw-alias-state-success-tertiary,var(--dsw-alias-bg-module-platform));color:var(--dsw-alias-state-success-label,var(--dsw-alias-label-primary))}",
+			".dsafm_badge_deny{background:var(--dsw-alias-state-error-tertiary,var(--dsw-alias-bg-module-platform));color:var(--dsw-alias-state-error-label,var(--dsw-alias-state-error-primary))}",
+			".dsafm_badge_warn{background:var(--dsw-alias-state-warn-tertiary);color:var(--dsafm-warn-text)}",
+			".dsafm_badge_neutral{background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary)}",
+			".dsafm_seat_err{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-state-error-primary);margin-left:6px}",
+			".dsafm_form,.dsafm_dock,.dsafm_review,.dsafm_seatwrap{--dsafm-warn-text:#92400e}",
+			"body[data-ds-dark-theme] .dsafm_form,body[data-ds-dark-theme] .dsafm_dock,body[data-ds-dark-theme] .dsafm_review,body[data-ds-dark-theme] .dsafm_seatwrap{--dsafm-warn-text:var(--dsw-alias-state-warn-label)}",
 			".dsafm_hint{color:var(--dsw-alias-label-tertiary);font-size:12px;overflow-wrap:anywhere}",
 			// 座位按内容取宽，窄视口下会越出视口（不加上限时 375 英文档右缘 378）；上限取「容器宽」与
 			// 「视口宽减 156（左邻接约 124 与右缘留白约 32 的预算）」的较小值，模型段随省略号收缩、档位段保持完整。
 			// 宿主布局变化时重核该预算。
-			".dsafm_seat{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 8px;border:none;border-radius:14px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;cursor:pointer;min-width:0;max-width:min(100%, calc(100vw - 156px))}",
+			".dsafm_seat{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 8px;border:none;border-radius:14px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;cursor:pointer;min-width:0;max-width:min(100%, calc(100vw - 156px))}",
+			".dsafm_seat:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}",
+			".dsafm_seat:disabled{cursor:default;opacity:.6}",
 			// 触发器两段（design §7.3）：模型段可收缩并省略自身文本，档位段不参与省略。
 			".dsafm_seat_model{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
 			".dsafm_seat_effort{flex:none;white-space:nowrap}",
 			".dsafm_effort_label{flex:none;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}",
-			".dsafm_item{display:flex;flex-direction:column}",
-			".dsafm_item_group{font-size:11px;color:var(--dsw-alias-label-tertiary)}",
 			".dsafm_seat_pending{flex:0 1 auto;min-width:0;font-size:11px;color:#92400e;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
 			"body[data-ds-dark-theme] .dsafm_seat_pending{color:var(--dsw-alias-state-warn-primary)}",
 			// 会话控件的分置提示挂在座位下方（design §7.2/§7.3）：纵向堆叠，不挤压输入行高度。
@@ -2468,22 +2509,11 @@ window.__ModuleLoader__.load({
 			".dsafm_review_count{flex:1;min-width:0;color:var(--dsw-alias-label-tertiary);font-size:12px}",
 			".dsafm_review_list{display:flex;flex-direction:column;gap:6px}",
 			".dsafm_review_item{display:flex;flex-direction:column;gap:2px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-module-platform);padding:8px 10px;min-width:0}",
-			".dsafm_review_head{display:flex;align-items:baseline;gap:8px;min-width:0;flex-wrap:wrap;border:none;background:none;cursor:pointer;font-family:inherit;color:inherit;text-align:left;padding:0}",
+			".dsafm_review_head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 8px;align-items:baseline;min-width:0;border:none;background:none;cursor:pointer;font-family:inherit;color:inherit;text-align:left;padding:0;width:100%}",
+			".dsafm_review_head:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px;border-radius:6px}",
 			".dsafm_review_head:hover{color:var(--dsw-alias-label-primary)}",
-			".dsafm_review_tool{font-weight:500;overflow-wrap:anywhere}",
-			".dsafm_review_subject{font-size:11px;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}",
-			".dsafm_review_decision{font-size:12px;color:var(--dsw-alias-label-secondary)}",
-			".dsafm_review_decision_allow{color:var(--dsw-alias-state-business-primary)}",
-			".dsafm_review_decision_deny{color:var(--dsw-alias-state-error-primary)}",
-			".dsafm_review_decision_sub{font-size:11px;color:var(--dsw-alias-label-tertiary)}",
-			".dsafm_review_meta{font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;margin-left:auto}",
-			".dsafm_review_z{font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}",
 			// 降级提示（11px 小字）：浅色主题宿主 warn-primary 令牌为琥珀色（#F59E0B 级），白底对比约
 			// 对比 2.2:1 不达标——浅色改用深棕（与告警行浅色文字同源），深色回退宿主令牌。
-			".dsafm_review_degraded{font-size:11px;color:#92400e}",
-			"body[data-ds-dark-theme] .dsafm_review_degraded{color:var(--dsw-alias-state-warn-primary,#b8860b)}",
-			".dsafm_review_equation{font-size:12px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}",
-			".dsafm_review_unmatched{color:var(--dsw-alias-label-tertiary)}",
 			".dsafm_review_detail{display:flex;flex-direction:column;gap:8px;margin-top:6px;border-top:.5px solid var(--dsw-alias-border-l2);padding-top:8px}",
 			".dsafm_review_section{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_review_text{font-family:var(--ds-font-family-code);font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:var(--dsw-alias-bg-module-platform);border-radius:8px;padding:8px 10px;color:var(--dsw-alias-label-primary)}",
@@ -2500,6 +2530,7 @@ window.__ModuleLoader__.load({
 			// （无 @supports 保护），不支持容器查询的浏览器连宿主设置页也无法正确呈现；而按视口隐藏表头却
 			// 按容器显示列名，会在视口 ≤520px、容器 >440px 时重现前面的列名辨认问题。
 			"@container dsafm (max-width:440px){.dsafm_ctl{flex-direction:column}.dsafm_ctl>*{width:100%}.dsafm_f_head{flex-wrap:wrap}.dsafm_labelgroup{min-width:100%}.dsafm_footer{flex-wrap:wrap}.dsafm_map_head,.dsafm_cmap_head{display:none}.dsafm_map_row,.dsafm_cmap_row{grid-template-columns:minmax(0,1fr)}.dsafm_cell_label{position:static;width:auto;height:auto;margin:0;overflow:visible;clip:auto;white-space:normal}.dsafm_map_rowwrap + .dsafm_map_rowwrap{margin-top:4px;padding-top:10px;border-top:.5px solid var(--dsw-alias-border-l2)}}",
+			".dsafm_config_error{margin:0 0 10px}",".dsafm_config_error_item{margin-top:4px;overflow-wrap:anywhere}",".dsafm_config_error code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px}",".dsafm_group_panel .dsafm_subfold{margin:6px 0;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;padding:0 10px}",".dsafm_subfold_head{cursor:pointer;padding:8px 0;font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary)}",".dsafm_taskconc{display:flex;flex-direction:column;gap:6px;min-width:0}",".dsafm_switch{align-self:flex-start;min-height:24px;padding:2px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:12px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;cursor:pointer}",".dsafm_switch[aria-checked='true']{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary)}",".dsafm_switch:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",".dsafm_taskconc_count{display:flex;align-items:center;gap:8px;min-width:0}",".dsafm_field_error{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}",".dsafm_risk_title{margin:0 0 2px;font-weight:600;color:var(--dsafm-warn-text)}",".dsafm_riskpart{margin:0;font-size:12px;line-height:1.6;color:var(--dsafm-warn-text)}",".dsafm_f_warn.dsafm_riskline.dsafm_risk_task{padding:8px 10px}",".dsafm_auto_short{display:inline-flex;align-items:center;gap:4px;color:var(--dsafm-warn-text);border-color:var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary)}",".dsafm_dockcard_compact{display:flex;flex-direction:column;gap:4px;width:100%;max-width:var(--dsh-chat-content-width,760px);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,12px);background:var(--dsw-alias-bg-layer-2);font-family:var(--dsh-font-family-base,inherit);padding:8px 12px;box-sizing:border-box}",".dsafm_compact_bar{display:flex;align-items:center;gap:8px;min-width:0}",".dsafm_compact_status{flex:1;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",".dsafm_takeoverbtn{flex:none;min-height:24px;padding:2px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:8px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",".dsafm_takeoverbtn:hover{background:var(--dsw-alias-interactive-bg-hover)}",".dsafm_takeoverbtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",".dsafm_compact_summary{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",".dsafm_compact_body{display:flex;flex-direction:column;gap:6px;min-width:0;padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l2)}",".dsafm_takeover_hint{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",".dsafm_compact_body .dsafm_dock_actions{padding:0}",".dsafm_dot{display:inline-block;flex:none;width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-label-tertiary)}",".dsafm_dot_pulse{background:var(--dsw-alias-brand-primary);animation:dsafm_pulse 1.6s ease-in-out infinite}",".dsafm_dot_warn{background:var(--dsw-alias-state-warn-primary)}","@keyframes dsafm_pulse{0%,100%{opacity:1}50%{opacity:.35}}",".dsafm_dock_footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex:none;padding:8px 16px 12px;border-top:.5px solid var(--dsw-alias-border-l2)}",".dsafm_dock_footer .dsafm_dock_actions{padding:0}",".dsafm_dock_footer .dsafm_dock_actions:empty{display:none}",".dsafm_handoff_line{flex:1;min-width:0}",".dsafm_handoff_remaining{flex:none;font-weight:400;font-variant-numeric:tabular-nums}",".dsafm_handoff_timeout{font-size:12px;line-height:18px;color:var(--dsafm-warn-text)}",".dsafm_handoff_reason{display:flex;flex-direction:column;gap:4px;min-width:0}",".dsafm_handoff_reason_title{font-size:13px;line-height:18px;color:var(--dsw-alias-label-primary)}",".dsafm_handoff_cause{margin:0;font-size:13px;line-height:1.6;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}",".dsafm_dock_reasonlabel{font-weight:500}",".dsafm_effort{flex:none;font-size:11px;color:var(--dsw-alias-label-secondary)}",".dsafm_pills{display:flex;flex-wrap:wrap;gap:4px}",".dsafm_pill{display:inline-flex;align-items:center;min-height:24px;padding:2px 8px;border-radius:12px;background:var(--dsw-alias-bg-module-platform);font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",".dsafm_review_filters{display:flex;flex-wrap:wrap;gap:4px;min-width:0}",".dsafm_filter{min-height:24px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",".dsafm_filter:hover{background:var(--dsw-alias-interactive-bg-hover)}",".dsafm_filter_active{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary)}",".dsafm_filter:focus-visible,.dsafm_drawer_tab:focus-visible,.dsafm_copybtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",".dsafm_notice_bar{display:flex;flex-direction:column;gap:2px;padding:6px 10px;border-left:3px solid var(--dsw-alias-state-warn-secondary);border-radius:6px;background:var(--dsw-alias-state-warn-tertiary);font-size:12px;line-height:1.5;color:var(--dsafm-warn-text);overflow-wrap:anywhere}",".dsafm_notice_bar.dsafm_notice_inline{margin:4px 0}",".dsafm_review_summary{min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}",".dsafm_review_time{flex:none;font-size:11px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;white-space:nowrap}",".dsafm_review_sub{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",".dsafm_review_sub code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:11px}",".dsafm_review_note{grid-column:1/-1;font-size:11px;line-height:16px;color:var(--dsafm-warn-text);overflow-wrap:anywhere}",".dsafm_reason_card{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--dsw-alias-bg-module-platform);min-width:0}",".dsafm_manual_note{margin:0;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-primary);white-space:pre-wrap;overflow-wrap:anywhere}",".dsafm_cmdbox_wrap{display:flex;flex-direction:column;gap:4px;min-width:0}",".dsafm_cmdbox_head{display:flex;align-items:center;justify-content:space-between;gap:8px}",".dsafm_cmdbox_label{font-size:12px;color:var(--dsw-alias-label-secondary)}",".dsafm_copybtn{min-height:24px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l4);border-radius:6px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:11px;line-height:1.5;cursor:pointer}",".dsafm_cmdbox{box-sizing:border-box;margin:0;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-bg-module-platform);font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;max-height:220px;color:var(--dsw-alias-label-primary)}",".dsafm_cmdbox.dsafm_cmdbox_fold{max-height:84px;overflow:hidden}",".dsafm_review_meta_lines{display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",".dsafm_request_line,.dsafm_cwd_line{display:flex;gap:8px;align-items:baseline;min-width:0}",".dsafm_cwd_line code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;overflow-wrap:anywhere}",".dsafm_metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}",".dsafm_metric{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2);min-width:0}",".dsafm_metric_title{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}",".dsafm_metric_value{font-size:12px;line-height:1.6;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}",".dsafm_metric_sub{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",".dsafm_drawers{display:flex;flex-direction:column;gap:6px;min-width:0}",".dsafm_drawer_tabs{display:flex;flex-wrap:wrap;gap:4px}",".dsafm_drawer_tab{min-height:24px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",".dsafm_drawer_tab_active{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary)}",".dsafm_drawer_panel{display:flex;flex-direction:column;gap:8px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;min-width:0}",".dsafm_kv{display:flex;flex-direction:column;gap:4px}",".dsafm_kv_row{display:flex;gap:8px;align-items:baseline;font-size:12px;line-height:1.6;min-width:0}",".dsafm_kv_key{flex:none;color:var(--dsw-alias-label-secondary);min-width:96px}",".dsafm_kv_val{flex:1;min-width:0;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;white-space:pre-wrap}",".dsafm_reason_card .dsafm_review_section{font-size:12px;color:var(--dsw-alias-label-secondary)}","@media (max-width:430px){.dsafm_metrics{grid-template-columns:minmax(0,1fr)}.dsafm_review_head{grid-template-columns:auto minmax(0,1fr)}.dsafm_review_time{grid-column:1/-1}.dsafm_kv_row{flex-direction:column;gap:0}.dsafm_kv_key{min-width:0}}","@media (prefers-reduced-motion: reduce){.dsafm_dot_pulse{animation:none}.dsafm_group_head::before{transition:none}}",
 		].join("");
 		if (typeof document !== "undefined" && document.querySelector('style[data-plugin-css="dsh-approve-for-me"]') === null) {
 			const tag = document.createElement("style");
@@ -2561,6 +2592,10 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
+		 * 字段值 → 编辑框文本（design §2.3）：
+		 * - `unit: "s"`：毫秒 ÷ 1000 显示为秒（存量 `0` 显示 `0`，非整秒值按原值显示，不静默取整）；
+		 * - `blank: "unlimited"`：`""`／缺席显示为空（占位「不限」），其余按数字原样；
+		 * - 其余：原样字符串。
 		 * @param {unknown} value - 字段当前值。
 		 * @param {object} field - 字段定义。
 		 * @returns {string} 编辑框文本。
@@ -2568,11 +2603,18 @@ window.__ModuleLoader__.load({
 		function toDraft(value, field) {
 			if (value === undefined || value === null) return "";
 			if (field.kind === "lines") return Array.isArray(value) ? value.join("\n") : String(value);
+			if (field.kind === "number" && field.unit === "s") {
+				const ms = Number(value);
+				return Number.isFinite(ms) ? String(ms / 1000) : "";
+			}
 			return String(value);
 		}
 
 		/**
-		 * 把编辑框文本解析成写入值。
+		 * 把编辑框文本解析成写入值（design §2.3 三类）。
+		 * - 秒字段（`unit: "s"`）：正整数且 ≥ `min`（1），写入 `× 1000` 毫秒；`0` 不可写（存量 `0` 只在不改动时原样显示）；
+		 * - 上限字段（`blank: "unlimited"`）：清空＝显式写 `""`（不限），填数字须为 ≥ `min` 的整数；
+		 * - 其余数字字段：清空＝不写（`undefined`，保存计划走 unset），非负整数。
 		 * @param {string} text - 编辑框内容。
 		 * @param {object} field - 字段定义。
 		 * @param {(key: string) => string} [translate] - 取词函数（校验文案走字典）；缺省时退回字段键名。
@@ -2583,19 +2625,23 @@ window.__ModuleLoader__.load({
 			const label = t(field.labelKey);
 			const raw = text ?? "";
 			if (field.kind === "number") {
-				if (raw.trim().length === 0) return { ok: true, value: undefined };
-				const value = Number(raw);
-				// 毫秒字段（0–2147483647 整数，requirements §6.4.2 第 516 行）：非整数、负值或超界一律报毫秒范围句。
-				if (field.unit === "ms") {
-					if (!Number.isSafeInteger(value) || value < 0 || value > 2147483647) {
-						return { ok: false, error: fillLiteral(t("validate.numberMs"), "{label}", label) };
+				const trimmed = raw.trim();
+				if (trimmed.length === 0) return { ok: true, value: field.blank === "unlimited" ? "" : undefined };
+				const value = Number(trimmed);
+				if (field.unit === "s") {
+					if (!Number.isSafeInteger(value) || value < (field.min ?? 1)) {
+						return { ok: false, error: t("validate.seconds") };
 					}
-					if (Number.isFinite(field.min) && value < field.min) {
-						return { ok: false, error: fillLiteral(fillLiteral(t("validate.min"), "{label}", label), "{min}", String(field.min)) };
+					return { ok: true, value: value * 1000 };
+				}
+				if (field.blank === "unlimited") {
+					const min = Number.isFinite(field.min) && field.min > 0 ? field.min : 1;
+					if (!Number.isSafeInteger(value) || value < min) {
+						return { ok: false, error: fillLiteral(t("validate.positiveInt"), "{min}", String(min)) };
 					}
 					return { ok: true, value };
 				}
-				// 声明正下限的整数字段（requirements §6.4.2 第 516 行）：能区分最低值约束时报最低整数句。
+				// 声明正下限的整数字段：能区分最低值约束时报最低整数句。
 				if (Number.isFinite(field.min) && field.min > 0) {
 					if (!Number.isSafeInteger(value) || value < field.min) {
 						return { ok: false, error: fillLiteral(fillLiteral(t("validate.min"), "{label}", label), "{min}", String(field.min)) };
@@ -2828,15 +2874,18 @@ window.__ModuleLoader__.load({
 		 */
 		function fetchEfforts(rpcCall, ref) {
 			const parts = splitRef(ref);
-			if (typeof rpcCall !== "function" || parts.model.length === 0) return Promise.resolve({ efforts: [] });
+			if (typeof rpcCall !== "function" || parts.model.length === 0) return Promise.resolve({ efforts: [], defaultEffort: "" });
 			return Promise.resolve()
 				.then(() => rpcCall("approveForMe/modelEfforts", parts))
 				.then((response) =>
 					response?.ok === true && Array.isArray(response.value?.efforts)
-						? { efforts: response.value.efforts.filter((item) => typeof item?.id === "string") }
-						: { efforts: [] },
+						? {
+							efforts: response.value.efforts.filter((item) => typeof item?.id === "string"),
+							defaultEffort: typeof response.value.defaultEffort === "string" ? response.value.defaultEffort : "",
+						}
+						: { efforts: [], defaultEffort: "" },
 				)
-				.catch(() => ({ efforts: [] }));
+				.catch(() => ({ efforts: [], defaultEffort: "" }));
 		}
 
 		/** 以「不可用原因＋回退结果」两句呈现的键（requirements §6.4.3）：回退句只在确有回退时出现。 */
@@ -3004,23 +3053,11 @@ window.__ModuleLoader__.load({
 		function formatMillis(ms, t) {
 			if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "-";
 			const unitMs = typeof t === "function" ? t("limit.unit.ms") : "ms";
-			const unitS = typeof t === "function" ? t("seconds.unit") : "s";
+		const unitS = typeof t === "function" ? t("time.unit.s") : "s";
 			if (ms < 1000) return `${Math.round(ms)} ${unitMs}`;
 			return `${(ms / 1000).toFixed(1)} ${unitS}`;
 		}
 
-		/**
-		 * 把毫秒换算成秒数读数的数字部分——整数秒不带小数点，非整数秒四舍五入到一位小数
-		 * （`1500`→`1.5`、`1501`→`1.5`、`999`→`1.0`、`0`→`0`）。与 formatMillis 的「≥1000 ms 一位
-		 * 小数」口径不同，不得混用（requirements §6.1）。入参须与毫秒字段同一口径：有限、0–2147483647、整数。
-		 * @param {unknown} ms - 毫秒数。
-		 * @returns {string | null} 秒数文本；入参不在合法毫秒整数域时 null（占位由调用方出）。
-		 */
-		function secondsNumberText(ms) {
-			if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0 || ms > 2147483647 || Math.floor(ms) !== ms) return null;
-			const seconds = ms / 1000;
-			return Number.isInteger(seconds) ? String(seconds) : seconds.toFixed(1);
-		}
 
 		/**
 		 * 把 epoch 毫秒格式化成 `MM-DD HH:MM:SS`（本地时区；列表行的「开始时间」列）。
@@ -3182,7 +3219,7 @@ window.__ModuleLoader__.load({
 			// 模型目录读取失败：座位因无选项置灰时必须说明原因（design §7.3 失败处理），
 			// 不能只留下一颗不可点的控件。成功读取即清除。
 			const [catalogError, setCatalogError] = react.useState(false);
-			const [effortTable, setEffortTable] = react.useState(null);
+			const [effortsByRef, setEffortsByRef] = react.useState({});
 			const [open, setOpen] = react.useState(false);
 			const [busy, setBusy] = react.useState(false);
 			const [error, setError] = react.useState("");
@@ -3356,18 +3393,37 @@ window.__ModuleLoader__.load({
 				return undefined;
 			}, [presetKey, sessionId]);
 
-			// 档位段的数据源：对当前生效模型调一次 `modelEfforts`；失败时该段只留「自动选择」（design §7.3）。
+			// 档位表数据源：当前生效模型与进入二级菜单的模型按需读取（design §7.3；失败按空表）。
 			react.useEffect(() => {
 				const ref = typeof state?.effective === "string" ? state.effective : "";
 				if (ref.length === 0) return undefined;
 				let alive = true;
 				fetchEfforts(props.rpcCall, ref).then((entry) => {
-					if (alive) setEffortTable((previous) => (previous?.ref === ref ? previous : { ref, efforts: entry.efforts }));
+					if (alive) setEffortsByRef((previous) => (previous[ref] === undefined ? { ...previous, [ref]: entry } : previous));
 				});
 				return () => {
 					alive = false;
 				};
 			}, [state?.effective]);
+			react.useEffect(() => {
+				if (!open || typeof props.rpcCall !== "function") return undefined;
+				let alive = true;
+				const pending = [];
+				for (const provider of catalog?.providers ?? []) {
+					for (const item of provider.models ?? []) {
+						const ref = `${provider.id}/${item.id}`;
+						if (effortsByRef[ref] !== undefined) continue;
+						pending.push(fetchEfforts(props.rpcCall, ref).then((entry) => {
+							if (!alive) return;
+							setEffortsByRef((previous) => (previous[ref] === undefined ? { ...previous, [ref]: entry } : previous));
+						}));
+					}
+				}
+				void pending;
+				return () => {
+					alive = false;
+				};
+			}, [open, catalog]);
 
 			/**
 			 * 把 composer 挂点的三次早退判定写进诊断对象（`window.__dsafmProbe.composer`）。
@@ -3473,7 +3529,7 @@ window.__ModuleLoader__.load({
 			// 拼接冒号随界面语言（design §7.5）：按同源本地化片段的汉字字符类判定，不新增字典键。
 			const labelModel =
 				model.length === 0
-					? t("composer.unspecified")
+					? t(pendingSession ? "composer.pendingSession" : "composer.unspecified")
 					: `${t("composer.label")}${/[\u3400-\u9fff]/u.test(t("composer.label")) ? "：" : ": "}${model}`;
 			const labelEffort =
 				model.length === 0 || effort === undefined
@@ -3502,29 +3558,21 @@ window.__ModuleLoader__.load({
 			for (const provider of catalog?.providers ?? []) {
 				for (const item of provider.models ?? []) {
 					const ref = `${provider.id}/${item.id}`;
+					const table = effortsByRef[ref];
+					const efforts = table !== null && typeof table === "object" && Array.isArray(table.efforts) ? table.efforts : [];
+					const defaultEffort = table !== null && typeof table === "object" && typeof table.defaultEffort === "string" ? table.defaultEffort : "";
+					const submenu = [{ id: `${ref}::__auto__`, label: t("effort.default") }];
+					if (defaultEffort.length > 0) {
+						submenu.push({ type: "label", id: `${ref}::__default_note__`, text: fillLiteral(t("composer.effortDefaultNote"), "{id}", defaultEffort) });
+					}
+					submenu.push(...efforts.map((effort) => ({ id: `${ref}::${effort.id}`, label: effort.id })));
 					modelItems.push({
 						id: ref,
-						label: jsxRuntime.jsxs("span", {
-							className: "dsafm_item",
-							children: [
-								jsxRuntime.jsx("span", { children: item.id }),
-								jsxRuntime.jsx("span", { className: "dsafm_item_group", children: provider.id }),
-							],
-						}),
+						label: `${provider.id} / ${item.id}`,
+						submenu,
 					});
 				}
 			}
-			const effortItemColon = /[\u3400-\u9fff]/u.test(t("composer.section.effort")) ? "：" : ": ";
-			const effortItems =
-				model.length === 0
-					? []
-					: [
-						{ id: "__effort__", label: `${t("composer.section.effort")}${effortItemColon}${t("effort.default")}` },
-						...(effortTable?.ref === model ? effortTable.efforts : []).map((item) => ({
-							id: `__effort__:${item.id}`,
-							label: `${t("composer.section.effort")}${effortItemColon}${item.id}`,
-						})),
-					];
 
 			/**
 			 * 写会话级选择；`model` 为 `null` 清除本会话选择，`effort` 为 `null` 表示沿用受支持的当前档位。
@@ -3629,8 +3677,8 @@ window.__ModuleLoader__.load({
 					jsxRuntime.jsx("span", { className: "dsafm_seat_model", children: labelModel }),
 					labelEffort === null ? null : jsxRuntime.jsx("span", { className: "dsafm_seat_effort", children: labelEffort }),
 					fallback ? jsxRuntime.jsx("span", { className: "dsafm_badge", children: t("composer.fallbackBadge") }) : null,
-					pendingSession ? jsxRuntime.jsx("span", { className: "dsafm_seat_pending", children: t("composer.pendingSession") }) : null,
-					error === "" ? null : jsxRuntime.jsx("span", { className: "dsafm_badge", children: t("composer.failed") }),
+					pendingSession && model.length > 0 ? jsxRuntime.jsx("span", { className: "dsafm_seat_pending", children: t("composer.pendingSession") }) : null,
+					error === "" ? null : jsxRuntime.jsx("span", { className: "dsafm_seat_err", children: t("composer.failed") }),
 					jsxRuntime.jsx(ChevronDownIcon, { className: "dsafm_chevron" }),
 				],
 			});
@@ -3770,7 +3818,7 @@ window.__ModuleLoader__.load({
 				...(catalogError
 					? [jsxRuntime.jsx("div", { className: "dsafm_warnline", children: t("composer.catalogFailed") })]
 					: []),
-				...(followLayer === "unavailable"
+				...(followLayer === "unavailable" && !pendingSession
 					? [jsxRuntime.jsxs("div", {
 						className: "dsafm_warnline",
 						children: [
@@ -3796,34 +3844,33 @@ window.__ModuleLoader__.load({
 				...sessionIssues.map((issue, index) => modelIssueLine(t, issueKeyOf(issue, "warn.modelIssue.session"), issue, issueContext)),
 			];
 
-			// 实际模型无法确定时用「尚不能确定实际模型。」，不拿空值冒充。
-			const actualText = model.length > 0
-				? fillLiteral(t("composer.actualModel"), "{model}", model)
-				: t("composer.actualUnknown");
-
 			const menu = jsxRuntime.jsx(primitives.Menu, {
 				open: !officialAutoActive && open,
 				onClose: () => setOpen(false),
 				items: [
-					{ id: "__follow_global__", label: t("composer.followGlobal") },
-					...(sourceText === null ? [] : [{ type: "label", id: "__label_source__", text: sourceText }]),
-					{ type: "label", id: "__label_model__", text: t("composer.section.model") },
+					{ id: "__restore_default__", label: t("composer.restoreDefault") },
 					...(modelItems.length === 0 ? [{ id: "__empty__", label: t("composer.empty"), disabled: true }] : modelItems),
-					...(effortItems.length === 0
-						? []
-						: [{ type: "label", id: "__label_effort__", text: t("composer.section.effort") }, ...effortItems]),
-					{ type: "label", id: "__label_actual__", text: actualText },
 				],
-				// 保存的会话选择保持不变：熔断/resolve 回退时下拉仍勾选已保存的模型（而不是实际回退接收方），
-				// 没有单独选择时勾选清除本会话选择项。
-				selectedId: sessionModelRef.length > 0 ? sessionModelRef : "__follow_global__",
-				selectedIds: effort === undefined || effortItems.length === 0 ? [] : [`__effort__${effort.length === 0 ? "" : `:${effort}`}`],
+				// 保存的会话选择保持不变：回退时下拉仍勾选已保存的模型（而不是实际回退接收方）；
+				// 没有单独选择时勾选恢复默认项。
+				selectedId: sessionModelRef.length > 0 ? sessionModelRef : "__restore_default__",
+				selectedIds: model.length > 0 && effort !== undefined
+					? [`${model}::${effort.length > 0 ? effort : "__auto__"}`]
+					: [],
 				onSelect: (id) => {
-					if (officialAutoActive || id === "__empty__" || id === "__label_model__" || id === "__label_effort__" || id === "__label_source__" || id === "__label_actual__") return;
-					if (id === "__follow_global__") return choose(null, "");
-					if (id === "__effort__") return choose(model, "");
-					if (id.startsWith("__effort__:")) return choose(model, id.slice("__effort__:".length));
-					choose(id, null);
+					if (officialAutoActive || id === "__empty__") return;
+					if (id === "__restore_default__" || id === "__follow_global__") return choose(null, "");
+					if (id.startsWith("__effort__")) {
+						if (id === "__effort__") return choose(model, "");
+						if (id.startsWith("__effort__:")) return choose(model, id.slice("__effort__:".length));
+					}
+					const split = id.indexOf("::");
+					if (split > 0) {
+						const ref = id.slice(0, split);
+						const eff = id.slice(split + 2);
+						return choose(ref, eff === "__auto__" ? "" : eff);
+					}
+					if (modelItems.some((item) => item.id === id)) return choose(id, "");
 				},
 				align: "start",
 				portal: true,
@@ -4179,7 +4226,7 @@ window.__ModuleLoader__.load({
 		 * @param {unknown} [reason] - 本次结论原因句（已核实的撤销原因）。
 		 * @returns {string[]} 逐行文本（标签：值）。
 		 */
-		const conclusionLinesOf = (t, conclusion, reason) => {
+		const conclusionLinesOf = (t, conclusion, reason, options = {}) => {
 			if (conclusion === null || conclusion === undefined || typeof conclusion !== "object") return [];
 			const trusted = (source) => source === undefined || source === null || source === "" || source === "model";
 			const levelText = (group, value) => {
@@ -4200,8 +4247,10 @@ window.__ModuleLoader__.load({
 					levelText(group, value),
 				));
 			};
-			add("conclusion.riskLevel", "risk", conclusion.risk, conclusion.riskSource);
-			add("conclusion.authorizationLevel", "authorization", conclusion.authorization, conclusion.authorizationSource);
+			if (options.skipLevels !== true) {
+				add("conclusion.riskLevel", "risk", conclusion.risk, conclusion.riskSource);
+				add("conclusion.authorizationLevel", "authorization", conclusion.authorization, conclusion.authorizationSource);
+			}
 			// 已核实的撤销是确定事实：服务端即使还带着旧缺项，也不再显示「仍需核对」。
 			if (conclusion.revoked !== true) {
 				// 模型给出的未能核实事实（design §5.2/§5.5：普通字符串）直接作为结论行；
@@ -4252,107 +4301,158 @@ window.__ModuleLoader__.load({
 		 * @param {object} entry - 待决条目。
 		 * @returns {{text: string, causeText: string | null, cls: string}} 状态行文本、原因子句与类名。
 		 */
-		const pendingStatusOf = (t, entry) => {
+		/** 条目模型短文本：`provider / model` 目录原名；缺失为 null。 */
+		const modelTextOf = (entry) => {
+			const model = entry?.model;
+			if (model === null || typeof model !== "object") return null;
+			const provider = typeof model.provider === "string" ? model.provider.trim() : "";
+			const name = typeof model.model === "string" ? model.model.trim() : "";
+			return provider.length > 0 && name.length > 0 ? `${provider} / ${name}` : null;
+		};
+		/** 条目档位后缀：非空才显示（design §3.1）。 */
+		const effortSuffixOf = (t, entry) => {
+			const effort = typeof entry?.effort === "string" ? entry.effort.trim() : "";
+			return effort.length === 0 ? "" : ` ${fillLiteral(t("cardline.effortSuffix"), "{effort}", effort)}`;
+		};
+		/**
+		 * 人工转交的原因正文（design §3.3）：只按服务端事实选句，不补造。
+		 * @param {(key: string) => string} t - 取词函数。
+		 * @param {object} entry - 待决条目。
+		 * @returns {{causeText: string | null, cause: string, fromModel: boolean}} 原因正文与来源标记。
+		 */
+		const handoffCauseOf = (t, entry) => {
 			const rawCause = typeof entry.cause === "string" ? entry.cause : "";
 			const limitCategory = typeof entry.limit?.category === "string" ? entry.limit.category : null;
 			// 队列已满与「需要排队但设置为不允许排队」是两种不同条件（requirements §6.4.4 第 543 行）：
-			// 新服务端直接给 cause=queue-full；旧服务端曾把 queue-full 归到 queue-timeout，
-			// 但 limit 事实仍保留真实类别（queue-full；或不排队时字段为 concurrency.queueMax），
-			// 据此分开选句，不折成排队超时。
+			// 旧服务端曾把 queue-full 归到 queue-timeout，但 limit 事实仍保留真实类别。
 			const queueDisabled = limitCategory === "queue-timeout" && entry.limit?.field === "concurrency.queueMax";
 			const cause =
 				rawCause === "deny" || rawCause === "authorization" || rawCause === "timeout" || rawCause === "queue-timeout" || rawCause === "queue-full" || rawCause === "assemble-timeout"
 					? rawCause
 					: "error";
 			let causeText = null;
-			if (entry.state === "waiting-human") {
-				// 总时限在排队期间用完的专句需要服务端「发生在排队」事实（requirements §6.4.4）；
-				// 待决投影当前未携带该字段，因此只按已声明的 cause／limit 事实选句，不自行推断。
-				if (cause === "timeout") causeText = t("cardstate.waiting.timeout");
-				else if (cause === "queue-timeout") {
-					causeText = limitCategory === "queue-full"
-						? t("cardstate.waiting.queueFull")
-						: queueDisabled
-							? t("cardstate.waiting.queueDisabled")
-							: t("cardstate.waiting.queueTimeout");
-				} else if (cause === "queue-full") causeText = t("cardstate.waiting.queueFull");
-				else if (cause === "assemble-timeout") causeText = t("cardstate.waiting.assembleTimeout");
-				else if (cause === "authorization") {
-					// 旧版点名核对转人工留下的原因码只作旧状态回读（新记录不再产生）。
-					const revoked = entry.conclusion !== null && typeof entry.conclusion === "object" && entry.conclusion.revoked === true;
-					const scope = entry.conclusion !== null && typeof entry.conclusion === "object" && typeof entry.conclusion.scope === "string" ? entry.conclusion.scope.trim() : "";
-					const reason = entry.reason === REASON_DEFAULTED ? "" : (typeof entry.reason === "string" ? entry.reason.trim() : "");
-					causeText = revoked && reason.length > 0
-						? reason
-						: scope.length > 0
-							? fillLiteral(t("cardstate.waiting.authorization"), "{scope}", scope)
-							: (reason.length > 0 ? reason : null);
+			let fromModel = false;
+			if (cause === "timeout") causeText = t("cardstate.waiting.timeout");
+			else if (cause === "queue-timeout") {
+				causeText = limitCategory === "queue-full"
+					? t("cardstate.waiting.queueFull")
+					: queueDisabled
+						? t("cardstate.waiting.queueDisabled")
+						: t("cardstate.waiting.queueTimeout");
+			} else if (cause === "queue-full") causeText = t("cardstate.waiting.queueFull");
+			else if (cause === "assemble-timeout") causeText = t("cardstate.waiting.assembleTimeout");
+			else if (cause === "authorization") {
+				// 旧版点名核对转人工留下的原因码只作旧状态回读（新记录不再产生）。
+				const revoked = entry.conclusion !== null && typeof entry.conclusion === "object" && entry.conclusion.revoked === true;
+				const scope = entry.conclusion !== null && typeof entry.conclusion === "object" && typeof entry.conclusion.scope === "string" ? entry.conclusion.scope.trim() : "";
+				const reason = entry.reason === REASON_DEFAULTED ? "" : (typeof entry.reason === "string" ? entry.reason.trim() : "");
+				if (revoked && reason.length > 0) {
+					causeText = reason;
+					fromModel = true;
+				} else if (scope.length > 0) {
+					causeText = fillLiteral(t("cardstate.waiting.authorization"), "{scope}", scope);
+					fromModel = true;
+				} else if (reason.length > 0) {
+					causeText = reason;
+					fromModel = true;
 				}
-				else if (cause === "deny") {
-					// 模型拒绝转人工（design §7.2/§10.4）：按模型给出的字段选句；未填时用理由句，
-					// 不靠风险等级或工具名代填范围。旧版缺省原因句只在理由缺失时使用。
-					const conclusion = entry.conclusion !== null && typeof entry.conclusion === "object" ? entry.conclusion : null;
-					const missingScope = typeof conclusion?.missingScope === "string" ? conclusion.missingScope.trim() : "";
-					const unverifiedFact = typeof conclusion?.unverifiedFact === "string" ? conclusion.unverifiedFact.trim() : "";
-					const rationale = typeof conclusion?.rationale === "string" ? conclusion.rationale.trim() : "";
-					const reason = entry.reason === REASON_DEFAULTED ? "" : (typeof entry.reason === "string" ? entry.reason.trim() : "");
-					if (missingScope.length > 0) causeText = fillLiteral(t("cardstate.waiting.authorization"), "{scope}", missingScope);
-					else if (unverifiedFact.length > 0) causeText = null;
-					else if (rationale.length > 0) causeText = fillLiteral(t("cardstate.waiting.risk"), "{reason}", rationale);
-					else causeText = reason === ""
-						? t("cardstate.waiting.denyNoReason")
-						: fillLiteral(t("cardstate.waiting.deny"), "{reason}", reason);
+			} else if (cause === "deny") {
+				// 模型拒绝转人工（design §7.2/§10.4）：按模型给出的字段选句；未填时用理由句，
+				// 不靠风险等级或工具名代填范围。旧版缺省原因句只在理由缺失时使用。
+				const conclusion = entry.conclusion !== null && typeof entry.conclusion === "object" ? entry.conclusion : null;
+				const missingScope = typeof conclusion?.missingScope === "string" ? conclusion.missingScope.trim() : "";
+				const unverifiedFact = typeof conclusion?.unverifiedFact === "string" ? conclusion.unverifiedFact.trim() : "";
+				const rationale = typeof conclusion?.rationale === "string" ? conclusion.rationale.trim() : "";
+				const reason = entry.reason === REASON_DEFAULTED ? "" : (typeof entry.reason === "string" ? entry.reason.trim() : "");
+				if (missingScope.length > 0) {
+					causeText = fillLiteral(t("cardstate.waiting.authorization"), "{scope}", missingScope);
+					fromModel = true;
+				} else if (unverifiedFact.length > 0) {
+					causeText = null;
+					fromModel = true;
+				} else if (rationale.length > 0) {
+					causeText = fillLiteral(t("cardstate.waiting.risk"), "{reason}", rationale);
+					fromModel = true;
+				} else if (reason.length > 0) {
+					causeText = fillLiteral(t("cardstate.waiting.deny"), "{reason}", reason);
+					fromModel = true;
 				} else {
-					// requirements §6.4「审查故障，不替代最终结果」：定稿句不含原因槽，原因留在记录视图。
-					causeText = t("cardstate.waiting.error");
+					causeText = t("cardstate.waiting.denyNoReason");
+					fromModel = false;
 				}
+			} else {
+				// requirements §6.4「审查故障，不替代最终结果」：定稿句不含原因槽；上游限流按 failureCode 定稿。
+				causeText = entry.failureCode === "provider-rate-limited"
+					? t("cardstate.waiting.providerRateLimited")
+					: t("cardstate.waiting.error");
 			}
-			return {
-				// 审查阶段按服务端真实 stage 显示「正在等待审查空位／正在准备审查材料」；
-				// 服务端没有 investigating 阶段，其余审查阶段不推测更细的状态（requirements §6.4.4）。
-				// 需求 §6.4.4 另列有「正在核对相关资料」一句，待服务端产出调查阶段后才能接上；接通前不显示。
-				text: entry.state === "waiting-human"
-					? t("cardstate.waiting")
-					: entry?.stage === "queued"
-						? t("cardstate.reviewingQueued")
-						: entry?.stage === "assembling"
-							? t("cardstate.reviewingAssembling")
-							: t("cardstate.reviewing"),
-				causeText,
-				// 色阶取拒绝警示色与弱警示色：cause=deny 与 authorization 用拒绝警示色，其余交人工态用弱警示色（等待你行动）。
-				cls: entry.state === "waiting-human" && (cause === "deny" || cause === "authorization")
-					? "dsafm_state dsafm_state_deny"
-					: entry.state === "waiting-human"
-						? "dsafm_state dsafm_state_warn"
-						: "dsafm_state",
-			};
+			return { causeText, cause, fromModel };
 		};
-
 		/**
-		 * 待决条目的倒计时文本（design §7.4）：reviewing 状态读审查截止（review），waiting-human
-		 * 读人工截止（human），两类时限不得互串——deadlineKind 与状态矛盾（如交人工却标
-		 * review）属归一化错误，按状态锚定，不让倒计时整段消失或串显另一类时限。reviewing
-		 * 排队段两态（design §7.4）：默认态（排队不消耗审查预算）不写截止、null 截止是合法
-		 * 排队形态，出队回调才补写审查时限；开启态（排队计入审查预算）登记即携带入队时点的
-		 * 预算绝对截止；deadlineKind 与状态矛盾的缺失形态同样按回退推断防御处理。人工阶段 null 截止不渲染
-		 * 倒计时（零时限立即结算，无瞬态）。`remainingMs` 在场时优先用它（服务端单调剩余减本页
-		 * 单调流逝），墙钟 `deadlineAt` 只作回退显示。
+		 * 剩余秒数（design §3.4）：按状态锚定；审查中排队阶段与 deadlineKind 缺失/queue 不出秒数。
+		 * @param {object} entry - 待决条目。
+		 * @param {number} now - 当前墙钟毫秒。
+		 * @param {number | null} [remainingMs] - 本页单调剩余毫秒。
+		 * @returns {number | null} 剩余秒数（≥0）；无可靠截止时 null。
+		 */
+		const remainingSecondsOf = (entry, now, remainingMs = null) => {
+			if (entry.state !== "waiting-human") {
+				if (entry.stage === "queued" || entry.deadlineKind === "queue" || entry.deadlineKind === null) return null;
+			} else if (entry.deadlineKind === "queue") {
+				// 状态锚定：人工态永远按人工截止读；只有 deadlineKind=queue 且 state 非人工时才不显示。
+			}
+			const raw = Number.isFinite(remainingMs)
+				? remainingMs
+				: (typeof entry.deadlineAt === "number" && Number.isFinite(entry.deadlineAt) ? entry.deadlineAt - now : null);
+			if (raw === null) return null;
+			return Math.max(0, Math.ceil(raw / 1000));
+		};
+		/**
+		 * 待决条目的状态行文本与原因子句（design §3.1–§3.4）：
+		 * 审查中/排队用 cardline.* 定稿句；人工转交用 cause 正文，两者不混用。
 		 * @param {(key: string) => string} t - 取词函数。
 		 * @param {object} entry - 待决条目。
 		 * @param {number} now - 当前墙钟毫秒。
-		 * @param {number | null} [remainingMs] - 由服务端单调剩余换算的本页剩余毫秒；null／缺省回退墙钟。
-		 * @returns {string | null} 倒计时文本；无可渲染截止时 null。
+		 * @param {number | null} [remainingMs] - 本页单调剩余毫秒。
+		 * @returns {{text: string, causeText: string | null, cls: string, remainingSeconds: number | null, cause: string, fromModel: boolean}} 状态行与原因。
 		 */
-		const pendingCountdownOf = (t, entry, now, remainingMs = null) => {
-			const deadlineKind = entry.state === "waiting-human" ? "human" : "review";
-			const remaining = Number.isFinite(remainingMs)
-				? Math.max(0, Math.ceil(remainingMs / 1000))
-				: entry.deadlineAt === null ? null : Math.max(0, Math.ceil((entry.deadlineAt - now) / 1000));
-			if (deadlineKind === "review") {
-				return remaining === null ? null : t("countdown.review").replace("{n}", String(remaining));
+		const pendingStatusOf = (t, entry, now, remainingMs = null) => {
+			const remainingSeconds = remainingSecondsOf(entry, now, remainingMs);
+			if (entry.state === "waiting-human") {
+				const cause = handoffCauseOf(t, entry);
+				return {
+					text: t("cardline.handoff"),
+					causeText: cause.causeText,
+					cls: "dsafm_handoff_reason",
+					remainingSeconds,
+					cause: cause.cause,
+					fromModel: cause.fromModel,
+				};
 			}
-			if (remaining === null) return null;
-			return t("countdown.seconds").replace("{n}", String(remaining));
+			if (entry.stage === "queued") {
+				const ahead = typeof entry.queueAhead === "number" && Number.isFinite(entry.queueAhead) && entry.queueAhead >= 0
+					? Math.floor(entry.queueAhead)
+					: null;
+				return {
+					text: ahead === null ? t("cardline.queued.noCount") : fillLiteral(t("cardline.queued"), "{n}", String(ahead)),
+					causeText: null,
+					cls: "dsafm_state",
+					remainingSeconds: null,
+					cause: "reviewing",
+					fromModel: false,
+				};
+			}
+			const model = modelTextOf(entry);
+			const seconds = remainingSeconds;
+			let text;
+			if (model === null) {
+				text = seconds === null ? t("cardline.reviewing.noTimeNoModel") : fillLiteral(t("cardline.reviewing.noModel"), "{s}", String(seconds));
+			} else if (seconds === null) {
+				text = fillLiteral(t("cardline.reviewing.noTime"), "{model}", model);
+			} else {
+				text = fillLiteral(fillLiteral(t("cardline.reviewing"), "{model}", model), "{s}", String(seconds));
+			}
+			return { text, causeText: null, cls: "dsafm_state", remainingSeconds: seconds, cause: "reviewing", fromModel: false };
 		};
 
 		/**
@@ -4746,6 +4846,9 @@ window.__ModuleLoader__.load({
 			};
 			// 逐条目本地状态（approvalId 键，entryStateKey）：展开集合、提交中集合、已应答集合、错误文本表。
 			const [expandedKeys, setExpandedKeys] = react.useState(() => new Set());
+			// 紧凑状态条的人工接管展开态（design §3.2）：显式开合覆盖设置中的默认样式。
+			const [bodyOpenKeys, setBodyOpenKeys] = react.useState(() => new Map());
+			const cardStyleDefaultExpanded = typeof props.cardStyle === "function" && props.cardStyle() === "expanded";
 			const [answeringKeys, setAnsweringKeys] = react.useState(() => new Set());
 			const [answeredKeys, setAnsweredKeys] = react.useState(() => new Set());
 			const [errorMap, setErrorMap] = react.useState(() => new Map());
@@ -5320,20 +5423,39 @@ window.__ModuleLoader__.load({
 				 * 服务端单调剩余（remainingMs）加本页单调流逝，墙钟回拨不会把过期卡算回可答。 */
 				const expired = humanExpiredOf(entry);
 				const busy = answeringKeys.has(stateKey) || answeredKeys.has(stateKey);
+				// 命令全文展开（服务端预览截断或实测溢出）：与紧凑卡片的展开态是两回事。
 				const expanded = expandedKeys.has(stateKey);
 				// 终态、失效答复与状态未知（requirements §6.4.4）：已确证结束用终态句替换阶段行，
 				// 且都不渲染可答按钮；未知时不保留可答按钮，等轮询独立确认后恢复。
 				const ended = endedKeys.has(stateKey);
 				const invalid = invalidKeys.has(stateKey);
 				const answerUnknown = answerUnknownKeys.has(stateKey);
-				const status = ended ? { text: t("dock.ended"), causeText: null, cls: "dsafm_state" } : pendingStatusOf(t, entry);
+				const handoff = entry.state === "waiting-human";
+				const status = ended
+					? { text: t("dock.ended"), causeText: null, cls: "dsafm_state", remainingSeconds: null, cause: "ended", fromModel: false }
+					: pendingStatusOf(t, entry, now, remainingMsOf(entry, nowMono));
 				// 故障定位事实块：只按条目携带的 `limit` 事实渲染；设置页不可写时「查看设置」改写为只读说明。
 				const limitBlock = renderLimitFact(t, entry.limit, {
 					readonly: settingsReadonly,
 					openSettings: typeof props.openSettings === "function" ? props.openSettings : undefined,
 				});
-				// 结构化模型结论分行（requirements §6.4.4 第 542 行）：只按服务端实报的可信等级取行；空清单不渲染。
-				const conclusionLines = conclusionLinesOf(t, entry.conclusion, entry.reason);
+				// 结构化模型结论：风险/授权作为顶部胶囊（仅模型来源），其余缺事实/续核位置保留独立行。
+				const conclusionObj = entry.conclusion !== null && typeof entry.conclusion === "object" ? entry.conclusion : null;
+				const pills = [];
+				if (conclusionObj !== null) {
+					const levelText = (group, value) => {
+						const key = `level.${group}.${value}`;
+						const text = t(key);
+						return text === key ? value : text;
+					};
+					const addPill = (labelKey, group, value, source) => {
+						if (typeof value !== "string" || value.length === 0 || source !== "model") return;
+						pills.push(fillLiteral(fillLiteral(t("conclusion.line"), "{label}", t(labelKey)), "{value}", levelText(group, value)));
+					};
+					addPill("conclusion.riskLevel", "risk", conclusionObj.risk, conclusionObj.riskSource);
+					addPill("conclusion.authorizationLevel", "authorization", conclusionObj.authorization, conclusionObj.authorizationSource);
+				}
+				const conclusionNotes = conclusionLinesOf(t, entry.conclusion, entry.reason, { skipLevels: true });
 				// 完整动作文本与展开（design §10.4）：摘要标识缺席＝参数无可展示文本，不显示展开；
 				// 预览被服务端按 2048 字节截断或当前宽度放不下时出现展开键。展开态用已取得的全文，
 				// 收起恢复预览；未取得全文时仍显示预览，读取失败／暂不可取／终态分别成句，不冒充完整动作。
@@ -5363,8 +5485,7 @@ window.__ModuleLoader__.load({
 				const loadingFullText = expanded && digest !== null && fullTextShown !== true && commandIssue === undefined && (argumentsKind || previewTruncated);
 				const canRetryFullText = ended !== true && (commandIssue === "read-failed" || commandIssue === "unavailable");
 				// 「命令预览」只用于服务端按字节截短、手里确实只有预览的情形；当前宽度放不下属于
-				// 视觉溢出，全文已完整取得，仍按动作种类标「关联命令／程序内容／操作参数」
-				// （requirements §6.4.4）。
+				// 视觉溢出，全文已完整取得，仍按动作种类标「关联命令／程序内容／操作参数」。
 				const previewOnly = !argumentsKind && digest !== null && fullTextShown !== true && previewTruncated;
 				const actionTypeLabel = argumentsKind || noDisplayableText
 					? t("dock.action.arguments")
@@ -5372,15 +5493,16 @@ window.__ModuleLoader__.load({
 						? t("dock.action.program")
 						: t("dock.command");
 				const commandLabel = previewOnly ? t("dock.commandPreview") : actionTypeLabel;
-				// 卡片辅助名称的 `{action}`：工具名加调用标识（完整 `callId`，与记录详情「调用标识」一行同值；
-				// design §10.4）；callId 缺席时只填工具名。不再取命令摘要，也不截短 callId。
+				// 卡片辅助名称的 `{action}`：工具名加调用标识（完整 `callId`）；callId 缺席时只填工具名。
 				const actionCallId = typeof entry.callId === "string" && entry.callId.length > 0 ? entry.callId : "";
 				const actionName = [
 					typeof entry.toolName === "string" && entry.toolName.length > 0 ? entry.toolName : "",
 					actionCallId,
 				].filter((part) => part.length > 0).join(" · ") || t("dock.title");
-				// stale 时不渲染倒计时：截止是旧快照值，冻结显示会误导；恢复或已结束时按新状态重建。
-				const countdown = stale || ended ? null : pendingCountdownOf(t, entry, now, remainingMsOf(entry, nowMono));
+				const effortSuffix = effortSuffixOf(t, entry);
+				const modelText = modelTextOf(entry);
+				// stale 或已结束时冻结/隐藏倒计时：截止是旧快照值，冻结显示会误导。
+				const seconds = stale || ended ? null : status.remainingSeconds;
 				// 失效答复／状态未知／可恢复的提交失败分别成句（requirements §6.4.4）；不互相混用。
 				const errorText = invalid
 					? t("dock.answerInvalid")
@@ -5396,168 +5518,17 @@ window.__ModuleLoader__.load({
 				const helpId = `dsafm_dock_help_${stateKey}`;
 				const helpWord = t(helpOpen ? "help.collapse" : "help.expand");
 				const helpName = `${t("dock.title")}${/[\u3400-\u9fff]/u.test(helpWord) ? "：" : ": "}${helpWord}`;
-				// 升权理由按页面语言解析（design §12.5 union）：解析出的空串（分支值为空）与
-				// 理由缺席同观感——不渲染理由行，按「{tool} 申请使用更高权限。」模板回落。
+				// 升权理由按页面语言解析（design §12.5 union）：解析出的空串与理由缺席同观感。
 				const reasonText = resolveEscalationReason(props.resolveLocalized, entry.escalationReason);
 				const reason = reasonText !== null && reasonText.length > 0
 					? reasonText
 					: typeof entry.toolName === "string" && entry.toolName.length > 0
 						? fillLiteral(t("dock.reasonFallback"), "{tool}", entry.toolName)
 						: null;
-			return jsxRuntime.jsxs("div", {
-				className: "dsafm_dockcard",
-				tabIndex: -1,
-				"aria-label": fillLiteral(t("dock.aria.card"), "{action}", actionName),
-				// 键盘分派按 data-entry-key 找回条目（投递唯一，与 React key 同源；写
-				// data-entry-key 属性经 DOM 规范化后 dataset.entryKey 才能读到）。
-				"data-entry-key": stateKey,
-				"data-call-id": entry.callId,
-				onKeyDown,
-				children: [
-					// 警示顶条（审批卡对齐原生盒，H7-4）：卡第一行、不随正文滚动——警示色圆点（CSS）＋阶段标题
-					// 文字（状态不只靠颜色）；与宿主原生审批框同款条形。
-					jsxRuntime.jsx("div", { className: "dsafm_dock_strip", children: t("dock.title") }),
-					// 内容区（design §12.5）：理由／命令／状态收进滚动区，超出只在区内滚动；
-					// 按钮行留在卡片层、滚动区外，较矮视口下恒可达、不被滚动正文遮挡。
-					jsxRuntime.jsxs("div", {
-						className: "dsafm_dock_scroll",
-						children: [
-						reason === null ? null : jsxRuntime.jsxs("div", {
-							className: "dsafm_dock_reason",
-							children: [
-								jsxRuntime.jsx("span", { className: "dsafm_dock_reasonlabel", children: `${t("dock.action.reason")}${/[\u3400-\u9fff]/u.test(t("dock.action.reason")) ? "：" : ": "}` }),
-								reason,
-							],
-						}),
-							noDisplayableText
-								? jsxRuntime.jsxs("div", {
-										className: "dsafm_dock_cmdwrap",
-										children: [
-											jsxRuntime.jsxs("div", { className: "dsafm_dock_cmdhead", children: [
-												jsxRuntime.jsx("div", { className: "dsafm_dock_cmdlabel", children: t("dock.action.arguments") }),
-												typeof entry.toolName === "string" && entry.toolName.length > 0
-													? jsxRuntime.jsx("div", { className: "dsafm_dock_tool", children: entry.toolName })
-													: null,
-											] }),
-											// 无 command/cmd/code，或服务端确认这次动作没有可展示文本：显示定稿缺失句。
-											jsxRuntime.jsx("div", { className: "dsafm_dock_cmdmissing", children: t("dock.commandMissing") }),
-										],
-									})
-								: previewText.length > 0 || digest !== null
-									? jsxRuntime.jsxs("div", {
-											className: "dsafm_dock_cmdwrap",
-											children: [
-												// 长文本只有预览时标「命令预览」；取得全文后恢复「关联命令」。
-												jsxRuntime.jsxs("div", { className: "dsafm_dock_cmdhead", children: [
-													jsxRuntime.jsx("div", { className: "dsafm_dock_cmdlabel", children: commandLabel }),
-													typeof entry.toolName === "string" && entry.toolName.length > 0
-														? jsxRuntime.jsx("div", { className: "dsafm_dock_tool", children: entry.toolName })
-														: null,
-												] }),
-												previewText.length > 0 || fullTextShown
-													? jsxRuntime.jsx("pre", {
-														id: `dsafm_cmd_${stateKey}`,
-														tabIndex: -1,
-														// 折叠节点经 ref 回调入卡级测量表（命令折叠实测溢出；ref 回调
-														// 不是钩子，条目循环内可用）；卸载/null 时移除，防陈旧节点误测。
-														ref: (node) => {
-															if (node === null) cmdNodes.current.delete(stateKey);
-															else cmdNodes.current.set(stateKey, node);
-														},
-														className: expanded ? "dsafm_dock_cmd dsafm_dock_cmd_open" : "dsafm_dock_cmd",
-														children: shownCommand,
-													})
-													: null,
-											// 展开键按实测溢出或服务端预览截断出现（design §10.4）；参数无可展示
-											// 文本或没有摘要标识时不出现；展开态常驻（收起动作必须可达）。开合只改
-											// 显示，不触发审批、不动输入与焦点。
-											canExpand
-												? jsxRuntime.jsx("button", {
-													type: "button",
-													className: "dsafm_button",
-													"aria-label": fillLiteral(t(expanded ? "dock.aria.collapse" : "dock.aria.expand"), "{action}", actionName),
-													"aria-expanded": expanded === true,
-													"aria-controls": `dsafm_cmd_${stateKey}`,
-													onClick: () => toggleExpanded(entry, stateKey),
-													children: expanded ? t("dock.collapse") : t("dock.expand"),
-												})
-												: null,
-											// 全文读取状态各自成句（requirements §6.4.4）：加载中／读取失败／暂不可取／
-											// 已确证结束；失败与暂不可取提供「重新读取全文」，保留预览但不冒充全文。
-											loadingFullText
-												? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue", children: t("dock.commandLoading") })
-												: commandIssue === "ended"
-													? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue dsafm_dock_cmdissue_ended", children: t("dock.commandEnded") })
-													: commandIssue === "read-failed"
-														? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue", children: t(argumentsKind ? "dock.commandUnavailable" : "dock.commandReadFailed") })
-														: commandIssue === "unavailable"
-															? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue", children: t("dock.commandUnavailable") })
-															: null,
-											canRetryFullText
-												? jsxRuntime.jsx("button", {
-													type: "button",
-													className: "dsafm_button",
-													onClick: () => retryFullCommand(entry),
-													children: t("dock.reloadFull"),
-												})
-												: null,
-											],
-										})
-									: null,
-							jsxRuntime.jsxs("span", {
-								className: status.cls,
-								children: [
-									countdown === null ? status.text : countdown,
-									status.causeText === null ? null : ` · ${status.causeText}`,
-								],
-							}),
-							// 结构化模型结论分行（requirements §6.4.4 第 542 行）：风险等级、
-							// 授权程度各按服务端实报分行，无值／来源不可信时整行省略；缺事实与续核位置只按
-							// 服务端 `conclusion.unverifiedFact`／`continueFrom` 的结构化项显示，不补造。
-							// limit 故障定位块仍在下方独立渲染。
-							conclusionLines.length === 0
-								? null
-								: jsxRuntime.jsx("div", {
-										className: "dsafm_conclusion",
-										role: "note",
-										children: conclusionLines.map((line, index) =>
-											jsxRuntime.jsx("p", { className: "dsafm_conclusion_line", children: line }, String(index)),
-										),
-									}),
-							// 故障定位事实（requirements §6.4.4「故障处」「原位操作」）：只按服务端 `limit` 事实选句，
-							// 不推断危险等级、不补造原因；插件字段可定位到设置（只读页改为说明），服务侧限制说明
-							// 不能在插件中修改；没有事实时整块不渲染。
-							limitBlock,
-							// 停止步骤不常驻（requirements §6.4.4）：只保留「说明／收起说明」入口；展开后按
-							// 当前实际持有的操作给「拒绝」或宿主取消步骤。已确证结束的卡不再提供停止入口。
-							ended
-								? null
-								: jsxRuntime.jsxs("div", {
-										className: "dsafm_dock_helpwrap",
-										children: [
-											jsxRuntime.jsxs("button", {
-												type: "button",
-												className: "dsafm_helpbtn",
-												"aria-label": helpName,
-												"aria-expanded": helpOpen,
-												"aria-controls": helpId,
-												onClick: () => toggleHelp(stateKey),
-												children: [
-													jsxRuntime.jsx(primitives.IconInfoOutlineRegular, { size: 12 }),
-													jsxRuntime.jsx("span", { className: "dsafm_helpbtn_text", children: helpWord }),
-												],
-											}),
-											helpOpen
-												? jsxRuntime.jsx("div", { id: helpId, className: "dsafm_dock_notice", role: "region", "aria-label": helpName, children: stopText })
-												: null,
-										],
-									}),
-							errorText === null ? null : jsxRuntime.jsx("div", { className: "dsafm_dock_err", children: errorText }),
-						],
-					}),
-				// 【人工截止单调仲裁】追加：人工绝对截止已过、已确证结束、答复已失效或状态未知时
-				// 都不渲染应答按钮（requirements §6.4.4：已证结束不接受应答，未知时不保留可答按钮）。
-				!addressable || !answerable || expired || ended || invalid || answerUnknown ? null : jsxRuntime.jsxs("div", {
+				// 人工应答按钮（requirements §6.4.4：已证结束、已过截止、不可答、不可寻址时不渲染按钮）。
+				const canAnswer = addressable && answerable && !expired && !ended && !invalid && !answerUnknown;
+				const actionButtons = canAnswer
+					? jsxRuntime.jsxs("div", {
 						className: "dsafm_dock_actions",
 						children: [
 							jsxRuntime.jsx("button", {
@@ -5578,11 +5549,232 @@ window.__ModuleLoader__.load({
 								children: t("dock.allowOnce"),
 							}),
 						],
-					}),
-				],
-				// React key 取 entryStateKey（投递唯一，design §12.5）：同 callId 的再次投递
-				// 各自成卡，不因 key 相同被 React 复用旧 DOM/状态。
-			}, stateKey);
+					})
+					: null;
+				const helpBlock = ended
+					? null
+					: jsxRuntime.jsxs("div", {
+						className: "dsafm_dock_helpwrap",
+						children: [
+							jsxRuntime.jsxs("button", {
+								type: "button",
+								className: "dsafm_helpbtn",
+								"aria-label": helpName,
+								"aria-expanded": helpOpen,
+								"aria-controls": helpId,
+								onClick: () => toggleHelp(stateKey),
+								children: [
+									jsxRuntime.jsx(primitives.IconInfoOutlineRegular, { size: 12 }),
+									jsxRuntime.jsx("span", { className: "dsafm_helpbtn_text", children: helpWord }),
+								],
+							}),
+							helpOpen
+								? jsxRuntime.jsx("div", { id: helpId, className: "dsafm_dock_notice", role: "region", "aria-label": helpName, children: stopText })
+								: null,
+						],
+					});
+				// 关联命令块（design §3.1–§3.3）：无文本不渲染空块；放不下或服务端截断才出展开键。
+				const commandHead = jsxRuntime.jsxs("div", {
+					className: "dsafm_dock_cmdhead",
+					children: [
+						jsxRuntime.jsx("div", { className: "dsafm_dock_cmdlabel", children: commandLabel }),
+						effortSuffix.length > 0 ? jsxRuntime.jsx("span", { className: "dsafm_effort", children: effortSuffix.trim() }) : null,
+						typeof entry.toolName === "string" && entry.toolName.length > 0
+							? jsxRuntime.jsx("div", { className: "dsafm_dock_tool", children: entry.toolName })
+							: null,
+					],
+				});
+				const commandBlock = noDisplayableText
+					? jsxRuntime.jsxs("div", {
+						className: "dsafm_dock_cmdwrap",
+						children: [
+							jsxRuntime.jsxs("div", {
+								className: "dsafm_dock_cmdhead",
+								children: [
+									jsxRuntime.jsx("div", { className: "dsafm_dock_cmdlabel", children: t("dock.action.arguments") }),
+									typeof entry.toolName === "string" && entry.toolName.length > 0
+										? jsxRuntime.jsx("div", { className: "dsafm_dock_tool", children: entry.toolName })
+										: null,
+								],
+							}),
+							jsxRuntime.jsx("div", { className: "dsafm_dock_cmdmissing", children: t("dock.commandMissing") }),
+						],
+					})
+					: previewText.length > 0 || digest !== null
+						? jsxRuntime.jsxs("div", {
+							className: "dsafm_dock_cmdwrap",
+							children: [
+								commandHead,
+								previewText.length > 0 || fullTextShown
+									? jsxRuntime.jsx("pre", {
+										id: `dsafm_cmd_${stateKey}`,
+										tabIndex: -1,
+										// 折叠节点经 ref 回调入卡级测量表（命令折叠实测溢出；ref 回调不是钩子）。
+										ref: (node) => {
+											if (node === null) cmdNodes.current.delete(stateKey);
+											else cmdNodes.current.set(stateKey, node);
+										},
+										className: expanded ? "dsafm_dock_cmd dsafm_dock_cmd_open" : "dsafm_dock_cmd",
+										children: shownCommand,
+									})
+									: null,
+								canExpand
+									? jsxRuntime.jsx("button", {
+										type: "button",
+										className: "dsafm_button",
+										"aria-label": fillLiteral(t(expanded ? "dock.aria.collapse" : "dock.aria.expand"), "{action}", actionName),
+										"aria-expanded": expanded === true,
+										"aria-controls": `dsafm_cmd_${stateKey}`,
+										onClick: () => toggleExpanded(entry, stateKey),
+										children: expanded ? t("dock.collapse") : t("dock.expand"),
+									})
+									: null,
+								loadingFullText
+									? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue", children: t("dock.commandLoading") })
+									: commandIssue === "ended"
+										? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue dsafm_dock_cmdissue_ended", children: t("dock.commandEnded") })
+										: commandIssue === "read-failed"
+											? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue", children: t(argumentsKind ? "dock.commandUnavailable" : "dock.commandReadFailed") })
+											: commandIssue === "unavailable"
+												? jsxRuntime.jsx("div", { className: "dsafm_dock_cmdissue", children: t("dock.commandUnavailable") })
+												: null,
+								canRetryFullText
+									? jsxRuntime.jsx("button", {
+										type: "button",
+										className: "dsafm_button",
+										onClick: () => retryFullCommand(entry),
+										children: t("dock.reloadFull"),
+									})
+									: null,
+							],
+						})
+						: null;
+				const pillsBlock = pills.length === 0
+					? null
+					: jsxRuntime.jsx("div", {
+						className: "dsafm_pills",
+						children: pills.map((pill, index) => jsxRuntime.jsx("span", { className: "dsafm_pill", children: pill }, String(index))),
+					});
+				const conclusionNoteBlock = conclusionNotes.length === 0
+					? null
+					: jsxRuntime.jsx("div", {
+						className: "dsafm_conclusion",
+						role: "note",
+						children: conclusionNotes.map((line, index) =>
+							jsxRuntime.jsx("p", { className: "dsafm_conclusion_line", children: line }, String(index)),
+						),
+					});
+				const cardAttrs = {
+					tabIndex: -1,
+					"aria-label": fillLiteral(t("dock.aria.card"), "{action}", actionName),
+					"data-entry-key": stateKey,
+					"data-call-id": entry.callId,
+					onKeyDown,
+				};
+				if (handoff) {
+					// 黄色警示卡（design §3.1）：顶栏状态＋剩余秒数；顶部显眼位置给未放行原因。
+					const reasonTitleBase = status.fromModel && modelText !== null
+						? fillLiteral(t("cardline.handoffReasonTitle"), "{model}", `${modelText}${effortSuffix}`)
+						: t("cardline.handoffReasonTitle.noModel");
+					const reasonTitle = `${reasonTitleBase}${/[\u3400-\u9fff]/u.test(reasonTitleBase) ? "：" : ": "}`;
+					const canShowFooter = canAnswer;
+					return jsxRuntime.jsxs("div", {
+						...cardAttrs,
+						className: "dsafm_dockcard dsafm_dockcard_handoff",
+						children: [
+							jsxRuntime.jsxs("div", {
+								className: "dsafm_dock_strip",
+								children: [
+									jsxRuntime.jsx("span", { className: "dsafm_dot dsafm_dot_warn", "aria-hidden": "true" }),
+									jsxRuntime.jsx("span", { className: "dsafm_handoff_line", children: status.text }),
+									seconds === null ? null : jsxRuntime.jsx("span", { className: "dsafm_handoff_remaining", children: fillLiteral(t("cardline.handoffRemaining"), "{n}", String(seconds)) }),
+								],
+							}),
+							jsxRuntime.jsxs("div", {
+								className: "dsafm_dock_scroll",
+								children: [
+									jsxRuntime.jsxs("div", {
+										className: "dsafm_handoff_reason",
+										children: [
+											jsxRuntime.jsx("strong", { className: "dsafm_handoff_reason_title", children: reasonTitle }),
+											status.causeText === null ? null : jsxRuntime.jsx("p", { className: "dsafm_handoff_cause", children: status.causeText }),
+											pillsBlock,
+											conclusionNoteBlock,
+										],
+									}),
+									reason === null ? null : jsxRuntime.jsxs("div", {
+										className: "dsafm_dock_reason",
+										children: [
+											jsxRuntime.jsx("span", { className: "dsafm_dock_reasonlabel", children: `${t("dock.action.reason")}${/[\u3400-\u9fff]/u.test(t("dock.action.reason")) ? "：" : ": "}` }),
+											reason,
+										],
+									}),
+									commandBlock,
+									limitBlock,
+									helpBlock,
+									errorText === null ? null : jsxRuntime.jsx("div", { className: "dsafm_dock_err", children: errorText }),
+								],
+							}),
+							canShowFooter
+								? jsxRuntime.jsxs("div", {
+									className: "dsafm_dock_footer",
+									children: [
+										jsxRuntime.jsx("span", { className: "dsafm_handoff_timeout", children: t("cardline.handoffTimeout") }),
+										actionButtons,
+									],
+								})
+								: null,
+						],
+					}, stateKey);
+				}
+				// 中性简洁状态条（design §3.1–§3.2）：审查中/排队中不制造假警报；可一键原地展开抢答。
+				const bodyOpen = bodyOpenKeys.has(stateKey) ? bodyOpenKeys.get(stateKey) === true : cardStyleDefaultExpanded;
+				const queued = entry.stage === "queued";
+				return jsxRuntime.jsxs("div", {
+					...cardAttrs,
+					role: "group",
+					className: "dsafm_dockcard_compact",
+					children: [
+						jsxRuntime.jsxs("div", {
+							className: "dsafm_compact_bar",
+							children: [
+								jsxRuntime.jsx("span", { className: queued ? "dsafm_dot" : "dsafm_dot dsafm_dot_pulse", "aria-hidden": "true" }),
+								jsxRuntime.jsx("span", { className: "dsafm_compact_status", children: status.text }),
+								ended
+									? null
+									: jsxRuntime.jsx("button", {
+										type: "button",
+										className: "dsafm_takeoverbtn",
+										"aria-expanded": bodyOpen === true,
+										onClick: () => setBodyOpenKeys((map) => {
+											const next = new Map(map);
+											next.set(stateKey, bodyOpen !== true);
+											return next;
+										}),
+										children: bodyOpen ? t("dock.takeoverCollapse") : t("dock.takeover"),
+									}),
+							],
+						}),
+						previewText.length > 0
+							? jsxRuntime.jsx("div", { className: "dsafm_compact_summary", title: previewText, children: previewText })
+							: null,
+						bodyOpen
+							? jsxRuntime.jsxs("div", {
+								className: "dsafm_compact_body",
+								children: [
+									commandBlock,
+									pillsBlock,
+									conclusionNoteBlock,
+									limitBlock,
+									jsxRuntime.jsx("p", { className: "dsafm_takeover_hint", children: t("dock.takeoverHint") }),
+									helpBlock,
+									errorText === null ? null : jsxRuntime.jsx("div", { className: "dsafm_dock_err", children: errorText }),
+									actionButtons,
+								],
+							})
+							: null,
+					],
+				}, stateKey);
 			};
 
 			return jsxRuntime.jsxs("div", {
@@ -5627,6 +5819,11 @@ window.__ModuleLoader__.load({
 		const [listReadState, setListReadState] = react.useState("");
 			const [hasUnpersisted, setHasUnpersisted] = react.useState(false);
 			const [openId, setOpenId] = react.useState("");
+			// 筛选与三层详情的客户端本地状态（design §4.1/§4.3/§4.6）：切换筛选不重新请求。
+			const [filter, setFilter] = react.useState("all");
+			const [drawerKey, setDrawerKey] = react.useState("");
+			const [copiedKey, setCopiedKey] = react.useState("");
+			const [commandOpenKeys, setCommandOpenKeys] = react.useState(() => new Set());
 			const [detail, setDetail] = react.useState(null);
 			// 详情状态：loading 拉取中、missing 明确无记录、error 失败可重试、ready 已就绪；
 			// stale＝本次读取失败但保留上一次成功内容（审查视图读取状态「标记保留的旧结果」）；空串＝尚未展开。
@@ -5634,9 +5831,6 @@ window.__ModuleLoader__.load({
 			// 详情结果的顶层读取状态与降级码（status/reason/degraded）：详情读取失败或部分可读
 			// 由服务端在这一层报告，不能到 record 里找。
 			const [detailRead, setDetailRead] = react.useState({ status: "", reason: "", degraded: "" });
-			// 当前详情审批是否仍可作答（design §10.5）：traceRecord 不返回该标记，按服务端
-			// pendingState 的真实 answerable 条目判定；读取失败或不在待决列表时不显示入口。
-			const [answerableIds, setAnswerableIds] = react.useState(() => new Set());
 			// 重试计数：清详情键守卫并变化计数触发效果重拉。
 			const [detailRetry, setDetailRetry] = react.useState(0);
 			// 详情镜像与键迹（审查视图读取状态）：detailRef 让失败路径能判断「是否有旧内容可保留」；
@@ -6038,7 +6232,6 @@ window.__ModuleLoader__.load({
 				setDetail(null);
 				setDetailStatus("");
 				setDetailRead({ status: "", reason: "", degraded: "", readState: "", damagedLines: null, tornLastLine: false, missing: [] });
-				setAnswerableIds(new Set());
 				// 关闭态/刷新/重进保留页签都不为显示读取历史：refresh 先核显示开关；关闭后轮询也不再读取。
 				viewOffRef.current = false;
 				setViewOff(false);
@@ -6169,33 +6362,6 @@ window.__ModuleLoader__.load({
 						setDetailStatus("error");
 					});
 				return undefined;
-			}, [openId, sessionId, detailRetry]);
-			// 仍可作答入口（design §10.5）：traceRecord 不返回 answerable；按服务端 pendingState
-			// 的真实 answerable 条目判定当前审批是否仍待决。读取失败或未确认时不显示入口，也不
-			// 据此宣称审批已结束——结束声明只依据已记录的 finalOutcome。
-			react.useEffect(() => {
-				if (typeof openId !== "string" || openId.length === 0 || typeof props.rpcCall !== "function") {
-					setAnswerableIds(new Set());
-					return undefined;
-				}
-				let alive = true;
-				Promise.resolve()
-					.then(() => props.rpcCall("approveForMe/pendingState", { sessionId }))
-					.then((response) => {
-						if (alive !== true) return;
-						const entries = response?.ok === true && response.value?.status === "ok" && Array.isArray(response.value.entries)
-							? response.value.entries
-							: [];
-						setAnswerableIds(new Set(entries
-							.filter((entry) => entry?.answerable === true && typeof entry.approvalId === "string")
-							.map((entry) => entry.approvalId)));
-					})
-					.catch(() => {
-						if (alive === true) setAnswerableIds(new Set());
-					});
-				return () => {
-					alive = false;
-				};
 			}, [openId, sessionId, detailRetry]);
 			// 重试：清详情键守卫＋计数变化触发效果重拉。
 			const retryDetail = () => {
@@ -6360,15 +6526,36 @@ window.__ModuleLoader__.load({
 				return jsxRuntime.jsx("div", { className: "dsafm_review", children: jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.disabled") }) });
 			}
 
-			// 首读/读取失败且没有取得任何条目（requirements §7.3:788；design §8.6）：不得显示
-			// 「0 条」或空列表文案——读取失败不等于确认没有记录；部分可读同样不能声称已确认为空。
-			// 只有 status=ok 的空列表才显示 0 条与空文案。
+			// 清爽顶栏（requirements §7.3；design §4.1/§4.2）：筛选胶囊＋刷新；仅真实读取降级或
+			// 未落盘时亮轻量提示条。旧「保留范围」免责声明与冗余计数行删除。
 			const listUnavailable = records !== null && records.length === 0 && listStatus === "failed";
 			const listPartialEmpty = records !== null && records.length === 0 && listStatus === "partial";
 			const loadedOnly = pageMode && totalKnown !== true;
+			const filterDefs = [["all", "view.filter.all"], ["denied", "view.filter.denied"], ["human", "view.filter.human"]];
+			const filterIndex = Math.max(0, filterDefs.findIndex(([id]) => id === filter));
 			const bar = jsxRuntime.jsxs("div", {
 				className: "dsafm_review_bar",
 				children: [
+					jsxRuntime.jsx("div", {
+						className: "dsafm_review_filters",
+						role: "tablist",
+						"aria-label": t("view.filterLabel"),
+						onKeyDown: (event) => {
+							if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+							event.preventDefault?.();
+							const step = event.key === "ArrowRight" ? 1 : -1;
+							const next = filterDefs[(filterIndex + step + filterDefs.length) % filterDefs.length][0];
+							setFilter(next);
+						},
+						children: filterDefs.map(([id, key]) => jsxRuntime.jsx("button", {
+							type: "button",
+							role: "tab",
+							"aria-selected": filter === id,
+							className: filter === id ? "dsafm_filter dsafm_filter_active" : "dsafm_filter",
+							onClick: () => setFilter(id),
+							children: t(key),
+						}, id)),
+					}),
 					jsxRuntime.jsx("span", {
 						className: "dsafm_review_count",
 						children: records === null
@@ -6379,26 +6566,28 @@ window.__ModuleLoader__.load({
 									? t(loadedOnly ? "view.count.loaded.one" : "view.count.one").replace("{n}", "1")
 									: t(loadedOnly ? "view.count.loaded" : "view.count").replace("{n}", String(records.length)),
 					}),
-					error === "" ? null : jsxRuntime.jsx("span", { className: "dsafm_hint dsafm_warn", children: error }),
-					// 刷新失败但保留旧列表：明确标旧——旧内容不得看起来仍是当前结果；
-					// 失败原因由上一行保留，恢复刷新后两行一并清除。
-					listStale ? jsxRuntime.jsx("span", { className: "dsafm_review_degraded", children: t("view.staleList") }) : null,
-					// 部分可读：数据仍在但完整性不可证，与服务端 status=partial 对应。
-					listStatus === "partial" ? jsxRuntime.jsx("span", { className: "dsafm_review_degraded", children: t("view.partial") }) : null,
-					// 未持久化横幅（写失败仍在内存窗口）：与读取降级同一提示位，点明重启后果、不宣称已持久化。
-					hasUnpersisted ? jsxRuntime.jsx("span", { className: "dsafm_review_degraded", children: t("view.unpersistedBanner") }) : null,
-					jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: refresh, children: t("view.refresh") }),
+					jsxRuntime.jsx("button", { type: "button", className: "dsafm_button dsafm_review_refresh", onClick: refresh, children: t("view.refresh") }),
 				],
 			});
-			// 保留范围说明（design §8.5）：列表条数行下方常驻，不因列表为空或读取降级消失。
-			const retentionLine = jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.retention") });
-			if (records === null) return jsxRuntime.jsxs("div", { className: "dsafm_review", children: [bar, retentionLine] });
+			const noticeItems = [];
+			if (error !== "") noticeItems.push(error);
+			if (listStale) noticeItems.push(t("view.staleList"));
+			if (listStatus === "partial") noticeItems.push(t("view.partial"));
+			if (hasUnpersisted) noticeItems.push(t("view.unpersistedBanner"));
+			const noticeBar = noticeItems.length === 0
+				? null
+				: jsxRuntime.jsx("div", {
+					className: "dsafm_notice_bar",
+					role: "status",
+					children: noticeItems.map((text, index) => jsxRuntime.jsx("span", { children: text }, `notice:${index}`)),
+				});
+			if (records === null) return jsxRuntime.jsxs("div", { className: "dsafm_review", children: [bar, noticeBar] });
 			if (records.length === 0) {
 				return jsxRuntime.jsxs("div", {
 					className: "dsafm_review",
 					children: [
 						bar,
-						retentionLine,
+						noticeBar,
 						listUnavailable
 							? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.readFailedEmpty") })
 							: listPartialEmpty
@@ -6407,6 +6596,73 @@ window.__ModuleLoader__.load({
 					],
 				});
 			}
+			// 徽章与筛选映射（design §4.2）：一枚徽章只属一个胶囊；已取消/未结算/未知只在「全部」。
+			const enumOrRawOf = (prefix, value) => {
+				if (typeof value !== "string" || value.length === 0) return null;
+				const key = `${prefix}.${value}`;
+				try {
+					const candidate = t(key);
+					if (candidate !== key) return candidate;
+				} catch {
+					// 强制语言档缺键按原值展示。
+				}
+				return fillLiteral(t("enum.unknown"), "{v}", value);
+			};
+			const badgeInfoOf = (record) => {
+				const rawSource = decisionSourceValueOf(record.decisionSource) ?? record.decisionSource;
+				const source = rawSource === "custom" ? "rule" : rawSource;
+				const outcome = typeof record.finalOutcome === "string" && record.finalOutcome.length > 0 ? record.finalOutcome : null;
+				const modelOutcome = typeof record.modelOutcome === "string" ? record.modelOutcome : null;
+				const rejected = outcome === "rejected" || outcome === "denied";
+				const allowed = outcome === "allowed-once" || outcome === "allowed";
+				const rateLimited = record.failureCode === "provider-rate-limited";
+				const failureNote = () => {
+					if (rateLimited) return t("cardstate.waiting.providerRateLimited");
+					const category = typeof record.failureCategory === "string" ? record.failureCategory : "";
+					if (category === "human-timeout") return t("note.humanTimeout");
+					if (category.length > 0) return enumOrRawOf("failureCategory", category);
+					return null;
+				};
+				if (outcome === null) {
+					return {
+						key: "badge.unsettled",
+						tone: "neutral",
+						filter: "all",
+						note: t(outcomeAbsenceKeyOf({ readState: listReadState, status: listStatus === "partial" ? "partial" : "ok" })),
+					};
+				}
+				if (source === "human" && allowed) {
+					let note = null;
+					if (modelOutcome === "deny") note = t("badge.modelDenyNote");
+					else if (rateLimited) note = t("cardstate.waiting.providerRateLimited");
+					else if (typeof record.failureCategory === "string" && record.failureCategory.startsWith("timeout")) note = t("note.handoff.timeout");
+					else if (typeof record.failureCategory === "string" && record.failureCategory.startsWith("failure")) note = t("note.handoff.failure");
+					return { key: "badge.humanAllow", tone: "allow", filter: "human", note };
+				}
+				if (source === "human" && rejected) return { key: "badge.humanDeny", tone: "deny", filter: "human", note: null };
+				if (source === "model" && allowed) return { key: "badge.allow", tone: "allow", filter: "all", note: null };
+				if (source === "model" && rejected) return { key: "badge.modelDeny", tone: "deny", filter: "denied", note: null };
+				if (source === "rule" && rejected) {
+					const kind = record.decisionRuleKind;
+					const kindText = kind === "hard" || kind === "guard" ? t(`enum.ruleKind.${kind}`) : (typeof kind === "string" && kind.length > 0 ? kind : null);
+					return { key: "badge.rule", tone: "deny", filter: "denied", note: kindText };
+				}
+				if ((source === "timeout" || source === "failure") && rejected) {
+					return { key: "badge.failed", tone: "warn", filter: "denied", note: failureNote() };
+				}
+				if (source === "unknown" && outcome === "cancelled") return { key: "badge.cancelled", tone: "neutral", filter: "all", note: null };
+				if (source === "unknown" && outcome === "unavailable") {
+					return { key: "badge.cancelled", tone: "neutral", filter: "all", note: t("detail.unavailable") };
+				}
+				const rawParts = [typeof record.decisionSource === "string" ? record.decisionSource : "", outcome].filter((part) => part.length > 0);
+				return { key: "badge.unknown", tone: "neutral", filter: "all", note: rawParts.length > 0 ? rawParts.join(" / ") : null };
+			};
+			const badgeByApproval = new Map(records.map((record) => [record.approvalId, badgeInfoOf(record)]));
+			const filteredRecords = records.filter((record) => {
+				if (filter === "all") return true;
+				const info = badgeByApproval.get(record.approvalId);
+				return info !== undefined && info.filter === filter;
+			});
 
 			/**
 			 * 展开行的耗时对照（requirements §6.4.5 第 576 行；design §10.5）：
@@ -6620,50 +6876,39 @@ window.__ModuleLoader__.load({
 				if (detail.approvalId !== record.approvalId) return null;
 				return detail;
 			};
-			const rows = [...records].reverse().map((record) => {
+			// 列表筛选（纯客户端，不重新请求）：先过滤再反转（旧在后 → 新在前）。
+			const rows = (filter === "all" ? [...records] : filteredRecords).reverse().map((record) => {
 				const open = record.approvalId === openId;
-				// 行级详情只在详情属于本行（以 approvalId 判定）时使用，否则只读列表行事实
-				//（design §10.5：列表行不带详情字段；详情是展开时才拉取的）。
 				const rowDetail = detailOfRow(record, open);
-				// 双标注方向谓词（design §8.5）：allow 系（allow/allowed-once）与 deny 系（deny/rejected）同向；
-				// error/cancelled 或两值方向相反 → 并列；模型结论缺失不渲染次级标注。
-				const hasOutcome = typeof record.finalOutcome === "string" && record.finalOutcome.length > 0;
-				// 模型结论只认 allow / deny（design §8.4、§10.5）：旧记录里的 timeout、cancelled 等按没有模型结论处理。
-				const hasDecision = recommendationKeyOf(record.modelOutcome) !== null;
-				const outcomeDir = hasOutcome ? directionOf(record.finalOutcome) : undefined;
-				const decisionDir = hasDecision ? directionOf(record.modelOutcome) : undefined;
-				const decisionKey = recommendationKeyOf(record.modelOutcome);
-				const outcomeKey = decisionKeyOf(record.finalOutcome);
-				// 主位：有最终审批结果 →「最终审批：{v}」；只有模型结论（无 settle）→「模型结论：{v}」；
-				// 两者都缺显示 `-`，不猜。色阶跟随主位值。
-				const primaryValue = hasOutcome ? record.finalOutcome : hasDecision ? record.modelOutcome : undefined;
-				const primaryKey = decisionKeyOf(primaryValue);
-				const primaryText = hasOutcome
-					? fillLiteral(t("list.outcome"), "{v}", outcomeKey === null ? String(record.finalOutcome) : t(outcomeKey))
-					: hasDecision
-						? fillLiteral(t("list.decision"), "{v}", decisionKey === null ? String(record.modelOutcome) : t(decisionKey))
-						: "-";
-				// 根会话视图里的子代理申请（design §10.5）：列表行另起“来源：{source}”一行；displayTitle 与
-				// 子会话 id 不同时再写“详情：{子会话 id}”一行（displayTitle 取自宿主会话列表快照）。
-				const sourceChildId = typeof record.recordSessionId === "string" && record.recordSessionId.length > 0 ? record.recordSessionId : null;
-				const sourceTitle = sourceChildId === null ? null : (typeof props.sessionTitleOf === "function" ? props.sessionTitleOf(sourceChildId) : null);
-				const sourceShown = sourceChildId === null ? null : (sourceTitle ?? sourceChildId);
-				const sourceLine = sourceShown === null ? null : fillLiteral(t("detail.sourceLine"), "{source}", sourceShown);
-				const sourceDetailLine = sourceShown !== null && sourceShown !== sourceChildId ? fillLiteral(t("detail.detailsLine"), "{detail}", sourceChildId) : null;
-				const decisionClass =
-					primaryKey === "decision.allow" || primaryKey === "decision.allowed-once"
-						? "dsafm_review_decision dsafm_review_decision_allow"
-						: primaryKey === "decision.deny" || primaryKey === "decision.rejected" || primaryKey === "decision.error"
-							? "dsafm_review_decision dsafm_review_decision_deny"
-							: "dsafm_review_decision";
-				/**
-				 * 缺段说明（design §8.6／§10.5；requirements §6.4.5 第 564 行）：按事实分句——
-				 * 完整读取且承载该字段的行在场时，缺席才写「本次未记录此项。」；部分可读、坏行、刷新保留
-				 * 的旧详情，或承载该字段的 review/settle 行缺席时只能写「未能读取此项。」。已读到的原因
-				 * （模型未提供、未开启全文采集）本身是记录事实，部分读取不改变它。
-				 * @param {string} segment - 段名（rationale/prompt/input/reasoning/output）。
-				 * @returns {string} absent 字典键。
-				 */
+				const info = badgeByApproval.get(record.approvalId) ?? { key: "badge.unknown", tone: "neutral", filter: "all", note: null };
+				const sourceRow = rowDetail ?? record;
+				const toolName = typeof record.toolName === "string" && record.toolName.length > 0 ? record.toolName : "-";
+				const summaryText = (typeof sourceRow.toolArgsSummary === "string" && sourceRow.toolArgsSummary.length > 0
+					? sourceRow.toolArgsSummary
+					: typeof sourceRow.requestReason === "string" && sourceRow.requestReason.length > 0
+						? sourceRow.requestReason
+						: toolName);
+				const approvalMs = approvalMsOf(record);
+				const startedDate = typeof record.startedAt === "number" && Number.isFinite(record.startedAt) ? new Date(record.startedAt) : null;
+				const clockText = startedDate === null
+					? "-"
+					: `${String(startedDate.getHours()).padStart(2, "0")}:${String(startedDate.getMinutes()).padStart(2, "0")}`;
+				const timeText = [approvalMs === null ? null : formatMillis(approvalMs, t), clockText].filter((part) => part !== null && part !== undefined && part !== "").join(" · ");
+				const rowModel = typeof sourceRow.actualModel === "string" ? sourceRow.actualModel : "";
+				const rowAttempts = typeof sourceRow.attempts === "number" && Number.isFinite(sourceRow.attempts) ? sourceRow.attempts : undefined;
+				const rowModelShort = rowModel.length > 0
+					? (rowModel.includes("/") ? rowModel.slice(rowModel.lastIndexOf("/") + 1) : rowModel)
+					: t(rowAttempts === 0 || (record.decisionSource === "rule" && recommendationKeyOf(record.modelOutcome) === null) ? "detail.noModelCall" : "detail.unknownModelCall");
+				const rowEffort = typeof sourceRow.effort === "string" && sourceRow.effort.length > 0 ? sourceRow.effort : "";
+				const rowCalls = typeof record.modelCalls === "number" && Number.isFinite(record.modelCalls) ? record.modelCalls : null;
+				const subParts = [
+					jsxRuntime.jsx("code", { children: toolName }, "tool"),
+					` · ${rowModelShort}${rowEffort.length > 0 ? ` · ${rowEffort}` : ""}`,
+				];
+				if (rowCalls !== null) subParts.push(` · ${fillLiteral(t("view.calls"), "{n}", String(rowCalls))}`);
+				if (record.origin === "subagent") subParts.push(jsxRuntime.jsx("span", { className: "dsafm_tag", children: t("tag.subagent") }, "subagent"));
+
+				// 缺段说明（按事实分句）：完整读取且承载字段时才写「本次未记录此项」。
 				const absentKeyOf = (segment) => {
 					const fullText = segment === "prompt" || segment === "input" || segment === "reasoning" || segment === "output";
 					if (segment === "rationale" && rowDetail?.rationaleSource === "not-provided") return "absent.modelNotProvided";
@@ -6674,13 +6919,6 @@ window.__ModuleLoader__.load({
 					if (detailRead.readState === "partial" || detailRead.readState === "unreadable") return "absent.unreadable";
 					return "absent.unknown";
 				};
-				/**
-				 * 枚举字段的文案（design §8.5 探测式取词）：键在字典则取，不在则用 `enum.unknown` 按
-				 * 原值展示——强制语言档缺键会抛错使整条视图失败，先经 try/catch 探测，缺键不得外抛。
-				 * @param {string} prefix - 字典键前缀（如 `layer`）。
-				 * @param {unknown} value - 字段值。
-				 * @returns {string | null} 文案。
-				 */
 				const enumText = (prefix, value) => {
 					if (typeof value !== "string" || value.length === 0) return null;
 					const key = `${prefix}.${value}`;
@@ -6691,14 +6929,9 @@ window.__ModuleLoader__.load({
 					} catch {
 						// 强制语言档缺键：按含义未知展示，不中断视图。
 					}
-					return text ?? fillLiteral(t("enum.unknown"), "{v}", value);
+					if (text === null) return fillLiteral(t("enum.unknown"), "{v}", value);
+					return /\{[a-zA-Z][\w]*\}/u.test(text) ? null : text;
 				};
-				/**
-				 * 来源标签（`modelSource`）：正常记录保存来源层代码；旧记录或运行时快照也可能已带界面语言
-				 * 的原文（“全局默认”“跟随执行模型”等）。代码按层字典解释，已本地化原文原样显示。
-				 * @param {unknown} value - 记录里的 `modelSource`。
-				 * @returns {string | null} 文案。
-				 */
 				const sourceTextOf = (value) => {
 					if (typeof value !== "string" || value.length === 0) return null;
 					const literal = value.trim();
@@ -6710,69 +6943,6 @@ window.__ModuleLoader__.load({
 					}
 					return enumText("layer", value);
 				};
-				/**
-				 * 多值枚举串（design §8.5）：存储为逗号连接（与 inject-fail 组合用 `+` 连接），
-				 * 逐项按探测式取词后以顿号连接；`entry:`／`trusted-entry:`／`pending-entry:` 是
-				 * 前缀族，按前缀映射为「这条材料只保留了一部分」并保留完整原值。已知码按
-				 * requirements §6.4.5 的 `{label}（{code}）` 形式附在句后作技术信息；未知码仍走
-				 * 含义未知，不冒充可解。旧记录 `*-omitted` 的 `{item}` 用事实对应标签代入。
-				 * @param {string} prefix - 字典键前缀（`fieldsDefaulted` / `degraded`）。
-				 * @param {unknown} value - 字段值。
-				 * @returns {string | null} 文案。
-				 */
-				const DEGRADED_ITEM_KEYS = {
-					"entries-omitted": "degraded.item.entries",
-					"trusted-entries-omitted": "degraded.item.trustedEntries",
-					"pending-entries-omitted": "degraded.item.pendingEntries",
-					"evidence-queries-omitted": "degraded.item.evidenceQueries",
-					"ref-bindings-omitted": "degraded.item.refBindings",
-					"trusted-bytes-truncated": "degraded.item.trustedBytes",
-				};
-				const codeAnnotationZh = /[\u3400-\u9fff]/u.test(t("enum.unknown"));
-				const codeAnnotationSep = codeAnnotationZh ? "\uFF08" : " (";
-				const codeAnnotationEnd = codeAnnotationZh ? "\uFF09" : ")";
-				const withCodeAnnotation = (text, code) => (text.includes(code) ? text : `${text}${codeAnnotationSep}${code}${codeAnnotationEnd}`);
-				const knownEnumText = (prefix, item) => {
-					const key = `${prefix}.${item}`;
-					let text = null;
-					try {
-						const candidate = t(key);
-						if (candidate !== key) text = candidate;
-					} catch {
-						// 强制语言档缺键：按含义未知展示，不中断视图。
-					}
-					if (text === null) return fillLiteral(t("enum.unknown"), "{v}", item);
-					const itemKey = DEGRADED_ITEM_KEYS[item];
-					const filled = itemKey === undefined ? text : fillLiteral(text, "{item}", t(itemKey));
-					// 缺事实的句子不显示（requirements §6.4.5：无 {fact}/{item} 时整句不显示），
-					// 不把未替换的占位符直接呈现给用户（如旧记录的 recheck-failed／budget-exhausted）。
-					if (/\{[a-zA-Z][\w]*\}/u.test(filled)) return null;
-					return withCodeAnnotation(filled, item);
-				};
-				const multiEnumText = (prefix, value) => {
-					if (typeof value !== "string" || value.length === 0) return null;
-					const parts = value
-						.split(/[,+]/u)
-						.filter((item) => item.length > 0)
-						.map((item) => {
-						if (item.startsWith("entry:")) return withCodeAnnotation(t("degraded.entry"), item);
-						// `trusted-entry:<事件类型>`／`pending-entry:<事件类型>`（待处理输入单条截断，
-						// §3.2.2 queue 行）同为前缀族，保留完整原值。
-						if (item.startsWith("trusted-entry:")) return withCodeAnnotation(t("degraded.trusted-entry"), item);
-						if (item.startsWith("pending-entry:")) return withCodeAnnotation(t("degraded.pending-entry"), item);
-						return knownEnumText(prefix, item);
-					})
-						.filter((part) => part !== null);
-					if (parts.length === 0) return null;
-					// 并列连接随界面语言（design §7.5）：判定源取经枚举映射后的字典值拼接。
-					return parts.join(/[\u3400-\u9fff]/u.test(parts.join("")) ? "、" : ", ");
-				};
-				/**
-				 * 取值来源注记（design §8.4）：riskSource／authorizationSource／rationaleSource 由
-				 * 服务端以 model／plugin-default／not-provided／invalid 标记；未知码保留原值并声明未知。
-				 * @param {unknown} source - 来源值。
-				 * @returns {string | null} 注记。
-				 */
 				const fieldSourceTextOf = (source) => {
 					if (typeof source !== "string" || source.length === 0) return null;
 					if (source === "model") return t("score.note.model");
@@ -6781,45 +6951,17 @@ window.__ModuleLoader__.load({
 					if (source === "invalid") return t("score.note.invalid");
 					return enumText("source", source);
 				};
-				/**
-				 * 值＋来源注记（design §8.4）：值照原样，来源可辨认时按「{v}（{note}）」注记。
-				 * @param {unknown} value - 字段值。
-				 * @param {unknown} source - 来源值。
-				 * @returns {string | null} 展示文本。
-				 */
+				const levelTextOf = (kind) => (value) => {
+					if (typeof value !== "string" || value.length === 0) return null;
+					const known = kind === "risk" ? ["low", "medium", "high", "critical", "unknown"] : ["unknown", "low", "medium", "high"];
+					return known.includes(value) ? t(`level.${kind}.${value}`) : enumText(kind, value);
+				};
 				const withSourceOf = (value, source, translate) => {
 					if (value === undefined || value === null || value === "") return null;
 					const raw = translate === undefined ? String(value) : translate(String(value));
 					const note = fieldSourceTextOf(source);
 					return note === null ? raw : fillLiteral(fillLiteral(t("score.value"), "{v}", raw), "{note}", note);
 				};
-				// 风险／授权等级按 requirements §6.4.5 第 570 行译名；未知码保留原值并声明未知。
-				const levelTextOf = (kind) => (value) => {
-					const known = kind === "risk" ? ["low", "medium", "high", "critical", "unknown"] : ["unknown", "low", "medium", "high"];
-					return known.includes(value) ? t(`level.${kind}.${value}`) : enumText(kind, value);
-				};
-				/**
-				 * 实际用量（design §8.4／§6.5）：只列服务端实际给出的 token 计数，未知不补 0。
-				 * @param {unknown} usage - 记录 usage 对象。
-				 * @returns {string | null} 用量文本。
-				 */
-				const usageTextOf = (usage) => {
-					if (usage === null || typeof usage !== "object" || Array.isArray(usage)) return null;
-					const parts = [];
-					for (const field of ["inputTokens", "outputTokens", "totalTokens", "cacheReadTokens", "cacheWriteTokens", "reasoningTokens"]) {
-						const count = usage[field];
-						if (typeof count !== "number" || !Number.isFinite(count) || count < 0) continue;
-						parts.push(fillLiteral(t(`usage.${field}`), "{n}", String(count)));
-					}
-					if (parts.length === 0) return null;
-					return parts.join(/[\u3400-\u9fff]/u.test(parts[0]) ? "、" : ", ");
-				};
-				/**
-				 * 结构化详情字段的一行摘要（estimatedInput 等）：字符串原样，其余按
-				 * JSON 原值展示；不猜测未声明结构。
-				 * @param {unknown} value - 字段值。
-				 * @returns {string | null} 摘要。
-				 */
 				const jsonValueTextOf = (value) => {
 					if (value === undefined || value === null) return null;
 					if (typeof value === "string") return value.length > 0 ? value : null;
@@ -6829,12 +6971,6 @@ window.__ModuleLoader__.load({
 						return String(value);
 					}
 				};
-				/**
-				 * 字典探测：键在字典则取词，不在则保留原值（跳过类别、范围字段等稳定标识符不伪造译文）。
-				 * @param {string} key - 字典键。
-				 * @param {unknown} value - 回退原值。
-				 * @returns {string} 文案。
-				 */
 				const labelOr = (key, value) => {
 					try {
 						const text = t(key);
@@ -6843,22 +6979,13 @@ window.__ModuleLoader__.load({
 						return String(value);
 					}
 				};
-				/**
-				 * 调查摘要（design §8.4「调查只存工具名、状态、计数与截断说明」）：先给调用与失败计数，
-				 * 再逐工具列状态、错误码、截断、未查完、还有更早内容、跳过类别计数与范围。完整的 ok／empty
-				 * 只写状态；服务端没给的截断或范围不补「已全查」之类的推断。记录没带 `calls` 计数时，调用数
-				 * 按已列出的工具条目计（零条也如实写 0 次，不把在场的调查段整段隐藏）。
-				 * @param {unknown} investigation - 记录 investigation 对象。
-				 * @returns {string | null} 摘要。
-				 */
 				const investigationTextOf = (investigation) => {
 					if (investigation === null || typeof investigation !== "object" || Array.isArray(investigation)) return null;
-					const zh = /[\u3400-\u9fff]/u.test(t("detail.investigation"));
-					const sep = zh ? "；" : "; ";
-					const listSep = zh ? "、" : ", ";
+					const zhText = /[\u3400-\u9fff]/u.test(t("detail.investigation"));
+					const sep = zhText ? "；" : "; ";
+					const listSep = zhText ? "、" : ", ";
 					const countText = (value) => (Array.isArray(value) ? value.join("–") : String(value));
 					const tools = Array.isArray(investigation.tools) ? investigation.tools : null;
-					// 搜索类工具的 total 是“已知命中数”，不是目录项总数（requirements §6.4.5 第 580–581 行）。
 					const searchTools = new Set(["search_files", "find_files", "history_search"]);
 					const calls = typeof investigation.calls === "number" ? investigation.calls : tools !== null ? tools.length : undefined;
 					const parts = [];
@@ -6872,15 +6999,13 @@ window.__ModuleLoader__.load({
 					for (const tool of tools ?? []) {
 						if (tool === null || typeof tool !== "object") continue;
 						const name = typeof tool.name === "string" ? tool.name : jsonValueTextOf(tool.name) ?? "?";
-						// 仅查部分（requirements §6.4.5）：截断、未查完、还有更早内容或有跳过项时，
-						// 正常返回的结果按「已查部分有没有匹配项」选专句；出错／取消／超时仍用状态词。
 						const partial = tool.truncated === true || tool.incomplete === true || tool.hasMore === true
 							|| (tool.skipped !== null && typeof tool.skipped === "object" && !Array.isArray(tool.skipped));
 						const partialKey = partial && tool.status === "empty"
 							? "invest.partialEmpty"
 							: partial && (tool.status === "ok" || tool.status === "hit") ? "invest.partialMatches" : null;
-						const segments = [`${name}${zh ? "：" : ": "}${partialKey === null ? labelOr(`invest.status.${tool.status}`, tool.status) : t(partialKey)}`];
-						if (typeof tool.code === "string" && tool.code.length > 0) segments.push(`${t("invest.code")}${zh ? "：" : ": "}${tool.code}`);
+						const segments = [`${name}${zhText ? "：" : ": "}${partialKey === null ? labelOr(`invest.status.${tool.status}`, tool.status) : t(partialKey)}`];
+						if (typeof tool.code === "string" && tool.code.length > 0) segments.push(`${t("invest.code")}${zhText ? "：" : ": "}${tool.code}`);
 						if (tool.truncated === true) segments.push(t("invest.truncated"));
 						if (tool.incomplete === true) segments.push(t("invest.incomplete"));
 						if (tool.hasMore === true) segments.push(t("invest.hasMore"));
@@ -6888,7 +7013,7 @@ window.__ModuleLoader__.load({
 							const skipped = Object.entries(tool.skipped)
 								.filter(([, count]) => typeof count === "number" && Number.isFinite(count))
 								.map(([key, count]) => `${labelOr(`invest.skip.${key}`, key)} ${countText(count)}`);
-							if (skipped.length > 0) segments.push(`${t("invest.skipped")}${zh ? "：" : ": "}${skipped.join(listSep)}`);
+							if (skipped.length > 0) segments.push(`${t("invest.skipped")}${zhText ? "：" : ": "}${skipped.join(listSep)}`);
 						}
 						if (tool.range !== null && typeof tool.range === "object" && !Array.isArray(tool.range)) {
 							const range = [];
@@ -6899,179 +7024,23 @@ window.__ModuleLoader__.load({
 									range.push(`${labelOr(rangeKey, key)} ${countText(value)}`);
 								}
 							}
-							if (range.length > 0) segments.push(`${t("invest.range")}${zh ? "：" : ": "}${range.join(listSep)}`);
+							if (range.length > 0) segments.push(`${t("invest.range")}${zhText ? "：" : ": "}${range.join(listSep)}`);
 						}
 						parts.push(segments.join(sep));
 					}
-					return parts.length === 0 ? null : parts.join(zh ? "。" : ". ");
+					return parts.length === 0 ? null : parts.join(zhText ? "。" : ". ");
 				};
-				/**
-				 * 历史读取范围（design §10.5 历史读取范围的说明）：按“会话 id + role”把 contextSources 合并成块，
-				 * 只用记录行已有的标签；via、pages、depth、relation、throughSeq、reusedBlocks、coverageComplete、
-				 * anchorScanReused 没有标签，不显示。中间上级（role 为 ancestor:N）与沿用缓存的条目（via
-				 * extract-cache、带 reusedBlocks）不计入“已取事件数”。调用方 / 读取失败附原因与未查范围。
-				 * @param {unknown} sources - 记录的 contextSources。
-				 * @returns {string | null} 摘要；没有可显示条目时 null。
-				 */
-				const contextSourcesTextOf = (sources) => {
-					if (!Array.isArray(sources) || sources.length === 0) return null;
-					const zh = /[\u3400-\u9fff]/u.test(t("detail.contextSources"));
-					const colon = zh ? "：" : ": ";
-					const listSep = zh ? "、" : ", ";
-					const sentenceSep = zh ? "。" : ". ";
-					const roleKeys = { current: "conclusion.source.current", parent: "conclusion.source.parent", root: "conclusion.source.root" };
-					const rangeTextOf = (pair) => {
-						const [lo, hi] = pair;
-						if (typeof lo !== "number" || typeof hi !== "number" || !Number.isFinite(lo) || !Number.isFinite(hi)) return null;
-						return `${lo}–${hi}`;
-					};
-					const seqRangeListOf = (entries) => {
-						const guard = entries.find((entry) => entry.via === "guard-scan");
-						const pairs = [];
-						if (guard !== undefined) {
-							if (Array.isArray(guard.seqRange) && guard.seqRange.length === 2) pairs.push([guard.seqRange[0], guard.seqRange[1]]);
-						} else {
-							for (const entry of entries) {
-								if (entry.via === "extract-cache" || entry.via === "guard-scan") continue;
-								if (Array.isArray(entry.seqRange) && entry.seqRange.length === 2) pairs.push([entry.seqRange[0], entry.seqRange[1]]);
-							}
-						}
-						const valid = pairs.filter((pair) => typeof pair[0] === "number" && typeof pair[1] === "number" && Number.isFinite(pair[0]) && Number.isFinite(pair[1]));
-						valid.sort((a, b) => a[0] - b[0]);
-						const texts = valid.map(rangeTextOf).filter((item) => item !== null);
-						return texts.length === 0 ? null : texts.join(listSep);
-					};
-					const mergedUnscannedOf = (entries) => {
-						const pairs = [];
-						for (const entry of entries) {
-							if (!Array.isArray(entry.unscanned)) continue;
-							for (const pair of entry.unscanned) {
-								if (!Array.isArray(pair) || pair.length !== 2) continue;
-								const [a, b] = pair;
-								if (typeof a !== "number" || typeof b !== "number" || !Number.isFinite(a) || !Number.isFinite(b)) continue;
-								if (a === b) continue; // 单序号不是一段未读材料，不作为范围列出
-								pairs.push(a < b ? [a, b] : [b, a]);
-							}
-						}
-						pairs.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
-						const merged = [];
-						for (const pair of pairs) {
-							const last = merged[merged.length - 1];
-							if (last !== undefined && pair[0] <= last[1] + 1) last[1] = Math.max(last[1], pair[1]);
-							else merged.push([pair[0], pair[1]]);
-						}
-						return merged;
-					};
-					const groups = [];
-					for (const source of sources) {
-						if (source === null || typeof source !== "object" || Array.isArray(source)) continue;
-						const roleRaw = typeof source.role === "string" ? source.role : "";
-						if (roleRaw.startsWith("ancestor")) continue; // 中间上级不显示
-						const sessionKey = typeof source.sessionId === "string" ? source.sessionId : "";
-						const key = `${sessionKey}\u0000${roleRaw}`;
-						let group = groups.find((item) => item.key === key);
-						if (group === undefined) {
-							group = { key, role: roleRaw, entries: [] };
-							groups.push(group);
-						}
-						group.entries.push(source);
-					}
-					const blocks = [];
-					for (const group of groups) {
-						const entries = group.entries;
-						const roleLabel = roleKeys[group.role] !== undefined ? t(roleKeys[group.role]) : t("conclusion.source.generic");
-						const parts = [];
-						const guard = entries.find((entry) => entry.via === "guard-scan");
-						const anchor = entries.find((entry) => entry.via === "anchor-scan");
-						const cacheOnly = entries.every((entry) => entry.via === "extract-cache");
-						// 已取事件数：有 guard-scan 条目时只用它；否则窗口与锚点扫描求和；extract-cache 不计入、不单独显示。
-						let eventsCounted = 0;
-						let eventCountKnown = false;
-						if (guard !== undefined) {
-							if (typeof guard.events === "number" && Number.isFinite(guard.events)) {
-								eventsCounted = guard.events;
-								eventCountKnown = true;
-							}
-						} else if (!cacheOnly) {
-							for (const entry of entries) {
-								if (entry.via === "extract-cache") continue;
-								if (typeof entry.events === "number" && Number.isFinite(entry.events)) {
-									eventsCounted += entry.events;
-									eventCountKnown = true;
-								}
-							}
-						}
-						if (eventCountKnown) parts.push(fillLiteral(t("contextSource.events"), "{events}", String(eventsCounted)));
-						const seqRangeText = seqRangeListOf(entries);
-						if (seqRangeText !== null) parts.push(fillLiteral(t("contextSource.seqRange"), "{seqRange}", seqRangeText));
-						const cutValues = [];
-						if (guard !== undefined) {
-							if (typeof guard.cutSeq === "number" && guard.cutSeq >= 0) cutValues.push(guard.cutSeq);
-						} else {
-							for (const entry of entries) {
-								if (entry.via === "guard-scan" || entry.via === "extract-cache") continue;
-								if (typeof entry.cutSeq === "number" && entry.cutSeq >= 0) cutValues.push(entry.cutSeq);
-							}
-						}
-						const maxCut = cutValues.length === 0 ? null : Math.max(...cutValues);
-						if (maxCut !== null) parts.push(fillLiteral(t("contextSource.cutSeq"), "{cutSeq}", String(maxCut)));
-						const mergedUnscanned = mergedUnscannedOf(entries);
-						// 还有更早的内容未读：仅在确有可列出的未覆盖范围时显示；单序号答复未核实不算范围。
-						const hasUnscanned = mergedUnscanned.length > 0;
-						const anchorHasMore = anchor !== undefined && anchor.hasMore === true;
-						// anchorScanReused 的“沿用上次扫描”没有可说明的句子（design §15.1 (g)(4) 已登记）；
-						// 仍按“已确认覆盖”处理，不为它另造文案。
-						const coverageConfirmed = entries.some((entry) => entry.coverageComplete === true)
-							|| entries.some((entry) => entry.via !== "guard-scan" && entry.via !== "anchor-scan" && entry.via !== "extract-cache" && entry.anchorScanReused === true)
-							|| entries.some((entry) => entry.via === "anchor-scan" && (entry.error === undefined || entry.error === null || entry.error === ""));
-						const windowHasMore = entries.some((entry) => entry.via !== "guard-scan" && entry.via !== "anchor-scan" && entry.via !== "extract-cache" && entry.hasMore === true);
-						if (hasUnscanned || anchorHasMore || (windowHasMore && !coverageConfirmed)) parts.push(t("invest.hasMore"));
-						for (const pair of mergedUnscanned) {
-							const rangeText = rangeTextOf(pair);
-							if (rangeText !== null) parts.push(fillLiteral(t("contextSource.unscanned"), "{range}", rangeText));
-						}
-						const failedState = entries.some((entry) => entry.sourceReadState === "unreadable" || entry.sourceReadState === "partial");
-						const failed = failedState || entries.some((entry) => (typeof entry.error === "string" && entry.error.length > 0) || (typeof entry.hostReason === "string" && entry.hostReason.length > 0));
-						if (failed) {
-							// 失败句按合并后已取事件数选：大于 0 说明读到了部分材料（含窗口不可读、由全覆盖扫描补出事件的情况），
-							// 只有确实 0 事件才写「未能读取会话材料」（design §10.5）。
-							const anyEvents = eventsCounted > 0;
-							parts.push(t(anyEvents ? "degraded.transcript-truncated" : "degraded.transcript"));
-							for (const entry of entries) {
-								if (typeof entry.hostReason === "string" && entry.hostReason.length > 0) {
-									parts.push(fillLiteral(t("contextSource.reason"), "{reason}", entry.hostReason));
-								}
-							}
-						}
-						if (parts.length > 0) blocks.push(`${roleLabel}${colon}${parts.join(zh ? "；" : "; ")}`);
-					}
-					return blocks.length === 0 ? null : blocks.join(sentenceSep);
-				};
-				/**
-				 * 材料缺口：默认记录列出会改变判断的资料为何没取得——补读的结构化说明与材料读取失败。
-				 * 说明按稳定键取两语原句；自动补读失败的原因另接在对应句后，其他读取失败只报数量与首项原因。
-				 * @param {unknown} gaps - 记录的 contextGaps。
-				 * @returns {string | null} 摘要。
-				 */
 				const contextGapsTextOf = (gaps) => {
 					if (gaps === null || typeof gaps !== "object" || Array.isArray(gaps)) return null;
-					const zh = /[\u3400-\u9fff]/u.test(t("detail.contextGaps"));
-					const sep = zh ? "；" : "; ";
+					const zhText = /[\u3400-\u9fff]/u.test(t("detail.contextGaps"));
+					const sep = zhText ? "；" : "; ";
 					const notes = Array.isArray(gaps.notes) ? gaps.notes : [];
 					const failures = Array.isArray(gaps.readFailures) ? gaps.readFailures : [];
-					const agentFailure = failures.find((item) => item !== null && typeof item === "object" && item.kind === "agents-file");
 					const parts = [];
 					for (const note of notes) {
 						if (note === null || typeof note !== "object" || typeof note.key !== "string") continue;
-						// 原文尚未定稿（设计 §15.1）：`agents-file-read-stopped` 只有实现方自写句，
-						// requirements §6.4.5 的定稿清单里没有对应句——不显示这条说明，待需求方定稿后补映射；
-						// 服务端仍照常写字段，记录本身不丢事实。
 						if (note.key === "agents-file-read-stopped") continue;
-						let text = labelOr(`gaps.note.${note.key}`, note.key);
-						if (note.key === "agents-file-read-failed" && typeof agentFailure?.reason === "string" && agentFailure.reason.length > 0) {
-							text += (zh ? "" : " ") + fillLiteral(t("gaps.agentsFileReadFailureReason"), "{reason}", agentFailure.reason);
-						}
-						parts.push(text);
+						parts.push(labelOr(`gaps.note.${note.key}`, note.key));
 					}
 					const others = failures.filter((item) => item !== null && typeof item === "object" && item.kind !== "agents-file");
 					if (others.length > 0) {
@@ -7082,41 +7051,7 @@ window.__ModuleLoader__.load({
 					}
 					return parts.length === 0 ? null : parts.join(sep);
 				};
-				// 详情元信息段：只列在场字段（design §8.4「取不到明确缺失」——缺失段不显示假占位）。
-				const metaParts = [];
-				const metaOf = (titleKey, value, formatter) => {
-					if (value === undefined || value === null || value === "") return;
-					// 标题—取值冒号随标题语言（design §7.5）：标题片段恒经字典本地化，中文标题接全角冒号。
-					const colon = /[\u3400-\u9fff]/u.test(t(titleKey)) ? "：" : ": ";
-					if (formatter !== undefined) {
-						const text = formatter(value);
-						if (text === null) return;
-						metaParts.push(`${t(titleKey)}${colon}${text}`);
-						return;
-					}
-					metaParts.push(`${t(titleKey)}${colon}${String(value)}`);
-				};
-				// 合并详情优先于列表行：详情含同一行的列表字段与补充字段；详情与列表行同 ID 时以详情为准
-				// （详情回读的是这一行更完整/更新的事实）。详情没有的字段退回列表行。
-				const sourceRow = rowDetail ?? record;
-				const dataSourceOf = (row) => {
-					const detailSource = rowDetail !== null && rowDetail !== undefined && rowDetail.decisionSource !== undefined
-						? rowDetail.decisionSource
-						: undefined;
-					if (detailSource !== undefined) return detailSource;
-					return typeof row.decisionSource === "string" ? row.decisionSource : undefined;
-				};
-				// 点名核对已退役：新记录的 decisionSource 不再有「规则判断」。只有回读旧记录时，
-				// 带规则原因句的权限核对记录（旧 decisionRuleKind guard 或缺省）仍按「规则判断」
-				// 显示决定方式与规则原因；旧 ceiling/unknown-subject 与 H1—H3 都是专项规则。
-				const legacyRuleReason = (row) => typeof row.decisionReason === "string" && row.decisionReason.length > 0
-					&& row.decisionSource !== "human"
-					&& (row.decisionRuleKind === undefined || row.decisionRuleKind === null || row.decisionRuleKind === "guard");
-				const ruleCheckOf = (row) => dataSourceOf(row) === "rule" && legacyRuleReason(row);
-				// 专项规则命中事实（design §8.4「专项规则命中事实」、§10.5）：记录命中规则、形态与命令位置时
-				// 「判断理由」按界面语言组三句，逐字取自需求 §6.4.6；位置 {location} 是命中命令所在的参数键路径，
-				// 原样填入。形态码不在登记表、事实缺失，或命中的是整段原始参数文本（key 为 raw，参数没有
-				// 解析成对象）时返回 null，页面回退显示已保存的理由原文与来源注记。
+				// 专项规则命中事实：事实齐全时按界面语言组三句（否则回退已保存理由）。
 				const HARD_RULE_FORMS = {
 					"posix-rm-recursive-force": "hard.form.posixRmRecursiveForce",
 					"ps-delete-recurse": "hard.form.psDeleteRecurse",
@@ -7141,157 +7076,486 @@ window.__ModuleLoader__.load({
 						t("hard.rule.sentence3"),
 					];
 				};
-				const outcomeMissing = sourceRow.finalOutcome === undefined || sourceRow.finalOutcome === null || sourceRow.finalOutcome === "";
-				// 有模型结论但无最终结算：显式说明未记录最终结果，不静默跳过；有最终结果时照常显示。
-				if (outcomeMissing && hasDecision) {
-					metaParts.push(`${t("detail.outcome")}${/[\u3400-\u9fff]/u.test(t("detail.outcome")) ? "：" : ": "}${t(outcomeAbsenceKeyOf(detailRead))}`);
-				} else {
-					metaOf("detail.outcome", sourceRow.finalOutcome, (value) => (decisionKeyOf(value) === null ? String(value) : t(decisionKeyOf(value))));
-				}
-				metaOf("detail.decision", sourceRow.modelOutcome, (value) => { const decisionK = recommendationKeyOf(value); return decisionK === null ? null : t(decisionK); });
-				// 决定方式：旧记录被已退役的自定义文本规则拒绝的，按理由句识别为「自定义规则」（design §5.4）；
-				// 已有模型允许建议、规则核对未通过时显示「规则判断」，不标成 H1—H3（需求 §6.4.5 第 622 行）。
-				// 决定来源以详情为准（详情回读的字段是这一行权威事实）；详情缺该字段才退回列表行，列表行缺才用本条记录的来源。
-				const decisionSource = dataSourceOf(record);
-				const decisionReason = sourceRow.decisionReason;
-				metaOf("detail.decisionSource", decisionSource, (value) => (ruleCheckOf(sourceRow)
-					? t("source.ruleCheck")
-					: enumText("source", decisionSourceValueOf(value, sourceRow.rationale) ?? value)));
-				// 规则原因（需求 §6.4.5 第 622 行）：规则核对拒绝时单独显示，不替换模型的判断理由；
-				// 核对后转人工到点或通道不可用时原因句同样保留，不因最终决定来源是超时/故障而隐藏。
-				if (typeof decisionReason === "string" && decisionReason.length > 0) {
-					if (decisionSource === "human") {
-						// 旧格式的同名字段不能证明是人工备注。
-						if (!sourceRow.legacy && sourceRow.schemaVersion >= 2) metaOf("detail.manualNote", decisionReason);
-					} else if (legacyRuleReason({ ...sourceRow, decisionSource })) metaOf("detail.decisionRule", decisionReason);
-				}
-				metaOf("detail.stage", rowDetail?.stage, (value) => enumText("stage", value));
-				metaOf("detail.origin", record.origin, (value) => enumText("origin", value));
-				// 根会话视图里的子代理申请（design §10.5）：会话类型之后另起来源与详情两行（子代理的 displayTitle 不是
-				// 子会话 id 时另写「详情：{子会话 id}」；displayTitle 即 id 时不重复）。
+				const decisionSourceRaw = decisionSourceValueOf(sourceRow.decisionSource, sourceRow.rationale) ?? sourceRow.decisionSource;
+				const decisionSourceNorm = decisionSourceRaw === "custom" ? "rule" : decisionSourceRaw;
+				const decisionReason = typeof sourceRow.decisionReason === "string" ? sourceRow.decisionReason : "";
+				const rationaleSourceText = typeof sourceRow.rationaleSource === "string" && sourceRow.rationaleSource.length > 0
+					? fieldSourceTextOf(sourceRow.rationaleSource)
+					: null;
+				// 正文不拼「来源：模型」；非模型提供时按 reason.sourceNote 在句末标注（§4.3）。
+				const rationaleNote = rationaleSourceText === null || sourceRow.rationaleSource === "model"
+					|| rowDetail?.rationaleSource === "not-provided" || rowDetail?.rationaleSource === "invalid"
+					|| rowDetail?.rationale === REASON_DEFAULTED
+					? null
+					: fillLiteral(t("reason.sourceNote"), "{source}", rationaleSourceText);
+				const hardSentences = hardRuleSentencesOf(rowDetail);
+				const rationaleMissing = rowDetail?.rationaleSource === "not-provided" || rowDetail?.rationaleSource === "invalid"
+					|| rowDetail?.rationale === REASON_DEFAULTED;
+				const rationaleAbsentKey = rationaleMissing ? "absent.modelNotProvided" : absentKeyOf("rationale");
+				const rationaleText = rationaleMissing ? undefined : rowDetail?.rationale;
+				const reasonBody = decisionSourceNorm === "rule"
+					? (hardSentences === null
+						? savedFieldSectionOf("rationale", "reason.title", decisionReason.length > 0 ? absentKeyOf("rationale") : rationaleAbsentKey, decisionReason.length > 0 ? decisionReason : rationaleText, decisionReason.length > 0 ? null : rationaleNote, null, detailFields)
+						: savedFieldSectionOf("rationale", "reason.title", rationaleAbsentKey, rowDetail?.rationale, null,
+							hardSentences.map((sentence, index) => jsxRuntime.jsx("span", { className: "dsafm_review_sentence", children: sentence }, `hard:${index}`)), detailFields))
+					: decisionSourceNorm === "human"
+						? jsxRuntime.jsxs(jsxRuntime.Fragment, {
+							children: [
+								decisionReason.length > 0
+									? jsxRuntime.jsxs("div", { className: "dsafm_manual_block", children: [
+										jsxRuntime.jsx("div", { className: "dsafm_reason_subtitle", children: t("reason.manualNote") }),
+										jsxRuntime.jsx("p", { className: "dsafm_manual_note", children: decisionReason }),
+									] })
+									: null,
+								savedFieldSectionOf("rationale", "reason.modelRationale", rationaleAbsentKey, rationaleText, rationaleNote, null, detailFields),
+							],
+						})
+						: savedFieldSectionOf("rationale", "reason.title", rationaleAbsentKey, rationaleText, rationaleNote, null, detailFields);
+				const reasonPills = [];
 				{
-					const sourceChildId = typeof sourceRow.recordSessionId === "string" && sourceRow.recordSessionId.length > 0 ? sourceRow.recordSessionId : null;
-					if (sourceChildId !== null) {
-						const sourceTitle = typeof props.sessionTitleOf === "function" ? props.sessionTitleOf(sourceChildId) : null;
-						const shownSource = sourceTitle ?? sourceChildId;
-						metaParts.push(fillLiteral(t("detail.sourceLine"), "{source}", shownSource));
-						if (shownSource !== sourceChildId) metaParts.push(fillLiteral(t("detail.detailsLine"), "{detail}", sourceChildId));
-					}
+					const pillOf = (labelKey, kind, value, source) => {
+						if (typeof value !== "string" || value.length === 0) return null;
+						const level = levelTextOf(kind)(value);
+						if (level === null) return null;
+						const base = fillLiteral(fillLiteral(t("conclusion.line"), "{label}", t(labelKey)), "{value}", level);
+						// 非模型提供时胶囊加「（推断）」后缀（§4.3、§6.4）。
+						const note = typeof source === "string" && source.length > 0 && source !== "model" ? t("reason.inferred") : null;
+						return note === null ? base : `${base}${note}`;
+					};
+					const riskPill = pillOf("conclusion.riskLevel", "risk", sourceRow.risk, sourceRow.riskSource);
+					const authPill = pillOf("conclusion.authorizationLevel", "authorization", sourceRow.authorization, sourceRow.authorizationSource);
+					if (riskPill !== null) reasonPills.push(["risk", riskPill]);
+					if (authPill !== null) reasonPills.push(["auth", authPill]);
 				}
-				metaOf("detail.escalation", record.escalation, (value) => {
-					const key = `option.allowEscalationTo.${value}`;
-					const text = t(key);
-					if (text === key) return String(value);
-					// 需求 §6.4.5 第 579 行：已知码在详情技术信息中按 `{label}（{code}）` 显示。
-					return /[\u3400-\u9fff]/u.test(text) ? `${text}\uFF08${String(value)}\uFF09` : `${text} (${String(value)})`;
+				const argsSummary = typeof rowDetail?.toolArgsSummary === "string" ? rowDetail.toolArgsSummary : "";
+				const cmdOpen = commandOpenKeys.has(record.approvalId);
+				const cmdLong = argsSummary.split(/\r?\n/u).length > 4 || argsSummary.length > 400;
+				const copyKey = `${record.approvalId}\u0000toolArgsSummary`;
+				const copyLabel = copiedKey === copyKey
+					? t("action.copied")
+					: copiedKey === `${copyKey}:failed` ? t("action.copyFailed") : t("action.copy");
+				const copyText = (key, text) => {
+					try {
+						if (typeof navigator !== "undefined" && navigator.clipboard !== undefined && typeof navigator.clipboard.writeText === "function") {
+							Promise.resolve(navigator.clipboard.writeText(text)).then(
+								() => setCopiedKey(key),
+								() => setCopiedKey(`${key}:failed`),
+							);
+							return;
+						}
+					} catch {
+						// 剪贴板不可用按复制失败处理。
+					}
+					setCopiedKey(`${key}:failed`);
+				};
+				const escalationRaw = typeof rowDetail?.escalation === "string" && rowDetail.escalation.length > 0 ? rowDetail.escalation : null;
+				const escalationText = escalationRaw === null
+					? null
+					: enumText("option.allowEscalationTo", escalationRaw) ?? escalationRaw;
+				const commandLabel = `${t("reason.command")} · ${toolName}${escalationText === null ? "" : ` · ${escalationText}`}`;
+				const commandBox = jsxRuntime.jsxs("div", {
+					className: "dsafm_cmdbox_wrap",
+					children: [
+						jsxRuntime.jsxs("div", {
+							className: "dsafm_cmdbox_head",
+							children: [
+								jsxRuntime.jsx("span", {
+									className: "dsafm_cmdbox_label",
+									children: commandLabel,
+								}),
+								argsSummary.length > 0
+									? jsxRuntime.jsx("button", {
+										type: "button",
+										className: "dsafm_copybtn",
+										onClick: () => copyText(copyKey, argsSummary),
+										children: copyLabel,
+									})
+									: null,
+							],
+						}),
+						argsSummary.length > 0
+							? jsxRuntime.jsx("pre", { className: cmdLong && !cmdOpen ? "dsafm_cmdbox dsafm_cmdbox_fold" : "dsafm_cmdbox", children: argsSummary })
+							: jsxRuntime.jsx("div", { className: "dsafm_review_absent", children: t(absentKeyOf("toolArgsSummary")) }),
+						cmdLong
+							? jsxRuntime.jsx("button", {
+								type: "button",
+								className: "dsafm_button",
+								onClick: () => setCommandOpenKeys((keys) => {
+									const next = new Set(keys);
+									if (next.has(record.approvalId)) next.delete(record.approvalId);
+									else next.add(record.approvalId);
+									return next;
+								}),
+								children: cmdOpen ? t("detail.collapse") : t("action.expandAll"),
+							})
+							: null,
+					],
 				});
-				metaOf("detail.preset", rowDetail?.preset, (value) => (value === "auto-approve" ? labelOr("preset.builtin.auto-approve.label", value) : String(value)));
-				const requestedRoute = typeof rowDetail?.requestedModel === "string" && rowDetail.requestedModel.length > 0
-					? (typeof rowDetail?.requestedProvider === "string" && rowDetail.requestedProvider.length > 0 && !rowDetail.requestedModel.startsWith(`${rowDetail.requestedProvider}/`)
-						? `${rowDetail.requestedProvider}/${rowDetail.requestedModel}`
-						: rowDetail.requestedModel)
-					: undefined;
-				metaOf("detail.requestedModel", requestedRoute);
-				// 实际调用的模型（需求 §6.4.5 第 624 行；design §10.5 路由回退）：确认没有调用时如实说明；
-				// 带 fallbackReason 而实际没有回退接收方时（无其他可用模型、全局默认自身熔断、跟随执行模型熔断）
-				// 实际路由写“无”、来源按既有层结果说明，不显示不存在的实际接收方。
-				const hasFallbackReason = typeof rowDetail?.fallbackReason === "string" && rowDetail.fallbackReason.length > 0;
+				const cwdText = rowDetail?.cwdKnown === false
+					? t("detail.cwdUnknown")
+					: typeof rowDetail?.cwd === "string" && rowDetail.cwd.length > 0 ? rowDetail.cwd : null;
+				const metaLines = [];
+				if (typeof rowDetail?.requestReason === "string" && rowDetail.requestReason.length > 0) {
+					metaLines.push(jsxRuntime.jsxs("div", { className: "dsafm_request_line", children: [
+						jsxRuntime.jsx("span", { className: "dsafm_kv_key", children: t("reason.requestReason") }),
+						jsxRuntime.jsx("span", { children: rowDetail.requestReason }),
+					] }, "requestReason"));
+				}
+				if (cwdText !== null) {
+					metaLines.push(jsxRuntime.jsxs("div", { className: "dsafm_cwd_line", children: [
+						jsxRuntime.jsx("span", { className: "dsafm_kv_key", children: t("reason.cwd") }),
+						jsxRuntime.jsx("code", { children: cwdText }),
+					] }, "cwd"));
+				}
+				// —— 第二层：四格结构化指标 ——
 				const actualModel = typeof sourceRow.actualModel === "string" ? sourceRow.actualModel : "";
 				const actualProvider = typeof sourceRow.actualProvider === "string" ? sourceRow.actualProvider : "";
 				const actualRoute = actualModel.length > 0
 					? (actualProvider.length > 0 && !actualModel.startsWith(`${actualProvider}/`) ? `${actualProvider}/${actualModel}` : actualModel)
-					: undefined;
+					: "";
 				const attemptCount = typeof sourceRow.attempts === "number" && Number.isFinite(sourceRow.attempts) ? sourceRow.attempts : undefined;
-				// 模型结论只认 allow / deny（design §8.4、§10.5）：旧记录里的 timeout、cancelled 等按没有模型结论处理。
 				const hasModelOutcome = recommendationKeyOf(sourceRow.modelOutcome) !== null;
 				const noCallConfirmed = attemptCount === 0 || (sourceRow.decisionSource === "rule" && !hasModelOutcome);
-				if (actualRoute === undefined) {
-					if (hasFallbackReason) metaOf("detail.actualModel", t("detail.actualNone"));
-					else metaOf("detail.actualModel", t(noCallConfirmed ? "detail.noModelCall" : "detail.unknownModelCall"));
-				} else {
-					metaOf("detail.actualModel", actualRoute);
-				}
-				metaOf("detail.effort", sourceRow.effort);
-				// 模型选择来源只显示一次（design §10.5）：按 modelSource（实际使用模型的来源）显示；
-				// routeLayer 是原选择层，没有 §6.4 的独立标签，回退时由原路由、实际路由与回退原因说明，不另起同名行。
-				metaOf("detail.modelSource", detail?.modelSource ?? sourceRow.modelSource, (value) => sourceTextOf(value));
-				metaOf("detail.fallbackReason", detail?.fallbackReason);
-				// 熔断回退的恢复条件（design §10.5）：只按记录保存的 fallbackRecovery 取句，旧记录缺该字段不补造。
-				if (rowDetail?.fallbackReason === "route-suspended" && typeof rowDetail?.fallbackRecovery === "string" && rowDetail.fallbackRecovery.length > 0) {
-					// 记录不含阈值，采用本版固定值（lib/core/local-exec.js 的 STREAM_SUSPEND_THRESHOLD）。
-					const recoveryThreshold = 2;
-					metaOf("detail.fallbackRecovery", t("detail.fallbackRecoveryText").replace("{threshold}", String(recoveryThreshold)));
-				}
-				// 程序级升权（D7，design §10.5）：toolName=run_code 的申请在「检查范围」显示专项检查未覆盖程序正文。
-				if (rowDetail?.toolName === "run_code" || record.toolName === "run_code") {
-					metaOf("detail.checkScope", t("detail.programCheckScope"));
-				}
-				metaOf("detail.attempts", rowDetail?.attempts);
-				metaOf("detail.failureCategory", sourceRow.failureCategory, (value) => enumText("failureCategory", value));
-				metaOf("detail.failureStage", detail?.failureStage, (value) => enumText("stage", value));
-				// 转人工前自动阶段的故障/超时（design §8.4「转人工前的事实」、§10.5）：与最终结果的故障分列，两处原因
-				// 都要看得到（例如自动审查超时后人工等待到点）。模型拒绝转人工时没有这份事实，模型结论与理由已在上方。
+				const hasFallbackReason = typeof rowDetail?.fallbackReason === "string" && rowDetail.fallbackReason.length > 0;
+				const modelValue = actualRoute.length > 0
+					? `${actualRoute}${typeof sourceRow.effort === "string" && sourceRow.effort.length > 0 ? ` · ${sourceRow.effort}` : ""}`
+					: (hasFallbackReason ? t("detail.actualNone") : noCallConfirmed ? t("detail.noModelCall") : t("detail.unknownModelCall"));
+				const modelSourceText = sourceTextOf(rowDetail?.modelSource ?? sourceRow.modelSource);
+				const requestedRoute = typeof rowDetail?.requestedModel === "string" && rowDetail.requestedModel.length > 0
+					? (typeof rowDetail?.requestedProvider === "string" && rowDetail.requestedProvider.length > 0 && !rowDetail.requestedModel.startsWith(`${rowDetail.requestedProvider}/`)
+						? `${rowDetail.requestedProvider}/${rowDetail.requestedModel}`
+						: rowDetail.requestedModel)
+					: "";
+				const originalChoiceText = requestedRoute.length > 0 && actualRoute.length > 0 && requestedRoute !== actualRoute
+					? fillLiteral(
+						fillLiteral(t("metric.originalChoice"), "{requested}", requestedRoute),
+						"{reason}",
+						hasFallbackReason ? rowDetail.fallbackReason : "",
+					).replace(/[,\uFF0C]\s*$/u, "")
+					: null;
+				// 详情里的故障定位事实块（插件字段可定位到设置）与流退出提示。
+				const detailReadonly = typeof props.settingsWritable === "function" && props.settingsWritable() !== true;
+				const limitBlockOfDetail = rowDetail === null || rowDetail.limit === null || rowDetail.limit === undefined
+					? null
+					: renderLimitFact(t, rowDetail.limit, {
+						readonly: detailReadonly,
+						openSettings: typeof props.openSettings === "function" ? props.openSettings : undefined,
+					});
 				const reviewFailure = rowDetail?.reviewFailure;
-				if (reviewFailure !== null && reviewFailure !== undefined && typeof reviewFailure === "object") {
-					metaOf("detail.reviewFailureCategory", reviewFailure.failureCategory, (value) => enumText("failureCategory", value));
-					metaOf("detail.reviewFailureStage", reviewFailure.failureStage, (value) => enumText("stage", value));
+				const reviewFailureLimitBlock = reviewFailure !== null && reviewFailure !== undefined && typeof reviewFailure === "object" && reviewFailure.limit !== null && reviewFailure.limit !== undefined
+					? renderLimitFact(t, reviewFailure.limit, {
+						readonly: detailReadonly,
+						openSettings: typeof props.openSettings === "function" ? props.openSettings : undefined,
+					})
+					: null;
+				const streamExitBlock = (() => {
+					const exit = rowDetail?.streamExit;
+					if (exit === null || exit === undefined || typeof exit !== "object") return null;
+					const status = exit.status ?? exit.code ?? exit.kind;
+					let text = null;
+					if (status === "unconfirmed") {
+						text = typeof exit.waitedMs === "number" && Number.isFinite(exit.waitedMs)
+							? fillLiteral(t("view.streamExit.unconfirmed.waited"), "{ms}", String(exit.waitedMs))
+							: t("view.streamExit.unconfirmed");
+					} else if (status === "error") {
+						text = fillLiteral(t("view.streamExit.error"), "{reason}", String(exit.reason ?? exit.error ?? ""));
+					} else if (status === "exited-late") {
+						text = t("view.streamExit.exited-late");
+					}
+					if (text === null) return null;
+					return jsxRuntime.jsx("div", { className: "dsafm_review_source dsafm_stream_exit", children: text });
+				})();
+				const decisionCalls = [];
+				if (typeof sourceRow.modelCalls === "number" && Number.isFinite(sourceRow.modelCalls)) {
+					decisionCalls.push(fillLiteral(t("metric.calls.total"), "{n}", String(sourceRow.modelCalls)));
 				}
-				// 风险／授权的来源注记（design §8.4）：模型实报、未提供、非法与插件补写可区分。
-				metaOf("detail.risk", sourceRow.risk, (value) => withSourceOf(value, sourceRow.riskSource, levelTextOf("risk")));
-				metaOf("detail.authorization", sourceRow.authorization, (value) => withSourceOf(value, sourceRow.authorizationSource, levelTextOf("auth")));
-				// 「理由来源」说的是判断理由的出处（requirements §6.4.5），随下方的判断理由段显示（见 `rationaleSourceNote`）。
-				// 不写进这一行：规则核对拒绝时这一行有「规则原因」，其后跟一条「理由来源：模型提供」会被读成规则原因出自模型。
-				// 流没有报告时也保留该行（design §10.5）：缺席、闭集外与旧值统一写「未记录停止原因」。
-				metaOf("detail.finishReason", finishReasonTextOf(t, sourceRow.finishReason), (value) => value);
-				metaOf("detail.usage", detail?.usage, usageTextOf);
-				metaOf("detail.estimatedInput", detail?.estimatedInput, jsonValueTextOf);
-				metaOf("detail.providerWaitMs", detail?.providerWaitMs, (value) => formatMillis(value, t));
-				metaOf("detail.contextSources", detail?.contextSources, contextSourcesTextOf);
-				metaOf("detail.investigation", detail?.investigation, investigationTextOf);
-				metaOf("detail.contextGaps", detail?.contextGaps, contextGapsTextOf);
-				metaOf("detail.capture", detail?.capture, (value) => enumText("capture", value));
-				metaOf("detail.schemaVersion", detail?.schemaVersion);
-				metaOf("detail.recordedAt", detail?.recordedAt, (value) => formatClock(value));
-				metaOf("detail.toolArgsSummary", detail?.toolArgsSummary);
-				metaOf("detail.requestReason", detail?.requestReason);
-				metaOf("detail.cwd", detail?.cwd ?? (detail?.cwdKnown === false ? t("detail.cwdUnknown") : null));
-				// 本次审查的共享盘读取设置（显示规则：design §10.5；字段：design §8.4；开关：需求 §3.2.2）：只读这条
-				// 记录保存的当次取值，不读当前开关，列表不带这一项。记录里严格 true／false 才分别显示「是」「否」；
-				// 没有这个值（旧记录，或当时配置读不到而记 null）和任何异常取值都显示「未记录」，不推断为关闭，
-				// 也不影响其余字段的显示。
+				if (typeof sourceRow.attempts === "number" && Number.isFinite(sourceRow.attempts) && sourceRow.attempts > 0) {
+					decisionCalls.push(fillLiteral(t("metric.calls.attempts"), "{a}", String(sourceRow.attempts)));
+				}
+				if (typeof sourceRow.formatRepairs === "number" && Number.isFinite(sourceRow.formatRepairs) && sourceRow.formatRepairs > 0) {
+					decisionCalls.push(fillLiteral(t("metric.calls.formatRepairs"), "{b}", String(sourceRow.formatRepairs)));
+				}
+				if (typeof sourceRow.rateLimitRetries === "number" && Number.isFinite(sourceRow.rateLimitRetries) && sourceRow.rateLimitRetries > 0) {
+					decisionCalls.push(fillLiteral(t("metric.calls.rateLimitRetries"), "{c}", String(sourceRow.rateLimitRetries)));
+				}
+				const decisionExtras = [];
+				if (info.note !== null) decisionExtras.push(info.note);
+				if (typeof rowDetail?.denialKind === "string" && rowDetail.denialKind.length > 0) {
+					decisionExtras.push(fillLiteral(t("metric.denialKind"), "{kind}", rowDetail.denialKind));
+				}
+				if (decisionCalls.length > 0) decisionExtras.push(decisionCalls.join(" · "));
+				if (reviewFailure !== null && reviewFailure !== undefined && typeof reviewFailure === "object") {
+					const failureText = reviewFailure.failureCode === "provider-rate-limited"
+						? t("cardstate.waiting.providerRateLimited")
+						: (typeof reviewFailure.failureCategory === "string" ? enumOrRawOf("failureCategory", reviewFailure.failureCategory) : null);
+					if (failureText !== null) decisionExtras.push(fillLiteral(t("metric.reviewFailure"), "{text}", failureText));
+				}
+				const timingParts = [];
+				const timingMs = typeof rowDetail?.startedAt === "number" && typeof rowDetail?.endedAt === "number"
+					? Math.max(0, rowDetail.endedAt - rowDetail.startedAt)
+					: approvalMsOf(record);
+				if (timingMs !== null && timingMs !== undefined) timingParts.push(fillLiteral(t("metric.timing.total"), "{v}", formatMillis(timingMs, t)));
+				const addTiming = (key, ms) => {
+					if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return;
+					timingParts.push(fillLiteral(t(key), "{v}", formatMillis(ms, t)));
+				};
+				addTiming("metric.timing.queue", rowDetail?.queueMs);
+				addTiming("metric.timing.assemble", rowDetail?.assembleMs);
+				addTiming("metric.timing.review", rowDetail?.reviewMs);
+				addTiming("metric.timing.human", rowDetail?.humanWaitMs);
+				const usage = rowDetail?.usage;
+				const token = (value) => (value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value));
+				let usageText = null;
+				if (usage !== null && usage !== undefined && typeof usage === "object") {
+					const parts = [];
+					if (typeof usage.inputTokens === "number" && Number.isFinite(usage.inputTokens) && usage.inputTokens >= 0) {
+						let inputText = fillLiteral(t("metric.usage.input"), "{v}", token(usage.inputTokens));
+						if (typeof usage.cacheReadTokens === "number" && Number.isFinite(usage.cacheReadTokens) && usage.cacheReadTokens > 0) {
+							inputText += fillLiteral(t("metric.usage.cacheRead"), "{v}", token(usage.cacheReadTokens));
+						}
+						parts.push(inputText);
+					}
+					if (typeof usage.outputTokens === "number" && Number.isFinite(usage.outputTokens) && usage.outputTokens >= 0) {
+						parts.push(fillLiteral(t("metric.usage.output"), "{v}", token(usage.outputTokens)));
+					}
+					if (typeof usage.totalTokens === "number" && Number.isFinite(usage.totalTokens) && usage.totalTokens >= 0) {
+						parts.push(fillLiteral(t("usage.totalTokens"), "{n}", token(usage.totalTokens)));
+					}
+					if (parts.length > 0) usageText = parts.join(" · ");
+				}
+				if (usageText === null) usageText = t("metric.usage.none");
+				const metricCards = [
+					jsxRuntime.jsxs("div", { className: "dsafm_metric", children: [
+						jsxRuntime.jsx("div", { className: "dsafm_metric_title", children: t("metric.title.model") }),
+						jsxRuntime.jsx("div", { className: "dsafm_metric_value", children: modelValue }),
+						modelSourceText === null ? null : jsxRuntime.jsx("div", { className: "dsafm_metric_sub", children: modelSourceText }),
+						originalChoiceText === null ? null : jsxRuntime.jsx("div", { className: "dsafm_metric_sub", children: originalChoiceText }),
+					] }, "metric:model"),
+					jsxRuntime.jsxs("div", { className: "dsafm_metric", children: [
+						jsxRuntime.jsx("div", { className: "dsafm_metric_title", children: t("metric.title.decision") }),
+						jsxRuntime.jsx("div", { className: "dsafm_metric_value", children: t(info.key) }),
+						decisionExtras.length === 0 ? null : jsxRuntime.jsx("div", { className: "dsafm_metric_sub", children: decisionExtras.join(" · ") }),
+					] }, "metric:decision"),
+					jsxRuntime.jsxs("div", { className: "dsafm_metric", children: [
+						jsxRuntime.jsx("div", { className: "dsafm_metric_title", children: t("metric.title.timing") }),
+						timingParts.length === 0 ? null : jsxRuntime.jsx("div", { className: "dsafm_metric_value", children: timingParts.join(" · ") }),
+						equationOf(rowDetail),
+					] }, "metric:timing"),
+					jsxRuntime.jsxs("div", { className: "dsafm_metric", children: [
+						jsxRuntime.jsx("div", { className: "dsafm_metric_title", children: t("metric.title.usage") }),
+						jsxRuntime.jsx("div", { className: "dsafm_metric_value", children: usageText }),
+					] }, "metric:usage"),
+				];
+				// —— 第三层：五个默认折叠抽屉 ——
+				const activeDrawer = typeof drawerKey === "string" && drawerKey.startsWith(`${record.approvalId}\u0000`)
+					? drawerKey.slice(record.approvalId.length + 1)
+					: "";
 				const shareReadsKey = rowDetail?.shareReads === true
 					? "shareReads.allowed"
 					: rowDetail?.shareReads === false ? "shareReads.disallowed" : "shareReads.notRecorded";
-				metaOf("detail.shareReads", shareReadsKey, (key) => t(key));
-				metaOf("detail.callId", rowDetail?.callId);
-				metaOf("detail.reviewId", rowDetail?.reviewId);
-				// 是否已存盘按布尔格式化（requirements §6.4.5）：缺值不猜 true／false，写「未知」。
 				const persistedKey = rowDetail?.persisted === true
 					? "persisted.saved"
 					: rowDetail?.persisted === false ? "persisted.unsaved" : "persisted.unknown";
-				metaOf("detail.persisted", persistedKey, (key) => t(key));
-				// 详情顶层读取状态（design §8.6）：reason/degraded 是服务端读取降级码，逐码成词。
 				const detailDegraded = typeof detailRead.degraded === "string" && detailRead.degraded.length > 0
 					? detailRead.degraded
 					: typeof detailRead.reason === "string" ? detailRead.reason : "";
-				metaOf("detail.degraded", detailDegraded === "" ? undefined : detailDegraded, (value) => (value === "none" ? null : multiEnumText("degraded", value)));
-				metaOf("detail.writeError", rowDetail?.writeError);
-				// 理由来源随判断理由段显示：按来源码成词；没有来源码时不注记。
-				// 旧点名核对的规则原因句在「规则原因」行，不占用模型判断理由的来源。
-				const rationaleSourceText = typeof sourceRow.rationaleSource === "string" && sourceRow.rationaleSource.length > 0
-					? fieldSourceTextOf(sourceRow.rationaleSource)
-					: null;
-				const rationaleSourceNote = rationaleSourceText === null
+				const techPairs = [];
+				const addTech = (labelKey, value) => {
+					if (value === undefined || value === null || value === "") return;
+					techPairs.push([t(labelKey), String(value)]);
+				};
+				const addTechText = (labelKey, value) => {
+					if (typeof value !== "string" || value.length === 0) return;
+					techPairs.push([t(labelKey), value]);
+				};
+				addTech("detail.callId", rowDetail?.callId);
+				addTech("detail.reviewId", rowDetail?.reviewId);
+				addTech("detail.preset", rowDetail?.preset === "auto-approve" ? labelOr("preset.builtin.auto-approve.label", rowDetail.preset) : rowDetail?.preset);
+				addTech("detail.origin", enumText("origin", record.origin));
+				if (typeof rowDetail?.delegationDepth === "number" && Number.isFinite(rowDetail.delegationDepth)) {
+					addTechText("detail.delegationDepth", fillLiteral(t("detail.delegationDepth"), "{n}", String(rowDetail.delegationDepth)));
+				}
+				addTech("detail.shareReads", t(shareReadsKey));
+				addTech("detail.persisted", t(persistedKey));
+				addTech("detail.writeError", rowDetail?.writeError);
+				addTech("detail.recordedAt", rowDetail?.recordedAt !== undefined ? formatClock(rowDetail.recordedAt) : null);
+				addTech("detail.schemaVersion", rowDetail?.schemaVersion);
+				addTech("detail.capture", enumText("capture", rowDetail?.capture));
+				addTech("detail.failureCategory", enumText("failureCategory", sourceRow.failureCategory));
+				addTech("detail.failureStage", enumText("stage", sourceRow.failureStage));
+				if (typeof sourceRow.failureCode === "string" && sourceRow.failureCode.length > 0) {
+					addTechText("detail.failureCode", fillLiteral(t("detail.failureCode"), "{code}", sourceRow.failureCode));
+				}
+				if (typeof rowDetail?.decisionRuleKind === "string" && rowDetail.decisionRuleKind.length > 0) {
+					const ruleKindText = rowDetail.decisionRuleKind === "hard" || rowDetail.decisionRuleKind === "guard"
+						? t(`enum.ruleKind.${rowDetail.decisionRuleKind}`)
+						: rowDetail.decisionRuleKind;
+					addTechText("detail.decisionRule", ruleKindText);
+				}
+				if (escalationRaw !== null && escalationText !== null) {
+					addTechText("detail.escalation", escalationText);
+				}
+				if (typeof rowDetail?.streamExit === "string" && rowDetail.streamExit.length > 0) {
+					addTechText("detail.streamExit", enumOrRawOf("view.streamExit", rowDetail.streamExit) ?? rowDetail.streamExit);
+				} else if (rowDetail?.streamExit !== null && typeof rowDetail?.streamExit === "object") {
+					const exitStatus = rowDetail.streamExit.status ?? rowDetail.streamExit.code ?? rowDetail.streamExit.kind;
+					if (typeof exitStatus === "string" && exitStatus.length > 0) addTechText("detail.streamExit", exitStatus);
+				}
+				if (rowDetail?.ruleHit !== null && typeof rowDetail?.ruleHit === "object") {
+					const hit = rowDetail.ruleHit;
+					if (typeof hit.rule === "string" && typeof hit.form === "string" && typeof hit.key === "string") {
+						addTechText("detail.ruleHit", fillLiteral(fillLiteral(fillLiteral(t("detail.ruleHit"), "{rule}", hit.rule), "{form}", hit.form), "{key}", hit.key));
+					}
+				}
+				if (rowDetail?.reviewFailure !== null && rowDetail?.reviewFailure !== undefined && typeof rowDetail.reviewFailure === "object") {
+					addTech("detail.reviewFailureCategory", enumText("failureCategory", rowDetail.reviewFailure.failureCategory));
+					addTech("detail.reviewFailureStage", enumText("stage", rowDetail.reviewFailure.failureStage));
+					if (typeof rowDetail.reviewFailure.failureCode === "string" && rowDetail.reviewFailure.failureCode.length > 0) {
+						addTechText("detail.failureCode", fillLiteral(t("detail.failureCode"), "{code}", rowDetail.reviewFailure.failureCode));
+					}
+				}
+				addTech("detail.residualId", rowDetail?.residualId);
+				addTech("detail.investigation", investigationTextOf(rowDetail?.investigation));
+				addTech("detail.contextGaps", contextGapsTextOf(rowDetail?.contextGaps));
+				if (detailDegraded.length > 0 && detailDegraded !== "none") {
+					addTechText("detail.degradedCodes", fillLiteral(t("detail.degradedCodes"), "{codes}", detailDegraded));
+				}
+				if (typeof detailRead.readState === "string" && detailRead.readState.length > 0) {
+					addTechText("detail.readState", fillLiteral(t("detail.readState"), "{state}", enumText("readState", detailRead.readState) ?? detailRead.readState));
+				}
+				if (typeof detailRead.damagedLines === "number" && detailRead.damagedLines > 0) {
+					addTechText("detail.damagedLinesCount", fillLiteral(t("detail.damagedLinesCount"), "{n}", String(detailRead.damagedLines)));
+				}
+				if (Array.isArray(detailRead.missing) && detailRead.missing.length > 0) {
+					addTechText("detail.missingParts", fillLiteral(t("detail.missingParts"), "{parts}", detailRead.missing.join(", ")));
+				}
+				if (Array.isArray(detailRead.degradedCodes)) {
+					// 服务端另给码集时附在读取降级一行；无码不补。
+				}
+				const drawerDefs = [
+					["reasoning", "drawer.reasoning"],
+					["input", "drawer.input"],
+					["prompt", "drawer.prompt"],
+					["output", "drawer.output"],
+					["tech", "drawer.tech"],
+				];
+				const drawerPanelOf = (key) => {
+					if (key === "reasoning") return savedFieldSectionOf("reasoning", "drawer.reasoning", absentKeyOf("reasoning"), rowDetail.reasoning, null, null, detailFields);
+					if (key === "input") return savedFieldSectionOf("input", "drawer.input", absentKeyOf("input"), rowDetail.input, null, null, detailFields);
+					if (key === "prompt") return savedFieldSectionOf("prompt", "drawer.prompt", absentKeyOf("prompt"), rowDetail.prompt, null, null, detailFields);
+					if (key === "output") {
+						return jsxRuntime.jsxs(jsxRuntime.Fragment, {
+							children: [
+								savedFieldSectionOf("output", "drawer.output", absentKeyOf("output"), rowDetail.output, null, null, detailFields),
+								typeof rowDetail.finishReason === "string" && rowDetail.finishReason.length > 0
+									? jsxRuntime.jsx("div", { className: "dsafm_review_source", children: `${t("detail.finishReason")}${/[\u3400-\u9fff]/u.test(t("detail.finishReason")) ? "：" : ": "}${finishReasonTextOf(t, rowDetail.finishReason)}` })
+									: null,
+								rowDetail.truncated === true
+									? jsxRuntime.jsx("div", { className: "dsafm_notice_bar dsafm_notice_inline", children: t("detail.generationTruncated") })
+									: null,
+							],
+						});
+					}
+					if (key === "tech") {
+						return techPairs.length === 0
+							? jsxRuntime.jsx("div", { className: "dsafm_review_absent", children: t("absent.unknown") })
+							: jsxRuntime.jsx("div", {
+								className: "dsafm_kv",
+								children: techPairs.map(([labelText, valueText], index) => jsxRuntime.jsxs("div", { className: "dsafm_kv_row", children: [
+									jsxRuntime.jsx("span", { className: "dsafm_kv_key", children: labelText }),
+									jsxRuntime.jsx("span", { className: "dsafm_kv_val", children: valueText }),
+								] }, `kv:${index}`)),
+							});
+					}
+					return null;
+				};
+				// 详情头与三层（design §4.3）：无「当前阶段」「审批已结束」冗余句。
+				const detailHead = rowDetail === null
 					? null
-					: `${t("detail.rationaleSource")}${/[\u3400-\u9fff]/u.test(t("detail.rationaleSource")) ? "：" : ": "}${rationaleSourceText}`;
-				// 专项规则命中事实齐全时「判断理由」按界面语言组三句（design §8.4、§10.5）；否则用已保存的理由原文与来源注记。
-				const hardSentences = hardRuleSentencesOf(rowDetail);
-				const rationaleAbsentKey = absentKeyOf("rationale");
-				const rationaleValue = rowDetail?.rationale === REASON_DEFAULTED ? t("view.reasonDefaulted") : rowDetail?.rationale;
-				const reasoningSection = hardSentences === null
-					? savedFieldSectionOf("rationale", "detail.rationale", rationaleAbsentKey, rationaleValue, rationaleSourceNote, null, detailFields)
-					: savedFieldSectionOf("rationale", "detail.rationale", rationaleAbsentKey, rowDetail?.rationale, rationaleSourceNote,
-						hardSentences.map((sentence, index) => jsxRuntime.jsx("span", { className: "dsafm_review_sentence", children: sentence }, `hard:${index}`)), detailFields);
+					: jsxRuntime.jsxs(jsxRuntime.Fragment, {
+						children: [
+							detailStatus === "partial" || detailRead.readState === "partial"
+								? jsxRuntime.jsxs("div", {
+									className: "dsafm_notice_bar dsafm_notice_inline",
+									children: [
+										jsxRuntime.jsx("span", { children: t("view.partial") }),
+										typeof detailRead.damagedLines === "number" && detailRead.damagedLines > 0
+											? jsxRuntime.jsx("span", { children: t("view.damagedLines") })
+											: null,
+										detailRead.tornLastLine === true ? jsxRuntime.jsx("span", { children: t("view.tornLastLine") }) : null,
+										jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: retryDetail, children: t("view.reload") }),
+									],
+								})
+								: null,
+							detailStatus === "stale"
+								? jsxRuntime.jsxs("div", {
+									className: "dsafm_notice_bar dsafm_notice_inline",
+									children: [
+										jsxRuntime.jsx("span", { children: t("view.staleDetail") }),
+										jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: retryDetail, children: t("view.reload") }),
+									],
+								})
+								: null,
+							rowDetail.persisted === false || rowDetail.unpersisted === true
+								? jsxRuntime.jsx("div", { className: "dsafm_notice_bar dsafm_notice_inline", children: t("view.recordUnpersisted") })
+								: null,
+							rowDetail.truncated === true && rowDetail.rationaleTruncated === true ? null : null,
+							rowDetail.rationaleTruncated === true
+								? jsxRuntime.jsx("div", { className: "dsafm_notice_bar dsafm_notice_inline dsafm_review_rationale_truncated", children: t("detail.rationaleTruncated") })
+								: null,
+							jsxRuntime.jsxs("div", {
+								className: "dsafm_reason_card",
+								children: [
+									reasonPills.length === 0
+										? null
+										: jsxRuntime.jsx("div", {
+											className: "dsafm_pills",
+											children: reasonPills.map(([id, text]) => jsxRuntime.jsx("span", { className: "dsafm_pill", children: text }, id)),
+										}),
+									reasonBody,
+								],
+							}),
+							commandBox,
+							metaLines.length === 0 ? null : jsxRuntime.jsx("div", { className: "dsafm_review_meta_lines", children: metaLines }),
+							limitBlockOfDetail,
+							reviewFailureLimitBlock,
+							streamExitBlock,
+							jsxRuntime.jsx("div", { className: "dsafm_metrics", children: metricCards }),
+							jsxRuntime.jsxs("div", {
+								className: "dsafm_drawers",
+								children: [
+									jsxRuntime.jsx("div", {
+										className: "dsafm_drawer_tabs",
+										role: "tablist",
+										"aria-label": t("drawer.label"),
+										children: drawerDefs.map(([key, labelKey]) => {
+											const selected = activeDrawer === key;
+											return jsxRuntime.jsx("button", {
+												type: "button",
+												role: "tab",
+												"aria-selected": selected,
+												"aria-controls": `dsafm_drawer_${record.approvalId}_${key}`,
+												className: selected ? "dsafm_drawer_tab dsafm_drawer_tab_active" : "dsafm_drawer_tab",
+												onClick: () => setDrawerKey((current) => {
+													const ownKey = `${record.approvalId}\u0000${key}`;
+													return current === ownKey ? "" : ownKey;
+												}),
+												children: t(labelKey),
+											}, key);
+										}),
+									}),
+									activeDrawer === ""
+										? null
+										: jsxRuntime.jsx("div", {
+											className: "dsafm_drawer_panel",
+											role: "tabpanel",
+											id: `dsafm_drawer_${record.approvalId}_${activeDrawer}`,
+											children: drawerPanelOf(activeDrawer),
+										}),
+								],
+							}),
+						],
+					});
 				return jsxRuntime.jsxs(
 					"div",
 					{
@@ -7303,35 +7567,13 @@ window.__ModuleLoader__.load({
 								"aria-expanded": open,
 								onClick: () => setOpenId((value) => (value === record.approvalId ? "" : record.approvalId)),
 								children: [
-									jsxRuntime.jsx("span", { className: "dsafm_review_tool", children: typeof record.toolName === "string" && record.toolName.length > 0 ? record.toolName : "-" }),
-									jsxRuntime.jsx("span", {
-										className: decisionClass,
-										children: primaryText,
-									}),
-									// 双标注（design §8.5）：模型结论与最终审批方向不一致（人工推翻、超时、取消、
-									// 模型故障）时并列可分辨；同向（allow→allowed-once、deny→rejected）不重复标注。
-									hasOutcome && hasDecision && !(decisionDir !== undefined && decisionDir === outcomeDir)
-										? jsxRuntime.jsx("span", {
-												className: "dsafm_review_decision_sub",
-												children: fillLiteral(t("list.decision"), "{v}", decisionKey === null ? String(record.modelOutcome) : t(decisionKey)),
-											})
-										: null,
-									// 只有模型结论、没有最终结算：主位即模型结论，另附「未记录最终审批结果」。
-									!hasOutcome && hasDecision
-										? jsxRuntime.jsx("span", { className: "dsafm_review_decision_sub", children: t(outcomeAbsenceKeyOf({ readState: listReadState, status: listStatus === "partial" ? "partial" : "ok" })) }) // 列表 readState 非完整时只写「无法确认最终审批结果」
-										: null,
-									// 行级标记（design §8.6）：未持久化与旧版本记录在列表即可见，不能只在详情里发现。
-									record.unpersisted === true ? jsxRuntime.jsx("span", { className: "dsafm_tag", children: t("view.unpersistedTag") }) : null,
-									record.legacy === true ? jsxRuntime.jsx("span", { className: "dsafm_tag", children: t("view.legacyRow") }) : null,
-									jsxRuntime.jsx("span", { className: "dsafm_review_meta", children: formatClock(record.startedAt) }),
-									approvalMsOf(record) === null
-										? null
-										: jsxRuntime.jsx("span", { className: "dsafm_review_z", children: t("time.approvalOnly").replace("{duration}", formatMillis(approvalMsOf(record), t)) }),
+									jsxRuntime.jsx("span", { className: `dsafm_badge dsafm_badge_${info.tone}`, children: t(info.key) }),
+									jsxRuntime.jsx("span", { className: "dsafm_review_summary", title: summaryText, children: summaryText }),
+									jsxRuntime.jsx("span", { className: "dsafm_review_time", children: timeText }),
+									jsxRuntime.jsx("span", { className: "dsafm_review_sub", children: subParts }),
+									info.note === null ? null : jsxRuntime.jsx("span", { className: "dsafm_review_note", children: info.note }),
 								],
 							}),
-							// 子代理申请的来源行（design §10.5）：在列表行按钮之后另起两行，普通文字。
-							sourceLine === null ? null : jsxRuntime.jsx("div", { className: "dsafm_review_source", children: sourceLine }),
-							sourceDetailLine === null ? null : jsxRuntime.jsx("div", { className: "dsafm_review_source", children: sourceDetailLine }),
 							open
 								? jsxRuntime.jsxs("div", {
 									className: "dsafm_review_detail",
@@ -7349,160 +7591,17 @@ window.__ModuleLoader__.load({
 											: detailStatus === "missing"
 												? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.detailMissing") })
 											: detailStatus === "unconfirmed"
-												// 部分可读且未见目标（design B §4）：不能确认缺失也不当作成功——部分内容提示＋
-												// 「无法确认最终审批结果」未确认分支，可重读。
 												? jsxRuntime.jsxs("div", {
 													className: "dsafm_review_hint",
 													children: [
 														jsxRuntime.jsx("span", { className: "dsafm_hint dsafm_warn", children: t("view.partial") }),
-														jsxRuntime.jsx("span", { className: "dsafm_review_decision_sub", children: t("view.noOutcomeUnknown") }),
+														jsxRuntime.jsx("span", { className: "dsafm_review_note", children: t("view.noOutcomeUnknown") }),
 														jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: retryDetail, children: t("view.reload") }),
 													],
 												})
 												: rowDetail === null
 													? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.loading") })
-													: jsxRuntime.jsxs(jsxRuntime.Fragment, {
-												children: [
-													// 部分可读但有实际内容（design B §4）：展示实际取得部分、标注不完整并可重读
-													//（审查视图读取状态：重读失败由此进入 stale 保留形态）。
-													// `readState='partial'` 同样标注只读到了部分内容；有损坏行／末行不全时按原句说明。
-													detailStatus === "partial" || detailRead.readState === "partial"
-														? jsxRuntime.jsxs("div", {
-															className: "dsafm_review_degraded",
-															children: [
-																jsxRuntime.jsx("span", { children: t("view.partial") }),
-																// §6.4.5 第 592 行：只在确有损坏行／末行不全时写对应原句；unreadable 不走这里、不显示损坏行数。
-																typeof detailRead.damagedLines === "number" && detailRead.damagedLines > 0
-																	? jsxRuntime.jsx("span", { children: t("view.damagedLines") })
-																	: null,
-																detailRead.tornLastLine === true
-																	? jsxRuntime.jsx("span", { children: t("view.tornLastLine") })
-																	: null,
-																jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: retryDetail, children: t("view.reload") }),
-															],
-														})
-														: null,
-													// 读取失败但保留旧内容（审查视图读取状态）：显示的是上一次成功读取的内容，可重读。
-													detailStatus === "stale"
-														? jsxRuntime.jsxs("div", {
-															className: "dsafm_review_degraded",
-															children: [
-																jsxRuntime.jsx("span", { children: t("view.staleDetail") }),
-																jsxRuntime.jsx("button", { type: "button", className: "dsafm_button", onClick: retryDetail, children: t("view.reload") }),
-															],
-														})
-														: null,
-													// 行级未持久化标注（design §8.5）：详情按 approvalId 合并审查/结算两类行，
-													// 任一未持久化即标注——重启后未持久化的部分会丢失（已持久化部分仍在），不宣称整条已持久化。
-													rowDetail.persisted === false || rowDetail.unpersisted === true
-														? jsxRuntime.jsx("div", { className: "dsafm_review_degraded", children: t("view.recordUnpersisted") })
-														: null,
-													equationOf(rowDetail),
-													jsxRuntime.jsx("div", {
-														className: "dsafm_review_equation",
-														children: (() => {
-															// 缺失段显示 —，不按 0 计（design §8.5：缺失不是测量值）；
-															// 准备材料与调查工具的实测段只在确有该字段时显示（requirements §6.4.5）。
-															// 业务工具执行的实测句（time.exec）是预留键：记录不带该字段，业务工具耗时目前只有
-															// 轨迹区间给出的估算（time.execEstimated，见 equationOf），不要在此处把估算写成实测。
-															const segments = [
-																t("time.queue").replace("{n}", segmentText(rowDetail.queueMs, t)),
-																Number.isFinite(rowDetail.assembleMs) ? t("time.prepare").replace("{duration}", formatMillis(rowDetail.assembleMs, t)) : null,
-																t("time.review").replace("{n}", segmentText(rowDetail.reviewMs, t)),
-																t("time.human").replace("{n}", segmentText(rowDetail.humanWaitMs, t)),
-																// 调查工具段取审批内调查耗时（记录字段 toolMs）；业务工具执行耗时不在记录里，
-																// 不在此处显示（requirements §6.4.5 两句并列，各自有数据来源才显示）。
-																Number.isFinite(rowDetail.toolMs) ? t("time.investigation").replace("{duration}", formatMillis(rowDetail.toolMs, t)) : null,
-															].filter((part) => part !== null);
-															return segments.join(" · ");
-														})(),
-													}),
-													metaParts.length === 0 ? null : jsxRuntime.jsx("div", { className: "dsafm_review_meta", children: metaParts.join(" · ") }),
-													// 故障定位事实（requirements §6.4.4「故障处」「原位操作」）：已结束记录按当时记录的
-													// `limit` 事实显示字段、上限、用量与来源；可定位字段给「查看设置」入口（只读页改为说明），
-													// 服务侧限制说明不能在插件中修改；不自动保存、不重试，没有事实时不渲染。
-													renderLimitFact(t, rowDetail?.limit, {
-														readonly: typeof props.settingsWritable === "function" && props.settingsWritable() !== true,
-														openSettings: typeof props.openSettings === "function" ? props.openSettings : undefined,
-													}),
-													// 转人工前自动阶段故障的定位事实（design §8.4）：与最终结果的定位事实分列（例如审查超时后人工等待到点，
-													// 一处指向审查时限，一处指向人工时限）；旧记录没有这份事实时不补造。
-													reviewFailure !== null && reviewFailure !== undefined && typeof reviewFailure === "object"
-														? jsxRuntime.jsxs("div", {
-															className: "dsafm_review_section",
-															children: [
-																jsxRuntime.jsx("div", { className: "dsafm_review_section", children: t("detail.reviewFailureLimit") }),
-																renderLimitFact(t, reviewFailure.limit, {
-																	readonly: typeof props.settingsWritable === "function" && props.settingsWritable() !== true,
-																	openSettings: typeof props.openSettings === "function" ? props.openSettings : undefined,
-																}),
-															],
-														})
-														: null,
-													// 审查流退出状态（requirements §6.4.5 第 584 行；design §8.4）：记录带 `streamExit` 时按状态选原句——
-													// unconfirmed 有等待时长写「已等待…仍未确认」、无时长写「尚未确认…」；exited-late 写「请求结束后…才确认退出」；
-													// 带 error 另加「模型调用在退出时出错：{reason}」。没有该字段（模型流已确认退出）不渲染。
-													(() => {
-														const exit = rowDetail?.streamExit;
-														if (exit === null || typeof exit !== "object") return null;
-														const lines = [];
-														if (exit.status === "unconfirmed") {
-															lines.push(typeof exit.waitedMs === "number"
-																? fillLiteral(t("view.streamExit.unconfirmed.waited"), "{ms}", String(exit.waitedMs))
-																: t("view.streamExit.unconfirmed"));
-														} else if (exit.status === "exited-late") {
-															lines.push(t("view.streamExit.exited-late"));
-														}
-														if (typeof exit.error === "string" && exit.error.length > 0) {
-															lines.push(fillLiteral(t("view.streamExit.error"), "{reason}", exit.error));
-														}
-														return lines.length === 0 ? null : jsxRuntime.jsx("div", { className: "dsafm_review_degraded dsafm_review_stream_exit", children: lines.join(" ") });
-													})(),
-													// requirements §6.4：已结束的审批说明结果不因后续设置变化；仍可作答时
-													// 指向审批卡。traceRecord 详情不返回 answerable，入口按服务端 pendingState
-													// 的真实 answerable 条目显示；读取失败或未确认时不显示，也不据此声称已结束。
-													open && answerableIds.has(record.approvalId)
-														? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.stillAnswerable") })
-														: hasOutcome
-															? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.approvalEnded") })
-															: null,
-													// design §10.5／§8.6：旧记录照常显示可解析字段，未知字段不渲染、不改写
-													// 磁盘原文；列表与详情都标「旧版本记录」。
-													rowDetail.legacy === true || record.legacy === true
-														? jsxRuntime.jsx("div", { className: "dsafm_review_degraded", children: t("view.legacyRow") })
-														: null,
-													// 生成截断（requirements §6.4.5 第 591 行）：`truncated` 是模型输出
-													// 达到生成上限的记录级事实，整条说明一次；不把它当作每个全文段的状态，
-													// 完整显示的提示词不因此被说成截断。
-													rowDetail.truncated === true
-														? jsxRuntime.jsx("div", { className: "dsafm_review_degraded dsafm_review_generation_truncated", children: t("detail.generationTruncated") })
-														: null,
-													// 理由保存侧裁剪（design §10.5）：独立于生成截断说明，结论仍有效采用；
-													// 不因理由被裁显示生成上限句，也不互相代替。
-													rowDetail.rationaleTruncated === true
-														? jsxRuntime.jsx("div", { className: "dsafm_review_degraded dsafm_review_rationale_truncated", children: t("detail.rationaleTruncated") })
-														: null,
-													// 协议回落值按界面语言改写，中文界面不出现英文行；专项规则命中事实齐全时按三句组句。
-													reasoningSection,
-													savedFieldSectionOf("prompt", "detail.prompt", absentKeyOf("prompt"), rowDetail.prompt, null, null, detailFields),
-													savedFieldSectionOf("input", "detail.input", absentKeyOf("input"), rowDetail.input, null, null, detailFields),
-													savedFieldSectionOf("reasoning", "detail.reasoning", absentKeyOf("reasoning"), rowDetail.reasoning, null, null, detailFields),
-													savedFieldSectionOf("output", "detail.output", absentKeyOf("output"), rowDetail.output, null, null, detailFields),
-													...(detailFields
-														.filter((item) => item.field === "requestReason" || item.field === "toolArgsSummary")
-														.map((item) => jsxRuntime.jsx("div", {
-															children: savedFieldSectionOf(
-																item.field,
-																item.field === "requestReason" ? "detail.requestReason" : "detail.toolArgsSummary",
-																absentKeyOf(item.field),
-																rowDetail[item.field],
-																null,
-																null,
-																detailFields,
-															),
-														}, `long:${item.field}`))),
-												],
-											}),
+													: detailHead,
 									],
 								})
 								: null,
@@ -7532,171 +7631,17 @@ window.__ModuleLoader__.load({
 
 			return jsxRuntime.jsxs("div", {
 				className: "dsafm_review",
-				children: [bar, retentionLine, jsxRuntime.jsx("div", { className: "dsafm_review_list", children: rows }), pagingControls],
+				children: [
+					bar,
+					noticeBar,
+					filteredRecords.length === 0
+						? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.filterEmpty") })
+						: jsxRuntime.jsx("div", { className: "dsafm_review_list", children: rows }),
+					pagingControls,
+				],
 			});
 		}
 
-		/**
-		 * 记录表近似行的会话定义（design §8.5 第二落点，默认关）。
-		 *
-		 * `approval/asked` 开一个上下文、`approval/decided` 收尾（同一 `id` 配对），收尾后产出一行
-		 * `kind: 'context'` 节点，文案含工具名、判定与耗时（两条审计事件的时间戳差）。
-		 * 位置与时长条由内置视图决定（落在工具行之下、无时长条），本定义控制不了。
-		 * @param {(key: string) => string} translate - 绑定到本命名空间的翻译函数。
-		 * @returns {object} `ConversationNodeDefinition`。
-		 */
-		function legacyRowDefinition(translate) {
-			/**
-			 * 结局文案：`approval/decided` 的闭集词汇走字典，未知值原样返回。
-			 * @param {unknown} outcome - 结局值。
-			 * @returns {string} 文案。
-			 */
-			const outcomeLabel = (outcome) => {
-				const key = `legacy.outcome.${outcome}`;
-				const text = translate(key);
-				return text === key ? String(outcome) : text;
-			};
-			return {
-				kind: "approve-for-me-approval-row",
-				target: "trajectory",
-				match: (event) => {
-					const type = event?.type;
-					if (type !== "approval/asked" && type !== "approval/decided") return null;
-					const id = typeof event.data?.id === "string" && event.data.id.length > 0 ? event.data.id : "";
-					if (id === "") return null;
-					return { id: `approval:${id}`, role: type === "approval/asked" ? "start" : "update" };
-				},
-				start: (_context, match) => ({ asked: match.event }),
-				update: (context, match) => ({ asked: context.state?.asked ?? match.event, decided: match.event }),
-				buildViewNode: (context) => {
-					const state = context.state;
-					const asked = state?.asked;
-					const decided = state?.decided;
-					// 只收尾了才成行（耗时需要两条事件的时间戳）。
-					if (asked === undefined || decided === undefined) return null;
-					const toolName = typeof asked.data?.toolName === "string" && asked.data.toolName.length > 0 ? asked.data.toolName : "-";
-					const outcome = typeof decided.data?.outcome === "string" && decided.data.outcome.length > 0 ? decided.data.outcome : "-";
-					const duration =
-						Number.isFinite(decided.time) && Number.isFinite(asked.time)
-							? formatMillis(Math.max(0, decided.time - asked.time), translate)
-							: "-";
-				const text = fillLiteral(fillLiteral(fillLiteral(translate("legacy.row"), "{tool}", toolName), "{outcome}", outcomeLabel(outcome)), "{duration}", duration);
-					// 与宿主 `trajectoryNode` 同形的 target 包裹：data 是 `node` 贡献，节点本身是 ContextMessageNode 形状。
-					return {
-						key: context.key,
-						kind: context.kind,
-						id: context.id,
-						target: "trajectory",
-						anchorSeq: asked.seq,
-						location: context.start?.location ?? { kind: "unresolved" },
-						data: {
-							kind: "node",
-							node: {
-								kind: "context",
-								seq: asked.seq,
-								time: asked.time,
-								content: [{ type: "text", text }],
-								source: { kind: "plugin", plugin: "dsh-approve-for-me" },
-							},
-						},
-					};
-				},
-			};
-		}
-
-		/**
-		 * 注册记录表近似行（可选，默认关）：`getState.trace.legacyRow === true` 时才等 `uiConversation` 服务并注册定义。
-		 *
-		 * 两条强制约束（违反会让整个客户端半部加载失败）：
-		 * - `uiConversation` 在插件 `apply` 时还没注册——用**全局** `setTimeout` 轮询（500 ms，最多 20 次），拿到再注册；
-		 * - 整个流程任何异常只写诊断对象 `window.__dsafmProbe`，绝不外抛；`legacyRow` 缺字段按关处理，不猜。
-		 * @param {object} ctx - 客户端根上下文。
-		 * @param {(endpoint: string, args: object) => Promise<object | undefined>} rpcCall - RPC 调用。
-		 * @param {() => string} sessionIdOf - 读当前会话 id。
-		 * @param {(key: string) => string} translate - 绑定到本命名空间的翻译函数。
-		 * @returns {void}
-		 */
-		function registerLegacyRow(ctx, rpcCall, sessionIdOf, translate) {
-			let timer;
-			let disposer;
-			let stopped = false;
-			const probe = { stage: "off", tries: 0 };
-			/**
-			 * 写一行诊断；写不进去（无 window）就算了。
-			 * @param {string} stage - 阶段名。
-			 * @param {unknown} [failure] - 失败原因。
-			 * @returns {void}
-			 */
-			const note = (stage, failure) => {
-				probe.stage = stage;
-				if (failure !== undefined) probe.error = String(failure);
-				try {
-					if (typeof window !== "undefined") window.__dsafmProbe = probe;
-				} catch {
-					// 诊断通道失败没有下一级承接，吞掉。
-				}
-			};
-			// 卸载时停轮询并撤注册（`events.register` 返回幂等 disposer）。
-			ctx.effect(
-				() => () => {
-					stopped = true;
-					if (timer !== undefined) clearTimeout(timer);
-					if (typeof disposer === "function") disposer();
-				},
-				"approve-for-me: legacy row",
-			);
-			try {
-				Promise.resolve()
-					.then(() => rpcCall("approveForMe/getState", { sessionId: sessionIdOf() }))
-					.then((response) => {
-						if (stopped || response?.ok !== true || response.value?.trace?.legacyRow !== true) {
-							note("off");
-							return;
-						}
-						const definition = legacyRowDefinition(translate);
-						const attempt = (tries) => {
-							if (stopped) return;
-							probe.tries = tries;
-							let service;
-							try {
-								service = ctx.get("uiConversation");
-							} catch {
-								service = undefined;
-							}
-							if (service === undefined || service === null || typeof service.events?.register !== "function") {
-								if (tries >= 20) {
-									note("service-missing");
-									return;
-								}
-								timer = setTimeout(() => attempt(tries + 1), 500);
-								return;
-							}
-							try {
-								disposer = service.events.register(definition);
-								note("registered");
-							} catch (failure) {
-								note("register-failed", failure);
-							}
-						};
-						attempt(1);
-					})
-					.catch((failure) => note("state-failed", failure));
-			} catch (failure) {
-				note("state-failed", failure);
-			}
-		}
-
-		/**
-		 * 插件设置卡（挂 Plugins 页本包详情 `plugins.bundle.config`）：读 `configForms` 控制器快照（与旧 scope 同形）。
-		 *
-		 * 外观照官方设置表单重绘（规格与自绘落点见 docs/design.md）——无卡片外壳与分区标题、字段竖排、
-		 * 覆盖＝胶囊「已单独设置」＋「恢复默认」、说明常驻＋帮助点击展开、底部唯一「保存」且无改动/非法/保存中置灰；
-		 * 一切编辑（含接管预设、模型/档位、映射表）先暂存，只有「保存」写库，离开页面丢弃（requirements §6.1）。
-		 * 嵌套路径沿用 `mutate` 的路径操作；数字字段的输入与校验走官方 `SettingsValueField`（外套字段外壳，标签行与覆盖组外置），其余控件按官方输入规格自绘。
-		 * 写通道注意：控制器的 `mutate` 对「宿主拒绝」解析 `false` 而不抛错，保存后按返回值定相位并依赖订阅回读快照。
-		 * @param {object} props - 注入的 `scope`（configForms 控制器）、`rpcCall`、`t` 与页面主的 `view`。
-		 * @returns {object} React 元素。
-		 */
 		function SettingsCard(props) {
 			// 槽位注入的 useNsT 优先（强制语言档）；旧宿主/直调测试没传时退回宿主 t（auto 行为）。
 			const { t: hostT, useNsT, scope } = props;
@@ -7829,7 +7774,7 @@ window.__ModuleLoader__.load({
 			// 分组开合（requirements §6.1）：仅基本设置默认展开；开合是纯展示状态，不保存、不清草稿、
 			// 不动暂存恢复默认与两张行表的编辑状态。关闭组用 `hidden` 保持字段挂载。
 			// 初次打开只展开基本设置（requirements §6.1）；其余组收起，开合不改值、不丢草稿。
-			const [openGroups, setOpenGroups] = react.useState({ basic: true });
+			const [openGroups, setOpenGroups] = react.useState({ [INITIAL_OPEN_GROUP]: true });
 			// 组详情与 INV-10 资料用途问号入口的开合（requirements §6.1、§6.5、design §10.2）：
 			// 问号独立于组表单开合，只改本地展示状态，不保存、不清草稿。
 			const [openGroupHelp, setOpenGroupHelp] = react.useState({});
@@ -7840,12 +7785,10 @@ window.__ModuleLoader__.load({
 			// 审查模型不可用诊断（design §7.2）：设置页以无会话状态求值，取 global 与 rule 两类条目；
 			// 求值失败或旧宿主无 modelIssues 字段时不渲染提示，不影响表单本身。
 			const [issues, setIssues] = react.useState(null);
-			// 盘符类型查询的健康快照（design §10.2“盘符类型查询不可用的提示”）：随配置修订与定时重取 getState；
-			// 旧服务端没有该字段时保持 null，不渲染提示。只在查询持续不可用、且共享盘读取实际关闭时显示。
-			const [driveTypes, setDriveTypes] = react.useState(null);
-			// 跨审批参考理由（需求 3.1.5、design §12.3）：getState 的开关状态、最近一次实际引用与四类原因；
-			// 旧服务端没有该字段时保持 null，摘要只显示开关的生效值。
-			const [crossApprovalState, setCrossApprovalState] = react.useState(null);
+			// 配置健康（getState.configHealth / install.detail / configError）：配置整体无效时整张表单
+			// 让位给只读配置错误块，按字段路径给出恢复办法（design §2.3）。
+			const [configErrorState, setConfigErrorState] = react.useState(null);
+			const [configHealth, setConfigHealth] = react.useState(null);
 			// 全局接管状态（getState.takeover，design §10 RPC 边界）：配置健康与生效状态，不按默认预设折算。
 			// 组摘要据此区分已接管、配置受阻与无法确认；不把模式开关当作已接管。读取失败或旧服务端无字段时保持 null。
 			const [configState, setConfigState] = react.useState(null);
@@ -7898,44 +7841,23 @@ window.__ModuleLoader__.load({
 			}, [catalogBlocked]);
 
 			/**
-			 * 判断 getState 下发的盘符类型查询健康快照是否完整（design §10.2）：四项的类型都对才算数。
-			 * @param {unknown} state - `getState` 结果里的 `driveTypes`。
-			 * @returns {boolean} 是否可用。
-			 */
-			const isDriveTypesSnapshot = (state) => {
-				if (state === null || typeof state !== "object") return false;
-				return typeof state.unavailable === "boolean" && typeof state.failures === "number"
-					&& (state.reason === null || typeof state.reason === "string")
-					&& typeof state.timeoutMs === "number" && state.timeoutMs > 0;
-			};
-
-			/**
-			 * 取 getState 下发的盘符类型查询健康快照（design §10.2）；旧服务端没有该字段或形状不对时保持原值。
-			 * @param {unknown} state - `getState` 结果里的 `driveTypes`。
-			 * @returns {void}
-			 */
-			const applyDriveTypes = (state) => {
-				if (!isDriveTypesSnapshot(state)) return;
-				setDriveTypes(state);
-			};
-
-			/**
 			 * 应用一次成功的 getState 快照（设置页诊断状态与并发健康行）。
-			 * @param {object} value - `getState` 结果值。
+			 * @param {object} response - `getState` 应答（`{ok, value}`）。
 			 * @returns {void}
 			 */
 			const loadedOnceRef = react.useRef(false);
 			const applyGetStateValue = (response) => {
 				loadedOnceRef.current = true;
 				if (Array.isArray(response.value?.modelIssues)) setIssues(response.value.modelIssues);
-				applyDriveTypes(response.value?.driveTypes);
-				const cross = response.value?.crossApproval;
-				setCrossApprovalState(cross !== null && typeof cross === "object" && typeof cross.enabled === "boolean" ? cross : null);
 				const takeover = response.value?.takeover;
 				setConfigState(takeover !== null && typeof takeover === "object"
 					&& typeof takeover.active === "boolean" && typeof takeover.blocked === "boolean"
 					? { active: takeover.active, blocked: takeover.blocked, reason: typeof takeover.reason === "string" ? takeover.reason : null }
 					: null);
+				const health = response.value?.configHealth;
+				setConfigHealth(health !== null && typeof health === "object" ? health : null);
+				const rawError = response.value?.configError;
+				setConfigErrorState(typeof rawError === "string" && rawError.length > 0 ? rawError : null);
 				setHostPlatform(typeof response.value?.platform === "string" && response.value.platform.length > 0 ? response.value.platform : null);
 				setTriggerPresets(triggerPresetsOf(response.value?.triggerPresets));
 				setSavedAutoListed(response.value?.savedAutoListed === true);
@@ -7965,6 +7887,8 @@ window.__ModuleLoader__.load({
 				if (loadedOnceRef.current !== true) {
 					setIssues(null);
 					setConfigState(null);
+					setConfigErrorState(null);
+					setConfigHealth(null);
 					setHostPlatform(null);
 					setInstallState(null);
 					setConcurrencyState(null);
@@ -8493,7 +8417,7 @@ window.__ModuleLoader__.load({
 			 * @param {(seed: unknown, baseSeed: unknown) => unknown} [normalize] - 种子归一化。
 			 * @returns {{display: unknown, set: (next: unknown) => void}} 显示值与暂存函数。
 			 */
-			const specialOf = (path, normalize) => {
+			const specialDisplayOf = (path, normalize) => {
 				const key = path.join(".");
 				const norm = typeof normalize === "function" ? normalize : (raw) => raw;
 				return {
@@ -8595,7 +8519,7 @@ window.__ModuleLoader__.load({
 					.filter((row) => {
 						if (row.max.length === 0) return false;
 						const parsed = Number(row.max);
-						return Number.isFinite(parsed) && parsed >= 0 && Math.floor(parsed) === parsed;
+						return Number.isSafeInteger(parsed) && parsed >= 1;
 					})
 					.map((row) => ({ provider: row.provider, model: row.model, max: Number(row.max) }));
 			const concSeedPersistable = concPersistableOf(concSeed);
@@ -8697,7 +8621,7 @@ window.__ModuleLoader__.load({
 					}
 					const rawMax = typeof row.max === "string" ? row.max.trim() : "";
 					const maxValue = rawMax.length === 0 ? Number.NaN : Number(rawMax);
-					if (!Number.isFinite(maxValue) || maxValue < 0 || Math.floor(maxValue) !== maxValue) {
+					if (!Number.isSafeInteger(maxValue) || maxValue < 1) {
 						invalid = true;
 						break;
 					}
@@ -8716,6 +8640,31 @@ window.__ModuleLoader__.load({
 						const persistable = concPersistableOf(concEntry.value);
 						if (JSON.stringify(persistable) !== JSON.stringify(concSeedPersistable)) {
 							ops.push({ op: "set", path: CONCURRENCY_MODELS_PATH, value: persistable });
+						}
+					}
+				}
+				// 同任务并发（design §2.1/§2.3）：派生开关写 1/2，数字输入须 ≥2 的整数；
+				// 恢复默认暂存 1（串行）。非法草稿阻止保存。
+				const perTaskEntry = staged["concurrency.perTask"];
+				if (perTaskEntry !== undefined) {
+					if (perTaskEntry.clear === true) {
+						if (getPath(user, ["concurrency", "perTask"]) !== undefined) {
+							ops.push({ op: "unset", path: ["concurrency", "perTask"] });
+						}
+					} else {
+						let nextPerTask;
+						let perTaskOk;
+						if (perTaskEntry.raw !== undefined) {
+							const text = String(perTaskEntry.raw).trim();
+							nextPerTask = Number(text);
+							perTaskOk = text.length > 0 && Number.isSafeInteger(nextPerTask) && nextPerTask >= 2;
+						} else {
+							nextPerTask = typeof perTaskEntry.value === "number" ? perTaskEntry.value : Number.NaN;
+							perTaskOk = Number.isSafeInteger(nextPerTask) && nextPerTask >= 1;
+						}
+						if (!perTaskOk) invalid = true;
+						else if (JSON.stringify(getPath(user, ["concurrency", "perTask"])) !== JSON.stringify(nextPerTask)) {
+							ops.push({ op: "set", path: ["concurrency", "perTask"], value: nextPerTask });
 						}
 					}
 				}
@@ -9186,95 +9135,69 @@ window.__ModuleLoader__.load({
 				});
 			};
 
-			/**
-			 * 纯数字字段的输入与校验文案走官方 `SettingsValueField`（其 CSS 无失效令牌）；标签行与覆盖组外置到字段外壳——
-			 * 官方组件不传 label/help/overridden（标签行由外壳自绘，详细说明归本组右侧问号，design §10.2），
-			 * 覆盖组由外壳自绘。不传 label 时官方组件残留的空标签行由 `.dsafm_numhost` 收行选择器收起。
-			 * 读数自绘在官方组件之外——官方 hint 在字段非法时被非法文案整段顶掉，拼进去会让生效值读数消失。
-			 * @param {object} field - 字段定义。
-			 * @returns {object} 元素。
-			 */
-			const numberField = (field) => {
-				const key = field.path.join(".");
-				const entry = staged[key];
-				const parsed = entry !== undefined && entry.clear !== true ? fromDraft(entry.text, field, t) : null;
-				const invalid = parsed !== null && parsed.ok !== true;
-				const invalidLabel = parsed !== null && parsed.ok === false ? parsed.error : fromDraft("invalid", field, t).error;
-				return fieldShell({
-					label: t(field.labelKey),
-					path: field.path,
-					hint: null,
-					labelExtra: invalid ? jsxRuntime.jsx("span", { className: "dsafm_field_error", "aria-hidden": true, children: errorIcon() }) : null,
-					warn: warnLineOf(field),
-					onReset: () => stageClear(field.path),
-					control: (controlId) =>
-						jsxRuntime.jsxs(react.Fragment, {
-							children: [
-								// 官方组件只承载输入与校验文案（design §10.2）；空标签行与内边距由两条 numhost 承载规则处置。
-								jsxRuntime.jsx("div", {
-									className: "dsafm_numhost",
-									children: jsxRuntime.jsx(primitives.SettingsValueField, {
-										id: controlId,
-										// 生效值为 0 时短句就用字段自己的说明（design §10.2）：「0 表示立即超时。」
-										// 写清实际作用，不把 0 简化成「关闭」。
-										hint: t(`hint.${key}`),
-										invalidLabel,
-										numeric: true,
-										disabled: !writable,
-										invalid,
-										text: draftOf(field),
-										onEdit: (text) => stageText(field, text),
-									}),
+		/**
+		 * 纯数字字段的输入与校验文案走官方 `SettingsValueField`（其 CSS 无失效令牌）；标签行与覆盖组外置到字段外壳——
+		 * 官方组件不传 label/help/overridden（标签行由外壳自绘，详细说明归本组右侧问号，design §10.2），
+		 * 覆盖组由外壳自绘。不传 label 时官方组件残留的空标签行由 `.dsafm_numhost` 收行选择器收起。
+		 * 输入即秒（`unit:"s"`，design §2.1）：不再有毫秒换算读数行；存量生效值 `0` 未改动时原样显示
+		 * 并在控件下方按旧语义说明「0 秒＝立即超时」（ND-4：不校验、不阻塞其他字段保存）。
+		 * 上限字段（`blank:"unlimited"`，§2.3）：占位「不限」，旁置「清空设为「不限」」按钮——清空＝显式写 `""`，
+		 * 与「恢复默认」（unset）是两种不同的保存计划。
+		 * @param {object} field - 字段定义。
+		 * @returns {object} 元素。
+		 */
+		const numberField = (field) => {
+			const key = field.path.join(".");
+			const entry = staged[key];
+			const parsed = entry !== undefined && entry.clear !== true ? fromDraft(entry.text, field, t) : null;
+			const invalid = parsed !== null && parsed.ok !== true;
+			const invalidLabel = parsed !== null && parsed.ok === false ? parsed.error : fromDraft("invalid", field, t).error;
+			const zeroNote = field.unit === "s" && entry === undefined && getPath(value, field.path) === 0
+				? jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: t("hint.timeoutZero") })
+				: null;
+			const unlimited = field.blank === "unlimited";
+			const clearedToUnlimited = entry !== undefined && entry.clear !== true && (entry.text ?? "").trim().length === 0;
+			return fieldShell({
+				label: t(field.labelKey),
+				path: field.path,
+				hint: null,
+				labelExtra: invalid ? jsxRuntime.jsx("span", { className: "dsafm_field_error", "aria-hidden": true, children: errorIcon() }) : null,
+				warn: warnLineOf(field),
+				onReset: () => stageClear(field.path),
+				control: (controlId) =>
+					jsxRuntime.jsxs(react.Fragment, {
+						children: [
+							// 官方组件只承载输入与校验文案（design §10.2）；空标签行与内边距由两条 numhost 承载规则处置。
+							jsxRuntime.jsx("div", {
+								className: "dsafm_numhost",
+								children: jsxRuntime.jsx(primitives.SettingsValueField, {
+									id: controlId,
+									hint: t(`hint.${key}`),
+									invalidLabel,
+									numeric: true,
+									disabled: !writable,
+									invalid,
+									text: draftOf(field),
+									...(unlimited ? { placeholder: t("option.unlimited") } : {}),
+									onEdit: (text) => stageText(field, text),
 								}),
-								field.unit === "ms" ? secondsLine(field) : null,
-								// 来源行（design §10.2）：毫秒字段放在“生效：{value}”“草稿：{value}”之后，普通文字。
-								jsxRuntime.jsx("p", { className: "dsafm_f_source", id: `${NS}-source-${key}`, children: sourceLineOf(key) }),
-							],
-						}),
-				});
-			};
-
-
-			/**
-			 * 毫秒字段的秒数读数行（requirements §6.1）：生效值读数＝快照生效值（常驻，不随草稿变化）；
-			 * 草稿读数＝暂存显示文本（渲染期现算，每次输入后的重渲染即更新——不防抖、不等失焦、不等保存）。
-			 * 占位口径与数字字段草稿同一口径（有限、≥0、整数）；草稿非法时占位并转错误色，空串占位不变色（空不是非法）。
-			 * @param {object} field - 字段定义（`unit:"ms"`）。
-			 * @returns {object} 元素。
-			 */
-			const secondsLine = (field) => {
-				const unit = t("seconds.unit");
-				const below = t("seconds.below");
-				const resolvedMs = getPath(value, field.path);
-				const validMs = (candidate) => typeof candidate === "number" && Number.isFinite(candidate)
-					&& candidate >= 0 && Math.floor(candidate) === candidate && candidate <= 2147483647;
-				const resolvedNumber = validMs(resolvedMs) ? secondsNumberText(resolvedMs) : null;
-				const draftRaw = draftOf(field).trim();
-				const draftMs = draftRaw.length === 0 ? null : Number(draftRaw);
-				const draftNumber = draftMs !== null && validMs(draftMs) ? secondsNumberText(draftMs) : null;
-				// 正时限不足 0.1 秒（需求 §6.1）：显示「小于 0.1 秒」而非四舍五入成 0.0——区分正时限、
-				// 真正的零与越界草稿；非法毫秒（非整数/越界）不落入「小于」分支，仍按占位。
-				const fill = (ms, number) => {
-					if (number !== null && ms > 0 && ms < 100) return below;
-					return number === null ? "—" : `${number} ${unit}`;
-				};
-				const draftInvalid = draftRaw.length > 0 && draftNumber === null;
-				return jsxRuntime.jsxs("p", {
-					id: `${NS}-sec-${field.path.join("-")}`,
-					className: "dsafm_f_sec",
-					children: [
-						jsxRuntime.jsx("span", {
-							className: "dsafm_sec_resolved",
-							children: t("seconds.resolved").replace("{v}", fill(resolvedMs, resolvedNumber)),
-						}),
-						" · ",
-						jsxRuntime.jsx("span", {
-							className: draftInvalid ? "dsafm_sec_draft dsafm_sec_invalid" : "dsafm_sec_draft",
-							children: t("seconds.draft").replace("{v}", fill(draftMs, draftNumber)),
-						}),
-					],
-				});
-			};
+							}),
+							zeroNote,
+							unlimited
+								? jsxRuntime.jsx("button", {
+									type: "button",
+									className: "dsafm_button dsafm_clear_unlimited",
+									disabled: !writable || clearedToUnlimited,
+									onClick: () => stageText(field, ""),
+									children: t("card.clearUnlimited"),
+								})
+								: null,
+							// 来源行（design §10.2）：普通文字，草稿不改变这一行。
+							jsxRuntime.jsx("p", { className: "dsafm_f_source", id: `${NS}-source-${key}`, children: sourceLineOf(key) }),
+						],
+					}),
+			});
+		};
 
 			/**
 			 * 设置页逐字段来源行（design §10.2 来源行）：`{source}` 只取 `getState.configSources` 的五项之一，
@@ -9351,8 +9274,8 @@ window.__ModuleLoader__.load({
 			};
 
 			// 结构化字段的显示值（暂存优先；种子与组合层默认值经归一化后取用）；映射表显示值见 displayTable。
-			const displayChoice = resolveEffort(specialOf(["reviewer", "model"], choiceOf).display);
-			const displayPresets = specialOf(["trigger", "presets"], (raw) => (Array.isArray(raw) ? raw : [])).display;
+			const displayChoice = resolveEffort(specialDisplayOf(["reviewer", "model"], choiceOf).display);
+			const displayPresets = specialDisplayOf(["trigger", "presets"], (raw) => (Array.isArray(raw) ? raw : [])).display;
 
 			react.useEffect(() => {
 				requestEfforts(displayChoice.model);
@@ -9451,61 +9374,6 @@ window.__ModuleLoader__.load({
 				return risks === undefined ? [] : risks;
 			};
 			/**
-			 * 盘符类型查询持续不可用的提示按实际生效的开关判断：共享盘读取开启时盘符表不参与调查，不提示；
-			 * 暂存未保存的选择不算。查询是否恢复只能在之后的审查里体现，配置修订不变；设置页打开期间每 10 秒
-			 * 重取一次 getState，这样连续故障出现时不必重新打开设置页，恢复后提示也能撤除。
-			 * 提示是否显示仍按实际生效的开关判断；页面卸载即停止。
-			 */
-			const driveTypesNoticeVisible = driveTypes?.unavailable === true && getPath(value, ["reviewer", "allowShareReads"]) !== true;
-			// 重渲染不重复登记定时器：设置页打开期间只要一个 10 秒重取。
-			const driveTypesPollStarted = react.useRef(false);
-			react.useEffect(() => {
-				if (rpcCall === null || driveTypesPollStarted.current === true) return undefined;
-				driveTypesPollStarted.current = true;
-				let alive = true;
-				const timer = setInterval(() => {
-					Promise.resolve()
-						.then(() => rpcCall("approveForMe/getState", { sessionId: "" }))
-						.then((response) => {
-							if (!alive || response?.ok !== true || !response.value || typeof response.value !== "object") return;
-							applyGetStateValue(response);
-							setGetStatePhase("loaded");
-						})
-						.catch(() => {});
-				}, 10000);
-				return () => {
-					alive = false;
-					driveTypesPollStarted.current = false;
-					clearInterval(timer);
-				};
-			}, []);
-			/**
-			 * 盘符类型查询持续不可用的就地提示（design §10.2）：紧随共享盘读取开关的常驻说明，用平常话说明这一步
-			 * 是什么、坏的影响是什么，不显示错误码；`role="status"` 让读屏软件在它出现或文字变化时播报，不抢焦点。
-			 * @returns {object | null} 提示元素。
-			 */
-			const driveTypesNoticeText = () => {
-				if (driveTypesNoticeVisible !== true) return null;
-				// 原因类别与服务端 `DriveTypesHealth.reason` 的闭集一致；不在这三类里的原因（例如服务端比客户端新）
-				// 不显示键名，改用不写原因的那一句（两语成对，见字典）。
-				const knownReason = ["start-failed", "timeout", "bad-result"].includes(driveTypes.reason);
-				const template = t(knownReason ? "shareReads.driveTypesUnavailable" : "shareReads.driveTypesUnavailableNoReason");
-				const sentence = fillLiteral(
-					fillLiteral(template, "{count}", String(driveTypes.failures)),
-					"{reason}", knownReason ? t(`shareReads.driveTypesReason.${driveTypes.reason}`) : "",
-				);
-				return joinRiskLines([sentence, t("shareReads.driveTypesImpact")]);
-			};
-			const driveTypesNotice = () => {
-				const text = driveTypesNoticeText();
-				if (text === null) return null;
-				return jsxRuntime.jsx("div", {
-					className: "dsafm_native_notice dsafm_share_notice",
-					role: "status",
-					children: jsxRuntime.jsxs("div", { className: "dsafm_faultline", children: [faultIcon(), jsxRuntime.jsx("span", { children: text })] }),
-				});
-			};
-			/**
 			 * @param {object} field - 字段定义。
 			 * @returns {object} 行元素；数字字段用官方 `SettingsValueField`，其余走字段外壳自绘。
 			 */
@@ -9526,17 +9394,10 @@ window.__ModuleLoader__.load({
 					label: t(field.labelKey),
 					path: field.path,
 					hint: t(`hint.${key}`),
-					// 共享盘读取开关是平台限制与盘符类型查询提示的座位（requirements 第 442 行、design §10.2）：
-					// 已知当前平台不能识别已挂载的网络目录时（非 Windows）才显示平台限制；查询故障按实际生效值就地提示。
 					note: key === "reviewer.allowShareReads"
-						? jsxRuntime.jsxs(react.Fragment, {
-							children: [
-								hostPlatform !== null && hostPlatform !== "win32"
-									? jsxRuntime.jsx("div", { className: "dsafm_noteline dsafm_platform_notice", children: t("shareReads.platformLimit") })
-									: null,
-								driveTypesNotice(),
-							],
-						})
+						? hostPlatform !== null && hostPlatform !== "win32"
+							? jsxRuntime.jsx("div", { className: "dsafm_noteline dsafm_platform_notice", children: t("shareReads.platformLimit") })
+							: null
 						: null,
 					warn: warnLineOf(field),
 					onReset: () => stageClear(field.path),
@@ -9558,7 +9419,11 @@ window.__ModuleLoader__.load({
 												"option",
 												{
 													value: option,
-													children: field.kind === "bool" ? t(option === "true" ? "card.bool.on" : "card.bool.off") : label(option),
+													children: field.kind === "bool"
+														? t(option === "true" ? "card.bool.on" : "card.bool.off")
+														: key === "rules.h2Mode" && option === "recurse-and-autovar"
+															? `${label(option)} · ${t("tag.experimental")}`
+															: label(option),
 												},
 												option,
 											),
@@ -9875,7 +9740,6 @@ window.__ModuleLoader__.load({
 					onClick: () => setOpenGroupHelp((state) => ({ ...state, [stateKey]: state[stateKey] !== true })),
 					children: "?",
 				});
-				const fallbackBody = jsxRuntime.jsx("div", { className: "dsafm_datause_body dsafm_datause_fallback", children: t("datause.fallback") });
 				const region = open
 					? jsxRuntime.jsxs("div", {
 						id: helpId,
@@ -9884,24 +9748,15 @@ window.__ModuleLoader__.load({
 						"aria-label": nameOf(true),
 						children: [
 							jsxRuntime.jsx("div", { className: "dsafm_datause_title", children: t("datause.title") }),
+							jsxRuntime.jsx("div", { className: "dsafm_datause_body", children: t("datause.recommend") }),
 							jsxRuntime.jsx("div", { className: "dsafm_datause_body", children: t("datause.body") }),
-							// 展开后资料说明与回退说明同区显示，与隐私组标题下同一份文字。
-							fallbackBody,
 						],
 					})
 					: null;
-				// 选模前的常驻回退说明（design §10.2，15.1 第 9 项）：收起时在行旁常驻，不依赖问号展开；
-				// 展开后并入上面的资料说明区，同一份文字不在本行重复出现。
-				const fallback = open
-					? null
-					: jsxRuntime.jsx("div", {
-						className: "dsafm_datause_body dsafm_datause_fallback dsafm_datause_fallback_always",
-						children: t("datause.fallback"),
-					});
-				return [button, region, fallback];
+				return [button, region];
 			};
 			const mapRows = displayTable.map((row, index) => {
-				const [rowDatauseButton, rowDatauseRegion, rowDatauseFallback] = datauseEntryOf(`rule-${index}`, t("card.field.parentModelRules"));
+				const [rowDatauseButton, rowDatauseRegion] = datauseEntryOf(`rule-${index}`, t("card.field.parentModelRules"));
 				const reviewerLabelId = mapLabelId(index, "reviewer");
 				const effortLabelId = mapLabelId(index, "effort");
 				return jsxRuntime.jsxs(
@@ -9936,7 +9791,7 @@ window.__ModuleLoader__.load({
 							}),
 							jsxRuntime.jsxs("div", {
 								className: "dsafm_datause_entry",
-								children: [rowDatauseButton, rowDatauseFallback, rowDatauseRegion],
+								children: [rowDatauseButton, rowDatauseRegion],
 							}),
 							missingProvider(row) ? jsxRuntime.jsxs("div", { className: "dsafm_map_dup", role: "alert", children: [errorIcon(), t("card.cmap.badRoute")] }) : null,
 							duplicateRow(row)
@@ -9966,7 +9821,7 @@ window.__ModuleLoader__.load({
 			 */
 			const effortHintId = `${NS}-hint-reviewer-effort`;
 			const effortDescribedby = effortHintId;
-			const [modelDatauseButton, modelDatauseRegion, modelDatauseFallback] = datauseEntryOf("model", t("card.field.defaultModel"));
+			const [modelDatauseButton, modelDatauseRegion] = datauseEntryOf("model", t("card.field.defaultModel"));
 			const modelRow = () =>
 				fieldShell({
 					label: t("card.field.defaultModel"),
@@ -10003,7 +9858,14 @@ window.__ModuleLoader__.load({
 								children: effortSelect(displayChoice.model, displayChoice.effort, chooseDefaultEffort, effortDescribedby),
 							}),
 							jsxRuntime.jsx("p", { id: effortHintId, className: "dsafm_f_hint", children: t("hint.effort") }),
-							modelDatauseFallback,
+							jsxRuntime.jsxs("div", {
+								className: "dsafm_datause",
+								children: [
+									jsxRuntime.jsx("div", { className: "dsafm_datause_title", children: t("datause.title") }),
+									jsxRuntime.jsx("div", { className: "dsafm_datause_body", children: t("datause.recommend") }),
+									jsxRuntime.jsx("div", { className: "dsafm_datause_body", children: t("datause.body") }),
+								],
+							}),
 							modelDatauseRegion,
 						],
 					}),
@@ -10147,7 +10009,15 @@ window.__ModuleLoader__.load({
 						value: row.max,
 						...tableAriaFor(labelId, t("card.cmap.col.max"), index, concDisplayRows.length),
 						disabled: !writable,
-						onChange: (event) => patchConcRow(index, { max: event.target.value }),
+						onChange: (event) => {
+							const raw = event.target.value;
+							// 每行 max 必填正整数 ≥1：清空该格＝删除该行（不写 null/""；design §2.3）。
+							if (raw.trim().length === 0) {
+								updateConcRows(concDisplayRows.filter((entry, position) => position !== index));
+								return;
+							}
+							patchConcRow(index, { max: raw });
+						},
 					}),
 				);
 			};
@@ -10178,7 +10048,7 @@ window.__ModuleLoader__.load({
 				const raw = typeof row.max === "string" ? row.max.trim() : "";
 				if (raw.length === 0) return true;
 				const parsedMax = Number(raw);
-				return !Number.isFinite(parsedMax) || parsedMax < 0 || Math.floor(parsedMax) !== parsedMax;
+				return !Number.isSafeInteger(parsedMax) || parsedMax < 1;
 			};
 			/**
 			 * 并发映射行：审查模型 → 上限 → 删除，三列布局由 `.dsafm_cmap_row` 的 grid 定义；
@@ -10215,7 +10085,7 @@ window.__ModuleLoader__.load({
 								? jsxRuntime.jsxs("div", { className: "dsafm_map_dup", role: "alert", children: [errorIcon(), t("card.cmap.badRoute")] })
 								: null,
 							concMaxInvalid(row)
-								? jsxRuntime.jsxs("div", { className: "dsafm_map_dup", role: "alert", children: [errorIcon(), t("card.cmap.badMax")] })
+								? jsxRuntime.jsxs("div", { className: "dsafm_map_dup", role: "alert", children: [errorIcon(), fillLiteral(t("validate.positiveInt"), "{min}", "1")] })
 								: null,
 							model.length === 0
 								? jsxRuntime.jsx("div", { className: "dsafm_map_note", children: t("card.cmap.incomplete") })
@@ -10225,6 +10095,97 @@ window.__ModuleLoader__.load({
 					String(index),
 				);
 			});
+
+			// 同任务并发（requirements §6.1/§5.3、design §2.1）：派生开关＋数字输入。
+			// 开关开→暂存 2，关→暂存 1；开启时常驻黄色并发竞态风险块（定稿三句逐字）；数字 min 2。
+			const PER_TASK_PATH = ["concurrency", "perTask"];
+			const PER_TASK_KEY = PER_TASK_PATH.join(".");
+			const perTaskStateOf = () => {
+				const entry = staged[PER_TASK_KEY];
+				if (entry === undefined) {
+					const raw = getPath(value, PER_TASK_PATH);
+					const n = typeof raw === "number" ? raw : 1;
+					return { value: n, raw: String(n), valid: true };
+				}
+				if (entry.clear === true) {
+					const raw = getPath(base, PER_TASK_PATH);
+					const n = typeof raw === "number" ? raw : 1;
+					return { value: n, raw: String(n), valid: true };
+				}
+				if (entry.raw !== undefined) {
+					const text = String(entry.raw).trim();
+					const n = Number(text);
+					const valid = text.length > 0 && Number.isSafeInteger(n) && n >= 2;
+					return { value: valid ? n : null, raw: entry.raw, valid };
+				}
+				const n = typeof entry.value === "number" ? entry.value : 1;
+				return { value: n, raw: String(n), valid: true };
+			};
+			const perTaskState = perTaskStateOf();
+			const perTaskOn = perTaskState.valid && perTaskState.value >= 2;
+			const taskConcurrencyRow = () => {
+				const invalidMessage = perTaskState.valid ? null : fillLiteral(t("validate.positiveInt"), "{min}", "2");
+				return fieldShell({
+					label: t("field.concurrency.perTask"),
+					path: PER_TASK_PATH,
+					hint: t("hint.concurrency.perTask"),
+					onReset: () => stageValue(PER_TASK_PATH, 1),
+					note: perTaskOn
+						? jsxRuntime.jsxs("div", {
+							className: "dsafm_f_warn dsafm_riskline dsafm_risk_task",
+							role: "note",
+							children: [
+								riskIcon(),
+								jsxRuntime.jsxs("div", {
+									children: [
+										jsxRuntime.jsx("p", { className: "dsafm_risk_title", children: t("risk.taskConcurrency.title") }),
+										jsxRuntime.jsx("p", { className: "dsafm_riskpart", children: t("risk.taskConcurrency.order") }),
+										jsxRuntime.jsx("p", { className: "dsafm_riskpart", children: t("risk.taskConcurrency.duplicate") }),
+									],
+								}),
+							],
+						})
+						: null,
+					control: (controlId, describedby) =>
+						jsxRuntime.jsxs("div", {
+							className: "dsafm_taskconc",
+							children: [
+								jsxRuntime.jsx("button", {
+									type: "button",
+									id: controlId,
+									role: "switch",
+									className: "dsafm_switch",
+									"aria-checked": perTaskOn,
+									"aria-describedby": describedby,
+									disabled: !writable,
+									onClick: () => stageValue(PER_TASK_PATH, perTaskOn ? 1 : 2),
+									children: t(perTaskOn ? "card.bool.on" : "card.bool.off"),
+								}),
+								perTaskOn
+									? jsxRuntime.jsx("label", {
+										className: "dsafm_taskconc_count",
+										children: [
+											jsxRuntime.jsx("span", { className: "dsafm_f_label", children: t("field.concurrency.perTaskCount") }),
+											jsxRuntime.jsx("input", {
+												type: "text",
+												inputMode: "numeric",
+												className: "dsafm_input",
+												value: perTaskState.raw,
+												"aria-label": t("field.concurrency.perTaskCount"),
+												disabled: !writable,
+												onChange: (event) => stageEntry(PER_TASK_KEY, { raw: event.target.value }),
+											}),
+										],
+									})
+									: null,
+								invalidMessage === null
+									? null
+									: jsxRuntime.jsx("p", { className: "dsafm_field_error", role: "alert", children: invalidMessage }),
+								jsxRuntime.jsx("p", { className: "dsafm_f_source", id: `${NS}-source-concurrency.perTask`, children: sourceLineOf("concurrency.perTask") }),
+							],
+						}),
+				});
+			};
 
 			/** 模型并发映射行（需求增补 H6）：全宽三列行表，复用父映射行编辑模式；增删改只暂存、保存才写库。 */
 			const concurrencyModelsRow = () =>
@@ -10348,25 +10309,26 @@ window.__ModuleLoader__.load({
 				if (captureEff === "full") addRisk("ui.trace.capture", ["risk.capture.current", "risk.capture.risk"], "records");
 				if (captureEff !== "full" && captureDraft === "full") addRisk("ui.trace.capture", ["risk.capture.full", "risk.capture.risk"], "records");
 			}
-			{
-				// 磁盘保留：两项生效上限都为 0 时提示当前不自动清理；当前并非 0/0、但有效草稿保存后为 0/0 时提示保存后后果。
-				// 数量键的生效值与草稿分开取；空草稿按继承的默认层计算，非法草稿不预告保存后结果。
-				const keepEff = getPath(value, ["ui", "trace", "diskKeepSessions"]);
-				const bytesEff = getPath(value, ["ui", "trace", "diskMaxBytes"]);
-				const keepDraft = draftEffective(["ui", "trace", "diskKeepSessions"]);
-				const bytesDraft = draftEffective(["ui", "trace", "diskMaxBytes"]);
-				if (keepEff === 0 && bytesEff === 0) {
-					addRisk("ui.trace.diskMaxBytes", ["risk.disk.none"]);
-				} else if (keepDraft === 0 && bytesDraft === 0) {
-					addRisk("ui.trace.diskMaxBytes", ["risk.disk.afterSave"]);
-				}
-			}
 			// 组外提示与定位（design B）：闭组时按字段顺序列出阻止保存的错误、需处理的故障与必要
 			// 风险；展开后由字段/行旁提示承接，不重复显示。定位按钮以已有字段标签命名，显式点击才
 			// 展开、滚动并聚焦（控件禁用或行无法精确定位时聚焦 tabIndex=-1 的字段外壳）；普通校验、
 			// 目录刷新和开组不主动移动焦点；没有结构化字段归属的失败不猜定位对象。
 			const rowTag = (text, rowId) => `${text}${/[\u3400-\u9fff]/u.test(text) ? `（行 ${rowId + 1}）` : ` (row ${rowId + 1})`}`;
 			const errorNotices = [];
+			{
+				const perTaskEntry = staged["concurrency.perTask"];
+				if (perTaskEntry !== undefined && perTaskEntry.clear !== true && perTaskEntry.raw !== undefined) {
+					const text = String(perTaskEntry.raw).trim();
+					const n = Number(text);
+					if (!(text.length > 0 && Number.isSafeInteger(n) && n >= 2)) {
+						errorNotices.push({
+							severity: "error",
+							fieldId: "concurrency.perTask",
+							node: fillLiteral(t("validate.positiveInt"), "{min}", "2"),
+						});
+					}
+				}
+			}
 			for (const field of FIELDS) {
 				if (field.kind !== "number") continue;
 				const entry = staged[field.path.join(".")];
@@ -10396,7 +10358,7 @@ window.__ModuleLoader__.load({
 					errorNotices.push({ severity: "error", fieldId: CONCURRENCY_MODELS_PATH.join("."), node: rowTag(t("card.cmap.badRoute"), index) });
 				}
 				if (concMaxInvalid(row)) {
-					errorNotices.push({ severity: "error", fieldId: CONCURRENCY_MODELS_PATH.join("."), node: rowTag(t("card.cmap.badMax"), index) });
+					errorNotices.push({ severity: "error", fieldId: CONCURRENCY_MODELS_PATH.join("."), node: rowTag(fillLiteral(t("validate.positiveInt"), "{min}", "1"), index) });
 				}
 			});
 			// 组外故障（design B §1「不随闭组消失」）：模型解析故障（rule 作用域）与预设目录／
@@ -10436,14 +10398,7 @@ window.__ModuleLoader__.load({
 				}
 			}
 			// 平台限制是共享盘开关无法消除的后果（requirements 第 442 行）：组收起时在组外与可定位处可见，
-			// 组展开时由字段下的常驻提示承接。盘符查询持续故障同样在组收起时进入组外故障提示。
-			if (driveTypesNoticeVisible === true) {
-				faultNotices.push({
-					severity: "fault",
-					fieldId: "reviewer.allowShareReads",
-					node: driveTypesNoticeText(),
-				});
-			}
+			// 组展开时由字段下的常驻提示承接。
 			const riskNotices = [
 				...[...riskLinesByField.entries()].flatMap(([fieldId, groups]) =>
 					groups.map((group) => ({ severity: "risk", fieldId, node: group.parts, button: group.button })),
@@ -10515,111 +10470,66 @@ window.__ModuleLoader__.load({
 						],
 					})
 				: null;
-			const crossRetentionTextOf = () => {
-				const retention = crossApprovalState?.retention;
-				if (retention === null || typeof retention !== "object") return null;
-				if (typeof retention.location !== "string" || retention.location.length === 0) return null;
-				const keep = typeof retention.keepSessions === "number" ? retention.keepSessions : 0;
-				const bytes = typeof retention.maxBytes === "number" ? retention.maxBytes : 0;
-				const zh = /[\u3400-\u9fff]/u.test(t("summary.crossApproval.off"));
-				const parts = zh
-					? [
-						`记录目录: ${retention.location}`,
-						keep > 0 ? `已结束会话最多保留 ${keep} 个` : "不按已结束会话数自动清理",
-						bytes > 0 ? `总占用上限 ${bytes} 字节` : "不按总占用自动清理",
-					]
-					: [
-						`records folder: ${retention.location}`,
-						keep > 0 ? `keep the latest ${keep} finished sessions` : "no automatic cleanup by finished-session count",
-						bytes > 0 ? `total size limit ${bytes} bytes` : "no automatic cleanup by total size",
-					];
-				const sentence = t("help.reviewer.reusePastAnalyses.retention");
-				return typeof sentence === "string" ? fillLiteral(sentence, "{retention}", parts.join(zh ? ", " : "; ")) : null;
-			};
-			// 组摘要（requirements §6.1“收起时仍能核对”）：只取已确认的生效值与运行状态，
-			// 接管状态和执行后果始终可见，其他组在展开后由字段承接。
+			// 组摘要（requirements §6.1、§5.3；design §2.4）：每组标题下一行只读生效摘要，
+			// 取生效快照（不读草稿）；缺字段按配置默认值呈现。
 			const groupSummaryOf = (group) => {
-				if (group.id !== "basic" && openGroups[group.id] === true) return null;
-				const unknown = t("summary.takeover.unknown");
-				const snapshotReady = snapshot?.status === "ready" && value !== null && typeof value === "object";
-				if (group.id === "basic") {
-					const mode = snapshotReady ? getPath(value, ["mode"]) : undefined;
-					if (mode === undefined) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
-					if (configState?.blocked === true || configState?.reason === "config-blocked") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t("summary.takeover.blocked") });
-					if (mode === "off") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t("summary.takeover.off") });
-					if (mode !== "rules" || configState === null) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
-					if (configState.active !== true) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
-					const locate = locateOf("mode");
-					return jsxRuntime.jsxs("p", {
-						className: "dsafm_group_summary",
-						children: [
-							jsxRuntime.jsx("span", { children: t("summary.takeover.on") }),
-							jsxRuntime.jsx("span", { children: t("summary.takeover.onDetail") }),
-							jsxRuntime.jsx("button", {
-								type: "button",
-								className: "dsafm_locate",
-								onClick: locate,
-								children: t("summary.takeover.scope"),
-							}),
-						],
+				const pick = (path, fallback) => {
+					const raw = getPath(value, path);
+					return raw === undefined ? fallback : raw;
+				};
+				const fill = (key, vars) => {
+					let text = t(key);
+					for (const [name, val] of Object.entries(vars)) text = fillLiteral(text, `{${name}}`, val);
+					return text;
+				};
+				let text = "";
+				if (group.id === "core") {
+					const enabled = getPath(value, ["enabled"]) !== false;
+					const mode = pick(["mode"], "rules");
+					const modelRaw = getPath(value, ["reviewer", "model"]);
+					const modelRef = typeof modelRaw === "string" ? modelRaw : typeof modelRaw?.model === "string" ? modelRaw.model : "";
+					const timeoutRaw = pick(["reviewer", "timeoutMs"], 180000);
+					const seconds = typeof timeoutRaw === "number" && Number.isFinite(timeoutRaw) ? String(Math.round(timeoutRaw / 1000)) : "—";
+					text = fill("summary.core", {
+						on: t(enabled && mode !== "off" ? "summary.on" : "summary.off"),
+						model: modelRef.length > 0 ? modelRef : t("summary.core.modelFollow"),
+						limit: fillLiteral(t("summary.core.limit"), "{n}", seconds),
+					});
+				} else if (group.id === "safety") {
+					const h2 = pick(["rules", "h2Mode"], "strict") === "recurse-and-autovar" ? "h2Recurse" : "h2Strict";
+					const share = getPath(value, ["reviewer", "allowShareReads"]) === true;
+					const card = pick(["ui", "cardStyleDuringReview"], "compact") === "expanded" ? "cardExpanded" : "cardCompact";
+					const subagent = pick(["trigger", "subagents"], "review") === "skip" ? "subagentSkip" : "subagentReview";
+					text = fill("summary.safety", {
+						h2: t(`summary.safety.${h2}`),
+						share: t(share ? "summary.on" : "summary.off"),
+						card: t(`summary.safety.${card}`),
+						subagent: t(`summary.safety.${subagent}`),
+					});
+				} else if (group.id === "concurrency") {
+					const maxRaw = pick(["concurrency", "max"], 4);
+					const maxText = maxRaw === "" || maxRaw === null ? t("option.unlimited") : typeof maxRaw === "number" ? String(maxRaw) : "—";
+					const perTaskRaw = pick(["concurrency", "perTask"], 1);
+					const perTask = typeof perTaskRaw === "number" && perTaskRaw > 1
+						? fillLiteral(t("summary.concurrency.parallel"), "{n}", String(perTaskRaw))
+						: t("summary.concurrency.serial");
+					const rules = Array.isArray(getPath(value, ["reviewer", "parentModelRules"])) ? getPath(value, ["reviewer", "parentModelRules"]).length : 0;
+					const limits = Array.isArray(getPath(value, ["concurrency", "models"])) ? getPath(value, ["concurrency", "models"]).length : 0;
+					text = fill("summary.concurrency", { max: maxText, task: perTask, rules: String(rules), limits: String(limits) });
+				} else if (group.id === "records") {
+					const langRaw = pick(["language", "ui"], "auto");
+					const langKey = langRaw === "zh" ? "langZh" : langRaw === "en" ? "langEn" : "langAuto";
+					const captureRaw = pick(["ui", "trace", "capture"], "summary");
+					const captureKey = captureRaw === "off" ? "captureOff" : captureRaw === "full" ? "captureFull" : "captureSummary";
+					const keepRaw = pick(["ui", "trace", "diskKeepSessions"], "");
+					const keepText = typeof keepRaw === "number" && keepRaw > 0 ? String(keepRaw) : t("option.unlimited");
+					text = fill("summary.records", {
+						lang: t(`summary.records.${langKey}`),
+						capture: t(`summary.records.${captureKey}`),
+						keep: keepText,
 					});
 				}
-				if (group.id === "privacy") {
-					if (!snapshotReady) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
-					const reads = getPath(value, ["reviewer", "allowShareReads"]);
-					if (typeof reads !== "boolean") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
-					const reuse = getPath(value, ["reviewer", "reusePastAnalyses"]);
-					const parts = [t(reads ? "summary.share.on" : "summary.share.off")];
-					if (typeof reuse === "boolean") {
-						parts.push(t(reuse ? "summary.crossApproval.on" : "summary.crossApproval.off"));
-						const capture = getPath(value, ["ui", "trace", "capture"]);
-						const lastUse = crossApprovalState?.enabled === true && reuse === true ? crossApprovalState?.lastUse : null;
-						if (reuse === true && capture === "off") parts.push(t("crossApproval.reason.capture-off"));
-						else if (lastUse !== null && typeof lastUse === "object") {
-							if (lastUse.outcome === "used") parts.push(t("summary.crossApproval.used"));
-							else if (typeof lastUse.reason === "string") {
-								const key = `crossApproval.reason.${lastUse.reason}`;
-								if (t(key) !== key) parts.push(t(key));
-							}
-						}
-					}
-					return jsxRuntime.jsx("p", {
-						className: "dsafm_group_summary",
-						children: parts.map((text, index) => jsxRuntime.jsx("span", { children: text }, `summary:${index}`)),
-					});
-				}
-				if (group.id === "manual") {
-					if (!snapshotReady) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
-					const timeout = getPath(value, ["human", "timeoutMs"]);
-					if (typeof timeout !== "number") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
-					if (timeout === 0) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t("summary.manual.zero") });
-					const early = getPath(value, ["ui", "humanCardDuringReview"]);
-					if (typeof early !== "boolean") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
-					return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: t(early ? "summary.manual.early" : "summary.manual.off") });
-				}
-				if (group.id === "queue") {
-					if (!snapshotReady) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
-					const max = getPath(value, ["concurrency", "max"]);
-					if (typeof max !== "number" || !Number.isFinite(max)) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
-					return jsxRuntime.jsx("p", {
-						className: "dsafm_group_summary",
-						children: max > 0 ? fillLiteral(t("summary.concurrency.limit"), "{count}", String(max)) : t("summary.concurrency.zero"),
-					});
-				}
-				if (group.id === "records") {
-					if (!snapshotReady) return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
-					const capture = getPath(value, ["ui", "trace", "capture"]);
-					const captureKey = capture === "off" ? "option.ui.trace.capture.off" : capture === "summary" ? "option.ui.trace.capture.summary" : capture === "full" ? "option.ui.trace.capture.full" : null;
-					const keep = getPath(value, ["ui", "trace", "diskKeepSessions"]);
-					const bytes = getPath(value, ["ui", "trace", "diskMaxBytes"]);
-					if (captureKey === null || typeof keep !== "number" || typeof bytes !== "number") return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: unknown });
-					const parts = [t(captureKey), t(keep > 0 || bytes > 0 ? "summary.records.cleanupSet" : "summary.records.cleanupNone")];
-					return jsxRuntime.jsx("p", {
-						className: "dsafm_group_summary",
-						children: parts.map((text, index) => jsxRuntime.jsx("span", { children: text }, `summary:${index}`)),
-					});
-				}
-				return null;
+				return jsxRuntime.jsx("p", { className: "dsafm_group_summary", children: text });
 			};
 			const outsideNotices = closedNotices.map((notice, index) => {
 				const labelKey = FIELD_LABEL_KEY_OF.get(notice.fieldId);
@@ -10791,7 +10701,13 @@ window.__ModuleLoader__.load({
 				const sep = /[\u3400-\u9fff]/u.test(t("save.status.mismatch")) ? "、" : ", ";
 				// 专用户段不在 FIELDS（例如 reviewer.model 由模型行单独渲染），但 {field} 仍须显示
 				// 可见名称而不是内部路径。
-				const extraLabelKeyOf = new Map([["reviewer.model", "card.field.defaultModel"]]);
+				const extraLabelKeyOf = new Map([
+					["reviewer.model", "card.field.defaultModel"],
+					["trigger.presets", "card.presets.label"],
+					["concurrency.perTask", "field.concurrency.perTask"],
+					["concurrency.models", "card.field.concurrencyModels"],
+					["reviewer.parentModelRules", "card.field.parentModelRules"],
+				]);
 				return paths.map((pathKey) => {
 					const field = FIELDS.find((item) => item.path.join(".") === pathKey);
 					if (field !== undefined) return t(field.labelKey);
@@ -10848,10 +10764,53 @@ window.__ModuleLoader__.load({
 				saveStatusParts.length = 0;
 				saveStatusParts.push(t("save.status.rereadFailed"));
 			}
-			const getStateFailedBlocking = getStatePhase === "failed" && loadedOnceRef.current !== true;
 			const configBlockedState = configState?.blocked === true
-				|| configState?.reason === "config-blocked" || configState?.reason === "config-invalid";
-			const installBlocking = getStateFailedBlocking || installState?.status === "failed" || installState?.status === "unknown" || configBlockedState;
+				|| configState?.reason === "config-blocked" || configState?.reason === "config-invalid"
+				|| configHealth?.takeover === "blocked" || configHealth?.reason === "config-invalid"
+				|| (installState?.status === "failed" && (installState?.reason === "config-invalid" || installState?.reason === "config-blocked"));
+			// 只读配置错误块（requirements §5.3、§6.1；design §2.3）：从 getState 的
+			// configHealth.detail／install.detail／configError 收集失效字段路径，按路径给出恢复办法；
+			// 提供不了任何字段路径时退回配置受阻短句。
+			const configErrorPaths = [];
+			const addConfigErrorPath = (raw) => {
+				if (typeof raw !== "string" || raw.length === 0) return;
+				const pattern = /(?:concurrency\.(?:models(?:\[\d+\])?(?:\.[A-Za-z]+)?|max|perTask)|reviewer\.[A-Za-z.]+|trigger\.[A-Za-z.]+|rules\.[A-Za-z.]+|ui\.[A-Za-z.]+|language\.[A-Za-z.]+|human\.[A-Za-z]+|context\.[A-Za-z.]+|audit\.[A-Za-z.]+|enabled|mode|fallback|allowEscalationTo)/u;
+				const match = raw.match(pattern);
+				if (match === null) return;
+				const found = match[0];
+				if (!configErrorPaths.includes(found)) configErrorPaths.push(found);
+			};
+			addConfigErrorPath(configHealth?.detail);
+			addConfigErrorPath(installState?.detail);
+			addConfigErrorPath(configErrorState);
+			const configInvalid = configBlockedState || configErrorPaths.length > 0;
+			const configErrorMessageOf = (path) => {
+				if (/^concurrency\.max$/u.test(path)) return t("configFix.concurrency.max");
+				if (/^concurrency\.models(?:\[\d+\])?(?:\.max)?$/u.test(path)) return t("configFix.concurrency.models.max");
+				return fillLiteral(t("configError.other"), "{path}", path);
+			};
+			const configErrorBlock = configInvalid
+				? jsxRuntime.jsxs("div", {
+					key: "config-error",
+					className: "dsafm_native_notice dsafm_install_notice dsafm_config_error",
+					role: "alert",
+					children: [
+						jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: t("configError.title") }),
+						...(configErrorPaths.length === 0
+							? [jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: t("summary.takeover.blocked") }, "config:generic")]
+							: configErrorPaths.map((path) => jsxRuntime.jsxs("p", {
+								className: "dsafm_f_hint dsafm_config_error_item",
+								children: [
+									jsxRuntime.jsx("code", { children: path }),
+									" ",
+									configErrorMessageOf(path),
+								],
+							}, `config:${path}`))),
+					],
+				})
+				: null;
+			const getStateFailedBlocking = getStatePhase === "failed" && loadedOnceRef.current !== true;
+			const installBlocking = getStateFailedBlocking || configInvalid || installState?.status === "failed" || installState?.status === "unknown";
 			// 加载和安装失败时不渲染表单，但每次渲染必须按相同顺序调用 Hook。
 			const [presetsOpen, setPresetsOpen] = react.useState(false);
 			const formVisible = getStatePhase !== "loading" && !installBlocking;
@@ -10908,6 +10867,8 @@ window.__ModuleLoader__.load({
 				const suffix = focusField.split(".").join("-");
 				const shell = document.getElementById(NS + "-field-" + suffix);
 				if (!shell) return;
+				const fold = typeof shell.closest === "function" ? shell.closest("details") : null;
+				if (fold !== null && "open" in fold) fold.open = true;
 				shell.scrollIntoView?.({ block: "center" });
 				const control = document.getElementById(NS + "-ctl-" + suffix);
 				if (control && !control.disabled && control.tabIndex >= 0) control.focus();
@@ -10958,7 +10919,7 @@ window.__ModuleLoader__.load({
 				return jsxRuntime.jsxs("div", {
 					className: "dsafm_form dsafm_form_blocked",
 					children: [
-						installNotice,
+						configInvalid ? configErrorBlock : installNotice,
 						savedAutoListed ? jsxRuntime.jsxs("div", {
 							className: "dsafm_f_warn dsafm_riskline dsafm_auto_notice",
 							role: "status",
@@ -10978,20 +10939,33 @@ window.__ModuleLoader__.load({
 					],
 				});
 			}
+			const autoInListShort = autoInListNow && openGroups.safety !== true
+				? jsxRuntime.jsxs("button", {
+					type: "button",
+					className: "dsafm_locate dsafm_auto_short",
+					onClick: locateOf("trigger.presets"),
+					children: [riskIcon(), jsxRuntime.jsx("span", { children: t("summary.autoInList") })],
+				})
+				: null;
+			const renderItem = (item, index) => {
+				if (item.special !== undefined) return specialOf[item.special]();
+				return fieldRow(FIELDS.find((field) => field.path.join(".") === item.path.join(".")));
+			};
+			const specialOf = { model: modelRow, presets: presetsRow, map: mapRow, concurrencyModels: concurrencyModelsRow, taskConcurrency: taskConcurrencyRow };
 			return jsxRuntime.jsxs("div", {
 				className: "dsafm_form",
 				children: [
 					writable ? null : jsxRuntime.jsx("p", { className: "dsafm_readonly", role: "status", children: t("card.readonly") }),
 					...globalWarns,
 					installNotice,
+					healthNotice,
 					...outsideNotices,
 					presetRepairPanel(),
-					// 渐进式披露（requirements §6.1、design §9.1）：八组卡片按 6.4 顺序排列，初次只展开
-					// 基本设置。组头是原生 button，aria-expanded/aria-controls 关联具名面板；面板 hidden
+					// 渐进式披露（requirements §6.1、§5.3；design §2.4）：四组按序排列，初次只展开
+					// 第 1 组「核心设置」。组头是原生 button，aria-expanded/aria-controls 关联具名面板；面板 hidden
 					// 保持挂载（fieldShell 钩子调用序列不变；开合是纯展示状态，不保存、不清草稿与行表编辑）。
 					...GROUPS.map((group) => {
 						const panelId = `dsafm-group-${group.id}`;
-						const specialOf = { model: modelRow, presets: presetsRow, map: mapRow, concurrencyModels: concurrencyModelsRow };
 						const groupHelpId = `dsafm-group-help-${group.id}`;
 						const groupHelpOpen = openGroupHelp[group.id] === true;
 						const [groupHelpButton, groupHelpRegion] = helpToggleOf({
@@ -11012,6 +10986,32 @@ window.__ModuleLoader__.load({
 								),
 							}),
 						});
+						// 组内二级折叠（原生 details，默认收起）：连续且 fold 相同的项收进同一折叠块。
+						const panelChildren = [];
+						let cursor = 0;
+						while (cursor < group.items.length) {
+							const item = group.items[cursor];
+							if (typeof item.fold !== "string") {
+								panelChildren.push(renderItem(item, cursor));
+								cursor += 1;
+								continue;
+							}
+							const foldKey = item.fold;
+							const foldItems = [];
+							while (cursor < group.items.length && group.items[cursor].fold === foldKey) {
+								foldItems.push(group.items[cursor]);
+								cursor += 1;
+							}
+							panelChildren.push(jsxRuntime.jsxs("details", {
+								key: `fold:${foldKey}`,
+								className: "dsafm_subfold",
+								children: [
+									jsxRuntime.jsx("summary", { className: "dsafm_subfold_head", children: t(`option.${foldKey}`) }),
+									foldKey === "safety.advanced" && autoInListNotice ? autoInListNotice : null,
+									...foldItems.map((foldItem) => renderItem(foldItem, cursor)),
+								],
+							}));
+						}
 						return jsxRuntime.jsxs("section", {
 							// 稳定 key：组外提示增减不改变分组身份，标题按钮节点不被位置复用（见 fieldShell 注）。
 							key: `group:${group.id}`,
@@ -11029,48 +11029,21 @@ window.__ModuleLoader__.load({
 											onClick: () => setOpenGroups((state) => ({ ...state, [group.id]: state[group.id] !== true })),
 											children: t(group.titleKey),
 										}),
+										group.id === "safety" ? autoInListShort : null,
 										groupHelpButton,
 									],
 								}),
 								groupHelpRegion,
 								jsxRuntime.jsx("p", { className: "dsafm_group_hint", children: t(group.hintKey) }),
 								groupSummaryOf(group),
-								group.id === "queue" ? healthNotice : null,
-								group.id === "scope" ? autoInListNotice : null,
-								// 资料用途是 INV-10 的常驻说明：放在隐私组标题下，组收起时也可见；
-								// 不逐次弹确认，也不把“已了解”当作可保存状态。
-								group.id === "privacy"
-									? jsxRuntime.jsxs("div", {
-										key: "datause",
-										className: "dsafm_datause",
-										children: [
-											jsxRuntime.jsx("div", { className: "dsafm_datause_title", children: t("datause.title") }),
-											jsxRuntime.jsx("div", { className: "dsafm_datause_body", children: t("datause.body") }),
-											jsxRuntime.jsx("div", { className: "dsafm_datause_body dsafm_datause_fallback", children: t("datause.fallback") }),
-										],
-									})
-									: null,
-								// 参考往次分析的保留位置与期限取记录设置的实际值（需求 3.1.5 第 659 行）：
-								// 放在隐私组标题下常驻，组收起时仍能看到记录目录与当前清理口径。
-								group.id === "privacy"
-									? (() => {
-										const retentionText = crossRetentionTextOf();
-										return retentionText === null
-											? null
-											: jsxRuntime.jsx("div", { className: "dsafm_noteline dsafm_cross_retention", children: retentionText });
-									})()
+								group.id === "core" && getPath(value, ["enabled"]) === false
+									? jsxRuntime.jsx("p", { className: "dsafm_noteline", children: t("summary.enabled.off") })
 									: null,
 								jsxRuntime.jsx("div", {
 									id: panelId,
 									className: "dsafm_group_panel",
 									hidden: openGroups[group.id] !== true,
-									children: [
-									...group.items.map((item) =>
-										item.special !== undefined
-											? specialOf[item.special]()
-											: fieldRow(FIELDS.find((field) => field.path.join(".") === item.path.join("."))),
-									),
-								],
+									children: panelChildren,
 								}),
 							],
 						});
@@ -11121,8 +11094,13 @@ window.__ModuleLoader__.load({
 				if (typeof text !== "string") throw new Error(`approve-for-me: dict missing "${key}" in "${lang}"`);
 				return text;
 			};
+			/** 宿主是否已服务本命名空间（由 whileServed 回调置位）；未服务时不触碰控制器。 */
+			let namespaceServed = false;
+			/** 语言上报回调（服务就绪后补报一次）。 */
+			let reportUiLanguage = null;
 			/** 控制器；未服务或读取异常时返回 undefined（此时按 auto 处理）。 */
 			const controllerOf = () => {
+				if (!namespaceServed) return undefined;
 				try {
 					return ctx.configForms?.get?.(NS);
 				} catch {
@@ -11201,6 +11179,70 @@ window.__ModuleLoader__.load({
 			 * @returns {Promise<object | undefined>} 应答；调用失败时抛错。
 			 */
 			const call = (endpoint, args) => ctx.connection.rpc.call(RPC_CHANNEL, endpoint, { args });
+
+		/**
+		 * 解析当前页面实际使用的界面语言（requirements §5.4；design §6.3）：强制档直接取 `zh`/`en`；
+		 * `auto` 档经宿主 locale 服务按其回退链解析（与 `resolveLocalized` 同一函数），宿主 locale 不可读时返回 null。
+		 * @returns {"zh" | "en" | null} 解析结果。
+		 */
+		const resolveUiLang = () => {
+			const forced = uiLangOf();
+			if (forced !== "auto") return forced;
+			try {
+				const locale = ctx.locale;
+				if (locale !== null && typeof locale === "object") {
+					if (typeof locale.resolveText === "function") {
+						const resolved = locale.resolveText({ zh: "zh", en: "en" });
+						if (resolved === "zh" || resolved === "en") return resolved;
+					}
+					const snapshot = typeof locale.getSnapshot === "function"
+						? locale.getSnapshot()
+						: typeof locale.getLocale === "function" ? locale.getLocale() : null;
+					const active = typeof snapshot?.active === "string" ? snapshot.active.toLowerCase() : "";
+					if (active.length > 0) return active.startsWith("zh") ? "zh" : "en";
+				}
+			} catch {
+				// 宿主 locale 不可读：不上报（服务端按未上报回退）。
+			}
+			return null;
+		};
+		/**
+		 * 界面语言上报（design §6.3）：服务端产出的判断理由、规则与故障提示跟随插件界面语言，
+		 * `auto` 档下服务端无从得知宿主当前语言，由前端在挂载时与解析值变化时调 `approveForMe/setUiLanguage`。
+		 * 与上次上报值去重（宿主 `en-US`→`en-GB` 这类解析值不变的切换不触发）；RPC 失败静默，下次变化再试。
+		 * 放在 apply 级订阅而不在 composer：非接管预设时 composer 不渲染，上报不能随之中断。
+		 */
+		ctx.effect(() => {
+			let reported = null;
+			const report = () => {
+				const lang = resolveUiLang();
+				if (lang === null || lang === reported) return;
+				reported = lang;
+				Promise.resolve()
+					.then(() => call("approveForMe/setUiLanguage", { language: lang }))
+					.catch(() => {
+						// 失败静默：服务端按未上报回退；下一次解析值变化再试。
+					});
+			};
+			report();
+			reportUiLanguage = report;
+			const stops = [];
+			try {
+				if (typeof ctx.locale?.subscribe === "function") stops.push(ctx.locale.subscribe(report));
+			} catch {
+				// 宿主 locale 无订阅：只随插件语言设置变化。
+			}
+			stops.push(subscribeUi(report));
+			return () => {
+				for (const stop of stops) {
+					try {
+						stop?.();
+					} catch {
+						// 退订幂等。
+					}
+				}
+			};
+		}, "approve-for-me: ui language report");
 
 			/**
 			 * 读当前会话 id。
@@ -11338,6 +11380,9 @@ window.__ModuleLoader__.load({
 			 */
 			const settingsWritableOf = () => configSnapshotOf()?.writable !== false;
 
+			/** 审查中卡片默认样式（`ui.cardStyleDuringReview`）：读不到快照按 compact。 */
+			const cardStyleOf = () => configSnapshotOf()?.value?.ui?.cardStyleDuringReview === "expanded" ? "expanded" : "compact";
+
 			// 「查看「{field}」设置」的定位请求：接管卡／记录详情先登记字段，再经宿主 `pluginNavigation`
 			// 打开本包设置页（旧宿主无该服务时只登记）；设置页挂载时取走请求，展开所在组并定位到字段。
 			let pendingLocateField = null;
@@ -11371,8 +11416,14 @@ window.__ModuleLoader__.load({
 			// bundle 级槽的 owner props 只有 `view:'page'`（不注入 form），不注册 `plugins.row.config`（落点唯一）。
 			ctx.effect(
 				() =>
-					ctx.configForms.whileServed([NS], () =>
-						ctx.slots.inject("plugins.bundle.config", () =>
+					ctx.configForms.whileServed([NS], () => {
+						namespaceServed = true;
+						try {
+							reportUiLanguage?.();
+						} catch {
+							// 语言上报失败静默（下次变化再试）。
+						}
+						return ctx.slots.inject("plugins.bundle.config", () =>
 							ctx.slots.register(
 								{
 									name: "plugins.bundle.config",
@@ -11387,8 +11438,9 @@ window.__ModuleLoader__.load({
 								},
 								SettingsCard,
 							),
-						),
-					),
+						)
+					},
+				),
 				"approve-for-me: settings form",
 			);
 
@@ -11441,7 +11493,7 @@ window.__ModuleLoader__.load({
 						id: NS,
 						order: 10,
 						locale: NS,
-						inject: () => ({ rpcCall: call, sessionIdOf, subscribeSessions, useNsT, pendingBadges, resolveLocalized, openSettings: requestLocateField, settingsWritable: settingsWritableOf }),
+						inject: () => ({ rpcCall: call, sessionIdOf, subscribeSessions, useNsT, pendingBadges, resolveLocalized, openSettings: requestLocateField, settingsWritable: settingsWritableOf, cardStyle: cardStyleOf }),
 					},
 					ApprovalDockCard,
 				),
@@ -11576,15 +11628,6 @@ window.__ModuleLoader__.load({
 				"approve-for-me: view tab label refresh",
 			);
 
-			// 记录表近似行（可选，默认关；design §8.5）：内部自回退，任何失败只写 window.__dsafmProbe，不影响上面五个挂点。
-			registerLegacyRow(ctx, call, sessionIdOf, (key) => {
-				// 近似行按当前语言档现取；结局闭集探测未命中时回退原值（auto 档键名回显的同一语义）。
-				try {
-					return nsT(key);
-				} catch {
-					return key;
-				}
-			});
 
 		}
 
