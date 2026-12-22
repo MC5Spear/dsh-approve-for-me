@@ -98,8 +98,10 @@ test('配置事实与 schema 生效叶、完整生效默认逐项一致，退役
   assert.equal(facts.get('reviewer.timeoutMs').integer, true);
   assert.deepEqual(facts.get('reviewer.timeoutMs').numericRange, [0, 2147483647]);
   assert.equal(facts.get('reviewer.timeoutMs').boundClass, 'T');
-  assert.deepEqual(facts.get('concurrency.max').numericRange, [0, Number.MAX_SAFE_INTEGER]);
-  assert.equal(facts.get('concurrency.max').boundClass, 'N+S');
+  assert.equal(facts.get('concurrency.max').schemaType, 'any');
+  assert.equal(facts.get('concurrency.max').numericRange, null, '留空不限或正整数：不再是连续数值区间，范围由文档说明与写入校验约束');
+  assert.equal(facts.get('ui.trace.diskKeepSessions').default, '', '磁盘保留默认留空（不限）');
+  assert.equal(facts.get('ui.trace.diskMaxBytes').unit, 'bytes');
   // 默认审查模型有真实页面控件（基本设置）并走保存路径，生效档是 A 而不是「仅宿主热更新」。
   assert.equal(facts.get('reviewer.model').default, '');
   assert.equal(facts.get('reviewer.model').page, true);
@@ -111,7 +113,8 @@ test('客户端入口必须来自当前FIELDS、经分组渲染的真实专用�
   const client = readFileSync(path.join(ROOT, 'client.js'), 'utf8');
   const paths = parseClientFields(client);
   assert.ok(paths.includes('reviewer.timeoutMs'));
-  assert.ok(paths.includes('ui.trace.diskMaxBytes'));
+  assert.ok(paths.includes('ui.trace.diskKeepSessions'));
+  assert.equal(paths.includes('ui.trace.diskMaxBytes'), false, 'diskMaxBytes 是宿主热更新，没有设置页控件');
   // 退役字段与专用控件都不在 FIELDS 普通行里。
   assert.equal(paths.includes('reviewer.toolTimeoutMs'), false);
   assert.equal(paths.includes('reviewer.model'), false);
@@ -135,8 +138,10 @@ test('客户端入口必须来自当前FIELDS、经分组渲染的真实专用�
     assert.deepEqual(editableOf(client.replace(needle, 'removed')), all.filter((name) => name !== key), needle);
   }
   for (const [key, special] of [['reviewer.model', 'model'], ['trigger.presets', 'presets'], ['reviewer.parentModelRules', 'map'], ['concurrency.models', 'concurrencyModels'], ['concurrency.perTask', 'taskConcurrency']]) {
-    assert.equal(occurrences(client, `{ special: "${special}" }`), 1, special);
-    assert.deepEqual(editableOf(client.replace(`{ special: "${special}" }`, '{ path: ["gone"] }')), all.filter((name) => name !== key), special);
+    // 分组项可带额外折叠属性（如 fold）；只数 `special: "<名>"` 挂载，删掉该分组项即让对应控件不可编辑。
+    const mount = new RegExp(`\\{ special: "${special}"[^}]*\\}`, 'u');
+    assert.equal(occurrences(client, `special: "${special}"`), 1, special);
+    assert.deepEqual(editableOf(client.replace(mount, '{ path: ["gone"] }')), all.filter((name) => name !== key), special);
   }
   // 行内 path 被删：扫描不得越过本行的 fieldShell 借用别处的同一路径（第二处是 modelRow 自己的 path）。
   assert.equal(occurrences(client, 'path: ["reviewer", "model"],'), 2);
@@ -166,7 +171,7 @@ test('每一个当前字段都检查类型和默认，缺失、退役、重复�
     expectIssue(checkPair(t, (text) => setCell(text, key, 1, 'wrong-type')), key, '类型列');
     expectIssue(checkPair(t, (text) => setCell(text, key, 2, '`"wrong-default"`')), key, '默认值');
   }
-  expectIssue(checkPair(t, (text) => changeRow(text, 'concurrency.queueMax', () => '')), 'concurrency.queueMax', '缺少字段');
+  expectIssue(checkPair(t, (text) => changeRow(text, 'concurrency.perTask', () => '')), 'concurrency.perTask', '缺少字段');
   expectIssue(checkPair(t, (text) => changeRow(text, 'reviewer.timeoutMs', (cells) => `| ${cells.join(' | ')} |\n| \`reviewer.toolTimeoutMs\` | integer | \`5000\` | 毫秒，0立即到点 | 保存 |`)), 'reviewer.toolTimeoutMs', '不是实现中的配置键');
   // 退役键若被种回两语参考表，每份文档都必须各自报出，不能只在一份里检出。
   for (const key of Object.keys(RETIRED_FIELDS)) {
@@ -185,11 +190,14 @@ test('枚举全部值及非法附加值、数组默认空白、范围上下界�
   expectIssue(checkPair(t, (text) => setCell(text, 'trigger.presets', 2, '')), 'trigger.presets', '默认值');
   // 计数字段的范围继承自表格前言（0–9007199254740991）：行内写成别的区间即报范围不符。
   for (const range of ['[1,2]，0不提供名额', '[0,9007199254740990]，0不提供名额']) {
-    expectIssue(checkPair(t, (text) => setCell(text, 'concurrency.max', 3, range)), 'concurrency.max', '范围');
+    expectIssue(checkPair(t, (text) => setCell(text, 'concurrency.perTask', 3, range)), 'concurrency.perTask', '范围');
   }
+  // concurrency.max 留空不限或正整数，不再是连续数值区间；其文档范围由写入校验与说明约束，不被当成数字区间核对。
+  assert.deepEqual(checkPair(t, (text) => setCell(text, 'concurrency.max', 3, '全局同时审查上限；空串表示不限；正整数不小于 1；`0` 非法（显示配置错误，不按不限处理）')), []);
+  assert.equal(facts.get('concurrency.max').numericRange, null);
   expectIssue(checkPair(t, (text) => setCell(text, 'reviewer.timeoutMs', 3, '毫秒 10–2147483647，0立即超时')), 'reviewer.timeoutMs', '范围');
   expectIssue(checkPair(t, (text) => setCell(text, 'reviewer.timeoutMs', 3, '毫秒 0–9007199254740991，0立即超时')), 'reviewer.timeoutMs', '范围');
-  expectIssue(checkPair(t, (text) => text.replaceAll('9007199254740991', '9007199254740990')), 'concurrency.max', '范围');
+  expectIssue(checkPair(t, (text) => text.replaceAll('9007199254740991', '9007199254740990')), 'concurrency.perTask', '范围');
   expectIssue(checkPair(t, (text) => text.replaceAll('0–2147483647', '1–2147483647')), 'reviewer.timeoutMs', '范围');
   expectIssue(checkPair(t, (text) => setCell(text, 'reviewer.timeoutMs', 3, '0立即超时')), 'reviewer.timeoutMs', '单位');
   expectIssue(checkPair(t, (text) => setCell(text, 'ui.trace.diskMaxBytes', 3, '0不裁剪')), 'ui.trace.diskMaxBytes', '单位');
@@ -215,7 +223,7 @@ test('两语枚举闭集不漏裸逗号附加值，不把大小写错误当合�
     : 'rules、off；后者不接管')), []);
   assert.deepEqual(checkPair(t, (text, name) => {
     if (!name.endsWith('.en.md')) return text;
-    const changed = text.replace('All notifies allows, denials, timeout, failure;', '`all` notifies allows, denials, timeout, failure;');
+    const changed = text.replace('`all` notifies allows, denials, timeouts, and failures;', 'all notifies allows, denials, timeouts, and failures;');
     assert.notEqual(changed, text, '等义排版正例须真实改变 ui.inject 的首词');
     return changed;
   }), []);
@@ -249,8 +257,8 @@ test('旧八列仍按事实核对，新增可选列不能变成绕过入口', (t
 
 test('当前runtime默认/闭集独立核对，不强制旧轮转200/800/50', () => {
   const trace = traceStoreFacts();
-  assert.equal(trace.diskKeepSessions, 0);
-  assert.equal(trace.diskMaxBytes, 0);
+  assert.equal(trace.diskKeepSessions, '', '磁盘保留默认留空不限');
+  assert.equal(trace.diskMaxBytes, '', '磁盘字节上限默认留空不限');
   assert.deepEqual(checkTraceDefaults(facts), []);
   for (const key of ['capture', 'maxRecords', 'diskKeepSessions', 'diskMaxBytes']) {
     assert.ok(checkTraceDefaults(facts, { ...trace, [key]: 'wrong' }).some((issue) => issue.problem.includes(key)));

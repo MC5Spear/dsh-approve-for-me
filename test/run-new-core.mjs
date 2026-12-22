@@ -14,8 +14,10 @@
  *
  * 本脚本用 node:test 的编程接口跑同一组文件（isolation=none：文件共享进程，与上面命令的
  * 隔离级别一致），因此不受受限沙箱拒绝派生 Node 子进程的影响；失败或未完成时退出码为 1。
- * 运行器不持有全局等待句柄：结果流自然结束后才结算。确需等待产品 unref 计时器的测试体，
- * 由该测试自己持有有界计时器并在完成后释放，避免事件循环排空时取消后续用例。
+ * 文件级监视：运行期间若超过文件超时（默认 120 秒，`--file-timeout-ms=N` 可调）没有测试事件，
+ * 运行器列出未结算文件、打印 SUMMARY／FAILED_FILES 并以非零码退出，不让整轮无限等待；总运行
+ * 上限默认 30 分钟（`--total-timeout-ms=N`）。监视计时器在运行结束时清理，不保留额外全局句柄。
+ * 诊断可用 `--files=a.test.mjs,b.test.mjs` 只跑选定文件，`--reverse` 逆序运行核对顺序无关性。
  */
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -117,29 +119,112 @@ const RETAINED = [
   'guard-permission-identification.test.mjs',
   // bundle patch 装订面；说明文案断言按需求 §6.4 定稿，基线 cordis.patch.yml 待合并更新
   'bundle-patch.test.mjs',
-  // 0.3.0 r2 后端：1 页双语提示词宪章、动态附段、语言分工、危险拒绝约束句与定稿文案（design §10）。
+  // 后端提示词与语言：1 页双语提示词宪章、动态附段、语言分工、危险拒绝约束句与定稿文案（design §10）。
   'backend-w4-prompt-language-030.test.mjs',
 ];
 
 const here = new URL('.', import.meta.url);
 const testDir = fileURLToPath(here);
-const files = RETAINED.map((name) => fileURLToPath(new URL(name, here)));
+const argValue = (name) => {
+  const prefix = `--${name}=`;
+  const hit = process.argv.find((arg) => arg.startsWith(prefix));
+  return hit === undefined ? undefined : hit.slice(prefix.length);
+};
+const selected = argValue('files');
+const requested = selected === undefined || selected === ''
+  ? RETAINED
+  : selected.split(',').map((name) => name.trim()).filter((name) => name.length > 0);
+if (requested.some((name) => !RETAINED.includes(name))) {
+  console.error(`[runner] 未知测试文件（未登记在 RETAINED）：${requested.filter((name) => !RETAINED.includes(name)).join(', ')}`);
+  process.exit(1);
+}
+const reverse = process.argv.includes('--reverse');
+const order = reverse ? [...requested].reverse() : [...requested];
+const files = order.map((name) => fileURLToPath(new URL(name, here)));
+const numericArg = (name, fallback) => {
+  const raw = argValue(name);
+  if (raw === undefined) return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+};
+const fileTimeoutMs = numericArg('file-timeout-ms', Number(process.env.DSAFM_TEST_FILE_TIMEOUT_MS) || 120_000);
+const totalTimeoutMs = numericArg('total-timeout-ms', 1_800_000);
+const eventClock = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
 
-console.log(`运行 ${files.length} 个保留测试文件（isolation=none，单进程）`);
+console.log(`运行 ${files.length} 个保留测试文件（isolation=none，单进程${reverse ? '，逆序' : ''}；文件超时 ${fileTimeoutMs}ms，总上限 ${totalTimeoutMs}ms）`);
 const perFile = new Map();
+const fileLastEventAt = new Map();
+const fileStartedAt = new Map();
+const keyOf = (absolute) => (absolute !== '' && path.isAbsolute(absolute)
+  ? path.relative(testDir, absolute).replaceAll('\\', '/')
+  : '(unknown)');
 let pass = 0;
 let fail = 0;
 let skipped = 0;
 let runnerFailed = false;
+let timedOut = false;
+let stuckFiles = [];
+let exitCodeForced = false;
+const overallStartedAt = eventClock();
+const lastEventAt = { at: overallStartedAt };
+
+/** 超时后才可能调用的统一结算输出：列出卡住文件、SUMMARY 与 FAILED_FILES 并以非零码结束。 */
+function reportTimeout() {
+  if (exitCodeForced) return;
+  timedOut = true;
+  exitCodeForced = true;
+  const pendingFiles = order.filter((name) => !perFile.has(name));
+  stuckFiles = pendingFiles.length > 0 ? pendingFiles : [...perFile.keys()].filter((key) => !fileLastEventAt.has(`${key}:done`));
+  console.error(`[runner] 超时：${stuckFiles.length > 0 ? stuckFiles.join(', ') : '(未定位到具体文件)'} 超过 ${fileTimeoutMs}ms 无测试事件（总运行 ${Math.round(eventClock() - overallStartedAt)}ms）。`);
+  for (const name of order) {
+    const idle = fileLastEventAt.get(`${name}:done`) !== undefined
+      ? 'done'
+      : (() => {
+        const last = fileLastEventAt.get(name) ?? fileStartedAt.get(name);
+        return last === undefined ? 'not-started' : `idle=${Math.round(eventClock() - last)}ms`;
+      })();
+    console.error(`[runner]   ${name}: ${idle}`);
+  }
+  const failedKeys = new Set(stuckFiles);
+  for (const [file, rec] of perFile) if (rec.fail > 0) failedKeys.add(file);
+  for (const [file, rec] of [...perFile].sort(([a], [b]) => a.localeCompare(b))) {
+    console.log(`${rec.fail > 0 ? 'FAIL' : 'PASS'} ${file}: pass=${rec.pass} fail=${rec.fail} skipped=${rec.skipped}`);
+  }
+  for (const file of stuckFiles) console.log(`FAIL ${file}: pass=0 fail=0 skipped=0 (超时未结算)`);
+  console.log(`SUMMARY pass=${pass} fail=${fail + stuckFiles.length} skipped=${skipped} files=${perFile.size} failedFiles=${failedKeys.size} timedOut=true`);
+  const failedList = [...failedKeys].sort((a, b) => a.localeCompare(b));
+  if (failedList.length > 0) console.log(`FAILED_FILES ${failedList.join(' ')}`);
+  clearInterval(watchdog);
+  // 测试体未结算时，流的 for-await 不会返回；明确以非零码退出，避免无限等待。
+  process.exit(1);
+}
+
+/** 文件级超时监视：有事件就刷新；总运行超上限同样结算。 */
+const watchdog = setInterval(() => {
+  const now = eventClock();
+  if (perFile.size > 0 && now - lastEventAt.at > fileTimeoutMs) reportTimeout();
+  else if (now - lastEventAt.at > fileTimeoutMs && now - overallStartedAt > fileTimeoutMs) reportTimeout();
+  else if (now - overallStartedAt > totalTimeoutMs) reportTimeout();
+}, Math.min(1000, Math.max(50, Math.floor(fileTimeoutMs / 4))));
+// node:test 的编程接口在事件循环排空（beforeExit）时才结束结果流；监视器 unref，不能自己拖住收尾。
+watchdog.unref?.();
+
 try {
   const stream = run({ files, isolation: 'none' });
   for await (const event of stream) {
-    if (event.type !== 'test:pass' && event.type !== 'test:fail') continue;
+    if (event.type !== 'test:start' && event.type !== 'test:pass' && event.type !== 'test:fail') continue;
     const data = event.data ?? {};
-    const absolute = typeof data.file === 'string' ? data.file : '';
-    const key = absolute !== '' && path.isAbsolute(absolute)
-      ? path.relative(testDir, absolute).replaceAll('\\', '/')
-      : '(unknown)';
+    const key = keyOf(typeof data.file === 'string' ? data.file : '');
+    if (event.type === 'test:start') {
+      const now = eventClock();
+      if (!fileStartedAt.has(key)) fileStartedAt.set(key, now);
+      fileLastEventAt.set(key, now);
+      lastEventAt.at = now;
+      continue;
+    }
+    const now = eventClock();
+    fileLastEventAt.set(key, now);
+    lastEventAt.at = now;
     const rec = perFile.get(key) ?? { pass: 0, fail: 0, skipped: 0, failures: [] };
     perFile.set(key, rec);
     if (event.type === 'test:fail') {
@@ -161,12 +246,20 @@ try {
 } catch (error) {
   runnerFailed = true;
   console.error('[runner] 测试结果流异常，不能认定测试完成：', inspect(error, { depth: 6, colors: false }));
+} finally {
+  clearInterval(watchdog);
 }
-if (pass === 0 || files.some((file) => !perFile.has(path.relative(testDir, file).replaceAll('\\', '/')))) {
+if (timedOut) process.exit(1);
+if (pass === 0 || requested.some((name) => !perFile.has(name))) {
   runnerFailed = true;
   console.error('[runner] 没有实际通过项或保留文件缺少结果，按未完成失败。');
 }
 const failed = [];
+const missingFiles = requested.filter((name) => !perFile.has(name));
+for (const file of missingFiles) {
+  failed.push(file);
+  console.log(`FAIL ${file}: pass=0 fail=0 skipped=0 (未结算：缺少结果)`);
+}
 for (const [file, rec] of [...perFile].sort(([a], [b]) => a.localeCompare(b))) {
   if (rec.fail > 0) {
     failed.push(file);

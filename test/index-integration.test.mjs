@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createVolatile, updateVolatile, volatileEntries } from '@deepseek-ai/cosmokit';
-import { apply, coreOf } from '../lib/index.js';
+import { apply as applyBase, coreOf } from '../lib/index.js';
 import { Config as PluginConfig } from '../lib/config.js';
 import { resetResidualRegistry } from '../lib/runtime/runtime.js';
 import { RPC_METHODS, ReadOnlyApproveForMeService } from '../lib/bridge.js';
@@ -14,6 +14,14 @@ import { getStateResultSchema } from '../typert.host.js';
 import { attachHostPrepareCall } from './helpers/host-llm.mjs';
 
 const ALLOW_JSON = '{"outcome":"allow","risk_level":"low","user_authorization":"medium","rationale":"The command is a read-only listing within the recorded workspace delegation."}';
+
+/** 本文用例大多按英文文案断言；默认把界面语言固定为 en（客户端未上报时 language.ui='auto' 回退中文）。 */
+function apply(ctx, config, options) {
+  if (config !== null && typeof config === 'object' && config.language === undefined) {
+    config.language = { ui: 'en', prompt: 'en' };
+  }
+  return applyBase(ctx, config, options);
+}
 
 function chunks(chunks) {
   return {
@@ -685,7 +693,7 @@ for (const language of ['zh', 'en']) {
     const home = tempHome();
     const header = { id: 'sub', cwd: 'W:/work', agentPreset: 'auto-approve', parentSession: 's1', delegationDepth: 1, origin: 'subagent' };
     const env = makeCtx(home, { liveSessions: [{ id: 'sub', header }] });
-    const config = { enabled: true, reviewer: { model: 'p/reviewer' }, language: { agent: language }, fallback: 'ask', ui: { humanCardDuringReview: true } };
+    const config = { enabled: true, reviewer: { model: 'p/reviewer' }, language: { ui: language, prompt: language }, fallback: 'ask', ui: { cardStyleDuringReview: 'compact' } };
     const prompts = [];
     env.ctx.llm.stream = ({ system }) => { prompts.push(system); return allowStream(); };
     try {
@@ -700,16 +708,24 @@ for (const language of ['zh', 'en']) {
         assert.equal(await listener('approval/request')(request, async () => 'host'), 'allowed-once');
         assert.equal(prompts.length, count + 1);
         const system = prompts.at(-1);
-        assert.equal(system.includes(language === 'zh' ? '人工可同时作答' : 'Human and automatic review can run in parallel'), during);
-        assert.equal(system.includes(language === 'zh' ? '可按设置转人工' : 'human fallback is configured'), after);
-        if (!after) assert.match(system, /未允许时不转人工|There is no human fallback/u);
+        // 审查中可作答句优先（卡片始终在场）：主会话显示并行作答句；子代理无人工备用，显示委派子代理句。
+        assert.equal(system.includes(language === 'zh' ? '审查期间用户可同时作答' : 'The user can answer in parallel during review'), during, '审查中可作答句');
+        if (during) {
+          assert.doesNotMatch(system, /本次申请来自委派子代理|This request comes from a delegated subagent/u);
+          assert.doesNotMatch(system, /本次审查没有人工接管|This review has no manual takeover/u, '审查中卡片在场时不声称没有人工接管');
+        } else {
+          assert.match(system, /本次申请来自委派子代理|This request comes from a delegated subagent|本次审查没有人工接管|This review has no manual takeover/u);
+          assert.equal(system.includes(language === 'zh' ? '审查未允许时可按设置转交人工' : 'may be handed to a human per settings'), after);
+        }
         assert.doesNotMatch(system, /拒绝或交给人工决定|deny or hand it to a human/u);
       };
       await check('s1', true, true);
       await check('sub', false, false);
+      // 卡片样式（compact／expanded）不影响提示词的作答/转人工句；已退役的 humanCardDuringReview 不改行为。
+      config.ui.cardStyleDuringReview = 'expanded';
       config.ui.humanCardDuringReview = false;
-      await check('s1', false, true);
-      config.ui.humanCardDuringReview = true;
+      await check('s1', true, true);
+      config.ui.cardStyleDuringReview = 'compact';
       config.fallback = 'reject';
       await check('s1', true, false);
     } finally {
@@ -825,7 +841,7 @@ test('入口接线：装配 waterfall 读取归一后的当前配置并追加根
   const home = tempHome();
   const env = makeCtx(home);
   try {
-    const config = PluginConfig({ enabled: true, trigger: { presets: ['auto-approve'] } });
+    const config = PluginConfig({ enabled: true, trigger: { presets: ['auto-approve'] }, language: { ui: 'en', prompt: 'en' } });
     apply(env.ctx, config, { host: { ok: true }, home });
     const assemble = env.listeners.find((entry) => entry.event === 'system-prompt/assemble');
     assert.equal(assemble.options?.global, true, '装配监听器须跨作用域接收子会话装配');
@@ -844,7 +860,7 @@ test('入口接线：委派子会话经 subagent/start 覆盖后，以子会话�
   const subHeader = { id: 'sub', cwd: 'W:/work', agentPreset: 'auto-approve', parentSession: 's1', delegationDepth: 1, origin: 'subagent' };
   const env = makeCtx(home, { liveSessions: [{ id: 'sub', header: subHeader }] });
   try {
-    const config = PluginConfig({ enabled: true, trigger: { presets: ['auto-approve'] } });
+    const config = PluginConfig({ enabled: true, trigger: { presets: ['auto-approve'] }, language: { ui: 'en', prompt: 'en' } });
     apply(env.ctx, config, { host: { ok: true }, home });
     const assemble = env.listeners.find((entry) => entry.event === 'system-prompt/assemble');
     const subagentStart = env.listeners.find((entry) => entry.event === 'subagent/start');
@@ -894,6 +910,7 @@ test('入口接线：接件与审批监听器注册、bridge 服务与 15 端点
     apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' } }, { host: { ok: true }, home });
     assert.deepEqual(env.listeners.map((entry) => entry.event), [
       'connection/request',
+      'llm/models-updated',
       'session/event',
       'session/disposed',
       'agent/created',
@@ -908,30 +925,17 @@ test('入口接线：接件与审批监听器注册、bridge 服务与 15 端点
       'agent/created',
       'subagent/start',
       'subagent/end',
-      'llm/adapters-updated',
-      'llm/models-updated',
-      'settings/document-updated',
-      'app-boot/config-reload',
-      'credentials/reference-updated',
-      'credentials/record-updated',
       'system-prompt/assemble',
       'agent/disposed',
       'session/event',
       'loader/volatile-update',
       'internal/config',
       'internal/config',
-      'session/event',
-      'session/disposed',
-      'agent/disposed',
-      'tools/result',
-      'tools/execute',
-      'user-questions/request',
-      'connection/request',
-    ]);
+    ], '监听器清单：无 receiver 代次监听与旧 7 类，仅在 presetRepair.start 后登记 llm/models-updated');
     const service = env.provided.approveForMe;
     assert.ok(service !== undefined, 'bridge service 应注册为 approveForMe');
     assert.deepEqual(RPC_METHODS, [
-      'getState', 'setSessionModel', 'modelEfforts', 'modelCatalog', 'pendingState', 'pendingCommand', 'answerPending',
+      'getState', 'setSessionModel', 'setUiLanguage', 'modelEfforts', 'modelCatalog', 'pendingState', 'pendingCommand', 'answerPending',
       'pendingSessions', 'presetCatalog', 'presetRepairState', 'presetRepairPreview', 'presetRepairConfirm',
       'presetRepairCancel', 'traceRecords', 'traceRecord',
     ]);
@@ -954,21 +958,18 @@ test('入口接线：接件与审批监听器注册、bridge 服务与 15 端点
   }
 });
 
-test('入口接线：盘符类型查询的健康记录器经审查入口累计、经 getState 下发（design §10.2）——连续两次审查的查询失败后才算持续不可用', async () => {
+test('入口接线：盘符类型查询与健康记录器已退役——getState 不下发 driveTypes，审查入口不依赖盘符查询健康', async () => {
   const home = tempHome();
-  // 盘符表替身带上失败结局：审查入口在每次审查结束时读它的 state 上报给插件级的记录器。
   const failing = { lookup: async () => ({ class: 'unknown', source: 'unavailable' }), state: { status: 'timeout' } };
   const env = makeCtx(home, { driveTypes: failing });
   try {
     apply(env.ctx, { enabled: true, reviewer: { model: 'p/reviewer' } }, { host: { ok: true }, home });
     const service = env.provided.approveForMe;
-    const healthOf = async () => getStateResultSchema.parse(await service.getState('s1')).driveTypes;
-    assert.deepEqual(await healthOf(), { unavailable: false, failures: 0, reason: null, timeoutMs: 3000 }, '还没有审查：没有失败记录');
     const enter = entererOf(env);
     assert.equal(await enter('s1', 'c-health-1'), 'allowed-once');
-    assert.deepEqual(await healthOf(), { unavailable: false, failures: 1, reason: 'timeout', timeoutMs: 3000 }, '一次失败：记下原因，还不算持续不可用');
-    assert.equal(await enter('s1', 'c-health-2'), 'allowed-once');
-    assert.deepEqual(await healthOf(), { unavailable: true, failures: 2, reason: 'timeout', timeoutMs: 3000 }, '连续第二次失败：设置页经 getState 读到持续不可用');
+    const state = getStateResultSchema.parse(await service.getState('s1'));
+    assert.equal('driveTypes' in state, false, 'getState 不再有 driveTypes／driveTypesHealth 字段');
+    assert.equal('driveTypesHealth' in service, false, '只读服务不暴露 driveTypesHealth');
   } finally {
     await env.dispose();
     rmSync(home, { recursive: true, force: true });
@@ -980,22 +981,22 @@ test('ISS-601 入口接线：loader/volatile-update 只在磁盘保留键变化�
   const env = makeCtx(home);
   try {
     // 启动时两个维度都关闭：存储按 0/0 运行、不安排清扫。配置对象由测试持有：改它的字段即模拟宿主对 volatile 引用的原地更新。
-    const config = { enabled: true, reviewer: { model: 'p/reviewer' }, ui: { trace: { diskKeepSessions: 0, diskMaxBytes: 0 } } };
+    const config = { enabled: true, reviewer: { model: 'p/reviewer' }, ui: { trace: { diskKeepSessions: '', diskMaxBytes: '' } } };
     apply(env.ctx, config, { host: { ok: true }, home });
     const runtime = coreOf(env.ctx).runtime;
     const volatile = env.listeners.find((entry) => entry.event === 'loader/volatile-update');
     assert.ok(volatile !== undefined, '登记 loader/volatile-update 监听');
     assert.notEqual(volatile.options?.prepend, true, '不前插：设置保存没有先后顺序要求');
     await runtime.store.init();
-    assert.equal(runtime.store.stats().keepSessions, 0);
-    assert.equal(runtime.store.stats().maxDiskBytes, 0);
+    assert.equal(runtime.store.stats().keepSessions, '', '磁盘保留默认留空＝不限');
+    assert.equal(runtime.store.stats().maxDiskBytes, '', '磁盘字节上限默认留空＝不限');
     // 设置页先把 diskMaxBytes 改为非零，但事件只带保留键之外的键：入口不转发保留参数，存储不得得知新值
     // （其余键在下次请求进入或读取时现读）。并发容量键只唤醒调度器、不碰保留参数（ISS-614），同样不得刷新。
     // 去掉路径过滤这里就会变红。
     config.ui.trace.diskMaxBytes = 4096;
     await volatile.handler([['reviewer', 'model']]);
     await volatile.handler([['ui', 'trace', 'capture'], ['concurrency', 'max']]);
-    assert.equal(runtime.store.stats().maxDiskBytes, 0, '非保留键不刷新保留参数');
+    assert.equal(runtime.store.stats().maxDiskBytes, '', '非保留键不刷新保留参数');
     // 保留键的事件：入口转发给运行时，保留参数按当前配置刷新。
     await volatile.handler([['ui', 'trace', 'diskMaxBytes']]);
     assert.equal(runtime.store.stats().maxDiskBytes, 4096, '保留参数已按当前配置刷新');
@@ -1024,7 +1025,7 @@ test('ISS-614 入口接线：设置页放宽全局 concurrency.max 后 loader/vo
       enabled: true,
       reviewer: { model: 'p/reviewer' },
       trigger: { presets: ['auto-approve'] },
-      concurrency: { max: 1, perSession: 4, queueTimeoutMs: 20000, queueMax: 4 },
+      concurrency: { max: 1, perTask: 4 },
     };
     apply(env.ctx, config, { host: { ok: true }, home });
     const runtime = coreOf(env.ctx).runtime;
@@ -1057,7 +1058,7 @@ test('ISS-614 入口接线：设置页放宽全局 concurrency.max 后 loader/vo
   }
 });
 
-test('ISS-614 入口接线：放宽 concurrency.perSession 后同会话的旧排队项被唤醒，不需要新请求或释放原占位', async () => {
+test('ISS-614 入口接线：放宽 concurrency.perTask 后同任务树的旧排队项被唤醒，不需要新请求或释放原占位', async () => {
   const home = tempHome();
   const env = makeCtx(home);
   try {
@@ -1068,20 +1069,20 @@ test('ISS-614 入口接线：放宽 concurrency.perSession 后同会话的旧排
       enabled: true,
       reviewer: { model: 'p/reviewer' },
       trigger: { presets: ['auto-approve'] },
-      concurrency: { max: 4, perSession: 1, queueTimeoutMs: 20000, queueMax: 4 },
+      concurrency: { max: 4, perTask: 1 },
     };
     apply(env.ctx, config, { host: { ok: true }, home });
     const runtime = coreOf(env.ctx).runtime;
     const volatile = env.listeners.find((entry) => entry.event === 'loader/volatile-update');
     const enter = entererOf(env);
     const first = enter('s1', 'c-ps-1');
-    await waitFor(() => calls.length === 1, '第一个请求占住本会话的执行位');
+    await waitFor(() => calls.length === 1, '第一个请求占住本任务树的执行位');
     const second = enter('s1', 'c-ps-2');
-    await waitFor(() => runtime.scheduler.stats().queued === 1, '同会话的第二个请求因 perSession 排队');
-    config.concurrency.perSession = 2;
-    await volatile.handler([['concurrency', 'perSession']]);
-    await waitFor(() => calls.length === 2, '放宽 perSession 后同会话的旧排队项自行开始审查');
-    assert.equal(runtime.scheduler.stats().runningBySession.s1, 2, '同会话两个执行位都在用');
+    await waitFor(() => runtime.scheduler.stats().queued === 1, '同任务树第二个请求因 perTask=1 排队');
+    config.concurrency.perTask = 2;
+    await volatile.handler([['concurrency', 'perTask']]);
+    await waitFor(() => calls.length === 2, '放宽 perTask 后同任务树旧排队项自行开始审查');
+    assert.equal(runtime.scheduler.stats().runningByTask.s1, 2, '同任务树两个执行位都在用');
     streams.release(0);
     streams.release(1);
     assert.equal(await first, 'allowed-once');
@@ -1103,7 +1104,7 @@ test('ISS-614 入口接线：放宽 concurrency.models 路由容量（嵌套路�
       enabled: true,
       reviewer: { model: 'p/reviewer' },
       trigger: { presets: ['auto-approve'] },
-      concurrency: { max: 4, perSession: 4, models: [{ provider: 'p', model: 'reviewer', max: 1 }], queueTimeoutMs: 20000, queueMax: 4 },
+      concurrency: { max: 4, perTask: 4, models: [{ provider: 'p', model: 'reviewer', max: 1 }] },
     };
     apply(env.ctx, config, { host: { ok: true }, home });
     const runtime = coreOf(env.ctx).runtime;
@@ -1128,7 +1129,7 @@ test('ISS-614 入口接线：放宽 concurrency.models 路由容量（嵌套路�
   }
 });
 
-test('ISS-632 入口接线：旧版合写模型并发行（model="供应商/模型"）升级后仍装载并注册路由上限', async () => {
+test('ISS-632 入口接线：旧版合写模型行按新校验拒绝——max=0 不再静默保留，旧退役队列字段不报错', async () => {
   const home = tempHome();
   const env = makeCtx(home, { liveSessions: ['s1'] });
   try {
@@ -1136,10 +1137,12 @@ test('ISS-632 入口接线：旧版合写模型并发行（model="供应商/模�
       enabled: true,
       reviewer: { model: 'p/reviewer' },
       trigger: { presets: ['auto-approve'] },
-      concurrency: { max: 2, perSession: 1, models: [{ model: 'p/reviewer', max: 0 }], queueMax: 8, queueTimeoutMs: 30000 },
+      concurrency: { max: 2, perTask: 1, models: [{ model: 'p/reviewer', max: 0 }], queueMax: 8, queueTimeoutMs: 30000 },
     }, { host: { ok: true }, home });
-    const runtime = coreOf(env.ctx).runtime;
-    assert.deepEqual(runtime.scheduler.stats().limits.models, { 'p/reviewer': 0 }, '旧行按首个 / 拆成 provider/model，max=0 保留');
+    const core = coreOf(env.ctx);
+    assert.equal(core.state, 'unavailable', 'models[].max=0 是非法配置，不接管');
+    assert.equal(core.reasonCode, 'config-invalid');
+    assert.match(core.reason ?? '', /concurrency\.models\[0\]\.max|models/u);
   } finally {
     await env.dispose();
     rmSync(home, { recursive: true, force: true });
@@ -1206,12 +1209,12 @@ test('入口接线：pre-execute 写缓存后 approval/request 命中并走 W5 �
   }
 });
 
-test('通知语言：设置页把 language.agent 改成 zh 后（宿主原地更新 volatile 引用并派发 loader/volatile-update，插件不重启），下一次申请的通知即改用中文', async () => {
+test('通知语言：设置页把 language.ui 改成 en 后（宿主原地更新 volatile 引用并派发 loader/volatile-update，插件不重启），下一次申请的通知即改用英文；未上报时 auto 回退中文', async () => {
   const home = tempHome();
   const env = makeCtx(home);
   try {
     // 与宿主装载相同的配置形态：经 schemastery 解析，语言字段是 volatile 引用。
-    const config = PluginConfig({ enabled: true, reviewer: { model: 'p/reviewer' }, trigger: { presets: ['auto-approve'] } });
+    const config = PluginConfig({ enabled: true, reviewer: { model: 'p/reviewer' }, trigger: { presets: ['auto-approve'] }, language: { ui: 'auto', prompt: 'en' } });
     apply(env.ctx, config, { host: { ok: true }, home });
     const pre = env.listeners.find((entry) => entry.event === 'tools/pre-execute');
     const approval = env.listeners.find((entry) => entry.event === 'approval/request');
@@ -1226,17 +1229,17 @@ test('通知语言：设置页把 language.agent 改成 zh 后（宿主原地更
       await pre.handler({ name: 'pwsh', definition: { name: 'pwsh' }, arguments: { command: 'Get-ChildItem' }, callId, agent: { session: request.agent.session } }, async () => 'next');
       return approval.handler(request, async () => 'passthrough');
     };
-    // 没有设置语言时是默认档 en（requirements §6.1）。通知在结算后异步注入，等它送达再核对。
+    // 客户端未上报界面语言时 auto 回退中文（requirements §5.4）。通知在结算后异步注入，等它送达再核对。
     assert.equal(await enter('c-lang-default'), 'allowed-once');
     await waitFor(() => injected.length === 1, '默认档通知注入');
-    assert.match(injected[0], /^\[auto-approve\] Approved for this call: pwsh \(requested workspace-write\)\. You can proceed\./u, '默认档通知是英文');
-    const entry = volatileEntries(config).find((item) => item.path.join('.') === 'language.agent');
-    assert.ok(entry !== undefined, 'language.agent 是 volatile 字段');
-    updateVolatile(entry.ref, createVolatile('zh'));
-    await volatile.handler([['language', 'agent']]);
-    assert.equal(await enter('c-lang-zh'), 'allowed-once');
-    await waitFor(() => injected.length === 2, '中文通知注入');
-    assert.match(injected[1], /^\[自动审批\] 本次已允许：pwsh（请求 workspace-write）。可以继续执行。/u, '设置保存后的下一次申请即用中文');
+    assert.match(injected[0], /^\[自动审批\] 本次已允许：pwsh（请求 workspace-write）。可以继续执行。/u, '未上报语言时 auto 回退中文');
+    const entry = volatileEntries(config).find((item) => item.path.join('.') === 'language.ui');
+    assert.ok(entry !== undefined, 'language.ui 是 volatile 字段');
+    updateVolatile(entry.ref, createVolatile('en'));
+    await volatile.handler([['language', 'ui']]);
+    assert.equal(await enter('c-lang-en'), 'allowed-once');
+    await waitFor(() => injected.length === 2, '英文通知注入');
+    assert.match(injected[1], /^\[auto-approve\] Approved for this call: pwsh \(requested workspace-write\)\. You can proceed\./u, '设置保存后的下一次申请即用英文');
   } finally {
     await env.dispose();
     rmSync(home, { recursive: true, force: true });
@@ -1270,7 +1273,7 @@ test('ISS-591 入口接线：排队期间改会话模型只作用于后续请求
       }
       return allowStream();
     };
-    apply(env.ctx, { enabled: true, reviewer: { model: 'p/global' }, trigger: { presets: ['auto-approve'] }, concurrency: { max: 1, queueTimeoutMs: 10000, queueMax: 4 } }, { host: { ok: true }, home });
+    apply(env.ctx, { enabled: true, reviewer: { model: 'p/global' }, trigger: { presets: ['auto-approve'] }, concurrency: { max: 1 } }, { host: { ok: true }, home });
     const core = coreOf(env.ctx);
     const service = env.provided.approveForMe;
     const pre = env.listeners.find((entry) => entry.event === 'tools/pre-execute');
@@ -1315,101 +1318,26 @@ test('ISS-591 入口接线：排队期间改会话模型只作用于后续请求
   }
 });
 
-test('入口接线：设置文档事件只在插件自身命名空间变化时判为接收方变化', async () => {
+test('入口接线：接收方代次监听已移除——设置/凭据/模型目录事件不登记，相关事件不再使在途审查失败', async () => {
   const home = tempHome();
   const env = makeCtx(home);
   try {
     const calls = [];
-    const llm = env.ctx.llm;
-    const originalPrepare = llm.prepareCall;
-    let armGate = null;
-    let pendingOwnGate = null;
-    let emptyFirstOwn = false;
-    const makePrepareGate = () => {
-      let enter;
-      let release;
-      const entered = new Promise((resolve) => { enter = resolve; });
-      const wait = new Promise((resolve) => { release = resolve; });
-      return { entered, wait, arm: () => enter(), release: () => release() };
-    };
-    llm.stream = (options) => {
+    env.ctx.llm.stream = (options) => {
       calls.push(`${options.provider}/${options.model}`);
-      if (emptyFirstOwn) {
-        emptyFirstOwn = false;
-        armGate = pendingOwnGate;
-        return (async function* emptyReply() { yield { type: 'finish', reason: { kind: 'stop' } }; })();
-      }
       return allowStream();
     };
-    llm.prepareCall = async (...args) => {
-      if (armGate !== null) {
-        const gate = armGate;
-        armGate = null;
-        gate.arm();
-        await gate.wait;
-      }
-      return originalPrepare(...args);
-    };
     apply(env.ctx, { enabled: true, reviewer: { model: 'p/global' }, trigger: { presets: ['auto-approve'] } }, { host: { ok: true }, home });
+    // 需求 §4.4.3／design §5.4：不再监听设置文档、凭据、模型目录与登录记录变化来中断在途审查。
+    for (const event of ['settings/document-updated', 'credentials/record-updated', 'credentials/reference-updated', 'llm/adapters-updated', 'app-boot/config-reload']) {
+      assert.equal(env.listeners.some((entry) => entry.event === event), false, `${event} 不应登记监听`);
+    }
     const pre = env.listeners.find((entry) => entry.event === 'tools/pre-execute');
     const approval = env.listeners.find((entry) => entry.event === 'approval/request');
-    const settingsUpdated = env.listeners.find((entry) => entry.event === 'settings/document-updated');
-    const enter = async (callId) => {
-      const request = requestOf('s1', callId);
-      await pre.handler({ name: 'pwsh', definition: { name: 'pwsh' }, arguments: { command: 'Get-ChildItem' }, callId, agent: { session: request.agent.session } }, async () => 'next');
-      return approval.handler(request, async () => 'passthrough');
-    };
-    // 其他命名空间的设置事件不影响在途审查的接收方绑定。
-    const runGated = async (callId, fire) => {
-      emptyFirstOwn = true;
-      armGate = null;
-      const gate = makePrepareGate();
-      pendingOwnGate = gate;
-      const promise = enter(callId);
-      await gate.entered;
-      fire();
-      gate.release();
-      return promise;
-    };
-    const unrelated = await runGated('c-other-settings', () => settingsUpdated.handler('some-other-plugin', 1));
-    assert.equal(unrelated, 'allowed-once', '其他命名空间设置更新不使本次审查失败');
-    assert.equal(calls.length, 2, '空回复后按原路由重试一次');
-    // 本插件自己的设置（界面语言、记录档位、时限）按进入时快照生效，不改变在途接收方（需求 5.3、7.4）。
-    const beforeOwn = calls.length;
-    const own = await runGated('c-own-settings', () => settingsUpdated.handler('approve-for-me', 2));
-    assert.equal(own, 'allowed-once', '本插件配置变化不影响在途审查');
-    assert.equal(calls.length, beforeOwn + 2, '重试请求照常按原路由发送');
-    // 被使用供应商的设置命名空间变化才改变接收方：同一模型同一路由，但实际服务绑定可能已变。
-    const beforeProvider = calls.length;
-    const provider = await runGated('c-provider-settings', () => settingsUpdated.handler('llm-pi-ai/p', 3));
-    assert.equal(provider, 'rejected', '供应商设置变化按接收方变化拒绝');
-    assert.equal(calls.length, beforeProvider + 1, '第一次尝试后不再发起重试请求');
-    const providerRow = (await env.provided.approveForMe.traceRecords('s1')).records.at(-1);
-    const providerDetail = await env.provided.approveForMe.traceRecord('s1', providerRow.approvalId);
-    assert.equal(providerDetail.record.failureCode, 'receiver-changed', '记录具体失败码');
-    // Web 登录/设备凭据记录与模型路由无关；该路由自己的凭据记录变化才改变接收方。
-    const credentialUpdated = env.listeners.find((entry) => entry.event === 'credentials/record-updated');
-    const beforeLogin = calls.length;
-    const browserLogin = await runGated('c-browser-login', () => credentialUpdated.handler('client-connection/browser-session'));
-    assert.equal(browserLogin, 'allowed-once', '新增 Web 登录记录不中断在途审查');
-    assert.equal(calls.length, beforeLogin + 2);
-    const beforeCredential = calls.length;
-    const providerCredential = await runGated('c-provider-credential', () => credentialUpdated.handler('llm-pi-ai/p'));
-    assert.equal(providerCredential, 'rejected', '该路由凭据记录变化按接收方变化拒绝');
-    assert.equal(calls.length, beforeCredential + 1);
-    const credentialRow = (await env.provided.approveForMe.traceRecords('s1')).records.at(-1);
-    const credentialDetail = await env.provided.approveForMe.traceRecord('s1', credentialRow.approvalId);
-    assert.equal(credentialDetail.record.failureCode, 'receiver-changed');
-    // 环境凭据引用按供应商归属：其他引用的变化不中断在途审查；该路由认证读取的引用变化才停。
-    const referenceUpdated = env.listeners.find((entry) => entry.event === 'credentials/reference-updated');
-    const beforeUnrelatedRef = calls.length;
-    const unrelatedRef = await runGated('c-unrelated-ref', () => referenceUpdated.handler('OTHER_API_KEY'));
-    assert.equal(unrelatedRef, 'allowed-once', '其他供应商/无关凭据引用变化不中断在途审查');
-    assert.equal(calls.length, beforeUnrelatedRef + 2, '无关引用变化后仍按原路由重试');
-    const beforeProviderRef = calls.length;
-    const providerRef = await runGated('c-provider-ref', () => referenceUpdated.handler('P_API_KEY'));
-    assert.equal(providerRef, 'rejected', '该路由认证读取的引用变化按接收方变化拒绝');
-    assert.equal(calls.length, beforeProviderRef + 1, '第一次尝试后不再发起重试请求');
+    const request = requestOf('s1', 'c-no-receiver-generation');
+    await pre.handler({ name: 'pwsh', definition: { name: 'pwsh' }, arguments: { command: 'Get-ChildItem' }, callId: 'c-no-receiver-generation', agent: { session: request.agent.session } }, async () => 'next');
+    assert.equal(await approval.handler(request, async () => 'passthrough'), 'allowed-once', '审查按原路由完成，不因无关变化被拒');
+    assert.equal(calls.length, 1);
   } finally {
     await env.dispose();
     rmSync(home, { recursive: true, force: true });
@@ -1420,7 +1348,7 @@ test('ISS-591 入口接线：会话选择进入时不可用时，快照保留回
   const home = tempHome();
   const env = makeCtx(home);
   try {
-    apply(env.ctx, { enabled: true, reviewer: { model: 'p/global' }, trigger: { presets: ['auto-approve'] }, concurrency: { max: 1, queueTimeoutMs: 10000 } }, { host: { ok: true }, home });
+    apply(env.ctx, { enabled: true, reviewer: { model: 'p/global' }, trigger: { presets: ['auto-approve'] }, concurrency: { max: 1 } }, { host: { ok: true }, home });
     const core = coreOf(env.ctx);
     const service = env.provided.approveForMe;
     // 会话选择指向目录里不存在的 q/missing：进入时校验失败，回退全局 p/global。
@@ -1745,7 +1673,7 @@ test('v8 入口接线：停用报告交出登记表预留位、待决审查、�
     assert.equal(report.reservedSlots[0].provider, 'p');
     assert.equal(report.reservedSlots[0].model, 'reviewer');
     assert.equal(report.reservedSlots[0].count, 1);
-    assert.ok(Number.isSafeInteger(report.reservedSlots[0].admittedCap) && report.reservedSlots[0].admittedCap > 0, '保留位带取得路由位时该路由的有效上限');
+    assert.equal(report.reservedSlots[0].admittedCap, undefined, '未列入 concurrency.models 的路由没有上界，保留位不伪造上限');
     assert.equal(report.reservedSlots[0].reservations[0].sessionId, 's1', '逐笔保留位带会话，清扫保护按会话查');
     assert.equal(report.pendingReviews.length, 1, '停用报告单列仍持保留位的待决审查');
     const review = report.pendingReviews[0];

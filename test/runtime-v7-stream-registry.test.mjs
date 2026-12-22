@@ -4,8 +4,17 @@ import { test } from 'node:test';
 import * as fs from 'node:fs/promises';
 import { join } from 'node:path';
 import { redactText } from '../lib/runtime/redact.js';
-import { REVIEW_STREAM_PENDING_HOLD_MS, resetResidualRegistry } from '../lib/runtime/runtime.js';
-import { fakeClock, harness } from './helpers/runtime-harness.mjs';
+import { REVIEW_STREAM_PENDING_HOLD_MS } from '../lib/runtime/runtime.js';
+import { fakeClock, harness as baseHarness } from './helpers/runtime-harness.mjs';
+
+const REGISTRY_KEY = Symbol.for('approve-for-me.stream-residual-registry');
+/** 本文件验证跨实例共享的进程级登记表：同一用例内先后建立的装置共用这一作用域，收尾由 harness 清理。 */
+const SHARED_SCOPE = {};
+const harness = (options = {}) => baseHarness({ ...options, registryScope: SHARED_SCOPE });
+/** 清空本文件共享作用域里的登记表（等价生产进程重启）；不切换测试装置的作用域。 */
+const resetResidualRegistry = () => {
+  delete SHARED_SCOPE[REGISTRY_KEY];
+};
 
 async function waitFor(predicate, label, timeoutMs = 2000) {
   const started = Date.now();
@@ -45,8 +54,9 @@ test('520 次退出与跨实例重复回调：只保留未确认调用和未交�
   });
   let h = create();
   t.after(async () => { paused.resolve(); long.resolve({ status: 'returned' }); await h.runtime.stop(); h.cleanup(); resetResidualRegistry(); });
-  const registry = globalThis[Symbol.for('approve-for-me.stream-residual-registry')];
   await h.request('s1', 'long');
+  await waitFor(() => SHARED_SCOPE[REGISTRY_KEY] !== undefined, '登记表建立');
+  const registry = SHARED_SCOPE[REGISTRY_KEY];
   for (let n = 1; n <= 520; n += 1) {
     await h.request('s1', `short-${n}`);
     await waitFor(() => registry.pending.size === 1 && registry.deliveries.length === (n === 1 ? 5 : 0), '短调用退出');
@@ -57,7 +67,6 @@ test('520 次退出与跨实例重复回调：只保留未确认调用和未交�
     }
     if (n === 260) {
       await h.runtime.stop();
-      h.cleanup();
       h = create();
     }
     assert.equal(registry.callKeys.size, 1);
@@ -191,7 +200,7 @@ function parkInLifecycleStop(instance) {
   return { transferred, parked, release: () => releaseHook() };
 }
 
-const configOf = (max, perSession, models) => ({ concurrency: { max, perSession, models, queueTimeoutMs: 60000 } });
+const configOf = (max, perTask, models) => ({ concurrency: { max, perTask, models } });
 const quickReview = async () => ({ kind: 'model-allow', modelOutcome: 'allow', risk: 'low', authorization: 'high', rationale: 'ok', provider: ROUTE.provider, model: ROUTE.model });
 
 test('停用转存的路由保留位扣除同路由新实例的准入容量；确认退出只释放保留位、不写残留', async (t) => {
@@ -224,7 +233,7 @@ test('停用转存的路由保留位扣除同路由新实例的准入容量；�
   assert.equal(transferred.reservedSlots[0].admittedCap, 1, '保留位带取得路由位时该路由的有效上限');
   assert.equal(transferred.reservedSlots[0].reservations[0].sessionId, 's1');
   assert.equal(transferred.globalReserved, 1, '全局层扣除 1');
-  assert.deepEqual(transferred.sessionReserved, { s1: 1 }, '会话层按会话扣除');
+  assert.deepEqual(transferred.taskReserved, { s1: 1 }, '任务层按任务键扣除（任务键＝根会话或自身会话）');
   assert.deepEqual(transferred.capMax, [{ provider: 'p', model: 'm', capMax: 1 }], 'CapMax_R 取相关条目所带上限');
   assert.equal(transferred.unconfirmedStreams, 0, '保留位不计入未确认数');
   assert.equal(first.runtime.streamConcurrency().reservedByRoute['p/m'], 1);
@@ -261,7 +270,7 @@ test('停用转存的路由保留位扣除同路由新实例的准入容量；�
   assert.equal(secondCalls, 0, '保留位期间不发起同路由新审查');
   assert.equal(second.runtime.streamConcurrency().reservedSlots[0].count, 1);
   // 登记表快照不经运行时实例也能读到（装配层与清扫程序直接读）。
-  const snapshot = globalThis[Symbol.for('approve-for-me.stream-residual-registry')].snapshot();
+  const snapshot = SHARED_SCOPE[REGISTRY_KEY].snapshot();
   assert.equal(snapshot.globalReserved, 1);
   assert.deepEqual(snapshot.capMax, [{ provider: 'p', model: 'm', capMax: 1 }]);
   assert.equal(snapshot.pendingReviews.length, 1);
@@ -556,14 +565,14 @@ test('配置收紧：收紧前取得位的在途审查转存后不被抢占，Ca
   assert.deepEqual(concurrency.capMax, [{ provider: 'p', model: 'm', capMax: 4 }]);
   assert.equal(first.runtime.stats().scheduler.running, 0, '旧实例的执行位随转存归还，三层占用改由保留位持有');
 
-  // 收紧后再启用：路由 2、全局 0。保留位不被抢占，仍在等旧任务返回。
+  // 收紧后再启用：路由 2、全局 4；四笔保留位占满全局（4＋在途 0 不低于 4），保留位不被抢占，仍在等旧任务返回。
   let secondCalls = 0;
   const second = harness({
     clock,
     sessions: ['s1', 's2', 's3', 's4'],
     presets: new Map(['s1', 's2', 's3', 's4'].map((id) => [id, 'auto-approve'])),
     records: false,
-    config: configOf(0, 4, [{ provider: 'p', model: 'm', max: 2 }]),
+    config: configOf(4, 4, [{ provider: 'p', model: 'm', max: 2 }]),
     resolveRoute: async () => ROUTE,
     review: async (binding, ctx) => {
       secondCalls += 1;
@@ -573,7 +582,7 @@ test('配置收紧：收紧前取得位的在途审查转存后不被抢占，Ca
   });
   const queued = second.request('s1', 'c-tight');
   await waitFor(() => second.runtime.pendingState('s1').entries.length === 1, '新请求进入队列');
-  assert.equal(second.runtime.pendingState('s1').entries[0].stage, 'queued', '全局 0：即使路由有余也不准入');
+  assert.equal(second.runtime.pendingState('s1').entries[0].stage, 'queued', '四笔保留位占满全局容量：即使路由有余也不准入');
   concurrency = second.runtime.streamConcurrency();
   assert.equal(concurrency.reservedSlots[0].count, 4, '保留位未被抢占');
   assert.equal(concurrency.globalReserved, 4);
@@ -586,7 +595,6 @@ test('配置收紧：收紧前取得位的在途审查转存后不被抢占，Ca
   assert.equal(secondCalls, 0);
   assert.equal(second.runtime.streamConcurrency().reservedSlots[0].count, 2);
   // 路由层：保留位 2 占满收紧后的路由上限 2，新请求仍排队；再释放一笔后才进入。
-  second.configInput.concurrency.max = 4;
   second.runtime.onConcurrencyChanged();
   await clock.tick();
   assert.equal(secondCalls, 0, '路由 2 被两笔保留位占满');
@@ -1032,8 +1040,8 @@ test('残留审计追加排在审计文件的进程级按文件写队列上：�
   // 审计文件上先排一个不结束的轮转（队列形状与 trace-store 的 runWithFileWriteQueue 相同）：残留审计追加只能排在它后面。
   const auditPath = 'X:/afm-queue-test/audit.log';
   const queueKey = Symbol.for('approve-for-me.file-write-queues');
-  const queues = globalThis[queueKey] instanceof Map ? globalThis[queueKey] : new Map();
-  globalThis[queueKey] = queues;
+  const queues = SHARED_SCOPE[queueKey] instanceof Map ? SHARED_SCOPE[queueKey] : new Map();
+  SHARED_SCOPE[queueKey] = queues;
   let resolveRotate;
   const rotateTask = new Promise((resolve) => { resolveRotate = resolve; });
   const seeded = { tail: rotateTask.then(() => undefined, () => undefined), entries: [{ operation: 'rotate' }], head: 'rotate' };

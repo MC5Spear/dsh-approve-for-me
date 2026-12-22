@@ -30,6 +30,7 @@
     "docs/user-reference.en.md",
     "docs/issues.md",
     "docs/requirements.md",
+    "docs/documentation-principles.md",
     "docs/design.md",
     "docs/verification.md",
     "client.js",

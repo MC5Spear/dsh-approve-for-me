@@ -1142,13 +1142,16 @@ test('ISS-595：内存行在出口处理完成前不持有原文，处理后与�
   const store = createTraceStore({ dir: 'mem', fs, redact: async (text) => { await gate; return mask(text); } });
   await store.init();
   const pending = store.record(entry({ requestReason: 'deploy with SECRET token', rationale: 'uses SECRET', toolArgsSummary: 'echo SECRET' }));
-  await ticks();
-  const before = await store.detail('s1', 'a1');
-  assert.equal(before.status, 'ok');
-  assert.equal(before.record.persisted, false, '写入仍在途');
-  assert.equal(before.record.requestReason, undefined, '处理完成前详情不给出正文字段');
-  assert.equal(JSON.stringify(before.record).includes('SECRET'), false, '整条详情不含原文');
-  release();
+  try {
+    await ticks();
+    const before = await store.detail('s1', 'a1');
+    assert.equal(before.status, 'ok');
+    assert.equal(before.record.persisted, false, '写入仍在途');
+    assert.equal(before.record.requestReason, null, '处理完成前详情不给出正文字段（字段留空为 null）');
+    assert.equal(JSON.stringify(before.record).includes('SECRET'), false, '整条详情不含原文');
+  } finally {
+    release();
+  }
   assert.equal(await pending, true);
   const after = await store.detail('s1', 'a1');
   assert.equal(after.record.persisted, true);
@@ -1636,7 +1639,7 @@ test('v13 清扫：删除在队首复核登记表——扫描后才到达的残�
   }
 });
 
-test('v13 清扫：登记表读不到或形态不识别时只按现有保护规则处理并注明；sessionReserved 映射与 session- 前缀同样保护', async () => {
+test('v13 清扫：登记表读不到或形态不识别时只按现有保护规则处理并注明；taskReserved 映射与 session- 前缀同样保护', async () => {
   const REG_KEY = Symbol.for('approve-for-me.stream-residual-registry');
   const previous = globalThis[REG_KEY];
   const clock = steppingClock();
@@ -1660,8 +1663,8 @@ test('v13 清扫：登记表读不到或形态不识别时只按现有保护规�
     report = await (await setup('mem2')).sweep();
     assert.deepEqual(report.deleted, ['a', 'b', 'c']);
     assert.equal(report.registryRead, false);
-    // 保留位按 sessionReserved 映射给出、会话 id 带 session- 前缀：同样保护 b。
-    globalThis[REG_KEY] = { snapshot: () => ({ events: [], reservedSlots: [], sessionReserved: { 'session-b': 1, c: 0 } }) };
+    // 保留位按 taskReserved 映射给出、会话 id 带 session- 前缀：同样保护 b。
+    globalThis[REG_KEY] = { snapshot: () => ({ events: [], reservedSlots: [], taskReserved: { 'session-b': 1, c: 0 } }) };
     report = await (await setup('mem3')).sweep();
     assert.deepEqual(report.deleted, ['a', 'c'], 'c 的保留位计数为 0 不保护，b 受保护');
     assert.equal(report.registryProtected, 1);
@@ -1760,7 +1763,7 @@ const jsonlFiles = (dir) => readdirSync(dir).filter((name) => name.endsWith('.js
 
 test('ISS-601／design §8.5：磁盘保留非零时读取列表与详情不触发清扫、不删除记录——清扫只在写入完成、会话结束、保护到期与设置保存后重查', async (t) => {
   const dir = makeDir(t);
-  const { runtime, timers } = retentionRuntime(dir, { maxRecords: 50, maxBytes: 8192, diskKeepSessions: 1, diskMaxBytes: 0 });
+  const { runtime, timers } = retentionRuntime(dir, { maxRecords: 50, maxBytes: 8192, diskKeepSessions: 1, diskMaxBytes: '' });
   await runtime.store.init();
   // 启动时 reconfigure 已按非零保留安排一次延迟清扫：先让它跑完（目录还是空的），此后目录里没有待触发的清扫。
   await runtime.store.flush();
@@ -1790,41 +1793,41 @@ test('ISS-601／design §8.5：磁盘保留非零时读取列表与详情不触�
   await runtime.stop();
 });
 
-test('ISS-601／design §9.2：diskKeepSessions 保存为 0 后，写入触发的下一次清扫按新值不删除；停止收尾的清扫同样不删', async (t) => {
+test('ISS-601／design §9.2：diskKeepSessions 保存为留空（不限）后，写入触发的下一次清扫按新值不删除；停止收尾的清扫同样不删', async (t) => {
   const dir = makeDir(t);
-  const { runtime, timers, setTrace } = retentionRuntime(dir, { diskKeepSessions: 1, diskMaxBytes: 0 });
+  const { runtime, timers, setTrace } = retentionRuntime(dir, { diskKeepSessions: 1, diskMaxBytes: '' });
   await runtime.store.init();
   await runtime.store.flush();
   for (const [name, hoursAgo] of [['a', 3], ['b', 2], ['c', 1]]) writeOldSessionFile(dir, name, hoursAgo);
-  // 设置页把会话数上限改回 0（关闭该维度）。保存不经过 reconfigure：存储里的值仍是 1，
+  // 设置页把会话数上限清空为 ''（不限）。保存不经过 reconfigure：存储里的值仍是 1，
   // 旧实现下一次清扫会把 a、b 删掉——用户以为已经停止清扫。
-  setTrace({ diskKeepSessions: 0, diskMaxBytes: 0 });
+  setTrace({ diskKeepSessions: '', diskMaxBytes: '' });
   assert.equal(runtime.store.stats().keepSessions, 1, '前置：存储尚未得知新值');
   const sweepBefore = runtime.store.lastSweep();
   assert.equal(await runtime.store.record(entry({ sessionId: 'd', approvalId: 'd1', callId: 'd1' })), true);
   assert.equal(await timers.fireNext(), true, '写入完成后安排了一次延迟清扫');
   await until(() => runtime.store.lastSweep() !== sweepBefore, '写入后的延迟清扫完成');
   const report = runtime.store.lastSweep();
-  assert.equal(report.ran, false, '清扫开始前读到 0：两个维度都关闭，不运行删除');
+  assert.equal(report.ran, false, '清扫开始前读到不限：两个维度都不限，不运行删除');
   assert.equal(report.reason, 'disabled');
-  assert.equal(runtime.store.stats().keepSessions, 0, '存储已按当前设置刷新');
+  assert.equal(runtime.store.stats().keepSessions, '', '存储已按当前设置刷新');
   assert.equal(runtime.store.stats().swept, 0);
   assert.deepEqual(jsonlFiles(dir), ['a.jsonl', 'b.jsonl', 'c.jsonl', 'd.jsonl'], '没有记录被删除');
   // 停止收尾的清扫同样按新值。
   await runtime.stop();
-  assert.equal(runtime.store.lastSweep().ran, false, '停止时的清扫也按 0/0 不运行');
+  assert.equal(runtime.store.lastSweep().ran, false, '停止时的清扫也按不限不运行');
   assert.deepEqual(jsonlFiles(dir), ['a.jsonl', 'b.jsonl', 'c.jsonl', 'd.jsonl']);
 });
 
 test('ISS-601／design §9.2：磁盘保留保存为非零后，下一次清扫按新值执行——会话数与总字节两个维度都在清扫时生效', async (t) => {
   const dir = makeDir(t);
-  const { runtime, setTrace } = retentionRuntime(dir, { diskKeepSessions: 0, diskMaxBytes: 0 });
+  const { runtime, setTrace } = retentionRuntime(dir, { diskKeepSessions: '', diskMaxBytes: '' });
   await runtime.store.init();
   await runtime.store.flush();
   for (const [name, hoursAgo] of [['a', 3], ['b', 2], ['c', 1]]) writeOldSessionFile(dir, name, hoursAgo);
-  assert.equal(runtime.store.stats().keepSessions, 0, '前置：启动时两个维度都关闭');
+  assert.equal(runtime.store.stats().keepSessions, '', '前置：启动时两个维度都不限');
   // 启用会话数上限 1：保存不经过 reconfigure，清扫开始前才读到。
-  setTrace({ diskKeepSessions: 1, diskMaxBytes: 0 });
+  setTrace({ diskKeepSessions: 1, diskMaxBytes: '' });
   let report = await runtime.store.sweep();
   assert.deepEqual(report.deleted, ['a', 'b'], '按新上限 1 删到只剩最新会话');
   assert.deepEqual(jsonlFiles(dir), ['c.jsonl']);
@@ -1833,30 +1836,30 @@ test('ISS-601／design §9.2：磁盘保留保存为非零后，下一次清扫�
   writeOldSessionFile(dir, 'a', 3);
   writeOldSessionFile(dir, 'b', 2);
   const oneFile = statSync(join(dir, 'c.jsonl')).size;
-  setTrace({ diskKeepSessions: 0, diskMaxBytes: oneFile });
-  assert.equal(runtime.store.stats().maxDiskBytes, 0, '前置：存储尚未得知新值');
+  setTrace({ diskKeepSessions: '', diskMaxBytes: oneFile });
+  assert.equal(runtime.store.stats().maxDiskBytes, '', '前置：存储尚未得知新值');
   report = await runtime.store.sweep();
   assert.deepEqual(report.deleted, ['a', 'b'], '按总字节上限删最旧两个');
   assert.equal(report.bytes, oneFile, '删除后总量不超过上限');
   assert.deepEqual(jsonlFiles(dir), ['c.jsonl']);
-  assert.equal(runtime.store.stats().keepSessions, 0);
+  assert.equal(runtime.store.stats().keepSessions, '');
   assert.equal(runtime.store.stats().maxDiskBytes, oneFile);
   await runtime.stop();
 });
 
-test('ISS-601／design §8.5：磁盘保留从 0/0 保存为非零后，设置保存事件安排一轮延迟清扫——不写入、不显式 sweep 也按新值收敛', async (t) => {
+test('ISS-601／design §8.5：磁盘保留从留空保存为非零后，设置保存事件安排一轮延迟清扫——不写入、不显式 sweep 也按新值收敛', async (t) => {
   const dir = makeDir(t);
-  const { runtime, timers, setTrace } = retentionRuntime(dir, { diskKeepSessions: 0, diskMaxBytes: 0 });
+  const { runtime, timers, setTrace } = retentionRuntime(dir, { diskKeepSessions: '', diskMaxBytes: '' });
   await runtime.store.init();
   await runtime.store.flush();
   for (const [name, hoursAgo] of [['a', 3], ['b', 2], ['c', 1]]) writeOldSessionFile(dir, name, hoursAgo);
-  assert.equal(timers.pending().length, 0, '前置：启动时 0/0，没有安排清扫');
-  assert.equal(runtime.store.stats().keepSessions, 0);
+  assert.equal(timers.pending().length, 0, '前置：启动时不限，没有安排清扫');
+  assert.equal(runtime.store.stats().keepSessions, '');
   const sweepBefore = runtime.store.lastSweep();
   // 设置页把会话数上限改为 1：保存只原地更新 volatile 引用，不经过 reconfigure，也不读取记录。
-  setTrace({ diskKeepSessions: 1, diskMaxBytes: 0 });
+  setTrace({ diskKeepSessions: 1, diskMaxBytes: '' });
   assert.equal(timers.pending().length, 0, '保存本身没有安排清扫——这正是缺口：要等下一次写入、会话结束或停止');
-  assert.equal(runtime.store.stats().keepSessions, 0, '存储尚未得知新值');
+  assert.equal(runtime.store.stats().keepSessions, '', '存储尚未得知新值');
   // 宿主发 loader/volatile-update（入口接线只对保留键转发）：只安排延迟清扫，不立即删除。
   runtime.onRetentionChanged();
   assert.equal(runtime.store.stats().keepSessions, 1, '保留参数已按当前设置刷新');
@@ -1868,11 +1871,11 @@ test('ISS-601／design §8.5：磁盘保留从 0/0 保存为非零后，设置�
   assert.deepEqual(runtime.store.lastSweep().deleted, ['a', 'b'], '不写入、不显式 sweep：按新上限 1 删到只剩最新会话');
   assert.deepEqual(jsonlFiles(dir), ['c.jsonl']);
   assert.equal(timers.pending().length, 0, '收敛后不再安排清扫');
-  // 改回 0 的事件同样只刷新参数：两个维度都关闭时不安排清扫，已删除的不会回来，其余文件保留。
-  setTrace({ diskKeepSessions: 0, diskMaxBytes: 0 });
+  // 改回留空（不限）的事件同样只刷新参数：两个维度都不限时不安排清扫，已删除的不会回来，其余文件保留。
+  setTrace({ diskKeepSessions: '', diskMaxBytes: '' });
   runtime.onRetentionChanged();
-  assert.equal(runtime.store.stats().keepSessions, 0);
-  assert.equal(timers.pending().length, 0, '0/0 不安排清扫');
+  assert.equal(runtime.store.stats().keepSessions, '');
+  assert.equal(timers.pending().length, 0, '不限时不安排清扫');
   assert.deepEqual(jsonlFiles(dir), ['c.jsonl']);
   await runtime.stop();
 });
@@ -2504,7 +2507,7 @@ test('ISS-606：故障记录带真实字段、当时上限（含单位）、用�
   assert.equal(serviceDetail.record.limit.source, null);
 });
 
-// ISS-513：语言时点——执行助手通知与插件自产原因按请求进入时的 `language.agent`（需求 §6.4.6），与 `language.ui` 无关。
+// ISS-513：语言时点——用户可见通知与理由按请求进入时的 `language.ui`（需求 §5.4），与 `language.prompt` 无关。
 const CJK = /[\u3400-\u9fff]/u;
 
 test('ISS-513：请求进入后把全局语言从 zh 改成 en，本条申请的待决通知与结算通知仍用进入时的中文；之后进入的请求用英文', async (t) => {
@@ -2512,17 +2515,17 @@ test('ISS-513：请求进入后把全局语言从 zh 改成 en，本条申请的
   let releaseReview;
   const reviewGate = new Promise((resolve) => { releaseReview = resolve; });
   let reviewCalls = 0;
-  // language.ui=en、language.agent=zh：通知与记录理由跟 agent，界面标签由客户端按 ui 渲染，服务端行里没有标签字段。
+  // language.ui=zh、language.prompt=en：通知、记录理由与界面标签跟 ui；提示词语言独立。
   const env = harness({
     records: true,
     clock,
-    config: { language: { ui: 'en', agent: 'zh' }, fallback: 'ask', human: { timeoutMs: 1000, timeoutFrom: 'request' } },
+    config: { language: { ui: 'zh', prompt: 'en' }, fallback: 'ask', human: { timeoutMs: 1000 } },
     review: async (binding, ctx) => {
       reviewCalls += 1;
       ctx.onStage('reviewing');
       if (reviewCalls === 1) {
-        // 申请期间改全局语言：配置门每次读取现算，此后进入的请求按 en；本条申请已持有进入时的 zh 快照。
-        env.configInput.language.agent = 'en';
+        // 申请期间改全局界面语言：配置门每次读取现算，此后进入的请求按 en；本条申请已持有进入时的 zh 快照。
+        env.configInput.language.ui = 'en';
         await reviewGate;
         return { kind: 'timeout' };
       }
@@ -2532,7 +2535,7 @@ test('ISS-513：请求进入后把全局语言从 zh 改成 en，本条申请的
   t.after(async () => { await env.runtime.stop(); env.cleanup(); });
   const outcome = env.request('s1', 'c-mid-language');
   await until(() => env.runtime.pendingState('s1').entries.some((entry) => entry.stage === 'reviewing'), '审查开始');
-  assert.equal(env.configInput.language.agent, 'en', '申请期间全局语言已改为 en');
+  assert.equal(env.configInput.language.ui, 'en', '申请期间全局界面语言已改为 en');
   releaseReview();
   await until(() => env.sent.length === 1, '待决通知');
   assert.match(env.sent[0].text, /^\[自动审批\] pwsh（请求 workspace-write） 已转交人工决定。如已收到这次申请的最终结果，请以该结果为准。/u, '待决通知用进入时的中文');
@@ -2586,7 +2589,7 @@ test('ISS-513：英文记录的 settle 行理由是纯英文——端口自产�
   const budget = harness({
     records: true,
     clock,
-    config: { language: { agent: 'en' }, reviewer: { timeoutMs: 100 } },
+    config: { language: { ui: 'en', prompt: 'en' }, reviewer: { timeoutMs: 100 } },
     review: (binding, ctx) => {
       ctx.onStage('reviewing');
       return new Promise((resolve, reject) => {

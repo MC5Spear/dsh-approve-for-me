@@ -37,7 +37,7 @@ function blockingReview() {
 }
 const base = { approvalId: 'afm-1', sessionId: 's1', binding: { approvalId: 'afm-1', callId: 'c1', toolName: 'pwsh', arguments: { command: 'Remove-Item x' }, justification: '清理' } };
 
-test('审查期间卡片：首次出现即可作答；awaitAnswer 只在真实作答时兑现；到点只让卡片失效不结束审查', async () => {
+test('审查期间卡片：首次出现即可作答；人工等待固定从转交人工起算；awaitAnswer 只在真实作答时兑现', async () => {
   const clock = fakeClock();
   const human = createHumanChannel({ now: clock.mono, wallNow: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
   const openedAtMono = clock.mono();
@@ -46,16 +46,15 @@ test('审查期间卡片：首次出现即可作答；awaitAnswer 只在真实�
     ...base,
     t0Mono: openedAtMono,
     timeoutMs: 1000,
-    timeoutFrom: 'request',
     reviewDeadlineMono: openedAtMono + 2000,
     reviewDeadlineAt: openedAtWall + 2000,
   }).kind, 'opened');
-  const state = human.pendingState('s1');
+  let state = human.pendingState('s1');
   assert.equal(state.entries.length, 1);
   assert.equal(state.entries[0].state, 'reviewing');
   assert.equal(state.entries[0].answerable, true);
   assert.equal(state.entries[0].deadlineKind, 'review', '审查阶段倒计时归属审查预算');
-  assert.equal(state.entries[0].remainingMs, 2000, '审查阶段显示审查剩余，不取人工截止');
+  assert.equal(state.entries[0].remainingMs, 2000, '审查阶段显示审查剩余，不取人工截止（审查中没有人工等待截止）');
   assert.equal(state.entries[0].deadlineAt, openedAtWall + 2000);
   assert.equal(state.entries[0].command, 'Remove-Item x');
   const answer = human.awaitAnswer('afm-1');
@@ -63,23 +62,38 @@ test('审查期间卡片：首次出现即可作答；awaitAnswer 只在真实�
   answer.then((value) => { resolved = value; });
   clock.advance(999);
   const beforeExpiry = human.pendingState('s1').entries[0];
-  assert.equal(beforeExpiry.answerable, true, '人工截止未到仍可作答');
+  assert.equal(beforeExpiry.answerable, true, '审查中可随时抢答');
   assert.equal(beforeExpiry.remainingMs, 1001, '审查剩余独立推进');
   clock.advance(1);
   await tick();
-  assert.equal(resolved, undefined, '人工截止到点不兑现抢答等待');
-  assert.equal(human.pendingState('s1').entries.length, 0, '到点后卡片失效');
-  assert.equal((await human.answer({ sessionId: 's1', approvalId: 'afm-1', outcome: 'allowed-once' })).status, 'no-pending');
-  // 审查先结算：断开等待、不可答；之后的点击无效。
-  human.open({ ...base, approvalId: 'afm-2', t0Mono: clock.mono(), timeoutMs: 5000 });
-  const answer2 = human.awaitAnswer('afm-2');
-  assert.equal(human.endReviewPhase('afm-2', 'reviewing'), true);
-  assert.equal(human.pendingState('s1').entries[0].answerable, false);
-  assert.equal((await human.answer({ sessionId: 's1', approvalId: 'afm-2', outcome: 'rejected' })).status, 'not-answerable');
-  let resolved2;
-  answer2.then((value) => { resolved2 = value; });
+  assert.equal(resolved, undefined, '未作答不兑现抢答等待');
+  const midReview = human.pendingState('s1').entries[0];
+  assert.equal(midReview.answerable, true, '审查阶段没有人工等待截止；人工时限从转交人工起算');
+  assert.equal(midReview.remainingMs, 1000);
+  // 抢答真实到达才兑现。
+  assert.equal(human.answer({ sessionId: 's1', approvalId: 'afm-1', outcome: 'allowed-once', receivedAtMono: clock.mono() }).status, 'answered');
+  assert.equal((await answer).kind, 'human-allow');
+  assert.equal(human.pendingState('s1').entries.length, 0);
+  // 转人工后到点：卡片失效、作答无效、等待按超时兑现。
+  const handoff = human.handoff({ ...base, approvalId: 'afm-2', t0Mono: clock.mono(), timeoutMs: 1000, cause: 'deny' });
+  assert.equal(handoff.opened, true);
+  clock.advance(1000);
   await tick();
-  assert.equal(resolved2, undefined, '审查先结算不兑现抢答等待');
+  assert.equal(human.pendingState('s1').entries.length, 0, '人工截止到点后卡片失效');
+  assert.equal((await human.answer({ sessionId: 's1', approvalId: 'afm-2', outcome: 'rejected' })).status, 'no-pending');
+  assert.equal((await handoff.result).kind, 'timeout', '人工等待到点按超时结算');
+  // 审查先结算：断开等待、不可答；之后的点击无效。
+  human.open({ ...base, approvalId: 'afm-3', t0Mono: clock.mono(), timeoutMs: 5000 });
+  const answer3 = human.awaitAnswer('afm-3');
+  assert.equal(human.endReviewPhase('afm-3', 'reviewing'), true);
+  assert.equal(human.pendingState('s1').entries[0].answerable, false);
+  assert.equal((await human.answer({ sessionId: 's1', approvalId: 'afm-3', outcome: 'rejected' })).status, 'not-answerable');
+  let resolved3;
+  answer3.then((value) => { resolved3 = value; });
+  await tick();
+  assert.equal(resolved3, undefined, '审查先结算不兑现抢答等待');
+  human.stopAll('plugin-stopped');
+  assert.equal(clock.pending(), 0);
 });
 
 test('抢答兑现：接收时刻在截止前有效；作答后登记撤回，重复点击 no-pending', async () => {
@@ -98,57 +112,63 @@ test('抢答兑现：接收时刻在截止前有效；作答后登记撤回，�
   assert.equal(human.stats().late, 0);
 });
 
-test('迟到答复：接收时刻晚于截止即无效（late），不改判、不兑现', async () => {
+test('迟到答复：转人工后接收时刻晚于人工截止即无效（late），不改判、不兑现', async () => {
   const clock = fakeClock();
   const human = createHumanChannel({ now: clock.mono, wallNow: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
-  human.open({ ...base, t0Mono: clock.mono(), timeoutMs: 1000, timeoutFrom: 'request' });
-  const answer = human.awaitAnswer('afm-1');
-  const late = human.answer({ sessionId: 's1', approvalId: 'afm-1', outcome: 'allowed-once', receivedAtMono: clock.mono() + 1001 });
+  const h = human.handoff({ ...base, t0Mono: clock.mono(), timeoutMs: 1000, cause: 'deny' });
+  const deadlineMono = clock.mono() + 1000;
+  const late = human.answer({ sessionId: 's1', approvalId: 'afm-1', outcome: 'allowed-once', receivedAtMono: deadlineMono + 1 });
   assert.equal(late.status, 'no-pending');
   assert.equal(late.late, true);
   let resolved;
-  answer.then((value) => { resolved = value; });
+  h.result.then((value) => { resolved = value; });
   clock.advance(1001);
   await tick();
-  assert.equal(resolved, undefined, '迟到答复不获得允许');
+  assert.equal(resolved.kind, 'timeout', '迟到答复不获得允许，等待到点按超时兑现');
+  assert.equal(human.stats().answered, 0);
+  assert.equal(human.stats().late, 1);
+  human.stopAll('plugin-stopped');
+  assert.equal(clock.pending(), 0);
 });
 
-test('转人工两种计时：request 用剩余时间；handoff 从转人工起算；到点或 0 立即拒绝且不显示卡片', async () => {
+test('转人工计时：固定从转交人工起算；旧 timeoutFrom 参数不再改变起算点；到点或 0 立即拒绝且不显示卡片', async () => {
   const clock = fakeClock();
   const human = createHumanChannel({ now: clock.mono, wallNow: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
-  // timeoutFrom=request：请求进入后 400ms 转人工，只剩 600ms。
+  // 请求进入后 400ms 才转人工：人工等待仍从转交时刻起算完整 timeoutMs。
   const t0 = clock.mono();
-  human.open({ ...base, t0Mono: t0, timeoutMs: 1000, timeoutFrom: 'request' });
+  human.open({ ...base, t0Mono: t0, timeoutMs: 1000 });
   clock.advance(400);
-  const h1 = human.handoff({ ...base, t0Mono: t0, timeoutMs: 1000, timeoutFrom: 'request', cause: 'error', reason: 'review failed' });
+  const h1 = human.handoff({ ...base, t0Mono: t0, timeoutMs: 1000, cause: 'error', reason: 'review failed' });
   assert.equal(h1.opened, true);
   const card = human.pendingState('s1').entries[0];
   assert.equal(card.state, 'waiting-human');
   assert.equal(card.cause, 'error');
   assert.equal(card.reason, 'review failed');
-  assert.equal(card.remainingMs, 600);
-  clock.advance(600);
+  assert.equal(card.remainingMs, 1000, '人工等待从转交人工起算，不扣审查耗时');
+  clock.advance(999);
+  assert.equal(human.pendingState('s1').entries[0].answerable, true);
+  clock.advance(1);
   const r1 = await h1.result;
   assert.equal(r1.kind, 'timeout');
   assert.equal(r1.failureCategory, 'human-timeout');
-  // timeoutFrom=handoff：转人工起算 1000ms。
-  const h2 = human.handoff({ ...base, approvalId: 'afm-2', t0Mono: clock.mono() - 5000, timeoutMs: 1000, timeoutFrom: 'handoff', cause: 'deny' });
+  // 旧 timeoutFrom='request' 已退役：即使传入也不从请求进入起算。
+  const h2 = human.handoff({ ...base, approvalId: 'afm-2', t0Mono: clock.mono() - 5000, timeoutMs: 1000, timeoutFrom: 'request', cause: 'deny' });
   assert.equal(h2.opened, true, '请求已进入很久仍有完整人工时间');
   assert.equal(human.pendingState('s1').entries[0].remainingMs, 1000);
   clock.advance(999);
   assert.equal(human.pendingState('s1').entries[0].answerable, true);
+  clock.advance(1);
+  assert.equal((await h2.result).kind, 'timeout');
   // timeoutMs=0：立即拒绝、不显示卡片。
-  const h3 = human.handoff({ ...base, approvalId: 'afm-3', t0Mono: clock.mono(), timeoutMs: 0, timeoutFrom: 'handoff' });
+  const h3 = human.handoff({ ...base, approvalId: 'afm-3', t0Mono: clock.mono(), timeoutMs: 0 });
   assert.equal(h3.opened, false);
   assert.equal((await h3.result).kind, 'timeout');
   assert.equal(human.pendingState('s1').entries.some((entry) => entry.approvalId === 'afm-3'), false);
-  // request 模式下已到点：不显示卡片直接超时。
-  const h4 = human.handoff({ ...base, approvalId: 'afm-4', t0Mono: clock.mono() - 2000, timeoutMs: 1000, timeoutFrom: 'request' });
-  assert.equal(h4.opened, false);
-  assert.equal((await h4.result).kind, 'timeout');
-  // open 时已到点同样不登记。
-  assert.equal(human.open({ ...base, approvalId: 'afm-5', t0Mono: clock.mono() - 2000, timeoutMs: 1000, timeoutFrom: 'request' }).kind, 'timeout');
+  // open 时 timeoutMs=0：不登记可答卡片。
+  assert.equal(human.open({ ...base, approvalId: 'afm-5', t0Mono: clock.mono() - 2000, timeoutMs: 0 }).kind, 'timeout');
   assert.equal(human.pendingState('s1').entries.some((entry) => entry.approvalId === 'afm-5'), false);
+  human.stopAll('plugin-stopped');
+  assert.equal(clock.pending(), 0);
 });
 
 test('转人工后作答：allow/deny 都兑现；自由文本只作说明；子代理请求无登记返回 no-pending', async () => {
@@ -187,13 +207,13 @@ test('分阶段倒计时：审查剩余已知/未知与人工剩余分开；setR
   const human = createHumanChannel({ now: clock.mono, wallNow: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
   const t0 = clock.mono();
   // 排队默认不消耗审查预算：审查截止未知，卡片渲染「正在审查」（无倒计时）。
-  human.open({ ...base, t0Mono: t0, timeoutMs: 8000, timeoutFrom: 'request' });
+  human.open({ ...base, t0Mono: t0, timeoutMs: 8000 });
   let card = human.pendingState('s1').entries[0];
   assert.equal(card.state, 'reviewing');
   assert.equal(card.deadlineKind, null, '未知审查截止不伪造类别');
   assert.equal(card.remainingMs, undefined, '未知审查剩余不伪造数字');
   assert.equal(card.deadlineAt, null);
-  assert.equal(card.answerable, true, '人工截止来自请求进入时刻，审查中仍可抢答');
+  assert.equal(card.answerable, true, '审查中随时可抢答');
   // 取得执行位后运行时写入审查截止：倒计时切到审查预算。
   clock.advance(500);
   assert.equal(human.setReviewDeadline('afm-1', { deadlineMono: clock.mono() + 3000, deadlineAt: clock.now() + 3000 }), true);
@@ -202,19 +222,19 @@ test('分阶段倒计时：审查剩余已知/未知与人工剩余分开；setR
   assert.equal(card.remainingMs, 3000);
   assert.equal(card.deadlineAt, clock.now() + 3000);
   assert.equal(human.setReviewDeadline('missing', { deadlineMono: 1 }), false, '未知审批不创建登记');
-  // 转人工：同一登记切到人工时钟，按请求进入起算的剩余时间。
-  const handoff = human.handoff({ ...base, t0Mono: t0, timeoutMs: 8000, timeoutFrom: 'request', cause: 'timeout', reason: '审查到点' });
+  // 转人工：同一登记切到人工时钟，人工等待固定从转交人工时刻起算。
+  const handoff = human.handoff({ ...base, t0Mono: t0, timeoutMs: 8000, cause: 'timeout', reason: '审查到点' });
   assert.equal(handoff.opened, true);
   card = human.pendingState('s1').entries[0];
   assert.equal(card.state, 'waiting-human');
   assert.equal(card.deadlineKind, 'human', '转人工后倒计时归属人工等待');
-  assert.equal(card.remainingMs, 7500, '人工截止仍是 t0 + human.timeoutMs');
+  assert.equal(card.remainingMs, 8000, '人工截止从转交人工时刻起算，不扣此前经过的时间');
   assert.equal(card.answerable, true);
   // 迟到的审查截止更新不改人工倒计时。
   human.setReviewDeadline('afm-1', { deadlineMono: clock.mono() + 100, deadlineAt: clock.now() + 100 });
   card = human.pendingState('s1').entries[0];
   assert.equal(card.deadlineKind, 'human');
-  assert.equal(card.remainingMs, 7500);
+  assert.equal(card.remainingMs, 8000);
   human.answer({ sessionId: 's1', approvalId: 'afm-1', outcome: 'rejected' });
   await handoff.result;
 });
@@ -624,50 +644,56 @@ test('运行时投影：复核缺项与端口故障码进入待答卡片，无�
   await quietPending;
 });
 
-test('queue-full 与 queue-timeout 在待答卡与审计里保留真实原因，不互相折叠', async (t) => {
+test('队列不设长度上限；排队等待固定上限 180 秒，到点按 queue-timeout 转人工并保留真实原因与 limit 事实', async (t) => {
+  const clock = fakeClock();
   const sessions = ['s1', 's2', 's3'];
   const presets = new Map(sessions.map((id) => [id, 'auto-approve']));
-  const setup = (review, concurrency) => {
-    const env = harness({ sessions, presets, config: { fallback: 'ask', human: { timeoutMs: 10000, timeoutFrom: 'handoff' }, concurrency }, review: review.review });
-    t.after(async () => {
-      review.resolve({ kind: 'model-allow', modelOutcome: 'allow' });
-      await env.runtime.stop();
-      env.cleanup();
-    });
-    return env;
-  };
-
-  // ① 队列已满：名额被在队请求占满，不占名额、随即转人工；原因保持 queue-full。
-  const fullReview = blockingReview();
-  const fullEnv = setup(fullReview, { max: 1, queueMax: 1, queueTimeoutMs: 10000 });
-  const first = fullEnv.request('s1', 'c-hold');
-  await waitFor(() => fullReview.started.count === 1, '第一个审查占住执行位');
-  const queued = fullEnv.request('s2', 'c-queue-wait');
-  await waitFor(() => fullEnv.runtime.pendingState('s2').entries.some((entry) => entry.stage === 'queued'), '第二个请求进入排队');
-  const full = fullEnv.request('s3', 'c-queue-full');
-  await waitFor(() => fullEnv.runtime.pendingState('s3').entries.some((entry) => entry.state === 'waiting-human'), '队列已满转人工卡片出现');
-  const fullCard = fullEnv.runtime.pendingState('s3').entries[0];
-  assert.equal(fullCard.cause, 'queue-full', '队列已满保留独立 cause');
-  assert.equal(fullCard.limit?.category, 'queue-full', 'limit 真实类别仍为 queue-full');
-  assert.ok(fullEnv.auditLines.some((line) => /phase=handoff/u.test(line) && /reason="queue-full"/u.test(line)), '审计原因写 queue-full');
-  fullEnv.runtime.answerPending({ sessionId: 's3', approvalId: fullCard.approvalId, outcome: 'rejected' });
-  fullReview.resolve({ kind: 'model-allow', modelOutcome: 'allow' });
-  await Promise.all([first, queued, full]);
-
-  // ② 排队到点：请求确实进入等待队列，等待时限到点后转人工；原因保持 queue-timeout。
-  const waitReview = blockingReview();
-  const waitEnv = setup(waitReview, { max: 1, queueMax: 1, queueTimeoutMs: 20 });
-  const hold = waitEnv.request('s1', 'c-hold-2');
-  await waitFor(() => waitReview.started.count === 1, '第一个审查占住执行位');
-  const timed = waitEnv.request('s2', 'c-queue-timeout');
-  await waitFor(() => waitEnv.runtime.pendingState('s2').entries.some((entry) => entry.state === 'waiting-human' && entry.cause === 'queue-timeout'), '排队到点转人工卡片出现');
-  const waitCard = waitEnv.runtime.pendingState('s2').entries[0];
-  assert.equal(waitCard.cause, 'queue-timeout', '排队到点保留 queue-timeout');
+  const review = blockingReview();
+  const env = harness({
+    clock,
+    sessions,
+    presets,
+    config: { fallback: 'ask', reviewer: { timeoutMs: 600000 }, human: { timeoutMs: 10000 }, concurrency: { max: 1 } },
+    review: review.review,
+  });
+  t.after(async () => {
+    review.resolve({ kind: 'model-allow', modelOutcome: 'allow' });
+    await env.runtime.stop();
+    env.cleanup();
+  });
+  // ① 无长度上限：执行位占满后，第二、第三条都进入等待队列（不出现 queue-full 拒绝）。
+  const hold = env.request('s1', 'c-hold');
+  await waitFor(() => review.started.count === 1, '第一个审查占住执行位');
+  const q2 = env.request('s2', 'c-queue-1');
+  const q3 = env.request('s3', 'c-queue-2');
+  await waitFor(() => env.runtime.pendingState('s2').entries.some((entry) => entry.stage === 'queued'), '第二条请求进入排队');
+  await waitFor(() => env.runtime.pendingState('s3').entries.some((entry) => entry.stage === 'queued'), '第三条请求进入排队');
+  assert.equal(env.runtime.stats().scheduler.queued, 2, '队列不设长度上限：两条都在队列中');
+  assert.equal(env.runtime.pendingState('s2').entries.some((entry) => entry.state === 'waiting-human'), false, '未到 180 秒不提前转人工');
+  const queuedCard = env.runtime.pendingState('s2').entries[0];
+  assert.equal(queuedCard.deadlineKind, 'queue', '排队中卡片显示排队倒计时');
+  assert.equal(queuedCard.remainingMs, 180000, '排队等待上限固定 180 秒');
+  // ② 推动固定 180 秒排队上限：不排队到容量（不释放执行位），两条排队请求都按 queue-timeout 转人工。
+  clock.advance(180000);
+  await waitFor(() => env.runtime.pendingState('s2').entries.some((entry) => entry.state === 'waiting-human' && entry.cause === 'queue-timeout'), '第二条排队到点转人工');
+  await waitFor(() => env.runtime.pendingState('s3').entries.some((entry) => entry.state === 'waiting-human' && entry.cause === 'queue-timeout'), '第三条排队到点转人工');
+  const waitCard = env.runtime.pendingState('s2').entries[0];
+  assert.equal(waitCard.cause, 'queue-timeout', '排队到点保留 queue-timeout 原因');
   assert.equal(waitCard.limit?.category, 'queue-timeout', '排队到点的 limit 类别为 queue-timeout');
-  assert.ok(waitEnv.auditLines.some((line) => /phase=handoff/u.test(line) && /reason="queue-timeout"/u.test(line)), '审计原因写 queue-timeout');
-  waitEnv.runtime.answerPending({ sessionId: 's2', approvalId: waitCard.approvalId, outcome: 'rejected' });
-  waitReview.resolve({ kind: 'model-allow', modelOutcome: 'allow' });
-  await Promise.all([hold, timed]);
+  assert.equal(waitCard.limit?.field, null, '排队等待上限没有可调设置字段');
+  assert.equal(waitCard.limit?.adjustable, 'none');
+  assert.equal(waitCard.limit?.value, 180000, '上限事实为固定 180000 ms');
+  assert.equal(waitCard.limit?.unit, 'ms');
+  assert.equal(waitCard.limit?.source, null);
+  assert.equal(waitCard.limit?.usage, 180000, '用量为本次实际等待时长');
+  assert.ok(env.auditLines.some((line) => /phase=handoff/u.test(line) && /reason="queue-timeout"/u.test(line)), '审计原因写 queue-timeout');
+  assert.equal(env.auditLines.some((line) => /queue-full/u.test(line)), false, '不再产生 queue-full 记录或文案');
+  env.runtime.answerPending({ sessionId: 's2', approvalId: waitCard.approvalId, outcome: 'rejected' });
+  const card3 = env.runtime.pendingState('s3').entries[0];
+  env.runtime.answerPending({ sessionId: 's3', approvalId: card3.approvalId, outcome: 'rejected' });
+  await Promise.all([q2, q3]);
+  review.resolve({ kind: 'model-allow', modelOutcome: 'allow' });
+  await hold;
 });
 
 test('ISS-639 人工通道：审查中有效答复到达即结算并撤卡，不等审查任务返回；未发起模型调用时审批位按非模型工作保留', async (t) => {
