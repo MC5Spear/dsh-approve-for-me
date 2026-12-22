@@ -45,7 +45,7 @@ test('设计 §5.1 两语原文：委派句、状态句和父侧说明逐字一�
 
 test('委派句：已覆盖子会话原位替换宿主固定句，并在 approval:policy 后插入状态句和父侧说明', () => {
   const presentation = { contexts: baseContexts() };
-  const changed = adaptPresentation(presentation, { session: child, gate: gateOf(factsOf()), cfg: { language: { agent: 'zh' } } });
+  const changed = adaptPresentation(presentation, { session: child, gate: gateOf(factsOf()), cfg: { language: { ui: 'zh' } } });
   assert.equal(changed, true);
   assert.deepEqual(presentation.contexts.map((row) => row.name), ['working-directory', 'approval:policy', STATUS_NAME, PLUGIN_DELEGATION_NAME, GUIDANCE_NAME]);
   assert.equal(presentation.contexts[2].text, statusTextOf('covered', 'zh'));
@@ -54,16 +54,16 @@ test('委派句：已覆盖子会话原位替换宿主固定句，并在 approva
   assert.equal(presentation.contexts[4].text, guidanceTextOf('zh', []), '未创建子任务只给适用条件');
 });
 
-test('状态句：未覆盖时交宿主应答者，ask 与 never 按当前策略决定是否为空；英文与中文按 language.agent 取', () => {
+test('状态句：未覆盖时交宿主应答者，ask 与 never 按当前策略决定是否为空；英文与中文按 language.ui 取', () => {
   for (const lang of ['en', 'zh']) {
     for (const status of ['uncovered', 'ask-written']) {
       const presentation = { contexts: baseContexts() };
-      adaptPresentation(presentation, { session: child, gate: gateOf(factsOf({ covered: false })), cfg: { language: { agent: lang } } });
+      adaptPresentation(presentation, { session: child, gate: gateOf(factsOf({ covered: false })), cfg: { language: { ui: lang } } });
       assert.equal(presentation.contexts.find((row) => row.name === STATUS_NAME).text, statusTextOf(status, lang));
       assert.equal(presentation.contexts.find((row) => row.name === PLUGIN_DELEGATION_NAME).text, delegationTextOf(lang));
     }
     const never = { contexts: baseContexts() };
-    adaptPresentation(never, { session: child, gate: gateOf(factsOf({ approval: 'never', covered: false })), cfg: { language: { agent: lang } } });
+    adaptPresentation(never, { session: child, gate: gateOf(factsOf({ approval: 'never', covered: false })), cfg: { language: { ui: lang } } });
     assert.equal(never.contexts.some((row) => row.name === STATUS_NAME), false, '有效审批非 ask 不补状态句');
     assert.equal(never.contexts.find((row) => row.name === PLUGIN_DELEGATION_NAME).text, 'host fixed sentence', '非 ask 透传宿主原文');
     assert.equal(never.contexts.find((row) => row.name === GUIDANCE_NAME).text, guidanceTextOf(lang, []));
@@ -73,9 +73,9 @@ test('状态句：未覆盖时交宿主应答者，ask 与 never 按当前策略
 test('空状态句条目按当前为空但本步可用保留，并可在下一次求值填回', () => {
   const presentation = { contexts: [...baseContexts(), { name: STATUS_NAME, order: 116, text: '' }] };
   adaptPresentation(presentation, { session: child, gate: gateOf(factsOf({ approval: 'ask', covered: true })), cfg: {} });
-  assert.equal(presentation.contexts.find((row) => row.name === STATUS_NAME).text, statusTextOf('covered', 'en'));
+  assert.equal(presentation.contexts.find((row) => row.name === STATUS_NAME).text, statusTextOf('covered', 'zh'));
   adaptPresentation(presentation, { session: child, gate: gateOf(factsOf({ approval: 'ask', covered: false })), cfg: {} });
-  assert.equal(presentation.contexts.find((row) => row.name === STATUS_NAME).text, statusTextOf('uncovered', 'en'));
+  assert.equal(presentation.contexts.find((row) => row.name === STATUS_NAME).text, statusTextOf('uncovered', 'zh'));
   adaptPresentation(presentation, { session: child, gate: gateOf(factsOf({ approval: 'never', covered: false })), cfg: {} });
   const empty = presentation.contexts.find((row) => row.name === STATUS_NAME);
   assert.ok(empty, '空条目保留供同一步重新求值');
@@ -91,7 +91,7 @@ test('委派句：同一装配幂等，同名占位只留一项；父侧说明�
     { id: 'unknown', policy: undefined },
   ];
   const presentation = { contexts: [...baseContexts(), { name: PLUGIN_DELEGATION_NAME, order: 118, text: 'stale' }] };
-  const options = { session: child, gate: gateOf(factsOf({ guidanceItems: items })), cfg: { language: { agent: 'en' } } };
+  const options = { session: child, gate: gateOf(factsOf({ guidanceItems: items })), cfg: { language: { ui: 'en' } } };
   assert.equal(adaptPresentation(presentation, options), true);
   assert.equal(presentation.contexts.filter((row) => row.name === PLUGIN_DELEGATION_NAME).length, 1);
   assert.equal(presentation.contexts.filter((row) => row.name === STATUS_NAME).length, 1);
@@ -114,7 +114,7 @@ test('父侧说明：设置关闭、跳过委派仍按当前事实生成；自�
   adaptPresentation(off, {
     session: root,
     gate: gateOf(factsOf({ child: false, guidanceItems: [{ id: 'sub', policy: 'ask', covered: false }] })),
-    cfg: { mode: 'off', language: { agent: 'zh' }, trigger: { presets: ['auto-approve'], subagents: 'review' } },
+    cfg: { mode: 'off', language: { ui: 'zh' }, trigger: { presets: ['auto-approve'], subagents: 'review' } },
   });
   assert.ok(off.contexts.some((row) => row.name === GUIDANCE_NAME));
   assert.match(off.contexts.find((row) => row.name === GUIDANCE_NAME).text, /"sub": 有效策略 ask，由 DSH 配置的审批应答者处理/u);
@@ -141,7 +141,7 @@ test('委派句：未核实本机委派、没有宿主固定句时不补造；�
   adaptPresentation(noHost, { session: child, gate: gateOf(factsOf()), cfg: {} });
   assert.equal(noHost.contexts.some((row) => row.name === PLUGIN_DELEGATION_NAME), false, '宿主没有固定句时不新增委派句');
   assert.equal(noHost.contexts.some((row) => row.name === STATUS_NAME), true, '状态句仍补');
-  assert.equal(noHost.contexts.find((row) => row.name === STATUS_NAME).text, statusTextOf('covered', 'en'));
+  assert.equal(noHost.contexts.find((row) => row.name === STATUS_NAME).text, statusTextOf('covered', 'zh'), '未上报界面语言回退中文');
 
   const placeholder = { contexts: [{ name: PLUGIN_DELEGATION_NAME, order: 118, text: 'stale' }] };
   adaptPresentation(placeholder, { session: child, gate: gateOf(factsOf()), cfg: {}, hostProvided: false });

@@ -117,6 +117,8 @@ const RETAINED = [
   'guard-permission-identification.test.mjs',
   // bundle patch 装订面；说明文案断言按需求 §6.4 定稿，基线 cordis.patch.yml 待合并更新
   'bundle-patch.test.mjs',
+  // 0.3.0 r2 后端：1 页双语提示词宪章、动态附段、语言分工、危险拒绝约束句与定稿文案（design §10）。
+  'backend-w4-prompt-language-030.test.mjs',
 ];
 
 const here = new URL('.', import.meta.url);
