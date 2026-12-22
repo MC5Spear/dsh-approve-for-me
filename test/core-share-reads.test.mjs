@@ -741,38 +741,29 @@ test('四个关闭态专用码：三个码的现行句不变、关闭态在其�
   assert.equal(localizedToolMessage('zh', { code: 'PATH_SYMLINK_UNSUPPORTED' }, { shareReads: false }).message.includes('共享盘读取已关闭'), false);
 });
 
-test('系统提示“调查方法”段的关闭句：如实说明没有查询的路径及原因，不引导模型劝用户打开开关；开启句不变；非 Windows 按挂载共享取句', () => {
+test('系统提示“调查方法”段的共享盘开关句：关闭句说明跳过并说明未查询原因，不引导模型劝用户打开开关；开启句为定稿；各平台同一句', () => {
   const build = (language, shareReads, platform = 'win32') => buildSystemPrompt({ language, policy: { status: 'applied', language, text: 'POLICY', digest: 'd' }, toolDefinitions: [], shareReads, platform });
-  // 共享盘读取关闭时的提示，中英文都待需求负责人定稿（design §15.1 第 10 项）。
   const OFF_NOTE = {
-    zh: '共享盘读取已关闭：文件工具不访问网络共享（UNC 路径与映射盘符），盘符类型无法确认的路径也不查询，也不经本地链接到达共享；相关调用会返回说明而没有访问。遇到因此没有查询的路径时，如实说明本次没有查询这条路径及原因，按风险与授权继续判断；可以建议改用本地路径。路径可能在共享盘不是拒绝理由。',
-    en: 'Reading network shares is turned off: the file tools do not access network shares (UNC paths and mapped drives), do not query paths whose drive type cannot be confirmed, and do not reach shares through local links; such calls return an explanation without accessing anything. When a path is not queried for this reason, state that it was not queried this time and why, then continue under the risk and authorization rules. You may suggest a local path. A path possibly being on a share is not a reason to deny.',
+    zh: '共享盘读取已关闭：文件工具会跳过 UNC、映射网络盘和符号链接（含类型无法确认的路径），并说明未查询的原因。',
+    en: 'Reading network shares is disabled: file tools skip UNC paths, mapped network drives, and symlinks (including paths whose type cannot be confirmed), and explain why a path was not queried.',
   };
-  const NON_WINDOWS_OFF_NOTE = {
-    zh: '共享盘读取已关闭：文件工具不访问挂载到本地目录的网络共享（如 NFS、SMB），挂载类型无法确认的路径也不查询，也不经本地链接到达共享；相关调用会返回说明而没有访问。遇到因此没有查询的路径时，如实说明本次没有查询这条路径及原因，按风险与授权继续判断；可以建议改用本地路径。路径可能在共享盘不是拒绝理由。',
-    en: 'Reading network shares is turned off: the file tools do not access network shares mounted to local directories (such as NFS or SMB), do not query paths whose mount type cannot be confirmed, and do not reach shares through local links; such calls return an explanation without accessing anything. When a path is not queried for this reason, state that it was not queried this time and why, then continue under the risk and authorization rules. You may suggest a local path. A path possibly being on a share is not a reason to deny.',
+  const ON_NOTE = {
+    zh: '共享盘读取已开启：可按需只读查看 DSH 有权限访问的共享路径与映射盘符，仍不跟随本地链接。',
+    en: 'Reading network shares is enabled: you may read permitted share paths and mapped drives read-only as needed; local links are still not followed.',
   };
-  for (const [lang, index] of [['zh', 0], ['en', 1]]) {
-    const off = build(lang, false);
-    assert.equal(off.shareReadsNote, OFF_NOTE[lang]);
-    assert.ok(off.text.includes(off.shareReadsNote));
+  for (const lang of ['zh', 'en']) {
+    for (const platform of ['win32', 'linux', 'darwin']) {
+      const off = build(lang, false, platform);
+      assert.equal(off.shareReadsNote, OFF_NOTE[lang], `${lang}/${platform} 关闭句`);
+      assert.ok(off.text.includes(off.shareReadsNote));
+      const on = build(lang, true, platform);
+      assert.equal(on.shareReadsNote, ON_NOTE[lang], `${lang}/${platform} 开启句`);
+      assert.ok(on.text.includes(on.shareReadsNote));
+    }
     for (const banned of ['请用户在插件设置中开启', 'ask the user to turn on', '缺少的资料只在共享盘上时', 'If missing material exists only on a share']) {
       assert.equal(OFF_NOTE[lang].includes(banned), false, `${lang} 关闭句不再出现“${banned}”`);
     }
-    const linuxOff = build(lang, false, 'linux');
-    assert.equal(linuxOff.shareReadsNote, NON_WINDOWS_OFF_NOTE[lang]);
-    assert.ok(linuxOff.text.includes(linuxOff.shareReadsNote));
-    for (const banned of ['UNC', '盘符', 'mapped drives', 'drive type']) {
-      assert.equal(NON_WINDOWS_OFF_NOTE[lang].includes(banned), false, `${lang} 非 Windows 关闭句不出现“${banned}”`);
-    }
   }
-  const on = build('en', true);
-  assert.equal(on.shareReadsNote, 'Reading network shares is turned on: when needed, the file tools may read share paths and mapped drives that DSH permits, taking only material relevant to this decision; local links are still not followed. No other network access is allowed.');
-  assert.ok(on.text.includes(on.shareReadsNote));
-  const linuxOn = build('zh', true, 'linux');
-  assert.equal(linuxOn.shareReadsNote, '共享盘读取已开启：需要时可用文件工具读取 DSH 有权限访问的挂载网络共享路径，只取与本次判断有关的资料；本地链接仍不跟随。这不允许任何其他联网。');
-  assert.ok(linuxOn.text.includes(linuxOn.shareReadsNote));
-  assert.equal(build('en', true, 'linux').shareReadsNote, 'Reading network shares is turned on: when needed, the file tools may read mounted network share paths that DSH permits, taking only material relevant to this decision; local links are still not followed. No other network access is allowed.');
   assert.equal(build('zh', undefined).shareReadsNote.includes('已关闭'), true, '读不到设置按关闭处理');
 });
 
@@ -1365,9 +1356,12 @@ test('真实调查流程：四个关闭态专用码的完整说法都经审查�
       assert.equal(seen.code, 'CWD_PATH_UNSUPPORTED', `${lang}：${label}`);
       assert.equal(seen.message, SHARE_OFF_SENTENCES.CWD_PATH_UNSUPPORTED[index], `${lang}：${label}时相对路径的完整说法`);
     }
-    // 系统提示的关闭句带“如实说明没有查询及原因”，不再引导模型劝用户打开开关。
+    // 系统提示的关闭句为当前定稿：说明跳过并说明未查询原因，不引导模型劝用户打开开关。
     const system = share.llm.calls[0].system;
-    assert.ok(system.includes('如实说明本次没有查询这条路径及原因') || system.includes('state that it was not queried this time and why'), `${lang}：系统提示交代怎样应对缺项`);
+    const offNote = index === 0
+      ? '共享盘读取已关闭：文件工具会跳过 UNC、映射网络盘和符号链接（含类型无法确认的路径），并说明未查询的原因。'
+      : 'Reading network shares is disabled: file tools skip UNC paths, mapped network drives, and symlinks (including paths whose type cannot be confirmed), and explain why a path was not queried.';
+    assert.ok(system.includes(offNote), `${lang}：系统提示带关闭句`);
     for (const banned of ['请用户在插件设置中开启', 'ask the user to turn on', '不连接网络', 'without network access']) {
       assert.equal(system.includes(banned), false, `${lang}：系统提示不出现“${banned}”`);
     }
@@ -1381,7 +1375,7 @@ test('审查入口：同一申请只读一次设置，补读与工具共用同�
   assert.equal(off.records[0].shareReads, false, '记录回调带同一读数');
   assert.equal(off.fs.calls.some((call) => call.path.startsWith('\\\\srv')), false, '关闭态：UNC 读取没有到达宿主');
   assert.deepEqual(off.fs.calls.map((call) => call.path), ['C:\\w\\AGENTS.md', 'C:\\w\\AGENTS.md', 'C:\\w\\AGENTS.md'], '本机工作目录的补读照常进行');
-  assert.ok(off.llm.calls[0].system.includes('Reading network shares is turned off:'), '系统提示带关闭句');
+  assert.ok(off.llm.calls[0].system.includes('Reading network shares is disabled:'), '系统提示带关闭句');
   const entry = off.verdict.investigation.tools.find((item) => item.name === 'read_file');
   assert.equal(entry.status, 'error');
   assert.equal(entry.code, 'PATH_NETWORK_UNSUPPORTED');
@@ -1390,7 +1384,7 @@ test('审查入口：同一申请只读一次设置，补读与工具共用同�
   assert.equal(on.verdict.shareReads, true);
   assert.equal(on.records[0].shareReads, true);
   assert.ok(on.fs.calls.some((call) => call.path === '\\\\srv\\share\\f' && call.method === 'readByteRange'), '开启态：UNC 内容经宿主按字节窗口读取');
-  assert.ok(on.llm.calls[0].system.includes('Reading network shares is turned on:'), '系统提示带开启句');
+  assert.ok(on.llm.calls[0].system.includes('Reading network shares is enabled:'), '系统提示带开启句');
   // 配置里没有该字段：按关闭处理并记 false。
   const absent = await reviewWithTools(undefined);
   assert.equal(absent.verdict.shareReads, false);

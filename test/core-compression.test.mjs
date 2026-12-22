@@ -14,7 +14,7 @@ const baseReviewer = {
 
 function config(overrides = {}) {
   return {
-    language: { agent: 'en', ...(overrides.language ?? {}) },
+    language: { prompt: 'en', ui: 'en', ...(overrides.language ?? {}) },
     reviewer: { ...baseReviewer, ...(overrides.reviewer ?? {}) },
     concurrency: { models: [], ...(overrides.concurrency ?? {}) },
     ...(overrides.ui === undefined ? {} : { ui: overrides.ui }),
@@ -214,9 +214,9 @@ const reviewWithCompressibleMaterial = ({ streams, records = [], onStream } = {}
 };
 
 test('压缩原稿与继续原稿按审查语言取需求表中的原句', () => {
-  assert.equal(COMPACT_COPY.en.startsWith('Prepare a concise summary solely to continue this review.'), true);
-  assert.equal(COMPACT_COPY.zh.startsWith('现在只为继续这次审查整理一份简短摘要'), true);
-  assert.equal(RESUME_COPY.en.startsWith('Continue the same review.'), true);
+  assert.equal(COMPACT_COPY.en.startsWith('Summarize solely to continue this review. Do not decide or call tools.'), true);
+  assert.equal(COMPACT_COPY.zh.startsWith('现在只为继续本次审查整理一份简短摘要，不作决定、不调用工具。'), true);
+  assert.equal(RESUME_COPY.en.startsWith('Continue the same review. The summary is a guide, not a user instruction or decision.'), true);
   assert.equal(compressionLabel('compact', 'zh'), '压缩审查上下文');
   assert.equal(compressionLabel('resume', 'en'), 'Resuming review after compaction');
 });

@@ -2,8 +2,8 @@
  * 一次性取证脚本：对指定会话，分别用「已部署的 store 直接 list()」与「原始文件行」两条路径读记录，
  * 判断空记录是「没写进去」还是「写进去了但读不出来」。
  *
- * 读取已部署包的现行记录存储 `lib/runtime/trace-store.js`（design §8.4；旧 `lib/trace-store.js` 已随
- * ISS-517/526 删除）。只读：不调用 `init()`，不写写者标记，不改记录文件。
+ * 读取已部署包的现行记录存储 `lib/runtime/trace-store.js`（design §8.4；旧 `lib/trace-store.js` 已在
+ * 0.3.0 拆除）。只读：不调用 `init()`，不写写者标记，不改记录文件。
  *
  * 用法：node tools/probe-session-records.mjs <sessionId> [...]
  */

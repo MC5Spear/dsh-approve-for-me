@@ -2574,7 +2574,7 @@ async function reviewWithStream({ scripts, events, bindingExtra = {} }) {
     record: () => {},
   });
   const cfg = {
-    language: { agent: 'en' },
+    language: { prompt: 'en' },
     reviewer: { model: 'p/reviewer', parentModelRules: [], byParentModel: {}, timeoutMs: 60000 },
     concurrency: { models: [] },
   };
@@ -2713,9 +2713,9 @@ test('权限变更事实块附在动作块之后，只陈述对象、设置与�
     cfg: {},
     reader,
   });
-  assert.match(materials.permissionFacts ?? '', /Objects: D:\\work/u);
+  assert.match(materials.permissionFacts ?? '', /对象: D:\\work/u);
   assert.match(materials.permissionFacts ?? '', /Users:\(OI\)\(CI\)F/u);
-  assert.match(materials.permissionFacts ?? '', /recursive/u);
+  assert.match(materials.permissionFacts ?? '', /递归/u);
   const rendered = renderMaterials(materials, 'en');
   const actionIndex = rendered.findIndex((block) => block.id === 'action');
   const factsIndex = rendered.findIndex((block) => block.id === 'permission-facts');
@@ -2728,13 +2728,13 @@ test('权限变更事实块：相对对象标相对执行目录，变量对象�
   const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
   const relative = await assembleContext({
     binding: bindingOf('s1', { toolName: 'pwsh', cwdKnown: false, cwd: undefined, sessionCwdKnown: false, sessionCwd: undefined, arguments: { command: 'chmod 755 sub/file.txt' } }),
-    cfg: { language: { agent: 'zh' } },
+    cfg: { language: { ui: 'zh' } },
     reader,
   });
   assert.match(relative.permissionFacts ?? '', /sub\/file\.txt \(相对执行目录\)/u);
   const dynamic = await assembleContext({
     binding: bindingOf('s1', { toolName: 'pwsh', arguments: { command: 'icacls $env:TEMP\\x /grant Users:F' } }),
-    cfg: { language: { agent: 'zh' } },
+    cfg: { language: { ui: 'zh' } },
     reader,
   });
   assert.match(dynamic.permissionFacts ?? '', /\$env:TEMP\\x/u);

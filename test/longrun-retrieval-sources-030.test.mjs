@@ -181,7 +181,7 @@ test('ISS-716/6.4：finalizeBudget 缩短较早代理报告、保留最近两条
   assert.ok(reports.length >= 10, `agent report blocks expected, got ${reports.length}`);
   const newestTwo = reports.slice(-2);
   for (const block of newestTwo) assert.ok(block.text.includes('x'.repeat(1000)), 'newest two keep full text');
-  assert.ok(reports.some((block) => block.text.startsWith('[subagent report omitted')), 'older reports omitted with resume line');
+  assert.ok(reports.some((block) => /^\[子代理报告已省略；完整原文在 seq \d+，用 history_page 读取\]$/u.test(block.text)), 'older reports omitted with resume line');
   assert.notEqual(materials.budget.assemblyFailed, true);
   // 极小窗口：全部缩到占位行仍放不下 → assemblyFailed 且 needsCompression 为真（等待审查内压缩）。
   const tiny = await assembleContext({
@@ -237,7 +237,7 @@ test('decisionSource：装配在通用拒绝文案的 tool/result 上按事件�
     const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
     const index = createRefusalIndex();
     for (const [sessionId, callId, fields] of records) index.record({ kind: 'settle', sessionId, callId, ...fields });
-    return assembleContext({ binding: bindingOf('s1', { intake: { throughSeq: 7 } }), cfg: { language: { prompt: language } }, reader, cache: createExtractCache(), refusalIndex: index, modelInfo: { contextWindow: 12000, defaultMaxTokens: 1000 } });
+    return assembleContext({ binding: bindingOf('s1', { intake: { throughSeq: 7 } }), cfg: { language: { ui: language } }, reader, cache: createExtractCache(), refusalIndex: index, modelInfo: { contextWindow: 12000, defaultMaxTokens: 1000 } });
   };
   const materials = await build([
     ['s1', 'c-time', { decisionSource: 'timeout', finalOutcome: 'rejected' }],

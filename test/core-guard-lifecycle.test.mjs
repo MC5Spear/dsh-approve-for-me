@@ -485,8 +485,8 @@ test('apply：审计内存日志有界，只保留最近行；通知出口接到
   assert.equal(notices[0].source, 'rule');
   assert.equal(notices[0].rule, 'H1');
   assert.equal(notices[0].stage, 'screened', '入队前的规则直拒记 screened');
-  assert.equal(notices[0].language, 'en', '默认 language.agent=en：理由是英文文案');
-  assert.match(notices[0].reason, /Hard rule H1 matched/u);
+  assert.equal(notices[0].language, 'zh', '默认 language.ui=auto 且客户端未上报：回退 zh，理由是中文文案');
+  assert.match(notices[0].reason, /专项规则 H1 命中/u);
   assert.equal(notices[0].binding.callId, 'c2');
   // 有界入口：经出口写入的审计行超过上限时淘汰最旧的行（用名单外预设的逐次跳过审计触发）。
   const many = makeCtx({ ...SERVICES, permissionPresets: { ...SERVICES.permissionPresets, current: () => 'read-only' } });

@@ -63,7 +63,14 @@ test('接件账本：asked 记账、callId 唯一匹配、祖先按当时 seq �
   const resolved = ledger.resolve({ agent: { session: current }, toolName: 'shell', callId: 'c1' });
   assert.equal(resolved.throughSeq, 1, 'askedSeq-1 是申请前最后一个可提交事件');
   assert.equal(resolved.ambiguous, false);
-  assert.deepEqual(resolved.ancestors, [{ sessionId: 'root', live: true, throughSeq: 4 }]);
+  assert.equal(resolved.ancestors.length, 1);
+  const [ancestor] = resolved.ancestors;
+  assert.equal(ancestor.sessionId, 'root');
+  assert.equal(ancestor.live, true);
+  assert.equal(ancestor.throughSeq, 4);
+  assert.equal(ancestor.depth, 1, '祖先深度按委派链逐级编号');
+  assert.equal(ancestor.relation, 'ancestor:1');
+  assert.equal(ancestor.basis, 'intake', '存活祖先按接件时的 seq 采样');
   assert.equal(ledger.size(), 0, '匹配即消费');
 });
 
@@ -80,8 +87,10 @@ test('接件账本：无 callId 的多候选取最早一条并标范围不确定
   assert.equal(resolved.throughSeq, 1);
   assert.equal(resolved.ambiguous, true);
   assert.equal(resolved.candidateCount, 2);
-  assert.equal(ledger.size(), 1, '只消费选中的最早一条，不按先进先出配给另一笔');
+  assert.equal(ledger.size(), 2, '多候选有歧义时不消费任何条目，等 decided 清理');
   ledger.onSessionEvent(current, { type: 'approval/decided', seq: 5, data: { id: 'a2' } });
+  assert.equal(ledger.size(), 1, 'decided 只清理对应条目');
+  ledger.onSessionEvent(current, { type: 'approval/decided', seq: 6, data: { id: 'a1' } });
   assert.equal(ledger.size(), 0);
 });
 
