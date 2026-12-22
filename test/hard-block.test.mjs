@@ -284,20 +284,26 @@ test('H3：Start-Process 与 explorer 不做硬性拦截（走 3.3 第 6 条审�
   assert.equal(hardCmd('mshta vbscript:msgbox'), undefined, '非 http(s) 形态不在 H3 字面域');
 });
 
-test('命令文本内的引号段按整体过检（不做内容级豁免）', () => {
-  // 需求 §10 H1 定稿尾句：写在命令文本内部的内容（如 git commit -m 的引号内说明）不做内容级
-  // 识别与豁免，按命令文本整体过检；误命中按 §3.3 改写重送条款消化。
-  assert.equal(hardCmd('git commit -m "Remove-Item -Recurse -Force C:\\probe\\a"').code, 'hard-h1-powershell');
-  assert.equal(hardCmd('git commit -am "rd /s /q %TEMP%\\probe"').code, 'hard-h1-cmd');
-  assert.equal(hardCmd('echo "rm -rf /probe/sample"').code, 'hard-h1-posix', '引号段属命令文本，偏多拦口径');
+test('命令文本内的引号段：白名单参数按数据，可执行子表达式仍过检（design §8.1）', () => {
+  // 白名单非执行型命令的参数是数据（design §8.1，需求 §10 H2 绝不误伤只读命令）：
+  // git commit 的提交说明、grep 的模式参数都不按删除命令检查。
+  assert.equal(hardCmd('git commit -m "Remove-Item -Recurse -Force C:\\probe\\a"'), undefined);
+  assert.equal(hardCmd('git commit -am "rd /s /q %TEMP%\\probe"'), undefined);
+  assert.equal(hardCmd('echo "rm -rf /probe/sample"'), undefined);
+  // 可执行子表达式/脚本块不享受豁免：$()、反引号、@(、独立 { 触发保守检查。
+  assert.equal(hardCmd('git commit -m "$(rm -rf x)"')?.code, 'hard-h1-posix');
+  assert.equal(hardCmd('echo "$(rm -rf /probe/sample)"')?.code, 'hard-h1-posix');
+  assert.equal(hardCmd('grep -n "$(rm -rf /probe)" notes.md')?.code, 'hard-h1-posix');
+  assert.equal(hardCmd('Write-Host "@(Remove-Item -Recurse C:\\probe)"')?.code, 'hard-h1-powershell');
   assert.equal(hardCmd("& 'Remove-Item' -Force $home").code, 'hard-h2-target', '调用算子引号形态同样过检');
   // 旗标侧同样剥引号：shell 先行去引号后 `rm "-rf"` 等价 `rm -rf`，不剥会留下绕过 H1 的降级缝。
   assert.equal(hardCmd('rm "-rf" /probe/sample').code, 'hard-h1-posix');
   assert.equal(hardCmd("rm '-r' '-f' /probe/sample").code, 'hard-h1-posix');
   assert.equal(hardCmd('rm "-r" "-f" /probe/sample').code, 'hard-h1-posix');
   assert.equal(hardCmd('bash -c \'rm "-rf" /probe/sample\'')?.code, 'hard-h1-posix', '包装剥层后内层旗标同样剥引号');
-  // 随之的偏多拦（既定口径，§3.3 改写重送消化）：样例串含枚举形态的搜索/回显类命令同样命中。
-  assert.equal(hardCmd('grep -n "rm -rf /probe" notes.md')?.code, 'hard-h1-posix');
+  // 搜索/回显类命令的纯文字参数不再命中（旧偏多拦口径已按 design §8.1 修正）。
+  assert.equal(hardCmd('grep -n "rm -rf /probe" notes.md'), undefined);
+  assert.equal(hardCmd('Write-Host "del /f C:\\x"'), undefined);
   // 反例保持：独立字段（与命令分列的说明键）含相同字样仍不命中；良性引号参数不误拦。
   assert.equal(hard({ command: 'git commit', description: 'Remove-Item -Recurse -Force 样本说明' }), undefined);
   assert.equal(hardCmd('git commit -m "docs: update changelog"'), undefined);
@@ -404,9 +410,12 @@ test('包装内层多语句逐句判定、首个命中即拒；两层包装逐�
 });
 
 test('包装内层引号内的分号不拆：重拆保持引号感知边界', () => {
-  // 命令说明另作检查，不能把它的开关移给外层。
-  assert.equal(hardCmd("bash -c \"echo 'x;rm -rf /not-real'\"")?.code, 'hard-h1-posix');
+  // echo 的参数是数据（design §8.1 白名单）：单引号内的命令字样不触发删除规则。
+  assert.equal(hardCmd("bash -c \"echo 'x;rm -rf /not-real'\""), undefined);
   assert.equal(hardCmd("bash -c \"echo 'x;rm /not-real' -rf\""), undefined);
+  // 可执行子表达式仍按命令文本检查。
+  assert.equal(hardCmd("bash -c \"echo 'x;$(rm -rf /not-real)'\""), undefined, '单引号内的 $() 是字面文本');
+  assert.equal(hardCmd('bash -c "echo \\"x;$(rm -rf /not-real)\\""')?.code, 'hard-h1-posix');
   // 引号内路径分号：重拆后仍单语句，命中来自该语句自身的删除动词（非拆散产物）。
   const quotedPath = hardCmd('bash -c "Remove-Item \'C:\\a;b\' -Recurse"');
   assert.equal(quotedPath?.code, 'hard-h1-powershell', '单语句按动词＋-Recurse 命中');
@@ -514,10 +523,15 @@ test('引号感知拆句——引号内的分隔符不拆、真分隔符照拆�
   assert.equal(hardCmd("Write-Output 'a;b'"), undefined);
 });
 
-test('簇/参数扫描/引号拆句的控制形态：既有偏多拦口径与 CMD 族回归保持', () => {
-  assert.equal(hardCmd('git commit -m "Remove-Item -Recurse x"').code, 'hard-h1-powershell');
-  assert.equal(hardCmd('grep -n "rm -rf /"').code, 'hard-h1-posix');
-  assert.equal(hardCmd('echo "rm -rf /"').code, 'hard-h1-posix');
+test('簇/参数扫描/引号拆句的控制形态：白名单按数据、可执行子表达式仍命中与 CMD 族回归保持', () => {
+  // 白名单非执行型命令的参数是数据（design §8.1）：git 提交说明、grep/echo 的模式与文本不命中。
+  assert.equal(hardCmd('git commit -m "Remove-Item -Recurse x"'), undefined);
+  assert.equal(hardCmd('git commit -m "note; $(rm -rf /)"')?.code, 'hard-h1-posix');
+  assert.equal(hardCmd('grep -n "rm -rf /"'), undefined);
+  assert.equal(hardCmd('echo "rm -rf /"'), undefined);
+  assert.equal(hardCmd('echo "$(rm -rf /)"')?.code, 'hard-h1-posix');
+  assert.equal(hardCmd('Write-Host "$(Remove-Item -Recurse C:\\x)"')?.code, 'hard-h1-powershell');
+  assert.equal(hardCmd('git commit -m "$(Remove-Item -Recurse C:\\x)"')?.code, 'hard-h1-powershell');
   assert.equal(hardCmd('rm "-rf" /probe').code, 'hard-h1-posix');
   assert.equal(hardCmd('del /f C:\\x\\y').code, 'hard-h1-cmd');
   assert.equal(hardCmd('rd /s /q C:\\x').code, 'hard-h1-cmd');

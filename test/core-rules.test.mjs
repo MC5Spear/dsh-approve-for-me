@@ -115,15 +115,26 @@ test('H1：逐段判定、包装内层、引号内文字与保守命中；不跨
     ['bash -lc "rm -rf /tmp/x"'],
     ['bash -cl "rm -rf /tmp/x"'],
     ['bash -euc "rm -rf /tmp/x"'],
-    ['git commit -m "Remove-Item -Recurse C:\\x"'],
-    ['echo "rm -rf /"'],
-    ['Write-Output rm -Recurse C:\\probe'],
-    ['git log --grep rm -Recurse'],
-    ['grep -rn "rm -rf" ./scripts'],
+    ['echo "$(rm -rf /)"'],
+    ['git commit -m "$(rm -rf x)"'],
+    ['grep -n "$(rm -rf /)" notes.md'],
     ['pwsh -File x.ps1; rm -rf /'],
     ['Remove-Item -Recurse -ErrorAction SilentlyContinue C:\\x'],
   ];
   for (const [command] of nested) expectRule('pwsh', command, 'H1');
+  // 白名单（design §8.1）：非执行型命令的参数按数据，不按删除命令检查；带可执行子表达式时回落保守检查。
+  for (const command of [
+    'git commit -m "Remove-Item -Recurse C:\\x"',
+    'echo "rm -rf /"',
+    'Write-Output rm -Recurse C:\\probe',
+    'git log --grep rm -Recurse',
+    'grep -rn "rm -rf" ./scripts',
+    'Select-String -Path .\\x.txt -Pattern \'rm -rf\'',
+    'rg "Remove-Item -Recurse" .',
+    'Get-ChildItem -Path .\\tools\\rm -Force',
+    'Write-Host "del /f"',
+    'git grep "rm -rf"',
+  ]) expectRule('pwsh', command, null);
   // 两段各缺一个标志，且长选项不属 PowerShell 缩写族：不靠聚合硬判 H1。
   expectRule('pwsh', 'rm --recursive /a && rm -f /b', null);
 });

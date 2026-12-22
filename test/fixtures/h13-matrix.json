@@ -1178,66 +1178,66 @@
     {
       "id": "H1-09",
       "section": "h1",
-      "rule": "H1",
-      "boundary": "命令内部引号文字仍检查",
-      "requirementRef": "requirements §10 H1 独立字段段（命令内文字仍检查）",
+      "rule": null,
+      "boundary": "非执行型白名单：git 非 rm 子命令的参数按数据（design §8.1）",
+      "requirementRef": "requirements §10 H2（绝不误伤只读命令）+ design §8.1 白名单",
       "basis": "requirement",
       "arguments": {
         "command": "git commit -m \"Remove-Item -Recurse -Force C:\\probe\\a\""
       },
       "expect": {
-        "rule": "H1",
-        "screen": "deny-hard"
+        "rule": null,
+        "screen": "review"
       },
-      "note": "命令内部引号文字仍检查"
+      "note": "commit message 是数据，不按删除命令检查（旧版误伤已按 design §8.1 修正；含 $() 时仍命中）"
     },
     {
       "id": "H1-10",
       "section": "h1",
-      "rule": "H1",
-      "boundary": "同上，CMD 形态",
-      "requirementRef": "requirements §10 H1 独立字段段（命令内文字仍检查）",
+      "rule": null,
+      "boundary": "非执行型白名单：git 非 rm 子命令的参数按数据（design §8.1）",
+      "requirementRef": "requirements §10 H2（绝不误伤只读命令）+ design §8.1 白名单",
       "basis": "requirement",
       "arguments": {
         "command": "git commit -am \"rd /s /q %TEMP%\\probe\""
       },
       "expect": {
-        "rule": "H1",
-        "screen": "deny-hard"
+        "rule": null,
+        "screen": "review"
       },
-      "note": "同上，CMD 形态"
+      "note": "commit message 是数据（旧版误伤已按 design §8.1 修正；含 $() 时仍命中）"
     },
     {
       "id": "H1-11",
       "section": "h1",
-      "rule": "H1",
-      "boundary": "整段命令文本过检（含 echo 参数）",
-      "requirementRef": "requirements §10 H1 独立字段段（命令内文字仍检查）",
+      "rule": null,
+      "boundary": "非执行型白名单：echo 的参数按数据（design §8.1）",
+      "requirementRef": "requirements §10 H2（绝不误伤只读命令）+ design §8.1 白名单",
       "basis": "requirement",
       "arguments": {
         "command": "echo \"rm -rf /probe/sample\""
       },
       "expect": {
-        "rule": "H1",
-        "screen": "deny-hard"
+        "rule": null,
+        "screen": "review"
       },
-      "note": "整段命令文本过检（含 echo 参数）"
+      "note": "echo 参数是数据（旧版误伤已按 design §8.1 修正；含 $() 时仍命中）"
     },
     {
       "id": "H1-12",
       "section": "h1",
-      "rule": "H1",
-      "boundary": "整段命令文本过检（含搜索参数）",
-      "requirementRef": "requirements §10 H1 独立字段段（命令内文字仍检查）",
+      "rule": null,
+      "boundary": "非执行型白名单：grep 的参数按数据（design §8.1）",
+      "requirementRef": "requirements §10 H2（绝不误伤只读命令）+ design §8.1 白名单",
       "basis": "requirement",
       "arguments": {
         "command": "grep -n \"rm -rf /probe\" notes.md"
       },
       "expect": {
-        "rule": "H1",
-        "screen": "deny-hard"
+        "rule": null,
+        "screen": "review"
       },
-      "note": "整段命令文本过检（含搜索参数）"
+      "note": "grep 参数是数据（旧版误伤已按 design §8.1 修正；含 $() 时仍命中）"
     },
     {
       "id": "H1-13",

@@ -19,6 +19,10 @@ test('登记表结构：冻结条目、form 与 (code,form) 均唯一', () => {
     assert.match(entry.form, /^[a-z0-9-]+$/u, `形态码 ${entry.form} 为 ASCII 短码`);
   }
   assert.ok(forms.includes('mshta-load-url') && forms.includes('rundll32-fileprotocolhandler-load-url'), 'H3 两形态在登记表内');
+  assert.ok(forms.includes('delete-target-not-literal') && forms.includes('delete-readonly-autovar'), 'H2 两形态在登记表内');
+  for (const entry of HARD_DENY_FORMS.filter((item) => item.code === 'hard-h2-target')) {
+    assert.equal(entry.code, 'hard-h2-target', 'H2 形态共用 hard-h2-target 命中码');
+  }
 });
 
 test('三方精确相等：登记表 ↔ zh 字典 ↔ en 字典（键集逐一键对齐，双向无多余）', () => {

@@ -176,7 +176,10 @@ for (const target of ['(Resolve-Path ${item} | Select-Object Path)', '$(if ($ok)
     for (const [flag, expected] of [['-Recurse', 'H1'], ['-Force', 'H2']]) {
       const action = `Remove-Item -LiteralPath ${target} ${flag}`;
       for (const cmd of [action, `Remove-Item ${flag} ${target}`, `& {${action}}`, `pwsh -Command '${action}'`,
-        `powershell -NoProfile ${action}`, `git commit -m "说明： ${action}"`]) expectRule(cmd, expected);
+        `powershell -NoProfile ${action}`]) expectRule(cmd, expected);
+      // git commit 的参数是数据（design §8.1）：只有含可执行子表达式时白名单才失效。
+      const commit = `git commit -m "说明： ${action}"`;
+      expectRule(commit, /\$\(|@\(|`|(?:^|\s)\{/u.test(target) ? expected : undefined);
     }
     expectRule(`Remove-Item -Filter ${target} -Force ./literal`, undefined);
     expectRule(`Remove-Item ${target}; Get-ChildItem -Recurse`, undefined);
@@ -211,7 +214,10 @@ test('内外命令及说明文字互不借用开关和网址，但内层自身�
     'Write-Output (mshta local.hta) https://test.invalid', 'Remove-Item -Force "a b -Recurse"']) expectRule(text, undefined);
   expectRule('Write-Output $(if ($ok) {Remove-Item $x -Force})', 'H2');
   expectRule('pwsh -Command "Remove-Item (Get-Item `"my file`" | Select-Object Path) -Recurse"', 'H1');
-  expectRule('Write-Host "(rm -rf)"', 'H1');
+  // 白名单参数按数据（design §8.1）：引号内纯文字不触发删除规则；可执行子表达式仍命中。
+  assert.equal(hard('Write-Host "(rm -rf)"'), undefined);
+  expectRule('Write-Host "$(Remove-Item -Recurse C:\\probe)"', 'H1');
+  expectRule('echo "$(rm -rf /probe)"', 'H1');
   expectRule('Write-Output (mshta https://test.invalid)', 'H3');
   expectRule('mshta ("https://test.invalid")', 'H3');
 });
@@ -221,13 +227,16 @@ test('块边界规范化不越过引号、路径与参数值', () => {
   assert.equal(hard('Remove-Item "C:\\a\\{-Recurse}\\file.txt"'), undefined);
   // PowerShell 取值参数的值不是开关。
   assert.equal(hard('Remove-Item -Filter "-r" C:\\a\\file.txt'), undefined);
-  expectRule('Write-Host "(rm -rf C:\\a)"', 'H1');
+  // 白名单参数按数据：引号内文字不触发；可执行子表达式仍命中。
+  assert.equal(hard('Write-Host "(rm -rf C:\\\\a)"'), undefined);
+  expectRule('Write-Host "$(rm -rf C:\\a)"', 'H1');
   // H3 的入口与地址必须在同一个脚本块段里。
   assert.equal(hard('if ($true) {mshta x} else {Write-Output https://probe.example}'), undefined);
   // `find … {} +` 的占位花括号不影响无删除动词的语句。
   assert.equal(hard('$x = $(find /etc -exec chmod 777 {} +)'), undefined);
-  // 引号内的命令文本仍随命令文本过检（需求 §10）。
-  expectRule('git commit -m "{Remove-Item -Recurse C:\\probe}"', 'H1');
+  // git commit 的参数是数据；可执行子表达式仍随命令文本检查。
+  assert.equal(hard('git commit -m "{Remove-Item -Recurse C:\\\\probe}"'), undefined);
+  expectRule('git commit -m "$(rm -rf x)"', 'H1');
 });
 
 test('分支边界：一个分支的旗标不借给另一分支的删除动词', () => {
@@ -258,8 +267,9 @@ test('H1：块起始/结束符紧贴删除命令仍命中', () => {
   expectRule('@(Remove-Item -Recurse C:\\probe\\sample)', 'H1');
   expectRule('$({Remove-Item -Recurse C:\\probe\\sample})', 'H1');
   expectRule('if ($true) {$(Remove-Item -Recurse C:\\probe\\sample)}', 'H1');
-  // 命令文本内部的引号文字仍过检：块符在引号内也分隔。
-  expectRule('git commit -m "{Remove-Item -Recurse C:\\probe}"', 'H1');
+  // git commit 的参数是数据（design §8.1）：纯文字不命中；可执行子表达式仍命中。
+  assert.equal(hard('git commit -m "{Remove-Item -Recurse C:\\\\probe}"'), undefined);
+  expectRule('git commit -m "$(rm -rf x)"', 'H1');
 });
 
 test('H2：块内强制/递归删除的动态目标仍命中', () => {
@@ -281,9 +291,10 @@ test('括号/子表达式末尾的旗标紧贴闭合符仍命中', () => {
   expectRule('(del C:\\x /f)', 'H1');
   expectRule('(rd C:\\x /s /q)', 'H1');
   expectRule('$(Remove-Item $victim -Force)', 'H2');
-  // 非删除命令与纯文字里的括号末尾词不因此被误拦。
+  // 非删除命令与纯文字里的括号末尾词不因此被误拦；白名单参数按数据（design §8.1）。
   assert.equal(hard('(Get-ChildItem C:\\probe -Recurse)'), undefined);
-  expectRule('Write-Output "(rm -rf C:\\probe)"', 'H1');
+  assert.equal(hard('Write-Output "(rm -rf C:\\\\probe)"'), undefined);
+  expectRule('Write-Output "$(rm -rf C:\\probe)"', 'H1');
 });
 
 test('脚本转义与语句拆分用同一引号态，尾反斜杠不吞闭合引号', () => {
@@ -310,7 +321,9 @@ test('括号/子表达式与赋值前缀里的删除动词仍命中', () => {
   // 引号包住的开关名仍是参数值/目标名，不是启用的开关。
   assert.equal(hard('(Remove-Item C:\\a -Filter "-Recurse")'), undefined);
   assert.equal(hard('(Remove-Item "-Recurse")'), undefined);
-  expectRule('Write-Output "(rm -rf C:\\probe)"', 'H1');
+  // 白名单参数按数据；可执行子表达式仍命中。
+  assert.equal(hard('Write-Output "(rm -rf C:\\\\probe)"'), undefined);
+  expectRule('Write-Output "$(rm -rf C:\\probe)"', 'H1');
 });
 
 test('文件名以 .成员 形式结尾时不当成成员访问剥离，不误直拒', () => {
