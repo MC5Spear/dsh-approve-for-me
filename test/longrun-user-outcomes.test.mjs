@@ -552,7 +552,8 @@ test('命令分段：变量目标不切断后置开关，脚本块、包装和�
   for (const target of ['$victim', '${victim}', '${env:temp}', '${a`}b}', '(Resolve-Path ${path} | Select-Object Path)', '$(if ($enabled) { ${path} })']) {
     for (const flag of ['-Recurse', '-Force']) {
       const cmd = `Remove-Item -LiteralPath ${target} ${flag}`;
-      for (const text of [cmd, `& {${cmd}}`, `pwsh -Command "${cmd}"`, `Write-Output '${cmd}'`]) {
+      // Write-Output 的参数是数据（design §8.1）；用可执行子表达式/间接执行包装保留「内层删除仍命中」的覆盖。
+      for (const text of [cmd, `& {${cmd}}`, `pwsh -Command "${cmd}"`, `Write-Output $(${cmd})`, `Invoke-Expression '${cmd}'`]) {
         await checkRuntime(t, [userEvent(0, '测试')], 'rejected', text, true);
       }
     }

@@ -59,6 +59,9 @@ const RETAINED = [
   // 独立验证三条用户结果（需求 §1.1／§3.1.1／§3.1.2／§4.1／H7）：长会话继续、相关撤销阻止执行、
   // 审批期间消息被接收；长事件流经 gate + runtime + 真实审查器驱动。
   'longrun-user-outcomes.test.mjs',
+  // design §6/§7（ISS-619/620/716）：来源覆盖区间与缺口多轮扫描、长消息全文重读、目录重读回退、
+  // 代理报告缩短与 needsCompression、decisionSource plugin-note 来源标注。
+  'longrun-retrieval-sources-030.test.mjs',
   // ISS-661：分页扫描按整页结算预算，段内连续、段间相接；长会话续扫不跳过撤销所在位置。
   'session-scan-contiguity.test.mjs',
   'h13-newcore-matrix.test.mjs',
@@ -108,6 +111,8 @@ const RETAINED = [
   'policy-forms.test.mjs',
   'hard-block.test.mjs',
   'h13-hard-block.test.mjs',
+  // H2 两档（rules.h2Mode）与删除动词命令位置识别（design §8、需求 §10 H2）：白名单/转发/两档矩阵与 gate 接线。
+  'h2-modes.test.mjs',
   // ISS-655 权限变更识别（设计 §5.2）：闭集程序的形态、对象、设置与范围特征。
   'guard-permission-identification.test.mjs',
   // bundle patch 装订面；说明文案断言按需求 §6.4 定稿，基线 cordis.patch.yml 待合并更新
