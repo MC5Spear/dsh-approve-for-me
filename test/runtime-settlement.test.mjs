@@ -460,7 +460,7 @@ test('委派子代理根未解析：claimJob 退回自身任务键并挂 taskKey
   let fakeGate;
   // 注入一个最小 gate：模拟运行时把「无 rootSessionId 的委派子代理绑定」交给审查端口。
   // 真实 gate 在缺父头时直接 passthrough（上一个用例），因此这里用本层测试覆盖 claimJob/端口契
-  // 约及审查端到记录链路，不依赖真实 gate 无法到达的分支。
+  // 约及从审查端口到记录的传递路径，不依赖真实 gate 无法到达的分支。
   const createGate = (deps) => {
     const gate = {
       stats: { lastDecision: '' },
