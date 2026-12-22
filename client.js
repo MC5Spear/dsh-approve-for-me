@@ -1048,7 +1048,7 @@ window.__ModuleLoader__.load({
 			"hint.reviewer.timeoutMs": "准备材料、调查和模型判断共用这段时间，排队不占用。建议不小于 10 秒。",
 			"hint.reviewer.allowShareReads": "关闭时自动跳过 UNC（`\\\\server\\share`）、映射网络盘与符号链接；开启后仅在本次判断需要时只读查看，不扩大执行助手权限。",
 			// 共享盘读取开关的展开说明（design §10.2）：不重复常驻短句，解释关闭开关对已有资料和执行助手权限的影响。
-			"help.reviewer.allowShareReads": "关闭后，审查器不再主动读取共享盘。已进入会话的资料仍可能用于审查，已发送的内容也不会收回。",
+			"help.reviewer.allowShareReads": "关闭后，审查器不再主动读取共享盘。已进入会话的资料仍可能用于审查，已发送的内容也不会收回。此开关不改变执行助手的权限或哪些操作需要审批。",
 			// 非 Windows 上开关不限制主动读取（requirements 第 441—442 行）：仍须说明已有会话资料、已发送内容与权限范围；
 			// 只删掉“关闭后不再主动查询共享盘”这一句，平台限制与仍为真的后果同处可见。
 			"help.reviewer.allowShareReads.platform": "此平台无法识别已挂载的网络目录。即使关闭共享盘读取，审查器也可能读取其中的文件并将有关内容发给所选模型。已进入会话的资料仍可能用于审查，已发送的内容也不会收回。此开关不改变执行助手的权限或哪些操作需要审批。",
@@ -2018,7 +2018,7 @@ window.__ModuleLoader__.load({
 			"hint.language.ui": "Choose the language for settings, approval cards, and records.",
 			"hint.reviewer.timeoutMs": "Preparing material, investigating, and reaching a model decision share this time limit; queueing does not count toward it. 10 seconds or more is recommended.",
 			"hint.reviewer.allowShareReads": "When off, UNC paths, mapped network drives, and symlinks are skipped. When on, read-only access is used only as needed without widening assistant permissions.",
-			"help.reviewer.allowShareReads": "When this is off, the reviewer does not read network shares. Material already in the session may still be used for review, and anything already sent is not retracted.",
+			"help.reviewer.allowShareReads": "When this is off, the reviewer does not read network shares. Material already in the session may still be used for review, and anything already sent is not retracted. It does not change the assistant’s permissions or which actions need approval.",
 			"help.reviewer.allowShareReads.platform": "This platform cannot identify mounted network directories. Even with network share reads off, the reviewer may read files there and send relevant content to the selected model. Material already in the session may still be used for review. Turning this off cannot recall anything already sent. It does not change the assistant’s permissions or which actions need approval.",
 			"shareReads.platformLimit": "This platform cannot identify mounted network directories. Even with network share reads off, the reviewer may read files there and send relevant content to the selected model.",
 			"hint.mode": "When on, eligible escalation requests are reviewed by the plugin first and run directly once approved; when off, DSH handles every approval itself.",
