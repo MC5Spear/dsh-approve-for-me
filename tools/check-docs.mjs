@@ -197,7 +197,7 @@ export function checkDocLinks(root, docs) {
 // ── 配置事实（真实 schema 树派生，不建第二份表） ────────────────────────────
 
 /** FIELDS 之外的专用设置控件；全部经设置页分组（GROUPS 的 `special` 项）渲染，是否可编辑还须核对渲染和保存路径。 */
-export const DEDICATED_CONTROLS = ['trigger.presets', 'reviewer.model', 'reviewer.parentModelRules', 'concurrency.models'];
+export const DEDICATED_CONTROLS = ['trigger.presets', 'reviewer.model', 'reviewer.parentModelRules', 'concurrency.models', 'concurrency.perTask'];
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const pathArray = (key) => `\\[\\s*${key.split('.').map((part) => `"${part}"`).join('\\s*,\\s*')}\\s*\\]`;
@@ -212,23 +212,32 @@ const pathArray = (key) => `\\[\\s*${key.split('.').map((part) => `"${part}"`).j
  */
 export function dedicatedControlsEditable(clientSource) {
   const out = [];
-  for (const [key, row, special, alias] of [
+  for (const [key, row, special, alias, opsMode] of [
     ['reviewer.model', 'modelRow', 'model'],
     ['trigger.presets', 'presetsRow', 'presets'],
     ['reviewer.parentModelRules', 'mapRow', 'map', 'RULES_PATH'],
     ['concurrency.models', 'concurrencyModelsRow', 'concurrencyModels', 'CONCURRENCY_MODELS_PATH'],
+    ['concurrency.perTask', 'taskConcurrencyRow', 'taskConcurrency', 'PER_TASK_PATH', 'literal-or-alias'],
   ]) {
     const target = alias ?? pathArray(key);
     const grouped = new RegExp(`special: "${special}"`).test(clientSource)
       && new RegExp(`\\b${special}: ${row}\\b`).test(clientSource)
       && /specialOf\[item\.special\]\(\)/u.test(clientSource);
     const rendered = grouped
-      && new RegExp(`const ${row} = \\(\\) =>\\s*fieldShell\\(\\{(?:(?!\\bfieldShell\\()[^])*?path:\\s*${target}\\s*,`).test(clientSource);
-    const saved = alias
-      ? new RegExp(`const ${alias} = ${pathArray(key)};`).test(clientSource)
-        && new RegExp(`ops\\.push\\(\\{ op: "set", path: ${alias}, value:`).test(clientSource)
-      : new RegExp(`const SPECIAL_PLAN = \\[(?:(?!\\];)[^])*?path:\\s*${target}`).test(clientSource)
+      && new RegExp(`const ${row} = \\(\\) =>\\s*(?:\\{(?:(?!\\bfieldShell\\()[^])*?return\\s+)?fieldShell\\(\\{(?:(?!\\bfieldShell\\()[^])*?path:\\s*${target}\\s*,`).test(clientSource);
+    let saved;
+    if (alias && opsMode === 'literal-or-alias') {
+      const pathOn = `(?:${alias}|${pathArray(key)})`;
+      saved = new RegExp(`const ${alias} = ${pathArray(key)};`).test(clientSource)
+        && new RegExp(`ops\\.push\\(\\{ op: "set", path: ${pathOn}, value:`).test(clientSource)
+        && new RegExp(`ops\\.push\\(\\{ op: "unset", path: ${pathOn} \\}\\)`).test(clientSource);
+    } else if (alias) {
+      saved = new RegExp(`const ${alias} = ${pathArray(key)};`).test(clientSource)
+        && new RegExp(`ops\\.push\\(\\{ op: "set", path: ${alias}, value:`).test(clientSource);
+    } else {
+      saved = new RegExp(`const SPECIAL_PLAN = \\[(?:(?!\\];)[^])*?path:\\s*${target}`).test(clientSource)
         && /ops\.push\(\{ op: "set", path: spec\.path, value: nextValue \}\)/u.test(clientSource);
+    }
     if (rendered && saved) out.push(key);
   }
   return out;

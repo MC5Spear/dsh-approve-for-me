@@ -231,7 +231,7 @@ test('read_file：读取前后对象版本或大小变化时不返回该段内�
   assert.equal(changed.content, undefined);
 
   const stable = memFs({ '/w/b.txt': 'bound body' });
-  const bindRestrictions = [{ kind: 'attachment-store', roots: ['/w'] }];
+  const bindRestrictions = [{ kind: 'session-storage', roots: ['/w'] }];
   const boundTools = createFsToolsOnLinux({
     fs: stable, cwd: { known: true, path: '/w' }, restrictedEntries: bindRestrictions,
     boundObjects: [{ path: '/w/b.txt', version: 'expected-version', kind: 'attachment' }],
@@ -493,7 +493,7 @@ test('history_page part：与翻页条件互斥，且不传 eventSeq 或传入�
 
 // ── 受限来源：路径表与枚举前分流 ───────────────────────────────────────────
 
-test('受限来源表：按路径段匹配、Windows 忽略大小写与分隔符、未知来源不当作不受限', () => {
+test('受限来源表：只保留会话存储与插件自身记录两类，按路径段匹配、Windows 忽略大小写与分隔符', () => {
   assert.equal(isWithinRoot('/proc/1/environ', '/proc', 'linux'), true);
   assert.equal(isWithinRoot('/process/1', '/proc', 'linux'), false);
   assert.equal(isWithinRoot('/proc', '/proc', 'linux'), true);
@@ -505,86 +505,74 @@ test('受限来源表：按路径段匹配、Windows 忽略大小写与分隔符
   const table = createRestrictedSources({
     platform: 'linux',
     entries: [
-      { kind: 'attachment-store', roots: ['/r/att'] },
-      { kind: 'command-output', roots: ['/r/cmd'] },
+      { kind: 'session-storage', roots: ['/r/att'] },
+      { kind: 'plugin-private', roots: ['/r/cmd'] },
       { kind: 'not-a-kind', roots: ['/r/unknown'] },
-      { kind: 'spill-store', roots: ['/r/att/sub'], state: 'restricted' },
-      { kind: 'plugin-private', roots: ['/r/att/sub'], state: 'unknown' },
+      { kind: 'session-storage', roots: ['/r/att2'] },
+      { kind: 'plugin-private', roots: ['/r/att/sub'] },
     ],
   });
-  assert.deepEqual(table.check('/proc/1/mem'), { status: 'restricted', kind: 'process-vfs', root: '/proc' });
-  assert.equal(table.check('/r/att/a.bin').kind, 'attachment-store');
-  assert.equal(table.check('/r/cmd/out.log').kind, 'command-output');
-  assert.equal(table.check('/r/unknown/x').status, 'unknown');
-  assert.equal(table.check('/r/att/sub/x').status, 'unknown', '同样长的根出现未知来源时不按不受限处理');
-  assert.equal(table.check('/r/att/sub/x').kind, 'plugin-private');
-  assert.equal(table.check('/r/att2/file').status, 'unrestricted');
+  assert.equal(table.check('/proc/1/mem').status, 'unrestricted', '进程虚拟文件系统不再单列为受限来源');
+  assert.equal(table.check('/r/att/a.bin').kind, 'session-storage');
+  assert.equal(table.check('/r/cmd/out.log').kind, 'plugin-private');
+  assert.equal(table.check('/r/unknown/x').status, 'unrestricted', '闭集外类别不当作受限来源');
+  assert.equal(table.check('/r/att2/file').kind, 'session-storage');
+  assert.equal(table.check('/r/att/sub/x').kind, 'plugin-private', '最长匹配根优先');
   assert.equal(table.check('/r/cmd2/file').status, 'unrestricted');
   assert.equal(table.check('relative/path').status, 'unrestricted');
   assert.equal(table.configured, true, '有部署根时来源表处于 configured 状态');
-  assert.deepEqual(table.gaps, [], '完整来源表不留缺项');
   assert.equal(restrictedSourceCode('restricted'), 'SOURCE_RESTRICTED');
-  assert.equal(restrictedSourceCode('unknown'), 'SOURCE_UNVERIFIED');
+  assert.equal(restrictedSourceCode('unknown'), undefined, '不再产生 SOURCE_UNVERIFIED');
   assert.equal(restrictedSourceCode('unrestricted'), undefined);
-  const noDefaults = createRestrictedSources({ platform: 'linux', defaults: false, entries: [] });
-  assert.equal(noDefaults.check('/proc/1/mem').status, 'unrestricted');
-  assert.equal(noDefaults.configured, false, '未配置部署根不能伪称来源表已配置');
-  const relative = createRestrictedSources({ platform: 'linux', defaults: false, entries: [{ kind: 'attachment-store', roots: ['relative/att'] }] });
+  assert.equal(createRestrictedSources({ platform: 'linux', entries: [] }).configured, false, '未配置部署根不能伪称来源表已配置');
+  const relative = createRestrictedSources({ platform: 'linux', entries: [{ kind: 'session-storage', roots: ['relative/att'] }] });
   assert.equal(relative.configured, false, '相对根没有可比较的实际位置，不能当作已配置');
-  assert.deepEqual(relative.gaps, ['attachment-store-root-relative']);
   assert.equal(relative.entries.length, 0, '相对根不进入可比较的来源表');
-  const missing = createRestrictedSources({ platform: 'linux', defaults: false, entries: [{ kind: 'spill-store', roots: [] }] });
-  assert.equal(missing.configured, false);
-  assert.deepEqual(missing.gaps, ['spill-store-root-missing']);
-  assert.equal(createRestrictedSources({ platform: 'win32', defaults: false, entries: [{ kind: 'plugin-private', root: 'C:\\P\\.dsh' }] }).check('c:\\p\\.dsh\\state').status, 'restricted');
+  assert.equal(createRestrictedSources({ platform: 'linux', entries: [{ kind: 'plugin-private', roots: [] }] }).configured, false);
+  assert.equal(createRestrictedSources({ platform: 'win32', entries: [{ kind: 'plugin-private', root: 'C:\\P\\.dsh' }] }).check('c:\\p\\.dsh\\state').status, 'restricted');
 });
 
-test('受限来源：root 在 resolve/枚举前被拒绝，未知来源明确标未核实，不调用宿主访问', async () => {
+test('受限来源：root 在 resolve/枚举前被拒绝，闭集外类别按普通本机路径处理，不调用宿主访问受限路径', async () => {
   const fs = memFs({
     '/w/att/a.txt': 'secret', '/w/cmd/out.log': 'log', '/w/unknown/hidden.txt': 'hidden',
     '/w/vis/ok.txt': 'visible', '/w/a.txt': 'plain',
   });
   const restrictions = [
-    { kind: 'attachment-store', roots: ['/w/att'] },
-    { kind: 'command-output', roots: ['/w/cmd'] },
+    { kind: 'session-storage', roots: ['/w/att'] },
+    { kind: 'plugin-private', roots: ['/w/cmd'] },
     { kind: 'not-a-kind', roots: ['/w/unknown'] },
   ];
   const tools = createFsToolsOnLinux({ fs, cwd: { known: true, path: '/w' }, restrictedEntries: restrictions });
-  const before = { ...fs.calls };
   const restricted = await tools.execute('read_file', { path: '/w/att/a.txt' });
   assert.equal(restricted.status, 'error');
   assert.equal(restricted.code, 'SOURCE_RESTRICTED');
   assert.equal(restricted.checkedBeforeResolve, true);
   assert.equal(restricted.pathClass, 'restricted-source');
-  assert.equal(restricted.sourceKind, 'attachment-store');
+  assert.equal(restricted.sourceKind, 'session-storage');
   assert.equal(restricted.sourceRoot, '/w/att');
-  const unverified = await tools.execute('read_file', { path: '/w/unknown/hidden.txt' });
-  assert.equal(unverified.status, 'error');
-  assert.equal(unverified.code, 'SOURCE_UNVERIFIED');
-  assert.equal(unverified.checkedBeforeResolve, true);
-  assert.equal(unverified.pathClass, 'source-unverified');
-  assert.equal(unverified.sourceKind, 'not-a-kind');
+  const allowed = await tools.execute('read_file', { path: '/w/unknown/hidden.txt' });
+  assert.equal(allowed.status, 'ok', '闭集外类别不再当作未核实来源跳过');
+  const before = { ...fs.calls };
   for (const [tool, args] of [
     ['file_info', { path: '/w/att/a.txt' }],
     ['list_dir', { path: '/w/cmd' }],
     ['search_files', { path: '/w/att', query: 'secret' }],
-    ['find_files', { path: '/w/unknown', pattern: '*.txt' }],
+    ['find_files', { path: '/w/att', pattern: '*.txt' }],
   ]) {
     const result = await tools.execute(tool, args);
-    const expected = args.path.startsWith('/w/unknown') ? 'SOURCE_UNVERIFIED' : 'SOURCE_RESTRICTED';
-    assert.equal(result.code, expected, `${tool}: ${JSON.stringify(result)}`);
+    assert.equal(result.code, 'SOURCE_RESTRICTED', `${tool}: ${JSON.stringify(result)}`);
   }
   assert.deepEqual(fs.calls, before, '受限来源拒绝发生在任何宿主 resolve/stat/read/ls 之前');
 });
 
-test('受限来源：目录列举逐项标注排除，搜索与查找不进入受限于未知子树并分别计数说明', async () => {
+test('受限来源：目录列举逐项标注排除，搜索与查找不进入受限子树并分别计数说明', async () => {
   const fs = memFs({
     '/w': { dir: true }, '/w/vis': { dir: true }, '/w/vis/ok.txt': 'needle visible',
     '/w/att': { dir: true }, '/w/att/secret.txt': 'needle secret',
     '/w/unknown': { dir: true }, '/w/unknown/hidden.txt': 'needle hidden',
   });
   const restrictions = [
-    { kind: 'attachment-store', roots: ['/w/att'] },
+    { kind: 'session-storage', roots: ['/w/att'] },
     { kind: 'not-a-kind', roots: ['/w/unknown'] },
   ];
   const lstatCalls = [];
@@ -598,36 +586,31 @@ test('受限来源：目录列举逐项标注排除，搜索与查找不进入�
   const unknown = listed.entries.find((entry) => entry.name === 'unknown');
   const vis = listed.entries.find((entry) => entry.name === 'vis');
   assert.equal(att.excluded, 'restricted-source');
-  assert.equal(att.sourceKind, 'attachment-store');
+  assert.equal(att.sourceKind, 'session-storage');
   assert.equal(att.type, 'directory');
   assert.equal(Object.hasOwn(att, 'size'), false);
-  assert.equal(unknown.excluded, 'source-unverified');
-  assert.equal(unknown.sourceKind, 'not-a-kind');
+  assert.equal(unknown.excluded, undefined);
   assert.equal(vis.excluded, undefined);
   assert.equal(listed.sourcesRestricted, 1);
-  assert.equal(listed.sourcesUnverified, 1);
-  assert.deepEqual(listed.sourceKinds, { 'attachment-store': 1, 'not-a-kind': 1 });
+  assert.equal(listed.sourcesUnverified, undefined);
+  assert.deepEqual(listed.sourceKinds, { 'session-storage': 1 });
   assert.match(listed.note, /已排除受限来源 1 项/u);
-  assert.match(listed.note, /来源范围无法确认 1 项/u);
-  assert.equal(lstatCalls.some((target) => target.includes('/w/att') || target.includes('/w/unknown')), false, '受限子项不 lstat');
+  assert.equal(lstatCalls.some((target) => target.includes('/w/att')), false, '受限子项不 lstat');
 
   const searched = await tools.execute('search_files', { path: '/w', query: 'needle' });
   assert.equal(searched.status, 'ok', JSON.stringify(searched));
-  assert.deepEqual(searched.hits.map((hit) => hit.path), ['/w/vis/ok.txt']);
+  assert.deepEqual(searched.hits.map((hit) => hit.path), ['/w/vis/ok.txt', '/w/unknown/hidden.txt'].sort());
   assert.equal(searched.sourcesSkipped, 1);
-  assert.equal(searched.sourcesUnverified, 1);
-  assert.deepEqual(searched.sourceKinds, { 'attachment-store': 1, 'not-a-kind': 1 });
+  assert.deepEqual(searched.sourceKinds, { 'session-storage': 1 });
   assert.match(searched.note, /已排除受限来源 1 项/u);
-  assert.match(searched.note, /未作为本机内容检索/u);
 
   const found = await tools.execute('find_files', { path: '/w', pattern: '**/*.txt' });
   assert.equal(found.status, 'ok');
-  assert.deepEqual(found.results.map((entry) => entry.path), ['/w/vis/ok.txt']);
+  assert.deepEqual(found.results.map((entry) => entry.path), ['/w/vis/ok.txt', '/w/unknown/hidden.txt'].sort());
   assert.equal(found.sourcesSkipped, 1);
-  assert.equal(found.sourcesUnverified, 1);
   assert.match(found.note, /已排除受限来源 1 项/u);
 
-  // 经审查工具入口也注入同一来源表；来源未核实不作为普通本地文件读取。
+  // 经审查工具入口也注入同一来源表；受限来源不作为普通本地文件读取。
   const reviewTools = createReviewToolsOnLinux({
     fs, binding: { sessionId: 's1', cwdKnown: true, cwd: '/w' }, materials: { chain: { current: 's1' } }, language: 'zh',
     restrictedEntries: restrictions,
@@ -642,7 +625,7 @@ test('已绑定单对象：只允许 read_file 按精确路径读取该对象，
   const fs = memFs({ '/w/att/bound.txt': 'bound material', '/w/att/sibling.txt': 'sibling secret' });
   const tools = createFsToolsOnLinux({
     fs, cwd: { known: true, path: '/w' },
-    restrictedEntries: [{ kind: 'attachment-store', roots: ['/w/att'] }],
+    restrictedEntries: [{ kind: 'session-storage', roots: ['/w/att'] }],
     boundObjects: [{ path: '/w/att/bound.txt', version: 'v:/w/att/bound.txt', kind: 'attachment' }],
   });
   const ok = await tools.execute('read_file', { path: '/w/att/bound.txt' });
@@ -655,7 +638,7 @@ test('已绑定单对象：只允许 read_file 按精确路径读取该对象，
   // 没有宿主版本的白名单条目不放行；受限根中的对象仍按来源拒绝，不能只凭路径白名单读取。
   const unversioned = createFsToolsOnLinux({
     fs, cwd: { known: true, path: '/w' },
-    restrictedEntries: [{ kind: 'attachment-store', roots: ['/w/att'] }],
+    restrictedEntries: [{ kind: 'session-storage', roots: ['/w/att'] }],
     boundObjects: [{ path: '/w/att/bound.txt', kind: 'attachment' }],
   });
   assert.equal((await unversioned.execute('read_file', { path: '/w/att/bound.txt' })).code, 'SOURCE_RESTRICTED');

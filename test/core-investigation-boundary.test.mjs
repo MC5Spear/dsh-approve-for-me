@@ -1,6 +1,6 @@
 // test/core-investigation-boundary.test.mjs — 维护轮 2 调查边界（ISS-625/626/627/629）：
 // 移除 Git 查询、两阶段进程命令行的范围与稳定码、Windows 路径分类先于宿主 fs、受监督固定命令的停止核对。
-// 链接识别按目录项（design §4.3）：祖先段/最终段、list_dir 子项、遍历、8.3 短名与不存在的区分。
+// 链接识别按目录项（design §4.3）：祖先段/最终段、list_dir 子项、遍历与不存在的区分；8.3 短名不再逐段校验。
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
@@ -11,8 +11,8 @@ import { test } from 'node:test';
 import { withBoundedWait } from './helpers/bounded-wait.mjs';
 import { memFs, realFs } from './helpers/core-fs.mjs';
 import { classifyPath, createPathBoundary } from '../lib/core/path-boundary.js';
-import { createDriveTypes, createDriveTypesHealth, DRIVE_TYPES_PERSISTENT_FAILURES, DRIVE_TYPES_TIMEOUT_MS, healthyDriveTypesSnapshot, parseDriveTable, residualOutcomeOf } from '../lib/core/drive-types.js';
-import { createFsTools, isShortNameShape, pathLinkOf } from '../lib/core/fs-tools.js';
+import { createDriveLetterCache, DRIVE_TYPES_TIMEOUT_MS, parseDriveTable, residualOutcomeOf } from '../lib/core/drive-types.js';
+import { createFsTools, pathLinkOf } from '../lib/core/fs-tools.js';
 import { compareDescendants, defaultStopBudgets, descendantsOf, groupProbe, parseProcessSnapshot, parseTreeKillResult, probePids, runFixedCommand, treeKillOutcomeOf, UNCONFIRMED_RESIDUAL_MAX, verifiedTreeKillScript } from '../lib/core/local-exec.js';
 import {
   createLocalStateTools,
@@ -815,7 +815,7 @@ test('ISS-627：祖先段是目录联结点时在 resolve 前拒绝；更深的�
   assert.ok(plain.calls.resolve >= 1);
 });
 
-test('ISS-627：父目录可列而无同名项——8.3 短名形态返回 PATH_SEGMENT_UNVERIFIED，普通不存在由插件直接返回 FS_NOT_FOUND', async () => {
+test('ISS-627：父目录可列而无同名项——8.3 短名不再逐段校验，通配符与冒号仍返回 PATH_SEGMENT_UNVERIFIED，普通不存在由插件直接返回 FS_NOT_FOUND', async () => {
   const fs = countingFs();
   const resolve = fs.resolve;
   fs.resolve = async (raw) => {
@@ -831,22 +831,24 @@ test('ISS-627：父目录可列而无同名项——8.3 短名形态返回 PATH_
   });
   const short = await tools.execute('read_file', { path: 'C:\\PROGRA~1\\app.exe' });
   assert.equal(short.status, 'error');
-  assert.equal(short.code, 'PATH_SEGMENT_UNVERIFIED');
-  assert.equal(short.pathClass, 'short-name-unverified');
+  assert.equal(short.code, 'FS_NOT_FOUND', '8.3 短名不再逐段校验：父目录可列而无同名项，按普通不存在返回');
+  assert.equal(short.path, 'C:\\PROGRA~1\\app.exe', '错误里的 path 是原始写法');
   assert.equal(short.checkedBeforeResolve, true);
-  assert.match(short.segment, /PROGRA~1$/u);
+  assert.equal(fs.calls.resolve, 0, '不存在路径不调用 resolve：没有访问');
   const missing = await tools.execute('read_file', { path: 'C:\\workspace\\nope.txt' });
   assert.equal(missing.status, 'error');
   assert.equal(missing.code, 'FS_NOT_FOUND', '普通不存在：父目录可列而无同名项，由插件直接返回，不交给宿主（design §4.3 第 6 步、§4.4）');
   assert.equal(missing.path, 'C:\\workspace\\nope.txt', '错误里的 path 是原始写法');
   assert.equal(missing.checkedBeforeResolve, true);
-  assert.equal(fs.calls.resolve, 0, '短名与不存在路径都不调用 resolve：没有访问');
-  // 短名带扩展名（LONGFI~1.TXT）同样无法核实。
+  assert.equal(fs.calls.resolve, 0, '不存在路径都不调用 resolve：没有访问');
+  // 带扩展名的短名形态按普通不存在处理。
   const withExt = await tools.execute('file_info', { path: 'C:\\Program Files\\LONGFI~1.TXT' });
-  assert.equal(withExt.code, 'PATH_SEGMENT_UNVERIFIED');
-  // 普通名称里带 `~` 但不是短名形态的，仍按不存在处理。
-  const tilde = await tools.execute('file_info', { path: 'C:\\workspace\\backup~old.txt' });
-  assert.equal(tilde.code, 'FS_NOT_FOUND');
+  assert.equal(withExt.code, 'FS_NOT_FOUND');
+  // 第二份清单：通配符与冒号仍无法核实。
+  const wildcard = await tools.execute('read_file', { path: 'C:\\Program Files\\app*.exe' });
+  assert.equal(wildcard.code, 'PATH_SEGMENT_UNVERIFIED');
+  const colon = await tools.execute('read_file', { path: 'C:\\workspace\\a.txt:stream' });
+  assert.equal(colon.code, 'PATH_SEGMENT_UNVERIFIED');
   assert.equal(fs.calls.resolve, 0);
 });
 
@@ -1083,10 +1085,7 @@ test('ISS-627：POSIX 符号链接走同一目录项识别——祖先段/最终
 });
 
 test('ISS-627：真实 Windows 目录联结点（临时目录）——祖先段/最终段由目录项识别，list_dir 子项只报 symlink，遍历计入 symlinksSkipped 且不触达链接与目标', { skip: process.platform !== 'win32' }, async (t) => {
-  // 夹具目录必须位于各段都能核实的长名路径下。GitHub Windows 运行器的 TEMP 是
-  // `C:\Users\RUNNER~1\AppData\Local\Temp`，祖先段是 8.3 短名；产品按设计在父目录只列出长名时
-  // 对短名段返回 `PATH_SEGMENT_UNVERIFIED`（design §4.3），路径根本到不了联结点本身——
-  // 那是产品既定行为（本文件另一用例覆盖），不是本用例要验证的链接识别。先取临时目录的长名形式再建目录。
+  // 夹具目录先取临时目录的长名形式再建目录，确保联结点本身各段可在父目录目录项中找到。
   const base = mkdtempSync(join(realpathSync.native(tmpdir()), 'afm-junction-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const target = join(base, 'target');
@@ -1268,147 +1267,87 @@ test('ISS-627：POSIX 不启用 Windows 规则，//host/share 按普通路径处
   assert.ok(fs.calls.resolve >= 1);
 });
 
-test('ISS-645：盘符查询返回空表或没有有效条目时按失败结局计数，不当作成功', async () => {
-  // Windows 主机至少有系统盘；空输出、空数组、空对象与条目字段全无效都说明这次查询没有可用结果。
-  for (const stdout of ['', '[]', '{}', '[{"DeviceID":"bad","DriveType":3}]']) {
-    const { spawnImpl } = fakeSpawn(() => fakeChildProcess({ stdout }));
-    const drives = createDriveTypes({ platform: 'win32', spawnImpl, exists: () => true });
-    assert.deepEqual(await drives.lookup('C'), { class: 'unknown', source: 'unavailable' }, `${JSON.stringify(stdout)}：查不到盘符`);
-    assert.equal(drives.state.status, 'empty-table', `${JSON.stringify(stdout)}：空表是失败结局`);
-    const health = createDriveTypesHealth();
-    health.record(drives.state);
-    assert.deepEqual(health.snapshot(), { unavailable: false, failures: 1, reason: 'bad-result', timeoutMs: DRIVE_TYPES_TIMEOUT_MS }, `${JSON.stringify(stdout)}：计入一次坏结果`);
-    // 连续第二次仍为空表：进入持续不可用，设置页才会提示。
-    const { spawnImpl: again } = fakeSpawn(() => fakeChildProcess({ stdout }));
-    const second = createDriveTypes({ platform: 'win32', spawnImpl: again, exists: () => true });
-    await second.lookup('C');
-    health.record(second.state);
-    assert.equal(health.snapshot().unavailable, true, `${JSON.stringify(stdout)}：连续两次空表算持续不可用`);
-    // 有有效条目的正常结果不受影响。
-    const { spawnImpl: good } = fakeSpawn(() => fakeChildProcess({ stdout: JSON.stringify([{ DeviceID: 'C:', DriveType: 3 }]) }));
-    const ok = createDriveTypes({ platform: 'win32', spawnImpl: good, exists: () => true });
-    await ok.lookup('C');
-    assert.equal(ok.state.status, 'ok');
-  }
-});
-
-test('ISS-627：盘符表只查一次并缓存（含失败），脚本固定且不读映射目标', async () => {
-  const table = JSON.stringify([
-    { DeviceID: 'C:', DriveType: 3 },
-    { DeviceID: 'Z:', DriveType: 4 },
-    { DeviceID: 'Q:', DriveType: 0 },
-  ]);
-  const { spawnImpl, calls } = fakeSpawn(() => fakeChildProcess({ stdout: table }));
-  const drives = createDriveTypes({ platform: 'win32', spawnImpl, exists: () => true });
+test('盘符查询：按盘符单独查询、只缓存成功结果（local/network），失败不缓存且下次重查；脚本固定且不读映射目标', async () => {
+  const cache = new Map();
+  const success = (letter, driveType) => fakeChildProcess({ stdout: JSON.stringify({ DeviceID: `${letter}:`, DriveType: driveType }) });
+  let next = () => success('C', 3);
+  const { spawnImpl, calls } = fakeSpawn((command, args) => next(command, args));
+  const drives = createDriveLetterCache({ platform: 'win32', spawnImpl, exists: () => true, cache });
   assert.deepEqual(await drives.lookup('C'), { class: 'local', source: 'query' });
-  assert.deepEqual(await drives.lookup('Z'), { class: 'network', source: 'cache' });
-  assert.deepEqual(await drives.lookup('Q'), { class: 'unknown', source: 'cache' });
-  assert.deepEqual(await drives.lookup('X'), { class: 'unknown', source: 'cache' }, '未列出的盘符（如 subst）不可确认');
-  assert.equal(calls.length, 1, '每次审查至多查询一次');
+  assert.deepEqual(await drives.lookup('C'), { class: 'local', source: 'cache' }, '成功结果缓存');
+  assert.equal(calls.length, 1, '同一盘符只查一次');
   assert.equal(calls[0].command.toLowerCase(), 'c:\\windows\\system32\\windowspowershell\\v1.0\\powershell.exe');
   assert.ok(calls[0].args.includes('-NoProfile'));
   assert.ok(calls[0].args.includes('-NonInteractive'));
-  assert.match(calls[0].args.at(-1), /Win32_LogicalDisk -Property DeviceID,DriveType/u);
+  assert.match(calls[0].args.at(-1), /Win32_LogicalDisk -Filter "DeviceID='C:'" -Property DeviceID,DriveType/u);
   assert.doesNotMatch(calls[0].args.at(-1), /ProviderName|CommandLine|server/u, '不读取映射目标或其他属性');
   assert.equal(calls[0].options.env.PSModulePath.endsWith('WindowsPowerShell\\v1.0\\Modules'), true);
-  assert.deepEqual([...parseDriveTable(table).entries()], [['C', 'local'], ['Z', 'network'], ['Q', 'unknown']]);
-  // 查询失败同样缓存：不再重试，lookup 返回 unknown/unavailable。
-  const failedSpawn = fakeSpawn(() => fakeErrorChild(Object.assign(new Error('spawn EPERM'), { code: 'EPERM' })));
-  const failed = createDriveTypes({ platform: 'win32', spawnImpl: failedSpawn.spawnImpl, exists: () => true });
-  assert.deepEqual(await failed.lookup('C'), { class: 'unknown', source: 'unavailable' });
-  assert.deepEqual(await failed.lookup('D'), { class: 'unknown', source: 'unavailable' });
-  assert.equal(failedSpawn.calls.length, 1);
-  const missing = createDriveTypes({ platform: 'win32', exists: () => false });
+  // 网络盘符缓存为 network。
+  next = () => success('Z', 4);
+  assert.deepEqual(await drives.lookup('Z'), { class: 'network', source: 'query' });
+  assert.deepEqual(await drives.lookup('Z'), { class: 'network', source: 'cache' });
+  // 查询失败（空输出/无效条目/非零退出/启动失败）：不缓存、不记为共享盘，本次 unknown，下次重查。
+  let failMode = 'empty';
+  next = () => {
+    if (failMode === 'empty') return fakeChildProcess({ stdout: '' });
+    if (failMode === 'bad-json') return fakeChildProcess({ stdout: 'not json' });
+    if (failMode === 'nonzero') return fakeChildProcess({ code: 1 });
+    return fakeErrorChild(Object.assign(new Error('spawn EPERM'), { code: 'EPERM' }));
+  };
+  const before = calls.length;
+  for (const [mode, status] of [['empty', 'unknown'], ['bad-json', 'unknown'], ['nonzero', 'query-failed'], ['spawn-error', 'query-failed']]) {
+    failMode = mode;
+    assert.deepEqual(await drives.lookup('Q'), { class: 'unknown', source: 'unavailable' }, `${mode}：本次 unknown`);
+    assert.equal(cache.has('Q'), false, `${mode}：失败不缓存`);
+    assert.equal(drives.state.status, status, `${mode}：状态`);
+  }
+  // 上次失败后，下次成功即缓存。
+  next = () => success('Q', 3);
+  assert.deepEqual(await drives.lookup('Q'), { class: 'local', source: 'query' });
+  assert.deepEqual(await drives.lookup('Q'), { class: 'local', source: 'cache' });
+  // 未知 DriveType（0/缺失）不缓存。
+  next = () => success('Y', 0);
+  assert.deepEqual(await drives.lookup('Y'), { class: 'unknown', source: 'unavailable' });
+  assert.equal(cache.has('Y'), false);
+  const missing = createDriveLetterCache({ platform: 'win32', exists: () => false, cache: new Map() });
   assert.deepEqual(await missing.lookup('C'), { class: 'unknown', source: 'unavailable' });
-  assert.equal(missing.state.queries, 0, 'PowerShell 缺失时不启动查询');
+  assert.equal(missing.state.queries, 1, '尝试过查询；PowerShell 缺失不缓存');
+  // parseDriveTable 兼容单对象与数组。
+  assert.deepEqual([...parseDriveTable(JSON.stringify([{ DeviceID: 'C:', DriveType: 3 }, { DeviceID: 'Z:', DriveType: 4 }, { DeviceID: 'Q:', DriveType: 0 }])).entries()], [['C', 'local'], ['Z', 'network'], ['Q', 'unknown']]);
+  assert.deepEqual([...parseDriveTable(JSON.stringify({ DeviceID: 'C:', DriveType: 3 })).entries()], [['C', 'local']]);
 });
 
-test('ISS-644：盘符查询随审查取消或到点——已中止不再发起查询，进行中的查询不阻塞审批并立即登记残留', async () => {
+test('盘符查询随审查取消或到点：已中止不再发起查询，进行中的查询返回 aborted，取消后不再查新盘符', async () => {
   const controller = new AbortController();
   const { spawnImpl, calls } = fakeSpawn(() => fakeHangingChild());
-  const residuals = [];
-  const drives = createDriveTypes({
+  const drives = createDriveLetterCache({
     platform: 'win32',
     spawnImpl,
     exists: () => true,
     signal: controller.signal,
     remaining: () => 5000,
     stopBudgets: { directExitMs: 10, forceExitMs: 10, totalMs: 200, residualPollMs: 5, residualMaxMs: 50 },
-    onResidual: (stop, wait) => residuals.push({ stop, wait }),
+    cache: new Map(),
   });
   const pending = drives.lookup('C');
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(calls.length, 1, '取消前已发起一次查询');
   controller.abort();
-  const result = await withBoundedWait(() => pending, 200);
-  assert.deepEqual(result, { class: 'unknown', source: 'aborted' }, '取消后 lookup 立即返回 aborted，不等查询收尾');
+  const result = await withBoundedWait(() => pending, 2000);
+  assert.equal(result.class, 'unknown');
+  assert.equal(result.source, 'aborted');
   assert.equal(drives.state.status, 'cancelled');
-  assert.equal(drives.state.queries, 1, '取消只影响进行中的这一次查询');
+  assert.equal(drives.state.queries, 1);
   assert.deepEqual(await drives.lookup('D'), { class: 'unknown', source: 'aborted' }, '取消后不再发起查询');
   assert.equal(drives.state.queries, 1, '第二次 lookup 没有新查询');
-  assert.equal(residuals.length, 1, '未完成的停止核对立即登记为残留');
-  assert.equal(residuals[0].stop.reason, 'cancelled');
-  assert.equal(typeof residuals[0].wait?.then, 'function');
-  const residualOutcome = await withBoundedWait(() => residuals[0].wait, 2000);
-  assert.equal(residualOutcome.status, 'unconfirmed', '停止核对有结局后结算等待，不把它悬空');
-  // 已到期的另一实例：一次查询都不发起，也不计成持续故障。
-  const expired = createDriveTypes({ platform: 'win32', spawnImpl, exists: () => true, signal: new AbortController().signal, remaining: () => 0 });
+  // 已到期的另一实例：一次查询都不发起。
+  const expired = createDriveLetterCache({ platform: 'win32', spawnImpl, exists: () => true, signal: new AbortController().signal, remaining: () => 0, cache: new Map() });
   assert.deepEqual(await expired.lookup('C'), { class: 'unknown', source: 'aborted' });
   assert.equal(expired.state.queries, 0, '到点后不发起查询');
   assert.equal(expired.state.status, 'aborted');
-  const health = createDriveTypesHealth();
-  assert.equal(health.record(expired.state), false, '到点中止不计入持续故障');
-  assert.equal(health.record({ status: 'cancelled' }), false, '取消不计入持续故障');
 });
 
-test('ISS-644：到点在 lookup 与 queryAll 之间跨过 0——查询未启动，不登记假残留、不留下永不结算的等待', async () => {
-  let checks = 0;
-  const residuals = [];
-  const drives = createDriveTypes({
-    platform: 'win32',
-    exists: () => true,
-    remaining: () => (checks += 1) === 1 ? 5000 : 0,
-    onResidual: (stop, wait) => residuals.push({ stop, wait }),
-  });
-  const result = await drives.lookup('C');
-  assert.deepEqual(result, { class: 'unknown', source: 'aborted' });
-  assert.equal(drives.state.queries, 0, '没有真正启动查询');
-  assert.equal(residuals.length, 0, '未启动查询时不登记“未确认退出”');
-});
-
-test('ISS-644：spawn 失败没有子进程，到点时不登记假残留', async () => {
-  let checks = 0;
-  const residuals = [];
-  const drives = createDriveTypes({
-    platform: 'win32',
-    exists: () => true,
-    spawnImpl: () => { throw Object.assign(new Error('spawn EPERM'), { code: 'EPERM' }); },
-    remaining: () => (checks += 1) <= 2 ? 5000 : 0,
-    onResidual: (stop, wait) => residuals.push({ stop, wait }),
-  });
-  const result = await drives.lookup('C');
-  assert.deepEqual(result, { class: 'unknown', source: 'aborted' });
-  assert.equal(drives.state.queries, 1, '尝试过查询');
-  assert.equal(drives.state.status, 'aborted', 'lookup 到点返回时状态记 aborted');
-  assert.equal(residuals.length, 0, '没有子进程，不登记“未确认退出”');
-});
-
-test('ISS-644：异步 spawn error（pid 未赋值）没有子进程，到点时不登记假残留', async () => {
-  let checks = 0;
-  const residuals = [];
-  const drives = createDriveTypes({
-    platform: 'win32',
-    exists: () => true,
-    spawnImpl: () => fakeErrorChild(Object.assign(new Error('spawn EPERM'), { code: 'EPERM' })),
-    remaining: () => (checks += 1) <= 2 ? 5000 : 0,
-    onResidual: (stop, wait) => residuals.push({ stop, wait }),
-  });
-  const result = await drives.lookup('C');
-  assert.deepEqual(result, { class: 'unknown', source: 'aborted' });
-  assert.equal(residuals.length, 0, '异步失败的子进程从未启动，不登记“未确认退出”');
-});
-
-test('ISS-644：到点后查询仍正常完成时不记成 unconfirmed 残留；已登记等待结算为 exited-late', () => {
+test('查询结果残留结算：到点后仍正常完成不记 unconfirmed，确认退出记 exited-late', () => {
   assert.deepEqual(residualOutcomeOf({ code: 0, stdout: '[]' }), { status: 'exited-late', waitedMs: 0 }, '查询正常完成说明进程已退出');
   assert.deepEqual(residualOutcomeOf({ code: 0, stop: { direct: 'exited', descendants: 'none-observed', waitedMs: 12 } }), { status: 'exited-late', waitedMs: 12 });
   assert.deepEqual(residualOutcomeOf({ code: 1, stop: { direct: 'exited', descendants: 'none-observed', waitedMs: 7 } }), { status: 'exited-late', waitedMs: 7 }, '非零退出只要确认退出也按 exited-late');
@@ -1446,77 +1385,6 @@ test('ISS-644：目录遍历在读取中取消——不再读下一项或下一�
   assert.deepEqual(result.hits, [], '取消发生在正文扫描前，不把半份结果当命中');
   assert.equal(result.nextAfterPath, 'C:\\workspace\\a.txt');
   assert.equal(result.nextAfterLine, 1);
-});
-
-test('盘符类型查询的健康记录（design §10.2）：失败结局归并为三类原因，连续两次才算持续不可用，成功清零；真实盘符表的六种失败结局都计数；没有查询、随审查取消与残缺状态不计', async () => {
-  assert.equal(DRIVE_TYPES_PERSISTENT_FAILURES, 2);
-  const health = createDriveTypesHealth();
-  assert.deepEqual(health.snapshot(), { unavailable: false, failures: 0, reason: null, timeoutMs: DRIVE_TYPES_TIMEOUT_MS });
-  // 没有查询、查询随审查取消、形状不对：都不说明查询本身有问题，不计数。
-  for (const idle of [undefined, null, {}, { status: 'unqueried' }, { status: 'cancelled' }, { status: 'aborted' }, 'ok']) {
-    assert.equal(health.record(idle), false, `${JSON.stringify(idle)} 不计`);
-  }
-  assert.equal(health.snapshot().failures, 0);
-  // 一次失败：记下原因，但还不算持续不可用。
-  assert.equal(health.record({ status: 'timeout' }), true);
-  assert.deepEqual(health.snapshot(), { unavailable: false, failures: 1, reason: 'timeout', timeoutMs: DRIVE_TYPES_TIMEOUT_MS });
-  // 成功一次即清零。
-  health.record({ status: 'ok' });
-  assert.deepEqual(health.snapshot(), { unavailable: false, failures: 0, reason: null, timeoutMs: DRIVE_TYPES_TIMEOUT_MS });
-  // 连续两次失败才算持续不可用；原因取最近一次。
-  health.record({ status: 'unavailable' });
-  health.record({ status: 'unparsable' });
-  assert.deepEqual(health.snapshot(), { unavailable: true, failures: 2, reason: 'bad-result', timeoutMs: DRIVE_TYPES_TIMEOUT_MS });
-  // 恢复后清零，设置页提示随之消失。
-  health.record({ status: 'ok' });
-  assert.equal(health.snapshot().unavailable, false);
-  assert.equal(health.snapshot().reason, null);
-  // 真实盘符表的失败结局：启动失败与 PowerShell 缺失都归为 start-failed，查询成功为 ok；时限随快照下发。
-  const started = createDriveTypesHealth(1234);
-  const failedSpawn = fakeSpawn(() => fakeErrorChild(Object.assign(new Error('spawn EPERM'), { code: 'EPERM' })));
-  const failed = createDriveTypes({ platform: 'win32', spawnImpl: failedSpawn.spawnImpl, exists: () => true });
-  await failed.lookup('C');
-  assert.equal(failed.state.status, 'spawn-failed');
-  started.record(failed.state);
-  assert.deepEqual(started.snapshot(), { unavailable: false, failures: 1, reason: 'start-failed', timeoutMs: 1234 });
-  const missing = createDriveTypes({ platform: 'win32', exists: () => false });
-  await missing.lookup('C');
-  assert.equal(missing.state.status, 'unavailable');
-  started.record(missing.state);
-  assert.deepEqual(started.snapshot(), { unavailable: true, failures: 2, reason: 'start-failed', timeoutMs: 1234 }, 'PowerShell 缺失连续出现：持续不可用');
-  const { spawnImpl } = fakeSpawn(() => fakeChildProcess({ stdout: JSON.stringify([{ DeviceID: 'C:', DriveType: 3 }]) }));
-  const healthy = createDriveTypes({ platform: 'win32', spawnImpl, exists: () => true });
-  await healthy.lookup('C');
-  assert.equal(healthy.state.status, 'ok');
-  started.record(healthy.state);
-  assert.deepEqual(started.snapshot(), { unavailable: false, failures: 0, reason: null, timeoutMs: 1234 });
-  // 真实盘符表的其余失败结局——输出超过上限被截断、非零退出、到点超时、输出无法解析——都要计数并归到原因表；
-  // 漏掉任何一种，那种故障就永远不会让设置页提示。
-  for (const [label, table, status, reason] of [
-    ['输出超过上限被截断', createDriveTypes({ platform: 'win32', spawnImpl: fakeSpawn(() => fakeChildProcess({ stdout: 'x'.repeat(70 * 1024) })).spawnImpl, exists: () => true }), 'truncated', 'bad-result'],
-    ['非零退出', createDriveTypes({ platform: 'win32', spawnImpl: fakeSpawn(() => fakeChildProcess({ code: 1 })).spawnImpl, exists: () => true }), 'query-failed', 'bad-result'],
-    ['到点超时', createDriveTypes({ platform: 'win32', spawnImpl: fakeSpawn(() => fakeHangingChild()).spawnImpl, exists: () => true, timeoutMs: 50, stopBudgets: { directExitMs: 10, forceExitMs: 10, totalMs: 200 } }), 'timeout', 'timeout'],
-    ['输出无法解析', createDriveTypes({ platform: 'win32', spawnImpl: fakeSpawn(() => fakeChildProcess({ stdout: 'not json' })).spawnImpl, exists: () => true }), 'unparsable', 'bad-result'],
-  ]) {
-    const tracker = createDriveTypesHealth();
-    assert.equal(tracker.record(table.state), false, `${label}：查询之前没有结局，不计`);
-    await table.lookup('C');
-    assert.equal(table.state.status, status, `${label}：真实盘符表写出的结局`);
-    tracker.record(table.state);
-    assert.deepEqual(tracker.snapshot(), { unavailable: false, failures: 1, reason, timeoutMs: DRIVE_TYPES_TIMEOUT_MS }, `${label}：计入并归到原因类别`);
-  }
-  // 原因表覆盖真实盘符表会写出的全部失败结局。
-  const reasonAfter = (status) => {
-    const tracker = createDriveTypesHealth();
-    assert.equal(tracker.record({ status }), true, `${status} 计为失败`);
-    return tracker.snapshot().reason;
-  };
-  assert.deepEqual(
-    Object.fromEntries(['unavailable', 'spawn-failed', 'timeout', 'truncated', 'query-failed', 'unparsable', 'empty-table'].map((status) => [status, reasonAfter(status)])),
-    { unavailable: 'start-failed', 'spawn-failed': 'start-failed', timeout: 'timeout', truncated: 'bad-result', 'query-failed': 'bad-result', unparsable: 'bad-result', 'empty-table': 'bad-result' },
-  );
-  // 没有建立记录器的服务下发“没有失败记录”的快照，客户端不必区分字段缺失。
-  assert.deepEqual(healthyDriveTypesSnapshot(), { unavailable: false, failures: 0, reason: null, timeoutMs: DRIVE_TYPES_TIMEOUT_MS });
 });
 
 // ── ISS-629：受监督固定命令的停止核对 ─────────────────────────────────────
@@ -2215,18 +2083,13 @@ test('ISS-629 实跑（仅 Windows 且 DSAFM_RUN_REAL_LOCAL_STATE=1；需允许�
 /** 真实目录项读取（Node `fs.readdir`，只读目录项属性）。 */
 const readdirAsync = (dir, options) => fsPromises.readdir(dir, options);
 
-test('ISS-627：8.3 短名形态判定与 pathLinkOf 的分段结果', async () => {
-  assert.equal(isShortNameShape('PROGRA~1'), true);
-  assert.equal(isShortNameShape('LONGFI~1.TXT'), true);
-  assert.equal(isShortNameShape('backup~old.txt'), false, '含 ~ 但不是短名形态');
-  assert.equal(isShortNameShape('a1'), false);
-  assert.equal(isShortNameShape(''), false);
+test('ISS-627：pathLinkOf 的分段结果（8.3 短名不再逐段校验）', async () => {
   const tree = fakeWinTree({ 'C:\\': ['workspace'], 'C:\\workspace': ['a.txt', { link: 'j' }] });
   assert.deepEqual(await pathLinkOf('C:\\workspace\\a.txt', { platform: 'win32', dirEntries: tree }), { absolutePath: 'C:\\workspace\\a.txt' });
   assert.deepEqual((await pathLinkOf('C:\\workspace\\j', { platform: 'win32', dirEntries: tree })).link, { type: 'symlink', path: 'C:\\workspace\\j', final: true });
   // 普通不存在：父目录可列而无同名项，交回 notFound，由调用方按不存在返回、不交给宿主（design §4.3 第 6 步）。
   assert.deepEqual(await pathLinkOf('C:\\workspace\\nope', { platform: 'win32', dirEntries: tree }), { absolutePath: 'C:\\workspace\\nope', notFound: { segment: 'C:\\workspace\\nope' } }, '普通不存在交回 notFound');
-  assert.equal((await pathLinkOf('C:\\workspace\\PROGRA~1', { platform: 'win32', dirEntries: tree })).error.code, 'PATH_SEGMENT_UNVERIFIED');
+  assert.deepEqual(await pathLinkOf('C:\\workspace\\PROGRA~1', { platform: 'win32', dirEntries: tree }), { absolutePath: 'C:\\workspace\\PROGRA~1', notFound: { segment: 'C:\\workspace\\PROGRA~1' } }, '8.3 短名不再逐段校验，按普通不存在交回');
   // 第二份清单：通配符与冒号在父目录里没有同名项时同样无法核实（可能是别名或备用数据流）。
   assert.equal((await pathLinkOf('C:\\workspace\\a*.txt', { platform: 'win32', dirEntries: tree })).error.pathClass, 'segment-not-matched');
   assert.equal((await pathLinkOf('C:\\workspace\\a.txt:stream', { platform: 'win32', dirEntries: tree })).error.pathClass, 'segment-not-matched');

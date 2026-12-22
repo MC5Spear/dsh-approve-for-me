@@ -338,7 +338,7 @@ test('附件材料：字节或摘要不符、非 UTF-8、缺失、不可读与�
 
 // ── 受限来源接线 ────────────────────────────────────────────────────────────
 
-test('受限来源：真实根覆盖各类来源与进程虚拟文件系统；未知来源保持未核实；拒绝发生在 resolve 等宿主调用之前', async () => {
+test('受限来源：只保留宿主会话日志目录与插件自身记录目录；拒绝发生在 resolve 等宿主调用之前', async () => {
   const fsBundle = hostFs();
   const catalog = makeCatalog({
     fsBundle,
@@ -347,36 +347,29 @@ test('受限来源：真实根覆盖各类来源与进程虚拟文件系统；�
     restrictedEntries: [{ kind: 'custom-secret', roots: ['/mystery'], state: 'unknown' }],
   });
   const kinds = catalog.restrictedEntries.map((entry) => entry.kind);
-  for (const kind of ['attachment-store', 'spill-store', 'command-output', 'plugin-private', 'session-storage', 'custom-secret']) {
-    assert.ok(kinds.includes(kind), `受限来源应覆盖 ${kind}: ${JSON.stringify(kinds)}`);
+  assert.deepEqual([...new Set(kinds)].sort(), ['plugin-private', 'session-storage']);
+  for (const kind of ['attachment-store', 'spill-store', 'command-output', 'custom-secret']) {
+    assert.equal(kinds.includes(kind), false, `已移除的隔离墙类别不出现在受限来源中: ${kind}`);
   }
   assert.equal(catalog.restrictedSources.configured, true, '生产根齐全时来源表处于 configured 状态');
-  assert.equal(catalog.restrictedSources.gaps.length, 0, `完整接线不留不可解释的来源缺项: ${JSON.stringify(catalog.restrictedSources.gaps)}`);
   for (const entry of catalog.restrictedEntries) {
     for (const root of entry.roots) assert.equal(path.isAbsolute(root), true, `受限来源根必须是绝对路径: ${root}`);
   }
   assert.deepEqual(catalog.restrictedEntries.find((entry) => entry.kind === 'session-storage').roots, [
     '/dsh/sessions', '/dsh/query/index.db', '/dsh/query/index.db-wal', '/dsh/query/index.db-shm', '/dsh/query/index.db-journal',
   ]);
+  assert.deepEqual(catalog.restrictedEntries.find((entry) => entry.kind === 'plugin-private').roots, ['/dsh/approve-for-me']);
   assert.equal(createMaterialCatalog({
     approvalId: 'a1', platform: 'linux', language: 'en', dshHome: '/dsh',
     sessionQuery: { config: { path: ':memory:' } },
   }).restrictedEntries.some((entry) => entry.kind === 'session-storage'), false, '内存查询索引没有本机文件位置');
-  // 相对根不能静默消失：没有可比较的实际位置时，configured 为 false 且缺项可观察。
+  // 相对根不能静默消失：没有可比较的实际位置时，configured 为 false 且不进入来源表。
   const relative = createMaterialCatalog({
     approvalId: 'a1', platform: 'linux', language: 'en',
-    attachmentsRoot: 'relative/attachments', spillStore: { root: 'relative/spill' },
     pluginPrivateRoot: 'relative/private', sessionPersistence: { config: { root: 'relative/sessions' } },
-    commandOutputDirs: ['relative/cmd'], restrictedEntries: [{ kind: 'custom-secret', roots: ['relative/secret'] }],
   });
   assert.equal(relative.restrictedConfigured, false, '全部根为相对路径时不能当作已配置的来源表');
-  for (const gap of ['attachment-store-root-relative', 'spill-store-root-relative', 'plugin-private-root-relative', 'session-storage-root-relative', 'command-output-root-relative', 'custom-secret-root-relative']) {
-    assert.ok(relative.restrictedGaps.includes(gap), `相对根缺项应可观察 ${gap}: ${JSON.stringify(relative.restrictedGaps)}`);
-  }
   assert.equal(relative.restrictedEntries.length, 0, '相对根不能被比较成任何实际目录');
-  assert.equal(catalog.restrictedSources.check('/proc/self/environ').kind, 'process-vfs', '进程虚拟文件系统由受限来源表默认覆盖');
-  const custom = catalog.restrictedEntries.find((entry) => entry.kind === 'custom-secret');
-  assert.equal(custom.state, 'unknown', '未知类别保持未知，不当作已确认受限或本机可读');
   const tools = createReviewTools({
     fs: fsBundle.api,
     reader: eventReader([]),
@@ -395,39 +388,11 @@ test('受限来源：真实根覆盖各类来源与进程虚拟文件系统；�
     localPlatform: 'linux', driveTypes: linuxDriveTypes(), language: 'en',
   });
   assert.equal(unconfiguredTools.state().fs.boundary.restrictedConfigured, false, '未注入部署根时不能伪称来源表已配置');
-  const strictTools = createReviewTools({
-    fs: fsBundle.api,
-    reader: eventReader([]),
-    materials: { chain: { current: 's1' }, cutSeq: 0 },
-    binding: { sessionId: 's1', cwdKnown: true, cwd: '/w' },
-    localPlatform: 'linux', driveTypes: linuxDriveTypes(), language: 'en',
-    strictSources: true,
-  });
-  assert.equal(strictTools.state().fs.boundary.restrictedStrict, true, '生产严格接线在状态中可见');
-  const strictRead = await strictTools.execute('read_file', { path: '/w/vis/a.txt' });
-  assert.equal(strictRead.payload.code, 'SOURCE_UNVERIFIED', JSON.stringify(strictRead));
-  const mixedRelativeTools = createReviewTools({
-    fs: fsBundle.api,
-    reader: eventReader([]),
-    materials: { chain: { current: 's1' }, cutSeq: 0 },
-    binding: { sessionId: 's1', cwdKnown: true, cwd: '/w' },
-    restrictedEntries: [...catalog.restrictedEntries, { kind: 'custom-secret', roots: ['relative/secret'] }],
-    localPlatform: 'linux', driveTypes: linuxDriveTypes(), language: 'en',
-    strictSources: true,
-  });
-  const mixedRead = await mixedRelativeTools.execute('read_file', { path: '/dsh/attachments/v1/file.txt' });
-  assert.equal(mixedRead.payload.code, 'SOURCE_UNVERIFIED', '严格接线遇到不可比较的相对根时不能把其他路径当作不受限');
-  assert.equal(mixedRelativeTools.state().fs.boundary.restrictedGaps.includes('custom-secret-root-relative'), true, '相对根缺项在审查工具状态中可见');
   const cases = [
-    ['/dsh/attachments/v1/file.txt', 'SOURCE_RESTRICTED'],
-    ['/dsh/spill/session-abc/x.txt', 'SOURCE_RESTRICTED'],
-    ['/dsh/cmd/out.txt', 'SOURCE_RESTRICTED'],
     ['/dsh/approve-for-me/state.json', 'SOURCE_RESTRICTED'],
     ['/dsh/sessions/s1.jsonl', 'SOURCE_RESTRICTED'],
     ['/dsh/query/index.db', 'SOURCE_RESTRICTED'],
     ['/dsh/approve-for-me/other', 'SOURCE_RESTRICTED'],
-    ['/proc/self/environ', 'SOURCE_RESTRICTED'],
-    ['/mystery/hidden.txt', 'SOURCE_UNVERIFIED'],
   ];
   for (const [target, code] of cases) {
     const result = await tools.execute('read_file', { path: target });
@@ -444,21 +409,16 @@ test('受限来源：真实根覆盖各类来源与进程虚拟文件系统；�
   assert.deepEqual(fsBundle.calls.stat, [], '受限来源不进入 stat');
   assert.deepEqual(fsBundle.calls.lstat, [], '受限来源不进入 lstat');
   assert.deepEqual(fsBundle.calls.read, []);
-
-  // 没有真实根的类别记入缺口，不伪造路径。
-  const bare = makeCatalog({ spillStore: null, sessionPersistence: null, commandOutputDirs: [], observer: { observationAt: () => undefined, commandOutputDirs: () => [] } });
-  assert.ok(bare.restrictedGaps.includes('spill-store-root-missing'));
-  assert.ok(bare.restrictedGaps.includes('session-storage-root-missing'));
-  assert.ok(bare.restrictedGaps.includes('command-output-root-none-observed'));
 });
 
 test('已绑定单对象：目录列出的受限根仍拦住同类其他对象；版本变化返回 FS_OBJECT_CHANGED', async () => {
   const catalog = makeCatalog({ boundObjects: [{ path: '/dsh/attachments/v1/bound.txt', version: 'v:/dsh/attachments/v1/bound.txt', kind: 'attachment' }] });
   const fs = memFs({ '/dsh/attachments/v1/bound.txt': 'bound content', '/dsh/attachments/v1/sibling.txt': 'sibling' });
+  const restrictedEntries = [{ kind: 'session-storage', roots: ['/dsh/attachments/v1'] }];
   const tools = createReviewTools({
     fs, reader: eventReader([]), materials: { chain: { current: 's1' }, cutSeq: 0 },
     binding: { sessionId: 's1', cwdKnown: false }, approvalId: 'a1',
-    restrictedEntries: catalog.restrictedEntries, restrictedSources: catalog.restrictedSources,
+    restrictedEntries,
     boundObjects: catalog.boundObjects,
     localPlatform: 'linux', driveTypes: linuxDriveTypes(), language: 'en',
   });
@@ -468,7 +428,7 @@ test('已绑定单对象：目录列出的受限根仍拦住同类其他对象�
   assert.equal((await tools.execute('list_dir', { path: '/dsh/attachments/v1' })).payload.code, 'SOURCE_RESTRICTED');
   const staleCatalog = makeCatalog({ boundObjects: [{ path: '/dsh/attachments/v1/bound.txt', version: 'v-stale', kind: 'attachment' }] });
   const directTools = createFsTools({
-    fs, cwd: { known: false }, restrictedEntries: staleCatalog.restrictedEntries,
+    fs, cwd: { known: false }, restrictedEntries,
     boundObjects: staleCatalog.boundObjects, platform: 'linux', driveTypes: linuxDriveTypes(),
   });
   assert.equal((await directTools.execute('read_file', { path: '/dsh/attachments/v1/bound.txt' })).code, 'FS_OBJECT_CHANGED');
@@ -1244,7 +1204,7 @@ test('审查入口：目录与受限来源表接入模型工具轮；附件 part
     (options) => {
       const sent = JSON.stringify(options.messages);
       assert.ok(sent.includes('ATTAC'), `附件原文窗口应进入下一轮工具结果：${sent}`);
-      return toolDeltaStream('t2', 'read_file', { path: '/dsh/attachments/v1/private.txt' });
+      return toolDeltaStream('t2', 'read_file', { path: '/dsh/approve-for-me/private.txt' });
     },
     (options) => {
       const sent = JSON.stringify(options.messages);

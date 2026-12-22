@@ -20,7 +20,6 @@ import { Worker } from 'node:worker_threads';
 
 import { ApproveForMeService, ReadOnlyApproveForMeService, RPC_METHODS, concurrencySnapshotOf, deliverySnapshotOf, installStatusOf, pendingReviewsSnapshotOf, reconcileModelIssues } from '../lib/bridge.js';
 import { runWithFileWriteQueue } from '../lib/runtime/trace-store.js';
-import { createDriveTypesHealth } from '../lib/core/drive-types.js';
 import { createToolSupportTable, resolveReviewerRoute } from '../lib/core/review-model.js';
 import { COMMAND_GRACE_MS } from '../lib/runtime/human-channel.js';
 import { Config, normalizeConfig } from '../lib/config.js';
@@ -166,18 +165,6 @@ test('运行时未注入／未就绪：15 个 RPC 都不抛异常，依赖运行
       }
     }
   }
-});
-
-test('getState 下发盘符类型查询的健康快照（design §10.2）：服务有记录器时取其快照，没有时下发“没有失败记录”，都过 strict schema', async () => {
-  const health = createDriveTypesHealth();
-  health.record({ status: 'timeout' });
-  health.record({ status: 'timeout' });
-  const reported = getStateResultSchema.parse(await makeService({ core: { state: 'constructing', runtime: null, driveTypesHealth: health } }).getState('s1'));
-  assert.deepEqual(reported.driveTypes, { unavailable: true, failures: 2, reason: 'timeout', timeoutMs: 3000 }, '连续两次失败的快照原样下发');
-  const bare = getStateResultSchema.parse(await makeService({ core: { state: 'constructing', runtime: null } }).getState('s1'));
-  assert.deepEqual(bare.driveTypes, { unavailable: false, failures: 0, reason: null, timeoutMs: 3000 }, '没有记录器时不缺失，也不冒充故障');
-  // 退役或未知的原因类别过不了 schema：原因闭集与设置页的文案键一致。
-  assert.throws(() => getStateResultSchema.parse({ ...bare, driveTypes: { ...bare.driveTypes, reason: 'spawn-error' } }));
 });
 
 test('运行时部分就绪：只有提供的端口可用，其余端点各自按 runtime-unavailable 返回', () => {
@@ -368,7 +355,7 @@ test('运行时已停止：6 个端点仍返回结构化结果而不是异常，
   assert.equal((traceRecordResultSchema.parse(await service.traceRecord('s1', approvalId))).status, 'ok');
 });
 
-test('跳过路径：预设不在名单时不接管、不调模型，审计按会话与原因聚合为一行；auditEverySkip 时逐条', async (t) => {
+test('跳过路径：预设不在名单时不接管、不调模型，审计按会话与原因聚合为一行；退役的 auditEverySkip 不再逐条', async (t) => {
   const aggregated = harness({
     presets: new Map([['s1', 'auto-approve']]),
     config: { trigger: { presets: ['workspace-write'] } },
@@ -382,6 +369,7 @@ test('跳过路径：预设不在名单时不接管、不调模型，审计按�
   assert.match(skips[0], /sid=s1/u);
   assert.match(skips[0], /skipped x3: preset-not-listed:auto-approve/u);
 
+  // 退役的 auditEverySkip 不再生效：旧配置保留时仍按会话与原因聚合。
   const every = harness({
     presets: new Map([['s1', 'auto-approve']]),
     config: { trigger: { presets: ['workspace-write'], auditEverySkip: true } },
@@ -391,11 +379,8 @@ test('跳过路径：预设不在名单时不接管、不调模型，审计按�
   for (let index = 0; index < 3; index += 1) assert.equal(await every.request('s1', `c-every-${index}`), 'passthrough');
   await every.runtime.stop();
   const lines = every.auditLines.filter((line) => /action=skip/u.test(line));
-  assert.equal(lines.length, 3, 'auditEverySkip 逐条记录');
-  for (const line of lines) {
-    assert.match(line, /preset-not-listed:auto-approve/u);
-    assert.doesNotMatch(line, /skipped x/u, '逐条模式不聚合');
-  }
+  assert.equal(lines.length, 1, '退役开关不再逐条记录');
+  assert.match(lines[0], /skipped x3: preset-not-listed:auto-approve/u);
 });
 
 test('跳过路径：预设不可判定时 trigger.unknown 两态——默认 skip 不接管并写审计，review 继续审查', async (t) => {
@@ -787,7 +772,7 @@ test('v8 getState concurrency/delivery：预留位、运行/排队、交付事�
   const REG_KEY = Symbol.for('approve-for-me.stream-residual-registry');
   const previous = globalThis[REG_KEY];
   const p = 2;
-  let cfg = normalizeConfig(Config({ concurrency: { max: 2, perSession: 1, queueMax: 8, queueTimeoutMs: 30000, queueCountsTowardReview: false } }));
+  let cfg = normalizeConfig(Config({ concurrency: { max: 2, perTask: 1 } }));
   const gate = { read: () => ({ ok: true, cfg }) };
   try {
     globalThis[REG_KEY] = {
@@ -827,10 +812,11 @@ test('v8 getState concurrency/delivery：预留位、运行/排队、交付事�
     const service = makeService({ core: { state: 'accepting', runtime }, config: gate });
     let state = getStateResultSchema.parse(await service.getState('s1'));
     assert.equal(state.concurrency.max, 2);
-    assert.equal(state.concurrency.perSession, 1);
-    assert.equal(state.concurrency.queueMax, 8);
-    assert.equal(state.concurrency.queueTimeoutMs, 30000);
-    assert.equal(state.concurrency.queueCountsTowardReview, false);
+    assert.equal(state.concurrency.perTask, 1);
+    assert.equal('queueMax' in state.concurrency, false);
+    assert.equal('queueTimeoutMs' in state.concurrency, false);
+    assert.equal('queueCountsTowardReview' in state.concurrency, false);
+    assert.equal('perSession' in state.concurrency, false);
     assert.equal(state.concurrency.running, 4, '调度器当前运行 1 加登记表转存的 3 个路由保留位');
     assert.equal(state.concurrency.queued, 2);
     assert.equal(state.concurrency.unconfirmedStreams, 2);
@@ -888,11 +874,11 @@ test('v8 getState concurrency/delivery：预留位、运行/排队、交付事�
     ], '没有 admittedCap 的路由汇总条目不带该字段');
 
     // 配置刷新：并发上限随生效层更新，登记表读数与预留位不清零。
-    cfg = normalizeConfig(Config({ concurrency: { max: 4, perSession: 2, queueMax: 5 } }));
+    cfg = normalizeConfig(Config({ concurrency: { max: 4, perTask: 2 } }));
     state = getStateResultSchema.parse(await service.getState('s1'));
     assert.equal(state.concurrency.max, 4);
-    assert.equal(state.concurrency.perSession, 2);
-    assert.equal(state.concurrency.queueMax, 5);
+    assert.equal(state.concurrency.perTask, 2);
+    assert.equal('queueMax' in state.concurrency, false);
     assert.equal(state.concurrency.running, 4, '配置刷新不重置当前运行数与保留位');
     assert.deepEqual(state.concurrency.reservedSlots.map((slot) => slot.count), [2, 1]);
     assert.equal(state.concurrency.globalReserved, 3);
@@ -917,7 +903,7 @@ test('v8 getState concurrency/delivery：预留位、运行/排队、交付事�
 test('v8 getState concurrency：reservedSlots.reasonCounts 按原因分别计数，多原因不相加成名额；缺 explicit 时按 reservations 推导', async () => {
   const REG_KEY = Symbol.for('approve-for-me.stream-residual-registry');
   const previous = globalThis[REG_KEY];
-  const cfg = normalizeConfig(Config({ concurrency: { max: 2, perSession: 1, queueMax: 8, queueTimeoutMs: 30000, queueCountsTowardReview: false } }));
+  const cfg = normalizeConfig(Config({ concurrency: { max: 2, perTask: 1 } }));
   const gate = { read: () => ({ ok: true, cfg }) };
   try {
     globalThis[REG_KEY] = {

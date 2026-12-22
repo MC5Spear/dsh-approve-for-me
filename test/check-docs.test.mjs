@@ -116,8 +116,8 @@ test('客户端入口必须来自当前FIELDS、经分组渲染的真实专用�
   assert.equal(paths.includes('reviewer.toolTimeoutMs'), false);
   assert.equal(paths.includes('reviewer.model'), false);
   assert.deepEqual(parseClientFields('const unrelated = [{section: "x", path: ["fake"]}];'), []);
-  // 四个专用控件都经 GROUPS 的 special 项与 specialOf[item.special]() 渲染，并进入保存计划。
-  const all = ['concurrency.models', 'reviewer.model', 'reviewer.parentModelRules', 'trigger.presets'];
+  // 五个专用控件都经 GROUPS 的 special 项与 specialOf[item.special]() 渲染，并进入保存计划。
+  const all = ['concurrency.models', 'concurrency.perTask', 'reviewer.model', 'reviewer.parentModelRules', 'trigger.presets'];
   const editableOf = (source) => [...dedicatedControlsEditable(source)].sort();
   assert.deepEqual(editableOf(client), all);
   // 旧字典行的兼容入口已退役：源码里即使保留写入形态，也没有可编辑入口。
@@ -129,11 +129,12 @@ test('客户端入口必须来自当前FIELDS、经分组渲染的真实专用�
     ['trigger.presets', 'presets: presetsRow'],
     ['reviewer.parentModelRules', 'map: mapRow'],
     ['concurrency.models', 'concurrencyModels: concurrencyModelsRow'],
+    ['concurrency.perTask', 'taskConcurrency: taskConcurrencyRow'],
   ]) {
     assert.equal(occurrences(client, needle), 1, needle);
     assert.deepEqual(editableOf(client.replace(needle, 'removed')), all.filter((name) => name !== key), needle);
   }
-  for (const [key, special] of [['reviewer.model', 'model'], ['trigger.presets', 'presets'], ['reviewer.parentModelRules', 'map'], ['concurrency.models', 'concurrencyModels']]) {
+  for (const [key, special] of [['reviewer.model', 'model'], ['trigger.presets', 'presets'], ['reviewer.parentModelRules', 'map'], ['concurrency.models', 'concurrencyModels'], ['concurrency.perTask', 'taskConcurrency']]) {
     assert.equal(occurrences(client, `{ special: "${special}" }`), 1, special);
     assert.deepEqual(editableOf(client.replace(`{ special: "${special}" }`, '{ path: ["gone"] }')), all.filter((name) => name !== key), special);
   }
@@ -142,12 +143,16 @@ test('客户端入口必须来自当前FIELDS、经分组渲染的真实专用�
   assert.equal(editableOf(removeNth(client, 'path: ["reviewer", "model"],', 1)).includes('reviewer.model'), false);
   assert.equal(editableOf(client.replace('path: RULES_PATH,', 'path: removedPath,')).includes('reviewer.parentModelRules'), false);
   assert.equal(editableOf(client.replace('path: CONCURRENCY_MODELS_PATH,', 'path: removedPath,')).includes('concurrency.models'), false);
+  assert.equal(editableOf(client.replace('path: PER_TASK_PATH,', 'path: removedPath,')).includes('concurrency.perTask'), false);
   // 保存路径被删：SPECIAL_PLAN 条目、映射表写入口与两表共用的 spec.path 写出各自只使对应控件失效。
   assert.equal(editableOf(client.replace('{ path: ["reviewer", "model"], toValue:', '{ toValue:')).includes('reviewer.model'), false);
   assert.equal(editableOf(client.replace('{ path: ["trigger", "presets"], toValue:', '{ toValue:')).includes('trigger.presets'), false);
   assert.deepEqual(editableOf(client.replace('path: CONCURRENCY_MODELS_PATH, value: persistable', 'path: removedPath, value: persistable')), all.filter((name) => name !== 'concurrency.models'));
   assert.deepEqual(editableOf(client.replace('path: RULES_PATH, value: projection.rules', 'path: removedPath, value: projection.rules')), all.filter((name) => name !== 'reviewer.parentModelRules'));
-  assert.deepEqual(editableOf(client.replace('ops.push({ op: "set", path: spec.path, value: nextValue })', 'ops.push({ op: "set", path: "x", value: nextValue })')), ['concurrency.models', 'reviewer.parentModelRules']);
+  assert.equal(editableOf(client.replace('path: ["concurrency", "perTask"], value: nextPerTask', 'path: removedPath, value: nextPerTask')).includes('concurrency.perTask'), false);
+  assert.equal(editableOf(client.replace('ops.push({ op: "unset", path: ["concurrency", "perTask"] })', 'ops.push({ op: "unset", path: "x" })')).includes('concurrency.perTask'), false);
+  assert.equal(editableOf(client.replace('const PER_TASK_PATH = ["concurrency", "perTask"];', 'const PER_TASK_PATH = ["concurrency", "other"];')).includes('concurrency.perTask'), false);
+  assert.deepEqual(editableOf(client.replace('ops.push({ op: "set", path: spec.path, value: nextValue })', 'ops.push({ op: "set", path: "x", value: nextValue })')), ['concurrency.models', 'concurrency.perTask', 'reviewer.parentModelRules']);
 });
 
 test('当前两语完整五列表不误报；JSON默认空白和联合类型转义可等义表达', (t) => {

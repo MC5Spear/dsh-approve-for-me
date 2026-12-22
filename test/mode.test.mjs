@@ -64,14 +64,14 @@ test('未命中预设：不接管，同一 (会话, 预设) 只写一行 skip', 
   assert.equal(audits[0].inject, 'no');
 });
 
-test('auditEverySkip=true 时逐次写 skip 行', () => {
+test('退役的 auditEverySkip=true 不再逐次写 skip 行：同会话同原因仍聚合为一行', () => {
   const { mode, audits } = harness({
     config: { trigger: { presets: ['auto-approve'], unknown: 'skip', auditEverySkip: true } },
     service: { current: () => 'workspace-write' },
   });
   mode(ask(session()));
   mode(ask(session()));
-  assert.equal(audits.length, 2);
+  assert.equal(audits.length, 1);
 });
 
 test('服务缺失时回退折叠 permission/preset 事件', () => {
@@ -221,12 +221,12 @@ test('gateSkip：同 (会话, 因) 首行放行，异因/异会话照常', () =>
   assert.equal(typeof gateSkip('-', 'mode=off'), 'boolean');
 });
 
-test('gateSkip：auditEverySkip=true 时全量放行', () => {
+test('gateSkip：退役的 auditEverySkip=true 不改变去重', () => {
   const { gateSkip } = harness({
     config: { trigger: { presets: ['auto-approve'], unknown: 'skip', auditEverySkip: true } },
   });
   assert.equal(gateSkip('s1', 'w'), true);
-  assert.equal(gateSkip('s1', 'w'), true, '全量口径下不去重');
+  assert.equal(gateSkip('s1', 'w'), false, '仍按会话与原因去重');
 });
 
 test('gateSkip 容量：超过 1000 个键后最旧淘汰', () => {

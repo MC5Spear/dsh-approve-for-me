@@ -10,7 +10,7 @@ test('普通错误说明：真实模板和改换措辞的中英正例共用有�
     channel: { zh: '[approve-for-me] 通道出现异常；本次升权予以拒绝。', en: '[approve-for-me] A channel error occurred; reject this escalation request.' },
   };
   for (const lang of ['zh', 'en']) {
-    for (const [kind, key] of [['tool', 'tool.failed'], ['args', 'tool.argsJsonInvalid'], ['channel', 'gate.error.body'], ['channel', 'gate.error.breakerBody']]) {
+    for (const [kind, key] of [['tool', 'tool.failed'], ['args', 'tool.argsJsonInvalid'], ['channel', 'gate.error.body']]) {
       const actual = kind === 'channel' ? agentT(lang, key).split('\n')[0] : agentT(lang, key);
       assert.deepEqual(errorCopyFailures(kind, lang, actual), [], `${kind}/${lang} 真实模板`);
       assert.deepEqual(errorCopyFailures(kind, lang, examples[kind][lang]), [], `${kind}/${lang} 改换措辞`);

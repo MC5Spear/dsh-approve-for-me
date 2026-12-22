@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import { assembleContext, renderMaterialStatus } from '../lib/core/context-assembly.js';
 import { readCurrentInstructions } from '../lib/core/current-instructions.js';
 import { createFsTools, LSTAT_PREFIXES_MARK } from '../lib/core/fs-tools.js';
-import { createDriveTypes, createDriveTypesHealth, mountClassOfType, parseMacMountOutput, parseMountInfo } from '../lib/core/drive-types.js';
+import { createDriveLetterCache, mountClassOfType, parseMacMountOutput, parseMountInfo } from '../lib/core/drive-types.js';
 import { createPathBoundary, normalizePathSpelling } from '../lib/core/path-boundary.js';
 import { buildSystemPrompt } from '../lib/core/prompt.js';
 import { createReviewTools, toolSchemaOf } from '../lib/core/review-tools.js';
@@ -471,13 +471,11 @@ test('subst 盘符：报固定盘则按本机盘符逐段核对目录项，报�
   assert.equal(fixed.fs.calls.some((call) => call.path.startsWith('\\\\')), false, '没有任何 UNC 字符串到达宿主');
 });
 
-test('8.3 短名、通配符、冒号按 PATH_SEGMENT_UNVERIFIED 返回，拼错的路径由插件直接返回 FS_NOT_FOUND，两种设置下都不调用宿主', async () => {
+test('通配符与冒号按 PATH_SEGMENT_UNVERIFIED 返回，拼错的路径（含含 ~ 的普通名字）由插件直接返回 FS_NOT_FOUND，两种设置下都不调用宿主', async () => {
   for (const shareReads of [false, true]) {
     const { tools, fs } = fixture({ shareReads });
-    const short = await tools.execute('file_info', { path: 'C:\\PROGRA~1\\app.exe' });
-    assert.equal(short.code, 'PATH_SEGMENT_UNVERIFIED');
-    assert.equal(short.pathClass, 'short-name-unverified');
-    assert.equal(short.segment, 'C:\\PROGRA~1');
+    const shortLike = await tools.execute('file_info', { path: 'C:\\PROGRA~1\\app.exe' });
+    assert.equal(shortLike.code, 'FS_NOT_FOUND', '8.3 短名不再逐段校验，按普通不存在返回');
     const wildcard = await tools.execute('read_file', { path: 'C:\\a\\*.txt' });
     assert.equal(wildcard.code, 'PATH_SEGMENT_UNVERIFIED');
     assert.equal(wildcard.pathClass, 'segment-not-matched');
@@ -621,14 +619,14 @@ test('开启态：UNC、Z:、网络工作目录下的相对路径都到达 ctx.f
   assert.equal(driveTypes.lookups.length + netCwd.driveTypes.lookups.length + uncCwd.driveTypes.lookups.length, 0, '开启态不查盘符表');
 });
 
-test('开启态：设备、URI、ambiguous 与链接仍拒绝；短名与第二份清单仍 PATH_SEGMENT_UNVERIFIED；拼错路径仍由插件直接返回；四个关闭态专用码不出现', async () => {
+test('开启态：设备、URI、ambiguous 与链接仍拒绝；第二份清单仍 PATH_SEGMENT_UNVERIFIED；拼错路径仍由插件直接返回；四个关闭态专用码不出现', async () => {
   const { tools, fs } = fixture({ shareReads: true });
   for (const [raw, code] of [['\\\\?\\PIPE\\x', 'PATH_DEVICE_UNSUPPORTED'], ['file:///C:/a/x', 'PATH_URI_UNSUPPORTED'], ['C:foo', 'PATH_AMBIGUOUS']]) {
     const result = await tools.execute('read_file', { path: raw });
     assert.equal(result.code, code, raw);
   }
   assert.equal((await tools.execute('read_file', { path: 'C:\\a\\link\\b\\f' })).code, 'PATH_SYMLINK_UNSUPPORTED');
-  assert.equal((await tools.execute('file_info', { path: 'C:\\PROGRA~1\\app.exe' })).code, 'PATH_SEGMENT_UNVERIFIED');
+  assert.equal((await tools.execute('file_info', { path: 'C:\\PROGRA~1\\app.exe' })).code, 'FS_NOT_FOUND');
   assert.equal((await tools.execute('read_file', { path: 'C:\\a\\x:ads' })).code, 'PATH_SEGMENT_UNVERIFIED');
   assert.equal((await tools.execute('read_file', { path: 'C:\\a\\link.\\f' })).code, 'PATH_SEGMENT_UNVERIFIED');
   assert.equal((await tools.execute('read_file', { path: 'C:\\workspace\\nope.txt' })).code, 'FS_NOT_FOUND');
@@ -650,11 +648,11 @@ test('开启态不启动盘符查询：UNC、盘符与相对路径都到达宿�
   await on.execute('read_file', { path: '\\\\srv\\share\\f' });
   await on.execute('read_file', { path: 'Y:\\f' });
   assert.equal(calls.length, 0, '开启态零 spawn');
-  const off = createReviewTools({ fs: recordingFs(tree), binding: { cwdKnown: true, cwd: 'C:\\w', sessionId: 's1' }, localPlatform: 'win32', localSpawn: spawnImpl, dirEntries: recordingDirEntries(tree).provider, shareReads: false, language: 'zh' });
+  const off = createReviewTools({ fs: recordingFs(tree), binding: { cwdKnown: true, cwd: 'C:\\w', sessionId: 's1' }, localPlatform: 'win32', localSpawn: spawnImpl, driveTypes: createDriveLetterCache({ platform: 'win32', spawnImpl, exists: () => true, cache: new Map() }), dirEntries: recordingDirEntries(tree).provider, shareReads: false, language: 'zh' });
   await off.execute('read_file', { path: 'C:\\a\\x' });
   await off.execute('read_file', { path: 'C:\\w\\a.txt' });
   assert.equal(calls.length, 1, '关闭态：首次路径检查发起一次查询，之后缓存');
-  assert.equal(calls[0].args.some((arg) => arg.includes('Win32_LogicalDisk')), true, '查询是固定的盘符表脚本');
+  assert.equal(calls[0].args.some((arg) => arg.includes('Win32_LogicalDisk')), true, '查询是固定的盘符脚本');
 });
 
 test('开启态：宿主拒绝仍返回宿主的 FS_PERMISSION_DENIED（对照负例）', async () => {
@@ -736,7 +734,6 @@ test('四个关闭态专用码：三个码的现行句不变、关闭态在其�
       }
     }
   }
-  assert.equal(localizedToolMessage('zh', { code: 'PATH_SEGMENT_UNVERIFIED', pathClass: 'short-name-unverified' }).message, '路径中有一段是 8.3 短名（如 PROGRA~1），父目录只列出长名，无法核实它指向什么；没有解析或读取。请改用长名路径。');
   assert.equal(localizedToolMessage('zh', { code: 'PATH_SEGMENT_UNVERIFIED', pathClass: 'segment-not-matched' }).message, '路径中有一段的写法可能被 Windows 解析成另一个名字，例如带尾随点或空格的别名；不访问就无法核实它指向什么，所以没有交给 DSH 解析，也没有访问该路径。请写出准确的长名路径。');
   assert.equal(localizedToolMessage('en', { code: 'PATH_SEGMENT_UNVERIFIED', pathClass: 'segment-not-matched' }).message, 'A path segment is written in a form Windows may resolve to a different name, such as an alias with a trailing dot or space. What it refers to cannot be verified without accessing it, so it was not passed to DSH for resolution and the path was not accessed. Write the exact long-name path.');
   // 其他码不带原因说明。
@@ -748,12 +745,12 @@ test('系统提示“调查方法”段的关闭句：如实说明没有查询�
   const build = (language, shareReads, platform = 'win32') => buildSystemPrompt({ language, policy: { status: 'applied', language, text: 'POLICY', digest: 'd' }, toolDefinitions: [], shareReads, platform });
   // 共享盘读取关闭时的提示，中英文都待需求负责人定稿（design §15.1 第 10 项）。
   const OFF_NOTE = {
-    zh: '共享盘读取已关闭：文件工具不访问网络共享（UNC 路径与映射盘符），盘符类型无法确认的路径也不查询，也不经本地链接或无法核实的路径段到达共享；相关调用会返回说明而没有访问。遇到因此没有查询的路径时，如实说明本次没有查询这条路径及原因，按风险与授权继续判断；可以建议改用本地路径。路径可能在共享盘不是拒绝理由。',
-    en: 'Reading network shares is turned off: the file tools do not access network shares (UNC paths and mapped drives), do not query paths whose drive type cannot be confirmed, and do not reach shares through local links or unverifiable path segments; such calls return an explanation without accessing anything. When a path is not queried for this reason, state that it was not queried this time and why, then continue under the risk and authorization rules. You may suggest a local path. A path possibly being on a share is not a reason to deny.',
+    zh: '共享盘读取已关闭：文件工具不访问网络共享（UNC 路径与映射盘符），盘符类型无法确认的路径也不查询，也不经本地链接到达共享；相关调用会返回说明而没有访问。遇到因此没有查询的路径时，如实说明本次没有查询这条路径及原因，按风险与授权继续判断；可以建议改用本地路径。路径可能在共享盘不是拒绝理由。',
+    en: 'Reading network shares is turned off: the file tools do not access network shares (UNC paths and mapped drives), do not query paths whose drive type cannot be confirmed, and do not reach shares through local links; such calls return an explanation without accessing anything. When a path is not queried for this reason, state that it was not queried this time and why, then continue under the risk and authorization rules. You may suggest a local path. A path possibly being on a share is not a reason to deny.',
   };
   const NON_WINDOWS_OFF_NOTE = {
-    zh: '共享盘读取已关闭：文件工具不访问挂载到本地目录的网络共享（如 NFS、SMB），挂载类型无法确认的路径也不查询，也不经本地链接或无法核实的路径段到达共享；相关调用会返回说明而没有访问。遇到因此没有查询的路径时，如实说明本次没有查询这条路径及原因，按风险与授权继续判断；可以建议改用本地路径。路径可能在共享盘不是拒绝理由。',
-    en: 'Reading network shares is turned off: the file tools do not access network shares mounted to local directories (such as NFS or SMB), do not query paths whose mount type cannot be confirmed, and do not reach shares through local links or unverifiable path segments; such calls return an explanation without accessing anything. When a path is not queried for this reason, state that it was not queried this time and why, then continue under the risk and authorization rules. You may suggest a local path. A path possibly being on a share is not a reason to deny.',
+    zh: '共享盘读取已关闭：文件工具不访问挂载到本地目录的网络共享（如 NFS、SMB），挂载类型无法确认的路径也不查询，也不经本地链接到达共享；相关调用会返回说明而没有访问。遇到因此没有查询的路径时，如实说明本次没有查询这条路径及原因，按风险与授权继续判断；可以建议改用本地路径。路径可能在共享盘不是拒绝理由。',
+    en: 'Reading network shares is turned off: the file tools do not access network shares mounted to local directories (such as NFS or SMB), do not query paths whose mount type cannot be confirmed, and do not reach shares through local links; such calls return an explanation without accessing anything. When a path is not queried for this reason, state that it was not queried this time and why, then continue under the risk and authorization rules. You may suggest a local path. A path possibly being on a share is not a reason to deny.',
   };
   for (const [lang, index] of [['zh', 0], ['en', 1]]) {
     const off = build(lang, false);
@@ -887,7 +884,7 @@ test('POSIX 挂载表解析：Linux mountinfo 八进制转义与空格、macOS m
 
 test('POSIX 挂载查询：Linux 挂载表只读一次并按最长挂载点分类；空表/不可读按 unknown', async () => {
   let reads = 0;
-  const drive = createDriveTypes({ platform: 'linux', mountInfo: () => { reads += 1; return LINUX_MOUNTINFO; } });
+  const drive = createDriveLetterCache({ platform: 'linux', mountInfo: () => { reads += 1; return LINUX_MOUNTINFO; } });
   assert.equal(drive.mountState.status, 'unqueried', '未查询前不预读挂载表');
   assert.equal((await drive.mountLookup('/mnt/my share/sub')).class, 'network');
   assert.equal((await drive.mountLookup('/home/u/file')).class, 'local');
@@ -895,11 +892,11 @@ test('POSIX 挂载查询：Linux 挂载表只读一次并按最长挂载点分�
   assert.equal(reads, 1, '同一实例只读一次挂载表');
   assert.equal(drive.mountState.cacheHits, 2);
 
-  const empty = createDriveTypes({ platform: 'linux', mountInfo: '' });
+  const empty = createDriveLetterCache({ platform: 'linux', mountInfo: '' });
   const lookup = await empty.mountLookup('/anything');
   assert.equal(lookup.class, 'unknown');
   assert.equal(empty.mountState.status, 'empty-table');
-  const noTable = createDriveTypes({ platform: 'linux', mountInfo: () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); } });
+  const noTable = createDriveLetterCache({ platform: 'linux', mountInfo: () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); } });
   assert.equal((await noTable.mountLookup('/x')).class, 'unknown');
   assert.equal(noTable.mountState.status, 'unavailable');
 });
@@ -973,7 +970,7 @@ test('POSIX 开启态：network 路径按普通本地路径进入宿主；执行
 });
 
 test('POSIX 无挂载表（读取失败/空表）：关闭态相对路径 CWD_PATH_UNSUPPORTED、绝对路径 PATH_MOUNT_UNVERIFIED；开启态无表可查、按普通路径进入宿主', async () => {
-  const emptyDrive = createDriveTypes({ platform: 'linux', mountInfo: '' });
+  const emptyDrive = createDriveLetterCache({ platform: 'linux', mountInfo: '' });
   for (const shareReads of [false, true]) {
     const boundary = createPathBoundary({
       platform: 'linux',
@@ -1029,7 +1026,7 @@ test('POSIX 缺挂载表的相对路径先返回 CWD_PATH_UNSUPPORTED，且不�
 
 test('POSIX 共享挂载上的执行目录与目标路径：关闭态只在目录项之前判定，宿主与 Node 侧零调用', async () => {
   const mountInfo = LINUX_MOUNTINFO;
-  const drive = createDriveTypes({ platform: 'linux', mountInfo });
+  const drive = createDriveLetterCache({ platform: 'linux', mountInfo });
   const fx = posixFixture({ cwd: '/mnt/smb/proj', shareReads: false, mountLookup: (absolute) => drive.mountLookup(absolute) });
   const result = await fx.tools.execute('search_files', { path: '.', query: 'needle' });
   assert.equal(result.status, 'error');
@@ -1041,7 +1038,7 @@ test('POSIX 共享挂载上的执行目录与目标路径：关闭态只在目�
 
 test('POSIX macOS 挂载输出按夹具分类：固定路径 /sbin/mount、无 shell；带空格挂载点保留', async () => {
   const calls = [];
-  const mac = createDriveTypes({
+  const mac = createDriveLetterCache({
     platform: 'darwin',
     mountCommand: '/sbin/mount',
     exists: () => true,
@@ -1291,7 +1288,7 @@ const textStop = (text) => [
  */
 async function reviewWithTools(input) {
   const opts = typeof input === 'object' && input !== null ? input : { allowShareReads: input };
-  const { allowShareReads, path = '\\\\srv\\share\\f', language = 'en', drives = fakeDriveTypes(DEFAULT_DRIVES), driveTypesHealth = createDriveTypesHealth(), cwd = 'C:\\w', tree: treeOverride, fs: fsOverride } = opts;
+  const { allowShareReads, path = '\\\\srv\\share\\f', language = 'en', drives = fakeDriveTypes(DEFAULT_DRIVES), cwd = 'C:\\w', tree: treeOverride, fs: fsOverride } = opts;
   const tree = treeOverride ?? synthTree();
   const fs = fsOverride ?? recordingFs(tree);
   const entries = recordingDirEntries(tree);
@@ -1301,45 +1298,22 @@ async function reviewWithTools(input) {
     fs,
     dirEntries: entries.provider,
     driveTypes: drives,
-    driveTypesHealth,
     localPlatform: 'win32',
     readCurrentInstructions: (cwd, signal, boundary) => readCurrentInstructions(fs, cwd, signal, boundary, { platform: 'win32', dirEntries: entries.provider }),
     sessionQuery: { observeSession: async (id, options) => ({ header: { id }, events: [], cursor: -1, ...(options?.projectionMode === 'all' ? { projections: { cursor: -1, values: { inbox: { 'next-turn': [], 'next-step': [] } } } } : {}) }), readTitleSnapshot: async (id) => ({ session: { id } }) },
     sessionController: { page: async () => ({ records: [], hasMore: false }) },
   };
   const reviewer = createReviewer({ llm, services, policyStore: { load: () => ({ status: 'applied', language: 'en', text: 'POLICY', digest: 'd1' }) }, sessionChoiceOf: async () => undefined, log: { warn: () => {} }, record: (summary) => records.push(summary) });
-  const cfg = { language: { agent: language }, reviewer: { model: 'p/reviewer', parentModelRules: [], byParentModel: {}, timeoutMs: 10000, ...(allowShareReads === undefined ? {} : { allowShareReads }) }, concurrency: { models: [] } };
+  const cfg = { language: { prompt: language }, reviewer: { model: 'p/reviewer', parentModelRules: [], byParentModel: {}, timeoutMs: 10000, ...(allowShareReads === undefined ? {} : { allowShareReads }) }, concurrency: { models: [] } };
   const binding = { sessionId: 's1', callId: 'c1', toolName: 'pwsh', arguments: { command: 'Get-Date' }, cwdKnown: true, cwd, approvalId: 'a1', startedAt: Date.now(), requester: { inbox: { nextTurn: [], nextStep: [] } } };
   const verdict = await reviewer.review(binding, { cfg, signal: new AbortController().signal });
-  return { verdict, records, llm, fs, entries, reviewer, binding, path, driveTypesHealth };
+  return { verdict, records, llm, fs, entries, reviewer, binding, path };
 }
 
 /** 模型在第二轮请求里实际看到的工具结果（JSON 文本），按发出顺序解析为对象。 */
 const toolResultsSeenByModel = (run, round = 1) => run.llm.calls[round].messages
   .filter((message) => message.role === 'tool')
   .map((message) => JSON.parse(message.content.map((part) => part.text ?? '').join('')));
-
-test('审查入口在结束时把本次盘符查询的结局交给健康记录（design §10.2）：失败累计、连续两次才算持续不可用，查询成功即清零；没有查询（共享盘读取开启）或替身不带状态时不计', async () => {
-  const health = createDriveTypesHealth();
-  const failing = (status) => ({ lookup: async () => ({ class: 'unknown', source: 'unavailable' }), state: { status } });
-  let run = await reviewWithTools({ allowShareReads: false, path: 'C:\\a\\x', drives: failing('timeout'), driveTypesHealth: health });
-  assert.equal(run.verdict.kind, 'model-allow');
-  assert.deepEqual(health.snapshot(), { unavailable: false, failures: 1, reason: 'timeout', timeoutMs: 3000 }, '一次超时：记下原因，还不算持续不可用');
-  run = await reviewWithTools({ allowShareReads: false, path: 'C:\\a\\x', drives: failing('spawn-failed'), driveTypesHealth: health });
-  assert.deepEqual(health.snapshot(), { unavailable: true, failures: 2, reason: 'start-failed', timeoutMs: 3000 }, '连续第二次失败：持续不可用，原因取最近一次');
-  // 共享盘读取开启：边界不查盘符表，结局不计（替身一旦被查询就抛错，证明没有查询）。
-  const unqueried = { lookup: async () => { throw new Error('开启态不应查询盘符表'); }, state: { status: 'unqueried' } };
-  run = await reviewWithTools({ allowShareReads: true, path: 'Z:\\f', drives: unqueried, driveTypesHealth: health });
-  assert.equal(run.verdict.kind, 'model-allow');
-  assert.deepEqual(health.snapshot(), { unavailable: true, failures: 2, reason: 'start-failed', timeoutMs: 3000 }, '开启态的审查不改变记录');
-  // 替身不带状态（多数用例的形态）：不计。
-  run = await reviewWithTools({ allowShareReads: false, path: 'Z:\\f', driveTypesHealth: health });
-  assert.equal(health.snapshot().failures, 2, '不带状态的替身不计');
-  // 查询成功：清零，设置页提示随之消失。
-  const working = { lookup: async (letter) => ({ class: letter === 'Z' ? 'network' : 'local', source: 'query' }), state: { status: 'ok' } };
-  run = await reviewWithTools({ allowShareReads: false, path: 'Z:\\f', drives: working, driveTypesHealth: health });
-  assert.deepEqual(health.snapshot(), { unavailable: false, failures: 0, reason: null, timeoutMs: 3000 }, '查询成功后清零');
-});
 
 test('ISS-647：默认记录带材料缺口——补读不存在、空文件与读取故障都能从记录说明，不必开启全文采集', async () => {
   const tree = synthTree();
@@ -1896,7 +1870,7 @@ test('挂载表并发首次查询同享一次：两个调用都得到同一类�
     return { spawnImpl, calls, finish };
   };
   const okSpawn = pendingSpawn();
-  const ok = createDriveTypes({ platform: 'darwin', mountCommand: '/sbin/mount', exists: () => true, spawnImpl: okSpawn.spawnImpl });
+  const ok = createDriveLetterCache({ platform: 'darwin', mountCommand: '/sbin/mount', exists: () => true, spawnImpl: okSpawn.spawnImpl });
   const pendingFirst = ok.mountLookup('/Volumes/Net Share/sub');
   const pendingSecond = ok.mountLookup('/Volumes/Net Share/sub');
   assert.equal(okSpawn.calls.length, 1, '并发首次查询只启动一次');
@@ -1911,7 +1885,7 @@ test('挂载表并发首次查询同享一次：两个调用都得到同一类�
   assert.equal(cached.source, 'cache');
   assert.equal(ok.mountState.cacheHits, 1);
   const failedSpawn = pendingSpawn();
-  const failed = createDriveTypes({ platform: 'darwin', mountCommand: '/sbin/mount', exists: () => true, spawnImpl: failedSpawn.spawnImpl });
+  const failed = createDriveLetterCache({ platform: 'darwin', mountCommand: '/sbin/mount', exists: () => true, spawnImpl: failedSpawn.spawnImpl });
   const badFirst = failed.mountLookup('/Volumes/Net Share/sub');
   const badSecond = failed.mountLookup('/Volumes/Net Share/sub');
   failedSpawn.finish('not a mount line\n');
@@ -1920,11 +1894,10 @@ test('挂载表并发首次查询同享一次：两个调用都得到同一类�
     { class: 'unknown', source: 'unavailable' },
   ]);
   assert.equal(failedSpawn.calls.length, 1, '失败也只查询一次');
-  assert.equal(createDriveTypesHealth().record(failed.mountState), true, '不可解析的挂载输出计入持续故障');
   const controller = new AbortController();
   const hanging = pendingSpawn();
   const residuals = [];
-  const cancelled = createDriveTypes({
+  const cancelled = createDriveLetterCache({
     platform: 'darwin',
     mountCommand: '/sbin/mount',
     exists: () => true,
@@ -1943,9 +1916,7 @@ test('挂载表并发首次查询同享一次：两个调用都得到同一类�
     { class: 'unknown', source: 'aborted' },
   ], '取消时两个等待者都立即返回 aborted');
   assert.equal(cancelled.mountState.status, 'cancelled');
-  assert.equal(residuals.length, 1, '残留只登记一次');
-  assert.equal(typeof residuals[0].wait?.then, 'function');
-  await residuals[0].wait;
+  assert.equal(residuals.length, 0, '挂载查询不使用自动残留登记，取消后仅中止一次查询');
   assert.deepEqual(await cancelled.mountLookup('/Volumes/My Disk/file'), { class: 'unknown', source: 'aborted' }, '取消后不再发起查询');
   assert.equal(hanging.calls.length, 1);
 });
@@ -1957,7 +1928,7 @@ test('非 Windows 没有可用挂载表：查询持续失败时材料状态另�
     async stat() { throw new Error('不应访问'); },
     async readText() { throw new Error('不应访问'); },
   };
-  const empty = createDriveTypes({ platform: 'linux', mountInfo: '' });
+  const empty = createDriveLetterCache({ platform: 'linux', mountInfo: '' });
   const failedBoundary = createPathBoundary({ platform: 'linux', cwd: { known: true, path: '/home/u/project' }, driveTypes: empty, shareReads: false });
   const reads = [];
   const failed = await assembleContext({
@@ -1991,9 +1962,5 @@ test('非 Windows 没有可用挂载表：查询持续失败时材料状态另�
   const abortedText = renderMaterialStatus(aborted, 'en');
   assert.equal(abortedText.includes('Only part of the range was checked'), false);
   assert.ok(abortedText.includes(MATERIAL_NOTE_TEXTS['agents-file-read-stopped'].en));
-  const health = createDriveTypesHealth();
   assert.equal(empty.mountState.status, 'empty-table');
-  assert.equal(health.record(empty.mountState), true, '挂载表持续失败计入健康记录');
-  assert.equal(health.record({ status: 'aborted' }), false, '到点中止不计入健康记录');
-  assert.equal(health.record({ status: 'cancelled' }), false, '取消不计入健康记录');
 });

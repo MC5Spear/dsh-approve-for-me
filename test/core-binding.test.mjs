@@ -637,12 +637,13 @@ test('审批入口：退役 denyPatterns 的命中、坏正则与空清单都只
   assert.equal(hit.notices[0].kind, 'model-allow');
   assert.equal('denyScan' in reviewed[0], false, '没有 denyScan 绑定字段');
   assert.equal(JSON.stringify(hit.notices).includes('denyPatterns'), false, '通知不带旧规则命中内容');
-  // 未解析的原文字符串同样不再被用户规则拦下：按 unknownSubject=review 进入审查。
+  // 未解析的原文字符串：旧 unknownSubject=review 已退役，无法辨认的动作固定直接拒绝，不调用模型。
   const raw = harness({ presets, config: Config({ denyPatterns: ['secret-token'], unknownSubject: 'review' }), review: async () => ({ kind: 'model-allow' }) });
   putLocal(raw.gate.cache, 's1', 'c-raw', { name: 'pwsh', arguments: 'echo secret-token' });
-  assert.equal(await raw.gate.onApprovalRequest(escalationReq(session('s1'), 'c-raw'), async () => 'allowed-once'), 'allowed-once', '旧规则命中原文不再拒绝');
-  assert.equal(String(raw.gate.stats.lastDecision).split(':')[1], 'model-allow');
-  assert.equal(raw.notices[0].kind, 'model-allow');
+  assert.equal(await raw.gate.onApprovalRequest(escalationReq(session('s1'), 'c-raw'), async () => 'allowed-once'), 'rejected', '无法辨认动作固定拒绝');
+  assert.equal(String(raw.gate.stats.lastDecision).split(':')[1], 'unknown-subject');
+  assert.equal(raw.notices[0].kind, 'unknown-subject');
+  assert.equal(raw.notices[0].source, 'rule');
   // 旧清单含不可编译正则：照样装载、不生效，正常接管并审查（不再有 rule-only/blocked）。
   const broken = harness({ presets, config: Config({ denyPatterns: ['('] }), review: async () => ({ kind: 'model-allow' }) });
   putLocal(broken.gate.cache, 's1', 'c4', { name: 'pwsh', arguments: { command: 'echo anything' } });
@@ -665,7 +666,7 @@ test('审批入口：升权目标上限、unknownSubject、审查端口缺失与
     { config: Config({ unknownSubject: 'reject' }), requestReason: 'escalate sandbox to weird-mode: x', expect: 'rejected', decision: 'unknown-subject', notify: en('unknown-subject', 'rule', 'screened', /weird-mode/u) },
     { config: Config({ unknownSubject: 'reject' }), callId: 'incomplete-args', localMissingArgs: true, expect: 'rejected', decision: 'unknown-subject', notify: en('unknown-subject', 'rule', 'screened', /arguments/u) },
     { config: Config({ language: { agent: 'zh' }, unknownSubject: 'reject' }), callId: 'incomplete-args-zh', localMissingArgs: true, expect: 'rejected', decision: 'unknown-subject', notify: { ...en('unknown-subject', 'rule', 'screened', /动作无法辨认/u), language: 'zh' } },
-    { config: Config({ unknownSubject: 'review', fallback: 'reject' }), callId: 'incomplete-args-review', localMissingArgs: true, review: async () => ({ kind: 'model-allow' }), expect: 'allowed-once', decision: 'model-allow', notify: en('model-allow', 'model', 'reviewing', /Model review allowed/u), reviewBinding: (binding) => assert.deepEqual(binding.missing, ['arguments']) },
+    { config: Config({ unknownSubject: 'review', fallback: 'reject' }), callId: 'incomplete-args-review', localMissingArgs: true, review: async () => ({ kind: 'model-allow' }), expect: 'rejected', decision: 'unknown-subject', notify: en('unknown-subject', 'rule', 'screened', /arguments/u) },
     { config: Config({}), review: async () => ({ kind: 'model-deny', reason: 'risky' }), expect: 'rejected', decision: 'model-deny', notify: en('model-deny', 'model', 'reviewing', /risky/u) },
     { config: Config({}), review: async () => ({ kind: 'timeout' }), expect: 'rejected', decision: 'timeout', notify: en('timeout', 'timeout', 'reviewing', /timed out/u) },
     { config: Config({ language: { agent: 'zh' } }), review: async () => ({ kind: 'timeout', reason: '审查超时：总时限已耗尽' }), expect: 'rejected', decision: 'timeout', notify: zh('timeout', 'timeout', 'reviewing', /^自动审查超时（审查超时：总时限已耗尽），按拒绝结束。$/u) },
