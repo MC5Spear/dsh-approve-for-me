@@ -34,6 +34,7 @@ import {
   presetCatalogResultSchema,
   presetRepairResultSchema,
   setSessionModelResultSchema,
+  setUiLanguageResultSchema,
   traceRecordResultSchema,
   traceRecordsResultSchema,
 } from '../typert.host.js';
@@ -46,6 +47,7 @@ const RUNTIME_RPC = Object.freeze(['pendingState', 'pendingCommand', 'answerPend
 const ARGS = Object.freeze({
   getState: ['s1'],
   setSessionModel: ['s1', null],
+  setUiLanguage: ['zh'],
   modelEfforts: ['p', 'm'],
   modelCatalog: [],
   pendingState: ['s1'],
@@ -65,6 +67,7 @@ const ARGS = Object.freeze({
 const SCHEMA = Object.freeze({
   getState: getStateResultSchema,
   setSessionModel: setSessionModelResultSchema,
+  setUiLanguage: setUiLanguageResultSchema,
   modelEfforts: modelEffortsResultSchema,
   modelCatalog: modelCatalogResultSchema,
   pendingState: pendingStateResultSchema,
@@ -755,6 +758,52 @@ test('ISS-624 设置页（无会话求值）：全局默认被记不支持调查
   assert.equal(globalIssue.effectiveLayer, 'unavailable');
   assert.equal(state.modelIssues.some((issue) => issue.scope === 'rule'), false, '没有映射行就不该有 rule 条目');
   assert.equal(state.modelIssues.some((issue) => issue.scope === 'global' && issue.configured === ''), false, '不伪造「全局默认未设置」');
+});
+
+test('ISS-624 开箱执行模型回退：会话选择投影（宿主 getState 返回 {value,meta}）→宿主默认→null，任一层异常/缺形状继续下一层', async () => {
+  const cfg = normalizeConfig(Config({ reviewer: { model: 'g/global' } }));
+  const sessionOf = (getState) => ({ id: 's1', header: { id: 's1' }, data: { getState } });
+  const serviceOf = ({ session, getState, hostDefault, agent }) => {
+    const ctx = {
+      sessions: { get: () => session, list: () => (session === undefined ? [] : [session]) },
+      reflect: { provide() {} },
+      get: (name, strict) => (name === 'agentDefaultModel' && strict === false ? hostDefault : undefined),
+      ...(agent === undefined ? {} : { agents: { get: () => agent } }),
+    };
+    return new ApproveForMeService(ctx, { core: { state: 'accepting' }, config: { read: () => ({ ok: true, cfg }) } });
+  };
+
+  // 1) 首条消息前：会话已选模（宿主 0.3.0 投影）优先，getState 必须解开 {value,meta}。
+  const pendingSession = sessionOf((key) => (key === 'modelSelection'
+    ? { value: { pending: { provider: 'zai', model: 'glm-5.4', reasoningEffort: 'high' }, lastUsed: { provider: 'zai', model: 'old' } }, meta: { seq: 1 } }
+    : undefined));
+  let state = getStateResultSchema.parse(await serviceOf({ session: pendingSession }).getState('s1'));
+  assert.deepEqual(state.executionModel, { provider: 'zai', model: 'glm-5.4' });
+  assert.equal(state.executionModelSource, 'session-selection');
+
+  // pending 缺席/空时取 lastUsed；兼容直接返回状态对象的替身。
+  const lastUsedSession = sessionOf(() => ({ pending: null, lastUsed: { provider: 'zai', model: 'last' } }));
+  state = getStateResultSchema.parse(await serviceOf({ session: lastUsedSession }).getState('s1'));
+  assert.deepEqual(state.executionModel, { provider: 'zai', model: 'last' });
+  assert.equal(state.executionModelSource, 'session-selection');
+
+  // 投影读取抛错（Cordis 未声明属性等）不阻断：落到宿主默认模型服务。
+  const throwingSession = sessionOf(() => { throw new Error('cannot get property'); });
+  const hostDefault = { currentSelection: () => ({ provider: 'deepseek', model: 'chat', reasoningEffort: 'medium' }) };
+  state = getStateResultSchema.parse(await serviceOf({ session: throwingSession, hostDefault }).getState('s1'));
+  assert.deepEqual(state.executionModel, { provider: 'deepseek', model: 'chat' });
+  assert.equal(state.executionModelSource, 'host-default');
+
+  // 活动 Agent 的请求头优先于会话投影与宿主默认。
+  const agent = { session: { requestHeader: () => ({ config: { provider: 'agent-provider', model: 'agent-model' } }) }, options: {} };
+  state = getStateResultSchema.parse(await serviceOf({ session: pendingSession, hostDefault, agent }).getState('s1'));
+  assert.deepEqual(state.executionModel, { provider: 'agent-provider', model: 'agent-model' });
+  assert.equal(state.executionModelSource, 'request-header');
+
+  // 三层都不可得 → null，不臆造。
+  state = getStateResultSchema.parse(await serviceOf({ session: undefined, hostDefault: { currentSelection: () => { throw new Error('no config'); } } }).getState('s1'));
+  assert.equal(state.executionModel, null);
+  assert.equal(state.executionModelSource, null);
 });
 
 test('reconcileModelIssues 直调：没有回退前目标（规则重复等）的不可用不补条目，不伪造空默认；目录条目原样保留', () => {

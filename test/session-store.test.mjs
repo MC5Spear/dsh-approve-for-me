@@ -365,8 +365,19 @@ test('部分条目损坏：写入先备份原文件，保留合法条目并去�
   assert.deepEqual(readEntry(store, 'good'), { model: 'p/g', effort: 'low' });
   assert.equal(store.lastBackupKind(), 'damaged');
   assert.equal(readFileSync(join(dir, 'session-models-backups', store.lastBackupFile()), 'utf8'), original);
-  assert.deepEqual(store.read('bad'), { state: 'none' }, '重建后坏条目不再存在');
-  assert.equal(store.corrupt(), false);
+  // ISS-672：重建后受影响会话继续读到 damaged 与重选提示，直到该会话被显式写入。
+  assert.deepEqual(disk.lost, ['bad'], '重建后的文件顶层保留丢失键');
+  assert.deepEqual(store.read('bad'), { state: 'damaged', damagedKeys: ['bad'] }, '保存其他会话不丢坏条目的重选提示');
+  assert.deepEqual(store.lostSessions(), ['bad']);
+  // 重启后（新实例）仍从文件顶层 lost 读到 damaged 与同一提示。
+  const reopened = createSessionStore({ file });
+  assert.deepEqual(reopened.read('bad'), { state: 'damaged', damagedKeys: ['bad'] });
+  assert.deepEqual(reopened.lostSessions(), ['bad']);
+  assert.equal(reopened.write('bad', 'p/b'), true, '显式重选受影响会话');
+  assert.deepEqual(reopened.read('bad'), { state: 'set', entry: { model: 'p/b', effort: '' } });
+  assert.deepEqual(reopened.lostSessions(), [], '重选后清除丢失键');
+  assert.equal('lost' in JSON.parse(readFileSync(file, 'utf8')), false);
+  assert.equal(reopened.corrupt(), false);
 });
 
 test('损坏判定与标记：语法错/根非对象/version≠1/entries 非对象/空文件/BOM 标损坏，个别坏条目只跳过', (t) => {
@@ -557,9 +568,14 @@ test('clear 在部分损坏文件上保留合法条目、删目标键并备份�
   assert.deepEqual(Object.keys(disk.entries), ['b']);
   assert.deepEqual(store.read('a'), { state: 'none' });
   assert.deepEqual(readEntry(store, 'b'), { model: 'p/b', effort: '' });
-  assert.deepEqual(store.read('bad'), { state: 'none' });
+  // ISS-672：保存/清除其他会话后坏条目仍读为 damaged，直到该会话被显式写入或清除。
+  assert.deepEqual(disk.lost, ['bad']);
+  assert.deepEqual(store.read('bad'), { state: 'damaged', damagedKeys: ['bad'] });
   assert.equal(store.lastBackupKind(), 'damaged');
   assert.equal(readFileSync(join(dir, 'session-models-backups', store.lastBackupFile()), 'utf8'), original);
+  assert.equal(store.clear('bad'), true);
+  assert.deepEqual(store.read('bad'), { state: 'none' });
+  assert.equal('lost' in JSON.parse(readFileSync(file, 'utf8')), false);
 });
 
 test('保存前核实回归：读缓存窗口内的外部损坏不被健康缓存掩盖——先备份损坏字节再空表重建', (t) => {

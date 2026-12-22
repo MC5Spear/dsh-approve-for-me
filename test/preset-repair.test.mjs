@@ -209,7 +209,7 @@ async function makeWorld(profileContext, { sessions = [], agents = [], stored = 
     holder.configEditor = editor;
   };
   await ready();
-  const repair = () => {
+  const repair = (extra = {}) => {
     const instance = createPresetRepair(ctx, {
       services: get,
       hostModules: host,
@@ -220,6 +220,7 @@ async function makeWorld(profileContext, { sessions = [], agents = [], stored = 
       random: () => Buffer.alloc(32, 7),
       operationTtlMs: 60_000,
       log: () => {},
+      ...extra,
     });
     if (localWeb) instance.start();
     return instance;
@@ -420,6 +421,103 @@ test('预览核对当前会话权限：缺 auto-approve 时补入会改变已有
     const preview = await repair.preview({}, PAGE, {});
     assert.equal(preview.status, REPAIR_STATUS.WOULD_CHANGE);
     assert.ok(!('operationId' in preview));
+  } finally {
+    await world.dispose();
+    rmSync(profile.root, { recursive: true, force: true });
+  }
+});
+
+test('ISS-702：运行中才启用需重启时状态先报 not-ready/restart-required，不误报权限服务缺失', async () => {
+  const profile = makeProfile();
+  const world = await makeWorld(profile.profileContext);
+  try {
+    const repair = world.repair({ installStatus: () => ({ status: 'restart-required', reason: 'enabled-after-host-start' }) });
+    const state = await repair.state({}, {});
+    assert.equal(state.status, REPAIR_STATUS.NOT_READY);
+    assert.equal(state.reason, 'restart-required');
+  } finally {
+    await world.dispose();
+    rmSync(profile.root, { recursive: true, force: true });
+  }
+});
+
+test('not-ready 必带原因：服务缺失透传具体原因，未知异常带截断消息', async () => {
+  const profile = makeProfile();
+  const world = await makeWorld(profile.profileContext);
+  try {
+    const missing = world.holder.settings;
+    delete world.holder.settings;
+    const repair = world.repair();
+    const state = await repair.state({}, {});
+    assert.equal(state.status, REPAIR_STATUS.NOT_READY);
+    assert.equal(state.reason, 'settings-missing');
+    world.holder.settings = missing;
+
+    const broken = world.repair();
+    broken.settingsWritable = () => { throw new Error('boom settings'); };
+    const failed = await broken.state({}, {});
+    assert.equal(failed.status, REPAIR_STATUS.NOT_READY);
+    assert.equal(failed.reason, 'boom settings');
+  } finally {
+    await world.dispose();
+    rmSync(profile.root, { recursive: true, force: true });
+  }
+});
+
+test('already-present 先于 inspectCatalog：目录含有效 auto-approve 即判在场，组合不可读仍判在场并记 reason', async () => {
+  const profile = makeProfile();
+  const world = await makeWorld(profile.profileContext);
+  try {
+    const service = world.holder.permissionPresets;
+    service.config.presets['auto-approve'] = structuredClone(world.composition().expectedSpec);
+    // 让旧路径的写前核对必定失败（entry.fiber 缺失会抛 not-ready）：在场判定不得依赖它。
+    world.editor().entry.fiber = undefined;
+    const repair = world.repair();
+    const present = await repair.state({}, {});
+    assert.equal(present.status, REPAIR_STATUS.ALREADY_PRESENT, `已装好 auto-approve 不应报无法确认（${JSON.stringify(present)}）`);
+    assert.ok(!('reason' in present));
+
+    // 配置文件不可读：仍按目录只读判定在场，只跳过 expectedSpec 比较，并给出 reason。
+    writeFileSync(join(profile.profileContext.dir, 'package.json'), '{ broken json', 'utf8');
+    const unreadable = await repair.state({}, {});
+    assert.equal(unreadable.status, REPAIR_STATUS.ALREADY_PRESENT);
+    assert.equal(unreadable.reason, 'composition-unreadable');
+  } finally {
+    await world.dispose();
+    rmSync(profile.root, { recursive: true, force: true });
+  }
+});
+
+test('目录含同名 auto-approve 但设置不同 → same-name，不覆盖', async () => {
+  const profile = makeProfile();
+  const world = await makeWorld(profile.profileContext);
+  try {
+    const service = world.holder.permissionPresets;
+    service.config.presets['auto-approve'] = { ...structuredClone(world.composition().expectedSpec), name: '其他设置' };
+    const repair = world.repair();
+    const state = await repair.state({}, {});
+    assert.equal(state.status, REPAIR_STATUS.SAME_NAME);
+  } finally {
+    await world.dispose();
+    rmSync(profile.root, { recursive: true, force: true });
+  }
+});
+
+test('写前核对只在确认时执行：缺项状态/预览照常给出，确认阶段核出条目未活动并带原因', async () => {
+  const profile = makeProfile();
+  const world = await makeWorld(profile.profileContext);
+  try {
+    world.editor().entry.fiber = { state: 0 };
+    const repair = world.repair();
+    const state = await repair.state({}, {});
+    assert.equal(state.status, REPAIR_STATUS.OLD_TABLE);
+    assert.equal(state.canAdd, true);
+    const preview = await repair.preview({}, PAGE, {});
+    assert.equal(preview.status, REPAIR_STATUS.PREVIEW);
+    const confirmed = await repair.confirm({}, PAGE, preview.operationId);
+    assert.equal(confirmed.status, REPAIR_STATUS.NOT_READY);
+    assert.equal(confirmed.reason, 'permission-entry-not-active');
+    assert.equal(world.editor().edits, 0, '核对失败不写入');
   } finally {
     await world.dispose();
     rmSync(profile.root, { recursive: true, force: true });

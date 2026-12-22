@@ -6,7 +6,7 @@ import test from 'node:test';
 import { continueFromOf, createReviewer, investigationEntryOf, unverifiedFactsOf } from '../lib/core/reviewer.js';
 import { estimateTokens, planWindow } from '../lib/core/context-assembly.js';
 import { ReviewStreamAssembler } from '../lib/core/review-stream.js';
-import { createModelLimiter } from '../lib/core/review-model.js';
+import { TOOL_SUPPORT_RETRY_MS, createModelLimiter, createToolSupportTable } from '../lib/core/review-model.js';
 import { createSessionReader } from '../lib/core/session-read.js';
 import { FS_TOOL_DEFINITIONS } from '../lib/core/fs-tools.js';
 import { HISTORY_TOOL_DEFINITIONS } from '../lib/core/history-tools.js';
@@ -847,6 +847,62 @@ test('审查器：路由明确拒绝工具后标记 unsupported，后续请求�
   const second = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
   assert.equal(second.failureCode, 'tools-unsupported');
   assert.equal(llm.calls.length, 1, '后续绑定阶段跳过该路由，不重复同一失败');
+});
+
+test('ISS-615 工具能力 transient：过期前不重复探测，10 分钟后重新带工具发起并用回原模型/路由', async () => {
+  let clock = 1000;
+  const toolSupport = createToolSupportTable({ now: () => clock });
+  const llm = fakeLlm({
+    streams: [
+      [{ type: 'finish', reason: { kind: 'error', failure: { code: 'UNSUPPORTED_TOOLS', message: 'tools temporarily unavailable', status: 503 } } }],
+      textStop('{"outcome":"allow","risk_level":"low"}'),
+    ],
+  });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { now: () => clock, toolSupport } });
+  const first = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
+  assert.equal(first.failureCode, 'tools-unsupported', JSON.stringify(first));
+  assert.equal(llm.calls.length, 1);
+  assert.equal(toolSupport.get('p', 'reviewer'), 'unsupported');
+  assert.deepEqual(toolSupport.entries(), [{ provider: 'p', model: 'reviewer', value: 'unsupported', kind: 'transient', at: 1000 }]);
+  const second = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
+  assert.equal(second.failureCode, 'tools-unsupported');
+  assert.equal(llm.calls.length, 1, '过期前不重复探测');
+  clock += TOOL_SUPPORT_RETRY_MS;
+  const third = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
+  assert.equal(third.kind, 'model-allow', JSON.stringify(third));
+  assert.equal(llm.calls.length, 2, '过期后只重探一次');
+  assert.equal(llm.calls[1].provider, 'p');
+  assert.equal(llm.calls[1].model, 'reviewer');
+  assert.ok(Array.isArray(llm.calls[1].tools) && llm.calls[1].tools.length > 0, '重新带调查工具发起');
+  assert.equal(toolSupport.get('p', 'reviewer'), 'supported');
+});
+
+test('ISS-615 目录刷新（invalidateTransient）让 transient 立即失效重探；definitive 不自动恢复', async () => {
+  let clock = 1000;
+  const toolSupport = createToolSupportTable({ now: () => clock });
+  const llm = fakeLlm({
+    streams: [
+      [{ type: 'finish', reason: { kind: 'error', failure: { code: 'INVALID_REQUEST', message: 'tools are not supported', status: 400 } } }],
+      textStop('{"outcome":"allow","risk_level":"low"}'),
+    ],
+  });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { now: () => clock, toolSupport } });
+  const first = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
+  assert.equal(first.failureCode, 'tools-unsupported', JSON.stringify(first));
+  assert.equal(toolSupport.entries()[0].kind, 'definitive');
+  clock += TOOL_SUPPORT_RETRY_MS * 10;
+  toolSupport.invalidateTransient();
+  const second = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
+  assert.equal(second.failureCode, 'tools-unsupported');
+  assert.equal(llm.calls.length, 1, 'definitive 在过期与目录刷新后都不自动恢复');
+
+  // transient 经目录刷新立即失效：下一次审查重新带工具并成功。
+  toolSupport.set('p', 'reviewer', 'unsupported', 'transient');
+  toolSupport.invalidateTransient();
+  const third = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
+  assert.equal(third.kind, 'model-allow', JSON.stringify(third));
+  assert.equal(llm.calls.length, 2);
+  assert.ok(Array.isArray(llm.calls[1].tools) && llm.calls[1].tools.length > 0);
 });
 
 test('审查器：旧 temperature/maxTokens 字段已退役，不发送插件专用参数；显式受支持强度按原值发送', async () => {

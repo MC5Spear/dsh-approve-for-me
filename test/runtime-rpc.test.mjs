@@ -1,10 +1,11 @@
-// runtime-rpc.test.mjs — W7 RPC 服务：15 个当前端点（0.3.0 线没有迁移接受端点；design §10、§11.3）。
+// runtime-rpc.test.mjs — W7 RPC 服务：16 个当前端点（0.3.0 线没有迁移接受端点；design §10、§11.3）。
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createSessionChoiceReader, RPC_METHODS, RETIRED_RPC_METHODS, ApproveForMeService } from '../lib/bridge.js';
+import { createSessionStore } from '../lib/session-store.js';
 import { createInstallState } from '../lib/runtime/install-state.js';
 import {
   pendingCommandResultSchema,
@@ -34,10 +35,10 @@ const configGate = (overrides = {}) => {
   return { read: () => ({ ok: true, cfg }) };
 };
 
-test('RPC 面：15 个当前端点；迁移端点与 9 个退役端点不再注册', () => {
+test('RPC 面：16 个当前端点；迁移端点与 9 个退役端点不再注册', () => {
   const descriptor = ApproveForMeService.prototype['@deepseek-ai/dsh-typert-protocol/remote-methods'];
   assert.deepEqual(descriptor.methods.map((entry) => entry.method), RPC_METHODS);
-  assert.equal(RPC_METHODS.length, 15);
+  assert.equal(RPC_METHODS.length, 16);
   assert.equal(RETIRED_RPC_METHODS.length, 9);
   for (const retired of RETIRED_RPC_METHODS) {
     assert.equal(typeof ApproveForMeService.prototype[retired], 'undefined', `退役 RPC ${retired} 不应再是服务方法`);
@@ -110,7 +111,7 @@ test('getState：会话/全局/生效层/接管判定与记录开关；不返回
   assert.equal(parsed.layer, 'session');
   assert.equal(parsed.trace.capture, 'full');
   assert.equal(parsed.trace.ownView, false);
-  assert.equal(parsed.trace.legacyRow, true);
+  assert.equal('legacyRow' in parsed.trace, false, 'ui.trace.legacyRow 已退役，不在 getState 中下发');
   for (const retired of ['issuing', 'localFileEvidence', 'sourceMatrix', 'protection']) {
     assert.equal(retired in parsed, false, `退役字段 ${retired} 不得出现`);
   }
@@ -190,6 +191,51 @@ test('getState：五态会话选择读取与损坏/不可读回退原因及故�
     assert.equal(parsed.fallbackReason, state === 'unreadable' ? 'session-choice-unreadable' : 'session-choice-damaged');
     assert.equal(parsed.modelIssues[0].scope, 'session');
     assert.match(parsed.modelIssues[0].reason, state === 'unreadable' ? /未能读取会话/u : state === 'corrupt' ? /选择文件已损坏/u : /部分会话/u);
+  }
+});
+
+test('ISS-672 损坏选择文件：保存其他会话后受影响会话仍报 damaged 与重选提示，显式重选后才恢复', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'afm-iss672-'));
+  try {
+    const file = join(dir, 'session-models.json');
+    writeFileSync(file, JSON.stringify({
+      version: 1,
+      entries: { A: { model: 'p/a', effort: '', updatedAt: 1 }, bad: { nope: 1 } },
+    }), 'utf8');
+    const sessionStore = createSessionStore({ file });
+    const service = makeService({
+      deps: {
+        sessionStore,
+        settingsSnapshot: () => ({ value: { trigger: { presets: ['auto-approve'] }, mode: 'rules', reviewer: { model: 'p/global' }, ui: {} } }),
+      },
+      ctx: {
+        get: (name) => (name === 'permissionPresets' ? { current: () => 'auto-approve', presets: {}, names: ['auto-approve'] } : undefined),
+        sessions: { get: (id) => ({ id, header: { id } }), list: () => [{ id: 'A' }, { id: 'bad' }] },
+        llm: {},
+      },
+    });
+    const saved = service.setSessionModel('B', 'p/b', '');
+    assert.equal(saved.ok, true);
+    assert.equal(saved.backupKind, 'damaged');
+    assert.deepEqual(saved.lostSessions, ['bad'], '保存结果带出仍需重选的会话');
+    const badBefore = getStateResultSchema.parse(await service.getState('bad'));
+    assert.equal(badBefore.sessionStoreState, 'damaged');
+    assert.equal(badBefore.fallbackReason, 'session-choice-damaged');
+    assert.match(badBefore.modelIssues[0].reason, /部分会话/u, '受影响会话保留重选提示');
+    // 保存其他健康会话不清除受影响会话的重选提示。
+    const other = service.setSessionModel('A', 'p/a2', 'high');
+    assert.equal(other.ok, true);
+    assert.deepEqual(other.lostSessions, ['bad']);
+    assert.equal(getStateResultSchema.parse(await service.getState('bad')).sessionStoreState, 'damaged');
+    // 受影响会话被显式写入后恢复为正常选择。
+    const recovered = service.setSessionModel('bad', 'p/recovered', '');
+    assert.equal(recovered.ok, true);
+    assert.ok(!('lostSessions' in recovered), '最后一个丢失键清除后不再带 lostSessions');
+    const after = getStateResultSchema.parse(await service.getState('bad'));
+    assert.equal(after.sessionStoreState, 'set');
+    assert.equal(after.sessionModel, 'p/recovered');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
