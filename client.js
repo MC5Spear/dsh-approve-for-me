@@ -204,8 +204,8 @@ window.__ModuleLoader__.load({
 			"summary.safety.h2Recurse": "递归与自动变量",
 			"summary.safety.cardCompact": "简洁状态条",
 			"summary.safety.cardExpanded": "直接展开",
-			"summary.safety.subagentReview": "审",
-			"summary.safety.subagentSkip": "不审",
+			"summary.safety.subagentReview": "审查",
+			"summary.safety.subagentSkip": "不审查",
 			"summary.concurrency": "全局上限：{max} · 同任务：{task} · 规则 {rules} 条 · 限速 {limits} 条",
 			"summary.concurrency.serial": "串行",
 			"summary.concurrency.parallel": "并发 {n}",
@@ -264,7 +264,7 @@ window.__ModuleLoader__.load({
 			"help.ui.cardStyleDuringReview": "无论选哪种，真正需要你决定时卡片都会切换为黄色警示卡并置顶。",
 			"field.concurrency.perTask": "允许同一任务并发审批",
 			"field.concurrency.perTaskCount": "单个任务最多同时审查",
-			"hint.concurrency.perTask": "默认同一任务串行审查。开启后可设 2 或更多；请留意上方风险提醒。",
+			"hint.concurrency.perTask": "默认同一任务串行审查。开启后可设 2 或更多；请留意下方风险提醒。",
 			"help.concurrency.perTask": "同一任务的申请默认一条审完再审下一条，避免并发重复执行。开启后同一任务的多条申请可同时审查。",
 			"risk.taskConcurrency.title": "风险提醒（并发竞态风险）",
 			"risk.taskConcurrency.order": "执行顺序与前提错乱：两条操作同一目录或文件的命令并发审过后，实际执行顺序可能颠倒，或一条改掉了另一条审查时依赖的前提（例如一条刚写入目录，另一条并行把该目录删掉）。",
@@ -815,6 +815,7 @@ window.__ModuleLoader__.load({
 			"metric.timing.totalTrajectory": "工具行总时长 {v}",
 			"metric.originalChoice": "原选 {requested}，{reason}",
 			"metric.denialKind": "拒绝类型：{kind}",
+			"metric.sourceLine": "来源：{source}",
 			"source.model": "审查模型",
 			"source.failure": "审批故障",
 			"source.unknown": "未知",
@@ -945,6 +946,9 @@ window.__ModuleLoader__.load({
 			"budgetItem.modelInputBytes": "单次模型输入（modelInputBytes，单次上限）＝{n} 字节",
 			"budgetItem.cumulativeModelInputBytes": "模型输入（cumulativeModelInputBytes，累计）＝{n} 字节",
 			"enum.unknown": "{v}（含义未知）",
+			"readState.complete": "完整",
+			"readState.partial": "部分（有损坏或未写完的行）",
+			"readState.unreadable": "无法读取",
 			"level.risk.low": "低",
 			"level.risk.medium": "中",
 			"level.risk.high": "高",
@@ -1242,7 +1246,7 @@ window.__ModuleLoader__.load({
 			"help.ui.cardStyleDuringReview": "Either way, the card switches to a yellow warning card at the top when your decision is needed.",
 			"field.concurrency.perTask": "Allow parallel reviews within one task",
 			"field.concurrency.perTaskCount": "Max simultaneous reviews per task",
-			"hint.concurrency.perTask": "By default, reviews within one task run one at a time. Turn on to allow 2 or more; mind the risk notice above.",
+			"hint.concurrency.perTask": "By default, reviews within one task run one at a time. Turn on to allow 2 or more; mind the risk notice below.",
 			"help.concurrency.perTask": "Requests within one task are reviewed one at a time by default to avoid duplicate concurrent execution. When on, several requests from the same task can be reviewed at once.",
 			"risk.taskConcurrency.title": "Risk notice (concurrency race conditions)",
 			"risk.taskConcurrency.order": "Order and state races: Two actions touching the same files or directory may execute out of order or invalidate each other's assumptions after parallel approval.",
@@ -1789,6 +1793,7 @@ window.__ModuleLoader__.load({
 			"metric.timing.totalTrajectory": "Tool row total {v}",
 			"metric.originalChoice": "Originally {requested}, {reason}",
 			"metric.denialKind": "Denial kind: {kind}",
+			"metric.sourceLine": "Source: {source}",
 			"source.model": "Review model",
 			"source.failure": "Approval failure",
 			"source.unknown": "Unknown",
@@ -1923,6 +1928,9 @@ window.__ModuleLoader__.load({
 			"budgetItem.modelInputBytes": "model input, single call (modelInputBytes, per-call cap) = {n} bytes",
 			"budgetItem.cumulativeModelInputBytes": "model input, cumulative (cumulativeModelInputBytes) = {n} bytes",
 			"enum.unknown": "{v} (unrecognized value)",
+			"readState.complete": "Complete",
+			"readState.partial": "Partial (some lines damaged or incomplete)",
+			"readState.unreadable": "Unreadable",
 			"level.risk.low": "Low",
 			"level.risk.medium": "Medium",
 			"level.risk.high": "High",
@@ -6529,78 +6537,8 @@ window.__ModuleLoader__.load({
 			if (viewOff) {
 				return jsxRuntime.jsx("div", { className: "dsafm_review", children: jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.disabled") }) });
 			}
-
-			// 清爽顶栏（requirements §7.3；design §4.1/§4.2）：筛选胶囊＋刷新；仅真实读取降级或
-			// 未落盘时亮轻量提示条。旧「保留范围」免责声明与冗余计数行删除。
-			const listUnavailable = records !== null && records.length === 0 && listStatus === "failed";
-			const listPartialEmpty = records !== null && records.length === 0 && listStatus === "partial";
-			const loadedOnly = pageMode && totalKnown !== true;
-			const filterDefs = [["all", "view.filter.all"], ["denied", "view.filter.denied"], ["human", "view.filter.human"]];
-			const filterIndex = Math.max(0, filterDefs.findIndex(([id]) => id === filter));
-			const bar = jsxRuntime.jsxs("div", {
-				className: "dsafm_review_bar",
-				children: [
-					jsxRuntime.jsx("div", {
-						className: "dsafm_review_filters",
-						role: "tablist",
-						"aria-label": t("view.filterLabel"),
-						onKeyDown: (event) => {
-							if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-							event.preventDefault?.();
-							const step = event.key === "ArrowRight" ? 1 : -1;
-							const next = filterDefs[(filterIndex + step + filterDefs.length) % filterDefs.length][0];
-							setFilter(next);
-						},
-						children: filterDefs.map(([id, key]) => jsxRuntime.jsx("button", {
-							type: "button",
-							role: "tab",
-							"aria-selected": filter === id,
-							className: filter === id ? "dsafm_filter dsafm_filter_active" : "dsafm_filter",
-							onClick: () => setFilter(id),
-							children: t(key),
-						}, id)),
-					}),
-					jsxRuntime.jsx("span", {
-						className: "dsafm_review_count",
-						children: records === null
-							? error === "" ? t("view.loading") : null
-							: listUnavailable || listPartialEmpty
-								? null
-								: records.length === 1
-									? t(loadedOnly ? "view.count.loaded.one" : "view.count.one").replace("{n}", "1")
-									: t(loadedOnly ? "view.count.loaded" : "view.count").replace("{n}", String(records.length)),
-					}),
-					jsxRuntime.jsx("button", { type: "button", className: "dsafm_button dsafm_review_refresh", onClick: refresh, children: t("view.refresh") }),
-				],
-			});
-			const noticeItems = [];
-			if (error !== "") noticeItems.push(error);
-			if (listStale) noticeItems.push(t("view.staleList"));
-			if (listStatus === "partial") noticeItems.push(t("view.partial"));
-			if (hasUnpersisted) noticeItems.push(t("view.unpersistedBanner"));
-			const noticeBar = noticeItems.length === 0
-				? null
-				: jsxRuntime.jsx("div", {
-					className: "dsafm_notice_bar",
-					role: "status",
-					children: noticeItems.map((text, index) => jsxRuntime.jsx("span", { children: text }, `notice:${index}`)),
-				});
-			if (records === null) return jsxRuntime.jsxs("div", { className: "dsafm_review", children: [bar, noticeBar] });
-			if (records.length === 0) {
-				return jsxRuntime.jsxs("div", {
-					className: "dsafm_review",
-					children: [
-						bar,
-						noticeBar,
-						listUnavailable
-							? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.readFailedEmpty") })
-							: listPartialEmpty
-								? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.partial") })
-								: jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.empty") }),
-					],
-				});
-			}
 			// 徽章与筛选映射（design §4.2）：一枚徽章只属一个胶囊；已取消/未结算/未知只在「全部」。
+			// 先于顶栏计算，顶栏计数按当前筛选后的行数显示，不再在筛选为空时报总数。
 			const enumOrRawOf = (prefix, value) => {
 				if (typeof value !== "string" || value.length === 0) return null;
 				const key = `${prefix}.${value}`;
@@ -6661,13 +6599,83 @@ window.__ModuleLoader__.load({
 				const rawParts = [typeof record.decisionSource === "string" ? record.decisionSource : "", outcome].filter((part) => part.length > 0);
 				return { key: "badge.unknown", tone: "neutral", filter: "all", note: rawParts.length > 0 ? rawParts.join(" / ") : null };
 			};
-			const badgeByApproval = new Map(records.map((record) => [record.approvalId, badgeInfoOf(record)]));
-			const filteredRecords = records.filter((record) => {
+			const badgeByApproval = new Map((records ?? []).map((record) => [record.approvalId, badgeInfoOf(record)]));
+			const filteredRecords = (records ?? []).filter((record) => {
 				if (filter === "all") return true;
 				const info = badgeByApproval.get(record.approvalId);
 				return info !== undefined && info.filter === filter;
 			});
 
+			// 清爽顶栏（requirements §7.3；design §4.1/§4.2）：筛选胶囊＋刷新；仅真实读取降级或
+			// 未落盘时亮轻量提示条。旧「保留范围」免责声明与冗余计数行删除。
+			const listUnavailable = records !== null && records.length === 0 && listStatus === "failed";
+			const listPartialEmpty = records !== null && records.length === 0 && listStatus === "partial";
+			const loadedOnly = pageMode && totalKnown !== true;
+			const filterDefs = [["all", "view.filter.all"], ["denied", "view.filter.denied"], ["human", "view.filter.human"]];
+			const filterIndex = Math.max(0, filterDefs.findIndex(([id]) => id === filter));
+			const bar = jsxRuntime.jsxs("div", {
+				className: "dsafm_review_bar",
+				children: [
+					jsxRuntime.jsx("div", {
+						className: "dsafm_review_filters",
+						role: "tablist",
+						"aria-label": t("view.filterLabel"),
+						onKeyDown: (event) => {
+							if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+							event.preventDefault?.();
+							const step = event.key === "ArrowRight" ? 1 : -1;
+							const next = filterDefs[(filterIndex + step + filterDefs.length) % filterDefs.length][0];
+							setFilter(next);
+						},
+						children: filterDefs.map(([id, key]) => jsxRuntime.jsx("button", {
+							type: "button",
+							role: "tab",
+							"aria-selected": filter === id,
+							className: filter === id ? "dsafm_filter dsafm_filter_active" : "dsafm_filter",
+							onClick: () => setFilter(id),
+							children: t(key),
+						}, id)),
+					}),
+					jsxRuntime.jsx("span", {
+						className: "dsafm_review_count",
+						children: records === null
+							? error === "" ? t("view.loading") : null
+							: listUnavailable || listPartialEmpty
+								? null
+								: filteredRecords.length === 1
+									? t(loadedOnly ? "view.count.loaded.one" : "view.count.one").replace("{n}", "1")
+									: t(loadedOnly ? "view.count.loaded" : "view.count").replace("{n}", String(filteredRecords.length)),
+					}),
+					jsxRuntime.jsx("button", { type: "button", className: "dsafm_button dsafm_review_refresh", onClick: refresh, children: t("view.refresh") }),
+				],
+			});
+			const noticeItems = [];
+			if (error !== "") noticeItems.push(error);
+			if (listStale) noticeItems.push(t("view.staleList"));
+			if (listStatus === "partial") noticeItems.push(t("view.partial"));
+			if (hasUnpersisted) noticeItems.push(t("view.unpersistedBanner"));
+			const noticeBar = noticeItems.length === 0
+				? null
+				: jsxRuntime.jsx("div", {
+					className: "dsafm_notice_bar",
+					role: "status",
+					children: noticeItems.map((text, index) => jsxRuntime.jsx("span", { children: text }, `notice:${index}`)),
+				});
+			if (records === null) return jsxRuntime.jsxs("div", { className: "dsafm_review", children: [bar, noticeBar] });
+			if (records.length === 0) {
+				return jsxRuntime.jsxs("div", {
+					className: "dsafm_review",
+					children: [
+						bar,
+						noticeBar,
+						listUnavailable
+							? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.readFailedEmpty") })
+							: listPartialEmpty
+								? jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.partial") })
+								: jsxRuntime.jsx("div", { className: "dsafm_review_hint", children: t("view.empty") }),
+					],
+				});
+			}
 			/**
 			 * 展开行的耗时对照（requirements §6.4.5 第 576 行；design §10.5）：
 			 * 只有同一 `callId` 的轨迹总时长**确实覆盖本次审批**且相减有意义（X ≥ Z）时，才把差值
@@ -6903,7 +6911,8 @@ window.__ModuleLoader__.load({
 				const rowModelShort = rowModel.length > 0
 					? (rowModel.includes("/") ? rowModel.slice(rowModel.lastIndexOf("/") + 1) : rowModel)
 					: t(rowAttempts === 0 || (record.decisionSource === "rule" && recommendationKeyOf(record.modelOutcome) === null) ? "detail.noModelCall" : "detail.unknownModelCall");
-				const rowEffort = typeof sourceRow.effort === "string" && sourceRow.effort.length > 0 ? sourceRow.effort : "";
+				const rowEffortRaw = typeof sourceRow.effort === "string" && sourceRow.effort.length > 0 ? sourceRow.effort : "";
+				const rowEffort = rowEffortRaw === "" ? "" : rowEffortRaw === "none" ? t("effort.default") : rowEffortRaw;
 				const rowCalls = typeof record.modelCalls === "number" && Number.isFinite(record.modelCalls) ? record.modelCalls : null;
 				const subParts = [
 					jsxRuntime.jsx("code", { children: toolName }, "tool"),
@@ -7222,8 +7231,10 @@ window.__ModuleLoader__.load({
 				const hasModelOutcome = recommendationKeyOf(sourceRow.modelOutcome) !== null;
 				const noCallConfirmed = attemptCount === 0 || (sourceRow.decisionSource === "rule" && !hasModelOutcome);
 				const hasFallbackReason = typeof rowDetail?.fallbackReason === "string" && rowDetail.fallbackReason.length > 0;
+				const effortRaw = typeof sourceRow.effort === "string" && sourceRow.effort.length > 0 ? sourceRow.effort : "";
+				const effortShown = effortRaw === "none" ? t("effort.default") : effortRaw;
 				const modelValue = actualRoute.length > 0
-					? `${actualRoute}${typeof sourceRow.effort === "string" && sourceRow.effort.length > 0 ? ` · ${sourceRow.effort}` : ""}`
+					? `${actualRoute}${effortShown.length > 0 ? ` · ${effortShown}` : ""}`
 					: (hasFallbackReason ? t("detail.actualNone") : noCallConfirmed ? t("detail.noModelCall") : t("detail.unknownModelCall"));
 				const modelSourceText = sourceTextOf(rowDetail?.modelSource ?? sourceRow.modelSource);
 				const requestedRoute = typeof rowDetail?.requestedModel === "string" && rowDetail.requestedModel.length > 0
@@ -7294,6 +7305,13 @@ window.__ModuleLoader__.load({
 					decisionCalls.push(fillLiteral(t("metric.calls.rateLimitRetries"), "{c}", String(sourceRow.rateLimitRetries)));
 				}
 				const decisionExtras = [];
+				const sourceLabel = decisionSourceNorm === "model" ? t("source.model")
+					: decisionSourceNorm === "rule" ? t("source.rule")
+						: decisionSourceNorm === "human" ? t("source.human")
+							: decisionSourceNorm === "timeout" ? t("source.timeout")
+								: decisionSourceNorm === "failure" ? t("source.failure")
+									: null;
+				if (sourceLabel !== null) decisionExtras.push(fillLiteral(t("metric.sourceLine"), "{source}", sourceLabel));
 				if (info.note !== null) decisionExtras.push(info.note);
 				if (typeof rowDetail?.denialKind === "string" && rowDetail.denialKind.length > 0) {
 					decisionExtras.push(fillLiteral(t("metric.denialKind"), "{kind}", rowDetail.denialKind));

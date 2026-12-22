@@ -1174,6 +1174,17 @@ test('ISS-668：参数摘要不在构成时截短，完整命令文本交给记�
   assert.ok(summary.includes(secret), '完整敏感值留给出口规则匹配');
   assert.equal(argsSummaryOf({ command: 'npm run build' }), 'npm run build [command]', '短命令仍带键名');
   assert.equal(argsSummaryOf('raw text'), 'raw text', '非对象参数原样交给出口');
+  assert.equal(
+    argsSummaryOf({ file_path: 'D:\\out\\report.txt', content: 'SECRET body', justification: 'write report', sandbox_permissions: 'danger-full-access' }),
+    'file_path=D:\\out\\report.txt [file_path,content,justification,sandbox_permissions]',
+    '非命令工具展示操作目标路径，不复制正文',
+  );
+  assert.equal(
+    argsSummaryOf({ code: 'fs.writeFileSync(p, body)', description: '汇总订单到文件', justification: '用户要求', sandbox_permissions: 'danger-full-access' }),
+    'description=汇总订单到文件 [code,description,justification,sandbox_permissions]',
+    '非命令工具无路径时展示简短说明，不复制代码',
+  );
+  assert.equal(argsSummaryOf({ content: 'SECRET body' }), '[content]', '仅有正文时只列键名');
 });
 
 test('ISS-668：参数摘要与工作目录先按出口规则处理再裁剪，跨边界敏感值不残留原文前缀', async () => {
