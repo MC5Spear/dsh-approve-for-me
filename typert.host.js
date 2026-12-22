@@ -508,7 +508,7 @@ export const traceRecordListRowSchema = z.object({
   formatRepairs: z.number().int().nonnegative().nullable().optional(),
   rateLimitRetries: z.number().int().nonnegative().nullable().optional(),
   rateLimitWaitMs: z.number().int().nonnegative().nullable().optional(),
-  /** 调度任务键（根会话 id；解析失败时为自身会话 id 并在 notes 记 `root-unresolved`）。 */
+  /** 调度任务键（根会话 id；直接传入缺根绑定时防御性回退自身会话 id 并在 notes 记 `root-unresolved`）。 */
   taskKey: z.string().nullable().optional(),
   /** 委派子代理申请时的紧凑标签；普通会话为 null。 */
   subagentLabel: z.string().nullable().optional(),
@@ -680,7 +680,7 @@ export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
    * 默认记录即可解释会改变判断的资料为何没取得，不依赖全文采集。
    */
   contextGaps: z.object({
-    notes: z.array(z.looseObject({ key: z.string(), code: z.string().optional() })).optional(),
+    notes: z.array(z.looseObject({ key: z.string(), code: z.string().optional(), detail: z.string().optional() })).optional(),
     readFailures: z.array(z.looseObject({ kind: z.string().optional(), role: z.string().optional(), reason: z.string().optional() })).optional(),
   }).optional(),
   usedSummary: z.string().nullable().optional(),

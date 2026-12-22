@@ -183,6 +183,7 @@ export function harness(options = {}) {
     assemble: options.assemble,
     resolveRoute: options.resolveRoute,
     registerIdentity: options.registerIdentity,
+    ...(options.createGate === undefined ? {} : { createGate: options.createGate }),
     ...(options.readConfigLayers === undefined ? {} : { readConfigLayers: options.readConfigLayers }),
     deliver: options.deliver ?? ((agent, text) => { sent.push({ agent, text, at: clock?.mono() ?? Date.now() }); }),
     redact: options.redact,

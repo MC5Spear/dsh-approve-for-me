@@ -273,6 +273,15 @@ test('执行授权：两语都把人工保留与正常申请的区别送到模�
   }
 });
 
+test('审查器：根解析失败的 taskKeyNote 写入材料缺口并带失败原因', async () => {
+  const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","risk_level":"low"}')] });
+  const { reviewer, cfg } = makeReviewer({ llm });
+  const note = { key: 'taskKey', code: 'root-unresolved', detail: 'parent-header-unavailable' };
+  const verdict = await reviewer.review(binding({ taskKeyNote: note }), { cfg, signal: new AbortController().signal });
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  assert.deepEqual(verdict.contextGaps, { notes: [note], readFailures: [] }, '缺口注记含 key/code/detail，供结算记录保存');
+});
+
 test('审查器：最小允许结论、独立调用参数与记录回调', async () => {
   const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')] });
   const { reviewer, records, cfg } = makeReviewer({ llm });

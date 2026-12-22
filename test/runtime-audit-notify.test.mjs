@@ -255,6 +255,27 @@ test('通知：两语独立、规则命中不套安全约束、旧长度设置�
   assert.doesNotMatch(sent.at(-1), /。。/u, '规则理由自带句号时不重复加句号');
 });
 
+test('规则命中通知：形态码缺失时回退重判沿用绑定的 h2Mode（实验档保留只读自动变量形态）', () => {
+  const binding = {
+    toolName: 'pwsh',
+    arguments: { command: 'Remove-Item $HOME\\.git' },
+    hardDeny: { hit: true, rule: 'H2', commandField: 'command', wrapped: 0 },
+    h2Mode: 'recurse-and-autovar',
+  };
+  const zh = composeNotification({ kind: 'rule-deny', language: 'zh', binding, decision: { kind: 'hard', rule: 'H2' } });
+  assert.match(zh, /专项规则 H2 阻止了本次操作：删除引用了只读自动变量。/u, '实验档回退命中并给出形态');
+  const en = composeNotification({ kind: 'rule-deny', language: 'en', binding, decision: { kind: 'hard', rule: 'H2' } });
+  assert.match(en, /Special rule H2 stopped this action: The deletion references a read-only automatic variable\./u);
+  // 对照：同一命令在 strict 档回退重判不命中只读自动变量，证明形态来自绑定传入的 h2Mode 而非固定猜测。
+  const strict = composeNotification({
+    kind: 'rule-deny',
+    language: 'zh',
+    binding: { ...binding, h2Mode: 'strict' },
+    decision: { kind: 'hard', rule: 'H2' },
+  });
+  assert.doesNotMatch(strict, /删除引用了只读自动变量/u);
+});
+
 test('通知：H3 规则拒绝只给一次「更安全的操作」建议，不因细节句与模板句叠加而重复', async () => {
   const sent = [];
   const notifier = createNotifier({ settings: () => ({ inject: 'all', language: 'zh' }), deliver: (agent, text) => sent.push(text) });

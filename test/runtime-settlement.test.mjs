@@ -10,7 +10,7 @@ import { createModelLimiter } from '../lib/core/review-model.js';
 import { UNCONFIRMED_RESIDUAL_MAX, defaultStopBudgets } from '../lib/core/local-exec.js';
 import { createTraceStore } from '../lib/runtime/trace-store.js';
 import { REVIEW_STREAM_PENDING_HOLD_MS, resetResidualRegistry } from '../lib/runtime/runtime.js';
-import { pendingStateResultSchema } from '../typert.host.js';
+import { pendingStateResultSchema, traceRecordDetailSchema } from '../typert.host.js';
 import { withBoundedWait } from './helpers/bounded-wait.mjs';
 import { escalationReq, fakeClock, harness } from './helpers/runtime-harness.mjs';
 import { attachHostPrepareCall } from './helpers/host-llm.mjs';
@@ -433,6 +433,128 @@ test('委派子代理：即使 fallback=ask 也无人工备用，不显示插件
   const row = (await runtime.traceRecords('s1')).records[0];
   assert.equal(row.decisionSource, 'failure');
   assert.equal(row.finalOutcome, 'rejected');
+});
+
+test('委派子代理根无法解析（缺父头）：当前 gate 不接管，不调用审查端口，不猜根', async (t) => {
+  let reviewCalls = 0;
+  const { runtime, request } = setup(t, {
+    sessions: ['child'],
+    headers: new Map([['child', { parentSession: 'gone', delegationDepth: 1 }]]),
+    presets: new Map([['child', 'auto-approve']]),
+    review: async () => {
+      reviewCalls += 1;
+      return { kind: 'model-allow', modelOutcome: 'allow' };
+    },
+  });
+  const outcome = await request('child', 'c-child-root-missing');
+  assert.equal(outcome, 'passthrough', '根不可判定时交宿主，不接管审查');
+  assert.equal(reviewCalls, 0, '审查端口不收到申请，绑定上的 rootUnresolvedReason 不会在此路径出现');
+  assert.equal(runtime.pendingState('child').entries.length, 0);
+  await runtime.idle();
+});
+
+test('委派子代理根未解析：claimJob 退回自身任务键并挂 taskKeyNote，结算记录与 schema 保留 detail，仍按自身任务键串行', async (t) => {
+  const note = { key: 'taskKey', code: 'root-unresolved', detail: 'parent-header-unavailable' };
+  const seen = [];
+  let releaseFirst;
+  let fakeGate;
+  // 注入一个最小 gate：模拟运行时把「无 rootSessionId 的委派子代理绑定」交给审查端口。
+  // 真实 gate 在缺父头时直接 passthrough（上一个用例），因此这里用本层测试覆盖 claimJob/端口契
+  // 约及审查端到记录链路，不依赖真实 gate 无法到达的分支。
+  const createGate = (deps) => {
+    const gate = {
+      stats: { lastDecision: '' },
+      async onPreExecute() { return 'next'; },
+      onToolResult() {},
+      onAgentDisposed() {},
+      onAgentCreated() {},
+      onSubagentStart() {},
+      onSubagentEnd() {},
+      async prepareAssemblyRelations() { return []; },
+      coverAtAssembly() {},
+      onSessionEventForPresets() {},
+      async enumerateSubagents() { return []; },
+      statusOf() { return undefined; },
+      async onApprovalRequest(req) {
+        const read = deps.config.read();
+        const binding = {
+          sessionId: req.agent.session.id,
+          callId: req.callId,
+          approvalId: `ap-${req.callId}`,
+          startedAt: Date.now(),
+          toolName: req.toolName,
+          target: 'workspace-write',
+          arguments: { command: 'Get-Date' },
+          escalation: { kind: 'escalation', mode: 'workspace-write' },
+          sessionInfo: { kind: 'subagent', id: req.agent.session.id, delegationDepth: 1 },
+          preset: 'auto-approve',
+          shareReads: false,
+          rootUnresolvedReason: 'parent-header-unavailable',
+        };
+        const verdict = await deps.review(binding, { cfg: read.cfg, signal: req.signal });
+        gate.stats.lastDecision = `${binding.approvalId}:${verdict.kind}`;
+        return verdict.kind === 'model-allow' ? 'allowed-once' : 'rejected';
+      },
+    };
+    fakeGate = gate;
+    return gate;
+  };
+  const { runtime, request } = setup(t, {
+    sessions: ['child'],
+    createGate,
+    review: async (binding, ctx) => {
+      seen.push({
+        callId: binding.callId,
+        rootSessionId: binding.rootSessionId,
+        taskKeyNote: binding.taskKeyNote === undefined ? undefined : { ...binding.taskKeyNote },
+      });
+      ctx.onStage?.('reviewing');
+      const allow = () => ({
+        kind: 'model-allow',
+        modelOutcome: 'allow',
+        risk: 'low',
+        rationale: 'ok',
+        attempts: 1,
+        provider: 'p',
+        model: 'm',
+        // 与 reviewer 依 binding.taskKeyNote 生成的缺口注记同形。
+        contextGaps: { notes: binding.taskKeyNote === undefined ? [] : [{ ...binding.taskKeyNote }], readFailures: [] },
+      });
+      if (binding.callId === 'c-first') {
+        return new Promise((resolve) => { releaseFirst = () => resolve(allow()); });
+      }
+      return allow();
+    },
+  });
+  assert.ok(fakeGate !== undefined, 'injected gate 被运行时采用');
+  const firstOutcome = request('child', 'c-first');
+  await waitFor(() => seen.length === 1, '第一笔委派子代理审查开始');
+  assert.equal(seen[0].rootSessionId, undefined, '绑定没有根会话 id，不猜根');
+  assert.deepEqual(seen[0].taskKeyNote, note, 'claimJob 在绑定上挂 taskKeyNote（含 gate 给的失败原因）');
+  const secondOutcome = request('child', 'c-second');
+  await waitFor(() => runtime.stats().scheduler.queued === 1, '同任务第二笔按自身 sessionId 任务键排队');
+  assert.equal(seen.length, 1, '第二笔未并发进入审查（perTask=1 串行生效）');
+  releaseFirst();
+  assert.equal(await firstOutcome, 'allowed-once');
+  assert.equal(await secondOutcome, 'allowed-once');
+  await runtime.idle();
+  assert.equal(seen.length, 2);
+  for (const item of seen) {
+    assert.equal(item.rootSessionId, undefined);
+    assert.deepEqual(item.taskKeyNote, note);
+  }
+  const listed = await runtime.traceRecords('child');
+  assert.equal(listed.status, 'ok');
+  assert.equal(listed.records.length, 2, '两笔审批各自结算一行');
+  for (const row of listed.records) {
+    const detail = await runtime.traceRecord('child', row.approvalId);
+    assert.equal(detail.status, 'ok');
+    assert.deepEqual(detail.record.contextGaps, { notes: [note], readFailures: [] }, '结算记录保留 key/code/detail');
+    const parsed = traceRecordDetailSchema.parse(detail.record);
+    assert.equal(parsed.contextGaps.notes[0].key, 'taskKey');
+    assert.equal(parsed.contextGaps.notes[0].code, 'root-unresolved');
+    assert.equal(parsed.contextGaps.notes[0].detail, 'parent-header-unavailable', 'typert schema 接受并保留 detail');
+  }
 });
 
 test('审查预算 0：立即超时、不开始模型尝试；通知说明阶段且不套安全拒绝', async (t) => {

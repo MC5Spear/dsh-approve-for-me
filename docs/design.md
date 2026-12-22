@@ -516,7 +516,7 @@ const stream = prepared.stream({ ...prepared.config, system, messages, ...toolOp
 - **全局 `concurrency.max`**：默认 `4`；显式空串 `""` 表示不限（配置层保持 `""`，`getState` 投影为 `null`）；填数字须为 `>= 1` 的正整数，`0` 是非法配置（10.3）。
 - **任务 `concurrency.perTask`**：默认 `1`（同一任务树串行）；`>= 2` 为实验值，由设置页实验开关“允许同一任务并发审批”控制，后端只校验数值。
 - **路由 `concurrency.models[]`**：按 `provider/model` 精确匹配，每行 `max` 必填正整数 `>= 1`。
-- **任务键**：`taskKeyOf(binding) = binding.rootSessionId ?? binding.sessionId`，根解析由 `resolveRoot` 给出并写入记录的 `taskKey`。根会话未知（解析失败）时退回自身 `sessionId`，这会让它和根会话各占一个任务位、弱化默认串行；**不静默**：结算行 `contextGaps.notes` 记 `{ key:'taskKey', code:'root-unresolved' }` 与失败原因（缺 `parentSessionId`、上级会话不可读、深度超限），不猜根。
+- **任务键**：`taskKeyOf(binding) = binding.rootSessionId ?? binding.sessionId`，根解析由 `resolveRoot` 给出并写入记录的 `taskKey`。真实 gate 在委派子代理的根不能核实时（缺 `parentSessionId`、上级会话不可读、深度超限/环）不接管、不调用审查端口（`passthrough`，无记录）；只有其它调用方/直接端口传入缺 `rootSessionId` 的子代理绑定才走防御性回退：退回自身 `sessionId`，与根会话各占一个任务位、弱化默认串行，并在结算行 `contextGaps.notes` 记 `{ key:'taskKey', code:'root-unresolved', detail }`（`detail` 为失败原因，不猜根）。gate 在根未解析时不调用该回退。
 
 同任务默认串行的理由：主会话及其委派子代理的申请按顺序审查，自然防止两条并发申请重复消费同一笔“只做一次”的不可逆授权，也避免操作同一目录的读写/删除命令因并发顺序错乱或前提失效。设置页实验开关开启时，常驻黄色风险提醒讲清**执行顺序与前提错乱**和**一次性授权被重复消费**两类并发竞态；跨任务之间没有插件侧许可占用记录，由宿主一次性审批结算与用户核对结果承担风险。
 
@@ -874,13 +874,13 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 
 适配原则：旧测试若锁住与承诺相反的行为（如 `parse-invalid retryable:false`、`queue-full`、`receiver generation-changed`、`timeoutFrom='request'`、8 组设置），按新行为改断言并保留反例，不靠放宽断言通过。当前 `npm test` 脚本为运行器成功后以 `--import ./tools/_host-hooks.mjs --test --experimental-test-isolation=none --test-force-exit test/client.test.mjs` 单独跑客户端测试；`test:offline` 不预加载宿主钩子跑同一客户端文件。
 
-**同进程状态互相影响（ISS-710）。** 进程级登记表在 `isolation:'none'` 下会跨文件存活：文件写队列（上一文件未结算的写队列阻塞下一文件同路径写入）、记录写缓冲（预留字节、等待者与丢失项跨文件累计）与未确认模型流残留登记表。当前实现已加入 `lib/runtime/registry-scope.js`（`registryScope()`/`setRegistryScope()`/`resetRegistryScope()`/`registryIn()`），`trace-store.js` 与 `runtime.js` 经可切换作用域取登记表，生产默认仍为 `globalThis`；但现有测试尚未切到逐例作用域注入，`runtime-v7-stream-registry.test.mjs` 等仍按进程全局键核对。**收尾项**：测试夹具逐例使用独立作用域并复位、`test/helpers/process-scope.mjs` 清理断言、`runtime-harness.mjs` 的 `dispose()`（`scheduler.drain('cancelled')`、清空 `pending`、有界等待写队列空闲）与 `t.mock.timers` 复位尚未在当前工作树全部完成；交付前需完成并验证，不能把现有测试通过或未触发超时写成已稳定。
+**同进程状态互相影响（ISS-710）。** 进程级登记表在 `isolation:'none'` 下会跨文件存活：文件写队列（上一文件未结算的写队列阻塞下一文件同路径写入）、记录写缓冲（预留字节、等待者与丢失项跨文件累计）与未确认模型流残留登记表。实现已加入 `lib/runtime/registry-scope.js`（`registryScope()`/`setRegistryScope()`/`resetRegistryScope()`/`registryIn()`），`trace-store.js` 与 `runtime.js` 经可切换作用域取登记表，生产默认仍为 `globalThis`；测试夹具 `test/helpers/runtime-harness.mjs` 为每个装置安装独立 registryScope，`cleanup()` 仅复位当前作用域、`dispose()` 先 `await runtime.stop()` 有界排空再接 `cleanup()`，`withRegistryScope(fn, scope?)` 供不用 harness 的测试复用（不另设 `process-scope.mjs`）；跨实例用例通过显式共用同一作用域核对登记表，`runtime-v7-stream-registry.test.mjs` 等已迁移。
 
-**偶发卡住（ISS-711）与运行器。** 当前 `run-new-core.mjs` 以编程接口运行保留集（`isolation:'none'`），逐文件打印 PASS/FAIL，对失败、测试流异常、无通过项或缺文件结果返回非零退出码；**尚未内置**文件级超时监视（如运行前记录 `process.getActiveResourcesInfo()` 基线、每文件结算打印残留句柄、120 秒无事件即置非零退出码并列出未结算文件）与 `--reverse` 选项。实现侧收尾时须补上；在补齐前，用等价外部超时包装与独立逆序执行核对同一口径，并在验证记录中区分已执行与未执行，不按“未超时”推定稳定。产品侧随 `permission-usage` 与 `cross-approval` 删除去掉其定时器；`scheduler.drain` 清全部队列计时器。
+**偶发卡住（ISS-711）与运行器。** `run-new-core.mjs` 以编程接口运行保留集（`isolation:'none'`），逐文件打印 PASS/FAIL，对失败、测试流异常、无通过项或缺文件结果返回非零退出码；已内置文件级超时监视（默认 120 秒，`--file-timeout-ms=N` 可调）与总上限（默认 30 分钟，`--total-timeout-ms=N`），无测试事件超时即置非零退出码并列出未结算文件，监视计时器在运行结束时清理；另支持 `--reverse` 逆序运行与 `--files=a,b` 只跑选定文件。产品侧随 `permission-usage` 与 `cross-approval` 删除去掉其定时器；`scheduler.drain` 清全部队列计时器。
 
-**单跑与连跑不一致（ISS-712）。** 除上述进程级状态外，`index-integration.test.mjs` 等使用 `mock.timers.enable({apis:['setTimeout']})` 的用例在 `isolation:'none'` 下会补丁全局 `setTimeout`，用例中途失败未复位会让后续文件真实计时冻结；须以 `t.after(() => t.mock.timers.reset())`（或 `t.mock.timers` 自带生命周期）收尾。模块级可变计数器只单调递增、不共享语义；随模块删除的计数器随之消失。这些夹具改动随稳定性收尾核对。
+**单跑与连跑不一致（ISS-712）。** 除上述进程级状态外，`index-integration.test.mjs` 等使用 `mock.timers.enable({apis:['setTimeout']})` 的用例在 `isolation:'none'` 下会补丁全局 `setTimeout`，用例中途失败未复位会让后续文件真实计时冻结；夹具以 `t.after(() => t.mock.timers.reset())`（或 `t.mock.timers` 自带生命周期）收尾。模块级可变计数器只单调递增、不共享语义；随模块删除的计数器随之消失。
 
-**稳定性验收口径**：核心测试集满足三条才算稳定——(a) `node test/run-new-core.mjs` 全部通过且文件级超时监视未触发（监视尚未内置时以等价外部超时核对并注明）；(b) 任取 3 个文件单跑（`node --import ./tools/_host-hooks.mjs --test --experimental-test-isolation=none <files>`）结果与 (a) 一致；(c) 保留集逆序跑结果一致（运行器支持 `--reverse` 前由外部按逆序传入文件列表核对）。以上是待独立实机/离线验证的判据，本文不宣称已通过。
+**稳定性验收口径**：核心测试集满足三条才算稳定——(a) `node test/run-new-core.mjs` 全部通过且文件级超时监视未触发；(b) 任取 3 个文件单跑（`node --import ./tools/_host-hooks.mjs --test --experimental-test-isolation=none <files>`）结果与 (a) 一致；(c) 保留集逆序跑（`node test/run-new-core.mjs --reverse`）结果一致。开发方已对当前候选运行 (a) 一次（60 文件 1318 通过 / 0 失败 / 6 既有跳过，约 1 分钟，未触发文件超时；见开发事实）；(b)(c) 及独立复跑待独立验证/验收，本文不据此宣称稳定。
 
 ### 12.3 离线检查与模块验证
 
@@ -921,11 +921,12 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 
 - 真实宿主四版 RC 的完整加载、安装通道（CLI/Web/受影响 Desktop）、升级保留原配置、停用/重装/恢复；Linux、macOS 真实网络挂载与 `P1`/`P2` 边界；读屏软件、Desktop、真实长期数周任务与多次压缩；真实 429/限流/parse-invalid 端到端、10 万事件长会话与 30 条长代理报告实机对照。
 - 4 版 RC 的 `primitives.Menu` 两级菜单/子菜单能力与幽灵按钮视觉一致性；430px 下保存栏、4 格指标、抽屉标签换行与真实几何；真实转人工黄色卡原因正文与胶囊；排队 `queueAhead` 真实数值与倒计时稳定性。
-- 核心测试集同进程连续运行、任取 3 文件单跑与保留集逆序运行三条稳定性口径（含文件级超时监视与夹具作用域/清理收尾），见 12.2；当前未按完整口径验证。
+- 核心测试集三条稳定性口径（同进程连续运行、任取 3 文件单跑、保留集逆序运行，含文件级超时监视与夹具作用域/清理收尾），见 12.2；开发方已运行连续全量一次（60 文件 1318 通过 / 0 失败 / 6 既有跳过，未触发文件超时），单跑与逆序待独立验证/验收。
 - 实现侧待确认/收尾的细节（作者与验收方决定项，不在文档中单方面定案）：
   - `decisionSourceNote`：已批准后端设计将其列入 `RECORD_FIELDS`（附注条数）；当前实现只在装配结果与材料状态保留 `unindexedRefusals`，`RECORD_FIELDS`、协议与前端均无该字段。交主代理决定补实现还是从设计移除。
   - `subagentLabel`：已进记录/列表字段白名单与 `typert` schema，但运行时尚未从 `subagent/descriptor` 写入，前端也未按 `parentSessionId` 短名回退；子代理行按 `origin='subagent'` 显示“子代理”标签，待补实现或决定移除。
   - `git rm --cached`：`git rm -r` 按需求 H1；不带 `-r` 的 `git rm --cached` 不命中 H1/H2，沿用既有语义，如要拦截须另行修订规则并附正反例。
-  - 测试组织与同进程稳定性收尾（`process-scope`、夹具 `dispose`、运行器文件级超时监视与逆序选项）见 12.2。
+  - 提示词宪章中文版与原定稿有一词之差：定稿「能直接落地的简短下一步」因术语表把「落地」列为禁用黑话，内嵌文本写作「能直接实施的简短下一步」（英文版逐字一致）；如需恢复定稿字面，须由验收/定稿方决定并同步豁免术语检查。
+  - `policy/zh.md`、`policy/en.md` 仍随包由 `lib/core/policy-files.js` 读取并记 `policy.digest`（已不再进入系统提示词，六类策略正文以宪章内嵌与 `assets/tenant-policy*.md` 为准）；二者是同一策略的旧副本，保留现状仅作审计摘要，是否删除待后续决定。
 - 已按当前实现确认并写入 10.1、3.9、5.4、6.5、6.6 与用户参考：`plugin-note` 五类标签固定为 `hard-rule`、`model-deny`、`review-timeout`、`provider-rate-limit`、`plugin-failure`；`concurrency.perTask` 为派生开关+数字（非独立布尔键，`taskConcurrency` 专用行）；`language.prompt` 与 `ui.trace.diskMaxBytes` 不进页面、按配置文件覆盖（`ui.trace.diskMaxBytes` 为宿主热更新）；`ui.trace.turnSummary` 保留为后台默认；设置帮助沿用组头问号与组内字段清单（不再逐字段挂说明按钮，选模行与每行规则另保留资料用途问号）。
 - 本文与需求、界面设计的文案差异以[需求 6.4](<requirements.md#copy>)定稿为准；实现过程中若发现宿主事实与本文不同，先固定可复现版本与入口，再按 12.4 重验并修正对应章节。
