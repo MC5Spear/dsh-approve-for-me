@@ -453,14 +453,17 @@ async function run() {
   }
 
   let session;
-  // 浏览器清理闭包：正常收尾（下方 finally）与看门狗（main 的强制退出）共用——先请浏览器
-  // 自己退出（CDP Browser.close 带走整棵进程树），再回退清理：只 kill 根进程在 Windows 上
+  // 浏览器清理闭包：正常收尾（下方 finally）与看门狗（main 的强制退出）共用——spawn 模式先请
+  // 浏览器自己退出（CDP Browser.close 带走整棵进程树），再回退清理：只 kill 根进程在 Windows 上
   // 会留下一堆 renderer/gpu 孤儿（实测）；最后清临时资料目录（keep 模式保留）。
+  // 附加模式（--cdp）只断开本工具的连接，不得关闭别人的共享浏览器。
   const cleanup = async () => {
-    try {
-      await session?.send('Browser.close', {}, 5000);
-    } catch {
-      // 连接可能已断；继续回退清理。
+    if (opts.cdp === '') {
+      try {
+        await session?.send('Browser.close', {}, 5000);
+      } catch {
+        // 连接可能已断；继续回退清理。
+      }
     }
     session?.close();
     await sleep(1200);
