@@ -516,7 +516,7 @@ const stream = prepared.stream({ ...prepared.config, system, messages, ...toolOp
 - **全局 `concurrency.max`**：默认 `4`；显式空串 `""` 表示不限（配置层保持 `""`，`getState` 投影为 `null`）；填数字须为 `>= 1` 的正整数，`0` 是非法配置（10.3）。
 - **任务 `concurrency.perTask`**：默认 `1`（同一任务树串行）；`>= 2` 为实验值，由设置页实验开关“允许同一任务并发审批”控制，后端只校验数值。
 - **路由 `concurrency.models[]`**：按 `provider/model` 精确匹配，每行 `max` 必填正整数 `>= 1`。
-- **任务键**：`taskKeyOf(binding) = binding.rootSessionId ?? binding.sessionId`，根解析由 `resolveRoot` 给出并写入记录的 `taskKey`。真实 gate 在委派子代理的根不能核实时（缺 `parentSessionId`、上级会话不可读、深度超限/环）不接管、不调用审查端口（`passthrough`，无记录）；只有其它调用方/直接端口传入缺 `rootSessionId` 的子代理绑定才走防御性回退：退回自身 `sessionId`，与根会话各占一个任务位、弱化默认串行，并在结算行 `contextGaps.notes` 记 `{ key:'taskKey', code:'root-unresolved', detail }`（`detail` 为失败原因，不猜根）。gate 在根未解析时不调用该回退。
+- **任务键**：`taskKeyOf(binding) = binding.rootSessionId ?? binding.sessionId`，根解析由 `resolveRoot` 给出并写入记录的 `taskKey`。真实 gate 在委派子代理的根不能核实时（缺 `parentSessionId`、上级会话不可读、关系头不一致或链成环、根预设不可读）不接管、不调用审查端口（`passthrough`，无记录）；只有其它调用方/直接端口传入缺 `rootSessionId` 的子代理绑定才走防御性回退：退回自身 `sessionId`，与根会话各占一个任务位、弱化默认串行，并在结算行 `contextGaps.notes` 记 `{ key:'taskKey', code:'root-unresolved', detail }`（`detail` 为失败原因，不猜根）。gate 在根未解析时不调用该回退。
 
 同任务默认串行的理由：主会话及其委派子代理的申请按顺序审查，自然防止两条并发申请重复消费同一笔“只做一次”的不可逆授权，也避免操作同一目录的读写/删除命令因并发顺序错乱或前提失效。设置页实验开关开启时，常驻黄色风险提醒讲清**执行顺序与前提错乱**和**一次性授权被重复消费**两类并发竞态；跨任务之间没有插件侧许可占用记录，由宿主一次性审批结算与用户核对结果承担风险。
 
