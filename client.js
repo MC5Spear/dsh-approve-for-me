@@ -268,7 +268,7 @@ window.__ModuleLoader__.load({
 			"help.concurrency.perTask": "同一任务的申请默认一条审完再审下一条，避免并发重复执行。开启后同一任务的多条申请可同时审查。",
 			"risk.taskConcurrency.title": "风险提醒（并发竞态风险）",
 			"risk.taskConcurrency.order": "执行顺序与前提错乱：两条操作同一目录或文件的命令并发审过后，实际执行顺序可能颠倒，或一条改掉了另一条审查时依赖的前提（例如一条刚写入目录，另一条并行把该目录删掉）。",
-			"risk.taskConcurrency.duplicate": "一次性授权被重复消费：遇到「只做一次」的不可逆操作，两条并发申请各自审查时都以为尚未执行，可能各自放行一次。",
+			"risk.taskConcurrency.duplicate": "一次性授权被重复消费：遇到“只做一次”的不可逆操作，两条并发申请各自审查时都以为尚未执行，可能各自放行一次。",
 			"option.safety.advanced": "接管预设与最高权限",
 			"option.concurrency.modelRules": "按执行模型匹配审查模型",
 			"option.concurrency.rateLimits": "按模型单独限速",
@@ -10125,6 +10125,8 @@ window.__ModuleLoader__.load({
 			const perTaskOn = perTaskState.valid && perTaskState.value >= 2;
 			const taskConcurrencyRow = () => {
 				const invalidMessage = perTaskState.valid ? null : fillLiteral(t("validate.positiveInt"), "{min}", "2");
+				// 已输入非法值（如 1）时并发数输入框保持在场：用户才能就地改成 ≥2，而不是被隐藏后只能重置开关。
+				const countDraftOpen = staged["concurrency.perTask"]?.raw !== undefined;
 				return fieldShell({
 					label: t("field.concurrency.perTask"),
 					path: PER_TASK_PATH,
@@ -10161,7 +10163,7 @@ window.__ModuleLoader__.load({
 									onClick: () => stageValue(PER_TASK_PATH, perTaskOn ? 1 : 2),
 									children: t(perTaskOn ? "card.bool.on" : "card.bool.off"),
 								}),
-								perTaskOn
+								perTaskOn || countDraftOpen
 									? jsxRuntime.jsx("label", {
 										className: "dsafm_taskconc_count",
 										children: [

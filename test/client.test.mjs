@@ -675,13 +675,13 @@ test('宿主未服务命名空间时不挂设置卡（whileServed 管理生命�
   }
 });
 
-test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无退役键', async () => {
+test('设置表单首屏：四组字段竖排、初始只展开核心组、摘要与保存置灰、无退役键', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({
     snapshot: {
       status: 'ready',
-      value: { fallback: 'ask', reviewer: { model: 'deepseek-official/deepseek-v4-pro' } },
+      value: { fallback: 'ask', reviewer: { model: 'deepseek-official/deepseek-v4-pro' }, concurrency: { max: 4 } },
       base: { fallback: 'reject' },
       user: { fallback: 'ask' },
       revision: 2,
@@ -692,20 +692,15 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
   const form = await expandCard(card.component, { t: (key) => key, scope: env.scope });
   const serialized = JSON.stringify(form);
-  // 退役类防回潮（design B §1 后不再有的旧折叠外壳/卡片类）；组折叠头用新类 dsafm_group_head。
-  assert.equal(serialized.includes('dsafm_head'), false, '渲染树无退役折叠头类 dsafm_head');
-  assert.equal(serialized.includes('dsafm_card'), false, '渲染树无折叠外壳类 dsafm_card');
-  // 退役键在渲染树里零命中（重置按钮/分区标题/生效值行的防回潮断言）。
-  assert.equal(serialized.includes('card.resetAll'), false, '不得出现「重置全部覆盖」');
-  assert.equal(serialized.includes('card.section.'), false, '不得出现分区标题');
-  assert.equal(serialized.includes('card.resolved'), false, '不得出现「当前生效值」灰字行');
-  // 字段竖排：每个字段各一个 dsafm_field 壳——client.js FIELDS 的普通行（design §9.1 八组字段）
-  // ＋接管预设、默认模型行、父模型映射、模型并发映射表 4 个专用控件；合计 31（由下方断言钉住）。
-  // 数字字段的输入仍走官方组件（外套标签行外置的外壳）；覆盖字段有「已单独设置」＋「恢复默认」。
+  // 退役类与退役键零残留（旧折叠外壳、旧分区标题、旧重置全部、旧生效值行、旧盘符查询提示）。
+  for (const retired of ['dsafm_head', 'dsafm_card', 'card.resetAll', 'card.section.', 'card.resolved', 'dsafm_drivetypes', 'dsafm_share_notice', 'language.prompt', 'ui.trace.diskMaxBytes', 'human.timeoutMs', 'trigger.unknown']) {
+    assert.equal(serialized.includes(retired), false, `退役键/类不得渲染：${retired}`);
+  }
+  // 四组 19 个字段壳：14 个普通行 FIELDS ＋ 5 个专用控件（模型行、预设、父映射、模型限速、同任务并发）。
   const fields = findAllByClass(form, 'dsafm_field');
-  assert.equal(fields.length, 31, `字段壳数量应＝31（27 个普通字段＋4 个专用控件），实际 ${fields.length}`);
+  assert.equal(fields.length, 19, `字段壳数量应＝19（14 普通＋5 专用），实际 ${fields.length}`);
   const markers = findAllNodes(form, (node) => node.type === primitivesStub.SettingsValueField);
-  assert.equal(markers.length, 8, '数字字段应走官方 SettingsValueField（8 个数字字段；旧温度等专用控件已随字段退役）');
+  assert.equal(markers.length, 3, '数字字段走官方 SettingsValueField（审查时限、全局并发、保留会话数）');
   assert.equal(findAllByClass(form, 'dsafm_readonly').length, 0, '设置表单不再有只读展示字段');
   const overridden = fields.filter((field) => JSON.stringify(field).includes('card.override'));
   assert.equal(overridden.length, 1, '只有 user 层带键的 fallback 字段显示覆盖组');
@@ -713,65 +708,47 @@ test('设置表单首屏：字段竖排、覆盖组在场、保存置灰、无�
   assert.match(JSON.stringify(fallbackField), /card\.resetField/, '覆盖组必须带「恢复默认」');
   const fallbackSelect = findAllByClass(fallbackField, 'dsafm_input').find((node) => node.type === 'select');
   assert.equal(fallbackSelect?.props.value, 'ask', '控件值就是生效值');
-  // 保存按钮启用条件（requirements §6.1）：无改动时保存禁用（变异验证：删掉 disabled 条件本断言变红）。
+  // 保存按钮：唯一、无改动置灰、字数文案。
   const save = findByClass(form, 'dsafm_save');
   assert.ok(save, '底部应有唯一保存按钮');
   assert.equal(save.props.disabled, true, '无改动时保存应 disabled');
   assert.equal(findAllByClass(form, 'dsafm_save').length, 1, '只有一个保存按钮');
-  assert.match(save.props.children, /card\.save/);
+  assert.match(flatText(form), /card\.save/);
   assert.doesNotMatch(serialized, /card\.readonly/);
-  // 渐进式披露（requirements §6.1／design §9.1）：八组，仅基本设置初次展开——组头原生 button、
-  // aria-expanded 如实反映开合、面板 hidden 但字段照常挂载（fieldShell 钩子序列不变，字段计数仍成立）。
+  // 四组渐进式披露：仅核心组初次展开，其余收起；面板 hidden 仍挂载。
   const groupHeads = findAllByClass(form, 'dsafm_group_head');
-  assert.equal(groupHeads.length, 8, `折叠组应恰 8 个，实际 ${groupHeads.length}`);
-  assert.equal(groupHeads[0].props['aria-expanded'], true, '初次只展开基本设置');
-  for (const head of groupHeads.slice(1)) {
-    assert.equal(head.props['aria-expanded'], false, '其余组默认收起');
-  }
-  for (const head of groupHeads) {
-    assert.equal(typeof head.props['aria-controls'], 'string', '组头关联具名面板');
-  }
+  assert.equal(groupHeads.length, 4, `折叠组应恰 4 个，实际 ${groupHeads.length}`);
+  assert.deepEqual(groupHeads.map((head) => head.props.children), ['group.core', 'group.safety', 'group.concurrency', 'group.records'], '四组顺序固定');
+  assert.equal(groupHeads[0].props['aria-expanded'], true, '初次只展开核心设置');
+  for (const head of groupHeads.slice(1)) assert.equal(head.props['aria-expanded'], false, '其余组默认收起');
+  for (const head of groupHeads) assert.equal(typeof head.props['aria-controls'], 'string', '组头关联具名面板');
   const panels = findAllByClass(form, 'dsafm_group_panel');
-  assert.equal(panels.length, 8);
-  assert.equal(panels[0].props.hidden, false, '基本设置面板展开');
-  assert.ok(panels.slice(1).every((panel) => panel.props.hidden === true), '其余面板 hidden（挂载不变量：不卸载字段）');
-  // 组常驻用途与隐私组资料用途块必须留在面板外：面板收起（hidden）时用户仍能读到。
-  const sections = findAllByClass(form, 'dsafm_group');
-  assert.equal(sections.length, 8);
-  for (const section of sections) {
-    assert.ok(findByClass(section, 'dsafm_group_hint'), '每组标题下应有常驻用途');
-    const panel = findByClass(section, 'dsafm_group_panel');
-    assert.equal(findAllByClass(panel, 'dsafm_group_hint').length, 0, '用途句不得放进隐藏面板');
-    assert.equal(findAllByClass(panel, 'dsafm_datause').length, 0, '资料用途块不得放进隐藏面板');
+  assert.equal(panels.length, 4);
+  assert.equal(panels[0].props.hidden, false, '核心设置面板展开');
+  assert.ok(panels.slice(1).every((panel) => panel.props.hidden === true), '其余面板 hidden（挂载不变量）');
+  // 每组摘要行（只读生效值）与右侧问号（可见问号）。
+  const summaries = findAllByClass(form, 'dsafm_group_summary');
+  assert.equal(summaries.length, 4, '每组恰一行摘要');
+  for (const [index, key] of [[0, 'summary.core'], [1, 'summary.safety'], [2, 'summary.concurrency'], [3, 'summary.records']]) {
+    assert.ok(flatText(summaries[index]).includes(key), `第 ${index + 1} 组摘要走 ${key}`);
   }
-  const privacy = sections[3];
-  assert.equal(findAllByClass(privacy, 'dsafm_datause').length, 1, '资料用途块只在隐私组标题下出现一次');
-  assert.equal(findAllByClass(privacy, 'dsafm_datause')[0].props.key, 'datause', '资料用途块使用稳定 key');
-  // 顺序（design §9.1）：basic（模型行→审查时限→回退处置）→ scope → modelRules → privacy（共享盘开关）→
-  // manual → queue → records → language；资料用途块在 privacy 组内常驻。
+  const groupHelp = findAllByClass(form, 'dsafm_group_help');
+  assert.equal(groupHelp.length, 4, '每组右侧一个问号');
+  assert.ok(groupHelp.every((button) => button.props.children === '?'));
+  // 资料用途说明（datause.recommend/body）常驻在模型行内。
+  assert.equal(serialized.includes('datause.recommend'), true, '资料用途建议句在场');
+  assert.equal(serialized.includes('datause.body'), true, '资料用途正文在场');
+  // 字段顺序（按组与显示位置）。
   const labels = fields.map((field) => {
     const label = findByClass(field, 'dsafm_f_label');
     return label === null ? '' : String(label.props.children ?? '');
   });
-  const ordered = [
-    'card.field.defaultModel', 'field.reviewer.timeoutMs', 'field.fallback',
-    'field.mode', 'field.allowEscalationTo', 'field.unknownSubject',
-    'card.presets.label', 'field.trigger.unknown', 'field.trigger.subagents', 'field.trigger.auditEverySkip',
-    'card.field.parentModelRules', 'field.reviewer.allowShareReads', 'field.reviewer.reusePastAnalyses',
-    'field.ui.humanCardDuringReview', 'field.human.timeoutMs', 'field.human.timeoutFrom',
-    'field.concurrency.max', 'field.concurrency.perSession', 'card.field.concurrencyModels',
-    'field.concurrency.queueMax', 'field.concurrency.queueTimeoutMs', 'field.concurrency.queueCountsTowardReview',
-    'field.ui.trace.ownView', 'field.ui.trace.capture', 'field.ui.trace.turnSummary', 'field.ui.trace.legacyRow',
-    'field.ui.trace.diskKeepSessions', 'field.ui.trace.diskMaxBytes',
-    'field.language.ui', 'field.language.agent', 'field.ui.inject',
-  ];
-  let cursor = -1;
-  for (const key of ordered) {
-    const at = labels.indexOf(key);
-    assert.ok(at >= 0, `字段 ${key} 应在场`);
-    assert.ok(at > cursor, `字段 ${key} 应位于前一字段之后（design B §1 分组顺序）`);
-    cursor = at;
-  }
+  assert.deepEqual(labels, [
+    'field.mode', 'card.field.defaultModel', 'field.fallback', 'field.reviewer.timeoutMs',
+    'field.rules.h2Mode', 'field.reviewer.allowShareReads', 'field.ui.cardStyleDuringReview', 'field.trigger.subagents', 'card.presets.label', 'field.allowEscalationTo',
+    'field.concurrency.max', 'field.concurrency.perTask', 'card.field.parentModelRules', 'card.field.concurrencyModels',
+    'field.language.ui', 'field.ui.inject', 'field.ui.trace.capture', 'field.ui.trace.diskKeepSessions', 'field.ui.trace.ownView',
+  ], '字段按四组顺序排列');
 });
 
 test('设置页：退役字段不渲染控件、说明或零值提示；旧配置值仍可在快照中加载但不显示', async () => {
@@ -813,7 +790,7 @@ test('设置页：退役字段不渲染控件、说明或零值提示；旧配�
   }
 });
 
-test('设置页：隐私组常驻资料说明与共享盘读取开关，基本设置含审查时限；布尔下拉两语取 §6.4.2 原文，常驻说明经 aria-describedby 关联，组右侧问号；暂存与恢复默认同其他布尔字段', async () => {
+test('设置页：安全组含共享盘读取开关与资料用途说明，核心组含审查时限；布尔下拉两语取 §6.4.2 原文，常驻说明经 aria-describedby 关联，组右侧问号；暂存与恢复默认同其他布尔字段', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({ snapshot: { status: 'ready', value: {}, base: {}, user: {}, revision: 1, writable: true } });
@@ -823,13 +800,13 @@ test('设置页：隐私组常驻资料说明与共享盘读取开关，基本�
   let tree = await expandCard(card.component, props);
   const groups = findAllByClass(tree, 'dsafm_group');
   const groupOf = (id) => groups.find((group) => JSON.stringify(group).includes(`dsafm-group-${id}`));
-  const basicGroup = groupOf('basic');
-  const privacyGroup = groupOf('privacy');
-  assert.ok(basicGroup && privacyGroup, '基本设置与审查资料隐私组在场');
-  assert.equal(findAllByClass(basicGroup, 'dsafm_field').some((node) => node.props.id === 'approve-for-me-field-reviewer-timeoutMs'), true, '审查时限在基本设置组');
-  assert.equal(findAllByClass(privacyGroup, 'dsafm_datause').length, 1, '资料说明在隐私组内常驻');
-  assert.equal(findAllByClass(privacyGroup, 'dsafm_field').some((node) => node.props.id === 'approve-for-me-field-reviewer-allowShareReads'), true, '共享盘开关在隐私组');
-  assert.ok(groups.indexOf(basicGroup) < groups.indexOf(privacyGroup), '基本设置排在隐私组之前（requirements §6.4 顺序）');
+  const coreGroup = groupOf('core');
+  const safetyGroup = groupOf('safety');
+  assert.ok(coreGroup && safetyGroup, '核心设置与安全边界组在场');
+  assert.equal(findAllByClass(coreGroup, 'dsafm_field').some((node) => node.props.id === 'approve-for-me-field-reviewer-timeoutMs'), true, '审查时限在核心设置组');
+  assert.equal(findAllByClass(coreGroup, 'dsafm_datause').length, 1, '资料说明在核心设置模型行内常驻');
+  assert.equal(findAllByClass(safetyGroup, 'dsafm_field').some((node) => node.props.id === 'approve-for-me-field-reviewer-allowShareReads'), true, '共享盘开关在安全边界组');
+  assert.ok(groups.indexOf(coreGroup) < groups.indexOf(safetyGroup), '核心设置排在安全边界组之前');
   let field = findAllByClass(tree, 'dsafm_field').find((node) => node.props.id === 'approve-for-me-field-reviewer-allowShareReads');
   assert.equal(flatText(findByClass(field, 'dsafm_f_label')), 'field.reviewer.allowShareReads');
   const hint = findByClass(field, 'dsafm_f_hint');
@@ -840,29 +817,26 @@ test('设置页：隐私组常驻资料说明与共享盘读取开关，基本�
   assert.equal(select.props['aria-describedby'], hint.props.id, '常驻说明经 aria-describedby 关联到控件');
   assert.deepEqual(select.props.children.map((option) => option.props.value), ['', 'true', 'false']);
   assert.deepEqual(select.props.children.map((option) => option.props.children), ['card.value.unset', 'card.bool.on', 'card.bool.off']);
-  // 字段通用行不再挂说明按钮（requirements §6.5）：详细说明由本组右侧问号的组详情按字段名称组织；
-  // 问号入口仅在 INV-10 两处（默认审查模型行与每行模型选择规则，见下方用例）。
+  // 字段通用行不再挂说明按钮：详细说明由本组右侧问号的组详情按字段名称组织。
   assert.equal(findByClass(field, 'dsafm_f_help'), undefined, '布尔字段行没有文字说明按钮');
   assert.equal(findAllByClass(field, 'dsafm_f_helpregion').length, 0, '布尔字段行没有字段内展开区');
   assert.equal(flatText(field).includes('help.reviewer.allowShareReads'), false, '字段行不重复展开说明文字');
-  const privacyHelp = findByClass(privacyGroup, 'dsafm_group_help');
-  assert.equal(privacyHelp.props['aria-controls'], 'dsafm-group-help-privacy', '隐私组问号指向本组详情区');
-  assert.equal(findAllByClass(privacyGroup, 'dsafm_helpregion').length, 0, '组详情初始收起');
-  // 字段壳内顺序：控件 → 常驻说明。就地提示的固定槽位夹在常驻说明之后；
-  // 这里槽位为空，按位置断言只会空过。“提示在常驻说明之后”由“盘符类型查询持续不可用”那条用例在提示在场时守住。
+  const safetyHelp = findByClass(safetyGroup, 'dsafm_group_help');
+  assert.equal(safetyHelp.props['aria-controls'], 'dsafm-group-help-safety', '安全组问号指向本组详情区');
+  assert.equal(findAllByClass(safetyGroup, 'dsafm_helpregion').length, 0, '组详情初始收起');
   const shellChildren = field.props.children;
   assert.ok(shellChildren.indexOf(select) < shellChildren.indexOf(hint), '常驻说明在控件之后');
   assert.equal(findAllByClass(field, 'dsafm_reset').length, 0, '没有覆盖时不显示恢复默认');
-  // 两语字典：标签与常驻说明逐字取 requirements §6.4 第 384 行；布尔选项与未设置项取 §6.4.2（D6／ISS-513）。
+  // 两语字典：标签与常驻说明取 §6.4 定稿句；布尔选项与未设置项取 §6.4.2。
   const dicts = env.dictionaries[0].dicts;
-  assert.equal(dicts.zh['field.reviewer.allowShareReads'], '允许自动审批读取共享盘');
-  assert.equal(dicts.en['field.reviewer.allowShareReads'], 'Allow automatic approval to read network shares');
-  assert.equal(dicts.zh['hint.reviewer.allowShareReads'], '开启后，审查器可以按需读取 DSH 有权访问的共享盘资料，并把判断所需的内容发给所选审查模型。此设置不会给执行助手增加权限。');
-  assert.equal(dicts.en['hint.reviewer.allowShareReads'], 'When enabled, the reviewer can read relevant material from network shares that DSH can access and send what it needs for the decision to the selected review model. This setting does not grant the acting assistant additional permissions.');
+  assert.equal(dicts.zh['field.reviewer.allowShareReads'], '允许审查器读取共享盘');
+  assert.equal(dicts.en['field.reviewer.allowShareReads'], 'Allow reviewer to read network shares');
+  assert.equal(dicts.zh['hint.reviewer.allowShareReads'], '关闭时自动跳过 UNC（`\\\\server\\share`）、映射网络盘与符号链接；开启后仅在本次判断需要时只读查看，不扩大执行助手权限。');
+  assert.equal(dicts.en['hint.reviewer.allowShareReads'], 'When off, UNC paths, mapped network drives, and symlinks are skipped. When on, read-only access is used only as needed without widening assistant permissions.');
   assert.equal(dicts.zh['card.bool.on'], '开启');
   assert.equal(dicts.en['card.bool.off'], 'Off');
   assert.equal(dicts.zh['card.value.unset'], '未设置，沿用默认值');
-  assert.equal(typeof dicts.zh['help.reviewer.allowShareReads'], 'string', '有折叠说明句（两语原文见下方专门用例）');
+  assert.equal(typeof dicts.zh['help.reviewer.allowShareReads'], 'string', '有折叠说明句');
   // 改动：选「开启」暂存，保存写入布尔 true（不是字符串）；保存后生效值回显为开启。
   select.props.onChange({ target: { value: 'true' } });
   await tick();
@@ -980,337 +954,6 @@ test('共享盘读取开关显示实际生效的值：默认关闭时控件直�
   }
 });
 
-test('盘符类型查询持续不可用：共享盘读取关闭时在开关下就地提示（两语、占位符填实、不出现错误码），设置页打开期间每 10 秒重取一次，查询恢复后自动消失；开关开启、只失败一次或旧服务端没有该字段时不提示', async () => {
-  resetHooks();
-  const client = loadClient();
-  const realSetInterval = globalThis.setInterval;
-  const realClearInterval = globalThis.clearInterval;
-  const timers = [];
-  globalThis.setInterval = (fn, ms) => {
-    const entry = { fn, ms, cleared: false };
-    timers.push(entry);
-    return entry;
-  };
-  globalThis.clearInterval = (entry) => {
-    if (entry !== undefined) entry.cleared = true;
-  };
-  try {
-    let driveTypes;
-    let platform = 'linux';
-    let getStateCalls = 0;
-    const call = async (endpoint) => {
-      if (endpoint === 'approveForMe/getState') {
-        getStateCalls += 1;
-        return { ok: true, value: { modelIssues: [], platform, ...(driveTypes === undefined ? {} : { driveTypes }) } };
-      }
-      if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
-      return { ok: true, value: { state: 'unknown', terminal: true } };
-    };
-    const env = makeCtx({ call });
-    client.apply(env.ctx);
-    const { zh, en } = env.dictionaries[0].dicts;
-    const snapshotOf = (value) => ({ status: 'ready', value: { reviewer: { allowShareReads: value } }, base: {}, user: {}, revision: 1, writable: true });
-    const shareFieldOf = (node) => findAllByClass(node, 'dsafm_field').find((field) => field.props.id === 'approve-for-me-field-reviewer-allowShareReads');
-    const mount = async (lang, value) => {
-      // 设置卡片自取控制器（`inject()` 带宿主给的 scope）。测试替身的 useState 只在槽位不存在时取初值：
-      // 新建环境并 apply 之前必须先重置钩子，新环境的快照才真正进入组件；否则组件沿用上一个场景的快照。
-      resetHooks();
-      const dicts = { zh, en }[lang];
-      const scoped = makeCtx({ snapshot: snapshotOf(value), call });
-      client.apply(scoped.ctx);
-      const scopedCard = scoped.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-      const props = { t: (key) => dicts[key] ?? key, ...scopedCard.options.inject() };
-      const tree = await expandCard(scopedCard.component, props);
-      return { tree, props, component: scopedCard.component, noticeOf: (node) => findByClass(shareFieldOf(node), 'dsafm_share_notice') };
-    };
-    const down = (reason, failures = 2) => ({ unavailable: failures >= 2, failures, reason, timeoutMs: 3000 });
-    const polls = () => timers.filter((entry) => entry.ms === 10000);
-    // 查询超时的完整提示按 requirements §6.4 第 443—444 行原文拼出。
-    const EXPECTED = {
-      zh: '审查器连续 2 次未能确认磁盘类型：查询超时。审查器会跳过这些路径，可能也查不到本机文件。其他资料足够时，审查仍可继续。请联系 DSH 管理员检查磁盘查询，不必为此开启共享盘读取。',
-      en: 'The reviewer could not identify the drive type in the last 2 checks: the check timed out. The reviewer skips these paths and may miss local files. Review can continue if other evidence is sufficient. Ask your DSH administrator to check the drive lookup. You do not need to enable network shares for this.',
-    };
-    // 关闭态＋查询持续不可用：提示出现，文字是填好占位符的整句。
-    driveTypes = down('timeout');
-    let view = await mount('zh', false);
-    let notice = view.noticeOf(view.tree);
-    assert.ok(notice, '共享盘读取关闭且查询持续不可用：开关下出现提示');
-    assert.equal(notice.props.role, 'status', '提示是 status 区域，出现或文字变化时读屏软件会播报');
-    assert.equal(flatText(notice), EXPECTED.zh);
-    // 位置：常驻说明之后；控件的无障碍描述仍只关联常驻说明。
-    const field = shareFieldOf(view.tree);
-    const platformNotice = findByClass(field, 'dsafm_platform_notice');
-    assert.ok(platformNotice, '非 Windows 平台限制与共享盘开关同处可见');
-    assert.equal(flatText(platformNotice), zh['shareReads.platformLimit']);
-    const fieldText = flatText(field);
-    assert.ok(fieldText.indexOf(zh['hint.reviewer.allowShareReads']) < fieldText.indexOf(EXPECTED.zh), '提示在常驻说明之后');
-    const select = findAllByClass(field, 'dsafm_input').find((node) => node.type === 'select');
-    assert.equal(select.props['aria-describedby'], findByClass(field, 'dsafm_f_hint').props.id, '就地提示不改变控件的无障碍描述');
-    // 设置页打开期间每 10 秒重取一次 getState：故障在打开后才出现也能显示，恢复后提示自动消失；
-    // 重渲染不重复登记，清理时停掉已登记的。
-    assert.equal(polls().filter((entry) => entry.cleared !== true).length, 1, '设置页打开期间只登记一个 10 秒重取');
-    const callsBefore = getStateCalls;
-    driveTypes = { unavailable: false, failures: 0, reason: null, timeoutMs: 3000 };
-    for (const entry of polls()) await entry.fn();
-    assert.ok(getStateCalls > callsBefore, '重取确实调用了 getState');
-    await tick();
-    await tick();
-    hookIndex = 0;
-    assert.equal(findAllByClass(render(view.component, view.props), 'dsafm_share_notice').length, 0, '查询恢复后提示消失');
-    const registered = polls().filter((entry) => entry.cleared !== true).length;
-    hookIndex = 0;
-    render(view.component, view.props);
-    assert.equal(polls().filter((entry) => entry.cleared !== true).length, registered, '重渲染不重复登记重取');
-    cleanupEffects();
-    assert.equal(polls().filter((entry) => entry.cleared !== true).length, 0, '清理副作用时停掉全部重取');
-    resetHooks();
-    // 英文同一场景。
-    driveTypes = down('timeout');
-    view = await mount('en', false);
-    notice = view.noticeOf(view.tree);
-    assert.ok(notice, '英文提示在场');
-    assert.equal(flatText(notice), EXPECTED.en);
-    // 其他原因：用平常话写出来，不出现错误码。
-    for (const [reason, phrase] of [['start-failed', 'Windows PowerShell 没能启动'], ['bad-result', '查询没有返回可用的结果']]) {
-      driveTypes = down(reason);
-      view = await mount('zh', false);
-      const text = flatText(view.noticeOf(view.tree));
-      assert.ok(text.includes(`审查器连续 2 次未能确认磁盘类型：${phrase}。`), `${reason}：原因用平常话说出`);
-      for (const raw of ['timeout', 'start-failed', 'bad-result', 'PATH_DRIVE', 'spawn', 'Win32_']) {
-        assert.equal(text.includes(raw), false, `${reason}：不出现错误码 ${raw}`);
-      }
-    }
-    // 下面三个“不提示”的场景各自先证明取到了快照，再断言不提示——否则“不提示”可能只是因为没取到。
-    // 开关开启：盘符表不参与调查，不提示。
-    driveTypes = down('timeout');
-    let before = getStateCalls;
-    view = await mount('zh', true);
-    assert.ok(getStateCalls > before, '开关开启：场景确实取到了快照');
-    assert.equal(view.noticeOf(view.tree), undefined, '共享盘读取开启时不提示');
-    assert.equal(timers.filter((entry) => entry.ms === 10000 && entry.cleared !== true).length, 1, '设置页打开期间仍重取，以便之后显示状态变化');
-    // 只失败一次不算持续不可用。
-    driveTypes = down('timeout', 1);
-    before = getStateCalls;
-    view = await mount('zh', false);
-    assert.ok(getStateCalls > before, '只失败一次：场景确实取到了快照');
-    assert.equal(view.noticeOf(view.tree), undefined, '只失败一次不提示');
-    // 旧服务端没有该字段：不提示，也不报错；Windows 上不下发平台限制。
-    driveTypes = undefined;
-    platform = 'win32';
-    before = getStateCalls;
-    view = await mount('zh', false);
-    assert.ok(getStateCalls > before, '旧服务端：场景确实取过 getState');
-    assert.equal(view.noticeOf(view.tree), undefined, '旧服务端没有 driveTypes 字段时不提示');
-    assert.equal(findByClass(shareFieldOf(view.tree), 'dsafm_platform_notice'), undefined, 'Windows 上不显示非 Windows 平台限制');
-  } finally {
-    globalThis.setInterval = realSetInterval;
-    globalThis.clearInterval = realClearInterval;
-  }
-});
-
-test('盘符类型查询持续不可用的提示按实际生效值判断：暂存未保存的开启或关闭都不改变提示（design §10.2）', async () => {
-  resetHooks();
-  const client = loadClient();
-  const driveTypes = { unavailable: true, failures: 2, reason: 'timeout', timeoutMs: 3000 };
-  const call = async (endpoint) => {
-    if (endpoint === 'approveForMe/getState') return { ok: true, value: { modelIssues: [], driveTypes } };
-    if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
-    return { ok: true, value: { state: 'unknown', terminal: true } };
-  };
-  const env = makeCtx({ call });
-  client.apply(env.ctx);
-  const zh = env.dictionaries[0].dicts.zh;
-  const snapshotOf = (value) => ({ status: 'ready', value: { reviewer: { allowShareReads: value } }, base: {}, user: {}, revision: 1, writable: true });
-  const shareFieldOf = (node) => findAllByClass(node, 'dsafm_field').find((field) => field.props.id === 'approve-for-me-field-reviewer-allowShareReads');
-  const selectOf = (node) => findAllByClass(shareFieldOf(node), 'dsafm_input').find((item) => item.type === 'select');
-  const mount = async (value) => {
-    // 设置卡片自取控制器：新建环境并 apply 之前先重置钩子，新快照才进入组件。
-    resetHooks();
-    const scoped = makeCtx({ snapshot: snapshotOf(value), call });
-    client.apply(scoped.ctx);
-    const scopedCard = scoped.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-    const props = { t: (key) => zh[key] ?? key, ...scopedCard.options.inject() };
-    const tree = await expandCard(scopedCard.component, props);
-    return { props, component: scopedCard.component, tree, noticeOf: (node) => findByClass(shareFieldOf(node), 'dsafm_share_notice') };
-  };
-  // 在控件上选一个值并重新渲染：只暂存，不保存。
-  const stage = async (view, option) => {
-    selectOf(view.tree).props.onChange({ target: { value: option } });
-    await tick();
-    hookIndex = 0;
-    return render(view.component, view.props);
-  };
-  try {
-    // 生效值关闭、查询持续不可用：提示在场；暂存开启（未保存）后提示仍在——开关实际还是关闭。
-    let view = await mount(false);
-    assert.ok(view.noticeOf(view.tree), '对照：生效值关闭时提示在场');
-    let tree = await stage(view, 'true');
-    assert.equal(selectOf(tree).props.value, 'true', '对照：控件已暂存为开启');
-    assert.ok(findByClass(shareFieldOf(tree), 'dsafm_share_notice'), '暂存未保存的开启不隐藏提示');
-    // 生效值开启：提示不在场；暂存关闭（未保存）后仍不显示——开关实际还是开启。
-    view = await mount(true);
-    assert.equal(view.noticeOf(view.tree), undefined, '对照：生效值开启时提示不在场');
-    tree = await stage(view, 'false');
-    assert.equal(selectOf(tree).props.value, 'false', '对照：控件已暂存为关闭');
-    assert.equal(findByClass(shareFieldOf(tree), 'dsafm_share_notice'), undefined, '暂存未保存的关闭不显示提示');
-  } finally {
-    resetHooks();
-  }
-});
-
-test('盘符类型查询提示遇到三类之外的原因时不显示键名，改用不写原因的那一句（两语）；形状不对的快照不采用（design §10.2）', async () => {
-  resetHooks();
-  const client = loadClient();
-  let driveTypes;
-  // 提示在场时组件登记 10 秒重取；这里截下登记，由用例决定何时重取。
-  const realSetInterval = globalThis.setInterval;
-  const realClearInterval = globalThis.clearInterval;
-  const timers = [];
-  globalThis.setInterval = (fn, ms) => {
-    const entry = { fn, ms, cleared: false };
-    timers.push(entry);
-    return entry;
-  };
-  globalThis.clearInterval = (entry) => {
-    if (entry !== undefined) entry.cleared = true;
-  };
-  const call = async (endpoint) => {
-    if (endpoint === 'approveForMe/getState') return { ok: true, value: { modelIssues: [], driveTypes } };
-    if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
-    return { ok: true, value: { state: 'unknown', terminal: true } };
-  };
-  const env = makeCtx({ call });
-  client.apply(env.ctx);
-  const { zh, en } = env.dictionaries[0].dicts;
-  const snapshotOf = (value) => ({ status: 'ready', value: { reviewer: { allowShareReads: value } }, base: {}, user: {}, revision: 1, writable: true });
-  const shareFieldOf = (node) => findAllByClass(node, 'dsafm_field').find((field) => field.props.id === 'approve-for-me-field-reviewer-allowShareReads');
-  const mount = async (lang) => {
-    resetHooks();
-    const dicts = { zh, en }[lang];
-    const scoped = makeCtx({ snapshot: snapshotOf(false), call });
-    client.apply(scoped.ctx);
-    const scopedCard = scoped.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-    const props = { t: (key) => dicts[key] ?? key, ...scopedCard.options.inject() };
-    const tree = await expandCard(scopedCard.component, props);
-    return { tree, props, component: scopedCard.component, noticeOf: (node) => findByClass(shareFieldOf(node), 'dsafm_share_notice') };
-  };
-  try {
-    const IMPACT = {
-      zh: '审查器会跳过这些路径，可能也查不到本机文件。其他资料足够时，审查仍可继续。请联系 DSH 管理员检查磁盘查询，不必为此开启共享盘读取。',
-      en: 'The reviewer skips these paths and may miss local files. Review can continue if other evidence is sufficient. Ask your DSH administrator to check the drive lookup. You do not need to enable network shares for this.',
-    };
-    const NO_REASON = {
-      zh: `审查器连续 2 次未能确认磁盘类型。${IMPACT.zh}`,
-      en: `The reviewer could not identify the drive type in the last 2 checks. ${IMPACT.en}`,
-    };
-    for (const [lang, clause] of [['zh', '：{reason}'], ['en', ': {reason}']]) {
-      // 不写原因的那一句与带原因的那一句只差原因这一处，两条字典不会各改各的。
-      assert.equal({ zh, en }[lang]['shareReads.driveTypesUnavailable'].replace(clause, ''), { zh, en }[lang]['shareReads.driveTypesUnavailableNoReason'], `${lang}：两句只差原因`);
-      // 服务端给出三类之外的原因（例如服务端比客户端新）：不显示键名。
-      driveTypes = { unavailable: true, failures: 2, reason: 'some-new-reason', timeoutMs: 3000 };
-      let view = await mount(lang);
-      const text = flatText(view.noticeOf(view.tree));
-      assert.equal(text, NO_REASON[lang], `${lang}：三类之外的原因`);
-      assert.equal(text.includes('shareReads'), false, `${lang}：不出现字典键名`);
-      assert.equal(text.includes('some-new-reason'), false, `${lang}：不出现原因原码`);
-      // 没有原因（null）而持续不可用：同一句。
-      driveTypes = { unavailable: true, failures: 2, reason: null, timeoutMs: 3000 };
-      view = await mount(lang);
-      assert.equal(flatText(view.noticeOf(view.tree)), NO_REASON[lang], `${lang}：没有原因时`);
-    }
-    // 形状不对的快照不采用（保持“没有快照”，不提示）：协议变化时不显示半截数据，也不出现“查询时限 秒”这样的残句。
-    for (const malformed of [
-      { unavailable: true, failures: 'two', reason: null, timeoutMs: 3000 },
-      { unavailable: true, failures: 2, reason: 'timeout' },
-      { unavailable: true, failures: 2, reason: 'timeout', timeoutMs: 0 },
-      // `unavailable` 不是布尔：从“提示不在场”出发，删不删这一项校验结果相同（都不提示）；这一条写明约定。
-      // 它真正守住校验的是下面“保持原值”那一段。
-      { unavailable: 'yes', failures: 2, reason: 'timeout', timeoutMs: 3000 },
-      { unavailable: true, failures: 2, reason: 123, timeoutMs: 3000 },
-      'x',
-      null,
-    ]) {
-      driveTypes = malformed;
-      const view = await mount('zh');
-      assert.equal(view.noticeOf(view.tree), undefined, `形状不对的快照不采用：${JSON.stringify(malformed)}`);
-    }
-    // 提示已在场时来了形状不对的快照：保持原值——提示不被坏快照冲掉，文字不变。
-    // 四项校验各有坏快照对应：去掉任何一项，对应的坏快照就会被采用，提示消失或文字改变
-    // （时限一项有两条：字符串对应类型判断，为 0 对应“须为正数”）。
-    const polls = () => timers.filter((entry) => entry.ms === 10000);
-    for (const malformed of [
-      { unavailable: 'yes', failures: 2, reason: 'timeout', timeoutMs: 3000 },
-      { unavailable: true, failures: 'two', reason: 'timeout', timeoutMs: 3000 },
-      { unavailable: true, failures: 2, reason: 123, timeoutMs: 3000 },
-      { unavailable: true, failures: 2, reason: 'timeout', timeoutMs: '1500' },
-      { unavailable: true, failures: 2, reason: 'timeout', timeoutMs: 0 },
-    ]) {
-      driveTypes = { unavailable: true, failures: 2, reason: 'timeout', timeoutMs: 3000 };
-      const view = await mount('zh');
-      const shown = view.noticeOf(view.tree);
-      assert.ok(shown, '对照：坏快照到达之前提示在场');
-      const textBefore = flatText(shown);
-      assert.equal(textBefore.includes('shareReads'), false, '对照：提示文字是填好占位符的整句');
-      driveTypes = malformed;
-      assert.ok(polls().length > 0, '对照：提示在场时登记了 10 秒重取');
-      for (const entry of polls()) await entry.fn();
-      await tick();
-      await tick();
-      hookIndex = 0;
-      const rerendered = render(view.component, view.props);
-      const after = findByClass(shareFieldOf(rerendered), 'dsafm_share_notice');
-      assert.ok(after, `提示已在场时形状不对的快照不被采用，提示仍在：${JSON.stringify(malformed)}`);
-      assert.equal(flatText(after), textBefore, `提示已在场时文字不变：${JSON.stringify(malformed)}`);
-      cleanupEffects();
-    }
-  } finally {
-    globalThis.setInterval = realSetInterval;
-    globalThis.clearInterval = realClearInterval;
-    resetHooks();
-  }
-});
-
-test('生效值里没有 reviewer.allowShareReads（读不到生效配置）时按默认关闭处理：查询持续不可用的提示在场（design §10.2）', async () => {
-  resetHooks();
-  const client = loadClient();
-  const realSetInterval = globalThis.setInterval;
-  const realClearInterval = globalThis.clearInterval;
-  const timers = [];
-  globalThis.setInterval = (fn, ms) => {
-    const entry = { fn, ms, cleared: false };
-    timers.push(entry);
-    return entry;
-  };
-  globalThis.clearInterval = (entry) => {
-    if (entry !== undefined) entry.cleared = true;
-  };
-  try {
-    const call = async (endpoint) => {
-      if (endpoint === 'approveForMe/getState') return { ok: true, value: { modelIssues: [], driveTypes: { unavailable: true, failures: 2, reason: 'timeout', timeoutMs: 3000 } } };
-      if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
-      return { ok: true, value: { state: 'unknown', terminal: true } };
-    };
-    const env = makeCtx({ call });
-    client.apply(env.ctx);
-    const dicts = env.dictionaries[0].dicts.zh;
-    const scoped = makeCtx({ snapshot: { status: 'ready', value: { reviewer: {} }, base: {}, user: {}, revision: 1, writable: true }, call });
-    client.apply(scoped.ctx);
-    const scopedCard = scoped.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-    const tree = await expandCard(scopedCard.component, { t: (key) => dicts[key] ?? key, ...scopedCard.options.inject() });
-    const field = findAllByClass(tree, 'dsafm_field').find((node) => node.props.id === 'approve-for-me-field-reviewer-allowShareReads');
-    const notice = findByClass(field, 'dsafm_share_notice');
-    assert.ok(notice, '生效值里没有这个键：按默认关闭，提示在场');
-    const text = flatText(notice);
-    assert.equal(text.includes('审查器连续 2 次未能确认磁盘类型：查询超时。'), true, '带原因的整句');
-    assert.equal(text.includes('{'), false, '占位符都已填实');
-  } finally {
-    globalThis.setInterval = realSetInterval;
-    globalThis.clearInterval = realClearInterval;
-    cleanupEffects();
-    resetHooks();
-  }
-});
-
 test('设置页分置提示（§7.2.0）：global 渲染在表单顶部，rule 挂对应映射行附近', async () => {
   resetHooks();
   const client = loadClient();
@@ -1393,13 +1036,13 @@ test('设置页分置提示（§7.2.0）：global 渲染在表单顶部，rule �
   assert.ok(topLevel[1].props.className.startsWith('dsafm_out_notice'), '顶层第二个节点是闭组组外回显（rule 故障）');
   assert.ok(findAllByClass(topLevel[1], 'dsafm_locate').length === 1, '组外回显带定位按钮（以字段标签命名）');
   assert.equal(topLevel[2].props.className, 'dsafm_group', '其后的顶层节点应是第一个分组');
-  assert.equal(flatText(findByClass(topLevel[2], 'dsafm_group_head')), dicts.zh['group.basic'], '第一个分组是基本设置');
+  assert.equal(flatText(findByClass(topLevel[2], 'dsafm_group_head')), dicts.zh['group.core'], '第一个分组是核心设置');
   // 提示行视觉：官方 IconWarningOutlineRegular（12px）；文字/图标分主题取色（浅色深琥珀、深色 warn-label，design §7.2.0；背景由样式令牌承担）。
   const warnIcons = findAllNodes(topLevel[0], (node) => node.type === primitivesStub.IconWarningOutlineRegular);
   assert.equal(warnIcons.length, 1, '提示行应带一个警告图标');
   assert.equal(warnIcons[0].props.size, 12, '警告图标规格 size=12');
   // rule 提示挂对应映射行附近（按 ruleProvider/ruleModel 配对），生效结果＝「层含义：引用」。
-  const mapField = findAllByClass(tree, 'dsafm_field').find((field) => JSON.stringify(field).includes('按执行助手的模型选择审查模型'));
+  const mapField = findAllByClass(tree, 'dsafm_field').find((field) => JSON.stringify(field).includes('按执行模型匹配审查模型'));
   assert.ok(mapField, '映射字段应在场');
   const ruleWarns = findAllByClass(mapField, 'dsafm_warnline');
   assert.equal(ruleWarns.length, 1, 'rule 提示应恰好一条并挂在映射字段内');
@@ -1509,17 +1152,17 @@ test('设置页空全局默认提示（§7.2.0）：旧宿主无 modelIssues 字
   const tree = await expandCard(card.component, props);
   assert.equal(findAllByClass(tree, 'dsafm_warnline').length, 0, '旧宿主无模型诊断时不渲染模型提示');
   assert.equal(findByClass(tree, 'dsafm_out_risk'), undefined, '旧宿主不下发平台信息时不显示非 Windows 平台限制');
-  assert.equal(findAllByClass(tree, 'dsafm_field').length, 31, '表单本体不受影响（31 个字段壳）');
+  assert.equal(findAllByClass(tree, 'dsafm_field').length, 19, '表单本体不受影响（四组 19 个字段壳）');
 });
 
-test('设置页组外提示：非 Windows 平台限制与盘符查询故障在隐私组收起时可见并可定位（requirements §6.1、§10.2）', async () => {
-  const mountWith = async ({ platform, driveTypes }) => {
+test('设置页组外提示：非 Windows 平台限制在安全组收起时可见并可定位（requirements §6.1、§10.2）', async () => {
+  const mountWith = async (platform) => {
     resetHooks();
     const client = loadClient();
     const env = makeCtx({
       snapshot: { status: 'ready', value: { reviewer: { allowShareReads: false } }, base: {}, user: {}, revision: 1, writable: true },
       call: async (endpoint) => {
-        if (endpoint === 'approveForMe/getState') return { ok: true, value: { modelIssues: [], platform, driveTypes } };
+        if (endpoint === 'approveForMe/getState') return { ok: true, value: { modelIssues: [], platform } };
         if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
         return { ok: true, value: { state: 'unknown', terminal: true } };
       },
@@ -1531,11 +1174,11 @@ test('设置页组外提示：非 Windows 平台限制与盘符查询故障在�
     const tree = await expandCard(card.component, props);
     return { tree, dicts, card, props };
   };
-  const healthy = { unavailable: false, failures: 0, reason: null, timeoutMs: 3000 };
-  // 非 Windows 且查询正常：隐私组收起，平台限制在组外可见，定位按钮打开隐私组。
-  let view = await mountWith({ platform: 'linux', driveTypes: healthy });
+  // 非 Windows 且安全组收起：平台限制在组外可见，带黄色警示三角与定位按钮。
+  let view = await mountWith('linux');
+  assert.equal(findAllByClass(view.tree, 'dsafm_share_notice').length, 0, '不再渲染已拆除的盘符查询提示');
   let risk = findAllByClass(view.tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['shareReads.platformLimit']));
-  assert.ok(risk, '非 Windows 平台限制在隐私组收起时于组外显示');
+  assert.ok(risk, '非 Windows 平台限制在安全组收起时于组外显示');
   assert.equal(
     findAllNodes(risk, (node) => node.type === primitivesStub.IconWarningTriangleOutlineRegular).length,
     1,
@@ -1547,62 +1190,34 @@ test('设置页组外提示：非 Windows 平台限制与盘符查询故障在�
     view.dicts['risk.locate'].replace('{field}', view.dicts['field.reviewer.allowShareReads']),
     '组外平台限制带对应字段的定位按钮',
   );
-  // 非 Windows 组详情不写“关闭后不再查询共享盘”，改用平台限制原文，避免与平台事实矛盾。
-  let privacy = findAllByClass(view.tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-privacy');
-  findByClass(privacy, 'dsafm_group_help').props.onClick();
+  // 非 Windows 组详情写平台限制与仍为真的后果，不写“关闭后不再查询共享盘”。
+  let safety = findAllByClass(view.tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-safety');
+  findByClass(safety, 'dsafm_group_help').props.onClick();
   hookIndex = 0;
   let tree = render(view.card.component, view.props);
-  privacy = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-privacy');
-  const privacyHelpText = flatText(findByClass(privacy, 'dsafm_group_helpregion'));
-  assert.ok(privacyHelpText.includes(view.dicts['help.reviewer.allowShareReads.platform']), '非 Windows 隐私组详情显示平台限制与仍为真的后果说明');
-  assert.ok(privacyHelpText.includes('已进入会话的资料仍可能用于审查，已发送的内容也不会收回。'), '非 Windows 仍说明已有会话资料与已发送内容');
-  assert.ok(privacyHelpText.includes('此开关不改变执行助手的权限或哪些操作需要审批。'), '非 Windows 仍说明开关不改变权限与审批范围');
-  assert.equal(privacyHelpText.includes('关闭后，审查器不再主动查询共享盘。'), false, '非 Windows 隐私组详情不声称关闭后不再查询共享盘');
+  safety = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-safety');
+  const safetyHelpText = flatText(findByClass(safety, 'dsafm_group_helpregion'));
+  assert.ok(safetyHelpText.includes(view.dicts['help.reviewer.allowShareReads.platform']), '非 Windows 安全组详情显示平台限制与仍为真的后果说明');
+  assert.ok(safetyHelpText.includes('已进入会话的资料仍可能用于审查，已发送的内容也不会收回。'), '非 Windows 仍说明已有会话资料与已发送内容');
+  assert.ok(safetyHelpText.includes('此开关不改变执行助手的权限或哪些操作需要审批。'), '非 Windows 仍说明开关不改变权限与审批范围');
+  assert.equal(safetyHelpText.includes('关闭后，审查器不再主动读取共享盘。'), false, '非 Windows 安全组详情不声称关闭后不再查询共享盘');
   risk = findAllByClass(tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['shareReads.platformLimit']));
   locate = findByClass(risk, 'dsafm_locate');
   locate.props.onClick();
   hookIndex = 0;
   tree = render(view.card.component, view.props);
-  privacy = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-privacy');
-  assert.equal(findByClass(privacy, 'dsafm_group_panel').props.hidden, false, '点击定位打开隐私组');
-  assert.ok(flatText(privacy).includes(view.dicts['shareReads.platformLimit']), '展开后字段内仍显示平台限制');
-  // Windows 下不显示平台限制；盘符查询持续故障在组外显示为故障提示，文案取需求原文，定位按钮打开隐私组。
-  view = await mountWith({ platform: 'win32', driveTypes: { unavailable: true, failures: 2, reason: 'timeout', timeoutMs: 3000 } });
+  safety = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-safety');
+  assert.equal(findByClass(safety, 'dsafm_group_panel').props.hidden, false, '点击定位打开安全组');
+  assert.ok(flatText(safety).includes(view.dicts['shareReads.platformLimit']), '展开后字段内仍显示平台限制');
+  assert.equal(findAllByClass(tree, 'dsafm_out_risk').some((node) => flatText(node).includes(view.dicts['shareReads.platformLimit'])), false, '安全组展开后组外平台提示撤下');
+  // Windows 下不显示平台限制；平台未知时也不凭猜测声称平台无法识别网络目录。
+  view = await mountWith('win32');
   assert.equal(findAllByClass(view.tree, 'dsafm_out_risk').some((node) => flatText(node).includes(view.dicts['shareReads.platformLimit'])), false, 'Windows 不声称平台无法识别网络目录');
-  const fault = findAllByClass(view.tree, 'dsafm_out_fault').find((node) => flatText(node).includes('磁盘类型'));
-  assert.ok(fault, '盘符查询故障在隐私组收起时于组外显示');
-  assert.equal(
-    findAllNodes(fault, (node) => node.type === primitivesStub.IconInfoOutlineRegular).length,
-    1,
-    '组外故障使用信息图标而不是错误图标',
-  );
-  const faultText = flatText(fault);
-  assert.ok(faultText.includes('审查器连续 2 次未能确认磁盘类型：查询超时。'), '组外故障提示写明次数与原因');
-  assert.ok(faultText.includes(view.dicts['shareReads.driveTypesImpact']), '组外故障提示写明影响和处理办法');
-  locate = findByClass(fault, 'dsafm_locate');
-  assert.equal(
-    flatText(locate),
-    view.dicts['risk.locate'].replace('{field}', view.dicts['field.reviewer.allowShareReads']),
-    '组外故障带对应字段的定位按钮',
-  );
-  locate.props.onClick();
-  hookIndex = 0;
-  tree = render(view.card.component, view.props);
-  assert.equal(findAllByClass(tree, 'dsafm_out_fault').some((node) => flatText(node).includes('磁盘类型')), false, '隐私组展开后组外故障提示撤下');
-  privacy = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-privacy');
-  assert.equal(findByClass(privacy, 'dsafm_group_panel').props.hidden, false, '故障提示的定位按钮打开隐私组');
-  // Windows 组详情保留共享盘读取的展开说明。
-  findByClass(privacy, 'dsafm_group_help').props.onClick();
-  hookIndex = 0;
-  tree = render(view.card.component, view.props);
-  privacy = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-privacy');
-  assert.ok(flatText(findByClass(privacy, 'dsafm_group_helpregion')).includes(view.dicts['help.reviewer.allowShareReads']), 'Windows 组详情显示关闭后不再查询的说明');
-  // 旧服务端不提供平台：不凭猜测声称平台无法识别网络目录。
-  view = await mountWith({ platform: undefined, driveTypes: healthy });
+  view = await mountWith(undefined);
   assert.equal(findAllByClass(view.tree, 'dsafm_out_risk').some((node) => flatText(node).includes(view.dicts['shareReads.platformLimit'])), false, '平台未知时不显示平台限制');
 });
 
-test('说明入口（§6.1、§6.5、§10.2）：八组右侧问号＋模型行与规则行资料用途问号，通用字段行无文字说明按钮，aria 成对，键盘 Enter/Space 可达', async () => {
+test('说明入口（§6.1、§6.5、§10.2）：四组右侧问号＋模型行与规则行资料用途问号，通用字段行无文字说明按钮，aria 成对，键盘 Enter/Space 可达', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
@@ -1610,11 +1225,10 @@ test('说明入口（§6.1、§6.5、§10.2）：八组右侧问号＋模型行�
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
   const props = { t: (key) => key, scope: env.scope };
   const first = await expandCard(card.component, props);
-  // 说明入口：每组右侧一个问号；资料用途问号只在 INV-10 两处（默认审查模型行与每行模型选择规则）；
-  // 字段通用行不再挂文字「说明／收起说明」按钮（requirements §6.5）。
+  // 说明入口：每组右侧一个问号；资料用途问号只在 INV-10 两处（默认审查模型行与每行模型选择规则）。
   const buttons = findAllByClass(first, 'dsafm_helpbtn');
   const groupButtons = buttons.filter((button) => String(button.props.className).includes('dsafm_group_help'));
-  assert.equal(groupButtons.length, 8, `组问号 8 个，实际 ${groupButtons.length}`);
+  assert.equal(groupButtons.length, 4, `组问号 4 个，实际 ${groupButtons.length}`);
   const datauseButtons = buttons.filter((button) => String(button.props.className).includes('dsafm_datause_help'));
   assert.equal(datauseButtons.length, 1, '无规则行时模型行资料用途问号 1 个');
   assert.equal(findAllByClass(first, 'dsafm_f_help').length, 0, '字段通用行没有文字说明按钮');
@@ -1625,9 +1239,9 @@ test('说明入口（§6.1、§6.5、§10.2）：八组右侧问号＋模型行�
   assert.equal(findAllByClass(first, 'dsafm_datause_region').length, 0, '资料用途区初始收起');
   const labelHelpButtons = findAllByClass(first, 'dsafm_labelgroup').flatMap((group) => findAllByClass(group, 'dsafm_helpbtn'));
   assert.equal(labelHelpButtons.filter((button) => String(button.props.className).includes('dsafm_datause_help')).length, 1, '标签行保留模型行的资料用途问号');
-  assert.equal(labelHelpButtons.filter((button) => String(button.props.className).includes('dsafm_f_help')).length, 0, '字段标签行不再有文字说明按钮（requirements §6.5）');
+  assert.equal(labelHelpButtons.filter((button) => String(button.props.className).includes('dsafm_f_help')).length, 0, '字段标签行不再有文字说明按钮');
   assert.equal(JSON.stringify(first).includes('Tooltip'), false, '设置界面不用 Tooltip');
-  const groupIds = ['basic', 'scope', 'modelRules', 'privacy', 'manual', 'queue', 'records', 'language'];
+  const groupIds = ['core', 'safety', 'concurrency', 'records'];
   for (const groupId of groupIds) {
     const button = groupButtons.find((node) => node.props['aria-controls'] === `dsafm-group-help-${groupId}`);
     assert.ok(button, `${groupId}：组右侧问号在场`);
@@ -1636,28 +1250,28 @@ test('说明入口（§6.1、§6.5、§10.2）：八组右侧问号＋模型行�
     assert.equal(button.props.children, '?', '右侧问号可见');
     assert.equal(typeof button.props.onKeyDown, 'function', '键盘路径必须可达（Enter/Space）');
   }
-  const scopeButton = groupButtons.find((button) => button.props['aria-controls'] === 'dsafm-group-help-scope');
-  scopeButton.props.onClick();
+  const safetyButton = groupButtons.find((button) => button.props['aria-controls'] === 'dsafm-group-help-safety');
+  safetyButton.props.onClick();
   hookIndex = 0;
   const open = render(card.component, props);
-  const reopened = findAllByClass(open, 'dsafm_helpbtn').find((button) => button.props['aria-controls'] === 'dsafm-group-help-scope');
+  const reopened = findAllByClass(open, 'dsafm_helpbtn').find((button) => button.props['aria-controls'] === 'dsafm-group-help-safety');
   assert.equal(reopened.props['aria-expanded'], true, '点击后应 aria-expanded=true');
-  assert.equal(reopened.props['aria-label'], 'help.collapse for group.scope');
+  assert.equal(reopened.props['aria-label'], 'help.collapse for group.safety');
   const regions = findAllByClass(open, 'dsafm_helpregion');
   assert.equal(regions.length, 1, '只展开被点击的组');
-  assert.equal(regions[0].props.id, 'dsafm-group-help-scope');
+  assert.equal(regions[0].props.id, 'dsafm-group-help-safety');
   assert.equal(regions[0].props.role, 'region');
-  assert.equal(regions[0].props['aria-label'], 'help.collapse for group.scope');
+  assert.equal(regions[0].props['aria-label'], 'help.collapse for group.safety');
   const regionText = JSON.stringify(regions[0].props.children);
-  assert.match(regionText, /help\.mode/, '模式字段说明进入组详情');
-  assert.match(regionText, /field\.mode/, '组详情按字段名称组织');
+  assert.match(regionText, /help\.rules\.h2Mode/, '安全组字段说明进入组详情');
+  assert.match(regionText, /field\.rules\.h2Mode/, '组详情按字段名称组织');
   assert.match(regionText, /help\.trigger\.presets/, '专用字段说明也进入组详情');
-  // 键盘路径与点击等价：Space 键 preventDefault 后同一开合动作（不触发滚动/双击）。
+  // 键盘路径与点击等价：Space 键 preventDefault 后同一开合动作。
   reopened.props.onKeyDown({ key: ' ', preventDefault: () => {} });
   hookIndex = 0;
   const closed = render(card.component, props);
   assert.equal(findAllByClass(closed, 'dsafm_helpregion').length, 0, 'Space 应收起展开区');
-  const closedButton = findAllByClass(closed, 'dsafm_helpbtn').find((button) => button.props['aria-controls'] === 'dsafm-group-help-scope');
+  const closedButton = findAllByClass(closed, 'dsafm_helpbtn').find((button) => button.props['aria-controls'] === 'dsafm-group-help-safety');
   closedButton.props.onKeyDown({ key: 'Enter', preventDefault: () => {} });
   hookIndex = 0;
   assert.equal(findAllByClass(render(card.component, props), 'dsafm_helpregion').length, 1, 'Enter 应再次展开');
@@ -1704,7 +1318,8 @@ test('资料用途问号入口（design §10.2 INV-10）：默认审查模型行
     assert.equal(ruleButton.props['aria-label'], fieldNameOf(ruleName, false), `${lang} 规则行无障碍名按本行字段名`);
     assert.equal(findAllByClass(tree, 'dsafm_datause_region').length, 0, `${lang} 初始收起`);
     const modelFieldClosed = findAllByClass(tree, 'dsafm_field').find((node) => JSON.stringify(node).includes('approve-for-me-datause-model'));
-    assert.equal(findAllByClass(modelFieldClosed, 'dsafm_datause_fallback_always').length, 1, `${lang} 收起时回退说明在本字段内常驻`);
+    assert.equal(flatText(someByClass(modelFieldClosed, 'dsafm_datause')).includes(dicts[lang]['datause.recommend']), true, `${lang} 收起时资料建议常驻在本字段内`);
+    assert.equal(flatText(someByClass(modelFieldClosed, 'dsafm_datause')).includes(dicts[lang]['datause.body']), true, `${lang} 收起时资料正文常驻在本字段内`);
     modelButton.props.onClick();
     hookIndex = 0;
     tree = render(card.component, props);
@@ -1712,11 +1327,8 @@ test('资料用途问号入口（design §10.2 INV-10）：默认审查模型行
     assert.ok(modelRegion, `${lang} 点击后模型行资料用途区在本字段内`);
     assert.equal(modelRegion.props.role, 'region');
     assert.equal(modelRegion.props['aria-label'], fieldNameOf(modelName, true), `${lang} 展开区名取「{field}：收起说明」`);
+    assert.equal(flatText(modelRegion).includes(dicts[lang]['datause.recommend']), true, `${lang} 显示同一份资料说明建议`);
     assert.equal(flatText(modelRegion).includes(dicts[lang]['datause.body']), true, `${lang} 显示同一份资料说明正文`);
-    assert.equal(flatText(modelRegion).includes(dicts[lang]['datause.fallback']), true, `${lang} 展开区同时显示回退说明`);
-    const modelField = findAllByClass(tree, 'dsafm_field').find((node) => JSON.stringify(node).includes('approve-for-me-datause-model'));
-    assert.ok(modelField, `${lang} 模型行字段在场`);
-    assert.equal(findAllByClass(modelField, 'dsafm_datause_fallback_always').length, 0, `${lang} 展开后回退说明并入资料说明区，不在本行重复`);
     const ruleButtonOpen = findAllByClass(tree, 'dsafm_datause_help').find((node) => node.props['aria-controls'] === 'approve-for-me-datause-rule-0');
     ruleButtonOpen.props.onClick();
     hookIndex = 0;
@@ -1724,18 +1336,19 @@ test('资料用途问号入口（design §10.2 INV-10）：默认审查模型行
     const ruleRegion = findAllByClass(tree, 'dsafm_datause_region').find((node) => node.props.id === 'approve-for-me-datause-rule-0');
     assert.ok(ruleRegion, `${lang} 点击后规则行资料用途区在本行内`);
     assert.equal(flatText(ruleRegion).includes(dicts[lang]['datause.body']), true, `${lang} 规则行显示同一份资料说明正文`);
-    assert.equal(flatText(ruleRegion).includes(dicts[lang]['datause.fallback']), true, `${lang} 规则行展开区同时显示回退说明`);
-    const ruleField = findAllByClass(tree, 'dsafm_field').find((node) => JSON.stringify(node).includes('approve-for-me-field-reviewer-parentModelRules'));
-    assert.ok(ruleField, `${lang} 规则表字段在场`);
-    assert.equal(findAllByClass(ruleField, 'dsafm_datause_fallback_always').length, 0, `${lang} 规则行展开后回退说明并入资料说明区`);
     assert.equal(findByClass(tree, 'dsafm_save').props.disabled, true, `${lang} 开合不改变草稿/保存状态`);
   }
 });
 
+/** 取指定 class 的首个节点（资料用途常驻块断言用）。 */
+function someByClass(node, className) {
+  return findAllByClass(node, className)[0] ?? { props: {} };
+}
+
 test('说明入口辅助名称按 requirements §6.4.2：英文 Help for 分组／Hide help for 分组，中文 分组：说明', async () => {
   for (const [lang, openName, closedName] of [
-    ['en', 'Help for Approval scope and rules', 'Hide help for Approval scope and rules'],
-    ['zh', '接管范围与审批规则：说明', '接管范围与审批规则：收起说明'],
+    ['en', 'Help for Safety & appearance', 'Hide help for Safety & appearance'],
+    ['zh', '安全边界与外观：说明', '安全边界与外观：收起说明'],
   ]) {
     resetHooks();
     const client = loadClient();
@@ -1746,9 +1359,9 @@ test('说明入口辅助名称按 requirements §6.4.2：英文 Help for 分组�
     const props = { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() };
     let tree = await expandCard(card.component, props);
     const buttonOf = (root) => findAllByClass(root, 'dsafm_helpbtn')
-      .find((button) => button.props['aria-controls'] === 'dsafm-group-help-scope');
+      .find((button) => button.props['aria-controls'] === 'dsafm-group-help-safety');
     let button = buttonOf(tree);
-    assert.ok(button, `${lang}: 接管范围组说明按钮应在场`);
+    assert.ok(button, `${lang}: 安全边界组说明按钮应在场`);
     assert.equal(button.props['aria-label'], openName, `${lang}: 折叠态无障碍名`);
     assert.equal(button.props.children, '?', `${lang}: 可见问号`);
     button.props.onClick();
@@ -1758,7 +1371,7 @@ test('说明入口辅助名称按 requirements §6.4.2：英文 Help for 分组�
     assert.equal(button.props['aria-expanded'], true, `${lang}: 点击后应展开`);
     assert.equal(button.props['aria-label'], closedName, `${lang}: 展开态无障碍名`);
     const region = findAllByClass(tree, 'dsafm_helpregion')
-      .find((node) => node.props.id === 'dsafm-group-help-scope');
+      .find((node) => node.props.id === 'dsafm-group-help-safety');
     assert.ok(region, `${lang}: 展开区应在场`);
     assert.equal(region.props['aria-label'], closedName, `${lang}: 展开区无障碍名与按钮一致`);
   }
@@ -1782,29 +1395,28 @@ test('说明入口（§10.2）：开合不改动草稿、保存计划与常驻�
   const props = { t: (key) => key, scope: env.scope };
   const first = await expandCard(card.component, props);
   const saveBefore = findByClass(first, 'dsafm_save').props.disabled;
-  // 退役键零残留：warn.noLimit 属退役渲染分支的键，任何状态下都不得出现。
-  assert.equal(findAllByClass(first, 'dsafm_sec_warn').length, 0, 'timeoutMs=0 无常驻风险提醒（退役分支）');
-  const marker = 'dsafm-group-help-scope';
-  const buttonBefore = findAllByClass(first, 'dsafm_helpbtn').find((node) => node.props['aria-controls'] === marker);
-  // 连续开合两个组的右侧问号：开合组详情不改值、不丢草稿。
-  buttonBefore.props.onClick();
+  assert.equal(saveBefore, true, '存量超时为 0 未改动不阻塞其他字段保存');
+  // 零值语义常驻句在场（hint.timeoutZero），不再有退役秒数读数或提醒。
+  assert.ok(flatText(first).includes('hint.timeoutZero'), '存量 0 显示「0 秒＝立即超时」常驻句');
+  assert.equal(findAllByClass(first, 'dsafm_sec_warn').length, 0, '不再有旧秒数读数提醒');
+  const coreButton = findAllByClass(first, 'dsafm_helpbtn').find((node) => node.props['aria-controls'] === 'dsafm-group-help-core');
+  coreButton.props.onClick();
   hookIndex = 0;
   const mid = render(card.component, props);
-  const privacyButton = findAllByClass(mid, 'dsafm_helpbtn').find((node) => node.props['aria-controls'] === 'dsafm-group-help-privacy');
-  assert.ok(privacyButton, '隐私组问号应在场');
-  privacyButton.props.onClick();
+  const safetyButton = findAllByClass(mid, 'dsafm_helpbtn').find((node) => node.props['aria-controls'] === 'dsafm-group-help-safety');
+  assert.ok(safetyButton, '安全组问号应在场');
+  safetyButton.props.onClick();
   hookIndex = 0;
   const mid2 = render(card.component, props);
   assert.equal(findAllByClass(mid2, 'dsafm_helpregion').length, 2, '两组详情可同时展开');
-  const again = findAllByClass(mid2, 'dsafm_helpbtn').find((node) => node.props['aria-controls'] === marker);
+  const again = findAllByClass(mid2, 'dsafm_helpbtn').find((node) => node.props['aria-controls'] === 'dsafm-group-help-core');
   again.props.onClick();
   hookIndex = 0;
   const after = render(card.component, props);
-  // 保存按钮启停状态不变（无暂存变更）、无残留展开区、快照零写入；常驻提醒不被开合挤掉。
-  assert.equal(findByClass(after, 'dsafm_save').props.disabled, saveBefore, '开合说明不得触碰保存计划');
-  assert.equal(env.writes.length, 0, '开合说明不得写库');
-  assert.equal(findAllByClass(after, 'dsafm_helpregion').length, 1, '另一组的展开区保持不动');
-  assert.equal(findAllByClass(after, 'dsafm_sec_warn').length, 0, '开合说明不得带出退役提醒');
+  assert.equal(findByClass(after, 'dsafm_save').props.disabled, saveBefore, '开合不改保存按钮状态');
+  assert.equal(findAllByClass(after, 'dsafm_helpregion').length, 1, '收起一组后另一组仍展开');
+  assert.ok(flatText(after).includes('hint.timeoutZero'), '常驻提示不被开合挤掉');
+  assert.equal(env.writes.length, 0, '开合不写库');
 });
 
 test('非 loopback（不可写）时卡片显示只读提示', async () => {
@@ -7905,8 +7517,11 @@ test('ISS-513 卡片结论分行：风险等级与授权程度按服务端 concl
   assert.ok(rendered.text.includes('风险等级：高'), '实报风险等级成行');
   assert.ok(rendered.text.includes('授权程度：低'), '实报授权程度成行');
   assert.ok(rendered.text.includes('模型未允许这项操作。理由：删除系统目录。'), '拒绝理由仍按定稿句显示');
-  assert.equal(findAllByClass(rendered.tree, 'dsafm_conclusion').length, 1, '结论块只有一个');
-  assert.equal(findAllByClass(rendered.tree, 'dsafm_conclusion_line').length, 2, '两项各一行');
+  const pills = findAllByClass(rendered.tree, 'dsafm_pill');
+  assert.equal(pills.length, 2, '两项等级各一枚胶囊');
+  assert.equal(pills[0].props.children, '风险等级：高');
+  assert.equal(pills[1].props.children, '授权程度：低');
+  assert.equal(findAllByClass(rendered.tree, 'dsafm_conclusion').length, 0, '只有等级事实时不额外渲染结论块');
   rendered = await renderDockDict(both.env, 's1', 'en');
   assert.ok(rendered.text.includes('Risk level: High') && rendered.text.includes('Authorization level: Low'), '英文按 §6.4.5 英文等级名');
   // ② 缺值／来源不可信：整行省略，不补「未知」也不从结论倒推。
@@ -7917,7 +7532,7 @@ test('ISS-513 卡片结论分行：风险等级与授权程度按服务端 concl
   ]) {
     const quiet = mountLimitDock({ entries: [dockEntry({ cause: 'deny', reason: 'r', conclusion })] });
     rendered = await renderDockDict(quiet.env, 's1');
-    assert.equal(findAllByClass(rendered.tree, 'dsafm_conclusion').length, 0, `conclusion=${JSON.stringify(conclusion)} 不渲染结论块`);
+    assert.equal(findAllByClass(rendered.tree, 'dsafm_pill').some((node) => /风险等级|授权程度|Risk level|Authorization level/u.test(flatText(node))), false, `conclusion=${JSON.stringify(conclusion)} 不渲染等级胶囊`);
     assert.ok(!rendered.text.includes('风险等级') && !rendered.text.includes('授权程度'), '缺值不写等级句');
   }
   // ③ 目录外的协议等级按原值作数据，不冒充已知枚举。
@@ -8095,23 +7710,23 @@ test('ISS-606「查看「{field}」设置」定位：设置页挂载时取走请
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
   // 经插件级登记：接管卡／记录详情调 inject().openSettings(field)，再由设置页 inject().takeLocateField() 取走。
   const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
-  dock.options.inject().openSettings('concurrency.queueMax');
+  dock.options.inject().openSettings('concurrency.max');
   assert.equal(env.writes.length, 0, '登记定位请求不写配置');
   const dicts = env.dictionaries[0].dicts;
   const tree = await expandCard(card.component, { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() });
-  const groupHead = findAllByClass(tree, 'dsafm_group_head').find((node) => node.props['aria-controls'] === 'dsafm-group-queue');
-  assert.ok(groupHead, '排队与并发组在场');
+  const groupHead = findAllByClass(tree, 'dsafm_group_head').find((node) => node.props['aria-controls'] === 'dsafm-group-concurrency');
+  assert.ok(groupHead, '并发与模型规则组在场');
   assert.equal(groupHead.props['aria-expanded'], true, '所在组已展开');
   assert.equal(card.options.inject().takeLocateField(), null, '请求一次性取走');
   assert.equal(env.writes.length, 0, '定位不触发保存');
-  // 基本设置字段（审查时限）在默认展开的组内，定位不需要额外开组，也不报错。
+  // 核心设置字段（审查时限）在默认展开的组内，定位不需要额外开组，也不报错。
   hookIndex = 0;
-  findAllByClass(render(card.component, { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() }), 'dsafm_group_head').find((node) => node.props['aria-controls'] === 'dsafm-group-queue').props.onClick();
+  findAllByClass(render(card.component, { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() }), 'dsafm_group_head').find((node) => node.props['aria-controls'] === 'dsafm-group-concurrency').props.onClick();
   dock.options.inject().openSettings('reviewer.timeoutMs');
   const tree2 = await expandCard(card.component, { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() });
-  const basicHead = findAllByClass(tree2, 'dsafm_group_head').find((node) => node.props['aria-controls'] === 'dsafm-group-basic');
-  assert.equal(basicHead.props['aria-expanded'], true, '基本设置保持展开');
-  assert.equal(findAllByClass(tree2, 'dsafm_group_head').find((node) => node.props['aria-controls'] === 'dsafm-group-queue').props['aria-expanded'], false, '定位基本设置字段不会展开排队组');
+  const coreHead = findAllByClass(tree2, 'dsafm_group_head').find((node) => node.props['aria-controls'] === 'dsafm-group-core');
+  assert.equal(coreHead.props['aria-expanded'], true, '核心设置保持展开');
+  assert.equal(findAllByClass(tree2, 'dsafm_group_head').find((node) => node.props['aria-controls'] === 'dsafm-group-concurrency').props['aria-expanded'], false, '定位核心设置字段不会展开并发组');
   assert.ok(findAllByClass(tree2, 'dsafm_field').some((node) => node.props.id === 'approve-for-me-field-reviewer-timeoutMs'), '审查时限字段在场并可聚焦');
 });
 
@@ -14098,7 +13713,7 @@ test('耗时对照：同调用且总时长确含审批才显示执行耗时估�
   assert.match(partialText, /工具总耗时：5\.0 秒 · 无法确认业务工具的执行时长。/);
 });
 
-test('设置分组开合（design B §1）：点击组头展开对应面板、再点收起；开合不清草稿与保存计划', async () => {
+test('设置分组开合：点击组头展开对应面板、再点收起；开合不清草稿与保存计划', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({
@@ -14115,37 +13730,37 @@ test('设置分组开合（design B §1）：点击组头展开对应面板、�
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
   const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
   let tree = await expandCard(card.component, props);
-  // 默认仅基本设置展开（首屏测试已断言）；点开 language 组：该组面板解除 hidden，基本设置仍展开。
+  // 默认仅核心组展开；点开记录组：该组面板解除 hidden，核心组仍展开。
   const heads = findAllByClass(tree, 'dsafm_group_head');
-  const langHead = heads.find((node) => node.props.children === 'group.language');
-  assert.ok(langHead, 'language 组头应在场');
-  assert.equal(langHead.type, 'button', '组头保持原生 button（Tab/Enter 行为不变）');
-  const langPanel = () => findAllByClass(tree, 'dsafm_group_panel').find((node) => node.props.id === 'dsafm-group-language');
-  assert.equal(langPanel().props.hidden, true, '展开前 hidden');
-  langHead.props.onClick();
+  const recordsHead = heads.find((node) => node.props.children === 'group.records');
+  assert.ok(recordsHead, '记录组头应在场');
+  assert.equal(recordsHead.type, 'button', '组头保持原生 button');
+  const recordsPanel = () => findAllByClass(tree, 'dsafm_group_panel').find((node) => node.props.id === 'dsafm-group-records');
+  assert.equal(recordsPanel().props.hidden, true, '展开前 hidden');
+  recordsHead.props.onClick();
   await tick();
   hookIndex = 0;
   tree = render(card.component, props);
-  assert.equal(findAllByClass(tree, 'dsafm_group_head').find((node) => node.props.children === 'group.language').props['aria-expanded'], true, 'aria-expanded 随开合');
-  assert.equal(langPanel().props.hidden, false, '展开后面板可见');
-  assert.equal(findAllByClass(tree, 'dsafm_group_panel').filter((node) => node.props.hidden !== false).length, 6, '其余六组仍收起（基本设置默认展开）');
+  assert.equal(findAllByClass(tree, 'dsafm_group_head').find((node) => node.props.children === 'group.records').props['aria-expanded'], true, 'aria-expanded 随开合');
+  assert.equal(recordsPanel().props.hidden, false, '展开后面板可见');
+  assert.equal(findAllByClass(tree, 'dsafm_group_panel').filter((node) => node.props.hidden !== false).length, 2, '其余两组仍收起（核心组默认展开）');
   // 组内字段在场且可编辑：language.ui 切到 en 只暂存，保存可点。
-  const uiField = findAllByClass(tree, 'dsafm_field').find((field) => JSON.stringify(field).includes('"approve-for-me-ctl-language-ui"'));
-  assert.ok(uiField, '组内字段在展开树中');
+  const uiField = findAllByClass(tree, 'dsafm_field').find((field) => field.props.id === 'approve-for-me-field-language-ui');
+  assert.ok(uiField, '记录组语言字段在场');
   const uiSelect = findAllByClass(uiField, 'dsafm_input').find((node) => node.type === 'select');
   uiSelect.props.onChange({ target: { value: 'en' } });
   await tick();
   hookIndex = 0;
   tree = render(card.component, props);
   assert.equal(findByClass(tree, 'dsafm_save').props.disabled, false, '组内改动使保存可点（草稿在场）');
-  // 开合其他组（scope）不清 language 草稿：保存仍可点；再收起 language 组同样不清。
-  const scopeHead = findAllByClass(tree, 'dsafm_group_head').find((node) => node.props.children === 'group.scope');
-  scopeHead.props.onClick();
+  // 开合其他组（安全组）不清 language 草稿；再收起记录组同样不清草稿。
+  const safetyHead = findAllByClass(tree, 'dsafm_group_head').find((node) => node.props.children === 'group.safety');
+  safetyHead.props.onClick();
   await tick();
   hookIndex = 0;
   tree = render(card.component, props);
-  assert.equal(findByClass(tree, 'dsafm_save').props.disabled, false, '开合其他组不清草稿（design B §1 纯展示状态）');
-  findAllByClass(tree, 'dsafm_group_head').find((node) => node.props.children === 'group.language').props.onClick();
+  assert.equal(findByClass(tree, 'dsafm_save').props.disabled, false, '开合其他组不清草稿（纯展示状态）');
+  findAllByClass(tree, 'dsafm_group_head').find((node) => node.props.children === 'group.records').props.onClick();
   await tick();
   hookIndex = 0;
   tree = render(card.component, props);
@@ -14250,7 +13865,7 @@ test('恢复默认：只暂存回退值、保存才落 unset', async () => {
   assert.equal(numberMarker.props.resetLabel, undefined, '官方组件不收 resetLabel');
   assert.equal(numberMarker.props.onReset, undefined, '官方组件不收 onReset（恢复默认走外壳按钮）');
   assert.equal(numberMarker.props.label, undefined, '官方组件不收 label（标签行由外壳承载）');
-  assert.equal(numberMarker.props.text, '95000', '官方组件的显示文本就是生效值');
+  assert.equal(numberMarker.props.text, '95', '官方组件的显示文本是生效值秒数');
   // 覆盖标记计数：胶囊 Tag 恰好 3 个（自绘覆盖组含数字字段），官方组件不收覆盖组 props。
   const tags = findAllNodes(tree, (node) => node.type === primitivesStub.Tag && node.props.children === 'card.override');
   assert.equal(tags.length, 3, '已单独设置胶囊应恰好 3 个（fallback/mode/reviewer.timeoutMs）');
@@ -14455,15 +14070,87 @@ test('恢复默认的无操作路径：无用户层键时 clear 不产生写入�
   assert.equal(noopSelect.props.value, '', '显示回到组合层默认（未设置）');
 });
 
-test('毫秒字段秒数读数：生效值常驻、草稿随输入实时换算', async () => {
+test('秒输入：生效值以秒显示，输入即秒并保存写毫秒；主动输入 0 或被拦下', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({
     snapshot: {
       status: 'ready',
-      value: { reviewer: { timeoutMs: 300000 }, human: { timeoutMs: 600000 } },
-      base: { reviewer: { timeoutMs: 90000 }, human: { timeoutMs: 300000 } },
-      user: { reviewer: { timeoutMs: 300000 }, human: { timeoutMs: 600000 } },
+      value: { reviewer: { timeoutMs: 300000 } },
+      base: { reviewer: { timeoutMs: 90000 } },
+      user: { reviewer: { timeoutMs: 300000 } },
+      revision: 1,
+      writable: true,
+    },
+  });
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  const markerOf = (root) => findAllNodes(root, (node) => node.type === primitivesStub.SettingsValueField)
+    .find((node) => node.props.id === 'approve-for-me-ctl-reviewer-timeoutMs');
+  const marker = markerOf(tree);
+  assert.ok(marker, '审查时限走官方数字字段');
+  assert.equal(marker.props.text, '300', '生效值 300000 毫秒显示为 300 秒');
+  assert.equal(marker.props.invalid, false, '未改动时不报非法');
+  assert.equal(marker.props.hint, 'hint.reviewer.timeoutMs', '官方字段承载常驻提示（hint 建议不小于 10 秒）');
+  // 输入 90 秒：合法，保存写 90000 毫秒。
+  marker.props.onEdit('90');
+  await tick();
+  hookIndex = 0;
+  let current = render(card.component, props);
+  assert.equal(markerOf(current).props.text, '90', '输入即秒草稿');
+  assert.equal(markerOf(current).props.invalid, false);
+  assert.equal(findByClass(current, 'dsafm_save').props.disabled, false, '合法改动可保存');
+  findByClass(current, 'dsafm_save').props.onClick();
+  await tick();
+  const setOp = env.writes.find((op) => op.op === 'set' && op.path.join('.') === 'reviewer.timeoutMs');
+  assert.equal(setOp?.value, 90000, '保存写入毫秒 90000');
+  // 主动输入 0 / 负数 / 小数：validate.seconds 拦下并禁用保存，不写库。
+  const env2 = makeCtx({ snapshot: { status: 'ready', value: { reviewer: { timeoutMs: 300000 } }, base: {}, user: { reviewer: { timeoutMs: 300000 } }, revision: 1, writable: true } });
+  resetHooks();
+  client.apply(env2.ctx);
+  const card2 = env2.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props2 = { t: (key) => key, scope: env2.scope, ...card2.options.inject() };
+  let tree2 = await expandCard(card2.component, props2);
+  for (const bad of ['0', '-1', '1.5', 'abc']) {
+    hookIndex = 0;
+    tree2 = render(card2.component, props2);
+    const m = markerOf(tree2);
+    if (m.props.text !== bad) {
+      m.props.onEdit(bad);
+      await tick();
+      hookIndex = 0;
+      tree2 = render(card2.component, props2);
+    }
+    assert.equal(markerOf(tree2).props.invalid, true, `主动输入 ${bad} 应判非法`);
+    assert.equal(markerOf(tree2).props.invalidLabel, 'validate.seconds', `${bad} 的校验文案走 validate.seconds`);
+    assert.equal(findByClass(tree2, 'dsafm_save').props.disabled, true, `${bad} 时保存禁用`);
+  }
+  assert.equal(env2.writes.length, 0, '非法秒数不触发写入');
+  // 清空：合法，保存计划走 unset。
+  hookIndex = 0;
+  tree2 = render(card2.component, props2);
+  markerOf(tree2).props.onEdit('');
+  await tick();
+  hookIndex = 0;
+  tree2 = render(card2.component, props2);
+  assert.equal(markerOf(tree2).props.invalid, false, '清空不报非法（恢复默认）');
+  assert.equal(findByClass(tree2, 'dsafm_save').props.disabled, false, '清空是有效改动');
+  findByClass(tree2, 'dsafm_save').props.onClick();
+  await tick();
+  assert.equal(env2.writes.some((op) => op.op === 'unset' && op.path.join('.') === 'reviewer.timeoutMs'), true, '清空保存写 unset');
+});
+
+test('生效值为 0：输入框显示 0 与「0 秒＝立即超时」提示，未改动不阻塞其他字段保存', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    snapshot: {
+      status: 'ready',
+      value: { reviewer: { timeoutMs: 0 } },
+      base: { reviewer: { timeoutMs: 90000 } },
+      user: { reviewer: { timeoutMs: 0 } },
       revision: 1,
       writable: true,
     },
@@ -14471,70 +14158,108 @@ test('毫秒字段秒数读数：生效值常驻、草稿随输入实时换算',
   client.apply(env.ctx);
   const dicts = env.dictionaries[0].dicts;
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const zhProps = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
-  /** 按读数行 id 找到该行，再在行内取指定类的 span。 */
-  const secSpan = (tree, id, cls) => {
-    const line = findAllNodes(tree, (node) => node.props?.id === id)[0];
-    return line === undefined ? undefined : findAllByClass(line, cls)[0];
-  };
-  const tree = await expandCard(card.component, zhProps);
-  // 两个 ms 字段的生效值读数与快照生效值一致，且初始草稿＝生效值文本（无暂存）。
-  assert.equal(secSpan(tree, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_resolved').props.children, '生效：300 秒', '审查超时生效值读数 300 秒');
-  assert.equal(secSpan(tree, 'approve-for-me-sec-human-timeoutMs', 'dsafm_sec_resolved').props.children, '生效：600 秒', '人工超时生效值读数 600 秒');
-  assert.equal(secSpan(tree, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_draft').props.children, '草稿：300 秒', '初始草稿读数＝生效值');
-  // 键入未保存，同一次输入后的渲染即出现新草稿读数，生效值读数不变（不是保存后才更新）。
+  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
   const marker = findAllNodes(tree, (node) => node.type === primitivesStub.SettingsValueField)
     .find((node) => node.props.id === 'approve-for-me-ctl-reviewer-timeoutMs');
-  const afterEdit = async (text) => {
-    marker.props.onEdit(text);
-    await tick();
-    hookIndex = 0;
-    return render(card.component, zhProps);
-  };
-  const typed = await afterEdit('120000');
-  assert.equal(secSpan(typed, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_draft').props.children, '草稿：120 秒', '键入 120000 未保存即出现 120 秒');
-  assert.equal(secSpan(typed, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_resolved').props.children, '生效：300 秒', '生效值读数不随草稿变化');
-  // 草稿与生效值都非 0 时，无上限风险提醒不在场。
-  assert.equal(secSpan(typed, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_warn'), undefined, '非零时限不显示提醒');
-  // 格式边界：整数不带小数点；非整数一位小数（1501 四舍五入到 1.5；999 到 1.0）；0 按字面显示。
-  const oneFive = await afterEdit('1500');
-  assert.equal(secSpan(oneFive, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_draft').props.children, '草稿：1.5 秒', '1500 → 1.5 秒');
-  const odd = await afterEdit('1501');
-  assert.equal(secSpan(odd, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_draft').props.children, '草稿：1.5 秒', '1501 四舍五入到 1.5 秒');
-  const sub = await afterEdit('999');
-  assert.equal(secSpan(sub, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_draft').props.children, '草稿：1.0 秒', '999 → 1.0 秒（非整数秒一位小数）');
-  const zero = await afterEdit('0');
-  assert.equal(secSpan(zero, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_draft').props.children, '草稿：0 秒', '0 按字面显示 0 秒');
-  // 草稿为 0 → 零值语义是「立即超时」：退役的提醒分支不渲染，0 仍可保存。
-  assert.equal(secSpan(zero, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_warn'), undefined, '退役提醒不随 0 草稿出现');
-  // en 档单位 s（同一暂存文本，读数跟随语言）。
-  const enProps = { t: (key) => dicts.en[key] ?? key, scope: env.scope, ...card.options.inject() };
+  assert.ok(marker, '审查时限数字字段在场');
+  assert.equal(marker.props.text, '0', '存量 0 原样显示 0');
+  assert.equal(marker.props.invalid, false, '存量 0 未改动不判非法');
+  assert.equal(JSON.stringify(tree).includes(dicts.zh['hint.timeoutZero']), true, '显示「0 秒＝立即超时」句');
+  assert.ok(flatText(findAllByClass(findAllByClass(tree, 'dsafm_field').find((f) => f.props.id === 'approve-for-me-field-reviewer-timeoutMs'), 'dsafm_f_hint')[0]).includes(dicts.zh['hint.timeoutZero']), '提示文本取 hint.timeoutZero 定稿句');
+  assert.equal(findAllByClass(tree, 'dsafm_sec_warn').length, 0, '不再渲染旧秒数读数提醒');
+  assert.equal(findByClass(tree, 'dsafm_save').props.disabled, true, '初始无改动保存置灰');
+  // 改其他字段（fallback）：保存可点，保存计划只有 fallback，不被存量 0 卡住。
+  const fallbackSelect = findAllByClass(tree, 'dsafm_input').find((node) => node.props.id === 'approve-for-me-ctl-fallback');
+  fallbackSelect.props.onChange({ target: { value: 'ask' } });
+  await tick();
   hookIndex = 0;
-  const enTree = render(card.component, enProps);
-  assert.equal(secSpan(enTree, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_resolved').props.children, 'In effect: 300 s', 'en 档生效值读数单位 s');
-  assert.equal(secSpan(enTree, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_draft').props.children, 'Draft: 0 s', 'en 档草稿读数单位 s');
-  assert.equal(secSpan(enTree, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_warn'), undefined, 'en 档不渲染退役提醒');
-  // 正时限不足 0.1 秒：显示「小于 0.1 秒」而非 0.0——与真正的零区分。
-  const tiny = await afterEdit('49');
-  assert.equal(secSpan(tiny, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_draft').props.children, '草稿：小于 0.1 秒', '49 ms → 小于 0.1 秒（不显示成 0.0）');
-  const one = await afterEdit('1');
-  assert.equal(secSpan(one, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_draft').props.children, '草稿：小于 0.1 秒', '1 ms → 小于 0.1 秒');
-  // en 档同口径（专用键，不拼单位）。
+  const current = render(card.component, props);
+  assert.equal(findByClass(current, 'dsafm_save').props.disabled, false, '存量 0 未改动不阻塞其他字段保存');
+  findByClass(current, 'dsafm_save').props.onClick();
+  await tick();
+  assert.deepEqual(env.writes.map(({ op, path, value }) => [op, path.join('.'), value]), [['set', 'fallback', 'ask']], '只保存被改动的 fallback');
+  // 主动把 0 输入为改动：判非法并拦保存。
   hookIndex = 0;
-  const enTiny = render(card.component, enProps);
-  assert.equal(secSpan(enTiny, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_draft').props.children, 'Draft: Less than 0.1 s', 'en 档小于 0.1 秒专用键');
-  // 100 ms 恰达 0.1 秒——按数字读数（0.1），不落入「小于」分支。
-  const hundred = await afterEdit('100');
-  assert.equal(secSpan(hundred, 'approve-for-me-sec-reviewer-timeoutMs', 'dsafm_sec_draft').props.children, '草稿：0.1 秒', '100 ms → 0.1 秒（边界外）');
+  let again = render(card.component, props);
+  const m2 = findAllNodes(again, (node) => node.type === primitivesStub.SettingsValueField)
+    .find((node) => node.props.id === 'approve-for-me-ctl-reviewer-timeoutMs');
+  m2.props.onEdit('0');
+  await tick();
+  hookIndex = 0;
+  again = render(card.component, props);
+  assert.equal(findAllNodes(again, (node) => node.type === primitivesStub.SettingsValueField)
+    .find((node) => node.props.id === 'approve-for-me-ctl-reviewer-timeoutMs').props.invalid, true, '主动输入 0 判非法');
+  assert.equal(findByClass(again, 'dsafm_save').props.disabled, true, '主动 0 阻止保存');
 });
 
-test('生效值为 0 不渲染退役提醒（保存读回语义）；hint 随处可见「立即超时」语义', async () => {
+test('秒输入提示与占位：hint 建议不小于 10 秒、validate.seconds 下限 1 秒，旧秒数读数行零残留', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    snapshot: { status: 'ready', value: {}, base: {}, user: {}, revision: 1, writable: true },
+  });
+  client.apply(env.ctx);
+  const dicts = env.dictionaries[0].dicts;
+  assert.equal(dicts.zh['validate.seconds'], '请输入不小于 1 的秒数（建议不小于 10 秒）。');
+  assert.equal(dicts.en['validate.seconds'], 'Enter a whole number of seconds, at least 1 (10 or more recommended).');
+  assert.equal(dicts.zh['hint.reviewer.timeoutMs'], '准备材料、调查和模型判断共用这段时间，排队不占用。建议不小于 10 秒。');
+  assert.equal(dicts.en['hint.reviewer.timeoutMs'], 'Preparing material, investigating, and reaching a model decision share this time limit; queueing does not count toward it. 10 seconds or more is recommended.');
+  assert.equal(dicts.zh['hint.timeoutZero'], '0 秒＝立即超时。');
+  assert.equal(dicts.en['hint.timeoutZero'], '0 s = time out immediately.');
+  assert.equal(dicts.zh['field.reviewer.timeoutMs'], '单次审查时限（秒）');
+  assert.equal(dicts.en['field.reviewer.timeoutMs'], 'Review time limit (seconds)');
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  const marker = findAllNodes(tree, (node) => node.type === primitivesStub.SettingsValueField)
+    .find((node) => node.props.id === 'approve-for-me-ctl-reviewer-timeoutMs');
+  assert.ok(marker, '审查时限数字字段在场');
+  assert.equal(JSON.stringify(tree).includes('dsafm_sec_'), false, '旧秒数读数类（dsafm_sec_*）零残留');
+  assert.equal(JSON.stringify(tree).includes('dsafm_f_sec'), false, '旧秒数读数行零残留');
+});
+
+test('秒输入恢复默认：按组合层默认换算秒显示，保存写 unset', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({
     snapshot: {
       status: 'ready',
-      value: { reviewer: { timeoutMs: 0 }, human: { timeoutMs: 600000 } },
+      value: { reviewer: { timeoutMs: 300000 } },
+      base: { reviewer: { timeoutMs: 90000 } },
+      user: { reviewer: { timeoutMs: 300000 } },
+      revision: 1,
+      writable: true,
+    },
+  });
+  client.apply(env.ctx);
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  const tree = await expandCard(card.component, props);
+  const timeoutField = findAllByClass(tree, 'dsafm_field').find((field) => field.props.id === 'approve-for-me-field-reviewer-timeoutMs');
+  assert.ok(timeoutField, 'reviewer.timeoutMs 字段壳在场');
+  findByClass(timeoutField, 'dsafm_reset').props.onClick();
+  await tick();
+  hookIndex = 0;
+  const reset = render(card.component, props);
+  const markerOf = (root) => findAllNodes(root, (node) => node.type === primitivesStub.SettingsValueField)
+    .find((node) => node.props.id === 'approve-for-me-ctl-reviewer-timeoutMs');
+  assert.equal(markerOf(reset).props.text, '90', '恢复默认后控件显示组合层默认 90000 毫秒＝90 秒');
+  assert.equal(findByClass(reset, 'dsafm_save').props.disabled, false, '恢复默认是有效改动');
+  assert.equal(env.writes.length, 0, '恢复默认只暂存，不写库');
+  findByClass(reset, 'dsafm_save').props.onClick();
+  await tick();
+  const unsets = env.writes.filter((op) => op.op === 'unset' && op.path.join('.') === 'reviewer.timeoutMs');
+  assert.equal(unsets.length, 1, '恢复默认保存写 unset');
+});
+
+test('秒输入只属审查时限：三个数字字段中仅审查时限按秒换算，上限字段原样显示且无旧读数类', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    snapshot: {
+      status: 'ready',
+      value: { reviewer: { timeoutMs: 90000 }, concurrency: { max: 4 }, ui: { trace: { diskKeepSessions: 7 } } },
       base: {},
       user: {},
       revision: 1,
@@ -14542,153 +14267,20 @@ test('生效值为 0 不渲染退役提醒（保存读回语义）；hint 随处
     },
   });
   client.apply(env.ctx);
-  const dicts = env.dictionaries[0].dicts;
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
   const tree = await expandCard(card.component, props);
-  const line = findAllNodes(tree, (node) => node.props?.id === 'approve-for-me-sec-reviewer-timeoutMs')[0];
-  assert.ok(line, '审查时限秒数读数行应在场');
-  const resolved = findAllByClass(line, 'dsafm_sec_resolved')[0];
-  assert.equal(resolved.props.children, '生效：0 秒', '生效值读数为 0 秒');
-  assert.equal(findAllByClass(line, 'dsafm_sec_warn').length, 0, '生效值为 0 无退役提醒（退役分支）');
-  // 零值语义在常驻提示中独立核验。
-  assert.deepEqual(copyFactFailures('hint.reviewer.timeoutMs', 'zh', dicts.zh['hint.reviewer.timeoutMs']), []);
-  const marker = findAllNodes(tree, (node) => node.type === primitivesStub.SettingsValueField)
-    .find((node) => node.props.id === 'approve-for-me-ctl-reviewer-timeoutMs');
-  marker.props.onEdit('120000');
-  await tick();
-  hookIndex = 0;
-  const typed = render(card.component, props);
-  const typedLine = findAllNodes(typed, (node) => node.props?.id === 'approve-for-me-sec-reviewer-timeoutMs')[0];
-  assert.equal(findAllByClass(typedLine, 'dsafm_sec_draft')[0].props.children, '草稿：120 秒', '草稿读数随键入换算');
-  assert.equal(findAllByClass(typedLine, 'dsafm_sec_warn').length, 0, '草稿改非零后仍无退役提醒');
-});
-
-test('秒数读数占位：清空与非数字走占位、生效值读数仍在场', async () => {
-  resetHooks();
-  const client = loadClient();
-  const env = makeCtx({
-    snapshot: {
-      status: 'ready',
-      value: { reviewer: { timeoutMs: 300000 } },
-      base: { reviewer: { timeoutMs: 90000 } },
-      user: { reviewer: { timeoutMs: 300000 } },
-      revision: 1,
-      writable: true,
-    },
-  });
-  client.apply(env.ctx);
-  const dicts = env.dictionaries[0].dicts;
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
-  const secSpan = (tree, cls) => {
-    const line = findAllNodes(tree, (node) => node.props?.id === 'approve-for-me-sec-reviewer-timeoutMs')[0];
-    return line === undefined ? undefined : findAllByClass(line, cls)[0];
-  };
-  const tree = await expandCard(card.component, props);
-  const marker = findAllNodes(tree, (node) => node.type === primitivesStub.SettingsValueField)
-    .find((node) => node.props.id === 'approve-for-me-ctl-reviewer-timeoutMs');
-  const afterEdit = async (text) => {
-    marker.props.onEdit(text);
-    await tick();
-    hookIndex = 0;
-    return render(card.component, props);
-  };
-  // 清空 → 草稿读数占位、不变色（空不是非法）、生效值读数不变。
-  const cleared = await afterEdit('');
-  assert.equal(secSpan(cleared, 'dsafm_sec_draft').props.children, '草稿：—', '清空后草稿读数为占位');
-  assert.equal(String(secSpan(cleared, 'dsafm_sec_draft').props.className).includes('dsafm_sec_invalid'), false, '空串占位不转错误色');
-  assert.equal(secSpan(cleared, 'dsafm_sec_resolved').props.children, '生效：300 秒', '清空后生效值读数不变');
-  // 非数字（12x）→ 草稿占位且转错误色，生效值读数仍在场（读数自绘在官方组件之外，不随 hint 被顶掉）。
-  const bad = await afterEdit('12x');
-  assert.equal(secSpan(bad, 'dsafm_sec_draft').props.children, '草稿：—', '非数字草稿读数为占位');
-  assert.equal(String(secSpan(bad, 'dsafm_sec_draft').props.className).includes('dsafm_sec_invalid'), true, '非数字草稿 span 转错误色');
-  assert.equal(secSpan(bad, 'dsafm_sec_resolved').props.children, '生效：300 秒', '非数字期间生效值读数仍在场');
-  // 同口径校验：-1 与 1.5 与 12x 一样占位（有限、≥0、整数，缺一不可）。
-  const negative = await afterEdit('-1');
-  assert.equal(secSpan(negative, 'dsafm_sec_draft').props.children, '草稿：—', '-1 非法（<0）→占位');
-  const fraction = await afterEdit('1.5');
-  assert.equal(secSpan(fraction, 'dsafm_sec_draft').props.children, '草稿：—', '1.5 非法（非整数）→占位');
-});
-
-test('秒数读数与「恢复默认」／保存：clear 后按默认值换算、保存写毫秒', async () => {
-  resetHooks();
-  const client = loadClient();
-  const env = makeCtx({
-    snapshot: {
-      status: 'ready',
-      value: { reviewer: { timeoutMs: 300000 } },
-      base: { reviewer: { timeoutMs: 90000 } },
-      user: { reviewer: { timeoutMs: 300000 } },
-      revision: 1,
-      writable: true,
-    },
-  });
-  client.apply(env.ctx);
-  const dicts = env.dictionaries[0].dicts;
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
-  const secSpan = (tree, cls) => {
-    const line = findAllNodes(tree, (node) => node.props?.id === 'approve-for-me-sec-reviewer-timeoutMs')[0];
-    return line === undefined ? undefined : findAllByClass(line, cls)[0];
-  };
-  const tree = await expandCard(card.component, props);
-  const marker = findAllNodes(tree, (node) => node.type === primitivesStub.SettingsValueField)
-    .find((node) => node.props.id === 'approve-for-me-ctl-reviewer-timeoutMs');
-  // 恢复默认走外壳复位按钮（官方组件不收 onReset，design §10.2）：定位 reviewer.timeoutMs 字段壳触发
-  // dsafm_reset 的 onClick（与 fallback 字段同款模式）；控件显示组合层默认值 90000，草稿读数按该文本换算，
-  // 生效值读数仍是快照生效值。
-  const timeoutField = findAllByClass(tree, 'dsafm_field').find((field) => JSON.stringify(field).includes('"approve-for-me-ctl-reviewer-timeoutMs"'));
-  assert.ok(timeoutField, 'reviewer.timeoutMs 字段壳应在场');
-  findByClass(timeoutField, 'dsafm_reset').props.onClick();
-  await tick();
-  hookIndex = 0;
-  const reset = render(card.component, props);
-  assert.equal(secSpan(reset, 'dsafm_sec_draft').props.children, '草稿：90 秒', 'clear 后草稿读数按默认值 90000 换算');
-  assert.equal(secSpan(reset, 'dsafm_sec_resolved').props.children, '生效：300 秒', 'clear 后生效值读数仍是快照生效值');
-  assert.equal(env.writes.length, 0, '恢复默认只暂存，不写库');
-  // 改 120000 → 保存：写入的是毫秒 120000（不是秒数 120）；保存后生效值读数随新快照变 120 秒。
-  marker.props.onEdit('120000');
-  await tick();
-  hookIndex = 0;
-  const staged = render(card.component, props);
-  assert.equal(secSpan(staged, 'dsafm_sec_draft').props.children, '草稿：120 秒', '保存前草稿读数已换算');
-  const save = findByClass(staged, 'dsafm_save');
-  assert.equal(save.props.disabled, false, '有效改动保存可点');
-  save.props.onClick();
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const saved = render(card.component, props);
-  const setOp = env.writes.find((op) => op.op === 'set' && op.path.join('.') === 'reviewer.timeoutMs');
-  assert.equal(setOp?.value, 120000, '保存必须写毫秒 120000（换算只在显示层，秒数不得回写）');
-  assert.equal(secSpan(saved, 'dsafm_sec_resolved').props.children, '生效：120 秒', '保存后生效值读数随新快照变 120 秒');
-  assert.equal(secSpan(saved, 'dsafm_sec_draft').props.children, '草稿：120 秒', '保存成功后草稿读数回落到新生效值文本');
-});
-
-test('秒数读数只属毫秒字段：恰好三行，字节／令牌字段无读数', async () => {
-  resetHooks();
-  const client = loadClient();
-  const env = makeCtx();
-  client.apply(env.ctx);
-  const dicts = env.dictionaries[0].dicts;
-  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() };
-  const tree = await expandCard(card.component, props);
-  const secLines = findAllByClass(tree, 'dsafm_f_sec');
-  assert.deepEqual(
-    secLines.map((line) => line.props.id).sort(),
-    [
-      'approve-for-me-sec-concurrency-queueTimeoutMs',
-      'approve-for-me-sec-human-timeoutMs',
-      'approve-for-me-sec-reviewer-timeoutMs',
-    ],
-    '读数行恰好三个 ms 字段各一行（其它数值字段不做秒换算）',
-  );
-  // 快照缺值时生效值读数走占位（不报错、不隐藏）。
-  const resolvedSpans = findAllByClass(tree, 'dsafm_sec_resolved');
-  assert.equal(resolvedSpans.length, 3, '三个 ms 字段各有生效值 span');
-  for (const span of resolvedSpans) assert.equal(span.props.children, '生效：—', '快照缺值时生效值读数为占位');
+  const markers = findAllNodes(tree, (node) => node.type === primitivesStub.SettingsValueField);
+  assert.equal(markers.length, 3, '数字字段恰 3 个（审查时限、全局并发上限、保留已结束会话数）');
+  const byId = (id) => markers.find((node) => node.props.id === `approve-for-me-ctl-${id}`);
+  assert.equal(byId('reviewer-timeoutMs').props.text, '90', '审查时限 90000 毫秒显示为 90 秒');
+  assert.equal(byId('concurrency-max').props.text, '4', '全局并发上限原样显示 4（不换算）');
+  assert.equal(byId('ui-trace-diskKeepSessions').props.text, '7', '保留已结束会话数原样显示 7（不换算）');
+  assert.equal(byId('concurrency-max').props.placeholder, 'option.unlimited', '上限字段占位为「不限」');
+  assert.equal(byId('ui-trace-diskKeepSessions').props.placeholder, 'option.unlimited', '保留会话数字段占位为「不限」');
+  assert.equal(byId('reviewer-timeoutMs').props.placeholder, undefined, '秒字段没有不限占位');
+  assert.equal(JSON.stringify(tree).includes('dsafm_sec_'), false, '旧秒数读数类零残留');
+  assert.equal(findAllByClass(tree, 'dsafm_f_sec').length, 0, '旧读数行零残留');
 });
 
 test('中英字典整表键集奇偶：zh 与 en 键集排序后相等（requirements §5.4，秒数键入册）', async () => {
@@ -15356,36 +14948,82 @@ function concFieldOf(node) {
   return findAllByClass(node, 'dsafm_field').find((field) => JSON.stringify(field).includes('card.field.concurrencyModels'));
 }
 
-test('并发设置：queue 组按 design B §1 表序在场——两简单字段→并发映射表→三简单字段，整组位于 modelRules 与 manual 之后', async () => {
+test('并发设置：并发组内表序与同任务并发开关——全局上限→开关→父模型映射→模型限速，开启显示风险块与数字校验', async () => {
   resetHooks();
   const client = loadClient();
-  const env = makeCtx();
+  const env = makeCtx({
+    snapshot: { status: 'ready', value: { concurrency: { max: 4 } }, base: {}, user: {}, revision: 1, writable: true },
+    call: async (endpoint) => (endpoint === 'approveForMe/modelCatalog' ? { ok: true, value: { providers: [] } } : { ok: true, value: {} }),
+  });
   client.apply(env.ctx);
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
-  const tree = await expandCard(card.component, props);
-  // 五项控件 id 与控件形态：四数字走官方 SettingsValueField、开关走下拉（首屏测试已对计数，
-  // 此处核对 id 与组内表序）。
-  for (const path of ['concurrency-max', 'concurrency-perSession', 'concurrency-queueMax', 'concurrency-queueTimeoutMs', 'concurrency-queueCountsTowardReview']) {
-    assert.ok(JSON.stringify(tree).includes(`approve-for-me-ctl-${path}`), `控件 id approve-for-me-ctl-${path} 应在场`);
-  }
-  const ordered = [
-    'card.field.parentModelRules',
-    'field.ui.humanCardDuringReview',
-    'field.concurrency.max',
-    'field.concurrency.perSession',
-    'card.field.concurrencyModels',
-    'field.concurrency.queueMax',
-    'field.concurrency.queueTimeoutMs',
-    'field.concurrency.queueCountsTowardReview',
-  ];
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
+  let tree = await expandCard(card.component, props);
+  // 组序：核心→安全→并发→记录；并发组内顺序：全局上限→同任务并发→父模型映射→模型限速。
+  const heads = findAllByClass(tree, 'dsafm_group_head').map((head) => head.props.children);
+  assert.ok(heads.indexOf('group.concurrency') > heads.indexOf('group.safety') && heads.indexOf('group.concurrency') < heads.indexOf('group.records'), '并发组位于安全组与记录组之间');
+  const ordered = ['field.concurrency.max', 'field.concurrency.perTask', 'card.field.parentModelRules', 'card.field.concurrencyModels'];
   let cursor = -1;
   for (const key of ordered) {
     const at = fieldIndexOf(tree, key);
     assert.ok(at >= 0, `字段 ${key} 应在场`);
-    assert.ok(at > cursor, `字段 ${key} 应位于前一项之后（design B §1 组序与组内表序）`);
+    assert.ok(at > cursor, `字段 ${key} 应位于前一项之后（组内表序）`);
     cursor = at;
   }
+  for (const retired of ['concurrency-perSession', 'concurrency-queueMax', 'concurrency-queueTimeoutMs', 'concurrency-queueCountsTowardReview']) {
+    assert.equal(JSON.stringify(tree).includes(`approve-for-me-ctl-${retired}`), false, `退役控件 ${retired} 不得渲染`);
+  }
+  assert.ok(JSON.stringify(tree).includes('approve-for-me-ctl-concurrency-max'), '全局上限数字字段在场');
+  // 派生开关：初始关闭（perTask 默认 1），无风险块、无并发数输入。
+  let toggle = findByClass(tree, 'dsafm_switch');
+  assert.ok(toggle, '同任务并发开关在场');
+  assert.equal(toggle.props.role, 'switch');
+  assert.equal(toggle.props['aria-checked'], false, '默认串行＝关闭');
+  assert.equal(toggle.props.children, 'card.bool.off');
+  assert.equal(JSON.stringify(tree).includes('risk.taskConcurrency.title'), false, '关闭时不渲染风险块');
+  assert.equal(findAllByClass(tree, 'dsafm_input').some((node) => node.props['aria-label'] === 'field.concurrency.perTaskCount'), false, '关闭时无并发数输入');
+  // 开启：暂存 2，出现风险块三句与并发数输入。
+  toggle.props.onClick();
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  toggle = findByClass(tree, 'dsafm_switch');
+  assert.equal(toggle.props['aria-checked'], true, '点开关后暂存为开启');
+  assert.equal(toggle.props.children, 'card.bool.on');
+  for (const key of ['risk.taskConcurrency.title', 'risk.taskConcurrency.order', 'risk.taskConcurrency.duplicate']) {
+    assert.ok(JSON.stringify(tree).includes(key), `开启时风险块包含 ${key}`);
+  }
+  let countInput = findAllByClass(tree, 'dsafm_input').find((node) => node.props['aria-label'] === 'field.concurrency.perTaskCount');
+  assert.ok(countInput, '开启后出现单个任务最多同时审查数输入');
+  assert.equal(countInput.props.value, '2', '开启默认暂存 2');
+  assert.equal(findByClass(tree, 'dsafm_save').props.disabled, false, '开启是有效改动');
+  // 数字改为 1：低于 2 → validate.positiveInt 拦下保存。
+  countInput.props.onChange({ target: { value: '1' } });
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  assert.equal(findByClass(tree, 'dsafm_save').props.disabled, true, '并发数 1 非法阻止保存');
+  assert.ok(findAllByClass(tree, 'dsafm_field_error').some((node) => flatText(node).includes('validate.positiveInt')), '并发数 1 提示不小于 2 的整数');
+  // 改为 3：合法，保存写 concurrency.perTask=3。
+  countInput = findAllByClass(tree, 'dsafm_input').find((node) => node.props['aria-label'] === 'field.concurrency.perTaskCount');
+  countInput.props.onChange({ target: { value: '3' } });
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  assert.equal(findByClass(tree, 'dsafm_save').props.disabled, false, '合法并发数可保存');
+  findByClass(tree, 'dsafm_save').props.onClick();
+  await tick();
+  const op = env.writes.find((item) => item.path.join('.') === 'concurrency.perTask');
+  assert.equal(op?.value, 3, '保存写入并发数 3');
+  // 关闭开关：暂存 1；风险块撤下。
+  hookIndex = 0;
+  tree = render(card.component, props);
+  findByClass(tree, 'dsafm_switch').props.onClick();
+  await tick();
+  hookIndex = 0;
+  tree = render(card.component, props);
+  assert.equal(findByClass(tree, 'dsafm_switch').props['aria-checked'], false, '关闭后暂存 1');
+  assert.equal(JSON.stringify(tree).includes('risk.taskConcurrency.title'), false, '关闭后风险块撤下');
 });
 
 test('模型并发映射表：行编辑与保存计划（set 全量／无改动置灰／未选模型行不入计划）', async () => {
@@ -15467,7 +15105,7 @@ test('模型并发映射表：行编辑与保存计划（set 全量／无改动�
   assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '空行不构成新改动（保存回到置灰——它不入计划）');
 });
 
-test('模型并发映射表：行级校验阻止保存——路由不可解析、上限非法、路由判重', async () => {
+test('模型并发映射表：行级校验阻止保存——路由不可解析、上限非法、路由判重、清空即删行', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({
@@ -15481,9 +15119,9 @@ test('模型并发映射表：行级校验阻止保存——路由不可解析�
   });
   client.apply(env.ctx);
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-  const props = { t: (key) => key, scope: env.scope, rpcCall: env.rpcCall };
+  const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
   const tree = await expandCard(card.component, props);
-  // 行一：目录选 zai/glm-5.3、上限留空 → badMax。
+  // 行一：目录选 zai/glm-5.3、上限留空 → 上限必填非法。
   findByClass(concFieldOf(tree), 'dsafm_map_add').props.onClick();
   await tick();
   hookIndex = 0;
@@ -15493,15 +15131,22 @@ test('模型并发映射表：行级校验阻止保存——路由不可解析�
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
-  assert.ok(JSON.stringify(current).includes('card.cmap.badMax'), '已选模型上限留空应提示非法');
-  assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '非法草稿禁止保存');
-  // 补上限 → 合法；再加行二选同一模型 → 判重提示、保存置灰。
+  assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '已选模型上限留空阻止保存');
+  assert.ok(JSON.stringify(current).includes('validate.positiveInt'), '留空提示正整数 ≥1');
+  // 上限输入 0：非法；输入 1：合法。
   hookIndex = 0;
   current = render(card.component, props);
+  cellControl(findAllByClass(current, 'dsafm_cmap_row')[0].props.children[1]).props.onChange({ target: { value: '0' } });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '上限 0 非法阻止保存');
   cellControl(findAllByClass(current, 'dsafm_cmap_row')[0].props.children[1]).props.onChange({ target: { value: '1' } });
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
+  assert.equal(findByClass(current, 'dsafm_save').props.disabled, false, '合法上限恢复可保存');
+  // 加行二选同一模型 → 判重提示、保存置灰。
   findByClass(concFieldOf(current), 'dsafm_map_add').props.onClick();
   await tick();
   hookIndex = 0;
@@ -15510,33 +15155,27 @@ test('模型并发映射表：行级校验阻止保存——路由不可解析�
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
+  cellControl(findAllByClass(current, 'dsafm_cmap_row')[1].props.children[1]).props.onChange({ target: { value: '2' } });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
   assert.ok(JSON.stringify(current).includes('card.cmap.duplicate'), '同路由两行应提示判重');
   assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '判重草稿禁止保存');
   // 行二切自定义输入并键入无斜杠路由 → badRoute；改成内斜杠完整路由 → 合法、可保存。
-  hookIndex = 0;
-  const withDup = render(card.component, props);
-  const customSwitch = cellControl(findAllByClass(withDup, 'dsafm_cmap_row')[1].props.children[0]);
-  customSwitch.props.onChange({ target: { value: '__custom__' } });
+  cellControl(findAllByClass(current, 'dsafm_cmap_row')[1].props.children[0]).props.onChange({ target: { value: '__custom__' } });
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
   const customCell = cellControl(findAllByClass(current, 'dsafm_cmap_row')[1].props.children[0]);
-  assert.equal(customCell.type, 'div', '自定义形态单元格是堆叠容器（文本框＋返回按钮）');
-  const textInput = customCell.props.children.find((child) => child?.type === 'input');
-  assert.ok(textInput, '自定义形态内应有文本输入');
-  textInput.props.onChange({ target: { value: 'no-slash' } });
+  assert.equal(customCell.type, 'div', '自定义形态单元格是堆叠容器');
+  customCell.props.children.find((child) => child?.type === 'input').props.onChange({ target: { value: 'no-slash' } });
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
   assert.ok(JSON.stringify(current).includes('card.cmap.badRoute'), '无斜杠路由应提示不可解析');
-  hookIndex = 0;
-  current = render(card.component, props);
-  const customCellNow = cellControl(findAllByClass(current, 'dsafm_cmap_row')[1].props.children[0]);
-  customCellNow.props.children.find((child) => child?.type === 'input').props.onChange({ target: { value: 'openrouter/a/b' } });
-  await tick();
-  hookIndex = 0;
-  current = render(card.component, props);
-  cellControl(findAllByClass(current, 'dsafm_cmap_row')[1].props.children[1]).props.onChange({ target: { value: '5' } });
+  assert.equal(findByClass(current, 'dsafm_save').props.disabled, true, '路由不可解析阻止保存');
+  const customNow = cellControl(findAllByClass(current, 'dsafm_cmap_row')[1].props.children[0]);
+  customNow.props.children.find((child) => child?.type === 'input').props.onChange({ target: { value: 'openrouter/a/b' } });
   await tick();
   hookIndex = 0;
   current = render(card.component, props);
@@ -15544,18 +15183,34 @@ test('模型并发映射表：行级校验阻止保存——路由不可解析�
   assert.equal(findByClass(current, 'dsafm_save').props.disabled, false, '合法草稿恢复保存');
   findByClass(current, 'dsafm_save').props.onClick();
   await tick();
-  const ops = env.writes.filter((op) => op.path.join('.') === 'concurrency.models');
+  let ops = env.writes.filter((op) => op.path.join('.') === 'concurrency.models');
   assert.equal(ops.length, 1);
   assert.deepEqual(
     ops[0].value,
     [
       { provider: 'zai', model: 'glm-5.3', max: 1 },
-      { provider: 'openrouter', model: 'a/b', max: 5 },
+      { provider: 'openrouter', model: 'a/b', max: 2 },
     ],
     '内斜杠路由整段保留（模型 id 含斜杠）',
   );
-  const savedConc2 = normalizeConfig(Config({ concurrency: { models: ops[0].value } }));
-  assert.deepEqual(validateEffectiveConfig(savedConc2), [], '内斜杠路由按首个斜杠拆 provider 后仍通过服务端校验');
+  const savedConc = normalizeConfig(Config({ concurrency: { models: ops[0].value } }));
+  assert.deepEqual(validateEffectiveConfig(savedConc), [], '内斜杠路由按首个斜杠拆 provider 后仍通过服务端校验');
+  // 清空某格上限＝删除该行（不写 null/""）：清空第一行上限 → 行数减一，保存写剩余一行。
+  hookIndex = 0;
+  current = render(card.component, props);
+  assert.equal(findAllByClass(current, 'dsafm_cmap_row').length, 2, '保存后仍两行');
+  cellControl(findAllByClass(current, 'dsafm_cmap_row')[0].props.children[1]).props.onChange({ target: { value: '' } });
+  await tick();
+  hookIndex = 0;
+  current = render(card.component, props);
+  assert.equal(findAllByClass(current, 'dsafm_cmap_row').length, 1, '清空上限即删除该行');
+  assert.equal(findByClass(current, 'dsafm_save').props.disabled, false, '删行是有效改动');
+  findByClass(current, 'dsafm_save').props.onClick();
+  await tick();
+  ops = env.writes.filter((op) => op.path.join('.') === 'concurrency.models');
+  assert.equal(ops.length, 2);
+  assert.deepEqual(ops[1].value, [{ provider: 'openrouter', model: 'a/b', max: 2 }], '保存写删行后的整表');
+  assert.equal(ops[1].value.some((row) => row.max === '' || row.max === null), false, '删除行不写 null/空串');
 });
 
 test('模型并发映射表：恢复默认暂存整表 clear、工作副本回种子；删除行同样走保存计划', async () => {
@@ -16713,7 +16368,7 @@ test('审查视图首读状态（审查视图读取状态/requirements §7.3:788
 
 // ── W8：设置八组、§6.4 定稿文案与退役面 ─────────────────────────────────────
 
-test('设置页恰八个折叠组，顺序与 requirements §6.1/design §9.1 一致且无退役组', async () => {
+test('设置页恰四个折叠组，顺序与 requirements §6.1/design §2.1 一致且无退役组', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
@@ -16723,16 +16378,17 @@ test('设置页恰八个折叠组，顺序与 requirements §6.1/design §9.1 �
   const heads = findAllByClass(tree, 'dsafm_group_head');
   assert.deepEqual(
     heads.map((head) => head.props.children),
-    ['group.basic', 'group.scope', 'group.modelRules', 'group.privacy', 'group.manual', 'group.queue', 'group.records', 'group.language'],
-    '八组顺序固定；evidence、reviewProtection 与 modelUsage 不再存在',
+    ['group.core', 'group.safety', 'group.concurrency', 'group.records'],
+    '四组顺序固定',
   );
   const serialized = JSON.stringify(tree);
-  for (const retired of ['group.evidence', 'group.reviewProtection', 'group.modelUsage', 'card.field.extraDirectories', 'field.reviewProtection', 'field.evidence', 'field.authorization', 'field.reviewer.toolTimeoutMs', 'field.reviewer.maxTokens', 'field.reviewer.temperature', 'field.reviewer.interpreterHints', 'field.ui.trace.maxRecords', 'field.ui.trace.maxBytes', 'field.ui.injectMaxBytes']) {
+  for (const retired of ['group.basic', 'group.scope', 'group.modelRules', 'group.privacy', 'group.manual', 'group.queue', 'group.language', 'group.evidence', 'group.reviewProtection', 'group.modelUsage', 'card.field.extraDirectories', 'field.reviewProtection', 'field.evidence', 'field.authorization', 'field.reviewer.toolTimeoutMs', 'field.reviewer.maxTokens', 'field.reviewer.temperature', 'field.reviewer.interpreterHints', 'field.ui.trace.maxRecords', 'field.ui.trace.maxBytes', 'field.ui.injectMaxBytes', 'field.ui.trace.legacyRow', 'field.ui.trace.turnSummary', 'field.ui.humanCardDuringReview', 'field.language.agent']) {
     assert.equal(serialized.includes(retired), false, `退役键/组不得回潮：${retired}`);
   }
+  assert.equal(findAllByClass(tree, 'dsafm_group').length, 4, '恰四个折叠组');
 });
 
-test('设置页收起摘要（requirements §6.1）：只取生效值显示接管、共享盘、提前作答、全局并发与记录清理状态，展开后不重复，定位按钮打开接管组', async () => {
+test('设置页收起摘要（requirements §6.1）：四组各一行只读生效值摘要，草稿不改变摘要，不改保存计划', async () => {
   for (const lang of ['zh', 'en']) {
     resetHooks();
     const client = loadClient();
@@ -16741,10 +16397,12 @@ test('设置页收起摘要（requirements §6.1）：只取生效值显示接�
         status: 'ready',
         value: {
           mode: 'rules',
-          concurrency: { max: 2 },
-          reviewer: { allowShareReads: false },
-          human: { timeoutMs: 300000 },
-          ui: { humanCardDuringReview: true, trace: { capture: 'summary', diskKeepSessions: 0, diskMaxBytes: 0 } },
+          reviewer: { model: 'zai/glm-5.3', allowShareReads: false },
+          rules: { h2Mode: 'strict' },
+          trigger: { subagents: 'review' },
+          ui: { cardStyleDuringReview: 'compact', trace: { capture: 'summary', diskKeepSessions: 5 } },
+          concurrency: { max: 2, perTask: 1 },
+          language: { ui: 'auto' },
         },
         base: {},
         user: {},
@@ -16752,9 +16410,7 @@ test('设置页收起摘要（requirements §6.1）：只取生效值显示接�
         writable: true,
       },
       call: async (endpoint) => {
-        if (endpoint === 'approveForMe/getState') {
-          return { ok: true, value: { active: true, blockedBy: null, takeover: { active: true, blocked: false, reason: null }, platform: 'win32', modelIssues: [] } };
-        }
+        if (endpoint === 'approveForMe/getState') return { ok: true, value: { active: true, blockedBy: null, takeover: { active: true, blocked: false, reason: null }, platform: 'win32', modelIssues: [] } };
         if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
         return { ok: true, value: { state: 'unknown', terminal: true } };
       },
@@ -16764,54 +16420,69 @@ test('设置页收起摘要（requirements §6.1）：只取生效值显示接�
     const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
     const props = { t: (key) => dicts[key] ?? key, scope: env.scope, ...card.options.inject() };
     let tree = await expandCard(card.component, props);
-    const groupOf = (root, id) => findAllByClass(root, 'dsafm_group').find((group) => {
-      const head = findByClass(group, 'dsafm_group_head');
-      return head?.props?.['aria-controls'] === `dsafm-group-${id}`;
-    });
+    const groupOf = (root, id) => findAllByClass(root, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === `dsafm-group-${id}`);
     const summaryText = (root, id) => {
-      const summary = findByClass(groupOf(root, id), 'dsafm_group_summary');
+      const summary = findAllByClass(groupOf(root, id), 'dsafm_group_summary')[0];
       return summary === undefined ? null : flatText(summary);
     };
-    assert.ok(summaryText(tree, 'basic').includes(dicts['summary.takeover.on']));
-    assert.ok(summaryText(tree, 'basic').includes(dicts['summary.takeover.onDetail']));
-    assert.equal(summaryText(tree, 'privacy'), dicts['summary.share.off'], '隐私组收起仍显示共享盘读取生效值');
-    assert.equal(summaryText(tree, 'manual'), dicts['summary.manual.early'], '人工组收起仍显示能否提前作答');
-    assert.ok(summaryText(tree, 'queue').includes(dicts['summary.concurrency.limit'].replace('{count}', '2')), '并发组摘要显示全局上限');
-    const records = summaryText(tree, 'records');
-    assert.ok(records.includes(dicts['option.ui.trace.capture.summary']), '记录组显示记录内容选项');
-    assert.ok(records.includes(dicts['summary.records.cleanupNone']), '记录组显示自动清理状态');
-
-    // 基本设置收起后仍显示接管状态、后果与定位按钮。
-    findByClass(groupOf(tree, 'basic'), 'dsafm_group_head').props.onClick();
+    const fill = (text, vars) => {
+      let out = text;
+      for (const [name, val] of Object.entries(vars)) out = out.replace(`{${name}}`, val);
+      return out;
+    };
+    // 核心组：自动审批开启、模型、时限（默认 180 秒）。
+    assert.equal(summaryText(tree, 'core'), fill(dicts['summary.core'], {
+      on: dicts['summary.on'],
+      model: 'zai/glm-5.3',
+      limit: fill(dicts['summary.core.limit'], { n: '180' }),
+    }), `${lang}：核心组摘要逐项填写生效值`);
+    // 安全组：H2 严格、共享盘关闭、卡片简洁、子代理审查。
+    assert.equal(summaryText(tree, 'safety'), fill(dicts['summary.safety'], {
+      h2: dicts['summary.safety.h2Strict'],
+      share: dicts['summary.off'],
+      card: dicts['summary.safety.cardCompact'],
+      subagent: dicts['summary.safety.subagentReview'],
+    }), `${lang}：安全组摘要`);
+    // 并发组：全局上限 2、同任务串行、规则 0 条、限速 0 条。
+    assert.equal(summaryText(tree, 'concurrency'), fill(dicts['summary.concurrency'], {
+      max: '2',
+      task: dicts['summary.concurrency.serial'],
+      rules: '0',
+      limits: '0',
+    }), `${lang}：并发组摘要`);
+    // 记录组：跟随 DSH、摘要、保留 5。
+    assert.equal(summaryText(tree, 'records'), fill(dicts['summary.records'], {
+      lang: dicts['summary.records.langAuto'],
+      capture: dicts['summary.records.captureSummary'],
+      keep: '5',
+    }), `${lang}：记录组摘要`);
+    // 草稿改动不改变摘要（只读生效值）：把 mode 暂存为 off。
+    const modeSelect = findAllByClass(tree, 'dsafm_input').find((node) => node.props.id === 'approve-for-me-ctl-mode');
+    modeSelect.props.onChange({ target: { value: 'off' } });
+    await tick();
     hookIndex = 0;
     tree = render(card.component, props);
-    const basic = summaryText(tree, 'basic');
-    assert.ok(basic.includes(dicts['summary.takeover.on']), '显示自动审批已开启');
-    assert.ok(basic.includes(dicts['summary.takeover.onDetail']), '显示自动批准后可直接执行的后果');
-    const locate = findByClass(groupOf(tree, 'basic'), 'dsafm_locate');
-    assert.equal(flatText(locate), dicts['summary.takeover.scope'], '提供查看接管范围按钮');
-    locate.props.onClick();
+    assert.equal(summaryText(tree, 'core'), fill(dicts['summary.core'], {
+      on: dicts['summary.on'],
+      model: 'zai/glm-5.3',
+      limit: fill(dicts['summary.core.limit'], { n: '180' }),
+    }), `${lang}：草稿不改变核心摘要（仍读生效值）`);
+    assert.equal(findByClass(tree, 'dsafm_save').props.disabled, false, `${lang}：草稿仍可保存`);
+    // 展开组不产生额外摘要、不重复渲染。
+    findByClass(groupOf(tree, 'safety'), 'dsafm_group_head').props.onClick();
     hookIndex = 0;
     tree = render(card.component, props);
-    assert.equal(findByClass(groupOf(tree, 'scope'), 'dsafm_group_panel').props.hidden, false, '定位后接管组展开');
-    assert.equal(summaryText(tree, 'scope'), null, '展开后的组不再显示摘要');
-    assert.equal(findByClass(tree, 'dsafm_save').props.disabled, true, '摘要与定位不改草稿');
+    assert.equal(findAllByClass(tree, 'dsafm_group_summary').length, 4, `${lang}：四组各恰一行摘要`);
+    assert.equal(env.writes.length, 0, `${lang}：摘要与开合不写库`);
   }
 });
 
-test('设置页组详情在强制中文与英文下完整渲染：八组问号入口与记录组说明在场，不出现退役键名（requirements §6.4.1）', async () => {
+test('设置页组详情在强制中文与英文下完整渲染：四组问号入口与记录组说明在场，不出现退役键名', async () => {
   for (const lang of ['zh', 'en']) {
     resetHooks();
     const client = loadClient();
     const env = makeCtx({
-      snapshot: {
-        status: 'ready',
-        value: { language: { ui: lang } },
-        base: {},
-        user: {},
-        revision: 1,
-        writable: true,
-      },
+      snapshot: { status: 'ready', value: { language: { ui: lang } }, base: {}, user: {}, revision: 1, writable: true },
       call: async (endpoint) => {
         if (endpoint === 'approveForMe/getState') return { ok: true, value: { active: false, blockedBy: 'mode-off', modelIssues: [] } };
         if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
@@ -16824,23 +16495,30 @@ test('设置页组详情在强制中文与英文下完整渲染：八组问号�
     const props = { t: (key) => key, scope: env.scope, ...card.options.inject() };
     let tree = await expandCard(card.component, props);
     const groupButtons = findAllByClass(tree, 'dsafm_helpbtn').filter((button) => String(button.props.className).includes('dsafm_group_help'));
-    assert.equal(groupButtons.length, 8, `${lang}：八组各有一个问号入口`);
+    assert.equal(groupButtons.length, 4, `${lang}：四组各有一个问号入口`);
     for (const button of groupButtons) button.props.onClick();
     hookIndex = 0;
     tree = render(card.component, props);
-    const recordsGroup = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-records');
-    const region = findByClass(recordsGroup, 'dsafm_helpregion');
-    assert.ok(region, `${lang}：记录组详情已展开`);
-    const text = flatText(region);
-    assert.ok(text.includes(dicts['field.ui.trace.diskKeepSessions']), `${lang}：记录组字段名按当前语言显示`);
-    assert.ok(text.includes(dicts['help.ui.trace.diskKeepSessions']), `${lang}：记录组字段说明按当前语言显示`);
-    assert.equal(text.includes('reviewer.temperature'), false, `${lang}：不显示退役字段键名`);
-    assert.equal(text.includes('ui.trace.maxRecords'), false, `${lang}：不显示退役记录字段键名`);
+    const groupOf = (id) => findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === `dsafm-group-${id}`);
+    const records = groupOf('records');
+    const recordsText = flatText(findByClass(records, 'dsafm_helpregion'));
+    assert.ok(recordsText.includes(dicts['field.ui.trace.diskKeepSessions']), `${lang}：记录组字段名按当前语言显示`);
+    assert.ok(recordsText.includes(dicts['help.ui.trace.diskKeepSessions']), `${lang}：记录组字段说明按当前语言显示`);
+    const safety = groupOf('safety');
+    const safetyText = flatText(findByClass(safety, 'dsafm_helpregion'));
+    assert.ok(safetyText.includes(dicts['help.rules.h2Mode']), `${lang}：安全组包含 H2 说明`);
+    assert.ok(safetyText.includes(dicts['help.trigger.presets']), `${lang}：安全组包含预设说明`);
+    const coreText = flatText(findByClass(groupOf('core'), 'dsafm_helpregion'));
+    assert.ok(coreText.includes(dicts['help.reviewer.model']), `${lang}：核心组包含模型选择说明`);
+    for (const text of [recordsText, safetyText, coreText]) {
+      assert.equal(text.includes('reviewer.temperature'), false, `${lang}：不显示退役字段键名`);
+      assert.equal(text.includes('ui.trace.maxRecords'), false, `${lang}：不显示退役记录字段键名`);
+    }
   }
 });
 
-test('设置页摘要不把未知当默认：生效值缺失时显示无法确认，配置受阻时显示插件配置无效（requirements §6.1）', async () => {
-  const setup = async ({ value, getState, getStateFailure = false, mode = 'rules' }) => {
+test('设置页摘要取生效值与默认：默认配置逐项成句；配置受阻与首读失败时整页阻断，不渲染表单或保存入口', async () => {
+  const setup = async ({ value = {}, getState, getStateFailure = false, mode = 'rules' } = {}) => {
     resetHooks();
     const client = loadClient();
     const env = makeCtx({
@@ -16855,68 +16533,55 @@ test('设置页摘要不把未知当默认：生效值缺失时显示无法确�
     const dicts = env.dictionaries[0].dicts.zh;
     const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
     const props = { t: (key) => dicts[key] ?? key, scope: env.scope, ...card.options.inject() };
-    let tree = await expandCard(card.component, props);
-    findByClass(tree, 'dsafm_form');
+    const tree = await expandCard(card.component, props);
     const groupOf = (id) => findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === `dsafm-group-${id}`);
     const summaryOf = (id) => {
-      const summary = findByClass(groupOf(id), 'dsafm_group_summary');
+      const summary = findAllByClass(groupOf(id), 'dsafm_group_summary')[0];
       return summary === undefined ? null : flatText(summary);
     };
-    return { dicts, summaryOf, groupOf, tree, card, props };
+    const hasText = (text) => flatText(tree).includes(text);
+    return { dicts, summaryOf, groupOf, tree, card, props, hasText };
   };
-  // 基本组：模式为 rules 但 getState 尚未确认全局接管，不显示「已开启」。
-  let view = await setup({ value: {}, getState: { takeover: { active: false, blocked: false, reason: null }, modelIssues: [] } });
-  findByClass(view.groupOf('basic'), 'dsafm_group_head').props.onClick();
-  hookIndex = 0;
-  let tree = render(view.card.component, view.props);
-  const summaryOf = (root, id) => {
-    const group = findAllByClass(root, 'dsafm_group').find((entry) => findByClass(entry, 'dsafm_group_head')?.props?.['aria-controls'] === `dsafm-group-${id}`);
-    const summary = findByClass(group, 'dsafm_group_summary');
-    return summary === undefined ? null : flatText(summary);
-  };
-  assert.equal(summaryOf(tree, 'basic'), view.dicts['summary.takeover.unknown'], '接管状态未知时不显示已开启');
-  assert.equal(summaryOf(tree, 'privacy'), view.dicts['summary.takeover.unknown'], '隐私组生效值缺失时不按关闭显示');
-  assert.equal(summaryOf(tree, 'manual'), view.dicts['summary.takeover.unknown'], '人工组生效值缺失时不按默认显示');
-  assert.equal(summaryOf(tree, 'queue'), view.dicts['summary.takeover.unknown'], '并发组生效值缺失时显示无法确认');
-  assert.equal(summaryOf(tree, 'records'), view.dicts['summary.takeover.unknown'], '记录组部分缺失时不只显示已知部分');
-  // 配置受阻：整页转为配置无效阻断，不渲染八组、组摘要或保存入口，只保留安装行、接管状态短句与重新读取。
-  view = await setup({ value: { reviewer: { allowShareReads: false }, human: { timeoutMs: 300000 }, concurrency: { max: 2 }, ui: { humanCardDuringReview: true, trace: { capture: 'summary', diskKeepSessions: 0, diskMaxBytes: 0 } } }, getState: { active: false, blockedBy: 'config-blocked', takeover: { active: false, blocked: true, reason: 'config-blocked' }, modelIssues: [] } });
-  assert.equal(findAllByClass(view.tree, 'dsafm_group').length, 0, '配置受阻时不渲染八组');
+  // 默认配置：四组摘要按默认生效值成句，不把缺失键显示成空白。
+  let view = await setup({ getState: { takeover: { active: false, blocked: false, reason: null }, modelIssues: [] } });
+  assert.ok(view.summaryOf('core').includes(view.dicts['summary.on']), '默认核心摘要显示开启');
+  assert.ok(view.summaryOf('core').includes(view.dicts['summary.core.modelFollow']), '默认核心摘要显示跟随执行模型');
+  assert.ok(view.summaryOf('core').includes('180'), '默认核心摘要显示线性默认时限 180 秒');
+  assert.ok(view.summaryOf('safety').includes(view.dicts['summary.safety.h2Strict']), '默认安全摘要 H2 严格');
+  assert.equal(view.summaryOf('safety').includes(view.dicts['summary.off']), true, '默认共享盘读取关闭');
+  assert.ok(view.summaryOf('concurrency').includes('4'), '默认并发摘要全局上限 4');
+  assert.ok(view.summaryOf('concurrency').includes(view.dicts['summary.concurrency.serial']), '默认并发摘要同任务串行');
+  assert.equal(view.summaryOf('records').includes(view.dicts['option.unlimited']), true, '默认记录摘要保留会话不限');
+  // 模式关闭：核心摘要显示关闭。
+  view = await setup({ mode: 'off', getState: { takeover: { active: false, blocked: false, reason: null }, modelIssues: [] } });
+  assert.ok(view.summaryOf('core').includes(view.dicts['summary.off']), '模式关闭时核心摘要显示关闭');
+  // 配置里 enabled=false：核心组顶部显示只读句。
+  view = await setup({ value: { enabled: false }, getState: { takeover: { active: false, blocked: false, reason: null }, modelIssues: [] } });
+  assert.ok(view.hasText(view.dicts['summary.enabled.off']), '生效 enabled=false 时显示只读句');
+  // 配置受阻（takeover blocked config-blocked）：整页阻断，不渲染四组/保存，只留接管状态短句、安装行与重新读取。
+  view = await setup({ value: { concurrency: { max: 2 } }, getState: { active: false, blockedBy: 'config-blocked', takeover: { active: false, blocked: true, reason: 'config-blocked' }, modelIssues: [] } });
+  assert.equal(findAllByClass(view.tree, 'dsafm_group').length, 0, '配置受阻时不渲染四组');
   assert.equal(findAllByClass(view.tree, 'dsafm_save').length, 0, '配置受阻时没有保存入口');
-  assert.ok(flatText(view.tree).includes(view.dicts['summary.takeover.blocked']), '配置受阻时显示插件配置无效短句');
-  assert.ok(flatText(view.tree).includes(view.dicts['install.failed']), '配置受阻时显示安装行');
-  assert.ok(flatText(view.tree).includes(view.dicts['save.reread']), '配置受阻时保留重新读取');
-  // 默认预设不在接管名单（会话级 blockedBy=preset-not-listed）但全局接管正常：摘要仍显示已开启。
-  view = await setup({ value: {}, getState: { active: false, blockedBy: 'preset-not-listed', takeover: { active: true, blocked: false, reason: null }, modelIssues: [] } });
-  findByClass(view.groupOf('basic'), 'dsafm_group_head').props.onClick();
-  hookIndex = 0;
-  tree = render(view.card.component, view.props);
-  const onByGlobal = summaryOf(tree, 'basic');
-  assert.ok(onByGlobal.includes(view.dicts['summary.takeover.on']), '会话级预设未命中不把全局已开启显示成未知');
-  assert.ok(onByGlobal.includes(view.dicts['summary.takeover.scope']), '正常开启仍提供查看接管范围按钮');
-  // 配置受阻同时默认预设不在名单：全局阻断优先，不因会话级原因盖成未知，也仍按阻断页处理。
-  view = await setup({ value: {}, getState: { active: false, blockedBy: 'preset-not-listed', takeover: { active: false, blocked: true, reason: 'config-blocked' }, modelIssues: [] } });
-  assert.equal(findAllByClass(view.tree, 'dsafm_group').length, 0, '全局配置阻断优先时不渲染八组');
-  assert.ok(flatText(view.tree).includes(view.dicts['summary.takeover.blocked']), '会话级原因不掩盖配置受阻');
-  // 模式为关闭：即使 getState 未确认全局接管也显示关闭。
-  view = await setup({ mode: 'off', value: {}, getState: { takeover: { active: false, blocked: false, reason: null }, modelIssues: [] } });
-  findByClass(view.groupOf('basic'), 'dsafm_group_head').props.onClick();
-  hookIndex = 0;
-  tree = render(view.card.component, view.props);
-  assert.equal(summaryOf(tree, 'basic'), view.dicts['summary.takeover.off'], '模式关闭时显示自动审批已关闭');
-  // 首次 getState 失败（design §10.2/需求 584、620）：不渲染空表单，显示无法确认安装状态并提供重新读取。
-  view = await setup({ value: {}, getState: undefined, getStateFailure: true });
-  assert.equal(findAllByClass(view.tree, 'dsafm_group').length, 0, '首次 getState 读取失败时不渲染八组空表单');
-  const failedText = flatText(view.tree);
-  assert.ok(failedText.includes(view.dicts['install.unknown']), '首次读取失败显示无法确认安装状态');
-  assert.ok(failedText.includes(view.dicts['save.reread']), '提供重新读取入口');
-  // 旧服务端没有 takeover：表单照常渲染，接管摘要显示无法确认。
-  view = await setup({ value: {}, getState: { active: true, blockedBy: null, modelIssues: [] } });
-  view = await setup({ value: {}, getState: { active: true, blockedBy: null, modelIssues: [] } });
-  findByClass(view.groupOf('basic'), 'dsafm_group_head').props.onClick();
-  hookIndex = 0;
-  tree = render(view.card.component, view.props);
-  assert.equal(summaryOf(tree, 'basic'), view.dicts['summary.takeover.unknown'], '旧服务端没有 takeover 时显示无法确认');
+  assert.ok(view.hasText(view.dicts['configError.title']), '配置受阻时显示只读配置错误块标题');
+  assert.ok(view.hasText(view.dicts['summary.takeover.blocked']), '配置受阻时显示插件配置无效短句');
+  assert.ok(view.hasText(view.dicts['save.reread']), '配置受阻时保留重新读取');
+  // getState.configError 带路径：显示只读配置错误块与恢复办法（configFix.concurrency.max）。
+  view = await setup({ getState: { active: false, modelIssues: [], configError: 'concurrency.max must be at least 1' } });
+  assert.equal(findAllByClass(view.tree, 'dsafm_group').length, 0, 'configError 时不渲染表单');
+  assert.equal(findAllByClass(view.tree, 'dsafm_save').length, 0, 'configError 时没有保存入口');
+  const configText = flatText(view.tree);
+  assert.ok(configText.includes('concurrency.max'), '配置错误块列出字段路径');
+  assert.ok(configText.includes(view.dicts['configFix.concurrency.max']), '配置错误块给出 concurrency.max 恢复办法');
+  assert.equal(configText.includes('configError.other'), false, '已知路径不用通用句代替');
+  // 首次 getState 失败：不渲染空表单，显示无法确认安装状态并提供重新读取。
+  view = await setup({ getStateFailure: true });
+  assert.equal(findAllByClass(view.tree, 'dsafm_group').length, 0, '首读失败时不渲染空表单');
+  assert.ok(view.hasText(view.dicts['install.unknown']), '首读失败显示无法确认安装状态');
+  assert.ok(view.hasText(view.dicts['save.reread']), '提供重新读取入口');
+  // 旧服务端没有 takeover：表单照常渲染，四组摘要在场。
+  view = await setup({ getState: { active: true, blockedBy: null, modelIssues: [] } });
+  assert.equal(findAllByClass(view.tree, 'dsafm_group').length, 4, '旧服务端仍渲染四组');
+  assert.ok(view.summaryOf('core').includes(view.dicts['summary.on']), '摘要按生效值显示');
 });
 
 test('设置页来源行：逐字段取 getState.configSources，null 或缺键写「来源未知」', async () => {
@@ -16937,18 +16602,8 @@ test('设置页来源行：逐字段取 getState.configSources，null 或缺键�
     const dicts = env.dictionaries[0].dicts.zh;
     const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
     const props = { t: (key) => dicts[key] ?? key, scope: env.scope, ...card.options.inject() };
-    const renderBasic = async () => {
-      let tree = await expandCard(card.component, props);
-      const head = findAllByClass(tree, 'dsafm_group')
-        .map((group) => findByClass(group, 'dsafm_group_head'))
-        .find((node) => node?.props?.['aria-controls'] === 'dsafm-group-scope');
-      assert.ok(head !== undefined, '接管范围组在场');
-      head.props.onClick();
-      hookIndex = 0;
-      tree = render(card.component, props);
-      return tree;
-    };
-    return { dicts, tree: await renderBasic(), card, props };
+    const tree = await expandCard(card.component, props);
+    return { dicts, tree };
   };
   const sourceOfField = (root, fieldId) => {
     const field = findAllByClass(root, 'dsafm_field').find((node) => node.props.id === `approve-for-me-field-${fieldId}`);
@@ -16959,6 +16614,8 @@ test('设置页来源行：逐字段取 getState.configSources，null 或缺键�
   };
   let view = await setup({ mode: 'user-setting' });
   assert.equal(sourceOfField(view.tree, 'mode'), '来源：用户设置', '已知字段来源按 configSources 显示');
+  view = await setup({ 'reviewer.allowShareReads': 'host-config' });
+  assert.equal(sourceOfField(view.tree, 'reviewer-allowShareReads'), '来源：DSH 配置', '逐字段取对应路径的来源');
   view = await setup(null);
   assert.equal(sourceOfField(view.tree, 'mode'), '来源：来源未知', 'configSources 为 null 时写来源未知');
   view = await setup({});
@@ -16996,8 +16653,8 @@ test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字�
   // 逐个核：字段外壳（dsafm_field）与分组（dsafm_group）必须带 key，且 key 与其 id/面板 id 一致。
   const fields = findAllByClass(tree, 'dsafm_field');
   const groups = findAllByClass(tree, 'dsafm_group');
-  assert.equal(fields.length, 31, '字段外壳应 31 个');
-  assert.equal(groups.length, 8, '分组应 8 个');
+  assert.equal(fields.length, 19, '字段外壳应 19 个');
+  assert.equal(groups.length, 4, '分组应 4 个');
   for (const field of fields) {
     const id = String(field.props.id ?? '');
     assert.match(id, /^approve-for-me-field-(.+)$/u, `字段外壳应带 id（实得 ${JSON.stringify(id)}）`);
@@ -17046,11 +16703,11 @@ test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字�
   const quiet = audit('默认态', form);
   assert.deepEqual(
     quiet.classCounts,
-    { dsafm_group: 8, dsafm_footer: 1 },
-    '默认态固定兄弟的类别与数量：八分组、页脚',
+    { dsafm_group: 4, dsafm_footer: 1 },
+    '默认态固定兄弟的类别与数量：四分组、页脚',
   );
-  const quietPrivacy = findAllByClass(form, 'dsafm_group').find((group) => JSON.stringify(group).includes('dsafm-group-privacy'));
-  assert.equal(findByClass(quietPrivacy, 'dsafm_datause')?.props.key, 'datause', '资料使用提醒在隐私组内且带 key');
+  const quietCore = findAllByClass(form, 'dsafm_group').find((group) => JSON.stringify(group).includes('dsafm-group-core'));
+  assert.equal(findAllByClass(quietCore, 'dsafm_datause').length, 1, '资料使用提醒在核心组模型行内');
   assert.equal(quiet.fixed.find((node) => node.props.className === 'dsafm_footer')?.props.key, 'footer', '页脚 key');
   // 安装说明在场时（本地文件服务不可用）：安装块是固定兄弟、必须带 key，且不与页脚等冲突；
   // 文件服务提示行在安装块内部，不另起固定兄弟。
@@ -17087,143 +16744,63 @@ test('设置页表单兄弟节点带稳定 key：组外提示增减不改变字�
   assert.equal(findAllNodes(brokenNotice, (node) => node.type === 'button')[0], undefined, '该态没有按钮——它需要 key 是因为它与全局警告相邻，不是因为有可聚焦子节点');
 });
 
-test('requirements §6.4 定稿文案逐项落库（中英，动态占位符只换名字）', () => {
+test('requirements §6.4 总表定稿文案逐项落库（中英，动态占位符只换名字）', () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
   client.apply(env.ctx);
   const { zh, en } = env.dictionaries[0].dicts;
-  const rows = [
-    ['field.reviewer.timeoutMs', '审查时限（毫秒）', 'Review time limit (ms)'],
-    ['hint.reviewer.timeoutMs', '准备材料、调查和模型判断共用这段时间。0 表示立即超时。', 'Preparing material, investigating, and reaching a model decision share this time limit. A value of 0 times out immediately.'],
-    ['help.reviewer.timeoutMs', '排队通常单独计时。开启「排队计入审查时限」后，排队也占用这段时间。重试不会重新计时。', 'Queueing is timed separately by default. If you turn on “Count queue time toward review,” time in the queue also counts toward this limit. A retry does not reset the timer.'],
-    ['datause.title', '审查会使用哪些资料', 'What information is used for review'],
-    ['datause.body', '自动审批会将判断所需的命令、相关对话和文件内容发送给所选的审查模型服务。这些资料可能包含项目中的私人信息、密码或密钥。启用前，请确认所选模型服务适合处理这些资料。', 'Automatic approval sends the commands, relevant conversations, and file contents needed for its decision to the selected review model service. This information may include private project information, passwords, or keys. Before enabling automatic approval, make sure the selected model service is suitable for handling this information.'],
-    // 共享盘读取开关与说明（§6.4 第 384 行）与 §6.4.2 选择器原文（D6／ISS-513：设置页选项与占位文案取需求原文）。
-    ['field.reviewer.allowShareReads', '允许自动审批读取共享盘', 'Allow automatic approval to read network shares'],
-    ['hint.reviewer.allowShareReads', '开启后，审查器可以按需读取 DSH 有权访问的共享盘资料，并把判断所需的内容发给所选审查模型。此设置不会给执行助手增加权限。', 'When enabled, the reviewer can read relevant material from network shares that DSH can access and send what it needs for the decision to the selected review model. This setting does not grant the acting assistant additional permissions.'],
-    ['card.bool.on', '开启', 'On'],
-    ['card.bool.off', '关闭', 'Off'],
-    ['card.value.unset', '未设置，沿用默认值', 'Not set; using the default'],
-    ['option.mode.rules', '规则检查和模型审查', 'Check rules and review with a model'],
-    ['option.mode.off', '不接管审批', 'Leave approvals to DSH'],
-    ['option.human.timeoutFrom.request', '收到审批申请时', 'When the request arrives'],
-    ['option.human.timeoutFrom.handoff', '转交人工时', 'At manual handoff'],
-    ['option.ui.trace.capture.off', '不采集详情', 'No detail capture'],
-    ['option.language.ui.auto', '跟随 DSH', 'Follow DSH'],
-    // 记录视图“跳过的项目”里的旧记录目录分类标签：需求“跳过原因（分别计量）”一行的现有原文（design §4.3）。
-    // 合并项标签与旧记录的文件分类标签不是需求定稿文案，另见下一条“链接标签来源”用例。
-    ['invest.skip.symlinkDirsSkipped', '未跟随的链接目录', 'Linked directories not followed'],
-    ['field.fallback', '自动审查未允许时', 'When automatic review does not approve'],
-    ['option.fallback.reject', '直接拒绝', 'Reject'],
-    ['option.fallback.ask', '交给人工决定', 'Ask for a manual decision'],
-    ['hint.fallback', '有些请求会直接拒绝，例如命中拒绝规则。这些请求不会转给人工。由插件接管的委派子代理请求也不会转给人工。', 'Some requests are denied directly, for example when they match a denial rule. Those requests don’t go to manual approval, and neither do requests the plugin handles for delegated agents.'],
-    ['help.fallback', '分叉会话可像主会话一样转给人工。这两类会话能否在审查结束前作答，由「审查期间显示人工审批卡片」另行设置。', 'Forked sessions can go to manual approval just like main sessions. In both, the separate “Show the approval card during review” setting controls whether you can answer before review finishes.'],
-    ['field.ui.humanCardDuringReview', '审查期间显示人工审批卡片', 'Show the approval card during review'],
-    ['field.human.timeoutMs', '人工等待时限', 'Manual approval time limit'],
-    // 工具名单与文本拒绝规则两项已退役：不再有控件、短句或帮助文案；
-    // 这里只保留人工等待时限的常驻说明。
-    ['hint.human.timeoutMs', '单位为毫秒。0 表示不等待人工答复。', 'In milliseconds. Zero means no time to answer manually.'],
-    ['help.human.timeoutMs', '人工时限为 0 时不显示可抢答的卡片；如果申请转交人工，就立即拒绝。自动审查仍使用自己的时限。', 'At zero, the card is not available for an early manual answer. A manual handoff is denied immediately. Automatic review keeps its own time limit.'],
-    ['group.basic', '基本设置', 'Basic settings'],
-    ['group.basic.hint', '选择默认审查模型和推理强度，设置审查时限，以及自动审查未允许时如何处理。', 'Choose the default review model and reasoning effort, set a time limit, and decide what happens if automatic review does not approve.'],
-    ['group.scope', '接管范围与审批规则', 'Approval scope and rules'],
-    ['group.scope.hint', '选择哪些权限预设使用自动审批，设置可批准的最高权限。命中强制拒绝规则的申请不会交给模型或人工。', 'Choose which permission presets use automatic approval and the highest permission it can grant. Mandatory denials go to neither a model nor a person.'],
-    ['group.modelRules', '模型选择规则', 'Model selection rules'],
-    ['group.modelRules.hint', '根据执行助手使用的模型选择审查模型和推理强度。会话里单独选择的模型优先。', 'Choose a review model and reasoning effort based on the assistant’s model. A model selected for the session takes priority.'],
-    ['group.privacy', '审查资料与隐私', 'Review data and privacy'],
-    ['group.privacy.hint', '了解哪些资料会发给审查模型，选择是否允许审查器读取共享盘。', 'See what goes to the review model and choose whether the reviewer may read network shares.'],
-    ['group.manual', '人工审批', 'Manual approval'],
-    ['group.manual.hint', '设置主会话和分叉会话能否在审查期间提前作答，以及等待人工答复的时限。', 'Choose whether you can answer during review in main and forked sessions, and set the time limit for a manual answer.'],
-    ['group.queue', '排队与并发', 'Queue and concurrency'],
-    ['group.queue.hint', '限制同时审查的申请数，设置有多少申请可以排队、最多等多久。', 'Limit simultaneous reviews and set how many requests can queue and how long they can wait.'],
-    ['group.records', '审查记录', 'Review records'],
-    ['group.records.hint', '选择是否显示记录页、在本机保存哪些内容，以及何时清理旧记录。', 'Choose whether to show the records page, what to save on this computer, and when to clean up old records.'],
-    ['group.language', '语言与通知', 'Language and notifications'],
-    ['group.language.hint', '分别选择界面和审查使用的语言，设置哪些结果要通知执行助手。', 'Choose interface and review languages separately and decide which outcomes to send to the assistant.'],
-    ['countdown.review', '正在审查，还剩 {n} 秒', 'Reviewing · {n} s left'],
-    ['countdown.seconds', '等待你决定。若未作答，{n} 秒后自动拒绝。', 'Waiting for your decision. If you do not answer, the request will be denied in {n} s.'],
-    ['cardstate.waiting.error', '自动审查未能完成。这不是操作危险的判定。', 'Automatic review could not finish. This is not a determination that the action is unsafe.'],
-    // 第 541–543 行：模型拒绝、审查超时、排队到点、队列已满、关闭排队与准备材料超时各自成句。
-    ['cardstate.waiting.deny', '模型未允许这项操作。理由：{reason}。', 'The model did not approve this action. Reason: {reason}.'],
-    ['cardstate.waiting.denyNoReason', '模型未允许这项操作，但没有说明原因。', 'The model did not approve this action and gave no reason.'],
-    ['cardstate.waiting.timeout', '自动审查超时，未取得结论。', 'Automatic review timed out without a decision.'],
-    ['cardstate.waiting.queueTimeout', '排队时间已到，模型尚未开始审查。', 'The queue wait expired before model review began.'],
-    ['cardstate.waiting.queueFull', '队列已满，本次申请未进入模型审查。', 'The queue is full. This request did not reach model review.'],
-    ['cardstate.waiting.queueDisabled', '申请不能立即开始，当前设置不允许排队。', 'The request could not start immediately and queueing is disabled.'],
-    ['cardstate.waiting.assembleTimeout', '准备材料超时，模型尚未开始审查。', 'Preparing the material timed out before model review began.'],
-    // 结构化结论分行标签与等级（§6.4.5 第 570–571 行）。
-    ['conclusion.riskLevel', '风险等级', 'Risk level'],
-    ['conclusion.authorizationLevel', '授权程度', 'Authorization level'],
-    ['conclusion.line', '{label}：{value}', '{label}: {value}'],
-    ['level.risk.low', '低', 'Low'],
-    ['level.risk.medium', '中', 'Medium'],
-    ['level.risk.high', '高', 'High'],
-    ['level.risk.critical', '严重', 'Critical'],
-    ['level.risk.unknown', '未知', 'Unknown'],
-    ['level.authorization.unknown', '未知', 'Unknown'],
-    ['level.authorization.low', '低', 'Low'],
-    ['level.authorization.medium', '中', 'Medium'],
-    ['level.authorization.high', '高', 'High'],
-    ['view.empty', '当前没有可显示的审查记录。', 'There are no review records to show.'],
-    ['view.readFailedEmpty', '未能读取审查记录。', 'Could not load review records.'],
-    ['view.detailLoadFailed', '未能读取这条记录的详情。', 'Could not load this record’s details.'],
-    ['view.staleList', '未能刷新。当前显示的是上次读取的内容。', 'Could not refresh. Showing the last result that loaded.'],
-    ['view.partial', '只读到了部分内容。', 'Only part of the information could be loaded.'],
-    ['view.reload', '重新读取', 'Reload'],
-    ['view.noOutcome', '本次未记录最终审批结果。', 'No final approval outcome was recorded.'],
-    ['list.outcome', '最终审批：{v}', 'Final outcome: {v}'],
-    ['view.approvalEnded', '这次审批已结束。更改设置不会改变本次结果。', 'This approval has ended. Changing settings won’t change its outcome.'],
-    ['view.stillAnswerable', '仍可在这张审批卡片上决定。', 'You can still decide on this approval card.'],
-    // 安装详情文件服务句（§6.4.3）、会话选模两句（§6.4.3）、故障定位事实与原位操作（§6.4.4）。
-    ['install.fileServiceUnavailable', 'DSH 暂时不能为审查读取本地文件。请联系管理员检查文件服务。', 'DSH cannot currently read local files for review. Ask your administrator to check the file service.'],
-    ['composer.takeoverNext', '插件将独立调用 {model} 审查下一次申请。', 'The plugin will make a separate call to {model} for the next review.'],
-    ['composer.pendingSession', '会话开始后将使用此设置。', 'This setting will apply when the session starts.'],
-    ['limit.field', '本次限制：{field}', 'Limit for this request: {field}'],
-    ['limit.value', '当时生效的上限：{limit}', 'Limit in effect: {limit}'],
-    ['limit.usage', '本次用量：{usage}', 'Usage for this request: {usage}'],
-    ['limit.source', '上限来源：{source}', 'Limit source: {source}'],
-    ['limit.valueMissing', '未记录当时的上限。', 'The limit in effect was not recorded.'],
-    ['limit.usageMissing', '本次用量未知。', 'Usage for this request is unknown.'],
-    ['limit.sourceUnknown', '上限来源未知。', 'The limit source is unknown.'],
-    ['limit.actionLocate', '查看「{field}」设置', 'View the “{field}” setting'],
-    ['limit.actionReadonly', '设置可查看，但此处不能修改。', 'You can view the setting but cannot change it here.'],
-    ['limit.actionNone', '当前无法打开插件设置。', 'Plugin settings cannot be opened here.'],
-    ['limit.actionService', '此限制由模型服务决定，不能在插件中修改。', 'The model service sets this limit. It cannot be changed in the plugin.'],
-    // ISS-562：读取完整度三态（§6.4 总表第 406 行、§6.4.5 第 592 行）与审查流退出状态（§6.4.5 第 584 行）。
-    ['view.noOutcomeUnknown', '无法确认最终审批结果。', 'The final approval outcome could not be confirmed.'],
-    ['view.damagedLines', '部分记录行已损坏，其余可读内容仍可查看。', 'Some record lines are damaged. The readable entries are still available.'],
-    ['view.tornLastLine', '最后一条记录不完整。', 'The last record is incomplete.'],
-    ['view.streamExit.unconfirmed.waited', '已等待 {ms} 毫秒，仍未确认模型调用已结束。', 'Waited {ms} ms without confirmation that the model call ended.'],
-    ['view.streamExit.unconfirmed', '尚未确认模型调用已结束。', 'The model call has not been confirmed to have ended.'],
-    ['view.streamExit.error', '模型调用在退出时出错：{reason}。', 'The model call reported an error while stopping: {reason}.'],
-    ['view.streamExit.exited-late', '请求结束后，模型调用才确认退出。', 'The model call was confirmed to have ended after the request ended.'],
-  ];
-  for (const [key, expectedZh, expectedEn] of rows) {
-    assert.equal(zh[key], expectedZh, `zh ${key} 必须与 §6.4 逐字一致`);
-    assert.equal(en[key], expectedEn, `en ${key} 必须与 §6.4 逐字一致`);
-    assert.deepEqual(placeholdersOf(zh[key]), placeholdersOf(expectedZh), `zh ${key} 占位符与 §6.4 原稿一致`);
-    assert.deepEqual(placeholdersOf(en[key]), placeholdersOf(expectedEn), `en ${key} 占位符与 §6.4 原稿一致`);
-  }
-  // 专项规则七种形态名称也是 §6.4.6 定稿：直接解析“H 形态”行，不在这里转抄。
-  const formKeys = [
-    'hard.form.posixRmRecursiveForce',
-    'hard.form.psDeleteRecurse',
-    'hard.form.cmdDelForce',
-    'hard.form.cmdRdSubdirsQuiet',
-    'hard.form.deleteTargetNotLiteral',
-    'hard.form.mshtaLoadUrl',
-    'hard.form.rundll32FileprotocolhandlerLoadUrl',
-  ];
-  // 该行形态列是七项形态名（design §13.2：整列匹配原稿行，不手抄；copyRowOf 抛错即原稿行缺失）。
-  const formRow = copyRowOf('6.4.6', /^H 形态按实际命中选择，不因目标缺失改变判定；命令名按原文$/u);
-  const zhForms = formRow.zh;
-  const enForms = formRow.en;
-  assert.equal(zhForms.length, formKeys.length, '中文 H 形态行应有七项');
-  assert.equal(enForms.length, formKeys.length, '英文 H 形态行应有七项');
-  for (const [index, key] of formKeys.entries()) {
-    assert.equal(zh[key], zhForms[index], `zh ${key} 逐字取需求原稿形态名`);
-    assert.equal(en[key], enForms[index], `en ${key} 逐字取需求原稿形态名`);
+  const row = (key) => copyRowOf('6.4', new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'u'));
+  const plain = (text) => text.replace(/\*\*/gu, '');
+  let r = row('默认模型空白项');
+  assert.equal(zh['card.unset'], plain(r.zh[0]), 'zh card.unset 取总表「默认模型空白项」');
+  assert.equal(en['card.unset'], plain(r.en[0]), 'en card.unset 取总表「默认模型空白项」');
+  r = row('选模处资料说明');
+  assert.equal(zh['datause.recommend'] + zh['datause.body'], plain(r.zh[0]), 'zh 选模处资料说明两句');
+  assert.equal(`${en['datause.recommend']} ${en['datause.body']}`, plain(r.en[0]), 'en 选模处资料说明两句');
+  r = row('子代理开关名称与说明');
+  assert.equal(zh['field.trigger.subagents'], plain(r.zh[0]), 'zh 子代理开关名称');
+  assert.equal(zh['hint.trigger.subagents'], r.zh[1], 'zh 子代理开关说明');
+  assert.equal(en['field.trigger.subagents'], plain(r.en[0]), 'en 子代理开关名称');
+  assert.equal(en['hint.trigger.subagents'], r.en[1], 'en 子代理开关说明');
+  r = row('H2 两档名称');
+  assert.equal(zh['option.rules.h2Mode.strict'], r.zh[0], 'zh H2 严格档');
+  assert.equal(zh['option.rules.h2Mode.recurse-and-autovar'], r.zh[1], 'zh H2 实验档');
+  assert.equal(en['option.rules.h2Mode.strict'], r.en[0], 'en H2 严格档');
+  assert.equal(en['option.rules.h2Mode.recurse-and-autovar'], r.en[1], 'en H2 实验档');
+  r = row('共享盘读取说明');
+  assert.equal(zh['field.reviewer.allowShareReads'], plain(r.zh[0]), 'zh 共享盘开关名称');
+  assert.equal(zh['hint.reviewer.allowShareReads'], r.zh[1], 'zh 共享盘开关说明');
+  assert.equal(en['field.reviewer.allowShareReads'], plain(r.en[0]), 'en 共享盘开关名称');
+  assert.equal(en['hint.reviewer.allowShareReads'], r.en[1], 'en 共享盘开关说明');
+  r = row('同任务并发实验风险提醒');
+  assert.equal(zh['risk.taskConcurrency.title'], plain(r.zh[0]), 'zh 并发风险标题');
+  assert.equal(zh['risk.taskConcurrency.order'], plain(r.zh[1]).replace(/^- /u, ''), 'zh 并发风险第一句');
+  assert.equal(zh['risk.taskConcurrency.duplicate'], plain(r.zh[2]).replace(/^- /u, ''), 'zh 并发风险第二句');
+  assert.equal(en['risk.taskConcurrency.title'], plain(r.en[0]), 'en 并发风险标题');
+  assert.equal(en['risk.taskConcurrency.order'], plain(r.en[1]).replace(/^- /u, ''), 'en 并发风险第一句');
+  assert.equal(en['risk.taskConcurrency.duplicate'], plain(r.en[2]).replace(/^- /u, ''), 'en 并发风险第二句');
+  r = row('审批卡状态条（审查中 / 排队中 / 转人工）');
+  assert.deepEqual([zh['cardline.reviewing'], zh['cardline.queued'], zh['cardline.handoff']], r.zh, 'zh 审批卡状态条三句');
+  assert.deepEqual([en['cardline.reviewing'], en['cardline.queued'], en['cardline.handoff']], r.en, 'en 审批卡状态条三句');
+  r = row('审批卡抢答展开按钮');
+  assert.equal(zh['dock.takeover'], plain(r.zh[0]), 'zh 抢答展开按钮');
+  assert.equal(en['dock.takeover'], plain(r.en[0]), 'en 抢答展开按钮');
+  r = row('审查记录筛选胶囊');
+  assert.deepEqual([zh['view.filter.all'], zh['view.filter.denied'], zh['view.filter.human']], r.zh[0].split(' / '), 'zh 筛选胶囊三枚');
+  assert.deepEqual([en['view.filter.all'], en['view.filter.denied'], en['view.filter.human']], r.en[0].split(' / '), 'en 筛选胶囊三枚');
+  r = row('审查记录结果徽章');
+  assert.deepEqual([zh['badge.allow'], zh['badge.modelDeny'], zh['badge.rule'], zh['badge.failed'], zh['badge.humanAllow'], zh['badge.humanDeny'], zh['badge.cancelled']], r.zh[0].split(' / '), 'zh 结果徽章七枚');
+  assert.deepEqual([en['badge.allow'], en['badge.modelDeny'], en['badge.rule'], en['badge.failed'], en['badge.humanAllow'], en['badge.humanDeny'], en['badge.cancelled']], r.en[0].split(' / '), 'en 结果徽章七枚');
+  r = row('上游限流提示（429 重试后仍受限）');
+  assert.equal(zh['cardstate.waiting.providerRateLimited'], plain(r.zh[0]), 'zh 上游限流提示');
+  assert.equal(en['cardstate.waiting.providerRateLimited'], plain(r.en[0]), 'en 上游限流提示');
+  // 动态占位符名称与定稿句一致。
+  for (const [key, srcZh, srcEn] of [
+    ['cardline.reviewing', zh['cardline.reviewing'], zh['cardline.reviewing']],
+    ['cardstate.waiting.providerRateLimited', zh['cardstate.waiting.providerRateLimited'], en['cardstate.waiting.providerRateLimited']],
+  ]) {
+    assert.deepEqual(placeholdersOf(srcZh), placeholdersOf(srcEn), `${key} 占位符一致`);
   }
 });
 
@@ -17244,254 +16821,133 @@ test('记录视图的链接标签来源：合并项中文取需求负责人的�
   assert.equal(en['invest.skip.symlinkFilesSkipped'], 'Linked files not followed', '旧记录文件分类英文：设计建议句，待定稿');
 });
 
-test('requirements §6.4.2–§6.4.5 英文键逐字核对（复核清单 36 键＋同法补漏 6 键）', () => {
-  // 中文侧已逐字落库，这里只锁英文原文。占位符按代码现有实参名保留（{v}／{n}），
-  // 不把客户端实参改成需求表里的 {value}／{count}。
-  resetHooks();
-  const client = loadClient();
-  const env = makeCtx();
-  client.apply(env.ctx);
-  const { en } = env.dictionaries[0].dicts;
-  const listed = [
-    // §6.4.2 设置页、选择器与辅助技术名称（第 478、482、490、498、502 行）。
-    ['card.cmap.unset', 'Not selected'],
-    ['option.allowEscalationTo.workspace-write', 'Workspace write access'],
-    ['seconds.resolved', 'In effect: {v}'],
-    ['card.map.parent', 'Assistant model'],
-    ['card.map.col.reviewer', 'Review model'],
-    ['card.map.backToList', 'Choose from list'],
-    ['card.presets.count', 'Selected: {n}'],
-    ['card.presets.default', 'Default'],
-    // 设置页“记录内容”选择器的 off 项取 §6.4.2 第 504 行“不采集详情／No detail capture”；
-    // 记录视图里的采集档值才是 §6.4.5 第 596 行的“不采详情／Details off”（capture.off），两处不是同一个键。
-    ['option.ui.trace.capture.off', 'No detail capture'],
-    ['capture.off', 'Details off'],
-    // §6.4.3 会话选模（第 514 行）。
-    ['composer.empty', 'No models available'],
-    // 审批卡按钮按 §6.4 总表第 388 行“Reject / Allow once”；“Allowed once”是 §6.4.5
-    // 第 565 行的记录结论值，不是这个按钮的文案。
-    ['dock.allowOnce', 'Allow once'],
-    // 记录详情标签按 §6.4.5 第 573 行“Request reason”；“Reason for the request”是
-    // §6.4.4 第 538 行审批卡字段的英文，不是详情标签。
-    ['detail.requestReason', 'Request reason'],
-    // §6.4.5 记录列表、详情与调查摘要（第 558–582 行）。
-    ['view.retry', 'Try again'],
-    ['list.outcome', 'Final outcome: {v}'],
-    ['list.decision', 'Model decision: {v}'],
-    ['view.legacyRow', 'Older record'],
-    ['invest.status.cancelled', 'Cancelled'],
-    ['invest.status.unavailable', 'Unavailable'],
-    // 调查状态取 §6.4.5 第 582 行“Timed out”；“Timeout”是第 566 行决定方式的值。
-    ['invest.status.timeout', 'Timed out'],
-    ['detail.decisionSource', 'Decision made by'],
-    ['detail.preset', 'Permission preset'],
-    ['detail.rationaleSource', 'Rationale source'],
-    ['detail.finishReason', 'Finish reason'],
-    ['detail.degraded', 'Missing information or errors'],
-    ['detail.writeError', 'Write error'],
-    ['detail.schemaVersion', 'Record format version'],
-    ['detail.toolArgsSummary', 'Argument summary'],
-    ['detail.callId', 'Call ID'],
-    ['detail.reviewId', 'Record ID'],
-    ['detail.reasoning', 'Reasoning returned by the model'],
-    ['enum.unknown', '{v} (unrecognized value)'],
-    // 跳过原因按第 579 行原文大小写；调查摘要里该片段位于“skipped: ”之后，仍用句首大写原文。
-    ['invest.skip.filesBinary', 'Binary or non-text files'],
-    // 结论续核来源取第 611 行整句的“You can continue checking {source}.”，{source} 必须带
-    // 冠词才能与句义及服务端 lib/core/decision-texts.js 的通知原文一致；第 582 行是调查范围
-    // 的 standalone 标签，不是这几个组合片段的英文。
-    ['conclusion.source.current', 'the current session'],
-    ['conclusion.source.parent', 'the parent session'],
-    ['conclusion.source.root', 'the root session'],
-  ];
-  // 36 键含记录视图采集档值 capture.off（与设置页选择器 option.ui.trace.capture.off 是两个键）。
-  assert.equal(listed.length, 36, '复核清单恰 36 键');
-  for (const [key, expected] of listed) {
-    assert.equal(en[key], expected, `en.${key} 必须与 requirements §6.4.2–§6.4.5 英文原文逐字一致`);
-  }
-  // 按“中文逐字命中、英文不等于对应原文”同法补漏：同一英文术语在各键一致。
-  const also = [
-    ['card.map.col.parent', 'Assistant model'],
-    ['card.cmap.col.model', 'Review model'],
-    ['composer.label', 'Review model'],
-    ['composer.section.effort', 'Reasoning effort'],
-    ['detail.effort', 'Reasoning effort'],
-    ['view.review', 'Review records'],
-  ];
-  assert.equal(also.length, 6, '同法补漏清单恰 6 键');
-  for (const [key, expected] of also) {
-    assert.equal(en[key], expected, `en.${key} 必须与 requirements 英文原文逐字一致`);
-  }
-});
-
-test('requirements §6.4.1 设置名称、常驻短句与展开说明逐字落库（中英；原稿行→字典键映射）', () => {
-  // 来源 docs/requirements.md §6.4.1（design §13.2）：需求原稿是唯一来源，映射只写「原稿条件列整列正则 →
-  // 字典键」，不转抄任何文案。每行「名称<br>常驻短句<br>展开说明」三个位置依次对应三个字典键；
-  // 同一名称另被控件键复用（如 card.field.defaultModel／card.map.col.effort／card.presets.label）。
-  // 映射从原稿每一行出发：找不到映射、映射匹配不到原稿行、或文案不一致时测试失败并指出小节与条件列。
+test('requirements §6.2 新增键中英成对且退役键零残留', () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
   client.apply(env.ctx);
   const { zh, en } = env.dictionaries[0].dicts;
-  /** 位置 0＝名称，1＝常驻短句，2＝展开说明；每个位置可列多个共享原文的字典键。 */
-  const SETTINGS_ROWS = [
-    [/^`reviewer\.model`$/u, [['card.field.defaultModel'], ['hint.reviewer.model'], ['help.reviewer.model']]],
-    [/^推理强度（模型行与规则行，会话菜单共用短句）$/u, [['card.map.col.effort'], ['hint.effort'], ['help.effort']]],
-    [/^`mode`$/u, [['field.mode'], ['hint.mode'], ['help.mode']]],
-    [/^`trigger\.presets`$/u, [['card.presets.label'], ['hint.trigger.presets'], ['help.trigger.presets']]],
-    [/^`trigger\.unknown`$/u, [['field.trigger.unknown'], ['hint.trigger.unknown'], ['help.trigger.unknown']]],
-    [/^`trigger\.subagents`$/u, [['field.trigger.subagents'], ['hint.trigger.subagents'], ['help.trigger.subagents']]],
-    [/^`trigger\.auditEverySkip`$/u, [['field.trigger.auditEverySkip'], ['hint.trigger.auditEverySkip'], ['help.trigger.auditEverySkip']]],
-    [/^`allowEscalationTo`$/u, [['field.allowEscalationTo'], ['hint.allowEscalationTo'], ['help.allowEscalationTo']]],
-    [/^`unknownSubject`$/u, [['field.unknownSubject'], ['hint.unknownSubject'], ['help.unknownSubject']]],
-    [/^`reviewer\.parentModelRules`$/u, [['card.field.parentModelRules'], ['hint.reviewer.parentModelRules'], ['help.reviewer.parentModelRules']]],
-    [/^`ui\.humanCardDuringReview`$/u, [['field.ui.humanCardDuringReview'], ['hint.ui.humanCardDuringReview'], ['help.ui.humanCardDuringReview']]],
-    [/^`human\.timeoutMs`$/u, [['field.human.timeoutMs'], ['hint.human.timeoutMs'], ['help.human.timeoutMs']]],
-    [/^`human\.timeoutFrom`$/u, [['field.human.timeoutFrom'], ['hint.human.timeoutFrom'], ['help.human.timeoutFrom']]],
-    [/^`concurrency\.max`$/u, [['field.concurrency.max'], ['hint.concurrency.max'], ['help.concurrency.max']]],
-    [/^`concurrency\.perSession`$/u, [['field.concurrency.perSession'], ['hint.concurrency.perSession'], ['help.concurrency.perSession']]],
-    [/^`concurrency\.models`$/u, [['card.field.concurrencyModels'], ['hint.concurrency.models'], ['help.concurrency.models']]],
-    [/^`concurrency\.queueMax`$/u, [['field.concurrency.queueMax'], ['hint.concurrency.queueMax'], ['help.concurrency.queueMax']]],
-    [/^`concurrency\.queueTimeoutMs`$/u, [['field.concurrency.queueTimeoutMs'], ['hint.concurrency.queueTimeoutMs'], ['help.concurrency.queueTimeoutMs']]],
-    [/^`concurrency\.queueCountsTowardReview`$/u, [['field.concurrency.queueCountsTowardReview'], ['hint.concurrency.queueCountsTowardReview'], ['help.concurrency.queueCountsTowardReview']]],
-    [/^`ui\.trace\.ownView`$/u, [['field.ui.trace.ownView'], ['hint.ui.trace.ownView'], ['help.ui.trace.ownView']]],
-    [/^`ui\.trace\.capture`$/u, [['field.ui.trace.capture'], ['hint.ui.trace.capture'], ['help.ui.trace.capture']]],
-    [/^`ui\.trace\.turnSummary`$/u, [['field.ui.trace.turnSummary'], ['hint.ui.trace.turnSummary'], ['help.ui.trace.turnSummary']]],
-    [/^`ui\.trace\.legacyRow`$/u, [['field.ui.trace.legacyRow'], ['hint.ui.trace.legacyRow'], ['help.ui.trace.legacyRow']]],
-    [/^`ui\.trace\.diskKeepSessions`$/u, [['field.ui.trace.diskKeepSessions'], ['hint.ui.trace.diskKeepSessions'], ['help.ui.trace.diskKeepSessions']]],
-    [/^`ui\.trace\.diskMaxBytes`$/u, [['field.ui.trace.diskMaxBytes'], ['hint.ui.trace.diskMaxBytes'], ['help.ui.trace.diskMaxBytes']]],
-    [/^`language\.ui`$/u, [['field.language.ui'], ['hint.language.ui'], ['help.language.ui']]],
-    [/^`language\.agent`$/u, [['field.language.agent'], ['hint.language.agent'], ['help.language.agent']]],
-    [/^`ui\.inject`$/u, [['field.ui.inject'], ['hint.ui.inject'], ['help.ui.inject']]],
+  const added = [
+    'group.core', 'group.safety', 'group.concurrency', 'group.records',
+    'summary.core', 'summary.safety', 'summary.concurrency', 'summary.records', 'summary.enabled.off',
+    'field.mode', 'field.rules.h2Mode', 'option.rules.h2Mode.strict', 'option.rules.h2Mode.recurse-and-autovar',
+    'field.ui.cardStyleDuringReview', 'option.ui.cardStyleDuringReview.compact', 'option.ui.cardStyleDuringReview.expanded',
+    'field.concurrency.perTask', 'field.concurrency.perTaskCount', 'field.language.ui', 'field.ui.trace.diskKeepSessions', 'field.ui.trace.ownView',
+    'option.unlimited', 'option.safety.advanced', 'option.concurrency.modelRules', 'option.concurrency.rateLimits',
+    'tag.experimental', 'tag.subagent', 'hint.timeoutZero',
+    'configFix.concurrency.max', 'configFix.concurrency.models.max',
+    'card.save', 'card.clearUnlimited', 'action.copy', 'action.copied',
+    'validate.positiveInt', 'validate.seconds', 'validate.unlimited', 'validate.rowMaxRequired',
+    'view.filter.all', 'view.filter.denied', 'view.filter.human',
+    'badge.allow', 'badge.modelDeny', 'badge.rule', 'badge.failed', 'badge.humanAllow', 'badge.humanDeny', 'badge.cancelled',
+    'cardline.reviewing', 'cardline.queued', 'cardline.handoff',
+    'dock.takeover', 'cardstate.waiting.providerRateLimited',
+    'composer.restoreDefault', 'effort.default',
   ];
-  const table = parseRequirements().tables.get('6.4.1');
-  assert.ok(Array.isArray(table) && table.length > 0, 'requirements.md §6.4.1 应有文案原表');
-  // 跨审批参考理由的实验（§3.1.5、design §12）：名称、常驻短句与展开说明逐字落库。
-  // 第 658、659 行的范围、费用与保留说明并入同一展开说明；`{retention}` 句由设置页按记录设置实值填写。
-  const EXPERIMENT_ROWS = [
-    '实验：跨审批复用分析',
-    '实验：使用往次分析的范围与保留',
-    '实验：调用与费用；保留说明接用记录设置的实际位置和期限',
-    '实验：不适用的原因；暂时没有可用分析不等于设置已关闭',
+  for (const key of added) {
+    assert.ok(typeof zh[key] === 'string' && zh[key].length > 0, `zh 应有非空键 ${key}`);
+    assert.ok(typeof en[key] === 'string' && en[key].length > 0, `en 应有非空键 ${key}`);
+  }
+  const retired = [
+    'view.retention', 'view.approvalEnded', 'view.stillAnswerable', 'detail.stage',
+    'group.basic', 'group.basic.hint', 'group.scope', 'group.scope.hint', 'group.modelRules', 'group.modelRules.hint',
+    'group.privacy', 'group.privacy.hint', 'group.manual', 'group.manual.hint', 'group.queue', 'group.queue.hint', 'group.language', 'group.language.hint',
+    'card.resetAll', 'card.section.trigger', 'card.section.model', 'card.section.advanced',
+    'countdown.review', 'countdown.seconds', 'cardstate.reviewingQueued', 'cardstate.reviewingAssembling', 'cardstate.waiting',
+    'composer.followGlobal', 'composer.followGlobalShort', 'shareReads.driveTypesUnavailable', 'risk.disk.none', 'risk.disk.afterSave',
   ];
-  const matched = new Set();
-  const experimentRows = [];
-  for (const row of table) {
-    if (EXPERIMENT_ROWS.includes(row.key)) {
-      experimentRows.push(row.key);
-      if (row.key === '实验：跨审批复用分析') {
-        assert.equal(zh['field.reviewer.reusePastAnalyses'], linesOf(row, 'zh', 0));
-        assert.equal(en['field.reviewer.reusePastAnalyses'], linesOf(row, 'en', 0));
-        assert.equal(zh['hint.reviewer.reusePastAnalyses'], linesOf(row, 'zh', 1));
-        assert.equal(en['hint.reviewer.reusePastAnalyses'], linesOf(row, 'en', 1));
-        assert.ok(zh['help.reviewer.reusePastAnalyses'].includes(linesOf(row, 'zh', 2), `§6.4.1「${row.key}」中文展开说明应落库`));
-        assert.ok(en['help.reviewer.reusePastAnalyses'].includes(linesOf(row, 'en', 2), `§6.4.1「${row.key}」英文展开说明应落库`));
-      } else if (row.key === '实验：使用往次分析的范围与保留') {
-        assert.ok(zh['help.reviewer.reusePastAnalyses'].includes(linesOf(row, 'zh', 0), `§6.4.1「${row.key}」中文展开说明应落库`));
-        assert.ok(en['help.reviewer.reusePastAnalyses'].includes(linesOf(row, 'en', 0), `§6.4.1「${row.key}」英文展开说明应落库`));
-      } else if (row.key === '实验：调用与费用；保留说明接用记录设置的实际位置和期限') {
-        for (let index = 0; index < 2; index++) {
-          assert.ok(zh['help.reviewer.reusePastAnalyses'].includes(linesOf(row, 'zh', index), `§6.4.1「${row.key}」中文展开说明第 ${index + 1} 句应落库`));
-          assert.ok(en['help.reviewer.reusePastAnalyses'].includes(linesOf(row, 'en', index), `§6.4.1「${row.key}」英文展开说明第 ${index + 1} 句应落库`));
-        }
-        assert.equal(zh['help.reviewer.reusePastAnalyses.retention'], linesOf(row, 'zh', 2));
-        assert.equal(en['help.reviewer.reusePastAnalyses.retention'], linesOf(row, 'en', 2));
-      } else {
-        assert.equal(zh['crossApproval.reason.capture-off'], linesOf(row, 'zh', 0));
-        assert.equal(zh['crossApproval.reason.task-unclear'], linesOf(row, 'zh', 1));
-        assert.equal(zh['crossApproval.reason.recipient-unclear'], linesOf(row, 'zh', 2));
-        assert.equal(zh['crossApproval.reason.no-analysis'], linesOf(row, 'zh', 3));
-        assert.equal(en['crossApproval.reason.capture-off'], linesOf(row, 'en', 0));
-        assert.equal(en['crossApproval.reason.task-unclear'], linesOf(row, 'en', 1));
-        assert.equal(en['crossApproval.reason.recipient-unclear'], linesOf(row, 'en', 2));
-        assert.equal(en['crossApproval.reason.no-analysis'], linesOf(row, 'en', 3));
-      }
-      continue;
-    }
-    const entry = SETTINGS_ROWS.find(([pattern]) => pattern.test(row.key));
-    assert.ok(entry, `§6.4.1 原稿行「${row.key}」缺少映射（原稿改稿时请补映射）`);
-    assert.equal(matched.has(entry), false, `§6.4.1 原稿行「${row.key}」被多个映射匹配或重复`);
-    matched.add(entry);
-    const positions = entry[1];
-    assert.equal(row.zh.length, positions.length, `§6.4.1「${row.key}」中文句数与映射位置数一致`);
-    assert.equal(row.en.length, positions.length, `§6.4.1「${row.key}」英文句数与映射位置数一致`);
-    for (let index = 0; index < positions.length; index++) {
-      for (const key of positions[index]) {
-        assert.equal(zh[key], linesOf(row, 'zh', index), `zh ${key} 必须与 requirements §6.4.1「${row.key}」第 ${index} 句逐字一致`);
-        assert.equal(en[key], linesOf(row, 'en', index), `en ${key} 必须与 requirements §6.4.1「${row.key}」第 ${index} 句逐字一致`);
-      }
-    }
+  for (const key of retired) {
+    assert.equal(zh[key], undefined, `zh 退役键不得存在：${key}`);
+    assert.equal(en[key], undefined, `en 退役键不得存在：${key}`);
   }
-  assert.deepEqual(experimentRows, EXPERIMENT_ROWS, '§6.4.1 实验行仍是预期四项');
-  assert.equal(table.length, SETTINGS_ROWS.length + experimentRows.length, '§6.4.1 全表每行都有唯一映射或实验行处理');
-  for (const entry of SETTINGS_ROWS) {
-    assert.ok(matched.has(entry), `映射条目 ${entry[0]} 匹配不到 §6.4.1 的任何原稿行`);
-  }
-  // 总表「共享盘读取开关与说明；在选择前可见」行（§6.4 第 448 行）：名称与常驻短句两栏仍逐字取总表原文。
-  const shareRow = copyRowOf('6.4', /^共享盘读取开关与说明；在选择前可见$/u);
-  assert.equal(linesOf(shareRow, 'zh', 0), zh['field.reviewer.allowShareReads']);
-  assert.equal(linesOf(shareRow, 'en', 0), en['field.reviewer.allowShareReads']);
-  assert.equal(linesOf(shareRow, 'zh', 1), zh['hint.reviewer.allowShareReads']);
-  assert.equal(linesOf(shareRow, 'en', 1), en['hint.reviewer.allowShareReads']);
+  assert.equal(Object.keys(zh).sort().length, Object.keys(en).sort().length, 'zh 与 en 键数相等');
 });
-test('磁盘保留为 0 时保持需求常驻短句，不显示不保留/不设上限；帮助文本按新零语义', async () => {
-  for (const [lang, keepHint, maxBytesHint] of [
-    [
-      'zh',
-      '超过上限会删除最久没有写入的已结束会话记录。0 关闭这项清理。',
-      '超过上限会清理已结束会话的记录。0 关闭这项清理。',
-    ],
-    [
-      'en',
-      'Above the limit, the oldest inactive finished-session records are deleted. Zero disables this limit.',
-      'Above the limit, records of finished sessions are removed. Zero disables this limit.',
-    ],
-  ]) {
-    resetHooks();
-    const client = loadClient();
-    const env = makeCtx({
-      snapshot: {
-        status: 'ready',
-        value: { ui: { trace: { diskKeepSessions: 0, diskMaxBytes: 0 } } },
-        base: {},
-        user: {},
-        revision: 1,
-        writable: true,
-      },
-    });
-    client.apply(env.ctx);
-    const dicts = env.dictionaries[0].dicts;
-    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-    const props = { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() };
-    const tree = await expandCard(card.component, props);
-    const fieldOf = (id) => findAllNodes(tree, (node) => node.type === primitivesStub.SettingsValueField).find((node) => node.props.id === id);
-    assert.equal(fieldOf('approve-for-me-ctl-ui-trace-diskKeepSessions').props.hint, keepHint, `${lang} 文件数维度 0 显示需求常驻短句`);
-    assert.equal(fieldOf('approve-for-me-ctl-ui-trace-diskMaxBytes').props.hint, maxBytesHint, `${lang} 总量维度 0 显示需求常驻短句`);
-    if (lang === 'zh') {
-      assert.equal(dicts.zh['help.ui.trace.diskKeepSessions'].includes('不保留'), false, '不得写不保留');
-      assert.equal(dicts.zh['help.ui.trace.diskMaxBytes'].includes('不设上限'), false, '不得写不设上限');
-      assert.ok(dicts.zh['hint.ui.trace.diskKeepSessions'].includes('0 关闭这项清理'), '0 解释为关闭自动清扫');
-      assert.ok(dicts.zh['help.ui.trace.diskMaxBytes'].includes('会话数上限仍单独生效'), '两个上限仍分别生效');
-      assert.equal(dicts.zh['help.ui.trace.diskKeepSessions'].includes('默认 200'), false, '不把旧默认写进帮助');
-      assert.equal(dicts.zh['help.ui.trace.diskMaxBytes'].includes('默认 64 MiB'), false, '不把旧默认写进帮助');
-      assert.equal(dicts.zh['view.retention'].includes('默认 200）'), false, '保留范围不写旧磁盘默认 200');
-      assert.equal(dicts.zh['view.retention'].includes('默认 64 MiB'), false, '保留范围不写旧磁盘默认 64 MiB');
+
+test('设置页字段字典齐备：新 FIELDS 字段的 field/hint/help 中英成对，旧字段键零残留', () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx();
+  client.apply(env.ctx);
+  const { zh, en } = env.dictionaries[0].dicts;
+  // 新设计 FIELDS 的配置路径（普通行 + 专用控件）。
+  const paths = [
+    'mode', 'fallback', 'reviewer.timeoutMs', 'rules.h2Mode', 'reviewer.allowShareReads', 'ui.cardStyleDuringReview', 'trigger.subagents',
+    'allowEscalationTo', 'concurrency.max', 'language.ui', 'ui.inject', 'ui.trace.capture', 'ui.trace.diskKeepSessions', 'ui.trace.ownView',
+    'reviewer.model', 'trigger.presets', 'reviewer.parentModelRules', 'concurrency.models', 'concurrency.perTask',
+  ];
+  for (const path of paths) {
+    assert.ok(typeof zh[`hint.${path}`] === 'string' && zh[`hint.${path}`].length > 0, `zh hint.${path} 应在场`);
+    assert.ok(typeof en[`hint.${path}`] === 'string' && en[`hint.${path}`].length > 0, `en hint.${path} 应在场`);
+    assert.ok(typeof zh[`help.${path}`] === 'string' && zh[`help.${path}`].length > 0, `zh help.${path} 应在场`);
+    assert.ok(typeof en[`help.${path}`] === 'string' && en[`help.${path}`].length > 0, `en help.${path} 应在场`);
+  }
+  const retiredFields = ['trigger.unknown', 'trigger.auditEverySkip', 'unknownSubject',
+    'ui.humanCardDuringReview', 'human.timeoutMs', 'human.timeoutFrom', 'concurrency.perSession', 'concurrency.queueMax',
+    'concurrency.queueTimeoutMs', 'concurrency.queueCountsTowardReview', 'ui.trace.turnSummary', 'ui.trace.legacyRow', 'ui.trace.maxRecords',
+    'ui.trace.maxBytes', 'ui.injectMaxBytes', 'language.agent', 'language.prompt', 'reviewer.maxTokens', 'reviewer.temperature',
+    'reviewer.interpreterHints', 'reviewer.reusePastAnalyses'];
+  for (const path of retiredFields) {
+    for (const prefix of ['field.', 'hint.', 'help.']) {
+      assert.equal(zh[`${prefix}${path}`], undefined, `zh 退役键不得存在：${prefix}${path}`);
+      assert.equal(en[`${prefix}${path}`], undefined, `en 退役键不得存在：${prefix}${path}`);
     }
+  }
+  // 关键新标签逐字。
+  assert.equal(zh['field.mode'], '启用自动审批');
+  assert.equal(zh['field.reviewer.timeoutMs'], '单次审查时限（秒）');
+  assert.equal(zh['field.language.ui'], '界面与理由语言');
+  assert.equal(zh['field.ui.trace.diskKeepSessions'], '保留已结束会话数');
+  assert.equal(zh['field.ui.trace.ownView'], '显示审查记录页');
+  assert.equal(en['field.mode'], 'Enable auto approval');
+  assert.equal(en['field.reviewer.timeoutMs'], 'Review time limit (seconds)');
+  assert.equal(en['field.language.ui'], 'UI and rationale language');
+  assert.equal(en['field.ui.trace.diskKeepSessions'], 'Finished sessions to keep');
+  assert.equal(en['field.ui.trace.ownView'], 'Show review records tab');
+});
+test('磁盘保留按新语义：diskKeepSessions 留空显示「不限」且提示留空不自动删除；diskMaxBytes 不进页面、无双零风险句', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    snapshot: {
+      status: 'ready',
+      value: { ui: { trace: { diskKeepSessions: '', diskMaxBytes: 0 } } },
+      base: {},
+      user: {},
+      revision: 1,
+      writable: true,
+    },
+  });
+  client.apply(env.ctx);
+  const dicts = env.dictionaries[0].dicts;
+  assert.equal(dicts.zh['hint.ui.trace.diskKeepSessions'], '留空表示不自动删除。');
+  assert.equal(dicts.en['hint.ui.trace.diskKeepSessions'], 'Leave blank for no automatic deletion.');
+  assert.equal(dicts.zh['option.unlimited'], '不限');
+  assert.equal(dicts.en['option.unlimited'], 'Unlimited');
+  assert.equal(dicts.zh['help.ui.trace.diskKeepSessions'].includes('不保留'), false, '帮助不写不保留');
+  assert.equal(dicts.zh['help.ui.trace.diskKeepSessions'].includes('不设上限'), false, '帮助不写不设上限');
+  const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+  for (const lang of ['zh', 'en']) {
+    hookIndex = 0;
+    const tree = await expandCard(card.component, { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() });
+    const text = JSON.stringify(tree);
+    assert.equal(text.includes('risk.disk.none'), false, '不再显示双零磁盘风险句');
+    const keep = findAllNodes(tree, (node) => node.props?.id === 'approve-for-me-ctl-ui-trace-diskKeepSessions')[0];
+    assert.ok(keep, '保留已结束会话数字段在场');
+    assert.equal(keep.props.text, '', '留空按不限显示');
+    assert.equal(keep.props.placeholder, dicts[lang]['option.unlimited'], '占位显示「不限」');
+    assert.equal(keep.props.hint, dicts[lang]['hint.ui.trace.diskKeepSessions'], '常驻提示为留空不自动删除');
+    assert.equal(findAllNodes(tree, (node) => node.props?.id === 'approve-for-me-ctl-ui-trace-diskMaxBytes').length, 0, 'diskMaxBytes 不在页面');
+    assert.equal(text.includes('ui.trace.diskMaxBytes'), false, '页面无 diskMaxBytes 键');
   }
 });
 
-test('设置风险提示逐字取 §6.4.2 原文：状态短语与共同后果分行，风险图标与背景/侧边线，接管与记录定位（中英）', async () => {
+test('设置风险提示逐字取 §6.4 新键：全文采集与扩大接管分行显示、风险图标与字段/组外切换定位（中英）', async () => {
   assert.ok(SOURCE.includes('.dsafm_f_warn.dsafm_riskline{'), '字段内风险行有独立样式');
   assert.ok(SOURCE.includes('border-left:3px solid var(--dsw-alias-state-warn-secondary)'), '风险行有侧边强调线');
   assert.ok(SOURCE.includes('background:var(--dsw-alias-state-warn-tertiary)'), '风险行有随主题调整的淡色背景');
   assert.ok(SOURCE.includes('.dsafm_out_risk{'), '组外风险有独立样式');
   assert.ok(SOURCE.includes('.dsafm_out_fault{'), '组外故障有独立样式而非错误样式');
-  assert.match(SOURCE, /\.dsafm_out_error svg[^{}]*\{color:var\(--dsw-alias-state-error-primary\)/u);
   assert.match(SOURCE, /\.dsafm_locate\{[^}]*min-height:24px;min-width:24px/u);
-  for (const head of ['dsafm_map_head', 'dsafm_cmap_head']) {
-    assert.ok(SOURCE.split(`.${head}{`)[1].split('}')[0].includes('var(--dsw-alias-label-secondary)'));
-  }
   const mount = async (lang, value) => {
     resetHooks();
     const client = loadClient();
@@ -17512,9 +16968,8 @@ test('设置风险提示逐字取 §6.4.2 原文：状态短语与共同后果�
     hookIndex = 0;
     return render(view.card.component, view.props);
   };
-  const locateOf = (dicts, fieldKey) => dicts['risk.locate'].replace('{field}', dicts[fieldKey]);
   for (const lang of ['zh', 'en']) {
-    // 当前全文记录：状态短语与共同后果是两个分行文本，组外风险带“查看记录设置”定位。
+    // 当前全文记录：状态短语与共同后果是两个分行文本，组外风险带「查看记录设置」定位。
     let view = await mount(lang, { mode: 'off', ui: { trace: { capture: 'full' } } });
     let notice = findAllByClass(view.tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['risk.capture.current']));
     assert.ok(notice, `${lang} 当前全文记录风险在记录组收起时于组外可见`);
@@ -17531,65 +16986,43 @@ test('设置风险提示逐字取 §6.4.2 原文：状态短语与共同后果�
     assert.ok(fieldWarn && String(fieldWarn.props.className).includes('dsafm_riskline'), `${lang} 字段旁风险行沿用风险样式`);
     assert.equal(findAllNodes(fieldWarn, (node) => node.type === primitivesStub.IconWarningTriangleOutlineRegular).length, 1, `${lang} 字段旁风险行带警示图标`);
     assert.equal(findAllByClass(tree, 'dsafm_out_risk').some((node) => flatText(node).includes(view.dicts['risk.capture.current'])), false, `${lang} 展开后组外不重复当前全文记录风险`);
-
-    // 保存后改为全文：显示“保存后将开始保存全文记录。”与共同后果。
+    // 保存后改为全文：显示「保存后将开始保存全文记录。」与共同后果。
     view = await mount(lang, { mode: 'off', ui: { trace: { capture: 'summary' } } });
-    let captureFieldNode = fieldOfId(view.tree, 'approve-for-me-ctl-ui-trace-capture');
-    const captureSelect = findAllByClass(captureFieldNode, 'dsafm_input').find((node) => node.type === 'select');
+    const captureSelect = findAllByClass(fieldOfId(view.tree, 'approve-for-me-ctl-ui-trace-capture'), 'dsafm_input').find((node) => node.type === 'select');
     captureSelect.props.onChange({ target: { value: 'full' } });
     await tick();
     tree = renderWith(view);
     notice = findAllByClass(tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['risk.capture.full']));
     assert.ok(notice, `${lang} 保存后将开始全文记录的风险可见`);
     assert.deepEqual(findAllByClass(notice, 'dsafm_riskpart').map((part) => flatText(part)), [view.dicts['risk.capture.full'], view.dicts['risk.capture.risk']], `${lang} 保存后全文记录的两句分行逐字显示`);
-
-    // 保存后扩大接管范围：显示需求原文与“查看接管范围”定位。
+    // 保存后扩大接管范围：核心组默认展开，风险行挂在模式字段旁；收起核心组后显示在组外并带定位。
     view = await mount(lang, { mode: 'off', ui: { trace: { capture: 'summary' } } });
-    const modeField = fieldOfId(view.tree, 'approve-for-me-ctl-mode');
-    const modeSelect = findAllByClass(modeField, 'dsafm_input').find((node) => node.type === 'select');
+    const modeSelect = findAllByClass(fieldOfId(view.tree, 'approve-for-me-ctl-mode'), 'dsafm_input').find((node) => node.type === 'select');
     modeSelect.props.onChange({ target: { value: 'rules' } });
     await tick();
     tree = renderWith(view);
+    const modeField = fieldOfId(tree, 'approve-for-me-ctl-mode');
+    assert.ok(findAllByClass(modeField, 'dsafm_f_warn').some((node) => flatText(node).includes(view.dicts['risk.takeover.expanded'])), `${lang} 保存后扩大接管范围的风险在模式字段旁可见`);
+    findByClass(findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-core'), 'dsafm_group_head').props.onClick();
+    tree = renderWith(view);
     notice = findAllByClass(tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['risk.takeover.expanded']));
-    assert.ok(notice, `${lang} 保存后扩大接管范围的风险可见`);
+    assert.ok(notice, `${lang} 收起核心组后扩大接管风险在组外可见`);
     assert.equal(flatText(findByClass(notice, 'dsafm_locate')), view.dicts['summary.takeover.scope'], `${lang} 接管风险带查看接管范围定位`);
-    const expanded = () => findAllByClass(renderWith(view), 'dsafm_out_risk').some((node) => flatText(node).includes(view.dicts['risk.takeover.expanded']));
+    findByClass(findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-core'), 'dsafm_group_head').props.onClick();
+    tree = renderWith(view);
+    // 无关时限错误不能抹掉接管风险。
+    const expanded = () => JSON.stringify(renderWith(view)).includes(view.dicts['risk.takeover.expanded']);
     findAllNodes(tree, (node) => node.type === primitivesStub.SettingsValueField)[0].props.onEdit('-1');
     assert.ok(expanded(), '无关时限错误不能抹掉接管风险');
+    // 清除 off 后继承 rules：仍显示扩大接管风险。
     modeSelect.props.onChange({ target: { value: '' } });
     assert.ok(expanded(), '清除 off 后继承 rules');
-    view = await mount(lang, { mode: 'rules', trigger: { presets: ['auto-approve'], subagents: 'skip' } });
-    const sub = fieldOfId(view.tree, 'approve-for-me-ctl-trigger-subagents');
-    findByClass(sub, 'dsafm_input').props.onChange({ target: { value: 'review' } });
-    assert.ok(expanded(), '扩大到委派子代理');
+    // 仍关闭接管时新增预设不会扩大范围。
     view = await mount(lang, { mode: 'off', trigger: { presets: [] } });
     findByClass(view.tree, 'dsafm_picker').props.onClick();
     const picker = fieldOfId(renderWith(view), 'approve-for-me-ctl-trigger-presets');
     findAllNodes(picker, (node) => node.props?.type === 'checkbox')[0].props.onChange();
     assert.equal(expanded(), false, '仍关闭接管时新增预设不会扩大范围');
-
-    // 磁盘保留两项生效值为 0：显示当前不自动清理风险，定位到具体字段。
-    view = await mount(lang, { ui: { trace: { capture: 'off', diskKeepSessions: 0, diskMaxBytes: 0 } } });
-    notice = findAllByClass(view.tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['risk.disk.none']));
-    assert.ok(notice, `${lang} 磁盘两项为 0 的当前风险可见`);
-    assert.equal(flatText(findByClass(notice, 'dsafm_locate')), locateOf(view.dicts, 'field.ui.trace.diskMaxBytes'), `${lang} 磁盘风险定位按钮用检查字段原文`);
-    findByClass(notice, 'dsafm_locate').props.onClick();
-    const disk = fieldOfId(renderWith(view), 'approve-for-me-ctl-ui-trace-diskMaxBytes');
-    assert.ok(flatText(disk).includes(view.dicts['risk.disk.none']), '展开记录组后磁盘风险仍在对应字段旁');
-    // 当前两项非 0、草稿保存后均为 0：只在草稿两项都暂存为 0 时预告保存后不再自动清理。
-    view = await mount(lang, { ui: { trace: { capture: 'off', diskKeepSessions: 5, diskMaxBytes: 1024 } } });
-    for (const id of ['approve-for-me-ctl-ui-trace-diskKeepSessions', 'approve-for-me-ctl-ui-trace-diskMaxBytes']) {
-      const field = fieldOfId(view.tree, id);
-      findAllNodes(field, (node) => node.type === primitivesStub.SettingsValueField)[0].props.onEdit('0');
-      await tick();
-      hookIndex = 0;
-      view.tree = render(view.card.component, view.props);
-    }
-    notice = findAllByClass(view.tree, 'dsafm_out_risk').find((node) => flatText(node).includes(view.dicts['risk.disk.afterSave']));
-    assert.ok(notice, `${lang} 草稿两项都为 0 时显示保存后不再自动清理风险`);
-    assert.equal(flatText(findByClass(notice, 'dsafm_locate')), locateOf(view.dicts, 'field.ui.trace.diskMaxBytes'), `${lang} 保存后磁盘风险定位按钮用检查字段原文`);
-    findByClass(notice, 'dsafm_locate').props.onClick();
-    assert.ok(flatText(fieldOfId(renderWith(view), 'approve-for-me-ctl-ui-trace-diskMaxBytes')).includes(view.dicts['risk.disk.afterSave']));
   }
 });
 
@@ -17598,7 +17031,7 @@ test('同页恢复：按 effect 依赖重读目录，轮询更新占用且不覆
   const interval = globalThis.setInterval;
   const cancel = globalThis.clearInterval;
   try {
-    for (const entry of ['composer', 'poll', 'reread']) {
+    for (const entry of ['composer', 'reread']) {
       resetHooks();
       const effects = [];
       let cursor = 0;
@@ -17660,7 +17093,7 @@ test('同页恢复：按 effect 依赖重读目录，轮询更新占用且不覆
         mode(tree).props.onChange({ target: { value: 'off' } });
         assert.ok(findByClass(tree, 'dsafm_health'));
         occupied = 0;
-        poll();
+        await env.pushSnapshot(() => {});
         tree = await settle();
         assert.equal(findAllByClass(tree, 'dsafm_health').length, 0);
         assert.equal(mode(tree).props.value, 'off');
@@ -17676,42 +17109,35 @@ test('同页恢复：按 effect 依赖重读目录，轮询更新占用且不覆
   }
 });
 
-test('配置整体无效：设置页显示插件未能加载、校验原因与接管状态短句，不渲染八组表单或保存入口', async () => {
-  const sentence = {
-    zh: '插件配置无效，暂由 DSH 审批。',
-    en: 'The plugin configuration is invalid. DSH is handling approvals.',
-  };
-  const fullSentence = {
-    zh: '插件配置无效，暂由 DSH 审批。请检查 DSH 启动日志，修正配置后再试。',
-    en: 'The plugin configuration is invalid. DSH is handling approvals. Check the DSH startup log, correct the configuration, and try again.',
-  };
+test('配置整体无效：设置页显示只读配置错误块与恢复办法、健康行与接管短句，不渲染四组表单或保存入口', async () => {
   for (const lang of ['zh', 'en']) {
     resetHooks();
     const client = loadClient();
     const env = makeCtx({
       snapshot: { status: 'ready', value: { mode: 'rules' }, base: {}, user: {}, revision: 1, writable: true },
       call: async (endpoint) => (endpoint === 'approveForMe/getState'
-        ? { ok: true, value: { takeover: { active: false, blocked: true, reason: 'config-blocked' }, install: { status: 'failed', reason: 'config-invalid', detail: 'concurrency.models[1].model' }, concurrency: { unconfirmedStreams: 3, routeSuspended: [{provider: 'p', model: 'stuck', unconfirmedOutstanding: 3}], streamSuspendThreshold: 2, globalReserved: 1 } } }
+        ? { ok: true, value: { takeover: { active: false, blocked: true, reason: 'config-blocked' }, install: { status: 'failed', reason: 'config-invalid', detail: 'concurrency.models[1].max' }, concurrency: { unconfirmedStreams: 3, routeSuspended: [{ provider: 'p', model: 'stuck', unconfirmedOutstanding: 3 }], streamSuspendThreshold: 2, globalReserved: 1 } } }
         : { ok: true, value: {} }),
     });
     client.apply(env.ctx);
     const dicts = env.dictionaries[0].dicts;
     const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
     const tree = await expandCard(card.component, { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() });
-    assert.equal(findAllByClass(tree, 'dsafm_group').length, 0, `${lang} 不渲染八组表单与组摘要`);
+    assert.equal(findAllByClass(tree, 'dsafm_group').length, 0, `${lang} 不渲染四组表单与组摘要`);
     assert.equal(findAllByClass(tree, 'dsafm_auto_notice').length, 0, `${lang} 不渲染 auto 警示`);
     assert.equal(findAllByClass(tree, 'dsafm_save').length, 0, `${lang} 没有保存按钮`);
-    const notice = findByClass(tree, 'dsafm_install_notice');
-    assert.ok(notice, `${lang} 显示安装说明块`);
-    const text = flatText(notice);
-    assert.ok(text.includes(dicts[lang]['install.failed']), `${lang} 显示插件未能加载`);
-    assert.ok(text.includes(lang === 'zh' ? '详情：concurrency.models[1].model' : 'Details: concurrency.models[1].model'));
+    const block = findByClass(tree, 'dsafm_config_error');
+    assert.ok(block, `${lang} 显示只读配置错误块`);
+    assert.equal(block.props.role, 'alert', `${lang} 错误块为 alert`);
+    const text = flatText(block);
+    assert.ok(text.includes(dicts[lang]['configError.title']), `${lang} 显示配置错误标题`);
+    assert.ok(text.includes('concurrency.models[1].max'), `${lang} 列出字段路径`);
+    assert.ok(text.includes(dicts[lang]['configFix.concurrency.models.max']), `${lang} 给出模型限速行恢复办法`);
+    assert.equal(text.includes(dicts[lang]['configError.other']), false, `${lang} 已知路径不用通用句`);
     const health = flatText(findByClass(tree, 'dsafm_health'));
     assert.match(health, /p\/stuck/u);
     assert.match(health, /3/u);
     assert.match(health, /1/u);
-    assert.ok(text.includes(sentence[lang]), `${lang} 显示配置受阻短句`);
-    assert.ok(!text.includes(fullSentence[lang]), `${lang} 设置页不重复会话控件完整句`);
     assert.equal(findAllByClass(tree, 'dsafm_form_blocked').length, 1, `${lang} 阻断页`);
   }
 });
@@ -17816,7 +17242,7 @@ test('委派子代理接管方式设置（trigger.subagents）：两种取值成
   assert.equal(written[0].value, 'skip', '保存新取值');
 });
 
-test('记录保留上限按新语义（design §2.3）：diskMaxBytes 不进页面，diskKeepSessions 留空显示「不限」且不再有双零风险句', async () => {
+test('记录保留上限按新语义（design §2.3）：diskMaxBytes 不进页面，diskKeepSessions 留空显示「不限」且无旧双零风险句', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({
@@ -17829,11 +17255,11 @@ test('记录保留上限按新语义（design §2.3）：diskMaxBytes 不进页�
   const tree = await expandCard(card.component, { t: (key) => dicts.zh[key] ?? key, scope: env.scope, ...card.options.inject() });
   const text = JSON.stringify(tree);
   assert.equal(text.includes('risk.disk.none'), false, '不再显示双零磁盘增长风险句');
+  assert.equal(text.includes('diskMaxBytes'), false, 'diskMaxBytes 不在页面');
   const keep = findAllNodes(tree, (node) => node.props?.id === 'approve-for-me-ctl-ui-trace-diskKeepSessions')[0];
   assert.ok(keep, '保留已结束会话数字段仍在场');
-  assert.equal(keep.props.value, '', '旧值 0 读作留空（不限）');
   assert.equal(keep.props.placeholder, dicts.zh['option.unlimited'], '占位显示「不限」');
-  assert.equal(findAllNodes(tree, (node) => node.props?.id === 'approve-for-me-ctl-ui-trace-diskMaxBytes').length, 0, 'diskMaxBytes 不在页面');
+  assert.equal(keep.props.hint, dicts.zh['hint.ui.trace.diskKeepSessions'], '常驻提示为留空不自动删除');
 });
 
 test('英文界面的内置自动审批预设：中文默认名与说明按界面语言本地化，用户覆盖项保持原值', async () => {
@@ -17929,46 +17355,36 @@ test('退役 RPC 在客户端不再出现（design §12.3；不新造未定义�
   }
 });
 
-test('首屏审查时限与人工备用逐字取 requirements §6.4 总表原文（第 445 行要求逐字，中英）', () => {
+test('首屏与设置页定稿句：核心字段名称、常驻说明与资料用途逐字落库（中英）', () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx();
   client.apply(env.ctx);
   const { zh, en } = env.dictionaries[0].dicts;
-  // 条件列整列匹配（design §13.2）：用「原稿行 → 字典键」映射，不取子串；原稿行缺失时 copyRowOf 抛错。
   const pairs = [
-    ['field.reviewer.timeoutMs', /^审查时限$/u],
-    ['hint.reviewer.timeoutMs', /^审查时限常驻说明$/u],
-    ['help.reviewer.timeoutMs', /^审查时限详细说明$/u],
-    ['field.fallback', /^自动审查后的处置设置$/u],
-    ['hint.fallback', /^处置方式选择前可见$/u],
-    ['help.fallback', /^人工备用详细说明$/u],
+    ['field.mode', '启用自动审批', 'Enable auto approval'],
+    ['field.reviewer.timeoutMs', '单次审查时限（秒）', 'Review time limit (seconds)'],
+    ['hint.reviewer.timeoutMs', '准备材料、调查和模型判断共用这段时间，排队不占用。建议不小于 10 秒。', 'Preparing material, investigating, and reaching a model decision share this time limit; queueing does not count toward it. 10 seconds or more is recommended.'],
+    ['field.fallback', '自动审查未允许时', 'When automatic review does not approve'],
+    ['hint.fallback', '有些请求会直接拒绝，例如命中拒绝规则。这些请求不会转给人工。由插件接管的委派子代理请求也不会转给人工。', 'Some requests are denied directly, for example when they match a denial rule. Those requests don’t go to manual approval, and neither do requests the plugin handles for delegated agents.'],
+    ['field.language.ui', '界面与理由语言', 'UI and rationale language'],
+    ['hint.language.ui', '选择插件设置、审批卡和记录使用的语言。', 'Choose the language for settings, approval cards, and records.'],
+    ['field.concurrency.max', '全局同时审查上限', 'Global concurrent review limit'],
+    ['hint.concurrency.max', '留空表示不限。提高上限会立即唤醒排队的申请；降低不中断正在进行的审查。', 'Leave blank for no limit. Raising the limit wakes queued requests at once; lowering it does not interrupt active reviews.'],
+    ['hint.ui.trace.capture', '默认保存摘要。选择全文可能在本机保存私人资料。', 'Summaries are saved by default. Full capture may store private information locally.'],
+    ['hint.ui.trace.ownView', '打开记录页时按需读取历史记录。', 'History loads on demand when you open the records view.'],
+    ['datause.title', '审查会使用哪些资料', 'What information is used for review'],
+    ['datause.recommend', '建议选用能读懂长对话与脚本的模型（如 DeepSeek V4.1 Flash、GLM-5.4）。', 'Choose a model that handles long conversations and scripts well (e.g., DeepSeek V4.1 Flash, GLM-5.4).'],
+    ['datause.body', '送审时会把判断所需的命令、相关对话和文件内容发给所选模型服务，启用前请确认所选服务适合处理这些资料。', 'Relevant commands, conversation history, and files are sent to the selected review service.'],
   ];
-  for (const [key, condition] of pairs) {
-    const row = copyRowOf('6.4', condition);
-    assert.equal(row.zh.length, 1, `总表「${row.key}」中文为单句`);
-    assert.equal(row.en.length, 1, `总表「${row.key}」英文为单句`);
-    assert.equal(zh[key], row.zh[0], `中文 ${key} 逐字取总表「${row.key}」行`);
-    assert.equal(en[key], row.en[0], `英文 ${key} 逐字取总表「${row.key}」行`);
+  for (const [key, expectedZh, expectedEn] of pairs) {
+    assert.equal(zh[key], expectedZh, `zh ${key} 逐字`);
+    assert.equal(en[key], expectedEn, `en ${key} 逐字`);
   }
 });
 
-test('设置页数字校验提示（requirements §6.4.2 第 516 行，中英）：毫秒字段与普通整数字段按类别分别报错、闭组组外同步、留空允许使用默认', async () => {
-  const cases = [
-    {
-      lang: 'zh',
-      msExpected: '请为「审查时限（毫秒）」输入 0 至 2,147,483,647 之间的整数毫秒数，最长约 24.9 天。',
-      intExpected: '同时审查的申请总数 需要非负整数。',
-      minTemplate: '{label} 需要不小于 {min} 的整数。',
-    },
-    {
-      lang: 'en',
-      msExpected: 'Enter a whole number of milliseconds from 0 to 2,147,483,647 for Review time limit (ms). The maximum is about 24.9 days.',
-      intExpected: 'Enter a nonnegative integer for Concurrent reviews across all sessions.',
-      minTemplate: 'Enter an integer of at least {min} for {label}.',
-    },
-  ];
-  for (const { lang, msExpected, intExpected, minTemplate } of cases) {
+test('设置页数字校验提示：秒字段下限 1 秒、上限字段下限 1（清空表示不限），闭组组外同步，留空允许', async () => {
+  for (const lang of ['zh', 'en']) {
     resetHooks();
     const client = loadClient();
     const env = makeCtx({
@@ -17983,61 +17399,61 @@ test('设置页数字校验提示（requirements §6.4.2 第 516 行，中英）
     });
     client.apply(env.ctx);
     const dicts = env.dictionaries[0].dicts;
-    assert.equal(dicts[lang]['validate.min'], minTemplate, `${lang} 最低整数提示逐字取 §6.4.2 第 516 行原文`);
+    const t = (key) => dicts[lang][key] ?? key;
     const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
-    const props = { t: (key) => dicts[lang][key] ?? key, scope: env.scope, ...card.options.inject() };
+    const props = { t, scope: env.scope, ...card.options.inject() };
     let tree = await expandCard(card.component, props);
     const fieldOf = (root, id) =>
       findAllNodes(root, (node) => node.type === primitivesStub.SettingsValueField).find((node) => node.props.id === id);
-
-    // 毫秒字段：超界 2147483648、负值 -1、非数字 abc 都报毫秒范围提示；0/2147483647/留空合法。
-    for (const bad of ['2147483648', '-1', '1.5', 'abc']) {
+    const secondsMessage = t('validate.seconds');
+    const positiveMessage = t('validate.positiveInt').replace('{min}', '1');
+    // 秒字段：0、负数、小数、非数字都报 validate.seconds（不小于 1 秒）并禁用保存。
+    for (const bad of ['0', '-1', '1.5', 'abc']) {
       fieldOf(tree, 'approve-for-me-ctl-reviewer-timeoutMs').props.onEdit(bad);
       await tick();
       hookIndex = 0;
       tree = render(card.component, props);
       const marker = fieldOf(tree, 'approve-for-me-ctl-reviewer-timeoutMs');
-      assert.equal(marker.props.invalid, true, `${lang} 毫秒字段 ${bad} 必须判定非法`);
-      assert.equal(marker.props.invalidLabel, msExpected, `${lang} 毫秒字段 ${bad} 报错必须匹配需求原文`);
-      assert.equal(findByClass(tree, 'dsafm_save').props.disabled, true, `${lang} 非法毫秒值阻止保存`);
+      assert.equal(marker.props.invalid, true, `${lang} 秒字段 ${bad} 判非法`);
+      assert.equal(marker.props.invalidLabel, secondsMessage, `${lang} 秒字段 ${bad} 报错取 validate.seconds`);
+      assert.equal(findByClass(tree, 'dsafm_save').props.disabled, true, `${lang} 非法秒值阻止保存`);
     }
-    for (const ok of ['0', '2147483647', '']) {
-      fieldOf(tree, 'approve-for-me-ctl-reviewer-timeoutMs').props.onEdit(ok);
-      await tick();
-      hookIndex = 0;
-      tree = render(card.component, props);
-      assert.equal(fieldOf(tree, 'approve-for-me-ctl-reviewer-timeoutMs').props.invalid, false, `${lang} 毫秒字段 ${JSON.stringify(ok)} 应合法`);
-    }
-
-    // 普通非负整数字段（在默认收起的 queue 组内）：负值/超安全整数/小数报非负整数提示，组外提示同步显示该句；留空合法。
-    for (const bad of ['-1', '9007199254740993', '2.5', 'abc']) {
+    fieldOf(tree, 'approve-for-me-ctl-reviewer-timeoutMs').props.onEdit('180');
+    await tick();
+    hookIndex = 0;
+    tree = render(card.component, props);
+    // 上限字段在默认收起的并发组内：负数、小数、非数字报 validate.positiveInt 且组外同步显示。
+    for (const bad of ['-1', '2.5', 'abc']) {
       fieldOf(tree, 'approve-for-me-ctl-concurrency-max').props.onEdit(bad);
       await tick();
       hookIndex = 0;
       tree = render(card.component, props);
       const marker = fieldOf(tree, 'approve-for-me-ctl-concurrency-max');
-      assert.equal(marker.props.invalid, true, `${lang} 整数字段 ${bad} 必须判定非法`);
-      assert.equal(marker.props.invalidLabel, intExpected, `${lang} 整数字段 ${bad} 报错必须匹配需求原文`);
-      const notices = findAllByClass(tree, 'dsafm_out_notice');
-      assert.ok(notices.some((node) => flatText(node).includes(intExpected)), `${lang} 闭组组外提示应显示精确数字错误句`);
+      assert.equal(marker.props.invalid, true, `${lang} 上限字段 ${bad} 判非法`);
+      assert.equal(marker.props.invalidLabel, positiveMessage, `${lang} 上限字段 ${bad} 报错取 validate.positiveInt`);
+      assert.ok(findAllByClass(tree, 'dsafm_out_notice').some((node) => flatText(node).includes(positiveMessage)), `${lang} 闭组组外提示显示同一句`);
     }
+    // 上限字段清空：合法，显式写 ""（不限）且保存可点；恢复默认是另一个动作。
     fieldOf(tree, 'approve-for-me-ctl-concurrency-max').props.onEdit('');
     await tick();
     hookIndex = 0;
     tree = render(card.component, props);
-    assert.equal(fieldOf(tree, 'approve-for-me-ctl-concurrency-max').props.invalid, false, `${lang} 整数字段留空表示使用默认`);
+    const clearMarker = fieldOf(tree, 'approve-for-me-ctl-concurrency-max');
+    assert.equal(clearMarker.props.text, '', '清空后输入为空');
+    assert.equal(clearMarker.props.invalid, false, `${lang} 上限字段留空合法`);
+    assert.equal(findByClass(tree, 'dsafm_save').props.disabled, false, '清空不限是有效改动');
   }
 });
 
-test('设置页恢复默认按钮带字段级 aria-label（requirements §6.4.2 第 523 行，中英）', async () => {
+test('设置页恢复默认按钮带字段级 aria-label（requirements §6.4.2，中英）', async () => {
   for (const [lang, expectedByField, visibleText] of [
     [
       'zh',
       [
         ['approve-for-me-field-reviewer-model', '默认审查模型：恢复默认'],
-        ['approve-for-me-field-reviewer-timeoutMs', '审查时限（毫秒）：恢复默认'],
+        ['approve-for-me-field-reviewer-timeoutMs', '单次审查时限（秒）：恢复默认'],
         ['approve-for-me-field-fallback', '自动审查未允许时：恢复默认'],
-        ['approve-for-me-field-concurrency-models', '模型并发上限：恢复默认'],
+        ['approve-for-me-field-concurrency-models', '按模型单独限速：恢复默认'],
       ],
       '恢复默认',
     ],
@@ -18045,9 +17461,9 @@ test('设置页恢复默认按钮带字段级 aria-label（requirements §6.4.2 
       'en',
       [
         ['approve-for-me-field-reviewer-model', 'Restore the default for Default review model'],
-        ['approve-for-me-field-reviewer-timeoutMs', 'Restore the default for Review time limit (ms)'],
+        ['approve-for-me-field-reviewer-timeoutMs', 'Restore the default for Review time limit (seconds)'],
         ['approve-for-me-field-fallback', 'Restore the default for When automatic review does not approve'],
-        ['approve-for-me-field-concurrency-models', 'Restore the default for Concurrency limits by model'],
+        ['approve-for-me-field-concurrency-models', 'Restore the default for Rate-limit individual models'],
       ],
       'Restore default',
     ],
@@ -18080,7 +17496,7 @@ test('设置页恢复默认按钮带字段级 aria-label（requirements §6.4.2 
       const resetButton = findByClass(field, 'dsafm_reset');
       assert.ok(resetButton, `${lang} 字段 ${fieldId} 应有恢复默认按钮`);
       assert.equal(resetButton.props.children, visibleText, `${lang} 按钮可见文字保持不变`);
-      assert.equal(resetButton.props['aria-label'], expectedAria, `${lang} 字段 ${fieldId} 恢复默认按钮无障碍名应按第 523 行原文`);
+      assert.equal(resetButton.props['aria-label'], expectedAria, `${lang} 字段 ${fieldId} 恢复默认按钮无障碍名`);
     }
   }
 });
@@ -18334,7 +17750,7 @@ test('规则表与并发表的窄布局样式（design §10.2）：宽容器下�
   assert.equal(SOURCE.includes('@media (max-width:520px)'), false, '不应再有按视口的窄布局备用规则');
 });
 
-test('推理强度独立名称、常驻短句与组详情入口（requirements §6.4.1 第 454 行、§6.4.2 第 523 行，中英）', async () => {
+test('推理强度独立名称、常驻短句与核心组详情入口（中英）', async () => {
   for (const [lang, effortName] of [
     ['zh', '推理强度'],
     ['en', 'Reasoning effort'],
@@ -18371,13 +17787,13 @@ test('推理强度独立名称、常驻短句与组详情入口（requirements �
       `${lang} 问号无障碍名按本行字段名取「{field}：说明」`,
     );
 
-    // 组详情同时容纳默认审查模型与推理强度两条说明，按字段名称排列。
-    const basicGroupOf = (root) => findAllByClass(root, 'dsafm_group').find((group) => JSON.stringify(group).includes('dsafm-group-basic'));
-    findByClass(basicGroupOf(tree), 'dsafm_group_help').props.onClick();
+    // 核心组详情同时容纳默认审查模型与推理强度两条说明，按字段名称排列。
+    const coreGroupOf = (root) => findAllByClass(root, 'dsafm_group').find((group) => JSON.stringify(group).includes('dsafm-group-core'));
+    findByClass(coreGroupOf(tree), 'dsafm_group_help').props.onClick();
     hookIndex = 0;
     tree = render(card.component, props);
-    const region = findAllByClass(basicGroupOf(tree), 'dsafm_helpregion').find((node) => node.props.id === 'dsafm-group-help-basic');
-    assert.ok(region, `${lang} 基本设置组详情应展开`);
+    const region = findAllByClass(coreGroupOf(tree), 'dsafm_helpregion').find((node) => node.props.id === 'dsafm-group-help-core');
+    assert.ok(region, `${lang} 核心设置组详情应展开`);
     const text = flatText(region);
     assert.ok(text.includes(dicts[lang]['help.reviewer.model']), `${lang} 组详情包含默认审查模型说明`);
     assert.ok(text.includes(dicts[lang]['help.effort']), `${lang} 组详情包含推理强度说明`);
@@ -18439,37 +17855,42 @@ async function mountAutoCard({ saved = ['auto-approve', 'auto'], stateOverrides 
   return env;
 }
 
-test('名单含官方 auto：接管组收起时也在组标题下显示黄色警示与原句、定位与移除入口；两语取 §6.4 第 609 行原文', async () => {
+test('名单含官方 auto：安全组收起时组标题下显示黄色短提示，组内显示原句、定位与移除入口（两语）', async () => {
   for (const lang of ['zh', 'en']) {
     const env = await mountAutoCard();
     const dicts = env.dictionaries[0].dicts[lang];
     const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
     const props = { t: (key) => dicts[key] ?? key, scope: env.scope, rpcCall: env.rpcCall, ...card.options.inject() };
     const tree = await expandCard(card.component, props);
-    const scopeGroup = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-scope');
-    assert.ok(scopeGroup, `${lang} 接管组应在场`);
-    const panel = scopeGroup.props.children.find((node) => node?.props?.id === 'dsafm-group-scope');
-    assert.equal(panel.props.hidden, true, `${lang} 接管组初始收起`);
-    const notice = findByClass(scopeGroup, 'dsafm_auto_notice');
-    assert.ok(notice, `${lang} 收起时警示仍在接管组标题下可见`);
+    const safetyGroup = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-safety');
+    assert.ok(safetyGroup, `${lang} 安全组应在场`);
+    const panel = safetyGroup.props.children.find((node) => node?.props?.id === 'dsafm-group-safety');
+    assert.equal(panel.props.hidden, true, `${lang} 安全组初始收起`);
+    // 收起时组标题下可见黄色短提示（可点击定位）。
+    const short = findByClass(safetyGroup, 'dsafm_auto_short');
+    assert.ok(short, `${lang} 收起时组标题下黄色短提示在场`);
+    assert.match(String(short.props.className), /dsafm_locate/u, `${lang} 短提示是定位按钮`);
+    assert.ok(flatText(short).includes(dicts['summary.autoInList']), `${lang} 短提示文案`);
+    // 组内警示：黄色风险行、警示三角、原句与定位/移除两个入口。
+    const notice = findByClass(panel, 'dsafm_auto_notice');
+    assert.ok(notice, `${lang} 组内 auto 警示在场`);
     assert.ok(notice.props.className.includes('dsafm_f_warn') && notice.props.className.includes('dsafm_riskline'), `${lang} 用黄色警示行样式`);
-    // 图标元素在替身树里是 {type: 基元函数, props}（JSON 会丢函数），直接比对 type 引用。
     assert.equal(notice.props.children[0]?.type, primitivesStub.IconWarningTriangleOutlineRegular, `${lang} 带醒目警示图标`);
     const parts = findAllByClass(notice, 'dsafm_riskpart').map((node) => flatText(node));
-    assert.deepEqual(parts, [dicts['risk.autoInList']], `${lang} 文字逐字等于 requirements §6.4 第 609 行`);
+    assert.deepEqual(parts, [dicts['risk.autoInList']], `${lang} 原句逐字等于字典`);
     assert.equal(parts[0], lang === 'zh' ? '接管名单里有官方自动审查（auto）。本插件不会接管该预设。请从名单中移除 auto 并保存。' : 'The list includes the official Auto preset (auto). This plugin never handles that preset. Remove auto from the list and save.');
-    // 定位与移除两个入口。
     const buttons = findAllByClass(notice, 'dsafm_locate');
     assert.equal(buttons.length, 2, `${lang} 提供定位与移除两个按钮`);
     assert.equal(flatText(buttons[0]), dicts['summary.takeover.scope'], `${lang} 定位按钮文案为“查看接管范围”`);
     assert.equal(flatText(buttons[1]), dicts['risk.autoInList.remove'], `${lang} 移除按钮文案为“移除该项”`);
     assert.equal(buttons[1].props.disabled, false, `${lang} 可写时移除可用`);
-    // 展开接管组后警示仍在同一位置，字段照常渲染。
-    findByClass(scopeGroup, 'dsafm_group_head').props.onClick();
+    // 展开安全组后短提示消失，组内警示仍在。
+    findByClass(safetyGroup, 'dsafm_group_head').props.onClick();
     hookIndex = 0;
     const openTree = render(card.component, props);
-    const openGroup = findAllByClass(openTree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-scope');
-    assert.ok(findByClass(openGroup, 'dsafm_auto_notice'), `${lang} 展开后警示不消失`);
+    const openGroup = findAllByClass(openTree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-safety');
+    assert.equal(findByClass(openGroup, 'dsafm_auto_short'), undefined, `${lang} 展开后不再显示组标题短提示`);
+    assert.ok(findByClass(openGroup, 'dsafm_auto_notice'), `${lang} 展开后组内警示不消失`);
     assert.equal(findByClass(openGroup, 'dsafm_auto_notice').props.className.includes('dsafm_riskline'), true);
   }
 });
@@ -18618,7 +18039,7 @@ test('“移除该项”在别的字段草稿非法时仍只改名单：保留�
   }
 });
 
-test('“查看接管范围”打开接管组并定位到名单字段；目录不可读时警示附带目录读取故障句；不可写时移除置灰', async () => {
+test('“查看接管范围”打开安全组并定位到名单字段；目录不可读时警示附带目录读取故障句；不可写时移除置灰', async () => {
   const env = await mountAutoCard({ writable: false, stateOverrides: { triggerPresets: { ...stateWithAutoInList({ readable: false }).triggerPresets } } });
   const dicts = env.dictionaries[0].dicts.zh;
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
@@ -18632,9 +18053,9 @@ test('“查看接管范围”打开接管组并定位到名单字段；目录�
   locate.props.onClick();
   hookIndex = 0;
   tree = render(card.component, props);
-  const scopeGroup = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-scope');
-  const panel = scopeGroup.props.children.find((node) => node?.props?.id === 'dsafm-group-scope');
-  assert.equal(panel.props.hidden, false, '定位后接管组展开');
+  const safetyGroup = findAllByClass(tree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-safety');
+  const panel = safetyGroup.props.children.find((node) => node?.props?.id === 'dsafm-group-safety');
+  assert.equal(panel.props.hidden, false, '定位后安全组展开');
   assert.ok(findByClass(panel, 'dsafm_picker'), '名单字段在场');
   assert.equal(findByClass(panel, 'dsafm_picker').props.id, 'approve-for-me-ctl-trigger-presets', '定位目标就是名单字段的控件');
 });
@@ -18735,7 +18156,7 @@ test('composer：名单含 auto 且当前会话用官方 auto 时，在下拉框
   }
 });
 
-test('composer：官方 auto 提醒的“打开插件设置”定位到接管名单字段——设置页挂载后接管组展开、名单字段在场，定位请求一次性取走且不写配置', async () => {
+test('composer：官方 auto 提醒的“打开插件设置”定位到接管名单字段——设置页挂载后安全组展开、名单字段在场，定位请求一次性取走且不写配置', async () => {
   resetHooks();
   const client = loadClient();
   const saved = ['auto-approve', 'auto'];
@@ -18760,7 +18181,6 @@ test('composer：官方 auto 提醒的“打开插件设置”定位到接管名
   const dicts = env.dictionaries[0].dicts.zh;
   const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
   assert.equal(card.options.inject().takeLocateField(), null, '点击前没有定位请求');
-  // composer 用插件级真实 openSettings（即设置页的 requestLocateField），只在外层记下传入的字段。
   const dropdown = env.registrations.find((entry) => entry.options.name === 'conversation.input.left');
   const realInject = dropdown.options.inject();
   const requested = [];
@@ -18772,14 +18192,14 @@ test('composer：官方 auto 提醒的“打开插件设置”定位到接管名
   const tree = render(dropdown.component, props);
   findByClass(tree, 'dsafm_official_auto_settings').props.onClick();
   assert.equal(env.writes.length, 0, '登记定位不写配置');
-  // 设置页挂载：接管组展开、名单字段在场可聚焦；定位请求一次性取走，不写配置。
+  // 设置页挂载：安全组展开、名单字段在场；定位请求一次性取走，不写配置。
   resetHooks();
   const cardProps = { t: (key) => dicts[key] ?? key, scope: env.scope, rpcCall: env.rpcCall, ...card.options.inject() };
   const cardTree = await expandCard(card.component, cardProps);
-  const scopeGroup = findAllByClass(cardTree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-scope');
-  assert.ok(scopeGroup, '接管组在场');
-  const panel = scopeGroup.props.children.find((node) => node?.props?.id === 'dsafm-group-scope');
-  assert.equal(panel.props.hidden, false, '设置页挂载后接管组已展开');
+  const safetyGroup = findAllByClass(cardTree, 'dsafm_group').find((group) => findByClass(group, 'dsafm_group_head')?.props?.['aria-controls'] === 'dsafm-group-safety');
+  assert.ok(safetyGroup, '安全组在场');
+  const panel = safetyGroup.props.children.find((node) => node?.props?.id === 'dsafm-group-safety');
+  assert.equal(panel.props.hidden, false, '设置页挂载后安全组已展开');
   assert.equal(findByClass(panel, 'dsafm_picker').props.id, 'approve-for-me-ctl-trigger-presets', '定位目标就是名单字段的控件');
   assert.equal(card.options.inject().takeLocateField(), null, '定位请求一次性取走');
   assert.equal(env.writes.length, 0, '定位不触发保存');
