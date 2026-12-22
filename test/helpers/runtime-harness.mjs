@@ -7,6 +7,7 @@ import { isDelegatedSessionHeader } from '../../lib/core/session-kind.js';
 import { normalizeConfig, Config } from '../../lib/config.js';
 import { createConfigGate } from '../../lib/index.js';
 import { createRuntime } from '../../lib/runtime/runtime.js';
+import { registryScope, resetRegistryScope, setRegistryScope } from '../../lib/runtime/registry-scope.js';
 import { localToolDefinition } from './core-ctx.mjs';
 
 /** 宿主审批请求替身：升权 reason 按 dsh-sandbox 的固定句式。 */
@@ -80,6 +81,10 @@ export function fakeClock(start = 1_000_000) {
  * @param {Function} [options.kill] - 未知残留存活探测的 `kill(pid, 0)` 替身（design §7.4）。
  */
 export function harness(options = {}) {
+  // ISS-710：进程级登记表（文件写队列、记录暂存、未确认模型流残留）按装置作用域隔离，生产默认仍为 globalThis。
+  // 同一测试里先后建立的多个装置共用最近安装的作用域，由其 dispose 统一清除，不影响生产默认。
+  const scope = options.registryScope ?? {};
+  setRegistryScope(scope);
   const clock = options.clock;
   const lifecycle = createLifecycle({ stopWaitMs: 500, now: clock?.now });
   const live = (options.sessions ?? ['s1']).map((item) => session(item, options.headers?.get(item) ?? {}));
@@ -207,10 +212,63 @@ export function harness(options = {}) {
     auditLines,
     recordsDir,
     request,
+    /** 同步清理临时记录目录并归还登记表作用域；已安装的作用域回到 globalThis 并清空登记表。 */
     cleanup() {
       if (tempRecordsDir !== undefined) rmSync(tempRecordsDir, { recursive: true, force: true });
+      if (registryScope() === scope) {
+        resetRegistryScope();
+      } else {
+        // 另一装置已切换作用域：只清自己的登记表，不触碰当前作用域。
+        for (const key of Reflect.ownKeys(scope)) {
+          try { delete scope[key]; } catch { /* 只读属性不处理 */ }
+        }
+      }
     },
+    /**
+     * 测试收尾（ISS-710/711）：停运行时（停排队队列、等记录写入与残留结算的有界收尾）并清理登记表与临时目录。
+     * 每个装置只应调用一次；重复调用安全。
+     */
+    async dispose() {
+      try {
+        await runtime.stop();
+      } finally {
+        cleanup();
+      }
+    },
+    /** 本装置使用的登记表作用域。 */
+    registryScope: scope,
   };
+}
+
+/**
+ * 测试文件/用例级作用域保护（ISS-710–712）：在独立作用域内执行回调，结束后清理作用域并复位 globalThis。
+ * 供不使用 harness（如直接创建 trace-store、runtime 或审计出口）的测试收尾复用。
+ * @template T
+ * @param {object} fn - 在独立作用域内执行的回调。
+ * @param {object} [scope] - 可选外部作用域对象。
+ * @returns {Promise<T>}
+ */
+export async function withRegistryScope(fn, scope = {}) {
+  const previous = registryScope();
+  setRegistryScope(scope);
+  try {
+    return await fn(scope);
+  } finally {
+    if (previous === globalThis) {
+      if (registryScope() === scope) resetRegistryScope();
+      else {
+        for (const key of Reflect.ownKeys(scope)) {
+          try { delete scope[key]; } catch { /* 只读属性不处理 */ }
+        }
+        setRegistryScope(previous);
+      }
+    } else {
+      for (const key of Reflect.ownKeys(scope)) {
+        try { delete scope[key]; } catch { /* 只读属性不处理 */ }
+      }
+      setRegistryScope(previous);
+    }
+  }
 }
 
 /** 等待真实计时器推进若干毫秒。 */

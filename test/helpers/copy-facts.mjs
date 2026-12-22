@@ -7,15 +7,15 @@
  * 只证明所列明确事实在场／缺失与所批准正反例的行为，不证明自然语言全等义。
  * 自然语言完整性仍须人工阅读。
  *
- * requirements §6.4.1 定稿把设置字段的名称／常驻短句／展开说明逐字缩短后，下列键不再承载
- * 旧自写长句里的补充事实，其登记已删除，改由 client.test.mjs 的定稿逐字＋行号断言接管：
- * `hint/help.reviewer.model`、`hint/help.mode`、`hint/help.trigger.presets`、
- * `hint/help.trigger.unknown`、`hint/help.trigger.auditEverySkip`、`hint/help.tools`、
- * `hint/help.allowEscalationTo`、`hint/help.unknownSubject`、
- * `hint/help.reviewer.parentModelRules`、`hint/help.ui.humanCardDuringReview`、
- * `hint/help.human.timeoutFrom`、`hint.language.ui`、
- * `hint.language.agent`、`help.language.agent`、`hint/help.ui.inject`。
- * 仍成立的登记（含 `help.language.ui` 的跟随宿主、人工时限与拒绝规则）保持不变。
+ * 只登记仍承载于现行字典的事实：requirements §6.4 总表与当前页面文案。
+ * 已退役的页面字段（`human.timeoutMs` 的 `hint/help.human.timeoutMs`、旧审查页的 `view.retention`）
+ * 以及旧 §6.4.1 定稿缩短后不再承载补充事实的键（`hint/help.mode`、`hint/help.tools`、
+ * `hint/help.trigger.*`、`hint/help.allowEscalationTo`、`hint/help.unknownSubject`、
+ * `hint/help.reviewer.model`、`hint/help.ui.*`、`hint/help.language.agent`、`hint/help.language.ui`
+ * 等）不在此登记；它们的现状由 client.test.mjs 的逐字/退役/显示断言保护。
+ * 0 秒语义已独立为常驻键 `hint.timeoutZero`（仅生效值为 0 时显示）；`hint.reviewer.timeoutMs`
+ * 只说明共用时限、排队不计入与建议下限，`help.reviewer.timeoutMs` 只说明重试不重置计时与零值。
+ * 仍登记的键（含 `help.language.ui` 的跟随宿主、`help.fallback` 的分叉会话与人工通道）保持不变。
  * 已退役字段的文案登记（`hint/help.reviewer.maxTokens`、`hint/help.ui.injectMaxBytes`）随控件一并移除。
  */
 
@@ -114,9 +114,9 @@ function timeoutZeroRelations(clause, key, lang) {
   });
 }
 
-/** 四个零时限键的局部等义：否定可能性而肯定同一立即动作，再交回原事实判据。 */
+/** 零值提示与审查/人工时限键的局部等义：把“不是可能而是立即”归为同一立即动作，再交回原事实判据。 */
 function normalizeZeroActionCertainty(text, key, lang) {
-  if (!/^(?:hint|help)\.(?:reviewer|human)\.timeoutMs$/u.test(key)) return text;
+  if (!/^(?:hint\.timeoutZero|(?:hint|help)\.(?:reviewer|human)\.timeoutMs)$/u.test(key)) return text;
   if (lang === 'zh') {
     const action = /\.human\./u.test(key) ? '拒绝' : '超时';
     return text.replace(new RegExp(`\\b0\\b\\s*(?:表示)?不是可能立即${action}[，,]\\s*而是立即${action}`, 'gu'), `0 立即${action}`);
@@ -224,7 +224,6 @@ function conditionFactFailures(key, lang, text) {
 // ── 跨键共用事实组 ──
 
 const shared = {
-  timeout: [r('毫秒单位', S(/毫秒|\bms\b/iu), S(/\bms\b|millisecond/iu))],
   tools: [
     r('每行一个工具', S(/每行|一行/u, /一个|1\s*个/u), S(/\bone\b/iu, /per|each|every/iu, /line/iu)),
     r(
@@ -239,22 +238,20 @@ const shared = {
 };
 
 export const COPY_FACTS = {
-  'hint.reviewer.timeoutMs': [r('零立即超时', S(/\b0\b/u, /立即|马上|即刻/u, /超时/u), S(/\b0\b/u, /immediately|at once|right away/iu, /times? out|timeout|expiry/iu))],
-  'hint.human.timeoutMs': [...shared.timeout, r('零不等待人工答复', S(/\b0\b/u, /不等待|不|没有/u, /人工答复|人工/u), S(/\b0\b|zero/iu, /no time|not wait|no|not/iu, /answer|manual/iu))],
+  // 0 秒语义独立为常驻提示键，仅生效值为 0 时显示（design §2.1）。
+  'hint.timeoutZero': [r('零立即超时', S(/\b0\b/u, /立即|马上|即刻/u, /超时/u), S(/\b0\b/u, /immediately|at once|right away/iu, /times? out|timeout|expiry/iu))],
+  'hint.reviewer.timeoutMs': [
+    r('审查时限共用', S(/准备|材料/u, /调查/u, /模型/u, /共用|共享|同一/u), S(/prepar|material/iu, /investigat/iu, /model|decision/iu, /share|same|common/iu)),
+    r('排队不占用时限', S(/排队/u, /不占用|不计入|不算/u), S(/queue/iu, /does not count|not count|not included|excluded/iu)),
+    r('建议下限十秒', S(/建议/u, /10\s*秒/u, /不小于|至少|不少于/u), S(/recommend/iu, /10\s*seconds?/iu, /at least|or more|minimum/iu)),
+  ],
   'hint.fallback': [
     r('直接拒绝不转人工', T(/直接拒绝/u, /不会转给人工|不转给人工|不会转人工/u), T(/denied directly/iu, /don.t go to manual|not go to manual|no manual/iu)),
     r('委派会话不转人工', S(/委派|子代理/u, /不会|没有|无|不/u, /人工/u), S(/delegated|subagent/iu, /no|without|not|neither/iu, /human|manual/iu)),
   ],
   'help.reviewer.timeoutMs': [
-    // requirements §6.4 定稿说明只保留排队计时与重试两条行为事实。
-    r('排队计耗随开关', T(/排队/u, /单独计时|单独/u, /开启/u, /占用|计入/u), T(/queue/iu, /separately/iu, /when .*on|turn.*on|switch/iu, /count|occupy/iu)),
-    r('重试不重置时限', S(/重试/u, /不|无|没/u, /重新计时|计时/u), S(/retr(y|ies)/iu, /no|not|never/iu, /reset|timer|time/iu)),
-  ],
-  // requirements §6.4.1 第 446 行定稿：0 不显示可抢答卡片、转人工时立即拒绝；自动审查保留自己的时限。
-  'help.human.timeoutMs': [
-    r('零不显示抢答卡片', S(/\b0\b|零/u, /不显示|不可用|没有/u, /抢答|提前/u, /卡片/u), S(/\b0\b|zero|at zero/iu, /not available|no|not/iu, /early|manual/iu, /card|answer/iu)),
-    r('转人工立即拒绝', S(/转交人工|交人工|申请[^。；]{0,6}人工/u, /立即/u, /拒绝/u), S(/manual handoff|handoff|manual/iu, /denied|reject/iu, /immediately/iu)),
-    r('自动审查保留时限', S(/自动审查/u, /自己的时限|仍使用|保留/u), S(/automatic review/iu, /own time limit|keeps|still/iu)),
+    // 现行说明只保留重试不重置计时与零值两句；排队计耗句已随排队上限移除。
+    r('重试不重置时限', S(/重试/u, /不|无|没/u, /重新计时|计时/u), S(/retr(y|ies)/iu, /no|not|never/iu, /reset|restart|timer|time/iu)),
   ],
   'help.fallback': [
     r('分叉会话同样转人工', S(/分叉/u, /主会话/u, /人工/u), S(/forked/iu, /main session/iu, /manual|human/iu)),
@@ -308,28 +305,14 @@ export const COPY_FACTS = {
     r('检查服务后重试', S(/确认|检查/u, /服务/u, /重试|再试/u), S(/check/iu, /service/iu, /try again|retry/iu)),
   ],
   'card.presets.missing': [r('配置在场但当前表缺失', S(/已配置|配置/u, /当前/u, /预设/u, /没有|不在|缺失/u), S(/configured/iu, /preset/iu, /not in|absent|missing/iu, /catalog/iu))],
-  'view.retention': [
-    r('列表从最近记录开始', S(/列表/u, /最近/u, /记录/u), T(/list/iu, /recent/iu, /records?/iu)),
-    r(
-      '查看详情不改内容',
-      S(/详情/u, /不.{0,4}(?:修改|改变|删除)/u, /内容|保存/u),
-      T(/detail/iu, /not|never/iu, /(?:change|modify|alter)/iu, /content|saved/iu),
-    ),
-    r(
-      '清理只删最久未写',
-      S(/清理|清扫/u, /已结束会话/u, /最久没有写入|最久未写入/u, /删除/u),
-      T(/cleanup|prun/iu, /finished sessions?/iu, /least recently written/iu, /removed|deleted/iu),
-    ),
-    r('备份保留记录', S(/备份/u, /记录/u), T(/\bback\b/iu, /records?/iu)),
-  ],
 };
 // 每个不同事实只列一个主类；行为/状态与精确记号的测试职责分开。
 export const FACT_KINDS = {
-  positive: '跟随宿主|原因后实际模型|检查服务后重试|列表从最近记录开始|清理只删最久未写|备份保留记录|自动审查保留时限|默认落层跟随执行助手|会话按规则使用模型'.split('|'),
-  negative: '默认模型不可用|规则模型不可用|会话配置不可用|未选模型不保存|模型拒绝非最终结果|超时无结论|故障不是安全判定|目录不可读|配置在场但当前表缺失|查看详情不改内容|独立调用失败'.split('|'),
-  condition: '零立即超时|空清单已知不接管|排队计耗随开关|默认未设置|仅本会话选择|分叉会话同样转人工|委派会话不转人工|直接拒绝不转人工|转人工立即拒绝|重试不重置时限|零不显示抢答卡片|零不等待人工答复'.split('|'),
+  positive: '跟随宿主|原因后实际模型|检查服务后重试|审查时限共用|默认落层跟随执行助手|会话按规则使用模型'.split('|'),
+  negative: '默认模型不可用|规则模型不可用|会话配置不可用|未选模型不保存|模型拒绝非最终结果|超时无结论|故障不是安全判定|目录不可读|配置在场但当前表缺失|排队不占用时限|独立调用失败'.split('|'),
+  condition: '零立即超时|空清单已知不接管|默认未设置|仅本会话选择|建议下限十秒|分叉会话同样转人工|委派会话不转人工|直接拒绝不转人工|重试不重置时限'.split('|'),
   direction: '审查独立调用'.split('|'),
-  quantity: '毫秒单位|每条件唯一'.split('|'),
+  quantity: '每条件唯一'.split('|'),
   format: [],
   object: '本会话审查模型|来源说明'.split('|'),
 };
@@ -823,12 +806,13 @@ export function copyFactFailures(key, lang, text) {
   // 人工时限的定稿零值语义由 COPY_FACTS 的事实项检查；通用「零＝立即拒绝」只仍适用于审查时限。
   const zeroParts = sents(normalized).flatMap((part) => /\.human\.timeoutMs$/u.test(key)
     ? part.split(/(?=直接拒绝模式下|交给人工决定模式下|with fallback\s*=\s*(?:reject|ask))/iu) : [part]);
-  if (/^(?:hint|help)\.reviewer\.timeoutMs$/u.test(key)) for (const clause of zeroParts.filter((part) => /\b0\b/u.test(part))) {
+  if (/^(?:hint|help)\.reviewer\.timeoutMs$|^hint\.timeoutZero$/u.test(key)) for (const clause of zeroParts.filter((part) => /\b0\b/u.test(part))) {
     // 人工预算只在Ask启用；仅此明确Reject分支不承诺启动人工零计时，别处Ask直接反转仍逐句检查。
     if (/\.human\.timeoutMs$/u.test(key) && (lang === 'zh' ? /^\s*直接拒绝模式下[，,]/u : /^\s*with fallback\s*=\s*reject\s*,/iu).test(clause)) continue;
     for (const relation of timeoutZeroRelations(clause, key, lang)) {
       if (!affirmativeConcept(relation, lang, lang === 'zh' ? /立即|马上|即刻|拒绝|超时/u : /immediately|at once|right away|rejects?|times? out|timeout/iu, 'zero')) failures.push('零值正向关系被否定');
       if (/(?:不|不会|并非|不是).{0,3}立即|(?:不|不会|并非|不是)\s*(?:拒绝|超时)|\b(?:does not|do not|doesn't|don't|not|never)\b.{0,15}(?:immediate|at once|reject|time out)|\b(?:reject|timeout)\b.{0,8}\b(?:not|never)\b/iu.test(relation)) failures.push('零值含义反转');
+      if ((lang === 'zh' ? /\b0\b[^。；，,]{0,16}(?:可能|也许|或许|未必|不一定)/u : /\b0\b[^.;,]{0,24}\b(?:may|might|could|not necessarily)\b/iu).test(relation)) failures.push('零值正向关系被否定');
     }
   }
   if (/tools$/u.test(key) && emptyToolsReversed(normalized, lang)) failures.push('空清单含义反转');

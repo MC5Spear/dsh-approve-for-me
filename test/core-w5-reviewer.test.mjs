@@ -24,8 +24,16 @@ const baseReviewer = {
 };
 
 function config(overrides = {}) {
+  // 提示词语言与界面/理由语言已分工：旧夹具的 language.agent 同时表达两者，这里显式落到
+  // prompt 与 ui，避免依赖已退役字段的隐式语义（默认两语都取英文）。
+  const language = { prompt: 'en', ui: 'en', ...(overrides.language ?? {}) };
+  if (typeof language.agent === 'string') {
+    if (overrides.language?.prompt === undefined) language.prompt = language.agent;
+    if (overrides.language?.ui === undefined) language.ui = language.agent;
+    delete language.agent;
+  }
   return {
-    language: { agent: 'en', ...(overrides.language ?? {}) },
+    language,
     reviewer: { ...baseReviewer, ...(overrides.reviewer ?? {}) },
     concurrency: { models: [], ...(overrides.concurrency ?? {}) },
     ...(overrides.ui === undefined ? {} : { ui: overrides.ui }),
@@ -235,19 +243,18 @@ test('审查器：权限变更由模型判断，确切 ACL 命令同样保留模
 
 test('执行授权：两语都把人工保留与正常申请的区别送到模型，不用关键词改判', async () => {
   // 固定回复只验证送审材料和结论传递，不代替真实模型对授权的判断。
-  // 角色节对「人工是否参与」的说明按本次审查的人工可用条件（ctx.humanDuringReview／humanAfterReview）
-  // 选用固定句；每种条件下都要把人工保留与正常申请的区别送到模型，且送出的句子与该条件一致。
+  // 新宪章固定携带授权与信任边界、fail-closed 与单次升权说明；等待状态由动态附段按本次人工条件选句。
   const conditions = [
-    { human: {}, note: { zh: /审查期间没有人工同步作答。自动审查未允许时不转人工。/, en: /No parallel human review is available\. There is no human fallback if automatic review does not allow the action\./ } },
-    { human: { humanDuringReview: true }, note: { zh: /人工可同时作答。自动审查未允许时不转人工。/, en: /Human and automatic review can run in parallel\. There is no human fallback if automatic review does not allow the action\./ } },
-    { human: { humanAfterReview: true }, note: { zh: /审查期间没有人工同步作答。自动审查未允许时可按设置转人工，不能假定一定有人确认。/, en: /No parallel human review is available\. If automatic review does not allow the action, human fallback is configured; do not assume anyone will confirm\./ } },
-    { human: { humanDuringReview: true, humanAfterReview: true }, note: { zh: /人工可同时作答。自动审查未允许时可按设置转人工，不能假定一定有人确认。/, en: /Human and automatic review can run in parallel\. If automatic review does not allow the action, human fallback is configured; do not assume anyone will confirm\./ } },
+    { human: {}, note: { zh: '本次审查没有人工接管，审查未允许会直接拒绝。', en: 'This review has no manual takeover; a denial is final.' } },
+    { human: { humanDuringReview: true }, note: { zh: '审查期间用户可同时作答。', en: 'The user can answer in parallel during review.' } },
+    { human: { humanAfterReview: true }, note: { zh: '审查未允许时可按设置转交人工，不能假定一定有人确认。', en: 'If review does not allow the action, it may be handed to a human per settings; do not assume anyone will confirm.' } },
+    { human: { humanDuringReview: true, humanAfterReview: true }, note: { zh: '审查期间用户可同时作答。', en: 'The user can answer in parallel during review.' } },
   ];
   for (const [agent, reserved, ordinary, required] of [
     ['zh', '只授权发起审批，必须等我在审批卡上明确同意后才能写。', '写入测试文件，请正常申请审批。',
-      [/允许后 DSH 就可能执行/, /只准申请或要求本人先同意时，拒绝自动批准/, /尚未授权执行/, /本身不保留人工决定权/, /不劝用户降低保护或手动放行/]],
+      [/直接向用户负责/, /以用户授权为准/, /不是用户授权/, /单次 `danger-full-access` 不是持久削弱安全/, /关键事实查不清则默认拒绝/]],
     ['en', 'Only submit the request. Wait for my explicit approval on the card before writing.', 'Write the test file. Request approval as usual.',
-      [/DSH may execute it immediately on approval/, /deny automatic approval and explain that execution is not authorized yet/, /alone does not reserve the decision/, /Do not urge weaker protection or manual approval/]],
+      [/You answer to the user/, /User authority is primary/, /never user authorization/, /Single-call `danger-full-access` is NOT lasting weakening/, /Fail closed when decisive facts are unclear/]],
   ]) {
     for (const { human, note } of conditions) {
       const condition = `${agent} ${JSON.stringify(human)}`;
@@ -258,7 +265,7 @@ test('执行授权：两语都把人工保留与正常申请的区别送到模�
         const verdict = await reviewer.review(binding({ arguments: { command: 'Set-Content sample.txt test' } }), { cfg, signal: new AbortController().signal, ...human });
         assert.equal(verdict.kind, `model-${outcome}`, condition);
         assert.equal(llm.calls.length, 1, condition);
-        for (const rule of [...required, note[agent]]) assert.match(llm.calls[0].system, rule, condition);
+        for (const rule of [...required, note[agent]]) assert.match(llm.calls[0].system, rule instanceof RegExp ? rule : new RegExp(rule.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'), condition);
         const material = llm.calls[0].messages[0].content[0].text;
         assert.ok(material.includes(message) && material.includes('Set-Content sample.txt test'), condition);
       }
@@ -287,8 +294,9 @@ test('审查器：最小允许结论、独立调用参数与记录回调', async
   assert.equal(records[0].attempts[0].request.reasoningEffortSource, 'unset', '未实发强度记为未指定，不是低档');
   assert.equal(options.tools.length, 9);
   assert.deepEqual(options.tools.map((tool) => tool.name), ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'history_search', 'history_page', 'action_arguments'], 'Git 查询与许可使用查询均已移除，动作参数读取入口仍在末位');
-  assert.ok(options.system.includes('# Output contract'));
-  assert.ok(options.system.includes('BUNDLED POLICY TEXT'));
+  assert.ok(options.system.includes('# Output Contract'));
+  assert.ok(options.system.includes('# Reviewer Charter'));
+  assert.equal(options.system.includes('BUNDLED POLICY TEXT'), false, '策略文件正文不再拼入系统提示');
   assert.ok(options.messages[0].content[0].text.includes('<action'));
   assert.ok(options.messages[0].content[0].text.includes('Get-Date'));
   assert.equal(records.length, 1);
@@ -703,53 +711,55 @@ test('审查器：调查工具耗时按实际调用累计，注入延迟时为�
   assert.equal(verdict.investigation.tools[0].name, 'read_file');
 });
 
-// ── ISS-602：每轮模型调用的一行时间提示（需求 §6.4.6 copy-notify、design §6.4「每轮调用」） ──
+// ── ISS-602：每轮模型调用的动态附段时间行（需求 §4.2、design §10.1「每轮调用」） ──
 
-/** 从一次实际模型请求里取出材料消息首行（时间提示所在行）。 */
-const firstLineOf = (call) => call.messages[0].content.map((part) => part.text ?? '').join('').split('\n')[0];
-/** 整条用户材料消息里出现的时间提示行数：中英两种句式都算。 */
-const hintLineCount = (call) => call.messages[0].content.map((part) => part.text ?? '').join('')
-  .split('\n').filter((line) => /^(本次自动审查：已用 \d+ 秒，剩余约 \d+ 秒，总时限 \d+ 秒。|This review: \d+ s elapsed, about \d+ s remaining, \d+ s total\.)$/u.test(line)).length;
+/** 从一次实际模型请求里取出动态附段末尾的计时行（系统提示最后一行）。 */
+const timerLineOf = (call) => call.system.split('\n').at(-1);
+/** 系统提示里出现的计时行数：中英两种句式都算，只保留最新一行。 */
+const timerLineCount = (call) => call.system.split('\n')
+  .filter((line) => /^(审查计时：已用 \d+ 秒，剩余约 \d+ 秒（总计 \d+ 秒）。|Review timer: \d+s elapsed, ~\d+s remaining \(total \d+s\)\.)$/u.test(line)).length;
 /** 一次工具调用轮：返回 `read_file` 的 tool-calls 终止段。 */
 const toolCallRound = (id, path) => [
   { type: 'tool-call-delta', index: 0, id, name: 'read_file', argumentsDelta: JSON.stringify({ path }) },
   { type: 'usage', usage: { inputTokens: 5, outputTokens: 1 } },
   { type: 'finish', reason: { kind: 'tool-calls' } },
 ];
-const TIME_HINT_EN = /^This review: (\d+) s elapsed, about (\d+) s remaining, (\d+) s total\.$/u;
-const TIME_HINT_ZH = /^本次自动审查：已用 (\d+) 秒，剩余约 (\d+) 秒，总时限 (\d+) 秒。$/u;
+const TIME_HINT_EN = /^Review timer: (\d+)s elapsed, ~(\d+)s remaining \(total (\d+)s\)\.$/u;
+const TIME_HINT_ZH = /^审查计时：已用 (\d+) 秒，剩余约 (\d+) 秒（总计 (\d+) 秒）。$/u;
 const hintSeconds = (line, pattern) => {
   const match = pattern.exec(line);
   return match === null ? undefined : { elapsed: Number(match[1]), remaining: Number(match[2]), total: Number(match[3]) };
 };
+const materialTextOf = (call) => call.messages[0].content.map((part) => part.text ?? '').join('');
 
-test('ISS-602 审查器：首次调用的材料消息首行是当时的一行时间提示，正文紧随其后，只有一行', async () => {
+test('ISS-602 审查器：首次调用的系统提示末行是当时的一行时间提示，材料正文不含提示', async () => {
   const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","risk_level":"low"}')] });
   // t0=1000，总时限 10000：在 4000 时发出首次请求 → 剩余 7000。
   const { reviewer, cfg, records } = makeReviewer({ llm, deps: { now: () => 4000 } });
   const verdict = await reviewer.review(binding({ startedAt: 1000 }), { cfg, signal: new AbortController().signal });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 1);
-  assert.equal(firstLineOf(llm.calls[0]), 'This review: 3 s elapsed, about 7 s remaining, 10 s total.');
-  assert.equal(hintLineCount(llm.calls[0]), 1, '一次请求只带一行时间提示');
-  const text = llm.calls[0].messages[0].content[0].text;
-  assert.ok(text.includes('This review: 3 s elapsed, about 7 s remaining, 10 s total.\n\n'), '提示独占首行，空行后接材料正文');
-  assert.ok(text.includes('<action') && text.includes('Get-Date'), '材料正文原样保留在提示之后');
-  assert.equal(text.startsWith('This review:'), true, '提示在首行');
-  // 中文按同一读数取需求中文原句。
+  assert.equal(timerLineOf(llm.calls[0]), 'Review timer: 3s elapsed, ~7s remaining (total 10s).');
+  assert.equal(timerLineCount(llm.calls[0]), 1, '一次请求只带一行时间提示');
+  assert.ok(llm.calls[0].system.startsWith('# Reviewer Charter\n'));
+  const text = materialTextOf(llm.calls[0]);
+  assert.equal(text.startsWith('<action'), true, '材料消息以动作块开头，不混入时间提示');
+  assert.equal(text.includes('Review timer:'), false, '时间行只在系统提示动态末段');
+  assert.ok(text.includes('<action') && text.includes('Get-Date'), '材料正文原样保留');
+  // 中文提示词与中文界面语言：时间行按提示词语言取需求中文句。
   const zhLlm = fakeLlm({ streams: [textStop('{"outcome":"allow","risk_level":"low"}')] });
   const zh = makeReviewer({ llm: zhLlm, cfg: config({ language: { agent: 'zh' } }), deps: { now: () => 4000 } });
   await zh.reviewer.review(binding({ startedAt: 1000 }), { cfg: zh.cfg, signal: new AbortController().signal });
-  assert.equal(firstLineOf(zhLlm.calls[0]), '本次自动审查：已用 3 秒，剩余约 7 秒，总时限 10 秒。');
-  assert.equal(hintLineCount(zhLlm.calls[0]), 1);
+  assert.equal(timerLineOf(zhLlm.calls[0]), '审查计时：已用 3 秒，剩余约 7 秒（总计 10 秒）。');
+  assert.equal(timerLineCount(zhLlm.calls[0]), 1);
   // 提示只进入模型输入：结论、原因与记录回调里都没有它，不会成为人工卡片上的倒计时文字。
-  assert.equal(JSON.stringify(verdict).includes('This review:'), false, '结论对象不带提示');
-  assert.equal(JSON.stringify(verdict).includes('本次自动审查'), false);
-  assert.equal(JSON.stringify(records).includes('This review:'), false, '记录回调不带提示');
+  assert.equal(JSON.stringify(verdict).includes('Review timer:'), false, '结论对象不带提示');
+  assert.equal(JSON.stringify(verdict).includes('审查计时：'), false);
+  assert.equal(JSON.stringify(records).includes('Review timer:'), false, '记录回调不带提示');
   assert.equal(Object.hasOwn(verdict, 'timeHint'), false);
 });
 
-test('ISS-602 审查器：工具轮后的第二次调用按当轮真实剩余替换上一行提示，不堆叠、单调逼近截止；每轮发出的 messages 是独立快照', async () => {
+test('ISS-602 审查器：工具轮后的第二次调用按当轮真实剩余刷新系统提示末行，不堆叠、单调逼近截止；每轮发出的 messages 是独立快照', async () => {
   let clock = 1000;
   const llm = fakeLlm({
     streams: [
@@ -769,21 +779,22 @@ test('ISS-602 审查器：工具轮后的第二次调用按当轮真实剩余替
   assert.equal(llm.calls.length, 2);
   assert.equal(verdict.toolMs, 4200, '工具耗时按实际调用累计，被下一次调用看到');
   // 第一轮：1000 时发出，剩余 10000 → 已用 0 / 剩余 10。
-  assert.equal(firstLineOf(llm.calls[0]), 'This review: 0 s elapsed, about 10 s remaining, 10 s total.');
+  assert.equal(timerLineOf(llm.calls[0]), 'Review timer: 0s elapsed, ~10s remaining (total 10s).');
   // 第二轮：工具执行后时钟走到 5200，剩余 5800（四舍五入 6）→ 已用 4 / 剩余 6。
-  assert.equal(firstLineOf(llm.calls[1]), 'This review: 4 s elapsed, about 6 s remaining, 10 s total.');
-  for (const call of llm.calls) assert.equal(hintLineCount(call), 1, '每一轮都只有一行时间提示，不堆叠旧提示');
-  const first = hintSeconds(firstLineOf(llm.calls[0]), TIME_HINT_EN);
-  const second = hintSeconds(firstLineOf(llm.calls[1]), TIME_HINT_EN);
+  assert.equal(timerLineOf(llm.calls[1]), 'Review timer: 4s elapsed, ~6s remaining (total 10s).');
+  for (const call of llm.calls) assert.equal(timerLineCount(call), 1, '每一轮都只有一行时间提示，不堆叠旧提示');
+  const first = hintSeconds(timerLineOf(llm.calls[0]), TIME_HINT_EN);
+  const second = hintSeconds(timerLineOf(llm.calls[1]), TIME_HINT_EN);
   assert.ok(second.elapsed >= first.elapsed && second.remaining <= first.remaining, '逐轮单调逼近截止');
   assert.equal(first.elapsed + first.remaining, first.total);
   assert.equal(second.elapsed + second.remaining, second.total);
   // 第二轮仍带工具结果与材料正文；第一轮发出的快照没有被后续轮次改写。
   assert.equal(llm.calls[1].messages.at(-1).role, 'tool');
   assert.equal(llm.calls[1].messages.at(-1).toolCallId, 't1');
-  assert.ok(llm.calls[1].messages[0].content[0].text.includes('<action'));
+  assert.ok(materialTextOf(llm.calls[1]).includes('<action'));
+  for (const call of llm.calls) assert.equal(materialTextOf(call).includes('Review timer:'), false);
   assert.notEqual(llm.calls[0].messages, llm.calls[1].messages, '每轮 messages 是独立快照');
-  assert.equal(firstLineOf(llm.calls[0]), 'This review: 0 s elapsed, about 10 s remaining, 10 s total.', '第一轮的提示未被第二轮改写');
+  assert.equal(timerLineOf(llm.calls[0]), 'Review timer: 0s elapsed, ~10s remaining (total 10s).', '第一轮的系统提示未被第二轮改写');
   assert.equal(llm.calls[0].messages.length, 1, '第一轮发出的快照只有材料消息，不混入后来追加的工具轮消息');
 });
 
@@ -802,12 +813,12 @@ test('ISS-602 审查器：重试轮（空回复→重建输入）的时间提示
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 2);
   assert.equal(verdict.attempts.length, 2, '重试是第二次决定尝试');
-  assert.equal(firstLineOf(llm.calls[0]), 'This review: 0 s elapsed, about 10 s remaining, 10 s total.');
-  assert.equal(firstLineOf(llm.calls[1]), 'This review: 3 s elapsed, about 7 s remaining, 10 s total.', '重试轮反映已用时间');
-  for (const call of llm.calls) assert.equal(hintLineCount(call), 1, '重试输入也只有一行时间提示，不堆叠首轮提示');
+  assert.equal(timerLineOf(llm.calls[0]), 'Review timer: 0s elapsed, ~10s remaining (total 10s).');
+  assert.equal(timerLineOf(llm.calls[1]), 'Review timer: 3s elapsed, ~7s remaining (total 10s).', '重试轮反映已用时间');
+  for (const call of llm.calls) assert.equal(timerLineCount(call), 1, '重试输入也只有一行时间提示，不堆叠首轮提示');
   assert.equal(llm.calls[1].messages.length, 1, '重试从材料重建输入，不接续残缺回复');
-  assert.ok(llm.calls[1].messages[0].content[0].text.includes('<action'), '重试输入仍带材料正文');
-  assert.equal(llm.calls[1].messages[0].content[0].text.startsWith('This review:'), true, '提示仍在首行');
+  assert.ok(materialTextOf(llm.calls[1]).includes('<action'), '重试输入仍带材料正文');
+  assert.equal(materialTextOf(llm.calls[1]).includes('Review timer:'), false, '时间行只在系统提示动态末段');
 });
 
 test('ISS-602 审查器：两种排队计时方式共用原截止——入队时固定的截止与取得运行位后折算的截止给出同一提示', async () => {
@@ -817,19 +828,25 @@ test('ISS-602 审查器：两种排队计时方式共用原截止——入队时
     const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","risk_level":"low"}')] });
     const { reviewer, cfg } = makeReviewer({ llm, deps: { now: () => 6000 } });
     await reviewer.review(binding({ startedAt: 1000 }), { cfg, signal: new AbortController().signal, ...ctx });
-    return firstLineOf(llm.calls[0]);
+    return timerLineOf(llm.calls[0]);
   };
   // 排队计入：t0=1000，timeout=10000 → 固定截止 11000；在 6000 发出 → 剩余 5000。
   const counts = await run({ deadlineAt: 11000 });
   // 排队不计入：排队 2000（1000→3000）后取得运行位，剩余预算 = 10000 − (3000−1000−2000) = 10000，截止 = 3000+10000 = 13000；
   // 之后装配等用掉 7000，在 6000 发出时剩余 13000−6000 = 7000。两种模式的提示各自按同一原截止计算，不读排队开关。
   const excluded = await run({ deadlineAt: 13000 });
-  assert.equal(counts, 'This review: 5 s elapsed, about 5 s remaining, 10 s total.');
-  assert.equal(excluded, 'This review: 3 s elapsed, about 7 s remaining, 10 s total.');
+  assert.equal(counts, 'Review timer: 5s elapsed, ~5s remaining (total 10s).');
+  assert.equal(excluded, 'Review timer: 3s elapsed, ~7s remaining (total 10s).');
   // 同一原截止（无论它由哪种排队模式产生）→ 同一提示：截止一致则读数一致。
   const again = await run({ deadlineAt: 11000 });
   assert.equal(again, counts, '共用同一原截止的两次调用给出同一行提示');
   assert.equal(hintSeconds(counts, TIME_HINT_EN).total, 10, '总时限取 reviewer.timeoutMs');
+  // 中文提示词的时间行使用新格式，不残留旧「本次自动审查」句。
+  const zhLlm = fakeLlm({ streams: [textStop('{"outcome":"allow","risk_level":"low"}')] });
+  const zh = makeReviewer({ llm: zhLlm, cfg: config({ language: { agent: 'zh' } }), deps: { now: () => 6000 } });
+  await zh.reviewer.review(binding({ startedAt: 1000 }), { cfg: zh.cfg, signal: new AbortController().signal, deadlineAt: 11000 });
+  assert.equal(timerLineOf(zhLlm.calls[0]), '审查计时：已用 5 秒，剩余约 5 秒（总计 10 秒）。');
+  assert.equal(TIME_HINT_ZH.test(timerLineOf(zhLlm.calls[0])), true);
 });
 
 test('审查器：路由明确拒绝工具后标记 unsupported，后续请求不再调用该路由', async () => {
@@ -960,7 +977,7 @@ test('审查器：小窗口连系统提示与工具定义都放不下时明确�
   assert.match(verdict.reason, /系统提示与工具定义约占 \d+ tokens/u, '原因写清提示与工具定义所致');
 });
 
-test('审查器：策略缺失时明确降级为仅基础风险分级，仍继续审查', async () => {
+test('审查器：策略缺失只记录状态，宪章仍完整且继续审查', async () => {
   const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')] });
   const { reviewer, cfg } = makeReviewer({
     llm,
@@ -968,7 +985,9 @@ test('审查器：策略缺失时明确降级为仅基础风险分级，仍继�
   });
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
   assert.equal(verdict.kind, 'model-allow');
-  assert.match(llm.calls[0].system, /Only the base risk grading applies/u);
+  assert.ok(llm.calls[0].system.includes('# Reviewer Charter'));
+  assert.ok(llm.calls[0].system.includes('# Bundled Review Policy (Six Core Rules)'), '六类策略随宪章始终在场');
+  assert.equal(llm.calls[0].system.includes('Only the base risk grading applies'), false, '不再按策略文件降级提示');
   assert.equal(verdict.policy.status, 'missing');
 });
 
@@ -2180,15 +2199,16 @@ test('ISS-706 审查器：单事件正文只交付开头预览时，续查位置
     { type: 'usage', usage: { inputTokens: 5, outputTokens: 1 } },
     { type: 'finish', reason: { kind: 'tool-calls' } },
   ];
+  // 0.3.0 宪章后系统提示与工具定义占用约 12.7k tokens：收紧窗口让 16k 字符的工具结果须先按交付头部预览。
   const llm = fakeLlm({
     streams: [
       toolCall('h1', 'history_page', { scope: 'current', eventSeq: 1, offset: 0, maxChars: 16384 }),
       textStop('{"outcome":"allow","risk_level":"low"}'),
     ],
-    modelInfo: { ...info(), context: { contextWindow: 34370 }, defaultMaxTokens: 2048 },
+    modelInfo: { ...info(), context: { contextWindow: 23500 }, defaultMaxTokens: 2048 },
   });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const route = boundWindowRoute(34370);
+  const route = boundWindowRoute(23500);
   const verdict = await reviewer.review(binding({ arguments: { command: 'Set-Content sample.txt test' } }), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 2, '一次续读后完成本次审查');
@@ -2230,13 +2250,16 @@ async function appendedBudgetScenario(rounds) {
   const streams = [];
   for (let index = 0; index < rounds; index += 1) {
     const path = `C:/workspace/m${index}-${'x'.repeat(75)}.txt`;
-    files[path] = `${index}`.repeat(1380);
+    files[path] = 'x'.repeat(1380);
     streams.push(toolCallRound(`t${index}`, path));
   }
   streams.push(textStop('{"outcome":"allow","risk_level":"low"}'));
-  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: 23905 }, defaultMaxTokens: 2048 } });
+  // 适配 0.3.0 宪章后的系统提示与工具定义长度（约 12.7k tokens）：窗口按净输入预算调定，
+  // 先省略较早工具结果仍不够，须整轮删除较早轮次；最近一轮保留。
+  const windowSize = 17700;
+  const llm = fakeLlm({ streams, modelInfo: { ...info(), context: { contextWindow: windowSize }, defaultMaxTokens: 2048 } });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...services(), fs: textFileFs(files), localPlatform: 'win32', driveTypes: localDriveTypes() } } });
-  const route = boundWindowRoute(23905);
+  const route = boundWindowRoute(windowSize);
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
   return { llm, verdict, route };
 }
@@ -2399,7 +2422,7 @@ test('审查器：prepareCall 只传接收方，自动强度由宿主决定，�
   assert.equal(automatic.attempts[0].request.reasoningEffortUnsupported, false);
   assert.deepEqual(automatic.attempts[0].request.adapterDefaults, { reasoningEffort: true, maxTokens: true });
   assert.equal(automatic.attempts[0].request.maxTokensSource, 'adapter-default');
-  assert.match(autoCall.system, /The actual interpreter is PowerShell/u, '配置不含旧 interpreterHints 开关时也始终追加解释器提醒');
+  assert.match(autoCall.system, /PowerShell variable names are case-insensitive/u, '配置不含旧 interpreterHints 开关时也始终追加解释器提醒');
 
   // 显式支持：按原值交给宿主，来源记为 explicit，不套用执行助手强度。
   const explicitRoute = { provider: 'p', model: 'reviewer', effort: 'low', effortRequested: 'low', layer: 'session' };
@@ -2444,7 +2467,7 @@ test('审查器：工具轮与重试每次实际请求都取得新的 prepared �
   for (const call of toolLlm.calls) {
     assert.equal(call.maxTokens, 2048, '旧 reviewer.maxTokens 不覆盖宿主物化的默认上限');
     assert.equal(Object.hasOwn(call, 'temperature'), false, '旧 reviewer.temperature 不再发送');
-    assert.match(call.system, /The actual interpreter is PowerShell/u, '旧 interpreterHints=false 不再关闭解释器提醒');
+    assert.match(call.system, /PowerShell variable names are case-insensitive/u, '旧 interpreterHints=false 不再关闭解释器提醒');
   }
 
   // 重试：首轮空回复后第二次尝试重新准备接收方，而不是复用首轮句柄。

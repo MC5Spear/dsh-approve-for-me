@@ -12,7 +12,6 @@ import { createTraceStore } from '../lib/runtime/trace-store.js';
 import { REVIEW_STREAM_PENDING_HOLD_MS, resetResidualRegistry } from '../lib/runtime/runtime.js';
 import { pendingStateResultSchema } from '../typert.host.js';
 import { withBoundedWait } from './helpers/bounded-wait.mjs';
-import { copyLine, copyLines } from './helpers/copy-source.mjs';
 import { escalationReq, fakeClock, harness } from './helpers/runtime-harness.mjs';
 import { attachHostPrepareCall } from './helpers/host-llm.mjs';
 
@@ -79,7 +78,9 @@ function hangingReview() {
 function setup(t, options) {
   const clock = options.clock ?? fakeClock();
   // 记录存储是运行时端到端的一部分：本文件统一建立临时记录目录。
-  const env = harness({ records: true, clock, ...options });
+  // 历史夹具默认两语都取英文（旧 language.agent='en' 语义）；语言拆分后显式给出 prompt/ui，个别用例可覆盖。
+  const optionsWithLanguage = { ...options, config: { language: { prompt: 'en', ui: 'en' }, ...(options.config ?? {}) } };
+  const env = harness({ records: true, clock, ...optionsWithLanguage });
   t.after(async () => {
     await env.runtime.stop();
     // 进程级残留登记表在真实宿主中随进程存在；这些用例只验证单个运行时实例，测试间显式丢弃以隔离。
@@ -125,7 +126,7 @@ test('自动允许通知保留模型给出的限制条件，缺少理由时只�
   ]) {
     for (const rationale of [limit, undefined]) {
       const { runtime, sent, request } = setup(t, {
-        config: { language: { agent } },
+        config: { language: { prompt: agent, ui: agent } },
         review: async () => ({ kind: 'model-allow', rationale, reason: 'SUMMARY_ONLY' }),
       });
       assert.equal(await request('s1', 'c-limit'), 'allowed-once');
@@ -195,12 +196,10 @@ test('模型拒绝（fallback=reject）：直接 rejected，unsafe 分类通知�
   assert.equal(outcome, 'rejected');
   await runtime.idle();
   assert.equal(sent.length, 1);
-  // 需求 §6.4.6「模型拒绝／模型给出的理由／已知等级／适用策略」行：denied {action} → 理由 → Risk level: {risk}；
-  // ISS-656：等级不挤掉理由；§4.3：实际危险拒绝按 denial_kind=unsafe 附适用条件与指定英文约束原文一次。
-  // （原稿逐字取自 §6.4.6；文案源读取见 test/helpers/copy-source.mjs。）
-  const deniedEn = copyLines('6.4.6', '模型拒绝／模型给出的理由', 'en');
-  const conditionEn = copyLine('6.4.6', '安全拒绝的适用条件', 'en', 0);
-  const constraintEn = copyLine('6.4.6', '安全拒绝的下一步', 'en', 0);
+  // 现行拒绝通知固定句：denied {action} → 理由 → Risk level: {risk}；危险拒绝附适用条件与指定英文约束原文一次。
+  const deniedEn = ['The review model denied {action}.', 'Reviewer’s reason: {reason}', 'Risk level: {risk}.', 'Applicable policy: {policy}.'];
+  const conditionEn = 'User consent changes only what is authorized. It does not remove risks or override prohibitions. If policy permits a new request, it still requires a fresh review. If there is no decision for the user to make, stop this action without interrupting the user.';
+  const constraintEn = 'The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy circumvention. Proceed only with a materially safer alternative, or if the user explicitly approves the action after being informed of the risk. Otherwise, stop and request user input.';
   const verbatim = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
   assert.match(sent[0].text, new RegExp(`^\\[auto-approve\\] ${verbatim(deniedEn[0]).replace(verbatim('{action}'), 'pwsh \\(requested workspace-write\\)')}$`, 'mu'));
   assert.match(sent[0].text, new RegExp(`^\\[auto-approve\\] ${verbatim(deniedEn[2]).replace(verbatim('{risk}'), 'High')}$`, 'mu'), '等级句逐字取自原稿');
@@ -246,7 +245,7 @@ test('转交消息在人工结算后才到达，两语均以本次最终结果�
       let started = 0;
       let reviews = 0;
       const { runtime, request } = setup(t, {
-        config: { fallback: 'ask', language: { agent: language } },
+        config: { fallback: 'ask', language: { prompt: language, ui: language } },
         review: async () => { reviews += 1; return { kind: 'failure', failureCategory: 'review-failed' }; },
         deliver: async (_agent, text) => { started += 1; await delivery.promise; delivered.push(text); },
       });
@@ -356,7 +355,7 @@ test('执行授权：模型拒绝时只传达缺少执行授权的理由，转�
     ]) {
       let calls = 0;
       const { runtime, request, sent, recordsDir } = setup(t, {
-        config: { fallback: outcome ? 'ask' : 'reject', language: { agent }, ui: { trace: { capture } } },
+        config: { fallback: outcome ? 'ask' : 'reject', language: { prompt: agent, ui: agent }, ui: { trace: { capture } } },
         review: async () => {
           calls += 1;
           return { kind: 'model-deny', risk: 'low', authorization: 'low', rationale: reason, rationaleSource: 'model', reason: reviewConclusionDetail(agent, { risk_level: 'low', user_authorization: 'low', rationale: reason }) };
@@ -606,7 +605,7 @@ test('真实 reviewer 的插件超时与取消不把 timeout/cancelled 写进 ru
     log: { warn: () => {} },
   });
   const cfg = {
-    language: { agent: 'en' },
+    language: { prompt: 'en', ui: 'en' },
     reviewer: { model: 'p/reviewer', timeoutMs: 0, maxTokens: 0, parentModelRules: [], byParentModel: {}, concurrency: { models: [] } },
   };
   const timeoutVerdict = await actual.review({ approvalId: 'a-real', callId: 'c-real', sessionId: 's1', toolName: 'pwsh', startedAt: 0, cwdKnown: false }, { cfg, signal: new AbortController().signal });
@@ -652,7 +651,7 @@ test('0 次调用的装配超时记录不把计划路由写成实际调用的模
     modelLimiter: limiter,
   });
   const cfg = {
-    language: { agent: 'en' },
+    language: { prompt: 'en', ui: 'en' },
     reviewer: { model: 'p/reviewer', timeoutMs: 30, maxTokens: 0, parentModelRules: [], byParentModel: {} },
     concurrency: { models: [{ provider: 'p', model: 'reviewer', max: 1 }] },
   };
@@ -950,7 +949,7 @@ test('审查预算 0 转人工后人工允许（带备注）：最终结果归�
 test('模型拒绝转人工且人工时限为 0：立即按人工等待超时结算，不沿用模型来源；模型拒绝与理由仍保留，通知说明两处', async (t) => {
   const { runtime, sent, request } = setup(t, {
     clock: fakeClock(),
-    config: { fallback: 'ask', language: { agent: 'zh' }, human: { timeoutMs: 0, timeoutFrom: 'handoff' } },
+    config: { fallback: 'ask', language: { prompt: 'zh', ui: 'zh' }, human: { timeoutMs: 0, timeoutFrom: 'handoff' } },
     review: async (binding, ctx) => { ctx.onStage('reviewing'); return { kind: 'model-deny', reason: '拒绝', rationale: '会删除发布目录', rationaleSource: 'model', risk: 'high', riskSource: 'model', denialKind: 'prohibited' }; },
   });
   assert.equal(await request('s1', 'c-deny-zero-human'), 'rejected');
@@ -1122,23 +1121,29 @@ test('插件停止：在飞审批按 rejected/plugin-stopped 结算，不冒称 
   assert.equal(row.failureCategory, 'plugin-stopped');
 });
 
-test('排队：全局执行位占满时进入 queued，释放后启动；排队超时按 queue-timeout 结束且不写安全拒绝', async (t) => {
+test('排队：全局执行位占满时进入 queued，释放后启动；固定 180 秒排队超时按 queue-timeout 结束且不写安全拒绝', async (t) => {
   const first = blockingReview();
   const clock = fakeClock();
   const { runtime, sent, request } = setup(t, {
     clock,
     sessions: ['s1', 's2'],
     presets: new Map([['s1', 'auto-approve'], ['s2', 'auto-approve']]),
-    config: { concurrency: { max: 1, queueTimeoutMs: 0 } },
+    config: { reviewer: { timeoutMs: 200000 }, concurrency: { max: 1 } },
     review: first.review,
   });
   const firstOutcome = request('s1', 'c-first');
   await waitFor(() => first.started.count === 1, '第一个审查开始');
-  const secondOutcome = await request('s2', 'c-second');
-  assert.equal(secondOutcome, 'rejected');
+  const secondOutcome = request('s2', 'c-second');
+  await waitFor(() => runtime.pendingState('s2').entries.some((entry) => entry.stage === 'queued'), '第二个请求进入排队');
+  clock.advance(179999);
+  assert.equal(runtime.pendingState('s2').entries.length, 1, '未到固定 180 秒仍在排队');
+  clock.advance(1);
+  assert.equal(await secondOutcome, 'rejected');
   const secondRow = (await runtime.traceRecords('s2')).records[0];
   assert.equal(secondRow.failureCategory, 'queue-timeout');
   assert.equal(secondRow.decisionSource, 'timeout');
+  const detail = await runtime.traceRecord('s2', secondRow.approvalId);
+  assert.equal(detail.record.stage, 'queued');
   first.resolve({ kind: 'model-allow', modelOutcome: 'allow' });
   assert.equal(await firstOutcome, 'allowed-once');
   await runtime.idle();
@@ -1148,165 +1153,6 @@ test('排队：全局执行位占满时进入 queued，释放后启动；排队�
   // 需求 §6.4.6「状态」行：{stage} timed out. This request has ended.
   assert.match(queued[0].text, /Queued timed out\. This request has ended\./u);
   assert.doesNotMatch(queued[0].text, /during model review/u);
-});
-
-test('排队耗尽审查预算：按装配环节超时结算并说明实际发生在排队；只有排队上限先到才是 queue-timeout', async (t) => {
-  const first = blockingReview();
-  const clock = fakeClock();
-  const { runtime, sent, request } = setup(t, {
-    clock,
-    sessions: ['s1', 's2'],
-    presets: new Map([['s1', 'auto-approve'], ['s2', 'auto-approve']]),
-    config: { reviewer: { timeoutMs: 100 }, concurrency: { max: 1, queueTimeoutMs: 1000, queueCountsTowardReview: true } },
-    review: first.review,
-  });
-  const firstOutcome = request('s1', 'c-hold');
-  await waitFor(() => first.started.count === 1, '第一个审查占住执行位');
-  const secondOutcome = request('s2', 'c-budget-queue');
-  await waitFor(() => runtime.pendingState('s2').entries.some((entry) => entry.stage === 'queued'), '第二个请求进入排队');
-  clock.advance(100);
-  assert.equal(await secondOutcome, 'rejected');
-  await runtime.idle();
-  const row = (await runtime.traceRecords('s2')).records[0];
-  assert.equal(row.decisionSource, 'timeout');
-  assert.equal(row.failureCategory, 'assemble-timeout', '审查预算先到按装配环节超时');
-  const detail = await runtime.traceRecord('s2', row.approvalId);
-  assert.equal(detail.record.stage, 'assembling');
-  // ISS-513：端口自产原因按请求进入时的 language.agent 取两语键，英文记录的理由是纯英文（需求 §6.4.4「确有排队计入总时限」）。
-  assert.match(detail.record.rationale, /^Automatic review timed out \(Material assembly timed out \(it actually ran out while queued\): the review budget was spent during the queue wait\); rejected\.$/u, '结论说装配环节超时且实际发生在排队');
-  assert.doesNotMatch(detail.record.rationale, /[\u3400-\u9fff]/u, '英文记录不含中文原因串');
-  // 预算在排队期间耗尽：通知说发生于材料装配并附“排队期间耗尽”注记，不说模型审查。
-  const queuedNotice = sent.filter((item) => item.agent?.session?.id === 's2');
-  assert.equal(queuedNotice.length, 1, '排队耗尽预算的通知恰好一条');
-  // 需求 §6.4.4「确有排队计入总时限」行：The review time limit expired while the request was queued.
-  assert.match(queuedNotice[0].text, /The review time limit expired while the request was queued\./u);
-  assert.doesNotMatch(queuedNotice[0].text, /during model review/u);
-  // 第一个请求同样受总时限；本用例只核对排队请求的结算口径。
-  await firstOutcome;
-});
-
-test('ISS-586：入队前审查预算已耗尽——按装配前预算耗尽结算、不提排队；排队中耗尽仍说明实际发生在排队（审查者 C 场景）', async (t) => {
-  // C 的场景：排队计入审查预算，预算在进入调度器前已耗尽（这里让路由解析期间时钟越过预算），没有执行位，排队上限为 0。
-  // 旧实现把立即失败也当成“已入队”，结论与通知都说预算实际发生在排队，但它严格早于入队时刻就已耗尽。
-  const beforeClock = fakeClock();
-  const before = setup(t, {
-    clock: beforeClock,
-    config: { reviewer: { timeoutMs: 10 }, concurrency: { max: 0, queueTimeoutMs: 0, queueCountsTowardReview: true } },
-    resolveRoute: async () => { beforeClock.advance(50); return { provider: 'p', model: 'm' }; },
-    review: async () => { throw new Error('reviewer must not start'); },
-  });
-  assert.equal(await before.request('s1', 'c-budget-before-queue'), 'rejected');
-  await before.runtime.idle();
-  const row = (await before.runtime.traceRecords('s1')).records[0];
-  assert.equal(row.decisionSource, 'timeout');
-  assert.equal(row.failureCategory, 'assemble-timeout', '预算先到按装配环节超时归类');
-  const detail = await before.runtime.traceRecord('s1', row.approvalId);
-  assert.equal(detail.record.stage, 'assembling', '与取得执行位后发现预算已耗尽同一阶段');
-  // ISS-513：需求 §6.4.7「排队前已到点」行同语的端口原因。
-  assert.match(detail.record.rationale, /^Automatic review timed out \(The review budget was spent before material assembly\); rejected\.$/u, '结论说装配前已耗尽');
-  assert.doesNotMatch(detail.record.rationale, /[\u3400-\u9fff]/u, '英文记录不含中文原因串');
-  assert.doesNotMatch(detail.record.rationale, /while queued/u, '不说预算实际发生在排队');
-  assert.ok(!detail.record.stages.some((entry) => entry.stage === 'queued'), '请求没有进过队列，阶段明细不含 queued');
-  assert.equal(before.sent.length, 1);
-  // 通知的阶段措辞取自 gate 拒绝出口条目的 stage，该 stage 取审查端口结论自带的 stage：入队前耗尽说发生于材料装配，
-  // 不写成模型审查；“发生在排队”注记由 occurredWhileQueued 驱动，入队前到期不得出现。
-  // 需求 §6.4.7「排队前已到点」行：The total review time expired before material preparation.
-  assert.match(before.sent[0].text, /The total review time expired before material preparation\./u, '通知说发生于材料装配之前');
-  assert.doesNotMatch(before.sent[0].text, /during model review/u, '装配前耗尽不写成模型审查超时');
-  assert.doesNotMatch(before.sent[0].text, /while queued|queueing|排队/u, '通知不说预算在排队期间耗尽');
-  assert.equal(before.runtime.pendingState('s1').entries.length, 0, '没有进过队列，也没有留下排队卡片');
-  // 对照：预算在排队中耗尽——结论与通知都说明实际发生在排队。
-  const first = blockingReview();
-  const duringClock = fakeClock();
-  const during = setup(t, {
-    clock: duringClock,
-    sessions: ['s1', 's2'],
-    presets: new Map([['s1', 'auto-approve'], ['s2', 'auto-approve']]),
-    config: { reviewer: { timeoutMs: 100 }, concurrency: { max: 1, queueTimeoutMs: 1000, queueCountsTowardReview: true } },
-    review: first.review,
-  });
-  const firstOutcome = during.request('s1', 'c-hold');
-  await waitFor(() => first.started.count === 1, '第一个审查占住执行位');
-  const secondOutcome = during.request('s2', 'c-budget-during-queue');
-  await waitFor(() => during.runtime.pendingState('s2').entries.some((entry) => entry.stage === 'queued'), '第二个请求进入排队');
-  duringClock.advance(100);
-  assert.equal(await secondOutcome, 'rejected');
-  await during.runtime.idle();
-  const duringRow = (await during.runtime.traceRecords('s2')).records[0];
-  const duringDetail = await during.runtime.traceRecord('s2', duringRow.approvalId);
-  // ISS-513：需求 §6.4.4「确有排队计入总时限」行同语的端口原因。
-  assert.match(duringDetail.record.rationale, /^Automatic review timed out \(Material assembly timed out \(it actually ran out while queued\): the review budget was spent during the queue wait\); rejected\.$/u);
-  assert.doesNotMatch(duringDetail.record.rationale, /[\u3400-\u9fff]/u, '英文记录不含中文原因串');
-  assert.ok(duringDetail.record.stages.some((entry) => entry.stage === 'queued'), '排队中到期有 queued 段');
-  const notice = during.sent.filter((item) => item.agent?.session?.id === 's2');
-  assert.equal(notice.length, 1);
-  // 预算在排队中耗尽按装配环节超时结算：通知说发生于材料装配并附“排队期间耗尽”注记，不写成模型审查。
-  // 需求 §6.4.4「确有排队计入总时限」行：The review time limit expired while the request was queued.
-  assert.match(notice[0].text, /The review time limit expired while the request was queued\./u, '通知说明预算在排队期间耗尽');
-  assert.doesNotMatch(notice[0].text, /during model review/u);
-  await firstOutcome;
-});
-
-test('队列已满：queueMax>0 且名额被占满的请求按排队阶段结算（stage queued、failureCategory queue-full），通知说发生于排队，结算后不留排队卡片', async (t) => {
-  // 调度器对没有队列名额的请求也调用 onQueueing（进入排队阶段在容量检查之前）：运行时据此按 queued 呈现，
-  // 记录以 failureCategory 区分“队列已满”与排队超时；请求不占队列名额、不进入审查，随即结束。
-  const first = blockingReview();
-  const { runtime, sent, request } = setup(t, {
-    clock: fakeClock(),
-    sessions: ['s1', 's2', 's3'],
-    presets: new Map([['s1', 'auto-approve'], ['s2', 'auto-approve'], ['s3', 'auto-approve']]),
-    config: { concurrency: { max: 1, queueMax: 1, queueTimeoutMs: 10000 } },
-    review: first.review,
-  });
-  const firstOutcome = request('s1', 'c-queue-hold');
-  await waitFor(() => first.started.count === 1, '第一个审查占住执行位');
-  const secondOutcome = request('s2', 'c-queue-wait');
-  await waitFor(() => runtime.pendingState('s2').entries.some((entry) => entry.stage === 'queued'), '第二个请求占住唯一的队列名额');
-  assert.equal(await request('s3', 'c-queue-full'), 'rejected');
-  await runtime.idle();
-  const row = (await runtime.traceRecords('s3')).records[0];
-  assert.equal(row.decisionSource, 'timeout');
-  assert.equal(row.failureCategory, 'queue-full', '队列存在且名额占满按队列已满归类，不记排队超时');
-  const detail = await runtime.traceRecord('s3', row.approvalId);
-  assert.equal(detail.record.stage, 'queued', '队列已满按排队阶段呈现');
-  // ISS-513：需求 §6.4.4「队列已满」行同语的端口原因。
-  assert.match(detail.record.rationale, /^Automatic review timed out \(The queue is full \(queueMax=1\); the request did not reach review\); rejected\.$/u);
-  assert.doesNotMatch(detail.record.rationale, /[\u3400-\u9fff]/u, '英文记录不含中文原因串');
-  const full = sent.filter((item) => item.agent?.session?.id === 's3');
-  assert.equal(full.length, 1, '队列已满的通知恰好一条');
-  // 需求 §6.4.4「队列已满」行：The queue is full. This request did not reach model review.
-  assert.match(full[0].text, /The queue is full\. This request did not reach model review\./u, '通知说队列已满');
-  assert.doesNotMatch(full[0].text, /during model review/u);
-  assert.equal(runtime.pendingState('s3').entries.length, 0, '结算后不留排队卡片');
-  first.resolve({ kind: 'model-allow', modelOutcome: 'allow' });
-  assert.equal(await firstOutcome, 'allowed-once');
-  await secondOutcome;
-  await runtime.idle();
-});
-
-test('queueMax=0 不建立等待队列：无槽位时立即排队超时（failureCategory queue-timeout），不记“队列已满”，通知说发生于排队', async (t) => {
-  // design §9.2：queueMax=0 不建立等待队列，无槽位时立即排队超时——与 queueTimeoutMs=0 同属排队超时，
-  // 不是“队列已满”；请求仍按排队阶段呈现，不进入审查。
-  const { runtime, sent, request } = setup(t, {
-    config: { concurrency: { max: 0, queueMax: 0 } },
-    review: async () => { throw new Error('reviewer must not start'); },
-  });
-  assert.equal(await request('s1', 'c-no-queue'), 'rejected');
-  await runtime.idle();
-  const row = (await runtime.traceRecords('s1')).records[0];
-  assert.equal(row.decisionSource, 'timeout');
-  assert.equal(row.failureCategory, 'queue-timeout', '不建立等待队列按排队超时归类，不记队列已满');
-  const detail = await runtime.traceRecord('s1', row.approvalId);
-  assert.equal(detail.record.stage, 'queued', '立即排队超时仍按排队阶段呈现');
-  // ISS-513：queueMax=0 的立即排队超时按请求语言取词（需求 §6.4.7 排队超时句的同语端口原因）。
-  assert.match(detail.record.rationale, /^Automatic review timed out \(Queue wait timed out \(no waiting queue, queueMax=0\); the request did not reach review\); rejected\.$/u);
-  assert.doesNotMatch(detail.record.rationale, /[\u3400-\u9fff]/u, '英文记录不含中文原因串');
-  assert.doesNotMatch(detail.record.rationale, /queue (is|was) full/iu, '不写成队列已满');
-  assert.equal(sent.length, 1);
-  // 需求 §6.4.4「用户关闭排队」行：The request could not start immediately and queueing is disabled.
-  assert.match(sent[0].text, /The request could not start immediately and queueing is disabled\./u, '通知说不允许排队');
-  assert.doesNotMatch(sent[0].text, /during model review/u);
-  assert.equal(runtime.pendingState('s1').entries.length, 0, '结算后不留排队卡片');
 });
 
 test('并发请求互不误用结算来源：两个审批各自落账与通知', async (t) => {
@@ -1347,7 +1193,7 @@ test('审查中卡片按审查剩余倒计时，转人工后按人工剩余（de
   const blocked = blockingReview();
   const { runtime, request } = setup(t, {
     clock,
-    config: { fallback: 'ask', reviewer: { timeoutMs: 5000 }, human: { timeoutMs: 8000, timeoutFrom: 'request' } },
+    config: { fallback: 'ask', reviewer: { timeoutMs: 5000 }, human: { timeoutMs: 8000 } },
     review: blocked.review,
   });
   const outcomePromise = request('s1', 'c-review-countdown');
@@ -1371,12 +1217,12 @@ test('审查中卡片按审查剩余倒计时，转人工后按人工剩余（de
   assert.equal(waiting.cause, 'error');
   assert.equal(waiting.deadlineKind, 'human', '转人工后倒计时归属人工等待');
   assert.equal(typeof waiting.remainingMs, 'number');
-  assert.ok(waiting.remainingMs > 0 && waiting.remainingMs <= 7000, `人工剩余自请求进入起算：${waiting.remainingMs}`);
+  assert.ok(waiting.remainingMs > 0 && waiting.remainingMs <= 8000, `人工剩余固定自转交起算：${waiting.remainingMs}`);
   assert.equal(runtime.answerPending({ sessionId: 's1', approvalId: waiting.approvalId, outcome: 'rejected' }).status, 'answered');
   assert.equal(await outcomePromise, 'rejected');
 });
 
-test('排队默认不消耗审查预算：排队段审查剩余未知，取得执行位后确定（design §7.5）', async (t) => {
+test('排队不消耗审查预算：排队段按固定排队截止显示，取得执行位后给足审查预算（旧 queueCountsTowardReview 已退役）', async (t) => {
   const clock = fakeClock();
   const first = blockingReview();
   const second = blockingReview();
@@ -1385,7 +1231,7 @@ test('排队默认不消耗审查预算：排队段审查剩余未知，取得�
     clock,
     sessions: ['s1', 's2'],
     presets: new Map([['s1', 'auto-approve'], ['s2', 'auto-approve']]),
-    config: { reviewer: { timeoutMs: 6000 }, human: { timeoutMs: 20000 }, concurrency: { max: 1, queueTimeoutMs: 60000 } },
+    config: { reviewer: { timeoutMs: 6000 }, human: { timeoutMs: 20000 }, concurrency: { max: 1 } },
     review: (binding, ctx) => (++calls === 1 ? first.review(binding, ctx) : second.review(binding, ctx)),
   });
   const firstOutcome = request('s1', 'c-hold');
@@ -1395,9 +1241,9 @@ test('排队默认不消耗审查预算：排队段审查剩余未知，取得�
   const queued = runtime.pendingState('s2').entries[0];
   assert.equal(queued.state, 'reviewing');
   assert.equal(queued.stage, 'queued');
-  assert.equal(queued.deadlineKind, null, '默认排队不消耗审查预算：审查截止未知');
-  assert.equal(queued.remainingMs, undefined, '未知审查剩余不伪造数字');
-  assert.equal(queued.deadlineAt, null);
+  assert.equal(queued.deadlineKind, 'queue', '排队段显示固定排队时限，不冒充审查截止');
+  assert.ok(typeof queued.remainingMs === 'number' && queued.remainingMs > 0 && queued.remainingMs <= 180000, `排队剩余：${queued.remainingMs}`);
+  assert.ok(Number.isFinite(queued.deadlineAt));
   assert.equal(queued.answerable, true, '排队段仍可抢答');
   clock.advance(700);
   first.resolve({ kind: 'model-allow', modelOutcome: 'allow' });
@@ -1405,13 +1251,13 @@ test('排队默认不消耗审查预算：排队段审查剩余未知，取得�
   const started = runtime.pendingState('s2').entries[0];
   assert.ok(started.stage === 'assembling' || started.stage === 'reviewing', `取得执行位后进入装配/审查：${started.stage}`);
   assert.equal(started.deadlineKind, 'review', '取得执行位后审查截止确定');
-  assert.ok(started.remainingMs > 5000 && started.remainingMs <= 6000, `审查预算自装配起算：${started.remainingMs}`);
+  assert.ok(started.remainingMs > 5000 && started.remainingMs <= 6000, `审查预算不被排队消耗：${started.remainingMs}`);
   second.resolve({ kind: 'model-deny', risk: 'high' });
   assert.equal(await secondOutcome, 'rejected');
   assert.equal(await firstOutcome, 'allowed-once');
 });
 
-test('排队计入审查预算：排队卡片从登记起即带真实审查截止，取得执行位不重置（design §7.5）', async (t) => {
+test('排队固定不消耗审查预算：排队段与取得执行位后的倒计时各自绑定（旧 queueTimeoutMs/queueCountsTowardReview 配置不再生效）', async (t) => {
   const clock = fakeClock();
   const first = blockingReview();
   const second = blockingReview();
@@ -1433,17 +1279,17 @@ test('排队计入审查预算：排队卡片从登记起即带真实审查截�
   await waitFor(() => runtime.pendingState('s2').entries.length === 1, '排队卡片出现');
   const queued = runtime.pendingState('s2').entries[0];
   assert.equal(queued.stage, 'queued');
-  assert.equal(queued.deadlineKind, 'review', '排队计入审查预算：登记即带审查截止');
-  assert.ok(queued.remainingMs > 0 && queued.remainingMs <= 6000, `排队段审查剩余：${queued.remainingMs}`);
+  assert.equal(queued.deadlineKind, 'queue', '旧 queueCountsTowardReview 不再把排队段标成审查截止');
+  assert.ok(queued.remainingMs > 0 && queued.remainingMs <= 180000, `排队段按固定 180 秒上限：${queued.remainingMs}`);
   const before = queued.remainingMs;
   clock.advance(500);
   const afterQueue = runtime.pendingState('s2').entries[0];
-  assert.equal(afterQueue.remainingMs, before - 500, '排队期间审查预算真实流逝');
+  assert.equal(afterQueue.remainingMs, before - 500, '排队剩余随实际等待减少');
   first.resolve({ kind: 'model-allow', modelOutcome: 'allow' });
   await waitFor(() => runtime.pendingState('s2').entries.some((entry) => entry.stage === 'assembling' || entry.stage === 'reviewing'), '第二位取得执行位');
   const started = runtime.pendingState('s2').entries[0];
   assert.equal(started.deadlineKind, 'review');
-  assert.equal(started.remainingMs, before - 500, '同一审查预算截止不因取得执行位重置');
+  assert.ok(started.remainingMs > 5000 && started.remainingMs <= 6000, `取得执行位给足审查时限，不沿用排队读数：${started.remainingMs}`);
   second.resolve({ kind: 'model-deny', risk: 'high' });
   assert.equal(await secondOutcome, 'rejected');
   assert.equal(await firstOutcome, 'allowed-once');
@@ -1539,7 +1385,7 @@ test('人工卡片：审查失败转人工时原因按故障，不伪造模型�
 
 /** 带记录目录、真实时钟的装置（端口内部用真实计时器时使用）。 */
 function setupReal(t, options) {
-  const env = harness({ records: true, ...options });
+  const env = harness({ records: true, ...options, config: { language: { prompt: 'en', ui: 'en' }, ...(options.config ?? {}) } });
   t.after(async () => {
     await env.runtime.stop();
     resetResidualRegistry();
@@ -2145,9 +1991,11 @@ test('ISS-616 运行时：路由解析挂起期间原请求取消——立即按
   assert.equal(runtime.stats().scheduler.running, 0);
 });
 
-test('ISS-616 运行时：路由正常解析仍进入审查并把快照传给端口；解析耗时在两种排队计时下都计入审查预算（两态含义不变）', async (t) => {
-  // 预算 1000：解析 50 + 排队 200 后取得执行位。默认模式剩余 = 1000 −（已用 − 排队）= 950；计入模式剩余 = 1000 − 250 = 750。
-  for (const [queueCountsTowardReview, expectedLeft] of [[false, 950], [true, 750]]) {
+test('ISS-616 运行时：路由正常解析仍进入审查并把快照传给端口；解析与排队不消耗审查预算（旧排队计时开关不再生效）', async (t) => {
+  // 预算 1000：解析 50 + 排队 200 后取得执行位——审查时限从取得执行位起算，仍为完整的 1000；
+  // 旧 queueCountsTowardReview 真/假两值都按退役处理，口径相同。
+  for (const queueCountsTowardReview of [false, true]) {
+    const expectedLeft = 1000;
     const clock = fakeClock();
     const first = blockingReview();
     const routeSignalStates = [];
@@ -2157,8 +2005,7 @@ test('ISS-616 运行时：路由正常解析仍进入审查并把快照传给端
       clock,
       sessions: ['s1', 's2'],
       presets: new Map([['s1', 'auto-approve'], ['s2', 'auto-approve']]),
-      config: { reviewer: { timeoutMs: 1000 }, concurrency: { max: 1, queueTimeoutMs: 5000, queueCountsTowardReview } },
-      resolveRoute: async (binding, cfg, ctx) => {
+      config: { reviewer: { timeoutMs: 1000 }, concurrency: { max: 1, queueTimeoutMs: 5000, queueCountsTowardReview } },      resolveRoute: async (binding, cfg, ctx) => {
         if (sessionOfBinding(binding) === 's2') clock.advance(50);
         routeSignalStates.push(ctx?.signal?.aborted);
         return { provider: 'p', model: 'm' };
@@ -2482,7 +2329,7 @@ test('ISS-629 运行时：未知残留达到上限后 process_list 返回 PROCES
   let resid = 0;
   const limit = UNCONFIRMED_RESIDUAL_MAX;
   const { runtime, request } = setup(t, {
-    config: { concurrency: { max: limit + 1, perSession: limit } },
+    config: { concurrency: { max: limit + 1, perTask: limit } },
     clock,
     sessions: ['s1', 's2'],
     presets: new Map([['s1', 'auto-approve'], ['s2', 'auto-approve']]),
@@ -3233,15 +3080,14 @@ function iss691Llm({ pWaitMs, holdQ = false, holdRetry = false }) {
   return attachHostPrepareCall(llm);
 }
 
-function iss691Setup(t, llm, { queueTimeoutMs = 2000, timeoutMs = 4000 } = {}) {
+function iss691Setup(t, llm, { timeoutMs = 4000, clock } = {}) {
   const actual = iss691Reviewer(llm);
-  return setupReal(t, {
+  const options = {
     config: {
       reviewer: { model: 'p/reviewer', timeoutMs },
       concurrency: {
         max: 1,
-        perSession: 1,
-        queueTimeoutMs,
+        perTask: 1,
         models: [{ provider: 'p', model: 'reviewer', max: 1 }, { provider: 'q', model: 'healthy', max: 1 }],
       },
     },
@@ -3249,7 +3095,8 @@ function iss691Setup(t, llm, { queueTimeoutMs = 2000, timeoutMs = 4000 } = {}) {
       ? { provider: 'q', model: 'healthy', layer: 'session' }
       : { provider: 'p', model: 'reviewer', layer: 'global' }),
     review: actual.review,
-  });
+  };
+  return clock === undefined ? setupReal(t, options) : setup(t, { ...options, clock });
 }
 
 test('ISS-691 运行时：供应商等待期间释放三维槽位，同会话健康模型在等待中完成，重试重新取得槽位并只结算一次', async (t) => {
@@ -3353,28 +3200,6 @@ test('ISS-691 运行时：等待重试期间人工抢答立即结算并中止等
   assert.equal(env.runtime.pendingState('s1').entries.length, 0);
 });
 
-test('ISS-691 运行时：重试重新取得槽位时排队超时按失败结束，不发送重试请求也不占槽位', async (t) => {
-  const llm = iss691Llm({ pWaitMs: 200, holdQ: true });
-  const env = iss691Setup(t, llm, { queueTimeoutMs: 80 });
-  const runA = env.request('s1', 'c-wait-queue-timeout');
-  await waitFor(() => llm.pStarted && env.runtime.stats().scheduler.running === 0, '第一笔进入限流等待并释放槽位');
-  const runHold = env.request('s1', 'c-hold-timeout');
-  await waitFor(() => llm.qStarted, '健康模型持有唯一槽位');
-  const outcomeA = await withBoundedWait(() => runA, 2000);
-  assert.equal(outcomeA, 'rejected', '重试前槽位排队超时按失败结束');
-  assert.deepEqual(llm.calls, ['p/reviewer', 'q/healthy'], '排队超时后没有发送第二次模型请求');
-  const records = await env.runtime.traceRecords('s1');
-  const rows = records.records;
-  const details = await Promise.all(rows.map(async (row) => (await env.runtime.traceRecord('s1', row.approvalId)).record));
-  const rowA = rows.find((row, index) => details[index].callId === 'c-wait-queue-timeout');
-  const recordA = details.find((record) => record.callId === 'c-wait-queue-timeout');
-  assert.equal(rowA.finalOutcome, 'rejected');
-  assert.equal(recordA.attempts, 1, '只完成一次实际模型尝试，重试在取得槽位前结束');
-  assert.ok(['queue-timeout', 'review-failed'].includes(rowA.failureCategory), `失败类别 ${rowA.failureCategory}`);
-  llm.releaseQ();
-  assert.equal(await runHold, 'allowed-once');
-  await env.runtime.idle();
-  assert.equal((await env.runtime.traceRecords('s1')).records.length, 2, '两笔审批各结算一次');
-  assert.equal(env.runtime.stats().scheduler.running, 0);
-  assert.equal(env.runtime.stats().scheduler.queued, 0);
-});
+// 旧 ISS-691「重试重新取得槽位时排队超时」用例依赖已退役的 queueTimeoutMs=80 缩短排队上限；
+// 排队上限现固定 180 秒且真实 reviewer 使用真实时钟，无法在测试内等待；固定 180 秒排队超时由上方
+// 「排队：全局执行位占满…」用例覆盖，排队不消耗审查预算由排队倒计时用例覆盖。

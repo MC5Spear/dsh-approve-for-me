@@ -16,37 +16,23 @@ const fails = (key, lang, text) => copyFactFailures(key, lang, text);
 test('登记事实职责完整：每项事实恰好属于一个主类', () => {
   const actual = [...new Set(Object.values(COPY_FACTS).flatMap((facts) => facts.map((fact) => fact.id)))].sort();
   const classified = Object.values(FACT_KINDS).flat();
-  assert.equal(actual.length, 37);
+  assert.equal(actual.length, 30);
   assert.equal(new Set(classified).size, classified.length, '分类不能重复占位');
   assert.deepEqual(classified.sort(), actual, '所有当前事实都须显式分类，不以分类代替行为反例');
 });
 
 // ── 正例：真正换措辞的中英文文案（同一检查器通过） ────────────────────────────
 
-test('hint 类换措辞正例：timeout 两键中英通过（单位＋零值语义）', () => {
-  assert.deepEqual(fails('hint.reviewer.timeoutMs', 'zh', '自动审查最多等待多少毫秒（ms）。等待上限填 0 会立即超时，不留任何等待时间。'), []);
-  assert.deepEqual(fails('hint.reviewer.timeoutMs', 'en', 'How long (in ms) the automatic review may wait at most. A value of 0 times out immediately, with no waiting at all.'), []);
-  assert.deepEqual(fails('hint.human.timeoutMs', 'zh', '等待人工答复最多多少毫秒（ms）；填 0 表示不等待人工答复。'), []);
-  assert.deepEqual(fails('hint.human.timeoutMs', 'en', 'The most milliseconds (ms) to wait for a human answer; 0 means no time to answer manually.'), []);
+test('hint 类换措辞正例：独立零值提示与审查时限说明中英通过', () => {
+  assert.deepEqual(fails('hint.timeoutZero', 'zh', '生效值为 0 时立即超时，不保留任何等待。'), []);
+  assert.deepEqual(fails('hint.timeoutZero', 'en', 'At 0 s it times out immediately, with no waiting at all.'), []);
+  assert.deepEqual(fails('hint.reviewer.timeoutMs', 'zh', '准备材料、调查并作出模型判断共用这份时间，等待排队不占用它；建议至少 10 秒。'), []);
+  assert.deepEqual(fails('hint.reviewer.timeoutMs', 'en', 'Preparing material, investigating and reaching a model decision share this limit; queueing does not count toward it. At least 10 seconds is recommended.'), []);
 });
 
-test('help 类换措辞正例：timeout 中英通过（排队计耗与重试两条事实）', () => {
-  assert.deepEqual(
-    fails(
-      'help.reviewer.timeoutMs',
-      'zh',
-      '自动审查的等待时间上限，以毫秒计。预算覆盖从装配到取得结论的全过程；内部重试也不会重新计时。排队时间是否算进这份预算取决于开关：默认单独计时——排队不占用它，拿到执行许可后只花扣除装配耗时后的剩余部分，不重新给足完整时限；开启后自请求进入就连续计时，光是排队就可能把预算耗尽并按超时结算。一旦超时就按拒绝结算并注明发生的环节，这并不是危险判定。把值设为 0 表示立即超时；想要更长的等待就调大数值。',
-    ),
-    [],
-  );
-  assert.deepEqual(
-    fails(
-      'help.reviewer.timeoutMs',
-      'en',
-      'The wait limit for an automatic review, counted in milliseconds (ms). The budget covers the whole journey from assembly to the review\'s conclusion; internal retries never reset the timer. Whether queue time counts against this budget is decided by the switch: timed separately by default — waiting does not consume any of it, and once a permit arrives only what is left after assembly time is spent, with no fresh full limit restored; with the switch on, the clock runs continuously from the moment the request enters, and waiting in the queue alone can drain the budget and settle as a timeout. On timeout the request settles as a rejection naming the stage where it happened — this is not a danger verdict. Setting the value to 0 times out immediately; raise it when you expect longer waits.',
-    ),
-    [],
-  );
+test('help 类换措辞正例：timeout 中英通过（重试不重置与零值两条事实）', () => {
+  assert.deepEqual(fails('help.reviewer.timeoutMs', 'zh', '每次重试都不会重置计时。填 0 表示立即超时，不会发出审查请求。'), []);
+  assert.deepEqual(fails('help.reviewer.timeoutMs', 'en', 'Each retry does not restart the timer. A value of 0 times out immediately, with no review request sent.'), []);
 });
 
 test('错误说明换措辞正例：预设缺失标签与目录不可用、行级重复条件中英通过', () => {
@@ -84,25 +70,6 @@ test('composer.title 换措辞正例：本会话范围＋独立调用中英通�
   assert.deepEqual(fails('composer.title', 'en', 'This session\'s reviewer model: review calls go out independently of the agent; pick one here to override the model for this session only.'), []);
 });
 
-test('保留说明换措辞正例：view.retention 中英通过（列表从最近开始、查看不改内容、清理最旧、备份）', () => {
-  assert.deepEqual(
-    fails(
-      'view.retention',
-      'zh',
-      '列表先显示最近的记录，可以继续查看更早的记录。翻页或展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。',
-    ),
-    [],
-  );
-  assert.deepEqual(
-    fails(
-      'view.retention',
-      'en',
-      'The list starts with recent records. You can load earlier ones. Paging through records or expanding details does not change saved content. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.',
-    ),
-    [],
-  );
-});
-
 // ── 反例：同一 copyFactFailures 必须报出对应失败（能失败性） ──────────────────
 
 test('反例：逐项缺事实报对应失败', () => {
@@ -111,13 +78,17 @@ test('反例：逐项缺事实报对应失败', () => {
 });
 
 test('反例：零值含义反转报失败（0 不是无限＝错）', () => {
-  assert.ok(fails('hint.reviewer.timeoutMs', 'zh', '自动审查的等待上限（毫秒）；0 表示永不超时。').includes('零立即超时'), '「0 永不超时」反转零值语义应报失败');
-  assert.ok(fails('help.human.timeoutMs', 'zh', '人工作答的等待上限（毫秒）；0 表示无限等待。').includes('零不显示抢答卡片'), '「0 无限等待」反转应报失败');
+  assert.ok(fails('hint.timeoutZero', 'zh', '生效值为 0 时表示永不超时。').includes('零立即超时'), '「0 永不超时」反转零值语义应报失败');
+  assert.ok(fails('hint.timeoutZero', 'en', 'An effective value of 0 means the review waits forever.').includes('零立即超时'), 'en「0 无限等待」反转零值语义应报失败');
 });
 
-test('反例：改单位报失败（毫秒／ms 换成秒／s）', () => {
-  assert.ok(fails('hint.human.timeoutMs', 'zh', '等待人工答复的上限（秒）；0 表示不等待人工答复。').includes('毫秒单位'), '毫秒改秒应报失败');
-  assert.ok(fails('hint.human.timeoutMs', 'en', 'Human-answer wait limit (s); 0 means no time to answer manually.').includes('毫秒单位'), 'ms 改 s 应报失败');
+test('反例：审查时限说明缺共用、排队不计入或建议下限逐项报失败', () => {
+  assert.ok(fails('hint.reviewer.timeoutMs', 'zh', '准备材料、调查和模型判断共用这段时间。建议不小于 10 秒。').includes('排队不占用时限'), '缺排队不占用应报失败');
+  assert.ok(fails('hint.reviewer.timeoutMs', 'en', 'Preparing material, investigating, and reaching a model decision share this time limit. Queueing is counted toward it. 10 seconds or more is recommended.').includes('排队不占用时限'), 'en 排队占用应报失败');
+  assert.ok(fails('hint.reviewer.timeoutMs', 'zh', '准备材料、调查和模型判断共用这段时间，排队不占用。').includes('建议下限十秒'), '缺建议下限应报失败');
+  assert.ok(fails('hint.reviewer.timeoutMs', 'en', 'Preparing material, investigating, and reaching a model decision share this time limit; queueing does not count toward it.').includes('建议下限十秒'), 'en 缺建议下限应报失败');
+  assert.ok(fails('help.reviewer.timeoutMs', 'zh', '重试会重新计时。').includes('重试不重置时限'), '重试重置应报失败');
+  assert.ok(fails('help.reviewer.timeoutMs', 'en', 'A retry resets the timer.').includes('重试不重置时限'), 'en 重试重置应报失败');
 });
 
 test('反例：删占位符或改次数报占位符失败', () => {
@@ -141,8 +112,8 @@ test('反例：超时无结论反转报失败', () => {
 
 test('两语退化反例：零值否定、供给候选、占位符和必要条件逐项失败', () => {
   for (const [key, lang, text] of [
-    ['hint.reviewer.timeoutMs', 'zh', '等待上限为毫秒；0 不立即超时。'],
-    ['hint.reviewer.timeoutMs', 'en', 'Wait limit in ms; 0 does not time out immediately.'],
+    ['hint.timeoutZero', 'zh', '生效值为 0 时不立即超时。'],
+    ['hint.timeoutZero', 'en', 'At 0 it does not time out immediately.'],
     ['warn.modelIssue.global', 'en', 'Default reviewer model unavailable: {reason}. Currently using a fallback.'],
     ['warn.modelIssue.global', 'en', 'Default reviewer model unavailable: {reason}. Currently using {effective} {effective}.'],
     ['warn.modelIssue.globalUnset', 'en', 'Default reviewer model is not set: only at the global default do reviews follow the agent current model in an independent call.'],
@@ -151,9 +122,8 @@ test('两语退化反例：零值否定、供给候选、占位符和必要条�
 
 test('直接反转：零立即不等待与命中不拒绝的中英样本必须失败', () => {
   for (const [key, lang, text, expected] of [
-    ['hint.human.timeoutMs', 'zh', '等待人工的上限（毫秒）；0 表示等待人工答复。', '零不等待人工答复'],
-    ['hint.human.timeoutMs', 'en', 'Human-answer wait limit (ms); 0 means there is time to answer manually.', '零不等待人工答复'],
-    ['hint.reviewer.timeoutMs', 'zh', '审查等待上限（毫秒）；0 立即不超时。', '零值含义反转'],
+    ['hint.timeoutZero', 'zh', '生效值为 0 时立即不超时。', '零值含义反转'],
+    ['hint.timeoutZero', 'en', 'At 0 it immediately does not time out.', '零值含义反转'],
   ]) assert.ok(fails(key, lang, text).includes(expected), `${key}/${lang} 直接反转必须检出`);
 });
 
@@ -177,28 +147,35 @@ test('退役文案事实：hint.denyPatterns 与 help.denyPatterns 不再登记�
   assert.deepEqual(fails('help.denyPatterns', 'en', 'Rules match text in the arguments.'), [], '旧键不再被检查');
 });
 
-test('已登记正向关系有限自查：紧邻不/not不能保留独立和零立即含义', () => {
+test('退役文案键不再登记：人工时限旧页键与旧审查页保留说明', () => {
+  for (const key of ['hint.human.timeoutMs', 'help.human.timeoutMs', 'view.retention']) {
+    assert.equal(key in COPY_FACTS, false, `${key} 已随页面字段退役`);
+    assert.deepEqual(fails(key, 'zh', '旧文案任意内容。'), [], `${key} 不再产生事实检查结论`);
+  }
+});
+
+test('已登记正向关系有限自查：紧邻不/not不能保留立即超时含义', () => {
   for (const [key, lang, text] of [
     ['composer.title', 'zh', '本会话的审查模型；不独立于执行助手调用，点开可只给这个会话指定'],
     ['composer.title', 'en', "This session's reviewer model — not called independently of the agent; pick one to override it for this session only"],
-    ['hint.human.timeoutMs', 'zh', '人工作答的等待上限（毫秒）；0 不会立即拒绝。'],
-    ['hint.human.timeoutMs', 'en', 'Human-answer wait limit (ms); 0 does not immediately reject.'],
+    ['hint.timeoutZero', 'zh', '生效值为 0 时不立即超时。'],
+    ['hint.timeoutZero', 'en', 'At 0 it does not immediately time out.'],
   ]) assert.ok(fails(key, lang, text).length > 0, `${key}/${lang} 正向关系紧邻否定必须失败`);
   for (const [key, lang, text] of [
     ['composer.title', 'zh', '本会话的审查模型；独立于执行助手调用，点开可只给这个会话指定；这不是最终审批结果。'],
     ['composer.title', 'en', "This session's reviewer model — called independently of the agent; pick one to override it for this session only. This is not the final outcome."],
+    ['hint.timeoutZero', 'zh', '生效值为 0 时立即超时；这不是最终审批结果。'],
+    ['hint.timeoutZero', 'en', 'At 0 it times out immediately. This is not the final approval outcome.'],
   ]) assert.deepEqual(fails(key, lang, text), [], '无关邻句否定不反转已登记正向关系');
 });
 
-test('条件等义正例：Ask与Reject邻句各自绑定动作', () => {
-  for (const [lang, text] of [
-    ['zh', '人工时限为 0 时不显示可抢答的卡片；如果申请转交人工，就立即拒绝。自动审查仍使用自己的时限。直接拒绝模式不使用这份人工预算。'],
-    ['en', 'At zero, the card is not available for an early manual answer. A manual handoff is denied immediately. Automatic review keeps its own time limit. The direct-reject mode does not use this human budget.'],
-  ]) assert.deepEqual(fails('help.human.timeoutMs', lang, text), [], '零值语义与审查时限互不串话');
-  for (const [key, lang, text] of [
-    ['help.human.timeoutMs', 'zh', '人工时限为 0 时仍显示可抢答的卡片；如果申请转交人工，就不立即拒绝。'],
-    ['help.human.timeoutMs', 'en', 'At zero, the card is still available for an early manual answer. A manual handoff is not denied immediately.'],
-  ]) assert.ok(fails(key, lang, text).length > 0, `${key}/${lang} 直接条件类别反转必须失败`);
+test('审查时限事实正反例：共用、排队不计入与建议下限各自绑定', () => {
+  assert.deepEqual(fails('hint.reviewer.timeoutMs', 'zh', '准备材料、调查和模型判断共用这段时限，排队不占用；建议不少于 10 秒。'), []);
+  assert.deepEqual(fails('hint.reviewer.timeoutMs', 'en', 'Preparing material, investigating, and reaching a model decision share this time limit; queueing does not count toward it. 10 seconds or more is recommended.'), []);
+  assert.ok(fails('hint.reviewer.timeoutMs', 'zh', '准备材料、调查和模型判断共用这段时限，排队占用；建议不少于 10 秒。').includes('排队不占用时限'));
+  assert.ok(fails('hint.reviewer.timeoutMs', 'en', 'Preparing material, investigating, and reaching a model decision share this time limit; queueing counts toward it. 10 seconds or more is recommended.').includes('排队不占用时限'));
+  assert.ok(fails('hint.reviewer.timeoutMs', 'zh', '准备材料、调查和模型判断共用这段时间，排队不占用。').includes('建议下限十秒'));
+  assert.ok(fails('hint.reviewer.timeoutMs', 'en', 'Preparing material, investigating, and reaching a model decision share this time limit; queueing does not count toward it.').includes('建议下限十秒'));
 });
 
 test('确定行为极性只绑定对应对象，不被无关否定分句误拒', () => {
@@ -257,8 +234,8 @@ test('mode有限关系正反例：开关分支与两个审查动作各自绑定�
 
 test('负关系取消作用域有限正反例：真实负关系等义与无关取消不冲突', () => {
   const samples = [
-    ['help.reviewer.timeoutMs', 'zh', '排队通常单独计时。开启「排队计入审查时限」后，排队也占用这段时间。重试不会重新计时。', '重试不会重新计时', '重试不会重新计时这一点不变'],
-    ['help.reviewer.timeoutMs', 'en', 'Queueing is timed separately by default. If you turn on “Count queue time toward review,” time in the queue also counts toward this limit. A retry does not reset the timer.', 'A retry does not reset the timer', 'A retry does not reset the timer in any case'],
+    ['help.reviewer.timeoutMs', 'zh', '重试不会重新计时。', '重试不会重新计时', '重试不会重新计时这一点不变'],
+    ['help.reviewer.timeoutMs', 'en', 'A retry does not reset the timer.', 'A retry does not reset the timer', 'A retry does not reset the timer in any case'],
   ];
   for (const [key, lang, original, from, to] of samples) {
     assert.deepEqual(fails(key, lang, original), []);
@@ -275,16 +252,13 @@ test('负关系取消作用域有限正反例：真实负关系等义与无关�
   ]) assert.ok(checkModeHelpFacts(text).includes(id));
 });
 
-test('人工时限零值语义：不显示抢答卡片与转人工立即拒绝', () => {
-  const zh = '人工时限为 0 时不显示可抢答的卡片；如果申请转交人工，就立即拒绝。自动审查仍使用自己的时限。';
-  const en = 'At zero, the card is not available for an early manual answer. A manual handoff is denied immediately. Automatic review keeps its own time limit.';
-  assert.deepEqual(fails('help.human.timeoutMs', 'zh', zh), []);
-  assert.deepEqual(fails('help.human.timeoutMs', 'en', en), []);
-  assert.ok(fails('help.human.timeoutMs', 'zh', zh.replace('不显示', '仍显示')).includes('零不显示抢答卡片'));
-  assert.ok(fails('help.human.timeoutMs', 'en', en.replace('not available', 'still available')).includes('零不显示抢答卡片'));
-  assert.ok(fails('help.human.timeoutMs', 'zh', zh.replace('立即拒绝', '延后拒绝')).includes('转人工立即拒绝'));
-  assert.ok(fails('help.human.timeoutMs', 'en', en.replace('denied immediately', 'denied later')).includes('转人工立即拒绝'));
-  assert.deepEqual(fails('help.human.timeoutMs', 'zh', zh + '直接拒绝模式不使用这份人工预算。'), []);
+test('零值提示独立键：0 立即超时的正反例', () => {
+  const zh = '生效值为 0 时立即超时。';
+  const en = 'At 0 it times out immediately.';
+  assert.deepEqual(fails('hint.timeoutZero', 'zh', zh), []);
+  assert.deepEqual(fails('hint.timeoutZero', 'en', en), []);
+  assert.ok(fails('hint.timeoutZero', 'zh', zh.replace('立即超时', '永不超时')).includes('零立即超时'));
+  assert.ok(fails('hint.timeoutZero', 'en', en.replace('times out immediately', 'never times out')).includes('零立即超时'));
 });
 
 test('空工具清单反转只看肯定空条件，非空不覆盖的正确邻句保留', () => {
@@ -324,29 +298,16 @@ test('fallback 换措辞正例：条件拆成自然句仍通过，缺事实反�
   ]) assert.ok(fails('help.fallback', lang, text).includes('分叉会话同样转人工'), `${lang} 缺分叉转人工事实须报失败`);
 });
 
-test('保留说明只绑定已结束会话的最久未写文件淘汰，其他删除句不污染', () => {
-  const zh = '列表先显示最近的记录，可以继续查看更早的记录。翻页或展开详情不会修改已保存的内容。启用磁盘清理后，插件只删除已结束会话中最久没有写入的记录文件。请提前备份需要保留的记录。';
-  const en = 'The list starts with recent records. You can load earlier ones. Paging through records or expanding details does not change saved content. When disk cleanup is enabled, only the least recently written files of finished sessions are removed. Back up records you need to keep.';
-  const neighbor = { zh: '备份文件不删除。', en: 'Backup files are not deleted.' };
-  for (const [lang, current] of [['zh', zh], ['en', en]]) {
-    assert.deepEqual(fails('view.retention', lang, current + ' ' + neighbor[lang]), []);
-    assert.deepEqual(fails('view.retention', lang, neighbor[lang] + ' ' + current), []);
-  }
-  assert.ok(fails('view.retention', 'zh', zh.replace('已结束会话中最久没有写入', '所有会话中最久没有写入')).includes('清理只删最久未写'));
-  assert.ok(fails('view.retention', 'en', en.replace('files of finished sessions', 'files of all sessions')).includes('清理只删最久未写'));
-  assert.ok(fails('view.retention', 'zh', zh.replace('不会修改已保存的内容', '会修改已保存的内容')).includes('查看详情不改内容'));
-  assert.ok(fails('view.retention', 'en', en.replace('does not change saved content', 'changes saved content')).includes('查看详情不改内容'));
-});
-
 test('零立即动作不能被可能性弱化', () => {
-  assert.ok(fails('hint.reviewer.timeoutMs', 'en', 'Wait limit (ms); 0 may time out immediately.').includes('零值正向关系被否定'));
-  assert.deepEqual(fails('hint.reviewer.timeoutMs', 'en', 'Wait limit (ms), used only when the fallback is Ask; 0 times out immediately. Another operation may reject later.'), []);
+  assert.ok(fails('hint.timeoutZero', 'en', 'Wait limit (ms); 0 may time out immediately.').includes('零值正向关系被否定'));
+  assert.ok(fails('hint.timeoutZero', 'zh', '生效值为 0 时可能立即超时。').includes('零值正向关系被否定'));
+  assert.deepEqual(fails('hint.timeoutZero', 'en', 'Wait limit (ms), used only when the fallback is Ask; 0 times out immediately. Another operation may reject later.'), []);
 });
 
 test('零值的不是可能而是立即按同动作归一，保留后来直接反转', () => {
   const samples = [
-    ['hint.reviewer.timeoutMs', 'zh', '审查等待上限（毫秒）；0 不是可能立即超时，而是立即超时。', '0 不立即超时。'],
-    ['hint.reviewer.timeoutMs', 'en', 'Auto-review wait limit (ms); 0 does not mean it may time out immediately; it means it times out immediately.', ' 0 does not time out immediately.'],
+    ['hint.timeoutZero', 'zh', '审查等待上限（毫秒）；0 不是可能立即超时，而是立即超时。', '0 不立即超时。'],
+    ['hint.timeoutZero', 'en', 'Auto-review wait limit (ms); 0 does not mean it may time out immediately; it means it times out immediately.', ' 0 does not time out immediately.'],
   ];
   for (const [key, lang, correct, contradiction] of samples) {
     assert.deepEqual(fails(key, lang, correct), []);
@@ -375,28 +336,18 @@ test('空全局reason状态只绑定全局审查模型，会话已设置不反�
   }
 });
 
-test('人工时限零值：不显示抢答卡片与转人工立即拒绝各自绑定', () => {
-  const zh = '人工时限为 0 时不显示可抢答的卡片；如果申请转交人工，就立即拒绝。自动审查仍使用自己的时限。';
-  const en = 'At zero, the card is not available for an early manual answer. A manual handoff is denied immediately. Automatic review keeps its own time limit.';
-  for (const [lang, current] of [['zh', zh], ['en', en]]) assert.deepEqual(fails('help.human.timeoutMs', lang, current), []);
-  assert.ok(fails('help.human.timeoutMs', 'zh', zh.replace('不显示', '仍显示')).includes('零不显示抢答卡片'));
-  assert.ok(fails('help.human.timeoutMs', 'en', en.replace('not available', 'still available')).includes('零不显示抢答卡片'));
-  assert.ok(fails('help.human.timeoutMs', 'zh', zh.replace('立即拒绝', '延后拒绝')).includes('转人工立即拒绝'));
-  assert.ok(fails('help.human.timeoutMs', 'en', en.replace('denied immediately', 'denied later')).includes('转人工立即拒绝'));
-});
-
-test('四个时限的零值只绑定当前对象，另一通知长度零值不反转它', () => {
+test('独立零值提示只绑定自身零值对象，另一通知长度零值不反转它', () => {
   const reported = '自动审查的等待上限（毫秒）；0 立即超时。通知长度上限为 0 时，不会立即拒绝审批。';
-  assert.deepEqual(fails('hint.reviewer.timeoutMs', 'zh', reported), [], '原报告准确输入');
+  assert.deepEqual(fails('hint.timeoutZero', 'zh', reported), [], '原报告准确输入');
   const current = '自动审查的等待上限（毫秒）；0 立即超时。';
   const notice = '通知长度上限为 0 时，不会立即拒绝审批。';
-  assert.deepEqual(fails('hint.reviewer.timeoutMs', 'zh', notice + current), []);
-  assert.deepEqual(fails('hint.reviewer.timeoutMs', 'zh', '自动审查的等待上限（毫秒）；0 立即超时，通知长度上限为 0 时，不会立即拒绝审批。'), []);
-  assert.ok(fails('hint.reviewer.timeoutMs', 'zh', current + notice + '0 不会立即超时。').includes('零值含义反转'), '无显式对象的零值仍继承当前时限');
-  assert.ok(fails('hint.reviewer.timeoutMs', 'zh', current + '通知长度上限为 0 时，不会立即拒绝审批，审查等待上限为 0 时，不会立即超时。').includes('零值含义反转'), '同句另一对象不得遮当前时限错误');
+  assert.deepEqual(fails('hint.timeoutZero', 'zh', notice + current), []);
+  assert.deepEqual(fails('hint.timeoutZero', 'zh', '自动审查的等待上限（毫秒）；0 立即超时，通知长度上限为 0 时，不会立即拒绝审批。'), []);
+  assert.ok(fails('hint.timeoutZero', 'zh', current + notice + '0 不会立即超时。').includes('零值含义反转'), '无显式对象的零值仍继承当前零值提示');
+  assert.ok(fails('hint.timeoutZero', 'zh', current + '通知长度上限为 0 时，不会立即拒绝审批，审查等待上限为 0 时，不会立即超时。').includes('零值含义反转'), '同句另一对象不得遮当前零值错误');
 });
 
 test('反例：说明缺失整条报缺失', () => {
-  assert.deepEqual(fails('hint.mode', 'zh', ''), ['说明缺失']);
-  assert.deepEqual(fails('hint.mode', 'zh', undefined), ['说明缺失']);
+  assert.deepEqual(fails('hint.timeoutZero', 'zh', ''), ['说明缺失']);
+  assert.deepEqual(fails('hint.timeoutZero', 'zh', undefined), ['说明缺失']);
 });
