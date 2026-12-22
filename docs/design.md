@@ -880,7 +880,7 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 
 **单跑与连跑不一致（ISS-712）。** 除上述进程级状态外，`index-integration.test.mjs` 等使用 `mock.timers.enable({apis:['setTimeout']})` 的用例在 `isolation:'none'` 下会补丁全局 `setTimeout`，用例中途失败未复位会让后续文件真实计时冻结；夹具以 `t.after(() => t.mock.timers.reset())`（或 `t.mock.timers` 自带生命周期）收尾。模块级可变计数器只单调递增、不共享语义；随模块删除的计数器随之消失。
 
-**稳定性验收口径**：核心测试集满足三条才算稳定——(a) `node test/run-new-core.mjs` 全部通过且文件级超时监视未触发；(b) 任取 3 个文件单跑（`node --import ./tools/_host-hooks.mjs --test --experimental-test-isolation=none <files>`）结果与 (a) 一致；(c) 保留集逆序跑（`node test/run-new-core.mjs --reverse`）结果一致。开发方已对当前候选运行 (a) 一次（60 文件 1318 通过 / 0 失败 / 6 既有跳过，约 1 分钟，未触发文件超时；见开发事实）；(b)(c) 及独立复跑待独立验证/验收，本文不据此宣称稳定。
+**稳定性验收口径**：核心测试集满足三条才算稳定——(a) `node test/run-new-core.mjs` 全部通过且文件级超时监视未触发；(b) 任取 3 个文件单跑（`node --import ./tools/_host-hooks.mjs --test --experimental-test-isolation=none <files>`）结果与 (a) 一致；(c) 保留集逆序跑（`node test/run-new-core.mjs --reverse`）结果一致。开发方已对当前候选运行 (a) 一次（60 文件 1322 通过 / 0 失败 / 6 既有跳过，约 1 分钟，未触发文件超时；见开发事实）；(b)(c) 及独立复跑待独立验证/验收，本文不据此宣称稳定。
 
 ### 12.3 离线检查与模块验证
 
@@ -921,7 +921,7 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 
 - 真实宿主四版 RC 的完整加载、安装通道（CLI/Web/受影响 Desktop）、升级保留原配置、停用/重装/恢复；Linux、macOS 真实网络挂载与 `P1`/`P2` 边界；读屏软件、Desktop、真实长期数周任务与多次压缩；真实 429/限流/parse-invalid 端到端、10 万事件长会话与 30 条长代理报告实机对照。
 - 4 版 RC 的 `primitives.Menu` 两级菜单/子菜单能力与幽灵按钮视觉一致性；430px 下保存栏、4 格指标、抽屉标签换行与真实几何；真实转人工黄色卡原因正文与胶囊；排队 `queueAhead` 真实数值与倒计时稳定性。
-- 核心测试集三条稳定性口径（同进程连续运行、任取 3 文件单跑、保留集逆序运行，含文件级超时监视与夹具作用域/清理收尾），见 12.2；开发方已运行连续全量一次（60 文件 1318 通过 / 0 失败 / 6 既有跳过，未触发文件超时），单跑与逆序待独立验证/验收。
+- 核心测试集三条稳定性口径（同进程连续运行、任取 3 文件单跑、保留集逆序运行，含文件级超时监视与夹具作用域/清理收尾），见 12.2；开发方已运行连续全量一次（60 文件 1322 通过 / 0 失败 / 6 既有跳过，未触发文件超时），单跑与逆序待独立验证/验收。
 - 实现侧待确认/收尾的细节（作者与验收方决定项，不在文档中单方面定案）：
   - `decisionSourceNote`：已批准后端设计将其列入 `RECORD_FIELDS`（附注条数）；当前实现只在装配结果与材料状态保留 `unindexedRefusals`，`RECORD_FIELDS`、协议与前端均无该字段。交主代理决定补实现还是从设计移除。
   - `subagentLabel`：已进记录/列表字段白名单与 `typert` schema，但运行时尚未从 `subagent/descriptor` 写入，前端也未按 `parentSessionId` 短名回退；子代理行按 `origin='subagent'` 显示“子代理”标签，待补实现或决定移除。
