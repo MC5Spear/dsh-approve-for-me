@@ -117,16 +117,20 @@ const runningTerminal = (pid) => ({ pid, status: { kind: 'running' } });
 const exitedTerminal = (pid) => ({ pid, status: { kind: 'exited', exitCode: 0 } });
 
 // ── ISS-625：Git 查询已移除 ────────────────────────────────────────────────
-test('ISS-625：工具集为 10 个固定只读工具，含 permission_usage，无 git_query；调用该名称不启动任何子进程', async () => {
+test('ISS-625：工具集为 9 个固定只读工具，无 git_query 与 permission_usage；调用该名称不启动任何子进程', async () => {
   assert.deepEqual(LOCAL_STATE_TOOL_DEFINITIONS.map((tool) => tool.name), ['process_list']);
   const tools = createReviewTools({ fs: undefined, language: 'en' });
   const names = tools.definitions.map((definition) => definition.name);
-  assert.equal(names.length, 10);
-  assert.deepEqual(names, ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'history_search', 'history_page', 'action_arguments', 'permission_usage']);
+  assert.equal(names.length, 9);
+  assert.deepEqual(names, ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'history_search', 'history_page', 'action_arguments']);
   assert.equal(names.includes('git_query'), false);
+  assert.equal(names.includes('permission_usage'), false);
   const result = await tools.execute('git_query', { query: 'status' });
   assert.equal(result.isError, true);
   assert.equal(result.payload.code, 'UNSUPPORTED_OPERATION');
+  const removed = await tools.execute('permission_usage', { sources: [] });
+  assert.equal(removed.isError, true);
+  assert.equal(removed.payload.code, 'UNSUPPORTED_OPERATION');
 });
 
 // ── ISS-626：两阶段 process_list ─────────────────────────────────────────

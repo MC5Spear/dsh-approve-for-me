@@ -36,15 +36,12 @@ const RETAINED = [
   'goal-plan.test.mjs',
   'core-fs-tools.test.mjs',
   'core-retrieval-030.test.mjs',
-  'core-question-qualification-030.test.mjs',
   'core-materials-030.test.mjs',
   'core-investigation-boundary.test.mjs',
   'core-guard-lifecycle.test.mjs',
   'core-rules.test.mjs',
   // 共享盘读取开关两态（需求 3.2.2；design §4.3、§4.4、§13.3）：关闭态在访问前拒绝、开启态经宿主读取、补读与记录。
   'core-share-reads.test.mjs',
-  // 跨审批参考理由实验（design §12.2）：发送、采纳与失效路径。
-  'core-cross-approval.test.mjs',
   // 用户确认后补入缺失的预设（design §11.3）：只读核对、预览、确认与取消。
   'preset-repair.test.mjs',
   // ISS-642：UNC 共享根源字符串两种写法等价（design §4.3 第 4 步、§6.1）。
@@ -56,8 +53,6 @@ const RETAINED = [
   'core-w2-bounded.test.mjs',
   'core-w4-output.test.mjs',
   'core-w4-prompt.test.mjs',
-  // WP-030：一次性许可使用查询、原子提交与运行时结算通知（design §7.1、§7.2、§7.5）。
-  'core-permission-usage.test.mjs',
   'core-w5-reviewer.test.mjs',
   'core-compression.test.mjs',
   'core-w5-route-stream.test.mjs',

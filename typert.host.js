@@ -123,7 +123,7 @@ export const getStateResultSchema = z.object({
   ]).nullable(),
   /** 记录视图开关与采集档（design §8.5）；只做插件自有呈现。 */
   trace: z.object({ capture: z.string(), ownView: z.boolean(), turnSummary: z.boolean() }),
-  /** 会话当前生效的执行模型（需求 §6.2、design-030-r2 §9.1）：首条消息前按会话选择投影／宿主默认模型回退；都读不到为 null。 */
+  /** 会话当前生效的执行模型（需求 §6.2、design §9.1）：首条消息前按会话选择投影／宿主默认模型回退；都读不到为 null。 */
   executionModel: z.object({ provider: z.string(), model: z.string() }).nullable().optional(),
   /** 执行模型来源层：`request-header`／`agent-options`／`session-selection`／`host-default`；读不到为 null。 */
   executionModelSource: z.enum(['request-header', 'agent-options', 'session-selection', 'host-default']).nullable().optional(),
@@ -372,7 +372,7 @@ export const conclusionSchema = z.object({
   continueFrom: z.array(continueFromSchema).optional(),
 });
 
-/** 审批卡片条目（design §7.2、§7.5、§10.4；design-030-r2 §11.2）：真实阶段、分阶段倒计时与应答寻址键。 */
+/** 审批卡片条目（design §7.2、§7.5、§10.4；design §11.2）：真实阶段、分阶段倒计时与应答寻址键。 */
 export const pendingEntrySchema = z.object({
   approvalId: z.string(),
   callId: z.string(),
@@ -456,7 +456,7 @@ export const presetCatalogResultSchema = z.object({
   configured: z.array(z.string()),
 });
 
-/** 补入缺失预设的状态/预览/确认结果（design §11.3；design-030-r2 §9.2）；只带页面可显示的事实和一次性标识。`reason` 在 `not-ready` 时必带。 */
+/** 补入缺失预设的状态/预览/确认结果（design §11.3；design §9.2）；只带页面可显示的事实和一次性标识。`reason` 在 `not-ready` 时必带。 */
 export const presetRepairResultSchema = z.object({
   status: z.string(),
   canAdd: z.boolean().optional(),
@@ -469,7 +469,7 @@ export const presetRepairResultSchema = z.object({
 });
 
 /**
- * 记录列表行（design §8.6 列表字段；design-030-r2 §11.3）：模型给出的 `null` 表示该行未携带该字段，
+ * 记录列表行（design §8.6 列表字段；design §11.3）：模型给出的 `null` 表示该行未携带该字段，
  * 不从最终结果倒推；`legacy` 标记旧版本记录。`toolArgsSummary`／`requestReason` 在写入时裁到 `SUMMARY_WRITE_CHARS`。
  */
 export const traceRecordListRowSchema = z.object({
@@ -891,7 +891,7 @@ export const TYPERT = {
             signature: '@Remote("setUiLanguage") setUiLanguage(args: { language: string }): SetUiLanguageResult',
             summary: 'Report the resolved DSH interface language (zh/en) so plugin-authored texts follow it when language.ui is auto.',
             jsDoc:
-              '/**\n * Report the resolved interface language chosen by the client (design-030-r2 §10.3). Used only when `language.ui` is `auto`: the last report wins, no report falls back to `zh`. Explicit `zh`/`en` in settings always wins. Idempotent; values other than `zh`/`en` return `invalid` and are ignored.\n * @param args - `language`: `zh` or `en`.\n * @returns `{ status: "ok" }` or `{ status: "invalid" }`.\n */',
+              '/**\n * Report the resolved interface language chosen by the client (design §10.3). Used only when `language.ui` is `auto`: the last report wins, no report falls back to `zh`. Explicit `zh`/`en` in settings always wins. Idempotent; values other than `zh`/`en` return `invalid` and are ignored.\n * @param args - `language`: `zh` or `en`.\n * @returns `{ status: "ok" }` or `{ status: "invalid" }`.\n */',
           },
           {
             kind: 'method',

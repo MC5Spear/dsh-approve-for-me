@@ -132,7 +132,7 @@ test('共享盘读取开关 reviewer.allowShareReads：默认关闭、只有严�
   assert.equal(normalizeConfig(Config({})).reviewer.allowShareReads, false, '另一份配置仍是默认关闭');
 });
 
-test('0.3.0 r2 新字段与退役别名：rules.h2Mode、ui.cardStyleDuringReview、language.prompt、旧 language.agent 回退', () => {
+test('0.3.0 新字段与退役别名：rules.h2Mode、ui.cardStyleDuringReview、language.prompt、旧 language.agent 回退', () => {
   assert.equal(normalizeConfig(Config({ rules: { h2Mode: 'recurse-and-autovar' } })).rules.h2Mode, 'recurse-and-autovar');
   assert.equal(normalizeConfig(Config({})).ui.cardStyleDuringReview, 'compact');
   assert.equal(normalizeConfig(Config({ ui: { cardStyleDuringReview: 'expanded' } })).ui.cardStyleDuringReview, 'expanded');
@@ -667,7 +667,7 @@ test('ISS-696 配置来源登记对齐：设置页字段＋两张表、CONFIG_SO
   assert.ok(start >= 0 && end > start, 'client.js 应有设置页字段清单');
   const fields = [...source.slice(start, end).matchAll(/path: \[([^\]]*)\]/gu)]
     .map((match) => match[1].split(',').map((part) => part.trim().replace(/^"|"$/gu, '')).join('.'));
-  // 页面不显示的字段（design-030-r2-ui §2）：仍在 CONFIG_SOURCE_PATHS 里登记与 Typert 对齐。
+  // 页面不显示的字段（design-ui §2）：仍在 CONFIG_SOURCE_PATHS 里登记与 Typert 对齐。
   const hiddenFields = ['human.timeoutMs', 'trigger.unknown', 'language.prompt', 'ui.trace.diskMaxBytes', 'ui.trace.turnSummary'];
   const specialFields = ['trigger.presets', 'reviewer.model', 'reviewer.parentModelRules', 'concurrency.models', 'concurrency.perTask'];
   const settings = [...fields, ...hiddenFields, ...specialFields].sort();

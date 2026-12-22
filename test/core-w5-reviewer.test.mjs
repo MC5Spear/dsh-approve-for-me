@@ -10,7 +10,6 @@ import { createModelLimiter } from '../lib/core/review-model.js';
 import { createSessionReader } from '../lib/core/session-read.js';
 import { FS_TOOL_DEFINITIONS } from '../lib/core/fs-tools.js';
 import { HISTORY_TOOL_DEFINITIONS } from '../lib/core/history-tools.js';
-import { answerDigestOf, questionDigestOf } from '../lib/core/sources.js';
 import { ACTION_TOOL_DEFINITIONS, toolSchemaOf } from '../lib/core/review-tools.js';
 import { realFs } from './helpers/core-fs.mjs';
 import { withoutUncaught } from './helpers/core-ctx.mjs';
@@ -224,34 +223,7 @@ test('权限变更由模型判断：模型允许后不再做本地点名核对',
   assert.equal(verdict.scopeGuard, undefined);
 });
 
-test('审查器：提交段许可冲突续查把同一审批的运行时事实送入模型', async () => {
-  const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, '请只列一次目录。')] } } });
-  const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"续查后确认" }')] });
-  const { reviewer, cfg } = makeReviewer({ llm, cfg: config({ language: { agent: 'zh' } }), deps: { services: host } });
-  const verdict = await reviewer.review(binding(), {
-    cfg,
-    signal: new AbortController().signal,
-    resume: { kind: 'permission-conflict', state: 'in-use', limits: [{ state: 'in-use' }], approvalId: 'a1' },
-  });
-  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
-  const sent = JSON.stringify(llm.calls[0]?.messages ?? []);
-  assert.match(sent, /permission-conflict/u);
-  assert.match(sent, /in-use/u);
-  assert.match(sent, /不是新的用户授权/u);
-});
-
-test('审查器：装配后把可见的用户授权来源交给提交段，供后续许可查询关联这次操作', async () => {
-  const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, '请只列一次目录，然后回报结果。')] } } });
-  const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"一次性目录列表"}')] });
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  const approval = binding();
-  const verdict = await reviewer.review(approval, { cfg, signal: new AbortController().signal });
-  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
-  // 只交最小位置（会话与事件序号），不把材料正文挂到绑定上；后续 permission_usage 才能找到这次执行。
-  assert.deepEqual(approval.permissionSources, [{ sessionId: 's1', eventSeq: 0 }]);
-});
-
-test('权限变更由模型判断：确切 ACL 命令同样保留模型允许结论', async () => {
+test('审查器：权限变更由模型判断，确切 ACL 命令同样保留模型允许结论', async () => {
   const command = 'icacls D:\\work /grant alice:F';
   const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, `Run ${command} to fix the permission.`)] } } });
   const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"exact command and target given"}')] });
@@ -313,8 +285,8 @@ test('审查器：最小允许结论、独立调用参数与记录回调', async
   assert.equal(options.maxTokens, 2048, '实际回复上限来自宿主 prepared.config（默认上限），不是插件值');
   assert.equal(records[0].attempts[0].request.maxTokensSource, 'adapter-default');
   assert.equal(records[0].attempts[0].request.reasoningEffortSource, 'unset', '未实发强度记为未指定，不是低档');
-  assert.equal(options.tools.length, 10);
-  assert.deepEqual(options.tools.map((tool) => tool.name), ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'history_search', 'history_page', 'action_arguments', 'permission_usage'], 'ISS-625：Git 查询已移除，动作参数读取入口仍在末位；一次性许可使用查询随后提供');
+  assert.equal(options.tools.length, 9);
+  assert.deepEqual(options.tools.map((tool) => tool.name), ['read_file', 'file_info', 'list_dir', 'search_files', 'find_files', 'process_list', 'history_search', 'history_page', 'action_arguments'], 'Git 查询与许可使用查询均已移除，动作参数读取入口仍在末位');
   assert.ok(options.system.includes('# Output contract'));
   assert.ok(options.system.includes('BUNDLED POLICY TEXT'));
   assert.ok(options.messages[0].content[0].text.includes('<action'));
@@ -444,7 +416,7 @@ test('ISS-513：history_search／history_page 的工具说明按当次审查语�
 });
 
 test('审查器：格式解析失败允许 1 次轻量修复，一致性无效与非格式码不修复', async () => {
-  // 格式修复需要剩余时限 ≥ 15 秒（design-030-r2 §5.2）。
+  // 格式修复需要剩余时限 ≥ 15 秒（design §5.2）。
   const longCfg = config({ reviewer: { timeoutMs: 60000 } });
   const llm = fakeLlm({ streams: [textStop('not json'), textStop('{"outcome":"allow"}')] });
   const { reviewer } = makeReviewer({ llm, cfg: longCfg });
@@ -1858,16 +1830,8 @@ test('审查器：宿主前台询问答复作为授权材料进入模型输入�
   const host = sessionHost({ sessions: { child: { header: { id: 'child' }, events: [userEvent(0, 'clean the build'), askCall, askResult] } } });
   const llm = fakeLlm({ streams: [textStop('{"outcome":"allow","rationale":"the user answered yes"}')] });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
-  // 宿主已核实的作答主体、渠道与绑定记录（设计 §3.2）：随申请 asked 封存，答复才升为授权。
-  const qualification = {
-    sessionId: 'child', callId: 'c1', kind: 'foreground', seq: 1,
-    verified: true, channel: 'host-ui', channelVerified: true,
-    principal: 'user:u1', principalVerified: true, sessionAuthority: true,
-    questionSeq: 1, questionDigest: questionDigestOf(questions),
-    answerSeq: 2, messageId: 't2', answerDigest: answerDigestOf([{ id: 'q1', selected: ['Yes'] }]),
-    consumedTurn: true,
-  };
-  const verdict = await reviewer.review(binding({ sessionId: 'child', callId: 'c9', approvalId: 'a9', intake: { sessionId: 'child', throughSeq: 2, inheritedEventCount: 0, questionQualifications: [qualification] }, requester: { inbox: { nextTurn: [], nextStep: [] } } }), { cfg, signal: new AbortController().signal });
+  // 宿主正式问答记录直接采信：前台答复不必另附资格账本记录。
+  const verdict = await reviewer.review(binding({ sessionId: 'child', callId: 'c9', approvalId: 'a9', intake: { sessionId: 'child', throughSeq: 2, inheritedEventCount: 0 }, requester: { inbox: { nextTurn: [], nextStep: [] } } }), { cfg, signal: new AbortController().signal });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.match(llm.calls[0].messages[0].content[0].text, /May I remove the build directory/u);
   assert.match(llm.calls[0].messages[0].content[0].text, /<user-authority session="child" seq="2"/u);
@@ -2451,7 +2415,7 @@ test('审查器：工具轮与重试每次实际请求都取得新的 prepared �
 });
 
 test('审查器：接收方只绑定 provider/model——代次与元数据变化不中断，仅目标路由变化才失败并保留已发出事实', async () => {
-  // 跨会话/目录/语言/登录导致的代次、注册、元数据变化不再中断在途审批（design-030-r2 §5.4）。
+  // 跨会话/目录/语言/登录导致的代次、注册、元数据变化不再中断在途审批（design §5.4）。
   let epoch = 0;
   let modelName = 'reviewer';
   const llm = fakeLlm({

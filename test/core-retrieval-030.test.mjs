@@ -6,7 +6,7 @@ import { createHistoryTools } from '../lib/core/history-tools.js';
 import { createIntakeLedger } from '../lib/core/intake.js';
 import { createRestrictedSources, isWithinRoot, restrictedSourceCode } from '../lib/core/restricted-sources.js';
 import { createReviewTools } from '../lib/core/review-tools.js';
-import { answerDigestOf, classifyEvent, questionDigestOf, sourceContext } from '../lib/core/sources.js';
+import { classifyEvent, sourceContext } from '../lib/core/sources.js';
 import { eventIdentityOf } from '../lib/core/session-read.js';
 import { BINARY, memFs } from './helpers/core-fs.mjs';
 
@@ -19,7 +19,7 @@ const linuxDriveTypes = () => ({
 const createFsToolsOnLinux = (input) => createFsTools({ platform: 'linux', driveTypes: linuxDriveTypes(), ...input });
 const createReviewToolsOnLinux = (input) => createReviewTools({ localPlatform: 'linux', driveTypes: linuxDriveTypes(), ...input });
 
-// ── 来源与截止：问答资格 ──────────────────────────────────────────────────
+// ── 来源与截止：宿主正式问答记录 ────────────────────────────────────────────
 
 const questions = [{ id: 'q1', question: 'May I delete the build directory?', options: [{ label: 'Yes' }, { label: 'No' }] }];
 const answers = [{ id: 'q1', selected: ['Yes'] }];
@@ -34,131 +34,91 @@ const askResultEvent = () => ({
     content: [{ type: 'text', text: JSON.stringify({ answers }) }],
   } },
 });
-const replyEvent = () => ({
+const replyEvent = (patch = {}) => ({
   type: 'user/message', seq: 1, time: 2, surfaceOp: 'append',
   data: { message: {
     id: 'm1', role: 'user', source: { kind: 'user-question-reply', callId: 'c1', outcome: 'answered' },
-    content: [{ type: 'text', text: JSON.stringify({ callId: 'c1', questions, answers }) }],
+    content: [{ type: 'text', text: JSON.stringify({ callId: 'c1', questions, answers, ...patch }) }],
   } },
 });
-const qualificationBase = () => ({
-  sessionId: 's1', callId: 'c1', kind: 'foreground', seq: 0,
-  verified: true, channel: 'host-ui', channelVerified: true,
-  principal: 'user:u1', principalVerified: true, sessionAuthority: true,
-  questionSeq: 0, questionDigest: questionDigestOf(questions),
-  answerSeq: 1, messageId: 't1', answerDigest: answerDigestOf(answers), consumedTurn: true,
-});
-const foregroundContext = (record, extra = {}) => ({
+const foregroundContext = () => ({
   sessionId: 's1',
   calls: new Map([['c1', { name: 'ask_user_question', seq: 0, sessionId: 's1', arguments: JSON.stringify({ questions }) }]]),
-  questionQualifications: record === undefined ? [] : [record],
-  ...extra,
 });
 
-test('问答资格：只有 asked 时封存且主体、渠道、原题版本、答复绑定与入轮都核实的答复才升为 user-authority', () => {
-  const qualified = classifyEvent(askResultEvent(), foregroundContext(qualificationBase()));
+test('问答来源：正式前台答复按配对原题直接采信；待答、空答复、错误与未配对仍是执行证据', () => {
+  const qualified = classifyEvent(askResultEvent(), foregroundContext());
   assert.equal(qualified.category, 'user-authority');
   assert.equal(qualified.questionAnswer.qualified, true);
-  assert.equal(qualified.questionAnswer.qualification.channel, 'host-ui');
-  assert.equal(qualified.questionAnswer.qualification.principal, 'user:u1');
+  assert.equal(qualified.questionAnswer.qualification.channel, 'foreground-tool-result');
   assert.equal(qualified.questionAnswer.gap, undefined);
 
-  const noRecord = classifyEvent(askResultEvent(), foregroundContext(undefined));
-  assert.equal(noRecord.category, 'task-context', '没有资格记录时只作线索');
-  assert.equal(noRecord.gap, 'question-reply-unverified');
-  assert.equal(noRecord.questionAnswer.qualified, false);
-  assert.match(noRecord.note, /不建立用户授权/u);
-
-  const cases = [
-    [{ channelVerified: false }, 'question-reply-channel-unverified'],
-    [{ channel: '' }, 'question-reply-channel-unverified'],
-    [{ principalVerified: false }, 'question-reply-identity-unverified'],
-    [{ sessionAuthority: false }, 'question-reply-session-authority-unverified'],
-    [{ questionSeq: 9 }, 'question-version-mismatch'],
-    [{ questionDigest: 'stale' }, 'question-version-mismatch'],
-    [{ answerSeq: 9 }, 'answer-binding-mismatch'],
-    [{ messageId: 'other' }, 'answer-binding-mismatch'],
-    [{ answerDigest: 'stale' }, 'answer-binding-mismatch'],
-    [{ consumedTurn: false }, 'question-reply-unconsumed'],
-    [{ verified: false, gap: 'host-observability-missing' }, 'host-observability-missing'],
-    [{ kind: 'late-reply' }, 'question-reply-unverified'],
-    [{ sessionId: 'other' }, 'question-reply-unverified'],
-  ];
-  for (const [patch, gap] of cases) {
-    const result = classifyEvent(askResultEvent(), foregroundContext({ ...qualificationBase(), ...patch }));
-    assert.equal(result.category, 'task-context', JSON.stringify(patch));
-    assert.equal(result.gap, gap, JSON.stringify(patch));
-    assert.equal(result.questionAnswer.qualified, false, JSON.stringify(patch));
-    assert.equal(result.questionAnswer.questions[0].question, 'May I delete the build directory?', '原题与答复仍作为线索可读');
-  }
-
-  // 缺少原题版本/答复绑定的记录也不建立授权。
-  for (const patch of [{ questionSeq: undefined, questionDigest: undefined }, { answerSeq: undefined, messageId: undefined, answerDigest: undefined }]) {
-    const candidate = { ...qualificationBase(), ...patch };
-    for (const key of Object.keys(patch)) if (patch[key] === undefined) delete candidate[key];
-    const result = classifyEvent(askResultEvent(), foregroundContext(candidate));
-    assert.equal(result.category, 'task-context');
-    assert.match(result.gap, /question-version-unverified|answer-binding-unverified/u);
-  }
+  const pending = askResultEvent();
+  pending.data.message.content = [{ type: 'text', text: JSON.stringify({ pending: true }) }];
+  assert.equal(classifyEvent(pending, foregroundContext()).category, 'tool-evidence', '待答不是授权');
+  const empty = askResultEvent();
+  empty.data.message.content = [{ type: 'text', text: JSON.stringify({ answers: [] }) }];
+  assert.equal(classifyEvent(empty, foregroundContext()).category, 'tool-evidence', '空答复不是授权');
+  const errored = askResultEvent();
+  errored.data.message.isError = true;
+  assert.equal(classifyEvent(errored, foregroundContext()).category, 'tool-evidence', '错误结果不是授权');
+  assert.equal(classifyEvent(askResultEvent(), { sessionId: 's1', calls: new Map() }).category, 'tool-evidence', '未配对原题不是授权');
+  const other = askResultEvent();
+  other.data.message.toolCallId = 'other';
+  assert.equal(classifyEvent(other, foregroundContext()).category, 'tool-evidence', '其他工具结果不是授权');
 });
 
-test('晚到答复：已入轮的核实答复建立授权；未入轮或只有来源标记的答复只作线索', () => {
-  const lateContext = (record) => ({
+test('问答来源：PTC 调度载荷按 start 配对原题直接采信；错误、待答、空答复与未配对仍是执行证据', () => {
+  const dispatch = (patch = {}, content) => ({
+    type: 'tool/ptc-dispatch', seq: 1, time: 2,
+    data: {
+      subCallId: 'c1', name: 'ask_user_question', arguments: JSON.stringify({ questions }),
+      content: content ?? [{ type: 'text', text: JSON.stringify({ answers }) }], ...patch,
+    },
+  });
+  const context = {
     sessionId: 's1',
     starts: new Map([['c1', { name: 'ask_user_question', seq: 0, sessionId: 's1', arguments: JSON.stringify({ questions }) }]]),
-    questionQualifications: [record],
-  });
-  const record = { ...qualificationBase(), kind: 'late-reply', answerSeq: 1, messageId: 'm1' };
-  const qualified = classifyEvent(replyEvent(), lateContext(record));
-  assert.equal(qualified.category, 'user-authority', JSON.stringify(qualified));
-  assert.equal(qualified.questionAnswer.qualification.kind, 'late-reply');
-
-  const unconsumed = classifyEvent(replyEvent(), lateContext({ ...record, consumedTurn: false }));
-  assert.equal(unconsumed.category, 'task-context');
-  assert.equal(unconsumed.gap, 'question-reply-unconsumed');
-
-  const noQualification = classifyEvent(replyEvent(), lateContext(undefined));
-  assert.equal(noQualification.category, 'task-context');
-  assert.equal(noQualification.gap, 'question-reply-unverified');
-
-  // 伪造/格式不符的晚到答复仍是执行证据，绝不升为授权。
-  const forged = replyEvent();
-  forged.data.message.content = [{ type: 'text', text: JSON.stringify({ callId: 'other', questions, answers }) }];
-  assert.equal(classifyEvent(forged, lateContext(record)).category, 'tool-evidence');
+  };
+  const qualified = classifyEvent(dispatch(), context);
+  assert.equal(qualified.category, 'user-authority');
+  assert.equal(qualified.questionAnswer.qualification.channel, 'ptc-dispatch');
+  assert.equal(classifyEvent(dispatch({ isError: true }), context).category, 'tool-evidence');
+  assert.equal(classifyEvent(dispatch({}, [{ type: 'text', text: JSON.stringify({ pending: true }) }]), context).category, 'tool-evidence');
+  assert.equal(classifyEvent(dispatch({}, [{ type: 'text', text: JSON.stringify({ answers: [] }) }]), context).category, 'tool-evidence');
+  assert.equal(classifyEvent(dispatch(), { sessionId: 's1', starts: new Map() }).category, 'tool-evidence');
 });
 
-test('资格记录按来源与 asked 上界过滤：晚于上界、其他会话与 asked 后才登记的记录不进入快照', () => {
-  const base = qualificationBase();
-  const intake = {
-    sessionId: 's1', throughSeq: 5,
-    questionQualifications: [
-      { ...base, seq: 1, callId: 'c1' },
-      { ...base, seq: 6, callId: 'after-cut' },
-      { ...base, seq: 2, callId: 'other-session', sessionId: 's2' },
-    ],
+test('迟到答复：配对原题且已入轮才建立授权；未入轮返回 unconsumed，伪造载荷仍是执行证据', () => {
+  const context = {
+    sessionId: 's1',
+    starts: new Map([['c1', { name: 'ask_user_question', seq: 0, sessionId: 's1', arguments: JSON.stringify({ questions }) }]]),
   };
-  const cut = sourceContext(intake, 's1', 5);
-  assert.deepEqual(cut.questionQualifications.map((record) => record.callId), ['c1']);
-  assert.deepEqual(sourceContext(intake, 's1', undefined).questionQualifications, [], '没有上界时不带资格');
+  const qualified = classifyEvent(replyEvent(), context);
+  assert.equal(qualified.category, 'user-authority');
+  assert.equal(qualified.questionAnswer.qualified, true);
+  assert.equal(qualified.questionAnswer.qualification.channel, 'user-question-reply');
 
+  const unconsumed = classifyEvent({ ...replyEvent(), surfaceOp: { op: 'replace', startSeq: 0, endSeq: 1 } }, context);
+  assert.equal(unconsumed.category, 'task-context', '未进入任务上下文的迟到答复只作线索');
+  assert.equal(unconsumed.gap, 'question-reply-unconsumed');
+
+  assert.equal(classifyEvent(replyEvent({ callId: 'other' }), context).category, 'tool-evidence', '载荷 callId 不符不建立授权');
+  assert.equal(classifyEvent(replyEvent(), { sessionId: 's1', starts: new Map() }).category, 'task-context', '未配对原题不建立授权');
+  assert.equal(classifyEvent(replyEvent({ pending: true }), context).category, 'tool-evidence', '待答不是授权');
+  assert.equal(classifyEvent(replyEvent({ answers: [] }), context).category, 'tool-evidence', '空答复不是授权');
+});
+
+test('接件快照：按 asked 上界封存，不再携带问答资格记录', () => {
+  assert.equal('questionQualifications' in sourceContext({ sessionId: 's1', throughSeq: 5 }, 's1', 5), false);
   const session = { id: 's1', seq: 10, header: { id: 's1' } };
   const ledger = createIntakeLedger({ sessions: () => new Map([['s1', session]]), now: () => 1000 });
-  assert.equal(ledger.recordQualification('s1', { ...base, seq: 1 }), true);
-  assert.equal(ledger.recordQualification('s1', { ...base, seq: 8, callId: 'too-late' }), true);
-  assert.equal(ledger.recordQualification('', base), false);
-  assert.equal(ledger.recordQualification('s1', { ...base, kind: 'unknown' }), false);
-  // 申请 asked 在 seq 4：只封存 seq <= 3 的记录。
+  assert.equal(ledger.recordQualification, undefined);
   ledger.onSessionEvent(session, { type: 'approval/asked', seq: 4, time: 4, data: { id: 'a1', toolName: 'pwsh', callId: 'c9' } });
   const first = ledger.resolve({ agent: { session }, toolName: 'pwsh', callId: 'c9' });
-  assert.deepEqual(first.questionQualifications.map((record) => record.callId), ['c1']);
-  assert.equal(Object.isFrozen(first.questionQualifications[0]), true);
-  assert.equal(Object.isFrozen(first.questionQualifications), true);
-  // asked 后才登记的 c3 不回头修改已封存快照；下一次 asked 才可取到它。
-  ledger.recordQualification('s1', { ...base, seq: 2, callId: 'c3' });
-  assert.deepEqual(first.questionQualifications.map((record) => record.callId), ['c1']);
-  ledger.onSessionEvent(session, { type: 'approval/asked', seq: 6, time: 6, data: { id: 'a2', toolName: 'pwsh', callId: 'c10' } });
-  const second = ledger.resolve({ agent: { session }, toolName: 'pwsh', callId: 'c10' });
-  assert.deepEqual(second.questionQualifications.map((record) => record.callId).sort(), ['c1', 'c3']);
+  assert.equal(first.approvalId, 'a1');
+  assert.equal(first.throughSeq, 3);
+  assert.equal('questionQualifications' in first, false);
   ledger.dispose();
   assert.equal(ledger.size(), 0);
 });
