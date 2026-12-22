@@ -617,6 +617,7 @@ window.__ModuleLoader__.load({
 			"hard.form.cmdDelForce": "CMD 强制删除文件",
 			"hard.form.cmdRdSubdirsQuiet": "CMD 静默删除目录及子目录",
 			"hard.form.deleteTargetNotLiteral": "删除目标需要运行时求值",
+			"hard.form.deleteReadonlyAutovar": "删除目标或参数引用只读自动变量（如 $HOME）",
 			"hard.form.mshtaLoadUrl": "mshta 加载网址",
 			"hard.form.rundll32FileprotocolhandlerLoadUrl": "rundll32 通过 FileProtocolHandler 加载网址",
 			"detail.investigation": "调查摘要",
@@ -631,6 +632,7 @@ window.__ModuleLoader__.load({
 			"gaps.otherReadFailures": "另有 {n} 项材料未能读取。",
 			"gaps.otherReadFailuresReason": "另有 {n} 项材料未能读取；首项原因：{reason}。",
 			"detail.finishReason": "停止原因",
+			"detail.streamExit": "审查流退出状态",
 			"detail.failureCategory": "未能完成的原因",
 			"detail.failureStage": "发生问题的阶段",
 			// 转人工前自动阶段的故障/超时（design §10.5）：与最终结果的故障分列，两处原因都要看得到。
@@ -1587,6 +1589,7 @@ window.__ModuleLoader__.load({
 			"hard.form.cmdDelForce": "Forced file deletion in CMD",
 			"hard.form.cmdRdSubdirsQuiet": "Quiet deletion of a directory and its contents in CMD",
 			"hard.form.deleteTargetNotLiteral": "The deletion target depends on runtime evaluation",
+			"hard.form.deleteReadonlyAutovar": "The deletion target or argument references a read-only automatic variable (such as $HOME)",
 			"hard.form.mshtaLoadUrl": "mshta loading a URL",
 			"hard.form.rundll32FileprotocolhandlerLoadUrl": "rundll32 loading a URL through FileProtocolHandler",
 			"detail.investigation": "Investigation summary",
@@ -1601,6 +1604,7 @@ window.__ModuleLoader__.load({
 			"gaps.otherReadFailures": "{n} other material reads failed.",
 			"gaps.otherReadFailuresReason": "{n} other material reads failed; first reason: {reason}.",
 			"detail.finishReason": "Finish reason",
+			"detail.streamExit": "Review stream exit state",
 			"detail.failureCategory": "Reason review did not finish",
 			"detail.failureStage": "Affected stage",
 			// 转人工前自动阶段的故障/超时（design §10.5）：与最终结果的故障分列，两处原因都要看得到。
@@ -7058,6 +7062,7 @@ window.__ModuleLoader__.load({
 					"cmd-del-force": "hard.form.cmdDelForce",
 					"cmd-rd-subdirs-quiet": "hard.form.cmdRdSubdirsQuiet",
 					"delete-target-not-literal": "hard.form.deleteTargetNotLiteral",
+					"delete-readonly-autovar": "hard.form.deleteReadonlyAutovar",
 					"mshta-load-url": "hard.form.mshtaLoadUrl",
 					"rundll32-fileprotocolhandler-load-url": "hard.form.rundll32FileprotocolhandlerLoadUrl",
 				};
@@ -7226,7 +7231,7 @@ window.__ModuleLoader__.load({
 						? `${rowDetail.requestedProvider}/${rowDetail.requestedModel}`
 						: rowDetail.requestedModel)
 					: "";
-				const originalChoiceText = requestedRoute.length > 0 && actualRoute.length > 0 && requestedRoute !== actualRoute
+				const originalChoiceText = requestedRoute.length > 0 && requestedRoute !== actualRoute && (actualRoute.length > 0 || hasFallbackReason)
 					? fillLiteral(
 						fillLiteral(t("metric.originalChoice"), "{requested}", requestedRoute),
 						"{reason}",
@@ -7243,22 +7248,32 @@ window.__ModuleLoader__.load({
 					});
 				const reviewFailure = rowDetail?.reviewFailure;
 				const reviewFailureLimitBlock = reviewFailure !== null && reviewFailure !== undefined && typeof reviewFailure === "object" && reviewFailure.limit !== null && reviewFailure.limit !== undefined
-					? renderLimitFact(t, reviewFailure.limit, {
-						readonly: detailReadonly,
-						openSettings: typeof props.openSettings === "function" ? props.openSettings : undefined,
+					? jsxRuntime.jsxs("div", {
+						children: [
+							jsxRuntime.jsx("div", { className: "dsafm_review_source", children: t("detail.reviewFailureLimit") }),
+							renderLimitFact(t, reviewFailure.limit, {
+								readonly: detailReadonly,
+								openSettings: typeof props.openSettings === "function" ? props.openSettings : undefined,
+							}),
+						],
 					})
 					: null;
 				const streamExitBlock = (() => {
 					const exit = rowDetail?.streamExit;
 					if (exit === null || exit === undefined || typeof exit !== "object") return null;
 					const status = exit.status ?? exit.code ?? exit.kind;
+					const reasonRaw = exit.reason ?? exit.error;
+					const errorText = typeof reasonRaw === "string" && reasonRaw.length > 0
+						? fillLiteral(t("view.streamExit.error"), "{reason}", reasonRaw)
+						: null;
 					let text = null;
 					if (status === "unconfirmed") {
 						text = typeof exit.waitedMs === "number" && Number.isFinite(exit.waitedMs)
 							? fillLiteral(t("view.streamExit.unconfirmed.waited"), "{ms}", String(exit.waitedMs))
 							: t("view.streamExit.unconfirmed");
+						if (errorText !== null) text = `${text}${errorText}`;
 					} else if (status === "error") {
-						text = fillLiteral(t("view.streamExit.error"), "{reason}", String(exit.reason ?? exit.error ?? ""));
+						text = errorText ?? fillLiteral(t("view.streamExit.error"), "{reason}", String(reasonRaw ?? ""));
 					} else if (status === "exited-late") {
 						text = t("view.streamExit.exited-late");
 					}
@@ -7360,20 +7375,28 @@ window.__ModuleLoader__.load({
 					? detailRead.degraded
 					: typeof detailRead.reason === "string" ? detailRead.reason : "";
 				const techPairs = [];
+				// 技术标识表是「标签：值」两格：句子模板（如「故障码：{code}」）只取冒号前作标签，
+				// 值只放字段原值，避免把整句再拼一遍（design §4.3）。
+				const techLabelOf = (labelKey) => {
+					const template = t(labelKey);
+					const cut = template.indexOf("{");
+					if (cut < 0) return template;
+					return template.slice(0, cut).replace(/[\uFF1A:\s]+$/u, "");
+				};
 				const addTech = (labelKey, value) => {
 					if (value === undefined || value === null || value === "") return;
-					techPairs.push([t(labelKey), String(value)]);
+					techPairs.push([techLabelOf(labelKey), String(value)]);
 				};
 				const addTechText = (labelKey, value) => {
 					if (typeof value !== "string" || value.length === 0) return;
-					techPairs.push([t(labelKey), value]);
+					techPairs.push([techLabelOf(labelKey), value]);
 				};
 				addTech("detail.callId", rowDetail?.callId);
 				addTech("detail.reviewId", rowDetail?.reviewId);
 				addTech("detail.preset", rowDetail?.preset === "auto-approve" ? labelOr("preset.builtin.auto-approve.label", rowDetail.preset) : rowDetail?.preset);
 				addTech("detail.origin", enumText("origin", record.origin));
 				if (typeof rowDetail?.delegationDepth === "number" && Number.isFinite(rowDetail.delegationDepth)) {
-					addTechText("detail.delegationDepth", fillLiteral(t("detail.delegationDepth"), "{n}", String(rowDetail.delegationDepth)));
+					addTechText("detail.delegationDepth", String(rowDetail.delegationDepth));
 				}
 				addTech("detail.shareReads", t(shareReadsKey));
 				addTech("detail.persisted", t(persistedKey));
@@ -7384,7 +7407,7 @@ window.__ModuleLoader__.load({
 				addTech("detail.failureCategory", enumText("failureCategory", sourceRow.failureCategory));
 				addTech("detail.failureStage", enumText("stage", sourceRow.failureStage));
 				if (typeof sourceRow.failureCode === "string" && sourceRow.failureCode.length > 0) {
-					addTechText("detail.failureCode", fillLiteral(t("detail.failureCode"), "{code}", sourceRow.failureCode));
+					addTechText("detail.failureCode", sourceRow.failureCode);
 				}
 				if (typeof rowDetail?.decisionRuleKind === "string" && rowDetail.decisionRuleKind.length > 0) {
 					const ruleKindText = rowDetail.decisionRuleKind === "hard" || rowDetail.decisionRuleKind === "guard"
@@ -7396,7 +7419,7 @@ window.__ModuleLoader__.load({
 					addTechText("detail.escalation", escalationText);
 				}
 				if (typeof rowDetail?.streamExit === "string" && rowDetail.streamExit.length > 0) {
-					addTechText("detail.streamExit", enumOrRawOf("view.streamExit", rowDetail.streamExit) ?? rowDetail.streamExit);
+					addTechText("detail.streamExit", rowDetail.streamExit);
 				} else if (rowDetail?.streamExit !== null && typeof rowDetail?.streamExit === "object") {
 					const exitStatus = rowDetail.streamExit.status ?? rowDetail.streamExit.code ?? rowDetail.streamExit.kind;
 					if (typeof exitStatus === "string" && exitStatus.length > 0) addTechText("detail.streamExit", exitStatus);
@@ -7404,30 +7427,30 @@ window.__ModuleLoader__.load({
 				if (rowDetail?.ruleHit !== null && typeof rowDetail?.ruleHit === "object") {
 					const hit = rowDetail.ruleHit;
 					if (typeof hit.rule === "string" && typeof hit.form === "string" && typeof hit.key === "string") {
-						addTechText("detail.ruleHit", fillLiteral(fillLiteral(fillLiteral(t("detail.ruleHit"), "{rule}", hit.rule), "{form}", hit.form), "{key}", hit.key));
+						addTechText("detail.ruleHit", `${hit.rule} / ${hit.form} / ${hit.key}`);
 					}
 				}
 				if (rowDetail?.reviewFailure !== null && rowDetail?.reviewFailure !== undefined && typeof rowDetail.reviewFailure === "object") {
 					addTech("detail.reviewFailureCategory", enumText("failureCategory", rowDetail.reviewFailure.failureCategory));
 					addTech("detail.reviewFailureStage", enumText("stage", rowDetail.reviewFailure.failureStage));
 					if (typeof rowDetail.reviewFailure.failureCode === "string" && rowDetail.reviewFailure.failureCode.length > 0) {
-						addTechText("detail.failureCode", fillLiteral(t("detail.failureCode"), "{code}", rowDetail.reviewFailure.failureCode));
+						addTechText("detail.failureCode", rowDetail.reviewFailure.failureCode);
 					}
 				}
 				addTech("detail.residualId", rowDetail?.residualId);
 				addTech("detail.investigation", investigationTextOf(rowDetail?.investigation));
 				addTech("detail.contextGaps", contextGapsTextOf(rowDetail?.contextGaps));
 				if (detailDegraded.length > 0 && detailDegraded !== "none") {
-					addTechText("detail.degradedCodes", fillLiteral(t("detail.degradedCodes"), "{codes}", detailDegraded));
+					addTechText("detail.degradedCodes", detailDegraded);
 				}
 				if (typeof detailRead.readState === "string" && detailRead.readState.length > 0) {
-					addTechText("detail.readState", fillLiteral(t("detail.readState"), "{state}", enumText("readState", detailRead.readState) ?? detailRead.readState));
+					addTechText("detail.readState", enumText("readState", detailRead.readState) ?? detailRead.readState);
 				}
 				if (typeof detailRead.damagedLines === "number" && detailRead.damagedLines > 0) {
-					addTechText("detail.damagedLinesCount", fillLiteral(t("detail.damagedLinesCount"), "{n}", String(detailRead.damagedLines)));
+					addTechText("detail.damagedLinesCount", String(detailRead.damagedLines));
 				}
 				if (Array.isArray(detailRead.missing) && detailRead.missing.length > 0) {
-					addTechText("detail.missingParts", fillLiteral(t("detail.missingParts"), "{parts}", detailRead.missing.join(", ")));
+					addTechText("detail.missingParts", detailRead.missing.join(", "));
 				}
 				if (Array.isArray(detailRead.degradedCodes)) {
 					// 服务端另给码集时附在读取降级一行；无码不补。
@@ -7447,9 +7470,7 @@ window.__ModuleLoader__.load({
 						return jsxRuntime.jsxs(jsxRuntime.Fragment, {
 							children: [
 								savedFieldSectionOf("output", "drawer.output", absentKeyOf("output"), rowDetail.output, null, null, detailFields),
-								typeof rowDetail.finishReason === "string" && rowDetail.finishReason.length > 0
-									? jsxRuntime.jsx("div", { className: "dsafm_review_source", children: `${t("detail.finishReason")}${/[\u3400-\u9fff]/u.test(t("detail.finishReason")) ? "：" : ": "}${finishReasonTextOf(t, rowDetail.finishReason)}` })
-									: null,
+								jsxRuntime.jsx("div", { className: "dsafm_review_source", children: `${t("detail.finishReason")}${/[\u3400-\u9fff]/u.test(t("detail.finishReason")) ? "：" : ": "}${finishReasonTextOf(t, rowDetail.finishReason)}` }),
 								rowDetail.truncated === true
 									? jsxRuntime.jsx("div", { className: "dsafm_notice_bar dsafm_notice_inline", children: t("detail.generationTruncated") })
 									: null,

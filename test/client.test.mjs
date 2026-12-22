@@ -317,6 +317,7 @@ function makeCtx(options = {}) {
     locale: {
       register: (ns, dicts) => {
         dictionaries.push({ ns, dicts });
+        if (ns === 'approve-for-me' && dicts !== undefined && dicts !== null) LAST_DICTS = dicts;
         return () => {};
       },
     },
@@ -3000,7 +3001,7 @@ test('缺失清单并列连接随界面语言（design §7.5）：中文顿号�
   await round('en', 'This configured preset is not in the catalog: ghost-a, ghost-b. Check whether it is still enabled in DSH.');
 });
 
-test('审查视图多值并列连接随界面语言（design §7.5）：英文形态半角逗号加空格', async () => {
+test('审查视图：降级码原样进技术与审计标识抽屉（两语），旧码表文案不再出现', async () => {
   resetHooks();
   const client = loadClient();
   const rows = [{ ...TRACE_ROWS[0], approvalId: 'apE' }];
@@ -3021,19 +3022,29 @@ test('审查视图多值并列连接随界面语言（design §7.5）：英文�
   client.apply(env.ctx);
   const dicts = env.dictionaries[0].dicts;
   const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: (key) => dicts.en[key] ?? key, ...view.options.inject() };
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
-  hookIndex = 0;
-  render(view.component, props);
-  await tick();
-  await tick();
-  hookIndex = 0;
-  const text = JSON.stringify(render(view.component, props));
-  assert.match(text, /Missing information or errors: Queue full \(queue-overflow\), Only part of this item was kept\. \(entry:tool-call\)/, 'degraded 多值（含 entry 前缀族）在英文形态用半角逗号加空格与独立技术码');
+  const readTech = async (lang) => {
+    resetHooks();
+    const props = { t: (key) => dicts[lang][key] ?? key, ...view.options.inject() };
+    render(view.component, props);
+    await tick();
+    await tick();
+    hookIndex = 0;
+    findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
+    hookIndex = 0;
+    render(view.component, props);
+    await tick();
+    await tick();
+    hookIndex = 0;
+    const tree = await openDrawer(view, props, 'drawer.tech');
+    return { tree, text: JSON.stringify(tree), degraded: techValueOf(tree, techLabelOf(dicts[lang], 'detail.degradedCodes')) };
+  };
+  const en = await readTech('en');
+  assert.equal(en.degraded, 'queue-overflow,entry:tool-call', '英文界面原样列出降级码');
+  assert.ok(!en.text.includes('Missing information or errors:'), '不再按旧码表把降级码改写成英文句');
+  assert.ok(!en.text.includes('Queue full'), '旧码表文案不出现');
+  const zh = await readTech('zh');
+  assert.equal(zh.degraded, 'queue-overflow,entry:tool-call', '中文界面原样列出降级码');
+  assert.ok(!zh.text.includes('缺失或异常情况：'), '不再按旧码表把降级码改写成中文句');
 });
 
 test('调查摘要两语展示（design §8.6；ISS-549）：英文形态逐工具状态、截断、跳过计数与范围用半角标点；零调用如实写 0', async () => {
@@ -3068,21 +3079,22 @@ test('调查摘要两语展示（design §8.6；ISS-549）：英文形态逐工�
     await tick();
     await tick();
     hookIndex = 0;
-    return JSON.stringify(render(view.component, props));
+    const tree = await openDrawer(view, props, 'drawer.tech');
+    return { text: JSON.stringify(tree), summary: techValueOf(tree, techLabelOf(dicts.en, 'detail.investigation')) };
   };
   render(view.component, props);
   await tick();
   await tick();
-  // 列表倒序：最新行 F 在前、E 在后。
+  // 列表倒序：最新行 F 在前、E 在后；调查摘要进技术与审计标识抽屉（design §4.3）。
   const textF = await openAndRead(0);
-  assert.match(textF, /Investigation summary: Investigation calls: 0/, '零调用如实写 0 次并保留调查段');
+  assert.equal(textF.summary, 'Investigation calls: 0', '零调用如实写 0 次并保留调查段');
   const textE = await openAndRead(1);
-  assert.match(
-    textE,
-    /Investigation summary: Investigation calls: 3, Failed calls: 1\. search_files: Matches are shown for the part searched\. Some material was not checked\.; Result truncated; Earlier material remains unread; Skipped items: Oversized files 1, Binary or non-text files 2, Skipped links \(targets not checked\) 2; Range checked: Files attempted 12, Matches found so far 1, Bytes read 4096, Next byte offset 4096\. read_file: Call failed; Error code: FS_TIMEOUT\. list_dir: No matches in the part searched\. Some material was not checked\.; Search incomplete; Range checked: Items returned 0, Total directory entries 0/,
+  assert.equal(
+    textE.summary,
+    'Investigation calls: 3, Failed calls: 1. search_files: Matches are shown for the part searched. Some material was not checked.; Result truncated; Earlier material remains unread; Skipped items: Oversized files 1, Binary or non-text files 2, Skipped links (targets not checked) 2; Range checked: Files attempted 12, Matches found so far 1, Bytes read 4096, Next byte offset 4096. read_file: Call failed; Error code: FS_TIMEOUT. list_dir: No matches in the part searched. Some material was not checked.; Search incomplete; Range checked: Items returned 0, Total directory entries 0',
     '英文形态逐工具展示且标点半角',
   );
-  assert.ok(!/[\u3000-\u303F\uFF01-\uFF60]/u.test(textE.match(/Investigation summary:[^"]*/u)?.[0] ?? ''), '英文调查摘要不得出现全角标点');
+  assert.ok(!/[\u3000-\u303F\uFF01-\uFF60]/u.test(textE.summary), '英文调查摘要不得出现全角标点');
 });
 
 /**
@@ -3132,15 +3144,15 @@ test('跳过的链接：现行记录显示合并计数与“跳过的链接（�
     await tick();
     await tick();
     hookIndex = 0;
-    const text = JSON.stringify(render(view.component, props));
-    return text.match(/(?:调查摘要：|Investigation summary:)[^"]*/u)?.[0] ?? '';
+    const tree = await openDrawer(view, props, 'drawer.tech');
+    return { text: JSON.stringify(tree), summary: techValueOf(tree, techLabelOf(dicts[lang], 'detail.investigation')) };
   };
   const zh = await openAndRead('zh');
-  assert.match(zh, /跳过的项目：文件过大 1、跳过的链接（未检查目标） 2/u, '合并后的数量只出现一次，标签用需求负责人定的原文');
-  assert.doesNotMatch(zh, /未跟随|链接目录|链接文件|目录或文件/u, '现行记录不出现旧分类的任何字样');
+  assert.match(zh.summary, /跳过的项目：文件过大 1、跳过的链接（未检查目标） 2/u, '合并后的数量只出现一次，标签用需求负责人定的原文');
+  assert.doesNotMatch(zh.summary, /未跟随|链接目录|链接文件|目录或文件/u, '现行记录不出现旧分类的任何字样');
   const en = await openAndRead('en');
-  assert.match(en, /Skipped items: Oversized files 1, Skipped links \(targets not checked\) 2/u);
-  assert.doesNotMatch(en, /not followed|directory or file|Linked (?:directories|files)/u, 'the English view gives no directory/file split');
+  assert.match(en.summary, /Skipped items: Oversized files 1, Skipped links \(targets not checked\) 2/u);
+  assert.doesNotMatch(en.summary, /not followed|directory or file|Linked (?:directories|files)/u, 'the English view gives no directory/file split');
 });
 
 test('跳过的链接：alpha.6 及更早版本的记录保留原有的目录与文件分类，不合并、不改用合并项的标签（两语）', async () => {
@@ -3174,15 +3186,15 @@ test('跳过的链接：alpha.6 及更早版本的记录保留原有的目录与
     await tick();
     await tick();
     hookIndex = 0;
-    const text = JSON.stringify(render(view.component, props));
-    return text.match(/(?:调查摘要：|Investigation summary:)[^"]*/u)?.[0] ?? '';
+    const tree = await openDrawer(view, props, 'drawer.tech');
+    return { text: JSON.stringify(tree), summary: techValueOf(tree, techLabelOf(dicts[lang], 'detail.investigation')) };
   };
   const zh = await openAndRead('zh');
-  assert.match(zh, /跳过的项目：文件过大 1、未跟随的链接文件 2、未跟随的链接目录 1/u, '两个旧计数各按原值显示，先后沿用记录里的键序');
-  assert.doesNotMatch(zh, /跳过的链接/u, '旧记录不并成“跳过的链接 3”');
+  assert.match(zh.summary, /跳过的项目：文件过大 1、未跟随的链接文件 2、未跟随的链接目录 1/u, '两个旧计数各按原值显示，先后沿用记录里的键序');
+  assert.doesNotMatch(zh.summary, /跳过的链接/u, '旧记录不并成“跳过的链接 3”');
   const en = await openAndRead('en');
-  assert.match(en, /Skipped items: Oversized files 1, Linked files not followed 2, Linked directories not followed 1/u);
-  assert.doesNotMatch(en, /Skipped links/u, 'old records are not relabelled as one merged item');
+  assert.match(en.summary, /Skipped items: Oversized files 1, Linked files not followed 2, Linked directories not followed 1/u);
+  assert.doesNotMatch(en.summary, /Skipped links/u, 'old records are not relabelled as one merged item');
 });
 
 test('跳过的链接：磁盘上的现行记录与 alpha.6 记录经真实记录存储读回后，记录视图按各自口径显示（两语）', async (t) => {
@@ -3237,8 +3249,9 @@ test('跳过的链接：磁盘上的现行记录与 alpha.6 记录经真实记�
     await tick();
     await tick();
     hookIndex = 0;
-    const text = JSON.stringify(render(view.component, props));
-    return { text, summary: text.match(/(?:调查摘要：|Investigation summary:)[^"]*/u)?.[0] ?? '' };
+    const tree = await openDrawer(view, props, 'drawer.tech');
+    const text = JSON.stringify(tree);
+    return { text, summary: techValueOf(tree, techLabelOf(dicts[lang], 'detail.investigation')) };
   };
   // 列表按服务端顺序倒过来显示：后写入的现行记录在前，旧记录在后。点开后以详情里的调用标识核对点的是哪一条。
   // 跳过清单都以“紧跟分号与已查范围”收尾：清单后面多出任何一项（例如读取器给旧记录补上合并项）都会失败。
@@ -7660,7 +7673,7 @@ test('ISS-606 记录详情：已结束记录按当时 limit 事实显示字段�
   resetHooks();
   const client = loadClient();
   const limit = { category: 'review-timeout', field: 'reviewer.timeoutMs', adjustable: 'plugin', value: 60000, unit: 'ms', source: 'unknown', usage: 60000, usageUnit: 'ms', missing: [] };
-  const row = traceRow({ approvalId: 'apLimit', callId: 'call_limit', toolName: 'pwsh-limit', finalOutcome: 'rejected', decisionSource: 'fallback', failureCategory: 'review-timeout' });
+  const row = traceRow({ approvalId: 'apLimit', callId: 'call_limit', toolName: 'pwsh-limit', finalOutcome: 'rejected', decisionSource: 'timeout', failureCategory: 'review-timeout' });
   const opened = [];
   const env = makeCtx({
     currentSession: 's1',
@@ -7695,7 +7708,10 @@ test('ISS-606 记录详情：已结束记录按当时 limit 事实显示字段�
     assert.ok(text.includes(expected), `详情应含：${expected}`);
   }
   assert.ok(!text.includes('失败代码'), '失败码不显示（design §10.5：没有它的标签）');
-  assert.ok(text.includes('未能完成的原因：模型审查超时'), '失败类别只用标签，不附内部代码');
+  assert.ok(!text.includes('review-timeout'), '限制定位块与详情头不显示内部失败码');
+  const techTree = await openDrawer(view, props, 'drawer.tech');
+  assert.equal(techValueOf(techTree, techLabelOf(LAST_DICTS.zh, 'detail.failureCategory')), '模型审查超时', '失败类别只用标签，不附内部代码');
+  assert.equal(techValueOf(techTree, techLabelOf(LAST_DICTS.zh, 'detail.failureCode')), 'review-timeout', '故障码原值只在技术标识抽屉');
   const locate = findByClass(tree, 'dsafm_limit_locate');
   assert.equal(locate.props.children, '查看「reviewer.timeoutMs」设置', '已结束记录同样能定位到设置字段');
   locate.props.onClick();
@@ -9982,7 +9998,47 @@ const REVIEW_TEXT = {
   "card.source": "来源：{source}",
   "value.off": "关闭"
 };
-const reviewT = (key) => REVIEW_TEXT[key] ?? key;
+/** 最近一次登记的真实字典（reviewT 对 REVIEW_TEXT 未列的新键回落到真实 zh 字典）。 */
+let LAST_DICTS = null;
+const reviewT = (key) => REVIEW_TEXT[key] ?? LAST_DICTS?.zh?.[key] ?? key;
+
+/**
+ * 记录详情抽屉：点开指定抽屉标签并返回最新渲染树（设计 §4.3：五个抽屉默认收起）。
+ * @param {object} view - 会话视图登记条目。
+ * @param {object} props - 视图 props。
+ * @param {string} key - 抽屉字典键（drawer.reasoning 等）。
+ * @returns {Promise<object>} 展开该抽屉后的渲染树。
+ */
+async function openDrawer(view, props, key) {
+  const before = render(view.component, props);
+  const label = props.t(key);
+  // 组件内的 t 可能来自强制语言档（useNsT），与 props.t 不同语种；标签按固定顺序对位更稳。
+  const order = ['drawer.reasoning', 'drawer.input', 'drawer.prompt', 'drawer.output', 'drawer.tech'];
+  const tabs = findAllByClass(before, 'dsafm_drawer_tab');
+  const tab = tabs.length === order.length && order.includes(key)
+    ? tabs[order.indexOf(key)]
+    : tabs.find((node) => flatText(node) === label);
+  assert.ok(tab, `详情应有抽屉「${label}」`);
+  tab.props.onClick();
+  render(view.component, props);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  return render(view.component, props);
+}
+
+/** 技术与审计标识抽屉里某个标签的值：两格文本拼起来去掉标签前缀（design §4.3）。 */
+function techValueOf(tree, label) {
+  const row = findAllByClass(tree, 'dsafm_kv_row').find((node) => flatText(node).startsWith(label));
+  return row === undefined ? '' : flatText(row).slice(label.length);
+}
+
+/** 句子模板标签的裸标签（去掉 {占位符} 与其前冒号），与技术表渲染同源。 */
+function techLabelOf(dict, key) {
+  const template = dict[key] ?? key;
+  const cut = template.indexOf('{');
+  return cut < 0 ? template : template.slice(0, cut).replace(/[\uFF1A:\s]+$/u, '');
+}
 
 /**
  * 三条合并行（§8.2/§8.5）：A 审查+结算齐全（人工推翻审查：decision≠outcome）；B 审查+结算齐全（审查拒绝）；
@@ -10156,7 +10212,7 @@ test('审查视图：协议回落理由按界面语言改写，zh 详情无英�
   await tick();
   hookIndex = 0;
   const text = JSON.stringify(render(view.component, props));
-  assert.ok(text.includes('模型未提供判断理由。'), '协议回落理由在 zh 记录详情按界面语言改写');
+  assert.ok(text.includes('模型未提供'), '协议回落理由在 zh 记录详情按界面语言改写为模型未提供');
   assert.ok(!text.includes(DEFAULT_RATIONALE), 'zh 记录详情不得出现英文回落行');
 });
 
@@ -10224,7 +10280,8 @@ test('审查视图详情：停止原因按 finishReason 既有五种枚举成词
     await tick();
     await tick();
     hookIndex = 0;
-    const text = JSON.stringify(render(view.component, props));
+    const tree = await openDrawer(view, props, 'drawer.output');
+    const text = JSON.stringify(tree);
     assert.match(text, entry.expected, `${entry.row.approvalId} 的 finishReason 按类别成词`);
     if (entry.rejectedCode !== undefined) {
       assert.ok(!text.includes(entry.rejectedCode), '闭集外的停止原因不显示内部代码（design §10.5）');
@@ -11101,7 +11158,7 @@ test('页签标签受服务挂点对表：投影停在 auto 而语言档早已�
   assert.equal(afterSwitch[2].options.label(), 'Review records', '重注册条目按新档现读');
 });
 
-test('审查视图：最终审批进主位、模型结论方向相反才并列，Z 只累加在场分段；详情按 approvalId 拉', async () => {
+test('审查视图：列表行徽章、摘要与时间；详情四格与抽屉按新设计分层', async () => {
   resetHooks();
   const client = loadClient();
   const env = makeCtx({
@@ -11123,17 +11180,17 @@ test('审查视图：最终审批进主位、模型结论方向相反才并列�
   const listTree = render(view.component, props);
   const listText = JSON.stringify(listTree);
   assert.match(listText, /共 3 条/);
-  // A 行：主位＝最终审批（人工推翻审查放行）→「最终审批：拒绝（rejected）」，次级并列「模型结论：放行（allow）」
-  // （方向相反才并列，design §8.5.1）；B 行 modelOutcome=deny 与 finalOutcome=rejected 同向 → 不并列。
-  assert.match(listText, /最终审批：已拒绝/, 'finalOutcome 进主位并带前缀');
-  assert.match(listText, /模型结论：建议允许/, '方向相反时模型结论为次级并列标注');
-  assert.equal((listText.match(/模型结论：/g) ?? []).length, 1, '同向行（deny→rejected）与无模型结论行不得重复并列');
-  assert.ok(!listText.includes('未记录最终审批结果'), '有最终结果的行不得出现缺失回退标注');
-  // C 行（队列已满，无审查行）：Z＝起止差 10ms（含装配差值，design §8.5）。
-  assert.match(listText, /审批耗时：10 毫秒/, '无在场分段时 Z＝起止差');
+  // 列表行：徽章＋模型短名与档位＋耗时（design §4.2）。
+  assert.match(listText, /人工拒绝/, 'A 行：人工拒绝徽章');
+  assert.match(listText, /模型拒绝/, 'B 行：模型拒绝徽章');
+  assert.match(listText, /审查故障/, 'C 行：审查故障徽章');
+  assert.match(listText, /队列已满/, 'C 行副行：失败类别成词');
+  assert.match(listText, /glm-5\.3/, '副行模型短名（去掉 provider 前缀）');
+  assert.match(listText, /2\.5 s/, 'A 行审批耗时（与记录表同口径）');
+  assert.match(listText, /10 毫秒/, 'C 行审批耗时');
+  assert.ok(!listText.includes('最终审批：') && !listText.includes('模型结论：'), '旧「最终审批：」「模型结论：」前缀不再出现');
 
-  // 点开 A（匹配上，humanWaitMs 只在详情里）：轨迹总时长 5000ms 覆盖审批区间，
-  // Z=100+2000+400=2500ms，Y=2500ms 标为估算（requirements §6.4.5 第 576 行）。
+  // 展开 A：第一层理由卡＋命令框＋申请理由/目录；第二层四格；第三层抽屉默认收起。
   const headA = findAllByClass(listTree, 'dsafm_review_head')[2];
   headA.props.onClick();
   hookIndex = 0;
@@ -11141,54 +11198,52 @@ test('审查视图：最终审批进主位、模型结论方向相反才并列�
   await tick();
   await tick();
   hookIndex = 0;
-  const allowText = JSON.stringify(render(view.component, props));
-  // D9（requirements §6.4.5 第 798 行）：只有最终审批为 allowed-once 才显示业务工具执行耗时估算；
-  // 本行最终审批为 rejected（人工拒绝），只列已知的工具总耗时与审批耗时。
-  assert.match(allowText, /工具总耗时：5\.0 秒 · 审批耗时：2\.5 秒/);
+  const allowTree = render(view.component, props);
+  const allowText = JSON.stringify(allowTree);
+  assert.match(allowText, /命令安全/, '理由卡显示 rationale');
+  assert.match(allowText, /风险等级：低/);
+  assert.match(allowText, /授权程度：高/);
+  assert.match(allowText, /pwsh -c npm test/, '命令框显示 toolArgsSummary');
+  assert.match(allowText, /run tests/, '申请理由在场');
+  assert.match(allowText, /D:\/project/, '工作目录在场');
+  assert.match(allowText, /决定来源/, '第二层：决定来源格');
+  assert.match(allowText, /人工拒绝/, '决定来源格取徽章文案');
+  assert.match(allowText, /尝试 1/, '分项调用次数');
+  assert.match(allowText, /zai\/glm-5\.3 · low/, '模型格显示实际模型与档位');
+  assert.match(allowText, /本会话选择/, '模型来源层');
+  assert.match(allowText, /审批总计 2\.5 s/, '耗时格只列非零段并给总计');
+  assert.match(allowText, /工具总耗时：5\.0 s · 审批耗时：2\.5 s/, '耗时对照');
   assert.ok(!allowText.includes('业务工具执行（估算）'), '最终审批拒绝时不显示执行耗时估算');
-  // 记录里的 toolMs 是审批内调查耗时：显示"调查工具"，不得显示成"业务工具执行"（需求 §6.4.5 两句并列）。
-  assert.match(allowText, /调查工具：300 毫秒/);
-  assert.ok(!allowText.includes('业务工具执行：300 毫秒'), '调查耗时不得标成业务工具执行');
-  assert.ok(!allowText.includes('未匹配到工具行'), '匹配上时不显示未标注');
-  assert.match(allowText, /PROMPT-A/);
-  assert.match(allowText, /OUTPUT-A/);
-  // capture=full 且 prompt/output 在场：input/reasoning 缺段统一缺省，不误报未开启全文采集。
-  assert.equal((allowText.match(/本次未记录此项/g) ?? []).length, 2, 'input/reasoning 缺段归统一缺省');
-  assert.ok(!allowText.includes('未开启全文采集'), '全文段在场时不得误报未开启全文采集');
-  assert.match(allowText, /最终审批结果：已拒绝/);
-  assert.match(allowText, /模型结论：建议允许/);
-  assert.match(allowText, /决定方式：人工作答/);
-  assert.match(allowText, /模型选择来源：本会话选择/);
-  assert.equal((allowText.match(/模型选择来源：/g) ?? []).length, 1, '模型选择来源只按 modelSource 显示一次（design §10.5）');
-  assert.match(allowText, /尝试次数：1/);
-  // 调查摘要（design §8.6；ISS-549）：不再 JSON 倾倒——计数打头，逐工具给状态、错误码、截断、未查完、
-  // 跳过类别计数与未查范围；段内分号、段间句号，标点随界面语言。
-  // 这条用例渲染时用的是测试内的中文字典副本 REVIEW_TEXT；跳过标签的文字是否就是真实字典的文字，
-  // 由下面的逐键核对保证，真实字典改了而副本没改时会在这里失败。
-  const realZh = env.dictionaries[0].dicts.zh;
-  for (const [key, text] of Object.entries(REVIEW_TEXT)) {
-    if (key.startsWith('invest.skip.')) assert.equal(text, realZh[key], `${key}：测试字典副本与真实字典一致`);
-  }
-  assert.match(
-    allowText,
-    /调查摘要：调查次数：3、失败次数：1。search_files：只查了部分范围，已返回其中的匹配项。；返回内容已截短；还有更早的内容未读；跳过的项目：文件过大 1、二进制或非文本文件 2、跳过的链接（未检查目标） 2；已查范围：尝试读取的文件数 12、已找到的匹配项数 1、读取字节数 4096、下次读取的字节位置 4096。read_file：调用出错；错误码：FS_TIMEOUT。list_dir：只查了部分范围，已查部分没有匹配项。；没有查完；已查范围：已返回项数 0、目录项总数 0/,
-    '调查摘要逐工具展示状态、截断、跳过计数与范围',
-  );
-  assert.ok(!allowText.includes('\\"tools\\"'), '不再以 JSON 倾倒调查摘要');
-  // 材料缺口（ISS-647）：默认记录说明自动补读为何没有取得内容，并带读取失败原因；不必开启全文采集。
-  assert.match(allowText, /材料缺口：当前目录的 AGENTS\.md 读取失败，没有取得内容。读取失败原因：AGENTS\.md: device I\/O error；另有 1 项材料未能读取；首项原因：window-failed。/);
-  assert.match(allowText, /实际用量：输入：12 token、输出：20 token/);
-  assert.match(allowText, /停止原因：已正常结束/);
-  assert.match(allowText, /接管预设：auto-approve/);
-  assert.match(allowText, /实际调用的模型：zai\/glm-5\.3/);
-  assert.match(allowText, /请求的模型：zai\/glm-5\.3/);
-  assert.match(allowText, /会话类型：主会话/);
-  assert.match(allowText, /申请的权限：完全访问（danger-full-access）/);
-  assert.match(allowText, /记录内容：全文/);
-  assert.match(allowText, /记录格式版本：1/);
-  assert.match(allowText, /这次审批已结束/);
+  assert.match(allowText, /输入 12/);
+  assert.match(allowText, /输出 20/);
+  assert.match(allowText, /排队 100 毫秒 · 模型审查 2\.0 s · 等待人工 400 毫秒/, '在场分段逐项列出');
+  assert.ok(!allowText.includes('准备材料'), '缺席分段（assembleMs 未记录）不显示');
+  assert.ok(!allowText.includes('当前阶段'), '已结束记录无「当前阶段」句');
+  assert.ok(!allowText.includes('这次审批已结束'), '已移除重复的审批结束句');
+  assert.equal(findAllByClass(allowTree, 'dsafm_drawer_tab').length, 5, '五个抽屉标签');
+  assert.ok(findAllByClass(allowTree, 'dsafm_drawer_tab').every((tab) => tab.props['aria-selected'] === false), '抽屉默认全部收起');
 
-  // 收起 A、点开 B（摘要档且审查已执行）：四段全文缺省显示未开启全文采集。
+  // 技术与审计标识抽屉：完整字段；调查摘要按事实成词；材料缺口带原因。
+  const techTree = await openDrawer(view, props, 'drawer.tech');
+  assert.equal(techValueOf(techTree, '调用标识'), 'call_A');
+  assert.equal(techValueOf(techTree, '记录内容'), '全文');
+  assert.equal(techValueOf(techTree, '接管预设'), '自动审批');
+  assert.equal(techValueOf(techTree, '会话类型'), '主会话');
+  assert.equal(techValueOf(techTree, '申请的权限'), '完全访问');
+  assert.equal(techValueOf(techTree, '记录格式版本'), '1');
+  const investigation = techValueOf(techTree, '调查摘要');
+  assert.match(investigation, /调查次数：3、失败次数：1。/, '调查摘要计数打头');
+  assert.match(investigation, /search_files：只查了部分范围，已返回其中的匹配项。；返回内容已截短；还有更早的内容未读；跳过的项目：文件过大 1、二进制或非文本文件 2、跳过的链接（未检查目标） 2；已查范围：尝试读取的文件数 12、已找到的匹配项数 1、读取字节数 4096、下次读取的字节位置 4096。/, '逐工具状态、跳过计数与范围');
+  assert.match(investigation, /read_file：调用出错；错误码：FS_TIMEOUT。/, '错误码');
+  assert.match(investigation, /list_dir：只查了部分范围，已查部分没有匹配项。；没有查完；已查范围：已返回项数 0、目录项总数 0/, '未查完');
+  const gaps = techValueOf(techTree, '材料缺口');
+  assert.match(gaps, /当前目录的 AGENTS\.md 读取失败，没有取得内容。；另有 1 项材料未能读取；首项原因：window-failed。/u, '材料缺口带原因');
+
+  // 输出抽屉：停止原因成词。
+  const outputTree = await openDrawer(view, props, 'drawer.output');
+  assert.match(JSON.stringify(outputTree), /停止原因：已正常结束/, '输出抽屉带停止原因');
+
+  // 展开 B（summary 档且审查已执行）：四段全文缺段各显示未开启全文采集。
   const headB = findAllByClass(render(view.component, props), 'dsafm_review_head')[1];
   headB.props.onClick();
   hookIndex = 0;
@@ -11196,11 +11251,12 @@ test('审查视图：最终审批进主位、模型结论方向相反才并列�
   await tick();
   await tick();
   hookIndex = 0;
-  const bText = JSON.stringify(render(view.component, props));
-  assert.equal((bText.match(/未开启全文采集/g) ?? []).length, 4, '摘要档已审查记录的四个全文段缺失各显示一次未开启全文采集');
-  assert.ok(!bText.includes('模型未提供'), '全文未采集时 reasoning 缺失不得归为模型未提供');
+  for (const key of ['drawer.reasoning', 'drawer.input', 'drawer.prompt', 'drawer.output']) {
+    const tree = await openDrawer(view, props, key);
+    assert.ok(JSON.stringify(tree).includes('本次未开启全文采集。'), `${key} 缺段归未开启全文采集`);
+  }
 
-  // 收起 B、点开 C（队列已满结算、未进入审查）：stage/failureCategory/rationale 按真实字段显示。
+  // 展开 C（队列已满结算、未进入审查）：阶段句删除；失败类别成词，理由原文在理由卡。
   const headC = findAllByClass(render(view.component, props), 'dsafm_review_head')[0];
   headC.props.onClick();
   hookIndex = 0;
@@ -11209,21 +11265,22 @@ test('审查视图：最终审批进主位、模型结论方向相反才并列�
   await tick();
   hookIndex = 0;
   const cText = JSON.stringify(render(view.component, props));
-  assert.match(cText, /排队：— · 模型审查：— · 等待人工：—/, '缺失段显示 —，不按 0 计');
-  assert.match(cText, /当前阶段：排队/);
-  assert.match(cText, /未能完成的原因：队列已满/);
-  assert.ok(!cText.includes('queue-full'), '失败类别不附内部代码（design §10.5）');
+  assert.match(cText, /审查故障/, 'C 主位徽章');
   assert.match(cText, /排队队列已满（queueMax=8），未进入审查/, '详情 rationale 显示');
+  assert.ok(!cText.includes('当前阶段：排队'), '已结束记录无「当前阶段」句');
+  assert.equal((cText.match(/本次未开启全文采集/g) ?? []).length, 0, '抽屉收起时不渲染全文缺段');
+  const cOutput = JSON.stringify(await openDrawer(view, props, 'drawer.output'));
+  assert.match(cOutput, /本次未开启全文采集。/, '抽屉展开后缺段说明');
+  assert.equal((cOutput.match(/本次未开启全文采集/g) ?? []).length, 1, '一次只展开一个抽屉');
+  assert.ok(!cText.includes('queue-full'), '失败类别不附内部代码');
   assert.ok(!cText.includes('工具总耗时'), '匹配不上时不得显示总时长');
-  assert.match(cText, /审批耗时：10 毫秒 · 无法确认业务工具的执行时长。/, '匹配不上时必须标注，不猜 X，不显示总时长');
-  assert.ok(!cText.includes('业务工具执行（估算）'), '不允许执行时不估算执行耗时');
-  assert.equal((cText.match(/未开启全文采集/g) ?? []).length, 4, 'summary 档全部全文缺段归未开启全文采集');
+  assert.match(cText, /审批耗时：10 毫秒 · 无法确认业务工具的执行时长。/, '匹配不上时必须标注，不猜 X');
 });
 
-test('规则原因与未定稿缺口说明不显示：记录字段保留、界面无自写句（ISS-561）', async () => {
+test('规则原因按理由正文显示、未定稿缺口说明不显示（ISS-561）', async () => {
   resetHooks();
   const client = loadClient();
-  const row = traceRow({ approvalId: 'apN12', callId: 'call_N12' });
+  const row = traceRow({ approvalId: 'apN12', callId: 'call_N12', decisionSource: 'rule', finalOutcome: 'rejected' });
   const detail = traceDetail({
     ...row,
     decisionReason: 'internal-rule-42',
@@ -11252,22 +11309,24 @@ test('规则原因与未定稿缺口说明不显示：记录字段保留、界�
   await tick();
   hookIndex = 0;
   const text = JSON.stringify(render(view.component, props));
-  // 规则原因：标签未定稿前不渲染整行，也不显示内部值；记录字段本身仍保留在数据里。
-  assert.equal(text.includes('规则原因'), false, '规则原因整行不显示（标签未定稿）');
+  // 规则来源：徽章与决定来源格给「规则拦截」，规则原因按理由正文显示，不再渲染「规则原因」标签。
+  assert.ok(text.includes('规则拦截'), '规则拦截进主位与决定来源格');
+  assert.equal(text.includes('规则原因'), false, '不再渲染「规则原因」标签');
   assert.equal(text.includes('detail.decisionReason'), false, '不得以键名占位冒充标签');
-  assert.equal(text.includes('internal-rule-42'), false, '规则原因取值不显示');
-  assert.equal(detail.decisionReason, 'internal-rule-42', '记录字段仍保留（只影响显示）');
+  assert.ok(text.includes('internal-rule-42'), '规则原因按理由正文显示');
+  assert.equal(detail.decisionReason, 'internal-rule-42', '记录字段仍保留');
   // 未定稿的缺口说明不显示，也不留内部术语或键名；无定稿句时整条材料缺口不出现。
-  assert.equal(text.includes('agents-file-read-stopped'), false, '未定稿缺口说明不显示');
-  assert.equal(text.includes('中止'), false, '不显示内部「中止」术语');
-  assert.equal(text.includes('材料缺口'), false, '没有可显示的缺口句时不渲染整条');
+  const techTree = await openDrawer(view, props, 'drawer.tech');
+  const techText = JSON.stringify(techTree);
+  assert.equal(techText.includes('agents-file-read-stopped'), false, '未定稿缺口说明不显示');
+  assert.equal(techText.includes('中止'), false, '不显示内部「中止」术语');
+  assert.equal(techText.includes('材料缺口'), false, '没有可显示的缺口句时不渲染整条');
 });
-
 test('耗时单位跟插件界面语言，不读宿主 document.lang（ISS-561）', async () => {
   resetHooks();
   const client = loadClient();
   const row = traceRow({ approvalId: 'apN5', callId: 'call_N5' });
-  const detail = traceDetail({ ...row, providerWaitMs: 1234 });
+  const detail = traceDetail({ ...row, queueMs: 350 });
   const env = makeCtx({
     currentSession: 's1',
     call: async (endpoint) => {
@@ -11296,17 +11355,16 @@ test('耗时单位跟插件界面语言，不读宿主 document.lang（ISS-561�
     await tick();
     hookIndex = 0;
     const text = JSON.stringify(render(view.component, props));
-    const label = dicts.en['detail.providerWaitMs'];
-    assert.ok(text.includes(`${label}: 1.2 s`), `英文界面用英文单位（实际渲染：${text.includes('1.2 s') ? '1.2 s' : '未命中'}）`);
-    assert.equal(text.includes('1.2 秒'), false, '不因宿主页面是中文而改用中文单位');
-    assert.equal(text.includes('1.2 毫秒'), false, '不因宿主页面是中文而改用中文单位');
+    const label = dicts.en['metric.timing.queue'];
+    assert.ok(text.includes(`${label.replace('{v}', '350 ms')}`), `英文界面用英文单位（实际渲染：${text.includes('350 ms') ? '350 ms' : '未命中'}）`);
+    assert.equal(text.includes('排队 350 毫秒'), false, '不因宿主页面是中文而改用中文单位');
+    assert.equal(text.includes('350 毫秒'), false, '不因宿主页面是中文而改用中文单位');
   } finally {
     if (previousDocument === undefined) delete globalThis.document;
     else globalThis.document = previousDocument;
   }
 });
-
-test('审查视图：旧自定义文本规则拒绝的记录显示「自定义规则」，专项规则与模型拒绝不被误标（design §5.4）', async () => {
+test('审查视图：旧自定义文本规则拒绝的记录按规则拦截显示，专项规则与模型拒绝不被误标（design §5.4）', async () => {
   // 记录只存 decisionSource=rule；升级前被已退役 denyPatterns 拒绝的旧记录只能按理由句识别。
   // 理由句逐字取自写入它们的历史版本：alpha 退役前 lib/core/decision-texts.js 的中英两句，0.2.0 lib/policy.js 一句。
   const LEGACY_CUSTOM = [
@@ -11347,13 +11405,24 @@ test('审查视图：旧自定义文本规则拒绝的记录显示「自定义�
     },
   });
   client.apply(env.ctx);
+  const dicts = env.dictionaries[0].dicts;
   const view = env.registrations.find((entry) => entry.options.name === 'conversation.view');
-  const props = { t: reviewT, useTrajectory: (selector) => selector({ eventNodes: [] }), ...view.options.inject() };
+  const props = { t: (key) => dicts.zh[key] ?? key, useTrajectory: (selector) => selector({ eventNodes: [] }), ...view.options.inject() };
   render(view.component, props);
   await tick();
   await tick();
-  // 列表按时间倒序：首行是最后一条。逐个点开，读详情里的「决定方式」。
-  const expected = [...LEGACY_CUSTOM.map(() => '决定方式：自定义规则'), ...NOT_CUSTOM.map(([source]) => `决定方式：${reviewT(`source.${source}`)}`)];
+  render(view.component, props);
+  await tick();
+  await tick();
+  // 列表按时间倒序：首行是最后一条。逐个点开，读详情「决定来源」格（徽章文案）。
+  const decisionOf = (tree) => {
+    const metric = findAllByClass(tree, 'dsafm_metric').find((node) => flatText(node).startsWith(dicts.zh['metric.title.decision']));
+    return metric === undefined ? '' : flatText(metric).slice(dicts.zh['metric.title.decision'].length);
+  };
+  const expected = rows.map((signal, i) => {
+    const source = i < LEGACY_CUSTOM.length ? 'rule' : NOT_CUSTOM[i - LEGACY_CUSTOM.length][0];
+    return source === 'rule' ? dicts.zh['badge.rule'] : source === 'model' ? dicts.zh['badge.modelDeny'] : dicts.zh['badge.humanDeny'];
+  });
   for (let step = 0; step < rows.length; step += 1) {
     hookIndex = 0;
     const heads = findAllByClass(render(view.component, props), 'dsafm_review_head');
@@ -11364,28 +11433,47 @@ test('审查视图：旧自定义文本规则拒绝的记录显示「自定义�
     await tick();
     await tick();
     hookIndex = 0;
-    const text = JSON.stringify(render(view.component, props));
-    assert.ok(text.includes(expected[index]), `record ${index} should show [${expected[index]}]; got: ${(text.match(/决定方式：[^"\\\\]+/) ?? ['(none)'])[0]}`);
-    // 同屏只有一条展开，但其它行的"决定方式"不会出现在列表层；防止把任意一条的"自定义规则"当成命中。
-    assert.equal((text.match(/决定方式：自定义规则/g) ?? []).length, index < LEGACY_CUSTOM.length ? 1 : 0, `记录 ${index} 的自定义规则计数`);
+    const tree = render(view.component, props);
+    const decision = decisionOf(tree);
+    assert.ok(decision.includes(expected[index]), `record ${index} should show [${expected[index]}]; got: ${decision}`);
+    if (index < LEGACY_CUSTOM.length) {
+      assert.ok(!JSON.stringify(tree).includes(dicts.zh['source.custom']), `记录 ${index} 不再以「自定义规则」单独成词`);
+    }
   }
-  // 英文档同一映射：界面语言只换标签，不换判定（标签非中文时 metaOf 用半角冒号）。
-  const enText = JSON.stringify(render(view.component, { ...props, t: (key) => ({ 'source.custom': 'Custom rule', 'detail.decisionSource': 'Decision made by' }[key] ?? key) }));
-  assert.match(enText, /Decision made by: Custom rule/, '英文档旧记录显示 Custom rule');
+  // 英文档同一映射：界面语言只换标签，不换判定。
+  hookIndex = 0;
+  const enProps = { ...props, t: (key) => dicts.en[key] ?? key };
+  render(view.component, enProps);
+  await tick();
+  await tick();
+  hookIndex = 0;
+  const enTree = render(view.component, enProps);
+  const enDecision = findAllByClass(enTree, 'dsafm_metric').find((node) => flatText(node).startsWith(dicts.en['metric.title.decision']));
+  assert.ok(enDecision !== undefined && flatText(enDecision).includes(dicts.en['badge.rule']), '英文档旧记录显示 Rule blocked');
 });
-
 test('审查视图：人工作答不改变原有模型理由的来源，人工备注单列', async () => {
   const row = traceRow({ decisionSource: 'human', finalOutcome: 'allowed-once', modelOutcome: 'deny' });
   const record = traceDetail({ ...row, schemaVersion: 2, rationale: 'request only', rationaleSource: 'model', decisionReason: 'noted separately' });
   for (const lang of ['zh', 'en']) {
-    const { blockText } = await mountReviewDetail({ records: [row] }, { record }, { lang });
-    assert.ok(blockText.includes(lang === 'zh' ? '决定方式：人工作答' : 'Decision made by: Manual answer'));
-    assert.ok(blockText.includes(lang === 'zh' ? '人工备注：noted separately' : 'Manual note: noted separately'));
-    assert.ok(blockText.includes(lang === 'zh' ? '理由来源：模型提供' : 'Rationale source: Reported by the model'));
-    assert.ok(blockText.includes('request only'));
+    const { blockText, detailText } = await mountReviewDetail({ records: [row] }, { record }, { lang });
+    const text = `${blockText}${detailText}`;
+    if (lang === 'zh') {
+      assert.ok(text.includes('人工允许'), '徽章与决定来源格为人工允许');
+      assert.ok(text.includes('模型曾拒绝'), '副行标明模型曾拒绝');
+      assert.ok(text.includes('人工备注') && text.includes('noted separately'), '人工备注单列');
+      assert.ok(text.includes('模型判断理由') && text.includes('request only'), '模型理由另起一段');
+      assert.ok(!text.includes('理由来源：模型提供'), '来源为模型时不拼「理由来源：模型提供」');
+      assert.ok(!text.includes('决定方式：人工作答'), '旧「决定方式：人工作答」前缀不再出现');
+    } else {
+      assert.ok(text.includes('Allowed manually'));
+      assert.ok(text.includes('Model denied first'));
+      assert.ok(text.includes('Manual note') && text.includes('noted separately'));
+      assert.ok(text.includes('Model rationale') && text.includes('request only'));
+      assert.ok(!text.includes('Rationale source: Reported by the model'));
+      assert.ok(!text.includes('Decision made by: Manual answer'));
+    }
   }
 });
-
 test('审查视图：自动审查未完成后转人工的记录分列两处原因——最终结果与转交前的自动阶段故障各一行、定位事实各一块；旧记录没有该事实时不补造（design §8.4、§10.5）', async () => {
   const row = traceRow({ approvalId: 'apH', callId: 'call_H', toolName: 'pwsh-H', finalOutcome: 'rejected', decisionSource: 'timeout', modelOutcome: null, actualModel: null, failureCategory: 'human-timeout' });
   const fact = (category, field, value, usage) => ({ category, field, adjustable: 'plugin', value, unit: 'ms', source: 'user', usage, usageUnit: 'ms', missing: [] });
@@ -11395,50 +11483,59 @@ test('审查视图：自动审查未完成后转人工的记录分列两处原�
     reviewFailure: { failureCategory: 'review-budget', failureStage: 'screened', limit: fact('review-budget', 'reviewer.timeoutMs', 0, 0) },
   });
   const zh = await mountReviewDetail({ records: [row] }, { record });
-  assert.ok(zh.detailText.includes('决定方式：超时'), '最终决定方式仍是人工到点对应的超时');
-  assert.ok(zh.detailText.includes('未能完成的原因：人工等待超时'), '最终结果的故障照常显示（只显示标签）');
-  assert.ok(zh.detailText.includes('自动审查未能完成的原因：总审查时限已到'), '转交前的自动阶段原因单列一行');
-  assert.ok(zh.detailText.includes('自动审查发生问题的阶段：检查接管条件和规则'), '转交前的阶段单列一行');
-  assert.ok(zh.detailText.includes('自动审查未能完成时的限制'), '转交前故障的定位事实另起一块');
-  assert.ok(zh.detailText.includes('reviewer.timeoutMs') && zh.detailText.includes('human.timeoutMs'), '两处定位事实各自指向自己的字段');
+  assert.ok(zh.detailText.includes('审查故障'), '最终决定来源为审查故障');
+  assert.ok(zh.detailText.includes('人工等待超时，已自动拒绝'), '决定来源格写人工等待超时并自动拒绝');
+  assert.ok(zh.detailText.includes('转人工前：总审查时限已到'), '转交前的自动阶段原因单列一行');
+  assert.ok(zh.detailText.includes('human.timeoutMs') && zh.detailText.includes('reviewer.timeoutMs'), '两处定位事实各自指向自己的字段');
+  assert.ok(zh.detailText.includes('自动审查未能完成时的限制'), '转交前故障的定位事实另起一块并带标题');
+  const zhTech = await openDrawer(zh.view, zh.props, 'drawer.tech');
+  assert.equal(techValueOf(zhTech, '未能完成的原因'), '人工等待超时', '最终结果的故障只用标签');
+  assert.equal(techValueOf(zhTech, '发生问题的阶段'), '等待人工作答');
+  assert.equal(techValueOf(zhTech, '自动审查未能完成的原因'), '总审查时限已到', '转交前原因单列一项');
+  assert.equal(techValueOf(zhTech, '自动审查发生问题的阶段'), '检查接管条件和规则', '转交前阶段单列一项');
   assert.ok(!zh.detailText.includes('理由来源：模型提供'), '没有模型理由时不写成模型提供');
   const en = await mountReviewDetail({ records: [row] }, { record }, { lang: 'en' });
-  assert.ok(en.detailText.includes('Reason automatic review did not finish: Total review time expired'), '英文档同样分列');
-  assert.ok(en.detailText.includes('Affected stage of automatic review: Checking eligibility and rules'));
-  assert.ok(en.detailText.includes('Limits in effect when automatic review did not finish'));
+  assert.ok(en.detailText.includes('Before handoff: Total review time expired'), '英文档同样分列');
+  assert.ok(en.detailText.includes('Limits in effect when automatic review did not finish'), '英文档定位事实另起一块');
+  const enTech = await openDrawer(en.view, en.props, 'drawer.tech');
+  assert.equal(techValueOf(enTech, 'Reason automatic review did not finish'), 'Total review time expired');
+  assert.equal(techValueOf(enTech, 'Affected stage of automatic review'), 'Checking eligibility and rules');
   // 旧记录没有 reviewFailure：不补造这一行或这一块；原「未能完成的原因」仍照常显示。
   const legacy = await mountReviewDetail({ records: [row] }, { record: traceDetail({ ...row, schemaVersion: 1, stage: 'waiting-human', failureStage: 'waiting-human', rationale: '人工等待未取得允许（…）', limit: null }) });
-  assert.ok(legacy.detailText.includes('未能完成的原因：人工等待超时'), '旧记录同样只显示标签');
+  assert.ok(legacy.detailText.includes('人工等待超时，已自动拒绝'), '旧记录同样给副行');
   assert.ok(!legacy.detailText.includes('自动审查未能完成的原因'), '旧记录不补造转交前原因');
   assert.ok(!legacy.detailText.includes('自动审查未能完成时的限制'), '旧记录不补造转交前定位事实');
 });
-
-test('审查视图：旧记录规则判断与规则原因回读、专项规则与无模型调用说明（需求 §6.4.5，design §8.4/§10.5）', async () => {
-  // 旧记录中已有模型允许建议、但权限核对未通过：决定方式写「规则判断」，理由单列「规则原因」。
-  const guardRow = traceRow({ approvalId: 'apR', callId: 'call_R', toolName: 'pwsh-R', finalOutcome: 'rejected', decisionSource: 'rule', modelOutcome: 'allow' });
+test('审查视图：旧记录规则拦截回读——徽章与规则分类、规则原因进理由卡、专项规则与无模型调用说明（design §8.4/§10.5）', async () => {
+  // 旧记录中已有模型允许建议、但权限核对未通过：决定来源是规则，理由按规则原因显示。
+  const guardRow = traceRow({ approvalId: 'apR', callId: 'call_R', toolName: 'pwsh-R', finalOutcome: 'rejected', decisionSource: 'rule', modelOutcome: 'allow', decisionRuleKind: 'guard' });
   const guardDetail = traceDetail({
     ...guardRow, decisionSource: 'rule', decisionRuleKind: 'guard',
     decisionReason: '所申请的范围没有出现在你点名允许的内容里。', rationale: '模型建议允许。', rationaleSource: 'model',
     capture: 'summary', schemaVersion: 1, persisted: true,
   });
   const guard = await mountReviewDetail({ records: [guardRow] }, { record: guardDetail });
-  assert.ok(guard.detailText.includes('决定方式：规则判断'), '旧核对记录回读显示为规则判断');
-  assert.ok(!guard.detailText.includes('决定方式：专项规则'), '不把旧核对结果标成 H1—H3 专项规则');
-  assert.ok(guard.detailText.includes('规则原因：所申请的范围没有出现在你点名允许的内容里。'), '规则原因单独一行');
-  assert.ok(guard.detailText.includes('模型结论：建议允许'), '模型确实给出过允许建议');
-  assert.ok(!guard.detailText.includes('不适用'), '规则判断不写成「不适用」');
-  // H1—H3：仍显示「专项规则」，不另立规则原因行；没有调用模型时如实说明，不列请求的模型。
-  const hardRow = traceRow({ approvalId: 'apHard', callId: 'call_hard', toolName: 'pwsh-hard', finalOutcome: 'rejected', decisionSource: 'rule', modelOutcome: null, actualModel: null });
+  assert.ok(guard.listText.includes('规则拦截'), '列表主位为规则拦截');
+  assert.ok(guard.listText.includes('保护性拦截'), '列表副行按决定规则类别成词');
+  assert.ok(guard.detailText.includes('规则拦截'), '详情决定来源为规则拦截');
+  assert.ok(guard.detailText.includes('保护性拦截'));
+  assert.ok(!guard.detailText.includes('规则判断'), '不再使用旧「规则判断」标签');
+  assert.ok(guard.detailText.includes('所申请的范围没有出现在你点名允许的内容里。'), '规则原因按理由正文显示');
+  assert.ok(!guard.detailText.includes('规则原因：'), '不再有「规则原因」标签');
+  assert.ok(!guard.detailText.includes('模型建议允许。'), '规则决定时理由卡显示规则原因，不并列模型理由');
+  // H1—H3：按硬性危险拦截成词；没有调用模型时如实说明。
+  const hardRow = traceRow({ approvalId: 'apHard', callId: 'call_hard', toolName: 'pwsh-hard', finalOutcome: 'rejected', decisionSource: 'rule', modelOutcome: null, actualModel: null, decisionRuleKind: 'hard' });
   const hardDetail = traceDetail({
     ...hardRow, decisionSource: 'rule', decisionRuleKind: 'hard',
     rationale: 'Hard rule H1 matched: a delete verb with the -Recurse flag.', rationaleSource: 'rule',
     capture: 'summary', schemaVersion: 1, persisted: true,
   });
   const hard = await mountReviewDetail({ records: [hardRow] }, { record: hardDetail });
-  assert.ok(hard.detailText.includes('决定方式：专项规则'), 'H1—H3 仍显示专项规则');
-  assert.ok(!hard.detailText.includes('规则原因：'), '专项规则不另立规则原因行');
-  assert.ok(hard.detailText.includes('实际调用的模型：本次没有调用审查模型。'), '没有调用模型时如实说明');
-  // 第 7 条：规则核对后转人工到点，最终来源是超时，但已落盘的规则原因句仍要显示。
+  assert.ok(hard.detailText.includes('规则拦截') && hard.detailText.includes('硬性危险拦截'), '专项规则按硬性危险拦截');
+  assert.ok(hard.detailText.includes('Hard rule H1 matched: a delete verb with the -Recurse flag.'), '回退显示已保存理由原文');
+  assert.ok(hard.detailText.includes('本次没有调用审查模型。'), '没有调用模型时如实说明');
+  assert.ok(!hard.detailText.includes('模型未提供'), '规则理由不写成模型未提供');
+  // 规则核对后转人工到点：最终来源是超时，理由按已存 rationale 显示。
   const timedRow = traceRow({ approvalId: 'apT', callId: 'call_T', toolName: 'pwsh-T', finalOutcome: 'rejected', decisionSource: 'timeout', modelOutcome: 'allow', actualModel: null });
   const timedDetail = traceDetail({
     ...timedRow, decisionSource: 'timeout', attempts: 0,
@@ -11446,73 +11543,70 @@ test('审查视图：旧记录规则判断与规则原因回读、专项规则�
     rationale: '等待人工作答超时。', rationaleSource: 'model', capture: 'summary', schemaVersion: 1, persisted: true,
   });
   const timed = await mountReviewDetail({ records: [timedRow] }, { record: timedDetail });
-  assert.ok(timed.detailText.includes('决定方式：超时'), '最终来源仍是超时');
-  assert.ok(timed.detailText.includes('规则原因：所申请的范围没有出现在你点名允许的内容里。'), '人工到点不隐藏规则原因');
-  assert.ok(timed.detailText.includes('实际调用的模型：本次没有调用审查模型。'), '0 次尝试如实说明没有调用模型');
+  assert.ok(timed.detailText.includes('审查故障'), '最终来源仍是审查故障（超时）');
+  assert.ok(timed.detailText.includes('等待人工作答超时。'), '理由按已存 rationale 显示');
+  assert.ok(timed.detailText.includes('本次没有调用审查模型。'), '0 次尝试如实说明没有调用模型');
   assert.ok(!timed.detailText.includes('实际调用的模型：zai/'), '不把计划路由列成实际调用者');
-  // 旧记录没有 decisionRuleKind，但带规则原因句：按「规则判断」显示，不误标专项规则。
+  // 旧记录没有 decisionRuleKind：只按规则拦截显示，不补保护性/硬性分类；规则原因照常回读。
   const legacyGuardDetail = traceDetail({
     ...guardRow, decisionSource: 'rule',
     decisionReason: '所申请的范围没有出现在你点名允许的内容里。', rationale: '模型建议允许。', rationaleSource: 'model',
     capture: 'summary', schemaVersion: 1, persisted: true,
   });
-  const legacyGuard = await mountReviewDetail({ records: [guardRow] }, { record: legacyGuardDetail });
-  assert.ok(legacyGuard.detailText.includes('决定方式：规则判断'), '旧权限核对记录按规则判断显示');
-  assert.ok(!legacyGuard.detailText.includes('决定方式：专项规则'), '旧记录不误标专项规则');
-  assert.ok(legacyGuard.detailText.includes('规则原因：所申请的范围没有出现在你点名允许的内容里。'), '旧记录不隐藏规则原因');
-  // 旧记录经网关后字段是 null 而不是 undefined：与缺字段同样走旧标签逻辑。
+  const legacyGuard = await mountReviewDetail({ records: [{ ...guardRow, decisionRuleKind: null }] }, { record: legacyGuardDetail });
+  assert.ok(legacyGuard.detailText.includes('规则拦截'), '旧核对记录按规则拦截显示');
+  assert.ok(!legacyGuard.detailText.includes('保护性拦截') && !legacyGuard.detailText.includes('硬性危险拦截'), '旧记录不补造规则类别');
+  assert.ok(legacyGuard.detailText.includes('所申请的范围没有出现在你点名允许的内容里。'), '旧记录规则原因照常回读');
   const nullGuardDetail = traceDetail({
     ...guardRow, decisionSource: 'rule', decisionRuleKind: null,
     decisionReason: '所申请的范围没有出现在你点名允许的内容里。', rationale: '模型建议允许。', rationaleSource: 'model',
     capture: 'summary', schemaVersion: 1, persisted: true,
   });
-  const nullGuard = await mountReviewDetail({ records: [guardRow] }, { record: nullGuardDetail });
-  assert.ok(nullGuard.detailText.includes('决定方式：规则判断'), 'null 字段按旧记录显示规则判断');
-  // 0 次调用（装配超时等）没有模型结论：列表不写「模型结论：已超时」，详情确认没有调用。
+  const nullGuard = await mountReviewDetail({ records: [{ ...guardRow, decisionRuleKind: null }] }, { record: nullGuardDetail });
+  assert.ok(nullGuard.detailText.includes('所申请的范围没有出现在你点名允许的内容里。'), 'null 类别按旧记录回读规则原因');
+  // 0 次调用（装配超时等）：列表不写模型结论，详情确认没有调用。
   const zeroRow = traceRow({ approvalId: 'apZero', callId: 'call_zero', toolName: 'pwsh-zero', finalOutcome: 'rejected', decisionSource: 'timeout', modelOutcome: null, actualModel: null });
   const zeroDetail = traceDetail({
     ...zeroRow, attempts: 0, capture: 'summary', schemaVersion: 1, persisted: true,
   });
   const zero = await mountReviewDetail({ records: [zeroRow] }, { record: zeroDetail });
-  assert.ok(!zero.listText.includes('模型结论：已超时'), '列表不把 0 次调用写成模型结论');
-  assert.ok(zero.detailText.includes('实际调用的模型：本次没有调用审查模型。'), '详情确认没有调用审查模型');
-  // 已有模型结论但没有实际路由（旧权限核对记录）：不能谎称没有调用，只能说无法确认。
-  const unknownRow = traceRow({ approvalId: 'apUnknown', callId: 'call_unknown', toolName: 'pwsh-unknown', finalOutcome: 'rejected', decisionSource: 'rule', modelOutcome: 'allow', actualModel: null });
+  assert.ok(!zero.listText.includes('模型结论'), '列表不再有模型结论列');
+  assert.ok(zero.detailText.includes('本次没有调用审查模型。'), '详情确认没有调用审查模型');
+  // 已有模型结论但没有实际路由：不能谎称没有调用，只能说无法确认。
+  const unknownRow = traceRow({ approvalId: 'apUnknown', callId: 'call_unknown', toolName: 'pwsh-unknown', finalOutcome: 'rejected', decisionSource: 'rule', modelOutcome: 'allow', actualModel: null, decisionRuleKind: 'guard' });
   const unknownDetail = traceDetail({
     ...unknownRow, decisionRuleKind: 'guard', attempts: 1, rationale: '模型建议允许。', rationaleSource: 'model',
     capture: 'summary', schemaVersion: 1, persisted: true,
   });
   const unknown = await mountReviewDetail({ records: [unknownRow] }, { record: unknownDetail });
-  assert.ok(unknown.detailText.includes('实际调用的模型：无法确认是否调用了审查模型。'), '有模型结论但缺实际路由时说无法确认');
-  // 规则直拒（如超过获准档位）按需求 §6.4.5 显示专项规则，不是点名核对；理由句来源为规则。
-  const ceilingRow = traceRow({ approvalId: 'apC', callId: 'call_C', toolName: 'pwsh-C', finalOutcome: 'rejected', decisionSource: 'rule', modelOutcome: null, actualModel: null });
+  assert.ok(unknown.detailText.includes('无法确认是否调用了审查模型。'), '有模型结论但缺实际路由时说无法确认');
+  // 规则直拒（如超过获准档位）：理由来源为规则时句末标（专项规则），不写成模型未提供。
+  const ceilingRow = traceRow({ approvalId: 'apC', callId: 'call_C', toolName: 'pwsh-C', finalOutcome: 'rejected', decisionSource: 'rule', modelOutcome: null, actualModel: null, decisionRuleKind: 'guard' });
   const ceilingDetail = traceDetail({
     ...ceilingRow, decisionRuleKind: 'guard', rationale: '超过获准档位。', rationaleSource: 'rule',
     capture: 'summary', schemaVersion: 1, persisted: true,
   });
   const ceiling = await mountReviewDetail({ records: [ceilingRow] }, { record: ceilingDetail });
-  assert.ok(ceiling.detailText.includes('决定方式：专项规则'), '超过档位按专项规则显示，不标成规则判断');
-  assert.ok(!ceiling.detailText.includes('决定方式：规则判断'), '新记录没有规则判断来源');
-  assert.ok(ceiling.detailText.includes('理由来源：专项规则'), '规则句的来源不说成模型未提供');
-  assert.ok(!ceiling.detailText.includes('理由来源：模型未提供'));
-  // 新记录即使源字段带 guard 分类而无旧规则原因句，也只按专项目录显示，不生成规则原因行。
+  assert.ok(ceiling.detailText.includes('规则拦截') && ceiling.detailText.includes('保护性拦截'), '规则直拒也说规则拦截');
+  assert.ok(!ceiling.detailText.includes('规则判断'), '新记录没有规则判断字样');
+  assert.ok(ceiling.detailText.includes('（专项规则）'), '规则句来源标专项规则');
+  assert.ok(!ceiling.detailText.includes('模型未提供'), '规则句不说成模型未提供');
+  // 新记录即使源字段带分类而无规则原因句：理由仍按已存原文显示。
   const newRuleDetail = traceDetail({
     ...ceilingRow, decisionRuleKind: 'hard', rationale: '专项规则命中。', rationaleSource: 'rule',
     capture: 'summary', schemaVersion: 3, persisted: true,
   });
-  const newRule = await mountReviewDetail({ records: [ceilingRow] }, { record: newRuleDetail });
-  assert.ok(newRule.detailText.includes('决定方式：专项规则'));
-  assert.ok(!newRule.detailText.includes('规则原因：'));
+  const newRule = await mountReviewDetail({ records: [{ ...ceilingRow, decisionRuleKind: 'hard' }] }, { record: newRuleDetail });
+  assert.ok(newRule.detailText.includes('硬性危险拦截'));
   // 实际调用：与 requestedModel 一致写 provider/model；模型名已带同一 provider 前缀时不重复拼。
   const calledRow = traceRow({ approvalId: 'apM', callId: 'call_M', toolName: 'pwsh-M', finalOutcome: 'rejected', decisionSource: 'model', modelOutcome: 'deny', actualModel: 'reviewer-x' });
   const calledDetail = traceDetail({
     ...calledRow, actualProvider: 'p', rationale: '越权写入', rationaleSource: 'model', capture: 'summary', schemaVersion: 1, persisted: true,
   });
   const called = await mountReviewDetail({ records: [calledRow] }, { record: calledDetail });
-  assert.ok(called.detailText.includes('实际调用的模型：p/reviewer-x'), '实际调用写 provider/model');
+  assert.ok(called.detailText.includes('p/reviewer-x'), '实际调用写 provider/model');
 });
-
-test('ISS-699 专项规则命中事实：判断理由按界面语言组三句，不使用给助手的英文理由；raw、未知形态与旧记录回退原文', async () => {
+test('ISS-699 专项规则命中事实：判断理由按界面语言组三句，不使用给助手的英文理由；raw、未知形态与旧记录回退原文；只读自动变量形态成词', async () => {
   const devRationale = 'Hard rule H1 matched: a delete verb with the -Recurse flag.';
   const hardCase = async ({ ruleHit, lang = 'zh', rationale = devRationale }) => {
     const row = traceRow({
@@ -11549,10 +11643,12 @@ test('ISS-699 专项规则命中事实：判断理由按界面语言组三句，
   });
   assert.equal(h1WithClippedRationale.detailText.includes('仅显示部分内容。'), false, '三句正文不受已保存理由的裁短标记影响');
   assert.equal(findAllByClass(h1WithClippedRationale.detailTree, 'dsafm_review_sentence').length, 3, '三句仍完整显示');
-  assert.ok(h1.detailText.includes('决定方式：专项规则'), '决定方式仍为专项规则');
-  assert.ok(h1.detailText.includes('理由来源：专项规则'), '理由来源仍为专项规则');
+  assert.ok(h1.detailText.includes('规则拦截') && h1.detailText.includes('硬性危险拦截'), '决定来源与规则分类仍为规则拦截');
   const h2 = await hardCase({ ruleHit: { rule: 'H2', form: 'delete-target-not-literal', key: 'command', wrapDepth: 0 } });
   assert.ok(h2.detailText.includes('命令文字符合删除拦截规则。本次操作没有执行。'), 'H2 也使用删除拦截第二句');
+  const readonlyAutovar = await hardCase({ ruleHit: { rule: 'H2', form: 'delete-readonly-autovar', key: 'command', wrapDepth: 0 } });
+  assert.ok(readonlyAutovar.detailText.includes('专项规则 H2 阻止了本次操作：删除目标或参数引用只读自动变量（如 $HOME）。位置：command。'), 'H2 只读自动变量形态成词');
+  assert.equal(findAllByClass(readonlyAutovar.detailTree, 'dsafm_review_sentence').length, 3, '只读自动变量形态同样组三句');
   const h3 = await hardCase({ lang: 'en', ruleHit: { rule: 'H3', form: 'mshta-load-url', key: 'command', wrapDepth: 0 } });
   assert.ok(h3.detailText.includes('Special rule H3 stopped this action: mshta loading a URL. Location: command.'), '英文首句按需求原文与形态名称');
   assert.ok(h3.detailText.includes('The command text matched a rule against loading remote content. This action did not run.'), 'H3 使用加载远程内容第二句');
@@ -11567,10 +11663,9 @@ test('ISS-699 专项规则命中事实：判断理由按界面语言组三句，
     const fallback = await hardCase({ ruleHit });
     assert.equal(fallback.detailText.includes('专项规则 H1 阻止了本次操作'), false, `${label} 不生成三句中的首句`);
     assert.ok(fallback.detailText.includes(devRationale), `${label} 回退显示已保存的理由原文`);
-    assert.ok(fallback.detailText.includes('理由来源：专项规则'), `${label} 保留来源标注`);
+    assert.ok(fallback.detailText.includes('（专项规则）'), `${label} 保留来源标注`);
   }
 });
-
 test('ISS-699 详情归属：迟到的他行详情不并入当前展开行，也不回读其调查摘要', async () => {
   const rowA = traceRow({ approvalId: 'apA', callId: 'call_A', toolName: 'pwsh-A', finalOutcome: 'rejected' });
   const rowB = traceRow({ approvalId: 'apB', callId: 'call_B', toolName: 'pwsh-B', finalOutcome: 'rejected' });
@@ -11711,32 +11806,24 @@ test('决定归属：模型建议允许——新线不再有模型允许之后�
   assert.match(run.notice, /^\[自动审批\]/u);
 });
 
-test('决定归属：旧点名核对记录回读——模型建议允许但核对以撤销为由不采纳时，列表与详情区分模型结论、决定方式和规则原因', async () => {
-  // 需求 §6.4.5“仅回读旧记录”行、design §8.6 第 858 行与 §10.5 第 1624 行：旧记录仍显示“规则判断／规则原因”，
-  // 不把核对标成 H1—H3，不替换模型的判断理由。
+test('决定归属：旧点名核对记录回读——规则拦截与保护性分类、规则原因进理由卡（两语）', async () => {
+  // 旧线点名核对记录（已退役）：模型建议允许、核对以撤销为由不采纳，决定来源 rule、类别 guard、规则原因单列。
   const { list, detail } = legacyGuardRecord({ modelOutcome: 'allow', rationale: '模型给出的允许理由', risk: 'low', authorization: 'high' });
   const { listText, detailText } = await mountRecords(list, detail);
-  assert.ok(listText.includes('最终审批：已拒绝'), '列表主位是最终结果');
-  assert.ok(listText.includes('模型结论：建议允许'), '模型结论与最终结果方向相反时列表并列标注');
-  assert.ok(detailText.includes('最终审批结果：已拒绝'));
-  assert.ok(detailText.includes('模型结论：建议允许'), '界面不把模型结论写成与模型输出相反');
-  assert.ok(!detailText.includes('模型结论：建议拒绝'));
-  assert.ok(detailText.includes('决定方式：规则判断'));
-  assert.ok(detailText.includes(`规则原因：${REVOKED_REASON}`), '规则原因写明否决出自规则及原因');
-  // 理由来源说的是「判断理由」的出处：写在判断理由段内，不排在规则原因后面被读成规则原因的来源。
-  const ruleAt = detailText.indexOf('规则原因：');
-  const rationaleAt = detailText.indexOf('判断理由');
-  const sourceAt = detailText.indexOf('理由来源：模型提供');
-  const textAt = detailText.indexOf('模型给出的允许理由');
-  assert.ok(ruleAt >= 0 && rationaleAt > ruleAt, '判断理由段排在规则原因之后');
-  assert.ok(sourceAt > rationaleAt && sourceAt < textAt, '理由来源紧跟判断理由标题，先交代来源再给理由原文');
-  // 英文档同一位置：来源注记同样属于 Rationale 段。
+  assert.ok(listText.includes('规则拦截'), '列表主位是规则拦截');
+  assert.ok(listText.includes('保护性拦截'), '列表副行按规则类别成词');
+  assert.ok(!listText.includes('最终审批：') && !listText.includes('模型结论：'), '旧「最终审批：」「模型结论：」前缀不再出现');
+  assert.ok(detailText.includes('规则拦截'), '详情决定来源为规则拦截');
+  assert.ok(detailText.includes('保护性拦截'));
+  assert.ok(detailText.includes(REVOKED_REASON), '规则原因按理由正文显示');
+  assert.ok(!detailText.includes('规则原因：') && !detailText.includes('决定方式：'), '不再有「规则原因：」「决定方式：」标签');
+  assert.ok(!detailText.includes('模型给出的允许理由'), '规则决定时理由卡显示规则原因，不并列模型理由');
   const en = await mountRecords(list, detail, { lang: 'en' });
-  const enSourceAt = en.detailText.indexOf('Rationale source: Reported by the model');
-  assert.ok(enSourceAt > en.detailText.indexOf('"Rationale"'), '英文档来源注记在 Rationale 段内');
-  assert.ok(en.detailText.indexOf('Reason for the rule decision:') >= 0 && en.detailText.indexOf('Reason for the rule decision:') < enSourceAt, '英文档规则原因在前、理由来源在判断理由段');
+  assert.ok(en.detailText.includes('Rule blocked'), '英文档决定来源为 Rule blocked');
+  assert.ok(en.detailText.includes('Guard block'), '英文档规则类别成词');
+  assert.ok(en.detailText.includes(REVOKED_REASON), '规则原因原文不翻译');
+  assert.ok(!en.detailText.includes('Reason for the rule decision:'), '英文档不再有旧「规则原因」标签');
 });
-
 test('决定归属：旧线核对类结论（kind: permission-target）在新线不是合法审查结论——按结论无效结算，不写成规则否决', async (t) => {
   // 审查端口的合法结论类别里没有 permission-target：端口按“无效的结论类别”报 failure，运行时按结论无效拒绝
   // （design §5.2 第 772 行：模型未取得有效结论时转人工或拒绝，卡片与通知用故障句）。模型实报的 deny 与等级照实
@@ -11759,22 +11846,17 @@ test('决定归属：旧线核对类结论（kind: permission-target）在新线
   assert.match(run.notice, /模型审查未能完成：结论无效/u, '通知用结论无效的故障句，不用撤销句');
 });
 
-test('决定归属：旧点名核对记录回读——模型自己建议拒绝且核对确认撤销时，模型的拒绝结论照实保留，决定方式和规则原因归规则', async () => {
+test('决定归属：旧点名核对记录回读——模型自己建议拒绝且核对确认撤销时，模型拒绝结论不再单列，决定来源与规则原因归规则', async () => {
   const { list, detail } = legacyGuardRecord({ modelOutcome: 'deny', rationale: '模型自己给出的拒绝理由', risk: 'high', authorization: 'low' });
   const { listText, detailText } = await mountRecords(list, detail);
-  assert.ok(listText.includes('最终审批：已拒绝'));
-  assert.ok(!listText.includes('模型结论：'), '模型结论与最终结果同向，列表不重复标注');
-  assert.ok(detailText.includes('最终审批结果：已拒绝'));
-  assert.ok(detailText.includes('模型结论：建议拒绝'), '模型确实建议拒绝时照实显示');
-  assert.ok(detailText.includes('决定方式：规则判断'));
-  assert.ok(detailText.includes(`规则原因：${REVOKED_REASON}`));
-  const rationaleAt = detailText.indexOf('判断理由');
-  const sourceAt = detailText.indexOf('理由来源：模型提供');
-  const ruleAt = detailText.indexOf('规则原因：');
-  assert.ok(rationaleAt > ruleAt && sourceAt > rationaleAt, '理由来源属于判断理由段，不跟在规则原因后面');
-  assert.ok(sourceAt < detailText.indexOf('模型自己给出的拒绝理由'));
+  assert.ok(listText.includes('规则拦截'), '列表主位是规则拦截');
+  assert.ok(!listText.includes('模型结论：') && !listText.includes('最终审批：'), '旧「模型结论：」「最终审批：」前缀不再出现');
+  assert.ok(detailText.includes('规则拦截'), '详情决定来源为规则拦截');
+  assert.ok(detailText.includes('保护性拦截'));
+  assert.ok(detailText.includes(REVOKED_REASON), '规则原因按理由正文显示');
+  assert.ok(!detailText.includes('模型自己给出的拒绝理由'), '规则决定时理由卡显示规则原因，不并列模型理由');
+  assert.ok(!detailText.includes('规则原因：') && !detailText.includes('决定方式：'), '不再有旧标签');
 });
-
 test('审查视图：装配环节超时结算行——环节与失败类别按服务端 stage/failureCategory 成词', async () => {
   resetHooks();
   const client = loadClient();
@@ -11811,10 +11893,13 @@ test('审查视图：装配环节超时结算行——环节与失败类别按�
   await tick();
   hookIndex = 0;
   const text = JSON.stringify(render(view.component, props));
-  assert.match(text, /当前阶段：准备材料/);
-  assert.match(text, /发生问题的阶段：准备材料/);
-  assert.match(text, /未能完成的原因：材料准备超时/);
+  assert.match(text, /审查故障/, '决定来源为审查故障');
+  assert.match(text, /材料准备超时/, '失败类别成词（副行与决定来源格）');
+  assert.ok(!text.includes('当前阶段'), '已结束记录无「当前阶段」句');
   assert.match(text, /装配超时/, '理由段携带服务端 rationale');
+  const techTree = await openDrawer(view, props, 'drawer.tech');
+  assert.equal(techValueOf(techTree, '发生问题的阶段'), '准备材料', '阶段在技术标识抽屉成词');
+  assert.ok(!JSON.stringify(techTree).includes('未能完成的原因：材料准备超时'), '旧「标签：值」整句形态不再出现');
 });
 
 test('审查视图：status=partial 标注不完整，详情缺段按一级缺省并显示服务端降级码', async () => {
@@ -11838,7 +11923,7 @@ test('审查视图：status=partial 标注不完整，详情缺段按一级缺�
   hookIndex = 0;
   const listText = JSON.stringify(render(view.component, props));
   assert.match(listText, /只读到了部分内容。/, '列表部分可读必须标注');
-  assert.match(listText, /列表先显示最近的记录/, '读取降级时保留范围说明仍在场');
+  assert.ok(!listText.includes('列表先显示最近的记录'), '旧保留范围说明已删除');
   findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
   hookIndex = 0;
   render(view.component, props);
@@ -11846,10 +11931,14 @@ test('审查视图：status=partial 标注不完整，详情缺段按一级缺�
   await tick();
   hookIndex = 0;
   const detailText = JSON.stringify(render(view.component, props));
-  assert.equal((detailText.match(/未能读取此项。/g) ?? []).length, 2, '部分可读时缺段写「未能读取此项。」而不是确认未记录');
-  assert.ok(!detailText.includes('本次未记录此项。'), '部分可读时不得把缺段说成确定未记录');
-  assert.ok(!detailText.includes('模型未提供'), '部分可读时不得归模型未提供');
-  assert.match(detailText, /缺失或异常情况：部分记录行已损坏，其余可读内容仍可查看。（corrupt-lines）/, '顶层 degraded 码成词并附原码');
+  assert.match(detailText, /只读到了部分内容。/, '详情同样标注部分可读');
+  const reasoningText = JSON.stringify(await openDrawer(view, props, 'drawer.reasoning'));
+  assert.equal((reasoningText.match(/未能读取此项。/g) ?? []).length, 1, '部分可读时缺段写「未能读取此项。」而不是确认未记录');
+  assert.ok(!reasoningText.includes('本次未记录此项。'), '部分可读时不得把缺段说成确定未记录');
+  assert.ok(!reasoningText.includes('模型未提供'), '部分可读时不得归模型未提供');
+  const techTree = await openDrawer(view, props, 'drawer.tech');
+  assert.equal(techValueOf(techTree, '读取降级'), 'corrupt-lines', '顶层降级码原样进技术标识抽屉');
+  assert.ok(!JSON.stringify(techTree).includes('缺失或异常情况：'), '旧码表句不再出现');
 });
 
 test('审查视图：容量丢弃的详情按 degraded.record-dropped 成词，不显示未知码', async () => {
@@ -11880,7 +11969,11 @@ test('审查视图：容量丢弃的详情按 degraded.record-dropped 成词，�
   await tick();
   hookIndex = 0;
   const detailText = JSON.stringify(render(view.component, props));
-  assert.match(detailText, /缺失或异常情况：容量不足，部分记录未能保存。（record-dropped）/, '详情按当前语言解释丢弃原因，不显示未知码');
+  assert.match(detailText, /只读到了部分内容。/, '详情标注部分可读');
+  const techTree = await openDrawer(view, props, 'drawer.tech');
+  assert.equal(techValueOf(techTree, '读取降级'), 'record-dropped', '降级码原样进技术标识抽屉');
+  assert.equal(techValueOf(techTree, '缺失部分'), 'settle', '缺失部分原值');
+  assert.ok(!JSON.stringify(techTree).includes('容量不足，部分记录未能保存。'), '旧码表句不出现');
 });
 
 test('审查视图：hasUnpersisted 显示未持久化横幅，详情 persisted=false 显示行级标注', async () => {
@@ -11966,25 +12059,34 @@ test('审查视图：理由来源缺省与 capture 三分派按服务端字段�
     await tick();
     await tick();
     hookIndex = 0;
-    return JSON.stringify(render(view.component, props));
+    return { view, props, tree: render(view.component, props), text: JSON.stringify(render(view.component, props)) };
   };
-  // 理由未提供：缺段说明「模型未提供」，来源注记与 rationaleSource 一致。
+  /** 依次展开四个全文抽屉，返回各抽屉里命中句子的总次数。 */
+  const drawerCountOf = async (rendered, needle) => {
+    let total = 0;
+    for (const key of ['drawer.reasoning', 'drawer.input', 'drawer.prompt', 'drawer.output']) {
+      const tree = await openDrawer(rendered.view, rendered.props, key);
+      total += (JSON.stringify(tree).match(new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'gu')) ?? []).length;
+    }
+    return total;
+  };
+  // 理由未提供：理由卡写「模型未提供」，不拼「理由来源：模型未提供」。
   const missing = await renderOne(traceDetail({
     ...TRACE_ROWS[1], rationale: undefined, rationaleSource: 'not-provided', capture: 'summary',
   }));
-  assert.ok(missing.includes('模型未提供'), 'rationale 缺失且来源未提供 → 模型未提供');
-  assert.match(missing, /理由来源：模型未提供/);
+  assert.ok(missing.text.includes('模型未提供'), 'rationale 缺失且来源未提供 → 模型未提供');
+  assert.ok(!missing.text.includes('理由来源：模型未提供'), '不再拼「理由来源：模型未提供」');
   // summary 档：四个全文缺段 → 未开启全文采集。
   const summary = await renderOne(traceDetail({ ...TRACE_ROWS[1], capture: 'summary' }));
-  assert.equal((summary.match(/未开启全文采集/g) ?? []).length, 4);
+  assert.equal(await drawerCountOf(summary, '本次未开启全文采集。'), 4, 'summary 档四个抽屉都写未开启全文采集');
   // full 档但全文段缺失：不构成「未开启」证据 → 统一缺省。
   const full = await renderOne(traceDetail({ ...TRACE_ROWS[1], capture: 'full', prompt: 'P' }));
-  assert.equal((full.match(/本次未记录此项/g) ?? []).length, 3, 'capture=full 缺段归统一缺省');
-  assert.ok(!full.includes('未开启全文采集'), 'capture=full 不得误报未开启全文采集');
+  assert.equal(await drawerCountOf(full, '本次未记录此项。'), 3, 'capture=full 缺段归统一缺省');
+  assert.equal(await drawerCountOf(full, '本次未开启全文采集。'), 0, 'capture=full 不得误报未开启全文采集');
   // 旧记录无 capture 字段：同样不冒充未开启。
   const legacy = await renderOne(traceDetail({ ...TRACE_ROWS[1], capture: undefined }));
-  assert.equal((legacy.match(/本次未记录此项/g) ?? []).length, 4, 'capture 缺失的全部缺段归统一缺省');
-  assert.ok(!legacy.includes('未开启全文采集'));
+  assert.equal(await drawerCountOf(legacy, '本次未记录此项。'), 4, 'capture 缺失的全部缺段归统一缺省');
+  assert.equal(await drawerCountOf(legacy, '本次未开启全文采集。'), 0);
 });
 
 test('审查视图：无 finalOutcome 时主位回退模型结论并附「未记录最终审批结果」', async () => {
@@ -12011,9 +12113,9 @@ test('审查视图：无 finalOutcome 时主位回退模型结论并附「未记
   await tick();
   hookIndex = 0;
   const listText = JSON.stringify(render(view.component, props));
-  assert.match(listText, /模型结论：建议允许/, '无 finalOutcome 时主位回退为模型结论');
-  assert.match(listText, /未记录最终审批结果/, '行内附缺失说明，不冒充最终批准');
-  assert.ok(!listText.includes('最终审批：'), '无 finalOutcome 不得出现最终审批主位');
+  assert.match(listText, /未结算/, '无 finalOutcome 时主位为未结算徽章');
+  assert.match(listText, /本次未记录最终审批结果。/, '行内附缺失说明，不冒充最终批准');
+  assert.ok(!listText.includes('最终审批：') && !listText.includes('模型结论：'), '旧主位前缀不再出现');
   findAllByClass(render(view.component, props), 'dsafm_review_head')[0].props.onClick();
   hookIndex = 0;
   render(view.component, props);
@@ -12021,73 +12123,51 @@ test('审查视图：无 finalOutcome 时主位回退模型结论并附「未记
   await tick();
   hookIndex = 0;
   const detailText = JSON.stringify(render(view.component, props));
-  assert.match(detailText, /最终审批结果：本次未记录最终审批结果/, '详情同样说明结果缺失');
-  assert.match(detailText, /模型结论：建议允许/);
+  assert.match(detailText, /未结算/, '详情行头同样给未结算徽章');
+  assert.match(detailText, /本次未记录最终审批结果。/, '详情同样说明结果缺失');
+  assert.ok(!detailText.includes('最终审批结果：'), '不再有「最终审批结果：」句');
 });
 
-test('历史读取范围（design §10.5）：同会话同角色合并成块，列事件数、分段序号、未查范围、更早未读与宿主原因', async () => {
+test('历史读取范围不再渲染（design §4.3 技术标识清单）：记录字段保留，详情无旧「已查范围」块（两语）', async () => {
   const sources = [
     { sessionId: 's1', role: 'current', via: 'window', events: 2, seqRange: [0, 2], cutSeq: 2, unscanned: [[1, 2]], hostReason: 'host read failed' },
     { sessionId: 's1', role: 'current', via: 'anchor-scan', events: 3, seqRange: [3, 5], cutSeq: 5, anchorScanReused: true },
   ];
-  const view = await mountReviewDetail({}, { record: traceDetail({ approvalId: 'apR', callId: 'call_R', contextSources: sources, capture: 'summary' }) });
-  const text = flatText(findByClass(view.detailTree, 'dsafm_review_detail'));
-  const occurrences = (text.match(/已查范围：/gu) ?? []).length;
-  assert.equal(occurrences, 1, '同会话同角色只显示一块');
-  for (const expected of ['已取事件数：5', '本页事件序号范围：0–2、3–5', '未查范围：', '还有更早的内容未读', '原因：host read failed']) {
-    assert.ok(text.includes(expected), `显示 ${expected}`);
-  }
+  const record = traceDetail({ approvalId: 'apR', callId: 'call_R', contextSources: sources, capture: 'summary' });
+  const zh = await mountReviewDetail({}, { record });
+  const text = flatText(findByClass(zh.detailTree, 'dsafm_review_detail'));
+  assert.ok(!text.includes('已查范围'), '旧「已查范围」块不再渲染');
+  assert.ok(!text.includes('已取事件数'), '旧事件数句不再渲染');
+  assert.ok(!text.includes('未查范围'), '旧未查范围句不再渲染');
   assert.equal(text.includes('读取范围：'), false, '不使用未定稿标题');
-  assert.equal(text.includes('未查范围：'), true, '未查范围句独立一行');
+  assert.deepEqual(record.contextSources, sources, '记录字段保留，界面不再展示');
+  const en = await mountReviewDetail({}, { record }, { lang: 'en' });
+  const enText = flatText(findByClass(en.detailTree, 'dsafm_review_detail'));
+  assert.ok(!enText.includes('Range checked') && !enText.includes('Not checked'), '英文档同样不渲染旧读取范围块');
 });
 
-test('读取范围失败（design §8.6/§10.5）：服务端投影后按 sourceReadState 显示块级失败句，插件侧失败不冒充宿主原因', async () => {
-  // 真实投影只保留 sourceReadState 与宿主原话，插件侧内部 error 会被投影删掉；夹具按投影后的形态。
-  const pluginView = await mountReviewDetail({}, { record: traceDetail({
+test('读取范围失败不再渲染（design §4.3）：旧块级失败句与插件侧失败文本都不出现，记录字段保留', async () => {
+  const record = traceDetail({
     approvalId: 'apR',
     callId: 'call_R',
-    contextSources: [{ sessionId: 's1', role: 'current', via: 'window', events: 0, sourceReadState: 'unreadable' }],
+    contextSources: [{ sessionId: 's1', role: 'current', via: 'window', events: 0, sourceReadState: 'unreadable', error: 'legacy plugin failure' }],
     capture: 'summary',
-  }) });
-  assert.ok(pluginView.detailText.includes('未能读取会话材料。'), '插件侧不可读显示失败句');
-  assert.equal(pluginView.detailText.includes('plugin-window-no-progress'), false, '插件内部失败文本不冒充宿主原因');
-
-  // 窗口不可读但同块另有全覆盖扫描补出事件：合并后事件数大于 0，按「只读到了部分会话材料」而不是「未能读取」。
-  const windowFailedWithGuard = await mountReviewDetail({}, { record: traceDetail({
-    approvalId: 'apR2',
-    callId: 'call_R2',
-    contextSources: [
-      { sessionId: 's1', role: 'current', via: 'window', events: 0, sourceReadState: 'unreadable' },
-      { sessionId: 's1', role: 'current', via: 'guard-scan', events: 12, coverageComplete: true, seqRange: [0, 12] },
-    ],
-    capture: 'summary',
-  }) });
-  assert.ok(windowFailedWithGuard.detailText.includes('只读到了部分会话材料。'), '窗口不可读 + 扫描补出事件按部分材料');
-  assert.ok(windowFailedWithGuard.detailText.includes('已取事件数：12'), '事件数沿用全覆盖扫描');
-
-  const partialView = await mountReviewDetail({}, { record: traceDetail({
-    approvalId: 'apR3',
-    callId: 'call_R3',
-    contextSources: [{ sessionId: 's1', role: 'current', via: 'window', events: 3, sourceReadState: 'partial' }],
-    capture: 'summary',
-  }) });
-  assert.ok(partialView.detailText.includes('只读到了部分会话材料。'), 'partial 且有事件显示部分材料');
-
-  const oldView = await mountReviewDetail({}, { record: traceDetail({
-    approvalId: 'apR',
-    callId: 'call_R',
-    contextSources: [{ sessionId: 's1', role: 'current', via: 'window', events: 0, error: 'legacy plugin failure' }],
-    capture: 'summary',
-  }) });
-  assert.ok(oldView.detailText.includes('未能读取会话材料。'), '旧记录只有 error 也显示失败句');
-  assert.equal(oldView.detailText.includes('原因：legacy plugin failure'), false, '插件 failure 文本不作宿主原因展示');
+  });
+  const view = await mountReviewDetail({}, { record });
+  assert.ok(!view.detailText.includes('未能读取会话材料。'), '旧块级失败句不再渲染');
+  assert.ok(!view.detailText.includes('只读到了部分会话材料。'), '旧部分材料句不再渲染');
+  assert.ok(!view.detailText.includes('plugin-window-no-progress'), '插件内部失败文本不出现');
+  assert.equal(record.contextSources[0].sourceReadState, 'unreadable', '记录字段保留');
 });
 
-test('停止原因缺席（design §10.5）：详情仍显示“未记录停止原因”，闭集外值与缺席同口径', async () => {
+test('停止原因缺席（design §4.3）：输出抽屉仍显示“未记录停止原因”，闭集外值与缺席同口径', async () => {
   const absent = await mountReviewDetail({}, { record: traceDetail({ approvalId: 'apR', callId: 'call_R', finishReason: undefined, capture: 'summary' }) });
-  assert.ok(absent.detailText.includes('停止原因：未记录停止原因'), '缺席仍保留停止原因行');
+  const absentOut = JSON.stringify(await openDrawer(absent.view, absent.props, 'drawer.output'));
+  assert.ok(absentOut.includes('停止原因：未记录停止原因'), '缺席仍保留停止原因行');
   const unknown = await mountReviewDetail({}, { record: traceDetail({ approvalId: 'apR', callId: 'call_R', finishReason: 'timeout', capture: 'summary' }) });
-  assert.ok(unknown.detailText.includes('停止原因：未记录停止原因'), '闭集外值不显示内部码');
+  const unknownOut = JSON.stringify(await openDrawer(unknown.view, unknown.props, 'drawer.output'));
+  assert.ok(unknownOut.includes('停止原因：未记录停止原因'), '闭集外值不显示内部码');
+  assert.ok(!unknownOut.includes('timeout'), '闭集外值不显示内部代码');
 });
 
 /** ISS-562／streamExit 用例共用：按给定列表与详情应答挂审查视图，展开首行后返回列表与详情的 JSON 文本与树。 */
@@ -12131,7 +12211,7 @@ async function mountReviewDetail(listValue, detailValue, { lang = 'zh', keepDeta
   hookIndex = 0;
   const detailTree = render(view.component, props);
   const detailBlock = findByClass(detailTree, 'dsafm_review_detail');
-  return { listTree, listText: JSON.stringify(listTree), detailTree, detailText: JSON.stringify(detailTree), blockText: JSON.stringify(detailBlock) };
+  return { listTree, listText: JSON.stringify(listTree), detailTree, detailText: JSON.stringify(detailTree), blockText: JSON.stringify(detailBlock), view, props, t };
 }
 
 /** ISS-713 保存确认假时钟：截获保存确认用的定时器并手工推进。 */
@@ -12656,45 +12736,43 @@ test('ISS-713 确认等待 5 秒后重新读取：configEffective 已等于本�
   }
 });
 
-test('ISS-562 记录三态：readState=partial 时列表标题注明只读到部分内容，有模型结论无终态只写「无法确认最终审批结果」；complete 才写「本次未记录」', async () => {
-  // 对照：整文件读到且无损坏 → 确认未记录（§6.4 总表第 405 行）。
+test('ISS-562 记录三态：readState=partial 时列表标题注明只读到部分内容，无终态只写「无法确认最终审批结果」；complete 才写「本次未记录」', async () => {
+  // 对照：整文件读到且无损坏 → 确认未记录。
   const complete = await mountReviewDetail({ readState: 'complete' }, { readState: 'complete', missing: [] });
   assert.ok(!complete.listText.includes('只读到了部分内容。'), 'complete 不标部分内容');
-  assert.match(complete.listText, /未记录最终审批结果/, 'complete 且已读到模型行：确认未记录');
-  assert.match(complete.detailText, /最终审批结果：本次未记录最终审批结果/, '详情同样确认未记录');
-  // 部分可读：列表与详情都只能说无法确认（§6.4 总表第 406 行）；已读到的模型结论照常显示。
-  const partial = await mountReviewDetail({ readState: 'partial', damagedLines: 2, tornLastLine: true }, { readState: 'partial', damagedLines: 2, tornLastLine: true, missing: ['settle'] });
+  assert.match(complete.listText, /本次未记录最终审批结果。/, 'complete 且已读到模型行：确认未记录');
+  assert.match(complete.detailText, /本次未记录最终审批结果。/, '详情同样显示行内缺失句');
+  assert.ok(!complete.listText.includes('无法确认最终审批结果。'), 'complete 不写无法确认');
+  // 部分可读：列表与详情都只说无法确认；已读到的行照常显示。
+  const partial = await mountReviewDetail({ status: 'partial', readState: 'partial', damagedLines: 2, tornLastLine: true }, { readState: 'partial', damagedLines: 2, tornLastLine: true, missing: ['settle'] });
   assert.ok(partial.listText.includes('只读到了部分内容。'), '列表标题注明只读到部分内容');
-  assert.match(partial.listText, /模型结论：建议允许/, '已读到的模型结论保留');
+  assert.ok(partial.listText.includes('未结算'), '已读到的行照常显示徽章');
   assert.ok(partial.listText.includes('无法确认最终审批结果。'), 'partial 下列表行只写无法确认');
   assert.ok(!partial.listText.includes('本次未记录最终审批结果。'), 'partial 下列表行不写本次未记录');
-  assert.ok(partial.detailText.includes('无法确认最终审批结果。'), 'partial 且已读到 review 行：详情写无法确认');
-  assert.ok(!partial.detailText.includes('本次未记录最终审批结果。'), 'partial 下详情不写本次未记录');
   assert.ok(partial.detailText.includes('只读到了部分内容。'), '详情另标只读到了部分内容');
-  assert.ok(partial.detailText.includes('部分记录行已损坏，其余可读内容仍可查看。'), '有损坏行时按 §6.4.5 第 592 行原句说明');
-  assert.ok(partial.detailText.includes('最后一条记录不完整。'), '末行不全时按 §6.4.5 第 592 行原句说明');
+  assert.ok(partial.detailText.includes('部分记录行已损坏，其余可读内容仍可查看。'), '有损坏行时按原句说明');
+  assert.ok(partial.detailText.includes('最后一条记录不完整。'), '末行不全时按原句说明');
   // status=partial 但 readState 缺席（旧服务端）：沿用 status 推导，仍只写无法确认。
   const legacy = await mountReviewDetail({ status: 'partial' }, { status: 'partial' });
-  assert.ok(legacy.detailText.includes('无法确认最终审批结果。') && legacy.listText.includes('无法确认最终审批结果。'), '旧服务端按 status=partial 推导为无法确认');
+  assert.ok(legacy.listText.includes('无法确认最终审批结果。'), '旧服务端按 status=partial 推导为无法确认');
+  assert.ok(legacy.detailText.includes('无法确认最终审批结果。'), '详情行头同样无法确认');
+  assert.ok(!legacy.listText.includes('本次未记录最终审批结果。'), '不写确认未记录');
 });
-
-test('ISS-562 记录三态：missing 含 settle 或 readState=unreadable 时写「无法确认」；partial 无损坏行时不显示损坏句；已有终态在三态下照常显示', async () => {
-  // missing 含 settle（结算行缺席且读取不完整）：即使 readState 写 complete 详情也只能说无法确认；
-  // 列表 readState=complete 且无 missing，列表行仍按确认未记录（两种位置各按自己的事实选句）。
+test('ISS-562 记录三态：missing 含 settle 进技术标识抽屉；unreadable 进失败态；partial 无损坏行时不显示损坏句；已有终态在三态下照常显示', async () => {
   const missingSettle = await mountReviewDetail({ readState: 'complete' }, { readState: 'complete', missing: ['settle'] });
-  assert.ok(missingSettle.blockText.includes('无法确认最终审批结果。'), 'missing 含 settle 时详情写无法确认');
-  assert.ok(!missingSettle.blockText.includes('本次未记录最终审批结果。'), 'missing 含 settle 时详情不写本次未记录');
   assert.ok(missingSettle.listText.includes('本次未记录最终审批结果。'), '列表按自己的 readState=complete 写确认未记录');
-  // unreadable：详情进失败态（服务端 status=failed），不显示损坏行数，也不写本次未记录。
+  const missingTech = await openDrawer(missingSettle.view, missingSettle.props, 'drawer.tech');
+  assert.equal(techValueOf(missingTech, '缺失部分'), 'settle', 'missing 含 settle 时技术标识列出缺失部分');
+  // unreadable：详情进失败态（服务端 status=failed），不显示损坏行数。
   const unreadable = await mountReviewDetail({ readState: 'unreadable' }, { status: 'failed', readState: 'unreadable', record: null, reason: 'EIO' });
   assert.ok(unreadable.blockText.includes('未能读取这条记录的详情。'), 'unreadable 详情显示读取失败原句并可重试');
   assert.ok(!unreadable.blockText.includes('部分记录行已损坏'), 'unreadable 不显示损坏行数');
   assert.ok(!unreadable.blockText.includes('本次未记录最终审批结果。'), 'unreadable 详情不写本次未记录');
-  // partial 但没有损坏行计数、末行完整：只标部分内容，不写两句损坏原句。
-  const cleanPartial = await mountReviewDetail({ readState: 'partial' }, { readState: 'partial', damagedLines: 0, tornLastLine: false, missing: [] });
+  // partial 但没有损坏行计数、末行完整：只标部分内容，不写损坏句。
+  const cleanPartial = await mountReviewDetail({ status: 'partial', readState: 'partial' }, { readState: 'partial', damagedLines: 0, tornLastLine: false, missing: [] });
   assert.ok(cleanPartial.blockText.includes('只读到了部分内容。'), '仍标部分内容');
   assert.ok(!cleanPartial.blockText.includes('部分记录行已损坏') && !cleanPartial.blockText.includes('最后一条记录不完整'), '无损坏行／末行完整时不写损坏句');
-  // 已有终态：三种 readState 下都照常显示最终审批，不出现任何缺失句。
+  // 已有终态：三种 readState 下都照常显示结果徽章，不出现任何缺失句。
   for (const readState of ['complete', 'partial', 'unreadable']) {
     resetHooks();
     const client = loadClient();
@@ -12716,16 +12794,15 @@ test('ISS-562 记录三态：missing 含 settle 或 readState=unreadable 时写�
     await tick();
     hookIndex = 0;
     const listText = JSON.stringify(render(view.component, props));
-    assert.match(listText, /最终审批：已拒绝/, `readState=${readState} 列表照常显示最终审批`);
+    assert.match(listText, /人工拒绝/, `readState=${readState} 列表照常显示结果徽章`);
     assert.ok(!listText.includes('无法确认最终审批结果') && !listText.includes('本次未记录最终审批结果'), `readState=${readState} 有终态时无缺失句`);
   }
 });
-
 test('记录详情 streamExit：按状态显示 §6.4.5 第 584 行原句，无该字段不渲染', async () => {
   // 对照：没有 streamExit（模型流已确认退出）→ 不出现任何退出状态句。
   const none = await mountReviewDetail({}, {});
-  assert.ok(!none.blockText.includes('模型调用'), '无 streamExit 不渲染');
-  assert.equal(findAllByClass(none.detailTree, 'dsafm_review_stream_exit').length, 0, '无 streamExit 时不渲染该块');
+  assert.ok(!none.blockText.includes('尚未确认模型调用已结束') && !none.blockText.includes('退出时出错') && !none.blockText.includes('请求结束后，模型调用才确认退出'), '无 streamExit 不渲染退出状态句');
+  assert.equal(findAllByClass(none.detailTree, 'dsafm_stream_exit').length, 0, '无 streamExit 时不渲染该块');
   // unconfirmed 有等待时长。
   const waited = await mountReviewDetail({}, { record: traceDetail({ finalOutcome: null, modelOutcome: 'allow', streamExit: { status: 'unconfirmed', waitedMs: 1500 } }) });
   assert.ok(waited.blockText.includes('已等待 1500 毫秒，仍未确认模型调用已结束。'), 'unconfirmed 带时长原句');
@@ -12748,7 +12825,7 @@ test('记录详情 streamExit：按状态显示 §6.4.5 第 584 行原句，无�
 test('ISS-622 详情缺字段按事实分句：完整读取才写「本次未记录此项。」，部分可读/坏行/刷新旧详情写「未能读取此项。」并保留已读内容', async () => {
   const row = traceRow({ approvalId: 'ap622', callId: 'call_622', toolName: 'pwsh-622', finalOutcome: 'rejected', modelOutcome: 'allow' });
   const detail = traceDetail({ ...row, capture: 'full', prompt: 'PROMPT-622', rationale: 'R-622', rationaleSource: 'model', schemaVersion: 1, persisted: true });
-  /** 按给定详情应答挂一次视图并展开首行，返回当前树与重渲染入口。 */
+  /** 按给定详情应答挂一次视图并展开首行，返回视图、props 与当前渲染树。 */
   const mount = async (respond) => {
     resetHooks();
     const client = loadClient();
@@ -12774,20 +12851,31 @@ test('ISS-622 详情缺字段按事实分句：完整读取才写「本次未记
     await tick();
     await tick();
     hookIndex = 0;
-    return { tree: () => render(view.component, props) };
+    return { view, props, tree: () => render(view.component, props) };
+  };
+  /** 依次展开 input/reasoning/output 三个抽屉，统计命中句子的总次数。 */
+  const absentInDrawers = async (mounted, needle) => {
+    let total = 0;
+    for (const key of ['drawer.reasoning', 'drawer.input', 'drawer.output']) {
+      const tree = await openDrawer(mounted.view, mounted.props, key);
+      total += (JSON.stringify(tree).match(new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'gu')) ?? []).length;
+    }
+    return total;
   };
   // 完整读取：确认未记录（三次全文缺段）＋已读到的提示词照常显示。
   let mounted = await mount(() => ({ ok: true, value: { status: 'ok', record: detail, readState: 'complete', missing: [] } }));
   let text = JSON.stringify(mounted.tree());
-  assert.equal((text.match(/本次未记录此项。/g) ?? []).length, 3, '完整读取时 input/reasoning/output 缺段为确认未记录');
-  assert.ok(!text.includes('未能读取此项。'), '完整读取不得写读取不到');
-  assert.ok(text.includes('PROMPT-622') && text.includes('R-622'), '已读到的提示词与理由照常保留');
+  assert.ok(text.includes('R-622'), '已读到的理由照常保留');
+  assert.equal(await absentInDrawers(mounted, '本次未记录此项。'), 3, '完整读取时 input/reasoning/output 缺段为确认未记录');
+  assert.equal(await absentInDrawers(mounted, '未能读取此项。'), 0, '完整读取不得写读取不到');
+  const promptTree = await openDrawer(mounted.view, mounted.props, 'drawer.prompt');
+  assert.ok(JSON.stringify(promptTree).includes('PROMPT-622'), '已读到的提示词照常保留');
   // 部分可读（坏行）：同一份已读内容保留，缺段只说未能读取，不冒充确认未记录。
   mounted = await mount(() => ({ ok: true, value: { status: 'partial', record: detail, readState: 'partial', damagedLines: 2, tornLastLine: true, missing: [] } }));
   text = JSON.stringify(mounted.tree());
-  assert.equal((text.match(/未能读取此项。/g) ?? []).length, 3, '部分可读时缺段写「未能读取此项。」');
-  assert.ok(!text.includes('本次未记录此项。'), '部分可读时不得把缺段说成确定未记录');
-  assert.ok(text.includes('PROMPT-622') && text.includes('R-622'), '部分可读时已读到的内容保留');
+  assert.equal(await absentInDrawers(mounted, '未能读取此项。'), 3, '部分可读时缺段写「未能读取此项。」');
+  assert.equal(await absentInDrawers(mounted, '本次未记录此项。'), 0, '部分可读时不得把缺段说成确定未记录');
+  assert.ok(text.includes('R-622'), '部分可读时已读到的理由保留');
   assert.ok(text.includes('部分记录行已损坏，其余可读内容仍可查看。'), '坏行按 §6.4.5 第 592 行说明');
   // 刷新旧详情：重读失败保留上次内容并标旧，缺段仍只说未能读取。
   let fail = false;
@@ -12806,14 +12894,14 @@ test('ISS-622 详情缺字段按事实分句：完整读取才写「本次未记
   tree = mounted.tree();
   text = JSON.stringify(tree);
   assert.ok(text.includes(REVIEW_TEXT['view.staleDetail']), '刷新失败保留旧内容并标旧');
-  assert.equal((text.match(/未能读取此项。/g) ?? []).length, 3, '旧详情缺段只说未能读取');
-  assert.ok(!text.includes('本次未记录此项。'), '旧详情不得把缺段说成确定未记录');
-  assert.ok(text.includes('PROMPT-622'), '旧详情的已读内容保留');
+  assert.equal(await absentInDrawers(mounted, '未能读取此项。'), 3, '旧详情缺段只说未能读取');
+  assert.equal(await absentInDrawers(mounted, '本次未记录此项。'), 0, '旧详情不得把缺段说成确定未记录');
+  const stalePrompt = await openDrawer(mounted.view, mounted.props, 'drawer.prompt');
+  assert.ok(JSON.stringify(stalePrompt).includes('PROMPT-622'), '旧详情的已读内容保留');
 });
-
 test('ISS-623 生成截断与显示裁剪分开：完整生成只有字段标「仅显示部分内容。」，生成截断只在详情整条说明', async () => {
   const row = traceRow({ approvalId: 'ap623', callId: 'call_623', toolName: 'pwsh-623', finalOutcome: 'rejected', modelOutcome: 'allow' });
-  /** 挂一次详情并返回文本与各全文段标题行。 */
+  /** 挂一次详情并返回视图与 props（全文段在抽屉里，默认收起）。 */
   const mount = async (detailFields) => {
     resetHooks();
     const client = loadClient();
@@ -12840,24 +12928,31 @@ test('ISS-623 生成截断与显示裁剪分开：完整生成只有字段标「
     await tick();
     await tick();
     hookIndex = 0;
-    const tree = render(view.component, props);
-    const sections = findAllByClass(tree, 'dsafm_review_section').map((node) => flatText(node));
-    return { text: JSON.stringify(tree), sections };
+    return { view, props };
+  };
+  /** 点开指定抽屉并返回文本与各段标题行。 */
+  const drawerOf = async (mounted, key) => {
+    const tree = await openDrawer(mounted.view, mounted.props, key);
+    return { text: JSON.stringify(tree), sections: findAllByClass(tree, 'dsafm_review_section').map((node) => flatText(node)) };
   };
   // 完整生成＋短显示：只有被裁剪的输出段标「仅显示部分内容。」，不出现生成截断说明。
   const short = await mount({ truncated: false, prompt: 'PROMPT-COMPLETE', output: 'OUTPUT-CLIPPED…' });
-  assert.ok(short.text.includes('仅显示部分内容。'), '存储裁剪后带省略号的字段标「仅显示部分内容。」');
-  assert.ok(short.sections.some((line) => line.includes('输出') && line.includes('仅显示部分内容。')), '标记落在被裁剪的字段上');
-  assert.ok(short.sections.some((line) => line.includes('提示词') && !line.includes('仅显示部分内容。')), '完整显示的提示词不标字段裁剪');
-  assert.ok(!short.text.includes('模型达到生成上限，未能给出完整结论。'), '完整生成不说明生成截断');
+  const shortOutput = await drawerOf(short, 'drawer.output');
+  const shortPrompt = await drawerOf(short, 'drawer.prompt');
+  assert.ok(shortOutput.sections.some((line) => line.includes('输出') && line.includes('仅显示部分内容。')), '存储裁剪后带省略号的字段标「仅显示部分内容。」');
+  assert.ok(shortPrompt.sections.some((line) => line.includes('提示词') && !line.includes('仅显示部分内容。')), '完整显示的提示词不标字段裁剪');
+  assert.ok(!shortOutput.text.includes('模型达到生成上限，未能给出完整结论。'), '完整生成不说明生成截断');
   // 生成截断＋完整提示：整条说明一次，提示词与输出都完整显示，不按段贴截断标签。
   const truncated = await mount({ truncated: true, prompt: 'PROMPT-FULL-TEXT', output: 'OUTPUT-FULL-TEXT' });
-  assert.equal((truncated.text.match(/模型达到生成上限，未能给出完整结论。/g) ?? []).length, 1, '生成截断只在详情整条说明一次');
-  assert.ok(truncated.sections.every((line) => !line.includes('仅显示部分内容。')), '完整显示的字段不标部分内容');
-  assert.ok(truncated.sections.every((line) => !line.includes('已截断')), '生成截断不按段贴「已截断」');
-  assert.ok(truncated.text.includes('PROMPT-FULL-TEXT') && truncated.text.includes('OUTPUT-FULL-TEXT'), '完整提示与输出照常显示');
+  const truncatedOutput = await drawerOf(truncated, 'drawer.output');
+  const truncatedPrompt = await drawerOf(truncated, 'drawer.prompt');
+  assert.equal((truncatedOutput.text.match(/模型达到生成上限，未能给出完整结论。/g) ?? []).length, 1, '生成截断只在详情整条说明一次');
+  assert.ok(truncatedOutput.sections.every((line) => !line.includes('仅显示部分内容。')), '完整显示的字段不标部分内容');
+  assert.ok(truncatedPrompt.sections.every((line) => !line.includes('仅显示部分内容。')), '完整提示词不标部分内容');
+  assert.ok(truncatedOutput.sections.every((line) => !line.includes('已截断')) && truncatedPrompt.sections.every((line) => !line.includes('已截断')), '生成截断不按段贴「已截断」');
+  assert.ok(truncatedOutput.text.includes('OUTPUT-FULL-TEXT'), '完整输出照常显示');
+  assert.ok(truncatedPrompt.text.includes('PROMPT-FULL-TEXT'), '完整提示照常显示');
 });
-
 test('审查视图：未知枚举回落原值，顶层 degraded 多值逐码成词（含 entry 前缀族与未知码）', async () => {
   resetHooks();
   const client = loadClient();
@@ -12892,18 +12987,19 @@ test('审查视图：未知枚举回落原值，顶层 degraded 多值逐码成�
   await tick();
   hookIndex = 0;
   const text = JSON.stringify(render(view.component, props));
-  assert.match(text, /当前阶段：made-up（含义未知）/, '未知 stage 按原值（含义未知）展示');
-  assert.match(text, /模型选择来源：made-up-layer（含义未知）/, '未知 modelSource 按原值（含义未知）展示');
-  assert.match(text, /停止原因：未记录停止原因/);
-  assert.ok(!text.includes('future-stop'), '闭集外停止原因不显示原码（design §10.5）');
-  for (const code of codes) {
-    const expected = REVIEW_TEXT[`degraded.${code}`].replace('{item}', REVIEW_TEXT['degraded.item.pendingEntries'] ?? '');
-    assert.ok(text.includes(expected), `降级串面 ${code} 应渲染为含义词条`);
-  }
-  assert.ok(text.includes(REVIEW_TEXT['degraded.entry']), 'entry 前缀族保留完整原值');
-  assert.ok(!text.includes('{fact}'), '缺 {fact} 的旧记录句不得露出占位符');
-  assert.ok(!text.includes('未能核实一项可能改变决定的信息'), '缺事实时整句不显示');
-  assert.match(text, /future-degraded-code（含义未知）/, '闭集外新造值仍按原值（含义未知）回落');
+  assert.match(text, /made-up-layer（含义未知）/, '未知 modelSource 按原值（含义未知）展示');
+  assert.ok(!text.includes('当前阶段'), 'stage 字段不再渲染（已结束记录无当前阶段句）');
+  const techTree = await openDrawer(view, props, 'drawer.tech');
+  const techText = JSON.stringify(techTree);
+  assert.equal(
+    techValueOf(techTree, '读取降级'),
+    [...codes, 'entry:tool-call', 'recheck-failed', 'future-degraded-code'].join(','),
+    '顶层 degraded 多值原样列出（含 entry 前缀族与未知码）',
+  );
+  assert.ok(!techText.includes('缺失或异常情况：'), '旧码表句不出现');
+  const outputText = JSON.stringify(await openDrawer(view, props, 'drawer.output'));
+  assert.match(outputText, /停止原因：未记录停止原因/);
+  assert.ok(!outputText.includes('future-stop'), '闭集外停止原因不显示原码（design §10.5）');
 });
 
 test('审查视图 §10.2：degraded=none 表示无标记，不渲染该段', async () => {
@@ -13577,9 +13673,10 @@ test('审查视图：详情匹配 PTC 子调用行；生成截断按记录级说
   // 匹配的是 subCalls 里的结算子调用（callTime→time = 1500ms）。Z＝起止差 350ms
   //（在场分段 100+100+0=350ms——装配段计入审批一侧，design §8.5），Y = 1150ms
   //（formatMillis 一位小数 → 1.1 s），差值标为估算（requirements §6.4.5 第 576 行）。
-  assert.match(subText, /工具总耗时：1\.5 秒 · 业务工具执行（估算）：1\.1 秒 · 审批耗时：350 毫秒/);
-  assert.match(subText, /模型达到生成上限，未能给出完整结论。/, 'truncated=true 时按记录级说明生成截断');
-  assert.ok(!subText.includes('已截断'), '完整显示的提示词不得被贴「已截断」');
+  assert.match(subText, /工具总耗时：1\.5 s · 业务工具执行（估算）：1\.1 s · 审批耗时：350 毫秒/);
+  const outputText = JSON.stringify(await openDrawer(view, propsSub, 'drawer.output'));
+  assert.match(outputText, /模型达到生成上限，未能给出完整结论。/, 'truncated=true 时在输出抽屉按记录级说明生成截断');
+  assert.ok(!outputText.includes('已截断') && !subText.includes('已截断'), '完整显示的提示词不得被贴「已截断」');
 
   // 没有 useTrajectory（旧宿主）：只列已知值，不猜 X，也不崩。
   resetHooks();
@@ -13648,7 +13745,7 @@ test('耗时对照：同调用且总时长确含审批才显示执行耗时估�
     detail: traceDetail({ ...positiveRow, humanWaitMs: 400 }),
     snapshot: TRAJECTORY_SNAPSHOT,
   });
-  assert.match(positive, /工具总耗时：5\.0 秒 · 业务工具执行（估算）：2\.5 秒 · 审批耗时：2\.5 秒/, '差值标「业务工具执行（估算）」');
+  assert.match(positive, /工具总耗时：5\.0 s · 业务工具执行（估算）：2\.5 s · 审批耗时：2\.5 s/, '差值标「业务工具执行（估算）」');
   // D9：最终审批不是 allowed-once（操作未执行）时，即使总时长与审批可关联也不给执行耗时估算。
   const rejectedRow = traceRow({ approvalId: 'apD9R', callId: 'call_A', finalOutcome: 'rejected' });
   const rejected = await mount({
@@ -13656,7 +13753,7 @@ test('耗时对照：同调用且总时长确含审批才显示执行耗时估�
     detail: traceDetail({ ...rejectedRow, humanWaitMs: 400 }),
     snapshot: TRAJECTORY_SNAPSHOT,
   });
-  assert.match(rejected, /工具总耗时：5\.0 秒 · 审批耗时：2\.5 秒/);
+  assert.match(rejected, /工具总耗时：5\.0 s · 审批耗时：2\.5 s/);
   assert.ok(!rejected.includes('业务工具执行（估算）'), '最终审批拒绝时不显示执行耗时估算');
   // 反例一：轨迹总时长小于审批时长（负差）——不显示执行耗时 0，只列已知值与无法确认句。
   const negative = await mount({
@@ -13664,7 +13761,7 @@ test('耗时对照：同调用且总时长确含审批才显示执行耗时估�
     detail: traceDetail({ ...traceRow({ approvalId: 'apD9N', callId: 'call_N', startedAt: 1_699_999_999_000, endedAt: 1_700_000_003_000, queueMs: 500, reviewMs: 1000, humanWaitMs: null }) }),
     snapshot: { eventNodes: [toolRowOf('call_N', 1_700_000_000_000, 1_700_000_003_000)] },
   });
-  assert.match(negative, /工具总耗时：3\.0 秒 · 审批耗时：4\.0 秒 · 无法确认业务工具的执行时长。/, '负差只列已知值');
+  assert.match(negative, /工具总耗时：3\.0 s · 审批耗时：4\.0 s · 无法确认业务工具的执行时长。/, '负差只列已知值');
   assert.ok(!negative.includes('业务工具执行（估算）'), '负差不得显示估算执行耗时');
   assert.ok(!negative.includes('执行 0 毫秒'), '负差不得把执行耗时显示为 0');
   // 反例二：审批缺起止且无分段——不补 0，头部与对照都不显示审批耗时。
@@ -13677,7 +13774,7 @@ test('耗时对照：同调用且总时长确含审批才显示执行耗时估�
     snapshot: { eventNodes: [toolRowOf('call_U', 1_700_000_000_000, 1_700_000_005_000)] },
   });
   assert.ok(!unknown.includes('审批耗时'), '审批耗时未知时不显示（不补 0）');
-  assert.match(unknown, /工具总耗时：5\.0 秒 · 无法确认业务工具的执行时长。/, '审批未知时只列已知的工具总时长');
+  assert.match(unknown, /工具总耗时：5\.0 s · 无法确认业务工具的执行时长。/, '审批未知时只列已知的工具总时长');
   // 反例三：轨迹总时长不覆盖审批区间（不可关联）——不拿相减结果当执行耗时。
   const notCoveringRow = traceRow({
     approvalId: 'apD9C', callId: 'call_C', startedAt: 1_700_000_000_000, endedAt: 1_700_000_003_000, queueMs: 1000, reviewMs: 2000, humanWaitMs: null,
@@ -13687,7 +13784,7 @@ test('耗时对照：同调用且总时长确含审批才显示执行耗时估�
     detail: traceDetail({ ...notCoveringRow }),
     snapshot: { eventNodes: [toolRowOf('call_C', 1_700_000_004_000, 1_700_000_009_000)] },
   });
-  assert.match(notCovering, /工具总耗时：5\.0 秒 · 审批耗时：3\.0 秒 · 无法确认业务工具的执行时长。/, '不覆盖审批时只列已知值');
+  assert.match(notCovering, /工具总耗时：5\.0 s · 审批耗时：3\.0 s · 无法确认业务工具的执行时长。/, '不覆盖审批时只列已知值');
   assert.ok(!notCovering.includes('业务工具执行（估算）'), '不可关联时不得给估算');
   // 反例四：审批开始早于工具调用、结束落在调用区间内——只与调用末段重叠，审批区间未被完整包含，不相减。
   const startedEarlier = traceRow({
@@ -13698,7 +13795,7 @@ test('耗时对照：同调用且总时长确含审批才显示执行耗时估�
     detail: traceDetail({ ...startedEarlier }),
     snapshot: { eventNodes: [toolRowOf('call_E', 1_700_000_000_000, 1_700_000_005_000)] },
   });
-  assert.match(early, /工具总耗时：5\.0 秒 · 审批耗时：4\.5 秒 · 无法确认业务工具的执行时长。/, '只覆盖审批末段的调用区间不得用于相减');
+  assert.match(early, /工具总耗时：5\.0 s · 审批耗时：4\.5 s · 无法确认业务工具的执行时长。/, '只覆盖审批末段的调用区间不得用于相减');
   assert.ok(!early.includes('业务工具执行（估算）'), '审批区间不完整落在调用内时不得给估算');
   // 反例五：只有分段、没有起止——分段之和不是完整审批跨度，不显示为审批耗时。
   const partialRow = traceRow({
@@ -13710,7 +13807,7 @@ test('耗时对照：同调用且总时长确含审批才显示执行耗时估�
     snapshot: { eventNodes: [toolRowOf('call_P', 1_700_000_000_000, 1_700_000_005_000)] },
   });
   assert.ok(!partialText.includes('审批耗时'), '起止缺失时不以阶段之和冒充完整审批时长');
-  assert.match(partialText, /工具总耗时：5\.0 秒 · 无法确认业务工具的执行时长。/);
+  assert.match(partialText, /工具总耗时：5\.0 s · 无法确认业务工具的执行时长。/);
 });
 
 test('设置分组开合：点击组头展开对应面板、再点收起；开合不清草稿与保存计划', async () => {
@@ -14606,24 +14703,27 @@ test('审查视图：理由按 rationale 与 rationaleSource 显示，协议回�
     return JSON.stringify(render(view.component, props));
   };
   const provided = await renderDetail({ rationale: '自定义理由原文', rationaleSource: 'model' });
-  assert.match(provided, /理由[\s\S]*自定义理由原文/, '服务端 rationale 原样显示');
-  assert.match(provided, /理由来源：模型提供/);
+  assert.match(provided, /模型判断理由[\s\S]*自定义理由原文/, '服务端 rationale 原样显示在模型判断理由段');
+  assert.ok(!provided.includes('理由来源：模型提供'), '来源为模型时不拼「理由来源：模型提供」');
   const missing = await renderDetail({ rationale: undefined, rationaleSource: 'not-provided' });
   assert.ok(missing.includes('模型未提供'), 'rationaleSource=not-provided 时缺段说明模型未提供');
-  assert.match(missing, /理由来源：模型未提供/);
+  assert.ok(!missing.includes('理由来源：模型未提供'), '不再拼「理由来源：模型未提供」');
   const defaulted = await renderDetail({ rationale: DEFAULT_RATIONALE, rationaleSource: 'model' });
-  assert.match(defaulted, /模型未提供判断理由。/, '协议回落值按界面语言改写');
+  assert.match(defaulted, /模型未提供/, '协议回落值按界面语言改写');
+  assert.ok(!defaulted.includes('模型未提供判断理由。'), '旧「模型未提供判断理由。」句不再出现');
   assert.ok(!defaulted.includes(DEFAULT_RATIONALE), '中文界面不得出现英文回落行');
   const unknown = await renderDetail({ rationale: '理由原文', rationaleSource: 'future-source' });
-  assert.match(unknown, /理由来源：future-source（含义未知）/, '未知来源保留原值并声明未知');
+  assert.match(unknown, /future-source（含义未知）/, '未知来源保留原值并声明未知');
+  assert.ok(!unknown.includes('理由来源：future-source'), '不再拼「理由来源：」前缀');
+  assert.ok(!unknown.includes('模型未提供'), '有原文不写模型未提供');
 });
 
-test('审查视图详情：本次审查允许读取共享盘只取记录保存的当次取值，显示「是／否／未记录」，两语取自真实字典，列表不加这一项', async () => {
+test('审查视图详情：本次审查允许读取共享盘只取记录保存的当次取值（技术标识抽屉「是／否／未记录」），两语取自真实字典，列表不加这一项', async () => {
   // 三条记录：当次允许、当次不允许、旧记录没有这个字段（该字段进入记录之前的版本写出的行不带 shareReads）。
   const rows = [
-    traceRow({ approvalId: 'apOn', callId: 'call_on', toolName: 'pwsh-on' }),
-    traceRow({ approvalId: 'apOff', callId: 'call_off', toolName: 'pwsh-off' }),
-    traceRow({ approvalId: 'apOld', callId: 'call_old', toolName: 'pwsh-old' }),
+    traceRow({ approvalId: 'apOn', callId: 'call_on', toolName: 'pwsh-on', toolArgsSummary: 'pwsh -c npm test', requestReason: 'run tests' }),
+    traceRow({ approvalId: 'apOff', callId: 'call_off', toolName: 'pwsh-off', toolArgsSummary: 'pwsh -c npm test', requestReason: 'run tests' }),
+    traceRow({ approvalId: 'apOld', callId: 'call_old', toolName: 'pwsh-old', toolArgsSummary: 'pwsh -c npm test', requestReason: 'run tests' }),
   ];
   const details = {
     apOn: traceDetail({ ...rows[0], shareReads: true }),
@@ -14662,9 +14762,9 @@ test('审查视图详情：本次审查允许读取共享盘只取记录保存�
    * @param {object[]} options.rows - 列表行。
    * @param {Object<string, object>} options.details - 按审批 id 给的详情。
    * @param {object} [options.config] - 当前生效配置，用来切换当前开关。
-   * @returns {Promise<{dicts: object, listText: string, open: (approvalId: string) => Promise<{text: string, headText: string, headUnchanged: boolean}>}>} 两份字典、未展开时的列表文本；展开某行后的整棵树文本、全部行头文本，以及被展开那一行的行头是否与展开前相同。
+   * @returns {Promise<{dicts: object, listText: string, open: (approvalId: string) => Promise<{text: string, techTree: object, headText: string, headUnchanged: boolean}>}>}
    */
-  const renderView = async ({ lang, rows, details, config = {} }) => {
+  const renderView = async ({ lang, rows: viewRows, details: viewDetails, config = {} }) => {
     resetHooks();
     const client = loadClient();
     const value = lang === 'en' ? { language: { ui: 'en' }, ...config } : config;
@@ -14672,8 +14772,8 @@ test('审查视图详情：本次审查允许读取共享盘只取记录保存�
       snapshot: { status: 'ready', value: structuredClone(value), base: {}, user: structuredClone(value), revision: 1, writable: true },
       currentSession: 's1',
       call: async (endpoint, args) => {
-        if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: rows, hasUnpersisted: false } };
-        if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: details[args?.approvalId] ?? null } };
+        if (endpoint === 'approveForMe/traceRecords') return { ok: true, value: { status: 'ok', records: viewRows, hasUnpersisted: false } };
+        if (endpoint === 'approveForMe/traceRecord') return { ok: true, value: { status: 'ok', record: viewDetails[args?.approvalId] ?? null } };
         if (endpoint === 'approveForMe/getState') return { ok: true, value: { trace: { capture: 'summary', ownView: true, turnSummary: true } } };
         return { ok: true, value: {} };
       },
@@ -14705,12 +14805,10 @@ test('审查视图详情：本次审查允许读取共享盘只取记录保存�
       hookIndex = 0;
       const tree = render(view.component, props);
       const openedItem = findAllByClass(tree, 'dsafm_review_item').find((node) => node.props.key === approvalId);
-      return {
-        text: JSON.stringify(tree),
-        // 全部行头的文本，含已展开那一行。
-        headText: findAllByClass(tree, 'dsafm_review_head').map((node) => JSON.stringify(node)).join(' '),
-        headUnchanged: headFingerprintOf(openedItem) === headsBefore.get(approvalId),
-      };
+      const headText = findAllByClass(tree, 'dsafm_review_head').map((node) => JSON.stringify(node)).join(' ');
+      const headUnchanged = headFingerprintOf(openedItem) === headsBefore.get(approvalId);
+      const techTree = await openDrawer(view, props, 'drawer.tech');
+      return { text: JSON.stringify(techTree), techTree, headText, headUnchanged };
     };
     return { dicts, listText, open };
   };
@@ -14726,16 +14824,16 @@ test('审查视图详情：本次审查允许读取共享盘只取记录保存�
   assert.equal(zh.listText.includes('共享盘'), false, '列表行不出现共享盘字样');
   const zhLabel = '本次审查允许读取共享盘';
   const zhOn = await zh.open('apOn');
-  assert.ok(zhOn.text.includes(`${zhLabel}：是`), '当次允许显示「是」');
-  assert.ok(zhOn.text.includes('最终审批结果：') && zhOn.text.includes('工作目录：D:/project') && zhOn.text.includes('调用标识：call_on'), '同一详情里其余字段照常显示');
+  assert.equal(techValueOf(zhOn.techTree, zhLabel), '是', '当次允许显示「是」');
+  assert.ok(zhOn.text.includes('工作目录') && zhOn.text.includes('D:/project') && zhOn.text.includes('call_on'), '同一详情里其余字段照常显示');
   onlyInDetail(zhOn, zhLabel, '共享盘', '中文，当次允许');
   const zhOff = await zh.open('apOff');
-  assert.ok(zhOff.text.includes(`${zhLabel}：否`), '当次不允许显示「否」');
-  assert.equal(zhOff.text.includes(`${zhLabel}：是`), false, '换行后不残留上一条的取值');
+  assert.equal(techValueOf(zhOff.techTree, zhLabel), '否', '当次不允许显示「否」');
+  assert.equal(techValueOf(zhOff.techTree, zhLabel) === '是', false, '换行后不残留上一条的取值');
   onlyInDetail(zhOff, zhLabel, '共享盘', '中文，当次不允许');
   const zhOld = await zh.open('apOld');
-  assert.ok(zhOld.text.includes(`${zhLabel}：未记录`), '旧记录没有这个字段显示「未记录」');
-  assert.equal(zhOld.text.includes(`${zhLabel}：否`), false, '没有这个值不推断为关闭');
+  assert.equal(techValueOf(zhOld.techTree, zhLabel), '未记录', '旧记录没有这个字段显示「未记录」');
+  assert.equal(techValueOf(zhOld.techTree, zhLabel) === '否', false, '没有这个值不推断为关闭');
   onlyInDetail(zhOld, zhLabel, '共享盘', '中文，旧记录');
 
   // 英文：强制语言档经槽位注入的 useNsT 取真实 en 字典。
@@ -14748,37 +14846,35 @@ test('审查视图详情：本次审查允许读取共享盘只取记录保存�
   assert.ok(listHasRows(en.listText), '英文列表渲染了这三行');
   assert.equal(en.listText.includes(enLabel), false, '英文列表同样不加这一项');
   const enOn = await en.open('apOn');
-  assert.ok(enOn.text.includes(`${enLabel}: Yes`), '当次允许显示 Yes');
+  assert.equal(techValueOf(enOn.techTree, enLabel), 'Yes', '当次允许显示 Yes');
   assert.equal(enOn.text.includes(zhLabel), false, '强制英文档不混入中文标签');
-  assert.ok(enOn.text.includes('Final approval outcome: '), '强制英文档下其余标签同样取自真实 en 字典');
+  assert.ok(enOn.text.includes(en.dicts.en['detail.callId']) && enOn.text.includes('call_on'), '强制英文档下其余标签同样取自真实 en 字典');
   onlyInDetail(enOn, enLabel, 'Share reads', '英文，当次允许');
   const enOff = await en.open('apOff');
-  assert.ok(enOff.text.includes(`${enLabel}: No`), '当次不允许显示 No');
+  assert.equal(techValueOf(enOff.techTree, enLabel), 'No', '当次不允许显示 No');
   onlyInDetail(enOff, enLabel, 'Share reads', '英文，当次不允许');
   const enOld = await en.open('apOld');
-  assert.ok(enOld.text.includes(`${enLabel}: Not recorded`), '旧记录显示 Not recorded');
+  assert.equal(techValueOf(enOld.techTree, enLabel), 'Not recorded', '旧记录显示 Not recorded');
   onlyInDetail(enOld, enLabel, 'Share reads', '英文，旧记录');
 
   // 当前开关与记录取值相反：显示仍取这条记录保存的当次取值，不读当前开关。
   const nowOff = await renderView({ lang: 'zh', rows: [rows[0]], details, config: { reviewer: { allowShareReads: false } } });
-  assert.ok((await nowOff.open('apOn')).text.includes(`${zhLabel}：是`), '当前开关已关，当次允许的记录仍显示「是」');
+  assert.equal(techValueOf((await nowOff.open('apOn')).techTree, zhLabel), '是', '当前开关已关，当次允许的记录仍显示「是」');
   const nowOn = await renderView({ lang: 'zh', rows: [rows[1]], details, config: { reviewer: { allowShareReads: true } } });
-  assert.ok((await nowOn.open('apOff')).text.includes(`${zhLabel}：否`), '当前开关已开，当次不允许的记录仍显示「否」');
+  assert.equal(techValueOf((await nowOn.open('apOff')).techTree, zhLabel), '否', '当前开关已开，当次不允许的记录仍显示「否」');
 
   // 取值异常：显示「未记录」，不报错，其余内容照常显示。
   for (const [label, shareReads] of [['null（当时配置读不到）', null], ['字符串 "true"', 'true'], ['数字 1', 1], ['空对象', {}]]) {
     const odd = await renderView({ lang: 'zh', rows: [rows[0]], details: { apOn: traceDetail({ ...rows[0], shareReads }) } });
-    const text = (await odd.open('apOn')).text;
-    assert.ok(text.includes(`${zhLabel}：未记录`), `${label}：显示「未记录」`);
-    assert.ok(text.includes('最终审批结果：') && text.includes('调用标识：call_on'), `${label}：其余字段照常显示`);
+    const opened = await odd.open('apOn');
+    assert.equal(techValueOf(opened.techTree, zhLabel), '未记录', `${label}：显示「未记录」`);
+    assert.ok(opened.text.includes('工作目录') && opened.text.includes('D:/project') && opened.text.includes('call_on'), `${label}：其余字段照常显示`);
   }
   // 更早的旧版本记录（没有 schemaVersion，带旧版本标记）同样没有这个字段。
   const legacyView = await renderView({ lang: 'zh', rows: [{ ...rows[2], legacy: true }], details: { apOld: traceDetail({ ...rows[2], schemaVersion: undefined, legacy: true }) } });
-  const legacyText = (await legacyView.open('apOld')).text;
-  assert.ok(legacyText.includes(`${zhLabel}：未记录`), '旧版本记录显示「未记录」');
-  assert.ok(legacyText.includes('旧版本记录'), '旧版本标记照常显示');
+  const legacyOpened = await legacyView.open('apOld');
+  assert.equal(techValueOf(legacyOpened.techTree, zhLabel), '未记录', '旧版本记录显示「未记录」');
 });
-
 test('触发器样式 §7.3.2：两段规则在场、固定宽度上限与旧类名零残留', () => {
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
   assert.ok(source.includes('.dsafm_seat_model{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'), '缺模型段规则');
@@ -18920,9 +19016,9 @@ test('设置页健康行保留位：停用实例留下的在途审查另成一�
   for (const key of ['health.reservedTotal', 'health.reservedRecovery']) assert.ok(dicts.en[key], `字典缺 ${key}`);
 });
 
-test('记录详情（v7/v8）：模型来源与回退恢复条件、无回退实际写无、D7 检查范围、理由保存截断独立显示', async () => {
-  // 展开首行按列表行 approvalId 拉详情；覆盖字段没有改变行身份。mountReviewDetail 返回的详情以行 apR 构造，
-  // 这里用同一行（apR）覆盖字段，避免详情与展开行错配。
+test('记录详情（v7/v8）：模型来源与回退原因、无回退实际写无、理由保存截断独立显示', async () => {
+  // 展开首行按列表行 approvalId 拉详情；mountReviewDetail 返回的详情以行 apR 构造，
+  // 这里用同一行覆盖字段，避免详情与展开行错配。
   const detail = await mountReviewDetail(
     {},
     {
@@ -18940,21 +19036,19 @@ test('记录详情（v7/v8）：模型来源与回退恢复条件、无回退实
       }),
     },
   );
-  assert.ok(detail.blockText.includes('请求的模型：zai/glm-9'), '显示原请求路由 provider/model');
-  assert.ok(detail.blockText.includes('实际调用的模型：无'), '无回退接收方时实际路由写无');
-  assert.ok(detail.blockText.includes('模型选择来源：跟随执行助手的模型'), '来源按实际层显示');
-  assert.ok(detail.blockText.includes('回退原因：route-suspended'), '显示记录保存的回退原因');
-  assert.ok(detail.blockText.includes('恢复条件：未确认的模型调用减少到低于 2 个后自动恢复原选择；若一直未减少到该数量，需重启 DSH。'), '记录详情不依赖未声明的阈值字段');
-  assert.ok(detail.blockText.includes('检查范围：程序内容未经过 H1–H3 命令专项检查。'), 'run_code 申请显示程序检查范围');
+  assert.ok(detail.blockText.includes('原选 zai/glm-9，route-suspended'), '显示原选路由与记录保存的回退原因');
+  assert.ok(detail.blockText.includes('模型选择来源') === false && detail.blockText.includes('跟随执行助手的模型'), '来源按实际层显示');
+  assert.ok(detail.blockText.includes('无'), '无回退接收方时实际路由写「无」');
+  assert.ok(!detail.blockText.includes('请求的模型：'), '不再有旧「请求的模型：」整行');
   assert.ok(detail.blockText.includes('仅保存了部分判断理由。'), '理由保存截断独立显示');
   assert.ok(!detail.blockText.includes('模型达到生成上限，未能给出完整结论。'), '不把理由保存截断写成生成上限');
-  // 旧记录缺 fallbackRecovery 时不补造恢复条件行。
+  // 旧记录缺 fallbackRecovery 时不补造恢复条件行（该行已随新详情布局退役）。
   const old = await mountReviewDetail({}, {
     record: traceDetail({ fallbackReason: 'route-suspended', fallbackRecovery: null, streamSuspendThreshold: 3 }),
   });
   assert.ok(!old.blockText.includes('恢复条件：'), '没有 fallbackRecovery 时不显示恢复条件');
+  assert.ok(!old.blockText.includes('检查范围'), '检查范围行已随新详情布局退役');
 });
-
 test('审查视图分页：触底加载更早记录、逐页去重、已加载数与已知总数分列，读到最早一条即停', async () => {
   resetHooks();
   const client = loadClient();
