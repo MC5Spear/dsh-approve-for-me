@@ -28,20 +28,6 @@ export const modelIssueSchema = z.object({
   effectiveModel: z.string(),
 });
 
-/**
- * `getState` 结果中的盘符类型查询健康快照（design §10.2“盘符类型查询不可用的提示”）：设置页据此在共享盘读取
- * 开关下就地说明。`unavailable` 为 true 表示最近连续几次审查的盘符查询都没有成功（关闭态下本机路径也查不了）；
- * `reason` 是最近一次失败的原因类别，null 表示没有失败记录或已恢复。
- */
-export const driveTypesHealthSchema = z.object({
-  unavailable: z.boolean(),
-  /** 连续失败的次数；查询成功一次即清零。 */
-  failures: z.number(),
-  reason: z.enum(['start-failed', 'timeout', 'bad-result']).nullable(),
-  /** 盘符查询的时限（毫秒），提示里写明。 */
-  timeoutMs: z.number(),
-});
-
 /** 预设目录的一行（design §10.2“名单中的官方 `auto`”）：`isAuto` 标官方自动审查；沙箱与审批策略取宿主实际束，解析不到时省略。 */
 export const presetRowSchema = z.object({
   id: z.string(),
@@ -73,35 +59,28 @@ const configSourceValueSchema = z.enum(['plugin-default', 'host-config', 'user-s
 export const configSourcesSchema = z.object({
   'mode': configSourceValueSchema.optional(),
   'allowEscalationTo': configSourceValueSchema.optional(),
-  'unknownSubject': configSourceValueSchema.optional(),
+  'rules.h2Mode': configSourceValueSchema.optional(),
   'trigger.unknown': configSourceValueSchema.optional(),
   'trigger.subagents': configSourceValueSchema.optional(),
-  'trigger.auditEverySkip': configSourceValueSchema.optional(),
   'trigger.presets': configSourceValueSchema.optional(),
   'reviewer.model': configSourceValueSchema.optional(),
   'reviewer.allowShareReads': configSourceValueSchema.optional(),
-  'reviewer.reusePastAnalyses': configSourceValueSchema.optional(),
   'reviewer.timeoutMs': configSourceValueSchema.optional(),
   'reviewer.parentModelRules': configSourceValueSchema.optional(),
   'fallback': configSourceValueSchema.optional(),
-  'ui.humanCardDuringReview': configSourceValueSchema.optional(),
+  'ui.cardStyleDuringReview': configSourceValueSchema.optional(),
   'ui.inject': configSourceValueSchema.optional(),
   'ui.trace.ownView': configSourceValueSchema.optional(),
   'ui.trace.capture': configSourceValueSchema.optional(),
   'ui.trace.turnSummary': configSourceValueSchema.optional(),
-  'ui.trace.legacyRow': configSourceValueSchema.optional(),
   'ui.trace.diskKeepSessions': configSourceValueSchema.optional(),
   'ui.trace.diskMaxBytes': configSourceValueSchema.optional(),
   'human.timeoutMs': configSourceValueSchema.optional(),
-  'human.timeoutFrom': configSourceValueSchema.optional(),
   'concurrency.models': configSourceValueSchema.optional(),
   'concurrency.max': configSourceValueSchema.optional(),
-  'concurrency.perSession': configSourceValueSchema.optional(),
-  'concurrency.queueMax': configSourceValueSchema.optional(),
-  'concurrency.queueTimeoutMs': configSourceValueSchema.optional(),
-  'concurrency.queueCountsTowardReview': configSourceValueSchema.optional(),
+  'concurrency.perTask': configSourceValueSchema.optional(),
   'language.ui': configSourceValueSchema.optional(),
-  'language.agent': configSourceValueSchema.optional(),
+  'language.prompt': configSourceValueSchema.optional(),
 }).nullable();
 
 /** `getState` 结果（design §10.3）：会话值、全局默认、生效层、诊断、接管判定与记录开关。 */
@@ -143,7 +122,11 @@ export const getStateResultSchema = z.object({
     'official-auto',
   ]).nullable(),
   /** 记录视图开关与采集档（design §8.5）；只做插件自有呈现。 */
-  trace: z.object({ capture: z.string(), ownView: z.boolean(), turnSummary: z.boolean(), legacyRow: z.boolean() }),
+  trace: z.object({ capture: z.string(), ownView: z.boolean(), turnSummary: z.boolean() }),
+  /** 会话当前生效的执行模型（需求 §6.2、design-030-r2 §9.1）：首条消息前按会话选择投影／宿主默认模型回退；都读不到为 null。 */
+  executionModel: z.object({ provider: z.string(), model: z.string() }).nullable().optional(),
+  /** 执行模型来源层：`request-header`／`agent-options`／`session-selection`／`host-default`；读不到为 null。 */
+  executionModelSource: z.enum(['request-header', 'agent-options', 'session-selection', 'host-default']).nullable().optional(),
   /** 全局接管状态（design §10 RPC 边界）：配置健康为 active/blocked；不按默认预设折算。 */
   takeover: z.object({
     active: z.boolean(),
@@ -167,27 +150,6 @@ export const getStateResultSchema = z.object({
   /** 生效配置的实时快照（design §10.1、§10.2）：保存无响应后「重新读取」据此核对不含 unset 的批次；
    *  `configError` 在场（读取降级）或旧服务端时缺席。 */
   configEffective: z.record(z.string(), z.unknown()).optional(),
-  /** 盘符类型查询的健康快照（design §10.2）；服务没有记录器时也下发“没有失败记录”的快照。 */
-  driveTypes: driveTypesHealthSchema.optional(),
-  /**
-   * 跨审批参考理由（需求 3.1.5、design §12.3）：设置页只据此区分“已允许引用”与“最近一次实际引用”，
-   * 以及四类原因之一；引用记录的标识、适用条件与正文仍在审查记录/审计和原记录中核对。
-   */
-  crossApproval: z.object({
-    enabled: z.boolean(),
-    capture: z.enum(['off', 'summary', 'full']),
-    lastUse: z.object({
-      at: z.number(),
-      outcome: z.enum(['used', 'none']),
-      reason: z.string().optional(),
-      referenceCount: z.number(),
-    }).nullable(),
-    retention: z.object({
-      location: z.string(),
-      keepSessions: z.number(),
-      maxBytes: z.number(),
-    }).nullable().optional(),
-  }).optional(),
   /**
    * 配置健康（design §6.6、§10.2）：正常 `takeover='active'`；配置无效 `takeover='blocked'`、
    * `reason='config-invalid'` 并带校验原因 `detail`。
@@ -207,16 +169,15 @@ export const getStateResultSchema = z.object({
    * 上限与当前运行/排队数来自生效配置与运行时调度读数；当前运行数包括登记表转存的路由保留位。
    */
   concurrency: z.object({
-    max: z.number().optional(),
-    perSession: z.number().optional(),
+    /** 全局执行位；`null`＝不限（配置 `""`）。非法配置由 `configError` 报出，不在这里投影。 */
+    max: z.number().nullable().optional(),
+    /** 同一任务树（根会话及其委派子代理）的执行位，默认 1。 */
+    perTask: z.number().optional(),
     models: z.array(z.object({
       provider: z.string(),
       model: z.string(),
       max: z.number(),
     })).optional(),
-    queueMax: z.number().optional(),
-    queueTimeoutMs: z.number().optional(),
-    queueCountsTowardReview: z.boolean().optional(),
     running: z.number().optional(),
     queued: z.number().optional(),
     unconfirmedStreams: z.number(),
@@ -321,12 +282,18 @@ export const getStateResultSchema = z.object({
   }).optional(),
 });
 
-/** `setSessionModel` 结果：失败时 `error` 为稳定错误码；损坏文件备份成功时附备份文件名与备份类型。 */
+/** `setSessionModel` 结果：失败时 `error` 为稳定错误码；损坏文件备份成功时附备份文件名与备份类型；`lostSessions` 是保存后仍需重选的会话键（ISS-672）。 */
 export const setSessionModelResultSchema = z.object({
   ok: z.boolean(),
   error: z.string().optional(),
   backupFile: z.string().optional(),
   backupKind: z.enum(['corrupt', 'damaged']).optional(),
+  lostSessions: z.array(z.string()).optional(),
+});
+
+/** `setUiLanguage` 结果：客户端上报的 `zh`／`en` 以外的值返回 `invalid`，插件继续按上次上报或回退语言取词。 */
+export const setUiLanguageResultSchema = z.object({
+  status: z.enum(['ok', 'invalid']),
 });
 
 /** `modelEfforts` 结果。 */
@@ -405,21 +372,27 @@ export const conclusionSchema = z.object({
   continueFrom: z.array(continueFromSchema).optional(),
 });
 
-/** 审批卡片条目（design §7.2、§7.5、§10.4）：真实阶段、分阶段倒计时与应答寻址键。 */
+/** 审批卡片条目（design §7.2、§7.5、§10.4；design-030-r2 §11.2）：真实阶段、分阶段倒计时与应答寻址键。 */
 export const pendingEntrySchema = z.object({
   approvalId: z.string(),
   callId: z.string(),
-  /** 审查中可作答或已转入人工等待。 */
+  /** 审查中可作答或已转入人工等待；阶段由 `stage` 表达。 */
   state: z.enum(['reviewing', 'waiting-human']),
   stage: z.string(),
-  /** 人工卡片原因：拒绝、授权未覆盖、故障、超时、排队超时、队列已满、装配超时。 */
+  /** 人工卡片原因：拒绝、授权未覆盖、故障、超时、排队超时、装配超时。 */
   cause: z.string(),
   reason: z.string(),
   startedAt: z.number(),
   deadlineAt: z.number().nullable(),
-  /** 倒计时归属：审查阶段的审查预算（`review`）或转人工后的人工等待（`human`）；未知为 null。 */
-  deadlineKind: z.enum(['review', 'human']).nullable(),
+  /** 倒计时归属：审查阶段的审查预算（`review`）、排队阶段的等待上限（`queue`）或转人工后的人工等待（`human`）；未知为 null。 */
+  deadlineKind: z.enum(['review', 'queue', 'human']).nullable(),
   remainingMs: z.number().nullable().optional(),
+  /** 本次审查实际绑定的接收方；排队早期尚未解析出路由时为 null。 */
+  model: z.object({ provider: z.string(), model: z.string() }).nullable().optional(),
+  /** 实际推理档位；`null` 或空串表示自动（不显示）。 */
+  effort: z.string().nullable().optional(),
+  /** FIFO 中排在本条之前的等待条数＋同一任务树中正在审查、占用任务位的条数；不在排队或未知时为 null。 */
+  queueAhead: z.number().int().nonnegative().nullable().optional(),
   answerable: z.boolean(),
   toolName: z.string(),
   /** 动作种类：arguments 时 command 是参数摘要（可为空串），其余是命令/程序预览。 */
@@ -483,25 +456,30 @@ export const presetCatalogResultSchema = z.object({
   configured: z.array(z.string()),
 });
 
-/** 补入缺失预设的状态/预览/确认结果（design §11.3）；只带页面可显示的事实和一次性标识。 */
+/** 补入缺失预设的状态/预览/确认结果（design §11.3；design-030-r2 §9.2）；只带页面可显示的事实和一次性标识。`reason` 在 `not-ready` 时必带。 */
 export const presetRepairResultSchema = z.object({
   status: z.string(),
   canAdd: z.boolean().optional(),
   profile: z.string().optional(),
   oldTableOverride: z.boolean().optional(),
   missingReason: z.string().optional(),
+  /** `not-ready` 的原因：`restart-required`（停用后重新启用，需重启 DSH）、`composition-unreadable` 或具体服务缺失说明。 */
   reason: z.string().optional(),
   operationId: z.string().optional(),
 });
 
 /**
- * 记录列表行（design §8.6 列表字段）：模型给出的 `null` 表示该行未携带该字段，
- * 不从最终结果倒推；`legacy` 标记旧版本记录。
+ * 记录列表行（design §8.6 列表字段；design-030-r2 §11.3）：模型给出的 `null` 表示该行未携带该字段，
+ * 不从最终结果倒推；`legacy` 标记旧版本记录。`toolArgsSummary`／`requestReason` 在写入时裁到 `SUMMARY_WRITE_CHARS`。
  */
 export const traceRecordListRowSchema = z.object({
   approvalId: z.string(),
   sessionId: z.string().nullable(),
   toolName: z.string().nullable(),
+  /** 待审动作摘要（命令原文或参数摘要），写入时裁到 240 字符；旧记录缺席。 */
+  toolArgsSummary: z.string().nullable().optional(),
+  /** 执行助手提交的申请理由，写入时同样裁剪；旧记录缺席。 */
+  requestReason: z.string().nullable().optional(),
   origin: z.string().nullable(),
   escalation: z.string().nullable(),
   startedAt: z.number().nullable(),
@@ -514,6 +492,7 @@ export const traceRecordListRowSchema = z.object({
   finalOutcome: z.string().nullable(),
   decisionSource: z.string().nullable(),
   modelOutcome: z.string().nullable(),
+  actualProvider: z.string().nullable().optional(),
   actualModel: z.string().nullable(),
   effort: z.string().nullable(),
   risk: z.string().nullable(),
@@ -521,6 +500,18 @@ export const traceRecordListRowSchema = z.object({
   authorization: z.string().nullable(),
   authorizationSource: z.string().nullable(),
   failureCategory: z.string().nullable(),
+  failureCode: z.string().nullable().optional(),
+  /** 实际模型调用总次数（含工具续推与压缩调用）；旧记录为 null 或缺席。 */
+  modelCalls: z.number().int().nonnegative().nullable().optional(),
+  /** 分项计数：外层尝试、同次尝试内的格式修复（≤1）、限流短退避（≤2）；只作归因，不相加当总数。 */
+  attempts: z.number().int().nonnegative().nullable().optional(),
+  formatRepairs: z.number().int().nonnegative().nullable().optional(),
+  rateLimitRetries: z.number().int().nonnegative().nullable().optional(),
+  rateLimitWaitMs: z.number().int().nonnegative().nullable().optional(),
+  /** 调度任务键（根会话 id；解析失败时为自身会话 id 并在 notes 记 `root-unresolved`）。 */
+  taskKey: z.string().nullable().optional(),
+  /** 委派子代理申请时的紧凑标签；普通会话为 null。 */
+  subagentLabel: z.string().nullable().optional(),
   /** 决定出自哪种规则（设计 §10.5）：guard 表示点名核对；旧记录没有该字段时为 null。 */
   decisionRuleKind: z.string().nullable(),
   /** 该审批有未持久化内容（重启会丢）。 */
@@ -630,24 +621,8 @@ export const ruleHitSchema = z.object({
   wrapDepth: z.number(),
 });
 
-/**
- * 跨审批参考理由的实际引用事实（需求 3.1.5、design §12）：只保存引用编号、接收方代号、任务/权限/来源条件与
- * 结果，不保存被引用记录的理由正文。关闭详情采集时记录不写该字段；旧记录没有它按未记录处理。
- */
-export const crossApprovalSchema = z.looseObject({
-  setting: z.string().optional(),
-  outcome: z.string().optional(),
-  reason: z.string().optional(),
-  detail: z.string().optional(),
-  recipient: z.string().optional(),
-  references: z.array(z.looseObject({ approvalId: z.string().optional(), sessionId: z.string().optional(), toolName: z.string().optional(), startedAt: z.number().optional(), rationaleTruncated: z.boolean().optional() })).optional(),
-  conditions: z.looseObject({}).nullable().optional(),
-});
-
 /** 记录详情（design §8.6）：列表字段＋阶段、上下文、路由、用量与写出状态。 */
 export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
-  /** 跨审批参考事实：开关开启时的实际引用与条件；不进入清单会被 RPC 边界剥掉。 */
-  crossApproval: crossApprovalSchema.nullable().optional(),
   /** 端口故障码：与失败类别分开，供定位到具体恢复条件。 */
   failureCode: z.string().nullable().optional(),
   /** 专项规则命中事实（design §8.4、§5.3）：详情「判断理由」据它按界面语言组句。 */
@@ -824,8 +799,8 @@ export const TYPERT = {
   schemas: [
     { name: 'GetStateResult', create: () => getStateResultSchema },
     { name: 'ModelIssue', create: () => modelIssueSchema },
-    { name: 'DriveTypesHealth', create: () => driveTypesHealthSchema },
     { name: 'SetSessionModelResult', create: () => setSessionModelResultSchema },
+    { name: 'SetUiLanguageResult', create: () => setUiLanguageResultSchema },
     { name: 'ModelEfforts', create: () => modelEffortsResultSchema },
     { name: 'ModelCatalog', create: () => modelCatalogResultSchema },
     { name: 'PendingState', create: () => pendingStateResultSchema },
@@ -844,6 +819,9 @@ export const TYPERT = {
       { name: 'model', schema: z.string().nullable() },
       { name: 'effort', schema: z.string(), optional: true },
     ]), 'SetSessionModelResult', setSessionModelResultSchema),
+    invocationOf('setUiLanguage', params([
+      { name: 'language', schema: z.string() },
+    ]), 'SetUiLanguageResult', setUiLanguageResultSchema),
     invocationOf('modelEfforts', params([{ name: 'provider', schema: z.string() }, { name: 'model', schema: z.string() }]), 'ModelEfforts', modelEffortsResultSchema),
     invocationOf('modelCatalog', params([]), 'ModelCatalog', modelCatalogResultSchema),
     invocationOf('pendingState', params([{ name: 'sessionId', schema: z.string() }]), 'PendingState', pendingStateResultSchema),
@@ -897,7 +875,7 @@ export const TYPERT = {
             signature: '@Remote("getState") getState(args: { sessionId: string }): Promise<GetStateResult>',
             summary: 'Read the effective reviewer model, its layer and model diagnostics for one session.',
             jsDoc:
-              '/**\n * Read one session reviewer model state.\n * @param args - session id.\n * @returns session value, the delegated root explicit choice (rootChoiceModel/rootChoiceEffort, only for a subagent session whose root has an explicit choice and that has no own choice), global default, the effective layer, modelIssues rows (scope/ruleProvider/ruleModel/configured/reason/effectiveLayer/effectiveModel), storeCorrupt for a corrupt local selection file, the global takeover state (`takeover`: active/blocked/reason from config health), the host platform (`platform`) used for the non-Windows network-share limit, and the trace view switches. `configSources` carries the per-field source labels of the settings page from the configuration layers (keys are field paths, values are the source enum; null means the configuration layers could not be read, a missing key means unknown). `triggerPresets` carries the effective-layer takeover list with the host preset catalog snapshot (design 10.2: the settings page warns in yellow only when the effective list contains the official `auto`; `readable=false` means the catalog could not be read and the client must not guess). `effective` is resolved by the same route function the approval path uses (five sources: session choice, delegated root explicit choice, execution-model rules, global default, execution model; including the in-process tool-support table): when the selected route is skipped, the row that explains the fallback carries the actual receiver and reason, so the page never names a route the approval will not call. `blockedBy="official-auto"` means the session (or its root) is on the host official auto preset and the control stays hidden. A degraded config read reports configError instead of throwing. `driveTypes` carries the drive-type query health snapshot (unavailable, failures, reason, timeoutMs) for the settings page notice under the network-share switch (design 10.2); it is present even when no query has run.\n */',
+              '/**\n * Read one session reviewer model state.\n * @param args - session id.\n * @returns session value, the delegated root explicit choice (rootChoiceModel/rootChoiceEffort, only for a subagent session whose root has an explicit choice and that has no own choice), global default, the effective layer, modelIssues rows (scope/ruleProvider/ruleModel/configured/reason/effectiveLayer/effectiveModel), storeCorrupt for a corrupt local selection file, the global takeover state (`takeover`: active/blocked/reason from config health), the host platform (`platform`) used for the non-Windows network-share limit, and the trace view switches. `configSources` carries the per-field source labels of the settings page from the configuration layers (keys are field paths, values are the source enum; null means the configuration layers could not be read, a missing key means unknown). `triggerPresets` carries the effective-layer takeover list with the host preset catalog snapshot (design 10.2: the settings page warns in yellow only when the effective list contains the official `auto`; `readable=false` means the catalog could not be read and the client must not guess). `effective` is resolved by the same route function the approval path uses (five sources: session choice, delegated root explicit choice, execution-model rules, global default, execution model; including the in-process tool-support table): when the selected route is skipped, the row that explains the fallback carries the actual receiver and reason, so the page never names a route the approval will not call. `blockedBy="official-auto"` means the session (or its root) is on the host official auto preset and the control stays hidden. A degraded config read reports configError instead of throwing. `executionModel`/`executionModelSource` carry the session execution model the approval route follows when no agent exists yet (before the first message): request-header/agent-options, session-selection (host 0.3.0 modelSelection projection), host-default, or null.\n */',
           },
           {
             kind: 'method',
@@ -905,7 +883,15 @@ export const TYPERT = {
             signature: '@Remote("setSessionModel") setSessionModel(args: { sessionId: string; model: string | null; effort?: string }): SetSessionModelResult',
             summary: 'Set or clear the per-session reviewer model and its reasoning effort.',
             jsDoc:
-              '/**\n * Set or clear the per-session reviewer model (only the file carrier is written; no host session event).\n * @param args - session id, model reference (null clears), optional effort.\n * @returns `{ ok }`, `{ ok: true, backupFile }` when a corrupt selection file was backed up, or `{ ok: false, error }` with a stable code.\n */',
+              '/**\n * Set or clear the per-session reviewer model (only the file carrier is written; no host session event).\n * @param args - session id, model reference (null clears), optional effort.\n * @returns `{ ok }`, `{ ok: true, backupFile }` when a corrupt selection file was backed up (plus `lostSessions` for sessions that still need re-selection), or `{ ok: false, error }` with a stable code.\n */',
+          },
+          {
+            kind: 'method',
+            name: 'setUiLanguage',
+            signature: '@Remote("setUiLanguage") setUiLanguage(args: { language: string }): SetUiLanguageResult',
+            summary: 'Report the resolved DSH interface language (zh/en) so plugin-authored texts follow it when language.ui is auto.',
+            jsDoc:
+              '/**\n * Report the resolved interface language chosen by the client (design-030-r2 §10.3). Used only when `language.ui` is `auto`: the last report wins, no report falls back to `zh`. Explicit `zh`/`en` in settings always wins. Idempotent; values other than `zh`/`en` return `invalid` and are ignored.\n * @param args - `language`: `zh` or `en`.\n * @returns `{ status: "ok" }` or `{ status: "invalid" }`.\n */',
           },
           {
             kind: 'method',
@@ -927,7 +913,7 @@ export const TYPERT = {
             signature: '@Remote("pendingState") pendingState(args: { sessionId: string }): PendingState',
             summary: 'List the in-flight auto-approval cards of one session.',
             jsDoc:
-              '/**\n * List the in-flight auto-approval cards of one session.\n * @param args - session id.\n * @returns status ok/failed (runtime unavailable reports failed, never a fake empty success), a server revision, and entries with approvalId for answering, stage, cause (deny/error/timeout/queue-timeout/queue-full/assemble-timeout; 旧记录回读按原值), the action kind (command/program/arguments/none), the action preview or argument summary in command (2048-byte preview for command/program, empty when there is no displayable text), commandDigest (sha256 digest identifier of the full action text, null when no text so the client shows no expand control) and commandBytes (full text size in bytes), escalation reason, a per-phase real deadline (deadlineKind review/human, null when unknown) and answerable flag, optional limit and failureCode (this failure locating facts and port code, same source and value as traceRecord), and optional conclusion (structured model risk/authorization/rationale plus model-given missingScope/unverifiedFact and legacy scope/unverifiedFact/continueFrom when present). During review the countdown is the review budget; after handoff it is the human wait. Material-fixed state is a record field (traceRecord), not a card field.\n */',
+              '/**\n * List the in-flight auto-approval cards of one session.\n * @param args - session id.\n * @returns status ok/failed (runtime unavailable reports failed, never a fake empty success), a server revision, and entries with approvalId for answering, stage, cause (deny/error/timeout/queue-timeout/queue-full/assemble-timeout; 旧记录回读按原值), the action kind (command/program/arguments/none), the action preview or argument summary in command (2048-byte preview for command/program, empty when there is no displayable text), commandDigest (sha256 digest identifier of the full action text, null when no text so the client shows no expand control) and commandBytes (full text size in bytes), escalation reason, a per-phase real deadline (deadlineKind review/queue/human, null when unknown; `queue` is the fixed 180 s queue wait, the client shows no seconds for it) and answerable flag, the bound receiver `model` (null before the route resolves) with `effort` (null or empty = automatic), `queueAhead` (requests ahead in FIFO plus same-task reviews holding the task slot; null when not queued), optional limit and failureCode (this failure locating facts and port code, same source and value as traceRecord; `provider-rate-limited` after 429 backoff is exhausted), and optional conclusion (structured model risk/authorization/rationale plus model-given missingScope/unverifiedFact and legacy scope/unverifiedFact/continueFrom when present). During review the countdown is the review budget; after handoff it is the human wait. Material-fixed state is a record field (traceRecord), not a card field.\n */',
           },
           {
             kind: 'method',
@@ -1006,9 +992,8 @@ export const TYPERT = {
           },
         ],
         types: [
-          { name: 'CrossApprovalView', declaration: 'export interface CrossApprovalView { enabled: boolean; capture: "off" | "summary" | "full"; lastUse: { at: number; outcome: "used" | "none"; reason?: string; referenceCount: number } | null; retention?: { location: string; keepSessions: number; maxBytes: number } | null }' },
           { name: 'PresetRepairResult', declaration: 'export interface PresetRepairResult { status: string; canAdd?: boolean; profile?: string; oldTableOverride?: boolean; missingReason?: "old-table" | "catalog" | "plain" | string; reason?: string; operationId?: string }' },
-          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionStoreState?: "none" | "set" | "unreadable" | "corrupt" | "damaged"; fallbackReason?: string; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; configHealth?: ConfigHealth | null; platform: string; savedAutoListed?: boolean; currentOfficialAuto?: boolean; triggerPresets?: TriggerPresets | null; trace: { capture: string; ownView: boolean; turnSummary: boolean; legacyRow: boolean }; configError?: string; configSources?: ConfigSources | null; configEffective?: Record<string, unknown>; driveTypes?: DriveTypesHealth; crossApproval?: CrossApprovalView; concurrency?: ConcurrencyView; delivery?: DeliveryView; install?: InstallView }' },
+          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionStoreState?: "none" | "set" | "unreadable" | "corrupt" | "damaged"; fallbackReason?: string; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; configHealth?: ConfigHealth | null; executionModel?: { provider: string; model: string } | null; executionModelSource?: "request-header" | "agent-options" | "session-selection" | "host-default" | null; platform: string; savedAutoListed?: boolean; currentOfficialAuto?: boolean; triggerPresets?: TriggerPresets | null; trace: { capture: string; ownView: boolean; turnSummary: boolean }; configError?: string; configSources?: ConfigSources | null; configEffective?: Record<string, unknown>; concurrency?: ConcurrencyView; delivery?: DeliveryView; install?: InstallView }' },
           { name: 'ConfigSourceValue', declaration: 'export type ConfigSourceValue = "plugin-default" | "host-config" | "user-setting" | "session-setting" | "unknown"' },
           { name: 'ConfigSources', declaration: 'export type ConfigSources = Record<string, ConfigSourceValue | null>' },
           { name: 'ConfigHealth', declaration: 'export interface ConfigHealth { status?: string; takeover: "active" | "blocked"; reason?: string; detail?: string }' },
@@ -1016,7 +1001,7 @@ export const TYPERT = {
           { name: 'HoldReason', declaration: 'export type HoldReason = "model-wait" | "investigation" | "host-read" | "other-work"' },
           { name: 'ReasonCounts', declaration: 'export interface ReasonCounts { "model-wait"?: number; investigation?: number; "host-read"?: number; "other-work"?: number }' },
           { name: 'ReservedSlot', declaration: 'export interface ReservedSlot { provider: string; model: string; count: number; reasonCounts?: ReasonCounts; admittedCap?: number }' },
-          { name: 'ConcurrencyView', declaration: 'export interface ConcurrencyView { max?: number; perSession?: number; models?: { provider: string; model: string; max: number }[]; queueMax?: number; queueTimeoutMs?: number; queueCountsTowardReview?: boolean; running?: number; queued?: number; unconfirmedStreams: number; unconfirmedStreamsOverflowed: number; routeSuspended: SuspendedRoute[]; reservedSlots: ReservedSlot[]; globalReserved?: number; capMax?: { provider: string; model: string; capMax: number }[]; capMaxSource?: "registry" | "derived"; streamSuspendThreshold: number }' },
+          { name: 'ConcurrencyView', declaration: 'export interface ConcurrencyView { max?: number | null; perTask?: number; models?: { provider: string; model: string; max: number }[]; running?: number; queued?: number; unconfirmedStreams: number; unconfirmedStreamsOverflowed: number; routeSuspended: SuspendedRoute[]; reservedSlots: ReservedSlot[]; globalReserved?: number; capMax?: { provider: string; model: string; capMax: number }[]; capMaxSource?: "registry" | "derived"; streamSuspendThreshold: number }' },
           { name: 'DeliveryEvent', declaration: 'export interface DeliveryEvent { eventId: string; residualId: string; eventKind: string; recordDone: boolean; auditDone: boolean; writingOutlets: ("record" | "audit")[] }' },
           { name: 'DeliveryFailure', declaration: 'export interface DeliveryFailure { eventId: string; residualId: string; outlet: "record" | "audit" | "audit-file"; state: "failed" | "uncertain"; attempts: number; lastError: string; path?: string; operation?: "append" | "rotate" | "delete" }' },
           { name: 'FileWriter', declaration: 'export interface FileWriter { path: string; headOperation: "append" | "rotate" | "delete"; queued: number }' },
@@ -1028,14 +1013,14 @@ export const TYPERT = {
           { name: 'StopReport', declaration: 'export interface StopReport { drained?: boolean; pendingExtras?: number; auditQueued?: number; auditWriting?: number; auditFlushed?: boolean; unpersisted?: number; sessions?: number; residuals: ResidualEntry[]; unconfirmedStreams: number; reservedSlots: ReservedSlot[]; pendingReviews: PendingReview[]; residualEvents: DeliveryEvent[]; deliveryFailures: DeliveryFailure[]; failureOverflowed: number; fileWriters: FileWriter[] }' },
           { name: 'TriggerPresets', declaration: 'export interface TriggerPresets { list: string[]; readable: boolean; catalog: { names: string[]; presets: PresetRow[] } | null }' },
           { name: 'PresetRow', declaration: 'export interface PresetRow { id: string; label: string; description: string; isDefault: boolean; isAuto: boolean; sandbox?: string; approval?: string }' },
-          { name: 'DriveTypesHealth', declaration: 'export interface DriveTypesHealth { unavailable: boolean; failures: number; reason: "start-failed" | "timeout" | "bad-result" | null; timeoutMs: number }' },
           { name: 'InstallView', declaration: 'export interface InstallView { status: string; reason?: string; detail?: string; fileService?: { status: "available" | "unavailable" | "unknown"; code?: "FS_UNAVAILABLE" }; stateFile?: { exists: boolean; corrupt?: boolean; error?: string }; probeFailed?: boolean }' },
           { name: 'ModelIssue', declaration: 'export interface ModelIssue { scope: string; ruleProvider: string | null; ruleModel: string; configured: string; reason: string; effectiveLayer: string; effectiveModel: string }' },
-          { name: 'SetSessionModelResult', declaration: 'export interface SetSessionModelResult { ok: boolean; error?: string; backupFile?: string; backupKind?: "corrupt" | "damaged" }' },
+          { name: 'SetSessionModelResult', declaration: 'export interface SetSessionModelResult { ok: boolean; error?: string; backupFile?: string; backupKind?: "corrupt" | "damaged"; lostSessions?: string[] }' },
+          { name: 'SetUiLanguageResult', declaration: 'export interface SetUiLanguageResult { status: "ok" | "invalid" }' },
           { name: 'ModelEfforts', declaration: 'export interface ModelEfforts { efforts: { id: string }[]; defaultEffort: string }' },
           { name: 'ModelCatalog', declaration: 'export interface ModelCatalog { providers: { id: string; models: { id: string }[] }[] }' },
           { name: 'PendingState', declaration: 'export interface PendingState { status: "ok" | "failed"; revision: number; entries: PendingEntry[]; reason?: string }' },
-          { name: 'PendingEntry', declaration: 'export interface PendingEntry { approvalId: string; callId: string; state: "reviewing" | "waiting-human"; stage: string; cause: string; reason: string; startedAt: number; deadlineAt: number | null; deadlineKind: "review" | "human" | null; remainingMs?: number | null; answerable: boolean; toolName: string; actionKind: "command" | "program" | "arguments" | "none"; command: string; commandDigest: string | null; commandBytes: number; escalationReason: string; updatedAt: number; limit?: LimitFact | null; failureCode?: string | null; conclusion?: Conclusion | null }' },
+          { name: 'PendingEntry', declaration: 'export interface PendingEntry { approvalId: string; callId: string; state: "reviewing" | "waiting-human"; stage: string; cause: string; reason: string; startedAt: number; deadlineAt: number | null; deadlineKind: "review" | "queue" | "human" | null; remainingMs?: number | null; model?: { provider: string; model: string } | null; effort?: string | null; queueAhead?: number | null; answerable: boolean; toolName: string; actionKind: "command" | "program" | "arguments" | "none"; command: string; commandDigest: string | null; commandBytes: number; escalationReason: string; updatedAt: number; limit?: LimitFact | null; failureCode?: string | null; conclusion?: Conclusion | null }' },
           { name: 'LimitFact', declaration: 'export interface LimitFact { category: string; field: string | null; fieldRow?: string; adjustable: "plugin" | "service" | "none"; value: number | null; unit: string | null; source: string | null; usage: number | null; usageUnit: string | null; missing: ("limit" | "usage")[] }' },
           { name: 'ReviewFailure', declaration: '/** design 8.4: facts of the automatic-stage failure or timeout that led to the manual handoff; absent when the model denied. */ export interface ReviewFailure { failureCategory: string; failureStage: string; failureCode?: string; limit?: LimitFact | null }' },
           { name: 'UnverifiedFact', declaration: 'export interface UnverifiedFact { role: string; kind: string; sessionId?: string; sourceRole?: string; detail?: string; permissionTarget?: boolean }' },
@@ -1046,7 +1031,7 @@ export const TYPERT = {
           { name: 'PendingSessionsResult', declaration: 'export interface PendingSessionsResult { status: "ok" | "failed"; revision: number; entries: { sessionId: string; actionable: boolean; revision: number }[]; reason?: string }' },
           { name: 'PresetCatalog', declaration: 'export interface PresetCatalog { presets: PresetRow[]; configured: string[] }' },
           { name: 'TraceRecordsResult', declaration: 'export interface TraceRecordsResult { status: "ok" | "partial" | "failed"; records: TraceRecordRow[]; hasUnpersisted: boolean; reason?: string; degraded?: string; readState?: "complete" | "partial" | "unreadable"; damagedLines?: number; tornLastLine?: boolean; hasMore?: boolean; cursor?: string | null }' },
-          { name: 'TraceRecordRow', declaration: 'export interface TraceRecordRow { approvalId: string; sessionId: string | null; toolName: string | null; origin: string | null; escalation: string | null; startedAt: number | null; endedAt: number | null; queueMs: number | null; assembleMs?: number | null; reviewMs: number | null; toolMs?: number | null; humanWaitMs: number | null; finalOutcome: string | null; decisionSource: string | null; modelOutcome: string | null; actualModel: string | null; effort: string | null; risk: string | null; riskSource: string | null; authorization: string | null; authorizationSource: string | null; failureCategory: string | null; decisionRuleKind: string | null; unpersisted: boolean; legacy?: boolean; recordSessionId?: string | null; rootSessionId?: string | null; parentSessionId?: string | null }' },
+          { name: 'TraceRecordRow', declaration: 'export interface TraceRecordRow { approvalId: string; sessionId: string | null; toolName: string | null; toolArgsSummary?: string | null; requestReason?: string | null; origin: string | null; escalation: string | null; startedAt: number | null; endedAt: number | null; queueMs: number | null; assembleMs?: number | null; reviewMs: number | null; toolMs?: number | null; humanWaitMs: number | null; finalOutcome: string | null; decisionSource: string | null; modelOutcome: string | null; actualProvider?: string | null; actualModel: string | null; effort: string | null; risk: string | null; riskSource: string | null; authorization: string | null; authorizationSource: string | null; failureCategory: string | null; failureCode?: string | null; modelCalls?: number | null; attempts?: number | null; formatRepairs?: number | null; rateLimitRetries?: number | null; rateLimitWaitMs?: number | null; taskKey?: string | null; subagentLabel?: string | null; decisionRuleKind: string | null; unpersisted: boolean; legacy?: boolean; recordSessionId?: string | null; rootSessionId?: string | null; parentSessionId?: string | null }' },
           { name: 'RuleHit', declaration: 'export interface RuleHit { rule: string; form: string; key: string; wrapDepth: number }' },
           { name: 'TraceRecordField', declaration: 'export interface TraceRecordField { field: string; version: string; totalChars: number; previewChars: number; savedPart: boolean; unknownComplete: boolean }' },
           { name: 'TraceRecordSegment', declaration: 'export interface TraceRecordSegment { field: string; offset: number; nextOffset: number; text: string; totalChars: number; complete: boolean; version: string; savedPart: boolean; unknownComplete: boolean }' },

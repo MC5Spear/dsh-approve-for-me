@@ -10,6 +10,7 @@ import {
   Config,
   backtrackingRiskOf,
   checkConfigWrite,
+  checkExplicitNulls,
   checkPattern,
   configWriteErrorOf,
   normalizeConfig,
@@ -28,14 +29,14 @@ import { configSourcesSchema } from '../typert.host.js';
 import { readFileSync } from 'node:fs';
 
 const VOLATILE_PATHS = [
-  'mode', 'allowEscalationTo', 'unknownSubject', 'fallback',
-  'trigger.presets', 'trigger.unknown', 'trigger.subagents', 'trigger.auditEverySkip',
-  'reviewer.model', 'reviewer.parentModelRules', 'reviewer.timeoutMs', 'reviewer.allowShareReads', 'reviewer.reusePastAnalyses',
-  'human.timeoutMs', 'human.timeoutFrom',
-  'concurrency.max', 'concurrency.perSession', 'concurrency.models', 'concurrency.queueMax', 'concurrency.queueTimeoutMs', 'concurrency.queueCountsTowardReview',
-  'ui.humanCardDuringReview', 'ui.inject',
-  'ui.trace.ownView', 'ui.trace.capture', 'ui.trace.turnSummary', 'ui.trace.legacyRow', 'ui.trace.diskKeepSessions', 'ui.trace.diskMaxBytes',
-  'language.ui', 'language.agent',
+  'mode', 'allowEscalationTo', 'fallback', 'rules.h2Mode',
+  'trigger.presets', 'trigger.unknown', 'trigger.subagents',
+  'reviewer.model', 'reviewer.parentModelRules', 'reviewer.timeoutMs', 'reviewer.allowShareReads',
+  'human.timeoutMs',
+  'concurrency.max', 'concurrency.perTask', 'concurrency.models',
+  'ui.cardStyleDuringReview', 'ui.inject',
+  'ui.trace.ownView', 'ui.trace.capture', 'ui.trace.turnSummary', 'ui.trace.diskKeepSessions', 'ui.trace.diskMaxBytes',
+  'language.ui', 'language.prompt',
 ];
 const NON_VOLATILE_PATHS = ['enabled', 'audit.enabled', 'audit.includePrompt', 'audit.includeRaw', 'audit.maxLineBytes', 'context.redactPatterns'];
 const at = (object, path) => path.split('.').reduce((node, key) => node?.[key], object);
@@ -50,25 +51,31 @@ test('默认值：§5.3 全部生效字段按设计落值，退役字段不进�
   assert.equal('tools' in cfg, false, '旧工具名单已退役，生效配置不含它');
   assert.equal('denyPatterns' in cfg, false, '用户文本拒绝规则已退役，生效配置不含它');
   assert.equal(cfg.allowEscalationTo, 'danger-full-access');
-  assert.equal(cfg.unknownSubject, 'reject');
+  assert.equal('unknownSubject' in cfg, false, 'unknownSubject 已退役：无法辨认的动作固定拒绝');
+  assert.deepEqual(cfg.rules, { h2Mode: 'strict' });
   assert.equal(cfg.fallback, 'reject');
-  assert.deepEqual(cfg.trigger, { presets: ['auto-approve'], unknown: 'skip', subagents: 'review', auditEverySkip: false });
+  assert.deepEqual(cfg.trigger, { presets: ['auto-approve'], unknown: 'skip', subagents: 'review' });
   assert.equal(cfg.reviewer.model, '');
   assert.deepEqual(cfg.reviewer.parentModelRules, []);
   assert.equal('byParentModel' in cfg.reviewer, false, '旧 byParentModel 已退役，不进生效配置');
+  assert.equal('reusePastAnalyses' in cfg.reviewer, false, 'reusePastAnalyses 已退役');
   assert.equal(cfg.reviewer.timeoutMs, 180000);
   assert.equal(REVIEWER_TIMEOUT_DEFAULT_MS, 180000);
   for (const key of ['maxTokens', 'temperature', 'interpreterHints']) {
     assert.equal(key in cfg.reviewer, false, `reviewer.${key} 已退役，生效配置不含它`);
   }
   assert.equal(cfg.reviewer.allowShareReads, false, '共享盘读取默认关闭：新装与从没有此设置的版本升级都是关闭（需求 3.2.2）');
-  assert.deepEqual(cfg.human, { timeoutMs: 300000, timeoutFrom: 'request' });
-  assert.deepEqual(cfg.concurrency, { max: 2, perSession: 1, models: [], queueMax: 8, queueTimeoutMs: 30000, queueCountsTowardReview: false });
-  assert.deepEqual(cfg.ui.trace, { ownView: true, capture: 'summary', turnSummary: true, legacyRow: false, diskKeepSessions: 0, diskMaxBytes: 0 }, '磁盘清扫默认关闭：0 = 不自动清扫（design §5.3）；legacyRow 默认仍为 false');
+  assert.deepEqual(cfg.human, { timeoutMs: 300000 });
+  assert.equal('timeoutFrom' in cfg.human, false, 'human.timeoutFrom 已退役：固定从转交起算');
+  assert.deepEqual(cfg.concurrency, { max: 4, perTask: 1, models: [] });
+  assert.deepEqual(cfg.ui.trace, { ownView: true, capture: 'summary', turnSummary: true, diskKeepSessions: '', diskMaxBytes: '' }, '磁盘清扫默认留空：不限；旧 0 读取时归一为 ""');
   assert.equal('maxRecords' in cfg.ui.trace, false);
   assert.equal('maxBytes' in cfg.ui.trace, false);
-  assert.deepEqual(cfg.language, { ui: 'auto', agent: 'en' });
-  assert.equal(cfg.ui.humanCardDuringReview, true);
+  assert.equal('legacyRow' in cfg.ui.trace, false);
+  assert.equal(cfg.ui.cardStyleDuringReview, 'compact');
+  assert.equal('humanCardDuringReview' in cfg.ui, false);
+  assert.deepEqual(cfg.language, { ui: 'auto', prompt: 'en' });
+  assert.equal('agent' in cfg.language, false, 'language.agent 已退役，只在读取时作 language.prompt 回退');
   assert.equal(cfg.ui.inject, 'all');
   assert.equal('injectMaxBytes' in cfg.ui, false);
   assert.deepEqual(cfg.audit, { enabled: true, includePrompt: false, includeRaw: false, maxLineBytes: 4096 });
@@ -125,45 +132,78 @@ test('共享盘读取开关 reviewer.allowShareReads：默认关闭、只有严�
   assert.equal(normalizeConfig(Config({})).reviewer.allowShareReads, false, '另一份配置仍是默认关闭');
 });
 
-test('跨审批参考往次分析开关 reviewer.reusePastAnalyses：默认关闭、只有严格 true 开启、与共享盘读取独立、非布尔拒绝', () => {
-  assert.equal(normalizeConfig(Config({})).reviewer.reusePastAnalyses, false, '缺席即关闭');
-  assert.equal(normalizeConfig(Config({ reviewer: { allowShareReads: true } })).reviewer.reusePastAnalyses, false, '开启共享盘读取不等于同意复用分析');
-  assert.equal(normalizeConfig(Config({ reviewer: { reusePastAnalyses: true } })).reviewer.reusePastAnalyses, true);
-  assert.equal(normalizeConfig(Config({ reviewer: { reusePastAnalyses: false } })).reviewer.reusePastAnalyses, false);
-  for (const bad of ['true', 1, 'yes']) {
-    const value = { reviewer: { reusePastAnalyses: bad } };
-    assert.throws(() => Config(value), undefined, `reviewer.reusePastAnalyses=${JSON.stringify(bad)} 装载必须拒绝`);
-    assert.equal(validateConfigWrite(value).ok, false, `reviewer.reusePastAnalyses=${JSON.stringify(bad)} 写通道必须拒绝`);
-  }
-  assert.equal(normalizeConfig(Config({ reviewer: { reusePastAnalyses: null } })).reviewer.reusePastAnalyses, false, 'null 装载按缺席：关闭');
-  assert.equal(validateConfigWrite({ reviewer: { reusePastAnalyses: null } }).ok, false, 'null 写通道拒绝');
+test('0.3.0 r2 新字段与退役别名：rules.h2Mode、ui.cardStyleDuringReview、language.prompt、旧 language.agent 回退', () => {
+  assert.equal(normalizeConfig(Config({ rules: { h2Mode: 'recurse-and-autovar' } })).rules.h2Mode, 'recurse-and-autovar');
+  assert.equal(normalizeConfig(Config({})).ui.cardStyleDuringReview, 'compact');
+  assert.equal(normalizeConfig(Config({ ui: { cardStyleDuringReview: 'expanded' } })).ui.cardStyleDuringReview, 'expanded');
+  assert.equal(normalizeConfig(Config({})).language.prompt, 'en');
+  assert.equal(normalizeConfig(Config({ language: { prompt: 'zh' } })).language.prompt, 'zh');
+  // 旧 language.agent 只在未显式写 prompt 时作为回退（仅 zh/en）；不进入生效配置。
+  assert.equal(normalizeConfig(Config({ language: { agent: 'zh' } })).language.prompt, 'zh');
+  assert.equal(normalizeConfig(Config({ language: { agent: 'zh', prompt: 'en' } })).language.prompt, 'en');
+  assert.equal('agent' in normalizeConfig(Config({ language: { agent: 'zh' } })).language, false);
+  assert.equal(validateConfigWrite({ language: { agent: 'zh' } }).ok, false, '旧键经写通道仍按退役字段拒绝');
+  assert.equal(validateConfigWrite({ language: { agent: 'zh' } }).code, CONFIG_WRITE_RETIRED_FIELD);
+  // 退役字段与只读占位内容非法也不阻止装载，不进生效配置。
+  const cfg = normalizeConfig(Config({
+    unknownSubject: 'ask',
+    trigger: { auditEverySkip: true },
+    reviewer: { reusePastAnalyses: true },
+    human: { timeoutFrom: 'handoff' },
+    concurrency: { queueMax: 0, queueTimeoutMs: 0, queueCountsTowardReview: true, perSession: 5 },
+    ui: { humanCardDuringReview: false, trace: { legacyRow: true } },
+    language: { agent: 'zh', ui: 'auto' },
+  }));
+  assert.equal('unknownSubject' in cfg, false);
+  assert.equal('auditEverySkip' in cfg.trigger, false);
+  assert.equal('reusePastAnalyses' in cfg.reviewer, false);
+  assert.equal('timeoutFrom' in cfg.human, false);
+  assert.deepEqual(cfg.concurrency, { max: 4, perTask: 1, models: [] }, '旧 perSession 不迁移到 perTask，按默认 1 生效');
+  assert.equal('humanCardDuringReview' in cfg.ui, false);
+  assert.equal(cfg.ui.cardStyleDuringReview, 'compact');
+  assert.equal('legacyRow' in cfg.ui.trace, false);
+  assert.equal(cfg.language.prompt, 'zh', '旧 language.agent=zh 作为 prompt 回退');
 });
 
 // ── 零值与范围（requirements §5.2；INV-11） ───────────────────────────────
 
-test('零值按字段解释并原样保留，不静默换成其他值；退役字段的旧 0 值不生效也不影响校验', () => {
+test('零值与上限：0 与非法上限必成字段错误，不静默回落默认；旧 disk*=0 归一为 ""（不限）', () => {
+  // 仍合法的零值字段原样保留。
   const cfg = normalizeConfig(Config({
     reviewer: { timeoutMs: 0, maxTokens: 0, temperature: 0 },
     human: { timeoutMs: 0 },
-    concurrency: { max: 0, perSession: 0, queueMax: 0, queueTimeoutMs: 0 },
-    ui: { injectMaxBytes: 0, trace: { maxRecords: 0, maxBytes: 0, diskKeepSessions: 0, diskMaxBytes: 0 } },
     audit: { maxLineBytes: 0 },
     trigger: { presets: [] },
+    concurrency: { max: '', perTask: 1 },
+    ui: { trace: { diskKeepSessions: 0, diskMaxBytes: 0 } },
   }));
-  assert.equal(cfg.reviewer.timeoutMs, 0);
+  assert.equal(cfg.reviewer.timeoutMs, 0, 'timeoutMs=0 保持立即超时');
   for (const key of ['maxTokens', 'temperature']) assert.equal(key in cfg.reviewer, false, `退役 reviewer.${key} 不进生效配置`);
   assert.equal(cfg.human.timeoutMs, 0);
-  assert.deepEqual(cfg.concurrency, { max: 0, perSession: 0, models: [], queueMax: 0, queueTimeoutMs: 0, queueCountsTowardReview: false });
-  assert.equal('injectMaxBytes' in cfg.ui, false);
-  for (const key of ['maxRecords', 'maxBytes']) assert.equal(key in cfg.ui.trace, false, `退役 ui.trace.${key} 不进生效配置`);
-  assert.equal(cfg.ui.trace.diskKeepSessions, 0);
-  assert.equal(cfg.ui.trace.diskMaxBytes, 0);
+  assert.deepEqual(cfg.concurrency, { max: '', perTask: 1, models: [] });
+  assert.equal(cfg.ui.trace.diskKeepSessions, '', '旧 0 读取归一为 ""（不限）');
+  assert.equal(cfg.ui.trace.diskMaxBytes, '', '旧 0 读取归一为 ""（不限）');
   assert.equal(cfg.audit.maxLineBytes, 0);
   assert.deepEqual(cfg.trigger.presets, []);
+  // 非法上限必须报错，不回落默认：`concurrency.max` 为 0/负数/小数/字符串；`models[].max` 缺键/0/空串。
+  for (const bad of [0, -1, 1.5, '2', true]) {
+    assert.throws(() => normalizeConfig(Config({ concurrency: { max: bad } })), /concurrency\.max/u, `concurrency.max=${String(bad)} 必须拒绝`);
+  }
+  assert.throws(() => normalizeConfig(Config({ concurrency: { max: 0 } })), /须留空（不限）或填 >= 1 的整数/u);
+  assert.throws(() => normalizeConfig(Config({ concurrency: { perTask: 0 } })), /concurrency\.perTask/u);
+  assert.throws(() => normalizeConfig(Config({ concurrency: { models: [{ provider: 'p', model: 'm', max: 0 }] } })), /concurrency\.models\[0\]\.max/u);
+  assert.throws(() => normalizeConfig(Config({ concurrency: { models: [{ provider: 'p', model: 'm' }] } })), /concurrency\.models\[0\]\.max/u);
+  assert.throws(() => normalizeConfig(Config({ concurrency: { models: [{ provider: 'p', model: 'm', max: '' }] } })), /concurrency\.models\[0\]\.max/u);
+  // 显式 null 经 checkExplicitNulls 拒绝、读取校验同样拒绝，不静默回落默认。
+  assert.throws(() => checkExplicitNulls({ concurrency: { max: null } }), /concurrency\.max/u, '显式 null 仍非法');
+  assert.throws(
+    () => normalizeConfig({ ...Config({}), concurrency: { ...Config({}).concurrency, max: null } }),
+    /concurrency\.max/u,
+  );
 });
 
 test('毫秒字段：2147483647 通过、2147483648 与负数和小数拒绝，字符串数字可见拒绝', () => {
-  for (const [section, field] of [['reviewer', 'timeoutMs'], ['human', 'timeoutMs'], ['concurrency', 'queueTimeoutMs']]) {
+  for (const [section, field] of [['reviewer', 'timeoutMs'], ['human', 'timeoutMs']]) {
     assert.doesNotThrow(() => normalizeConfig(Config({ [section]: { [field]: MS_MAX } })));
     for (const bad of [MS_MAX + 1, -1, 1.5, '5']) {
       // 装载层由 schema 拒绝（schemastery ValidationError）；读取层再由逐项校验拒绝。
@@ -213,9 +253,10 @@ test('退役的温度、回复上限、解释器提醒与记录读取/通知长�
 
 test('枚举闭集：非法值在装载与写通道都拒绝，不回落默认', () => {
   for (const [section, field, bad] of [
-    ['mode', '', 'sometimes'], ['allowEscalationTo', '', 'read-only'], ['unknownSubject', '', 'ask'], ['fallback', '', 'allow'],
-    ['trigger', 'unknown', 'review-or-skip'], ['trigger', 'subagents', 'deny'], ['human', 'timeoutFrom', 'start'],
-    ['ui', 'inject', 'some'], ['ui', 'trace', 'debug'], ['language', 'agent', 'fr'], ['language', 'ui', 'zh-CN'],
+    ['mode', '', 'sometimes'], ['allowEscalationTo', '', 'read-only'], ['fallback', '', 'allow'],
+    ['trigger', 'unknown', 'review-or-skip'], ['trigger', 'subagents', 'deny'],
+    ['ui', 'inject', 'some'], ['ui', 'trace', 'debug'], ['language', 'ui', 'zh-CN'],
+    ['language', 'prompt', 'fr'], ['ui', 'cardStyleDuringReview', 'wide'], ['rules', 'h2Mode', 'lenient'],
   ]) {
     const value = section === 'ui' && field === 'trace' ? { ui: { trace: { capture: bad } } } : (field ? { [section]: { [field]: bad } } : { [section]: bad });
     assert.throws(() => Config(value), undefined, `${section}${field ? `.${field}` : ''}=${bad} 装载必须拒绝`);
@@ -300,22 +341,28 @@ test('reviewer.model：provider/model 或 { model, effort }；旧 byParentModel 
   assert.equal('byParentModel' in cfg.reviewer, false, '退役字段不校验、不进入生效配置');
 });
 
-test('concurrency.models：完整路由分列、旧版合写路由拆分、重复完整路由拒绝、max 非负整数、容量', () => {
+test('concurrency.models：完整路由分列、旧版合写路由拆分、重复完整路由拒绝、max 必填正整数、容量', () => {
   const row = (provider, model, max) => ({ provider, model, max });
   assert.deepEqual(normalizeConfig(Config({ concurrency: { models: [row('p', 'm', 1)] } })).concurrency.models, [row('p', 'm', 1)]);
-  // ISS-632：旧版已保存的 {model:"供应商/模型", max} 升级后按首个 / 拆分，max 含 0 原样保留。
+  // ISS-632 升级：旧版已保存的 {model:"供应商/模型", max} 按首个 / 拆分；max 必填正整数，旧 0 行升级后报可见错误。
   assert.deepEqual(
-    normalizeConfig(Config({ concurrency: { models: [{ model: 'zai/glm-5.4', max: 0 }, { model: 'p/m/n', max: 3 }] } })).concurrency.models,
-    [row('zai', 'glm-5.4', 0), row('p', 'm/n', 3)],
+    normalizeConfig(Config({ concurrency: { models: [{ model: 'zai/glm-5.4', max: 2 }, { model: 'p/m/n', max: 3 }] } })).concurrency.models,
+    [row('zai', 'glm-5.4', 2), row('p', 'm/n', 3)],
+  );
+  assert.throws(
+    () => normalizeConfig(Config({ concurrency: { models: [{ model: 'zai/glm-5.4', max: 0 }] } })),
+    /concurrency\.models\[0\]\.max/u,
+    '旧 max=0 行不静默回落，报字段错误',
   );
   // 写入口必须与读取同一口径：旧行原样保存不能被拒，拆不出 provider 的行仍拒绝。
-  assert.deepEqual(checkConfigWrite({ concurrency: { models: [{ model: 'zai/glm-5.4', max: 0 }] } }), { ok: true });
+  assert.deepEqual(checkConfigWrite({ concurrency: { models: [{ model: 'zai/glm-5.4', max: 2 }] } }), { ok: true });
+  assert.equal(checkConfigWrite({ concurrency: { models: [{ model: 'zai/glm-5.4', max: 0 }] } }).ok, false);
   // 拆分后两段也 trim，避免“校验能过、调度器按含空格路由精确匹配而静默不生效”。
   assert.deepEqual(
-    normalizeConfig(Config({ concurrency: { models: [{ model: '  zai / glm-5.4  ', max: 0 }] } })).concurrency.models,
-    [row('zai', 'glm-5.4', 0)],
+    normalizeConfig(Config({ concurrency: { models: [{ model: '  zai / glm-5.4  ', max: 4 }] } })).concurrency.models,
+    [row('zai', 'glm-5.4', 4)],
   );
-  assert.equal(checkConfigWrite({ concurrency: { models: [{ model: 'zai / glm-5.4', max: 0 }] } }).ok, true);
+  assert.equal(checkConfigWrite({ concurrency: { models: [{ model: 'zai / glm-5.4', max: 4 }] } }).ok, true);
   assert.equal(checkConfigWrite({ concurrency: { models: [{ model: 'm', max: 1 }] } }).ok, false);
   // 显式坏类型的 provider 不当作缺席：两入口都按原校验拒绝，不被改写成合法路由。
   // 这些形状不经宿主 schema 直接进入读取归一／写入口，核对插件自身不依赖 schema 先行拦截。
@@ -441,10 +488,10 @@ test('ISS-618 写入口校验：出口清单的无效正则、非法标志、超
   const both = checkConfigWrite({ context: { redactPatterns: ['['] }, concurrency: { max: -1 } });
   assert.equal(both.code, CONFIG_WRITE_INVALID);
   assert.match(both.reason, /context\.redactPatterns\[0\].*不可编译/u);
-  assert.match(both.reason, /concurrency\.max 必须是非负整数/u);
+  assert.match(both.reason, /concurrency\.max 须留空（不限）或填 >= 1 的整数/u);
   // 非清单的非法项同样在写入口拒绝（读取时这些项本来就让整份配置失效）。
   assert.equal(checkConfigWrite({ ui: { trace: { capture: 'debug' } } }).code, CONFIG_WRITE_INVALID);
-  assert.equal(checkConfigWrite({ concurrency: { queueTimeoutMs: -1 } }).code, CONFIG_WRITE_INVALID);
+  assert.equal(checkConfigWrite({ concurrency: { perTask: 0 } }).code, CONFIG_WRITE_INVALID);
   assert.equal(checkConfigWrite({ mode: 'sometimes' }).code, CONFIG_WRITE_INVALID);
 });
 
@@ -533,8 +580,11 @@ test('无效配置不冒充默认：整份拒绝并保留上一份有效配置�
   const bad = normalizeConfig(Config({}));
   bad.concurrency.max = -1;
   const errors = validateEffectiveConfig(bad);
-  assert.deepEqual(errors, ['concurrency.max 必须是非负整数']);
+  assert.deepEqual(errors, ['concurrency.max 须留空（不限）或填 >= 1 的整数']);
   assert.throws(() => normalizeConfig(bad), /concurrency\.max/u);
+  const zero = normalizeConfig(Config({}));
+  zero.concurrency.max = 0;
+  assert.throws(() => normalizeConfig(zero), /concurrency\.max/u, '旧 0 不静默翻成不限或默认');
 });
 
 test('ISS-696 设置字段来源：用户覆盖、宿主配置、插件默认与读不到四态按同一路径判定', () => {
@@ -617,7 +667,10 @@ test('ISS-696 配置来源登记对齐：设置页字段＋两张表、CONFIG_SO
   assert.ok(start >= 0 && end > start, 'client.js 应有设置页字段清单');
   const fields = [...source.slice(start, end).matchAll(/path: \[([^\]]*)\]/gu)]
     .map((match) => match[1].split(',').map((part) => part.trim().replace(/^"|"$/gu, '')).join('.'));
-  const settings = [...fields, 'trigger.presets', 'reviewer.model', 'reviewer.parentModelRules', 'concurrency.models'].sort();
+  // 页面不显示的字段（design-030-r2-ui §2）：仍在 CONFIG_SOURCE_PATHS 里登记与 Typert 对齐。
+  const hiddenFields = ['human.timeoutMs', 'trigger.unknown', 'language.prompt', 'ui.trace.diskMaxBytes', 'ui.trace.turnSummary'];
+  const specialFields = ['trigger.presets', 'reviewer.model', 'reviewer.parentModelRules', 'concurrency.models', 'concurrency.perTask'];
+  const settings = [...fields, ...hiddenFields, ...specialFields].sort();
   const declared = [...CONFIG_SOURCE_PATHS, 'concurrency.models', 'reviewer.parentModelRules'].sort();
   assert.deepEqual(declared, settings, '字段清单与 CONFIG_SOURCE_PATHS 对齐，漏登记或名字不一致即失败');
   const objectSchema = configSourcesSchema._def?.innerType ?? configSourcesSchema;

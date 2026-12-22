@@ -454,8 +454,21 @@ test('失败分类：瞬断重试、认证/截断不重试、限流等待时长�
   assert.equal(rate.retryable, true);
   assert.equal(rate.waitMs, 12);
   const noWait = classifyStreamFailure({ assembled: { ok: true, finish: { kind: 'error', failure: { code: 'RATE_LIMIT', status: 429 } } } });
-  assert.equal(noWait.retryable, false);
-  assert.equal(noWait.code, 'provider-wait-unavailable');
+  assert.equal(noWait.retryable, true, '无 Retry-After 的 429 不再秒拒');
+  assert.equal(noWait.code, 'rate-limited');
+  assert.equal(noWait.backoff, true);
+  assert.equal(noWait.waitMs, 2000, '第一次短退避 2 秒');
+  assert.notEqual(noWait.code, 'provider-wait-unavailable');
+  const secondBackoff = classifyStreamFailure({
+    assembled: { ok: true, finish: { kind: 'error', failure: { code: 'RATE_LIMIT', status: 429 } } },
+    rateLimitRetryIndex: 1,
+  });
+  assert.equal(secondBackoff.waitMs, 5000, '第二次短退避 5 秒');
+  const retryAfter = classifyStreamFailure({
+    assembled: { ok: true, finish: { kind: 'error', failure: { code: 'RATE_LIMIT', status: 429, providerRetryAfterMs: 30000 } } },
+  });
+  assert.equal(retryAfter.waitMs, 30000, '有 Retry-After 时按供应商时长');
+  assert.notEqual(retryAfter.backoff, true, '有 Retry-After 保留原等待路径，占外层 attempt');
   const auth = classifyStreamFailure({ assembled: { ok: true, finish: { kind: 'error', failure: { code: 'AUTH', status: 401 } } } });
   assert.equal(auth.retryable, false);
   const context = classifyStreamFailure({ assembled: { ok: true, finish: { kind: 'error', failure: { code: 'CONTEXT_LENGTH_EXCEEDED' } } } });
@@ -468,4 +481,46 @@ test('失败分类：瞬断重试、认证/截断不重试、限流等待时长�
   assert.equal(tool.toolRejected, true);
   const thrown = classifyStreamFailure({ thrown: new Error('socket reset') });
   assert.equal(thrown.retryable, true);
+});
+
+test('失败分类：真实限流状态码样例与消息词边界（429/1302/TOO_MANY_REQUESTS/OVERLOADED/rate-limit）', () => {
+  const rateOf = (failure) => classifyStreamFailure({ assembled: { ok: true, finish: { kind: 'error', failure } } });
+  // Z.AI：HTTP 429，body code 1302（数字码也先按限流）。
+  const zai = rateOf({ code: '1302', status: 429, message: 'Concurrency limit' });
+  assert.equal(zai.code, 'rate-limited');
+  assert.equal(zai.retryable, true);
+  assert.equal(zai.backoff, true);
+  // OpenAI 兼容代理：429 + rate_limit_exceeded。
+  const openai = rateOf({ code: 'rate_limit_exceeded', status: 429, message: 'Rate limit reached' });
+  assert.equal(openai.code, 'rate-limited');
+  assert.equal(openai.retryable, true);
+  // Anthropic 风格：HTTP 529 + overloaded_error。
+  const anthropic = rateOf({ code: 'overloaded_error', status: 529, message: 'Overloaded' });
+  assert.equal(anthropic.code, 'rate-limited');
+  assert.equal(anthropic.backoff, true);
+  // HTTP 429 + OVERLOADED。
+  const overloaded = rateOf({ code: 'OVERLOADED', status: 429 });
+  assert.equal(overloaded.code, 'rate-limited');
+  // TOO_MANY_REQUESTS 结构化码（无 429）。
+  assert.equal(rateOf({ code: 'TOO_MANY_REQUESTS' }).code, 'rate-limited');
+  // 429 即使同时带额度码也先按限流（判定顺序 S12：限流先于不可重试）。
+  assert.equal(rateOf({ code: 'INSUFFICIENT_QUOTA', status: 429 }).code, 'rate-limited');
+  // message 仅在带词边界时命中；13021、14290 等数字子串不命中。
+  assert.equal(rateOf({ message: 'error 13021 from gateway' }).code, 'stream-failure');
+  assert.equal(rateOf({ status: 502, message: 'error 13021 from gateway' }).code, 'stream-failure');
+  assert.equal(rateOf({ status: 502, message: 'upstream returned 429' }).code, 'rate-limited');
+  assert.equal(rateOf({ status: 502, message: 'too many requests, slow down' }).code, 'rate-limited');
+  assert.equal(rateOf({ status: 502, message: 'overloaded' }).code, 'rate-limited');
+  assert.equal(rateOf({ message: 'error code 14290' }).code, 'stream-failure');
+  // 400 参数错误、401/403 认证仍不可重试；额度耗尽无 429 时不可重试。
+  for (const failure of [
+    { status: 400, code: 'invalid_request_error', message: 'bad request' },
+    { status: 401, code: 'AUTH' },
+    { status: 403, code: 'FORBIDDEN' },
+    { code: 'INSUFFICIENT_QUOTA' },
+  ]) {
+    const result = rateOf(failure);
+    assert.equal(result.retryable, false, JSON.stringify(failure));
+    assert.notEqual(result.code, 'rate-limited', JSON.stringify(failure));
+  }
 });

@@ -443,21 +443,78 @@ test('ISS-513：history_search／history_page 的工具说明按当次审查语�
   assert.equal(JSON.stringify(enLlm.calls[0].tools).includes('descriptionZh'), false);
 });
 
-test('审查器：解析失败与一致性无效不擅自增加尝试，按 parse-invalid 结束', async () => {
+test('审查器：格式解析失败允许 1 次轻量修复，一致性无效与非格式码不修复', async () => {
+  // 格式修复需要剩余时限 ≥ 15 秒（design-030-r2 §5.2）。
+  const longCfg = config({ reviewer: { timeoutMs: 60000 } });
   const llm = fakeLlm({ streams: [textStop('not json'), textStop('{"outcome":"allow"}')] });
-  const { reviewer, cfg } = makeReviewer({ llm });
-  const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
-  assert.equal(verdict.kind, 'failure');
-  assert.equal(verdict.failureCode, 'parse-invalid');
-  assert.equal(llm.calls.length, 1, '解析失败不消耗第二次尝试');
-  assert.equal(verdict.attempts.length, 1);
+  const { reviewer } = makeReviewer({ llm, cfg: longCfg });
+  const verdict = await reviewer.review(binding(), { cfg: longCfg, signal: new AbortController().signal });
+  assert.equal(verdict.kind, 'model-allow', '格式修复后取得合法结论');
+  assert.equal(llm.calls.length, 2, '同一 attempt 内追加一次修复请求');
+  assert.equal(verdict.attempts.length, 1, '修复不消耗外层 attempt');
+  assert.equal(verdict.formatRepairs, 1);
+  assert.equal(verdict.modelCalls, 2);
+  assert.ok(llm.calls[1].tools === undefined || llm.calls[1].tools.length === 0, '修复请求不带调查工具');
+  const repairPrompt = llm.calls[1].messages.at(-1);
+  assert.equal(repairPrompt.role, 'user');
+  assert.match(repairPrompt.content[0].text, /return only a single valid JSON object|只重新给出一个合法 JSON 对象/u);
 
+  // 语义不一致（inconsistent-conclusion）不是格式码：不修复，也不消耗第二次 attempt。
   const inconsistent = fakeLlm({ streams: [textStop('{"outcome":"allow","risk_level":"critical","user_authorization":"low","rationale":"bad"}')] });
-  const second = makeReviewer({ llm: inconsistent });
-  const failure = await second.reviewer.review(binding(), { cfg: second.cfg, signal: new AbortController().signal });
+  const second = makeReviewer({ llm: inconsistent, cfg: longCfg });
+  const failure = await second.reviewer.review(binding(), { cfg: longCfg, signal: new AbortController().signal });
   assert.equal(failure.kind, 'failure');
   assert.equal(failure.failureCode, 'parse-invalid');
-  assert.equal(inconsistent.calls.length, 1, '结论一致性无效不消耗第二次尝试');
+  assert.equal(failure.formatRepairs, 0);
+  assert.equal(inconsistent.calls.length, 1, '结论一致性无效不触发格式修复');
+  assert.equal(failure.afterRepair, undefined);
+  assert.equal(failure.failureCategory, 'format-invalid');
+
+  // 第二次仍不合法：parse-invalid + afterRepair，不再有第三次请求。
+  const twice = fakeLlm({ streams: [textStop('not json'), textStop('still not json')] });
+  const third = makeReviewer({ llm: twice, cfg: longCfg });
+  const afterRepair = await third.reviewer.review(binding(), { cfg: longCfg, signal: new AbortController().signal });
+  assert.equal(afterRepair.kind, 'failure');
+  assert.equal(afterRepair.failureCode, 'parse-invalid');
+  assert.equal(afterRepair.afterRepair, true);
+  assert.equal(afterRepair.formatRepairs, 1);
+  assert.equal(afterRepair.failureCategory, 'format-invalid');
+  assert.equal(twice.calls.length, 2, '修复只做一次');
+  assert.equal(afterRepair.attempts.length, 1);
+  assert.match(afterRepair.reason, /格式修复重试 1 次仍失败|format repair was retried once and still failed/u);
+
+  // 剩余时限不足 15 秒：不做格式修复。
+  const shortLlm = fakeLlm({ streams: [textStop('not json')] });
+  const shortReview = makeReviewer({ llm: shortLlm });
+  const short = await shortReview.reviewer.review(binding(), { cfg: shortReview.cfg, signal: new AbortController().signal });
+  assert.equal(short.failureCode, 'parse-invalid');
+  assert.equal(short.formatRepairs, 0);
+  assert.equal(shortLlm.calls.length, 1);
+  assert.equal(short.afterRepair, undefined);
+
+  // 11 个可修复格式码逐一触发 1 次修复续推。
+  const samples = [
+    ['top-level-not-object', '42'],
+    ['unbalanced-structure', '{"outcome":"allow"}}'],
+    ['array-wrapped-object', 'Result: [{"outcome":"allow"}] done'],
+    ['no-json-object', 'no json here'],
+    ['unterminated-json-object', '{"outcome":"allow"'],
+    ['multiple-top-level-objects', '{"outcome":"allow"} {"outcome":"deny"}'],
+    ['spliced-fragment', '"decision": {"outcome":"allow"}'],
+    ['invalid-json', '{bad}'],
+    ['duplicate-top-level-key', '{"outcome":"allow","outcome":"deny"}'],
+    ['missing-outcome', '{"risk_level":"low"}'],
+    ['invalid-field', '{"outcome":"maybe"}'],
+  ];
+  for (const [code, raw] of samples) {
+    const each = fakeLlm({ streams: [textStop(raw), textStop('{"outcome":"allow"}')] });
+    const built = makeReviewer({ llm: each, cfg: longCfg });
+    const result = await built.reviewer.review(binding(), { cfg: longCfg, signal: new AbortController().signal });
+    assert.equal(result.kind, 'model-allow', `${code}: 修复后允许`);
+    assert.equal(result.formatRepairs, 1, `${code}: 使用 1 次格式修复`);
+    assert.equal(each.calls.length, 2, `${code}: 只续推一次`);
+    assert.deepEqual(result.parseCodes, [code], `${code}: 记录真实解析码`);
+  }
 });
 
 test('审查器：瞬断重试使用同一路由；认证失败与截断不重试', async () => {
@@ -568,10 +625,11 @@ test('审查器：空响应与网络流故障仍可重试并按流故障结算�
   assert.equal(net.calls.length, 2, '网络瞬断仍只重试一次');
 
   const parse = fakeLlm({ streams: [textStop('not json'), textStop('{"outcome":"allow"}')] });
-  const parseReview = makeReviewer({ llm: parse, cfg: config({ language: { agent: 'zh' } }) });
+  const parseReview = makeReviewer({ llm: parse, cfg: config({ language: { agent: 'zh' }, reviewer: { timeoutMs: 60000 } }) });
   const parseVerdict = await parseReview.reviewer.review(binding(), { cfg: parseReview.cfg, signal: new AbortController().signal });
-  assert.equal(parseVerdict.failureCode, 'parse-invalid');
-  assert.equal(parse.calls.length, 1, '格式解析失败不重试');
+  assert.equal(parseVerdict.kind, 'model-allow', '格式解析失败在剩余时限足够时做 1 次格式修复');
+  assert.equal(parseVerdict.formatRepairs, 1);
+  assert.equal(parse.calls.length, 2, '格式修复只续推一次');
 });
 
 test('审查器：timeoutMs=0 立即超时且不发起模型尝试', async () => {
@@ -1437,7 +1495,8 @@ test('明确的供应商失败不登记残留；等待超预算、额度耗尽�
   for (const failure of [
     { status: 401 },
     { status: 503, providerRetryAfterMs: 20000 },
-    { code: 'INSUFFICIENT_QUOTA', status: 429, providerRetryAfterMs: 1 },
+    // 额度耗尽不带 429 时不重试；429 本身先按限流判定（S12），见下方限流退避用例。
+    { code: 'INSUFFICIENT_QUOTA', status: 402 },
   ]) {
     for (const stream of [
       () => { throw Object.assign(Error('provider'), failure); },
@@ -1479,7 +1538,8 @@ test('终止段后读取失败：保留截断、额度和等待依据，不采�
     const { reviewer, cfg } = makeReviewer({ llm, cfg: config({ reviewer: { timeoutMs: 10000 } }) });
     const ends = [];
     const result = await reviewer.review(binding(), { cfg, onModelCallEnd: ({ status }) => ends.push(status) });
-    const recoverable = !reason || reason.kind === 'stop';
+    // 429＋Retry-After 2ms 在剩余时限内可重试；503＋等待 20 秒超过预算仍按等待超时结束。
+    const recoverable = !reason || reason.kind === 'stop' || (reason.failure?.status === 429 && reason.failure?.providerRetryAfterMs === 2);
     assert.equal(result.kind, recoverable ? 'model-deny' : 'failure');
     assert.equal(llm.calls.length, recoverable ? 2 : 1);
     assert.deepEqual(ends, recoverable ? ['rejected', 'completed'] : ['rejected']);
@@ -2390,78 +2450,36 @@ test('审查器：工具轮与重试每次实际请求都取得新的 prepared �
   assert.deepEqual(retryVerdict.attempts.map((attempt) => attempt.request.maxTokensSource), ['adapter-default', 'adapter-default']);
 });
 
-test('审查器：接收方在发送前发生代次、注册、路由或元数据变化时失败且不发送、不重试', async () => {
-  // 代次在装配后、首次发送前变化：不调用 stream。
+test('审查器：接收方只绑定 provider/model——代次与元数据变化不中断，仅目标路由变化才失败并保留已发出事实', async () => {
+  // 跨会话/目录/语言/登录导致的代次、注册、元数据变化不再中断在途审批（design-030-r2 §5.4）。
   let epoch = 0;
-  const earlyLlm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')] });
-  const early = makeReviewer({ llm: earlyLlm, deps: { receiverEpoch: () => epoch } });
-  const earlyVerdict = await early.reviewer.review(binding({ approvalId: 'a-early' }), {
-    cfg: early.cfg,
+  let modelName = 'reviewer';
+  const llm = fakeLlm({
+    modelInfo: () => ({ ...info(), name: modelName }),
+    streams: [
+      async function* () {
+        for (const chunk of toolCallRound('t1', 'C:/workspace/a.txt')) yield chunk;
+        epoch = 1;
+        modelName = 'reviewer-renamed';
+        llm.retryPolicy = {};
+      },
+      textStop('{"outcome":"allow"}'),
+    ],
+  });
+  const review = makeReviewer({ llm, deps: { receiverEpoch: () => epoch } });
+  const verdict = await review.reviewer.review(binding({ approvalId: 'a-epoch-ignored' }), {
+    cfg: review.cfg,
     signal: new AbortController().signal,
     onStage: (stage) => {
       if (stage === 'reviewing') epoch = 1;
     },
   });
-  assert.equal(earlyVerdict.kind, 'failure');
-  assert.equal(earlyVerdict.failureCode, 'receiver-changed');
-  assert.equal(earlyLlm.calls.length, 0, '发送前代次已变化：不发送旧接收方选择');
-  assert.match(String(earlyVerdict.reason), /settings, adapters, or credentials were updated/u);
+  assert.equal(verdict.kind, 'model-allow', '代次/注册/元数据变化不打断当前路由的审查');
+  assert.equal(llm.calls.length, 2, '工具轮后继续使用同一路由');
+  assert.equal(verdict.modelCalls, 2);
+  assert.equal(verdict.attempts.length, 1);
 
-  // 工具轮第一轮结束后代次变化：不再准备/发送第二轮。
-  let toolEpoch = 0;
-  const epochLlm = fakeLlm({
-    streams: [
-      async function* () {
-        for (const chunk of toolCallRound('t1', 'C:/workspace/a.txt')) yield chunk;
-        toolEpoch = 1;
-      },
-      textStop('{"outcome":"allow"}'),
-    ],
-  });
-  const epochReview = makeReviewer({ llm: epochLlm, deps: { receiverEpoch: () => toolEpoch } });
-  const epochVerdict = await epochReview.reviewer.review(binding({ approvalId: 'a-epoch' }), { cfg: epochReview.cfg, signal: new AbortController().signal });
-  assert.equal(epochVerdict.kind, 'failure');
-  assert.equal(epochVerdict.failureCode, 'receiver-changed');
-  assert.equal(epochLlm.calls.length, 1, '第二轮之前接收方已失效，不再发送');
-  assert.match(String(epochVerdict.reason), /settings, adapters, or credentials were updated/u);
-
-  // 模型服务注册替换：首轮空回复触发重试，重试准备发现 retryPolicy 对象被替换。
-  const registrationLlm = fakeLlm({
-    streams: [
-      async function* () {
-        yield { type: 'block-start', index: 0, blockType: 'text' };
-        yield { type: 'finish', reason: { kind: 'stop' } };
-        registrationLlm.retryPolicy = {};
-      },
-      textStop('{"outcome":"allow"}'),
-    ],
-  });
-  const registrationReview = makeReviewer({ llm: registrationLlm });
-  const registrationVerdict = await registrationReview.reviewer.review(binding({ approvalId: 'a-registration' }), { cfg: registrationReview.cfg, signal: new AbortController().signal });
-  assert.equal(registrationVerdict.kind, 'failure');
-  assert.equal(registrationVerdict.failureCode, 'receiver-changed');
-  assert.equal(registrationLlm.calls.length, 1);
-  assert.match(String(registrationVerdict.reason), /the model service registration was replaced/u);
-
-  // 注册从可观察变为无法确认（retryPolicy 由对象变为 undefined）。
-  const unconfirmedLlm = fakeLlm({
-    streams: [
-      async function* () {
-        yield { type: 'block-start', index: 0, blockType: 'text' };
-        yield { type: 'finish', reason: { kind: 'stop' } };
-        unconfirmedLlm.retryPolicy = undefined;
-      },
-      textStop('{"outcome":"allow"}'),
-    ],
-  });
-  const unconfirmedReview = makeReviewer({ llm: unconfirmedLlm });
-  const unconfirmedVerdict = await unconfirmedReview.reviewer.review(binding({ approvalId: 'a-unconfirmed' }), { cfg: unconfirmedReview.cfg, signal: new AbortController().signal });
-  assert.equal(unconfirmedVerdict.kind, 'failure');
-  assert.equal(unconfirmedVerdict.failureCode, 'receiver-changed');
-  assert.equal(unconfirmedLlm.calls.length, 1);
-  assert.match(String(unconfirmedVerdict.reason), /the same model service registration could not be confirmed/u);
-
-  // 路由变化：第二次 prepared 返回不同模型。
+  // 只有当前请求绑定的实际路由（prepare 返回 provider/model）与绑定不一致时才停止后续调用。
   const routeLlm = fakeLlm({
     streams: [toolCallRound('t1', 'C:/workspace/a.txt'), textStop('{"outcome":"allow"}')],
   });
@@ -2476,36 +2494,129 @@ test('审查器：接收方在发送前发生代次、注册、路由或元数�
   const routeReview = makeReviewer({ llm: routeLlm });
   const routeVerdict = await routeReview.reviewer.review(binding({ approvalId: 'a-route' }), { cfg: routeReview.cfg, signal: new AbortController().signal });
   assert.equal(routeVerdict.kind, 'failure');
-  assert.equal(routeVerdict.failureCode, 'receiver-changed');
-  assert.equal(routeLlm.calls.length, 1);
-  assert.match(String(routeVerdict.reason), /the recipient route changed/u);
+  assert.equal(routeVerdict.failureCode, 'receiver-route-changed');
+  assert.equal(routeLlm.calls.length, 1, '路由变化后不再发送第二轮');
+  assert.equal(routeVerdict.modelCalls, 1, '已发出 1 次请求的事实保留');
+  assert.equal(routeVerdict.failureCategory, undefined, '路由变化不伪装成模型拒绝');
+  assert.match(String(routeVerdict.reason), /the model route bound to this request changed/u);
+});
 
-  // 模型元数据变化（名称/能力签名）：第二轮准备时捕获到不同目录元数据。
-  let modelName = 'reviewer';
-  const metaLlm = fakeLlm({
-    modelInfo: () => ({ ...info(), name: modelName }),
+test('审查器：429 无 Retry-After 做 2 秒→5 秒短退避并释放/重取全局与路由位，成功不消耗外层 attempt', async () => {
+  const llm = fakeLlm({
     streams: [
-      async function* () {
-        for (const chunk of toolCallRound('t1', 'C:/workspace/a.txt')) yield chunk;
-        modelName = 'reviewer-renamed';
-      },
+      [{ type: 'finish', reason: { kind: 'error', failure: { code: 'TOO_MANY_REQUESTS', status: 429 } } }],
+      [{ type: 'finish', reason: { kind: 'error', failure: { code: 'RATE_LIMIT', status: 429 } } }],
       textStop('{"outcome":"allow"}'),
     ],
   });
-  const metaReview = makeReviewer({ llm: metaLlm });
-  const metaVerdict = await metaReview.reviewer.review(binding({ approvalId: 'a-meta' }), { cfg: metaReview.cfg, signal: new AbortController().signal });
-  assert.equal(metaVerdict.kind, 'failure');
-  assert.equal(metaVerdict.failureCode, 'receiver-changed');
-  assert.equal(metaLlm.calls.length, 1);
-  assert.match(String(metaVerdict.reason), /model identity or capability metadata changed/u);
+  const records = [];
+  const { reviewer } = makeReviewer({ llm, records, cfg: config({ reviewer: { timeoutMs: 60000 } }) });
+  const events = [];
+  const calls = [];
+  const started = Date.now();
+  const verdict = await reviewer.review(binding({ approvalId: 'a-429' }), {
+    cfg: config({ reviewer: { timeoutMs: 60000 } }),
+    signal: new AbortController().signal,
+    yieldSlotForRateLimit: () => { events.push('yield'); return true; },
+    resumeSlotAfterRateLimit: async () => { events.push('resume'); return { ok: true }; },
+    onModelCall: (info) => calls.push(info.callSeq),
+  });
+  assert.equal(verdict.kind, 'model-allow');
+  assert.ok(Date.now() - started >= 7000, '两次短退避共等待约 7 秒');
+  assert.deepEqual(events, ['yield', 'resume', 'yield', 'resume'], '每次退避都释放并重取全局/路由位');
+  assert.equal(llm.calls.length, 3);
+  assert.equal(verdict.modelCalls, 3, '总调用次数含两次退避重试');
+  assert.equal(verdict.attempts.length, 1, '短退避不消耗外层 attempt');
+  assert.equal(verdict.rateLimitRetries, 2);
+  assert.equal(verdict.rateLimitWaitMs, 7000);
+  assert.deepEqual(calls, [1, 2, 3], '每次实际发起各占一个调用号');
+  assert.equal(records[0].rateLimitRetries, 2);
+  assert.equal(records[0].rateLimitWaitMs, 7000);
 });
 
-test('接收方代次在首次准备就读不到时停止，不发出请求', async () => {
-  const llm = fakeLlm({ streams: [textStop('{"outcome":"allow"}')] });
-  const { reviewer, cfg } = makeReviewer({ llm, deps: { receiverEpoch: () => undefined } });
-  const verdict = await reviewer.review(binding({ approvalId: 'a-epoch-unconfirmed' }), { cfg, signal: new AbortController().signal });
-  assert.equal(verdict.kind, 'failure');
-  assert.equal(verdict.failureCode, 'receiver-changed');
-  assert.match(String(verdict.reason), /could not be confirmed/u);
-  assert.equal(llm.calls.length, 0, '无法确认接收方时不发送任何模型请求');
+test('审查器：429 短退避耗尽返回 provider-rate-limited，文案按实际退避次数（0/1/2 次）', async () => {
+  const limited = [{ type: 'finish', reason: { kind: 'error', failure: { code: 'RATE_LIMIT', status: 429 } } }];
+  // 0 次：等待前余量检查即不足（默认 10 秒 < 2 秒 + 10 秒），不等待、不写“已重试”。
+  const zeroLlm = fakeLlm({ streams: [limited] });
+  const zero = await makeReviewer({ llm: zeroLlm, cfg: config({ language: { agent: 'zh' } }) }).reviewer.review(binding({ approvalId: 'a-0' }), {
+    cfg: config({ language: { agent: 'zh' } }), signal: new AbortController().signal,
+  });
+  assert.equal(zero.kind, 'failure');
+  assert.equal(zero.failureCode, 'provider-rate-limited');
+  assert.equal(zero.failureCategory, 'rate-limit');
+  assert.equal(zero.rateLimitRetries, 0);
+  assert.equal(zero.modelCalls, 1);
+  assert.equal(zero.attempts.length, 1);
+  assert.match(zero.reason, /剩余审查时间不足以等待/u);
+  assert.doesNotMatch(zero.reason, /短退避重试|已重试/u);
+  assert.equal(zeroLlm.calls.length, 1);
+
+  // 1 次：2 秒退避后余量不足以再做 5 秒退避（15 秒总时限）。
+  const oneLlm = fakeLlm({ streams: [limited, limited] });
+  const one = await makeReviewer({ llm: oneLlm, cfg: config({ reviewer: { timeoutMs: 15500 }, language: { agent: 'zh' } }) }).reviewer.review(binding({ approvalId: 'a-1' }), {
+    cfg: config({ reviewer: { timeoutMs: 15500 }, language: { agent: 'zh' } }), signal: new AbortController().signal,
+  });
+  assert.equal(one.failureCode, 'provider-rate-limited');
+  assert.equal(one.rateLimitRetries, 1);
+  assert.equal(one.rateLimitWaitMs, 2000);
+  assert.equal(one.modelCalls, 2);
+  assert.equal(one.attempts.length, 1);
+  assert.match(one.reason, /短退避重试 1 次后仍不可用/u);
+
+  // 2 次：2 秒 + 5 秒后第三次仍限流，耗尽以统一失败码结束。
+  const twoLlm = fakeLlm({ streams: [limited, limited, limited] });
+  const twoCfg = config({ reviewer: { timeoutMs: 60000 }, language: { agent: 'en' } });
+  const two = await makeReviewer({ llm: twoLlm, cfg: twoCfg }).reviewer.review(binding({ approvalId: 'a-2' }), { cfg: twoCfg, signal: new AbortController().signal });
+  assert.equal(two.kind, 'failure');
+  assert.equal(two.failureCode, 'provider-rate-limited');
+  assert.equal(two.failureCategory, 'rate-limit');
+  assert.equal(two.rateLimitRetries, 2);
+  assert.equal(two.rateLimitWaitMs, 7000);
+  assert.equal(two.modelCalls, 3);
+  assert.equal(two.attempts.length, 1);
+  assert.match(two.reason, /rate-limited the review even after short backoff retries/u);
+  assert.equal(twoLlm.calls.length, 3);
+});
+
+test('审查器：退避后重取全局/路由位失败的映射（超时/取消/熔断/本地并发位等待）', async () => {
+  const limited = [{ type: 'finish', reason: { kind: 'error', failure: { code: 'RATE_LIMIT', status: 429 } } }];
+  for (const [reason, expected] of [
+    ['review-budget', { kind: 'timeout', failureCode: 'timeout' }],
+    ['cancelled', { kind: 'failure', failureCode: 'cancelled', cancelled: true }],
+    ['route-suspended', { kind: 'failure', failureCode: 'model-capacity-wait' }],
+    ['queue-timeout', { kind: 'failure', failureCode: 'model-capacity-wait', failureCategory: 'queue-timeout' }],
+  ]) {
+    const llm = fakeLlm({ streams: [limited, textStop('{"outcome":"allow"}')] });
+    const cfg = config({ reviewer: { timeoutMs: 60000 }, language: { agent: 'zh' } });
+    const events = [];
+    const verdict = await makeReviewer({ llm, cfg }).reviewer.review(binding({ approvalId: `a-resume-${reason}` }), {
+      cfg,
+      signal: new AbortController().signal,
+      yieldSlotForRateLimit: () => { events.push('yield'); return true; },
+      resumeSlotAfterRateLimit: async () => { events.push('resume'); return { ok: false, reason }; },
+    });
+    assert.equal(events.join(','), 'yield,resume', reason);
+    assert.equal(verdict.kind, expected.kind, reason);
+    assert.equal(verdict.failureCode, expected.failureCode, reason);
+    if (expected.failureCategory !== undefined) assert.equal(verdict.failureCategory, expected.failureCategory, reason);
+    if (expected.cancelled === true) assert.equal(verdict.cancelled, true, reason);
+    assert.equal(llm.calls.length, 1, `${reason}: 未取得槽位不再发起模型请求`);
+    assert.equal(verdict.rateLimitRetries, 1, `${reason}: 已实际退避 1 次`);
+    if (reason === 'route-suspended') assert.match(verdict.reason, /审查路由已熔断/u);
+    if (reason === 'queue-timeout') assert.match(verdict.reason, /本地并发位/u);
+  }
+});
+
+test('计数口径：modelCalls 为实际调用总数（含工具续推），attempts/formatRepairs/rateLimitRetries 独立计数', async () => {
+  const llm = fakeLlm({ streams: [toolCallRound('t1', 'C:/workspace/a.txt'), textStop('{"outcome":"allow"}')] });
+  const records = [];
+  const { reviewer, cfg } = makeReviewer({ llm, records });
+  const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal });
+  assert.equal(verdict.kind, 'model-allow');
+  assert.equal(verdict.modelCalls, 2, '首发 + 工具续推轮都计入实际调用');
+  assert.equal(verdict.attempts.length, 1, '工具轮不单独算外层尝试');
+  assert.equal(verdict.formatRepairs, 0);
+  assert.equal(verdict.rateLimitRetries, 0);
+  assert.equal(verdict.rateLimitWaitMs, 0);
+  assert.deepEqual(records[0].parseCodes ?? [], []);
 });

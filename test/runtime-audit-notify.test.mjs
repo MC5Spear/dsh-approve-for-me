@@ -1301,30 +1301,72 @@ test('中文档通知：各通知类别及其处置行都是中文，整行英�
   assert.ok(!nonSafety.includes(SAFETY_CONSTRAINT_EN), '授权不足不附指定英文原句');
 });
 
-test('接收方变化故障通知按具体失败码给出一次原句，并分清尚未发出与已发送', () => {
+test('路由变化故障通知给出一次原句，并按实际调用次数分清尚未发出与已发送', () => {
   const zh = composeNotification({
     kind: 'failure', language: 'zh', binding: BINDING, stage: 'reviewing',
-    failureCategory: 'review-failed', failureCode: 'receiver-changed',
-    decision: { reason: '自动审查失败（设置、适配器或凭据已更新。）' },
+    failureCategory: 'route', failureCode: 'receiver-route-changed',
+    decision: { reason: '自动审查失败（当前请求绑定的模型路由已变化。）' },
     limit: null,
   });
-  assert.match(zh, /审查服务已变更，已停止发送。本次审查尚未发出任何请求。/u);
-  assert.equal(zh.split('审查服务已变更').length - 1, 1, '接收方变化说明只出现一次');
+  assert.match(zh, /当前绑定的模型路由已变化，已停止发送。本次审查尚未发出任何请求。/u);
+  assert.equal(zh.split('当前绑定的模型路由已变化').length - 1, 1, '路由变化说明只出现一次');
   assert.doesNotMatch(zh, /自动审查失败（/u, '不把类别外框和原句重复拼在一起');
   const en = composeNotification({
     kind: 'failure', language: 'en', binding: BINDING, stage: 'reviewing',
-    failureCategory: 'review-failed', failureCode: 'receiver-changed',
-    decision: { reason: 'Automatic review failed (settings, adapters, or credentials were updated).' },
+    failureCategory: 'route', failureCode: 'receiver-route-changed',
+    decision: { reason: 'Automatic review failed (the model route bound to this request changed).' },
     limit: null,
   });
-  assert.match(en, /The review service changed\. No further requests will be sent\. No request was sent for this review\./u);
-  assert.equal(en.split('The review service changed').length - 1, 1);
-  // 已向原接收方发出过请求时不能再说“没有发送”；无法确认接收方时用另一句首句。
+  assert.match(en, /The currently bound model route changed\. No further requests will be sent\. No request was sent for this review\./u);
+  assert.equal(en.split('The currently bound model route changed').length - 1, 1);
+  // 已向绑定路由发出过请求时不能再说“没有发送”：按实际 modelCalls 说明。
   const sent = composeNotification({
     kind: 'failure', language: 'zh', binding: BINDING, stage: 'reviewing',
-    failureCategory: 'review-failed', failureCode: 'receiver-changed',
-    decision: { reason: '自动审查失败（无法确认接收方当前版本。）' },
+    failureCategory: 'route', failureCode: 'receiver-route-changed',
+    decision: { reason: '自动审查失败（当前请求绑定的模型路由已变化。）' },
     provider: 'p', model: 'reviewer', modelCalls: 2, limit: null,
   });
-  assert.match(sent, /无法确认接收方仍是原来的审查服务，已停止发送。此前已向 p\/reviewer 发送过审查资料。/u);
+  assert.match(sent, /当前绑定的模型路由已变化，已停止发送。此前已向 p\/reviewer 发送过审查资料。/u);
+  const sentEn = composeNotification({
+    kind: 'failure', language: 'en', binding: BINDING, stage: 'reviewing',
+    failureCategory: 'route', failureCode: 'receiver-route-changed',
+    provider: 'p', model: 'reviewer', modelCalls: 1, limit: null,
+  });
+  assert.match(sentEn, /Review data was already sent to p\/reviewer\./u);
+});
+
+test('上游限流耗尽通知按实际 rateLimitRetries 选两档定稿句；格式修复后仍失败附一句说明', () => {
+  const zeroZh = composeNotification({
+    kind: 'failure', language: 'zh', binding: BINDING, stage: 'reviewing',
+    failureCategory: 'rate-limit', failureCode: 'provider-rate-limited', rateLimitRetries: 0, limit: null,
+  });
+  assert.ok(zeroZh.includes('模型接口触发并发限流，剩余审查时间不足以等待，本次未自动放行。请稍后重试，或降低该模型的并发上限。'), zeroZh);
+  assert.doesNotMatch(zeroZh, /短退避重试|已重试/u, '0 次退避不得写成已重试');
+  const twoZh = composeNotification({
+    kind: 'failure', language: 'zh', binding: BINDING, stage: 'reviewing',
+    failureCategory: 'rate-limit', failureCode: 'provider-rate-limited', rateLimitRetries: 2, limit: null,
+  });
+  assert.ok(twoZh.includes('模型接口触发并发限流，短退避重试 2 次后仍不可用，本次未自动放行。请稍后重试，或降低该模型的并发上限。'), twoZh);
+  const oneEn = composeNotification({
+    kind: 'failure', language: 'en', binding: BINDING, stage: 'reviewing',
+    failureCategory: 'rate-limit', failureCode: 'provider-rate-limited', rateLimitRetries: 1, limit: null,
+  });
+  assert.ok(oneEn.includes('The model service rate-limited the review even after short backoff retries; this request was not auto-approved. Retry later or lower the concurrency limit for this model.'), oneEn);
+  const zeroEn = composeNotification({
+    kind: 'failure', language: 'en', binding: BINDING, stage: 'reviewing',
+    failureCategory: 'rate-limit', failureCode: 'provider-rate-limited', rateLimitRetries: 0, limit: null,
+  });
+  assert.ok(zeroEn.includes('remaining review time was insufficient to wait'), zeroEn);
+  assert.doesNotMatch(zeroEn, /even after short backoff retries/u);
+
+  const afterRepairZh = composeNotification({
+    kind: 'failure', language: 'zh', binding: BINDING, stage: 'reviewing',
+    failureCategory: 'format-invalid', failureCode: 'parse-invalid', afterRepair: true, limit: null,
+  });
+  assert.ok(afterRepairZh.includes('模型回复不含有效的审批结论；格式修复重试 1 次仍失败。'), afterRepairZh);
+  const afterRepairEn = composeNotification({
+    kind: 'failure', language: 'en', binding: BINDING, stage: 'reviewing',
+    failureCategory: 'format-invalid', failureCode: 'parse-invalid', afterRepair: true, limit: null,
+  });
+  assert.ok(afterRepairEn.includes('format repair was retried once and still failed'), afterRepairEn);
 });
