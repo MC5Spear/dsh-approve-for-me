@@ -2475,7 +2475,9 @@ window.__ModuleLoader__.load({
 			".dsafm_seat_pending{flex:0 1 auto;min-width:0;font-size:11px;color:#92400e;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
 			"body[data-ds-dark-theme] .dsafm_seat_pending{color:var(--dsw-alias-state-warn-primary)}",
 			// 会话控件的分置提示挂在座位下方（design §7.2/§7.3）：纵向堆叠，不挤压输入行高度。
-			".dsafm_seatwrap{display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}",
+			// composer 工具行里的包裹层是宿主 flex 项：先让出宿主模式控件的自然宽度，自己占用剩余并允许收缩，
+			// 避免窄屏（430px）下宿主把模式容器压缩到内容溢出、与本控件重叠。
+			".dsafm_seatwrap{display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;flex:1 1 0;max-width:100%}",
 			".dsafm_official_auto{flex-wrap:wrap;row-gap:4px}",
 			".dsafm_official_auto_settings{color:var(--dsw-alias-state-warn-label);text-decoration:underline;text-underline-offset:2px}",
 			// 带提示时宿主在包裹层里再套一层锚点（min-width:auto），其内容宽度可超出包裹层；
@@ -3889,10 +3891,8 @@ window.__ModuleLoader__.load({
 				anchor: seat,
 			});
 			if (officialAutoActive) return jsxRuntime.jsxs("div", { className: "dsafm_seatwrap", children: [menu, officialAutoWarn] });
-			const composerCore = sessionWarns.length === 0 && sessionNotes.length === 0
-				? menu
-				: jsxRuntime.jsxs("div", { className: "dsafm_seatwrap", children: [menu, ...sessionNotes, ...sessionWarns] });
-			return composerCore;
+			// 无提示时也保留包裹层：它才是宿主工具行的 flex 项，负责收缩并让出宿主模式控件宽度（design §7.3）。
+			return jsxRuntime.jsxs("div", { className: "dsafm_seatwrap", children: [menu, ...sessionNotes, ...sessionWarns] });
 		}
 
 

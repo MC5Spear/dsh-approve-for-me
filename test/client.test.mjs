@@ -3895,7 +3895,6 @@ test('没有空全局默认条目时不渲染来源行：normal／legacy／sessi
   const cases = [
     {
       name: 'normal（已配置全局默认）',
-      seatwrap: false,
       state: {
         found: true, active: true, preset: 'auto-approve', sessionModel: null, sessionEffort: '',
         globalDefault: 'zai/glm-5.3', globalEffort: '', modelIssues: [],
@@ -3904,7 +3903,6 @@ test('没有空全局默认条目时不渲染来源行：normal／legacy／sessi
     },
     {
       name: 'legacy（旧宿主无 modelIssues）',
-      seatwrap: false,
       state: {
         found: true, active: true, preset: 'auto-approve', sessionModel: null, sessionEffort: '',
         globalDefault: 'zai/glm-5.3', globalEffort: '',
@@ -3913,7 +3911,6 @@ test('没有空全局默认条目时不渲染来源行：normal／legacy／sessi
     },
     {
       name: 'session-selected（会话已单独选择）',
-      seatwrap: false,
       state: {
         found: true, active: true, preset: 'auto-approve', sessionModel: 'zai/glm-5.3', sessionEffort: '',
         globalDefault: '', globalEffort: '',
@@ -3925,7 +3922,6 @@ test('没有空全局默认条目时不渲染来源行：normal／legacy／sessi
     },
     {
       name: 'mutex（会话已选不可用＋空全局默认并存）',
-      seatwrap: true,
       state: {
         found: true, active: true, preset: 'auto-approve', sessionModel: 'zai/gone-9', sessionEffort: '',
         globalDefault: '', globalEffort: '',
@@ -3958,8 +3954,8 @@ test('没有空全局默认条目时不渲染来源行：normal／legacy／sessi
     hookIndex = 0;
     const tree = render(dropdown.component, props);
     assert.equal(findAllByClass(tree, 'dsafm_noteline').length, 0, `${item.name}：没有空全局默认条目时不得常驻来源行`);
-    if (item.seatwrap === false) assert.equal(findByClass(tree, 'dsafm_seatwrap'), undefined, `${item.name}：无提示时不得强制座位包裹层`);
-    else assert.ok(findByClass(tree, 'dsafm_seatwrap'), `${item.name}：保留真实会话警告的座位包裹层`);
+    // 包裹层始终保留：它是宿主工具行的 flex 项，负责收缩并让出宿主模式控件宽度（design §7.3）。
+    assert.ok(findByClass(tree, 'dsafm_seatwrap'), `${item.name}：无提示时也保留座位包裹层（窄屏不压宿主模式控件）`);
   }
 });
 
@@ -14960,7 +14956,7 @@ test('触发器样式 §7.3.2：两段规则在场、固定宽度上限与旧类
   }
   assert.ok(warnRuleOutsideMedia >= 1, `媒体块外应有 .dsafm_warnline 基础规则（实际 ${warnRuleOutsideMedia} 条，防零命中静默通过）`);
   assert.equal(marginZeroRules.length, 0, `任何位置（含 at-rule 块内）提示行相关规则不得归零/负值/函数式左边距、位移左移或 all 还原；左边距取值只许 78px（实际 ${marginZeroRules.length} 条：${JSON.stringify(marginZeroRules.slice(0, 4))}）`);
-  assert.ok(source.includes('.dsafm_seatwrap{display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}'), '分置提示包裹层缺定稿规则（纵向排列与可收缩）');
+  assert.ok(source.includes('.dsafm_seatwrap{display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;flex:1 1 0;max-width:100%}'), '分置提示包裹层缺定稿规则（纵向排列、可收缩并让出宿主模式控件宽度）');
   assert.ok(source.includes('.dsafm_state{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);font-weight:500;word-break:normal;overflow-wrap:break-word}'), '状态行缺按词换行规则');
   assert.ok(source.includes('cursor:pointer;min-width:0;max-width:min(100%, calc(100vw - 156px))}'), '触发器缺宽度上限（窄视口收缩）');
   assert.ok(!source.includes('cursor:pointer;min-width:0;max-width:100%}'), '旧上限写法不得残留');
