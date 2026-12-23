@@ -4,7 +4,7 @@
 
 一笔申请只问一件事：**现在能否让这名执行助手按 DSH 实际收到的参数执行这一次操作？** 用户要求把一段指定文字写进新文件时，审批既要找回最初那段文字和后来改过的文件名，也要看这次实际会写什么、写到哪。目标看起来相同、上次写过、助手说“就是原文”，都不能代替这次核对。
 
-本文是 DSH 0.3.0 兼容线（rc.1–rc.4 共用同一安装包）当前候选 `0.3.0-alpha.22+dsh.0.3.0-rc` 的实施设计，对应第二轮的减法、可靠性返修与界面重构。行为、默认值、两语原稿和验收判据以[需求](<requirements.md>)为权威；本文说明选用的机制、依据和已知限制。实际问题和未验范围见[当前问题](<issues.md>)。
+本文是 DSH 0.3.0 兼容线（rc.1–rc.4 共用同一安装包）当前候选 `0.3.0-alpha.23+dsh.0.3.0-rc` 的实施设计，对应第三轮的完整用户历史改造、实锤缺陷修复与界面体验收口。行为、默认值、两语原稿和验收判据以[需求](<requirements.md>)为权威；本文说明选用的机制、依据和已知限制。实际问题和未验范围见[当前问题](<issues.md>)。
 
 **状态说明。** 本文与已批准需求及本轮设计保持同步，描述候选要达到的实现；代码由并行开发同步实现，文中机制在独立验证与实机验证完成前不代表已经通过验收。验证方法和执行边界见[验证说明](<verification.md>)。
 
@@ -183,29 +183,36 @@
 - 续读位置只从实际交付的片段推算。工具返回整页而模型只收到开头预览时，预览附带的下一处按原单位从已交付末尾算出；从整页 JSON 末尾解析出的 `nextOffset`、`nextBeforeSeq` 等字段描述的是整页读完后的位置，正文被截短后不得随预览一起给出，否则模型会按整页末尾跳过未送到的中段。最近一轮只留开头、较早轮整段省略、以及压缩后的续查说明，都按同一规则取位置。
 - 同一规则用于首轮、工具后续、压缩与失败恢复。已发出但后来移出窗口的证据保留定位，没发出的片段仍待交付。不可再取就列出具体缺项和重新定位办法。游标只在本次审批和相同查询内有效，不能由模型修改上界、路径或权限。
 
-### 3.5 长会话：按来源分页、缺口续查、全文检索与目录回退
+### 3.5 长会话：全量分批扫描、缺口续查、全文检索与目录回退
 
 长任务（十万条以上事件、多次压缩）里，优先级是保住用户原话与中途变更，不被海量工具日志淹没。
 
-**用户来源目录与覆盖区间。** 冷启动只读 seq `0` 至 `min(cutSeq+1, 20000)` 与最近的上下文窗口；因此目录条目覆盖 `[0, 20000] ∪ [winStart, cut]`。目录条目是覆盖区间内用户来源事件的**裁剪投影**（受条目数上限 `USER_SOURCE_ENTRY_MAX` 与单条正文上限 `USER_SOURCE_TEXT_MAX` 约束），不能把被裁区间当作已读：
+**首扫与扫描状态。** 首次或缓存不可用时，对当前会话和所有已核实祖先会话，从各自 seq `0` 分批扫描到接件上界（每批建议 20000 事件），调用 session-reader 的 `scanTypes`。`keep` 只收直接用户消息、正式问答调用与答复、近期 `approval/asked`、`approval/decided` 及这些审批 `callId` 对应的工具结果；其余工具流水只计扫描量，不进材料。不得用一次固定 20000 上限代替全扫。每个会话保存：已覆盖闭区间、最后扫描上界、最早是否已证、目录条目（位置、类别、正文首部）与完整用户时间线块；新申请只补上次覆盖之后的新事件及仍未覆盖的缺口。缓存条目按最近使用淘汰，失效时从原会话重建，正确性不依赖缓存。
 
-- `covered: Array<[fromSeq, toSeq]>`（闭区间、升序、互不相邻）只表示“该区间已被完整扫描过”；被 `USER_SOURCE_ENTRY_MAX` 裁掉条目的区间在 `covered` 中保留为“已扫但目录未保留”，并在 `dirDroppedRanges` 单独列出；翻页经过时按 `scanTypes` 重读，不把它们并入目录条目的可读范围。
-- `hasMore === false` 当且仅当翻页已到达已知会话起点（目录记录的 `earliestSeq`，通常为 0）；否则恒为 `true`，并附 `unscannedRanges`（尚未扫描的缺口）与 `dirDroppedRanges`。
+**候选与排序。** 用户原话与正式问答先完整成块，按根→父→当前、seq 升序排列；无关键名的工具流水压薄。只有用户来源块本身超出输入预算时，才触发既有审批内语义压缩（`force`）；压缩件保留原 seq、来源映射与续查位置，不跨审批持久化摘要。压缩后仍超窗就如实失败，不删原文冒充成功。
 
-**翻页算法**（`pageUserSource({ beforeSeq, maxMessages })`）：
+**目录、覆盖与翻页。** 目录条目是已覆盖区间内用户来源事件的裁剪投影（受 `USER_SOURCE_ENTRY_MAX` 与 `USER_SOURCE_TEXT_MAX` 约束），不能把被裁区间当作已读：
 
-1. 定位：`beforeSeq` 落在某个 `covered` 区间内时，从该区间自新到旧取目录条目；落在缺口 `(gapFrom, gapTo)` 内时，先对缺口中不比 `beforeSeq` 新的部分做有界扫描 `scanTypes({ afterSeq: gapFrom, beforeSeq, keep: isUserSource })`（向旧方向扫到缺口下沿），再继续。
-2. 取尽本区间且下一区间之前有缺口 `(gapFrom, gapTo)` 时，调用 `scanTypes({ afterSeq: gapFrom, beforeSeq: gapTo, keep: isUserSource, maxExamined, maxScanned, maxPages, pageMessages, maxBytes })`（真实签名见 `session-read.js` 的 `scanTypes`；`keep` 必传；`maxExamined` 只数命中 `keep` 的候选事件，无候选时由 `maxPages × pageMessages` 或 `maxScanned` 约束，返回 `covered: [from, to] | null`）：
-   - `complete` → 把 `[gapFrom, gapTo]` 并入 `covered`（与相邻区间合并），回填目录，继续取；
-   - 不完整 → 把返回的 `covered`（即已扫描的 `[covered[0], gapTo]`）并入 `covered`，`nextBeforeSeq = covered[0]`（扫描停止点，下一次从这里继续，**不重复扫已并入的范围**），返回已取条目并附 `truncatedBy:'scan-incomplete'`；
-   - 缺口内没有用户来源事件 → 同 `complete`（区间变成“已扫空”）。
-3. 扫描路径返回空 `shown` 时仍给 `nextBeforeSeq`，避免“空页即结束”的误判。
+- `covered: Array<[fromSeq, toSeq]>`（闭区间、升序、互不相邻）只表示该区间已被完整扫描过；被条目上限裁掉条目的区间仍算已扫，在 `dirDroppedRanges` 单独列出，翻页经过时按 `scanTypes` 重读，不并入目录条目的可读范围。
+- `hasMore === false` 当且仅当已证到达会话起点；否则恒为 `true`，并附 `unscannedRanges`（未扫缺口）与 `dirDroppedRanges`。
 
-**可终止性。** 生产预算 `GAP_SCAN_LIMITS.maxExamined = 4096`、`maxScanned = 40960`、`maxBytes = 256 KiB`。假设缺口 35000 条（seq 20001–55000）：一次翻页最多扫 `maxExamined` 个候选，每次并入 4096 条到 `covered` 且 `nextBeforeSeq` 下移 4096，最多 `ceil(35000/4096) = 9` 次翻页扫完缺口，第 10 次回到目录路径；总扫描量不超过 35000（小于 `maxScanned`），每一步都终止且不重复。若单页字节预算先用尽，以返回的 `covered[0]` 为停止点，结论相同。离线用例用显式小 `maxScanned` 构造多轮，断言每轮返回的 `covered` 严格下移且相邻轮不重叠。
+`pageUserSource({ beforeSeq, maxMessages })` 按**位置从新到旧**合并目录条目与未扫缺口，不先穷尽目录再补缺口：定位 `beforeSeq` 后，每一步取“下一条目录条目的位置”与“下一个缺口”中较新的一侧；选中缺口时对其中不比 `beforeSeq` 新的部分做有界扫描 `scanTypes({ afterSeq: gapFrom, beforeSeq, keep: isUserSource, maxExamined, maxScanned, maxPages, pageMessages, maxBytes })`（`keep` 必传，`maxExamined` 只数命中候选）。扫描 `complete` 才并入 `covered`；预算先尽时把实际 `covered[0]` 作为停止点，`nextBeforeSeq = covered[0]`，附 `truncatedBy:'scan-incomplete'`，下次从停止点继续，不重复已并入范围。扫描路径返回空 `shown` 时仍给 `nextBeforeSeq`，避免“空页即结束”。
 
-**长消息全文检索。** `searchUserSource` 以前只搜裁剪后的 `entry.text`，`USER_SOURCE_TEXT_MAX = 1200` 之后的内容会漏搜。现在对 `textClipped === true` 且首部未命中的条目，经 `eventAt` 重读全文再搜索；重读计入 `GAP_SCAN_LIMITS.maxBytes`（扫描搜索的 `maxExamined` 同步按字节预算约束）。超限时该条标 `unsearchedAfterChar`，结果 `complete=false` 并在 `truncatedBy` 写 `search-budget`。只有零命中且 `complete=true` 才能说“没有命中”。
+**缺口失败不冒充完整。** 缺口扫描因读取失败、权限或来源不可用中断时，保留已覆盖范围与对应未覆盖缺口，返回 `truncatedBy:'unavailable'`；不得把未扫区间清成 `complete`，也不得据此宣称已查到起点。只有 `complete` 且无未覆盖缺口才允许 `hasMore === false`。
 
-**目录重读回退。** 目录条目在重读时若失败或分类不符，以前会返回 `undefined` 被静默丢弃（表现为“7 条只翻到 5 条”）。现在目录已有条目在重读失败或分类不符时，以目录条目回退并附 `note:'reclassify-mismatch'`，计入 `omittedByReclassify`；重分类只用于扫描路径的新候选。两条不会改变已有条目的可见性。
+**可终止性。** 生产预算 `GAP_SCAN_LIMITS.maxExamined = 4096`、`maxScanned = 40960`、`maxBytes = 256 KiB`。缺口 35000 条时最多 `ceil(35000/4096) = 9` 次翻页扫完，总扫描量不超过 35000；每轮 `covered` 严格下移且不重叠，单页字节预算先用尽时以返回的 `covered[0]` 为停止点。离线用例用显式小 `maxScanned` 构造多轮验证。
+
+**全文检索。** `searchUserSource` 对 `textClipped === true` 且首部未命中的条目经 `eventAt` 重读全文；重读计入 `GAP_SCAN_LIMITS.maxBytes`（`maxExamined` 同步按字节预算约束）。超限时该条标 `unsearchedAfterChar`，结果 `complete=false` 并写 `truncatedBy:'search-budget'`；只有零命中且 `complete=true` 才能说没有命中。
+
+**目录重读回退。** 已有目录条目在重读失败或分类不符时以目录条目回退并附 `note:'reclassify-mismatch'`，计入 `omittedByReclassify`；重分类只用于扫描路径的新候选，不改变已有条目的可见性。
+
+**history-tools 三缺陷修法：**
+
+1. 搜索与翻页按上面的“位置从新到旧”合并目录条目与未扫缺口，不先穷尽目录再补缺口；
+2. 缺口扫描失败保留 `truncatedBy:'unavailable'` 与未覆盖范围，不清成 `complete`；
+3. 正式问答答复（`tool/result` 或 `user-question-reply`，按 `toolCallId`/答复 `callId` 配对）必须进入 `source=user` 候选谓词；同一查询续查用 `nextBeforeSeq` 作排他上界，不按末个命中推算。
+
+**近期审批前史。** 从扫到的 `approval/asked` 与 `approval/decided` 配对生成一个轻量材料块：只取最近 8 对，按 seq 排列，含 `toolName`、`callId`、`reason`、`outcome` 与能配到的工具结果位置；没有事件时该块缺席。它归入 `task-context`/`tool-evidence` 中不取得用户授权的一类，不计次数、不核销、不进系统宪章；只帮助模型识别前史，最终仍按当前用户原话判断。
 
 README 与用户参考据此向用户说明：长会话检索能翻到中途撤销，但仍应按实际结果核对；审批内压缩和窗口预算会限制单次能送出的内容（见 3.7、3.8）。
 
@@ -226,14 +233,14 @@ README 与用户参考据此向用户说明：长会话检索能翻到中途撤�
 本轮改法：
 
 1. 把“代理报告与结束通知缩短”作为新的步骤 3.5：对可压缩的代理报告块（`category === 'task-context'` 且无 `gap`、`answerVia`，来源为 `agent-message`、`subagent-settled`、`subagent-descriptor` 或 `model`，以及 `type === 'assistant/message'`；另有 `category === 'tool-evidence'` 的 `subagent-settled` 块），**最近 2 条保留全文**，更早者按 `SHORTEN_CAPS = [1200, 600, 300]` 逐级缩短；仍放不下时丢弃最旧的，原位留一行 `[subagent report omitted; full text at seq N, read with history_page]` 供续查。受保护块与压缩产物块不参与。
-2. 步骤顺序调整为：① 最旧 tool/result → ② 长文件 → ③ 较旧 tool-evidence → ③.5 代理报告 → ⑤ 旧摘要 → ⑥ 动作参数 → ④ 用户授权块（最后）。用户授权块仍受 `protected` 保护，不先删。
-3. 接线：`assembleReviewMaterials()` 之后若 `assemblyFailed` 且没有可压缩材料，返回失败；若存在可压缩材料则不立即失败，置 `needsCompression = true` 和恢复标记，使首发前的 `attemptCompression` 以强制模式（`force: true`）执行；压缩后再重新装配。只有压缩后仍 `assemblyFailed` 才返回 `context-assembly-failed`。记录中保存压缩前的真实装配状态（`meta.materials.assemblyFailed`），便于区分“首发前已压缩”与“压缩后仍失败”。
+2. 步骤顺序调整为：① 最旧 tool/result → ② 长文件 → ③ 较旧 tool-evidence → ③.5 代理报告 → ⑤ 旧摘要 → ⑥ 动作参数 → ④ 用户授权块（最后）。用户授权块在预算裁剪顺序中最后仍成立，但当它本身超窗时变为可压缩组，不再是绝对不可裁剪的保护块。
+3. 接线：`hasCompressibleBlockForBudget` 不再把 `user-authority` 一律排除；先完成其余步骤仍装不下且压缩组只剩用户授权块时，才置 `needsCompression = true`。`assembleReviewMaterials()` 之后若 `assemblyFailed` 且没有可压缩材料，返回失败；若存在可压缩材料则不立即失败，并带恢复标记，使首发前的 `attemptCompression` 以强制模式（`force: true`）执行；压缩后再重新装配。只有压缩后仍 `assemblyFailed` 才返回 `context-assembly-failed`。记录中保存压缩前的真实装配状态（`meta.materials.assemblyFailed`），便于区分“首发前已压缩”与“压缩后仍失败”。
 
 ### 3.8 审批内语义压缩
 
 `dsh-compaction` 的 `compactRegion` 等操作会改变目标 Session 的可见历史与持久化事件。插件复用它对完整消息区间与续接的处理原则，但不调用它压缩执行会话；只整理本笔已经取得且允许发给同一接收方的资料。压缩指引按[需求中的压缩原稿](<requirements.md#compact-copy>)，中英文各一版。
 
-1. 首次请求前先合并重复日志、同一证据的重复表示，缩短工具流水、长篇代理回报与旧执行例子，给出来源、覆盖范围与续查位置。涉及决定的原话与变更、精确内容、例外与次数优先。若这些整理已足够就直接判断，不固定加一次模型调用。
+1. 首次请求前先合并重复日志、同一证据的重复表示，缩短工具流水、长篇代理回报与旧执行例子，给出来源、覆盖范围与续查位置。涉及决定的原话与变更、精确内容、例外与次数优先。若这些整理已足够就直接判断，不固定加一次模型调用。用户授权块本身超窗时，按同一原则整理成可回查的压缩件；压缩摘要不得被当作授权，也不得替代当前用户原话，来源映射与 seq 必须保留。
 2. 每次继续调查前，按新请求与预期下一轮检查余量。若继续将挤掉有用事实，且仅按位置省略不足以维持调查，就趁仍装得下时安排语义压缩。选完整的较早调查轮或相关原始材料组；保留不可替代的原始引用、最新调查、当前操作与未决问题。压缩请求另算窗口、回复预留、误差余量与时间，按压缩原稿构成独立文本任务，不带可执行工具，不把待决工具调用伪装成已完成。整组太大就按可回查边界切分，有重叠只保留一次；单项不能完整放入时先分段，不强塞进摘要请求。
 3. 仅采纳收全、正常结束、有实质内容且能缩短下一次请求的摘要。插件从输入组独立保留来源映射、各项缺口与续读状态，不信任模型生成的新位置、指令、计数或许可。摘要不作结论，即使含合法 `allow` 也不执行。跨压缩保留完整调查结果的必要引用、未解决的矛盾与下一步；摘要与原文冲突可取回原文、纠正或丢弃摘要。
 4. 以候选摘要替换工作副本中的完整区间，实算新长度，恢复操作、原文入口与最新可用轮，再按恢复原稿继续。目标是腾出至少下一步的工作空间，而不是削去刚刚超出的几个 token。同一输入没有实质缩减时不反复压缩。若摘要失败但原证据还可按页继续，用未损坏的工作副本；失败调用需要重发时遵守第 7 章的重试额度。实际窗口过小、单项不可表示、服务拒收、压缩失败与生成截断分别报告，不能把它们写成操作危险。
@@ -255,6 +262,8 @@ DSH 宿主会把先前的自动审批拒绝、专项规则拦截、超时或服�
 | 无记录（采集关闭、记录已清理或宿主原生拒绝） | `[plugin-note: the plugin has no record of this refusal; it may not be a direct user rejection]`／中文 `[plugin-note: 插件没有这次拒绝的记录；它可能不是用户的直接拒绝]`，并计入装配结果与 `materialStatus` 的 `unindexedRefusals`（当前不落入记录字段） |
 
 `refusalIndex` 是插件运行时按 `(event.sessionId, callId)` 维护的内存索引（`lib/core/decision-sources.js` 的 `createRefusalIndex`），保留最近 2000 条结算行的摘要字段（`decisionSource`、`decisionRuleKind`、`failureCode`、`finalOutcome`）。这四个字段属于结算行而非正文，不受采集档影响；即使 `capture=off` 也建立索引。索引随 `traceRecords` 读取同步填充，并接收运行期结算行。查询使用事件所属会话 `event.sessionId`，不拿当前审批的 `context.sessionId` 代替。注记只改审查输入，不改宿主事件、不写会话日志。五个 `plugin-note` 标签固定为 `hard-rule`、`model-deny`、`review-timeout`、`provider-rate-limit`、`plugin-failure`。
+
+注记判定抽到 `decision-sources.js` 的 `refusalNoteOf`，初始装配与历史工具（`history_search`、`history_page` 的翻页与单条读取）共用同一模式匹配、索引查询与注记文案；历史结果附 `pluginNote` 与 `refusalNote`，人工拒绝不标、无记录标 `unindexed`（ISS-658）。`reviewer.js` 把拒绝来源查询传给 `createReviewTools`/`createHistoryTools`；维护者只改 `refusalNoteOf` 一处，不另写第二套标注规则。
 
 注记计数未进入 `RECORD_FIELDS`：已批准设计曾列出 `decisionSourceNote`（附注条数）记录字段，当前实现只在装配结果/材料状态里保留 `unindexedRefusals`，未在记录落盘 `decisionSourceNote`，客户端也不显示该字段；`contextGaps` 仍只包含 `notes`/`readFailures`（见 12.5 待补项）。
 
@@ -332,8 +341,8 @@ H1–H3 只检查被接管申请的命令文本，先于模型和人工直接拒
 现在的判定把删除动词限制在**命令位置**（H1 与 H2 使用同一套位置识别）：
 
 1. **识别段首命令**：沿用现有分段与包装剥离（`;`、`&&`、`||`、`|`、`&`、换行分段，`WRAPPER_INTERPRETERS` 内层提取）；对每个命令文本段，跳过环境变量赋值（`FOO=bar`）与前缀命令 `sudo`、`env`、`nohup`、`time`、`timeout`、`command`、`exec` 及其参数（POSIX 选项到首个非选项参数为止，`--` 之后一律是命令），得到段首命令词。
-2. **执行/转发位置**（只有这些位置上的命令按删除命令检查标志与目标）：段首与管道各段段首；shell 包装内层（`pwsh/powershell -Command`、`bash/sh/zsh -c`、`cmd /c`）；`find … -exec/-execdir/-ok* <cmd>` 后的命令；`xargs [opts] <cmd>`；`ssh [opts] host <cmd…>`；`docker/podman/nerdctl exec|run [opts] container <cmd…>`；`wsl` 后命令；以及 `git [-C dir …] rm` 的 `rm` 子命令（按删除命令检查其标志与目标）。
-3. **已知非执行型命令白名单**（闭集）：段首命令在白名单内时，其参数一律视为数据，不按删除命令检查。白名单：`Select-String`、`rg`、`grep`/`egrep`/`fgrep`、`findstr`、`Get-Content`/`gc`、`cat`、`head`、`tail`、`less`、`more`、`echo`、`Write-Output`、`Write-Host`、`printf`、`Get-ChildItem`/`gci`、`dir`、`ls`、`Get-Item`/`gi`、`Test-Path`、`Resolve-Path`、`Get-Command`/`gcm`、`which`、`Get-FileHash`、`Get-Acl`；`git` 的非 `rm` 子命令（`commit`、`log`、`diff`、`show`、`status`、`grep`、`add`、`push` 等）；不带 `-exec/-execdir/-ok*` 的 `find`。`where` **不在**白名单（PowerShell 里它是 `Where-Object` 的别名，参数可执行脚本块）；CMD 的 `where rm` 按第 4 条保守处理即可。**前置条件**：该段在单引号段之外含 `$(`、反引号、`@(` 或独立 `{` token（子表达式、脚本块、命令替换可执行）时，白名单不生效，该段回落到第 4 条的保守检查（或先提取子表达式再递归）。白名单是闭集，新增项须附正反例。
+2. **执行/转发位置**（只有这些位置上的命令按删除命令检查标志与目标）：段首与管道各段段首；shell 包装内层（`pwsh/powershell -Command`、`bash/sh/zsh -c`、`cmd /c`）；`find … -exec/-execdir/-ok* <cmd>` 后的命令；`xargs [opts] <cmd>`；`ssh [opts] host <cmd…>`；`docker/podman/nerdctl exec|run [opts] container <cmd…>`；`wsl` 后命令；`git [-C dir …] rm` 的 `rm` 子命令（按删除命令检查其标志与目标）；`git [-C dir …] submodule foreach <cmd>` 的执行参数（提取内层命令后按同一位置识别继续检查）。
+3. **已知非执行型命令白名单**（闭集）：段首命令在白名单内时，其参数一律视为数据，不按删除命令检查。白名单：`Select-String`、`rg`、`grep`/`egrep`/`fgrep`、`findstr`、`Get-Content`/`gc`、`cat`、`head`、`tail`、`less`、`more`、`echo`、`Write-Output`、`Write-Host`、`printf`、`Get-ChildItem`/`gci`、`dir`、`ls`、`Get-Item`/`gi`、`Test-Path`、`Resolve-Path`、`Get-Command`/`gcm`、`which`、`Get-FileHash`、`Get-Acl`；`git` 的非 `rm`、非 `submodule foreach` 子命令（`commit`、`log`、`diff`、`show`、`status`、`grep`、`add`、`push` 等，其中 `git grep` 搜索词与提交说明仍作数据）；不带 `-exec/-execdir/-ok*` 的 `find`。`where` **不在**白名单（PowerShell 里它是 `Where-Object` 的别名，参数可执行脚本块）；CMD 的 `where rm` 按第 4 条保守处理即可。**前置条件**：该段在单引号段之外含 `$(`、反引号、`@(` 或独立 `{` token（子表达式、脚本块、命令替换可执行）时，白名单不生效，该段回落到第 4 条的保守检查（或先提取子表达式再递归）。白名单是闭集，新增项须附正反例。
 4. **其余未知段首命令**：沿用保守规则——任意 token（含引号内文本）都参与删除动词检查，以免 `Invoke-Expression "Remove-Item -Recurse -Force $x"`、`parallel rm -rf {}`、`ansible h -m shell -a "rm -rf /"` 这类未知转发/执行器漏掉 H1/H2。
 5. 删除动词与标志/目标判定沿用现有语义（`hardVerbBasename`、`scanPsDeleteFlags`/`scanTextDeleteFlags`、`operandsAllLiteral`）；H2 两档只改目标判定条件（5.4）。转发表与 `WRAPPER_INTERPRETERS` 共用一张表；表外转发器按第 4 条保守处理，不因归类失败放行。
 
@@ -349,7 +358,7 @@ H1 命中直接拒绝（不可配置关闭），形态集合不变：
 - **POSIX**：`rm` 同时带递归与强制标志（含拆分写法与 GNU 长选项），以及与 PowerShell 重合的 `rm -r`（含 `git rm -r`）；
 - **CMD**：`del /f`、`erase /f`、`rd /s /q`、`rmdir /s /q`。
 
-H1 先于目标判定，与目标是否字面无关：PowerShell 递归删除在任何档位都是 H1，`rm -r ./node_modules` 的 `-r` 也按 `-Recurse` 缩写读为 H1。H1 检查命令位置见 5.2。
+H1 先于目标判定，与目标是否字面无关：PowerShell 递归删除在任何档位都是 H1，`rm -r ./node_modules` 的 `-r` 也按 `-Recurse` 缩写读为 H1。H1 检查命令位置见 5.2；`git submodule foreach` 的内层命令同样进入 H1 检查，只出现在 `git grep` 搜索词或提交说明中的删除文本不命中。
 
 ### 5.4 H2 两档目标判定
 
@@ -495,7 +504,7 @@ const stream = prepared.stream({ ...prepared.config, system, messages, ...toolOp
 - **分类顺序**：先识别明确的工具拒绝；然后 `isRateLimited(facts) || facts.retryAfterMs !== undefined` 提前进入限流分支；再判 `isNonRetryable`。`isRateLimited` 先看结构字段（`code ∈ {RATE_LIMIT, RATE_LIMITED, TOO_MANY_REQUESTS, OVERLOADED}` 或 `status === 429`；`529 overloaded_error` 按 `OVERLOADED`），消息文本只作补充且带词边界（`\b(?:429|1302)\b|too many requests|rate.?limit|overloaded`，不匹配任意数字子串）。
 - **退避计划**：有 `Retry-After` 时保持原校（`retryable:true, waitMs: retryAfterMs`，占外层 attempt）；无 `Retry-After` 时返回 `{ retryable:true, waitMs: RATE_LIMIT_BACKOFF_MS[retryIndex] ?? 5000, backoff:true }`，序列 `RATE_LIMIT_BACKOFF_MS = [2000, 5000]`，即最多两次短退避。
 - 真实状态码归类样例：Z.AI HTTP 429（body `error.code = "1302"`）→ 限流；OpenAI 兼容代理 429（`code = "rate_limit_exceeded"`）→ 限流；Anthropic 风格 529 `overloaded_error` 或 429 `OVERLOADED` → 限流；供应商 429 + `Retry-After: 30` → 按指定时长等待并占外层 attempt；HTTP 400 `invalid_request_error`、401/403 → 不可重试。
-- 等待前检查余量：`waitMs + 10_000 > remainingMs()` 时不等，按对应耗尽码失败。等待期间释放全局位与路由位、**保留任务位**（见 8.4）：该任务其他请求仍排队且不能插队；其他任务可使用让出的全局/路由位。退避等待不计入路由熔断（8.5）。
+- **H6 同任务等待占位**：等待前检查余量：`waitMs + 10_000 > remainingMs()` 时不等，按对应耗尽码失败。等待期间只释放全局位与路由位、**保留任务位**：同一任务在 `Retry-After` 等待、跨模型供应商等待或重新取位期间保留任务顺序占位，同一任务后交请求即使路由空闲也不得先审；其他任务可使用让出的全局/路由位。调度器必须检查同一任务队列中更早的等待项，不能只看 `runningByTask`。不新增跨执行器或工具执行的锁。`detachSlotForProviderWait` 与重试重取也走保留任务位的 `resume` 路径（见 8.4）。退避等待不计入路由熔断（8.5）。
 - 退避耗尽：若仍有时间且 `rateLimitRetries < 2` 继续下一档；用尽后返回统一失败码 `provider-rate-limited`（`failureCategory:'rate-limit'`）。等待时若重取名额失败，映射见 8.4（`model-capacity-wait` 表示退避后本地并发位等待未取得；`review-budget` → 超时；`route-suspended` → 路由在退避后已熔断）。
 - 文案按实际 `rateLimitRetries` 选择：`0` 次（等待前余量检查即不等）只写“模型接口触发并发限流，剩余审查时间不足以等待，本次未自动放行。”；`N ≥ 1` 次写“模型接口触发并发限流，短退避重试 N 次后仍不可用，本次未自动放行。”并提示稍后重试或降低该模型并发上限（需求 §6.4 定稿句）。记录与卡片、通知同源。
 - 删除 `provider-wait-unavailable` 失败码（不再产生）；`rate-limit-wait-exceeded` 只用于有 `Retry-After` 且等待时长超过剩余审查时间的情况。
@@ -518,7 +527,7 @@ const stream = prepared.stream({ ...prepared.config, system, messages, ...toolOp
 - **路由 `concurrency.models[]`**：按 `provider/model` 精确匹配，每行 `max` 必填正整数 `>= 1`。
 - **任务键**：`taskKeyOf(binding) = binding.rootSessionId ?? binding.sessionId`，根解析由 `resolveRoot` 给出并写入记录的 `taskKey`。真实 gate 在委派子代理的根不能核实时（缺 `parentSessionId`、上级会话不可读、关系头不一致或链成环、根预设不可读）不接管、不调用审查端口（`passthrough`，无记录）；只有其它调用方/直接端口传入缺 `rootSessionId` 的子代理绑定才走防御性回退：退回自身 `sessionId`，与根会话各占一个任务位、弱化默认串行，并在结算行 `contextGaps.notes` 记 `{ key:'taskKey', code:'root-unresolved', detail }`（`detail` 为失败原因，不猜根）。gate 在根未解析时不调用该回退。
 
-同任务默认串行的理由：主会话及其委派子代理的申请按顺序审查，自然防止两条并发申请重复消费同一笔“只做一次”的不可逆授权，也避免操作同一目录的读写/删除命令因并发顺序错乱或前提失效。设置页实验开关开启时，常驻黄色风险提醒讲清**执行顺序与前提错乱**和**一次性授权被重复消费**两类并发竞态；跨任务之间没有插件侧许可占用记录，由宿主一次性审批结算与用户核对结果承担风险。
+同任务默认串行的理由：主会话及其委派子代理的申请按顺序审查，自然防止两条并发申请重复消费同一笔“只做一次”的不可逆授权，也避免操作同一目录的读写/删除命令因并发顺序错乱或前提失效。队列 FIFO 内部同任务默认严格顺序；放宽 `perTask` 时只允许已获名额的任务继续，不破坏已经在队列中排定的顺序。设置页实验开关开启时，常驻黄色风险提醒讲清**执行顺序与前提错乱**和**一次性授权被重复消费**两类并发竞态；跨任务之间没有插件侧许可占用记录，由宿主一次性审批结算与用户核对结果承担风险。
 
 ### 8.2 保留位三层扣除
 
@@ -532,6 +541,7 @@ const stream = prepared.stream({ ...prepared.config, system, messages, ...toolOp
 - **队列不设长度上限**：删除 `concurrency.queueMax`、`queue-full` 拒绝分支及 `queueTimeoutMs`/`queueCountsTowardReview`。队列项只保存轻量引用 `{ id, approvalId, taskKey, routeKey, queuedAt, queueDeadlineAt, resolve, timer, signal, onAbort }`，不含 `binding`/`intake` 快照；`binding` 留在 `runtime.pending`（按 `approvalId` 索引），出队后再装配材料。入队期间不调用装配器。
 - 排队等待上限为内部常量 `QUEUE_WAIT_LIMIT_MS = 180_000`（不可配置）；**排队固定不占用审查时限**，`reviewDeadlineAt = 出队时刻 + reviewer.timeoutMs`，队列项在排队期 `deadlineKind:'queue'`、`remainingMs` 为排队剩余并计 `queueMs`。失败闭集：`['queue-timeout', 'cancelled']`（删除 `queue-full`、`review-budget`）。`queue-timeout` 的 `limit` 事实为 `{ category:'queue-timeout', field:null, adjustable:'none', value:180000, unit:'ms', source:null, usage: waitedMs }`，前端 `renderLimitFact` 对 `field:null` 跳过字段行、对 `adjustable:'none'` 跳过来源行，只要 `value`/`usage` 在场就渲染“上限/用量”两行。
 - 准入规则 `canAdmit(taskKey, routeKey)` 同时核对全局在途加保留位、任务在途加保留位、精确路由的在途加保留位；未列出的路由没有额外模型限速。一次取齐三种名额，不先占全局再等模型。
+- **FIFO 与同任务顺序**：队列按 FIFO 取项，同一任务默认严格顺序；`queueAhead` 计数口径保持为 FIFO 中排在本条之前的等待条数加同一任务树中正在审查、占用任务位的条数。队列项被取消或失败后释放其占位，后续项按原顺序推进。
 - 放宽上限立即 `pump` 唤醒；收紧不抢占已在运行的项。等待中的请求遇到目标不可用（目录/凭据/配置变化）时，按原选择链回退并重新计算名额与预告，不占用旧模型名额调用新模型。
 - 状态机：
 
@@ -540,19 +550,19 @@ accepted ──(canAdmit)──▶ running ──(release)──▶ settled
     │
     └─(else)─▶ queued{queueDeadlineAt} ──(pump)──▶ running
                        └─(180s)──▶ failed(queue-timeout)
-running ──(429 退避: yieldGlobalAndRoute)──▶ task-held ──(resume: 立即或重新入队重取全局/路由位)──▶ running
+running ──(429 退避或跨供应商等待: detachSlotForProviderWait)──▶ task-held ──(resume: 立即或重新入队重取全局/路由位，保留任务位)──▶ running
                                                         └─(排队上限或审查预算先到)──▶ failed(model-capacity-wait)
 queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 ```
 
 ### 8.4 退避时的槽位释放与重取
 
-为 429 退避新增调度器句柄能力：
+为 429 退避与跨供应商等待新增调度器句柄能力：
 
-- `slot.yieldGlobalAndRoute()`：释放全局位与路由位（`running.delete(slot)`、`runningByRoute.dec`），**保留任务位计数**（`runningByTask` 不减）。期间该任务其他请求仍看到任务位占用、照常排队且不能插到本条之前；全局/路由位对其他任务开放。
-- `slot.resume()`：与上一版 `reacquireSlotForRetry` 同语义——如果 `canAdmitGlobalAndRoute` 立即成立则重新计入 `running`/`runningByRoute` 并返回 `{ ok:true }`；否则以“保留任务位、只等全局/路由位”的等待项重新入队（按退避开始时刻排队，`queueDeadlineAt = min(现在 + QUEUE_WAIT_LIMIT_MS, reviewDeadlineAt)`，受 `signal` 约束，入队时触发 `onQueueing`、阶段回到 `queued`），`pump` 取得位后返回 `{ ok:true, waitedMs }`；到期或取消返回 `{ ok:false, reason: 'review-budget' | 'queue-timeout' | 'cancelled' | 'route-suspended' }`。
+- `slot.detachSlotForProviderWait()`：释放全局位与路由位（`running.delete(slot)`、`runningByRoute.dec`），**保留任务位**（`runningByTask` 不减，任务占位继续）。期间同一任务的后续请求照常看到任务位占用与更早等待项，排队且不能插到本条之前；全局/路由位对其他任务开放。
+- `slot.resume()`：退避或跨模型等待后保留任务位重取全局/路由位。立即重取与重新入队共用该路径；准入时只查全局/路由位（`canAdmitGlobalAndRoute`）与路由熔断，不能再查 `runningByTask`（任务位正由本请求持有）；但同一任务队列中更早的 `resume` 项仍须排在前面，同一任务后来的新申请（`acquire`）看到更早的 `resume` 项或任务位占用即不得越过，由 `pump` 的同任务顺序检查保证，不能把 `resume` 自己挡在队列里（否则任务位与队列互等）。取不到位时以“保留任务位、只等全局/路由位”的等待项重新入队（`queueDeadlineAt = min(现在 + QUEUE_WAIT_LIMIT_MS, reviewDeadlineAt)`，受 `signal` 约束，入队时触发 `onQueueing`、阶段回到 `queued`），`pump` 取得位后返回 `{ ok:true, waitedMs }`；到期或取消返回 `{ ok:false, reason: 'review-budget' | 'queue-timeout' | 'cancelled' | 'route-suspended' }`。
 
-调用方对 `resume()` 失败的映射沿用基线：`review-budget` → 超时（`timeout('timeout')`）；`cancelled` → 取消；`route-suspended` → `failure('model-capacity-wait', '审查路由在退避后已熔断')`；`queue-timeout` → `failure('model-capacity-wait', …, { failureCategory:'queue-timeout' })`（文案说明是退避后本地并发位等待超时）。重取成功后同步恢复 hold、预留、`pump` 记账，`refreshSlot`、`human.markStage('reviewing')`、timeline 回到 `reviewing`。只有等待耗尽才结束本次审查。
+调用方对 `resume()` 失败的映射沿用基线：`review-budget` → 超时（`timeout('timeout')`）；`cancelled` → 取消；`route-suspended` → `failure('model-capacity-wait', '审查路由在退避后已熔断')`；`queue-timeout` → `failure('model-capacity-wait', …, { failureCategory:'queue-timeout' })`（文案说明是退避后本地并发位等待超时）。重取成功后同步恢复 hold、预留、`pump` 记账，`refreshSlot`、`human.markStage('reviewing')`、timeline 回到 `reviewing`。只有等待耗尽才结束本次审查。本条不新增跨执行器或工具执行的锁。
 
 ### 8.5 路由熔断
 
@@ -605,8 +615,10 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 `ui.trace.capture` 取请求进入时的快照，**进内存记录前**用允许字段构造新对象，再到磁盘与 RPC；不先复制完整对象再逐键删除。
 
 - `off`：只留审批、会话、调用、工具与接收方必要标识、时间、基础结果、来源与机械状态；不留命令预览、路径、理由、备注、原文位置、模型说明、摘要、原始异常、缺授权或未核实事项等自由文本。
-- `summary`（默认）：保存能解释结果的动作摘要（`toolArgsSummary`）、请求权限与目录依据、申请理由（`requestReason`）、模型理由及关键缺项、已核实的调查发现、材料来源与范围；不留整段历史、文件、完整参数、提示、推理或原始回复。启动参数不能通过理由与故障说明绕回摘要。已确认保留不全才给保存裁剪标记。
-- `full`：另外允许保存本次实际取得的提示、输入、模型回复与实际推理文字，仍经出口处理，不额外收集认证、传输头或适配器私有回放资料。三档同样适用于用户保留最终决定权的申请。
+- `summary`（默认）：保存能解释结果的动作摘要（`toolArgsSummary`）、请求权限与目录依据、申请理由（`requestReason`）、模型理由及关键缺项、已核实的调查发现、材料来源与范围；另存经脱敏并按固定字符上限截断的 `toolArgsFull` 与 `actionKind`；不留整段历史、文件、提示、推理或原始回复。启动参数不能通过理由与故障说明绕回摘要。已确认保留不全才给保存裁剪标记。
+- `full`：另外允许保存本次实际取得的提示、输入、模型回复与实际推理文字，仍经出口处理；`toolArgsFull` 与 `summary` 使用同一份脱敏、截断结果，不另存未截断副本，不额外收集认证、传输头或适配器私有回放资料。三档同样适用于用户保留最终决定权的申请。
+
+**完整参数与动作类别。** 记录新增 `toolArgsFull`（完整命令或操作参数，经出口脱敏后按固定上限截断，超限置 `toolArgsTruncated: true`）与 `actionKind`（`command` 命令、`program` 程序体、`arguments` 参数对象、`none` 无动作文本）。`toolArgsFull` 在 `summary` 与 `full` 下存在且可复制，在 `off` 下不写、不以摘要或占位伪造；详情读数行说明实际捕获档、是否截断（`toolArgsTruncated`）以及脱敏失败占位。`toolArgsSummary` 只保留干净的命令或参数摘要，不再附加 `[command, sandbox_permissions, …]` 这类参数键名列表；完整内容由详情展开与复制。
 
 **不再维护问答来源的 HMAC 密钥或保护材料**；旧版本留下的相关目录不属于现行机制，可按 10.3 说明清理。审批内压缩的记录按同一档位裁剪：`off` 只留调用序号、目的、供应商与模型、结局与用量；`summary` 另留被压缩单元位置与缺口种类，不留工具参数、续查文字或查询正文；`full` 才留完整来源映射。
 
@@ -616,9 +628,9 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 
 **`decisionSource` 闭集**：`rule / model / human / timeout / failure / unknown`（`lib/core/constants.js` 的 `DECISION_SOURCES`）。结算类别映射到来源：`hard`/`ceiling`/`unknown-subject` → `rule`，`model-allow`/`model-deny` → `model`，`human-allow`/`human-deny` → `human`，`timeout` → `timeout`，`failure`/`plugin-stopped` → `failure`，`cancelled`/`unavailable` → `unknown`。`decisionRuleKind` 值域为 `hard`/`guard`（旧记录可能带旧前缀投影出的 `custom`，前端并入 `rule`）；`finalOutcome` 闭集 `allowed-once / rejected / cancelled / unavailable`。“模型拒绝 → 转人工 → 人工允许”写 `decisionSource='human'`、`finalOutcome='allowed-once'`，同时保留 `modelOutcome='deny'` 供副行区分；人工等待超时写 `decisionSource='timeout'`、`failureCategory='human-timeout'`。
 
-**`RECORD_FIELDS` 新增**：`formatRepairs`、`rateLimitRetries`、`rateLimitWaitMs`、`parseCodes`（数组）、`taskKey`、`subagentLabel`（字段已进记录/列表白名单与协议 schema；当前运行时尚未从 `subagent/descriptor` 等来源写入，前端也不按 `parentSessionId` 短名回退——子代理行以 `origin='subagent'` 显示“子代理”标签，见 12.5）。已批准设计中的 `decisionSourceNote`（附注条数）未在当前 `RECORD_FIELDS` 或协议中实现（见 3.9、12.5）。**删除** `crossApproval`。`usage` 六键（`inputTokens/outputTokens/totalTokens/cacheReadTokens/cacheWriteTokens/reasoningTokens`）不变。
+**`RECORD_FIELDS` 新增**：`formatRepairs`、`rateLimitRetries`、`rateLimitWaitMs`、`parseCodes`（数组）、`taskKey`、`subagentLabel`、`toolArgsFull`、`toolArgsTruncated`、`actionKind`（字段已进记录/列表白名单与协议 schema；`subagentLabel` 当前运行时尚未从 `subagent/descriptor` 等来源写入，前端也不按 `parentSessionId` 短名回退——子代理行以 `origin='subagent'` 显示“子代理”标签，见 12.5）。已批准设计中的 `decisionSourceNote`（附注条数）未在当前 `RECORD_FIELDS` 或协议中实现（见 3.9、12.5）。**删除** `crossApproval`。`usage` 六键（`inputTokens/outputTokens/totalTokens/cacheReadTokens/cacheWriteTokens/reasoningTokens`）不变。
 
-**`LIST_FIELDS` 与列表行新增**（写入裁剪沿用基线，本轮只让列表投影带出）：`toolArgsSummary`（按 `SUMMARY_WRITE_CHARS = 240` 裁剪）、`requestReason`、`actualProvider`、`modelCalls`（总数，见 7.1）、`formatRepairs`、`rateLimitRetries`、`rateLimitWaitMs`、`taskKey`、`subagentLabel`（同上述当前未写入）、`decisionRuleKind`（规则拦截区分 `hard`/`guard`）及 `recordSessionId`/`rootSessionId`/`parentSessionId`。缺失语义：旧记录无键时前端不显示摘要行/申请理由/调用次数，模型列只用 `actualModel`。列表行不需要 `rationale`/`cwd`。`toolArgsSummary` 的构成：有 `command`/`cmd` 时取命令文本并附参数键名；非命令工具取操作目标路径（`file_path`/`filePath`/`path`/`target`/`file`/`directory`/`dir` 的首个非空串）或简短说明（`description`/`title`），再附键名；不复制正文、代码或文件内容。出口先按敏感规则处理，再按显示长度裁剪；因此记录与卡片能看出 `write` 的目标路径或 `run_code` 的用途说明（盲测发现的“只显示参数名列表”已修）。
+**`LIST_FIELDS` 与列表行新增**（写入裁剪沿用基线，本轮只让列表投影带出）：`toolArgsSummary`（按 `SUMMARY_WRITE_CHARS = 240` 裁剪）、`requestReason`、`actualProvider`、`modelCalls`（总数，见 7.1）、`formatRepairs`、`rateLimitRetries`、`rateLimitWaitMs`、`taskKey`、`subagentLabel`（同上述当前未写入）、`decisionRuleKind`（规则拦截区分 `hard`/`guard`）及 `recordSessionId`/`rootSessionId`/`parentSessionId`。缺失语义：旧记录无键时前端不显示摘要行/申请理由/调用次数，模型列只用 `actualModel`。列表行不需要 `rationale`/`cwd`。`toolArgsSummary` 只保留干净的摘要：有 `command`/`cmd` 时取命令文本，非命令工具取 `actionSummaryOf` 的参数摘要（跳过 `content`/`code`/`text`/`body`/`patch`/`diff`/`old_string`/`new_string`/`command`/`cmd`/`program`/`script`/`stdin`/`input`/`output`/`data` 等正文键，单值不超过 200 码点与 4 行、总摘要不超过 8 行/512 字节），不再附加参数键名列表；不复制正文、代码或文件内容。出口先按敏感规则处理，再按显示长度（240 字符）裁剪；完整参数可经 `toolArgsFull` 在详情展开与复制，超限标 `toolArgsTruncated`，`off` 档不伪造。
 
 真实结果记录：一条小型结算行自足说明宿主结果、决定者、模型是否作答、实报等级与来源、未采用的原因、规则形态与位置、转人工前的自动结果或故障、最终人工结果与可保存备注。没作答就没有模型结论；未得到宿主确认不能用模型建议填空；只有一条最终结果，补写不改变它。默认摘要记录各来源的会话关系、上界、查过与实际采用的范围、摘要来源、缩短或遗漏类别、调查结果与未查原因，区分多页汇总与单页；记录本笔共享盘设置而非据此声称已读；记录请求与实际调用的路由、选择层与回退、每次调用目的、强度、用量与费用依据；遇到可调限制就保存当时字段、值、单位、用量与来源，不事后读新值解释旧故障。单调区间分别计算排队、装配、模型、调查、压缩、供应商等待、实际人工等待与整笔审批耗时；提前可答与自动阶段重叠，不重复加；`tools/execute` 覆盖工具体内审批，`tool/result` 又可能延至同批其他调用完成，均不是通用业务起止，只有同一调用已知总时段包含完整审批且差值有解释力时才列估算。
 
@@ -649,7 +661,7 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 
 `ReviewView` 重做为“顶栏 + 筛选胶囊 + 摘要列表 + 三层渐进详情”：
 
-- **顶栏**：删除 `view.retention`（保留范围长说明）与逐条 `view.approvalEnded`；提供筛选胶囊 `view.filter.all`「全部」/ `view.filter.denied`「仅拒绝与故障」/ `view.filter.human`「仅人工」（`role="tablist"`/`role="tab"` + `aria-selected`，方向键切换，客户端过滤当前已加载行，切换不重新请求；筛选后为空显示 `view.filterEmpty`）与「刷新」按钮；仅在真实降级（stale/partial/未落盘/读取失败）时亮轻量提示条。分页保持（「加载更早记录」→ `view.loadEarlier`），关闭记录页签（`ui.trace.ownView=false`）时不拉取历史。
+- **顶栏与筛选栏**：删除 `view.retention`（保留范围长说明）与逐条 `view.approvalEnded`；提供筛选胶囊 `view.filter.all`「全部」/ `view.filter.denied`「仅拒绝与故障」/ `view.filter.human`「仅人工」（`role="tablist"`/`role="tab"` + `aria-selected`，方向键切换，客户端过滤当前已加载行，切换不重新请求；筛选后为空显示 `view.filterEmpty`）与「刷新」按钮；仅在真实降级（stale/partial/未落盘/读取失败）时亮轻量提示条。筛选栏放在宿主 `widthHandle` 与拖拽热区之上：`.dsafm_review_bar`/筛选按钮设 `position:relative;z-index:2/3`、按钮 `min-height:28px`、`-webkit-app-region:no-drag;app-region:no-drag`，保证按钮中央可点且不被宿主宽度手柄遮挡或截断；方向键切换后焦点随选中页签（选中项 `tabIndex=0`，其余 `-1`）；人工拒绝同时归入「仅拒绝与故障」与「仅人工」。分页保持（「加载更早记录」→ `view.loadEarlier`），关闭记录页签（`ui.trace.ownView=false`）时不拉取历史。
 - **列表行**：徽章 + 命令/理由摘要（`toolArgsSummary`，空则 `requestReason`，再空则 `toolName`；单行省略，`title` 为全文）+ 副行（`toolName` · 模型短名与档位 · `N 次调用`（`modelCalls`，非空时） · 子代理标签）。`modelShort` 取 `actualModel` 最后一个斜杠之后的模型段，不附加能力说明；`actualProvider` 有值时模型列也用。空、旧记录、部分读取与失败按现有三态处理。
 
 **结果徽章与胶囊映射**（优先级自上而下）：
@@ -658,7 +670,7 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 | --- | --- | --- | --- | --- |
 | `human` | `allowed-once` + 模型 `modelOutcome='deny'` | `badge.humanAllow` 人工允许 | 「模型曾拒绝」 | 仅人工 |
 | `human` | `allowed-once`（其他） | 人工允许 | 转人工原因：审查超时后转人工 / 审查故障后转人工 / 限流句（`failureCode='provider-rate-limited'`） | 仅人工 |
-| `human` | `rejected` | `badge.humanDeny` 人工拒绝 | — | 仅人工 |
+| `human` | `rejected` | `badge.humanDeny` 人工拒绝 | — | 仅人工、仅拒绝与故障 |
 | `model` | `allowed-once` | `badge.allow` 允许 | — | 全部 |
 | `model` | `rejected` | `badge.modelDeny` 模型拒绝 | `denialKind` 有值时附说明 | 仅拒绝与故障 |
 | `rule`（含旧 `custom`） | `rejected` | `badge.rule` 规则拦截 | `decisionRuleKind`（`hard`→硬性危险拦截，`guard`→保护性拦截） | 仅拒绝与故障 |
@@ -670,30 +682,30 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 
 「已取消」「未结算」「未知」只进「全部」。`view.stillAnswerable` 删除（记录详情不再提供应答入口，应答只在卡片）。`detail.stage`（“当前阶段：模型审查”）删除。
 
-- **第一层（展开即见）**：判断理由卡片（规则/人工/模型分别取 `decisionReason`/`rationale`；`rationaleSource` 非模型时句末标来源，不再逐字段拼“(模型提供)”；`rationale` 缺失/默认时用 `absent.modelNotProvided` 句）；风险/授权胶囊只在来源为模型时显示，非模型来源加“（推断）”或不显示；待审命令代码框（`toolArgsSummary` 全文，>4 行折叠可展开，支持复制，标签按工具与升级档位）；申请理由（`requestReason`）；工作目录（`cwd`，未知用 `detail.cwdUnknown`）。
-- **第二层 4 格**：① 审查模型（`actualProvider / actualModel` + 档位 + 来源层；原选与实际不同时附「原选 …」；记录的 `effort` 缺失不显示、值为 `none` 时按「自动（模型默认）」显示，不向用户直出 `none`）；② 决定来源（徽章文案 + 副行首项「来源：审查模型/专项规则/人工作答/超时/审批故障」+ 说明 + 调用次数行：总数 `modelCalls` 原值，分项非零时并列 `attempts`/`formatRepairs`/`rateLimitRetries`，不做相加；转人工的附 `reviewFailure`）；③ 耗时拆解（只列非零段 `queueMs`/`assembleMs`/`reviewMs`/`humanWaitMs` 与总耗时；能关联工具总耗时时附「业务工具执行（估算）」，逐段明细）；④ Token 用量（`usage.*`，≥1000 转 `k` 一位小数，`cacheReadTokens>0` 时附缓存命中）。
+- **第一层（展开即见）**：判断理由卡片（规则/人工/模型分别取 `decisionReason`/`rationale`；`rationaleSource` 非模型时句末标来源，不再逐字段拼“(模型提供)”；`rationale` 缺失/默认时用 `absent.modelNotProvided` 句）；风险/授权胶囊只在来源为模型时显示，非模型来源加“（推断）”或不显示；待审命令代码框（默认显示 `toolArgsSummary`，存在 `toolArgsFull` 或摘要超过 4 行/400 字符时可展开；展开显示完整 `toolArgsFull`，复制按完整原文 `toolArgsFull`（缺则摘要），标签按工具与升级档位；`toolArgsTruncated` 或脱敏失败时在框下明确标注）；申请理由（`requestReason`）；工作目录（`cwd`，未知用 `detail.cwdUnknown`）。
+- **第二层 4 格**：① 审查模型（`actualProvider / actualModel` + 档位；副标题固定为“模型 · 档位”，`effort` 缺失或为 `none` 时不显示“（模型默认）”，原选与实际不同时附「原选 …」）；② 决定来源（徽章文案 + 副行首项「来源：审查模型/专项规则/人工作答/超时/审批故障」+ 说明 + 调用次数行：总数 `modelCalls` 原值，分项非零时并列 `attempts`/`formatRepairs`/`rateLimitRetries`，不做相加；转人工的附 `reviewFailure`）；③ 耗时拆解（只列非零段 `queueMs`/`assembleMs`/`reviewMs`/`humanWaitMs` 与总耗时；所有时间统一按秒显示，含不足 1 秒的耗时；删除重复的总耗时与审批耗时行，保留必要业务估算与逐段明细）；④ Token 用量（`usage.*`，≥1000 转 `k` 一位小数，`cacheReadTokens>0` 时附缓存命中）。
 - **第三层 5 个默认折叠抽屉**（原生 `role="tablist"`，点开哪个才拉续读）：`推理过程`（`reasoning`）、`模型输入`（`input`）、`系统提示词`（`prompt`；`capture!=="full"` 用 `absent.notFullCapture`）、`原始输出 JSON`（`output`，附 `finishReason`/`truncated`）、`技术与审计标识`（键值表：`callId`、`reviewId`、`preset`、`origin`/`delegationDepth`、`shareReads`、`persisted`/`writeError`、`recordedAt`、`schemaVersion`、`capture`、`decisionRuleKind`、`failureCategory`/`failureStage`/`failureCode`、`ruleHit`、`streamExit`、`residualId`、`contextGaps`、`investigation`、`degraded`、`missing`、`readState`、`damagedLines`；`readState` 三枚举值译成「完整/部分/无法读取」及对应英文，不直出协议原值）。四个全文段只带 512 字符预览，展开后续读，关闭行清除缓存。
 
 **性能**：列表只拉 `LIST_FIELDS`（首屏 20 条），详情一次 `traceRecord` 返回 `record` + `fields[]`；关闭页签取消在途请求（现有代次守卫保留）。
 
 ### 9.6 审批卡片与会话列表
 
-卡片位于输入框上方、与输入框同宽，不抢焦点、不阻挡输入与消息排队（H7）。`pendingEntrySchema` 保持 `state: 'reviewing' | 'waiting-human'` 二值，阶段由 `stage`（含 `'queued'`）表达；新增字段：`model: { provider, model } | null`、`effort: string | null`、`queueAhead: number | null`（FIFO 中排在本条之前的等待条数 + 同一任务树中正在审查、占用任务位的条数；只在 `stage==='queued'` 时为整数），`deadlineKind` 增加 `'queue'`（`'review' | 'queue' | 'human' | null`）。`failureCode` 新增 `provider-rate-limited`；不增加 `subagent`（被接管子代理不产生卡片）、`modelCalls`（卡片不显示调用次数，定稿句也没有）。
+卡片位于输入框上方、与输入框同宽，不抢焦点、不阻挡输入与消息排队（H7）。`pendingEntrySchema` 保持 `state: 'reviewing' | 'waiting-human'` 二值，阶段由 `stage`（含 `'queued'`）表达；新增字段：`model: { provider, model } | null`、`effort: string | null`、`queueAhead: number | null`（FIFO 中排在本条之前的等待条数 + 同一任务树中正在审查、占用任务位的条数；只在 `stage==='queued'` 时为整数）、`deadlineKind` 增加 `'queue'`（`'review' | 'queue' | 'human' | null`），以及可选 `cwd`、`sessionCwd`、`cwdKnown`、`cwdSource`；卡片仅在工具另设 `cwd`（`cwd` 非空、`cwdKnown` 不为假，且与 `sessionCwd` 不同）时显示“执行目录”，未知不猜。`failureCode` 新增 `provider-rate-limited`；不增加 `subagent`（被接管子代理不产生卡片）、`modelCalls`（卡片不显示调用次数，定稿句也没有）。
 
 | 视觉 | 触发条件 | 外观与行为 |
 | --- | --- | --- |
-| 中性状态条（审查中） | `state==='reviewing'` 且 `stage!=='queued'` | 无警示边框的中性态：呼吸蓝点 + `cardline.reviewing`「自动审批审查中 · {model} · 还剩 {n} 秒」+ 右侧「查看 / 人工接管」（`dock.takeover`）；下方一行命令摘要。`model` 为 `null` 时句中无模型段；`effort` 非空不进入定稿状态句，只在展开体与黄色卡标题后以弱色显示 |
+| 中性状态条（审查中） | `state==='reviewing'` 且 `stage!=='queued'` | 无警示边框的中性态：呼吸蓝点 + `cardline.reviewing`「自动审批审查中 · {model} · 还剩 {n} 秒」+ 右侧「查看 / 人工接管」（`dock.takeover`）；下方一行命令摘要。窄屏下前缀、模型名与剩余秒数分段渲染：模型名独立 `min-width:0;text-overflow:ellipsis` 先收缩，倒计时与按钮 `flex:none` 始终完整（ISS-682）。`model` 为 `null` 时句中无模型段；`effort` 非空不进入定稿状态句，只在展开体与黄色卡标题后以弱色显示 |
 | 中性状态条（排队中） | `state==='reviewing'` 且 `stage==='queued'` | 灰点 + `cardline.queued`「自动审批排队中（前面还有 {n} 条）」（`queueAhead` 为 `null` 时只写“自动审批排队中”）；不显示倒计时秒数（`deadlineAt` 只供到达检查） |
 | 中性状态条（展开） | 上两种 + `expanded`（用户点开或 `ui.cardStyleDuringReview==='expanded'`） | 原地展开完整命令块（超长折叠，可经 `pendingCommand` 取全文）、「不想等 AI？可直接抢答」、`拒绝`/`允许一次`；不新开卡片、不改计时 |
-| 黄色警示卡 | `state==='waiting-human'` | 沿用宿主原生警示外观；顶栏「需要你决定 · 自动审批未放行」+ 剩余秒数；首要位置展示「AI 审查未放行原因（{model}）：」与原因正文，其后为可展开关联命令、限流/限制事实与倒计时提示；底部「拒绝 / 允许一次」 |
+| 黄色警示卡 | `state==='waiting-human'` | 沿用宿主原生警示外观，只保留一个显式状态图标（删除 `dock_strip::before` 的 `●`）；顶栏「需要你决定 · 自动审批未放行」+ 剩余秒数；警告标题、倒计时与「操作参数」标签使用 `--dsafm-warn-text` 等对比度 ≥4.5:1 的色值；首要位置展示「AI 审查未放行原因（{model}）：」与原因正文，其后为可展开关联命令、限流/限制事实与倒计时提示；命令区的收起/展开按钮补足内边距（`min-height:28px;padding:4px 8px`）并给滚动区底部留白，滚动时完整可见；底部「拒绝 / 允许一次」 |
 
 `cause==='deny'` 且 `failureCode==='provider-rate-limited'` 时用定稿 `cardstate.waiting.providerRateLimited` 句（「模型接口触发并发限流，短退避重试后仍不可用，本次未自动放行。请稍后重试，或降低该模型的并发上限。」；只按 `failureCode` 选句）。风险/授权胶囊的来源非模型时不渲染或标“（推断）”。`answerPending` 返回 `answered` 后按钮进入提交中/已提交禁用态直到条目离场；`no-pending` 先核实待决集合；`not-answerable`/`failed` 给出现有提示。键盘沿用：卡片内 Enter＝允许一次、Esc＝拒绝（焦点在输入框或按钮时按实际焦点），不注册全局快捷键，不抢焦点。会话列表的待审批标记由 `pendingSessions` 维持，主会话与分叉可答即亮；最后一条可答申请结束时撤除。
 
 ### 9.7 设置页、选模控件与无障碍
 
-**设置页**从 8 组 39 项收缩为 4 组约 14 项（字段见 10.1），初次只展开第 1 组「核心设置」，其余组收起并带一行生效摘要（只读生效值，不读草稿）。字段说明入口沿用组头右侧问号（展开后按本组字段列“名称—说明”），不再逐字段挂按钮；风险与错误提示（配置无效块、安装状态、模型问题、并发风险、未确认流/保留位健康行）按组内位置常驻，修正一项不撤其他提示。保存栏改为表单内普通流式布局（最后一组之后、不遮挡字段），窄容器两行显示状态句与保存按钮（`role="status"`、`aria-live="polite"`）。保存按钮在无改动、草稿非法、保存中、等待确认或原请求未结算时禁用。
+**设置页**从 8 组 39 项收缩为 4 组约 14 项（字段见 10.1），初次只展开第 1 组「核心设置」，其余组收起并带一行生效摘要（只读生效值，不读草稿）。字段说明入口沿用组头右侧问号（展开后按本组字段列“名称—说明”），不再逐字段挂按钮；风险与错误提示（配置无效块、安装状态、模型问题、并发风险、未确认流/保留位健康行）按组内位置常驻，修正一项不撤其他提示。保存栏改为表单内普通流式布局（最后一组之后、不遮挡字段），窄容器两行显示状态句与保存按钮（`role="status"`、`aria-live="polite"`）。保存按钮在无改动、草稿非法、保存中、等待确认或原请求未结算时禁用；但回读已确认本批生效（`settleSaveSuccess`）时立即解除保存中禁用、作废旧票据，之后迟到的旧成功/失败响应不再改状态或覆盖新草稿（ISS-713/718）。配置来源行仅在来源不是 `plugin-default` 时显示；默认并发 `4` 直接填入数字框，只有用户显式留空才显示占位「留空表示不限」；模型行下不重复渲染资料用途块，只留一句简短隐私说明。
 
-**选模控件**（`conversation.input.left`，不占用官方 `conversation.input.model`）改为与宿主官方模型选择器一致的两级菜单：触发器为幽灵按钮「审查模型：{模型引用} · {强度|自动（模型默认）}」（英文「Review model: … · Auto (model default)」；未指定模型时显示「未指定」/「会话开始后将使用此设置。」，不再写「审批: 模型 · 强度」）与来源标签（默认/本会话/根会话/规则）；一级首项「恢复默认（跟随当前执行模型）」（等价清除本会话选择，向 `setSessionModel(sessionId, null, '')`）后按供应商分组列出目录原名 `provider / model`；二级按该模型目录动态列出「自动（模型默认）」与 `effort` 档位（目录未声明 `efforts` 时只有自动项）。模型不可用/选择损坏/目录失败/官方 `auto` 冲突按 6.1 与 10.5 提示；`found=false`（会话尚无 Agent）时显示「会话开始后将使用此设置。」而非“未指定/尚不能确定”。官方 `auto` 同时出现在接管名单时仅在当前会话实际使用 `auto` 时禁用并给提示（`composer.officialAuto` + 打开设置入口）。控件与提示始终由 `.dsafm_seatwrap` 包裹（无提示时也保留），该包裹层作为宿主工具有效 flex 项设为 `flex:1 1 0;min-width:0;max-width:100%`：先保留宿主模式控件的自然宽度，自身占用剩余空间并收缩；430px 窄屏下用户手动选择审查模型（无来源提示）时不再与左侧宿主模式控件溢出重叠。
+**选模控件**（`conversation.input.left`，不占用官方 `conversation.input.model`）改为与宿主官方模型选择器一致的两级菜单：触发器只占一行，为幽灵按钮「审查模型：{模型引用} · {强度|自动（模型默认）}」（英文「Review model: … · Auto (model default)」；未指定模型时显示「未指定」/「会话开始后将使用此设置。」，不再写「审批: 模型 · 强度」）；来源不另起一行，移入菜单顶部说明（默认/本会话/根会话/规则中的实际来源）。一级首项「恢复默认」按当前实际继承链动态显示去向（跟随执行模型/全局/根会话/规则，只显示真正会生效的一层），等价清除本会话选择，向 `setSessionModel(sessionId, null, '')`；其后按供应商分组列出目录原名 `provider / model`；二级按该模型目录动态列出「自动（模型默认）」与 `effort` 档位（目录未声明 `efforts` 时只有自动项）。模型不可用/选择损坏/目录失败/官方 `auto` 冲突按 6.1 与 10.5 提示；`found=false`（会话尚无 Agent）时显示「会话开始后将使用此设置。」而非“未指定/尚不能确定”。官方 `auto` 同时出现在接管名单时仅在当前会话实际使用 `auto` 时禁用并给提示（`composer.officialAuto` + 打开设置入口）。控件与提示始终由 `.dsafm_seatwrap` 包裹（无提示时也保留），该包裹层作为宿主工具有效 flex 项设为 `flex:1 1 0;min-width:0;max-width:100%`：先保留宿主模式控件的自然宽度，自身占用剩余空间并收缩；430px 窄屏下用户手动选择审查模型（无来源提示）时不再与左侧宿主模式控件溢出重叠。
 
 **无障碍**：Tab/Enter/Space/Esc 可用，焦点可见；对比度按宿主主题令牌与自定义警示色变量（深浅主题均 ≥4.5:1）；点击区 ≥24×24 CSS 像素；430px 窄屏下设置页、卡片、记录页无横向溢出与遮挡；`prefers-reduced-motion` 下停用呼吸动画。
 
@@ -768,25 +780,25 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 | RPC | 删除字段 | 新增/变更字段 |
 | --- | --- | --- |
 | `approveForMe/getState` | `driveTypes`、`crossApproval`、`trace.legacyRow`、`concurrency.queueMax/queueTimeoutMs/queueCountsTowardReview/perSession` | `executionModel`、`executionModelSource`、`concurrency.perTask`、`concurrency.max: number \| null`、`configSources` 新行（`rules.h2Mode`、`ui.cardStyleDuringReview`、`concurrency.perTask`、`language.prompt` 等） |
-| `approveForMe/pendingState` / `pendingSessions` | `deadlineKind` 旧二值 | 条目见 9.6（`model`、`effort`、`queueAhead`、`deadlineKind: 'queue'`、`failureCode: 'provider-rate-limited'`）；保持 `state` 二值 |
+| `approveForMe/pendingState` / `pendingSessions` | `deadlineKind` 旧二值 | 条目见 9.6（`model`、`effort`、`queueAhead`、`deadlineKind: 'queue'`、`failureCode: 'provider-rate-limited'`）；新增可选 `cwd`、`sessionCwd`、`cwdKnown`、`cwdSource`；保持 `state` 二值 |
 | `approveForMe/traceRecords` | `crossApproval` 子对象 | 列表行新增字段见 9.2；`modelCalls` 已在列表行 |
 | `approveForMe/presetRepairState` | — | `reason`（协议可选字符串，`not-ready` 必带原因；新增原因值 `restart-required` 与 `composition-unreadable`） |
 | `approveForMe/setUiLanguage`（新增） | — | `{ language: 'zh' \| 'en' }` → `{ status: 'ok' \| 'invalid' }`（`zh`/`en` 以外返回 `invalid` 且不改变已存值）；其余仅更新运行时界面语言；客户端失败静默、下次变化重试 |
 | `approveForMe/saveConfig`（经宿主设置服务） | — | 接受新字段与 `""`；退役键原样保留不报错 |
 
-`getState.concurrency` 删除 `queueMax`/`queueTimeoutMs`/`queueCountsTowardReview`/`perSession`；保留健康行字段（见 8.5），新增 `perTask`，`max` 为 `number | null`，`models[]` 每行 `max` 必为 ≥1。`traceRecords.records[]` 列表行新增 `toolArgsSummary`、`requestReason`、`actualProvider`、`modelCalls`、`formatRepairs`、`rateLimitRetries`、`rateLimitWaitMs`、`taskKey`、`subagentLabel`（均可空可选）。`typert.host.js` schema 与 `client.js` 类型同步。
+`getState.concurrency` 删除 `queueMax`/`queueTimeoutMs`/`queueCountsTowardReview`/`perSession`；保留健康行字段（见 8.5），新增 `perTask`，`max` 为 `number | null`，`models[]` 每行 `max` 必为 ≥1。`traceRecords.records[]` 列表行新增 `toolArgsSummary`、`requestReason`、`actualProvider`、`modelCalls`、`formatRepairs`、`rateLimitRetries`、`rateLimitWaitMs`、`taskKey`、`subagentLabel`（均可空可选）；记录字段另含 `toolArgsFull`、`toolArgsTruncated`、`actionKind`。`typert.host.js` schema 与 `client.js` TypeScript 声明同步：`pendingState` 的 `cwd`/`sessionCwd`/`cwdKnown`/`cwdSource` 与记录/列表新字段保持同名、可选与可空语义一致。
 
 ### 10.5 会话选择存储与损坏恢复
 
-`lib/session-store.js` 管理 `approve-for-me/session-models.json`。沿用会话 id、明确模型与可选强度；空强度表示自动，不存服务补出的默认值。首次无文件、无该键、读失败、个别项损坏与整个文件损坏各有状态；读取失败先报告，不重建覆盖。容量沿用 200 个有效选择，满时允许更新已有项和清除，拒存新项并说明，不淘汰其他会话；清除成功立即释放该项并按 6.1 预告继承结果。
+`lib/session-store.js` 管理 `approve-for-me/session-models.json`。沿用会话 id、明确模型与可选强度；空强度表示自动，不存服务补出的默认值。首次无文件、无该键、读失败、个别项损坏与整个文件损坏各有状态；读取失败先报告，不重建覆盖。会话选模解析遇到存储不可读或损坏时 fail-closed（不静默改发全局默认或其他服务），并带 `session-choice-unreadable`／`session-choice-damaged` 原因进入可读提示；只有可读而已选模型暂时不可用时才按正常回退链处理。容量沿用 200 个有效选择，满时允许更新已有项和清除，拒存新项并说明，不淘汰其他会话；清除成功立即释放该项并按 6.1 预告继承结果。
 
-保存和清除串行，写前重新读原字节，不只校验正在改的那一项。存在损坏时先在同目录 `session-models-backups` 唯一命名、独占创建完整备份并回读核实；失败保留原件。新文件保持有效项，并在重建文件的顶层记录 `lost`（受影响会话键）与损坏读态，整文件无法辨认时记全局受损代次与可证的受影响范围。**保存其他会话或重启不能让受损会话看起来像从未选过**：`read()` 对 `lost` 中的键继续返回 `state:'damaged'`，`bridge` 的保存结果带 `lostSessions`，`getState.sessionChoice` 对这些会话继续给 `session-choice-damaged` 与重选提示，直到该会话被显式写入（重选或清除）才移出。保留既有最近 3 份备份策略，失败不删除仍需保护的原件。备份不参与自动选模与模型取材。
+保存和清除串行，写前重新读原字节，不只校验正在改的那一项。存在损坏时先在同目录 `session-models-backups` 唯一命名、独占创建完整备份并回读核实；失败保留原件。新文件保持有效项，并在重建文件的顶层记录 `lost`（部分损坏时受影响会话键）、`lostAll`（整文件无法辨认时全部未知键待重选）与 `recovered`（已显式重选/清除的键）。**保存其他会话或重启不能让受损会话看起来像从未选过**：`read()` 对 `lost` 中的键继续返回 `state:'damaged'`，对未写入且健康条目缺席的会话在 `lostAll` 为真时也返回 `damaged`；显式写入/清除该会话才把它移出待重选并记入 `recovered`，因此保存其他会话不会清掉提醒，也不会把新建会话永久当成损坏。`bridge` 的保存结果带 `lostSessions`，`getState.sessionChoice` 对这些会话继续给 `session-choice-damaged` 与重选提示。保留既有最近 3 份备份策略，失败不删除仍需保护的原件。备份不参与自动选模与模型取材。
 
 ### 10.6 设置保存、草稿与来源
 
-- **生效值、草稿与来源分开**：设置页读取 `configForms` 控制器快照（`value`/`base`/`user`/`revision`）与配置来源；用户层有键即为用户覆盖（即使等于默认）。保存只提交已改字段的 `set` 或 `unset`，不提交全表默认值；成功回读核对，`unset` 后若下层仍有值可能被宿主写成显式设置，读回不符时如实提示；失败保留草稿并给出字段级错误，不自动重写配置。
+- **生效值、草稿与来源分开**：设置页读取 `configForms` 控制器快照（`value`/`base`/`user`/`revision`）与配置来源；用户层有键即为用户覆盖（即使等于默认）。来源行仅在来源不是 `plugin-default` 时显示；默认并发 `4` 直接填入数字框，只有用户显式留空才显示「留空表示不限」。保存只提交已改字段的 `set` 或 `unset`，不提交全表默认值；成功回读核对，`unset` 后若下层仍有值可能被宿主写成显式设置，读回不符时如实提示；失败保留草稿并给出字段级错误，不自动重写配置。
 - **清空与恢复默认是两个动作**：上限类字段清空输入写 `set ""`（生效“不限”），恢复默认写 `unset`（回到缺省值，如 `concurrency.max` 回到 4）；两者在保存计划与状态行中可区分。`ui.trace.diskKeepSessions` 两种动作结果都是不限，但保存操作仍不同。
-- **时限按秒编辑**：`reviewer.timeoutMs` 输入框即秒，草稿 `90` 保存为 `90000`；空输入→恢复默认（`unset`）；主动输入 `0`、小数、负数→`validate.seconds` 阻止保存。存量生效值 `0` 未改动时不计入非法草稿，只在读数行显示「0 秒＝立即超时」，不阻塞其他字段保存；改为 ≥1 或点恢复默认即解除。`toDraft` 对非整千毫秒值取整显示并在 hint 附实际生效秒数。
+- **时限按秒编辑**：`reviewer.timeoutMs` 输入框即秒，草稿 `90` 保存为 `90000`；空输入→恢复默认（`unset`）；主动输入 `0`、小数、负数→`validate.seconds` 阻止保存。存量生效值 `0` 未改动时不计入非法草稿，只在读数行显示「0 秒＝立即超时」，不阻塞其他字段保存；改为 ≥1 或点恢复默认即解除。`toDraft` 对非整千毫秒值取整显示并在 hint 附实际生效秒数。界面文案不直出 `reviewer.timeoutMs`，统一写「单次审查时限：180 秒」这类秒值句。
 - **宿主写入与冲突**：经宿主正式设置服务写入（`expectedRevision`），冻结草稿代次与连接代次；响应丢失或超时后进入未确认状态，保留草稿并提供“重新读取”，不自动重发或覆盖后来草稿；`settings/rejected` 等宿主错误定位到字段；宿主写锁不返回时不能宣称写入成功。
 - **离开与草稿**：能用浏览器原生 `beforeunload` 时仅有草稿才启用；宿主内部导航不能拦截时明确提示丢失风险，不伪装能拦截。窄屏（≤440px 容器）下保存栏不遮挡字段或按钮。
 
@@ -815,6 +827,8 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 **先判在场（修复开箱假警告）。** `inspectState` 的第一件事是读 `permissionPresets.catalog()`（失败 → `catalog-unreadable`）。若 `catalog.options` 含 `value === 'auto-approve'` 且 `validPresetSpec(catalog.table[AUTO_ID], { full: true })` 成立 → 直接返回 `already-present`，不执行十几项 `cannot-confirm` 的 `inspectCatalog` 检查；`readPermissionComposition` 可读时再比较 `deep(spec, composition.expectedSpec)`，不符返回 `same-name`；不可读时跳过 expectedSpec 比较与写入态比较，仍返回 `already-present` 并记 `reason: 'composition-unreadable'`。这样全新安装已有 `auto-approve` 时不会误报“无法确认只会修改当前配置，未添加”。
 
 **写前核对只在确认添加时执行。** `inspectCatalog` 全部保留，但只在 `status === 'missing'` 且进入确认流程时调用；`entry.fiber?.state`、`permissionPresets.constructor?.name`、`permissionPresets.presets/.names` 均包 `safeGet`，取不到按 `cannot-confirm` 带具体 detail（修复 Cordis 代理取未声明属性抛错导致的 `not-ready`）。
+
+**确认写入的宿主服务获取（V1）。** 确认添加时通过 `resolveCtx(options.access)` 取得宿主上下文（沿用 `permissionPresets` 等已声明服务的既有访问方式），不再直接读 `options.access?.ctx`；后者在旧权限表缺项场景会触发 `cannot get property "ctx" without inject`，导致核对已通过却返回服务未就绪。写入只追加 `auto-approve` 一项，保留原三项、默认预设与其他配置；不触发队列或会话迁移。
 
 **`not-ready` 必带原因。** `errorResult` 处理非 `RepairStop` 异常的分支改为 `{ status:'not-ready', reason }`（取 `String(error?.message ?? error).trim().slice(0, 200)`，为空时回退 `'preset-repair-failed'`）；`inspectRuntimeServices` 的四个 `*-missing` detail 透传到 `reason`。结果协议 `presetRepairResultSchema.reason` 当前为可选字符串字段（`z.string().optional()`）；`not-ready` 必带原因由服务端行为保证并在协议注释中声明。
 

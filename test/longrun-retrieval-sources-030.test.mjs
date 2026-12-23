@@ -262,3 +262,26 @@ test('decisionSource：装配在通用拒绝文案的 tool/result 上按事件�
   const otherBlock = other.blocks.find((b) => b.type === 'tool/result' && b.toolCallId === 'c-time');
   assert.equal(otherBlock.pluginNote, 'unindexed');
 });
+
+test('ISS-658 历史工具翻查旧消息共用拒绝来源注记：已知来源、人工拒绝与无记录分别标注', async () => {
+  const refusal = 'Error: the user rejected escalating to danger-full-access';
+  const events = [callEvent(0, 'c-time'), errorResultEvent(1, 'c-time', refusal), callEvent(2, 'c-human'), errorResultEvent(3, 'c-human', refusal), callEvent(4, 'c-none'), errorResultEvent(5, 'c-none', refusal), callEvent(6, 'c-ok'), errorResultEvent(7, 'c-ok', 'normal success')];
+  const host = fakeHost({ s1: { header: { id: 's1' }, events } });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const index = createRefusalIndex();
+  index.record({ kind: 'settle', sessionId: 's1', callId: 'c-time', decisionSource: 'timeout', finalOutcome: 'rejected' });
+  index.record({ kind: 'settle', sessionId: 's1', callId: 'c-human', decisionSource: 'human', finalOutcome: 'rejected' });
+  const tools = createHistoryTools({ chain: { current: 's1' }, reader, cutSeq: 7, refusalIndex: index, language: 'zh' });
+  const timed = await tools.execute('history_page', { scope: 'current', eventSeq: 1 });
+  assert.equal(timed.pluginNote, 'review-timeout', '已知超时拒绝附来源标签');
+  assert.match(timed.refusalNote, /review-timeout/u, '带同一中文注记');
+  const human = await tools.execute('history_page', { scope: 'current', eventSeq: 3 });
+  assert.equal(human.pluginNote, undefined, '人工拒绝不误标');
+  assert.equal(human.refusalNote, undefined);
+  const none = await tools.execute('history_page', { scope: 'current', eventSeq: 5 });
+  assert.equal(none.pluginNote, 'unindexed', '无记录按未索引提示');
+  assert.match(none.refusalNote, /没有这次拒绝的记录/u);
+  const searched = await tools.execute('history_search', { scope: 'current', query: 'rejected escalating' });
+  assert.equal(searched.status, 'ok', '搜索可用');
+  assert.ok(searched.hits.some((hit) => hit.seq === 5 && hit.pluginNote === 'unindexed'), '搜索命中同样附注记');
+});

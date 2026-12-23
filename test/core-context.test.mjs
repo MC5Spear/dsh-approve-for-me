@@ -2938,7 +2938,10 @@ test('观察投影失败后按原始事件续读，首次搜索后仍可跨两�
   const tools = createHistoryTools({ chain: materials.chain, reader, cutSeq: materials.cutSeq });
   assert.equal((await tools.execute('history_search', { scope: 'current', query: 'task', limit: 1 })).hits.length, 1);
   assert.equal((await tools.execute('history_page', { scope: 'current', eventSeq: 0 })).text, 'task-0');
-  assert.deepEqual(modes, ['all', 'none']);
+  // 全量用户来源扫描会按 20k 分片读取整段历史，必要时每片重新观察；历史工具本身仍从原始事件续读，
+  // 不依赖观察投影成功，也不把失败投影当成没有历史。
+  assert.deepEqual(modes.slice(0, 2), ['all', 'none']);
+  assert.ok(modes.every((mode) => mode === 'all' || mode === 'none'));
   reader.release();
 });
 
@@ -3101,7 +3104,8 @@ test('新 stat 身份优先于更长的旧离线实例；已知位置无须再�
       cursor: 0, events: [userMsg(0, id === 'm' ? 'OLD' : id)] }),
   } });
   const materials = await assembleContext({ reader, agent: { session }, binding: bindingOf('c', { intake }) });
-  assert.deepEqual(reads, []);
+  // 全量用户来源扫描会读取已核实的根来源；身份不符的旧祖先 m 不能被访问。
+  assert.ok(!reads.includes('m'), `旧身份祖先不应被访问：${reads.join(',')}`);
   assert.ok(!materials.blocks.some(block => block.text === 'OLD'));
   assert.ok(materials.materialStatus.readFailures.some(f => f.sessionId === 'm'));
   reader.release();
@@ -3373,11 +3377,13 @@ test('ISS-706/577：十万事件默认装配仍命中最早用户指令的真实
   assert.match(text, /user-authority session="s1" seq="2991"/u, '最早指令带真实事件位置，不按窗口起点或页尾推断');
   const current = materials.materialStatus.sources.find((source) => source.sessionId === 's1' && source.role === 'current');
   assert.equal(current?.userSourceScan?.earliestVerified, true, '从 seq 0 起读过的来源扫描确认最早一条');
-  assert.ok(current.userSourceScan.events <= 20000, `冷启动只读有界的一段，不重扫十万事件（实际 ${current.userSourceScan.events}）`);
+  // 冷启动必须扫完全部当前来源，而不是用 20k 窗口截断；用户限制在 seq 90000 也要进入时间线。
+  assert.equal(current.userSourceScan.complete, true, '冷启动覆盖整个当前来源');
+  assert.ok(text.includes('Restriction: never touch releases/ or unrelated files.'), '末尾用户限制也进入材料');
   const directory = materials.userSourceDirectory.entries.filter((entry) => entry.sessionId === 's1');
   assert.ok(directory.some((entry) => entry.seq === 2991 && entry.text.includes('MAY-2026:309.18:EUR')), '来源目录记录最早指令位置与正文首部');
 
-  // 第二次审批：新增流水后仍能命中同一原文；最早一条已确认，不再做冷启动扫描。
+  // 第二次审批：新增流水后仍能命中同一原文；只补上次覆盖点之后的新区间，不重扫全量历史。
   for (let seq = cut + 1; seq <= cut + 120; seq += 1) {
     events.push(seq % 2 === cut % 2 ? toolCall(seq, 'pwsh', { command: `Get-Item tail-${seq}.txt` }) : toolResult(seq, seq - 1, `tail ${seq}`));
   }
@@ -3391,10 +3397,33 @@ test('ISS-706/577：十万事件默认装配仍命中最早用户指令的真实
   });
   assert.equal(second.cacheAction, 'incremental', '第二次审批复用不晚于本次上界的缓存');
   const secondCurrent = second.materialStatus.sources.find((source) => source.sessionId === 's1' && source.role === 'current');
-  assert.equal(secondCurrent?.userSourceScan, undefined, '最早一条已确认时不再冷扫历史');
+  assert.ok(secondCurrent?.userSourceScan?.events <= 1000, `第二次只补新增区间（实际 ${secondCurrent?.userSourceScan?.events}）`);
   const secondText = renderMaterials(second, 'zh').map((block) => block.text).join('\n');
   assert.match(secondText, /user-authority session="s1" seq="2991"/u, '第二次材料仍带最早指令的真实位置');
   assert.ok(secondText.includes('MAY-2026:309.18:EUR'), '第二次材料仍保住原始指令正文');
+  assert.ok(secondText.includes('Restriction: never touch releases/ or unrelated files.'), '第二次材料仍保留末尾用户限制');
+});
+
+test('ISS-706/577：正式问答调用与答复分处相邻 20k 批次时仍补扫到答复并进入用户来源', async () => {
+  const events = [userMsg(0, 'initial task'), askCall(1, [{ question: 'Which release?' }], 'c1')];
+  for (let seq = 2; seq < 20005; seq += 1) {
+    events.push(seq % 2 === 0 ? toolCall(seq, 'pwsh', { command: `Get-Item filler-${seq}.txt` }) : toolResult(seq, seq - 1, `filler ${seq}`));
+  }
+  events.push(askResult(20005, 1, { answers: [{ question: 'Which release?', answer: 'FORMAL_ANSWER_CROSS_CHUNK' }] }, { callId: 'c1' }));
+  const host = fakeHost({ s1: { header: { id: 's1' }, events: () => events } });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({
+    binding: bindingOf('s1', { intake: { throughSeq: 20005 } }),
+    cfg: {},
+    reader,
+    agent: noInbox,
+    cache: createExtractCache(),
+  });
+  const current = materials.materialStatus.sources.find((source) => source.sessionId === 's1' && source.role === 'current');
+  assert.equal(current?.userSourceScan?.complete, true, '两批均扫描完成');
+  const text = renderMaterials(materials, 'zh').map((block) => block.text).join('\n');
+  assert.ok(text.includes('FORMAL_ANSWER_CROSS_CHUNK'), '跨 20k 批次的正式问答答复补扫后进入材料');
+  assert.ok(materials.materialStatus.sourceAskCalls.some((call) => call.callId === 'c1'), '询问调用已登记供后续配对');
 });
 
 test('ISS-706/577：history_page/history_search 的 source=user 按来源定位用户原话，不知道措辞也不重扫整段历史', async () => {

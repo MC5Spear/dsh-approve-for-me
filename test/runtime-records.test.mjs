@@ -1206,6 +1206,29 @@ test('ISS-668：参数摘要与工作目录先按出口规则处理再裁剪，�
   assert.equal(JSON.parse(diskLine).cwd, 'C:\\work\\[redacted]');
 });
 
+test('ISS-715：详情保留完整的脱敏动作原文，超长截断明确标记；列表不携带全文', async () => {
+  const fs = memStoreFs();
+  const secret = 'password=s3cretpw';
+  const store = createTraceStore({ dir: 'mem', fs, redact: async (text) => text.replaceAll(secret, '[redacted]') });
+  await store.init();
+  const full = JSON.stringify({ file_path: 'D:\\out\\report.txt', content: `A${secret}B`, command: `echo ${secret}` }, null, 2);
+  await store.record(entry({ toolName: 'write', toolArgsSummary: 'file_path=D:\\out\\report.txt', toolArgsFull: full, actionKind: 'arguments' }));
+  const detail = await store.detail('s1', 'a1');
+  assert.equal(detail.status, 'ok');
+  assert.equal(detail.record.toolArgsFull.includes(secret), false, '完整原文先经过出口脱敏');
+  assert.match(detail.record.toolArgsFull, /\[redacted\]/u, '脱敏值保留在完整原文中');
+  assert.equal(detail.record.actionKind, 'arguments', '动作种类随详情保存');
+  const list = await store.list('s1');
+  assert.equal(list.records[0].toolArgsFull, undefined, '列表行不携带完整原文');
+  const long = 'B'.repeat(70000);
+  await store.record(entry({ approvalId: 'a2', callId: 'c2', toolName: 'pwsh', toolArgsSummary: 'echo B', toolArgsFull: long, actionKind: 'command' }));
+  const clipped = await store.detail('s1', 'a2');
+  assert.equal(clipped.record.toolArgsTruncated, true, '超过完整原文上限明确标记截断');
+  assert.ok(clipped.record.toolArgsFull.length <= 64 * 1024 + 1, '完整原文按上限截断');
+  const disk = fs.files.get('mem/s1.jsonl').content;
+  assert.equal(disk.includes(secret), false, '磁盘不保存未脱敏完整原文');
+});
+
 test('ISS-651：contextGaps 等对象字段的字符串叶子也按出口规则处理，内存先行留空、落盘与回读一致', async () => {
   const fs = memStoreFs();
   let release;

@@ -90,6 +90,8 @@ export const getStateResultSchema = z.object({
   storeCorrupt: z.boolean(),
   /** 本会话会话选择读取态（design §6.2）：none/set/unreadable/corrupt/damaged。 */
   sessionStoreState: z.enum(['none', 'set', 'unreadable', 'corrupt', 'damaged']).optional(),
+  /** 清除本会话选择后将实际使用的默认去向；没有可用默认时为 null。 */
+  restoreDefault: z.object({ layer: z.string(), model: z.string() }).nullable().optional(),
   /** 会话选择不可读/损坏导致回退到全局默认时的稳定原因码（design §6.2）。 */
   fallbackReason: z.string().optional(),
   sessionModel: z.string().nullable(),
@@ -404,6 +406,12 @@ export const pendingEntrySchema = z.object({
   /** 完整动作文本的 UTF-8 字节数；客户端据此判断预览是否被截断。无文本时为 0。 */
   commandBytes: z.number().int().nonnegative(),
   escalationReason: z.string(),
+  /** 工具单独指定的执行目录；仅在与会话目录不同时由客户端展示。 */
+  cwd: z.string().nullable().optional(),
+  /** 本次审批所属会话的工作目录。 */
+  sessionCwd: z.string().nullable().optional(),
+  cwdKnown: z.boolean().optional(),
+  cwdSource: z.string().nullable().optional(),
   updatedAt: z.number(),
   /** 本次故障的定位事实；模型拒绝的申请为 null。 */
   limit: limitFactSchema.nullable().optional(),
@@ -707,6 +715,10 @@ export const traceRecordDetailSchema = traceRecordListRowSchema.extend({
   shareReads: z.boolean().nullable().optional(),
   requestReason: z.string().nullable().optional(),
   toolArgsSummary: z.string().nullable().optional(),
+  /** 脱敏后的完整命令/操作参数；截断时 toolArgsTruncated=true；capture=off 不出现。 */
+  toolArgsFull: z.string().nullable().optional(),
+  toolArgsTruncated: z.boolean().nullable().optional(),
+  actionKind: z.enum(['command', 'program', 'arguments', 'none']).nullable().optional(),
   callId: z.string().nullable().optional(),
   reviewId: z.string().nullable().optional(),
   /** 仅当写入时 `capture=full` 且实际取得时在场（design §8.5）。 */
@@ -993,7 +1005,7 @@ export const TYPERT = {
         ],
         types: [
           { name: 'PresetRepairResult', declaration: 'export interface PresetRepairResult { status: string; canAdd?: boolean; profile?: string; oldTableOverride?: boolean; missingReason?: "old-table" | "catalog" | "plain" | string; reason?: string; operationId?: string }' },
-          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionStoreState?: "none" | "set" | "unreadable" | "corrupt" | "damaged"; fallbackReason?: string; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; configHealth?: ConfigHealth | null; executionModel?: { provider: string; model: string } | null; executionModelSource?: "request-header" | "agent-options" | "session-selection" | "host-default" | null; platform: string; savedAutoListed?: boolean; currentOfficialAuto?: boolean; triggerPresets?: TriggerPresets | null; trace: { capture: string; ownView: boolean; turnSummary: boolean }; configError?: string; configSources?: ConfigSources | null; configEffective?: Record<string, unknown>; concurrency?: ConcurrencyView; delivery?: DeliveryView; install?: InstallView }' },
+          { name: 'GetStateResult', declaration: 'export interface GetStateResult { found: boolean; storeCorrupt: boolean; sessionStoreState?: "none" | "set" | "unreadable" | "corrupt" | "damaged"; restoreDefault?: { layer: string; model: string } | null; fallbackReason?: string; sessionModel: string | null; sessionEffort: string; rootChoiceModel: string | null; rootChoiceEffort: string; globalDefault: string; globalEffort: string; modelIssues: ModelIssue[]; effective: string; effectiveEffort: string; layer: string; preset: string | null; active: boolean; blockedBy: "config-blocked" | "mode-off" | "preset-unknown" | "preset-not-listed" | "root-not-takeover" | "subagents-skip" | "subagents-unknown" | "official-auto" | null; takeover: { active: boolean; blocked: boolean; reason: "config-blocked" | null }; configHealth?: ConfigHealth | null; executionModel?: { provider: string; model: string } | null; executionModelSource?: "request-header" | "agent-options" | "session-selection" | "host-default" | null; platform: string; savedAutoListed?: boolean; currentOfficialAuto?: boolean; triggerPresets?: TriggerPresets | null; trace: { capture: string; ownView: boolean; turnSummary: boolean }; configError?: string; configSources?: ConfigSources | null; configEffective?: Record<string, unknown>; concurrency?: ConcurrencyView; delivery?: DeliveryView; install?: InstallView }' },
           { name: 'ConfigSourceValue', declaration: 'export type ConfigSourceValue = "plugin-default" | "host-config" | "user-setting" | "session-setting" | "unknown"' },
           { name: 'ConfigSources', declaration: 'export type ConfigSources = Record<string, ConfigSourceValue | null>' },
           { name: 'ConfigHealth', declaration: 'export interface ConfigHealth { status?: string; takeover: "active" | "blocked"; reason?: string; detail?: string }' },
@@ -1020,7 +1032,7 @@ export const TYPERT = {
           { name: 'ModelEfforts', declaration: 'export interface ModelEfforts { efforts: { id: string }[]; defaultEffort: string }' },
           { name: 'ModelCatalog', declaration: 'export interface ModelCatalog { providers: { id: string; models: { id: string }[] }[] }' },
           { name: 'PendingState', declaration: 'export interface PendingState { status: "ok" | "failed"; revision: number; entries: PendingEntry[]; reason?: string }' },
-          { name: 'PendingEntry', declaration: 'export interface PendingEntry { approvalId: string; callId: string; state: "reviewing" | "waiting-human"; stage: string; cause: string; reason: string; startedAt: number; deadlineAt: number | null; deadlineKind: "review" | "queue" | "human" | null; remainingMs?: number | null; model?: { provider: string; model: string } | null; effort?: string | null; queueAhead?: number | null; answerable: boolean; toolName: string; actionKind: "command" | "program" | "arguments" | "none"; command: string; commandDigest: string | null; commandBytes: number; escalationReason: string; updatedAt: number; limit?: LimitFact | null; failureCode?: string | null; conclusion?: Conclusion | null }' },
+          { name: 'PendingEntry', declaration: 'export interface PendingEntry { approvalId: string; callId: string; state: "reviewing" | "waiting-human"; stage: string; cause: string; reason: string; startedAt: number; deadlineAt: number | null; deadlineKind: "review" | "queue" | "human" | null; remainingMs?: number | null; model?: { provider: string; model: string } | null; effort?: string | null; queueAhead?: number | null; answerable: boolean; toolName: string; actionKind: "command" | "program" | "arguments" | "none"; command: string; commandDigest: string | null; commandBytes: number; escalationReason: string; cwd?: string | null; sessionCwd?: string | null; cwdKnown?: boolean; cwdSource?: string | null; updatedAt: number; limit?: LimitFact | null; failureCode?: string | null; conclusion?: Conclusion | null }' },
           { name: 'LimitFact', declaration: 'export interface LimitFact { category: string; field: string | null; fieldRow?: string; adjustable: "plugin" | "service" | "none"; value: number | null; unit: string | null; source: string | null; usage: number | null; usageUnit: string | null; missing: ("limit" | "usage")[] }' },
           { name: 'ReviewFailure', declaration: '/** design 8.4: facts of the automatic-stage failure or timeout that led to the manual handoff; absent when the model denied. */ export interface ReviewFailure { failureCategory: string; failureStage: string; failureCode?: string; limit?: LimitFact | null }' },
           { name: 'UnverifiedFact', declaration: 'export interface UnverifiedFact { role: string; kind: string; sessionId?: string; sourceRole?: string; detail?: string; permissionTarget?: boolean }' },

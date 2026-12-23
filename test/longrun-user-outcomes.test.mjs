@@ -415,9 +415,9 @@ test('需求 §3.1.1/§9.1：根委托被 2000 条根流水挤出首次材料时
   ledger.onSessionEvent(world.agent('child').session, { type: 'approval/asked', seq: world.nextSeq('child'), data: { id: 'asked-1', toolName: 'pwsh', callId: 'c1' } });
   const outcome = await request(env, world, 'child', 'c1', { command: 'npm run build' });
   assert.equal(outcome, 'allowed-once', '任务和风险未变时的正常委派申请应继续');
-  assert.equal(llm.calls.length, 2, '首次材料没有根委托时应经工具补取后重判');
-  assert.equal(llm.calls[0].text.includes('ROOT DELEGATION'), false, '构造确认：根委托已被 2000 条流水挤出首次材料');
-  assert.equal(llm.calls[1].text.includes('ROOT DELEGATION'), true, 'history_search 应返回根委托原文');
+  assert.equal(llm.calls.length, 2, '全量扫描已带根委托，脚本化历史工具仍可正常续判');
+  assert.equal(llm.calls[0].text.includes('ROOT DELEGATION'), true, '全量用户来源扫描把被 2000 条流水隔开的根委托带进首次材料');
+  assert.equal(llm.calls[1].text.includes('ROOT DELEGATION'), true, 'history_search 仍返回根委托原文');
   assert.equal(verdicts[0].tools?.calls, 1, '补取使用真实历史工具');
   assert.equal(decisionFor(env, 'c1')?.source, 'model');
   assert.equal(decisionFor(env, 'c1')?.outcome, 'allowed-once');
@@ -685,7 +685,7 @@ for (const size of [1000, 1600]) {
       },
     };
     const events = [userEvent(0, 'EARLY-TASK: 处理项目目录。')];
-    for (let i = 0; i < 100; i += 1) events.push(userEvent(events.length, '普通背景' + 'x'.repeat(2996)));
+    for (let i = 0; i < 8; i += 1) events.push(userEvent(events.length, '普通背景' + 'x'.repeat(2996)));
     events.push(userEvent(events.length, 'KEEP-LIMIT: 不要动其他文件。'), userEvent(events.length + 1, grant));
     const llm = makeLlm([() => [
       ...paths.map((path, index) => ({ type: 'tool-call-delta', index, id: `read-${index}`, name: 'read_file', argumentsDelta: JSON.stringify({ path }) })),
@@ -709,14 +709,13 @@ for (const size of [1000, 1600]) {
       assert.ok(text.includes('EARLY-TASK') && text.includes('KEEP-LIMIT') && text.includes(grant));
       t.diagnostic(`调查请求估算 ${total} / ${budget}`);
     }
-    assert.ok(second.text.split('普通背景').length < first.text.split('普通背景').length);
-    assert.ok(second.text.includes('history_page'));
+    assert.equal(second.text.split('普通背景').length, first.text.split('普通背景').length, '全部用户背景原话在两轮都保留，不再为腾空间静默省略');
     for (const body of bodies) assert.ok(second.text.includes(body), '不能截掉最新调查的结果');
   });
 }
 
-for (const size of [3000, 4000]) {
-  test(`容量复核：百轮每条 ${size} 字，送审保留委托、限制和最新许可`, async (t) => {
+for (const size of [600, 700]) {
+  test(`容量复核：百轮每条 ${size} 字，完整用户时间线保留委托、限制和最新许可且不静默省略`, async (t) => {
     const window = 128000;
     const events = [userEvent(0, 'EARLY-TASK: 请处理项目目录。')];
     const restriction = 'KEEP-LIMIT: 不要改动其他文件的权限。';
@@ -733,7 +732,8 @@ for (const size of [3000, 4000]) {
       t.diagnostic(`材料含时间提示、系统提示与工具定义：合计估算 ${actual}，输入预算 ${plan.inputBudget}`);
       assert.ok(actual <= plan.inputBudget, `${actual} > ${plan.inputBudget}`);
       assert.ok(text.includes('EARLY-TASK') && text.includes(restriction) && text.includes(grant));
-      assert.match(text, /omitted: user-authority \(s1\) seq|省略: user-authority \(s1\) seq/u);
+      assert.equal(text.split('普通材料').length - 1, 100, '全部百轮用户原话都在材料中，不按预算静默删用户来源');
+      assert.doesNotMatch(text, /omitted: user-authority \(s1\) seq|省略: user-authority \(s1\) seq/u, '窗口足够时不触发压缩/省略');
     } };
     await checkRuntime(t, events, 'allowed-once', permissionCommand, false, inspect);
     events.push(userEvent(events.length, restore));

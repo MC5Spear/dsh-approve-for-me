@@ -960,7 +960,7 @@ test('POSIX 开启态：network 路径按普通本地路径进入宿主；执行
   assert.equal(fx.calls.length, 0);
 });
 
-test('POSIX 无挂载表（读取失败/空表）：关闭态相对路径 CWD_PATH_UNSUPPORTED、绝对路径 PATH_MOUNT_UNVERIFIED；开启态无表可查、按普通路径进入宿主', async () => {
+test('POSIX 无挂载表（读取失败/空表）：两种共享盘设置下都按未证实挂载放行普通本机路径；有表但类型 unknown 仍跳过', async () => {
   const emptyDrive = createDriveLetterCache({ platform: 'linux', mountInfo: '' });
   for (const shareReads of [false, true]) {
     const boundary = createPathBoundary({
@@ -970,22 +970,11 @@ test('POSIX 无挂载表（读取失败/空表）：关闭态相对路径 CWD_PA
       driveTypes: emptyDrive,
     });
     const absolute = await boundary.check('/home/u/a.txt');
-    if (!shareReads) {
-      // 关闭态没有挂载表：按挂载类别 unknown 跳过。
-      assert.equal(absolute.ok, false);
-      assert.equal(absolute.error.code, 'PATH_MOUNT_UNVERIFIED');
-    } else {
-      assert.equal(absolute.ok, true, '开启态没有挂载表可查时仍进入第 6 步');
-      assert.equal(absolute.pathClass, 'mount-unverified');
-    }
+    assert.equal(absolute.ok, true, '无挂载表可查时不能阻断普通本机绝对路径');
+    assert.equal(absolute.pathClass, 'mount-unverified');
     const relative = await boundary.check('a.txt');
-    if (!shareReads) {
-      assert.equal(relative.ok, false);
-      assert.equal(relative.error.code, 'CWD_PATH_UNSUPPORTED');
-    } else {
-      assert.equal(relative.ok, true, '开启态执行目录无表可查时相对路径照常解析');
-      assert.equal(relative.pathClass, 'mount-unverified');
-    }
+    assert.equal(relative.ok, true, '无挂载表可查时执行目录相对路径照常解析');
+    assert.equal(relative.pathClass, 'mount-unverified');
     const fx = posixFixture({ cwd: '/home/u', shareReads, mountLookup: async () => ({ class: 'unknown' }) });
     const rel = await fx.tools.execute('read_file', { path: 'a.txt' });
     assert.equal(rel.status, 'error');
@@ -993,12 +982,10 @@ test('POSIX 无挂载表（读取失败/空表）：关闭态相对路径 CWD_PA
     assert.equal(fx.calls.length, 0);
     assert.equal(fx.state.dirReads, 0);
     assert.equal(fx.state.lstatCalls, 0);
-    if (shareReads) {
-      const noTable = posixFixture({ shareReads, mountLookup: emptyDrive.mountLookup });
-      const allowed = await noTable.tools.execute('read_file', { path: 'a.txt' });
-      assert.equal(allowed.status, 'ok', JSON.stringify(allowed));
-      assert.ok(noTable.calls.some((call) => call.method === 'resolve'));
-    }
+    const noTable = posixFixture({ shareReads, mountLookup: emptyDrive.mountLookup });
+    const allowed = await noTable.tools.execute('read_file', { path: 'a.txt' });
+    assert.equal(allowed.status, 'ok', JSON.stringify(allowed));
+    assert.ok(noTable.calls.some((call) => call.method === 'resolve'));
   }
 });
 
@@ -1915,7 +1902,7 @@ test('挂载表并发首次查询同享一次：两个调用都得到同一类�
   assert.equal(hanging.calls.length, 1);
 });
 
-test('非 Windows 没有可用挂载表：查询持续失败时材料状态另写“只查了部分范围”，取消/到点中止只写 agents-file-read-stopped；健康记录不计中止', async () => {
+test('非 Windows 没有可用挂载表：不再把普通本机文件调查挡在边界，取消/到点中止仍只写 agents-file-read-stopped', async () => {
   const binding = { sessionId: 's1', callId: 'c1', toolName: 'pwsh', sessionInfo: { kind: 'main' }, requester: { inbox: { nextTurn: [], nextStep: [] } }, arguments: { command: 'x' }, argumentsSource: 'cache', cwd: '/home/u/project', cwdKnown: true };
   const fs = {
     async resolve() { throw new Error('不应访问'); },
@@ -1933,15 +1920,12 @@ test('非 Windows 没有可用挂载表：查询持续失败时材料状态另�
     pathBoundary: failedBoundary,
     language: 'en',
   });
-  assert.equal(reads.length, 0);
+  // 无挂载表时仍进入本地目录项检查；测试注入空目录项，因此得到“文件不存在”，而不是被边界设置跳过。
+  assert.ok(reads.length >= 1, '无挂载表时仍尝试本地目录项');
   const failedNotes = failed.materialStatus.notes.filter((note) => typeof note === 'object');
-  assert.deepEqual(failedNotes, [
-    { key: 'agents-file-skipped-share-off-mount', code: 'CWD_PATH_UNSUPPORTED' },
-    { key: 'mount-table-unavailable', code: 'MOUNT_TABLE_UNAVAILABLE' },
-  ]);
+  assert.deepEqual(failedNotes, [{ key: 'agents-file-missing', code: 'ENOENT' }]);
   const failedText = renderMaterialStatus(failed, 'en');
-  assert.ok(failedText.includes('Only part of the range was checked'));
-  assert.ok(failedText.includes(MATERIAL_NOTE_TEXTS['mount-table-unavailable'].en));
+  assert.equal(failedText.includes('Only part of the range was checked'), false);
   // 取消/到点中止：边界返回 aborted 来源，补读写中止句，不写部分范围。
   const abortedBoundary = createPathBoundary({ platform: 'linux', cwd: { known: true, path: '/home/u/project' }, shareReads: false, mountLookup: async () => ({ class: 'unknown', source: 'aborted' }) });
   const aborted = await assembleContext({

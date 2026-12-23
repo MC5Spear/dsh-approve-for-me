@@ -185,6 +185,7 @@ window.__ModuleLoader__.load({
 			"card.cmap.incomplete": "此行未选模型，保存时不会保留。",
 			"card.effort.unsupported": "不支持",
 			"effort.default": "自动（模型默认）",
+			"effort.autoShort": "自动",
 			"card.override": "已单独设置",
 			"group.core": "核心设置",
 			"group.core.hint": "启用自动审批，选择默认审查模型与推理强度，设置未允许时的处置和单次审查时限。",
@@ -275,6 +276,7 @@ window.__ModuleLoader__.load({
 			"tag.experimental": "实验性",
 			"tag.subagent": "子代理",
 			"option.unlimited": "不限",
+			"option.blankUnlimited": "留空表示不限",
 			"hint.timeoutZero": "0 秒＝立即超时。",
 			"help.fallback": "分叉会话可像主会话一样转给人工。这两类会话能否在审查结束前作答，由「审查期间显示人工审批卡片」另行设置。",
 			"help.ui.inject": "通知会说明决定、关键理由和适用的下一步。可以不通知允许结果，也可以关闭通知。审查记录另行设置。",
@@ -303,6 +305,10 @@ window.__ModuleLoader__.load({
 			"composer.fallbackBadge": "已回退",
 			"composer.pendingSession": "会话开始后将使用此设置。",
 			"composer.restoreDefault": "恢复默认（跟随当前执行模型）",
+			"composer.restoreDefaultOnly": "恢复默认",
+			"composer.restoreDefaultGlobal": "恢复默认（全局默认 {model}）",
+			"composer.restoreDefaultRoot": "恢复默认（根会话选择 {model}）",
+			"composer.restoreDefaultRule": "恢复默认（按执行模型匹配 {model}）",
 			"composer.effortDefaultNote": "模型默认 {id}",
 			"composer.takeoverNext": "插件将独立调用 {model} 审查下一次申请。",
 			"card.presets.label": "接管预设",
@@ -451,6 +457,8 @@ window.__ModuleLoader__.load({
 			"cardline.reviewing.noModel": "自动审批审查中 · 还剩 {s} 秒",
 			"cardline.reviewing.noTime": "自动审批审查中 · {model}",
 			"cardline.reviewing.noTimeNoModel": "自动审批审查中",
+			"cardline.reviewing.prefix": "自动审批审查中",
+			"cardline.reviewing.remaining": "还剩 {s} 秒",
 			"cardline.queued": "自动审批排队中（前面还有 {n} 条）",
 			"cardline.queued.noCount": "自动审批排队中",
 			"cardline.handoff": "需要你决定 · 自动审批未放行",
@@ -464,6 +472,7 @@ window.__ModuleLoader__.load({
 			"dock.takeoverHint": "不想等 AI？可直接抢答",
 			"dock.submitting": "正在提交…",
 			"dock.commandSummary": "命令摘要",
+			"dock.executionDir": "执行目录",
 			// 故障定位事实与原位操作（requirements §6.4.4「故障处」「原位操作」两行）：接管卡与记录详情共用。
 			"limit.field": "本次限制：{field}",
 			"limit.fieldRow": "（{row}）",
@@ -484,6 +493,15 @@ window.__ModuleLoader__.load({
 			"limit.actionReadonly": "设置可查看，但此处不能修改。",
 			"limit.actionNone": "当前无法打开插件设置。",
 			"limit.actionService": "此限制由模型服务决定，不能在插件中修改。",
+			"limit.unit.s": "秒",
+			"limit.fieldName.reviewer.timeoutMs": "单次审查时限",
+			"limit.fieldName.human.timeoutMs": "人工审批等待时限",
+			"limit.fieldName.concurrency.max": "全局同时审查上限",
+			"limit.fieldName.concurrency.models": "模型并发上限",
+			"limit.fieldName.concurrency.perTask": "同任务并发审查数",
+			"limit.fieldName.reviewer.model": "默认审查模型",
+			"limit.fieldName.reviewer.allowShareReads": "允许读取共享盘",
+			"limit.fieldName.trigger.presets": "接管预设",
 			"dock.refreshFailed": "未能刷新审批状态。当前显示的是上次读取的内容，暂不能在此作答。",
 			// 待答卡只显示实际动作、理由、当前阶段、需要用户决定的事与适用按钮（requirements
 			// §6.4.4）：材料规则与操作说明不常驻；停止步骤复用「说明／收起说明」入口，且只向
@@ -649,6 +667,8 @@ window.__ModuleLoader__.load({
 			"detail.recordedAt": "记录时间",
 			"detail.schemaVersion": "记录格式版本",
 			"detail.toolArgsSummary": "参数摘要",
+			"detail.toolArgsTruncated": "完整参数超过记录上限，已截断；当前只显示已保存的部分。",
+			"detail.toolArgsRedactionFailed": "参数脱敏处理失败，无法显示原文。",
 			"detail.requestReason": "申请理由",
 			"detail.cwd": "工作目录",
 			"detail.cwdUnknown": "工作目录未知",
@@ -1167,6 +1187,7 @@ window.__ModuleLoader__.load({
 			"card.cmap.incomplete": "This row has no model and will not be saved.",
 			"card.effort.unsupported": "Unsupported",
 			"effort.default": "Auto (model default)",
+			"effort.autoShort": "Auto",
 			"card.override": "Custom setting",
 			"group.core": "Core settings",
 			"group.core.hint": "Turn on auto approval, choose the default review model and reasoning effort, and set what happens when a request is not approved and how long a review may take.",
@@ -1257,6 +1278,7 @@ window.__ModuleLoader__.load({
 			"tag.experimental": "Experimental",
 			"tag.subagent": "Subagent",
 			"option.unlimited": "Unlimited",
+			"option.blankUnlimited": "Leave blank for unlimited",
 			"hint.timeoutZero": "0 s = time out immediately.",
 			"help.fallback": "Forked sessions can go to manual approval just like main sessions. In both, the separate “Show the approval card during review” setting controls whether you can answer before review finishes.",
 			"help.ui.inject": "Notices explain the decision, key reasons and applicable next steps. You can omit approvals or turn off notices entirely. Review records are configured separately.",
@@ -1285,6 +1307,10 @@ window.__ModuleLoader__.load({
 			"composer.fallbackBadge": "Fallback",
 			"composer.pendingSession": "This setting will apply when the session starts.",
 			"composer.restoreDefault": "Restore default (follow acting model)",
+			"composer.restoreDefaultOnly": "Restore default",
+			"composer.restoreDefaultGlobal": "Restore default (global default {model})",
+			"composer.restoreDefaultRoot": "Restore default (root session choice {model})",
+			"composer.restoreDefaultRule": "Restore default (matched by acting model to {model})",
 			"composer.effortDefaultNote": "Model default {id}",
 			"composer.takeoverNext": "The plugin will make a separate call to {model} for the next review.",
 			"card.presets.label": "Takeover presets",
@@ -1430,6 +1456,8 @@ window.__ModuleLoader__.load({
 			"cardline.reviewing.noModel": "Reviewing · {s} s left",
 			"cardline.reviewing.noTime": "Reviewing · {model}",
 			"cardline.reviewing.noTimeNoModel": "Reviewing",
+			"cardline.reviewing.prefix": "Reviewing",
+			"cardline.reviewing.remaining": "{s} s left",
 			"cardline.queued": "Queued for review ({n} ahead)",
 			"cardline.queued.noCount": "Queued for review",
 			"cardline.handoff": "Your decision needed · Not auto-approved",
@@ -1443,6 +1471,7 @@ window.__ModuleLoader__.load({
 			"dock.takeoverHint": "Don't want to wait? Answer now",
 			"dock.submitting": "Submitting…",
 			"dock.commandSummary": "Command summary",
+			"dock.executionDir": "Execution directory",
 			// Failure-location facts and in-place actions (requirements §6.4.4), shared by the approval card and the record detail.
 			"limit.field": "Limit for this request: {field}",
 			"limit.fieldRow": " ({row})",
@@ -1463,6 +1492,15 @@ window.__ModuleLoader__.load({
 			"limit.actionReadonly": "You can view the setting but cannot change it here.",
 			"limit.actionNone": "Plugin settings cannot be opened here.",
 			"limit.actionService": "The model service sets this limit. It cannot be changed in the plugin.",
+			"limit.unit.s": "seconds",
+			"limit.fieldName.reviewer.timeoutMs": "Review time limit",
+			"limit.fieldName.human.timeoutMs": "Manual approval wait limit",
+			"limit.fieldName.concurrency.max": "Global concurrent review limit",
+			"limit.fieldName.concurrency.models": "Model concurrency limit",
+			"limit.fieldName.concurrency.perTask": "Concurrent reviews per task",
+			"limit.fieldName.reviewer.model": "Default review model",
+			"limit.fieldName.reviewer.allowShareReads": "Allow shared-drive reads",
+			"limit.fieldName.trigger.presets": "Takeover presets",
 			"dock.refreshFailed": "Could not refresh approval status. This card shows the last known state. You can’t answer here right now.",
 			// A pending card shows only the actual action, reason, current stage, what the user mus
 			// decide and the applicable buttons (requirements 6.4.4); no standing material-rule or
@@ -1625,6 +1663,8 @@ window.__ModuleLoader__.load({
 			"detail.recordedAt": "Recorded at",
 			"detail.schemaVersion": "Record format version",
 			"detail.toolArgsSummary": "Argument summary",
+			"detail.toolArgsTruncated": "Full arguments exceeded the recorded limit and were truncated; only the saved part is shown.",
+			"detail.toolArgsRedactionFailed": "Argument redaction failed, so the original text cannot be shown.",
 			"detail.requestReason": "Request reason",
 			"detail.cwd": "Working directory",
 			"detail.cwdUnknown": "Working directory unknown",
@@ -2277,6 +2317,7 @@ window.__ModuleLoader__.load({
 			".dsafm_f_sec{margin:-6px 0 0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			// 设置页逐字段来源行（design §10.2）：普通文字，读屏可读出。
 			".dsafm_f_source{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
+			".dsafm_f_source:empty{display:none}",
 			// 数字字段承载规则（design §7.2）之一：官方根容器内边距归零——官方 .field 自带 padding:12px 0
 			//（与插件外壳同规格），嵌进外壳后不归零会使「标签行→输入框」间距 18px 且每字段加高约 24px；
 			// 归零后官方根内部 gap:6px 保留，纵向间距回到外壳节奏。
@@ -2400,12 +2441,21 @@ window.__ModuleLoader__.load({
 			".dsafm_dockcard{display:flex;flex-direction:column;gap:0;width:100%;max-width:var(--dsh-chat-content-width,760px);max-height:min(320px,40vh);border:1px solid var(--dsw-alias-state-warn-secondary);border-radius:var(--dsw-radius-xl,12px);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-layer-2));box-shadow:var(--dsw-shadow-lv2);font-family:var(--dsh-font-family-base,inherit);overflow:hidden}",
 			// 警示顶条（原生 strip 同款）：卡第一行、不随正文滚动；圆点经 ::before 渲染，
 			// 标题文字承载阶段语义（不只靠颜色）。
-			".dsafm_dock_strip{display:flex;align-items:center;gap:8px;flex:none;padding:10px 16px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary);font-size:13px;line-height:18px;font-weight:600}",
-			".dsafm_dock_strip::before{content:'●';font-size:8px;line-height:1;flex:none}",
-			".dsafm_dock_scroll{display:flex;flex-direction:column;gap:6px;min-height:0;overflow-y:auto;padding:12px 16px 10px}",
+			".dsafm_dock_strip{display:flex;align-items:center;gap:8px;flex:none;padding:10px 16px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsafm-warn-text);font-size:13px;line-height:18px;font-weight:600}",
+			".dsafm_dock_scroll{display:flex;flex-direction:column;gap:6px;min-height:0;overflow-y:auto;padding:12px 16px 14px}",
+			// 紧凑状态条：窄屏先压缩模型名，倒计时与按钮保持完整；不再让整段文字在末尾截掉剩余秒数。
+			".dsafm_compact_bar{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:nowrap}",
+			".dsafm_compact_status{display:flex;align-items:center;gap:0;flex:1 1 auto;min-width:0;overflow:hidden}",
+			".dsafm_compact_text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+			".dsafm_compact_prefix,.dsafm_compact_sep,.dsafm_compact_remaining{flex:none;white-space:nowrap}",
+			".dsafm_compact_model{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
 			".dsafm_dock_reason{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);word-break:normal;overflow-wrap:break-word}",
 			".dsafm_dock_cmdwrap{display:flex;flex-direction:column;gap:2px;min-width:0}",
+			".dsafm_dock_cmdwrap>.dsafm_button{align-self:flex-start;box-sizing:border-box;min-height:28px;padding:4px 8px;border-radius:6px;line-height:1.5}",
 			".dsafm_dock_cmdlabel{font-size:11px;color:var(--dsw-alias-label-tertiary)}",
+			".dsafm_action_cwd{display:flex;align-items:baseline;gap:6px;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
+			".dsafm_action_cwd code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}",
+			".dsafm_cmdbox_note{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}",
 			".dsafm_dock_cmdhead{display:flex;justify-content:space-between;align-items:baseline;gap:8px}",
 			".dsafm_dock_tool{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:11px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			// 命令块行高 1.5×12px＝18px、上下内边距 6px；pre 浏览器默认 content-box（实测
@@ -2519,7 +2569,9 @@ window.__ModuleLoader__.load({
 			".dsafm_state_deny{color:var(--dsw-alias-state-error-primary)}",
 			".dsafm_cmd{font-family:var(--ds-font-family-code);word-break:break-all;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_review{display:flex;flex-direction:column;gap:8px;padding:12px 16px;min-width:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary)}",
-			".dsafm_review_bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
+			".dsafm_review_bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;position:relative;z-index:3;-webkit-app-region:no-drag;app-region:no-drag}",
+			".dsafm_review_filters{display:flex;align-items:center;gap:4px;padding:2px 0;-webkit-app-region:no-drag;app-region:no-drag}",
+			".dsafm_review_bar button,.dsafm_filter{min-height:28px;padding:4px 10px;box-sizing:border-box;-webkit-app-region:no-drag;app-region:no-drag;position:relative;z-index:2}",
 			".dsafm_review_count{flex:1;min-width:0;color:var(--dsw-alias-label-tertiary);font-size:12px}",
 			".dsafm_review_list{display:flex;flex-direction:column;gap:6px}",
 			".dsafm_review_item{display:flex;flex-direction:column;gap:2px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-module-platform);padding:8px 10px;min-width:0}",
@@ -2544,7 +2596,7 @@ window.__ModuleLoader__.load({
 			// （无 @supports 保护），不支持容器查询的浏览器连宿主设置页也无法正确呈现；而按视口隐藏表头却
 			// 按容器显示列名，会在视口 ≤520px、容器 >440px 时重现前面的列名辨认问题。
 			"@container dsafm (max-width:440px){.dsafm_ctl{flex-direction:column}.dsafm_ctl>*{width:100%}.dsafm_f_head{flex-wrap:wrap}.dsafm_labelgroup{min-width:100%}.dsafm_footer{flex-wrap:wrap}.dsafm_map_head,.dsafm_cmap_head{display:none}.dsafm_map_row,.dsafm_cmap_row{grid-template-columns:minmax(0,1fr)}.dsafm_cell_label{position:static;width:auto;height:auto;margin:0;overflow:visible;clip:auto;white-space:normal}.dsafm_map_rowwrap + .dsafm_map_rowwrap{margin-top:4px;padding-top:10px;border-top:.5px solid var(--dsw-alias-border-l2)}}",
-			".dsafm_config_error{margin:0 0 10px}",".dsafm_config_error_item{margin-top:4px;overflow-wrap:anywhere}",".dsafm_config_error code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px}",".dsafm_group_panel .dsafm_subfold{margin:6px 0;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;padding:0 10px}",".dsafm_subfold_head{cursor:pointer;padding:8px 0;font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary)}",".dsafm_taskconc{display:flex;flex-direction:column;gap:6px;min-width:0}",".dsafm_switch{align-self:flex-start;min-height:24px;padding:2px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:12px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;cursor:pointer}",".dsafm_switch[aria-checked='true']{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary)}",".dsafm_switch:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",".dsafm_taskconc_count{display:flex;align-items:center;gap:8px;min-width:0}",".dsafm_field_error{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}",".dsafm_risk_title{margin:0 0 2px;font-weight:600;color:var(--dsafm-warn-text)}",".dsafm_riskpart{margin:0;font-size:12px;line-height:1.6;color:var(--dsafm-warn-text)}",".dsafm_f_warn.dsafm_riskline.dsafm_risk_task{padding:8px 10px}",".dsafm_auto_short{display:inline-flex;align-items:center;gap:4px;color:var(--dsafm-warn-text);border-color:var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary)}",".dsafm_dockcard_compact{display:flex;flex-direction:column;gap:4px;width:100%;max-width:var(--dsh-chat-content-width,760px);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,12px);background:var(--dsw-alias-bg-layer-2);font-family:var(--dsh-font-family-base,inherit);padding:8px 12px;box-sizing:border-box}",".dsafm_compact_bar{display:flex;align-items:center;gap:8px;min-width:0}",".dsafm_compact_status{flex:1;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",".dsafm_takeoverbtn{flex:none;min-height:24px;padding:2px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:8px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",".dsafm_takeoverbtn:hover{background:var(--dsw-alias-interactive-bg-hover)}",".dsafm_takeoverbtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",".dsafm_compact_summary{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",".dsafm_compact_body{display:flex;flex-direction:column;gap:6px;min-width:0;padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l2)}",".dsafm_takeover_hint{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",".dsafm_compact_body .dsafm_dock_actions{padding:0}",".dsafm_dot{display:inline-block;flex:none;width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-label-tertiary)}",".dsafm_dot_pulse{background:var(--dsw-alias-brand-primary);animation:dsafm_pulse 1.6s ease-in-out infinite}",".dsafm_dot_warn{background:var(--dsw-alias-state-warn-primary)}","@keyframes dsafm_pulse{0%,100%{opacity:1}50%{opacity:.35}}",".dsafm_dock_footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex:none;padding:8px 16px 12px;border-top:.5px solid var(--dsw-alias-border-l2)}",".dsafm_dock_footer .dsafm_dock_actions{padding:0}",".dsafm_dock_footer .dsafm_dock_actions:empty{display:none}",".dsafm_handoff_line{flex:1;min-width:0}",".dsafm_handoff_remaining{flex:none;font-weight:400;font-variant-numeric:tabular-nums}",".dsafm_handoff_timeout{font-size:12px;line-height:18px;color:var(--dsafm-warn-text)}",".dsafm_handoff_reason{display:flex;flex-direction:column;gap:4px;min-width:0}",".dsafm_handoff_reason_title{font-size:13px;line-height:18px;color:var(--dsw-alias-label-primary)}",".dsafm_handoff_cause{margin:0;font-size:13px;line-height:1.6;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}",".dsafm_dock_reasonlabel{font-weight:500}",".dsafm_effort{flex:none;font-size:11px;color:var(--dsw-alias-label-secondary)}",".dsafm_pills{display:flex;flex-wrap:wrap;gap:4px}",".dsafm_pill{display:inline-flex;align-items:center;min-height:24px;padding:2px 8px;border-radius:12px;background:var(--dsw-alias-bg-module-platform);font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",".dsafm_review_filters{display:flex;flex-wrap:wrap;gap:4px;min-width:0}",".dsafm_filter{min-height:24px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",".dsafm_filter:hover{background:var(--dsw-alias-interactive-bg-hover)}",".dsafm_filter_active{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary)}",".dsafm_filter:focus-visible,.dsafm_drawer_tab:focus-visible,.dsafm_copybtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",".dsafm_notice_bar{display:flex;flex-direction:column;gap:2px;padding:6px 10px;border-left:3px solid var(--dsw-alias-state-warn-secondary);border-radius:6px;background:var(--dsw-alias-state-warn-tertiary);font-size:12px;line-height:1.5;color:var(--dsafm-warn-text);overflow-wrap:anywhere}",".dsafm_notice_bar.dsafm_notice_inline{margin:4px 0}",".dsafm_review_summary{min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}",".dsafm_review_time{flex:none;font-size:11px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;white-space:nowrap}",".dsafm_review_sub{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",".dsafm_review_sub code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:11px}",".dsafm_review_note{grid-column:1/-1;font-size:11px;line-height:16px;color:var(--dsafm-warn-text);overflow-wrap:anywhere}",".dsafm_reason_card{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--dsw-alias-bg-module-platform);min-width:0}",".dsafm_manual_note{margin:0;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-primary);white-space:pre-wrap;overflow-wrap:anywhere}",".dsafm_cmdbox_wrap{display:flex;flex-direction:column;gap:4px;min-width:0}",".dsafm_cmdbox_head{display:flex;align-items:center;justify-content:space-between;gap:8px}",".dsafm_cmdbox_label{font-size:12px;color:var(--dsw-alias-label-secondary)}",".dsafm_copybtn{min-height:24px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l4);border-radius:6px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:11px;line-height:1.5;cursor:pointer}",".dsafm_cmdbox{box-sizing:border-box;margin:0;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-bg-module-platform);font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;max-height:220px;color:var(--dsw-alias-label-primary)}",".dsafm_cmdbox.dsafm_cmdbox_fold{max-height:84px;overflow:hidden}",".dsafm_review_meta_lines{display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",".dsafm_request_line,.dsafm_cwd_line{display:flex;gap:8px;align-items:baseline;min-width:0}",".dsafm_cwd_line code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;overflow-wrap:anywhere}",".dsafm_metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}",".dsafm_metric{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2);min-width:0}",".dsafm_metric_title{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}",".dsafm_metric_value{font-size:12px;line-height:1.6;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}",".dsafm_metric_sub{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",".dsafm_drawers{display:flex;flex-direction:column;gap:6px;min-width:0}",".dsafm_drawer_tabs{display:flex;flex-wrap:wrap;gap:4px}",".dsafm_drawer_tab{min-height:24px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",".dsafm_drawer_tab_active{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary)}",".dsafm_drawer_panel{display:flex;flex-direction:column;gap:8px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;min-width:0}",".dsafm_kv{display:flex;flex-direction:column;gap:4px}",".dsafm_kv_row{display:flex;gap:8px;align-items:baseline;font-size:12px;line-height:1.6;min-width:0}",".dsafm_kv_key{flex:none;color:var(--dsw-alias-label-secondary);min-width:96px}",".dsafm_kv_val{flex:1;min-width:0;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;white-space:pre-wrap}",".dsafm_reason_card .dsafm_review_section{font-size:12px;color:var(--dsw-alias-label-secondary)}","@media (max-width:430px){.dsafm_metrics{grid-template-columns:minmax(0,1fr)}.dsafm_review_head{grid-template-columns:auto minmax(0,1fr)}.dsafm_review_time{grid-column:1/-1}.dsafm_kv_row{flex-direction:column;gap:0}.dsafm_kv_key{min-width:0}}","@media (prefers-reduced-motion: reduce){.dsafm_dot_pulse{animation:none}.dsafm_group_head::before{transition:none}}",
+			".dsafm_config_error{margin:0 0 10px}",".dsafm_config_error_item{margin-top:4px;overflow-wrap:anywhere}",".dsafm_config_error code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px}",".dsafm_group_panel .dsafm_subfold{margin:6px 0;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;padding:0 10px}",".dsafm_subfold_head{cursor:pointer;padding:8px 0;font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary)}",".dsafm_taskconc{display:flex;flex-direction:column;gap:6px;min-width:0}",".dsafm_switch{align-self:flex-start;min-height:24px;padding:2px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:12px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;cursor:pointer}",".dsafm_switch[aria-checked='true']{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary)}",".dsafm_switch:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",".dsafm_taskconc_count{display:flex;align-items:center;gap:8px;min-width:0}",".dsafm_field_error{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}",".dsafm_risk_title{margin:0 0 2px;font-weight:600;color:var(--dsafm-warn-text)}",".dsafm_riskpart{margin:0;font-size:12px;line-height:1.6;color:var(--dsafm-warn-text)}",".dsafm_f_warn.dsafm_riskline.dsafm_risk_task{padding:8px 10px}",".dsafm_auto_short{display:inline-flex;align-items:center;gap:4px;color:var(--dsafm-warn-text);border-color:var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary)}",".dsafm_dockcard_compact{display:flex;flex-direction:column;gap:4px;width:100%;max-width:var(--dsh-chat-content-width,760px);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,12px);background:var(--dsw-alias-bg-layer-2);font-family:var(--dsh-font-family-base,inherit);padding:8px 12px;box-sizing:border-box}",".dsafm_compact_bar{display:flex;align-items:center;gap:8px;min-width:0}",".dsafm_compact_status{flex:1;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",".dsafm_takeoverbtn{flex:none;min-height:24px;padding:2px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:8px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",".dsafm_takeoverbtn:hover{background:var(--dsw-alias-interactive-bg-hover)}",".dsafm_takeoverbtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",".dsafm_compact_summary{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",".dsafm_compact_body{display:flex;flex-direction:column;gap:6px;min-width:0;padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l2)}",".dsafm_takeover_hint{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",".dsafm_compact_body .dsafm_dock_actions{padding:0}",".dsafm_dot{display:inline-block;flex:none;width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-label-tertiary)}",".dsafm_dot_pulse{background:var(--dsw-alias-brand-primary);animation:dsafm_pulse 1.6s ease-in-out infinite}",".dsafm_dot_warn{background:var(--dsw-alias-state-warn-primary)}","@keyframes dsafm_pulse{0%,100%{opacity:1}50%{opacity:.35}}",".dsafm_dock_footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex:none;padding:8px 16px 12px;border-top:.5px solid var(--dsw-alias-border-l2)}",".dsafm_dock_footer .dsafm_dock_actions{padding:0}",".dsafm_dock_footer .dsafm_dock_actions:empty{display:none}",".dsafm_handoff_line{flex:1;min-width:0}",".dsafm_handoff_remaining{flex:none;font-weight:400;font-variant-numeric:tabular-nums}",".dsafm_handoff_timeout{font-size:12px;line-height:18px;color:var(--dsafm-warn-text)}",".dsafm_handoff_reason{display:flex;flex-direction:column;gap:4px;min-width:0}",".dsafm_handoff_reason_title{font-size:13px;line-height:18px;color:var(--dsw-alias-label-primary)}",".dsafm_handoff_cause{margin:0;font-size:13px;line-height:1.6;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}",".dsafm_dock_reasonlabel{font-weight:500}",".dsafm_effort{flex:none;font-size:11px;color:var(--dsw-alias-label-secondary)}",".dsafm_pills{display:flex;flex-wrap:wrap;gap:4px}",".dsafm_pill{display:inline-flex;align-items:center;min-height:24px;padding:2px 8px;border-radius:12px;background:var(--dsw-alias-bg-module-platform);font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",".dsafm_review_filters{display:flex;flex-wrap:wrap;gap:4px;min-width:0}",".dsafm_filter{min-height:28px;padding:4px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",".dsafm_filter:hover{background:var(--dsw-alias-interactive-bg-hover)}",".dsafm_filter_active{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary)}",".dsafm_filter:focus-visible,.dsafm_drawer_tab:focus-visible,.dsafm_copybtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",".dsafm_notice_bar{display:flex;flex-direction:column;gap:2px;padding:6px 10px;border-left:3px solid var(--dsw-alias-state-warn-secondary);border-radius:6px;background:var(--dsw-alias-state-warn-tertiary);font-size:12px;line-height:1.5;color:var(--dsafm-warn-text);overflow-wrap:anywhere}",".dsafm_notice_bar.dsafm_notice_inline{margin:4px 0}",".dsafm_review_summary{min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}",".dsafm_review_time{flex:none;font-size:11px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;white-space:nowrap}",".dsafm_review_sub{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",".dsafm_review_sub code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:11px}",".dsafm_review_note{grid-column:1/-1;font-size:11px;line-height:16px;color:var(--dsafm-warn-text);overflow-wrap:anywhere}",".dsafm_reason_card{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--dsw-alias-bg-module-platform);min-width:0}",".dsafm_manual_note{margin:0;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-primary);white-space:pre-wrap;overflow-wrap:anywhere}",".dsafm_cmdbox_wrap{display:flex;flex-direction:column;gap:4px;min-width:0}",".dsafm_cmdbox_head{display:flex;align-items:center;justify-content:space-between;gap:8px}",".dsafm_cmdbox_label{font-size:12px;color:var(--dsw-alias-label-secondary)}",".dsafm_copybtn{min-height:24px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l4);border-radius:6px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:11px;line-height:1.5;cursor:pointer}",".dsafm_cmdbox{box-sizing:border-box;margin:0;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-bg-module-platform);font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;max-height:220px;color:var(--dsw-alias-label-primary)}",".dsafm_cmdbox.dsafm_cmdbox_fold{max-height:84px;overflow:hidden}",".dsafm_review_meta_lines{display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",".dsafm_request_line,.dsafm_cwd_line{display:flex;gap:8px;align-items:baseline;min-width:0}",".dsafm_cwd_line code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;overflow-wrap:anywhere}",".dsafm_metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}",".dsafm_metric{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2);min-width:0}",".dsafm_metric_title{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}",".dsafm_metric_value{font-size:12px;line-height:1.6;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}",".dsafm_metric_sub{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",".dsafm_drawers{display:flex;flex-direction:column;gap:6px;min-width:0}",".dsafm_drawer_tabs{display:flex;flex-wrap:wrap;gap:4px}",".dsafm_drawer_tab{min-height:24px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",".dsafm_drawer_tab_active{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary)}",".dsafm_drawer_panel{display:flex;flex-direction:column;gap:8px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;min-width:0}",".dsafm_kv{display:flex;flex-direction:column;gap:4px}",".dsafm_kv_row{display:flex;gap:8px;align-items:baseline;font-size:12px;line-height:1.6;min-width:0}",".dsafm_kv_key{flex:none;color:var(--dsw-alias-label-secondary);min-width:96px}",".dsafm_kv_val{flex:1;min-width:0;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;white-space:pre-wrap}",".dsafm_reason_card .dsafm_review_section{font-size:12px;color:var(--dsw-alias-label-secondary)}","@media (max-width:430px){.dsafm_metrics{grid-template-columns:minmax(0,1fr)}.dsafm_review_head{grid-template-columns:auto minmax(0,1fr)}.dsafm_review_time{grid-column:1/-1}.dsafm_kv_row{flex-direction:column;gap:0}.dsafm_kv_key{min-width:0}}","@media (prefers-reduced-motion: reduce){.dsafm_dot_pulse{animation:none}.dsafm_group_head::before{transition:none}}",
 		].join("");
 		if (typeof document !== "undefined" && document.querySelector('style[data-plugin-css="dsh-approve-for-me"]') === null) {
 			const tag = document.createElement("style");
@@ -3066,10 +3118,11 @@ window.__ModuleLoader__.load({
 		 */
 		function formatMillis(ms, t) {
 			if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "-";
-			const unitMs = typeof t === "function" ? t("limit.unit.ms") : "ms";
-		const unitS = typeof t === "function" ? t("time.unit.s") : "s";
-			if (ms < 1000) return `${Math.round(ms)} ${unitMs}`;
-			return `${(ms / 1000).toFixed(1)} ${unitS}`;
+			const unitS = typeof t === "function" ? t("time.unit.s") : "s";
+			// 全部耗时统一用秒，避免同一拆解里混用“6.6 s”和“38 毫秒”；秒级保留一位小数、亚秒最多两位。
+			const seconds = ms / 1000;
+			const text = seconds >= 1 ? seconds.toFixed(1) : String(Math.round(seconds * 100) / 100);
+			return `${text} ${unitS}`;
 		}
 
 
@@ -3739,30 +3792,8 @@ window.__ModuleLoader__.load({
 					children: fillLiteral(t("composer.rootChoice"), "{model}", rootChoiceModel),
 				}));
 			}
-			if (followParentIssue !== null) {
-				if (followLayer === "follow-parent") {
-					sessionNotes.push(jsxRuntime.jsx("div", {
-						className: "dsafm_noteline",
-						children: fillLiteral(t("composer.source"), "{source}", t("layer.follow-parent")),
-					}));
-				} else if (followLayer === "parent-map") {
-					sessionNotes.push(jsxRuntime.jsx("div", {
-						className: "dsafm_noteline",
-						children: followModel.length > 0
-							? fillLiteral(t("composer.ruleNext"), "{model}", followModel)
-							: fillLiteral(t("composer.source"), "{source}", t("layer.parent-map")),
-					}));
-				} else if (followLayer !== "unavailable") {
-					// 未知或缺失的生效层：用中性来源行写明「未知」，不留空行、不拼「按规则使用 。」之类残句。
-					const layerText = typeof followLayer === "string" && followLayer.length > 0
-						? fillLiteral(t("enum.unknown"), "{v}", followLayer)
-						: t("source.unknown");
-					sessionNotes.push(jsxRuntime.jsx("div", {
-						className: "dsafm_noteline",
-						children: fillLiteral(t("composer.source"), "{source}", layerText),
-					}));
-				}
-			}
+			// 来源说明不再常驻按钮下方撑高底栏：点开选模菜单后在顶部说明行显示当前来源（ISS 输入框选模条布局）；
+			// 不可用/回退原因仍由下方警告行说明。
 			// 入口定位到接管名单字段（design §10.3）：设置页挂载后展开接管组并聚焦名单，用户不必自己找；
 			// 定位请求由设置页挂载时一次性取走，不会留到下一次打开。
 			const officialAutoWarn = officialAutoActive
@@ -3806,10 +3837,17 @@ window.__ModuleLoader__.load({
 					: [];
 			// 实际来源与实际使用（requirements §6.4.3）：来源只在确有生效层时显示；
 			// 故障会话也把实际接收方的来源放在座位旁，确保“资料此刻发往何处”可见。
-			const layerOfState = typeof state?.layer === "string" ? state.layer : "";
-			const sourceText = ["session", "root", "parent-map", "global", "follow-parent"].includes(layerOfState)
-				? fillLiteral(t("composer.source"), "{source}", t(`layer.${layerOfState}`))
-				: null;
+			const layerOfState = typeof state?.layer === "string" && state.layer.length > 0
+				? state.layer
+				: (typeof followLayer === "string" ? followLayer : "");
+			const sourceText = layerOfState.length === 0
+				? null
+				: ["session", "root", "parent-map", "global", "follow-parent"].includes(layerOfState)
+					? fillLiteral(t("composer.source"), "{source}", t(`layer.${layerOfState}`))
+					: fillLiteral(t("composer.source"), "{source}", fillLiteral(t("enum.unknown"), "{v}", layerOfState));
+			const menuSourceLabel = layerOfState === "parent-map" && followModel.length > 0
+				? fillLiteral(t("composer.ruleNext"), "{model}", followModel)
+				: sourceText;
 			if (faultSessionLines.length > 0 && sourceText !== null) {
 				sessionNotes.push(jsxRuntime.jsx("div", {
 					className: "dsafm_noteline dsafm_fault_source",
@@ -3858,11 +3896,39 @@ window.__ModuleLoader__.load({
 				...sessionIssues.map((issue, index) => modelIssueLine(t, issueKeyOf(issue, "warn.modelIssue.session"), issue, issueContext)),
 			];
 
+			// 恢复默认的真实去向（ISS-624、ISS-707）：优先用服务端按“不带本会话选择”重解的结果；
+			// 旧快照没有该字段时按当前可见的根选择/全局默认/匹配规则回退，不写死“跟随执行模型”。
+			const restoreSource = state?.restoreDefault;
+			let restoreLayer = null;
+			let restoreModel = "";
+			if (restoreSource !== null && typeof restoreSource === "object") {
+				restoreLayer = typeof restoreSource.layer === "string" ? restoreSource.layer : null;
+				restoreModel = typeof restoreSource.model === "string" ? restoreSource.model : "";
+			} else if (restoreSource === undefined) {
+				const rootModelNow = typeof state?.rootChoiceModel === "string" ? state.rootChoiceModel : "";
+				const globalNow = typeof state?.globalDefault === "string" ? state.globalDefault : "";
+				const effectiveNow = typeof state?.effective === "string" ? state.effective : "";
+				if (rootModelNow.length > 0) { restoreLayer = "root"; restoreModel = rootModelNow; }
+				else if (globalNow.length > 0) { restoreLayer = "global"; restoreModel = globalNow; }
+				else if (state?.layer === "parent-map" && effectiveNow.length > 0) { restoreLayer = "parent-map"; restoreModel = effectiveNow; }
+				else if (state?.layer === "follow-parent") restoreLayer = "follow-parent";
+			}
+			const restoreDefaultLabel = restoreModel.length > 0 && restoreLayer === "global"
+				? fillLiteral(t("composer.restoreDefaultGlobal"), "{model}", restoreModel)
+				: restoreModel.length > 0 && restoreLayer === "root"
+					? fillLiteral(t("composer.restoreDefaultRoot"), "{model}", restoreModel)
+					: restoreModel.length > 0 && restoreLayer === "parent-map"
+						? fillLiteral(t("composer.restoreDefaultRule"), "{model}", restoreModel)
+						: restoreLayer === "follow-parent"
+							? t("composer.restoreDefault")
+							: t("composer.restoreDefaultOnly");
 			const menu = jsxRuntime.jsx(primitives.Menu, {
 				open: !officialAutoActive && open,
 				onClose: () => setOpen(false),
 				items: [
-					{ id: "__restore_default__", label: t("composer.restoreDefault") },
+					// 当前来源说明放在菜单顶部，不再占按钮下方的常驻行。
+					...(menuSourceLabel === null ? [] : [{ id: "__source_note__", type: "label", label: menuSourceLabel }]),
+					{ id: "__restore_default__", label: restoreDefaultLabel },
 					...(modelItems.length === 0 ? [{ id: "__empty__", label: t("composer.empty"), disabled: true }] : modelItems),
 				],
 				// 保存的会话选择保持不变：回退时下拉仍勾选已保存的模型（而不是实际回退接收方）；
@@ -4068,8 +4134,15 @@ window.__ModuleLoader__.load({
 		 * @param {unknown} unit - 单位码。
 		 * @returns {string | null} 带单位的数量文本。
 		 */
-		const limitQuantityTextOf = (t, value, unit) => {
+		const limitFieldNameOf = (t, field) => {
+			const key = `limit.fieldName.${field}`;
+			const label = t(key);
+			return label === key ? field : label;
+		};
+		const limitQuantityTextOf = (t, value, unit, field) => {
 			if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+			// 超时类字段按用户可读的自然单位呈现（180000ms → 180 秒），其余毫秒字段保留原单位。
+			if (unit === "ms" && typeof field === "string" && /timeoutMs$/u.test(field)) return `${value / 1000} ${t("limit.unit.s")}`;
 			if (unit === "ms" || unit === "tokens") return `${value} ${t(`limit.unit.${unit}`)}`;
 			return String(value);
 		};
@@ -4097,18 +4170,17 @@ window.__ModuleLoader__.load({
 			const adjustable = limit.adjustable === "plugin" || limit.adjustable === "service" ? limit.adjustable : "none";
 			if (adjustable === "none" && field === null && hasValue !== true && hasUsage !== true && missing.length === 0) return null;
 			const lines = [];
+			const fieldLabel = field === null ? null
+				: (typeof limit.fieldRow === "string" && limit.fieldRow.length > 0 ? limit.fieldRow : limitFieldNameOf(t, field));
 			if (field !== null) {
-				const rowText = typeof limit.fieldRow === "string" && limit.fieldRow.length > 0
-					? fillLiteral(t("limit.fieldRow"), "{row}", limit.fieldRow)
-					: "";
-				lines.push(fillLiteral(t("limit.field"), "{field}", `${field}${rowText}`));
+				lines.push(fillLiteral(t("limit.field"), "{field}", fieldLabel));
 			}
 			lines.push(hasValue !== true || missing.includes("limit")
 				? t("limit.valueMissing")
-				: fillLiteral(t("limit.value"), "{limit}", limitQuantityTextOf(t, limit.value, limit.unit) ?? String(limit.value)));
+				: fillLiteral(t("limit.value"), "{limit}", limitQuantityTextOf(t, limit.value, limit.unit, field) ?? String(limit.value)));
 			lines.push(hasUsage !== true || missing.includes("usage")
 				? t("limit.usageMissing")
-				: fillLiteral(t("limit.usage"), "{usage}", limitQuantityTextOf(t, limit.usage, limit.usageUnit) ?? String(limit.usage)));
+				: fillLiteral(t("limit.usage"), "{usage}", limitQuantityTextOf(t, limit.usage, limit.usageUnit, field) ?? String(limit.usage)));
 			if (adjustable === "plugin") {
 				// 来源按 §6.4.2「设置来源已知」行五项映射；unknown 或空写「上限来源未知。」；
 				// 闭集之外的值按 §6.4.5 的未知码规则写「{v}（含义未知）」，不猜成五项之一（design §10.5）。
@@ -4124,7 +4196,7 @@ window.__ModuleLoader__.load({
 			if (adjustable === "service") {
 				action = { kind: "text", field: null, text: t("limit.actionService") };
 			} else if (adjustable === "plugin" && field !== null && options.readonly !== true) {
-				action = { kind: "locate", field, text: fillLiteral(t("limit.actionLocate"), "{field}", field) };
+				action = { kind: "locate", field, text: fillLiteral(t("limit.actionLocate"), "{field}", fieldLabel ?? field) };
 			} else if (adjustable === "plugin" && field !== null) {
 				action = { kind: "text", field, text: t("limit.actionReadonly") };
 			} else {
@@ -4464,7 +4536,17 @@ window.__ModuleLoader__.load({
 			} else {
 				text = fillLiteral(fillLiteral(t("cardline.reviewing"), "{model}", model), "{s}", String(seconds));
 			}
-			return { text, causeText: null, cls: "dsafm_state", remainingSeconds: seconds, cause: "reviewing", fromModel: false };
+			return {
+				text,
+				causeText: null,
+				cls: "dsafm_state",
+				remainingSeconds: seconds,
+				cause: "reviewing",
+				fromModel: false,
+				// 紧凑状态条把模型名与倒计时分开渲染，窄屏优先压缩模型名，倒计时与按钮始终完整。
+				compactModel: model,
+				compactRemaining: seconds === null ? null : fillLiteral(t("cardline.reviewing.remaining"), "{s}", String(seconds)),
+			};
 		};
 
 		/**
@@ -5661,6 +5743,19 @@ window.__ModuleLoader__.load({
 							],
 						})
 						: null;
+				// 工具另设执行目录（ISS-664、ISS-701）：与会话目录不同时在操作参数旁单独显示，避免相对路径看错目标。
+				const actionCwd = typeof entry.cwd === "string" && entry.cwd.length > 0 && entry.cwdKnown !== false
+					&& (typeof entry.sessionCwd !== "string" || entry.sessionCwd.length === 0 || entry.sessionCwd !== entry.cwd)
+					? entry.cwd : null;
+				const actionCwdBlock = actionCwd === null
+					? null
+					: jsxRuntime.jsxs("div", {
+						className: "dsafm_action_cwd",
+						children: [
+							jsxRuntime.jsx("span", { className: "dsafm_kv_key", children: t("dock.executionDir") }),
+							jsxRuntime.jsx("code", { children: actionCwd }),
+						],
+					});
 				const pillsBlock = pills.length === 0
 					? null
 					: jsxRuntime.jsx("div", {
@@ -5722,6 +5817,7 @@ window.__ModuleLoader__.load({
 										],
 									}),
 									commandBlock,
+									actionCwdBlock,
 									limitBlock,
 									helpBlock,
 									errorText === null ? null : jsxRuntime.jsx("div", { className: "dsafm_dock_err", children: errorText }),
@@ -5751,7 +5847,21 @@ window.__ModuleLoader__.load({
 							className: "dsafm_compact_bar",
 							children: [
 								jsxRuntime.jsx("span", { className: queued ? "dsafm_dot" : "dsafm_dot dsafm_dot_pulse", "aria-hidden": "true" }),
-								jsxRuntime.jsx("span", { className: "dsafm_compact_status", children: status.text }),
+								jsxRuntime.jsx("span", {
+									className: "dsafm_compact_status",
+									title: status.text,
+									children: typeof status.compactModel === "string" && status.compactModel.length > 0 && typeof status.compactRemaining === "string"
+										? jsxRuntime.jsxs(react.Fragment, {
+											children: [
+												jsxRuntime.jsx("span", { className: "dsafm_compact_prefix", children: t("cardline.reviewing.prefix") }, "prefix"),
+												jsxRuntime.jsx("span", { className: "dsafm_compact_sep", children: " · " }, "sep1"),
+												jsxRuntime.jsx("span", { className: "dsafm_compact_model", children: status.compactModel }, "model"),
+												jsxRuntime.jsx("span", { className: "dsafm_compact_sep", children: " · " }, "sep2"),
+												jsxRuntime.jsx("span", { className: "dsafm_compact_remaining", children: status.compactRemaining }, "remaining"),
+											],
+										})
+										: jsxRuntime.jsx("span", { className: "dsafm_compact_text", children: status.text }, "text"),
+								}),
 								ended
 									? null
 									: jsxRuntime.jsx("button", {
@@ -5775,6 +5885,7 @@ window.__ModuleLoader__.load({
 								className: "dsafm_compact_body",
 								children: [
 									commandBlock,
+									actionCwdBlock,
 									pillsBlock,
 									conclusionNoteBlock,
 									limitBlock,
@@ -6581,7 +6692,7 @@ window.__ModuleLoader__.load({
 					else if (typeof record.failureCategory === "string" && record.failureCategory.startsWith("failure")) note = t("note.handoff.failure");
 					return { key: "badge.humanAllow", tone: "allow", filter: "human", note };
 				}
-				if (source === "human" && rejected) return { key: "badge.humanDeny", tone: "deny", filter: "human", note: null };
+				if (source === "human" && rejected) return { key: "badge.humanDeny", tone: "deny", filter: "denied", note: null };
 				if (source === "model" && allowed) return { key: "badge.allow", tone: "allow", filter: "all", note: null };
 				if (source === "model" && rejected) return { key: "badge.modelDeny", tone: "deny", filter: "denied", note: null };
 				if (source === "rule" && rejected) {
@@ -6624,13 +6735,18 @@ window.__ModuleLoader__.load({
 							if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 							event.preventDefault?.();
 							const step = event.key === "ArrowRight" ? 1 : -1;
-							const next = filterDefs[(filterIndex + step + filterDefs.length) % filterDefs.length][0];
+							const nextIndex = (filterIndex + step + filterDefs.length) % filterDefs.length;
+							const next = filterDefs[nextIndex][0];
 							setFilter(next);
+							// 方向键切筛选后焦点跟随选中项，不留在旧按钮上。
+							const tabs = event.currentTarget.querySelectorAll('[role="tab"]');
+							tabs[nextIndex]?.focus?.();
 						},
 						children: filterDefs.map(([id, key]) => jsxRuntime.jsx("button", {
 							type: "button",
 							role: "tab",
 							"aria-selected": filter === id,
+							tabIndex: filter === id ? 0 : -1,
 							className: filter === id ? "dsafm_filter dsafm_filter_active" : "dsafm_filter",
 							onClick: () => setFilter(id),
 							children: t(key),
@@ -6703,22 +6819,26 @@ window.__ModuleLoader__.load({
 				// 其余最终结果只显示已知的总时长与审批耗时，不把宿主处理拒绝的时间写成执行时间。
 				// 无法关联/负差/审批未知时按需求 §6.4.5 补「无法确认业务工具的执行时长。」，不以 0 补。
 				const allowedOnce = source?.finalOutcome === "allowed-once";
-				if (allowedOnce && zMs !== null && timing !== null && coversApproval && timing.totalMs >= zMs) {
+				// 耗时卡片第一行已经展示审批总计；第二行只在能说明工具行总时长或业务执行差值时出现，
+				// 不再重复一条只有“审批耗时/总耗时”的相同数字。
+				if (timing === null) return null;
+				const sameAsApproval = zMs !== null && timing.totalMs === zMs;
+				if (allowedOnce && zMs !== null && coversApproval && timing.totalMs >= zMs) {
 					const execMs = timing.totalMs - zMs;
+					const parts = [];
+					if (!sameAsApproval) parts.push(t("time.total").replace("{duration}", formatMillis(timing.totalMs, t)));
+					parts.push(t("time.execEstimated").replace("{duration}", formatMillis(execMs, t)));
+					if (!sameAsApproval) parts.push(approvalText);
+					if (parts.length === 0) return null;
 					return jsxRuntime.jsx("div", {
 						className: "dsafm_review_equation",
-						children: [
-							t("time.total").replace("{duration}", formatMillis(timing.totalMs, t)),
-							t("time.execEstimated").replace("{duration}", formatMillis(execMs, t)),
-							approvalText,
-						].join(" · "),
+						children: parts.join(" · "),
 					});
 				}
-				const known = [];
-				if (timing !== null) known.push(t("time.total").replace("{duration}", formatMillis(timing.totalMs, t)));
+				if (sameAsApproval) return null;
+				const known = [t("time.total").replace("{duration}", formatMillis(timing.totalMs, t))];
 				if (approvalText !== null) known.push(approvalText);
-				if (known.length === 0) return null;
-				const unusable = timing === null || zMs === null || !coversApproval || timing.totalMs < zMs;
+				const unusable = zMs === null || !coversApproval || timing.totalMs < zMs;
 				return jsxRuntime.jsx("div", {
 					className: "dsafm_review_equation",
 					children: (unusable ? [...known, t("time.execUnknown")] : known).join(" · "),
@@ -6912,7 +7032,7 @@ window.__ModuleLoader__.load({
 					? (rowModel.includes("/") ? rowModel.slice(rowModel.lastIndexOf("/") + 1) : rowModel)
 					: t(rowAttempts === 0 || (record.decisionSource === "rule" && recommendationKeyOf(record.modelOutcome) === null) ? "detail.noModelCall" : "detail.unknownModelCall");
 				const rowEffortRaw = typeof sourceRow.effort === "string" && sourceRow.effort.length > 0 ? sourceRow.effort : "";
-				const rowEffort = rowEffortRaw === "" ? "" : rowEffortRaw === "none" ? t("effort.default") : rowEffortRaw;
+				const rowEffort = rowEffortRaw === "" ? "" : rowEffortRaw === "none" ? t("effort.autoShort") : rowEffortRaw;
 				const rowCalls = typeof record.modelCalls === "number" && Number.isFinite(record.modelCalls) ? record.modelCalls : null;
 				const subParts = [
 					jsxRuntime.jsx("code", { children: toolName }, "tool"),
@@ -7142,8 +7262,12 @@ window.__ModuleLoader__.load({
 					if (authPill !== null) reasonPills.push(["auth", authPill]);
 				}
 				const argsSummary = typeof rowDetail?.toolArgsSummary === "string" ? rowDetail.toolArgsSummary : "";
+				const argsFull = typeof rowDetail?.toolArgsFull === "string" ? rowDetail.toolArgsFull : "";
+				const argsTruncated = rowDetail?.toolArgsTruncated === true;
 				const cmdOpen = commandOpenKeys.has(record.approvalId);
-				const cmdLong = argsSummary.split(/\r?\n/u).length > 4 || argsSummary.length > 400;
+				const cmdLong = argsFull.length > argsSummary.length || argsSummary.split(/\r?\n/u).length > 4 || argsSummary.length > 400;
+				const argsShown = cmdOpen && argsFull.length > 0 ? argsFull : argsSummary;
+				const argsCopy = argsFull.length > 0 ? argsFull : argsSummary;
 				const copyKey = `${record.approvalId}\u0000toolArgsSummary`;
 				const copyLabel = copiedKey === copyKey
 					? t("action.copied")
@@ -7177,19 +7301,24 @@ window.__ModuleLoader__.load({
 									className: "dsafm_cmdbox_label",
 									children: commandLabel,
 								}),
-								argsSummary.length > 0
+								argsSummary.length > 0 || argsFull.length > 0
 									? jsxRuntime.jsx("button", {
 										type: "button",
 										className: "dsafm_copybtn",
-										onClick: () => copyText(copyKey, argsSummary),
+										onClick: () => copyText(copyKey, argsCopy),
 										children: copyLabel,
 									})
 									: null,
 							],
 						}),
-						argsSummary.length > 0
-							? jsxRuntime.jsx("pre", { className: cmdLong && !cmdOpen ? "dsafm_cmdbox dsafm_cmdbox_fold" : "dsafm_cmdbox", children: argsSummary })
+						argsSummary.length > 0 || argsFull.length > 0
+							? jsxRuntime.jsx("pre", { className: cmdLong && !cmdOpen ? "dsafm_cmdbox dsafm_cmdbox_fold" : "dsafm_cmdbox", children: argsShown })
 							: jsxRuntime.jsx("div", { className: "dsafm_review_absent", children: t(absentKeyOf("toolArgsSummary")) }),
+						argsTruncated
+							? jsxRuntime.jsx("div", { className: "dsafm_cmdbox_note", children: t("detail.toolArgsTruncated") })
+							: argsSummary === "[redaction-unavailable]" || argsFull === "[redaction-unavailable]"
+								? jsxRuntime.jsx("div", { className: "dsafm_cmdbox_note", children: t("detail.toolArgsRedactionFailed") })
+								: null,
 						cmdLong
 							? jsxRuntime.jsx("button", {
 								type: "button",
@@ -7976,6 +8105,16 @@ window.__ModuleLoader__.load({
 			setError("");
 			// 之后的迟到结算只恢复保存入口，不再重入确认（design §10.2）。
 			if (saveBatchRef.current !== null) saveBatchRef.current.confirmed = true;
+			// ISS-713/718：回读已确认生效时，保存请求可能永远不返回旧响应。立即释放保存入口并让该票据失效，
+			// 迟到的旧成功/失败响应不能再改状态或覆盖之后的新草稿。
+			const pendingFlight = saveFlightRef.current;
+			if (pendingFlight !== null) {
+				pendingFlight.confirmed = true;
+				pendingFlight.settled = true;
+				saveFlightRef.current = null;
+				flightVersionRef.current = pendingFlight.generation + 1;
+				setFlightVersion((value) => value + 1);
+			}
 			if (draftsStampRef.current.stamp === draftStampAtSaveRef.current) {
 				setNotices([{ kind: "saved", fields: [] }]);
 				clearingSavedDraftRef.current = true;
@@ -8420,9 +8559,12 @@ window.__ModuleLoader__.load({
 			 * @returns {string} 显示文本。
 			 */
 			const draftOf = (field) => {
-				const entry = staged[field.path.join(".")];
-				if (entry === undefined) return toDraft(getPath(value, field.path), field);
-				if (entry.clear === true) return toDraft(getPath(base, field.path), field);
+				const key = field.path.join(".");
+				// 默认并发上限是 4，不是不限：快照里未写出该键时填入默认值；显式清空为 "" 才显示空的“留空表示不限”。
+				const seeded = (raw) => (key === "concurrency.max" && raw === undefined ? 4 : raw);
+				const entry = staged[key];
+				if (entry === undefined) return toDraft(seeded(getPath(value, field.path)), field);
+				if (entry.clear === true) return toDraft(seeded(getPath(base, field.path)), field);
 				return entry.text ?? "";
 			};
 
@@ -9217,7 +9359,7 @@ window.__ModuleLoader__.load({
 									disabled: !writable,
 									invalid,
 									text: draftOf(field),
-									...(unlimited ? { placeholder: t("option.unlimited") } : {}),
+									...(unlimited ? { placeholder: t(key === "concurrency.max" ? "option.blankUnlimited" : "option.unlimited") } : {}),
 									onEdit: (text) => stageText(field, text),
 								}),
 							}),
@@ -9246,6 +9388,8 @@ window.__ModuleLoader__.load({
 			 */
 			const sourceLineOf = (key) => {
 				const raw = configSources !== null && typeof configSources === "object" ? configSources[key] : null;
+				// 插件默认不逐项贴来源行，避免设置页被“来源：插件默认值”占满；仅改过/继承时显示来源。
+				if (raw === "plugin-default") return "";
 				const labelKey = `limit.source.${typeof raw === "string" ? raw : "unknown"}`;
 				const label = t(labelKey);
 				const sourceText = label === labelKey ? t("limit.source.unknown") : label;
@@ -9897,14 +10041,6 @@ window.__ModuleLoader__.load({
 								children: effortSelect(displayChoice.model, displayChoice.effort, chooseDefaultEffort, effortDescribedby),
 							}),
 							jsxRuntime.jsx("p", { id: effortHintId, className: "dsafm_f_hint", children: t("hint.effort") }),
-							jsxRuntime.jsxs("div", {
-								className: "dsafm_datause",
-								children: [
-									jsxRuntime.jsx("div", { className: "dsafm_datause_title", children: t("datause.title") }),
-									jsxRuntime.jsx("div", { className: "dsafm_datause_body", children: t("datause.recommend") }),
-									jsxRuntime.jsx("div", { className: "dsafm_datause_body", children: t("datause.body") }),
-								],
-							}),
 							modelDatauseRegion,
 						],
 					}),

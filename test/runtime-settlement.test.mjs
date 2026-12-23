@@ -3205,6 +3205,9 @@ function iss691Llm({ pWaitMs, holdQ = false, holdRetry = false }) {
 function iss691Setup(t, llm, { timeoutMs = 4000, clock } = {}) {
   const actual = iss691Reviewer(llm);
   const options = {
+    // H6：同任务与不同任务要能分别发起审批；s2 仅用于不同任务占位/健康模型。
+    sessions: ['s1', 's2'],
+    presets: new Map([['s1', 'auto-approve'], ['s2', 'auto-approve']]),
     config: {
       reviewer: { model: 'p/reviewer', timeoutMs },
       concurrency: {
@@ -3221,30 +3224,36 @@ function iss691Setup(t, llm, { timeoutMs = 4000, clock } = {}) {
   return clock === undefined ? setupReal(t, options) : setup(t, { ...options, clock });
 }
 
-test('ISS-691 运行时：供应商等待期间释放三维槽位，同会话健康模型在等待中完成，重试重新取得槽位并只结算一次', async (t) => {
+test('H6/ISS-691 运行时：供应商等待保留任务顺序位；不同任务健康模型可完成，同任务后交请求等待', async (t) => {
   const llm = iss691Llm({ pWaitMs: 500 });
   const env = iss691Setup(t, llm);
   let settledA = false;
+  let settledB = false;
   const runA = env.request('s1', 'c-wait').then((value) => { settledA = true; return value; });
-  await waitFor(() => llm.pStarted && env.runtime.stats().scheduler.running === 0, '限流等待期间槽位已归还');
+  await waitFor(() => llm.pStarted && env.runtime.stats().scheduler.running === 0, '限流等待期间全局/路由位已归还');
   assert.equal(settledA, false, '第一笔仍在等待重试');
   assert.equal(env.runtime.stats().scheduler.queued, 0);
-  const outcomeB = await env.request('s1', 'c-healthy-during-wait');
-  assert.equal(outcomeB, 'allowed-once', '健康模型取得释放出的全局与会话槽位并完成审查');
-  assert.equal(settledA, false, '健康模型在等待期间完成，不需等第一笔重试');
-  assert.deepEqual(llm.calls, ['p/reviewer', 'q/healthy'], '健康模型先于等待后的重试发起');
+  const runB = env.request('s1', 'c-healthy-same-task').then((value) => { settledB = true; return value; });
+  await waitFor(() => env.runtime.stats().scheduler.queued === 1, '同任务后交请求排在等待中的第一笔之后');
+  const outcomeC = await env.request('s2', 'c-healthy-other-task');
+  assert.equal(outcomeC, 'allowed-once', '不同任务的健康模型取得释放出的全局/路由位并完成审查');
+  assert.equal(settledB, false, '同任务第二笔不能越过仍在等待重试的第一笔');
+  assert.equal(settledA, false, '第一笔仍在等待重试');
+  assert.deepEqual(llm.calls, ['p/reviewer', 'q/healthy'], '不同任务健康模型先于等待后的重试发起');
   assert.equal(env.runtime.stats().scheduler.running, 0, '健康模型结束后槽位再次归还');
   const outcomeA = await runA;
+  const outcomeB = await runB;
   assert.equal(outcomeA, 'allowed-once');
+  assert.equal(outcomeB, 'allowed-once');
   await env.runtime.idle();
-  assert.deepEqual(llm.calls, ['p/reviewer', 'q/healthy', 'p/reviewer'], '等待结束后重试仍走原路由');
+  assert.deepEqual(llm.calls, ['p/reviewer', 'q/healthy', 'p/reviewer', 'q/healthy'], '第一笔重试完成后第二笔才走原路由');
   assert.ok(llm.maxActive <= 1, `全局并发 1 未被突破（实际峰值 ${llm.maxActive}）`);
   assert.equal(env.runtime.stats().scheduler.running, 0);
   assert.equal(env.runtime.stats().scheduler.queued, 0);
   const records = await env.runtime.traceRecords('s1');
   assert.equal(records.records.length, 2);
   const details = await Promise.all(records.records.map(async (row) => (await env.runtime.traceRecord('s1', row.approvalId)).record));
-  assert.deepEqual(details.map((record) => record.callId).sort(), ['c-healthy-during-wait', 'c-wait']);
+  assert.deepEqual(details.map((record) => record.callId).sort(), ['c-healthy-same-task', 'c-wait']);
   const rowA = records.records.find((row, index) => details[index].callId === 'c-wait');
   assert.equal(rowA.finalOutcome, 'allowed-once');
   assert.equal(rowA.decisionSource, 'model');
@@ -3254,6 +3263,7 @@ test('ISS-691 运行时：供应商等待期间释放三维槽位，同会话健
   assert.equal(detail.record.actualProvider, 'p');
   assert.equal(detail.record.actualModel, 'reviewer');
   assert.equal(env.runtime.pendingState('s1').entries.length, 0, '两笔审批均只结算一次且无残留待决');
+  assert.equal(env.runtime.pendingState('s2').entries.length, 0, '不同任务审批已结算且无残留待决');
 });
 
 test('ISS-691 运行时：重试前重新取得的槽位仍在队列中等待，队列规则与单次审查预算继续生效', async (t) => {
@@ -3263,8 +3273,9 @@ test('ISS-691 运行时：重试前重新取得的槽位仍在队列中等待，
   const runA = env.request('s1', 'c-wait-queued').then((value) => { settledA = true; return value; });
   await waitFor(() => llm.pStarted && env.runtime.stats().scheduler.running === 0, '第一笔进入限流等待并释放槽位');
   let settledHold = false;
-  const runHold = env.request('s1', 'c-hold-slot').then((value) => { settledHold = true; return value; });
-  await waitFor(() => llm.qStarted && !settledHold, '健康模型持有唯一槽位');
+  // 用另一个任务占住唯一全局槽位：同任务后交请求此时不能越过仍在等待重试的第一笔。
+  const runHold = env.request('s2', 'c-hold-slot').then((value) => { settledHold = true; return value; });
+  await waitFor(() => llm.qStarted && !settledHold, '不同任务健康模型持有唯一槽位');
   await waitFor(() => env.runtime.stats().scheduler.queued === 1, '等待结束的重试重新排队申请槽位');
   assert.ok(env.runtime.pendingState('s1').entries.some((entry) => entry.stage === 'queued'), '重试重新排队时卡片也回到排队阶段');
   assert.equal(settledA, false);

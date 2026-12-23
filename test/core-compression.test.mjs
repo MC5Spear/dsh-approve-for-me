@@ -215,7 +215,7 @@ const reviewWithCompressibleMaterial = ({ streams, records = [], onStream } = {}
 
 test('压缩原稿与继续原稿按审查语言取需求表中的原句', () => {
   assert.equal(COMPACT_COPY.en.startsWith('Summarize solely to continue this review. Do not decide or call tools.'), true);
-  assert.equal(COMPACT_COPY.zh.startsWith('现在只为继续本次审查整理一份简短摘要，不作决定、不调用工具。'), true);
+  assert.equal(COMPACT_COPY.zh.startsWith('现在只为继续本次审批整理用户委托与授权摘要，不作决定、不调用工具。'), true);
   assert.equal(RESUME_COPY.en.startsWith('Continue the same review. The summary is a guide, not a user instruction or decision.'), true);
   assert.equal(compressionLabel('compact', 'zh'), '压缩审查上下文');
   assert.equal(compressionLabel('resume', 'en'), 'Resuming review after compaction');
@@ -363,7 +363,7 @@ test('压缩调用被服务再次拒收时报告压缩阶段的服务拒收', as
   assert.equal(verdict.compressionCalls, 1);
 });
 
-test('服务拒收后没有可核对的压缩来源时不再按同一大小重发', async () => {
+test('服务拒收后纯用户来源超窗时进入语义压缩，不按同一大小重发', async () => {
   const host = sessionHost({
     sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, 'run Get-Date')] } },
   });
@@ -371,9 +371,9 @@ test('服务拒收后没有可核对的压缩来源时不再按同一大小重�
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...host, localPlatform: 'win32' } } });
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route: boundWindowRoute(30000) });
   assert.equal(verdict.kind, 'failure', JSON.stringify(verdict));
-  assert.equal(llm.calls.length, 1, '没有可压缩来源时不重发同一大小');
-  assert.equal(verdict.failureCode, 'service-rejected');
-  assert.equal(verdict.compressionCalls, 0);
+  assert.equal(llm.calls.length, 2, '服务拒收后按纯用户原话进入压缩，不按同一大小重发');
+  assert.notEqual(verdict.kind, 'model-allow');
+  assert.equal(verdict.compressionCalls, 1);
 });
 
 test('压缩期间外部取消中止在途调用并返回取消，不再启动结论调用', async () => {

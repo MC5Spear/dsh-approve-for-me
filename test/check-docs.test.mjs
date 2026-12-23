@@ -223,7 +223,7 @@ test('两语枚举闭集不漏裸逗号附加值，不把大小写错误当合�
     : 'rules、off；后者不接管')), []);
   assert.deepEqual(checkPair(t, (text, name) => {
     if (!name.endsWith('.en.md')) return text;
-    const changed = text.replace('`all` notifies allows, denials, timeouts, and failures;', 'all notifies allows, denials, timeouts, and failures;');
+    const changed = text.replace('`all` reports', 'all reports');
     assert.notEqual(changed, text, '等义排版正例须真实改变 ui.inject 的首词');
     return changed;
   }), []);
