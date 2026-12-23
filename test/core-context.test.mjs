@@ -1250,8 +1250,9 @@ test('多层委派：装配遍历全部祖先，各级只读自己接件时的�
   assert.match(texts, /upper summary text/u);
   assert.equal(texts.includes('upper tool chatter'), false, '中间上级的工具流水不进入材料');
   for (const later of ['MID LATER', 'UPPER LATER', 'ROOT LATER']) assert.equal(texts.includes(later), false, `${later} 晚于该级的接件位置`);
-  // 材料按链末 → 中间上级 → 直接上级 → 当前会话排列。
-  assert.deepEqual([...new Set(materials.blocks.map((block) => block.role))], ['root', 'ancestor:2', 'parent', 'current']);
+  // 用户时间线按事件记录时间跨会话排列；此夹具按 leaf→mid→upper→root 创建，因而用户块先于后续任务块。
+  assert.deepEqual([...new Set(materials.blocks.map((block) => block.role))], ['current', 'ancestor:2', 'root', 'parent']);
+  assert.deepEqual(materials.blocks.filter((block) => block.category === 'user-authority').map((block) => block.sessionId), ['leaf', 'upper', 'root', 'root'], '按事件时间而非角色层级');
   // 变化复核覆盖每一级：中间上级在接件之后追加的用户消息算相关变化。
   sessions.upper.events.push(userMsg(5, 'UPPER REVOKED: stop the cleanup'));
   const changed = await detectChanges({ materials, reader, agent: noInbox });
@@ -3568,6 +3569,77 @@ test('ISS-706/577：没有来源目录时 source=user 用有界按类别扫描�
   const search = await tools.execute('history_search', { scope: 'current', source: 'user', query: 'MAY-2026' });
   assert.equal(search.status, 'ok', JSON.stringify(search));
   assert.ok(search.hits.some((hit) => hit.seq === 2991), '没有目录时有界按类别搜索仍命中早期原话');
+});
+
+test('用户时间线按事件时间跨会话排序，不因角色分层把后发的根消息放到早期子任务前', async () => {
+  const root = userMsg(0, 'ROOT-LATE-LIMIT');
+  root.time = 300;
+  const mid = userMsg(0, 'MID-EARLY-TASK');
+  mid.time = 100;
+  const child = userMsg(0, 'CHILD-MIDDLE-TASK');
+  child.time = 200;
+  const host = fakeHost({
+    root: { header: { id: 'root' }, events: [root] },
+    mid: { header: { id: 'mid', parentSession: 'root', origin: 'subagent', delegationDepth: 1 }, events: [mid] },
+    child: { header: { id: 'child', parentSession: 'mid', origin: 'subagent', delegationDepth: 2 }, events: [child] },
+  });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({
+    binding: bindingOf('child', { sessionInfo: { kind: 'subagent', parentSession: 'mid', delegationDepth: 2 } }),
+    cfg: {}, reader, agent: noInbox,
+  });
+  const order = materials.blocks.filter((block) => block.category === 'user-authority').map((block) => block.text);
+  assert.deepEqual(order, ['MID-EARLY-TASK', 'CHILD-MIDDLE-TASK', 'ROOT-LATE-LIMIT'], '按事件记录时间顺序而非根→父→当前');
+  assert.equal(materials.materialStatus.notes.some((note) => /缺少事件时间/u.test(note)), false, '都有时间时不标不确定');
+  reader.release();
+});
+
+test('跨会话用户时间线缺少事件时间时显式标注先后不确定并保持稳定顺序', async () => {
+  const root = userMsg(0, 'ROOT-NO-TIME');
+  root.time = undefined;
+  const child = userMsg(0, 'CHILD-TIMED');
+  child.time = 100;
+  const host = fakeHost({
+    root: { header: { id: 'root' }, events: [root] },
+    child: { header: { id: 'child', parentSession: 'root', origin: 'subagent', delegationDepth: 1 }, events: [child] },
+  });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({
+    binding: bindingOf('child', { sessionInfo: { kind: 'subagent', parentSession: 'root', delegationDepth: 1 } }),
+    cfg: {}, reader, agent: noInbox,
+  });
+  const untimed = materials.blocks.find((block) => block.category === 'user-authority' && block.text === 'ROOT-NO-TIME');
+  assert.match(untimed.note, /跨会话先后无法确认/u);
+  assert.ok(materials.materialStatus.notes.some((note) => /缺少事件时间/u.test(note)));
+  reader.release();
+});
+
+test('后续审批复用缓存时仍恢复祖先会话旧用户原话，不因 ancestor covered 跳过全扫而丢失', async () => {
+  const rootEvents = [userMsg(0, 'ROOT-OLD-RESTRICTION')];
+  for (let seq = 1; seq <= 60; seq += 1) {
+    rootEvents.push(seq % 2 === 1 ? toolCall(seq, 'pwsh', { command: `Get-Item r${seq}` }) : toolResult(seq, seq - 1, `root output ${seq}`));
+  }
+  const childEvents = [userMsg(0, 'CHILD CANDIDATE')];
+  const host = fakeHost({
+    root: { header: { id: 'root' }, events: rootEvents },
+    child: { header: { id: 'child', parentSession: 'root', origin: 'subagent', delegationDepth: 1 }, events: childEvents },
+  });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const cache = createExtractCache();
+  const assemble = () => assembleContext({
+    binding: bindingOf('child', { sessionInfo: { kind: 'subagent', parentSession: 'root', delegationDepth: 1 } }),
+    cfg: {}, reader, agent: noInbox, cache,
+  });
+  const first = await assemble();
+  assert.ok(first.blocks.some((block) => block.sessionId === 'root' && block.seq === 0 && block.text === 'ROOT-OLD-RESTRICTION'));
+  const second = await assemble();
+  const rootBlocks = second.blocks.filter((block) => block.sessionId === 'root' && block.seq === 0);
+  assert.equal(rootBlocks.length, 1, '祖先旧用户块从缓存恢复且不重复');
+  assert.equal(rootBlocks[0].text, 'ROOT-OLD-RESTRICTION');
+  childEvents.push(userMsg(1, 'CHILD NEXT APPROVAL'));
+  const third = await assemble();
+  assert.ok(third.blocks.some((block) => block.sessionId === 'root' && block.seq === 0 && block.text === 'ROOT-OLD-RESTRICTION'), '增量审批仍保留祖先旧原话');
+  reader.release();
 });
 
 test('短会话窗口与早期已覆盖区间也登记近期宿主审批前史及对应工具结果', async () => {
