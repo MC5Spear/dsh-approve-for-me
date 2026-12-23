@@ -293,6 +293,25 @@ test('服务明确报窗口拒收后，下一次尝试先做独立的文本压�
   assert.equal(verdict.contextOmissions.some((item) => item.compression === 'summary'), true);
 });
 
+test('普通证据材料超窗时先压缩证据组，不把同来源的用户原话一起摘要', async () => {
+  const { llm, reviewer, cfg } = reviewWithCompressibleMaterial({
+    streams: [
+      serviceRejected(),
+      textStop('Read C:/workspace/a.txt and verified the requested permission change.'),
+      textStop('{"outcome":"allow","risk_level":"low"}'),
+    ],
+  });
+  const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route: boundWindowRoute(30000) });
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  const compressionCall = llm.calls[1];
+  const compressionText = compressionCall.messages[0].content.map((part) => part.text ?? '').join('');
+  assert.match(compressionText, /Read C:\/workspace\/a\.txt/u, '大段代理证据进入压缩材料');
+  assert.equal(compressionText.includes('Please review this exact command.'), false, '未超窗的用户原话不进入压缩组');
+  const finalText = llm.calls[2].messages[0].content.map((part) => part.text ?? '').join('');
+  assert.match(finalText, /Please review this exact command\./u, '用户授权原话完整保留在最终审查材料');
+  assert.equal(verdict.compression.summaries.some((summary) => summary.sources.some((source) => source.category === 'user-authority')), false, '摘要只覆盖证据材料');
+});
+
 test('压缩较早调查轮次而保留最新轮，摘要带来源与续查位置后继续审查', async () => {
   const host = sessionHost({
     sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, 'Read both files and verify the actual result.')] } },
@@ -403,17 +422,17 @@ test('压缩调用被服务再次拒收时报告压缩阶段的服务拒收', as
   assert.equal(verdict.compressionCalls, 1);
 });
 
-test('服务拒收后纯用户来源超窗时进入语义压缩，不按同一大小重发', async () => {
+test('服务拒收后的 recovery 不把未超窗纯用户原话送去语义压缩', async () => {
   const host = sessionHost({
     sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, 'run Get-Date')] } },
   });
-  const llm = fakeLlm({ streams: [serviceRejected(), textStop('{"outcome":"allow","risk_level":"low"}')] });
+  const llm = fakeLlm({ streams: [serviceRejected()] });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...host, localPlatform: 'win32' } } });
   const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route: boundWindowRoute(30000) });
   assert.equal(verdict.kind, 'failure', JSON.stringify(verdict));
-  assert.equal(llm.calls.length, 2, '服务拒收后按纯用户原话进入压缩，不按同一大小重发');
-  assert.notEqual(verdict.kind, 'model-allow');
-  assert.equal(verdict.compressionCalls, 1);
+  assert.equal(llm.calls.length, 1, '纯用户原话未超窗时不额外发起压缩调用');
+  assert.equal(verdict.compressionCalls, 0);
+  assert.equal(verdict.compression?.summaries?.length ?? 0, 0);
 });
 
 test('压缩期间外部取消中止在途调用并返回取消，不再启动结论调用', async () => {

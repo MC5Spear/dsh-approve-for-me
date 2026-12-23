@@ -3404,6 +3404,76 @@ test('ISS-706/577：十万事件默认装配仍命中最早用户指令的真实
   assert.ok(secondText.includes('Restriction: never touch releases/ or unrelated files.'), '第二次材料仍保留末尾用户限制');
 });
 
+test('ISS-706/577：前 20k 段标覆盖时完整成块，第 5 条后用户原话与正式问答不被漏掉', async () => {
+  const events = [];
+  for (let seq = 0; seq <= 6; seq += 1) events.push(userMsg(seq, `EARLY-USER-${seq}`));
+  events.push(askCall(10, [{ id: 'eq', question: 'EARLY-QUESTION', options: [{ label: 'Yes' }, { label: 'No' }] }], 'early-call'));
+  events.push(askResult(11, 10, { answers: [{ id: 'eq', selected: ['Yes'], custom: 'EARLY-FORMAL-ANSWER' }] }, { callId: 'early-call' }));
+  for (let seq = 12; seq <= 24000; seq += 1) {
+    events.push(seq % 2 === 0 ? toolCall(seq, 'pwsh', { command: `Get-Item filler-${seq}.txt` }) : toolResult(seq, seq - 1, `filler ${seq}`));
+  }
+  const host = fakeHost({ s1: { header: { id: 's1' }, events: () => events } });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({
+    binding: bindingOf('s1', { intake: { throughSeq: 24000 } }),
+    cfg: {},
+    reader,
+    agent: noInbox,
+    cache: createExtractCache(),
+  });
+  const blocks = materials.blocks.filter((block) => block.sessionId === 's1');
+  const text = blocks.map((block) => block.text).join('\n');
+  for (let seq = 0; seq <= 6; seq += 1) {
+    assert.ok(blocks.some((block) => block.seq === seq && block.category === 'user-authority' && block.text.includes(`EARLY-USER-${seq}`)), `第 ${seq} 条早期用户原话应成块`);
+  }
+  const answerBlock = blocks.find((block) => block.seq === 11);
+  assert.notEqual(answerBlock, undefined, '早期正式问答结果应成块');
+  assert.equal(answerBlock.category, 'user-authority');
+  assert.ok(text.includes('EARLY-FORMAL-ANSWER'));
+  const current = materials.materialStatus.sources.find((source) => source.sessionId === 's1' && source.role === 'current');
+  assert.equal(current?.userSourceScan?.complete, true, '前 20k 段覆盖并与后续缺口合并后完整');
+});
+
+test('ISS-706/577：正式问答结果第二遍扫描失败时不把首遍覆盖标成整批已查完', async () => {
+  // 前 20000 条填满早期扫描；正式问答在 20000/20001，后面的窗口只覆盖近期用户消息，
+  // 旧缺口 [20000,20006] 必须走全量扫描与第二遍结果配对。
+  const events = [];
+  for (let seq = 0; seq < 50000; seq += 1) {
+    if (seq === 25000) events.push(askCall(seq, [{ id: 'lq', question: 'Which release?', options: [{ label: 'Yes' }, { label: 'No' }] }], 'late-c1'));
+    else if (seq === 25001) events.push(askResult(seq, 25000, { answers: [{ id: 'lq', selected: ['Yes'] }] }, { callId: 'late-c1' }));
+    else if (seq >= 49977) events.push(userMsg(seq, `recent task ${seq}`));
+    else events.push(seq % 2 === 0 ? toolCall(seq, 'pwsh', { command: `Get-Item filler-${seq}.txt` }) : toolResult(seq, seq - 1, `filler ${seq}`));
+  }
+  const host = fakeHost({ s1: { header: { id: 's1' }, events: () => events } });
+  const base = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  let failedSecondPass = 0;
+  const reader = {
+    ...base,
+    async scanTypes(id, request) {
+      const userKept = request.keep(events[49977]);
+      const resultKept = request.keep(events[25001]);
+      if (!userKept && resultKept) {
+        failedSecondPass += 1;
+        return { ok: false, error: { message: 'result scan unavailable' } };
+      }
+      return base.scanTypes(id, request);
+    },
+  };
+  const materials = await assembleContext({
+    binding: bindingOf('s1', { intake: { throughSeq: 49999 } }),
+    cfg: {},
+    reader,
+    agent: noInbox,
+    cache: createExtractCache(),
+  });
+  const current = materials.materialStatus.sources.find((source) => source.sessionId === 's1' && source.role === 'current');
+  assert.ok(failedSecondPass >= 1, '确实命中第二遍结果扫描失败');
+  assert.equal(current?.userSourceScan?.complete, false, '第二遍失败不得因首遍完整就说整段已查完');
+  assert.equal(current?.userSourceScan?.earliestVerified, false);
+  assert.equal(materials.incomplete, true, '材料如实标未完整');
+  assert.ok(materials.materialStatus.readFailures.some((failure) => failure.kind === 'ask-result-scan'), '失败原因进入维护/状态记录');
+});
+
 test('ISS-706/577：正式问答调用与答复分处相邻 20k 批次时仍补扫到答复并进入用户来源', async () => {
   const events = [userMsg(0, 'initial task'), askCall(1, [{ question: 'Which release?' }], 'c1')];
   for (let seq = 2; seq < 20005; seq += 1) {

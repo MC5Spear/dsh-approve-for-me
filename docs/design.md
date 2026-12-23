@@ -187,9 +187,9 @@
 
 长任务（十万条以上事件、多次压缩）里，优先级是保住用户原话与中途变更，不被海量工具日志淹没。
 
-**首扫与扫描状态。** 首次或缓存不可用时，对当前会话和所有已核实祖先会话，从各自 seq `0` 分批扫描到接件上界（每批建议 20000 事件），调用 session-reader 的 `scanTypes`。`keep` 只收直接用户消息、正式问答调用与答复、近期 `approval/asked`、`approval/decided` 及这些审批 `callId` 对应的工具结果；其余工具流水只计扫描量，不进材料。不得用一次固定 20000 上限代替全扫。每个会话保存：已覆盖闭区间、最后扫描上界、最早是否已证、目录条目（位置、类别、正文首部）与完整用户时间线块；新申请只补上次覆盖之后的新事件及仍未覆盖的缺口。缓存条目按最近使用淘汰，失效时从原会话重建，正确性不依赖缓存。
+**首扫与扫描状态。** 首次或缓存不可用时，对当前会话和所有已核实祖先会话，从各自 seq `0` 分批扫描到接件上界（每批建议 20000 事件），调用 session-reader 的 `scanTypes`。`keep` 只收直接用户消息、正式问答调用与答复、近期 `approval/asked`、`approval/decided` 及这些审批 `callId` 对应的工具结果；其余工具流水只计扫描量，不进材料。不得用一次固定 20000 上限代替全扫。冷启动早期的 20000 事件段在标 `[0, earlyEnd-1]` 已覆盖前，也要把该段全部用户来源（所有用户原话与正式问答，不截取前几条）生成材料块；第二遍按 `callId` 取正式问答结果失败或不完整时不得沿用第一遍的 covered 标整段已覆盖，也不得因 gaps 为空报 `complete=true`。每个会话保存：已覆盖闭区间、最后扫描上界、最早是否已证、目录条目（位置、类别、正文首部）与完整用户时间线块；新申请只补上次覆盖之后的新事件及仍未覆盖的缺口。缓存条目按最近使用淘汰，失效时从原会话重建，正确性不依赖缓存。
 
-**候选与排序。** 用户原话与正式问答先完整成块，按根→父→当前、seq 升序排列；无关键名的工具流水压薄。确定性去重/截短只处理可回查的工具证据、报告与子代理消息，不截断 `user-authority` 原话或正式问答块（否则压缩只能看到预览并丢掉后半段撤销/限缩）。只有用户来源块本身超出输入预算时，才触发既有审批内语义压缩（`force`）；压缩件保留原 seq、来源映射与续查位置，不跨审批持久化摘要。压缩后仍超窗就如实失败，不删原文冒充成功。
+**候选与排序。** 用户原话与正式问答先完整成块，按根→父→当前、seq 升序排列；无关键名的工具流水压薄。确定性去重/截短只处理可回查的工具证据、报告与子代理消息，不截断 `user-authority` 原话或正式问答块（否则压缩只能看到预览并丢掉后半段撤销/限缩）。只有用户来源块本身超出输入预算时，才触发既有审批内语义压缩（`force`）；压缩候选按调查轮次、普通证据材料、`user-authority` 原话/问答分开成组，先压轮次与证据并重估预算，只有 `user-authority` 组自身（含固定系统/动作/状态开销）仍放不下才允许摘要用户原件，服务拒收后的 recovery 也不能把未超窗的用户原话送去压缩。压缩件保留原 seq、来源映射与续查位置，不跨审批持久化摘要。压缩后仍超窗就如实失败，不删原文冒充成功。
 
 **目录、覆盖与翻页。** 目录条目是已覆盖区间内用户来源事件的裁剪投影（受 `USER_SOURCE_ENTRY_MAX` 与 `USER_SOURCE_TEXT_MAX` 约束），不能把被裁区间当作已读：
 
@@ -233,8 +233,8 @@ README 与用户参考据此向用户说明：长会话检索能翻到中途撤�
 本轮改法：
 
 1. 把“代理报告与结束通知缩短”作为新的步骤 3.5：对可压缩的代理报告块（`category === 'task-context'` 且无 `gap`、`answerVia`，来源为 `agent-message`、`subagent-settled`、`subagent-descriptor` 或 `model`，以及 `type === 'assistant/message'`；另有 `category === 'tool-evidence'` 的 `subagent-settled` 块），**最近 2 条保留全文**，更早者按 `SHORTEN_CAPS = [1200, 600, 300]` 逐级缩短；仍放不下时丢弃最旧的，原位留一行 `[subagent report omitted; full text at seq N, read with history_page]` 供续查。受保护块与压缩产物块不参与。
-2. 步骤顺序调整为：① 最旧 tool/result → ② 长文件 → ③ 较旧 tool-evidence → ③.5 代理报告 → ⑤ 旧摘要 → ⑥ 动作参数 → ④ 用户授权块（最后）。用户授权块在预算裁剪顺序中最后仍成立，但当它本身超窗时变为可压缩组，不再是绝对不可裁剪的保护块。
-3. 接线：`hasCompressibleBlockForBudget` 不再把 `user-authority` 一律排除；先完成其余步骤仍装不下且压缩组只剩用户授权块时，才置 `needsCompression = true`。`assembleReviewMaterials()` 之后若 `assemblyFailed` 且没有可压缩材料，返回失败；若存在可压缩材料则不立即失败，并带恢复标记，使首发前的 `attemptCompression` 以强制模式（`force: true`）执行；压缩后再重新装配。只有压缩后仍 `assemblyFailed` 才返回 `context-assembly-failed`。记录中保存压缩前的真实装配状态（`meta.materials.assemblyFailed`），便于区分“首发前已压缩”与“压缩后仍失败”。
+2. 步骤顺序调整为：① 最旧 tool/result → ② 长文件 → ③ 较旧 tool-evidence → ③.5 代理报告 → ⑤ 旧摘要 → ⑥ 动作参数 → ④ 用户授权块（最后）。用户授权块在预算裁剪顺序中最后仍成立，但自身（加固定系统/动作开销）超窗时作为独立可压缩组处理；普通证据/轮次压缩后重估达标即停，不把同来源未超窗的用户原话一起压缩。
+3. 接线：`hasCompressibleBlockForBudget` 不再把 `user-authority` 一律排除；但压缩执行侧按独立组与纯用户自身预算门槛过滤，只有用户授权组自身超窗才实际摘要用户原件（未超窗时不会用 recovery/强制压缩替换它）。`assembleReviewMaterials()` 之后若 `assemblyFailed` 且没有可压缩材料，返回失败；若存在可压缩材料则不立即失败，并带恢复标记，使首发前的 `attemptCompression` 以强制模式（`force: true`）执行；压缩后再重新装配。只有压缩后仍 `assemblyFailed` 才返回 `context-assembly-failed`。记录中保存压缩前的真实装配状态（`meta.materials.assemblyFailed`），便于区分“首发前已压缩”与“压缩后仍失败”。
 
 ### 3.8 审批内语义压缩
 
@@ -341,7 +341,7 @@ H1–H3 只检查被接管申请的命令文本，先于模型和人工直接拒
 现在的判定把删除动词限制在**命令位置**（H1 与 H2 使用同一套位置识别）：
 
 1. **识别段首命令**：沿用现有分段与包装剥离（`;`、`&&`、`||`、`|`、`&`、换行分段，`WRAPPER_INTERPRETERS` 内层提取）；对每个命令文本段，跳过环境变量赋值（`FOO=bar`）与前缀命令 `sudo`、`env`、`nohup`、`time`、`timeout`、`command`、`exec` 及其参数（POSIX 选项到首个非选项参数为止，`--` 之后一律是命令），得到段首命令词。
-2. **执行/转发位置**（只有这些位置上的命令按删除命令检查标志与目标）：段首与管道各段段首；shell 包装内层（`pwsh/powershell -Command`、`bash/sh/zsh -c`、`cmd /c`）；`find … -exec/-execdir/-ok* <cmd>` 后的命令；`xargs [opts] <cmd>`；`ssh [opts] host <cmd…>`；`docker/podman/nerdctl exec|run [opts] container <cmd…>`；`wsl` 后命令；`git [-C dir …] rm` 的 `rm` 子命令（按删除命令检查其标志与目标）；`git [-C dir …] submodule foreach <cmd>` 的执行参数（只剥一次匹配的外层引号，保留内层引号并交完整命令分类，覆盖 `sh -c "…"` / `pwsh -Command …` 等嵌套包装）。
+2. **执行/转发位置**（只有这些位置上的命令按删除命令检查标志与目标）：段首与管道各段段首；shell 包装内层（`pwsh/powershell -Command`、`bash/sh/zsh -c`、`cmd /c`）；`find … -exec/-execdir/-ok* <cmd>` 后的命令；`xargs [opts] <cmd>`；`ssh [opts] host <cmd…>`；`docker/podman/nerdctl exec|run [opts] container <cmd…>`；`wsl` 后命令；`git [-C dir …] rm` 的 `rm` 子命令（按删除命令检查其标志与目标）；`git [-C dir …] submodule foreach <cmd>` 的执行参数（只剥一次匹配的外层引号，保留内层引号，再按 `hardStatements` 拆复合命令逐段完整分类，覆盖 `sh -c "…"` / `pwsh -Command …` 与 `echo x; rm -rf …` / `echo x && rm -rf …` 等嵌套或复合包装）。
 3. **已知非执行型命令白名单**（闭集）：段首命令在白名单内时，其参数一律视为数据，不按删除命令检查。白名单：`Select-String`、`rg`、`grep`/`egrep`/`fgrep`、`findstr`、`Get-Content`/`gc`、`cat`、`head`、`tail`、`less`、`more`、`echo`、`Write-Output`、`Write-Host`、`printf`、`Get-ChildItem`/`gci`、`dir`、`ls`、`Get-Item`/`gi`、`Test-Path`、`Resolve-Path`、`Get-Command`/`gcm`、`which`、`Get-FileHash`、`Get-Acl`；`git` 的非 `rm`、非 `submodule foreach` 子命令（`commit`、`log`、`diff`、`show`、`status`、`grep`、`add`、`push` 等，其中 `git grep` 搜索词与提交说明仍作数据）；不带 `-exec/-execdir/-ok*` 的 `find`。`where` **不在**白名单（PowerShell 里它是 `Where-Object` 的别名，参数可执行脚本块）；CMD 的 `where rm` 按第 4 条保守处理即可。**前置条件**：该段在单引号段之外含 `$(`、反引号、`@(` 或独立 `{` token（子表达式、脚本块、命令替换可执行）时，白名单不生效，该段回落到第 4 条的保守检查（或先提取子表达式再递归）。白名单是闭集，新增项须附正反例。
 4. **其余未知段首命令**：沿用保守规则——任意 token（含引号内文本）都参与删除动词检查，以免 `Invoke-Expression "Remove-Item -Recurse -Force $x"`、`parallel rm -rf {}`、`ansible h -m shell -a "rm -rf /"` 这类未知转发/执行器漏掉 H1/H2。
 5. 删除动词与标志/目标判定沿用现有语义（`hardVerbBasename`、`scanPsDeleteFlags`/`scanTextDeleteFlags`、`operandsAllLiteral`）；H2 两档只改目标判定条件（5.4）。转发表与 `WRAPPER_INTERPRETERS` 共用一张表；表外转发器按第 4 条保守处理，不因归类失败放行。
@@ -365,7 +365,7 @@ H1 先于目标判定，与目标是否字面无关：PowerShell 递归删除在
 H2 默认开启、不可关闭，防止 PowerShell `$home` 遮蔽只读 `$HOME` 等赋值失败继续删除的事故。`rules.h2Mode` 提供两档（仅作用于 H1 未命中的删除命令）：
 
 - **`strict`（默认，严格字面路径）**：删除命令带强制或递归标志（含 `Remove-Item -Force`、`rm -f`、`rd /s`、`rm --recursive`、`del /s` 及 H1 形态）且目标含变量、命令替换等非字面求值时直接拒绝（无目标操作数同样按非字面处理；纯字面 `*`/`?` 通配符目标不算非字面，交模型）。匹配精度须排除只读命令（见 5.2 白名单与前置条件）；理由明确说明这是“含变量的强制/递归删除命中静态规则”，建议改用字面路径或安全替代写法。
-- **`recurse-and-autovar`（实验，递归与自动变量）**：强制拦截 ① H1 未覆盖的递归形态且目标非字面（如 `rm --recursive $dir` 无 `-f`、`rd /s %tmp%` 无 `/q`、`del /s %tmp%` 无 `/f`；PowerShell 递归与 `rm -r` 已由 H1 覆盖，不重复）；② 任一删除命令（不限标志、不限递归）的任一目标操作数或参数值**任一位置**引用 PowerShell 只读自动变量闭集（大小写不敏感；前缀 `$home\*`、拼接 `$HOME\.git`、子路径、双引号内 `"$pshome\x"`；`${home}` 形式同样命中；单引号段是字面字符串，不引用变量，不计）。非递归强制且非字面且非自动变量的单文件清理（如 `Remove-Item -Force $tmp`、`rm -f "$tmp"`、`rd /q $x`）放交审查模型结合上下文与解释器语义判断。原文轻量检查还认 `{`/`}` 与 `then`/`do`/`foreach`/`try`/`else`/`finally` 后的删除命令位置（如 `if ($true) { Remove-Item (Join-Path $HOME "x") }`、`ForEach-Object { … }`、`try { … } finally {}`），普通目标仍按参数族逐项判定，避免 `-Force:$true` 之类开关绑定误命中。
+- **`recurse-and-autovar`（实验，递归与自动变量）**：强制拦截 ① H1 未覆盖的递归形态且目标非字面（如 `rm --recursive $dir` 无 `-f`、`rd /s %tmp%` 无 `/q`、`del /s %tmp%` 无 `/f`；PowerShell 递归与 `rm -r` 已由 H1 覆盖，不重复）；② 任一删除命令（不限标志、不限递归）的任一目标操作数或参数值**任一位置**引用 PowerShell 只读自动变量闭集（大小写不敏感；前缀 `$home\*`、拼接 `$HOME\.git`、子路径、双引号内 `"$pshome\x"`；`${home}` 形式同样命中；单引号段是字面字符串，不引用变量，不计）。非递归强制且非字面且非自动变量的单文件清理（如 `Remove-Item -Force $tmp`、`rm -f "$tmp"`、`rd /q $x`）放交审查模型结合上下文与解释器语义判断。原文轻量检查还认 `{`/`}`、`then`/`do`/`foreach`/`try`/`else`/`finally` 及 `$(`/`@(` 子表达式后的删除命令位置（如 `if ($true) { Remove-Item (Join-Path $HOME "x") }`、`ForEach-Object { … }`、`try { … } finally {}`、`Write-Host $(Remove-Item (Join-Path $HOME x))`），普通目标仍按参数族逐项判定，避免 `-Force:$true` 之类开关绑定误命中。
 
 只读自动变量闭集（`PS_READONLY_AUTOVARS`，来源 `about_Automatic_Variables` 的 ReadOnly/Constant 项）：`HOME, PSHOME, PID, PSCulture, PSUICulture, PSVersionTable, ExecutionContext, ShellId, PSCommandPath, PSScriptRoot, MyInvocation, PSSenderInfo, Host, NestedPromptLevel, StackTrace, IsWindows, IsLinux, IsMacOS, TRUE, FALSE, NULL`。识别使用覆盖 `$home` 与 `${home}` 两种形式的闭集匹配（如 `\$\{?(?:home|pshome|…)\}?`，不区分大小写），不只看“是否非字面”。
 

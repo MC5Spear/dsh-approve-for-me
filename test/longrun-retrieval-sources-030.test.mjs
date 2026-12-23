@@ -314,3 +314,26 @@ test('ISS-620 搜索按位置合并目录与未扫缺口：命中上限不跳过
   assert.equal(second.status, 'ok');
   assert.deepEqual(second.hits.map((hit) => hit.seq), [5], '续查到达旧目录条目，不重复返回已交付命中');
 });
+
+test('ISS-620 搜索缺口扫描失败时续查位置留在失败缺口上界，不退回较旧目录条目跳过它', async () => {
+  const directory = {
+    entries: [{ sessionId: 's1', seq: 5, time: 6, type: 'user/message', category: 'user-authority', sourceKind: 'user', text: 'needle OLD-GOAL', clipped: false }],
+    earliestVerified: true, currentSessionId: 's1',
+    covered: [[0, 10], [500, 600]],
+    coveredBySession: { s1: [[0, 10], [500, 600]] },
+    dirDroppedRanges: [],
+  };
+  const tools = createHistoryTools({
+    chain: { current: 's1' }, cutSeq: 600, userSourceDirectory: directory,
+    userSourceScanLimits: { maxScanned: 4096 },
+    reader: {
+      scanTypes: async () => ({ ok: false, error: { message: 'reader temporarily unavailable' } }),
+    },
+  });
+  const result = await tools.execute('history_search', { scope: 'current', source: 'user', query: 'needle', limit: 1 });
+  assert.equal(result.status, 'empty');
+  assert.equal(result.truncatedBy, 'unavailable');
+  assert.equal(result.truncated, true);
+  assert.equal(result.nextBeforeSeq, 500, '失败缺口 [11,499] 的续查上界为 500，不退回目录条目 5');
+  assert.notEqual(result.nextBeforeSeq, 5, '不得跳到较旧目录条目');
+});
