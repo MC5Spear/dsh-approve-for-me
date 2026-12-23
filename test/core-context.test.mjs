@@ -3614,6 +3614,28 @@ test('跨会话用户时间线缺少事件时间时显式标注先后不确定�
   reader.release();
 });
 
+test('跨会话用户时间线同毫秒时间显式标注先后不确定', async () => {
+  const root = userMsg(0, 'ROOT-SAME-MS');
+  root.time = 100;
+  const child = userMsg(0, 'CHILD-SAME-MS');
+  child.time = 100;
+  const host = fakeHost({
+    root: { header: { id: 'root' }, events: [root] },
+    child: { header: { id: 'child', parentSession: 'root', origin: 'subagent', delegationDepth: 1 }, events: [child] },
+  });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({
+    binding: bindingOf('child', { sessionInfo: { kind: 'subagent', parentSession: 'root', delegationDepth: 1 } }),
+    cfg: {}, reader, agent: noInbox,
+  });
+  for (const text of ['ROOT-SAME-MS', 'CHILD-SAME-MS']) {
+    const block = materials.blocks.find((item) => item.category === 'user-authority' && item.text === text);
+    assert.match(block.note, /同毫秒.*跨会话先后无法确认/u, text);
+  }
+  assert.ok(materials.materialStatus.notes.some((note) => /不同来源事件同毫秒/u.test(note)));
+  reader.release();
+});
+
 test('后续审批复用缓存时仍恢复祖先会话旧用户原话，不因 ancestor covered 跳过全扫而丢失', async () => {
   const rootEvents = [userMsg(0, 'ROOT-OLD-RESTRICTION')];
   for (let seq = 1; seq <= 60; seq += 1) {
