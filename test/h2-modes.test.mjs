@@ -80,6 +80,8 @@ test('命令位置：包装/转发/子命令/白名单前置条件仍命中 H1�
     'git submodule foreach "Remove-Item -Recurse -Force $path"',
     'git submodule foreach \'rm -rf /tmp/x\'',
     'Remove-Item -Recurse (Join-Path $HOME \'probe\')',
+    'git submodule foreach \'sh -c "rm -rf /tmp/x"\'',
+    'git submodule foreach \'bash -c "rm -rf /tmp/x"\'',
   ]) {
     for (const mode of ['strict', 'recurse-and-autovar']) {
       const hit = hard(command, mode);
@@ -118,6 +120,9 @@ test('H2 两档目标判定矩阵：strict 与 recurse-and-autovar 的差异', (
     ['Remove-Item -Path "" -Force', null, null],
     ['Remove-Item (Join-Path $HOME \'probe\')', null, 'H2:delete-readonly-autovar'],
     ['Remove-Item -Force (Join-Path $HOME \'probe\')', 'H2:delete-target-not-literal', 'H2:delete-readonly-autovar'],
+    ['if ($true) { Remove-Item (Join-Path $HOME "x") }', null, 'H2:delete-readonly-autovar'],
+    ['ForEach-Object { Remove-Item -Path (Join-Path $HOME "x") }', null, 'H2:delete-readonly-autovar'],
+    ['try { Remove-Item (Join-Path $HOME "x") } finally {}', null, 'H2:delete-readonly-autovar'],
   ];
   for (const [command, strictExpect, autoExpect] of matrix) {
     for (const [mode, expect] of [['strict', strictExpect], ['recurse-and-autovar', autoExpect]]) {

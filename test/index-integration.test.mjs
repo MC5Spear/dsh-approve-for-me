@@ -695,7 +695,12 @@ for (const language of ['zh', 'en']) {
     const env = makeCtx(home, { liveSessions: [{ id: 'sub', header }] });
     const config = { enabled: true, reviewer: { model: 'p/reviewer' }, language: { ui: language, prompt: language }, fallback: 'ask', ui: { cardStyleDuringReview: 'compact' } };
     const prompts = [];
-    env.ctx.llm.stream = ({ system }) => { prompts.push(system); return allowStream(); };
+    // 稳定系统提示与末尾独立动态附段一起核对：人工/转人工说明位于动态消息，不拼进稳定 system 前缀。
+    env.ctx.llm.stream = ({ system, messages }) => {
+      const tail = messages.at(-1)?.content?.map((part) => part?.text ?? '').join('') ?? '';
+      prompts.push(`${system}\n${tail}`);
+      return allowStream();
+    };
     try {
       apply(env.ctx, config, { host: { ok: true }, home, stderrWrite: () => {} });
       const listener = (event) => env.listeners.find(entry => entry.event === event).handler;

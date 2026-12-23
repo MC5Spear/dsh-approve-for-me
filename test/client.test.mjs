@@ -5869,7 +5869,7 @@ const DOCK_TEXT = {
   "help.reviewer.parentModelRules": "先匹配指定供应商和模型，再匹配任意供应商下的同名模型。每个条件只能有一条规则。",
   "help.reviewer.model": "插件先看本会话的选择。委派子代理未单独选择时，再看根会话的选择。之后才查执行模型规则。选定的模型不可用时，直接尝试全局默认。",
   "help.effort": "默认强度不一定是低档，耗时和费用可能不同。需要低档时，请在支持的模型上选择 low。",
-  "help.reviewer.timeoutMs": "重试不会重新计时。填 0 表示立即超时，插件不会发出审查请求。",
+  "help.reviewer.timeoutMs": "单次审查共用的总时限，包括准备材料、调查、压缩与重试；重试不会重新计时。建议填不小于 10 秒的正整数。",
   "help.mode": "关闭后由 DSH 处理新申请。更改模式不会撤回已作出的决定，也不会删除记录或会话的模型选择。",
   "help.allowEscalationTo": "权限在上限以内时，插件仍会检查规则并审查本次操作。",
   "option.rules.h2Mode.strict": "严格字面路径（默认：递归或强制删除含变量一律拦截）",
@@ -9586,7 +9586,7 @@ const REVIEW_TEXT = {
   "help.reviewer.parentModelRules": "先匹配指定供应商和模型，再匹配任意供应商下的同名模型。每个条件只能有一条规则。",
   "help.reviewer.model": "插件先看本会话的选择。委派子代理未单独选择时，再看根会话的选择。之后才查执行模型规则。选定的模型不可用时，直接尝试全局默认。",
   "help.effort": "默认强度不一定是低档，耗时和费用可能不同。需要低档时，请在支持的模型上选择 low。",
-  "help.reviewer.timeoutMs": "重试不会重新计时。填 0 表示立即超时，插件不会发出审查请求。",
+  "help.reviewer.timeoutMs": "单次审查共用的总时限，包括准备材料、调查、压缩与重试；重试不会重新计时。建议填不小于 10 秒的正整数。",
   "help.mode": "关闭后由 DSH 处理新申请。更改模式不会撤回已作出的决定，也不会删除记录或会话的模型选择。",
   "help.allowEscalationTo": "权限在上限以内时，插件仍会检查规则并审查本次操作。",
   "option.rules.h2Mode.strict": "严格字面路径（默认：递归或强制删除含变量一律拦截）",
@@ -13316,8 +13316,8 @@ test('当前关键正向事实：逐项在真实关系前插不/not必须由live
 
 test('复合行为事实：独立动作、主体与对象也各自有真实相反值', (t) => {
   const cases = [
-    ['help.reviewer.timeoutMs', 'zh', '立即超时', '不立即超时'],
-    ['help.reviewer.timeoutMs', 'en', 'times out immediately', 'does not time out immediately'],
+    ['help.reviewer.timeoutMs', 'zh', '建议填不小于 10 秒', '可以填任意秒数'],
+    ['help.reviewer.timeoutMs', 'en', 'at least 10 seconds is recommended', 'any number of seconds is allowed'],
   ];
   resetHooks();
   const original = makeCtx();
@@ -13365,8 +13365,8 @@ test('审查时限帮助零值语义：填 0 立即超时，人工时限退为�
   const { zh, en } = env.dictionaries[0].dicts;
   assert.equal(zh['field.reviewer.timeoutMs'], '单次审查时限（秒）');
   assert.equal(en['field.reviewer.timeoutMs'], 'Review time limit (seconds)');
-  assert.equal(zh['help.reviewer.timeoutMs'], '重试不会重新计时。填 0 表示立即超时，插件不会发出审查请求。');
-  assert.equal(en['help.reviewer.timeoutMs'], 'Retries do not restart the timer. 0 times out immediately, so no review request is sent.');
+  assert.equal(zh['help.reviewer.timeoutMs'], '单次审查共用的总时限，包括准备材料、调查、压缩与重试；重试不会重新计时。建议填不小于 10 秒的正整数。');
+  assert.equal(en['help.reviewer.timeoutMs'], 'Total time shared by material preparation, investigation, compression and retries; retries do not restart the timer. Enter a positive whole number of seconds; at least 10 seconds is recommended.');
   assert.equal(zh['hint.reviewer.timeoutMs'], '准备材料、调查和模型判断共用这段时间，排队不占用。建议不小于 10 秒。');
   assert.equal(en['hint.reviewer.timeoutMs'], 'Preparing material, investigating, and reaching a model decision share this time limit; queueing does not count toward it. 10 seconds or more is recommended.');
   for (const key of ['help.human.timeoutMs', 'hint.human.timeoutMs', 'field.human.timeoutMs']) {

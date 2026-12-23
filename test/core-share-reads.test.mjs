@@ -1343,15 +1343,17 @@ test('真实调查流程：四个关闭态专用码的完整说法都经审查�
       assert.equal(seen.code, 'CWD_PATH_UNSUPPORTED', `${lang}：${label}`);
       assert.equal(seen.message, SHARE_OFF_SENTENCES.CWD_PATH_UNSUPPORTED[index], `${lang}：${label}时相对路径的完整说法`);
     }
-    // 系统提示的关闭句为当前定稿：说明跳过并说明未查询原因，不引导模型劝用户打开开关。
-    const system = share.llm.calls[0].system;
+    // 动态等待/共享盘说明位于请求末尾独立消息（系统前缀稳定）：说明跳过并说明未查询原因，不引导模型劝用户打开开关。
+    const last = share.llm.calls[0].messages.at(-1);
+    const dynamicText = last.content.map((part) => part.text ?? '').join('');
     const offNote = index === 0
       ? '共享盘读取已关闭：文件工具会跳过 UNC、映射网络盘和符号链接（含类型无法确认的路径），并说明未查询的原因。'
       : 'Reading network shares is disabled: file tools skip UNC paths, mapped network drives, and symlinks (including paths whose type cannot be confirmed), and explain why a path was not queried.';
-    assert.ok(system.includes(offNote), `${lang}：系统提示带关闭句`);
+    assert.ok(dynamicText.includes(offNote), `${lang}：动态附段带关闭句`);
     for (const banned of ['请用户在插件设置中开启', 'ask the user to turn on', '不连接网络', 'without network access']) {
-      assert.equal(system.includes(banned), false, `${lang}：系统提示不出现“${banned}”`);
+      assert.equal(dynamicText.includes(banned), false, `${lang}：动态附段不出现“${banned}”`);
     }
+    assert.equal(share.llm.calls[0].system.includes('共享盘读取已关闭') || share.llm.calls[0].system.includes('Reading network shares is disabled'), false, '系统提示稳定，不把共享盘开关句拼进稳定前缀');
   }
 });
 
@@ -1362,7 +1364,7 @@ test('审查入口：同一申请只读一次设置，补读与工具共用同�
   assert.equal(off.records[0].shareReads, false, '记录回调带同一读数');
   assert.equal(off.fs.calls.some((call) => call.path.startsWith('\\\\srv')), false, '关闭态：UNC 读取没有到达宿主');
   assert.deepEqual(off.fs.calls.map((call) => call.path), ['C:\\w\\AGENTS.md', 'C:\\w\\AGENTS.md', 'C:\\w\\AGENTS.md'], '本机工作目录的补读照常进行');
-  assert.ok(off.llm.calls[0].system.includes('Reading network shares is disabled:'), '系统提示带关闭句');
+  assert.ok(off.llm.calls[0].messages.at(-1).content.map((part) => part.text ?? '').join('').includes('Reading network shares is disabled:'), '动态附段带关闭句');
   const entry = off.verdict.investigation.tools.find((item) => item.name === 'read_file');
   assert.equal(entry.status, 'error');
   assert.equal(entry.code, 'PATH_NETWORK_UNSUPPORTED');
@@ -1371,7 +1373,7 @@ test('审查入口：同一申请只读一次设置，补读与工具共用同�
   assert.equal(on.verdict.shareReads, true);
   assert.equal(on.records[0].shareReads, true);
   assert.ok(on.fs.calls.some((call) => call.path === '\\\\srv\\share\\f' && call.method === 'readByteRange'), '开启态：UNC 内容经宿主按字节窗口读取');
-  assert.ok(on.llm.calls[0].system.includes('Reading network shares is enabled:'), '系统提示带开启句');
+  assert.ok(on.llm.calls[0].messages.at(-1).content.map((part) => part.text ?? '').join('').includes('Reading network shares is enabled:'), '动态附段带开启句');
   // 配置里没有该字段：按关闭处理并记 false。
   const absent = await reviewWithTools(undefined);
   assert.equal(absent.verdict.shareReads, false);

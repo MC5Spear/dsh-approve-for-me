@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createReviewer } from '../lib/core/reviewer.js';
 import { estimateTokens, planWindow } from '../lib/core/context-assembly.js';
-import { COMPACT_COPY, RESUME_COPY, compressionLabel } from '../lib/core/review-compression.js';
+import { COMPACT_COPY, RESUME_COPY, compressionLabel, polishReviewMaterials } from '../lib/core/review-compression.js';
 import { attachHostPrepareCall } from './helpers/host-llm.mjs';
 
 const baseReviewer = {
@@ -212,6 +212,46 @@ const reviewWithCompressibleMaterial = ({ streams, records = [], onStream } = {}
   const { reviewer, cfg } = makeReviewer({ llm, records, deps: { services: { ...host, localPlatform: 'win32' } } });
   return { llm, reviewer, cfg, records };
 };
+
+test('长用户原话不被确定性整理截断：超窗时保留完整原文供审批内语义压缩', () => {
+  const tail = 'REVOKE-AFTER-2048-END';
+  const long = `${'A'.repeat(6000)}${tail}`;
+  const materials = {
+    sessionId: 's1', cutSeq: 0, action: { sessionId: 's1', text: 'Get-Date' },
+    blocks: [{
+      category: 'user-authority', sessionId: 's1', seq: 0, type: 'user/message', sourceKind: 'user',
+      role: 'current', obtainedBy: 'window', facts: {}, text: long,
+    }],
+    materialStatus: {
+      sources: [], summaries: [], pendingInput: { nextTurn: 0, nextStep: 0 }, pendingSnapshot: [],
+      sourceAskCalls: [], omissions: [], readFailures: [], notes: [], unknownSources: 0,
+    },
+  };
+  const result = polishReviewMaterials({ materials, language: 'en', netMaterialBudget: 1 });
+  assert.equal(result.changed, false, '用户授权原话不走机械去重/截短');
+  assert.equal(materials.blocks[0].text, long);
+  assert.ok(materials.blocks[0].text.includes(tail), '第 2048 字之后的撤销/限缩不能提前丢失');
+});
+
+test('纯用户原话超窗时先按完整原文触发语义压缩，再继续审查', async () => {
+  const tail = 'USER-REVOKE-TAIL-END';
+  const long = `${'A'.repeat(40000)}${tail}`;
+  const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events: [userEvent(0, long)] } } });
+  const llm = fakeLlm({
+    streams: [textStop('摘要：用户要求先处理 A 并保留末尾撤销标记。'), textStop('{"outcome":"allow","risk_level":"low"}')],
+    modelInfo: { ...info(), context: { contextWindow: 30000 }, defaultMaxTokens: 2048 },
+  });
+  const { reviewer, cfg } = makeReviewer({ llm, deps: { services: { ...host, localPlatform: 'win32' } } });
+  const route = boundWindowRoute(30000);
+  const verdict = await reviewer.review(binding(), { cfg, signal: new AbortController().signal, route });
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  assert.equal(llm.calls.length, 2, '第一次是语义压缩，第二次是审查结论');
+  const compressionMessages = llm.calls[0].messages.map((message) => message.content.map((part) => part.text ?? '').join('')).join('\n');
+  assert.ok(compressionMessages.includes(long), '语义压缩输入保留完整用户原文（含第 2048 字之后的撤销）');
+  const reviewed = llm.calls[1].messages[0].content.map((part) => part.text ?? '').join('');
+  assert.ok(reviewed.includes('摘要：'), '压缩摘要进入审查材料');
+  assert.equal(reviewed.includes('A'.repeat(20000)), false, '超窗整理后不再把原始长串整段送出');
+});
 
 test('压缩原稿与继续原稿按审查语言取需求表中的原句', () => {
   assert.equal(COMPACT_COPY.en.startsWith('Summarize solely to continue this review. Do not decide or call tools.'), true);

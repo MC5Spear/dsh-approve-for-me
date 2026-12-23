@@ -14,7 +14,7 @@
  * `hint/help.reviewer.model`、`hint/help.ui.*`、`hint/help.language.agent`、`hint/help.language.ui`
  * 等）不在此登记；它们的现状由 client.test.mjs 的逐字/退役/显示断言保护。
  * 0 秒语义已独立为常驻键 `hint.timeoutZero`（仅生效值为 0 时显示）；`hint.reviewer.timeoutMs`
- * 只说明共用时限、排队不计入与建议下限，`help.reviewer.timeoutMs` 只说明重试不重置计时与零值。
+ * 只说明共用时限、排队不计入与建议下限，`help.reviewer.timeoutMs` 说明共用范围、重试不重置计时与建议下限（不推荐 0）。
  * 仍登记的键（含 `help.language.ui` 的跟随宿主、`help.fallback` 的分叉会话与人工通道）保持不变。
  * 已退役字段的文案登记（`hint/help.reviewer.maxTokens`、`hint/help.ui.injectMaxBytes`）随控件一并移除。
  */
@@ -250,8 +250,9 @@ export const COPY_FACTS = {
     r('委派会话不转人工', S(/委派|子代理/u, /不会|没有|无|不/u, /人工/u), S(/delegated|subagent/iu, /no|without|not|neither/iu, /human|manual/iu)),
   ],
   'help.reviewer.timeoutMs': [
-    // 现行说明只保留重试不重置计时与零值两句；排队计耗句已随排队上限移除。
+    // 现行说明保留共用范围、重试不重置计时与建议下限；不再推荐填 0（旧零值正向事实已随需求移除）。
     r('重试不重置时限', S(/重试/u, /不|无|没/u, /重新计时|计时/u), S(/retr(y|ies)/iu, /no|not|never/iu, /reset|restart|timer|time/iu)),
+    r('建议下限十秒', S(/建议/u, /10\s*秒/u, /不小于|至少|不少于/u), S(/recommend/iu, /10\s*seconds?/iu, /at least|or more|minimum/iu)),
   ],
   'help.fallback': [
     r('分叉会话同样转人工', S(/分叉/u, /主会话/u, /人工/u), S(/forked/iu, /main session/iu, /manual|human/iu)),

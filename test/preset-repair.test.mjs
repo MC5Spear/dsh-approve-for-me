@@ -523,3 +523,17 @@ test('写前核对只在确认时执行：缺项状态/预览照常给出，确�
     rmSync(profile.root, { recursive: true, force: true });
   }
 });
+
+test('V1：确认阶段把调用方 { ctx } 包装交给 resolveCtx，不直接读取宿主 ctx 的 ctx 属性', () => {
+  const hostCtx = new Proxy({}, {
+    get(_target, key) {
+      if (key === 'ctx') throw new Error('cannot get property "ctx" without inject');
+      return undefined;
+    },
+  });
+  const repair = createPresetRepair(hostCtx, {});
+  // 旧实现把 options.access.ctx 先解包成宿主 ctx，再交给 resolveCtx，后者读 ctx.ctx 会在 Cordis
+  // 代理上抛错；正确的 access 包装应只解一层 { ctx: hostCtx }。
+  assert.equal(repair.resolveCtx({ ctx: hostCtx }), hostCtx);
+  assert.equal(repair.resolveCtx(undefined), hostCtx);
+});

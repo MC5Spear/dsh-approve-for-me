@@ -250,7 +250,7 @@ window.__ModuleLoader__.load({
 			"help.reviewer.parentModelRules": "先匹配指定供应商和模型，再匹配任意供应商下的同名模型。每个条件只能有一条规则。",
 			"help.reviewer.model": "插件先看本会话的选择。委派子代理未单独选择时，再看根会话的选择。之后才查执行模型规则。选定的模型不可用时，直接尝试全局默认。",
 			"help.effort": "默认强度不一定是低档，耗时和费用可能不同。需要低档时，请在支持的模型上选择 low。",
-			"help.reviewer.timeoutMs": "重试不会重新计时。填 0 表示立即超时，插件不会发出审查请求。",
+			"help.reviewer.timeoutMs": "单次审查共用的总时限，包括准备材料、调查、压缩与重试；重试不会重新计时。建议填不小于 10 秒的正整数。",
 			"help.mode": "关闭后由 DSH 处理新申请。更改模式不会撤回已作出的决定，也不会删除记录或会话的模型选择。",
 			"help.allowEscalationTo": "权限在上限以内时，插件仍会检查规则并审查本次操作。",
 			"option.rules.h2Mode.strict": "严格字面路径（默认：递归或强制删除含变量一律拦截）",
@@ -1252,7 +1252,7 @@ window.__ModuleLoader__.load({
 			"help.reviewer.parentModelRules": "The plugin first matches the exact provider and model, then the same model from any provider. Each condition can have only one rule.",
 			"help.reviewer.model": "The plugin checks this session first. For a delegated agent with no choice, it checks the root session next. It then checks the rules for the acting model. If the selected model is unavailable, it tries the global default directly.",
 			"help.effort": "The default may not be low. Time and cost can vary. If you want low effort, select low on a model that supports it.",
-			"help.reviewer.timeoutMs": "Retries do not restart the timer. 0 times out immediately, so no review request is sent.",
+			"help.reviewer.timeoutMs": "Total time shared by material preparation, investigation, compression and retries; retries do not restart the timer. Enter a positive whole number of seconds; at least 10 seconds is recommended.",
 			"help.mode": "When off, DSH handles new requests. Changing the mode does not revoke earlier decisions or delete records or session model choices.",
 			"help.allowEscalationTo": "An action within this limit still has to pass the rules and review.",
 			"option.rules.h2Mode.strict": "Strict literal paths (default: block recursive or forced deletes with non-literal targets)",
@@ -3109,7 +3109,7 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 把毫秒时长格式化成短文本：一秒内用整数毫秒，否则秒带一位小数（与记录表「21.3 s」口径一致）。
+		 * 把毫秒时长统一格式化成秒文本：≥1 秒保留一位小数，不足 1 秒保留最多两位小数（不混用毫秒单位）。
 		 * 单位取插件界面语言字典（requirements §6.4.2 第 508 行）；不读 `document.lang`——宿主页面
 		 * 语言与插件《界面语言》设置可以不同（requirements §5.4）。
 		 * @param {unknown} ms - 毫秒数。

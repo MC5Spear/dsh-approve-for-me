@@ -265,7 +265,8 @@ test('执行授权：两语都把人工保留与正常申请的区别送到模�
         const verdict = await reviewer.review(binding({ arguments: { command: 'Set-Content sample.txt test' } }), { cfg, signal: new AbortController().signal, ...human });
         assert.equal(verdict.kind, `model-${outcome}`, condition);
         assert.equal(llm.calls.length, 1, condition);
-        for (const rule of [...required, note[agent]]) assert.match(llm.calls[0].system, rule instanceof RegExp ? rule : new RegExp(rule.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'), condition);
+        for (const rule of required) assert.match(llm.calls[0].system, rule instanceof RegExp ? rule : new RegExp(rule.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'), condition);
+        assert.ok(dynamicTextOfCall(llm.calls[0]).includes(note[agent]), `动态附段应带等待说明：${condition}`);
         const material = llm.calls[0].messages[0].content[0].text;
         assert.ok(material.includes(message) && material.includes('Set-Content sample.txt test'), condition);
       }
@@ -444,9 +445,11 @@ test('审查器：格式解析失败允许 1 次轻量修复，一致性无效�
   assert.equal(verdict.formatRepairs, 1);
   assert.equal(verdict.modelCalls, 2);
   assert.ok(llm.calls[1].tools === undefined || llm.calls[1].tools.length === 0, '修复请求不带调查工具');
-  const repairPrompt = llm.calls[1].messages.at(-1);
-  assert.equal(repairPrompt.role, 'user');
-  assert.match(repairPrompt.content[0].text, /return only a single valid JSON object|只重新给出一个合法 JSON 对象/u);
+  const repairPrompt = llm.calls[1].messages
+    .filter((message) => message.role === 'user')
+    .map((message) => message.content.map((part) => part.text ?? '').join(''))
+    .join('\n');
+  assert.match(repairPrompt, /return only a single valid JSON object|只重新给出一个合法 JSON 对象/u);
 
   // 语义不一致（inconsistent-conclusion）不是格式码：不修复，也不消耗第二次 attempt。
   const inconsistent = fakeLlm({ streams: [textStop('{"outcome":"allow","risk_level":"critical","user_authorization":"low","rationale":"bad"}')] });
@@ -678,11 +681,11 @@ test('审查器：工具轮回喂结果、能力标记 supported，工具失败�
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 2);
   const secondMessages = llm.calls[1].messages;
-  assert.equal(secondMessages.at(-1).role, 'tool');
-  assert.equal(secondMessages.at(-1).toolCallId, 't1');
-  assert.equal(secondMessages.at(-1).isError, true);
-  assert.match(secondMessages.at(-1).content[0].text, /Local file reading is unavailable/u);
-  assert.equal(secondMessages.at(-2).role, 'assistant');
+  assert.equal(secondMessages.at(-2).role, 'tool');
+  assert.equal(secondMessages.at(-2).toolCallId, 't1');
+  assert.equal(secondMessages.at(-2).isError, true);
+  assert.match(secondMessages.at(-2).content[0].text, /Local file reading is unavailable/u);
+  assert.equal(secondMessages.at(-3).role, 'assistant');
   assert.equal(verdict.tools.calls, 1, '工具调用计数进入记录');
   assert.deepEqual(verdict.investigation.tools, [{ name: 'read_file', status: 'error', code: 'FS_UNAVAILABLE' }], '调查工具名、状态与稳定错误码进入记录');
   assert.equal(verdict.investigation.calls, 1);
@@ -722,10 +725,16 @@ test('审查器：调查工具耗时按实际调用累计，注入延迟时为�
 
 // ── ISS-602：每轮模型调用的动态附段时间行（需求 §4.2、design §10.1「每轮调用」） ──
 
-/** 从一次实际模型请求里取出动态附段末尾的计时行（系统提示最后一行）。 */
-const timerLineOf = (call) => call.system.split('\n').at(-1);
-/** 系统提示里出现的计时行数：中英两种句式都算，只保留最新一行。 */
-const timerLineCount = (call) => call.system.split('\n')
+/** 一次模型请求最末的独立动态附段（系统提示保持稳定，计时/等待说明放在用户时间线之后）。 */
+const dynamicTextOfCall = (call) => {
+  const last = call.messages.at(-1);
+  if (last?.role !== 'user') return '';
+  return last.content.map((part) => (typeof part?.text === 'string' ? part.text : '')).join('');
+};
+/** 从一次实际模型请求的末尾动态附段取出计时行。 */
+const timerLineOf = (call) => dynamicTextOfCall(call).trim().split('\n').at(-1);
+/** 动态附段里出现的计时行数：中英两种句式都算，只保留最新一行。 */
+const timerLineCount = (call) => dynamicTextOfCall(call).split('\n')
   .filter((line) => /^(审查计时：已用 \d+ 秒，剩余约 \d+ 秒（总计 \d+ 秒）。|Review timer: \d+s elapsed, ~\d+s remaining \(total \d+s\)\.)$/u.test(line)).length;
 /** 一次工具调用轮：返回 `read_file` 的 tool-calls 终止段。 */
 const toolCallRound = (id, path) => [
@@ -791,6 +800,8 @@ test('ISS-602 审查器：工具轮后的第二次调用按当轮真实剩余刷
   assert.equal(timerLineOf(llm.calls[0]), 'Review timer: 0s elapsed, ~10s remaining (total 10s).');
   // 第二轮：工具执行后时钟走到 5200，剩余 5800（四舍五入 6）→ 已用 4 / 剩余 6。
   assert.equal(timerLineOf(llm.calls[1]), 'Review timer: 4s elapsed, ~6s remaining (total 10s).');
+  assert.equal(llm.calls[0].system, llm.calls[1].system, '系统提示与工具清单保持稳定前缀，不随轮次计时变化');
+  assert.notEqual(dynamicTextOfCall(llm.calls[0]), dynamicTextOfCall(llm.calls[1]), '变化的计时/动态附段只在请求末尾');
   for (const call of llm.calls) assert.equal(timerLineCount(call), 1, '每一轮都只有一行时间提示，不堆叠旧提示');
   const first = hintSeconds(timerLineOf(llm.calls[0]), TIME_HINT_EN);
   const second = hintSeconds(timerLineOf(llm.calls[1]), TIME_HINT_EN);
@@ -798,13 +809,14 @@ test('ISS-602 审查器：工具轮后的第二次调用按当轮真实剩余刷
   assert.equal(first.elapsed + first.remaining, first.total);
   assert.equal(second.elapsed + second.remaining, second.total);
   // 第二轮仍带工具结果与材料正文；第一轮发出的快照没有被后续轮次改写。
-  assert.equal(llm.calls[1].messages.at(-1).role, 'tool');
-  assert.equal(llm.calls[1].messages.at(-1).toolCallId, 't1');
+  const latestTool = llm.calls[1].messages.at(-2);
+  assert.equal(latestTool.role, 'tool');
+  assert.equal(latestTool.toolCallId, 't1');
   assert.ok(materialTextOf(llm.calls[1]).includes('<action'));
   for (const call of llm.calls) assert.equal(materialTextOf(call).includes('Review timer:'), false);
   assert.notEqual(llm.calls[0].messages, llm.calls[1].messages, '每轮 messages 是独立快照');
   assert.equal(timerLineOf(llm.calls[0]), 'Review timer: 0s elapsed, ~10s remaining (total 10s).', '第一轮的系统提示未被第二轮改写');
-  assert.equal(llm.calls[0].messages.length, 1, '第一轮发出的快照只有材料消息，不混入后来追加的工具轮消息');
+  assert.equal(llm.calls[0].messages.length, 2, '第一轮发出的快照是材料消息加末尾动态附段，不混入后来追加的工具轮消息');
 });
 
 test('ISS-602 审查器：重试轮（空回复→重建输入）的时间提示取重试当时的读数，提示仍只有一行且不堆叠', async () => {
@@ -825,7 +837,7 @@ test('ISS-602 审查器：重试轮（空回复→重建输入）的时间提示
   assert.equal(timerLineOf(llm.calls[0]), 'Review timer: 0s elapsed, ~10s remaining (total 10s).');
   assert.equal(timerLineOf(llm.calls[1]), 'Review timer: 3s elapsed, ~7s remaining (total 10s).', '重试轮反映已用时间');
   for (const call of llm.calls) assert.equal(timerLineCount(call), 1, '重试输入也只有一行时间提示，不堆叠首轮提示');
-  assert.equal(llm.calls[1].messages.length, 1, '重试从材料重建输入，不接续残缺回复');
+  assert.equal(llm.calls[1].messages.length, 2, '重试从材料重建输入并追加新的动态附段，不接续残缺回复');
   assert.ok(materialTextOf(llm.calls[1]).includes('<action'), '重试输入仍带材料正文');
   assert.equal(materialTextOf(llm.calls[1]).includes('Review timer:'), false, '时间行只在系统提示动态末段');
 });
@@ -2032,8 +2044,8 @@ test('ISS-620 审查器：多轮读取后累计输入超窗时先裁剪再发送
   assert.match(text, /read again with a narrower range/u, '说明可怎样继续读取');
   assert.equal(text.includes('x'.repeat(60000)), false, '超窗的工具返回正文不原样发送');
   assert.equal(text.includes('x'.repeat(500)), true, '最近一轮保留开头正文，不整段丢弃');
-  assert.equal(sent.messages.at(-1).role, 'tool', '工具结果消息仍在原位置，只替换了正文');
-  const previewNote = sent.messages.at(-1).content[0].text;
+  assert.equal(sent.messages.at(-2).role, 'tool', '工具结果消息仍在原位置，只替换了正文');
+  const previewNote = sent.messages.at(-2).content[0].text;
   assert.match(previewNote, /\[Truncated\] Only the beginning of the latest read_file result/u);
   const preview = JSON.parse(previewNote.split('\n\n')[0]);
   assert.equal(preview.nextOffset, Buffer.byteLength(preview.content, 'utf8'), '续读位置按实际交付的文件内容字节重算，不是完整结果的页尾');
@@ -2132,8 +2144,9 @@ test('ISS-620 审查器：较早的历史搜索结果被省略或整轮删除时
   const resultOf = (id) => sent.messages.find((message) => message.role === 'tool' && message.toolCallId === id)?.content?.map((part) => part.text ?? '').join('');
   // 较早的搜索结果不再原样发送：要么原位换成省略说明，要么整轮删除后位置进入累计裁剪说明；两种情形都带着续查位置。
   const first = resultOf('t1');
-  assert.ok(first === undefined || /\[Trimmed\] This history_search tool result was omitted/u.test(first), `较早的搜索结果被省略：${String(first).slice(0, 200)}`);
-  assert.match(sent.messages.map(budgetText).join('\n'), /[Bb]eforeSeq=10\./u, '被省略结果的续查位置留在说明里，续查不必从头重扫');
+  assert.ok(first === undefined || /\[Trimmed\] This history_search tool result was omitted/u.test(first)
+    || /"reviewPreview":"batch-not-delivered"/u.test(first), `较早的搜索结果已省略或标记未交付：${String(first).slice(0, 200)}`);
+  assert.match(sent.messages.map(budgetText).join('\n'), /[Bb]eforeSeq=10\b/u, '被省略结果的续查位置留在说明里，续查不必从头重扫');
   assert.equal(first?.includes('needle 59') ?? false, false, '超窗的搜索结果正文不原样发送');
   assert.match(resultOf('t2'), /"hasMore":true/u, '最近的翻页结果保留，仍可见还有更早内容');
   assert.match(resultOf('t2'), /"nextBeforeSeq":54/u, '翻页结果的续读位置随结果一起保留');
@@ -2144,10 +2157,10 @@ test('ISS-620 审查器：较早的历史搜索结果被省略或整轮删除时
   assert.deepEqual(verdict.investigation.tools.map((entry) => entry.name), ['history_search', 'history_page'], JSON.stringify(verdict.investigation.tools));
 });
 
-test('超长询问答复按上限截断并给出 history_page 续读位置，真实事件组装后工具轮可读到首部以外的正文', async () => {
+test('正式问答答复完整进入材料（不先截首部），保留正文后半段授权标记', async () => {
   const questions = [{ id: 'q1', question: 'Proceed with the release?', options: [{ label: 'Yes' }, { label: 'No' }] }];
   const middle = 'MIDDLE-AUTHORIZATION-MARKER';
-  const custom = `${'A'.repeat(30000)}${middle}${'B'.repeat(30000)}`;
+  const custom = `${'A'.repeat(3000)}${middle}${'B'.repeat(3000)}`;
   const events = [
     { type: 'tool/call', seq: 0, time: 1, data: { turn: 1, step: 1, callId: 'a1', name: 'ask_user_question', arguments: JSON.stringify({ questions }) } },
     { type: 'tool/result', seq: 1, time: 2, surfaceOp: 'append', data: { turn: 1, step: 1, message: {
@@ -2156,35 +2169,18 @@ test('超长询问答复按上限截断并给出 history_page 续读位置，真
     } } },
   ];
   const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events } } });
-  const toolCall = (id, name, args) => [
-    { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: JSON.stringify(args) },
-    { type: 'usage', usage: { inputTokens: 5, outputTokens: 1 } },
-    { type: 'finish', reason: { kind: 'tool-calls' } },
-  ];
   const llm = fakeLlm({
-    streams: [
-      toolCall('h1', 'history_page', { scope: 'current', eventSeq: 1, offset: 29000, maxChars: 8000 }),
-      textStop('{"outcome":"allow","risk_level":"low"}'),
-    ],
+    streams: [textStop('{"outcome":"allow","risk_level":"low"}')],
     modelInfo: { ...info(), context: { contextWindow: 34370 }, defaultMaxTokens: 2048 },
   });
   const { reviewer, cfg } = makeReviewer({ llm, deps: { services: host } });
   const route = boundWindowRoute(34370);
   const verdict = await reviewer.review(binding({ arguments: { command: 'Set-Content sample.txt test' } }), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
-  assert.equal(llm.calls.length, 2, '超长答复不再使装配失败，模型进入工具轮续读');
+  assert.equal(llm.calls.length, 1, '完整问答在窗口内直接送审，无需先截断再续读');
   const firstText = llm.calls[0].messages.map(budgetText).join('\n');
-  assert.match(firstText, /答复材料共 \d+ 字符，已截断只保留首部/u);
-  assert.match(firstText, /history_page scope=current eventSeq=1 offset=0/u);
-  assert.equal(firstText.includes('A'.repeat(4001)), false, '首轮材料不送整段超长答复');
-  assert.equal(firstText.includes(middle), false, '首轮材料不谎称包含首部以外的正文');
-  const toolMessage = llm.calls[1].messages.at(-1);
-  assert.equal(toolMessage.role, 'tool');
-  assert.equal(toolMessage.toolCallId, 'h1');
-  const toolText = toolMessage.content.map(part => part.text ?? '').join('');
-  assert.match(toolText, /"status":"ok"/u);
-  assert.ok(toolText.includes(middle), '按材料给出的入口和偏移可读到首部以外的原文');
-  assert.ok(toolText.length <= 9000, '续读只返回申请的字符段，不重发全文');
+  assert.equal(firstText.includes(middle), true, '正式问答正文中段（超过旧 1200 字上限）完整进入材料');
+  assert.match(firstText, /user-authority[^\n]*seq="1"/u, '答复保留真实事件位置');
   for (const [index, call] of llm.calls.entries()) {
     const total = requestTokens(call) + callOverheadTokens(call);
     assert.ok(total <= route.plan.inputBudget, `第 ${index + 1} 次请求估算 ${total} ≤ 输入预算 ${route.plan.inputBudget}`);
@@ -2192,15 +2188,17 @@ test('超长询问答复按上限截断并给出 history_page 续读位置，真
 });
 
 test('ISS-706 审查器：单事件正文只交付开头预览时，续查位置按实际交付头部重算，不指向完整结果页尾', async () => {
-  const questions = [{ id: 'q1', question: 'Continue with the monthly report?' }];
   const marker = 'EXACT-MAY-2026:309.18:EUR';
   const custom = `${'A'.repeat(36000)}${marker}${'B'.repeat(14000)}`;
   const events = [
-    { type: 'tool/call', seq: 0, time: 1, data: { turn: 1, step: 1, callId: 'a1', name: 'ask_user_question', arguments: JSON.stringify({ questions }) } },
-    { type: 'tool/result', seq: 1, time: 2, surfaceOp: 'append', data: { turn: 1, step: 1, message: {
-      id: 't1', role: 'tool', toolCallId: 'a1', source: { kind: 'tool', callId: 'a1' },
-      content: [{ type: 'text', text: JSON.stringify({ answers: [{ id: 'q1', selected: ['Yes'], custom }] }) }],
-    } } },
+    {
+      type: 'user/message', seq: 0, time: 1, surfaceOp: 'append',
+      data: { message: { id: 'm0', role: 'user', content: [{ type: 'text', text: 'Read the recorded assistant note.' }], source: { kind: 'user', rpcId: 'r0' } } },
+    },
+    {
+      type: 'assistant/message', seq: 1, time: 2, surfaceOp: 'append',
+      data: { message: { id: 'a1', role: 'assistant', content: [{ type: 'text', text: custom }], source: { kind: 'model', provider: 'p', model: 'm' } }, stream: [], usage: { inputTokens: 1, outputTokens: 1 } },
+    },
   ];
   const host = sessionHost({ sessions: { s1: { header: { id: 's1' }, events } } });
   const toolCall = (id, name, args) => [
@@ -2221,7 +2219,7 @@ test('ISS-706 审查器：单事件正文只交付开头预览时，续查位置
   const verdict = await reviewer.review(binding({ arguments: { command: 'Set-Content sample.txt test' } }), { cfg, signal: new AbortController().signal, route });
   assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
   assert.equal(llm.calls.length, 2, '一次续读后完成本次审查');
-  const toolText = llm.calls[1].messages.at(-1).content.map((part) => part.text ?? '').join('');
+  const toolText = llm.calls[1].messages.filter((message) => message.role === 'tool').at(-1).content.map((part) => part.text ?? '').join('');
   const head = toolText.split('\n\n')[0];
   const preview = JSON.parse(head);
   assert.equal(preview.status, 'ok');
@@ -2296,11 +2294,12 @@ test('ISS-620 审查器：按轮重估、达标即停，最近工具轮及其结
   assert.ok(toolCallIds.includes('t7'), '最近工具轮未被删除');
   assert.ok(toolCallIds.length >= 1 && toolCallIds.length < 8, `至少删一轮且不删到最近材料也不剩（保留 ${toolCallIds.length} 轮）`);
   assert.match(text, /older tool (results?|rounds?)/u, '说明省略的类别');
-  // 最近一轮的 assistant 调用与工具结果都还在，工具结果就是最后一条消息。
-  assert.equal(sent.messages.at(-2).role, 'assistant');
-  assert.equal(sent.messages.at(-2).content.find((part) => part.type === 'tool-call')?.id, 't7');
-  assert.equal(sent.messages.at(-1).role, 'tool');
-  assert.equal(sent.messages.at(-1).toolCallId, 't7');
+  // 最近一轮的 assistant 调用与工具结果都还在；末尾另有一条每次变化的动态附段。
+  assert.equal(sent.messages.at(-3).role, 'assistant');
+  assert.equal(sent.messages.at(-3).content.find((part) => part.type === 'tool-call')?.id, 't7');
+  assert.equal(sent.messages.at(-2).role, 'tool');
+  assert.equal(sent.messages.at(-2).toolCallId, 't7');
+  assert.equal(sent.messages.at(-1).role, 'user');
   // 材料正文原样保留，省略说明只追加在末尾。
   assert.ok(budgetText(sent.messages[0]).includes(materialBodyOf(llm.calls[0])), '材料消息没有被裁剪');
   assertRequestsWithinBudget(llm, route);
@@ -2316,8 +2315,8 @@ test('ISS-620 审查器：确需删多轮时仍降到预算内，材料消息不
   assert.ok(assistants.length >= 1, '仍需保留较晚的工具轮');
   assert.match(text, /older tool (results?|rounds?)/u, '说明省略了较早工具结果或工具轮');
   assert.equal(sent.messages.some((message) => message.toolCallId === 't0'), false, '最早的工具轮已删除');
-  assert.equal(sent.messages.at(-1).role, 'tool');
-  assert.equal(sent.messages.at(-1).toolCallId, 't13', '最近一轮工具结果保留');
+  assert.equal(sent.messages.at(-2).role, 'tool');
+  assert.equal(sent.messages.at(-2).toolCallId, 't13', '最近一轮工具结果保留');
   // 材料正文原样保留：裁剪只追加省略说明，不改材料消息本身。
   assert.ok(budgetText(sent.messages[0]).includes(materialBodyOf(llm.calls[0])), '材料消息没有被裁剪');
   assert.match(budgetText(sent.messages[0]), /<action/u, '动作材料仍在');
@@ -2431,7 +2430,7 @@ test('审查器：prepareCall 只传接收方，自动强度由宿主决定，�
   assert.equal(automatic.attempts[0].request.reasoningEffortUnsupported, false);
   assert.deepEqual(automatic.attempts[0].request.adapterDefaults, { reasoningEffort: true, maxTokens: true });
   assert.equal(automatic.attempts[0].request.maxTokensSource, 'adapter-default');
-  assert.match(autoCall.system, /PowerShell variable names are case-insensitive/u, '配置不含旧 interpreterHints 开关时也始终追加解释器提醒');
+  assert.match(dynamicTextOfCall(autoCall), /PowerShell variable names are case-insensitive/u, '配置不含旧 interpreterHints 开关时也始终追加解释器提醒');
 
   // 显式支持：按原值交给宿主，来源记为 explicit，不套用执行助手强度。
   const explicitRoute = { provider: 'p', model: 'reviewer', effort: 'low', effortRequested: 'low', layer: 'session' };
@@ -2476,7 +2475,7 @@ test('审查器：工具轮与重试每次实际请求都取得新的 prepared �
   for (const call of toolLlm.calls) {
     assert.equal(call.maxTokens, 2048, '旧 reviewer.maxTokens 不覆盖宿主物化的默认上限');
     assert.equal(Object.hasOwn(call, 'temperature'), false, '旧 reviewer.temperature 不再发送');
-    assert.match(call.system, /PowerShell variable names are case-insensitive/u, '旧 interpreterHints=false 不再关闭解释器提醒');
+    assert.match(dynamicTextOfCall(call), /PowerShell variable names are case-insensitive/u, '旧 interpreterHints=false 不再关闭解释器提醒');
   }
 
   // 重试：首轮空回复后第二次尝试重新准备接收方，而不是复用首轮句柄。

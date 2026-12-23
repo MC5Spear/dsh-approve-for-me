@@ -222,8 +222,8 @@ test('ISS-611 工具清单严格 9 项：顺序与注册一致、两语标签各
 
 test('审批内压缩指引中英取自需求 §6.6.2 原文', () => {
   const requirements = readFileSync(new URL('../docs/requirements.md', import.meta.url), 'utf8');
-  assert.ok(COMPACT_COPY.zh.includes('不扩大授权'));
-  assert.ok(COMPACT_COPY.en.includes('Do not broaden permission'));
+  assert.ok(COMPACT_COPY.zh.includes('不作决定、不调用工具'));
+  assert.ok(COMPACT_COPY.en.includes('Do not decide or call tools'));
   assert.ok(requirements.includes(COMPACT_COPY.zh), '中文压缩指引应与需求 §6.6.2 逐字一致');
   assert.ok(requirements.includes(COMPACT_COPY.en), '英文压缩指引应与需求 §6.6.2 逐字一致');
 });

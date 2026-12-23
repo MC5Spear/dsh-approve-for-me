@@ -30,9 +30,9 @@ test('hint 类换措辞正例：独立零值提示与审查时限说明中英通
   assert.deepEqual(fails('hint.reviewer.timeoutMs', 'en', 'Preparing material, investigating and reaching a model decision share this limit; queueing does not count toward it. At least 10 seconds is recommended.'), []);
 });
 
-test('help 类换措辞正例：timeout 中英通过（重试不重置与零值两条事实）', () => {
-  assert.deepEqual(fails('help.reviewer.timeoutMs', 'zh', '每次重试都不会重置计时。填 0 表示立即超时，不会发出审查请求。'), []);
-  assert.deepEqual(fails('help.reviewer.timeoutMs', 'en', 'Each retry does not restart the timer. A value of 0 times out immediately, with no review request sent.'), []);
+test('help 类换措辞正例：timeout 中英通过（重试不重置与建议下限两条事实，不再推荐 0）', () => {
+  assert.deepEqual(fails('help.reviewer.timeoutMs', 'zh', '每次重试都不会重置计时。建议至少 10 秒。'), []);
+  assert.deepEqual(fails('help.reviewer.timeoutMs', 'en', 'Each retry does not restart the timer. At least 10 seconds is recommended.'), []);
 });
 
 test('错误说明换措辞正例：预设缺失标签与目录不可用、行级重复条件中英通过', () => {
@@ -234,8 +234,8 @@ test('mode有限关系正反例：开关分支与两个审查动作各自绑定�
 
 test('负关系取消作用域有限正反例：真实负关系等义与无关取消不冲突', () => {
   const samples = [
-    ['help.reviewer.timeoutMs', 'zh', '重试不会重新计时。', '重试不会重新计时', '重试不会重新计时这一点不变'],
-    ['help.reviewer.timeoutMs', 'en', 'A retry does not reset the timer.', 'A retry does not reset the timer', 'A retry does not reset the timer in any case'],
+    ['help.reviewer.timeoutMs', 'zh', '重试不会重新计时。建议至少 10 秒。', '重试不会重新计时', '重试不会重新计时这一点不变'],
+    ['help.reviewer.timeoutMs', 'en', 'A retry does not reset the timer. At least 10 seconds is recommended.', 'A retry does not reset the timer', 'A retry does not reset the timer in any case'],
   ];
   for (const [key, lang, original, from, to] of samples) {
     assert.deepEqual(fails(key, lang, original), []);

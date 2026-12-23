@@ -189,7 +189,7 @@
 
 **首扫与扫描状态。** 首次或缓存不可用时，对当前会话和所有已核实祖先会话，从各自 seq `0` 分批扫描到接件上界（每批建议 20000 事件），调用 session-reader 的 `scanTypes`。`keep` 只收直接用户消息、正式问答调用与答复、近期 `approval/asked`、`approval/decided` 及这些审批 `callId` 对应的工具结果；其余工具流水只计扫描量，不进材料。不得用一次固定 20000 上限代替全扫。每个会话保存：已覆盖闭区间、最后扫描上界、最早是否已证、目录条目（位置、类别、正文首部）与完整用户时间线块；新申请只补上次覆盖之后的新事件及仍未覆盖的缺口。缓存条目按最近使用淘汰，失效时从原会话重建，正确性不依赖缓存。
 
-**候选与排序。** 用户原话与正式问答先完整成块，按根→父→当前、seq 升序排列；无关键名的工具流水压薄。只有用户来源块本身超出输入预算时，才触发既有审批内语义压缩（`force`）；压缩件保留原 seq、来源映射与续查位置，不跨审批持久化摘要。压缩后仍超窗就如实失败，不删原文冒充成功。
+**候选与排序。** 用户原话与正式问答先完整成块，按根→父→当前、seq 升序排列；无关键名的工具流水压薄。确定性去重/截短只处理可回查的工具证据、报告与子代理消息，不截断 `user-authority` 原话或正式问答块（否则压缩只能看到预览并丢掉后半段撤销/限缩）。只有用户来源块本身超出输入预算时，才触发既有审批内语义压缩（`force`）；压缩件保留原 seq、来源映射与续查位置，不跨审批持久化摘要。压缩后仍超窗就如实失败，不删原文冒充成功。
 
 **目录、覆盖与翻页。** 目录条目是已覆盖区间内用户来源事件的裁剪投影（受 `USER_SOURCE_ENTRY_MAX` 与 `USER_SOURCE_TEXT_MAX` 约束），不能把被裁区间当作已读：
 
@@ -341,7 +341,7 @@ H1–H3 只检查被接管申请的命令文本，先于模型和人工直接拒
 现在的判定把删除动词限制在**命令位置**（H1 与 H2 使用同一套位置识别）：
 
 1. **识别段首命令**：沿用现有分段与包装剥离（`;`、`&&`、`||`、`|`、`&`、换行分段，`WRAPPER_INTERPRETERS` 内层提取）；对每个命令文本段，跳过环境变量赋值（`FOO=bar`）与前缀命令 `sudo`、`env`、`nohup`、`time`、`timeout`、`command`、`exec` 及其参数（POSIX 选项到首个非选项参数为止，`--` 之后一律是命令），得到段首命令词。
-2. **执行/转发位置**（只有这些位置上的命令按删除命令检查标志与目标）：段首与管道各段段首；shell 包装内层（`pwsh/powershell -Command`、`bash/sh/zsh -c`、`cmd /c`）；`find … -exec/-execdir/-ok* <cmd>` 后的命令；`xargs [opts] <cmd>`；`ssh [opts] host <cmd…>`；`docker/podman/nerdctl exec|run [opts] container <cmd…>`；`wsl` 后命令；`git [-C dir …] rm` 的 `rm` 子命令（按删除命令检查其标志与目标）；`git [-C dir …] submodule foreach <cmd>` 的执行参数（提取内层命令后按同一位置识别继续检查）。
+2. **执行/转发位置**（只有这些位置上的命令按删除命令检查标志与目标）：段首与管道各段段首；shell 包装内层（`pwsh/powershell -Command`、`bash/sh/zsh -c`、`cmd /c`）；`find … -exec/-execdir/-ok* <cmd>` 后的命令；`xargs [opts] <cmd>`；`ssh [opts] host <cmd…>`；`docker/podman/nerdctl exec|run [opts] container <cmd…>`；`wsl` 后命令；`git [-C dir …] rm` 的 `rm` 子命令（按删除命令检查其标志与目标）；`git [-C dir …] submodule foreach <cmd>` 的执行参数（只剥一次匹配的外层引号，保留内层引号并交完整命令分类，覆盖 `sh -c "…"` / `pwsh -Command …` 等嵌套包装）。
 3. **已知非执行型命令白名单**（闭集）：段首命令在白名单内时，其参数一律视为数据，不按删除命令检查。白名单：`Select-String`、`rg`、`grep`/`egrep`/`fgrep`、`findstr`、`Get-Content`/`gc`、`cat`、`head`、`tail`、`less`、`more`、`echo`、`Write-Output`、`Write-Host`、`printf`、`Get-ChildItem`/`gci`、`dir`、`ls`、`Get-Item`/`gi`、`Test-Path`、`Resolve-Path`、`Get-Command`/`gcm`、`which`、`Get-FileHash`、`Get-Acl`；`git` 的非 `rm`、非 `submodule foreach` 子命令（`commit`、`log`、`diff`、`show`、`status`、`grep`、`add`、`push` 等，其中 `git grep` 搜索词与提交说明仍作数据）；不带 `-exec/-execdir/-ok*` 的 `find`。`where` **不在**白名单（PowerShell 里它是 `Where-Object` 的别名，参数可执行脚本块）；CMD 的 `where rm` 按第 4 条保守处理即可。**前置条件**：该段在单引号段之外含 `$(`、反引号、`@(` 或独立 `{` token（子表达式、脚本块、命令替换可执行）时，白名单不生效，该段回落到第 4 条的保守检查（或先提取子表达式再递归）。白名单是闭集，新增项须附正反例。
 4. **其余未知段首命令**：沿用保守规则——任意 token（含引号内文本）都参与删除动词检查，以免 `Invoke-Expression "Remove-Item -Recurse -Force $x"`、`parallel rm -rf {}`、`ansible h -m shell -a "rm -rf /"` 这类未知转发/执行器漏掉 H1/H2。
 5. 删除动词与标志/目标判定沿用现有语义（`hardVerbBasename`、`scanPsDeleteFlags`/`scanTextDeleteFlags`、`operandsAllLiteral`）；H2 两档只改目标判定条件（5.4）。转发表与 `WRAPPER_INTERPRETERS` 共用一张表；表外转发器按第 4 条保守处理，不因归类失败放行。
@@ -365,7 +365,7 @@ H1 先于目标判定，与目标是否字面无关：PowerShell 递归删除在
 H2 默认开启、不可关闭，防止 PowerShell `$home` 遮蔽只读 `$HOME` 等赋值失败继续删除的事故。`rules.h2Mode` 提供两档（仅作用于 H1 未命中的删除命令）：
 
 - **`strict`（默认，严格字面路径）**：删除命令带强制或递归标志（含 `Remove-Item -Force`、`rm -f`、`rd /s`、`rm --recursive`、`del /s` 及 H1 形态）且目标含变量、命令替换等非字面求值时直接拒绝（无目标操作数同样按非字面处理；纯字面 `*`/`?` 通配符目标不算非字面，交模型）。匹配精度须排除只读命令（见 5.2 白名单与前置条件）；理由明确说明这是“含变量的强制/递归删除命中静态规则”，建议改用字面路径或安全替代写法。
-- **`recurse-and-autovar`（实验，递归与自动变量）**：强制拦截 ① H1 未覆盖的递归形态且目标非字面（如 `rm --recursive $dir` 无 `-f`、`rd /s %tmp%` 无 `/q`、`del /s %tmp%` 无 `/f`；PowerShell 递归与 `rm -r` 已由 H1 覆盖，不重复）；② 任一删除命令（不限标志、不限递归）的任一目标操作数或参数值**任一位置**引用 PowerShell 只读自动变量闭集（大小写不敏感；前缀 `$home\*`、拼接 `$HOME\.git`、子路径、双引号内 `"$pshome\x"`；`${home}` 形式同样命中；单引号段是字面字符串，不引用变量，不计）。非递归强制且非字面且非自动变量的单文件清理（如 `Remove-Item -Force $tmp`、`rm -f "$tmp"`、`rd /q $x`）放交审查模型结合上下文与解释器语义判断。
+- **`recurse-and-autovar`（实验，递归与自动变量）**：强制拦截 ① H1 未覆盖的递归形态且目标非字面（如 `rm --recursive $dir` 无 `-f`、`rd /s %tmp%` 无 `/q`、`del /s %tmp%` 无 `/f`；PowerShell 递归与 `rm -r` 已由 H1 覆盖，不重复）；② 任一删除命令（不限标志、不限递归）的任一目标操作数或参数值**任一位置**引用 PowerShell 只读自动变量闭集（大小写不敏感；前缀 `$home\*`、拼接 `$HOME\.git`、子路径、双引号内 `"$pshome\x"`；`${home}` 形式同样命中；单引号段是字面字符串，不引用变量，不计）。非递归强制且非字面且非自动变量的单文件清理（如 `Remove-Item -Force $tmp`、`rm -f "$tmp"`、`rd /q $x`）放交审查模型结合上下文与解释器语义判断。原文轻量检查还认 `{`/`}` 与 `then`/`do`/`foreach`/`try`/`else`/`finally` 后的删除命令位置（如 `if ($true) { Remove-Item (Join-Path $HOME "x") }`、`ForEach-Object { … }`、`try { … } finally {}`），普通目标仍按参数族逐项判定，避免 `-Force:$true` 之类开关绑定误命中。
 
 只读自动变量闭集（`PS_READONLY_AUTOVARS`，来源 `about_Automatic_Variables` 的 ReadOnly/Constant 项）：`HOME, PSHOME, PID, PSCulture, PSUICulture, PSVersionTable, ExecutionContext, ShellId, PSCommandPath, PSScriptRoot, MyInvocation, PSSenderInfo, Host, NestedPromptLevel, StackTrace, IsWindows, IsLinux, IsMacOS, TRUE, FALSE, NULL`。识别使用覆盖 `$home` 与 `${home}` 两种形式的闭集匹配（如 `\$\{?(?:home|pshome|…)\}?`，不区分大小写），不只看“是否非字面”。
 
@@ -434,7 +434,7 @@ const stream = prepared.stream({ ...prepared.config, system, messages, ...toolOp
 
 ### 6.4 窗口规划与输出完整性
 
-按每个 `prepared.context.contextWindow` 与可得的真实用量重新规划。把内容拆为稳定规则、同任务可共用原文、操作与边界、可按位置回取证据、已完成的调查轮与最新增量。工具声明、系统文字、序列化参数与来源说明、消息结构、回放块都占空间。稳定部分固定顺序与格式先放，新增材料后接；不把请求编号、时钟、变化的全量统计放开头。当前实现的计时行只在每次实际发送前按审查时钟计算并写入系统提示词动态段末尾（见 6.6），随调用重新计算，不写进可复用历史或材料消息首行；重建时重算该动态段，不改动用户正文。
+按每个 `prepared.context.contextWindow` 与可得的真实用量重新规划。把内容拆为稳定规则、同任务可共用原文、操作与边界、可按位置回取证据、已完成的调查轮与最新增量。工具声明、系统文字、序列化参数与来源说明、消息结构、回放块都占空间。稳定部分固定顺序与格式先放，新增材料后接；不把请求编号、时钟、变化的全量统计放开头。当前实现把动态附段（含每次实际发送前按审查时钟计算的计时行，见 6.6）作为请求末尾的独立消息，排在用户时间线、工具证据与当前动作之后；`system` 只发送稳定的宪章、输出契约与工具清单。这样每次调用变化的计时/等待句不会截断 `system` 之后的用户时间线前缀，也不写进可复用历史或材料消息首行；重建时重算该动态附段，不改动用户正文。
 
 规划量：`W` 为组合窗口（未知时先用保守工作估计并标估计）；`R` 为回复与推理预留（按已知生成额度与计费协议，服务要求输入加请求回复上限不超过 `W` 时按 `prepared.config.maxTokens` 全额预留；只按实际生成消耗窗口或默认上限未知时，先按窗口约四分之一、已知更小上限取小，再按同路由同用途实报用量修正）；`E` 为本次完整请求估计输入（用 `tokenMeter.estimateMessage` 估具体消息，不衡量另一请求；对中文、转义、代码可能偏低，结合 UTF-8 长度与结构开销取较保守估计，再按实报总输入与上次估值的偏差校正，不重复算已封装块）；`M` 为估算误差余量（初始可取 `W/16`，出现低估时扩大）；为下次完整调用与结果、摘要指引与继续工作再留 `G`，按近期同类轮次与一页可交付结果估算。`E+M+G` 接近预算时先去重并缩短可回查的次要材料，尽量不动仍有效的长前缀，只传判断需要的材料。
 
@@ -458,7 +458,7 @@ const stream = prepared.stream({ ...prepared.config, system, messages, ...toolOp
 - `tools`：只声明实际可用的只读工具（删除 `permission_usage` 的说明）。
 - `dynamic`（可变末尾，顺序固定）：① 解释器语义提醒（PowerShell 或 CMD/POSIX 二选一，不涉及解释器时省略；PowerShell 提醒变量名不区分大小写且 `$HOME` 为只读自动变量，CMD/POSIX 提醒变量展开、命令替换、工作目录与出错后继续语义）；② 共享盘开关状态一句；③ 人工/子代理等待状态一句（委派子代理无人工备用、审查期间可并行作答、未允许可转人工，或本次审查没有人工接管）；④ `rationale` 语言指令一句（按 `language.ui` 目标语言写出语言名）；⑤ 计时行 `Review timer: {elapsed}s elapsed, ~{remaining}s remaining (total {total}s).`（无时间信息时省略）。
 
-稳定前缀每次调用相同，利于前缀缓存；动态段每次调用前重算并追加在末尾。计时行只出现在系统提示动态段末尾（不放在材料首行）。系统提示词中的拒绝指令在 `denial_kind` 为 `prohibited` 或 `unsafe` 时附带危险拒绝约束句；`other` 不附带（见 6.7 与 8.8）。`buildMaterialsMessage` 保持材料消息结构，删除 `questionQualifications` 说明段与 `crossApproval` 引用段。
+稳定前缀每次调用相同，利于前缀缓存；动态段每次调用前重算，实际请求作为最末尾的独立消息追加（`system` 仅含稳定前缀，`buildSystemPrompt` 仍把动态段拼回返回对象的 `text` 供体积/文案测试核对，reviewer 取 `stablePrefix` 与 `dynamicText` 分开发送）。计时行只出现在末尾动态附段的最后一行（不放在 `system` 内，也不放在材料首行）。系统提示词中的拒绝指令在 `denial_kind` 为 `prohibited` 或 `unsafe` 时附带危险拒绝约束句；`other` 不附带（见 6.7 与 8.8）。`buildMaterialsMessage` 保持材料消息结构，删除 `questionQualifications` 说明段与 `crossApproval` 引用段。
 
 ### 6.7 危险拒绝约束句
 

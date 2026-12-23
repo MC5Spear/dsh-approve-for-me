@@ -285,3 +285,32 @@ test('ISS-658 历史工具翻查旧消息共用拒绝来源注记：已知来源
   assert.equal(searched.status, 'ok', '搜索可用');
   assert.ok(searched.hits.some((hit) => hit.seq === 5 && hit.pluginNote === 'unindexed'), '搜索命中同样附注记');
 });
+
+test('ISS-620 搜索按位置合并目录与未扫缺口：命中上限不跳过更新的中段撤销', async () => {
+  const events = Array.from({ length: 601 }, (_, seq) => {
+    if (seq === 5) return userMsg(5, 'needle OLD-GOAL');
+    if (seq === 300) return userMsg(300, 'needle REVOKE-NEW');
+    return plainEvent(seq);
+  });
+  const host = fakeHost({ s1: { header: { id: 's1' }, events: () => events } });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const directory = {
+    entries: [{ sessionId: 's1', seq: 5, time: 6, type: 'user/message', category: 'user-authority', sourceKind: 'user', text: 'needle OLD-GOAL', clipped: false }],
+    earliestVerified: true, currentSessionId: 's1',
+    covered: [[0, 10], [500, 600]],
+    coveredBySession: { s1: [[0, 10], [500, 600]] },
+    dirDroppedRanges: [],
+  };
+  const tools = createHistoryTools({
+    chain: { current: 's1' }, reader, cutSeq: 600, userSourceDirectory: directory,
+    userSourceScanLimits: { maxScanned: 4096 },
+  });
+  const first = await tools.execute('history_search', { scope: 'current', source: 'user', query: 'needle', limit: 1 });
+  assert.equal(first.status, 'ok');
+  assert.deepEqual(first.hits.map((hit) => hit.seq), [300], '更新缺口 seq 300 先于旧目录条目命中');
+  assert.equal(first.hits[0].excerpt.includes('REVOKE-NEW'), true);
+  assert.equal(first.nextBeforeSeq, 300, '续查从已交付命中位置向更早继续，不跳过中段');
+  const second = await tools.execute('history_search', { scope: 'current', source: 'user', query: 'needle', limit: 1, beforeSeq: first.nextBeforeSeq });
+  assert.equal(second.status, 'ok');
+  assert.deepEqual(second.hits.map((hit) => hit.seq), [5], '续查到达旧目录条目，不重复返回已交付命中');
+});
