@@ -34,7 +34,7 @@ A review uses material already in the task context when DSH received the escalat
 
 **Stop related tasks first when narrowing or revoking authorization.** State the objects, allowed actions, and counts involved. Operations already executed are not undone by revocation. Check pending actions, tool results, and actual permissions item by item.
 
-**Sending a message is not an emergency stop.** To stop a pending decision, click **Deny** on a card that can still be answered, or cancel the original tool request in DSH and confirm the result. An ordinary queued message may be processed only after the review ends. When the assistant receives “handed over for a human decision,” the review may already be over. That message only says the request was handed over, not that an answer is still expected. Check the final outcome and tool result first: even after an allow, the tool may not have started. Do not approve again. Closing, refreshing, or disconnecting the page does not cancel server-side review; a late message cannot revoke a settled allow. Actions that must always be checked in person belong in a host workflow outside plugin coverage with a working human answer channel.
+**Sending a message is not an emergency stop.** To stop a pending decision, click **Reject** on a card that can still be answered, or cancel the original tool request in DSH and confirm the result. An ordinary queued message may be processed only after the review ends. When the assistant receives “handed over for a human decision,” the review may already be over. That message only says the request was handed over, not that an answer is still expected. Check the final outcome and tool result first: even after an allow, the tool may not have started. Do not approve again. Closing, refreshing, or disconnecting the page does not cancel server-side review; a late message cannot revoke a settled allow. Actions that must always be checked in person belong in a host workflow outside plugin coverage with a working human answer channel.
 
 <a id="installation"></a>
 ## 1. Install, update, and confirm
@@ -98,7 +98,7 @@ On load failure, keep the version and de-identified error, use a matching archiv
 <a id="restore-preset"></a>
 ### 1.5 What if Auto approval is missing from the permissions menu?
 
-**Check the session permissions menu first.** If this package’s Auto approval preset is available, there is no need to add it again. The details page may hide the repair controls. If another preset has the same name but different settings, ask an administrator to check it; do not overwrite it.
+**Check the session permissions menu first.** If this package’s Auto approval preset is available, there is no need to add it again. **With a saved permissions table the preview may work but confirmation can still fail to add the preset.** If the service reports that it is not ready, keep the existing configuration and use a standard preset that supports manual approval. Do not repeatedly confirm or expand coverage.
 
 If the default permissions were changed before installation, DSH may keep the old whole permissions table and hide the new option. Save work and refresh first, then check the loaded version. Open plugin details from the machine running DSH; when adding is needed, it shows a preview before asking for confirmation:
 
@@ -128,7 +128,7 @@ Old keys may still exist in the configuration file; you do not need to delete th
 | `human.timeoutFrom` | The human wait deadline always counts from manual handoff |
 | `concurrency.queueMax`, `queueTimeoutMs`, `queueCountsTowardReview` | The queue has no length limit; queue waiting is capped at an internal 180 seconds and never counts toward the review deadline |
 | `concurrency.perSession` | Renamed to `concurrency.perTask` (task-tree scope). Old values are not migrated; the default `1` (serial) applies |
-| `ui.humanCardDuringReview` | A card is always present during review and can no longer be hidden until handoff; style is chosen by `ui.cardStyleDuringReview` |
+| `ui.humanCardDuringReview` | No longer controls visibility. Eligible requests use `ui.cardStyleDuringReview` during review. Delegated agents and configurations with `human.timeoutMs=0` have no answerable card |
 | `ui.trace.legacyRow` | The approximate trajectory row has been removed |
 | `language.agent` | Renamed to `language.prompt` (system review prompt language, default English). The old value is used only as a read fallback and is no longer shown or written; the prompt body, compression guidance, and format-repair instruction follow `language.prompt`, while interface, rationale, rule and failure text follow `language.ui` |
 | `ui.trace.diskKeepSessions=0`, `ui.trace.diskMaxBytes=0` | Read as unlimited (same old meaning: no automatic deletion); no change needed |
@@ -294,7 +294,7 @@ Interpreter hints help check assignments, path expansion, directory changes, and
 
 Review starts when global, task and model capacity is available. Unlisted models have no separate cap. Raising limits wakes the queue; lowering them does not interrupt active reviews. **The default serial setting does not guarantee arrival order.** If a request is waiting for a busy model or a service asks it to retry later, a later request in the same task can be approved first. For dependent steps, verify completion before starting the next step.
 
-**Experimental same-task concurrency (off by default).** Turning on **Allow concurrent reviews within one task** lets you set how many reviews may run at once in one task (at least 2). A persistent yellow risk notice stays on the page: two commands touching the same files or directory may execute out of order or invalidate each other’s premises; two concurrent requests for a once-only action may each be approved. Use human approval for non-repeatable key actions in that case, or accept the concurrency race risk yourself.
+**Experimental same-task concurrency (off by default).** Turning on **Allow parallel reviews within one task** lets you set how many reviews may run at once in one task (at least 2). A persistent yellow risk notice stays on the page: two commands touching the same files or directory may execute out of order or invalidate each other’s premises; two concurrent requests for a once-only action may each be approved. Use human approval for non-repeatable key actions in that case, or accept the concurrency race risk yourself.
 
 **The queue has no length limit.** While queued, the plugin keeps only lightweight references and prepares material and calls the model after obtaining a slot; the queue wait cap is a fixed internal 180 seconds and never counts toward review time. A queued card shows “N ahead” (including reviews already running in the same task tree that occupy the task slot). **A long queue does not always mean the model is busy.** Check whether the same task has other approvals, then the global and model limits. If later requests keep timing out in the queue after review ended, see [troubleshooting](<#troubleshooting>) before raising concurrency or wait limits.
 
@@ -307,7 +307,7 @@ Review starts when global, task and model capacity is available. Unlisted models
 
 | Field | Type | Default | Range / special value | Effective |
 | --- | --- | --- | --- | --- |
-| `ui.inject` | string | `"all"` | `all` notifies allows, denials, timeouts, and failures; `reject` omits allows; `off` sends no notices | Save |
+| `ui.inject` | string | `"all"` | `all` reports automatic approvals, denials, timeouts, failures and manual handoffs; `reject` omits automatic approvals; `off` sends no notices. Human answers do not trigger separate final notices | Save |
 | `ui.trace.ownView` | boolean | `true` | `false` turns off the separate records view and its list loading, not capture | Save; reopen to check |
 | `ui.trace.turnSummary` | boolean | `true` | Timing comparison estimate; when off, details may still show the comparison | Host live update; no page control |
 | `ui.trace.capture` | string | `"summary"` | `off` keeps basic results; `summary` adds rationales and summaries that may contain [lookup text](<#trace-redaction-limits>); `full` adds available details | Save |
@@ -335,9 +335,9 @@ Both disk limits default to blank, so **records are not automatically deleted an
 <a id="results"></a>
 ## 6. Cards, outcomes, and new requests
 
-The compact bar above the input means the request is queued or under review. **No click is required.** To decide yourself, choose **Inspect / Take over**, check the operation, then choose **Deny** or **Allow once**. Expanding alone does not pause automatic approval. On narrow screens the model name, time or path may be shortened. To show the buttons by default, select the expanded card style under **Safety & appearance**.
+The compact bar above the input means the request is queued or under review. **No click is required.** To decide yourself, choose **Inspect / Take over**, check the operation, then choose **Reject** or **Allow once**. Expanding alone does not pause automatic approval. On narrow screens the model name, time or path may be shortened. To show the buttons by default, select the expanded card style under **Safety & appearance**.
 
-**A yellow “Your decision needed” card is waiting for you.** Check the reason and time left, then verify the action. Scroll inside the card for additional details. Only main sessions and regular forks using `fallback=ask` can hand off after unsuccessful review; the default is denial. Delegated agents have no manual fallback. Rule blocks, requests above the permission ceiling and unidentified actions cannot be overridden on this card.
+**A yellow “Your decision needed” card is waiting for you.** Check the reason and time left, then verify the action. Scroll inside the card for more details. The heading and timer are faint in the light theme. Try the dark theme and do not approve if you cannot read the target, reason or time left. Only main sessions and regular forks using `fallback=ask` can hand off after unsuccessful review; the default is denial. Delegated agents have no manual fallback. Rule blocks, requests above the permission ceiling and unidentified actions cannot be overridden on this card.
 
 The command text does not include a working directory passed separately to the tool. The same relative command in different directories can point to different files while cards look identical. Check the tool name, actual target, and action first; expand to verify the actual trailing action, reason, and remaining time before answering. If you cannot verify the whole command, do not allow based only on the justification. Text temporarily unavailable does not mean the review ended.
 
@@ -359,14 +359,14 @@ Closing, refreshing, or disconnecting the page does not cancel review or restart
 | Timeout / failure / no valid conclusion | Not completed; not a danger judgment. Check the stage, model, and configuration; request again after recovery; stop retrying persistent failures |
 | Upstream rate limit (`provider-rate-limited`) | The model API rate-limited the review and it is still unavailable after short backoff retries; this request was not auto-approved. Retry later or lower that model’s concurrency limit; if the message says remaining time is insufficient to wait, no wait started |
 | Format repair still failed | The model output did not parse as the contract after one format-repair retry; not auto-approved, not a danger judgment. Retry later or switch to a more reliable model |
-| Related sources unverifiable | Check the listed gaps and unscanned ranges first. Later messages do not trigger a new review; to stop this request, use the still-answerable Deny button or cancel in the host and confirm settlement |
+| Related sources unverifiable | Check the listed gaps and unscanned ranges first. Later messages do not trigger a new review; to stop this request, use the still-answerable Reject button or cancel in the host and confirm settlement |
 | Human wait | Not a final denial; decide on the still-answerable card; time out denies |
 | `cancelled` | The original request was cancelled, with no danger judgment. Even if the session summary says “wrote file,” it may only have been attempted. Check the tool result and the file |
 | Plugin stopped | In-flight requests end by stop reason, not disguised as user denial; handle tasks safely before disabling |
 
 A request is settled once. Later settings changes, old buttons, or late results cannot change it. When a human must decide, turn off plugin coverage first and confirm the chosen host preset has a working human answer channel.
 
-A model denial for danger (`prohibited` or `unsafe`) includes an instruction not to circumvent the restriction. Missing facts or permission, timeouts, service failures and mandatory rule blocks do not include that sentence. Its absence is not evidence of safety.
+With notices enabled, a notice of a model denial for danger (`prohibited` or `unsafe`) includes an instruction not to circumvent the restriction. Missing facts or permission, timeouts, service failures and mandatory rule blocks do not include that sentence. Its absence is not evidence of safety.
 
 <a id="permission-check"></a>
 ### Who assesses permission changes?
@@ -438,11 +438,13 @@ Find **Allow reviewer to read network shares** under **Safety & appearance**. It
 | `process_list` | At most 50 process states per call. Command lines are not read by default. Only an explicit request whose single process is tied to a running terminal of this task by the host can read arguments relevant to the decision. A shared directory, name, or host is not enough to prove ownership. Actual protection when a process exits or is replaced still needs verification |
 | `action_arguments` | Serialized arguments of the bound action only; at most 32768 characters per call; pass `nextOffset` back as `offset` to continue; cannot read other actions or sessions |
 
-These numbers are per-call processing limits. The plugin may also shorten content before giving results to the model. Some single messages recompute the continuation position from what was actually delivered; when a whole page is omitted or content is compressed, the continuation position still points into the gap not yet read. When `pwsh` specifies a separate `workdir`, relative investigation paths resolve against that execution directory; a relative `workdir` itself resolves from the session directory. Without it the session directory is used. If it cannot be verified, the plugin’s own directory is not substituted. If the directory was moved or deleted, the host may restore it at execution time. For same-named files, check absolute paths and tool results. During paged search, each page represents only the range actually searched; do not conclude absence from an empty page when a directory changed, a query was interrupted, or results were truncated. See [current issues (Chinese)](<issues.md>).
+These are per-call limits. The plugin can shorten results before sending them to the model. If a whole page was omitted, the reviewer needs to request the same range again with a smaller `maxMessages` or `limit`. Following `nextBeforeSeq` directly can skip that page. An empty result does not establish that no restriction exists.
+
+When `pwsh` specifies a separate `workdir`, relative investigation paths resolve against that execution directory; a relative `workdir` itself resolves from the session directory. Without it the session directory is used. If it cannot be verified, the plugin’s own directory is not substituted. If the directory was moved or deleted, the host may restore it at execution time. For same-named files, check absolute paths and tool results. During paged search, each page represents only the range actually searched; do not conclude absence from an empty page when a directory changed, a query was interrupted, or results were truncated. See [current issues (Chinese)](<issues.md>).
 
 ### 7.2 Read records correctly
 
-Open **Review records** in the requesting session. Filter pills switch **All / Denied & failed / Manual**; **Refresh** reloads. List rows show an outcome badge and a one-line command or justification summary, with model short name, duration, and time on the right; delegated requests carry a **Subagent** tag. Click a record to see three detail levels:
+Open **Review records** in the requesting session. On narrow screens, look in the overflow menu beside the other session tabs. Use the filters and **Refresh** above the list. Each row shows the result, action summary, model, duration and time. Delegated requests carry a **Subagent** tag. Open a row for details:
 
 1. **Reason and action.** Check the rationale, justification and working directory. **The command box shows and copies a summary, with an ellipsis added after 240 characters if truncated.** It can append field names or omit trailing arguments. A file write may show the path but not the contents. “Copied” only confirms that the displayed text was copied. Check the complete request in the original session. Do not run the copied text.
 2. **Second level (four metrics)**: review model (effort and source layer), decision source (with call counts: total and **attempts / format repairs / rate-limit backoffs**, omitting zero parts), duration breakdown (only non-zero segments, plus a tool-execution estimate when associated), and token usage (large numbers in `k`, including cache hits).
