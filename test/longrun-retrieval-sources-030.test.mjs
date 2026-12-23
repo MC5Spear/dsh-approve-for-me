@@ -125,6 +125,22 @@ test('ISS-619：目录只留 1200 字首部时，长消息尾部关键词经 eve
   assert.equal(typeof budget.unsearchedAfterChar, 'number');
 });
 
+test('ISS-619：目录首部未命中且全文重读失败时返回不可用并保留续查位置，不误报查完', async () => {
+  const long = `${'a'.repeat(4500)}REVOKE-OLD-GOAL`;
+  const host = fakeHost({ s1: { header: { id: 's1' }, events: [] } });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const directory = {
+    entries: [{ sessionId: 's1', seq: 5, time: 6, type: 'user/message', category: 'user-authority', sourceKind: 'user', text: long.slice(0, 1200), chars: long.length, clipped: true }],
+    earliestVerified: true, currentSessionId: 's1', covered: [[0, 9]], coveredBySession: { s1: [[0, 9]] }, dirDroppedRanges: [],
+  };
+  const tools = createHistoryTools({ chain: { current: 's1' }, reader, cutSeq: 9, userSourceDirectory: directory });
+  const result = await tools.execute('history_search', { scope: 'current', source: 'user', query: 'REVOKE-OLD-GOAL' });
+  assert.equal(result.truncatedBy, 'unavailable', JSON.stringify(result));
+  assert.equal(result.complete, false, '重读失败不能报告已查完');
+  assert.equal(result.hasMore, true);
+  assert.equal(result.nextBeforeSeq, 6, '续查包含失败条目的 seq');
+});
+
 test('7→5：目录条目重读分类不符或失败时回退目录条目并标 reclassify-mismatch，不静默丢弃；扫描新候选计数 omittedByReclassify', async () => {
   // seq 5 在目录中登记为用户来源，但宿主重读得 tool/result（分类不符）：回退目录条目。
   const events = [

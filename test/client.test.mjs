@@ -19363,6 +19363,14 @@ test('ISS-728：人工拒绝归入「仅拒绝与故障」，方向键切换后�
   const tabs = findAllByClass(tree, 'dsafm_filter');
   assert.equal(tabs[2].props['aria-selected'], true, '选中态与焦点目标一致');
   assert.equal(tabs.map((node) => node.props.tabIndex).join(','), '-1,-1,0', '只有选中项进入 Tab 顺序');
+  tabs[2].props.onClick();
+  hookIndex = 0;
+  tree = render(view.component, props);
+  const humanText = JSON.stringify(tree);
+  assert.match(humanText, /人工拒绝/, '人工拒绝同时保留在人工筛选');
+  assert.match(humanText, /人工允许/, '人工允许在人工筛选');
+  assert.equal(humanText.includes('模型拒绝'), false, '人工筛选不含模型拒绝');
+  assert.match(humanText, /共 2 条/, '人工筛选共两条人工决定');
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
   assert.match(source, /dsafm_review_bar\{[^}]*app-region:no-drag/u, '审查顶栏避开宿主拖拽热区');
 });

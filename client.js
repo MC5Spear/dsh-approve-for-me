@@ -6692,7 +6692,7 @@ window.__ModuleLoader__.load({
 					else if (typeof record.failureCategory === "string" && record.failureCategory.startsWith("failure")) note = t("note.handoff.failure");
 					return { key: "badge.humanAllow", tone: "allow", filter: "human", note };
 				}
-				if (source === "human" && rejected) return { key: "badge.humanDeny", tone: "deny", filter: "denied", note: null };
+				if (source === "human" && rejected) return { key: "badge.humanDeny", tone: "deny", filter: "denied", filters: ["denied", "human"], note: null };
 				if (source === "model" && allowed) return { key: "badge.allow", tone: "allow", filter: "all", note: null };
 				if (source === "model" && rejected) return { key: "badge.modelDeny", tone: "deny", filter: "denied", note: null };
 				if (source === "rule" && rejected) {
@@ -6714,7 +6714,7 @@ window.__ModuleLoader__.load({
 			const filteredRecords = (records ?? []).filter((record) => {
 				if (filter === "all") return true;
 				const info = badgeByApproval.get(record.approvalId);
-				return info !== undefined && info.filter === filter;
+				return info !== undefined && (info.filters?.includes(filter) ?? info.filter === filter);
 			});
 
 			// 清爽顶栏（requirements §7.3；design §4.1/§4.2）：筛选胶囊＋刷新；仅真实读取降级或
