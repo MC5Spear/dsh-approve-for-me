@@ -3569,3 +3569,23 @@ test('ISS-706/577：没有来源目录时 source=user 用有界按类别扫描�
   assert.equal(search.status, 'ok', JSON.stringify(search));
   assert.ok(search.hits.some((hit) => hit.seq === 2991), '没有目录时有界按类别搜索仍命中早期原话');
 });
+
+test('短会话窗口与早期已覆盖区间也登记近期宿主审批前史及对应工具结果', async () => {
+  const events = [
+    userMsg(0, 'write the exhibit file'),
+    toolCall(1, 'pwsh', { command: 'Get-Content exhibit.txt' }),
+    toolResult(2, 1, 'existing exhibit'),
+    { seq: 3, time: 100, type: 'approval/asked', data: { id: 'a-short', toolName: 'pwsh', callId: 'c-short', reason: 'write outside workspace' } },
+    { seq: 4, time: 101, type: 'approval/decided', data: { id: 'a-short', outcome: 'allowed-once' } },
+  ];
+  const host = fakeHost({ s1: { header: { id: 's1' }, events } });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({ binding: bindingOf('s1'), reader, agent: noInbox });
+  const history = materials.blocks.find((block) => block.type === 'approval-history');
+  assert.ok(history, '短会话也应生成近期审批前史块');
+  assert.match(history.text, /approval=a-short/u);
+  assert.match(history.text, /asked seq 3/u);
+  assert.match(history.text, /decided seq 4 outcome=allowed-once/u);
+  assert.ok(materials.blocks.some((block) => block.seq === 2 && block.category === 'tool-evidence'), '对应工具结果保留在材料中');
+  reader.release();
+});
