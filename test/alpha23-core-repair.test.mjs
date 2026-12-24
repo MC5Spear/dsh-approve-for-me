@@ -462,6 +462,78 @@ test('alpha23-4：压缩摘要的模型可见 provenance 与 summary 省略按�
   assert.ok(estimateTokens(oldExpanded) > estimateTokens(modelText) * 3, '模型可见元数据相比完整展开显著缩减');
 });
 
+test('alpha23-4b：调查轮次压缩保留每轮来源与 resume，模型可见覆盖不伪造 seq 回查且条数与省略一致', async () => {
+  const materials = {
+    sessionId: 's1', cutSeq: 2, action: { sessionId: 's1', text: 'write TARGET.txt' }, blocks: [],
+    materialStatus: { sources: [], summaries: [], pendingInput: { nextTurn: 0, nextStep: 0 }, pendingSnapshot: [], sourceAskCalls: [], omissions: [], readFailures: [], notes: [], unknownSources: 0, cwdKnown: true },
+  };
+  const toolMessage = (callId, text) => ({ role: 'tool', toolCallId: callId, content: [{ type: 'text', text }] });
+  const roundAssistant = (callId, args, text) => ({
+    role: 'assistant',
+    content: [{ type: 'text', text }, { type: 'tool-call', toolCallId: callId, toolName: 'read_file', arguments: args }],
+  });
+  const messages = [
+    { role: 'user', content: [{ type: 'text', text: 'materials message' }] },
+    roundAssistant('old-1', '{"path":"one.txt"}', 'Inspecting one.txt.'),
+    toolMessage('old-1', `ROUND-ONE-MARKER ${'one evidence line; '.repeat(180)}`),
+    roundAssistant('old-2', '{"path":"two.txt"}', 'Inspecting two.txt.'),
+    toolMessage('old-2', `ROUND-TWO-MARKER ${'two evidence line; '.repeat(180)}`),
+    roundAssistant('latest-call', '{"path":"latest.txt"}', 'Inspecting latest.txt.'),
+    toolMessage('latest-call', 'latest evidence line'),
+  ];
+  const calls = [];
+  const result = await compressReviewContext({
+    materials, messages, language: 'en', route: boundWindowRoute(32768), phase: 'initial', force: true,
+    callCompression: async ({ content }) => {
+      calls.push(content);
+      return { status: 'ok', text: 'ROUNDS-SUMMARY: both earlier investigation rounds were summarized for locating results.' };
+    },
+    state: {}, stopState: () => 'running',
+  });
+  assert.equal(result.changed, true, '较早调查轮次摘要已采纳');
+  assert.ok(calls.some((content) => content.includes('ROUND-ONE-MARKER') && content.includes('ROUND-TWO-MARKER')), '两轮进入同一压缩批次');
+  const summary = materials.blocks.find((block) => block.sourceKind === 'review-compression');
+  assert.ok(summary, '摘要块进入材料');
+  assert.equal(summary.facts.sources.length, 2, '内部来源映射保留每个调查轮次');
+  assert.deepEqual(summary.facts.sources.map((source) => source.round).sort(), [1, 2], '轮次编号 1/2 都在');
+  assert.ok(summary.facts.sources.every((source) => Array.isArray(source.resume) && source.resume.length > 0), '每轮 resume 保留');
+  assert.ok(summary.facts.resume.some((resume) => resume.includes('one.txt')) && summary.facts.resume.some((resume) => resume.includes('two.txt')), 'facts.resume 保留两轮调用参数以便续查');
+  const omissions = materials.materialStatus.omissions.filter((item) => item.compression === 'summary');
+  assert.equal(omissions.length, 2, '逐项省略记录保留 2 条');
+  assert.ok(omissions.every((item) => item.batch === 1 && Number.isInteger(item.round)), '省略记录带批次与轮次');
+  const modelBlock = renderMaterials(materials, 'en').find((block) => block.category === 'summary');
+  assert.ok(modelBlock, '模型可见摘要块在场');
+  assert.ok(modelBlock.text.includes('"batch":1'), 'provenance 模型可见带批次');
+  assert.ok(modelBlock.text.includes('"count":2'), 'provenance 覆盖条数按两轮计，与省略一致');
+  assert.ok(modelBlock.text.includes('"rounds":[1,2]'), 'provenance 列出涉及轮次');
+  assert.ok(modelBlock.text.includes('"resumes":['), 'provenance 保留可执行的调查轮次 resume 列表');
+  assert.ok(modelBlock.text.includes('Key findings are in the summary; investigation rounds can be resumed using the listed resume entries.'), '无 seq 轮次给出如实续查指引');
+  assert.equal(modelBlock.text.includes('"seqRange"'), false, '调查轮次不伪造 seqRange');
+  assert.equal(modelBlock.text.includes('history_page'), false, '调查轮次模型可见 provenance 不宣称可按 seq 经 history_page 回查');
+  assert.equal(modelBlock.text.includes('"sources"'), false, '不展开完整内部 sources 数组');
+  const status = renderMaterialStatus(materials, 'en');
+  const line = status.split('\n').find((item) => item.includes('summary compaction')) ?? '';
+  assert.ok(line.includes('batch 1, s1 rounds 1–2 — 2 items covered; key rounds are in the summary, and investigation rounds can be resumed using the resume entries listed in the summary'), `省略聚合行应含批次、会话、轮次、条数与如实续查指引，实际：${line}`);
+  assert.equal(line.includes('history_page'), false, '轮次省略聚合行不提示按 seq 经 history_page 回查');
+  // 旧摘要被预算裁出 blocks 后，新采纳的批次不能复用编号，否则两批省略会在状态里被合并。
+  materials.blocks = materials.blocks.filter((block) => block !== summary);
+  materials.blocks.push(...Array.from({ length: 2 }, (_, index) => ({
+    category: 'user-authority', sessionId: 's1', role: 'current', seq: 10 + index, time: 20 + index,
+    type: 'user/message', sourceKind: 'user', obtainedBy: 'window', facts: {},
+    text: `LATER-AUTHORITY-${index} ${'later user instruction '.repeat(650)}`,
+  })));
+  const second = await compressReviewContext({
+    materials, messages: [{ role: 'user', content: [{ type: 'text', text: 'materials message' }] }], language: 'en',
+    route: boundWindowRoute(8192), phase: 'initial', force: true,
+    callCompression: async () => ({ status: 'ok', text: 'SECOND-BATCH-SUMMARY: later authority material was summarized.' }),
+    state: {}, stopState: () => 'running',
+  });
+  assert.equal(second.changed, true, '第二批材料摘要已采纳');
+  const secondSummary = materials.blocks.find((block) => block.sourceKind === 'review-compression');
+  assert.equal(secondSummary.compressionBatch, 2, '旧摘要被裁出 blocks 后新批次仍递增，不复用批次 1');
+  assert.ok(materials.materialStatus.omissions.some((item) => item.compression === 'summary' && item.batch === 2), '新省略记录带批次 2');
+});
+
 test('alpha23-3b：65,536 窗口/45,056 输入预算下 120 条用户原话分批压缩后元数据大降并进入最终审批调用', async () => {
   const events = [];
   let seq = 0;

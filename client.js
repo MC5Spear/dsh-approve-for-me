@@ -3492,7 +3492,7 @@ window.__ModuleLoader__.load({
 					})
 					.catch((failure) => {
 						if (requestSession === sessionRefOf.current && aliveRef.current === true) {
-							setServiceRestartHint(isRestartRequiredServiceError(failure?.message ?? String(failure)));
+							setServiceRestartHint(isRestartRequiredServiceError(failure));
 						}
 					});
 			};
@@ -5170,7 +5170,7 @@ window.__ModuleLoader__.load({
 						})
 						.catch((failure) => {
 							if (alive === true && myGen === pollGen) {
-								setRestartRequired(isRestartRequiredServiceError(failure?.message ?? String(failure)));
+								setRestartRequired(isRestartRequiredServiceError(failure));
 								setStale(true);
 							}
 						})
@@ -8237,7 +8237,7 @@ window.__ModuleLoader__.load({
 						setGetStatePhase("loaded");
 					})
 					.catch((failure) => {
-						if (alive === true) failGetState(failure?.message ?? String(failure));
+						if (alive === true) failGetState(failure);
 					});
 				return () => {
 					alive = false;
@@ -8641,7 +8641,7 @@ window.__ModuleLoader__.load({
 					}
 				})
 				.catch((failure) => {
-					failGetState(failure?.message ?? String(failure));
+					failGetState(failure);
 				})
 				.then(() => {
 					setRereading(false);
@@ -11216,7 +11216,7 @@ window.__ModuleLoader__.load({
 					.catch((failure) => {
 						if (!alive) return;
 						setPresetCatalogState(null);
-						setPresetCatalogRestartHint(isRestartRequiredServiceError(failure?.message ?? String(failure)));
+						setPresetCatalogRestartHint(isRestartRequiredServiceError(failure));
 					});
 				return () => { alive = false; };
 			}, [formVisible, rpcCall]);

@@ -19641,6 +19641,11 @@ test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置�
     ['definition-unavailable 对象', definitionUnavailable],
     ['嵌套 value.error 对象', { ok: false, error: { code: 'gateway/service-unavailable', name: 'gateway' } }],
     ['抛出 not found JSON 文本', () => { throw new SyntaxError(notFoundText); }],
+    ['抛出仅 code 标识的错误对象', () => {
+      const failure = new Error('request failed before response');
+      failure.code = 'gateway/service-unavailable';
+      throw failure;
+    }],
   ]) {
     const hit = await mountSettings({ getState });
     assert.ok(hit.text.includes(hit.dicts['restartRequired.service']), `${name}：命中明确重启提示`);
@@ -19692,6 +19697,11 @@ test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置�
     ['对象错误', serviceUnavailable],
     ['旧字符串形态', unavailableString],
     ['抛出 not found JSON 文本', () => { throw new SyntaxError(notFoundText); }],
+    ['抛出仅 code 标识的错误对象', () => {
+      const failure = new Error('request failed before response');
+      failure.code = 'gateway/service-unavailable';
+      throw failure;
+    }],
   ]) {
     const composerHit = await mountComposer(getState);
     assert.ok(flatText(findByClass(composerHit.tree, 'dsafm_seatwrap')).includes(composerHit.dicts['restartRequired.service']), `composer ${name}命中重启提示`);
@@ -19728,6 +19738,12 @@ test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置�
   assert.equal(JSON.stringify(dockRestart).includes(DOCK_TEXT['dock.initialReadFailed']), false, '服务未就绪不误显普通读取失败文案');
   const dockNotFound = await mountDock(() => { throw new Error(notFoundText); });
   assert.ok(JSON.stringify(dockNotFound).includes(DOCK_TEXT['restartRequired.service']), '待审批卡抛出 not found JSON 也命中重启提示');
+  const dockCodeObject = await mountDock(() => {
+    const failure = new Error('request failed before response');
+    failure.code = 'gateway/service-unavailable';
+    throw failure;
+  });
+  assert.ok(JSON.stringify(dockCodeObject).includes(DOCK_TEXT['restartRequired.service']), '待审批卡抛出仅 code 标识的错误对象也命中重启提示');
   const dockGeneric = await mountDock({ ok: false, error: { code: 'internal/boom', message: 'failed' } });
   assert.ok(JSON.stringify(dockGeneric).includes(DOCK_TEXT['dock.initialReadFailed']), '待审批卡普通读取失败沿用原提示');
   assert.equal(JSON.stringify(dockGeneric).includes(DOCK_TEXT['restartRequired.service']), false, '待审批卡普通失败不误报重启');
