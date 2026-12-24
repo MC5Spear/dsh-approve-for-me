@@ -17326,21 +17326,25 @@ test('ISS-612 安装详情：本地文件服务不可用时显示需求原句，
   resetHooks();
   rendered = await renderInstallCard(mountInstallCard({ install: { status: 'failed', reason: 'host guard failed' } }));
   assert.deepEqual(hintLines(rendered.notices[0]), ['插件未能加载。'], '不显示内部错误原文');
-  // ⑤ 宿主启动后才启用：如实显示重启说明（复用需求 §6.4.8 的 restart-needed 原句），
-  // 不写成“安装尚未完成”或“已恢复”；表单仍可见，便于先核对设置。
+  // ⑤ 宿主启动后才启用（成功响应带 install.status='restart-required'）：明确说明刚从停用状态
+  // 重新启用需重启 DSH，阻断可编辑表单，不写成“安装尚未完成”、加载失败或旧预设修复句。
   resetHooks();
   const restart = mountInstallCard({ install: { status: 'restart-required', reason: 'enabled-after-host-start' } });
-  assert.equal(restart.env.dictionaries[0].dicts.zh['presetRepair.restart'],
-    '请先保存工作。确认可以安全重启 DSH 后，重启并先打开插件设置，再开始任务。', '重启说明取已批准原文');
+  assert.equal(restart.env.dictionaries[0].dicts.zh['restartRequired.service'],
+    '插件刚从停用状态重新启用，需要重启 DSH 后生效。请先保存工作，再重启 DSH 并重新打开插件设置。', '重启说明取明确重启用原文');
   for (const lang of ['zh', 'en']) {
     const mount = { ...restart, env: restart.env };
     const view = await expandCard(mount.card.component, { t: (key) => mount.env.dictionaries[0].dicts[lang][key] ?? key, scope: mount.env.scope, ...mount.card.options.inject() });
     const notice = findAllByClass(view, 'dsafm_install_notice')[0];
     assert.ok(notice, `${lang} 显示安装说明块`);
     const text = flatText(notice);
-    assert.ok(text.includes(mount.env.dictionaries[0].dicts[lang]['presetRepair.restart']), `${lang} 显示重启要求`);
+    assert.ok(text.includes(mount.env.dictionaries[0].dicts[lang]['restartRequired.service']), `${lang} 显示明确重启用重启要求`);
+    assert.equal(text.includes(mount.env.dictionaries[0].dicts[lang]['presetRepair.restart']), false, `${lang} 不混用旧预设修复重启文案`);
+    assert.equal(text.includes(mount.env.dictionaries[0].dicts[lang]['install.unknown']), false, `${lang} 已知待重启不写成无法确认安装状态`);
     assert.ok(!text.includes('安装尚未完成') && !text.includes('Installation is not complete'), `${lang} 不写成安装未完成`);
     assert.ok(!text.includes('插件未能加载') && !text.includes('The plugin could not load'), `${lang} 不写成加载失败`);
+    assert.equal(findAllByClass(view, 'dsafm_form_blocked').length, 1, `${lang} 阻断旧表单`);
+    assert.equal(findAllNodes(view, (node) => node.type === primitivesStub.SettingsValueField).length, 0, `${lang} 不提供可编辑表单`);
     assert.equal(findAllNodes(notice, (node) => node.type === 'button').length, 0, `${lang} 不提供未验证的恢复按钮`);
   }
   // ④ available／unknown／没有 fileService 字段：正常环境不提示文件服务问题。
@@ -19652,6 +19656,15 @@ test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置�
     assert.ok(hit.text.includes(hit.dicts['restartRequired.service']), `${name}：命中明确重启提示`);
     assert.ok(hit.text.includes(hit.dicts['install.unknown']), `${name}：保留无法确认安装状态`);
   }
+  const restartInstall = { install: { status: 'restart-required', reason: 'enabled-after-host-start', fileService: { status: 'available' } }, active: false, blockedBy: 'preset-not-listed', preset: 'workspace-write' };
+  for (const lang of ['zh', 'en']) {
+    const hit = await mountSettings({ lang, getState: { ok: true, value: restartInstall } });
+    assert.ok(hit.text.includes(hit.dicts['restartRequired.service']), `${lang}：成功响应带待重启安装态显示明确重启用提示`);
+    assert.equal(hit.text.includes(hit.dicts['presetRepair.restart']), false, `${lang}：不混用旧预设修复重启文案`);
+    assert.equal(hit.text.includes(hit.dicts['install.unknown']), false, `${lang}：已知待重启不写成无法确认安装状态`);
+    assert.equal(findAllByClass(hit.tree, 'dsafm_form_blocked').length, 1, `${lang}：待重启阻断可编辑表单`);
+    assert.equal(findAllNodes(hit.tree, (node) => node.type === primitivesStub.SettingsValueField).length, 0, `${lang}：不显示可编辑表单冒充可用`);
+  }
   const presetFailed = await mountSettings({ getState: { ok: true, value: {} }, presetCatalog: serviceUnavailable });
   assert.ok(presetFailed.text.includes(presetFailed.dicts['restartRequired.service']), '预设目录读取命中服务未就绪同样显示重启提示');
   assert.equal(findAllNodes(presetFailed.tree, (node) => node.type === primitivesStub.SettingsValueField).length, 0, '预设目录失败时阻断旧表单');
@@ -19707,6 +19720,9 @@ test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置�
     const composerHit = await mountComposer(getState);
     assert.ok(flatText(findByClass(composerHit.tree, 'dsafm_seatwrap')).includes(composerHit.dicts['restartRequired.service']), `composer ${name}命中重启提示`);
   }
+  const composerRestartInstall = await mountComposer({ ok: true, value: restartInstall });
+  assert.ok(flatText(findByClass(composerRestartInstall.tree, 'dsafm_seatwrap')).includes(composerRestartInstall.dicts['restartRequired.service']), 'composer 成功响应带待重启安装态显示明确重启用提示');
+  assert.equal(findByClass(composerRestartInstall.tree, 'dsafm_seat'), undefined, 'composer 待重启不显示可用座位');
   const composerGeneric = await mountComposer('failed');
   assert.equal(findByClass(composerGeneric.tree, 'dsafm_seatwrap'), undefined, 'composer 普通失败不显示重启提示');
   const mountDock = async (pendingState, secondPendingState) => {
@@ -19745,6 +19761,9 @@ test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置�
     throw failure;
   });
   assert.ok(JSON.stringify(dockCodeObject).includes(DOCK_TEXT['restartRequired.service']), '待审批卡抛出仅 code 标识的错误对象也命中重启提示');
+  const dockRestartInstall = await mountDock({ ok: true, value: restartInstall });
+  assert.ok(JSON.stringify(dockRestartInstall).includes(DOCK_TEXT['restartRequired.service']), '待审批卡成功响应带待重启安装态显示明确重启用提示');
+  assert.equal(JSON.stringify(dockRestartInstall).includes(DOCK_TEXT['dock.initialReadFailed']), false, '待重启不误显普通读取失败文案');
   const dockGeneric = await mountDock({ ok: false, error: { code: 'internal/boom', message: 'failed' } });
   assert.ok(JSON.stringify(dockGeneric).includes(DOCK_TEXT['dock.initialReadFailed']), '待审批卡普通读取失败沿用原提示');
   assert.equal(JSON.stringify(dockGeneric).includes(DOCK_TEXT['restartRequired.service']), false, '待审批卡普通失败不误报重启');

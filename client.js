@@ -3351,6 +3351,16 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
+		 * 成功响应中的安装态是否要求重启（运行中才启用、宿主本次启动时没有该 bundle）。
+		 * 服务可能已能应答 `getState`，但仍须重启后才能作为可用状态展示。
+		 * @param {unknown} value - 成功响应的 `value`（getState／pendingState）。
+		 * @returns {boolean} 安装态为 `restart-required` 时为 true。
+		 */
+		function isRestartRequiredInstall(value) {
+			return value !== null && typeof value === "object" && value.install?.status === "restart-required";
+		}
+
+		/**
 		 * composer 的审查模型下拉：模型段 + 档位段的两段式菜单（design §7.3）。
 		 *
 		 * 状态来自 RPC `approveForMe/getState`；选择写入 `approveForMe/setSessionModel`，
@@ -3488,7 +3498,9 @@ window.__ModuleLoader__.load({
 							setServiceRestartHint(isRestartRequiredServiceError(response));
 							return;
 						}
-						setServiceRestartHint(false);
+						const restartRequired = isRestartRequiredInstall(response.value);
+						setServiceRestartHint(restartRequired);
+						if (restartRequired) return;
 						const next = JSON.stringify([requestSession, signatureOf(response.value)]);
 						if (next === lastSignatureRef.current) return;
 						lastSignatureRef.current = next;
@@ -5128,6 +5140,11 @@ window.__ModuleLoader__.load({
 							if (alive !== true || myGen !== pollGen) return;
 							if (response?.ok !== true) {
 								setRestartRequired(isRestartRequiredServiceError(response));
+								setStale(true);
+								return;
+							}
+							if (isRestartRequiredInstall(response.value)) {
+								setRestartRequired(true);
 								setStale(true);
 								return;
 							}
@@ -8236,7 +8253,7 @@ window.__ModuleLoader__.load({
 							failGetState(response);
 							return;
 						}
-						setGetStateRestartHint(false);
+						setGetStateRestartHint(isRestartRequiredInstall(response.value));
 						applyGetStateValue(response);
 						setGetStatePhase("loaded");
 					})
@@ -8614,7 +8631,7 @@ window.__ModuleLoader__.load({
 					if (response?.ok !== true || response.value === null || typeof response.value !== "object") {
 						failGetState(response);
 					} else {
-						setGetStateRestartHint(false);
+						setGetStateRestartHint(isRestartRequiredInstall(response.value));
 						setPresetCatalogRestartHint(false);
 						applyGetStateValue(response);
 						setGetStatePhase("loaded");
@@ -10949,13 +10966,14 @@ window.__ModuleLoader__.load({
 				}
 				const view = installState;
 				if (getStateRestartHint || presetCatalogRestartHint) {
+					const knownRestartRequired = view?.status === "restart-required";
 					return jsxRuntime.jsxs("div", {
 						key: "install",
 						className: "dsafm_native_notice dsafm_install_notice",
 						role: "status",
 						children: [
-							jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: t("install.unknown") }),
-							jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: t("restartRequired.service") }),
+							...(knownRestartRequired ? [] : [jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: t("install.unknown") }, "unknown")]),
+							jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: t("restartRequired.service") }, "restart"),
 						],
 					});
 				}
