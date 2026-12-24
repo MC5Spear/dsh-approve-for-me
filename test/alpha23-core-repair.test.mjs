@@ -534,6 +534,46 @@ test('alpha23-4b：调查轮次压缩保留每轮来源与 resume，模型可见
   assert.ok(materials.materialStatus.omissions.some((item) => item.compression === 'summary' && item.batch === 2), '新省略记录带批次 2');
 });
 
+test('alpha23-4c：单条原块被分段压缩时覆盖条数仍按原条计，与省略说明一致且内部保留各段来源', () => {
+  const sources = [
+    {
+      kind: 'material-block', sessionId: 's1', seq: 10, range: [10, 10], category: 'user-authority', type: 'user/message',
+      sourceKind: 'user', role: 'current', coverage: 'block-text 0-120', gaps: [], resume: 'history_page scope=current eventSeq=10 offset=0',
+    },
+    {
+      kind: 'material-block', sessionId: 's1', seq: 10, range: [10, 10], category: 'user-authority', type: 'user/message',
+      sourceKind: 'user', role: 'current', coverage: 'block-text 120-260', gaps: [], resume: 'history_page scope=current eventSeq=10 offset=120',
+    },
+  ];
+  const summary = {
+    category: 'summary', sessionId: 's1', type: 'review-compression', sourceKind: 'review-compression',
+    role: 'current', obtainedBy: 'review-compression', protected: true, compressionBatch: 1,
+    note: 'Summary generated inside this review only for locating the original evidence.',
+    facts: {
+      kind: 'review-compression', replacement: 'these sources were replaced in the working copy; originals stay addressable through resume locations',
+      sources, gaps: [], resume: ['history_page scope=current eventSeq=10 offset=0', 'history_page scope=current eventSeq=10 offset=120'],
+      coverage: 'generated summary; program-supplied source map and resume points', notAuthorization: true,
+    },
+    text: 'SEGMENTED-SUMMARY',
+  };
+  const materials = {
+    sessionId: 's1', cutSeq: 10, action: { sessionId: 's1', text: 'write TARGET.txt' }, blocks: [summary],
+    materialStatus: {
+      sources: [], summaries: [], pendingInput: { nextTurn: 0, nextStep: 0 }, pendingSnapshot: [], sourceAskCalls: [],
+      omissions: [{ sessionId: 's1', category: 'user/message', seq: 10, seqRange: [10, 10], batch: 1, reason: 'material compacted', compression: 'summary' }],
+      readFailures: [], notes: [], unknownSources: 0, cwdKnown: true,
+    },
+    budget: { windowKnown: true, contextWindow: 65536, inputBudget: 45056, overheadTokens: 0, estimatedTokens: 1, estimatedBytes: 1, estimatedChars: 1 },
+  };
+  const blockText = renderMaterials(materials, 'en').find((block) => block.category === 'summary').text;
+  assert.match(blockText, /"count":1/u, '分段来源仍按 1 条原块覆盖计数');
+  assert.match(blockText, /"seqRange":\[10,10\]/u);
+  assert.equal(summary.facts.sources.length, 2, '内部 source map 保留两个分段及各自查看范围');
+  const status = renderMaterialStatus(materials, 'en');
+  const line = status.split('\n').find((item) => item.includes('summary compaction')) ?? '';
+  assert.ok(line.includes('1 items covered'), `省略聚合条数与覆盖一致，实际：${line}`);
+});
+
 test('alpha23-3b：65,536 窗口/45,056 输入预算下 120 条用户原话分批压缩后元数据大降并进入最终审批调用', async () => {
   const events = [];
   let seq = 0;
