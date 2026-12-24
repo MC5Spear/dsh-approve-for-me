@@ -2459,7 +2459,7 @@ window.__ModuleLoader__.load({
 			".dsafm_dock_cmdlabel{font-size:11px;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_action_cwd{display:flex;align-items:baseline;gap:6px;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			".dsafm_action_cwd code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}",
-			".dsafm_cmdbox_note{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}",
+			".dsafm_cmdbox_note{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			".dsafm_dock_cmdhead{display:flex;justify-content:space-between;align-items:baseline;gap:8px}",
 			".dsafm_dock_tool{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:11px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			// 命令块行高 1.5×12px＝18px、上下内边距 6px；pre 浏览器默认 content-box（实测
@@ -2470,9 +2470,9 @@ window.__ModuleLoader__.load({
 			".dsafm_dock_cmd_open{max-height:min(240px,30vh);overflow-y:auto}",
 			// 无可展示动作的最小缺失说明，以及全文加载／读取失败／暂不可取／已确证结束的提示行
 			// （design §10.4）：提示行保留预览，只说明当前不是完整动作；终态用三级文字，不伪装成故障。
-			".dsafm_dock_cmdmissing{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}",
+			".dsafm_dock_cmdmissing{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			".dsafm_dock_cmdissue{font-size:11px;line-height:16px;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}",
-			".dsafm_dock_cmdissue_ended{color:var(--dsw-alias-label-tertiary)}",
+			".dsafm_dock_cmdissue_ended{color:var(--dsw-alias-label-secondary)}",
 			// 操作行右下角（原生 actionRow 同款：右对齐、先拒绝后允许一次；拒绝 hover 用主题危险交互色）。
 			".dsafm_dock_actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:none;padding:10px 16px 14px}",
 			".dsafm_dock_btn{display:inline-flex;align-items:center;height:28px;padding:0 14px;border:.5px solid var(--dsw-alias-border-l4);border-radius:8px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",
@@ -2483,19 +2483,19 @@ window.__ModuleLoader__.load({
 			".dsafm_dock_btn_allow{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-layer-1)}",
 			".dsafm_dock_btn_allow:hover:not(:disabled){filter:brightness(1.05)}",
 			".dsafm_dock_err{font-size:12px;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}",
-			".dsafm_dock_stale{font-size:11px;color:var(--dsw-alias-label-tertiary)}",
+			".dsafm_dock_stale{font-size:11px;color:var(--dsw-alias-label-secondary)}",
 			// 故障定位事实块（requirements §6.4.4「故障处」「原位操作」）：逐行事实＋原位操作；按钮复用定位按钮样式。
 			".dsafm_limit{display:flex;flex-direction:column;gap:2px;margin-top:4px}",
 			".dsafm_conclusion{display:flex;flex-direction:column;gap:2px;margin-top:4px}",
 			".dsafm_conclusion_line{margin:0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			".dsafm_limit_line{margin:0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
-			".dsafm_limit_action{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}",
+			".dsafm_limit_action{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_limit .dsafm_limit_locate{align-self:flex-start;margin-top:2px}",
 			".dsafm_dock_readfail{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",
 			// 待答卡的「说明／收起说明」入口（requirements §6.4.4）：停止步骤按需展开，不常驻；
 			// 说明文字用三级文字、进滚动区，逐行断行。
 			".dsafm_dock_helpwrap{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0}",
-			".dsafm_dock_notice{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);word-break:normal;overflow-wrap:break-word}",
+			".dsafm_dock_notice{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);word-break:normal;overflow-wrap:break-word}",
 			// 发送确认挑战面板（发送确认暂停恢复）：与命令块同级的模块底块，条目逐行断行；内部操作行
 			// 复用 dsafm_dock_actions 的内边距收进面板（贴滚动区宽度，不顶到卡边）。
 			".dsafm_button{border:none;background:none;padding:0;font:inherit;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);cursor:pointer}",
@@ -2582,7 +2582,7 @@ window.__ModuleLoader__.load({
 			".dsafm_review_bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;position:relative;z-index:3;-webkit-app-region:no-drag;app-region:no-drag}",
 			".dsafm_review_filters{display:flex;align-items:center;gap:4px;padding:2px 0;-webkit-app-region:no-drag;app-region:no-drag}",
 			".dsafm_review_bar button,.dsafm_filter{min-height:28px;padding:4px 10px;box-sizing:border-box;-webkit-app-region:no-drag;app-region:no-drag;position:relative;z-index:2}",
-			".dsafm_review_count{flex:1;min-width:0;color:var(--dsw-alias-label-tertiary);font-size:12px}",
+			".dsafm_review_count{flex:1;min-width:0;color:var(--dsw-alias-label-secondary);font-size:12px}",
 			".dsafm_review_list{display:flex;flex-direction:column;gap:6px}",
 			".dsafm_review_item{display:flex;flex-direction:column;gap:2px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-module-platform);padding:8px 10px;min-width:0}",
 			".dsafm_review_head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 8px;align-items:baseline;min-width:0;border:none;background:none;cursor:pointer;font-family:inherit;color:inherit;text-align:left;padding:0;width:100%}",
@@ -2595,9 +2595,9 @@ window.__ModuleLoader__.load({
 			".dsafm_review_text{font-family:var(--ds-font-family-code);font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:var(--dsw-alias-bg-module-platform);border-radius:8px;padding:8px 10px;color:var(--dsw-alias-label-primary)}",
 			// 专项规则判断理由三句各占一段（design §8.4）；span 在 pre-wrap 文本块里需显式块级，否则连成一行。
 			".dsafm_review_sentence{display:block}",
-			".dsafm_review_absent{color:var(--dsw-alias-label-tertiary);font-size:12px}",
+			".dsafm_review_absent{color:var(--dsw-alias-label-secondary);font-size:12px}",
 			".dsafm_review_source{color:var(--dsw-alias-label-secondary);font-size:12px;margin:-2px 0 4px;overflow-wrap:anywhere}",
-			".dsafm_review_hint{color:var(--dsw-alias-label-tertiary);font-size:12px;overflow-wrap:anywhere}",
+			".dsafm_review_hint{color:var(--dsw-alias-label-secondary);font-size:12px;overflow-wrap:anywhere}",
 			// 容器窄于 440px（430px 窗口且侧栏展开时内容区远窄于窗口）：模型与档位下拉改为上下排列；
 			// 标签组独占一行，「已单独设置／恢复默认」整块换行（右组不收缩会把长标签挤成两三行、断点落在
 			// 括号内）。规则表与并发表（design §10.2）：表头隐藏、行收单列，每个单元格的列名恢复可见并按自身

@@ -19474,7 +19474,7 @@ test('次要文字对比度：关联命令/操作参数/申请理由与设置页
   assert.ok(contrast(DARK_SECONDARY, DARK_BG_LAYER_2) >= 4.5, '深色次级 token 在层二底达到 4.5:1');
   assert.ok(contrast(DARK_SECONDARY, DARK_BG_LAYER_3) >= 4.5, '深色次级 token 在层三底达到 4.5:1');
   assert.ok(contrast(LIGHT_TERTIARY, LIGHT_BG_LAYER_2) < 4.5, '浅色旧三级 token 确实不达 4.5:1（不能继续用于正文小字）');
-  for (const selector of ['dsafm_dock_cmdlabel', 'dsafm_dock_reason', 'dsafm_dock_reasonlabel', 'dsafm_readonly', 'dsafm_rp_state', 'dsafm_hint', 'dsafm_picker_meta', 'dsafm_option_sub', 'dsafm_f_hint']) {
+  for (const selector of ['dsafm_dock_cmdlabel', 'dsafm_dock_reason', 'dsafm_dock_reasonlabel', 'dsafm_readonly', 'dsafm_rp_state', 'dsafm_hint', 'dsafm_picker_meta', 'dsafm_option_sub', 'dsafm_f_hint', 'dsafm_cmdbox_note', 'dsafm_dock_cmdmissing', 'dsafm_dock_cmdissue_ended', 'dsafm_dock_stale', 'dsafm_limit_action', 'dsafm_dock_notice', 'dsafm_review_count', 'dsafm_review_absent', 'dsafm_review_hint']) {
     assert.ok(ruleOf(selector).includes('color:var(--dsw-alias-label-secondary)'), `${selector} 使用达标次级 token（浅色 ≥4.5，深色 normal）`);
   }
 });
