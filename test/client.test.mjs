@@ -3586,7 +3586,8 @@ test('composer 空全局默认提示（ISS-654）：跟随成功用中性来源�
   assert.equal(findAllByClass(wrap, 'dsafm_noteline').length, 0, '来源说明不再常驻按钮下方');
   const sourceItem = findNode(wrap, primitivesStub.Menu).props.items.find((item) => item.id === '__source_note__');
   assert.ok(sourceItem, '来源说明在菜单顶部');
-  assert.equal(sourceItem.label, dicts.zh['composer.currentSource'].replace('{source}', dicts.zh['layer.follow-parent']), '顶层说明实际来源是跟随执行助手');
+  assert.equal(sourceItem.text, dicts.zh['composer.currentSource'].replace('{source}', dicts.zh['layer.follow-parent']), '顶层说明实际来源是跟随执行助手');
+  assert.equal(sourceItem.label, undefined, '菜单标签项按宿主契约只用 text');
   assert.doesNotMatch(JSON.stringify(sourceItem), /不可用|故障|警告/u, '来源行不带警告措辞');
 });
 
@@ -3638,7 +3639,7 @@ test('composer 空全局默认提示（ISS-654）：生效模型为空时中性�
   assert.equal(findAllByClass(wrap, 'dsafm_noteline').length, 0, '来源说明不再常驻按钮下方');
   const sourceItem = findNode(wrap, primitivesStub.Menu).props.items.find((item) => item.id === '__source_note__');
   assert.ok(sourceItem, '来源说明在菜单顶部');
-  const text = sourceItem.label;
+  const text = sourceItem.text;
   assert.equal(text, dicts.zh['composer.currentSource'].replace('{source}', dicts.zh['layer.follow-parent']), '来源说明不依赖生效模型是否存在');
   assert.doesNotMatch(text, /实际使用/u, 'effectiveModel 为空串时不补「实际使用」句');
 });
@@ -3745,8 +3746,8 @@ test('composer 空全局默认提示（ISS-654）：被有效映射截住时用�
   assert.equal(findAllByClass(wrap, 'dsafm_noteline').length, 0, '规则说明不再常驻按钮下方');
   const sourceItem = findNode(wrap, primitivesStub.Menu).props.items.find((item) => item.id === '__source_note__');
   assert.ok(sourceItem, '规则说明在菜单顶部');
-  assert.equal(sourceItem.label, dicts.zh['composer.ruleNext'].replace('{model}', 'zai/glm-5.3'), '规则行说明实际接收方');
-  assert.doesNotMatch(sourceItem.label, /跟随/u, '被映射截住不得声称当前跟随');
+  assert.equal(sourceItem.text, dicts.zh['composer.ruleNext'].replace('{model}', 'zai/glm-5.3'), '规则行说明实际接收方');
+  assert.doesNotMatch(sourceItem.text, /跟随/u, '被映射截住不得声称当前跟随');
   assert.doesNotMatch(JSON.stringify(wrap), /本会话未单独选择审查模型/, '不得误用已退役的 followParent 键文案');
 });
 
@@ -3795,7 +3796,7 @@ test('空全局默认提示：规则模型缺席时退回中性来源行，不�
   assert.equal(findAllByClass(wrap, 'dsafm_noteline').length, 0, '来源说明不再常驻按钮下方');
   const sourceItem = findNode(wrap, primitivesStub.Menu).props.items.find((item) => item.id === '__source_note__');
   assert.ok(sourceItem, '仍给出菜单顶部来源说明');
-  assert.equal(sourceItem.label, dicts.zh['composer.currentSource'].replace('{source}', dicts.zh['layer.parent-map']), '模型缺席时说明规则来源，不空出 {model}');
+  assert.equal(sourceItem.text, dicts.zh['composer.currentSource'].replace('{source}', dicts.zh['layer.parent-map']), '模型缺席时说明规则来源，不空出 {model}');
   assert.equal(JSON.stringify(tree).includes('此会话按规则使用 。'), false, '不得拼出残句');
   assert.doesNotMatch(JSON.stringify(tree), /按规则使用\s*。/u, '不得留下空的按规则使用句');
   assert.equal(findAllByClass(wrap, 'dsafm_warnline').length, 0, '中性来源不是警告');
@@ -3846,7 +3847,7 @@ test('空全局默认提示：未知生效层用中性来源行写明未知，�
   assert.equal(findAllByClass(wrap, 'dsafm_noteline').length, 0, '来源说明不再常驻按钮下方');
   const sourceItem = findNode(wrap, primitivesStub.Menu).props.items.find((item) => item.id === '__source_note__');
   assert.ok(sourceItem, '未知生效层仍在菜单顶部说明');
-  assert.equal(sourceItem.label, dicts.zh['composer.currentSource'].replace('{source}', dicts.zh['enum.unknown'].replace('{v}', 'future-layer')), '未知层按「{v}（含义未知）」写明来源');
+  assert.equal(sourceItem.text, dicts.zh['composer.currentSource'].replace('{source}', dicts.zh['enum.unknown'].replace('{v}', 'future-layer')), '未知层按「{v}（含义未知）」写明来源');
   assert.equal(findAllByClass(wrap, 'dsafm_warnline').length, 0, '未知层不冒充不可用警告');
 });
 
@@ -19526,7 +19527,8 @@ test('窄屏选模触发器：保留模型与档位结构供窄容器隐藏前�
   assert.equal(flatText(findByClass(zhSeat, 'dsafm_seat_effort_suffix')), '（模型默认）', '默认括号独立成段供窄容器隐藏');
   assert.equal(flatText(findByClass(zhSeat, 'dsafm_seat_effort')), ' · 自动（模型默认）', '宽屏档位段保持完整默认文案');
   const zhSource = findNode(zhWrap, primitivesStub.Menu).props.items.find((item) => item.id === '__source_note__');
-  assert.equal(zhSource.label, dicts.zh['composer.currentSource'].replace('{source}', dicts.zh['layer.global']), '菜单顶部显示当前实际来源');
+  assert.equal(zhSource.text, dicts.zh['composer.currentSource'].replace('{source}', dicts.zh['layer.global']), '菜单顶部标签项按宿主 MenuLabel 契约以 text 显示当前实际来源');
+  assert.equal(zhSource.label, undefined, '标签项不写宿主不识别的 label 字段');
   const enTree = await mount(dicts.en);
   const enSeat = findNode(enTree, primitivesStub.Menu).props.anchor;
   assert.equal(flatText(findByClass(enSeat, 'dsafm_seat_prefix')), 'Review model: ', '英文前缀独立成段');
@@ -19534,9 +19536,11 @@ test('窄屏选模触发器：保留模型与档位结构供窄容器隐藏前�
   assert.equal(flatText(findByClass(enSeat, 'dsafm_seat_effort_suffix')), ' (model default)', '英文默认括号独立成段');
   assert.equal(flatText(findByClass(enSeat, 'dsafm_seat_effort')), ' · Auto (model default)', '英文宽屏档位段完整');
   const enSource = findNode(findByClass(enTree, 'dsafm_seatwrap'), primitivesStub.Menu).props.items.find((item) => item.id === '__source_note__');
-  assert.equal(enSource.label, dicts.en['composer.currentSource'].replace('{source}', dicts.en['layer.global']), '英文菜单顶部当前来源');
+  assert.equal(enSource.text, dicts.en['composer.currentSource'].replace('{source}', dicts.en['layer.global']), '英文菜单顶部当前来源');
+  assert.equal(enSource.label, undefined, '英文标签项同样只用 text');
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
   assert.ok(source.includes('"@container dsafmseat (max-width:340px){.dsafm_seat_prefix,.dsafm_seat_effort_suffix{display:none}}"'), '窄容器隐藏前缀与模型默认括号');
+  assert.ok(source.includes('"@media (width < 520px){.dsafm_seat_prefix,.dsafm_seat_effort_suffix{display:none}}"'), '视口 <520px 同样隐藏前缀与模型默认括号');
   assert.ok(source.includes('.dsafm_seatwrap{container-type:inline-size;container-name:dsafmseat}'), '座位包裹层建立容器查询');
   assert.ok(source.includes('.dsafm_compact_sep{margin:0 2px}'), '紧凑状态条分隔点两侧留空隙');
 });

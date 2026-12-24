@@ -2529,6 +2529,7 @@ window.__ModuleLoader__.load({
 			".dsafm_seat_effort_base,.dsafm_seat_effort_suffix{white-space:nowrap}",
 			// 窄容器（430px 视口下座位可用宽约 200px）隐藏「审查模型：」前缀与「（模型默认）」括号，保留模型名与档位。
 			"@container dsafmseat (max-width:340px){.dsafm_seat_prefix,.dsafm_seat_effort_suffix{display:none}}",
+			"@media (width < 520px){.dsafm_seat_prefix,.dsafm_seat_effort_suffix{display:none}}",
 			".dsafm_effort_label{flex:none;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}",
 			".dsafm_seat_pending{flex:0 1 auto;min-width:0;font-size:11px;color:#92400e;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
 			"body[data-ds-dark-theme] .dsafm_seat_pending{color:var(--dsw-alias-state-warn-primary)}",
@@ -4037,7 +4038,7 @@ window.__ModuleLoader__.load({
 				onClose: () => setOpen(false),
 				items: [
 					// 当前来源说明放在菜单顶部，不再占按钮下方的常驻行。
-					...(menuSourceLabel === null ? [] : [{ id: "__source_note__", type: "label", label: menuSourceLabel }]),
+					...(menuSourceLabel === null ? [] : [{ id: "__source_note__", type: "label", text: menuSourceLabel }]),
 					{ id: "__restore_default__", label: restoreDefaultLabel },
 					...(modelItems.length === 0 ? [{ id: "__empty__", label: t("composer.empty"), disabled: true }] : modelItems),
 				],
