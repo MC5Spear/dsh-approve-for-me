@@ -288,6 +288,7 @@ window.__ModuleLoader__.load({
 			"composer.actualModel": "实际使用：{model}",
 			"composer.actualUnknown": "尚不能确定实际模型。",
 			"composer.source": "来源：{source}",
+			"composer.currentSource": "当前：{source}",
 			"composer.unspecified": "未指定",
 			"composer.empty": "没有可选模型",
 			"composer.catalogFailed": "未能读取模型目录。请检查模型服务后重试。",
@@ -1290,6 +1291,7 @@ window.__ModuleLoader__.load({
 			"composer.actualModel": "Model used: {model}",
 			"composer.actualUnknown": "The model in use could not be confirmed.",
 			"composer.source": "Source: {source}",
+			"composer.currentSource": "Current: {source}",
 			"composer.unspecified": "Not specified",
 			"composer.empty": "No models available",
 			"composer.catalogFailed": "Could not load the model catalog. Check the model service and try again.",
@@ -2281,13 +2283,13 @@ window.__ModuleLoader__.load({
 			// 资料使用提醒（requirements §6.4、design §10.2 INV-10）：在隐私组标题下常驻，不逐次弹确认；
 			".dsafm_datause{margin:4px 0 8px;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-bg-module-platform);font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_datause_title{font-weight:600;color:var(--dsw-alias-label-primary);margin-bottom:2px}",
-			".dsafm_readonly{margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}",
+			".dsafm_readonly{margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_repair{margin:0 0 12px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;font-size:12px;line-height:1.6}",
 			".dsafm_repair p{margin:0 0 6px}",
 			".dsafm_repair p:last-child{margin-bottom:0}",
 			".dsafm_repair_actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}",
 			// 安装说明块（requirements §6.4 第 607–608 行；design §10.3）：只读说明行，不进入保存计划。
-			".dsafm_rp_state{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}",
+			".dsafm_rp_state{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",
 			// 字段：竖排，标签行 → 控件 → 常驻说明；相邻字段 0.5px 分隔线（见官方 fields.module.css）。
 			".dsafm_field{display:flex;flex-direction:column;gap:6px;padding:12px 0}",
 			".dsafm_field + .dsafm_field{border-top:.5px solid var(--dsw-alias-border-l2)}",
@@ -2448,11 +2450,13 @@ window.__ModuleLoader__.load({
 			".dsafm_compact_status{display:flex;align-items:center;gap:0;flex:1 1 auto;min-width:0;overflow:hidden}",
 			".dsafm_compact_text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
 			".dsafm_compact_prefix,.dsafm_compact_sep,.dsafm_compact_remaining{flex:none;white-space:nowrap}",
+			".dsafm_compact_sep{margin:0 2px}",
 			".dsafm_compact_model{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
 			".dsafm_dock_reason{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);word-break:normal;overflow-wrap:break-word}",
+			".dsafm_dock_reasonlabel{color:var(--dsw-alias-label-secondary);font-weight:500}",
 			".dsafm_dock_cmdwrap{display:flex;flex-direction:column;gap:2px;min-width:0}",
 			".dsafm_dock_cmdwrap>.dsafm_button{align-self:flex-start;box-sizing:border-box;min-height:28px;padding:4px 8px;border-radius:6px;line-height:1.5}",
-			".dsafm_dock_cmdlabel{font-size:11px;color:var(--dsw-alias-label-tertiary)}",
+			".dsafm_dock_cmdlabel{font-size:11px;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_action_cwd{display:flex;align-items:baseline;gap:6px;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			".dsafm_action_cwd code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}",
 			".dsafm_cmdbox_note{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}",
@@ -2511,7 +2515,7 @@ window.__ModuleLoader__.load({
 			".dsafm_seat_err{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-state-error-primary);margin-left:6px}",
 			".dsafm_form,.dsafm_dock,.dsafm_review,.dsafm_seatwrap{--dsafm-warn-text:#92400e}",
 			"body[data-ds-dark-theme] .dsafm_form,body[data-ds-dark-theme] .dsafm_dock,body[data-ds-dark-theme] .dsafm_review,body[data-ds-dark-theme] .dsafm_seatwrap{--dsafm-warn-text:var(--dsw-alias-state-warn-label)}",
-			".dsafm_hint{color:var(--dsw-alias-label-tertiary);font-size:12px;overflow-wrap:anywhere}",
+			".dsafm_hint{color:var(--dsw-alias-label-secondary);font-size:12px;overflow-wrap:anywhere}",
 			// 座位按内容取宽，窄视口下会越出视口（不加上限时 375 英文档右缘 378）；上限取「容器宽」与
 			// 「视口宽减 156（左邻接约 124 与右缘留白约 32 的预算）」的较小值，模型段随省略号收缩、档位段保持完整。
 			// 宿主布局变化时重核该预算。
@@ -2519,8 +2523,12 @@ window.__ModuleLoader__.load({
 			".dsafm_seat:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}",
 			".dsafm_seat:disabled{cursor:default;opacity:.6}",
 			// 触发器两段（design §7.3）：模型段可收缩并省略自身文本，档位段不参与省略。
+			".dsafm_seat_prefix{flex:none;white-space:nowrap}",
 			".dsafm_seat_model{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
 			".dsafm_seat_effort{flex:none;white-space:nowrap}",
+			".dsafm_seat_effort_base,.dsafm_seat_effort_suffix{white-space:nowrap}",
+			// 窄容器（430px 视口下座位可用宽约 200px）隐藏「审查模型：」前缀与「（模型默认）」括号，保留模型名与档位。
+			"@container dsafmseat (max-width:340px){.dsafm_seat_prefix,.dsafm_seat_effort_suffix{display:none}}",
 			".dsafm_effort_label{flex:none;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}",
 			".dsafm_seat_pending{flex:0 1 auto;min-width:0;font-size:11px;color:#92400e;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
 			"body[data-ds-dark-theme] .dsafm_seat_pending{color:var(--dsw-alias-state-warn-primary)}",
@@ -2528,6 +2536,7 @@ window.__ModuleLoader__.load({
 			// composer 工具行里的包裹层是宿主 flex 项：先让出宿主模式控件的自然宽度，自己占用剩余并允许收缩，
 			// 避免窄屏（430px）下宿主把模式容器压缩到内容溢出、与本控件重叠。
 			".dsafm_seatwrap{display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;flex:1 1 0;max-width:100%}",
+			".dsafm_seatwrap{container-type:inline-size;container-name:dsafmseat}",
 			".dsafm_official_auto{flex-wrap:wrap;row-gap:4px}",
 			".dsafm_official_auto_settings{color:var(--dsw-alias-state-warn-label);text-decoration:underline;text-underline-offset:2px}",
 			// 带提示时宿主在包裹层里再套一层锚点（min-width:auto），其内容宽度可超出包裹层；
@@ -2544,13 +2553,13 @@ window.__ModuleLoader__.load({
 			".dsafm_stack{display:flex;flex-direction:column;gap:6px;min-width:0}",
 			".dsafm_picker{display:flex;align-items:center;gap:8px;width:100%;text-align:left;cursor:pointer}",
 			".dsafm_picker_text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
-			".dsafm_picker_meta{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary)}",
+			".dsafm_picker_meta{flex:none;font-size:11px;color:var(--dsw-alias-label-secondary)}",
 			".dsafm_popover{display:flex;flex-direction:column;gap:2px;border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-2);padding:6px;max-height:240px;overflow:auto}",
 			".dsafm_option{display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border-radius:8px;cursor:pointer}",
 			".dsafm_option:hover{background:var(--dsw-alias-interactive-bg-hover)}",
 			".dsafm_option_text{display:flex;flex-direction:column;gap:2px;min-width:0}",
 			".dsafm_option_title{display:flex;align-items:center;gap:6px}",
-			".dsafm_option_sub{font-size:11px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}",
+			".dsafm_option_sub{font-size:11px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			".dsafm_tag{font-size:10px;line-height:14px;padding:0 6px;border-radius:7px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary)}",
 			// 官方 auto 标记用警示色（design §10.2）：与“默认”标签区分，不只靠颜色——文字本身写明“不接管”。
 			".dsafm_tag_auto{background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label)}",
@@ -2596,7 +2605,7 @@ window.__ModuleLoader__.load({
 			// （无 @supports 保护），不支持容器查询的浏览器连宿主设置页也无法正确呈现；而按视口隐藏表头却
 			// 按容器显示列名，会在视口 ≤520px、容器 >440px 时重现前面的列名辨认问题。
 			"@container dsafm (max-width:440px){.dsafm_ctl{flex-direction:column}.dsafm_ctl>*{width:100%}.dsafm_f_head{flex-wrap:wrap}.dsafm_labelgroup{min-width:100%}.dsafm_footer{flex-wrap:wrap}.dsafm_map_head,.dsafm_cmap_head{display:none}.dsafm_map_row,.dsafm_cmap_row{grid-template-columns:minmax(0,1fr)}.dsafm_cell_label{position:static;width:auto;height:auto;margin:0;overflow:visible;clip:auto;white-space:normal}.dsafm_map_rowwrap + .dsafm_map_rowwrap{margin-top:4px;padding-top:10px;border-top:.5px solid var(--dsw-alias-border-l2)}}",
-			".dsafm_config_error{margin:0 0 10px}",".dsafm_config_error_item{margin-top:4px;overflow-wrap:anywhere}",".dsafm_config_error code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px}",".dsafm_group_panel .dsafm_subfold{margin:6px 0;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;padding:0 10px}",".dsafm_subfold_head{cursor:pointer;padding:8px 0;font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary)}",".dsafm_taskconc{display:flex;flex-direction:column;gap:6px;min-width:0}",".dsafm_switch{align-self:flex-start;min-height:24px;padding:2px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:12px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;cursor:pointer}",".dsafm_switch[aria-checked='true']{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary)}",".dsafm_switch:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",".dsafm_taskconc_count{display:flex;align-items:center;gap:8px;min-width:0}",".dsafm_field_error{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}",".dsafm_risk_title{margin:0 0 2px;font-weight:600;color:var(--dsafm-warn-text)}",".dsafm_riskpart{margin:0;font-size:12px;line-height:1.6;color:var(--dsafm-warn-text)}",".dsafm_f_warn.dsafm_riskline.dsafm_risk_task{padding:8px 10px}",".dsafm_auto_short{display:inline-flex;align-items:center;gap:4px;color:var(--dsafm-warn-text);border-color:var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary)}",".dsafm_dockcard_compact{display:flex;flex-direction:column;gap:4px;width:100%;max-width:var(--dsh-chat-content-width,760px);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,12px);background:var(--dsw-alias-bg-layer-2);font-family:var(--dsh-font-family-base,inherit);padding:8px 12px;box-sizing:border-box}",".dsafm_compact_bar{display:flex;align-items:center;gap:8px;min-width:0}",".dsafm_compact_status{flex:1;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",".dsafm_takeoverbtn{flex:none;min-height:24px;padding:2px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:8px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",".dsafm_takeoverbtn:hover{background:var(--dsw-alias-interactive-bg-hover)}",".dsafm_takeoverbtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",".dsafm_compact_summary{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",".dsafm_compact_body{display:flex;flex-direction:column;gap:6px;min-width:0;padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l2)}",".dsafm_takeover_hint{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",".dsafm_compact_body .dsafm_dock_actions{padding:0}",".dsafm_dot{display:inline-block;flex:none;width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-label-tertiary)}",".dsafm_dot_pulse{background:var(--dsw-alias-brand-primary);animation:dsafm_pulse 1.6s ease-in-out infinite}",".dsafm_dot_warn{background:var(--dsw-alias-state-warn-primary)}","@keyframes dsafm_pulse{0%,100%{opacity:1}50%{opacity:.35}}",".dsafm_dock_footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex:none;padding:8px 16px 12px;border-top:.5px solid var(--dsw-alias-border-l2)}",".dsafm_dock_footer .dsafm_dock_actions{padding:0}",".dsafm_dock_footer .dsafm_dock_actions:empty{display:none}",".dsafm_handoff_line{flex:1;min-width:0}",".dsafm_handoff_remaining{flex:none;font-weight:400;font-variant-numeric:tabular-nums}",".dsafm_handoff_timeout{font-size:12px;line-height:18px;color:var(--dsafm-warn-text)}",".dsafm_handoff_reason{display:flex;flex-direction:column;gap:4px;min-width:0}",".dsafm_handoff_reason_title{font-size:13px;line-height:18px;color:var(--dsw-alias-label-primary)}",".dsafm_handoff_cause{margin:0;font-size:13px;line-height:1.6;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}",".dsafm_dock_reasonlabel{font-weight:500}",".dsafm_effort{flex:none;font-size:11px;color:var(--dsw-alias-label-secondary)}",".dsafm_pills{display:flex;flex-wrap:wrap;gap:4px}",".dsafm_pill{display:inline-flex;align-items:center;min-height:24px;padding:2px 8px;border-radius:12px;background:var(--dsw-alias-bg-module-platform);font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",".dsafm_review_filters{display:flex;flex-wrap:wrap;gap:4px;min-width:0}",".dsafm_filter{min-height:28px;padding:4px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",".dsafm_filter:hover{background:var(--dsw-alias-interactive-bg-hover)}",".dsafm_filter_active{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary)}",".dsafm_filter:focus-visible,.dsafm_drawer_tab:focus-visible,.dsafm_copybtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",".dsafm_notice_bar{display:flex;flex-direction:column;gap:2px;padding:6px 10px;border-left:3px solid var(--dsw-alias-state-warn-secondary);border-radius:6px;background:var(--dsw-alias-state-warn-tertiary);font-size:12px;line-height:1.5;color:var(--dsafm-warn-text);overflow-wrap:anywhere}",".dsafm_notice_bar.dsafm_notice_inline{margin:4px 0}",".dsafm_review_summary{min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}",".dsafm_review_time{flex:none;font-size:11px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;white-space:nowrap}",".dsafm_review_sub{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",".dsafm_review_sub code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:11px}",".dsafm_review_note{grid-column:1/-1;font-size:11px;line-height:16px;color:var(--dsafm-warn-text);overflow-wrap:anywhere}",".dsafm_reason_card{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--dsw-alias-bg-module-platform);min-width:0}",".dsafm_manual_note{margin:0;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-primary);white-space:pre-wrap;overflow-wrap:anywhere}",".dsafm_cmdbox_wrap{display:flex;flex-direction:column;gap:4px;min-width:0}",".dsafm_cmdbox_head{display:flex;align-items:center;justify-content:space-between;gap:8px}",".dsafm_cmdbox_label{font-size:12px;color:var(--dsw-alias-label-secondary)}",".dsafm_copybtn{min-height:24px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l4);border-radius:6px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:11px;line-height:1.5;cursor:pointer}",".dsafm_cmdbox{box-sizing:border-box;margin:0;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-bg-module-platform);font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;max-height:220px;color:var(--dsw-alias-label-primary)}",".dsafm_cmdbox.dsafm_cmdbox_fold{max-height:84px;overflow:hidden}",".dsafm_review_meta_lines{display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",".dsafm_request_line,.dsafm_cwd_line{display:flex;gap:8px;align-items:baseline;min-width:0}",".dsafm_cwd_line code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;overflow-wrap:anywhere}",".dsafm_metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}",".dsafm_metric{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2);min-width:0}",".dsafm_metric_title{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}",".dsafm_metric_value{font-size:12px;line-height:1.6;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}",".dsafm_metric_sub{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",".dsafm_drawers{display:flex;flex-direction:column;gap:6px;min-width:0}",".dsafm_drawer_tabs{display:flex;flex-wrap:wrap;gap:4px}",".dsafm_drawer_tab{min-height:24px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",".dsafm_drawer_tab_active{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary)}",".dsafm_drawer_panel{display:flex;flex-direction:column;gap:8px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;min-width:0}",".dsafm_kv{display:flex;flex-direction:column;gap:4px}",".dsafm_kv_row{display:flex;gap:8px;align-items:baseline;font-size:12px;line-height:1.6;min-width:0}",".dsafm_kv_key{flex:none;color:var(--dsw-alias-label-secondary);min-width:96px}",".dsafm_kv_val{flex:1;min-width:0;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;white-space:pre-wrap}",".dsafm_reason_card .dsafm_review_section{font-size:12px;color:var(--dsw-alias-label-secondary)}","@media (max-width:430px){.dsafm_metrics{grid-template-columns:minmax(0,1fr)}.dsafm_review_head{grid-template-columns:auto minmax(0,1fr)}.dsafm_review_time{grid-column:1/-1}.dsafm_kv_row{flex-direction:column;gap:0}.dsafm_kv_key{min-width:0}}","@media (prefers-reduced-motion: reduce){.dsafm_dot_pulse{animation:none}.dsafm_group_head::before{transition:none}}",
+			".dsafm_config_error{margin:0 0 10px}",".dsafm_config_error_item{margin-top:4px;overflow-wrap:anywhere}",".dsafm_config_error code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px}",".dsafm_group_panel .dsafm_subfold{margin:6px 0;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;padding:0 10px}",".dsafm_subfold_head{cursor:pointer;padding:8px 0;font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary)}",".dsafm_taskconc{display:flex;flex-direction:column;gap:6px;min-width:0}",".dsafm_switch{align-self:flex-start;min-height:24px;padding:2px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:12px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;cursor:pointer}",".dsafm_switch[aria-checked='true']{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary)}",".dsafm_switch:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",".dsafm_taskconc_count{display:flex;align-items:center;gap:8px;min-width:0}",".dsafm_field_error{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}",".dsafm_risk_title{margin:0 0 2px;font-weight:600;color:var(--dsafm-warn-text)}",".dsafm_riskpart{margin:0;font-size:12px;line-height:1.6;color:var(--dsafm-warn-text)}",".dsafm_f_warn.dsafm_riskline.dsafm_risk_task{padding:8px 10px}",".dsafm_auto_short{display:inline-flex;align-items:center;gap:4px;color:var(--dsafm-warn-text);border-color:var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary)}",".dsafm_dockcard_compact{display:flex;flex-direction:column;gap:4px;width:100%;max-width:var(--dsh-chat-content-width,760px);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,12px);background:var(--dsw-alias-bg-layer-2);font-family:var(--dsh-font-family-base,inherit);padding:8px 12px;box-sizing:border-box}",".dsafm_compact_bar{display:flex;align-items:center;gap:8px;min-width:0}",".dsafm_compact_status{flex:1;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",".dsafm_takeoverbtn{flex:none;min-height:24px;padding:2px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:8px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",".dsafm_takeoverbtn:hover{background:var(--dsw-alias-interactive-bg-hover)}",".dsafm_takeoverbtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",".dsafm_compact_summary{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",".dsafm_compact_body{display:flex;flex-direction:column;gap:6px;min-width:0;padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l2)}",".dsafm_takeover_hint{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",".dsafm_compact_body .dsafm_dock_actions{padding:0}",".dsafm_dot{display:inline-block;flex:none;width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-label-tertiary)}",".dsafm_dot_pulse{background:var(--dsw-alias-brand-primary);animation:dsafm_pulse 1.6s ease-in-out infinite}",".dsafm_dot_warn{background:var(--dsw-alias-state-warn-primary)}","@keyframes dsafm_pulse{0%,100%{opacity:1}50%{opacity:.35}}",".dsafm_dock_footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex:none;padding:8px 16px 12px;border-top:.5px solid var(--dsw-alias-border-l2)}",".dsafm_dock_footer .dsafm_dock_actions{padding:0}",".dsafm_dock_footer .dsafm_dock_actions:empty{display:none}",".dsafm_handoff_line{flex:1;min-width:0}",".dsafm_handoff_remaining{flex:none;font-weight:400;font-variant-numeric:tabular-nums}",".dsafm_handoff_timeout{font-size:12px;line-height:18px;color:var(--dsafm-warn-text)}",".dsafm_handoff_reason{display:flex;flex-direction:column;gap:4px;min-width:0}",".dsafm_handoff_reason_title{font-size:13px;line-height:18px;color:var(--dsw-alias-label-primary)}",".dsafm_handoff_cause{margin:0;font-size:13px;line-height:1.6;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}",".dsafm_effort{flex:none;font-size:11px;color:var(--dsw-alias-label-secondary)}",".dsafm_pills{display:flex;flex-wrap:wrap;gap:4px}",".dsafm_pill{display:inline-flex;align-items:center;min-height:24px;padding:2px 8px;border-radius:12px;background:var(--dsw-alias-bg-module-platform);font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",".dsafm_review_filters{display:flex;flex-wrap:wrap;gap:4px;min-width:0}",".dsafm_filter{min-height:28px;padding:4px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",".dsafm_filter:hover{background:var(--dsw-alias-interactive-bg-hover)}",".dsafm_filter_active{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary)}",".dsafm_filter:focus-visible,.dsafm_drawer_tab:focus-visible,.dsafm_copybtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",".dsafm_notice_bar{display:flex;flex-direction:column;gap:2px;padding:6px 10px;border-left:3px solid var(--dsw-alias-state-warn-secondary);border-radius:6px;background:var(--dsw-alias-state-warn-tertiary);font-size:12px;line-height:1.5;color:var(--dsafm-warn-text);overflow-wrap:anywhere}",".dsafm_notice_bar.dsafm_notice_inline{margin:4px 0}",".dsafm_review_summary{min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}",".dsafm_review_time{flex:none;font-size:11px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;white-space:nowrap}",".dsafm_review_sub{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",".dsafm_review_sub code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:11px}",".dsafm_review_note{grid-column:1/-1;font-size:11px;line-height:16px;color:var(--dsafm-warn-text);overflow-wrap:anywhere}",".dsafm_reason_card{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--dsw-alias-bg-module-platform);min-width:0}",".dsafm_manual_note{margin:0;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-primary);white-space:pre-wrap;overflow-wrap:anywhere}",".dsafm_cmdbox_wrap{display:flex;flex-direction:column;gap:4px;min-width:0}",".dsafm_cmdbox_head{display:flex;align-items:center;justify-content:space-between;gap:8px}",".dsafm_cmdbox_label{font-size:12px;color:var(--dsw-alias-label-secondary)}",".dsafm_copybtn{min-height:24px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l4);border-radius:6px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:11px;line-height:1.5;cursor:pointer}",".dsafm_cmdbox{box-sizing:border-box;margin:0;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-bg-module-platform);font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;max-height:220px;color:var(--dsw-alias-label-primary)}",".dsafm_cmdbox.dsafm_cmdbox_fold{max-height:84px;overflow:hidden}",".dsafm_review_meta_lines{display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",".dsafm_request_line,.dsafm_cwd_line{display:flex;gap:8px;align-items:baseline;min-width:0}",".dsafm_cwd_line code{font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;overflow-wrap:anywhere}",".dsafm_metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}",".dsafm_metric{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2);min-width:0}",".dsafm_metric_title{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}",".dsafm_metric_value{font-size:12px;line-height:1.6;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}",".dsafm_metric_sub{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",".dsafm_drawers{display:flex;flex-direction:column;gap:6px;min-width:0}",".dsafm_drawer_tabs{display:flex;flex-wrap:wrap;gap:4px}",".dsafm_drawer_tab{min-height:24px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",".dsafm_drawer_tab_active{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary)}",".dsafm_drawer_panel{display:flex;flex-direction:column;gap:8px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;min-width:0}",".dsafm_kv{display:flex;flex-direction:column;gap:4px}",".dsafm_kv_row{display:flex;gap:8px;align-items:baseline;font-size:12px;line-height:1.6;min-width:0}",".dsafm_kv_key{flex:none;color:var(--dsw-alias-label-secondary);min-width:96px}",".dsafm_kv_val{flex:1;min-width:0;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere;white-space:pre-wrap}",".dsafm_reason_card .dsafm_review_section{font-size:12px;color:var(--dsw-alias-label-secondary)}","@media (max-width:430px){.dsafm_metrics{grid-template-columns:minmax(0,1fr)}.dsafm_review_head{grid-template-columns:auto minmax(0,1fr)}.dsafm_review_time{grid-column:1/-1}.dsafm_kv_row{flex-direction:column;gap:0}.dsafm_kv_key{min-width:0}}","@media (prefers-reduced-motion: reduce){.dsafm_dot_pulse{animation:none}.dsafm_group_head::before{transition:none}}",
 		].join("");
 		if (typeof document !== "undefined" && document.querySelector('style[data-plugin-css="dsh-approve-for-me"]') === null) {
 			const tag = document.createElement("style");
@@ -2619,6 +2628,41 @@ window.__ModuleLoader__.load({
 				current = current[key];
 			}
 			return current;
+		}
+
+		/**
+		 * 深拷贝配置值（保存确认后并入本地快照，避免新草稿与旧快照共享引用）。
+		 * @param {unknown} value - 任意配置值。
+		 * @returns {unknown} 副本。
+		 */
+		function copyConfigValue(value) {
+			if (value === undefined) return undefined;
+			try {
+				return typeof structuredClone === "function" ? structuredClone(value) : JSON.parse(JSON.stringify(value));
+			} catch {
+				return value;
+			}
+		}
+
+		/**
+		 * 按路径写入或删除配置值；中途缺失对象按需建层。
+		 * @param {object} root - 根对象。
+		 * @param {readonly string[]} path - 路径。
+		 * @param {unknown} value - 写入值。
+		 * @param {boolean} remove - 为真时删除末端键。
+		 * @returns {void}
+		 */
+		function writePath(root, path, value, remove) {
+			if (root === null || typeof root !== "object" || path.length === 0) return;
+			let current = root;
+			for (let index = 0; index < path.length - 1; index += 1) {
+				const key = path[index];
+				if (current[key] === null || typeof current[key] !== "object") current[key] = {};
+				current = current[key];
+			}
+			const last = path[path.length - 1];
+			if (remove) delete current[last];
+			else current[last] = value;
 		}
 
 		/**
@@ -3262,6 +3306,19 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
+		 * 运行中启用但服务尚未加载/需重启的宿主错误：gateway 的 service-unavailable /
+		 * definition-unavailable，或插件禁用时返回的 not found 文本。只用于展示重启提示，不热挂载。
+		 * @param {unknown} value - 错误原文或响应。
+		 * @returns {boolean} 是否属于服务尚未就绪。
+		 */
+		function isRestartRequiredServiceError(value) {
+			const text = typeof value === "string" ? value : value && typeof value === "object"
+				? `${typeof value.error === "string" ? value.error : ""} ${typeof value.value?.error === "string" ? value.value.error : ""}`
+				: "";
+			return /gateway\/(?:service-unavailable|definition-unavailable)|"not found" is not valid JSON|Unexpected token[^"]*"not found"/iu.test(text);
+		}
+
+		/**
 		 * composer 的审查模型下拉：模型段 + 档位段的两段式菜单（design §7.3）。
 		 *
 		 * 状态来自 RPC `approveForMe/getState`；选择写入 `approveForMe/setSessionModel`，
@@ -3286,6 +3343,8 @@ window.__ModuleLoader__.load({
 			// 模型目录读取失败：座位因无选项置灰时必须说明原因（design §7.3 失败处理），
 			// 不能只留下一颗不可点的控件。成功读取即清除。
 			const [catalogError, setCatalogError] = react.useState(false);
+			// 服务未加载（运行中启用/宿主重启前）：getState 失败时在座位位置给出重启提示，不静默消失。
+			const [serviceRestartHint, setServiceRestartHint] = react.useState(false);
 			const [effortsByRef, setEffortsByRef] = react.useState({});
 			const [open, setOpen] = react.useState(false);
 			const [busy, setBusy] = react.useState(false);
@@ -3392,13 +3451,22 @@ window.__ModuleLoader__.load({
 					.then(() => props.rpcCall("approveForMe/getState", { sessionId }))
 					.then((response) => {
 						if (requestSession !== sessionRefOf.current) return; // 过期响应：已属新会话。
-						if (aliveRef.current !== true || response?.ok !== true) return;
+						if (aliveRef.current !== true) return;
+						if (response?.ok !== true) {
+							setServiceRestartHint(isRestartRequiredServiceError(response));
+							return;
+						}
+						setServiceRestartHint(false);
 						const next = JSON.stringify([requestSession, signatureOf(response.value)]);
 						if (next === lastSignatureRef.current) return;
 						lastSignatureRef.current = next;
 						setState(response.value);
 					})
-					.catch(() => {});
+					.catch((failure) => {
+						if (requestSession === sessionRefOf.current && aliveRef.current === true) {
+							setServiceRestartHint(isRestartRequiredServiceError(failure?.message ?? String(failure)));
+						}
+					});
 			};
 
 			react.useEffect(() => {
@@ -3514,7 +3582,17 @@ window.__ModuleLoader__.load({
 				return null;
 			}
 			if (state === null) {
-				noteComposerGate({ gate: "state-null", sessionId });
+				noteComposerGate({ gate: "state-null", sessionId, serviceRestartHint });
+				if (serviceRestartHint) {
+					return jsxRuntime.jsx("div", {
+						className: "dsafm_seatwrap",
+						role: "status",
+						children: jsxRuntime.jsxs("span", {
+							className: "dsafm_warnline",
+							children: [warningIcon(), jsxRuntime.jsx("span", { children: t("presetRepair.restart") })],
+						}),
+					});
+				}
 				return null;
 			}
 			// 显隐先看服务端 `blockedBy`，再看会话自身的接管资格（design §10.3）：服务端给出非空原因时
@@ -3594,14 +3672,26 @@ window.__ModuleLoader__.load({
 			// 分隔符与档位文案。两段文本直接相连必须与单段写法逐字相同；没有可确认的生效模型时
 			// 模型段显示「未指定」，不把继承动作冒充当前值。模型引用不改写取值，只由样式省略。
 			// 拼接冒号随界面语言（design §7.5）：按同源本地化片段的汉字字符类判定，不新增字典键。
-			const labelModel =
-				model.length === 0
-					? t(pendingSession ? "composer.pendingSession" : "composer.unspecified")
-					: `${t("composer.label")}${/[\u3400-\u9fff]/u.test(t("composer.label")) ? "：" : ": "}${model}`;
-			const labelEffort =
-				model.length === 0 || effort === undefined
-					? null
-					: ` · ${effort.length === 0 ? t("effort.default") : effort}`;
+			const labelModelPrefix = model.length === 0
+				? ""
+				: `${t("composer.label")}${/[\u3400-\u9fff]/u.test(t("composer.label")) ? "：" : ": "}`;
+			const labelModelBody = model.length === 0
+				? t(pendingSession ? "composer.pendingSession" : "composer.unspecified")
+				: model;
+			const labelModel = labelModelPrefix + labelModelBody;
+			const effortLabel = model.length === 0 || effort === undefined
+				? null
+				: (effort.length === 0 ? t("effort.default") : effort);
+			// 窄屏隐藏「（模型默认）」括号只留「自动」：按同源本地化片段拆出括号后缀，不新增字典键。
+			const effortSplit = effortLabel === null
+				? null
+				: (() => {
+					const match = effortLabel.match(/^(.*?)((?:\uFF08[^\uFF08\uFF09]*\uFF09)| \([^()]*\))$/u);
+					return match === null
+						? { base: effortLabel, suffix: "" }
+						: { base: match[1], suffix: match[2] };
+				})();
+			const labelEffort = effortLabel === null ? null : ` · ${effortLabel}`;
 			const visibleLabel = labelModel + (labelEffort ?? "");
 			// 分隔符随界面语言取中文「；」或英文「; 」（design §7.3 无障碍）：不新增字典键，
 			// 按渲染语言的标签文本判定——中文标签含汉字，英文标签不含。
@@ -3741,8 +3831,23 @@ window.__ModuleLoader__.load({
 					setOpen((value) => !value);
 				},
 				children: [
-					jsxRuntime.jsx("span", { className: "dsafm_seat_model", children: labelModel }),
-					labelEffort === null ? null : jsxRuntime.jsx("span", { className: "dsafm_seat_effort", children: labelEffort }),
+					jsxRuntime.jsxs("span", {
+						className: "dsafm_seat_model",
+						children: [
+							labelModelPrefix === "" ? null : jsxRuntime.jsx("span", { className: "dsafm_seat_prefix", children: labelModelPrefix }),
+							labelModelBody,
+						],
+					}),
+					effortSplit === null ? null : effortSplit.suffix === ""
+						? jsxRuntime.jsx("span", { className: "dsafm_seat_effort", children: ` · ${effortLabel}` })
+						: jsxRuntime.jsxs("span", {
+							className: "dsafm_seat_effort",
+							children: [
+								" · ",
+								jsxRuntime.jsx("span", { className: "dsafm_seat_effort_base", children: effortSplit.base }),
+								jsxRuntime.jsx("span", { className: "dsafm_seat_effort_suffix", children: effortSplit.suffix }),
+							],
+						}),
 					fallback ? jsxRuntime.jsx("span", { className: "dsafm_badge", children: t("composer.fallbackBadge") }) : null,
 					pendingSession && model.length > 0 ? jsxRuntime.jsx("span", { className: "dsafm_seat_pending", children: t("composer.pendingSession") }) : null,
 					error === "" ? null : jsxRuntime.jsx("span", { className: "dsafm_seat_err", children: t("composer.failed") }),
@@ -3842,12 +3947,17 @@ window.__ModuleLoader__.load({
 				: (typeof followLayer === "string" ? followLayer : "");
 			const sourceText = layerOfState.length === 0
 				? null
-				: ["session", "root", "parent-map", "global", "follow-parent"].includes(layerOfState)
+				: ["session", "root", "parent-map", "global", "follow-parent", "unavailable"].includes(layerOfState)
 					? fillLiteral(t("composer.source"), "{source}", t(`layer.${layerOfState}`))
 					: fillLiteral(t("composer.source"), "{source}", fillLiteral(t("enum.unknown"), "{v}", layerOfState));
+			const currentSourceText = layerOfState.length === 0
+				? null
+				: ["session", "root", "parent-map", "global", "follow-parent", "unavailable"].includes(layerOfState)
+					? fillLiteral(t("composer.currentSource"), "{source}", t(`layer.${layerOfState}`))
+					: fillLiteral(t("composer.currentSource"), "{source}", fillLiteral(t("enum.unknown"), "{v}", layerOfState));
 			const menuSourceLabel = layerOfState === "parent-map" && followModel.length > 0
 				? fillLiteral(t("composer.ruleNext"), "{model}", followModel)
-				: sourceText;
+				: currentSourceText;
 			if (faultSessionLines.length > 0 && sourceText !== null) {
 				sessionNotes.push(jsxRuntime.jsx("div", {
 					className: "dsafm_noteline dsafm_fault_source",
@@ -5854,9 +5964,9 @@ window.__ModuleLoader__.load({
 										? jsxRuntime.jsxs(react.Fragment, {
 											children: [
 												jsxRuntime.jsx("span", { className: "dsafm_compact_prefix", children: t("cardline.reviewing.prefix") }, "prefix"),
-												jsxRuntime.jsx("span", { className: "dsafm_compact_sep", children: " · " }, "sep1"),
+												jsxRuntime.jsx("span", { className: "dsafm_compact_sep", children: "·" }, "sep1"),
 												jsxRuntime.jsx("span", { className: "dsafm_compact_model", children: status.compactModel }, "model"),
-												jsxRuntime.jsx("span", { className: "dsafm_compact_sep", children: " · " }, "sep2"),
+												jsxRuntime.jsx("span", { className: "dsafm_compact_sep", children: "·" }, "sep2"),
 												jsxRuntime.jsx("span", { className: "dsafm_compact_remaining", children: status.compactRemaining }, "remaining"),
 											],
 										})
@@ -6802,7 +6912,6 @@ window.__ModuleLoader__.load({
 			 */
 			const equationOf = (source) => {
 				const zMs = approvalMsOf(source);
-				const approvalText = zMs === null ? null : t("time.approvalOnly").replace("{duration}", formatMillis(zMs, t));
 				const timing = trajectoryTimingOf(trajectorySnapshot, source?.callId);
 				const startedMs = source?.startedAt;
 				const endedMs = source?.endedAt;
@@ -6816,7 +6925,8 @@ window.__ModuleLoader__.load({
 					&& startedMs >= timing.callTime
 					&& endedMs <= timing.time;
 				// 申请被拒、操作未执行（D9，design §10.5）：只有 allowed-once 才进入差值估算；
-				// 其余最终结果只显示已知的总时长与审批耗时，不把宿主处理拒绝的时间写成执行时间。
+				// 其余最终结果只显示已知的工具总时长（审批跨度已由第一行审批总计给出，不重复），
+				// 不把宿主处理拒绝的时间写成执行时间。
 				// 无法关联/负差/审批未知时按需求 §6.4.5 补「无法确认业务工具的执行时长。」，不以 0 补。
 				const allowedOnce = source?.finalOutcome === "allowed-once";
 				// 耗时卡片第一行已经展示审批总计；第二行只在能说明工具行总时长或业务执行差值时出现，
@@ -6828,7 +6938,6 @@ window.__ModuleLoader__.load({
 					const parts = [];
 					if (!sameAsApproval) parts.push(t("time.total").replace("{duration}", formatMillis(timing.totalMs, t)));
 					parts.push(t("time.execEstimated").replace("{duration}", formatMillis(execMs, t)));
-					if (!sameAsApproval) parts.push(approvalText);
 					if (parts.length === 0) return null;
 					return jsxRuntime.jsx("div", {
 						className: "dsafm_review_equation",
@@ -6837,7 +6946,6 @@ window.__ModuleLoader__.load({
 				}
 				if (sameAsApproval) return null;
 				const known = [t("time.total").replace("{duration}", formatMillis(timing.totalMs, t))];
-				if (approvalText !== null) known.push(approvalText);
 				const unusable = zMs === null || !coversApproval || timing.totalMs < zMs;
 				return jsxRuntime.jsx("div", {
 					className: "dsafm_review_equation",
@@ -7981,6 +8089,7 @@ window.__ModuleLoader__.load({
 		// getState 与并发健康快照（design §10.2、7.4）：首次读取未返回时不渲染空表单；
 		// 失败或安装状态未知/失败时只显示说明与“重新读取”。重新读取为异步 RPC，期间显示中间态。
 		const [getStatePhase, setGetStatePhase] = react.useState("loading");
+		const [getStateRestartHint, setGetStateRestartHint] = react.useState(false);
 		const [rereading, setRereading] = react.useState(false);
 		const [concurrencyState, setConcurrencyState] = react.useState(null);
 		// 设置页逐字段来源行（design §10.2）：只取 `getState.configSources`，客户端不拿快照 `user`/`base` 另判。
@@ -8049,9 +8158,10 @@ window.__ModuleLoader__.load({
 			 * getState 读取失败：清除依赖快照的诊断状态，页面进入“无法确认安装状态/未能读取设置”态。
 			 * @returns {void}
 			 */
-			const failGetState = () => {
+			const failGetState = (reason = "") => {
 				// 读取失败不带新鲜生效值（design §10.2）：本次“重新读取”不能用它核对，保持原有状态。
 				effectiveSourceRef.current = null;
+				setGetStateRestartHint(isRestartRequiredServiceError(reason));
 				if (loadedOnceRef.current !== true) {
 					setIssues(null);
 					setConfigState(null);
@@ -8078,14 +8188,15 @@ window.__ModuleLoader__.load({
 					.then((response) => {
 						if (alive !== true) return;
 						if (response?.ok !== true || response.value === null || typeof response.value !== "object") {
-							failGetState();
+							failGetState(response);
 							return;
 						}
+						setGetStateRestartHint(false);
 						applyGetStateValue(response);
 						setGetStatePhase("loaded");
 					})
-					.catch(() => {
-						if (alive === true) failGetState();
+					.catch((failure) => {
+						if (alive === true) failGetState(failure?.message ?? String(failure));
 					});
 				return () => {
 					alive = false;
@@ -8234,6 +8345,40 @@ window.__ModuleLoader__.load({
 		};
 
 		/**
+		 * 保存已确认生效后，把本批写入值并入本地快照：新鲜 configEffective 优先，其次用户层
+		 * 写入值。回读确认时宿主推送快照可能仍停在旧值；不并入就会清掉草稿后立刻回显旧值。
+		 * @param {object} batch - `{ops}`。
+		 * @param {object | null} effective - 新鲜生效值。
+		 * @returns {object | null} 新快照（对象身份变化以触发界面与自动重核）。
+		 */
+		const adoptConfirmedSnapshot = (batch, effective) => {
+			const live = scope.getSnapshot();
+			if (live === null || typeof live !== "object" || batch === null) return live;
+			const next = {
+				...live,
+				value: copyConfigValue(live.value ?? {}),
+				user: copyConfigValue(live.user ?? {}),
+			};
+			if (next.value === null || typeof next.value !== "object") next.value = {};
+			if (next.user === null || typeof next.user !== "object") next.user = {};
+			const hasEffective = effective !== null && typeof effective === "object";
+			for (const op of batch.ops) {
+				if (op.op === "unset") {
+					writePath(next.user, op.path, undefined, true);
+					const effectiveValue = hasEffective ? getPath(effective, op.path) : getPath(live.base, op.path);
+					if (effectiveValue === undefined) writePath(next.value, op.path, undefined, true);
+					else writePath(next.value, op.path, copyConfigValue(effectiveValue), false);
+					continue;
+				}
+				const effectiveValue = hasEffective ? getPath(effective, op.path) : undefined;
+				const actual = effectiveValue === undefined ? op.value : effectiveValue;
+				writePath(next.user, op.path, copyConfigValue(actual), false);
+				writePath(next.value, op.path, copyConfigValue(actual), false);
+			}
+			return next;
+		};
+
+		/**
 		 * 核对本批写入并落定状态（design §10.2）：用户层核对在前（快照 user 层），随后生效层核对
 		 * （有新鲜生效值 configEffective 时以其为准）。本批全部相符时显示「设置已保存。」并按草稿代次
 		 * 清暂存；否则只落定最靠前的一类事实（回读不符、生效值未应用、未恢复依次优先）及字段清单。
@@ -8248,11 +8393,13 @@ window.__ModuleLoader__.load({
 				&& !batch.ops.some((op) => op.op === "unset")
 				&& batch.ops.every((op) => sameReadbackValue(op.path.join("."), getPath(effective, op.path), op.value));
 			if (freshAll) {
+				setSnapshot(adoptConfirmedSnapshot(batch, effective));
 				settleSaveSuccess();
 				return true;
 			}
 			const facts = readbackFactsOf(batch, scope.getSnapshot(), { effective, observedPaths });
 			if (facts.mismatched.length === 0 && facts.unreset.length === 0 && facts.effMismatched.length === 0) {
+				setSnapshot(adoptConfirmedSnapshot(batch, effective));
 				settleSaveSuccess();
 				return true;
 			}
@@ -8302,6 +8449,7 @@ window.__ModuleLoader__.load({
 				// 生效值已追上：按成功清理（与确认路径同套），并退出待复核；草稿清理带
 				// 代次守卫——等待期间用户继续编辑过则保留草稿。
 				setPendingVerify(null);
+				setSnapshot(adoptConfirmedSnapshot(pendingVerify, effectiveSourceRef.current));
 				settleSaveSuccess();
 			}
 			// 仍不符：保持已落定的“已写入配置，但尚未生效”说明，等宿主继续推送快照再重核；
@@ -8340,6 +8488,7 @@ window.__ModuleLoader__.load({
 				// 用户层已落＝宿主已收单并写入；其后原请求结算只恢复保存入口，不改状态行。
 				flight.confirmed = true;
 				if (facts.effMismatched.length === 0) {
+					setSnapshot(adoptConfirmedSnapshot(flight, effective));
 					settleSaveSuccess();
 					return "saved";
 				}
@@ -8356,6 +8505,7 @@ window.__ModuleLoader__.load({
 				const freshOk = flight.ops.every((op) => sameReadbackValue(op.path.join("."), getPath(effective, op.path), op.value));
 				if (freshOk) {
 					flight.confirmed = true;
+					setSnapshot(adoptConfirmedSnapshot(flight, effective));
 					settleSaveSuccess();
 					return "saved";
 				}
@@ -8417,8 +8567,9 @@ window.__ModuleLoader__.load({
 				.then(() => rpcCall("approveForMe/getState", { sessionId: "" }))
 				.then((response) => {
 					if (response?.ok !== true || response.value === null || typeof response.value !== "object") {
-						failGetState();
+						failGetState(response);
 					} else {
+						setGetStateRestartHint(false);
 						applyGetStateValue(response);
 						setGetStatePhase("loaded");
 					}
@@ -8447,8 +8598,8 @@ window.__ModuleLoader__.load({
 						/* 控制器读取异常时保持后续状态，不伪称已核对 */
 					}
 				})
-				.catch(() => {
-					failGetState();
+				.catch((failure) => {
+					failGetState(failure?.message ?? String(failure));
 				})
 				.then(() => {
 					setRereading(false);
@@ -10787,7 +10938,9 @@ window.__ModuleLoader__.load({
 						: "";
 					issueText = reasonText ? `${t("install.failed")} · ${reasonText}` : t("install.failed");
 				} else if (status === "unknown") {
-					issueText = t("install.unknown");
+					issueText = getStateRestartHint
+						? `${t("install.unknown")}${/[\u3400-\u9fff]/u.test(t("install.unknown")) ? "" : " "}${t("presetRepair.restart")}`
+						: t("install.unknown");
 				}
 				if (configInvalid && issueText.length === 0) issueText = t("install.failed");
 				const fileServiceText = view !== null && view.fileService?.status === "unavailable" ? t("install.fileServiceUnavailable") : "";

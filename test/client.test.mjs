@@ -3586,7 +3586,7 @@ test('composer 空全局默认提示（ISS-654）：跟随成功用中性来源�
   assert.equal(findAllByClass(wrap, 'dsafm_noteline').length, 0, '来源说明不再常驻按钮下方');
   const sourceItem = findNode(wrap, primitivesStub.Menu).props.items.find((item) => item.id === '__source_note__');
   assert.ok(sourceItem, '来源说明在菜单顶部');
-  assert.equal(sourceItem.label, dicts.zh['composer.source'].replace('{source}', dicts.zh['layer.follow-parent']), '顶层说明实际来源是跟随执行助手');
+  assert.equal(sourceItem.label, dicts.zh['composer.currentSource'].replace('{source}', dicts.zh['layer.follow-parent']), '顶层说明实际来源是跟随执行助手');
   assert.doesNotMatch(JSON.stringify(sourceItem), /不可用|故障|警告/u, '来源行不带警告措辞');
 });
 
@@ -3639,7 +3639,7 @@ test('composer 空全局默认提示（ISS-654）：生效模型为空时中性�
   const sourceItem = findNode(wrap, primitivesStub.Menu).props.items.find((item) => item.id === '__source_note__');
   assert.ok(sourceItem, '来源说明在菜单顶部');
   const text = sourceItem.label;
-  assert.equal(text, dicts.zh['composer.source'].replace('{source}', dicts.zh['layer.follow-parent']), '来源说明不依赖生效模型是否存在');
+  assert.equal(text, dicts.zh['composer.currentSource'].replace('{source}', dicts.zh['layer.follow-parent']), '来源说明不依赖生效模型是否存在');
   assert.doesNotMatch(text, /实际使用/u, 'effectiveModel 为空串时不补「实际使用」句');
 });
 
@@ -3795,7 +3795,7 @@ test('空全局默认提示：规则模型缺席时退回中性来源行，不�
   assert.equal(findAllByClass(wrap, 'dsafm_noteline').length, 0, '来源说明不再常驻按钮下方');
   const sourceItem = findNode(wrap, primitivesStub.Menu).props.items.find((item) => item.id === '__source_note__');
   assert.ok(sourceItem, '仍给出菜单顶部来源说明');
-  assert.equal(sourceItem.label, dicts.zh['composer.source'].replace('{source}', dicts.zh['layer.parent-map']), '模型缺席时说明规则来源，不空出 {model}');
+  assert.equal(sourceItem.label, dicts.zh['composer.currentSource'].replace('{source}', dicts.zh['layer.parent-map']), '模型缺席时说明规则来源，不空出 {model}');
   assert.equal(JSON.stringify(tree).includes('此会话按规则使用 。'), false, '不得拼出残句');
   assert.doesNotMatch(JSON.stringify(tree), /按规则使用\s*。/u, '不得留下空的按规则使用句');
   assert.equal(findAllByClass(wrap, 'dsafm_warnline').length, 0, '中性来源不是警告');
@@ -3846,7 +3846,7 @@ test('空全局默认提示：未知生效层用中性来源行写明未知，�
   assert.equal(findAllByClass(wrap, 'dsafm_noteline').length, 0, '来源说明不再常驻按钮下方');
   const sourceItem = findNode(wrap, primitivesStub.Menu).props.items.find((item) => item.id === '__source_note__');
   assert.ok(sourceItem, '未知生效层仍在菜单顶部说明');
-  assert.equal(sourceItem.label, dicts.zh['composer.source'].replace('{source}', dicts.zh['enum.unknown'].replace('{v}', 'future-layer')), '未知层按「{v}（含义未知）」写明来源');
+  assert.equal(sourceItem.label, dicts.zh['composer.currentSource'].replace('{source}', dicts.zh['enum.unknown'].replace('{v}', 'future-layer')), '未知层按「{v}（含义未知）」写明来源');
   assert.equal(findAllByClass(wrap, 'dsafm_warnline').length, 0, '未知层不冒充不可用警告');
 });
 
@@ -5906,6 +5906,7 @@ const DOCK_TEXT = {
   "composer.actualModel": "实际使用：{model}",
   "composer.actualUnknown": "尚不能确定实际模型。",
   "composer.source": "来源：{source}",
+  "composer.currentSource": "当前：{source}",
   "composer.unspecified": "未指定",
   "composer.empty": "没有可选模型",
   "composer.catalogFailed": "未能读取模型目录。请检查模型服务后重试。",
@@ -9623,6 +9624,7 @@ const REVIEW_TEXT = {
   "composer.actualModel": "实际使用：{model}",
   "composer.actualUnknown": "尚不能确定实际模型。",
   "composer.source": "来源：{source}",
+  "composer.currentSource": "当前：{source}",
   "composer.unspecified": "未指定",
   "composer.empty": "没有可选模型",
   "composer.catalogFailed": "未能读取模型目录。请检查模型服务后重试。",
@@ -11220,7 +11222,8 @@ test('审查视图：列表行徽章、摘要与时间；详情四格与抽屉�
   assert.match(allowText, /zai\/glm-5\.3 · low/, '模型格显示实际模型与档位');
   assert.match(allowText, /本会话选择/, '模型来源层');
   assert.match(allowText, /审批总计 2\.5 s/, '耗时格只列非零段并给总计');
-  assert.match(allowText, /工具总耗时：5\.0 s · 审批耗时：2\.5 s/, '耗时对照');
+  assert.match(allowText, /工具总耗时：5\.0 s/, '耗时对照');
+  assert.ok(!allowText.includes('审批耗时：'), '第二行不重复审批耗时（第一行审批总计已有）');
   assert.ok(!allowText.includes('业务工具执行（估算）'), '最终审批拒绝时不显示执行耗时估算');
   assert.match(allowText, /输入 12/);
   assert.match(allowText, /输出 20/);
@@ -13613,6 +13616,7 @@ test('字典按职责保护：稳定名称精确、普通说明事实与占位�
     ["composer.actualModel", "实际使用：{model}", "Model used: {model}"],
     ["composer.actualUnknown", "尚不能确定实际模型。", "The model in use could not be confirmed."],
     ["composer.source", "来源：{source}", "Source: {source}"],
+    ["composer.currentSource", "当前：{source}", "Current: {source}"],
     ["composer.unspecified", "未指定", "Not specified"],
     ["composer.catalogFailed", "未能读取模型目录。请检查模型服务后重试。", "Could not load the model catalog. Check the model service and try again."],
     ["composer.failed", "未能更改本会话的审查模型。", "Could not change this session’s review model."],
@@ -13683,7 +13687,8 @@ test('审查视图：详情匹配 PTC 子调用行；生成截断按记录级说
   // 匹配的是 subCalls 里的结算子调用（callTime→time = 1500ms）。Z＝起止差 350ms
   //（在场分段 100+100+0=350ms——装配段计入审批一侧，design §8.5），Y = 1150ms
   //（formatMillis 一位小数 → 1.1 s），差值标为估算（requirements §6.4.5 第 576 行）。
-  assert.match(subText, /工具总耗时：1\.5 s · 业务工具执行（估算）：1\.1 s · 审批耗时：0\.35 s/);
+  assert.match(subText, /工具总耗时：1\.5 s · 业务工具执行（估算）：1\.1 s/);
+  assert.ok(!subText.includes('审批耗时：'), '第二行不重复审批耗时');
   const outputText = JSON.stringify(await openDrawer(view, propsSub, 'drawer.output'));
   assert.match(outputText, /模型达到生成上限，未能给出完整结论。/, 'truncated=true 时在输出抽屉按记录级说明生成截断');
   assert.ok(!outputText.includes('已截断') && !subText.includes('已截断'), '完整显示的提示词不得被贴「已截断」');
@@ -13755,7 +13760,8 @@ test('耗时对照：同调用且总时长确含审批才显示执行耗时估�
     detail: traceDetail({ ...positiveRow, humanWaitMs: 400 }),
     snapshot: TRAJECTORY_SNAPSHOT,
   });
-  assert.match(positive, /工具总耗时：5\.0 s · 业务工具执行（估算）：2\.5 s · 审批耗时：2\.5 s/, '差值标「业务工具执行（估算）」');
+  assert.match(positive, /工具总耗时：5\.0 s · 业务工具执行（估算）：2\.5 s/, '差值标「业务工具执行（估算）」');
+  assert.ok(!positive.includes('审批耗时：'), '审批耗时已由第一行给出');
   // D9：最终审批不是 allowed-once（操作未执行）时，即使总时长与审批可关联也不给执行耗时估算。
   const rejectedRow = traceRow({ approvalId: 'apD9R', callId: 'call_A', finalOutcome: 'rejected' });
   const rejected = await mount({
@@ -13763,7 +13769,8 @@ test('耗时对照：同调用且总时长确含审批才显示执行耗时估�
     detail: traceDetail({ ...rejectedRow, humanWaitMs: 400 }),
     snapshot: TRAJECTORY_SNAPSHOT,
   });
-  assert.match(rejected, /工具总耗时：5\.0 s · 审批耗时：2\.5 s/);
+  assert.match(rejected, /工具总耗时：5\.0 s/);
+  assert.ok(!rejected.includes('审批耗时：'), '拒绝分支同样不重复审批耗时');
   assert.ok(!rejected.includes('业务工具执行（估算）'), '最终审批拒绝时不显示执行耗时估算');
   // 反例一：轨迹总时长小于审批时长（负差）——不显示执行耗时 0，只列已知值与无法确认句。
   const negative = await mount({
@@ -13771,7 +13778,7 @@ test('耗时对照：同调用且总时长确含审批才显示执行耗时估�
     detail: traceDetail({ ...traceRow({ approvalId: 'apD9N', callId: 'call_N', startedAt: 1_699_999_999_000, endedAt: 1_700_000_003_000, queueMs: 500, reviewMs: 1000, humanWaitMs: null }) }),
     snapshot: { eventNodes: [toolRowOf('call_N', 1_700_000_000_000, 1_700_000_003_000)] },
   });
-  assert.match(negative, /工具总耗时：3\.0 s · 审批耗时：4\.0 s · 无法确认业务工具的执行时长。/, '负差只列已知值');
+  assert.match(negative, /工具总耗时：3\.0 s · 无法确认业务工具的执行时长。/, '负差只列已知值');
   assert.ok(!negative.includes('业务工具执行（估算）'), '负差不得显示估算执行耗时');
   assert.ok(!negative.includes('执行 0 毫秒'), '负差不得把执行耗时显示为 0');
   // 反例二：审批缺起止且无分段——不补 0，头部与对照都不显示审批耗时。
@@ -13794,7 +13801,7 @@ test('耗时对照：同调用且总时长确含审批才显示执行耗时估�
     detail: traceDetail({ ...notCoveringRow }),
     snapshot: { eventNodes: [toolRowOf('call_C', 1_700_000_004_000, 1_700_000_009_000)] },
   });
-  assert.match(notCovering, /工具总耗时：5\.0 s · 审批耗时：3\.0 s · 无法确认业务工具的执行时长。/, '不覆盖审批时只列已知值');
+  assert.match(notCovering, /工具总耗时：5\.0 s · 无法确认业务工具的执行时长。/, '不覆盖审批时只列已知值');
   assert.ok(!notCovering.includes('业务工具执行（估算）'), '不可关联时不得给估算');
   // 反例四：审批开始早于工具调用、结束落在调用区间内——只与调用末段重叠，审批区间未被完整包含，不相减。
   const startedEarlier = traceRow({
@@ -13805,7 +13812,7 @@ test('耗时对照：同调用且总时长确含审批才显示执行耗时估�
     detail: traceDetail({ ...startedEarlier }),
     snapshot: { eventNodes: [toolRowOf('call_E', 1_700_000_000_000, 1_700_000_005_000)] },
   });
-  assert.match(early, /工具总耗时：5\.0 s · 审批耗时：4\.5 s · 无法确认业务工具的执行时长。/, '只覆盖审批末段的调用区间不得用于相减');
+  assert.match(early, /工具总耗时：5\.0 s · 无法确认业务工具的执行时长。/, '只覆盖审批末段的调用区间不得用于相减');
   assert.ok(!early.includes('业务工具执行（估算）'), '审批区间不完整落在调用内时不得给估算');
   // 反例五：只有分段、没有起止——分段之和不是完整审批跨度，不显示为审批耗时。
   const partialRow = traceRow({
@@ -19432,4 +19439,202 @@ test('ISS-715：详情按完整动作展开与复制，超长截断/脱敏失败
   const truncated = traceDetail({ ...record, toolArgsTruncated: true });
   const clipped = await mountReviewDetail({ records: [row] }, { record: truncated });
   assert.match(clipped.detailText, /完整参数超过记录上限，已截断/u, '截断时明确标注');
+});
+
+test('次要文字对比度：关联命令/操作参数/申请理由与设置页说明用浅色实际 token 计算达到 4.5:1，深色不退化', () => {
+  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
+  // 宿主 design-platform.css 的实际 token 值（浅色 label-secondary=neutral-bluish-700、
+  // label-tertiary=neutral-bluish-600；深色 label-secondary=neutral-bluish-300）。
+  const LIGHT_SECONDARY = [97, 102, 107];
+  const LIGHT_TERTIARY = [129, 133, 140];
+  const DARK_SECONDARY = [207, 211, 214];
+  const LIGHT_BG_LAYER_2 = [255, 255, 255];
+  const LIGHT_BG_MODULE = [245, 246, 247];
+  const DARK_BG_LAYER_2 = [44, 44, 46];
+  const DARK_BG_LAYER_3 = [53, 54, 56];
+  const channel = (value) => {
+    const normalized = value / 255;
+    return normalized <= 0.03928 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = ([r, g, b]) => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+  const contrast = (foreground, background) => {
+    const first = luminance(foreground);
+    const second = luminance(background);
+    return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+  };
+  const ruleOf = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const match = source.match(new RegExp(`\\.${escaped}\\{([^}]*)\\}`, 'u'));
+    assert.ok(match, `${selector} 规则在场`);
+    return match[1];
+  };
+  assert.ok(contrast(LIGHT_SECONDARY, LIGHT_BG_LAYER_2) >= 4.5, '浅色次级 token 在白底达到 4.5:1');
+  assert.ok(contrast(LIGHT_SECONDARY, LIGHT_BG_MODULE) >= 4.5, '浅色次级 token 在模块底达到 4.5:1');
+  assert.ok(contrast(DARK_SECONDARY, DARK_BG_LAYER_2) >= 4.5, '深色次级 token 在层二底达到 4.5:1');
+  assert.ok(contrast(DARK_SECONDARY, DARK_BG_LAYER_3) >= 4.5, '深色次级 token 在层三底达到 4.5:1');
+  assert.ok(contrast(LIGHT_TERTIARY, LIGHT_BG_LAYER_2) < 4.5, '浅色旧三级 token 确实不达 4.5:1（不能继续用于正文小字）');
+  for (const selector of ['dsafm_dock_cmdlabel', 'dsafm_dock_reason', 'dsafm_dock_reasonlabel', 'dsafm_readonly', 'dsafm_rp_state', 'dsafm_hint', 'dsafm_picker_meta', 'dsafm_option_sub', 'dsafm_f_hint']) {
+    assert.ok(ruleOf(selector).includes('color:var(--dsw-alias-label-secondary)'), `${selector} 使用达标次级 token（浅色 ≥4.5，深色 normal）`);
+  }
+});
+
+test('窄屏选模触发器：保留模型与档位结构供窄容器隐藏前缀和模型默认括号，菜单当前来源两语一致', async () => {
+  resetHooks();
+  const client = loadClient();
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/getState') {
+        return {
+          ok: true,
+          value: {
+            found: true,
+            active: true,
+            preset: 'auto-approve',
+            sessionModel: null,
+            sessionEffort: '',
+            globalDefault: 'zai/glm-5.3',
+            globalEffort: '',
+            modelIssues: [],
+            effective: 'zai/glm-5.3',
+            effectiveEffort: '',
+            layer: 'global',
+          },
+        };
+      }
+      if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [{ id: 'zai', models: [{ id: 'glm-5.3' }] }] } };
+      return { ok: true, value: { efforts: [{ id: 'low' }] } };
+    },
+  });
+  client.apply(env.ctx);
+  const dicts = env.dictionaries[0].dicts;
+  const dropdown = env.registrations.find((entry) => entry.options.name === 'conversation.input.left');
+  const mount = async (dict) => {
+    resetHooks();
+    const props = { t: (key) => dict[key] ?? key, ...dropdown.options.inject() };
+    render(dropdown.component, props);
+    await tick();
+    await tick();
+    hookIndex = 0;
+    return render(dropdown.component, props);
+  };
+  const zhTree = await mount(dicts.zh);
+  const zhWrap = findByClass(zhTree, 'dsafm_seatwrap');
+  const zhSeat = findNode(zhTree, primitivesStub.Menu).props.anchor;
+  assert.equal(flatText(findByClass(zhSeat, 'dsafm_seat_prefix')), '审查模型：', '前缀独立成段供窄容器隐藏');
+  assert.equal(flatText(findByClass(zhSeat, 'dsafm_seat_model')), '审查模型：zai/glm-5.3', '宽屏模型段仍含完整前缀');
+  assert.equal(flatText(findByClass(zhSeat, 'dsafm_seat_effort_suffix')), '（模型默认）', '默认括号独立成段供窄容器隐藏');
+  assert.equal(flatText(findByClass(zhSeat, 'dsafm_seat_effort')), ' · 自动（模型默认）', '宽屏档位段保持完整默认文案');
+  const zhSource = findNode(zhWrap, primitivesStub.Menu).props.items.find((item) => item.id === '__source_note__');
+  assert.equal(zhSource.label, dicts.zh['composer.currentSource'].replace('{source}', dicts.zh['layer.global']), '菜单顶部显示当前实际来源');
+  const enTree = await mount(dicts.en);
+  const enSeat = findNode(enTree, primitivesStub.Menu).props.anchor;
+  assert.equal(flatText(findByClass(enSeat, 'dsafm_seat_prefix')), 'Review model: ', '英文前缀独立成段');
+  assert.equal(flatText(findByClass(enSeat, 'dsafm_seat_model')), 'Review model: zai/glm-5.3');
+  assert.equal(flatText(findByClass(enSeat, 'dsafm_seat_effort_suffix')), ' (model default)', '英文默认括号独立成段');
+  assert.equal(flatText(findByClass(enSeat, 'dsafm_seat_effort')), ' · Auto (model default)', '英文宽屏档位段完整');
+  const enSource = findNode(findByClass(enTree, 'dsafm_seatwrap'), primitivesStub.Menu).props.items.find((item) => item.id === '__source_note__');
+  assert.equal(enSource.label, dicts.en['composer.currentSource'].replace('{source}', dicts.en['layer.global']), '英文菜单顶部当前来源');
+  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
+  assert.ok(source.includes('"@container dsafmseat (max-width:340px){.dsafm_seat_prefix,.dsafm_seat_effort_suffix{display:none}}"'), '窄容器隐藏前缀与模型默认括号');
+  assert.ok(source.includes('.dsafm_seatwrap{container-type:inline-size;container-name:dsafmseat}'), '座位包裹层建立容器查询');
+  assert.ok(source.includes('.dsafm_compact_sep{margin:0 2px}'), '紧凑状态条分隔点两侧留空隙');
+});
+
+test('ISS-713 保存延迟期间手动重新读取确认生效：立即显示新值与摘要，迟到旧响应不覆盖新草稿', async () => {
+  const timers = fakeSaveTimers();
+  try {
+    let configEffective;
+    const h = await mountIss713({
+      call: async (endpoint) => (endpoint === 'approveForMe/getState'
+        ? { ok: true, value: configEffective === undefined ? {} : { configEffective } }
+        : { ok: true, value: {} }),
+    });
+    const field = () => findAllNodes(h.current, (node) => node.type === primitivesStub.SettingsValueField && node.props.id === 'approve-for-me-ctl-concurrency-max')[0];
+    const summaries = () => findAllByClass(h.current, 'dsafm_group_summary').map(flatText).join(' | ');
+    const maxPrefix = h.t('summary.concurrency').split('{max}')[0];
+    assert.equal(field().props.text, '4', '初始输入框为旧值 4');
+    ISS713.editNumber(h.current, 'approve-for-me-ctl-concurrency-max', '9');
+    await h.step();
+    const gate = deferred();
+    h.env.scope.mutate = () => gate.promise;
+    await h.clickSave();
+    timers.advance(10000);
+    await h.step();
+    assert.ok(h.statusText().includes(h.t('save.status.noResponse')), '前置：保存响应延迟显示无响应句');
+    configEffective = { concurrency: { max: 9 } };
+    h.rereadBtn().props.onClick();
+    await tick();
+    await tick();
+    h.draw();
+    assert.equal(field().props.text, '9', '重新读取确认生效后输入框立即显示新值');
+    assert.ok(summaries().includes(`${maxPrefix}9`), '重新读取确认生效后摘要立即显示生效值');
+    assert.ok(h.statusText().includes(h.t('save.status.saved')), '确认生效后显示已保存');
+    ISS713.editNumber(h.current, 'approve-for-me-ctl-concurrency-max', '12');
+    await h.step();
+    assert.equal(field().props.text, '12', '确认后新草稿显示 12');
+    gate.resolve(true);
+    await h.step();
+    await h.step();
+    assert.equal(field().props.text, '12', '迟到旧响应不覆盖新草稿');
+    assert.ok(summaries().includes(`${maxPrefix}9`), '摘要保持已确认生效值 9，不因新草稿或迟到旧响应回滚');
+  } finally {
+    timers.restore();
+  }
+});
+
+test('ISS-702 服务未加载：设置页与 composer 显示安全重启提示，普通读取失败不误报', async () => {
+  const unavailable = 'approveForMe/getState: {"code":"gateway/service-unavailable","message":"Service \\"approveForMe\\" is not available"}';
+  const mountSettings = async (error, lang) => {
+    resetHooks();
+    const client = loadClient();
+    const env = makeCtx({
+      snapshot: { status: 'ready', value: { language: { ui: 'zh' } }, base: {}, user: {}, revision: 1, writable: true },
+      call: async (endpoint) => {
+        if (endpoint === 'approveForMe/getState') return { ok: false, error };
+        if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
+        return { ok: true, value: {} };
+      },
+    });
+    client.apply(env.ctx);
+    const dicts = env.dictionaries[0].dicts[lang];
+    const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
+    const props = { t: (key) => dicts[key] ?? key, scope: env.scope, ...card.options.inject(), useNsT: undefined };
+    const tree = await expandCard(card.component, props);
+    return { dicts, tree, text: flatText(tree) };
+  };
+  for (const lang of ['zh', 'en']) {
+    const hit = await mountSettings(unavailable, lang);
+    assert.ok(hit.text.includes(hit.dicts['install.unknown']), `${lang}：保留无法确认安装状态`);
+    assert.ok(hit.text.includes(hit.dicts['presetRepair.restart']), `${lang}：服务未加载时显示复用批准的重启提示`);
+  }
+  const generic = await mountSettings('failed', 'zh');
+  assert.ok(generic.text.includes(generic.dicts['install.unknown']), '普通失败仍显示无法确认安装状态');
+  assert.equal(generic.text.includes(generic.dicts['presetRepair.restart']), false, '普通失败不误报需重启');
+  const mountComposer = async (error) => {
+    resetHooks();
+    const client = loadClient();
+    const env = makeCtx({
+      currentSession: 's1',
+      call: async (endpoint) => {
+        if (endpoint === 'approveForMe/getState') return { ok: false, error };
+        if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
+        return { ok: true, value: {} };
+      },
+    });
+    client.apply(env.ctx);
+    const dicts = env.dictionaries[0].dicts.zh;
+    const dropdown = env.registrations.find((entry) => entry.options.name === 'conversation.input.left');
+    const props = { t: (key) => dicts[key] ?? key, ...dropdown.options.inject() };
+    render(dropdown.component, props);
+    await tick();
+    await tick();
+    hookIndex = 0;
+    const tree = render(dropdown.component, props);
+    return { dicts, tree };
+  };
+  const composerHit = await mountComposer(unavailable);
+  assert.ok(flatText(findByClass(composerHit.tree, 'dsafm_seatwrap')).includes(composerHit.dicts['presetRepair.restart']), 'composer 服务未加载时显示重启提示');
+  const composerGeneric = await mountComposer('failed');
+  assert.equal(findByClass(composerGeneric.tree, 'dsafm_seatwrap'), undefined, 'composer 普通失败不显示重启提示');
 });

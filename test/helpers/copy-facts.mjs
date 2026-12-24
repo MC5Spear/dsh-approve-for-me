@@ -285,6 +285,9 @@ export const COPY_FACTS = {
   'composer.source': [
     r('来源说明', S(/来源/u, /\{source\}/u), S(/source/iu, /\{source\}/iu)),
   ],
+  'composer.currentSource': [
+    r('当前来源说明', S(/当前/u, /\{source\}/u), S(/current/iu, /\{source\}/iu)),
+  ],
   'composer.ruleNext': [
     r('会话按规则使用模型', S(/会话/u, /规则/u, /\{model\}/u), S(/session/iu, /rule/iu, /\{model\}/iu)),
   ],
@@ -756,7 +759,7 @@ const BEHAVIOR_FACTS = {
 const PLACEHOLDERS = {
   'warn.modelIssue.global': ['reason', 'effective'], 'warn.modelIssue.rule': ['reason', 'effective'],
   'warn.modelIssue.session': ['configured', 'reason', 'effective'],
-  'composer.source': ['source'], 'composer.ruleNext': ['model'],
+  'composer.source': ['source'], 'composer.currentSource': ['source'], 'composer.ruleNext': ['model'],
   'card.presets.missing': ['preset'],
   'cardstate.waiting.deny': ['reason'],
 };
