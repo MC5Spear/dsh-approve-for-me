@@ -4,7 +4,7 @@
 
 一笔申请只问一件事：**现在能否让这名执行助手按 DSH 实际收到的参数执行这一次操作？** 用户要求把一段指定文字写进新文件时，审批既要找回最初那段文字和后来改过的文件名，也要看这次实际会写什么、写到哪。目标看起来相同、上次写过、助手说“就是原文”，都不能代替这次核对。
 
-本文是 DSH 0.3.0 兼容线（rc.1–rc.4 共用同一安装包）当前候选 `0.3.0-alpha.23+dsh.0.3.0-rc` 的实施设计，对应第三轮的完整用户历史改造、实锤缺陷修复与界面体验收口。行为、默认值、两语原稿和验收判据以[需求](<requirements.md>)为权威；本文说明选用的机制、依据和已知限制。实际问题和未验范围见[当前问题](<issues.md>)。
+本文是 DSH 0.3.0 兼容线（rc.1–rc.4 共用同一安装包）当前候选 `0.3.0-alpha.23+dsh.0.3.0-rc` 的实施设计，对应第三轮的完整用户历史改造、实锤缺陷修复、界面体验收口以及 alpha.23 定向返修。行为、默认值、两语原稿和验收判据以[需求](<requirements.md>)为权威；本文说明选用的机制、依据和已知限制。实际问题和未验范围见[当前问题](<issues.md>)。
 
 **状态说明。** 本文与已批准需求及本轮设计保持同步，描述候选要达到的实现；代码由并行开发同步实现，文中机制在独立验证与实机验证完成前不代表已经通过验收。验证方法和执行边界见[验证说明](<verification.md>)。
 
@@ -191,6 +191,10 @@
 
 **候选与排序。** 用户原话与正式问答先完整成块，按事件记录时间跨会话升序排列（同一来源再按 seq）；缺少事件时间，或不同来源事件同毫秒时间、无法确认跨会话先后时，在材料块与材料状态显式标注不确定并按来源标识稳定排列，不伪造确定顺序；同一来源仍按 seq 递增；无关键名的工具流水压薄。确定性去重/截短只处理可回查的工具证据、报告与子代理消息，不截断 `user-authority` 原话或正式问答块（否则压缩只能看到预览并丢掉后半段撤销/限缩）。只有用户来源块本身超出输入预算时，才触发既有审批内语义压缩（`force`）；压缩候选按调查轮次、普通证据材料、`user-authority` 原话/问答分开成组，先压轮次与证据并重估预算，只有 `user-authority` 组自身（含固定系统/动作/状态开销）仍放不下才允许摘要用户原件，服务拒收后的 recovery 也不能把未超窗的用户原话送去压缩。压缩件保留原 seq、来源映射与续查位置，不跨审批持久化摘要。压缩后仍超窗就如实失败，不删原文冒充成功。
 
+**首轮工具流水压薄。** 当前会话工具证据候选超过 12 块时，装配写入缓存前只保留最近 6 条、当前动作与绑定 `callId`/`toolCallSeq`/`boundAction` 相关块、命中升权错误的 `isError` 结果及配对调用；保留块超过 2000 字符截为预览并写 `history_page` 续查位置，其余按 `sessionId`+类型聚合为 `seqRange` 省略说明。不设固定整体字节上限，用户原话与正式问答不参与裁剪；被裁结果可按 eventSeq 用只读历史工具回查。
+
+**窗口重建与缓存局部失效。** `window-rebuild` 分支从缓存恢复全部用户时间线块（`user-authority` 及带 `answerVia` 的 `task-context` 正式问答），窗口事件按 `sessionId`+`seq` 去重；随后 `restoreMissingUserTimeline` 按 `originalPosition` 对照来源目录补齐缺失原话，逐条按原 seq 重读恢复并重新分类。来源读不到时，只有目录保存完整且未截断的直接消息才按目录原文补齐；否则标 `incomplete=true`、`userSourceScan.complete=false`、`earliestVerified=false` 并写 `user-source-restore` 读取失败与省略说明，不静默丢原话、不在缺原话时报告完整。
+
 **目录、覆盖与翻页。** 目录条目是已覆盖区间内用户来源事件的裁剪投影（受 `USER_SOURCE_ENTRY_MAX` 与 `USER_SOURCE_TEXT_MAX` 约束），不能把被裁区间当作已读：
 
 - `covered: Array<[fromSeq, toSeq]>`（闭区间、升序、互不相邻）只表示该区间已被完整扫描过；被条目上限裁掉条目的区间仍算已扫，在 `dirDroppedRanges` 单独列出，翻页经过时按 `scanTypes` 重读，不并入目录条目的可读范围。
@@ -244,6 +248,7 @@ README 与用户参考据此向用户说明：长会话检索能翻到中途撤�
 2. 每次继续调查前，按新请求与预期下一轮检查余量。若继续将挤掉有用事实，且仅按位置省略不足以维持调查，就趁仍装得下时安排语义压缩。选完整的较早调查轮或相关原始材料组；保留不可替代的原始引用、最新调查、当前操作与未决问题。压缩请求另算窗口、回复预留、误差余量与时间，按压缩原稿构成独立文本任务，不带可执行工具，不把待决工具调用伪装成已完成。整组太大就按可回查边界切分，有重叠只保留一次；单项不能完整放入时先分段，不强塞进摘要请求。
 3. 仅采纳收全、正常结束、有实质内容且能缩短下一次请求的摘要。插件从输入组独立保留来源映射、各项缺口与续读状态，不信任模型生成的新位置、指令、计数或许可。摘要不作结论，即使含合法 `allow` 也不执行。跨压缩保留完整调查结果的必要引用、未解决的矛盾与下一步；摘要与原文冲突可取回原文、纠正或丢弃摘要。
 4. 以候选摘要替换工作副本中的完整区间，实算新长度，恢复操作、原文入口与最新可用轮，再按恢复原稿继续。目标是腾出至少下一步的工作空间，而不是削去刚刚超出的几个 token。同一输入没有实质缩减时不反复压缩。若摘要失败但原证据还可按页继续，用未损坏的工作副本；失败调用需要重发时遵守第 7 章的重试额度。实际窗口过小、单项不可表示、服务拒收、压缩失败与生成截断分别报告，不能把它们写成操作危险。
+5. **超窗纯用户原话的确定性预裁剪。** 若 `user-authority` 组自身（含固定系统/动作/状态开销）已超 `inputBudget`，先确定性移除未受保护且可回查的 `tool-evidence` 材料块并记 `compression:'pruned'` 省略（含 `history_page`/eventSeq），不为它发起证据压缩调用；随后仍进入 `user-authority` 分批语义压缩。普通调查轮次或证据组压缩失败/`compression-no-reduction` 时，若后续仍有超窗用户原话组，记录延迟失败并继续，只有最终没有实质改变且无后续成功时才以该失败结束。压缩摘要的来源映射（`facts.sources`）保留全部来源，不截断早期位置。
 
 ### 3.9 数据源头 decisionSource 标注
 
@@ -350,6 +355,8 @@ H1–H3 只检查被接管申请的命令文本，先于模型和人工直接拒
 
 实现时先用基线代码把需求中的样例表跑一遍登记现状，再实现并在修复后重跑同一张表与现有矩阵（`h13-hard-block`、`h13-newcore-matrix`、`hard-block`、`policy-forms`、`core-rules`），作为不退化证据。`Move-Item -Force .\tools\rm\* D:\bin` 这类白名单外写命令仍按第 4 条保守命中；是否进一步放宽由验收方按真实误伤情况决定，本文不默认加入。
 
+**实验档 H2 多行扫描。** `rules.h2Mode` 为实验档时，`rawDeleteAutovarHit` 把 CR/LF 换行也视为脚本块/语句的命令起点；`Get-Date\nRemove-Item (Join-Path $HOME 'probe.tmp')` 这类多行写法与单行同样按 `delete-readonly-autovar` 命中，不引入完整 PowerShell 解析器。strict 档不调用该扫描，H1 仍先于 H2 返回。
+
 ### 5.3 H1 形态集合
 
 H1 命中直接拒绝（不可配置关闭），形态集合不变：
@@ -403,6 +410,8 @@ H2 命中码 `hard-h2-target`、形态 `delete-target-not-literal` 不变；新�
 发送前预告下一次请求的接收方与进入审查时的实际请求，使用相同输入来源：执行该申请/预告的在线 Agent 的模型配置（`parentModelOf(agent)`：先 `agent.session.requestHeader()?.config`，再退回 `agent.options`，对应来源 `request-header`／`agent-options`）。页面在尚无活跃 Agent 的已有会话上读取会话级模型选择投影（`session.data.getState('modelSelection')`，来源 `session-selection`）；`executionModelFor` 兼容四版 RC 返回形态——`getState` 可能是 `{ value: { pending, lastUsed }, meta }`，测试替身或别处可能直接给状态对象或单条 `{ provider, model }`；取 `value` 后按 `pending ?? lastUsed`（或单条有效模型对）归一，形状不符视为读不到并降级。仍无时退回宿主 `agentDefaultModel.currentSelection()`（来源 `host-default`）；都没有才返回未指定。这是本版修复“新会话首条消息前显示未指定/尚不能确定”的机制：`getState` 新增 `executionModel` 与 `executionModelSource`（`request-header`、`agent-options`、`session-selection`、`host-default`），`resolveStateRoute` 用该结果作跟随层输入。预告与实际发送都按同一 Agent/会话取值，不把刚改的下一步选择当成上一步申请人。
 
 逐层选择：**本会话显式值 → 仅委派可取的已核实根显式值 → 执行模型匹配规则 → 全局默认 → 全局默认留空时跟随执行模型**。根没有明确选择时不继承其计算结果，中间父级的选择不传给下级。映射先精确匹配供应商与完整模型，再匹配 `provider:null` 通用行；目标按首个斜杠拆分，剩余斜杠属于模型 id，不按目录顺序取第一项；重复条件拒绝保存。未选才走下一层；前三层已选但不可用、该层损坏或读失败时，保留原层故障并直接尝试已确认的全局默认；该层确实留空才按已核实的执行模型跟随。不能确认全局设置或必需的执行模型、非空全局不可用、回退也不可用，都说明未能审查，不随机选择，也不写回回退值。`listProviders`、按供应商 `listModels`、精确 `resolveModelInfo` 的失败、空目录、未列出与确实不支持分开。
+
+**子代理继承与根损坏/恢复联动。** `session-store.read` 对整文件损坏重建后仅因 `lostAll` 推断出的 `damaged` 条目附带 `lostAll:true`，与自身损坏条目区分；`bridge.selectionWithRoot`/`routeSelectionOf` 让 `resolveRoute` 与 `getState` 共用同一口径。子代理自身有健康显式选择时优先；自身无独立选择或仅 `lostAll` 推断时，以已核实根会话的读取状态为准：根 `damaged`/`corrupt`/`unreadable` 时子代理同样 fail-closed（`session-choice-*`），不改发全局默认；根已显式重选/清除（`recovered`）或健康时，新派子代理不再因不在 `recovered` 中误判损坏，正常继承根的显式 provider/model 或按既有链回退。子代理自身真实损坏条目仍 fail-closed；根自身与其他健康会话行为不变。
 
 **动态推理强度**：`modelEfforts(provider, model)` 返回该模型在目录中声明的 `efforts[{id}]` 与 `defaultEffort`。控件首项固定「自动（模型默认）」（保存空串，省略参数由 DSH/模型决定，不代选 `low`）；`defaultEffort` 非空时在首项后说明。会话显式档位优先，未选显示实际生效档位；所选模型不支持可调强度或选择默认/跟随执行模型时，强度下拉禁用并给提示。模型列表只显示目录原名 `provider / model`，不附加能力说明括号。
 
@@ -541,7 +550,7 @@ const stream = prepared.stream({ ...prepared.config, system, messages, ...toolOp
 - **队列不设长度上限**：删除 `concurrency.queueMax`、`queue-full` 拒绝分支及 `queueTimeoutMs`/`queueCountsTowardReview`。队列项只保存轻量引用 `{ id, approvalId, taskKey, routeKey, queuedAt, queueDeadlineAt, resolve, timer, signal, onAbort }`，不含 `binding`/`intake` 快照；`binding` 留在 `runtime.pending`（按 `approvalId` 索引），出队后再装配材料。入队期间不调用装配器。
 - 排队等待上限为内部常量 `QUEUE_WAIT_LIMIT_MS = 180_000`（不可配置）；**排队固定不占用审查时限**，`reviewDeadlineAt = 出队时刻 + reviewer.timeoutMs`，队列项在排队期 `deadlineKind:'queue'`、`remainingMs` 为排队剩余并计 `queueMs`。失败闭集：`['queue-timeout', 'cancelled']`（删除 `queue-full`、`review-budget`）。`queue-timeout` 的 `limit` 事实为 `{ category:'queue-timeout', field:null, adjustable:'none', value:180000, unit:'ms', source:null, usage: waitedMs }`，前端 `renderLimitFact` 对 `field:null` 跳过字段行、对 `adjustable:'none'` 跳过来源行，只要 `value`/`usage` 在场就渲染“上限/用量”两行。
 - 准入规则 `canAdmit(taskKey, routeKey)` 同时核对全局在途加保留位、任务在途加保留位、精确路由的在途加保留位；未列出的路由没有额外模型限速。一次取齐三种名额，不先占全局再等模型。
-- **FIFO 与同任务顺序**：队列按 FIFO 取项，同一任务默认严格顺序；`queueAhead` 计数口径保持为 FIFO 中排在本条之前的等待条数加同一任务树中正在审查、占用任务位的条数。队列项被取消或失败后释放其占位，后续项按原顺序推进。
+- **FIFO 与同任务顺序**：队列按 FIFO 取项，同一任务默认严格顺序；`queueAhead` 计数口径保持为 FIFO 中排在本条之前的等待条数加同一任务树中正在审查、占用任务位的条数。队列项被取消或失败后释放其占位，后续项按原顺序推进。**解析前顺序占位**：`resolveRoute` 在 `scheduler.acquire` 之前异步执行；调度器新增 `reserveEntryOrder(taskKey)` 记录解析前顺序（不占全局/路由/任务名额），`acquire` 同步消费并按 `orderSeq` 与更早同任务排队项/占位比较，`pump` 遵守占位顺序，`release`/`drain` 清理并唤醒；`perTask>1` 不入队阻塞，其他任务不受影响；提前取消、预算耗尽或路由准入失败在 `finally` 释放占位。占位不是执行锁。
 - 放宽上限立即 `pump` 唤醒；收紧不抢占已在运行的项。等待中的请求遇到目标不可用（目录/凭据/配置变化）时，按原选择链回退并重新计算名额与预告，不占用旧模型名额调用新模型。
 - 状态机：
 
@@ -683,7 +692,7 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 「已取消」「未结算」「未知」只进「全部」。`view.stillAnswerable` 删除（记录详情不再提供应答入口，应答只在卡片）。`detail.stage`（“当前阶段：模型审查”）删除。
 
 - **第一层（展开即见）**：判断理由卡片（规则/人工/模型分别取 `decisionReason`/`rationale`；`rationaleSource` 非模型时句末标来源，不再逐字段拼“(模型提供)”；`rationale` 缺失/默认时用 `absent.modelNotProvided` 句）；风险/授权胶囊只在来源为模型时显示，非模型来源加“（推断）”或不显示；待审命令代码框（默认显示 `toolArgsSummary`，存在 `toolArgsFull` 或摘要超过 4 行/400 字符时可展开；展开显示完整 `toolArgsFull`，复制按完整原文 `toolArgsFull`（缺则摘要），标签按工具与升级档位；`toolArgsTruncated` 或脱敏失败时在框下明确标注）；申请理由（`requestReason`）；工作目录（`cwd`，未知用 `detail.cwdUnknown`）。
-- **第二层 4 格**：① 审查模型（`actualProvider / actualModel` + 档位；副标题固定为“模型 · 档位”，`effort` 缺失或为 `none` 时不显示“（模型默认）”，原选与实际不同时附「原选 …」）；② 决定来源（徽章文案 + 副行首项「来源：审查模型/专项规则/人工作答/超时/审批故障」+ 说明 + 调用次数行：总数 `modelCalls` 原值，分项非零时并列 `attempts`/`formatRepairs`/`rateLimitRetries`，不做相加；转人工的附 `reviewFailure`）；③ 耗时拆解（只列非零段 `queueMs`/`assembleMs`/`reviewMs`/`humanWaitMs` 与总耗时；所有时间统一按秒显示，含不足 1 秒的耗时；删除重复的总耗时与审批耗时行，保留必要业务估算与逐段明细）；④ Token 用量（`usage.*`，≥1000 转 `k` 一位小数，`cacheReadTokens>0` 时附缓存命中）。
+- **第二层 4 格**：① 审查模型（`actualProvider / actualModel` + 档位；副标题固定为“模型 · 档位”，`effort` 缺失或为 `none` 时不显示“（模型默认）”，原选与实际不同时附「原选 …」）；② 决定来源（徽章文案 + 副行首项「来源：审查模型/专项规则/人工作答/超时/审批故障」+ 说明 + 调用次数行：总数 `modelCalls` 原值，分项非零时并列 `attempts`/`formatRepairs`/`rateLimitRetries`，不做相加；转人工的附 `reviewFailure`）；③ 耗时拆解（只列非零段 `queueMs`/`assembleMs`/`reviewMs`/`humanWaitMs` 与总耗时；所有时间统一按秒显示，含不足 1 秒的耗时；第一行保留 `审批总计 xx s`，第二行只显示工具总耗时与业务执行估算/无法确认句，不再重复 `审批耗时：xx s` 与总耗时行）；④ Token 用量（`usage.*`，≥1000 转 `k` 一位小数，`cacheReadTokens>0` 时附缓存命中）。
 - **第三层 5 个默认折叠抽屉**（原生 `role="tablist"`，点开哪个才拉续读）：`推理过程`（`reasoning`）、`模型输入`（`input`）、`系统提示词`（`prompt`；`capture!=="full"` 用 `absent.notFullCapture`）、`原始输出 JSON`（`output`，附 `finishReason`/`truncated`）、`技术与审计标识`（键值表：`callId`、`reviewId`、`preset`、`origin`/`delegationDepth`、`shareReads`、`persisted`/`writeError`、`recordedAt`、`schemaVersion`、`capture`、`decisionRuleKind`、`failureCategory`/`failureStage`/`failureCode`、`ruleHit`、`streamExit`、`residualId`、`contextGaps`、`investigation`、`degraded`、`missing`、`readState`、`damagedLines`；`readState` 三枚举值译成「完整/部分/无法读取」及对应英文，不直出协议原值）。四个全文段只带 512 字符预览，展开后续读，关闭行清除缓存。
 
 **性能**：列表只拉 `LIST_FIELDS`（首屏 20 条），详情一次 `traceRecord` 返回 `record` + `fields[]`；关闭页签取消在途请求（现有代次守卫保留）。
@@ -703,11 +712,11 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 
 ### 9.7 设置页、选模控件与无障碍
 
-**设置页**从 8 组 39 项收缩为 4 组约 14 项（字段见 10.1），初次只展开第 1 组「核心设置」，其余组收起并带一行生效摘要（只读生效值，不读草稿）。字段说明入口沿用组头右侧问号（展开后按本组字段列“名称—说明”），不再逐字段挂按钮；风险与错误提示（配置无效块、安装状态、模型问题、并发风险、未确认流/保留位健康行）按组内位置常驻，修正一项不撤其他提示。保存栏改为表单内普通流式布局（最后一组之后、不遮挡字段），窄容器两行显示状态句与保存按钮（`role="status"`、`aria-live="polite"`）。保存按钮在无改动、草稿非法、保存中、等待确认或原请求未结算时禁用；但回读已确认本批生效（`settleSaveSuccess`）时立即解除保存中禁用、作废旧票据，之后迟到的旧成功/失败响应不再改状态或覆盖新草稿（ISS-713/718）。配置来源行仅在来源不是 `plugin-default` 时显示；默认并发 `4` 直接填入数字框，只有用户显式留空才显示占位「留空表示不限」；模型行下不重复渲染资料用途块，只留一句简短隐私说明。
+**设置页**从 8 组 39 项收缩为 4 组约 14 项（字段见 10.1），初次只展开第 1 组「核心设置」，其余组收起并带一行生效摘要（只读生效值，不读草稿）。字段说明入口沿用组头右侧问号（展开后按本组字段列“名称—说明”），不再逐字段挂按钮；风险与错误提示（配置无效块、安装状态、模型问题、并发风险、未确认流/保留位健康行）按组内位置常驻，修正一项不撤其他提示。保存栏改为表单内普通流式布局（最后一组之后、不遮挡字段），窄容器两行显示状态句与保存按钮（`role="status"`、`aria-live="polite"`）。保存按钮在无改动、草稿非法、保存中、等待确认或原请求未结算时禁用；但回读已确认本批生效（`settleSaveSuccess`）时立即解除保存中禁用、作废旧票据，之后迟到的旧成功/失败响应不再改状态或覆盖新草稿（ISS-713/718）。保存确认、手动重新读取确认或待确认自动重核成功时，`adoptConfirmedSnapshot` 按新鲜 `configEffective` 将本批写入合入本地 `snapshot.value/user`，输入框与组摘要立即显示新生效值；草稿代次与 `settled` 票据守卫保留，迟到旧响应不回滚后续新草稿。配置来源行仅在来源不是 `plugin-default` 时显示；默认并发 `4` 直接填入数字框，只有用户显式留空才显示占位「留空表示不限」；模型行下不重复渲染资料用途块，只留一句简短隐私说明。
 
-**选模控件**（`conversation.input.left`，不占用官方 `conversation.input.model`）改为与宿主官方模型选择器一致的两级菜单：触发器只占一行，为幽灵按钮「审查模型：{模型引用} · {强度|自动（模型默认）}」（英文「Review model: … · Auto (model default)」；未指定模型时显示「未指定」/「会话开始后将使用此设置。」，不再写「审批: 模型 · 强度」）；来源不另起一行，移入菜单顶部说明（默认/本会话/根会话/规则中的实际来源）。一级首项「恢复默认」按当前实际继承链动态显示去向（跟随执行模型/全局/根会话/规则，只显示真正会生效的一层），等价清除本会话选择，向 `setSessionModel(sessionId, null, '')`；其后按供应商分组列出目录原名 `provider / model`；二级按该模型目录动态列出「自动（模型默认）」与 `effort` 档位（目录未声明 `efforts` 时只有自动项）。模型不可用/选择损坏/目录失败/官方 `auto` 冲突按 6.1 与 10.5 提示；`found=false`（会话尚无 Agent）时显示「会话开始后将使用此设置。」而非“未指定/尚不能确定”。官方 `auto` 同时出现在接管名单时仅在当前会话实际使用 `auto` 时禁用并给提示（`composer.officialAuto` + 打开设置入口）。控件与提示始终由 `.dsafm_seatwrap` 包裹（无提示时也保留），该包裹层作为宿主工具有效 flex 项设为 `flex:1 1 0;min-width:0;max-width:100%`：先保留宿主模式控件的自然宽度，自身占用剩余空间并收缩；430px 窄屏下用户手动选择审查模型（无来源提示）时不再与左侧宿主模式控件溢出重叠。
+**选模控件**（`conversation.input.left`，不占用官方 `conversation.input.model`）改为与宿主官方模型选择器一致的两级菜单：触发器只占一行，为幽灵按钮「审查模型：{模型引用} · {强度|自动（模型默认）}」（英文「Review model: … · Auto (model default)」；未指定模型时显示「未指定」/「会话开始后将使用此设置。」，不再写「审批: 模型 · 强度」）；来源不另起一行，移入菜单顶部说明（默认/本会话/根会话/规则中的实际来源），按实际 `layer` 显示「当前：全局默认」/「当前：跟随执行模型」等短句（英文 `Current: …`）。一级首项「恢复默认」按当前实际继承链动态显示去向（跟随执行模型/全局/根会话/规则，只显示真正会生效的一层），等价清除本会话选择，向 `setSessionModel(sessionId, null, '')`；其后按供应商分组列出目录原名 `provider / model`；二级按该模型目录动态列出「自动（模型默认）」与 `effort` 档位（目录未声明 `efforts` 时只有自动项）。模型不可用/选择损坏/目录失败/官方 `auto` 冲突按 6.1 与 10.5 提示；`found=false`（会话尚无 Agent）时显示「会话开始后将使用此设置。」而非“未指定/尚不能确定”。官方 `auto` 同时出现在接管名单时仅在当前会话实际使用 `auto` 时禁用并给提示（`composer.officialAuto` + 打开设置入口）。控件与提示始终由 `.dsafm_seatwrap` 包裹（无提示时也保留），该包裹层作为宿主工具有效 flex 项设为 `flex:1 1 0;min-width:0;max-width:100%`：先保留宿主模式控件的自然宽度，自身占用剩余空间并收缩；430px 窄屏下用户手动选择审查模型（无来源提示）时不再与左侧宿主模式控件溢出重叠。窄屏采用 `.dsafm_seatwrap` 容器查询（`max-width:340px`）隐藏「审查模型：」前缀与「（模型默认）」括号后缀，保留模型名与档位结构；紧凑状态条分隔点 `·` 两侧留 2px。
 
-**无障碍**：Tab/Enter/Space/Esc 可用，焦点可见；对比度按宿主主题令牌与自定义警示色变量（深浅主题均 ≥4.5:1）；点击区 ≥24×24 CSS 像素；430px 窄屏下设置页、卡片、记录页无横向溢出与遮挡；`prefers-reduced-motion` 下停用呼吸动画。
+**无障碍**：Tab/Enter/Space/Esc 可用，焦点可见；对比度按宿主主题令牌与自定义警示色变量（深浅主题均 ≥4.5:1）；关联命令、操作参数、申请理由及设置页次要说明统一使用 `--dsw-alias-label-secondary`（浅色由原 3.71:1 提升到 ≥4.5:1，深色不退化）；点击区 ≥24×24 CSS 像素；430px 窄屏下设置页、卡片、记录页无横向溢出与遮挡；`prefers-reduced-motion` 下停用呼吸动画。
 
 ---
 
@@ -799,7 +808,7 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 - **生效值、草稿与来源分开**：设置页读取 `configForms` 控制器快照（`value`/`base`/`user`/`revision`）与配置来源；用户层有键即为用户覆盖（即使等于默认）。来源行仅在来源不是 `plugin-default` 时显示；默认并发 `4` 直接填入数字框，只有用户显式留空才显示「留空表示不限」。保存只提交已改字段的 `set` 或 `unset`，不提交全表默认值；成功回读核对，`unset` 后若下层仍有值可能被宿主写成显式设置，读回不符时如实提示；失败保留草稿并给出字段级错误，不自动重写配置。
 - **清空与恢复默认是两个动作**：上限类字段清空输入写 `set ""`（生效“不限”），恢复默认写 `unset`（回到缺省值，如 `concurrency.max` 回到 4）；两者在保存计划与状态行中可区分。`ui.trace.diskKeepSessions` 两种动作结果都是不限，但保存操作仍不同。
 - **时限按秒编辑**：`reviewer.timeoutMs` 输入框即秒，草稿 `90` 保存为 `90000`；空输入→恢复默认（`unset`）；主动输入 `0`、小数、负数→`validate.seconds` 阻止保存。存量生效值 `0` 未改动时不计入非法草稿，只在读数行显示「0 秒＝立即超时」，不阻塞其他字段保存；改为 ≥1 或点恢复默认即解除。`toDraft` 对非整千毫秒值取整显示并在 hint 附实际生效秒数。界面文案不直出 `reviewer.timeoutMs`，统一写「单次审查时限：180 秒」这类秒值句。
-- **宿主写入与冲突**：经宿主正式设置服务写入（`expectedRevision`），冻结草稿代次与连接代次；响应丢失或超时后进入未确认状态，保留草稿并提供“重新读取”，不自动重发或覆盖后来草稿；`settings/rejected` 等宿主错误定位到字段；宿主写锁不返回时不能宣称写入成功。
+- **宿主写入与冲突**：经宿主正式设置服务写入（`expectedRevision`），冻结草稿代次与连接代次；响应丢失或超时后进入未确认状态，保留草稿并提供“重新读取”，不自动重发或覆盖后来草稿；手动重新读取或自动重核确认本批已生效时，立即将新鲜生效值合入本地快照显示，迟到旧响应不回滚后续草稿；`settings/rejected` 等宿主错误定位到字段；宿主写锁不返回时不能宣称写入成功。
 - **离开与草稿**：能用浏览器原生 `beforeunload` 时仅有草稿才启用；宿主内部导航不能拦截时明确提示丢失风险，不伪装能拦截。窄屏（≤440px 容器）下保存栏不遮挡字段或按钮。
 
 ---
@@ -816,7 +825,7 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 
 装载时先核树、配置与必要服务，再注册应答者、执行与会话观察、配置变化、服务与客户端。按 Cordis 作用域管理生命周期：应答者、客户端 RPC、设置与预设核对入口、事件订阅与进程登记都在 `apply` 的作用域内按纤程建立和撤销，模块顶层不放“已初始化”短路状态。停用后冷启动再从插件管理器启用会新建纤程并重新执行 `apply`，这条路径上状态读取、选模、预设核对与审批必须不重启就可用。
 
-**启用后状态（ISS-702）。** `installStatusOf` 已在 `accepting && startedAtBoot === false` 时返回 `restart-required`（内部 detail `enabled-after-host-start`）；本版让 `presetRepairState` 开头先读取安装状态并在 `inspectState` 中体现该结果：`restart-required` → 结果 `{ status:'not-ready', reason:'restart-required' }`（内部停止原因透传为 `reason`），前端映射为清楚的“需要重启 DSH 后再核对/启用”提示，避免用户看到静默无响应或误以为已经可用。未验范围见 12.5。
+**启用后状态（ISS-702）。** `installStatusOf` 已在 `accepting && startedAtBoot === false` 时返回 `restart-required`（内部 detail `enabled-after-host-start`）；本版让 `presetRepairState` 开头先读取安装状态并在 `inspectState` 中体现该结果：`restart-required` → 结果 `{ status:'not-ready', reason:'restart-required' }`（内部停止原因透传为 `reason`），前端映射为清楚的“需要重启 DSH 后再核对/启用”提示，避免用户看到静默无响应或误以为已经可用。客户端另识别 `gateway/service-unavailable`、`gateway/definition-unavailable` 与 `not-found` JSON 读取错误：设置页 `getState` 失败时在 `install.unknown` 后追加 `presetRepair.restart`，composer `getState` 失败时也在座位位置显示同一重启提示，普通失败不误报；不引入运行期热挂载。未验范围见 12.5。
 
 停用或卸载前先备份、切到标准预设；停用按 8.6–8.7 结束进行中的工作并清理实验与显示。停用或卸载后包声明不再参与组合；用户配置若留下预设快照，显示仍在不代表插件接管。默认指向已不存在的预设可能使权限行失效或报 `unknown preset`；仅通过宿主正式配置入口移除对应条目，必要时恢复备份和有效标准默认，不由插件改写 YAML 或删除其他副本。记录、会话选择与身份数据默认保留，重装不恢复旧待审或未提交的补入确认。停用前未完成或无法确认的工作可能留下迟到状态；重启只在进程树之外安全进行。以原数据目录冷启动验证停用后再启用、卸载、重装与恢复。
 

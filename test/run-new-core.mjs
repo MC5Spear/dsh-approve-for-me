@@ -66,6 +66,12 @@ const RETAINED = [
   'longrun-retrieval-sources-030.test.mjs',
   // ISS-661：分页扫描按整页结算预算，段内连续、段间相接；长会话续扫不跳过撤销所在位置。
   'session-scan-contiguity.test.mjs',
+  // alpha.23 定向返修：首轮工具流水压薄、窗口重建保留用户时间线、超窗用户原话分批压缩。
+  'alpha23-core-repair.test.mjs',
+  // alpha.23 定向返修：ISS-727 多行 H2 与同任务解析前顺序占位。
+  'alpha23-light-repair.test.mjs',
+  // alpha.23 定向返修：ISS-672 子代理继承根损坏/恢复状态。
+  'alpha23-subagent-model.test.mjs',
   'h13-newcore-matrix.test.mjs',
   'index-integration.test.mjs',
   // 运行时集成
