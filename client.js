@@ -2542,6 +2542,10 @@ window.__ModuleLoader__.load({
 			// composer 工具行里的包裹层是宿主 flex 项：先让出宿主模式控件的自然宽度，自己占用剩余并允许收缩，
 			// 避免窄屏（430px）下宿主把模式容器压缩到内容溢出、与本控件重叠。
 			".dsafm_seatwrap{display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;flex:1 1 0;max-width:100%}",
+			// 宿主工具行容器默认按内容取宽（flex-basis:auto），插件座位一旦有可读模型名就会把右侧模型/发送整组
+			// 换到第二行。仅在座位所在的 input.left 槽位存在时让该行容器占满剩余宽度并允许收缩；槽位锚点为
+			// 宿主稳定 `data-slot` 契约（display:contents），不依赖宿主哈希类名，也不影响其他插件槽位。
+			"div:has(> [data-slot=\"conversation.input.left\"] .dsafm_seatwrap){flex:1 1 0;min-width:0}",
 			".dsafm_official_auto{flex-wrap:wrap;row-gap:4px}",
 			".dsafm_official_auto_settings{color:var(--dsw-alias-state-warn-label);text-decoration:underline;text-underline-offset:2px}",
 			// 带提示时宿主在包裹层里再套一层锚点（min-width:auto），其内容宽度可超出包裹层；

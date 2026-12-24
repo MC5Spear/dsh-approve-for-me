@@ -19547,6 +19547,7 @@ test('窄屏选模触发器：保留模型与档位结构供窄容器隐藏前�
   assert.equal(source.includes('.dsafm_seatwrap{container-type:inline-size;container-name:dsafmseat}'), false, '包裹层不设尺寸容器，避免 flex 子项塌缩');
   assert.ok(source.includes('"@media (width < 520px){.dsafm_seat_prefix,.dsafm_seat_effort_suffix{display:none}}"'), '视口 <520px 隐藏前缀与模型默认括号，保留模型名');
   assert.ok(source.includes('.dsafm_seatwrap{display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;flex:1 1 0;max-width:100%}'), '座位包裹层作为 flex 项占用剩余宽度并允许收缩');
+  assert.ok(source.includes('"div:has(> [data-slot=\\"conversation.input.left\\"] .dsafm_seatwrap){flex:1 1 0;min-width:0}"'), '宿主工具行容器占剩余宽度并允许收缩，右侧模型/发送不被挤到第二行');
   assert.ok(source.includes('.dsafm_seat{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 8px;border:none;border-radius:14px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;cursor:pointer;min-width:0;max-width:min(100%, calc(100vw - 156px))}'), '座位宽度受包裹层与视口上限约束');
   assert.ok(source.includes('.dsafm_seat_model{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'), '模型段可收缩并省略自身文本');
   assert.ok(source.includes('.dsafm_compact_sep{margin:0 4px}'), '紧凑状态条分隔点两侧留 4px');
