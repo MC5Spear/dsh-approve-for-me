@@ -19631,7 +19631,11 @@ test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置�
     const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
     const props = { t: (key) => dicts[key] ?? key, scope: env.scope, ...card.options.inject(), useNsT: undefined };
     const tree = await expandCard(card.component, props);
-    return { dicts, tree, text: flatText(tree), stateCalls };
+    const draw = async () => {
+      const next = await expandCard(card.component, props);
+      return { tree: next, text: flatText(next) };
+    };
+    return { dicts, tree, text: flatText(tree), stateCalls, draw };
   };
   for (const lang of ['zh', 'en']) {
     const hit = await mountSettings({ lang, getState: serviceUnavailable });
@@ -19665,6 +19669,20 @@ test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置�
     assert.equal(findAllByClass(hit.tree, 'dsafm_form_blocked').length, 1, `${lang}：待重启阻断可编辑表单`);
     assert.equal(findAllNodes(hit.tree, (node) => node.type === primitivesStub.SettingsValueField).length, 0, `${lang}：不显示可编辑表单冒充可用`);
   }
+  const restartThenFailed = await mountSettings({
+    getState: (call) => call === 1 ? { ok: true, value: restartInstall } : 'failed',
+  });
+  const restartThenReread = findAllNodes(restartThenFailed.tree, (node) => node.type === 'button' && node.props?.key === 'reread')[0];
+  assert.ok(restartThenReread, '已知待重启页面提供重新读取入口');
+  restartThenReread.props.onClick();
+  await tick();
+  await tick();
+  await tick();
+  const restartAfterFailure = await restartThenFailed.draw();
+  assert.ok(restartAfterFailure.text.includes(restartThenFailed.dicts['restartRequired.service']), '已知待重启后普通读取失败仍显示明确重启用提示');
+  assert.equal(restartAfterFailure.text.includes(restartThenFailed.dicts['presetRepair.restart']), false, '已知待重启后普通读取失败不退回旧重启文案');
+  assert.equal(findAllByClass(restartAfterFailure.tree, 'dsafm_form_blocked').length, 1, '已知待重启后普通读取失败仍阻断旧表单');
+  assert.equal(findAllNodes(restartAfterFailure.tree, (node) => node.type === primitivesStub.SettingsValueField).length, 0, '已知待重启后普通读取失败不重显可编辑控件');
   const presetFailed = await mountSettings({ getState: { ok: true, value: {} }, presetCatalog: serviceUnavailable });
   assert.ok(presetFailed.text.includes(presetFailed.dicts['restartRequired.service']), '预设目录读取命中服务未就绪同样显示重启提示');
   assert.equal(findAllNodes(presetFailed.tree, (node) => node.type === primitivesStub.SettingsValueField).length, 0, '预设目录失败时阻断旧表单');
@@ -19682,6 +19700,7 @@ test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置�
   const mountComposer = async (getState) => {
     resetHooks();
     const client = loadClient();
+    const projection = { currentValue: '', options: [] };
     const env = makeCtx({
       currentSession: 's1',
       call: async (endpoint) => {
@@ -19699,13 +19718,26 @@ test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置�
     client.apply(env.ctx);
     const dicts = env.dictionaries[0].dicts.zh;
     const dropdown = env.registrations.find((entry) => entry.options.name === 'conversation.input.left');
-    const props = { t: (key) => dicts[key] ?? key, ...dropdown.options.inject() };
+    const props = {
+      t: (key) => dicts[key] ?? key,
+      useProjection: (key) => (key === 'permissions' ? projection : undefined),
+      ...dropdown.options.inject(),
+    };
     render(dropdown.component, props);
     await tick();
     await tick();
     hookIndex = 0;
     const tree = render(dropdown.component, props);
-    return { dicts, tree };
+    const refreshByPermission = async (value) => {
+      projection.currentValue = value;
+      hookIndex = 0;
+      render(dropdown.component, props);
+      await tick();
+      await tick();
+      hookIndex = 0;
+      return render(dropdown.component, props);
+    };
+    return { dicts, tree, refreshByPermission };
   };
   for (const [name, getState] of [
     ['对象错误', serviceUnavailable],
@@ -19720,9 +19752,25 @@ test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置�
     const composerHit = await mountComposer(getState);
     assert.ok(flatText(findByClass(composerHit.tree, 'dsafm_seatwrap')).includes(composerHit.dicts['restartRequired.service']), `composer ${name}命中重启提示`);
   }
-  const composerRestartInstall = await mountComposer({ ok: true, value: restartInstall });
+  let composerPhase = 'restart';
+  const composerRestartInstall = await mountComposer(() => (composerPhase === 'restart'
+    ? { ok: true, value: restartInstall }
+    : { ok: false, error: { code: 'internal/boom', message: 'failed' } }));
   assert.ok(flatText(findByClass(composerRestartInstall.tree, 'dsafm_seatwrap')).includes(composerRestartInstall.dicts['restartRequired.service']), 'composer 成功响应带待重启安装态显示明确重启用提示');
   assert.equal(findByClass(composerRestartInstall.tree, 'dsafm_seat'), undefined, 'composer 待重启不显示可用座位');
+  composerPhase = 'failed';
+  const composerAfterFailure = await composerRestartInstall.refreshByPermission('workspace-write');
+  assert.ok(flatText(findByClass(composerAfterFailure, 'dsafm_seatwrap')).includes(composerRestartInstall.dicts['restartRequired.service']), 'composer 已知待重启后普通失败仍显示重启提示');
+  assert.equal(findByClass(composerAfterFailure, 'dsafm_seat'), undefined, 'composer 已知待重启后普通失败不重显旧座位');
+  let composerRecoverPhase = 'restart';
+  const composerRestartRecover = await mountComposer(() => (composerRecoverPhase === 'restart'
+    ? { ok: true, value: restartInstall }
+    : { ok: true, value: { install: { status: 'complete' }, active: true, preset: 'workspace-write', effective: 'p/reviewer' } }));
+  assert.ok(flatText(findByClass(composerRestartRecover.tree, 'dsafm_seatwrap')).includes(composerRestartRecover.dicts['restartRequired.service']), 'composer 待重启初态显示重启提示');
+  composerRecoverPhase = 'normal';
+  const composerRecovered = await composerRestartRecover.refreshByPermission('workspace-write');
+  assert.equal(JSON.stringify(composerRecovered).includes(composerRestartRecover.dicts['restartRequired.service']), false, 'composer 成功读到正常状态后清除重启提示');
+  assert.ok(JSON.stringify(composerRecovered).includes('"dsafm_seat"'), 'composer 成功读到正常状态后恢复可用座位');
   const composerGeneric = await mountComposer('failed');
   assert.equal(findByClass(composerGeneric.tree, 'dsafm_seatwrap'), undefined, 'composer 普通失败不显示重启提示');
   const mountDock = async (pendingState, secondPendingState) => {
@@ -19761,9 +19809,12 @@ test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置�
     throw failure;
   });
   assert.ok(JSON.stringify(dockCodeObject).includes(DOCK_TEXT['restartRequired.service']), '待审批卡抛出仅 code 标识的错误对象也命中重启提示');
-  const dockRestartInstall = await mountDock({ ok: true, value: restartInstall });
-  assert.ok(JSON.stringify(dockRestartInstall).includes(DOCK_TEXT['restartRequired.service']), '待审批卡成功响应带待重启安装态显示明确重启用提示');
-  assert.equal(JSON.stringify(dockRestartInstall).includes(DOCK_TEXT['dock.initialReadFailed']), false, '待重启不误显普通读取失败文案');
+  const dockKnownRestart = await mountDock(
+    serviceUnavailable,
+    { ok: false, error: { code: 'internal/boom', message: 'failed' } },
+  );
+  assert.ok(JSON.stringify(dockKnownRestart).includes(DOCK_TEXT['restartRequired.service']), '已知服务未就绪后普通失败仍保留待审批卡重启提示');
+  assert.equal(JSON.stringify(dockKnownRestart).includes(DOCK_TEXT['dock.initialReadFailed']), false, '已知待重启后普通失败不退回普通读取失败文案');
   const dockGeneric = await mountDock({ ok: false, error: { code: 'internal/boom', message: 'failed' } });
   assert.ok(JSON.stringify(dockGeneric).includes(DOCK_TEXT['dock.initialReadFailed']), '待审批卡普通读取失败沿用原提示');
   assert.equal(JSON.stringify(dockGeneric).includes(DOCK_TEXT['restartRequired.service']), false, '待审批卡普通失败不误报重启');

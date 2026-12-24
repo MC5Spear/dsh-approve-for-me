@@ -3495,12 +3495,19 @@ window.__ModuleLoader__.load({
 						if (requestSession !== sessionRefOf.current) return; // 过期响应：已属新会话。
 						if (aliveRef.current !== true) return;
 						if (response?.ok !== true) {
-							setServiceRestartHint(isRestartRequiredServiceError(response));
+							// 普通失败不清除已知待重启状态；直到成功读到正常状态才解除。
+							if (isRestartRequiredServiceError(response)) setServiceRestartHint(true);
 							return;
 						}
 						const restartRequired = isRestartRequiredInstall(response.value);
 						setServiceRestartHint(restartRequired);
-						if (restartRequired) return;
+						if (restartRequired) {
+							const next = JSON.stringify([requestSession, signatureOf(response.value)]);
+							if (next === lastSignatureRef.current) return;
+							lastSignatureRef.current = next;
+							setState(response.value);
+							return;
+						}
 						const next = JSON.stringify([requestSession, signatureOf(response.value)]);
 						if (next === lastSignatureRef.current) return;
 						lastSignatureRef.current = next;
@@ -3508,7 +3515,7 @@ window.__ModuleLoader__.load({
 					})
 					.catch((failure) => {
 						if (requestSession === sessionRefOf.current && aliveRef.current === true) {
-							setServiceRestartHint(isRestartRequiredServiceError(failure));
+							if (isRestartRequiredServiceError(failure)) setServiceRestartHint(true);
 						}
 					});
 			};
@@ -3526,7 +3533,7 @@ window.__ModuleLoader__.load({
 				};
 			}, [sessionId]);
 
-			const catalogBlocked = state?.takeover?.blocked === true || state?.install?.status === "failed" || state?.blockedBy === "config-blocked";
+			const catalogBlocked = state?.takeover?.blocked === true || state?.install?.status === "failed" || state?.install?.status === "restart-required" || state?.blockedBy === "config-blocked";
 			react.useEffect(() => {
 				if (!sessionId || typeof props.rpcCall !== "function") return undefined;
 				if (catalogBlocked) {
@@ -3625,7 +3632,7 @@ window.__ModuleLoader__.load({
 				noteComposerGate({ gate: "no-session-id", propSessionId: props.sessionId ?? null, stateLoaded: state !== null });
 				return null;
 			}
-			if (serviceRestartHint) {
+			if (serviceRestartHint || state?.install?.status === "restart-required") {
 				noteComposerGate({ gate: "restart-required", sessionId });
 				return jsxRuntime.jsx("div", {
 					className: "dsafm_seatwrap",
@@ -5139,12 +5146,7 @@ window.__ModuleLoader__.load({
 						.then((response) => {
 							if (alive !== true || myGen !== pollGen) return;
 							if (response?.ok !== true) {
-								setRestartRequired(isRestartRequiredServiceError(response));
-								setStale(true);
-								return;
-							}
-							if (isRestartRequiredInstall(response.value)) {
-								setRestartRequired(true);
+								if (isRestartRequiredServiceError(response)) setRestartRequired(true);
 								setStale(true);
 								return;
 							}
@@ -8159,7 +8161,7 @@ window.__ModuleLoader__.load({
 		const [configSources, setConfigSources] = react.useState(null);
 			react.useEffect(() => scope.subscribe(() => setSnapshot(scope.getSnapshot())), [scope]);
 
-			const catalogBlocked = configState?.blocked === true || installState?.status === "failed" || installState?.status === "unknown" || getStatePhase === "failed";
+			const catalogBlocked = configState?.blocked === true || installState?.status === "failed" || installState?.status === "unknown" || installState?.status === "restart-required" || getStatePhase === "failed";
 			react.useEffect(() => {
 				if (rpcCall === null) return undefined;
 				if (catalogBlocked) {
@@ -8223,7 +8225,7 @@ window.__ModuleLoader__.load({
 			const failGetState = (reason = "") => {
 				// 读取失败不带新鲜生效值（design §10.2）：本次“重新读取”不能用它核对，保持原有状态。
 				effectiveSourceRef.current = null;
-				setGetStateRestartHint(isRestartRequiredServiceError(reason));
+				if (isRestartRequiredServiceError(reason)) setGetStateRestartHint(true);
 				if (loadedOnceRef.current !== true) {
 					setIssues(null);
 					setConfigState(null);
@@ -10965,8 +10967,8 @@ window.__ModuleLoader__.load({
 					});
 				}
 				const view = installState;
-				if (getStateRestartHint || presetCatalogRestartHint) {
-					const knownRestartRequired = view?.status === "restart-required";
+				const knownRestartRequired = view?.status === "restart-required";
+				if (getStateRestartHint || presetCatalogRestartHint || knownRestartRequired) {
 					return jsxRuntime.jsxs("div", {
 						key: "install",
 						className: "dsafm_native_notice dsafm_install_notice",
@@ -11215,7 +11217,7 @@ window.__ModuleLoader__.load({
 				})
 				: null;
 			const getStateFailedBlocking = getStatePhase === "failed" && (loadedOnceRef.current !== true || getStateRestartHint);
-			const serviceRestartBlocking = getStateRestartHint || presetCatalogRestartHint;
+			const serviceRestartBlocking = getStateRestartHint || presetCatalogRestartHint || installState?.status === "restart-required";
 			const installBlocking = serviceRestartBlocking || getStateFailedBlocking || configInvalid || installState?.status === "failed" || installState?.status === "unknown";
 			// 加载和安装失败时不渲染表单，但每次渲染必须按相同顺序调用 Hook。
 			const [presetsOpen, setPresetsOpen] = react.useState(false);
