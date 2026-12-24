@@ -2469,7 +2469,7 @@ window.__ModuleLoader__.load({
 			".dsafm_dock_cmd{box-sizing:border-box;margin:0;padding:6px 8px;border-radius:8px;background:var(--dsw-alias-bg-module-platform);font-family:var(--dsh-font-family-mono,ui-monospace,Consolas,monospace);font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden;max-height:84px;scrollbar-gutter:stable}",
 			".dsafm_dock_cmd_open{max-height:min(240px,30vh);overflow-y:auto}",
 			// 无可展示动作的最小缺失说明，以及全文加载／读取失败／暂不可取／已确证结束的提示行
-			// （design §10.4）：提示行保留预览，只说明当前不是完整动作；终态用三级文字，不伪装成故障。
+			// （design §10.4）：提示行保留预览，只说明当前不是完整动作；终态用次级文字，不伪装成故障。
 			".dsafm_dock_cmdmissing{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 			".dsafm_dock_cmdissue{font-size:11px;line-height:16px;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}",
 			".dsafm_dock_cmdissue_ended{color:var(--dsw-alias-label-secondary)}",
@@ -2493,7 +2493,7 @@ window.__ModuleLoader__.load({
 			".dsafm_limit .dsafm_limit_locate{align-self:flex-start;margin-top:2px}",
 			".dsafm_dock_readfail{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",
 			// 待答卡的「说明／收起说明」入口（requirements §6.4.4）：停止步骤按需展开，不常驻；
-			// 说明文字用三级文字、进滚动区，逐行断行。
+			// 说明文字用次级文字、进滚动区，逐行断行。
 			".dsafm_dock_helpwrap{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0}",
 			".dsafm_dock_notice{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);word-break:normal;overflow-wrap:break-word}",
 			// 发送确认挑战面板（发送确认暂停恢复）：与命令块同级的模块底块，条目逐行断行；内部操作行
