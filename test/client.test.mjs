@@ -5682,6 +5682,7 @@ const DOCK_TEXT = {
   "cardstate.waitingEvidence": "等待确认发送取证资料（接管卡暂不可答）",
   "cardstate.resumingEvidence": "已收到确认，正在恢复审查",
   "dock.initialReadFailed": "暂时无法读取审批状态。正在重新读取。",
+  "restartRequired.service": "插件刚从停用状态重新启用，需要重启 DSH 后生效。请先保存工作，再重启 DSH 并重新打开插件设置。",
   "dock.refreshFailed": "未能刷新审批状态。当前显示的是上次读取的内容，暂不能在此作答。",
   "pending.runtimeUnavailable": "审批服务尚未就绪，暂时无法显示待答申请。",
   "pending.reason": "原因：{v}",
@@ -9757,6 +9758,7 @@ const REVIEW_TEXT = {
   "dock.answerInvalid": "这次申请已不能作答。",
   "dock.answerFailed": "答复未能提交。请先确认申请仍待答，再重试。",
   "dock.initialReadFailed": "暂时无法读取审批状态。正在重新读取。",
+  "restartRequired.service": "插件刚从停用状态重新启用，需要重启 DSH 后生效。请先保存工作，再重启 DSH 并重新打开插件设置。",
   "pending.runtimeUnavailable": "审批服务尚未就绪，暂时无法显示待答申请。",
   "pending.reason": "原因：{v}",
   "cardline.reviewing": "自动审批审查中 · {model} · 还剩 {s} 秒",
@@ -19477,6 +19479,8 @@ test('次要文字对比度：关联命令/操作参数/申请理由与设置页
   for (const selector of ['dsafm_dock_cmdlabel', 'dsafm_dock_reason', 'dsafm_dock_reasonlabel', 'dsafm_readonly', 'dsafm_rp_state', 'dsafm_hint', 'dsafm_picker_meta', 'dsafm_option_sub', 'dsafm_f_hint', 'dsafm_cmdbox_note', 'dsafm_dock_cmdmissing', 'dsafm_dock_cmdissue_ended', 'dsafm_dock_stale', 'dsafm_limit_action', 'dsafm_dock_notice', 'dsafm_review_count', 'dsafm_review_absent', 'dsafm_review_hint']) {
     assert.ok(ruleOf(selector).includes('color:var(--dsw-alias-label-secondary)'), `${selector} 使用达标次级 token（浅色 ≥4.5，深色 normal）`);
   }
+  assert.ok(source.includes('#approve-for-me-ctl-reviewer-timeoutMs-message,#approve-for-me-ctl-concurrency-max-message{color:var(--dsw-alias-label-secondary)}'), '两处宿主数字字段提示定向改用达标次级 token（仅此两处，保留宿主 .hint 类不动）');
+  assert.ok(contrast(LIGHT_TERTIARY, LIGHT_BG_LAYER_2) < 4.5 && contrast(LIGHT_SECONDARY, LIGHT_BG_LAYER_2) >= 4.5, '宿主旧 hint 三级 token 不达 4.5，改用次级 token 达标');
 });
 
 test('窄屏选模触发器：保留模型与档位结构供窄容器隐藏前缀和模型默认括号，菜单当前来源两语一致', async () => {
@@ -19539,10 +19543,13 @@ test('窄屏选模触发器：保留模型与档位结构供窄容器隐藏前�
   assert.equal(enSource.text, dicts.en['composer.currentSource'].replace('{source}', dicts.en['layer.global']), '英文菜单顶部当前来源');
   assert.equal(enSource.label, undefined, '英文标签项同样只用 text');
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
-  assert.ok(source.includes('"@container dsafmseat (max-width:340px){.dsafm_seat_prefix,.dsafm_seat_effort_suffix{display:none}}"'), '窄容器隐藏前缀与模型默认括号');
-  assert.ok(source.includes('"@media (width < 520px){.dsafm_seat_prefix,.dsafm_seat_effort_suffix{display:none}}"'), '视口 <520px 同样隐藏前缀与模型默认括号');
-  assert.ok(source.includes('.dsafm_seatwrap{container-type:inline-size;container-name:dsafmseat}'), '座位包裹层建立容器查询');
-  assert.ok(source.includes('.dsafm_compact_sep{margin:0 2px}'), '紧凑状态条分隔点两侧留空隙');
+  assert.equal(source.includes('@container dsafmseat'), false, '不再用座位自身容器查询判断窄屏');
+  assert.equal(source.includes('.dsafm_seatwrap{container-type:inline-size;container-name:dsafmseat}'), false, '包裹层不设尺寸容器，避免 flex 子项塌缩');
+  assert.ok(source.includes('"@media (width < 520px){.dsafm_seat_prefix,.dsafm_seat_effort_suffix{display:none}}"'), '视口 <520px 隐藏前缀与模型默认括号，保留模型名');
+  assert.ok(source.includes('.dsafm_seatwrap{display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;flex:1 1 0;max-width:100%}'), '座位包裹层作为 flex 项占用剩余宽度并允许收缩');
+  assert.ok(source.includes('.dsafm_seat{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 8px;border:none;border-radius:14px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;cursor:pointer;min-width:0;max-width:min(100%, calc(100vw - 156px))}'), '座位宽度受包裹层与视口上限约束');
+  assert.ok(source.includes('.dsafm_seat_model{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'), '模型段可收缩并省略自身文本');
+  assert.ok(source.includes('.dsafm_compact_sep{margin:0 4px}'), '紧凑状态条分隔点两侧留 4px');
 });
 
 test('ISS-713 保存延迟期间手动重新读取确认生效：立即显示新值与摘要，迟到旧响应不覆盖新草稿', async () => {
@@ -19587,15 +19594,29 @@ test('ISS-713 保存延迟期间手动重新读取确认生效：立即显示新
   }
 });
 
-test('ISS-702 服务未加载：设置页与 composer 显示安全重启提示，普通读取失败不误报', async () => {
-  const unavailable = 'approveForMe/getState: {"code":"gateway/service-unavailable","message":"Service \\"approveForMe\\" is not available"}';
-  const mountSettings = async (error, lang) => {
+test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置页、composer 与待审批卡显示明确重启提示，普通读取失败不误报', async () => {
+  const serviceUnavailable = { ok: false, error: { code: 'gateway/service-unavailable', message: 'Service "approveForMe" is not available', details: [] } };
+  const definitionUnavailable = { ok: false, error: { code: 'gateway/definition-unavailable', message: 'Fiber service definition unavailable', details: [{ reason: 'not ready' }] } };
+  const unavailableString = 'approveForMe/getState: {"code":"gateway/service-unavailable","message":"Service \\"approveForMe\\" is not available"}';
+  const notFoundText = '"not found" is not valid JSON';
+  const mountSettings = async ({ lang = 'zh', getState, presetCatalog, firstStateValue } = {}) => {
     resetHooks();
     const client = loadClient();
+    let stateCalls = 0;
     const env = makeCtx({
       snapshot: { status: 'ready', value: { language: { ui: 'zh' } }, base: {}, user: {}, revision: 1, writable: true },
       call: async (endpoint) => {
-        if (endpoint === 'approveForMe/getState') return { ok: false, error };
+        if (endpoint === 'approveForMe/getState') {
+          stateCalls += 1;
+          if (typeof getState === 'function') return getState(stateCalls);
+          if (getState !== undefined) return getState;
+          return { ok: true, value: firstStateValue ?? {} };
+        }
+        if (endpoint === 'approveForMe/presetCatalog') {
+          if (typeof presetCatalog === 'function') return presetCatalog(stateCalls);
+          if (presetCatalog !== undefined) return presetCatalog;
+          return { ok: true, value: { presets: [] } };
+        }
         if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
         return { ok: true, value: {} };
       },
@@ -19605,23 +19626,53 @@ test('ISS-702 服务未加载：设置页与 composer 显示安全重启提示�
     const card = env.registrations.find((entry) => entry.options.name === 'plugins.bundle.config');
     const props = { t: (key) => dicts[key] ?? key, scope: env.scope, ...card.options.inject(), useNsT: undefined };
     const tree = await expandCard(card.component, props);
-    return { dicts, tree, text: flatText(tree) };
+    return { dicts, tree, text: flatText(tree), stateCalls };
   };
   for (const lang of ['zh', 'en']) {
-    const hit = await mountSettings(unavailable, lang);
+    const hit = await mountSettings({ lang, getState: serviceUnavailable });
     assert.ok(hit.text.includes(hit.dicts['install.unknown']), `${lang}：保留无法确认安装状态`);
-    assert.ok(hit.text.includes(hit.dicts['presetRepair.restart']), `${lang}：服务未加载时显示复用批准的重启提示`);
+    assert.ok(hit.text.includes(hit.dicts['restartRequired.service']), `${lang}：真实错误对象命中明确重启提示`);
+    assert.equal(hit.text.includes(hit.dicts['presetRepair.restart']), false, `${lang}：不混用旧预设修复重启文案`);
+    assert.equal(findAllByClass(hit.tree, 'dsafm_form_blocked').length, 1, `${lang}：阻断旧表单`);
+    assert.equal(findAllNodes(hit.tree, (node) => node.type === primitivesStub.SettingsValueField).length, 0, `${lang}：不显示可编辑表单冒充可用`);
   }
-  const generic = await mountSettings('failed', 'zh');
+  for (const [name, getState] of [
+    ['旧字符串形态', unavailableString],
+    ['definition-unavailable 对象', definitionUnavailable],
+    ['嵌套 value.error 对象', { ok: false, error: { code: 'gateway/service-unavailable', name: 'gateway' } }],
+    ['抛出 not found JSON 文本', () => { throw new SyntaxError(notFoundText); }],
+  ]) {
+    const hit = await mountSettings({ getState });
+    assert.ok(hit.text.includes(hit.dicts['restartRequired.service']), `${name}：命中明确重启提示`);
+    assert.ok(hit.text.includes(hit.dicts['install.unknown']), `${name}：保留无法确认安装状态`);
+  }
+  const presetFailed = await mountSettings({ getState: { ok: true, value: {} }, presetCatalog: serviceUnavailable });
+  assert.ok(presetFailed.text.includes(presetFailed.dicts['restartRequired.service']), '预设目录读取命中服务未就绪同样显示重启提示');
+  assert.equal(findAllNodes(presetFailed.tree, (node) => node.type === primitivesStub.SettingsValueField).length, 0, '预设目录失败时阻断旧表单');
+  const presetGeneric = await mountSettings({ getState: { ok: true, value: {} }, presetCatalog: { ok: false, error: { code: 'other/failure', message: 'failed' } } });
+  assert.equal(presetGeneric.text.includes(presetGeneric.dicts['restartRequired.service']), false, '预设目录普通失败不误报重启');
+  const previouslyLoaded = await mountSettings({
+    getState: (call) => call === 1 ? { ok: true, value: { install: { status: 'complete' }, active: true, preset: 'auto-approve' } } : serviceUnavailable,
+  });
+  assert.ok(previouslyLoaded.text.includes(previouslyLoaded.dicts['restartRequired.service']), '此前读取成功过、随后命中服务未就绪仍显示明确重启提示');
+  assert.equal(findAllByClass(previouslyLoaded.tree, 'dsafm_form_blocked').length, 1, '已加载过的旧表单也被阻断');
+  assert.equal(findAllNodes(previouslyLoaded.tree, (node) => node.type === primitivesStub.SettingsValueField).length, 0, '不重显旧设置控件');
+  const generic = await mountSettings({ getState: 'failed' });
   assert.ok(generic.text.includes(generic.dicts['install.unknown']), '普通失败仍显示无法确认安装状态');
-  assert.equal(generic.text.includes(generic.dicts['presetRepair.restart']), false, '普通失败不误报需重启');
-  const mountComposer = async (error) => {
+  assert.equal(generic.text.includes(generic.dicts['restartRequired.service']), false, '普通失败不误报需重启');
+  const mountComposer = async (getState) => {
     resetHooks();
     const client = loadClient();
     const env = makeCtx({
       currentSession: 's1',
       call: async (endpoint) => {
-        if (endpoint === 'approveForMe/getState') return { ok: false, error };
+        if (endpoint === 'approveForMe/getState') {
+          try {
+            return typeof getState === 'function' ? getState() : getState;
+          } catch (failure) {
+            throw failure;
+          }
+        }
         if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
         return { ok: true, value: {} };
       },
@@ -19637,8 +19688,54 @@ test('ISS-702 服务未加载：设置页与 composer 显示安全重启提示�
     const tree = render(dropdown.component, props);
     return { dicts, tree };
   };
-  const composerHit = await mountComposer(unavailable);
-  assert.ok(flatText(findByClass(composerHit.tree, 'dsafm_seatwrap')).includes(composerHit.dicts['presetRepair.restart']), 'composer 服务未加载时显示重启提示');
+  for (const [name, getState] of [
+    ['对象错误', serviceUnavailable],
+    ['旧字符串形态', unavailableString],
+    ['抛出 not found JSON 文本', () => { throw new SyntaxError(notFoundText); }],
+  ]) {
+    const composerHit = await mountComposer(getState);
+    assert.ok(flatText(findByClass(composerHit.tree, 'dsafm_seatwrap')).includes(composerHit.dicts['restartRequired.service']), `composer ${name}命中重启提示`);
+  }
   const composerGeneric = await mountComposer('failed');
   assert.equal(findByClass(composerGeneric.tree, 'dsafm_seatwrap'), undefined, 'composer 普通失败不显示重启提示');
+  const mountDock = async (pendingState, secondPendingState) => {
+    resetHooks();
+    const client = loadClient();
+    let calls = 0;
+    const env = makeCtx({
+      currentSession: 's1',
+      call: async (endpoint) => {
+        if (endpoint === 'approveForMe/pendingState') {
+          calls += 1;
+          const next = calls >= 2 && secondPendingState !== undefined ? secondPendingState : pendingState;
+          return typeof next === 'function' ? next() : next;
+        }
+        return { ok: true, value: {} };
+      },
+    });
+    client.apply(env.ctx);
+    const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
+    const props = { sessionId: 's1', measureCommandOverflow: () => false, t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
+    if (secondPendingState === undefined) return renderDock(dock, props);
+    render(dock.component, props);
+    await tick();
+    render(dock.component, props);
+    await tick();
+    return render(dock.component, props);
+  };
+  const dockRestart = await mountDock(serviceUnavailable);
+  assert.ok(JSON.stringify(dockRestart).includes(DOCK_TEXT['restartRequired.service']), '待审批卡真实服务错误对象显示重启提示');
+  assert.equal(JSON.stringify(dockRestart).includes(DOCK_TEXT['dock.initialReadFailed']), false, '服务未就绪不误显普通读取失败文案');
+  const dockNotFound = await mountDock(() => { throw new Error(notFoundText); });
+  assert.ok(JSON.stringify(dockNotFound).includes(DOCK_TEXT['restartRequired.service']), '待审批卡抛出 not found JSON 也命中重启提示');
+  const dockGeneric = await mountDock({ ok: false, error: { code: 'internal/boom', message: 'failed' } });
+  assert.ok(JSON.stringify(dockGeneric).includes(DOCK_TEXT['dock.initialReadFailed']), '待审批卡普通读取失败沿用原提示');
+  assert.equal(JSON.stringify(dockGeneric).includes(DOCK_TEXT['restartRequired.service']), false, '待审批卡普通失败不误报重启');
+  const dockPreviouslyLoaded = await mountDock(
+    { ok: true, value: { entries: [dockEntry()] } },
+    serviceUnavailable,
+  );
+  const previouslyText = JSON.stringify(dockPreviouslyLoaded);
+  assert.ok(previouslyText.includes(DOCK_TEXT['restartRequired.service']), '此前已加载过待审条目、随后命中服务未就绪也显示重启提示');
+  assert.equal(findAllByClass(dockPreviouslyLoaded, 'dsafm_dock_card').length, 0, '服务未就绪时不继续把旧待审条目显示为可用');
 });

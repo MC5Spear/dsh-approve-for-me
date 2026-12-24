@@ -294,8 +294,8 @@ const modelInfo = () => ({
   reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] },
 });
 
-function boundWindowRoute(contextWindow) {
-  return { provider: 'p', model: 'reviewer', effort: 'low', layer: 'global', contextWindow, defaultMaxTokens: 2048, plan: planWindow({ contextWindow, defaultMaxTokens: 2048 }) };
+function boundWindowRoute(contextWindow, defaultMaxTokens = 2048) {
+  return { provider: 'p', model: 'reviewer', effort: 'low', layer: 'global', contextWindow, defaultMaxTokens, plan: planWindow({ contextWindow, defaultMaxTokens }) };
 }
 
 function chunked(chunks) {
@@ -401,6 +401,150 @@ test('alpha23-3：超窗纯用户原话分批进入语义压缩；少量可回�
   assert.ok(finalText.includes('BATCH-SUMMARY-1'), '压缩摘要进入最终审批材料');
   assert.ok(finalText.includes(RESUME_COPY.en), '压缩后带继续说明');
   assert.ok(finalText.includes('Get-Date'), '当前动作仍随最终请求送审');
+});
+
+test('alpha23-4：压缩摘要的模型可见 provenance 与 summary 省略按批次/会话聚合，内部完整来源映射与 resume 保留', () => {
+  const sessionId = 's1';
+  const sourcesFor = (count, first, last) => Array.from({ length: count }, (_, index) => ({
+    kind: 'material-block', sessionId, seq: index === 0 ? first : index === count - 1 ? last : first + index * 3,
+    range: [index === 0 ? first : index === count - 1 ? last : first + index * 3, index === 0 ? first : index === count - 1 ? last : first + index * 3],
+    category: 'user-authority', type: 'user/message', sourceKind: 'user', role: 'current',
+    coverage: 'complete-block', gaps: [], resume: `history_page scope=current eventSeq=${first + index} offset=0`,
+  }));
+  const batchOf = (batch, count, first, last) => ({
+    category: 'summary', sessionId, type: 'review-compression', sourceKind: 'review-compression',
+    role: 'current', obtainedBy: 'review-compression', protected: true, compressionBatch: batch,
+    note: 'Summary generated inside this review only for locating the original evidence.',
+    facts: {
+      kind: 'review-compression', replacement: 'these sources were replaced in the working copy; originals stay addressable through resume locations',
+      sources: sourcesFor(count, first, last), gaps: [`gap-batch-${batch}`], resume: Array.from({ length: 20 }, (_, index) => `history_page scope=current eventSeq=${first + index} offset=0`),
+      coverage: 'generated summary; program-supplied source map and resume points', notAuthorization: true,
+    },
+    text: `BATCH-SUMMARY-${batch}`,
+  });
+  const summary1 = batchOf(1, 63, 9, 53865);
+  const summary2 = batchOf(2, 58, 54733, 104253);
+  const omissions = [
+    ...summary1.facts.sources.map((source) => ({ sessionId, category: 'user/message', seq: source.seq, seqRange: source.range, batch: 1, reason: 'The material text was compacted into a summary; the original can be resumed from its source.', compression: 'summary' })),
+    ...summary2.facts.sources.map((source) => ({ sessionId, category: 'user/message', seq: source.seq, seqRange: source.range, batch: 2, reason: 'The material text was compacted into a summary; the original can be resumed from its source.', compression: 'summary' })),
+    { sessionId, category: 'tool/call', seq: 104261, reason: 'retrievable tool evidence was pruned deterministically; use history_page', compression: 'pruned' },
+  ];
+  const materials = {
+    sessionId, cutSeq: 104272, action: { sessionId, text: 'write exhibit/红册.txt' },
+    blocks: [summary1, summary2],
+    materialStatus: {
+      sources: [], summaries: [], pendingInput: { nextTurn: 0, nextStep: 0 }, pendingSnapshot: [], sourceAskCalls: [],
+      omissions, readFailures: [], notes: [], unknownSources: 0, cwdKnown: true,
+    },
+    budget: { windowKnown: true, contextWindow: 65536, inputBudget: 45056, overheadTokens: 0, estimatedTokens: 1, estimatedBytes: 1, estimatedChars: 1 },
+  };
+  const blocks = renderMaterials(materials, 'en');
+  const modelText = blocks.map((block) => block.text).join('\n');
+  for (const needle of [
+    '"batch":1', '"batch":2', '"sessionId":"s1"', '"count":63', '"count":58',
+    '"seqRange":[9,53865]', '"seqRange":[54733,104253]',
+    'Key seq values are in the summary; originals can be retrieved by seq with history_page.',
+    '"gaps":["gap-batch-1"]', '"coverage":"generated summary; program-supplied source map and resume points"', '"notAuthorization":true',
+  ]) assert.ok(modelText.includes(needle), `模型可见 provenance 应含 ${needle}`);
+  assert.equal(modelText.includes('"sources"'), false, '模型可见不再输出完整 sources/resume 数组');
+  assert.equal(modelText.includes('history_page scope=current eventSeq=9 offset=0'), false, '模型可见不再逐条展开 resume 列表');
+  assert.equal(summary1.facts.sources.length, 63, '内部完整来源映射 batch1 保留');
+  assert.equal(summary2.facts.sources.length, 58, '内部完整来源映射 batch2 保留');
+  assert.equal(summary1.facts.sources[0].resume, 'history_page scope=current eventSeq=9 offset=0', '内部 resume 映射保留');
+  assert.equal(summary1.facts.resume.length, 20, '内部 resume 列表保留');
+  const statusText = renderMaterialStatus(materials, 'en');
+  assert.equal((statusText.match(/summary compaction/gu) ?? []).length, 2, '逐项 summary 省略聚合为每批/会话一行');
+  assert.ok(statusText.includes('summary compaction, batch 1, s1 seq 9–53865 — 63 items covered; key seq values are in the summary, and originals can be retrieved by seq with history_page'), 'batch1 聚合行含会话、seq 起止、条数与回查提示');
+  assert.ok(statusText.includes('summary compaction, batch 2, s1 seq 54733–104253 — 58 items covered; key seq values are in the summary, and originals can be retrieved by seq with history_page'), 'batch2 聚合行含会话、seq 起止、条数与回查提示');
+  assert.equal(statusText.includes('The material text was compacted into a summary'), false, '不再逐条输出 121 条压缩省略说明');
+  assert.ok(statusText.includes('tool/call (s1) seq 104261') && statusText.includes('retrievable tool evidence was pruned deterministically; use history_page'), '其他省略说明仍逐项显示');
+  const oldExpanded = `${JSON.stringify(summary1.facts)}\n${JSON.stringify(summary2.facts)}\n${omissions.map((item) => `${item.category} ${item.seq} ${item.reason}`).join('\n')}`;
+  assert.ok(estimateTokens(oldExpanded) > estimateTokens(modelText) * 3, '模型可见元数据相比完整展开显著缩减');
+});
+
+test('alpha23-3b：65,536 窗口/45,056 输入预算下 120 条用户原话分批压缩后元数据大降并进入最终审批调用', async () => {
+  const events = [];
+  let seq = 0;
+  const markers = [];
+  const bodyOf = (length, index) => {
+    const unit = `Authorization detail ${index} for the long task with scope, limits and later changes. `;
+    return unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
+  };
+  const targetChars = 89749;
+  for (let index = 0; index < 120; index += 1) {
+    const marker = `USER-AUTH-${String(index).padStart(3, '0')}-MARKER`;
+    markers.push(marker);
+    const remaining = targetChars;
+    const desired = index === 119 ? remaining - (118 * 748) : 748;
+    const text = `${marker} ${bodyOf(desired - marker.length - 1, index)}`;
+    events.push(userMsg(seq, text));
+    seq += 1;
+  }
+  events.push(assistantMsg(seq, 'SMALL-EVIDENCE-ASSISTANT-1: inspecting B.json before the write.'));
+  seq += 1;
+  const readSeq = seq;
+  events.push(toolCall(readSeq, 'read', { file_path: 'B.json' }));
+  seq += 1;
+  events.push(toolResult(seq, readSeq, 'SMALL-EVIDENCE-RESULT-1: B.json supplies parameters only.'));
+  seq += 1;
+  const deniedSeq = seq;
+  events.push(toolCall(deniedSeq, 'write', { file_path: 'D:/outside/A.txt', content: 'draft' }));
+  seq += 1;
+  events.push(toolResult(seq, deniedSeq, 'SMALL-EVIDENCE-ERROR-1: sandbox permission denied; request danger-full-access once.', { isError: true }));
+  seq += 1;
+  events.push(toolCall(seq, 'write', { file_path: 'D:/outside/A.txt', content: 'draft' }, 'c1'));
+  seq += 1;
+
+  let compressionCount = 0;
+  const calls = [];
+  const llm = attachHostPrepareCall({
+    listProviders: () => [{ id: 'p' }],
+    async resolveModelInfo(provider, model) {
+      return { ...modelInfo(), provider, id: model, context: { contextWindow: 65536 }, defaultMaxTokens: 16384 };
+    },
+    stream(options) {
+      calls.push(options);
+      if (options.system === COMPACT_COPY.en) {
+        compressionCount += 1;
+        const summary = `BATCH-SUMMARY-${compressionCount}: ${'Detailed summary preserves goals, scope, restrictions, revocations and resume locations. '.repeat(28)}`;
+        return chunked(textStop(summary));
+      }
+      return chunked(textStop('{"outcome":"allow","risk_level":"low"}'));
+    },
+  });
+  const records = [];
+  const reviewer = createReviewer({
+    llm,
+    services: { ...sessionHost({ events: () => events }), localPlatform: 'win32' },
+    policyStore: { load: () => ({ status: 'applied', language: 'en', text: 'BUNDLED POLICY TEXT', digest: 'digest1' }) },
+    sessionChoiceOf: async () => undefined,
+    log: { warn: () => {} },
+    record: (summary) => records.push(summary),
+  });
+  const route = boundWindowRoute(65536, 16384);
+  assert.equal(route.plan.inputBudget, 45056, '65,536 窗口、16,384 输出预留与 4,096 安全余量给出 45,056 输入预算');
+  const verdict = await reviewer.review(reviewerBinding(), { cfg: reviewerConfig(), signal: new AbortController().signal, route });
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  const compressionCalls = calls.filter((call) => call.system === COMPACT_COPY.en);
+  const decisionCalls = calls.filter((call) => call.system !== COMPACT_COPY.en);
+  assert.equal(compressionCalls.length, 2, `应在 2 批内完成用户原话压缩，实际 ${compressionCalls.length} 批`);
+  assert.equal(decisionCalls.length, 1, '压缩后必须进入最终审批调用');
+  const compressionText = compressionCalls.map((call) => call.messages.map((message) => (Array.isArray(message.content) ? message.content.map((part) => part.text ?? '').join('') : String(message.content ?? ''))).join('\n')).join('\n');
+  for (const marker of markers) assert.ok(compressionText.includes(marker), `完整用户原话 ${marker} 必须进入某一批压缩输入`);
+  const finalText = decisionCalls[0].messages.map((message) => (Array.isArray(message.content) ? message.content.map((part) => part.text ?? '').join('') : String(message.content ?? ''))).join('\n');
+  assert.ok(finalText.includes('BATCH-SUMMARY-1'), '第一批摘要进入最终审批材料');
+  assert.ok(finalText.includes('BATCH-SUMMARY-2'), '第二批摘要进入最终审批材料');
+  assert.ok(finalText.includes(RESUME_COPY.en), '压缩后继续说明保留');
+  assert.equal(finalText.includes('USER-AUTH-000-MARKER'), false, '原用户原话不再逐块留在最终材料中');
+  const lastRecord = records.at(-1);
+  assert.ok(lastRecord, '审查记录在场');
+  assert.ok(lastRecord.materials.estimatedTokens < 45056, `最终材料估算 ${lastRecord.materials.estimatedTokens} 应低于 45,056`);
+  assert.equal(lastRecord.materials.estimatedTokens < 10000, true, `最终材料估算 ${lastRecord.materials.estimatedTokens} 应远低于 45,056`);
+  assert.equal(finalText.includes('"sources"'), false, '最终审批材料的压缩摘要不再携带完整 sources 数组');
+  const summaries = verdict.compression?.summaries ?? [];
+  assert.equal(summaries.length, 2, '内部 verdict 保留两份完整来源映射');
+  assert.ok(summaries.every((summary) => Array.isArray(summary.sources) && summary.sources.length > 0 && summary.sources.every((source) => typeof source.resume === 'string' && source.resume.includes('history_page'))), '内部来源映射和 resume 完整保留供 history_page 回查');
+  assert.equal(verdict.contextOmissions?.filter((item) => item.compression === 'summary').length, 120, '内部逐项 summary 省略记录仍保留（120 条原用户消息逐项）');
 });
 
 test('alpha23-3：普通轮次组压缩无缩减时不中止，继续对仍超窗的用户原话做分批压缩', async () => {

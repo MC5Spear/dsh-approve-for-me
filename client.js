@@ -340,6 +340,7 @@ window.__ModuleLoader__.load({
 			"presetRepair.unsafeNow": "现在重新加载权限服务可能打断会话。请先完成正在进行的工作和待处理的审批，再重新检查。",
 			"presetRepair.dirty": "请先保存或放弃未保存的设置。",
 			"presetRepair.restart": "请先保存工作。确认可以安全重启 DSH 后，重启并先打开插件设置，再开始任务。",
+			"restartRequired.service": "插件刚从停用状态重新启用，需要重启 DSH 后生效。请先保存工作，再重启 DSH 并重新打开插件设置。",
 			"presetRepair.stale": "配置或会话状态已变化。请重新检查后再决定是否添加。",
 			"presetRepair.already": "「自动审批」已在权限列表中，无需添加。",
 			"presetRepair.checking": "正在检查权限设置和会话状态…",
@@ -1343,6 +1344,7 @@ window.__ModuleLoader__.load({
 			"presetRepair.unsafeNow": "Reloading the permission service now could interrupt sessions. Finish active work and pending approvals, then check again.",
 			"presetRepair.dirty": "Save or discard pending edits first.",
 			"presetRepair.restart": "Save your work first. When it is safe to restart DSH, restart it and open plugin settings before starting any tasks.",
+			"restartRequired.service": "The plugin was just re-enabled from a disabled state. Restart DSH for it to take effect. Save your work, then restart DSH and reopen plugin settings.",
 			"presetRepair.stale": "The configuration or session state changed. Check again before deciding whether to add the preset.",
 			"presetRepair.already": "Auto approval is already in the list. No change is needed.",
 			"presetRepair.checking": "Checking permissions and session state…",
@@ -2314,6 +2316,9 @@ window.__ModuleLoader__.load({
 			// 正文类小字一律 secondary 色阶：tertiary 在浅色主题实测对比度 3.71:1（< AA 4.5），
 			// 命中元素族含字段提示、秒数读数、审批卡倒计时副文本与命令文本。
 			".dsafm_f_hint{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
+			// 两处宿主数字字段提示（时限、全局并发上限）沿用宿主 .hint 的三级色，浅色实测 3.71:1；
+			// 按稳定控件 id 定向改为达标次级文字色（浅色 ≥4.5:1，深色不退化），不改其他字段。
+			"#approve-for-me-ctl-reviewer-timeoutMs-message,#approve-for-me-ctl-concurrency-max-message{color:var(--dsw-alias-label-secondary)}",
 			// 毫秒字段的秒数读数行——自绘在官方组件之外（官方 hint 在字段非法时被非法文案顶掉）。
 			// 负 margin 抵 numhost 与读数行之间的外壳 gap（6px），使读数行紧贴官方校验文案行（视觉归属该字段）。
 			".dsafm_f_sec{margin:-6px 0 0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
@@ -2450,7 +2455,7 @@ window.__ModuleLoader__.load({
 			".dsafm_compact_status{display:flex;align-items:center;gap:0;flex:1 1 auto;min-width:0;overflow:hidden}",
 			".dsafm_compact_text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
 			".dsafm_compact_prefix,.dsafm_compact_sep,.dsafm_compact_remaining{flex:none;white-space:nowrap}",
-			".dsafm_compact_sep{margin:0 2px}",
+			".dsafm_compact_sep{margin:0 4px}",
 			".dsafm_compact_model{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
 			".dsafm_dock_reason{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);word-break:normal;overflow-wrap:break-word}",
 			".dsafm_dock_reasonlabel{color:var(--dsw-alias-label-secondary);font-weight:500}",
@@ -2527,8 +2532,8 @@ window.__ModuleLoader__.load({
 			".dsafm_seat_model{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
 			".dsafm_seat_effort{flex:none;white-space:nowrap}",
 			".dsafm_seat_effort_base,.dsafm_seat_effort_suffix{white-space:nowrap}",
-			// 窄容器（430px 视口下座位可用宽约 200px）隐藏「审查模型：」前缀与「（模型默认）」括号，保留模型名与档位。
-			"@container dsafmseat (max-width:340px){.dsafm_seat_prefix,.dsafm_seat_effort_suffix{display:none}}",
+			// 窄视口（<520px）隐藏「审查模型：」前缀与「（模型默认）」括号，保留模型名与档位；
+			// 不按座位自身的容器宽度判断，避免包裹层依赖尺寸容器而塌缩。
 			"@media (width < 520px){.dsafm_seat_prefix,.dsafm_seat_effort_suffix{display:none}}",
 			".dsafm_effort_label{flex:none;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}",
 			".dsafm_seat_pending{flex:0 1 auto;min-width:0;font-size:11px;color:#92400e;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
@@ -2537,7 +2542,6 @@ window.__ModuleLoader__.load({
 			// composer 工具行里的包裹层是宿主 flex 项：先让出宿主模式控件的自然宽度，自己占用剩余并允许收缩，
 			// 避免窄屏（430px）下宿主把模式容器压缩到内容溢出、与本控件重叠。
 			".dsafm_seatwrap{display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;flex:1 1 0;max-width:100%}",
-			".dsafm_seatwrap{container-type:inline-size;container-name:dsafmseat}",
 			".dsafm_official_auto{flex-wrap:wrap;row-gap:4px}",
 			".dsafm_official_auto_settings{color:var(--dsw-alias-state-warn-label);text-decoration:underline;text-underline-offset:2px}",
 			// 带提示时宿主在包裹层里再套一层锚点（min-width:auto），其内容宽度可超出包裹层；
@@ -3313,9 +3317,32 @@ window.__ModuleLoader__.load({
 		 * @returns {boolean} 是否属于服务尚未就绪。
 		 */
 		function isRestartRequiredServiceError(value) {
-			const text = typeof value === "string" ? value : value && typeof value === "object"
-				? `${typeof value.error === "string" ? value.error : ""} ${typeof value.value?.error === "string" ? value.value.error : ""}`
-				: "";
+			const parts = [];
+			const seen = new Set();
+			const collect = (item, depth) => {
+				if (item === null || item === undefined || depth > 4) return;
+				if (typeof item === "string") {
+					if (item.length > 0) parts.push(item);
+					return;
+				}
+				if (typeof item !== "object" || seen.has(item)) return;
+				seen.add(item);
+				if (typeof item.code === "string") parts.push(item.code);
+				if (typeof item.message === "string") parts.push(item.message);
+				if (typeof item.detail === "string") parts.push(item.detail);
+				if (typeof item.reason === "string") parts.push(item.reason);
+				if (typeof item.error === "string") parts.push(item.error);
+				else if (item.error && typeof item.error === "object") collect(item.error, depth + 1);
+				if (typeof item.value === "string") parts.push(item.value);
+				else if (item.value && typeof item.value === "object") collect(item.value, depth + 1);
+				if (Array.isArray(item.details)) {
+					for (const detail of item.details) collect(detail, depth + 1);
+				} else if (item.details && typeof item.details === "object") {
+					collect(item.details, depth + 1);
+				}
+			};
+			collect(value, 0);
+			const text = parts.join(" ");
 			return /gateway\/(?:service-unavailable|definition-unavailable)|"not found" is not valid JSON|Unexpected token[^"]*"not found"/iu.test(text);
 		}
 
@@ -3582,18 +3609,19 @@ window.__ModuleLoader__.load({
 				noteComposerGate({ gate: "no-session-id", propSessionId: props.sessionId ?? null, stateLoaded: state !== null });
 				return null;
 			}
+			if (serviceRestartHint) {
+				noteComposerGate({ gate: "restart-required", sessionId });
+				return jsxRuntime.jsx("div", {
+					className: "dsafm_seatwrap",
+					role: "status",
+					children: jsxRuntime.jsxs("span", {
+						className: "dsafm_warnline",
+						children: [warningIcon(), jsxRuntime.jsx("span", { children: t("restartRequired.service") })],
+					}),
+				});
+			}
 			if (state === null) {
 				noteComposerGate({ gate: "state-null", sessionId, serviceRestartHint });
-				if (serviceRestartHint) {
-					return jsxRuntime.jsx("div", {
-						className: "dsafm_seatwrap",
-						role: "status",
-						children: jsxRuntime.jsxs("span", {
-							className: "dsafm_warnline",
-							children: [warningIcon(), jsxRuntime.jsx("span", { children: t("presetRepair.restart") })],
-						}),
-					});
-				}
 				return null;
 			}
 			// 显隐先看服务端 `blockedBy`，再看会话自身的接管资格（design §10.3）：服务端给出非空原因时
@@ -5009,6 +5037,7 @@ window.__ModuleLoader__.load({
 			const [entries, setEntries] = react.useState([]);
 			const [everRead, setEverRead] = react.useState(false);
 			const [stale, setStale] = react.useState(false);
+			const [restartRequired, setRestartRequired] = react.useState(false);
 			// `pendingState.status='failed'`（运行时未接入）与传输失败分开：服务端明确说不可用时
 			// 不能显示成「没有待决条目」；原因码留在本卡，恢复成功即清除。
 			const [unavailable, setUnavailable] = react.useState(false);
@@ -5093,7 +5122,12 @@ window.__ModuleLoader__.load({
 						.then(() => props.rpcCall("approveForMe/pendingState", { sessionId }))
 						.then((response) => {
 							if (alive !== true || myGen !== pollGen) return;
-							if (response?.ok !== true) throw new Error("pendingState rpc failed");
+							if (response?.ok !== true) {
+								setRestartRequired(isRestartRequiredServiceError(response));
+								setStale(true);
+								return;
+							}
+							setRestartRequired(false);
 							const value = response.value ?? {};
 							setEverRead(true);
 							// 服务端真实条目形状：status/revision/entries/reason。运行时不可用返回
@@ -5134,8 +5168,11 @@ window.__ModuleLoader__.load({
 								return next.size === keys.size ? keys : next;
 							});
 						})
-						.catch(() => {
-							if (alive === true && myGen === pollGen) setStale(true);
+						.catch((failure) => {
+							if (alive === true && myGen === pollGen) {
+								setRestartRequired(isRestartRequiredServiceError(failure?.message ?? String(failure)));
+								setStale(true);
+							}
 						})
 						.finally(() => {
 							pollInFlight = false;
@@ -5152,6 +5189,7 @@ window.__ModuleLoader__.load({
 					setEntries([]);
 					setStale(false);
 					setEverRead(false);
+					setRestartRequired(false);
 					setUnavailable(false);
 					setPendingReason("");
 				};
@@ -5593,10 +5631,11 @@ window.__ModuleLoader__.load({
 				className: "dsafm_dock_readfail",
 				role: "status",
 				children: [
-					jsxRuntime.jsx("span", { children: t("dock.initialReadFailed") }),
+					jsxRuntime.jsx("span", { children: t(restartRequired ? "restartRequired.service" : "dock.initialReadFailed") }),
 					pendingReasonText === null ? null : jsxRuntime.jsx("div", { className: "dsafm_dock_notice", children: pendingReasonText }),
 				],
 			}, "pending-read-failed");
+			if (restartRequired) return unavailableNotice;
 			if (everRead !== true) {
 				if (stale !== true) return null;
 				return unavailableNotice;
@@ -8058,6 +8097,7 @@ window.__ModuleLoader__.load({
 			const [catalog, setCatalog] = react.useState(null);
 			// 组外故障提示与多选控件共用目录：undefined 尚未读取，null 读取失败。
 			const [presetCatalogState, setPresetCatalogState] = react.useState(undefined);
+			const [presetCatalogRestartHint, setPresetCatalogRestartHint] = react.useState(false);
 			const [efforts, setEfforts] = react.useState({});
 			// 审查模型不可用诊断（design §7.2）：设置页以无会话状态求值，取 global 与 rule 两类条目；
 			// 求值失败或旧宿主无 modelIssues 字段时不渲染提示，不影响表单本身。
@@ -8571,6 +8611,7 @@ window.__ModuleLoader__.load({
 						failGetState(response);
 					} else {
 						setGetStateRestartHint(false);
+						setPresetCatalogRestartHint(false);
 						applyGetStateValue(response);
 						setGetStatePhase("loaded");
 					}
@@ -10903,6 +10944,17 @@ window.__ModuleLoader__.load({
 					});
 				}
 				const view = installState;
+				if (getStateRestartHint || presetCatalogRestartHint) {
+					return jsxRuntime.jsxs("div", {
+						key: "install",
+						className: "dsafm_native_notice dsafm_install_notice",
+						role: "status",
+						children: [
+							jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: t("install.unknown") }),
+							jsxRuntime.jsx("p", { className: "dsafm_f_hint", children: t("restartRequired.service") }),
+						],
+					});
+				}
 				const failedRead = getStatePhase === "failed" && loadedOnceRef.current !== true && view === null;
 				const configBlockedState = configState?.blocked === true
 					|| configState?.reason === "config-blocked" || configState?.reason === "config-invalid";
@@ -11140,8 +11192,9 @@ window.__ModuleLoader__.load({
 					],
 				})
 				: null;
-			const getStateFailedBlocking = getStatePhase === "failed" && loadedOnceRef.current !== true;
-			const installBlocking = getStateFailedBlocking || configInvalid || installState?.status === "failed" || installState?.status === "unknown";
+			const getStateFailedBlocking = getStatePhase === "failed" && (loadedOnceRef.current !== true || getStateRestartHint);
+			const serviceRestartBlocking = getStateRestartHint || presetCatalogRestartHint;
+			const installBlocking = serviceRestartBlocking || getStateFailedBlocking || configInvalid || installState?.status === "failed" || installState?.status === "unknown";
 			// 加载和安装失败时不渲染表单，但每次渲染必须按相同顺序调用 Hook。
 			const [presetsOpen, setPresetsOpen] = react.useState(false);
 			const formVisible = getStatePhase !== "loading" && !installBlocking;
@@ -11151,9 +11204,20 @@ window.__ModuleLoader__.load({
 				Promise.resolve()
 					.then(() => rpcCall("approveForMe/presetCatalog", {}))
 					.then((response) => {
-						if (alive) setPresetCatalogState(response?.ok === true ? response.value ?? null : null);
+						if (!alive) return;
+						if (response?.ok === true) {
+							setPresetCatalogRestartHint(false);
+							setPresetCatalogState(response.value ?? null);
+							return;
+						}
+						setPresetCatalogState(null);
+						setPresetCatalogRestartHint(isRestartRequiredServiceError(response));
 					})
-					.catch(() => { if (alive) setPresetCatalogState(null); });
+					.catch((failure) => {
+						if (!alive) return;
+						setPresetCatalogState(null);
+						setPresetCatalogRestartHint(isRestartRequiredServiceError(failure?.message ?? String(failure)));
+					});
 				return () => { alive = false; };
 			}, [formVisible, rpcCall]);
 			// 只读状态在表单可见时取一次；失败或旧宿主没有该端点时保持 undefined，不渲染补入口。
@@ -11250,8 +11314,8 @@ window.__ModuleLoader__.load({
 				return jsxRuntime.jsxs("div", {
 					className: "dsafm_form dsafm_form_blocked",
 					children: [
-						configInvalid ? configErrorBlock : installNotice,
-						savedAutoListed ? jsxRuntime.jsxs("div", {
+						serviceRestartBlocking ? installNotice : (configInvalid ? configErrorBlock : installNotice),
+						serviceRestartBlocking ? null : (savedAutoListed ? jsxRuntime.jsxs("div", {
 							className: "dsafm_f_warn dsafm_riskline dsafm_auto_notice",
 							role: "status",
 							children: [
@@ -11260,8 +11324,8 @@ window.__ModuleLoader__.load({
 								jsxRuntime.jsx("code", { className: "dsafm_riskpart", children: "trigger.presets" }),
 								jsxRuntime.jsx("span", { className: "dsafm_riskpart", children: t("limit.actionReadonly") }),
 							],
-						}) : null,
-						healthNotice,
+						}) : null),
+						serviceRestartBlocking ? null : healthNotice,
 						jsxRuntime.jsxs("div", {
 							key: "footer",
 							className: "dsafm_footer",
