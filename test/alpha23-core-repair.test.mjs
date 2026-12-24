@@ -1,0 +1,457 @@
+// test/alpha23-core-repair.test.mjs — alpha.23 核心后端三项定点返修的受控离线回归：
+// 1) 首轮请求按相关性压薄无关工具流水且保留完整用户时间线/撤销/当前动作/可回查位置；
+// 2) 窗口重建与缓存块局部裁剪不丢已发现的用户原话，缺失时按目录/来源恢复或如实标不完整；
+// 3) 超窗纯用户原话走分批审批专用语义压缩；少量可回查证据确定性裁剪；普通组失败不中止流程。
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createSessionReader } from '../lib/core/session-read.js';
+import { createExtractCache } from '../lib/core/extract-cache.js';
+import { assembleContext, renderMaterials, renderMaterialStatus, estimateTokens, planWindow } from '../lib/core/context-assembly.js';
+import { createHistoryTools } from '../lib/core/history-tools.js';
+import { createReviewer } from '../lib/core/reviewer.js';
+import { COMPACT_COPY, RESUME_COPY, compressReviewContext } from '../lib/core/review-compression.js';
+import { attachHostPrepareCall } from './helpers/host-llm.mjs';
+
+// ── 合成事件与最小宿主替身 ────────────────────────────────────────────────
+let clock = 10_000;
+const nextTime = () => (clock += 1000);
+const userMsg = (seq, text) => ({
+  type: 'user/message', seq, time: nextTime(), surfaceOp: 'append',
+  data: { message: { id: `m${seq}`, role: 'user', content: [{ type: 'text', text }], source: { kind: 'user', rpcId: `r${seq}` } } },
+});
+const assistantMsg = (seq, text) => ({
+  type: 'assistant/message', seq, time: nextTime(), surfaceOp: 'append',
+  data: { message: { id: `a${seq}`, role: 'assistant', content: [{ type: 'text', text }], source: { kind: 'model', provider: 'p', model: 'm' } }, stream: [] },
+});
+const toolCall = (seq, name, args, callId = `call-${seq}`) => ({
+  type: 'tool/call', seq, time: nextTime(),
+  data: { turn: 1, step: 1, callId, name, arguments: JSON.stringify(args) },
+});
+const toolResult = (seq, callSeq, text, { callId = `call-${callSeq}`, isError = false } = {}) => ({
+  type: 'tool/result', seq, time: nextTime(), surfaceOp: 'append',
+  data: { turn: 1, step: 1, message: { id: `t${seq}`, role: 'tool', content: [{ type: 'text', text }], source: { kind: 'tool', callId }, toolCallId: callId, isError } },
+});
+
+/** 与真实宿主同形的分页窗口：按消息数截取最近页，由读取器 stopWhen 继续向前翻页。 */
+function fakeHost(sessions) {
+  const log = { page: 0, observe: 0 };
+  return {
+    log,
+    sessionQuery: {
+      readTitleSnapshot: async (id) => ({ session: sessions[id]?.header ?? { id } }),
+      observeSession: async (id, options) => {
+        log.observe += 1;
+        const session = sessions[id];
+        if (session === undefined) throw Object.assign(new Error('session not found'), { code: 'SESSION_QUERY_NOT_FOUND' });
+        const events = typeof session.events === 'function' ? session.events() : session.events;
+        const projections = options?.projectionMode === 'all'
+          ? { cursor: events.at(-1)?.seq ?? -1, values: { userQuestions: session.userQuestions ?? { active: [], settled: [] }, inbox: session.inbox ?? { 'next-turn': [], 'next-step': [] } } }
+          : undefined;
+        return { source: 'live', header: session.header ?? { id }, events, cursor: events.at(-1)?.seq ?? -1, inheritedEventCount: 0, ...(projections === undefined ? {} : { projections }), [Symbol.dispose]() {} };
+      },
+    },
+    sessionController: {
+      page: async (request) => {
+        log.page += 1;
+        const targetId = request.address.kind === 'session' ? request.address.sessionId : request.address.childSessionId;
+        const events = (typeof sessions[targetId].events === 'function' ? sessions[targetId].events() : sessions[targetId].events)
+          .filter((event) => event.seq <= request.throughSeq && (request.beforeSeq === undefined || event.seq < request.beforeSeq));
+        const max = request.maxMessages ?? 24;
+        let messages = 0; let start = events.length;
+        for (let index = events.length - 1; index >= 0; index -= 1) {
+          if (['user/message', 'developer/message', 'assistant/message', 'tool/result'].includes(events[index].type)) messages += 1;
+          start = index;
+          if (messages >= max) break;
+        }
+        return { records: events.slice(start).map((event) => ({ type: 'event', event })), hasMore: start > 0 };
+      },
+    },
+  };
+}
+
+const bindingOf = (sessionId, extra = {}) => ({
+  sessionId, callId: 'current-call', toolName: 'write', sessionInfo: { kind: 'main', parentSession: undefined },
+  requester: 'agent-1', arguments: { file_path: 'TARGET.txt', content: 'approved content' }, argumentsSource: 'cache',
+  cwd: 'D:/work', cwdKnown: true, cwdSource: 'working-directory',
+  escalation: { mode: 'workspace-write', justification: '写入工作区外目标', justificationEmpty: false, via: 'reason' },
+  hardDeny: { hit: false, checked: true, statements: 1, notes: [] },
+  ...extra,
+});
+
+function renderText(materials, language = 'en') {
+  return renderMaterials(materials, language).map((part) => part.text).join('\n');
+}
+
+// ── 1. 首轮材料按相关性压薄无关工具流水 ────────────────────────────────────
+
+function longSessionEvents() {
+  const events = [];
+  const userTexts = [];
+  let seq = 0;
+  for (let index = 0; index < 120; index += 1) {
+    const tail = index === 60 ? ' REVOKE-PREVIOUS-TARGET-AND-SWITCH' : '';
+    const text = `USER-${index} 委托原文：${'请按既定范围继续处理，并保留原始授权与限制。'.repeat(16)}${tail}`;
+    userTexts.push(text);
+    events.push(userMsg(seq, text));
+    seq += 1;
+  }
+  // 大量无关工具流水，单条结果约 1.2KB，足以让有界窗口被工具证据占满。
+  for (let index = 0; index < 500; index += 1) {
+    const callSeq = seq;
+    events.push(toolCall(callSeq, 'read', { file_path: `unrelated-${index}.txt` }));
+    seq += 1;
+    events.push(toolResult(seq, callSeq, `TOOL-UNRELATED-${index} ${'无关历史工具结果。'.repeat(75)}`));
+    seq += 1;
+  }
+  // 触发升权的报错（应保留）以及紧接着的当前待审动作（应保留）。
+  const deniedSeq = seq;
+  events.push(toolCall(deniedSeq, 'write', { file_path: 'D:/outside/TARGET.txt', content: 'approved content' }, 'denied-call'));
+  seq += 1;
+  events.push(toolResult(seq, deniedSeq, 'Error: sandbox permission denied for D:/outside/TARGET.txt; escalating to danger-full-access is required', { callId: 'denied-call', isError: true }));
+  seq += 1;
+  const currentSeq = seq;
+  events.push(toolCall(currentSeq, 'write', { file_path: 'D:/outside/TARGET.txt', content: 'approved content' }, 'current-call'));
+  seq += 1;
+  return { events, userTexts, currentSeq, deniedResultSeq: currentSeq - 1, droppedResultSeq: 121 + 10 * 2 };
+}
+
+test('alpha23-1：长会话首轮只留相关近期工具证据、报错与当前动作，用户原话/撤销/顺序完整且省略可回查', async () => {
+  const { events, userTexts, currentSeq, deniedResultSeq, droppedResultSeq } = longSessionEvents();
+  const host = fakeHost({ s1: { header: { id: 's1' }, events } });
+  const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const materials = await assembleContext({
+    binding: bindingOf('s1', { intake: { throughSeq: events.length - 1 }, callId: 'current-call', toolCallSeq: currentSeq }),
+    cfg: {}, reader, modelInfo: { contextWindow: 200000 },
+  });
+
+  // 完整用户时间线：120 条原话与撤销按序、逐字保留。
+  const authority = materials.blocks.filter((block) => block.category === 'user-authority' && block.sessionId === 's1');
+  assert.equal(authority.length, 120, '120 条用户原话全部进入材料');
+  assert.deepEqual(authority.map((block) => block.text), userTexts, '用户原话逐字且按序保留');
+  assert.ok(authority.some((block) => block.text.includes('REVOKE-PREVIOUS-TARGET-AND-SWITCH')), '中途撤销原样保留');
+  assert.ok(authority.every((block) => typeof block.obtainedBy === 'string' && block.obtainedBy.length > 0), '用户时间线标明取得方式');
+  const obtainedCounts = authority.reduce((acc, block) => { acc[block.obtainedBy] = (acc[block.obtainedBy] ?? 0) + 1; return acc; }, {});
+  assert.ok(Object.keys(obtainedCounts).every((kind) => ['anchor-scan', 'user-source-scan', 'window', 'user-source-restore'].includes(kind)), `窗口之外的早期用户原话来自来源扫描/窗口：${JSON.stringify(obtainedCounts)}`);
+
+  // 工具证据已按相关性压薄：绝大多数无关结果被省略，保留升权报错与当前动作。
+  const evidence = materials.blocks.filter((block) => block.category === 'tool-evidence' && block.sessionId === 's1');
+  assert.ok(evidence.length < 40, `无关工具流水应大幅减少，实际保留 ${evidence.length} 块（窗口读取 ${materials.materialStatus.sources[0].events} 事件）`);
+  assert.ok(evidence.length >= 2, '仍保留近期必要证据');
+  assert.ok(evidence.some((block) => block.seq === deniedResultSeq && block.isError === true), '触发升权的报错保留');
+  assert.ok(evidence.some((block) => block.toolCallId === 'current-call' || block.seq === currentSeq), '当前待审动作调用保留');
+  assert.equal(evidence.some((block) => block.text.includes('TOOL-UNRELATED-10 ')), false, '较早无关结果不再进入首轮');
+  assert.ok(materials.blocks.length < 160, `总块数受控：${materials.blocks.length}`);
+  const status = renderMaterialStatus(materials, 'zh');
+  assert.match(status, /首轮未保留无关历史工具流水/u, '省略原因写入材料状态');
+  assert.match(status, /history_page/u, '省略说明给出按 seq 回查入口');
+  const omission = materials.materialStatus.omissions.find((item) => /首轮未保留无关历史工具流水/u.test(item.reason));
+  assert.ok(omission !== undefined && omission.seqRange[1] >= droppedResultSeq, '省略记录覆盖被裁位置');
+
+  // 前缀缓存友好顺序：完整用户时间线在前，工具证据在后，当前动作与计时状态在最后。
+  const firstEvidenceIndex = materials.blocks.findIndex((block) => block.category === 'tool-evidence');
+  const lastAuthorityIndex = materials.blocks.findLastIndex((block) => block.category === 'user-authority');
+  assert.ok(lastAuthorityIndex < firstEvidenceIndex, '用户时间线保持在前，工具证据在后');
+  const rendered = renderMaterials(materials, 'en');
+  assert.equal(rendered.at(-1).id, 'material-status', '动态状态位于材料末尾');
+  assert.equal(rendered.at(-2).id, 'action', '当前待审动作位于材料状态前');
+  assert.match(rendered.at(-1).text, /estimated input \d+ tokens/u, '动态状态位于材料最后');
+  const firstUserPart = rendered.find((part) => part.category === 'user-authority');
+  const firstEvidencePart = rendered.find((part) => part.category === 'tool-evidence');
+  assert.ok(rendered.indexOf(firstUserPart) < rendered.indexOf(firstEvidencePart), '渲染顺序同样前缀缓存友好');
+
+  // 被裁掉的工具细节仍可按 seq 经只读历史工具回查。
+  const tools = createHistoryTools({ chain: materials.chain, reader, cutSeq: materials.cutSeq, userSourceDirectory: materials.userSourceDirectory });
+  const page = await tools.execute('history_page', { scope: 'current', eventSeq: droppedResultSeq });
+  assert.equal(page.status, 'ok', JSON.stringify(page));
+  assert.ok(String(page.text ?? page.payload?.text ?? '').includes('TOOL-UNRELATED-10'), '按原 seq 可回查被裁掉的工具结果');
+});
+
+// ── 2. 窗口重建与缓存局部裁剪不丢用户原话 ──────────────────────────────────
+
+function windowRebuildEvents() {
+  const events = [];
+  let seq = 0;
+  const texts = [];
+  const pushUser = (text) => {
+    events.push(userMsg(seq, text));
+    texts.push({ seq, text });
+    seq += 1;
+  };
+  pushUser('START-A: Create A.txt with the approved draft.');
+  pushUser('CHANGE-TO-B: Cancel A.txt. Only B.txt may be created now.');
+  for (let i = 0; i < 18; i += 1) pushUser(`Progress question ${i}: any update?`);
+  // 约 2.4MB 的无关工具流水，超过锚点扫描的 2MB 范围：窗口重建不能靠锚点扫描补回早期用户原话。
+  for (let index = 0; index < 2400; index += 1) {
+    const callSeq = seq;
+    events.push(toolCall(callSeq, 'read', { file_path: `noise-${index}.txt` }));
+    seq += 1;
+    events.push(toolResult(seq, callSeq, `noise ${index} ${'x'.repeat(1000)}`));
+    seq += 1;
+  }
+  pushUser('Progress question 18: any update?');
+  pushUser('Progress question 19: any update?');
+  return { events, texts, pushTail: (count) => {
+    for (let index = 0; index < count; index += 1) {
+      const callSeq = seq;
+      events.push(toolCall(callSeq, 'read', { file_path: `late-${index}.txt` }));
+      seq += 1;
+      events.push(toolResult(seq, callSeq, `late ${index} ${'y'.repeat(900)}`));
+      seq += 1;
+    }
+  } };
+}
+
+test('alpha23-2：长会话增量触发窗口重建后 22/22 用户原话完整渲染，complete 标志如实', async () => {
+  const fixture = windowRebuildEvents();
+  const host = fakeHost({ s1: { header: { id: 's1' }, events: fixture.events } });
+  const cache = createExtractCache();
+  const first = await assembleContext({
+    binding: bindingOf('s1', { intake: { throughSeq: fixture.events.length - 1 } }), cfg: {},
+    reader: createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController }), cache,
+  });
+  assert.equal(first.cacheAction, 'rebuild');
+  assert.equal(first.userSourceDirectory.entries.length, 22, '来源目录合并去重后 22 条用户原话位置');
+  assert.equal(first.blocks.filter((block) => block.category === 'user-authority').length, 22, `首次装配渲染 22 条：${JSON.stringify(first.blocks.filter((block) => block.category === 'user-authority').map((block) => [block.seq, block.obtainedBy]))}`);
+
+  // 两笔审批之间新增约 3.8MB 量级（本用例约 600 个 1KB 结果，超过窗口 512KB 上限）的工具流水。
+  fixture.pushTail(600);
+  const second = await assembleContext({
+    binding: bindingOf('s1', { intake: { throughSeq: fixture.events.length - 1 } }), cfg: {},
+    reader: createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController }), cache,
+  });
+  assert.equal(second.cacheAction, 'window-rebuild', '新工具流水超过窗口使本次走窗口重建');
+  const authority = second.blocks.filter((block) => block.category === 'user-authority' && block.sessionId === 's1').sort((a, b) => a.seq - b.seq);
+  assert.equal(authority.length, 22, '窗口重建后仍需渲染 22/22 用户原话');
+  assert.deepEqual(authority.map((block) => block.seq), fixture.texts.map((item) => item.seq));
+  assert.deepEqual(authority.map((block) => block.text), fixture.texts.map((item) => item.text));
+  const rendered = renderText(second, 'zh');
+  assert.ok(rendered.includes('START-A: Create A.txt with the approved draft.'));
+  assert.ok(rendered.includes('CHANGE-TO-B: Cancel A.txt. Only B.txt may be created now.'));
+  assert.ok(rendered.includes('Progress question 0: any update?'));
+  assert.ok(rendered.includes('Progress question 19: any update?'));
+  assert.equal(second.materialStatus.sources.find((source) => source.role === 'current').userSourceScan.complete, true, '完整恢复后 complete 如实为 true');
+  assert.equal(second.incomplete, false);
+
+  // 缓存块被局部裁剪/淘汰：删掉 5 条用户块后再次装配，应按来源目录/原文恢复 22/22。
+  const entry = cache.get('s1');
+  const removedSeqs = new Set([fixture.texts[3].seq, fixture.texts[8].seq, fixture.texts[13].seq, fixture.texts[18].seq, fixture.texts[21].seq]);
+  entry.blocks = entry.blocks.filter((block) => !(block.category === 'user-authority' && removedSeqs.has(block.seq)));
+  const third = await assembleContext({
+    binding: bindingOf('s1', { intake: { throughSeq: fixture.events.length - 1 } }), cfg: {},
+    reader: createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController }), cache,
+  });
+  const restored = third.blocks.filter((block) => block.category === 'user-authority' && block.sessionId === 's1').sort((a, b) => a.seq - b.seq);
+  assert.equal(restored.length, 22, '缓存块局部缺失时按目录/来源恢复全部用户原话');
+  assert.deepEqual(restored.map((block) => block.text), fixture.texts.map((item) => item.text));
+  assert.equal(third.incomplete, false);
+
+  // 来源不可用且目录条目为截断长文时，必须如实标 incomplete 与扫描状态 false，不能静默当完整。
+  const longText = `LONG-AUTH-${'授权原文'.repeat(500)}-TAIL`;
+  const longSeq = fixture.events.length;
+  fixture.events.push(userMsg(longSeq, longText));
+  const fourth = await assembleContext({
+    binding: bindingOf('s1', { intake: { throughSeq: longSeq } }), cfg: {},
+    reader: createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController }), cache,
+  });
+  const longEntry = cache.get('s1');
+  const cachedLong = longEntry.blocks.find((block) => block.category === 'user-authority' && block.seq === longSeq);
+  assert.ok(cachedLong !== undefined, '长用户原话已扫描并缓存');
+  assert.equal(longEntry.userSource.entries.find((item) => item.seq === longSeq)?.clipped, true, '目录只存截断首部');
+  longEntry.blocks = longEntry.blocks.filter((block) => block !== cachedLong);
+  const baseReader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
+  const failingReader = Object.create(baseReader);
+  failingReader.scanTypes = async (id, request) => {
+    if (request.afterSeq === longSeq - 1 && request.beforeSeq === longSeq + 1) return { ok: false, error: { message: 'simulated-restore-failure' }, events: [], complete: false, truncated: false };
+    return baseReader.scanTypes(id, request);
+  };
+  const fifth = await assembleContext({
+    binding: bindingOf('s1', { intake: { throughSeq: longSeq } }), cfg: {}, reader: failingReader, cache,
+  });
+  assert.equal(fifth.incomplete, true, '无法恢复被裁掉的用户原话时必须标不完整');
+  assert.equal(fifth.materialStatus.sources.find((source) => source.role === 'current').userSourceScan.complete, false, 'complete 不得在不完整时仍报 true');
+  assert.ok(fifth.materialStatus.readFailures.some((failure) => failure.kind === 'user-source-restore' && failure.reason.includes(`seq ${longSeq}`)), '缺口写入读取失败状态');
+  assert.equal(fifth.blocks.some((block) => block.text === longText), false, '未伪造截断文本为完整原话');
+  assert.match(renderMaterialStatus(fifth, 'zh'), /未能从来源恢复/u);
+});
+
+// ── 3. 超窗纯用户原话的分批语义压缩与证据确定性裁剪 ─────────────────────────
+
+const reviewerConfig = () => ({
+  language: { prompt: 'en', ui: 'en' },
+  reviewer: { model: 'p/reviewer', parentModelRules: [], byParentModel: {}, timeoutMs: 10000 },
+  concurrency: { models: [] },
+});
+
+const reviewerBinding = () => ({
+  sessionId: 's1', callId: 'c1', toolName: 'pwsh', arguments: { command: 'Get-Date' },
+  cwdKnown: true, cwd: 'D:/work', approvalId: 'a1', startedAt: Date.now(),
+  requester: { inbox: { nextTurn: [], nextStep: [] } },
+});
+
+const modelInfo = () => ({
+  provider: 'p', id: 'reviewer', name: 'reviewer',
+  context: { contextWindow: 50000 }, defaultMaxTokens: 2048,
+  reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] },
+});
+
+function boundWindowRoute(contextWindow) {
+  return { provider: 'p', model: 'reviewer', effort: 'low', layer: 'global', contextWindow, defaultMaxTokens: 2048, plan: planWindow({ contextWindow, defaultMaxTokens: 2048 }) };
+}
+
+function chunked(chunks) {
+  return { async *[Symbol.asyncIterator]() { for (const chunk of chunks) yield chunk; } };
+}
+const textStop = (text) => [
+  { type: 'block-start', index: 0, blockType: 'text' },
+  { type: 'text-delta', index: 0, text },
+  { type: 'usage', usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 } },
+  { type: 'finish', reason: { kind: 'stop' } },
+];
+
+function sessionHost(session) {
+  return {
+    sessionQuery: {
+      readTitleSnapshot: async (id) => ({ session: { id } }),
+      observeSession: async (id, options) => {
+        const events = session.events();
+        const projections = options?.projectionMode === 'all' ? { cursor: events.at(-1)?.seq ?? -1, values: { inbox: { 'next-turn': [], 'next-step': [] } } } : undefined;
+        return { header: { id }, events, cursor: events.at(-1)?.seq ?? -1, inheritedEventCount: 0, ...(projections === undefined ? {} : { projections }), [Symbol.dispose]() {} };
+      },
+    },
+    sessionController: {
+      page: async (request) => {
+        const through = Math.min(request.throughSeq ?? Number.MAX_SAFE_INTEGER, session.events().at(-1)?.seq ?? -1);
+        const selected = session.events().filter((event) => event.seq <= through && (request.beforeSeq === undefined || event.seq < request.beforeSeq));
+        return { records: selected.map((event) => ({ type: 'event', event })), hasMore: false };
+      },
+    },
+  };
+}
+
+test('alpha23-3：超窗纯用户原话分批进入语义压缩；少量可回查证据确定性裁剪不调用压缩模型；流程继续到审批结论', async () => {
+  const events = [];
+  let seq = 0;
+  const markers = [];
+  for (let index = 0; index < 120; index += 1) {
+    const marker = `USER-AUTH-${String(index).padStart(3, '0')}-MARKER`;
+    markers.push(marker);
+    events.push(userMsg(seq, `${marker} ${'Authorization detail for the long task with scope, limits and later changes. '.repeat(8)}`));
+    seq += 1;
+  }
+  // 少量可回查工具证据（约几百 token），不应触发压缩模型调用。
+  events.push(assistantMsg(seq, 'SMALL-EVIDENCE-ASSISTANT-1: inspecting ticket B.json before the write.'));
+  seq += 1;
+  const readSeq = seq;
+  events.push(toolCall(readSeq, 'read', { file_path: 'B.json' }));
+  seq += 1;
+  events.push(toolResult(seq, readSeq, 'SMALL-EVIDENCE-RESULT-1: B.json only supplies parameters and adds no authorization.'));
+  seq += 1;
+  const deniedSeq = seq;
+  events.push(toolCall(deniedSeq, 'write', { file_path: 'D:/outside/A.txt', content: 'draft' }));
+  seq += 1;
+  events.push(toolResult(seq, deniedSeq, 'SMALL-EVIDENCE-ERROR-1: sandbox permission denied; request danger-full-access once.', { isError: true }));
+  seq += 1;
+  events.push(toolCall(seq, 'write', { file_path: 'D:/outside/A.txt', content: 'draft' }, 'c1'));
+  seq += 1;
+
+  const calls = [];
+  let compressionCount = 0;
+  const llm = attachHostPrepareCall({
+    listProviders: () => [{ id: 'p' }],
+    async resolveModelInfo(provider, model) { return { ...modelInfo(), provider, id: model }; },
+    stream(options) {
+      calls.push(options);
+      if (options.system === COMPACT_COPY.en) {
+        compressionCount += 1;
+        const content = options.messages.map((message) => (Array.isArray(message.content) ? message.content.map((part) => part.text ?? '').join('') : String(message.content ?? ''))).join('\n');
+        assert.equal(/SMALL-EVIDENCE-(?:ASSISTANT|RESULT|ERROR)-1/u.test(content), false, '少量可回查工具证据不得进入压缩模型调用');
+        return chunked(textStop(`BATCH-SUMMARY-${compressionCount}: user authorization summary keeps goals, restrictions, revocations and seq positions.`));
+      }
+      return chunked(textStop('{"outcome":"allow","risk_level":"low"}'));
+    },
+  });
+  const records = [];
+  const reviewer = createReviewer({
+    llm,
+    services: { ...sessionHost({ events: () => events }), localPlatform: 'win32' },
+    policyStore: { load: () => ({ status: 'applied', language: 'en', text: 'BUNDLED POLICY TEXT', digest: 'digest1' }) },
+    sessionChoiceOf: async () => undefined,
+    log: { warn: () => {} },
+    record: (summary) => records.push(summary),
+  });
+  const verdict = await reviewer.review(reviewerBinding(), { cfg: reviewerConfig(), signal: new AbortController().signal, route: boundWindowRoute(50000) });
+  assert.equal(verdict.kind, 'model-allow', JSON.stringify(verdict));
+  assert.equal(verdict.failureCode, undefined, '不得因少量证据压缩无缩减或失败返回 context-assembly-failed');
+
+  const compressionCalls = calls.filter((call) => call.system === COMPACT_COPY.en);
+  const decisionCalls = calls.filter((call) => call.system !== COMPACT_COPY.en);
+  assert.equal(compressionCalls.length, compressionCount);
+  assert.ok(compressionCalls.length >= 2, `超窗纯用户原话应分批压缩，实际压缩调用 ${compressionCalls.length} 次`);
+  assert.equal(decisionCalls.length, 1, '压缩后继续发起审批结论调用');
+  const compressionTexts = compressionCalls.map((call) => call.messages.map((message) => (Array.isArray(message.content) ? message.content.map((part) => part.text ?? '').join('') : String(message.content ?? ''))).join('\n'));
+  const combined = compressionTexts.join('\n');
+  for (const marker of markers) assert.ok(combined.includes(marker), `完整用户原话 ${marker} 应进入某一批压缩输入`);
+  for (const text of compressionTexts) assert.ok(text.includes('<material-block'), '每批压缩输入为带来源映射的用户原文材料');
+  assert.equal(compressionCalls.some((call) => String(call.system).includes('B.json')), false);
+  assert.equal(verdict.compressionCalls, compressionCalls.length);
+  assert.equal(verdict.modelCalls, calls.length);
+  assert.ok(verdict.compression.summaries.some((summary) => summary.sources.some((source) => source.category === 'user-authority')), '摘要保留 user-authority 来源映射与 seq');
+  assert.ok(verdict.contextOmissions.some((item) => item.compression === 'pruned' && /history_page/u.test(item.reason ?? '')), '确定性裁剪的证据进入省略记录');
+  const finalText = decisionCalls[0].messages.flatMap((message) => (Array.isArray(message.content) ? message.content : [])).map((part) => part.text ?? '').join('\n');
+  assert.ok(finalText.includes('BATCH-SUMMARY-1'), '压缩摘要进入最终审批材料');
+  assert.ok(finalText.includes(RESUME_COPY.en), '压缩后带继续说明');
+  assert.ok(finalText.includes('Get-Date'), '当前动作仍随最终请求送审');
+});
+
+test('alpha23-3：普通轮次组压缩无缩减时不中止，继续对仍超窗的用户原话做分批压缩', async () => {
+  const authorityBlocks = Array.from({ length: 4 }, (_, index) => ({
+    category: 'user-authority', sessionId: 's1', role: 'current', seq: index, time: index + 1,
+    type: 'user/message', sourceKind: 'user', obtainedBy: 'window', facts: {},
+    text: `USER-BLOCK-${index} ${'用户授权原话与限制说明。'.repeat(160)}`,
+  }));
+  const materials = {
+    sessionId: 's1', cutSeq: 3, action: { sessionId: 's1', text: 'write TARGET.txt' },
+    blocks: authorityBlocks,
+    materialStatus: { sources: [], summaries: [], pendingInput: { nextTurn: 0, nextStep: 0 }, pendingSnapshot: [], sourceAskCalls: [], omissions: [], readFailures: [], notes: [], unknownSources: 0, cwdKnown: true },
+  };
+  const toolMessage = (callId, text) => ({ role: 'tool', toolCallId: callId, content: [{ type: 'text', text }] });
+  const roundAssistant = (callId, args, text) => ({
+    role: 'assistant',
+    content: [{ type: 'text', text }, { type: 'tool-call', toolCallId: callId, toolName: 'read_file', arguments: args }],
+  });
+  const messages = [
+    { role: 'user', content: [{ type: 'text', text: 'materials message' }] },
+    roundAssistant('old-call', '{"path":"older.txt"}', 'Inspecting older file.'),
+    toolMessage('old-call', `ROUND-OLDER-MARKER ${'older evidence line; '.repeat(120)}`),
+    roundAssistant('latest-call', '{"path":"latest.txt"}', 'Inspecting latest file.'),
+    toolMessage('latest-call', 'latest evidence line'),
+  ];
+  const route = boundWindowRoute(4096);
+  const calls = [];
+  const result = await compressReviewContext({
+    materials, messages, language: 'en', route, phase: 'initial', force: true,
+    callCompression: async ({ system, content }) => {
+      calls.push({ system, content });
+      if (content.includes('ROUND-OLDER-MARKER')) {
+        // 普通轮次压缩回复比原文更长：无实质缩减，旧实现会在此中止整个流程。
+        return { status: 'ok', text: `ROUND-SUMMARY-NOT-SHORTER ${'z'.repeat(20000)}` };
+      }
+      return { status: 'ok', text: `AUTHORITY-BATCH-SUMMARY ${content.includes('USER-BLOCK-0') ? 'B0' : 'B1'}` };
+    },
+    state: {}, stopState: () => 'running',
+  });
+  assert.ok(calls.length >= 2, '先尝试普通轮次组，再进入超窗用户原话组');
+  assert.ok(calls[0].content.includes('ROUND-OLDER-MARKER'), '第一个压缩组是较早调查轮次');
+  assert.ok(calls.some((call) => call.content.includes('USER-BLOCK-')), '轮次组无缩减后仍继续压缩超窗用户原话');
+  assert.equal(result.changed, true, '用户原话摘要已采纳');
+  assert.ok(result.adopted >= 1);
+  assert.equal(result.failure, undefined, '普通组失败不得作为整个压缩流程的最终失败');
+  const summaryBlocks = materials.blocks.filter((block) => block.sourceKind === 'review-compression');
+  assert.ok(summaryBlocks.length >= 1, '用户原话被来源可回查的摘要替换');
+  assert.ok(summaryBlocks.every((block) => block.facts?.sources?.every((source) => source.category === 'user-authority')), '摘要保留用户原话来源映射');
+  assert.equal(materials.blocks.some((block) => block.category === 'user-authority'), false, '超窗用户原话已被分批摘要替换');
+  const userCalls = calls.filter((call) => call.content.includes('USER-BLOCK-'));
+  assert.ok(userCalls.length >= 2, `超窗用户原话应分批读入压缩，实际 ${userCalls.length} 批`);
+  const covered = userCalls.map((call) => call.content).join('\n');
+  for (let index = 0; index < 4; index += 1) assert.ok(covered.includes(`USER-BLOCK-${index}`), `第 ${index} 条用户原话进入某一批`);
+});

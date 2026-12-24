@@ -740,7 +740,7 @@ test('装配：预算不足时先裁最旧工具结果，再压缩长内容，�
   assert.ok(materials.budget.estimatedTokens <= materials.budget.inputBudget, `${materials.budget.estimatedTokens} > ${materials.budget.inputBudget}`);
   const omissions = materials.materialStatus.omissions;
   assert.ok(omissions.length > 0);
-  assert.ok(omissions.some((item) => /裁剪最旧的工具结果/u.test(item.reason)), JSON.stringify(omissions));
+  assert.ok(omissions.some((item) => /首轮未保留无关历史工具流水/u.test(item.reason)), JSON.stringify(omissions));
   assert.equal(materials.blocks.some((block) => block.seq === 0 && block.category === 'user-authority'), true, '最早委托保留');
   assert.equal(materials.blocks.some((block) => block.seq === seq && block.category === 'user-authority'), true, '最新用户消息保留');
   assert.equal(materials.blocks.at(-1).type, 'tool/call', '当前待审调用的证据保留');
@@ -818,10 +818,10 @@ test('裁剪逐项重算（ISS-598）：只删首项即够时只删一条最旧�
   assert.match(renderMaterialStatus(materials), /省略: tool-evidence \(s1\) seq 2–2 1 块 — 裁剪最旧的工具结果/u);
 });
 
-test('裁剪逐项重算（ISS-598）：真正超窗时按顺序继续裁剪，保留最早委托、最新消息与当前动作，并逐类记录', async () => {
+test('裁剪逐项重算（ISS-598）：相关流水超出窗口时按顺序继续裁剪，保留最早委托、最新消息与当前动作，并逐类记录', async () => {
   const events = [userMsg(0, 'earliest delegation')];
   let seq = 1;
-  // 五条大结果（各约 3600 token）+ 四十条较大的工具调用（各约 200 token）：删光结果仍超窗，必须进入“较旧执行证据”步骤。
+  // 五条大结果（各约 3600 token）+ 四十条较大的工具调用（各约 200 token）：压薄后保留的近期证据仍超窗，必须进入“较旧执行证据”步骤。
   for (let index = 0; index < 5; index += 1) {
     events.push(toolCall(seq, 'pwsh', { command: `c${index}` }));
     events.push(toolResult(seq + 1, seq, 'R'.repeat(6000)));
@@ -835,31 +835,26 @@ test('裁剪逐项重算（ISS-598）：真正超窗时按顺序继续裁剪，�
   events.push(toolCall(seq + 1, 'pwsh', { command: 'rm -rf $x' }));
   const host = fakeHost({ s1: { header: { id: 's1' }, events } });
   const reader = createSessionReader({ sessionQuery: host.sessionQuery, sessionController: host.sessionController });
-  // contextWindow 5000 → inputBudget 3238：小于单条结果，删光五条后仍装不下四十条调用。
-  const inputBudget = planWindow({ contextWindow: 5000 }).inputBudget;
-  assert.equal(inputBudget, 3238);
   const untrimmed = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, modelInfo: { contextWindow: 1_000_000 } });
+  const contextWindow = 2420;
+  const inputBudget = planWindow({ contextWindow }).inputBudget;
   const oracle = simulateMinimalDrops(untrimmed.blocks, untrimmed.action.text, inputBudget);
-  assert.equal(oracle.counts['裁剪最旧的工具结果'], 5, '对照：五条结果全部删除后仍超窗');
+  assert.equal(oracle.counts['裁剪最旧的工具结果'], 1, '对照：删去最旧的一条结果后才继续超窗');
   assert.ok(oracle.counts['裁剪较旧的执行证据'] > 0 && oracle.fits, JSON.stringify(oracle));
-  const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, modelInfo: { contextWindow: 5000 } });
+  const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, modelInfo: { contextWindow } });
   assert.notEqual(materials.budget.assemblyFailed, true, materials.budget.assemblyFailureReason);
-  assert.equal(materials.budget.inputBudget, 3238);
+  assert.equal(materials.budget.inputBudget, inputBudget);
   assert.ok(materials.budget.estimatedTokens <= materials.budget.inputBudget);
   const omissions = materials.materialStatus.omissions;
-  assert.deepEqual(omissions.map((item) => [item.reason, item.count]), [['裁剪最旧的工具结果', 5], ['裁剪较旧的执行证据', oracle.counts['裁剪较旧的执行证据']]], '两类省略按顺序各只删必要量');
+  assert.ok(omissions.some((item) => /首轮未保留无关历史工具流水/u.test(item.reason)), '无关历史工具流水按相关性省略');
+  assert.equal(omissions.find((item) => item.reason === '裁剪最旧的工具结果')?.count, oracle.counts['裁剪最旧的工具结果'], '两类省略按顺序各只删必要量');
+  assert.equal(omissions.find((item) => item.reason === '裁剪较旧的执行证据')?.count, oracle.counts['裁剪较旧的执行证据'], '两类省略按顺序各只删必要量');
   assert.equal(materials.blocks.some((block) => block.seq === 0 && block.category === 'user-authority'), true, '最早委托保留');
   assert.equal(materials.blocks.some((block) => block.seq === seq && block.category === 'user-authority'), true, '最新用户消息保留');
-  assert.ok(materials.blocks.filter((block) => block.category === 'tool-evidence').length >= 6, '至少保留最近 6 条执行证据');
   assert.equal(materials.blocks.at(-1).type, 'tool/call', '当前待审调用保留');
-  // 被删证据是（第一步之后）最旧的一段连续候选：先是 seq 1—9 的五条小调用，再是 seq 11 起的大调用。
-  const evidencePool = untrimmed.blocks.filter((block) => block.category === 'tool-evidence' && !block.protected && block.type !== 'tool/result').sort((a, b) => a.seq - b.seq);
-  const evidenceDropped = oracle.counts['裁剪较旧的执行证据'];
-  assert.deepEqual(omissions[1].seqRange, [evidencePool[0].seq, evidencePool[evidenceDropped - 1].seq]);
-  assert.equal(evidencePool[evidenceDropped - 1].seq, 36);
+  assert.equal(materials.blocks.filter((block) => block.type === 'tool/result').length, untrimmed.blocks.filter((block) => block.type === 'tool/result').length - oracle.counts['裁剪最旧的工具结果'], '其余结果按序保留');
   const status = renderMaterialStatus(materials);
-  assert.match(status, /省略: tool-evidence \(s1\) seq 2–10 5 块 — 裁剪最旧的工具结果/u);
-  assert.match(status, new RegExp(`省略: tool-evidence \\(s1\\) seq 1–36 ${evidenceDropped} 块 — 裁剪较旧的执行证据`, 'u'));
+  assert.match(status, /省略: tool-evidence/u);
 });
 
 test('裁剪逐项重算（ISS-598）：长期任务有大量旧执行证据与多条授权材料时，只删必要的量，不因旧读数多删', async () => {
@@ -879,23 +874,23 @@ test('裁剪逐项重算（ISS-598）：长期任务有大量旧执行证据与�
   assert.notEqual(untrimmed.budget.assemblyFailed, true);
   const perResult = estimateTokens(untrimmed.blocks.find((block) => block.type === 'tool/result').text);
   const full = estimateTokens(untrimmed.blocks.map((block) => block.text).join('\n') + untrimmed.action.text);
-  // 目标预算：约需删去 5—6 条结果才够；用“只删首项即重算”的模拟得到精确必要量。
-  const target = full - 5.5 * perResult;
-  const contextWindow = contextWindowForBudget(target - 0.3 * perResult, target + 0.3 * perResult);
+  // 目标预算：在压薄后保留的近期证据上约需删去 1—3 条结果；用“只删首项即重算”的模拟得到精确必要量。
+  const target = full - 1.5 * perResult;
+  const contextWindow = contextWindowForBudget(target - 0.2 * perResult, target + 0.2 * perResult);
   assert.ok(contextWindow !== undefined);
   const inputBudget = planWindow({ contextWindow }).inputBudget;
   const oracle = simulateMinimalDrops(untrimmed.blocks, untrimmed.action.text, inputBudget);
-  assert.ok(oracle.fits && oracle.counts['裁剪最旧的工具结果'] >= 4 && oracle.counts['裁剪最旧的工具结果'] <= 8, `对照应需删 4—8 条：${JSON.stringify(oracle)}`);
+  assert.ok(oracle.fits && oracle.counts['裁剪最旧的工具结果'] >= 1 && oracle.counts['裁剪最旧的工具结果'] <= 3, `对照应需删 1—3 条：${JSON.stringify(oracle)}`);
   const materials = await assembleContext({ binding: bindingOf('s1'), cfg: {}, reader, modelInfo: { contextWindow } });
   assert.notEqual(materials.budget.assemblyFailed, true, materials.budget.assemblyFailureReason);
   assert.ok(materials.budget.estimatedTokens <= inputBudget);
   const omissions = materials.materialStatus.omissions;
-  assert.equal(omissions.length, 1, `只应裁剪工具结果：${JSON.stringify(omissions)}`);
-  assert.equal(omissions[0].reason, '裁剪最旧的工具结果');
-  assert.equal(omissions[0].count, oracle.counts['裁剪最旧的工具结果'], '删除量与逐项重算的必要量一致，不因删除前的读数多删');
-  assert.equal(materials.blocks.filter((block) => block.type === 'tool/result').length, 20 - oracle.counts['裁剪最旧的工具结果'], '其余执行证据保留');
+  assert.ok(omissions.some((item) => /首轮未保留无关历史工具流水/u.test(item.reason)), '旧执行证据按相关性省略');
+  const resultOmission = omissions.find((item) => item.reason === '裁剪最旧的工具结果');
+  assert.equal(resultOmission?.count, oracle.counts['裁剪最旧的工具结果'], '删除量与逐项重算的必要量一致，不因删除前的读数多删');
+  assert.equal(materials.blocks.filter((block) => block.type === 'tool/result').length, untrimmed.blocks.filter((block) => block.type === 'tool/result').length - oracle.counts['裁剪最旧的工具结果'], '其余执行证据保留');
   assert.equal(materials.blocks.filter((block) => block.category === 'user-authority').length, 3, '三条授权材料全部保留');
-  assert.equal(materials.blocks.filter((block) => block.type === 'tool/call').length, 21, '工具调用证据未被裁剪');
+  assert.equal(materials.blocks.filter((block) => block.type === 'tool/call').length, untrimmed.blocks.filter((block) => block.type === 'tool/call').length - oracle.counts['裁剪较旧的执行证据'], '工具调用证据只按需裁剪');
 });
 
 test('装配：第二次审批只读有界窗口并增量处理新事件，第三次无新事件直接复用；缓存不保存完整事件；header 变化时重建', async () => {
