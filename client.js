@@ -5150,12 +5150,11 @@ window.__ModuleLoader__.load({
 								setStale(true);
 								return;
 							}
-							setRestartRequired(false);
 							const value = response.value ?? {};
 							setEverRead(true);
 							// 服务端真实条目形状：status/revision/entries/reason。运行时不可用返回
 							// status=failed（不是空成功）——保留最后已知条目并按陈旧处理，同时让
-							// 失败原因在本卡可见。
+							// 失败原因在本卡可见；读失败不清除已确认的待重启提示。
 							if (value.status === "failed") {
 								setUnavailable(true);
 								setPendingReason(typeof value.reason === "string" ? value.reason : "");
@@ -5164,6 +5163,7 @@ window.__ModuleLoader__.load({
 								// 服务端 failed 可能携带空 entries，不得据此清空旧卡或显示成「没有待决条目」。
 								return;
 							}
+							setRestartRequired(false);
 							setUnavailable(false);
 							setPendingReason("");
 							setStale(false);
@@ -5193,7 +5193,7 @@ window.__ModuleLoader__.load({
 						})
 						.catch((failure) => {
 							if (alive === true && myGen === pollGen) {
-								setRestartRequired(isRestartRequiredServiceError(failure));
+								if (isRestartRequiredServiceError(failure)) setRestartRequired(true);
 								setStale(true);
 							}
 						})

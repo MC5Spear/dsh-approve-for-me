@@ -19815,6 +19815,18 @@ test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置�
   );
   assert.ok(JSON.stringify(dockKnownRestart).includes(DOCK_TEXT['restartRequired.service']), '已知服务未就绪后普通失败仍保留待审批卡重启提示');
   assert.equal(JSON.stringify(dockKnownRestart).includes(DOCK_TEXT['dock.initialReadFailed']), false, '已知待重启后普通失败不退回普通读取失败文案');
+  const dockKnownRestartThrow = await mountDock(
+    serviceUnavailable,
+    () => { throw new Error('network transport failed'); },
+  );
+  assert.ok(JSON.stringify(dockKnownRestartThrow).includes(DOCK_TEXT['restartRequired.service']), '已知服务未就绪后普通抛出异常仍保留待审批卡重启提示');
+  assert.equal(JSON.stringify(dockKnownRestartThrow).includes(DOCK_TEXT['dock.initialReadFailed']), false, '已知待重启后普通抛出异常不退回普通读取失败文案');
+  const dockKnownRestartStatusFailed = await mountDock(
+    serviceUnavailable,
+    { ok: true, value: { status: 'failed', entries: [], revision: 0, reason: 'runtime-unavailable' } },
+  );
+  assert.ok(JSON.stringify(dockKnownRestartStatusFailed).includes(DOCK_TEXT['restartRequired.service']), '已知服务未就绪后 ok 响应 status=failed 仍保留待审批卡重启提示');
+  assert.equal(JSON.stringify(dockKnownRestartStatusFailed).includes(DOCK_TEXT['dock.initialReadFailed']), false, '已知待重启后读失败响应不退回普通读取失败文案');
   const dockGeneric = await mountDock({ ok: false, error: { code: 'internal/boom', message: 'failed' } });
   assert.ok(JSON.stringify(dockGeneric).includes(DOCK_TEXT['dock.initialReadFailed']), '待审批卡普通读取失败沿用原提示');
   assert.equal(JSON.stringify(dockGeneric).includes(DOCK_TEXT['restartRequired.service']), false, '待审批卡普通失败不误报重启');
