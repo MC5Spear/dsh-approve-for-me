@@ -19,12 +19,12 @@
 
 本轮适配目标是 DSH `0.3.0-rc.1` 至 `0.3.0-rc.5`，不另设 `0.2.2` 兼容线。五个 RC 共用分支和插件安装包，分别使用各自的宿主依赖树验证。新增 RC 时须按[需求 1.3](<docs/requirements.md#13-当前兼容基准>)更新兼容声明并完成[逐版验证](<docs/verification.md#31-准备宿主解析树>)。复现已有版本的问题时，请核对该提交的 `package.json` 和[当前问题](<docs/issues.md>)，区分包实际接受的宿主版本与已经验证的用法。
 
-`adapt/dsh-0.2.0` 和 `adapt/dsh-0.2.1` 已停止常规维护，`adapt/dsh-0.2.1-alpha` 冻结在 `ea8f06210acdda9b34fe9bbf376eb92d1ee15025`。下面的命令仅用于取得这一开发起点，不提供新宿主适配。
+`adapt/dsh-0.2.0` 和 `adapt/dsh-0.2.1` 已停止常规维护，`adapt/dsh-0.2.1-alpha` 冻结在 `ea8f06210acdda9b34fe9bbf376eb92d1ee15025` 且不提供新宿主适配。
 
-从[GitHub 仓库](https://github.com/MC5Spear/dsh-approve-for-me)克隆匹配的分支。复现其他版本的问题时，请检出安装时记录的完整提交或对应的已发布标签。
+从[GitHub 仓库](https://github.com/MC5Spear/dsh-approve-for-me)克隆当前 `0.3.0` alpha 分支。复现其他版本的问题时，请检出安装时记录的完整提交或对应的已发布标签。
 
 ```powershell
-git clone --branch adapt/dsh-0.2.1-alpha https://github.com/MC5Spear/dsh-approve-for-me.git
+git clone --branch adapt/dsh-0.3.0-alpha https://github.com/MC5Spear/dsh-approve-for-me.git
 cd dsh-approve-for-me
 git rev-parse HEAD
 ```
@@ -54,13 +54,13 @@ node -p "JSON.stringify({version:require('./package.json').version,host:require(
 
 ## 修改时做什么
 
-先读[产品需求](<docs/requirements.md>)与[设计](<docs/design.md>)中对应的主题；文档写作遵循项目的公开文档原则（维护资料，不随包发布）。
+先读[产品需求](<docs/requirements.md>)与[设计](<docs/design.md>)中对应的主题；文档写作遵循[公开文档原则](<docs/documentation-principles.md>)。
 
 - 产品行为有变更时，先取得需求决定，再更新对应主题。不能修改需求来掩盖实现缺陷。
 - 设计说明机制、失败处理和必要理由。实现与需求不一致时，报告差异，保留未完成要求。
 - 影响审批判断、权限、取证、记录或故障处理的改动，必须增加能检出退化的测试。
 - [项目分工](<docs/requirements.md#项目分工与阅读方法>)说明谁决定行为、维护用户和 Agent 文字、负责实现与验证。需要新文案时说明使用条件、可用事实、用户能采取的动作和技术限制，由需求与验收 Agent 直接编写两语原稿。发现冲突时先核实，不自行增补一套近义说法。
-- 默认值、字段、范围或实际用法改变时，核对两语首页、用户参考和更新说明。尚未实现的需求不写成现有功能。文案、注释、双语同步、来源和历史遵守项目的公开文档原则（维护资料，不随包发布）。
+- 默认值、字段、范围或实际用法改变时，核对两语首页、用户参考和更新说明。尚未实现的需求不写成现有功能。文案、注释、双语同步、来源和历史遵守[公开文档原则](<docs/documentation-principles.md>)。
 
 ### 代码与配置约定
 
@@ -100,7 +100,7 @@ npm run check:docs:pack
 
 ## 审查与发布
 
-行为变更须符合已批准需求，并附受影响测试和可复现的验证范围；文档遵循公开文档原则（维护资料，不随包发布）。提交前核对差异，只纳入获准文件，保留已有改动。检查结论区分通过、失败、跳过和未验证，修改后的成果须复核受影响部分。
+行为变更须符合已批准需求，并附受影响测试和可复现的验证范围；文档遵循[公开文档原则](<docs/documentation-principles.md>)。提交前核对差异，只纳入获准文件，保留已有改动。检查结论区分通过、失败、跳过和未验证，修改后的成果须复核受影响部分。
 
 当前缺陷、验证缺口及待决定事项统一登记在对应分支的[公开问题清单](<docs/issues.md>)。修复须经验证后更新状态，不以开发完成声明或文档披露直接关闭问题；已解决过程由 Git 保存。
 
