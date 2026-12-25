@@ -1,27 +1,25 @@
 # 参与指南
 
-本项目由个人维护，欢迎通过 issue 报告问题、说明用途或提出建议，维护者按可用时间处理。本仓不接受外部 PR；需要自行改动时，可在自己的 fork 或分支维护。
+本项目由个人维护，欢迎通过 issue 报告问题、说明用途或提出建议，维护者按可用时间处理。本仓暂不接受外部 PR；需要自行改动时，可在自己的 fork 中维护。
 
-本页面向复现问题的人和源码维护者。安装与使用见[中文用户参考](<docs/user-reference.md>)或[英文用户参考](<docs/user-reference.en.md>)。
+本页面向复现问题的人与源码维护者。安装与日常用法见[中文用户参考](<docs/user-reference.md>)或[英文用户参考](<docs/user-reference.en.md>)。
 
 ## 报告问题
 
-先查对应安装提交的[已知问题与验证缺口](<docs/issues.md>)及[用户参考](<docs/user-reference.md>)中的排障和已知边界。仍需帮助时，请在仓库 issue 中提供：
+反馈前建议先查对应版本的[已知问题](<docs/issues.md>)和[用户参考排障](<docs/user-reference.md#troubleshooting>)。提交 issue 时请尽量附上：
 
-- DSH 版本、插件完整版本，以及可取得的源码提交或安装件来源。
-- 最少的复现步骤、预期结果和实际结果。
-- 权限预设、有关配置和审查结果。
-- 与这次审批关联的审计行或截图。审计行以 `[approve-for-me]` 开头，写入宿主标准错误日志（stderr）。同一次审批可能有多行，保留关联标识、`decision`、`outcome` 和 `reason` 等必要字段。
+- DSH 版本、插件完整版本及安装来源（分支、标签或提交号）。
+- 最简复现步骤、预期结果与实际结果。
+- 当前权限档（如 `auto-approve`）、相关配置与审查记录结果。
+- 关联审计行或截图（审计行以 `[approve-for-me]` 开头，写入宿主 stderr，保留关联标识、`decision`、`outcome` 和 `reason` 等字段）。
 
-安全问题也通过 issue 报告，本仓没有单独的漏洞管理通道。提交前删除密钥、私人路径、会话正文和他人实例地址。用假数据和无害操作复现，不要为证明问题执行危险命令。无法安全公开的内容，先只描述现象与受影响版本，请维护者说明需要哪些脱敏信息。
+安全问题也通过 issue 报告。提交前请删除密钥、私人路径、会话正文与带 token 的地址，尽量使用无害示例复现；不适合公开细节时，可先只描述现象与受影响版本。
 
 ## 取得匹配的源码
 
-本轮适配目标是 DSH `0.3.0-rc.1` 至 `0.3.0-rc.5`，不另设 `0.2.2` 兼容线。五个 RC 共用分支和插件安装包，分别使用各自的宿主依赖树验证。新增 RC 时须按[需求 1.3](<docs/requirements.md#13-当前兼容基准>)更新兼容声明并完成[逐版验证](<docs/verification.md#31-准备宿主解析树>)。复现已有版本的问题时，请核对该提交的 `package.json` 和[当前问题](<docs/issues.md>)，区分包实际接受的宿主版本与已经验证的用法。
+当前兼容线适配 DSH `0.3.0-rc.1` 至 `0.3.0-rc.5`（不另设 `0.2.2` 兼容线）。五个 RC 共用分支与安装包，新增 RC 时按[需求 1.3](<docs/requirements.md#13-当前兼容基准>)同步兼容声明并完成[逐版验证](<docs/verification.md#31-准备宿主解析树>)。旧版 `0.2.x` 分支已停止维护。
 
-`adapt/dsh-0.2.0` 和 `adapt/dsh-0.2.1` 已停止常规维护，`adapt/dsh-0.2.1-alpha` 冻结在 `ea8f06210acdda9b34fe9bbf376eb92d1ee15025` 且不提供新宿主适配。
-
-从[GitHub 仓库](https://github.com/MC5Spear/dsh-approve-for-me)克隆当前 `0.3.0` alpha 分支。复现其他版本的问题时，请检出安装时记录的完整提交或对应的已发布标签。
+从[GitHub 仓库](https://github.com/MC5Spear/dsh-approve-for-me)克隆当前 `0.3.0` alpha 分支（复现指定版本时检出对应预发布标签或提交号）：
 
 ```powershell
 git clone --branch adapt/dsh-0.3.0-alpha https://github.com/MC5Spear/dsh-approve-for-me.git
@@ -29,60 +27,33 @@ cd dsh-approve-for-me
 git rev-parse HEAD
 ```
 
-保留完整提交标识或安装包校验信息，便于对应源码、测试结果和安装内容。
-
-在源码根目录核对身份：
+核对源码身份：
 
 ```powershell
-git rev-parse HEAD
 node -p "JSON.stringify({version:require('./package.json').version,host:require('./package.json').engines.dsh})"
 ```
 
-通过 GitHub 下载 ZIP 时，保留下载页面对应的完整提交标识；发布附件另保留其校验信息。版本号相同，不表示文件相同。
-
 ## 准备开发环境
 
-以下命令需要完整源码。安装包带有维护文档，但没有带齐 `tools/`、`test/` 和 CI 文件。需要运行检查时，从匹配版本源码取得这些目录。
+安装包只带运行文件与文档，不含 `tools/` 与 `test/`，运行检查请使用完整源码仓库：
 
-1. 准备符合 `^24.22.3 || >=26.13.1` 的 Node.js 和 npm。旧版 CI 中的 Node.js 22 不满足本包要求。
-2. 在已核对身份的源码根目录运行检查。需要宿主接口时，按[验证说明](<docs/verification.md#31-准备宿主解析树>)指定匹配的依赖目录，逐 RC 核对七个接口包的实际版本和来源。
-3. 当前锁文件列出了宿主 peer 声明，但并未锁定完整宿主安装。不要在共享宿主目录安装开发依赖。另行安装依赖会访问包源并写入目录及 npm 缓存，需要相应权限。没有匹配依赖时，保留诊断，不放宽版本检查。
+1. 准备满足 `^24.22.3 || >=26.13.1` 的 Node.js 与 npm。
+2. 需要宿主接口依赖时，按[验证说明](<docs/verification.md#31-准备宿主解析树>)将 `DSAFM_HOST_MODULES` 指向匹配的宿主 `node_modules` 目录（不要在共享宿主目录安装开发依赖，也不要放宽版本检查）。
 
-源码采用 ESM 和 `node:test`，没有产品构建步骤。客户端入口是宿主模块加载器使用的工厂式 CJS，不使用 JSX。
+源码采用 ESM 与 `node:test`，无产品构建步骤；`client.js` 为宿主模块加载器使用的工厂式 CJS，不使用 JSX。静态检查与模块测试无需启动 DSH 实例。
 
-完整测试还需要匹配的宿主包。可以在独立目录准备宿主解析树，再通过 `DSAFM_HOST_MODULES` 指向其 `node_modules`。需要哪些包、怎样核对版本，以及无宿主钩子的测试边界，见[验证说明](<docs/verification.md>)。只有运行真实宿主验证时才需要启动实例；静态检查和模块测试不需要运行中的 DSH。
+## 开发与代码约定
 
-## 修改时做什么
+改动前先读[产品需求](<docs/requirements.md>)与[设计](<docs/design.md>)的对应章节；文档写作遵循[公开文档原则](<docs/documentation-principles.md>)。
 
-先读[产品需求](<docs/requirements.md>)与[设计](<docs/design.md>)中对应的主题；文档写作遵循[公开文档原则](<docs/documentation-principles.md>)。
+- 行为、默认值、配置范围或实际用法变更时，同步更新受影响测试与中英文公开文档，不把未实现目标写成现行功能。
+- 依赖以 `package.json` 的 `dependencies` 与 `peerDependencies` 为准；不修改宿主源码，不直接改写用户 YAML 配置文件。
+- `client.js` 保持 `window.__ModuleLoader__.load({ id, factory })` 形态，通过 `factory(require)` 获取宿主 React 等模块。
+- 配置字段统一在 `lib/config.js` 的 `Config` 中声明（需宿主热更新的加 `.volatile()`），并在 `test/core-config.test.mjs` 补充解析与边界用例；`@deepseek-ai/schemastery` 需满足 `~3.20.0`。
+- 界面中英字典位于 `client.js`，模型审查提示词位于 `lib/core/prompt.js`，通知与审查说明位于 `lib/core/decision-texts.js`、`lib/core/review-texts.js` 和 `lib/runtime/notify.js`，随包策略位于 `policy/`；两语键集保持完整。按[项目分工](<docs/requirements.md#项目分工与阅读方法>)与[策略/提示文案](<docs/requirements.md#policy-copy>)维护，修改模型提示词时注意复核安全与授权边界。
+- 凭据、本机路径、临时运行日志与验证产物不进入公开提交；工具通过 `tools/local-config.mjs`（形状见 `tools/local-config.example.mjs`）读取被忽略的 `.local/config.mjs` 或环境变量。
 
-- 产品行为有变更时，先取得需求决定，再更新对应主题。不能修改需求来掩盖实现缺陷。
-- 设计说明机制、失败处理和必要理由。实现与需求不一致时，报告差异，保留未完成要求。
-- 影响审批判断、权限、取证、记录或故障处理的改动，必须增加能检出退化的测试。
-- [项目分工](<docs/requirements.md#项目分工与阅读方法>)说明谁决定行为、维护用户和 Agent 文字、负责实现与验证。需要新文案时说明使用条件、可用事实、用户能采取的动作和技术限制，由需求与验收 Agent 直接编写两语原稿。发现冲突时先核实，不自行增补一套近义说法。
-- 默认值、字段、范围或实际用法改变时，核对两语首页、用户参考和更新说明。尚未实现的需求不写成现有功能。文案、注释、双语同步、来源和历史遵守[公开文档原则](<docs/documentation-principles.md>)。
-
-### 代码与配置约定
-
-以下路径均相对源码根目录。
-
-- 依赖以 `package.json` 的 `dependencies` 和 `peerDependencies` 为准。不随意增加运行时依赖。宿主兼容性按[需求 1.3](<docs/requirements.md#13-当前兼容基准>)核对。
-- 不修改宿主源码、不打宿主补丁。插件不解析、改写或自动清理用户 YAML；卸载资料仍须说明宿主可能留下的配置及恢复方法。
-- `client.js` 保持 `window.__ModuleLoader__.load({ id, factory })` 形态。`factory(require)` 通过宿主取得 React 等模块，不增加客户端构建前提。
-- 配置字段在 `lib/config.js` 的 `Config` 中声明。需要宿主热更新时使用 `.volatile()`，并在当前配置测试（`test/core-config.test.mjs`）增加解析和边界用例。本包要求 `@deepseek-ai/schemastery` 满足 `~3.20.0`。有热更新资格不等于页面已提供控件。
-- 客户端中英字典在 `client.js`；当前模型提示在 `lib/core/prompt.js`，通知及审查说明见 `lib/core/decision-texts.js`、`lib/core/review-texts.js` 和 `lib/runtime/notify.js`，随包策略在 `policy/`。旧 `lib/agent-texts.js` 不能代替这些活动入口。两语键集保持完整，缺键不能静默回退。按[策略](<docs/requirements.md#policy-copy>)、[界面与通知](<docs/requirements.md#copy>)和[模型与工具指引](<docs/requirements.md#agent-copy>)接入原文，只代入真实值。检查实际入口、使用条件、接收者、单位、占位符和显示关系，含工具参数、压缩与恢复、委派说明和故障反馈。普通用户文档不冻结全文，按事实与阅读任务维护；协议、安全原文和法律文本另按各自要求精确保护。
-- 修改模型提示或通知时，单独核对授权边界与安全不变块。只改注释时，也要证明运行时字符串未变。
-- 章节引用使用现行稳定主题号，不使用修复批次号。不要据旧注释恢复已经取消的机制。
-
-### 公开内容与本机配置
-
-源码仓保存产品代码、测试、工具、用户资料、需求和设计。凭据、机器配置、维护过程材料和验证产物不进入提交。测试使用假值。
-
-工具通过源码中的 `tools/local-config.mjs` 读取机器配置，形状见 `tools/local-config.example.mjs`。本机文件放在被忽略的 `.local/config.mjs`；也可使用对应环境变量。不要把宿主目录、实例地址、token 文件、浏览器路径或输出位置写死在脚本中。配置加载器、示例和检查器以外的源码不得直接写 `.local/` 字面路径。
-
-## 运行哪些检查
-
-先按风险从低到高验证：
+## 运行检查
 
 ```powershell
 npm run check
@@ -94,22 +65,13 @@ npm test
 npm run check:docs:pack
 ```
 
-前提、宿主解析树、写入副作用和结果解释见[验证说明](<docs/verification.md>)。`test` 和 `test:offline` 都先执行 `test/run-new-core.mjs` 中列出的保留集，该运行器内部注册宿主解析钩子，再单独运行客户端测试；不是枚举全部旧测试。`test:offline` 仅客户端那一步不显式预加载钩子，不能当作完全无宿主依赖的证明。静态浏览器夹具不在该保留集中，需要时单独运行；真实页面仍另验。运行后逐项查看通过、失败和跳过原因；部分保留测试的计数不等于活动路径及用户结果已经完整覆盖。
+`test` 与 `test:offline` 运行 `test/run-new-core.mjs` 中的保留集与 `test/client.test.mjs`；涉及真实 DSH 实例、浏览器与模型的验证步骤见[验证说明](<docs/verification.md>)，请在独立隔离环境中执行。
 
-真实实例、浏览器、日志、模型和存储探针不是普通单测。运行前按验证说明取得相应授权，并使用独立环境。不要重启正在执行任务的实例。端到端自动允许的结论，要有真实审批结果、工具执行与审计证据，不能从单测推断。
+## 分支与版本约定
 
-## 审查与发布
+- `adapt/dsh-0.3.0-alpha` 用于交付 alpha 预发布版（版本格式 `0.3.0-alpha.N+dsh.0.3.0-rc`，配套预发布标签如 `v0.3.0-alpha.23` 便于 DSH 原地更新）；`adapt/dsh-0.3.0` 计划用于后续稳定版及正式标签 `v0.3.0`。
+- 当前限制与未验范围维护在[已知问题](<docs/issues.md>)；发布前核对包内容、双语文档、静态与真实打包检查及隔离验证结果。
 
-行为变更须符合已批准需求，并附受影响测试和可复现的验证范围；文档遵循[公开文档原则](<docs/documentation-principles.md>)。提交前核对差异，只纳入获准文件，保留已有改动。检查结论区分通过、失败、跳过和未验证，修改后的成果须复核受影响部分。
+## AI 协作者与许可
 
-当前缺陷、验证缺口及待决定事项统一登记在对应分支的[公开问题清单](<docs/issues.md>)。修复须经验证后更新状态，不以开发完成声明或文档披露直接关闭问题；已解决过程由 Git 保存。
-
-新线计划使用 `adapt/dsh-0.3.0` 和 `adapt/dsh-0.3.0-alpha` 分别交付稳定版和 alpha；两者分别判断，alpha 不代表稳定验收通过。alpha 使用 `X.Y.Z-alpha.N+dsh.<兼容线>`，`-alpha.N` 是插件预发布标识，`+` 后仅为兼容线构建元数据。每次交付固定完整提交、版本和安装件。
-
-验收负责人完成验收、用户文档和问题登记后，可按明确授权普通、非强制推送对应 alpha 分支。不影响任务完成的一般问题可随 alpha 公开说明；正常功能回退、必交结果未取得或缺少必要成功证据时，停止该线推送。问题清单的严重程度与是否停止 alpha 公开分别判断，按实际后果及已批准的交付决定执行；达到停止公开条件的安全风险或不宜公开内容须先处理。是否满足当前交付条件，须按准确候选的[问题清单](<docs/issues.md>)及实际验证判断，不能复用旧候选的状态。稳定晋级须满足原验收标准并另行取得权限；alpha 权限不含稳定分支、正式标签、Release、删除分支或改写历史。
-
-发布前核对准确候选、实际安装包、两语资料、许可、来源、完整版本与可取得的安装地址。版本或打包变化须核对最终安装件；实现改变后不能沿用旧结论。目标标签不是现成发布物，本地检查不是发布授权。
-
-## AI 制作信息
-
-参与本项目制作的 AI 包括 `gpt-6.1-sol`、`kimi k3`、`glm-5.3` 和 `deepseek-v4.1-flash`。这份名单说明制作信息，不表示这些模型验证了每个版本，也不代替版权归属。许可与第三方来源见 [LICENSE](<LICENSE>) 和 [NOTICE](<NOTICE>)。
+参与本项目开发、测试与文档协作的 AI 包括 `gpt-6.1-sol`、`gpt-6.3-astra`、`kimi k3`、`glm-5.3`、`glm-5.4`、`deepseek-v4.1-flash` 和 `Gemini Neon`。许可与第三方归属见 [LICENSE](<LICENSE>) 和 [NOTICE](<NOTICE>)。
