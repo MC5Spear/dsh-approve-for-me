@@ -341,6 +341,8 @@ window.__ModuleLoader__.load({
 			"presetRepair.dirty": "请先保存或放弃未保存的设置。",
 			"presetRepair.restart": "请先保存工作。确认可以安全重启 DSH 后，重启并先打开插件设置，再开始任务。",
 			"restartRequired.service": "插件刚从停用状态重新启用，需要重启 DSH 后生效。请先保存工作，再重启 DSH 并重新打开插件设置。",
+			"restartRequired.short": "需重启 DSH",
+			"restartRequired.pending": "另有 {n} 条待审批，重启前不能作答；请重启 DSH 后再打开插件设置。",
 			"presetRepair.stale": "配置或会话状态已变化。请重新检查后再决定是否添加。",
 			"presetRepair.already": "「自动审批」已在权限列表中，无需添加。",
 			"presetRepair.checking": "正在检查权限设置和会话状态…",
@@ -1345,6 +1347,8 @@ window.__ModuleLoader__.load({
 			"presetRepair.dirty": "Save or discard pending edits first.",
 			"presetRepair.restart": "Save your work first. When it is safe to restart DSH, restart it and open plugin settings before starting any tasks.",
 			"restartRequired.service": "The plugin was just re-enabled from a disabled state. Restart DSH for it to take effect. Save your work, then restart DSH and reopen plugin settings.",
+			"restartRequired.short": "Restart DSH",
+			"restartRequired.pending": "{n} pending approval(s) cannot be answered before the restart. Restart DSH, then reopen plugin settings.",
 			"presetRepair.stale": "The configuration or session state changed. Check again before deciding whether to add the preset.",
 			"presetRepair.already": "Auto approval is already in the list. No change is needed.",
 			"presetRepair.checking": "Checking permissions and session state…",
@@ -2559,6 +2563,18 @@ window.__ModuleLoader__.load({
 			// 宽带模式标签两种形态、任意视口宽度下生效。只加插件自身左边距：不提升层级、不改宿主
 			// 布局；提示行收窄后按 anywhere 断行吸收。
 			".dsafm_seatwrap .dsafm_warnline,.dsafm_seatwrap .dsafm_noteline{margin-left:78px}",
+			// 待重启 chip（ISS-702）：底栏只放不折行的短提示，完整操作办法在输入框上方的全宽横条。
+			// 28px 与宿主单行工具控件同高；flex 收缩并省略文字，430px 下不把宿主右侧模型/发送整组挤到第二行。
+			".dsafm_restartchip{display:inline-flex;align-items:center;gap:4px;box-sizing:border-box;flex:0 1 auto;min-width:0;max-width:100%;height:28px;padding:0 8px;border:.5px solid var(--dsw-alias-state-warn-secondary);border-radius:14px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsafm-warn-text);font-family:inherit;font-size:12px;line-height:1;white-space:nowrap;overflow:hidden}",
+			".dsafm_restartchip[type=\"button\"]{cursor:pointer}",
+			".dsafm_restartchip:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",
+			".dsafm_restartchip_text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+			// 待重启横条（ISS-702）：挂在输入框上方的 dock 区，完整句自然换行；宽度与审批卡同一内容轴。
+			".dsafm_restartbar{display:flex;flex-direction:column;gap:6px;width:100%;max-width:var(--dsh-chat-content-width,760px);box-sizing:border-box;border:1px solid var(--dsw-alias-state-warn-secondary);border-radius:var(--dsw-radius-xl,12px);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsafm-warn-text);padding:10px 16px;font-family:var(--dsh-font-family-base,inherit)}",
+			".dsafm_restartbar_head{display:flex;align-items:center;gap:8px;font-size:13px;line-height:18px;font-weight:600}",
+			".dsafm_restartbar_text{margin:0;font-size:13px;line-height:19px;overflow-wrap:anywhere}",
+			".dsafm_restartbar_action{align-self:flex-start;box-sizing:border-box;min-height:28px;padding:4px 10px;border:.5px solid var(--dsw-alias-state-warn-secondary);border-radius:6px;background:var(--dsw-specific-input-major,var(--dsw-alias-bg-layer-2));color:var(--dsafm-warn-text);font-family:inherit;font-size:12px;line-height:1.5;cursor:pointer}",
+			".dsafm_restartbar_action:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}",
 			".dsafm_stack{display:flex;flex-direction:column;gap:6px;min-width:0}",
 			".dsafm_picker{display:flex;align-items:center;gap:8px;width:100%;text-align:left;cursor:pointer}",
 			".dsafm_picker_text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
@@ -3361,6 +3377,40 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
+		 * 待重启提示的跨槽位信号（ISS-702）：composer 座位认定待重启后写入事实，
+		 * `conversation.input.dock` 的全宽横条订阅同一事实；成功读到正常状态即写回 false。
+		 * 每次 `apply` 新建一份，插件停用/卸载随作用域消失，重新启用时重新判定。
+		 * 只保存布尔值，不保存会话或审核内容；单个订阅者失败不影响其他渲染。
+		 * @returns {{get: () => boolean, set: (next: boolean) => void, subscribe: (listener: (value: boolean) => void) => () => void}} 信号对象。
+		 */
+		function createRestartNotice() {
+			let value = false;
+			const listeners = new Set();
+			return {
+				get: () => value,
+				set(next) {
+					const normalized = next === true;
+					if (normalized === value) return;
+					value = normalized;
+					for (const listener of listeners) {
+						try {
+							listener(value);
+						} catch {
+							// 单个订阅者的渲染错误不阻断其余订阅者。
+						}
+					}
+				},
+				subscribe(listener) {
+					if (typeof listener !== "function") return () => {};
+					listeners.add(listener);
+					return () => {
+						listeners.delete(listener);
+					};
+				},
+			};
+		}
+
+		/**
 		 * composer 的审查模型下拉：模型段 + 档位段的两段式菜单（design §7.3）。
 		 *
 		 * 状态来自 RPC `approveForMe/getState`；选择写入 `approveForMe/setSessionModel`，
@@ -3397,6 +3447,10 @@ window.__ModuleLoader__.load({
 			// 损坏文件「备份后重建」的一次性恢复提示（requirements §5.1）：内容＝备份文件名，随
 			// 本次保存结果设置；不持久化——错过（下次保存或卸载）后不再重现，属已接受的取舍。
 			const [recovered, setRecovered] = react.useState("");
+			// 待重启事实（ISS-702）：同一判定同时决定底栏短提示与输入框上方全宽横条；
+			// 成功读到非待重启状态即清除，普通读取失败不清除已确认的待重启状态。
+			const restartNoticeSignal = props.restartNotice;
+			const restartRequiredNow = serviceRestartHint || state?.install?.status === "restart-required";
 
 			// 会话 id 来自 sessions 服务：`sessionId` 标准 prop 在本构建里可能是空值，
 			// 而 slot 的 kit 钩子只能作标准 prop 在渲染期调用（client-ui-cordis:741 即此用法）；
@@ -3611,6 +3665,13 @@ window.__ModuleLoader__.load({
 				};
 			}, [open, catalog]);
 
+			// 把待重启事实发布给 dock 横条：只在值变化时通知；成功读到正常状态由同一 effect 写回 false。
+			// 信号缺席（旧接线/直调测试）时 composer 仍按自身状态显示 chip，横条仅由 dock 本地错误降级。
+			react.useEffect(() => {
+				if (restartNoticeSignal === undefined || typeof restartNoticeSignal.set !== "function") return;
+				restartNoticeSignal.set(restartRequiredNow);
+			}, [restartNoticeSignal, restartRequiredNow]);
+
 			/**
 			 * 把 composer 挂点的三次早退判定写进诊断对象（`window.__dsafmProbe.composer`）。
 			 *
@@ -3632,15 +3693,34 @@ window.__ModuleLoader__.load({
 				noteComposerGate({ gate: "no-session-id", propSessionId: props.sessionId ?? null, stateLoaded: state !== null });
 				return null;
 			}
-			if (serviceRestartHint || state?.install?.status === "restart-required") {
+			if (restartRequiredNow) {
 				noteComposerGate({ gate: "restart-required", sessionId });
+				// 底栏只放 28px 高的短提示（ISS-702）：完整操作办法在输入框上方的全宽横条，
+				// 这里不再把整句塞进底栏窄缝（430px 下会一字一行并遮住会话消息）。
+				const shortText = t("restartRequired.short");
+				const fullText = t("restartRequired.service");
+				const separator = /[\u3400-\u9fff]/u.test(shortText) ? "。" : ". ";
+				const accessibleText = `${shortText}${separator}${fullText}`;
+				const chipBody = [warningIcon(), jsxRuntime.jsx("span", { className: "dsafm_restartchip_text", children: shortText })];
 				return jsxRuntime.jsx("div", {
 					className: "dsafm_seatwrap",
 					role: "status",
-					children: jsxRuntime.jsxs("span", {
-						className: "dsafm_warnline",
-						children: [warningIcon(), jsxRuntime.jsx("span", { children: t("restartRequired.service") })],
-					}),
+					children: typeof props.openSettings === "function"
+						? jsxRuntime.jsx("button", {
+							type: "button",
+							className: "dsafm_restartchip",
+							title: fullText,
+							"aria-label": accessibleText,
+							onClick: () => props.openSettings(),
+							children: chipBody,
+						})
+						: jsxRuntime.jsx("span", {
+							className: "dsafm_restartchip",
+							role: "note",
+							title: fullText,
+							"aria-label": accessibleText,
+							children: chipBody,
+						}),
 				});
 			}
 			if (state === null) {
@@ -5061,6 +5141,17 @@ window.__ModuleLoader__.load({
 			const [everRead, setEverRead] = react.useState(false);
 			const [stale, setStale] = react.useState(false);
 			const [restartRequired, setRestartRequired] = react.useState(false);
+			// 跨槽位待重启事实（ISS-702）：composer 座位写入、本卡订阅。注入信号存在时以它为准
+			// （本地 pendingState 命中只作旧接线/无信号降级），保证恢复后 chip 与横条不会一真一假。
+			const restartNoticeSignal = props.restartNotice;
+			const [sharedRestart, setSharedRestart] = react.useState(() => (typeof restartNoticeSignal?.get === "function" ? restartNoticeSignal.get() === true : false));
+			react.useEffect(() => {
+				if (typeof restartNoticeSignal?.subscribe !== "function") return undefined;
+				// 先订阅再读初值：消除“初读与订阅之间漏一次变化”的窗口。
+				const unsubscribe = restartNoticeSignal.subscribe((value) => setSharedRestart(value === true));
+				setSharedRestart(restartNoticeSignal.get() === true);
+				return unsubscribe;
+			}, [restartNoticeSignal]);
 			// `pendingState.status='failed'`（运行时未接入）与传输失败分开：服务端明确说不可用时
 			// 不能显示成「没有待决条目」；原因码留在本卡，恢复成功即清除。
 			const [unavailable, setUnavailable] = react.useState(false);
@@ -5654,11 +5745,40 @@ window.__ModuleLoader__.load({
 				className: "dsafm_dock_readfail",
 				role: "status",
 				children: [
-					jsxRuntime.jsx("span", { children: t(restartRequired ? "restartRequired.service" : "dock.initialReadFailed") }),
+					jsxRuntime.jsx("span", { children: t("dock.initialReadFailed") }),
 					pendingReasonText === null ? null : jsxRuntime.jsx("div", { className: "dsafm_dock_notice", children: pendingReasonText }),
 				],
 			}, "pending-read-failed");
-			if (restartRequired) return unavailableNotice;
+			// 待重启横条（ISS-702）：完整操作办法放在输入框上方全宽区，随内容自然换行；
+			// 底栏只保留 composer 的 28px 短提示。重启态先返回横条，不把旧待审条目显示为可用；
+			// 服务仍返回待审条目时如实说明条数与“重启前不能作答”，不静默撤下真实审批。
+			const restartSignalInjected = restartNoticeSignal !== undefined && typeof restartNoticeSignal.get === "function";
+			const showRestart = restartSignalInjected ? sharedRestart : restartRequired;
+			const restartBanner = jsxRuntime.jsxs("div", {
+				className: "dsafm_restartbar",
+				role: "status",
+				children: [
+					jsxRuntime.jsxs("div", {
+						className: "dsafm_restartbar_head",
+						children: [warningIcon(), jsxRuntime.jsx("span", { children: t("restartRequired.short") })],
+					}),
+					jsxRuntime.jsx("p", { className: "dsafm_restartbar_text", children: t("restartRequired.service") }),
+					entries.length > 0
+						? jsxRuntime.jsx("p", { className: "dsafm_restartbar_text", children: t("restartRequired.pending").replace("{n}", String(entries.length)) })
+						: null,
+					typeof props.openSettings === "function"
+						? jsxRuntime.jsx("button", {
+							type: "button",
+							className: "dsafm_restartbar_action",
+							onClick: () => props.openSettings(),
+							children: t("composer.openSettings"),
+						})
+						: null,
+				],
+			}, "restart-bar");
+			// 放在 `.dsafm_dock` 内：继承该容器定义的深浅主题警示色，并沿用审批卡同一内容轴与居中；
+			// 裸返回会落在变量作用域之外，深色下文字取到浅色值。
+			if (showRestart) return jsxRuntime.jsx("div", { className: "dsafm_dock", children: restartBanner }, "restart-bar-wrap");
 			if (everRead !== true) {
 				if (stale !== true) return null;
 				return unavailableNotice;
@@ -11500,6 +11620,10 @@ window.__ModuleLoader__.load({
 		function apply(ctx) {
 			ctx.effect(() => ctx.locale.register(NS, { zh, en }), "approve-for-me: dictionaries");
 
+			// 跨槽位待重启信号（ISS-702）：每次 apply 一份，composer 短提示与 dock 全宽横条共用；
+			// 插件停用/卸载后随作用域消失，重新启用时按新状态重新判定。
+			const restartNotice = createRestartNotice();
+
 			// 绑定到本命名空间的翻译（页签 label 与近似行文案用；宿主 locale 服务没有 `bind` 时退回键名）。
 			const translate =
 				typeof ctx.locale?.bind === "function" ? ctx.locale.bind(NS) : (key) => key;
@@ -11870,7 +11994,7 @@ window.__ModuleLoader__.load({
 						name: "conversation.input.left",
 						id: NS,
 						locale: NS,
-						inject: () => ({ rpcCall: call, sessionIdOf, subscribeSessions, useNsT, sessionOriginOf, subagentCoverageOf, openSettings: requestLocateField }),
+						inject: () => ({ rpcCall: call, sessionIdOf, subscribeSessions, useNsT, sessionOriginOf, subagentCoverageOf, openSettings: requestLocateField, restartNotice }),
 					},
 					ComposerModelSelect,
 				),
@@ -11912,7 +12036,7 @@ window.__ModuleLoader__.load({
 						id: NS,
 						order: 10,
 						locale: NS,
-						inject: () => ({ rpcCall: call, sessionIdOf, subscribeSessions, useNsT, pendingBadges, resolveLocalized, openSettings: requestLocateField, settingsWritable: settingsWritableOf, cardStyle: cardStyleOf }),
+						inject: () => ({ rpcCall: call, sessionIdOf, subscribeSessions, useNsT, pendingBadges, resolveLocalized, openSettings: requestLocateField, settingsWritable: settingsWritableOf, cardStyle: cardStyleOf, restartNotice }),
 					},
 					ApprovalDockCard,
 				),

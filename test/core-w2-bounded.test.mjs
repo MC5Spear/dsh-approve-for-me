@@ -52,7 +52,7 @@ function fakeHost(sessions) {
         events: proxy,
         cursor: source.at(-1)?.seq ?? -1,
         inheritedEventCount: 0,
-        // 当前宿主（rc.1–rc.4）观察提供区间读取；实现按区间取材，不遍历完整事件数组。
+        // 当前宿主（rc.1–rc.5）观察提供区间读取；实现按区间取材，不遍历完整事件数组。
         data: {
           inheritedEventCount: 0,
           persistedEventCount: source.length,

@@ -56,11 +56,11 @@ export function normalizeDeclaration(value, label) {
 }
 
 /**
- * 从 package.json 读准入集合：三处声明逐一归一后必须相等（不取并集——并集会
- * 遮蔽声明间的不一致）。
+ * 从 package.json 读准入集合：八处声明（engines.dsh 与七条宿主 peer）逐一归一后必须相等
+ * （不取并集——并集会遮蔽声明间的不一致）。
  * @param {object} pkg 已解析的 package.json。
- * @returns {{ok: true, members: string[]}} 三处一致的集合成员（排序后，便于报错与矩阵稳定）。
- * @returns {{ok: false, errors: string[]}} 任一处归一失败或三处不一致。
+ * @returns {{ok: true, members: string[]}} 八处一致的集合成员（排序后，便于报错与矩阵稳定）。
+ * @returns {{ok: false, errors: string[]}} 任一处归一失败或八处不一致。
  */
 export function admissionFromPackage(pkg) {
   const sets = [];

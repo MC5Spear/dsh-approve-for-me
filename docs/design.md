@@ -4,13 +4,13 @@
 
 一笔申请只问一件事：**现在能否让这名执行助手按 DSH 实际收到的参数执行这一次操作？** 用户要求把一段指定文字写进新文件时，审批既要找回最初那段文字和后来改过的文件名，也要看这次实际会写什么、写到哪。目标看起来相同、上次写过、助手说“就是原文”，都不能代替这次核对。
 
-本文是 DSH 0.3.0 兼容线（rc.1–rc.4 共用同一安装包）当前候选 `0.3.0-alpha.23+dsh.0.3.0-rc` 的实施设计，对应第三轮的完整用户历史改造、实锤缺陷修复、界面体验收口以及 alpha.23 定向返修。行为、默认值、两语原稿和验收判据以[需求](<requirements.md>)为权威；本文说明选用的机制、依据和已知限制。实际问题和未验范围见[当前问题](<issues.md>)。
+本文是 DSH 0.3.0 兼容线（rc.1–rc.5 共用同一安装包）当前候选 `0.3.0-alpha.23+dsh.0.3.0-rc` 的实施设计，对应第三轮的完整用户历史改造、实锤缺陷修复、界面体验收口以及 alpha.23 定向返修。行为、默认值、两语原稿和验收判据以[需求](<requirements.md>)为权威；本文说明选用的机制、依据和已知限制。实际问题和未验范围见[当前问题](<issues.md>)。
 
 **状态说明。** 本文与已批准需求及本轮设计保持同步，描述候选要达到的实现；代码由并行开发同步实现，文中机制在独立验证与实机验证完成前不代表已经通过验收。验证方法和执行边界见[验证说明](<verification.md>)。
 
 - 第 1–2 章说明职责分工、接管条件与动作绑定；第 3–4 章说明用户依据、长会话检索、材料装配、数据源头标注与受控调查。
 - 第 5 章是 H1–H3 与 H2 两档；第 6 章是模型选择、接收方绑定、提示词与语言；第 7–8 章是审查可靠性、并发调度、唯一结算与人工。
-- 第 9–11 章是记录/审计与界面、配置契约与升级兼容、安装与预设恢复；第 12 章列四版 RC 差异、测试组织与验证方法，以及明确不纳入本轮的范围。
+- 第 9–11 章是记录/审计与界面、配置契约与升级兼容、安装与预设恢复；第 12 章列五版 RC 差异、测试组织与验证方法，以及明确不纳入本轮的范围。
 
 插件路径相对于同版源码根；宿主路径（如 `dsh-tools/src/contracts.ts`）指 npm 发布的 `@deepseek-ai/dsh-tools` 同版包，用 `src` 定位机制、`lib/types` 核对公开声明，并通过宿主装配和包导出使用，不导入私有实现。未特别注明时以 `0.3.0-rc.2` 源码为准，跨版差异在 12.1 单列。除明确引用的宿主标识外，数据结构和状态名都是插件内部设计。
 
@@ -409,7 +409,7 @@ H2 命中码 `hard-h2-target`、形态 `delete-target-not-literal` 不变；新�
 
 `lib/core/review-model.js` 只保留一个选择函数；会话控件、调度、实际发送、通知与记录都使用它产生或更新的同一份选择事实。输入包括当前会话及委派根的明确选择与读状态、执行模型、映射与全局配置、目录与工具支持状态、当前未退出调用数；返回原选择层、目标、请求强度、实际候选层、适用强度、回退或故障原因、恢复条件与所用修订。
 
-发送前预告下一次请求的接收方与进入审查时的实际请求，使用相同输入来源：执行该申请/预告的在线 Agent 的模型配置（`parentModelOf(agent)`：先 `agent.session.requestHeader()?.config`，再退回 `agent.options`，对应来源 `request-header`／`agent-options`）。页面在尚无活跃 Agent 的已有会话上读取会话级模型选择投影（`session.data.getState('modelSelection')`，来源 `session-selection`）；`executionModelFor` 兼容四版 RC 返回形态——`getState` 可能是 `{ value: { pending, lastUsed }, meta }`，测试替身或别处可能直接给状态对象或单条 `{ provider, model }`；取 `value` 后按 `pending ?? lastUsed`（或单条有效模型对）归一，形状不符视为读不到并降级。仍无时退回宿主 `agentDefaultModel.currentSelection()`（来源 `host-default`）；都没有才返回未指定。这是本版修复“新会话首条消息前显示未指定/尚不能确定”的机制：`getState` 新增 `executionModel` 与 `executionModelSource`（`request-header`、`agent-options`、`session-selection`、`host-default`），`resolveStateRoute` 用该结果作跟随层输入。预告与实际发送都按同一 Agent/会话取值，不把刚改的下一步选择当成上一步申请人。
+发送前预告下一次请求的接收方与进入审查时的实际请求，使用相同输入来源：执行该申请/预告的在线 Agent 的模型配置（`parentModelOf(agent)`：先 `agent.session.requestHeader()?.config`，再退回 `agent.options`，对应来源 `request-header`／`agent-options`）。页面在尚无活跃 Agent 的已有会话上读取会话级模型选择投影（`session.data.getState('modelSelection')`，来源 `session-selection`）；`executionModelFor` 兼容各 RC 返回形态——`getState` 可能是 `{ value: { pending, lastUsed }, meta }`，测试替身或别处可能直接给状态对象或单条 `{ provider, model }`；取 `value` 后按 `pending ?? lastUsed`（或单条有效模型对）归一，形状不符视为读不到并降级。仍无时退回宿主 `agentDefaultModel.currentSelection()`（来源 `host-default`）；都没有才返回未指定。这是本版修复“新会话首条消息前显示未指定/尚不能确定”的机制：`getState` 新增 `executionModel` 与 `executionModelSource`（`request-header`、`agent-options`、`session-selection`、`host-default`），`resolveStateRoute` 用该结果作跟随层输入。预告与实际发送都按同一 Agent/会话取值，不把刚改的下一步选择当成上一步申请人。
 
 逐层选择：**本会话显式值 → 仅委派可取的已核实根显式值 → 执行模型匹配规则 → 全局默认 → 全局默认留空时跟随执行模型**。根没有明确选择时不继承其计算结果，中间父级的选择不传给下级。映射先精确匹配供应商与完整模型，再匹配 `provider:null` 通用行；目标按首个斜杠拆分，剩余斜杠属于模型 id，不按目录顺序取第一项；重复条件拒绝保存。未选才走下一层；前三层已选但不可用、该层损坏或读失败时，保留原层故障并直接尝试已确认的全局默认；该层确实留空才按已核实的执行模型跟随。不能确认全局设置或必需的执行模型、非空全局不可用、回退也不可用，都说明未能审查，不随机选择，也不写回回退值。`listProviders`、按供应商 `listModels`、精确 `resolveModelInfo` 的失败、空目录、未列出与确实不支持分开。
 
@@ -710,13 +710,13 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 | 中性状态条（展开） | 上两种 + `expanded`（用户点开或 `ui.cardStyleDuringReview==='expanded'`） | 原地展开完整命令块（超长折叠，可经 `pendingCommand` 取全文）、「不想等 AI？可直接抢答」、`拒绝`/`允许一次`；不新开卡片、不改计时 |
 | 黄色警示卡 | `state==='waiting-human'` | 沿用宿主原生警示外观，只保留一个显式状态图标（删除 `dock_strip::before` 的 `●`）；顶栏「需要你决定 · 自动审批未放行」+ 剩余秒数；警告标题、倒计时与「操作参数」标签使用 `--dsafm-warn-text` 等对比度 ≥4.5:1 的色值；首要位置展示「AI 审查未放行原因（{model}）：」与原因正文，其后为可展开关联命令、限流/限制事实与倒计时提示；命令区的收起/展开按钮补足内边距（`min-height:28px;padding:4px 8px`）并给滚动区底部留白，滚动时完整可见；底部「拒绝 / 允许一次」 |
 
-`cause==='deny'` 且 `failureCode==='provider-rate-limited'` 时用定稿 `cardstate.waiting.providerRateLimited` 句（「模型接口触发并发限流，短退避重试后仍不可用，本次未自动放行。请稍后重试，或降低该模型的并发上限。」；只按 `failureCode` 选句）。风险/授权胶囊的来源非模型时不渲染或标“（推断）”。`answerPending` 返回 `answered` 后按钮进入提交中/已提交禁用态直到条目离场；`no-pending` 先核实待决集合；`not-answerable`/`failed` 给出现有提示。键盘沿用：卡片内 Enter＝允许一次、Esc＝拒绝（焦点在输入框或按钮时按实际焦点），不注册全局快捷键，不抢焦点。会话列表的待审批标记由 `pendingSessions` 维持，主会话与分叉可答即亮；最后一条可答申请结束时撤除。待审批卡读取失败（含此前已成功读取过）若命中服务未就绪（ISS-702，见 11.2），显示明确的重启提示并阻止旧待审条目显示为可用，不以通用读取失败代替；此前已确认待重启后遇到普通读取失败仍保留该提示，普通读取失败沿用原提示。
+`cause==='deny'` 且 `failureCode==='provider-rate-limited'` 时用定稿 `cardstate.waiting.providerRateLimited` 句（「模型接口触发并发限流，短退避重试后仍不可用，本次未自动放行。请稍后重试，或降低该模型的并发上限。」；只按 `failureCode` 选句）。风险/授权胶囊的来源非模型时不渲染或标“（推断）”。`answerPending` 返回 `answered` 后按钮进入提交中/已提交禁用态直到条目离场；`no-pending` 先核实待决集合；`not-answerable`/`failed` 给出现有提示。键盘沿用：卡片内 Enter＝允许一次、Esc＝拒绝（焦点在输入框或按钮时按实际焦点），不注册全局快捷键，不抢焦点。会话列表的待审批标记由 `pendingSessions` 维持，主会话与分叉可答即亮；最后一条可答申请结束时撤除。待审批卡读取失败（含此前已成功读取过）若命中服务未就绪（ISS-702，见 11.2），在输入框上方显示全宽重启横条并阻止旧待审条目显示为可用，不以通用读取失败代替；重启态服务仍返回待审条目时，横条如实给出条数与「重启前不能作答」，不静默撤下真实审批；此前已确认待重启后遇到普通读取失败仍保留该提示，普通读取失败沿用原提示。注入共享信号后以它为准，卡内本地识别只作旧接线降级。
 
 ### 9.7 设置页、选模控件与无障碍
 
 **设置页**从 8 组 39 项收缩为 4 组约 14 项（字段见 10.1），初次只展开第 1 组「核心设置」，其余组收起并带一行生效摘要（只读生效值，不读草稿）。字段说明入口沿用组头右侧问号（展开后按本组字段列“名称—说明”），不再逐字段挂按钮；风险与错误提示（配置无效块、安装状态、模型问题、并发风险、未确认流/保留位健康行）按组内位置常驻，修正一项不撤其他提示。保存栏改为表单内普通流式布局（最后一组之后、不遮挡字段），窄容器两行显示状态句与保存按钮（`role="status"`、`aria-live="polite"`）。保存按钮在无改动、草稿非法、保存中、等待确认或原请求未结算时禁用；但回读已确认本批生效（`settleSaveSuccess`）时立即解除保存中禁用、作废旧票据，之后迟到的旧成功/失败响应不再改状态或覆盖新草稿（ISS-713/718）。保存确认、手动重新读取确认或待确认自动重核成功时，`adoptConfirmedSnapshot` 按新鲜 `configEffective` 将本批写入合入本地 `snapshot.value/user`，输入框与组摘要立即显示新生效值；草稿代次与 `settled` 票据守卫保留，迟到旧响应不回滚后续新草稿。配置来源行仅在来源不是 `plugin-default` 时显示；默认并发 `4` 直接填入数字框，只有用户显式留空才显示占位「留空表示不限」；模型行下不重复渲染资料用途块，只留一句简短隐私说明。`getState` 识别到服务未就绪错误（ISS-702，见 11.2）时，设置页顶部显示明确重启提示并阻断旧表单与接管开启摘要，即使此前读取成功过；成功响应带 `install.status='restart-required'`（运行中启用、宿主启动时未含此 bundle）时同样显示 `restartRequired.service` 并阻断表单，不把已应答的服务当作可用；已确认待重启后遇到普通读取失败仍保留阻断与统一提示，直到成功读到非待重启状态；普通读取失败仍按原方式提示且不报重启。
 
-**选模控件**（`conversation.input.left`，不占用官方 `conversation.input.model`）改为与宿主官方模型选择器一致的两级菜单：触发器只占一行，为幽灵按钮「审查模型：{模型引用} · {强度|自动（模型默认）}」（英文「Review model: … · Auto (model default)」；未指定模型时显示「未指定」/「会话开始后将使用此设置。」，不再写「审批: 模型 · 强度」）；来源不另起一行，移入菜单顶部说明（默认/本会话/根会话/规则中的实际来源），按实际 `layer` 显示「当前：全局默认」/「当前：跟随执行模型」等短句（英文 `Current: …`）。一级首项「恢复默认」按当前实际继承链动态显示去向（跟随执行模型/全局/根会话/规则，只显示真正会生效的一层），等价清除本会话选择，向 `setSessionModel(sessionId, null, '')`；其后按供应商分组列出目录原名 `provider / model`；二级按该模型目录动态列出「自动（模型默认）」与 `effort` 档位（目录未声明 `efforts` 时只有自动项）。模型不可用/选择损坏/目录失败/官方 `auto` 冲突按 6.1 与 10.5 提示；`found=false`（会话尚无 Agent）时显示「会话开始后将使用此设置。」而非“未指定/尚不能确定”。官方 `auto` 同时出现在接管名单时仅在当前会话实际使用 `auto` 时禁用并给提示（`composer.officialAuto` + 打开设置入口）。控件与提示始终由 `.dsafm_seatwrap` 包裹（无提示时也保留），该包裹层作为宿主工具有效 flex 项设为 `flex:1 1 0;min-width:0;max-width:100%`，不设 `container-type`/`container-name`；`.dsafm_form` 自身的容器（如有其他用途）保留。触发器与模型段以 `max-width`、`flex-shrink` 与 `min-width:0` 约束，宽窄屏均不挤压宿主右侧模式控件。窄屏统一用视口断点 `@media (width < 520px)` 隐藏「审查模型：」前缀与「（模型默认）」括号后缀，保留模型名与档位结构，并删除 `@container dsafmseat` 规则：1440px 显示前缀与模型名，519px/430px 显示截断的模型名。紧凑状态条分隔点 `·` 两侧留 4px（`.dsafm_compact_sep{margin:0 4px}`）。composer 的 `getState` 失败命中服务未就绪（含此前成功读取），或成功响应带 `install.status='restart-required'` 时，座位处显示 `restartRequired.service` 重启提示，不把旧选模控件显示为可用；已确认待重启后遇到普通读取失败仍保留该提示，直到成功读到非待重启状态；普通失败沿用原提示。菜单标签项按宿主 `MenuLabel` 契约使用 `text` 字段。
+**选模控件**（`conversation.input.left`，不占用官方 `conversation.input.model`）改为与宿主官方模型选择器一致的两级菜单：触发器只占一行，为幽灵按钮「审查模型：{模型引用} · {强度|自动（模型默认）}」（英文「Review model: … · Auto (model default)」；未指定模型时显示「未指定」/「会话开始后将使用此设置。」，不再写「审批: 模型 · 强度」）；来源不另起一行，移入菜单顶部说明（默认/本会话/根会话/规则中的实际来源），按实际 `layer` 显示「当前：全局默认」/「当前：跟随执行模型」等短句（英文 `Current: …`）。一级首项「恢复默认」按当前实际继承链动态显示去向（跟随执行模型/全局/根会话/规则，只显示真正会生效的一层），等价清除本会话选择，向 `setSessionModel(sessionId, null, '')`；其后按供应商分组列出目录原名 `provider / model`；二级按该模型目录动态列出「自动（模型默认）」与 `effort` 档位（目录未声明 `efforts` 时只有自动项）。模型不可用/选择损坏/目录失败/官方 `auto` 冲突按 6.1 与 10.5 提示；`found=false`（会话尚无 Agent）时显示「会话开始后将使用此设置。」而非“未指定/尚不能确定”。官方 `auto` 同时出现在接管名单时仅在当前会话实际使用 `auto` 时禁用并给提示（`composer.officialAuto` + 打开设置入口）。控件与提示始终由 `.dsafm_seatwrap` 包裹（无提示时也保留），该包裹层作为宿主工具有效 flex 项设为 `flex:1 1 0;min-width:0;max-width:100%`，不设 `container-type`/`container-name`；`.dsafm_form` 自身的容器（如有其他用途）保留。触发器与模型段以 `max-width`、`flex-shrink` 与 `min-width:0` 约束，宽窄屏均不挤压宿主右侧模式控件。窄屏统一用视口断点 `@media (width < 520px)` 隐藏「审查模型：」前缀与「（模型默认）」括号后缀，保留模型名与档位结构，并删除 `@container dsafmseat` 规则：1440px 显示前缀与模型名，519px/430px 显示截断的模型名。紧凑状态条分隔点 `·` 两侧留 4px（`.dsafm_compact_sep{margin:0 4px}`）。composer 的 `getState` 失败命中服务未就绪（含此前成功读取），或成功响应带 `install.status='restart-required'` 时，底栏座位只显示 28px 单行短提示「需重启 DSH」（完整句在 `title` 与无障碍名称，点击打开插件设置；窄屏省略而不折行），不把旧选模控件显示为可用；同一事实经每次 `apply` 一份的共享信号交给 dock，在输入框上方显示全宽横条（短标题、完整操作办法、待审条数与不可作答说明、设置按钮，包在 `.dsafm_dock` 内以继承深浅主题色与内容轴），成功读到非待重启状态即收回；已确认待重启后遇到普通读取失败仍保留该提示，注入信号存在时以它为准，普通失败沿用原提示。菜单标签项按宿主 `MenuLabel` 契约使用 `text` 字段。
 
 **无障碍**：Tab/Enter/Space/Esc 可用，焦点可见；对比度按宿主主题令牌与自定义警示色变量（深浅主题均 ≥4.5:1）；关联命令、操作参数、申请理由、设置页次要说明，以及提示/缺失/刷新失败/记录空态等可读小字统一使用 `--dsw-alias-label-secondary`（浅色由原 3.71:1 提升到 ≥4.5:1，深色不退化）；两处宿主数字字段提示 `approve-for-me-ctl-reviewer-timeoutMs-message` 与 `approve-for-me-ctl-concurrency-max-message`（均位于 `.dsafm_numhost`）另改为 `--dsw-alias-label-secondary`，浅色 ≥4.5:1、深色不退化，只改这两处，其他宿主字段提示不变；点击区 ≥24×24 CSS 像素；430px 窄屏下设置页、卡片、记录页无横向溢出与遮挡；`prefers-reduced-motion` 下停用呼吸动画。
 
@@ -758,7 +758,7 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 - `concurrency.max` 改用 `limitField(4)`：缺省 `4`，显式 `""`＝不限，正整数 ≥1 合法，`0` 报字段错误。`concurrency.perTask` 更名自 `perSession`，`natField(1)`；`perSession` 入退役表。`concurrency.models[].max` 改为必填正整数（`validateEffectiveConfig` 显式校验），空串、`0`、缺键均为字段错误，不回落默认；`normalizeConcurrencyModels` 遇到 `max` 缺失或非正整数时整行报错，不再忽略。
 - `ui.cardStyleDuringReview: enumField(['compact','expanded'], 'compact')`；`ui.trace.diskKeepSessions`/`diskMaxBytes` 改用 `limitField('')`：缺省 `""`＝不自动删除，读写均接受 `""`，旧值 `0` 读取时归一为 `""`；`language.prompt: enumField(['zh','en'], 'en')`，旧 `language.agent` 仅作读取回退（只认 `zh`/`en`）。
 - `reviewer.timeoutMs` 保持 `msField(180000)` 不变：`0` 后端仍合法（立即超时，不开始模型尝试），旧配置的 `0` 不静默翻转；前端秒输入最小 1。
-- **“留空＝不限”的表示统一用空串 `""`，不是 `null`**；`checkExplicitNulls` 保留，显式 `null` 仍非法。`limitField(fallback)` 用 `z.any().default(fallback).volatile()`，类型由 `validateEffectiveConfig` 显式校验、`materialize` 归一，不依赖 union/const 在四版 RC 的 schema 实现；显式校验确保 `concurrency.max=0`、`models[].max` 的 `0`/缺键**必到达校验**并以可见 `configError` 报出，不静默回落到默认 `4`。`checkExplicitNulls` 的探针形状由 `max: 0` 改为合法样例 `max: 1`。
+- **“留空＝不限”的表示统一用空串 `""`，不是 `null`**；`checkExplicitNulls` 保留，显式 `null` 仍非法。`limitField(fallback)` 用 `z.any().default(fallback).volatile()`，类型由 `validateEffectiveConfig` 显式校验、`materialize` 归一，不依赖 union/const 在各 RC 的 schema 实现；显式校验确保 `concurrency.max=0`、`models[].max` 的 `0`/缺键**必到达校验**并以可见 `configError` 报出，不静默回落到默认 `4`。`checkExplicitNulls` 的探针形状由 `max: 0` 改为合法样例 `max: 1`。
 - `validateEffectiveConfig` 新增 `limitOrEmpty`（`concurrency.max`、两个 `disk*`）、对 `models[].max` 的 `positiveInt`（必填）、`oneOf('rules.h2Mode')`、`oneOf('ui.cardStyleDuringReview')`、`oneOf('language.prompt')`；删除 `human.timeoutFrom`、`humanCardDuringReview`、`language.agent` 与三个 `concurrency.queue*` 检查。`checkConfigWrite`/`validateConfigWrite` 接受 `""`，退役键仍按 `allowRetired` 规则。
 - `sourceOfPath`/`sourceOfKeyedPath` 把 `""` 作为“有键、值为不限”参与来源判定；`models[]` 行按 `provider/model` 定位。`CONCURRENCY_KEYS = ['max','perTask','models']`；`CONFIG_SOURCE_PATHS` 按 10.4 增删；`typert.host.js` 的 `configSourcesSchema` 同步。
 - `materialize` 对 `diskKeepSessions`/`diskMaxBytes` 做 `0 → ""` 归一，为 `limitField` 填默认值，按 `.default({})` 补齐 `rules` 分节；`bridge.js` 的 `concurrencySnapshotOf` 把 `concurrency.max === ''` 投影为 `null`。
@@ -819,7 +819,7 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 
 ### 11.1 包身份与同树依赖
 
-同一个安装包覆盖 DSH `0.3.0-rc.1` 至 `0.3.0-rc.4`。把 `package.json` 中 `engines.dsh` 与七项宿主 peer（`dsh-llm`、`dsh-typert-protocol`、`dsh-user-approval`、`dsh-sandbox-policy`、`dsh-permission-presets`、`dsh-app-boot`、`dsh-official-bundles`）同步为四个精确版本的 `||` 集合；后两项分别提供 11.3 的 `profileContext` 与官方包清单。`lib/core/host-guard.js` 比较集合相等并核对真实加载版本、清单与物理依赖树，识别 pnpm 布局与符号链接；还要与运行宿主版本核对，不能让另一棵内部一致的树冒充。新引入的宿主接口也须与本次宿主同版同树；不能用删除 peer、放宽范围或在 profile 安装另一套宿主来消除冲突。Node.js 范围沿用 `^24.22.3 || >=26.13.1`。
+同一个安装包覆盖 DSH `0.3.0-rc.1` 至 `0.3.0-rc.5`。把 `package.json` 中 `engines.dsh` 与七项宿主 peer（`dsh-llm`、`dsh-typert-protocol`、`dsh-user-approval`、`dsh-sandbox-policy`、`dsh-permission-presets`、`dsh-app-boot`、`dsh-official-bundles`）同步为五个精确版本的 `||` 集合；后两项分别提供 11.3 的 `profileContext` 与官方包清单。`lib/core/host-guard.js` 比较集合相等并核对真实加载版本、清单与物理依赖树，识别 pnpm 布局与符号链接；还要与运行宿主版本核对，不能让另一棵内部一致的树冒充。新引入的宿主接口也须与本次宿主同版同树；不能用删除 peer、放宽范围或在 profile 安装另一套宿主来消除冲突。Node.js 范围沿用 `^24.22.3 || >=26.13.1`。
 
 `cordis.patch.yml` 与 `dsh-base` 的 `permission` 配置：整行替换不是深合并，保留标准 `read-only/ask`、`workspace-write/ask` 与 `danger-full-access/never` 的顺序与行为。新增的 `auto-approve` 与 `workspace-write/ask` 相同且排在后面，`derive` 在没有仍匹配的上次选择时按首个匹配推断；不替换默认、不自动接管标准档。官方 `auto` 来自独立注册，不在包中仿造；已有用户覆盖须核对最终组合，而不是只看补丁。包版本号在锁文件根、`package.json`、实际加载身份与文档中保持一致；同号重试不升号，版本变化按候选发布流程升级。
 
@@ -827,7 +827,7 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 
 装载时先核树、配置与必要服务，再注册应答者、执行与会话观察、配置变化、服务与客户端。按 Cordis 作用域管理生命周期：应答者、客户端 RPC、设置与预设核对入口、事件订阅与进程登记都在 `apply` 的作用域内按纤程建立和撤销，模块顶层不放“已初始化”短路状态。停用后冷启动再从插件管理器启用会新建纤程并重新执行 `apply`，重建应答者、订阅、配置与会话观察、客户端入口；此路径上状态读取命中服务未就绪即显示需重启 DSH 的提示，重启前不宣称接管或选模可用。
 
-**启用后状态（ISS-702）。** `installStatusOf` 在 `accepting && startedAtBoot === false` 时返回 `restart-required`（内部 detail `enabled-after-host-start`）；`presetRepairState` 开头先读取安装状态并在 `inspectState` 中体现该结果：`restart-required` → 结果 `{ status:'not-ready', reason:'restart-required' }`（内部停止原因透传为 `reason`），前端同样映射为重启提示，避免用户看到静默无响应或误以为已经可用。不热挂载宿主服务，需重启 DSH 后生效。客户端 `isRestartRequiredServiceError` 按已知签名识别服务未就绪错误：读取响应中的真实错误对象与嵌套字段（`error`/`value.error` 及其中 `code`/`message`/`details` 等字段里的 `gateway/service-unavailable`、`gateway/definition-unavailable`），或抛出文本中的已知 `not found` JSON 解析签名（如 `"not found" is not valid JSON`、`Unexpected token` 后接 `"not found"`），不只拼接顶层 `error`/`value.error` 字符串；普通读取失败不命中。命中时使用新增 `restartRequired.service` 文案（插件刚从停用状态重新启用，需重启 DSH 后生效，请先保存工作再重启并重新打开插件设置），普通读取失败不得误报重启。设置页在识别到该错误时于顶部显示重启提示并阻断旧表单与接管开启摘要，即使此前 `getState` 读取成功过；会话页 composer 的 `getState` 失败与待审批卡读取失败命中该错误时（即使此前读取成功过）显示同一明确重启提示，不把旧接管或旧待审条目显示为可用，普通读取失败沿用各自原提示。设置页与 composer 的成功 `getState` 响应带 `install.status='restart-required'` 时，客户端同样按重启要求处理：设置页顶部显示同一提示并阻断表单，composer 显示同一提示且不显示可用控件；已确认待重启后遇到普通读取失败仍保留阻断与提示，直到成功读到非待重启状态（dock 的成功 `pendingState` 响应不含安装态，只按上述服务未就绪错误处理）。未验范围见 12.5。
+**启用后状态（ISS-702）。** `installStatusOf` 在 `accepting && startedAtBoot === false` 时返回 `restart-required`（内部 detail `enabled-after-host-start`）；`presetRepairState` 开头先读取安装状态并在 `inspectState` 中体现该结果：`restart-required` → 结果 `{ status:'not-ready', reason:'restart-required' }`（内部停止原因透传为 `reason`），前端同样映射为重启提示，避免用户看到静默无响应或误以为已经可用。不热挂载宿主服务，需重启 DSH 后生效。客户端 `isRestartRequiredServiceError` 按已知签名识别服务未就绪错误：读取响应中的真实错误对象与嵌套字段（`error`/`value.error` 及其中 `code`/`message`/`details` 等字段里的 `gateway/service-unavailable`、`gateway/definition-unavailable`），或抛出文本中的已知 `not found` JSON 解析签名（如 `"not found" is not valid JSON`、`Unexpected token` 后接 `"not found"`），不只拼接顶层 `error`/`value.error` 字符串；普通读取失败不命中。命中时使用新增 `restartRequired.service` 文案（插件刚从停用状态重新启用，需重启 DSH 后生效，请先保存工作再重启并重新打开插件设置），普通读取失败不得误报重启。设置页在识别到该错误时于顶部显示重启提示并阻断旧表单与接管开启摘要，即使此前 `getState` 读取成功过；会话页 composer 的 `getState` 失败（即使此前读取成功过）在底栏座位只显示 28px 单行短提示「需重启 DSH」，完整句放在 `title` 与无障碍名称，点击打开插件设置——底栏不再塞入整句（430px 下会逐字折行并遮挡会话消息，见 ISS-702）。待审批卡读取失败命中该错误，或 composer 已确认待重启时，dock 在输入框上方显示全宽横条（短标题、完整操作办法、待审条数与不可作答说明、打开插件设置按钮），包在 `.dsafm_dock` 内以继承深浅主题警示色与 1440 内容轴，按内容自然换行；重启态先返回横条，服务仍返回旧待审条目时如实给出条数与「重启前不能作答」，不把条目渲染成可作答卡。composer 经每次 `apply` 一份的共享信号把待重启事实交给 dock 横条，成功读到非待重启状态即写回清除；注入信号存在时以它为准，dock 内的本地识别只作旧接线降级，避免恢复后一处说需重启、另一处已正常；普通读取失败沿用各自原提示，不误报重启。设置页与 composer 的成功 `getState` 响应带 `install.status='restart-required'` 时，客户端同样按重启要求处理：设置页顶部显示同一提示并阻断表单，composer 显示短提示且不显示可用控件；已确认待重启后遇到普通读取失败仍保留阻断与提示，直到成功读到非待重启状态（dock 的成功 `pendingState` 响应不含安装态，只按上述服务未就绪错误处理）。未验范围见 12.5。
 
 停用或卸载前先备份、切到标准预设；停用按 8.6–8.7 结束进行中的工作并清理实验与显示。停用或卸载后包声明不再参与组合；用户配置若留下预设快照，显示仍在不代表插件接管。默认指向已不存在的预设可能使权限行失效或报 `unknown preset`；仅通过宿主正式配置入口移除对应条目，必要时恢复备份和有效标准默认，不由插件改写 YAML 或删除其他副本。记录、会话选择与身份数据默认保留，重装不恢复旧待审或未提交的补入确认。停用前未完成或无法确认的工作可能留下迟到状态；重启只在进程树之外安全进行。以原数据目录冷启动验证停用后再启用、卸载、重装与恢复。
 
@@ -864,11 +864,11 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 
 ---
 
-## 12. 四版 RC 兼容、测试组织与验证方法
+## 12. 五版 RC 兼容、测试组织与验证方法
 
-### 12.1 四版 RC 差异与共同接口
+### 12.1 五版 RC 差异与共同接口
 
-四个官方 `@deepseek-ai/dsh` 包的 Node 范围均为 `^24.22.3 || >=26.13.1`。对照发布包源码与类型声明，七个直接接口以及 `dsh-session`、`dsh-session-query`、`dsh-subagent`、`dsh-system-prompt`、`dsh-subprocess`、`dsh-tool-registry-ptc`、`dsh-token-meter`、`dsh-llm-retry` 在所查四版间无源码或声明变更；`dsh-api-remotes` 仍以 waterfall 转发 `approval/request` 与 `user-questions/request`。接口相同不保证加载顺序、客户端、部署与依赖解算相同：
+五个官方 `@deepseek-ai/dsh` 包的 Node 范围均为 `^24.22.3 || >=26.13.1`（rc.5 由其安装锁核对）。对照发布包源码与类型声明，七个直接接口以及 `dsh-session`、`dsh-session-query`、`dsh-subagent`、`dsh-system-prompt`、`dsh-subprocess`、`dsh-tool-registry-ptc`、`dsh-token-meter`、`dsh-llm-retry` 在 rc.1–rc.4 间无源码或声明变更；rc.5 与 rc.4 的静态比对除 `dsh-tool-pwsh` 与 `dsh-client-ui-tool` 外未见源码变化（其余差异仅是构建版本或提交号），这些接口包在 rc.5 上同样无源码或声明变更。`dsh-api-remotes` 仍以 waterfall 转发 `approval/request` 与 `user-questions/request`。接口相同不保证加载顺序、客户端、部署与依赖解算相同：
 
 | 版本 | 适配与验证重点 |
 | --- | --- |
@@ -876,8 +876,9 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 | rc.2 | 依赖范围不变。`dsh-agent-loop` 对旧 `agents` 配置从校验失败变为忽略并按条件告警；插件管理器新增 `openItem` 与 `plugins.item.control`，本插件使用两版都有的 `openBundle` 与插件详情。`dsh-llm-deepseek` 的 `listing-cache` 在列表不变时少一条日志，两版都不能靠目录通知识别所有接收方变化（本版已不再依赖该知识中止审批）。离线实验以该版为准 |
 | rc.3 | Cordis `~4.2.1`、Schemastery `~3.20.1`。`dsh-user-questions` 的请求有互斥 `wait` 与 `timeout`，`ASK_TIMED_OUT`、`held` 都不代表人已答；`dsh-client-ui-approval` 与 `dsh-client-ui-user-questions` 增加倒计时与交互，不能当作插件卡的答复或关闭接口；`dsh-tool-registry-native` 新增 `allow`（缺席与空表不同），不可为让插件收到申请而改工具可见范围；`dsh-experimental-liveshare` 新增的 `userQuestions/watchTimeout` 与 `holdTimeout` 限所有者使用，并未把 `userQuestions/answer` 改为所有者专用 |
 | rc.4 | 上述变化在 rc.4 延续。仍须在该版独立核对可见工具、官方自动审查、问题倒计时与插件卡并存、目录及升级，不能用 rc.3 的结果代替 |
+| rc.5 | 与 rc.4 的静态比对只有 `dsh-tool-pwsh`（执行与回放允许省略 `description`，给模型的 Schema 仍要求）和 `dsh-client-ui-tool`（一次性 PowerShell 识别、转后台结果展示）两包三文件的实质变化；未见生命周期、配置、审批、事件与持久化、问答、委派、Typert、菜单、样式与挂点破坏性变化。本轮只完成静态比对与离线准入，安装、加载、页面与一次真实审批的实测交验收方执行，不能沿用 rc.4 结果 |
 
-附加核对的十二个包（`dsh-config-editor`、附件与本地附件、另存与本地另存、另存策略、文件搜索、两种会话持久化、客户端连接、网关与 JSON 存储）四版所查源码和类型声明相同；`dsh-app-boot` 的退役包清单与 rc.2 起的 CUA 迁移见 11.3。对照结论不涵盖每个适配器、部署中间件与平台后端，复查时从 npm 对应全名与精确版本取包并核对实际加载来源；Cordis 与 Schemastery 采用能覆盖两组补丁的共同范围，并在各宿主原有锁定版本与正常安装解算下验证。
+附加核对的十二个包（`dsh-config-editor`、附件与本地附件、另存与本地另存、另存策略、文件搜索、两种会话持久化、客户端连接、网关与 JSON 存储）在 rc.1–rc.4 所查源码和类型声明相同，rc.5 比对同样未见源码或声明变化；`dsh-app-boot` 的退役包清单与 rc.2 起的 CUA 迁移见 11.3。对照结论不涵盖每个适配器、部署中间件与平台后端，复查时从 npm 对应全名与精确版本取包并核对实际加载来源；Cordis 与 Schemastery 采用能覆盖两组补丁的共同范围，并在各宿主原有锁定版本与正常安装解算下验证。
 
 ### 12.2 测试组织与同进程稳定性
 
@@ -924,9 +925,9 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 
 ### 12.4 真实宿主、页面与长期任务验证
 
-离线测试只能证明模块与受控替身，真实宿主、真实模型、真实页面与长期任务须按[验证说明](<verification.md>)在隔离临时实例完成，四个 RC 各验一遍，记录完整提交、包版本与 SHA-256、宿主版本、加载树与配置：
+离线测试只能证明模块与受控替身，真实宿主、真实模型、真实页面与长期任务须按[验证说明](<verification.md>)在隔离临时实例完成，五个 RC 各验一遍，记录完整提交、包版本与 SHA-256、宿主版本、加载树与配置：
 
-- **开箱与预设**：新建会话未发消息时输入框显示「审查模型：<宿主默认模型> · 自动（模型默认）」，无“未指定/尚不能确定”；全新安装已有 `auto-approve` 时预设页无“无法确认”假警告；干净 profile 确认添加成功；停用后重启再启用有清晰的 `restart-required` 提示；服务未就绪或设置页/composer 的成功 `getState` 响应带 `install.status='restart-required'` 时显示同一重启提示（设置页顶部替代旧表单、阻断接管开启摘要，含此前已成功读取的页面），会话页 composer 与待审批卡读取失败命中服务未就绪（含此前已成功读取）时显示同一重启提示，已确认待重启后遇到普通读取失败仍保留阻断与提示，直到成功读到非待重启状态；不把旧接管或旧待审条目显示为可用，普通读取失败不误报重启。
+- **开箱与预设**：新建会话未发消息时输入框显示「审查模型：<宿主默认模型> · 自动（模型默认）」，无“未指定/尚不能确定”；全新安装已有 `auto-approve` 时预设页无“无法确认”假警告；干净 profile 确认添加成功；停用后重启再启用有清晰的 `restart-required` 提示；服务未就绪或设置页/composer 的成功 `getState` 响应带 `install.status='restart-required'` 时显示同一重启提示（设置页顶部替代旧表单、阻断接管开启摘要，含此前已成功读取的页面）；会话页 composer 在底栏显示单行短提示、完整句挂在 `title`/无障碍名并点击可进设置，待审批卡读取失败命中服务未就绪（含此前已成功读取）时在输入框上方显示全宽横条（短标题、完整操作办法、设置按钮），已确认待重启后遇到普通读取失败仍保留阻断与提示，直到成功读到非待重启状态；不把旧接管或旧待审条目显示为可用，普通读取失败不误报重启；1440/519/430 浅深两色下底栏 chip 不折行、不遮挡会话消息或输入框，横条按内容换行且不压宿主模式控件。
 - **审查与可靠性**：真实模型允许/拒绝/超时/故障；`parse-invalid` 用可控低输出上限制造半截输出观察格式修复；用 Z.AI 等并发限流触发真实 429 观察 2 秒→5 秒退避与 `provider-rate-limited` 通知；跨会话选模、目录刷新、切界面语言、另开标签页登录不中断在途审批；移除当前绑定的模型路由时以 `receiver-route-changed` 结束并说明是否已发出资料。
 - **并发与卡片**：同任务树多条申请依次排队（第 2、3 条显示“前面还有 N 条”且不计审查时限），审查中卡片为中性状态条，点「查看 / 人工接管」原地展开；`fallback=ask` 转人工跃迁为黄色卡并置顶显示未放行原因；实验并发开关关闭/开启与风险提示；H7 卡片不挡输入、不抢焦点、发送消息仍可用。
 - **设置与升级**：4 组设置页首屏只展开第 1 组、清空/恢复默认保存计划不同、秒级时限、窄屏 430px 保存栏不遮挡；从 alpha.21 保留配置升级：退役键残留不报错、`disk*=0` 显示不限、`concurrency.max=0` 与 `models[].max` 缺键/`0` 只显示只读诊断块并给出恢复办法、旧 `language.agent` 回退为 `language.prompt`、损坏选择文件保存其他会话后重选提示仍在（ISS-672）；`reviewer.timeoutMs` 与 `concurrency.max` 两处宿主数字字段提示浅色对比度 ≥4.5:1、深色不退化；紧凑状态条分隔点两侧 4px。
@@ -944,8 +945,8 @@ queued --(drain: 插件停用/宿主关闭)--> failed(cancelled)
 
 **未验与待独立验证事项**（不写成通过）：
 
-- 真实宿主四版 RC 的完整加载、安装通道（CLI/Web/受影响 Desktop）、升级保留原配置、停用/重装/恢复；Linux、macOS 真实网络挂载与 `P1`/`P2` 边界；读屏软件、Desktop、真实长期数周任务与多次压缩；真实 429/限流/parse-invalid 端到端、10 万事件长会话与 30 条长代理报告实机对照。
-- 4 版 RC 的 `primitives.Menu` 两级菜单/子菜单能力与幽灵按钮视觉一致性；430px 下保存栏、4 格指标、抽屉标签换行与真实几何；真实转人工黄色卡原因正文与胶囊；排队 `queueAhead` 真实数值与倒计时稳定性。
+- 真实宿主五版 RC 的完整加载、安装通道（CLI/Web/受影响 Desktop）、升级保留原配置、停用/重装/恢复；Linux、macOS 真实网络挂载与 `P1`/`P2` 边界；读屏软件、Desktop、真实长期数周任务与多次压缩；真实 429/限流/parse-invalid 端到端、10 万事件长会话与 30 条长代理报告实机对照。
+- 五个 RC（rc.1–rc.5）的 `primitives.Menu` 两级菜单/子菜单能力与幽灵按钮视觉一致性；430px 下保存栏、4 格指标、抽屉标签换行与真实几何；ISS-702 底栏 28px 短提示与输入框上方全宽横条在 1440/519/430 浅深两色的真实几何（是否遮挡消息、输入框或宿主模式控件）、点击短提示进入设置与重启后恢复；真实转人工黄色卡原因正文与胶囊；排队 `queueAhead` 真实数值与倒计时稳定性。
 - 核心测试集三条稳定性口径（同进程连续运行、任取 3 文件单跑、保留集逆序运行，含文件级超时监视与夹具作用域/清理收尾），见 12.2；开发方已运行连续全量一次（60 文件 1323 通过 / 0 失败 / 5 既有跳过，工作区可写临时目录，未触发文件超时），单跑与逆序待独立验证/验收。
 - 实现侧待确认/收尾的细节（作者与验收方决定项，不在文档中单方面定案）：
   - `decisionSourceNote`：已批准后端设计将其列入 `RECORD_FIELDS`（附注条数）；当前实现只在装配结果与材料状态保留 `unindexedRefusals`，`RECORD_FIELDS`、协议与前端均无该字段。交主代理决定补实现还是从设计移除。

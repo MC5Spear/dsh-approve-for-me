@@ -2,7 +2,8 @@
  * strict codec 与 invocation 契约的单一判据源（离线、纯对象检查，无外部依赖）。
  *
  * 依据两处宿主源（@deepseek-ai/dsh-typert-loader 与 @deepseek-ai/dsh-typert-registry
- * 在 DSH 0.3.0-rc.1 至 rc.4 四版中 lib/index.js 逐字节相同，行号以该文件为准）：
+ * 在 DSH 0.3.0-rc.1 至 rc.4 的行为一致：rc.1–rc.4 的 lib/index.js 逐字节相同；
+ * rc.5 静态比对未见本文件功能变化，实机待下轮验证。行号以 rc.4 文件为准）：
  *   - `dsh-typert-loader/lib/index.js`：`requireInvocation`（157-218，注册期校验）——
  *     invocation 的 id/service/namespace/method 非空、receiver 为 direct 或 context、
  *     wire 字段不重复、json 参数不得声明 lookup；`requireSchemaProjection`（219-228）与

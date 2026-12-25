@@ -1,4 +1,4 @@
-// 测试替身的 `dsh-llm` `prepareCall` 形态（rc.1–rc.4 真实行为的最小模拟）：
+// 测试替身的 `dsh-llm` `prepareCall` 形态（rc.1–rc.5 真实行为的最小模拟）：
 // 捕获模型元数据、只接受受支持的显式推理强度、为未指定项模拟 `maxTokens`/默认强度物化，
 // 原样提供 `config`/`adapterDefaults`/`context`/`retryPolicy`，并保证一次性句柄只派发一次。
 //

@@ -5683,6 +5683,9 @@ const DOCK_TEXT = {
   "cardstate.resumingEvidence": "已收到确认，正在恢复审查",
   "dock.initialReadFailed": "暂时无法读取审批状态。正在重新读取。",
   "restartRequired.service": "插件刚从停用状态重新启用，需要重启 DSH 后生效。请先保存工作，再重启 DSH 并重新打开插件设置。",
+  "restartRequired.short": "需重启 DSH",
+  "restartRequired.pending": "另有 {n} 条待审批，重启前不能作答；请重启 DSH 后再打开插件设置。",
+  "composer.openSettings": "打开插件设置",
   "dock.refreshFailed": "未能刷新审批状态。当前显示的是上次读取的内容，暂不能在此作答。",
   "pending.runtimeUnavailable": "审批服务尚未就绪，暂时无法显示待答申请。",
   "pending.reason": "原因：{v}",
@@ -6706,7 +6709,7 @@ test('接管审批卡 §7.2：pendingState status=failed 时显示不可用与�
   const text = JSON.stringify(tree);
   assert.ok(text.includes(DOCK_TEXT['dock.initialReadFailed']), '不可用必须显式提示，不能显示为空');
   assert.ok(text.includes(DOCK_TEXT['pending.runtimeUnavailable']), '显示服务端 reason');
-  assert.equal(findAllByClass(tree, 'dsafm_dock_card').length, 0, '不伪造审批卡');
+  assert.equal(findAllByClass(tree, 'dsafm_dockcard').length, 0, '不伪造审批卡');
 });
 
 test('接管审批卡：退役评分投影字段不再渲染（服务端 pendingState 不提供这些字段）', async () => {
@@ -9759,6 +9762,9 @@ const REVIEW_TEXT = {
   "dock.answerFailed": "答复未能提交。请先确认申请仍待答，再重试。",
   "dock.initialReadFailed": "暂时无法读取审批状态。正在重新读取。",
   "restartRequired.service": "插件刚从停用状态重新启用，需要重启 DSH 后生效。请先保存工作，再重启 DSH 并重新打开插件设置。",
+  "restartRequired.short": "需重启 DSH",
+  "restartRequired.pending": "另有 {n} 条待审批，重启前不能作答；请重启 DSH 后再打开插件设置。",
+  "composer.openSettings": "打开插件设置",
   "pending.runtimeUnavailable": "审批服务尚未就绪，暂时无法显示待答申请。",
   "pending.reason": "原因：{v}",
   "cardline.reviewing": "自动审批审查中 · {model} · 还剩 {s} 秒",
@@ -15009,6 +15015,18 @@ test('触发器样式 §7.3.2：两段规则在场、固定宽度上限与旧类
   assert.ok(warnRuleOutsideMedia >= 1, `媒体块外应有 .dsafm_warnline 基础规则（实际 ${warnRuleOutsideMedia} 条，防零命中静默通过）`);
   assert.equal(marginZeroRules.length, 0, `任何位置（含 at-rule 块内）提示行相关规则不得归零/负值/函数式左边距、位移左移或 all 还原；左边距取值只许 78px（实际 ${marginZeroRules.length} 条：${JSON.stringify(marginZeroRules.slice(0, 4))}）`);
   assert.ok(source.includes('.dsafm_seatwrap{display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;flex:1 1 0;max-width:100%}'), '分置提示包裹层缺定稿规则（纵向排列、可收缩并让出宿主模式控件宽度）');
+  // 待重启短提示与全宽横条（ISS-702）：底栏 chip 固定单行高度、只省略不折行；横条在输入框上方按内容换行。
+  assert.ok(source.includes('.dsafm_restartchip{display:inline-flex;align-items:center;gap:4px;box-sizing:border-box;flex:0 1 auto;min-width:0;max-width:100%;height:28px;padding:0 8px;'), '待重启短提示缺 28px 单行规则');
+  assert.ok(source.includes('.dsafm_restartchip{') && /\.dsafm_restartchip\{[^}]*white-space:nowrap/u.test(source), '待重启短提示不得折行');
+  assert.ok(source.includes('.dsafm_restartchip_text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'), '待重启短提示缺省略规则（430px 下不撑宽底栏）');
+  assert.ok(source.includes('.dsafm_restartbar{display:flex;flex-direction:column;gap:6px;width:100%;max-width:var(--dsh-chat-content-width,760px);box-sizing:border-box;'), '待重启横条缺全宽布局');
+  assert.ok(source.includes('.dsafm_restartbar_text{margin:0;font-size:13px;line-height:19px;overflow-wrap:anywhere}'), '待重启横条正文缺按任意位置换行规则');
+  const composerRestartBranch = source.slice(
+    source.indexOf('if (restartRequiredNow) {'),
+    source.indexOf('if (state === null) {'),
+  );
+  assert.ok(composerRestartBranch.includes('"dsafm_restartchip"'), '底栏待重启分支使用短提示 chip');
+  assert.equal(composerRestartBranch.includes('"dsafm_warnline"'), false, '底栏待重启分支不再渲染整句警告行（430px 竖向挤压成因）');
   assert.ok(source.includes('.dsafm_state{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);font-weight:500;word-break:normal;overflow-wrap:break-word}'), '状态行缺按词换行规则');
   assert.ok(source.includes('cursor:pointer;min-width:0;max-width:min(100%, calc(100vw - 156px))}'), '触发器缺宽度上限（窄视口收缩）');
   assert.ok(!source.includes('cursor:pointer;min-width:0;max-width:100%}'), '旧上限写法不得残留');
@@ -19750,30 +19768,40 @@ test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置�
     }],
   ]) {
     const composerHit = await mountComposer(getState);
-    assert.ok(flatText(findByClass(composerHit.tree, 'dsafm_seatwrap')).includes(composerHit.dicts['restartRequired.service']), `composer ${name}命中重启提示`);
+    const composerChip = findByClass(composerHit.tree, 'dsafm_restartchip');
+    assert.ok(composerChip, `composer ${name}显示待重启短提示`);
+    assert.equal(flatText(composerChip), composerHit.dicts['restartRequired.short'], `composer ${name}底栏只放短提示，不塞整句`);
+    assert.equal(composerChip.props.title, composerHit.dicts['restartRequired.service'], `composer ${name}完整操作办法在 title`);
+    assert.ok(String(composerChip.props['aria-label']).includes(composerHit.dicts['restartRequired.service']), `composer ${name}读屏名称含完整句`);
+    assert.equal(findByClass(composerHit.tree, 'dsafm_warnline'), undefined, `composer ${name}底栏不再渲染整句警告行`);
   }
   let composerPhase = 'restart';
   const composerRestartInstall = await mountComposer(() => (composerPhase === 'restart'
     ? { ok: true, value: restartInstall }
     : { ok: false, error: { code: 'internal/boom', message: 'failed' } }));
-  assert.ok(flatText(findByClass(composerRestartInstall.tree, 'dsafm_seatwrap')).includes(composerRestartInstall.dicts['restartRequired.service']), 'composer 成功响应带待重启安装态显示明确重启用提示');
+  const composerInstallChip = findByClass(composerRestartInstall.tree, 'dsafm_restartchip');
+  assert.ok(composerInstallChip, 'composer 成功响应带待重启安装态显示短提示');
+  assert.equal(composerInstallChip.props.type, 'button', '待重启短提示是可点击按钮');
+  assert.equal(typeof composerInstallChip.props.onClick, 'function', '待重启短提示点击打开设置');
+  assert.equal(flatText(composerInstallChip), composerRestartInstall.dicts['restartRequired.short'], 'composer 待重启底栏只放短提示');
   assert.equal(findByClass(composerRestartInstall.tree, 'dsafm_seat'), undefined, 'composer 待重启不显示可用座位');
   composerPhase = 'failed';
   const composerAfterFailure = await composerRestartInstall.refreshByPermission('workspace-write');
-  assert.ok(flatText(findByClass(composerAfterFailure, 'dsafm_seatwrap')).includes(composerRestartInstall.dicts['restartRequired.service']), 'composer 已知待重启后普通失败仍显示重启提示');
+  assert.ok(findByClass(composerAfterFailure, 'dsafm_restartchip'), 'composer 已知待重启后普通失败仍显示短提示');
   assert.equal(findByClass(composerAfterFailure, 'dsafm_seat'), undefined, 'composer 已知待重启后普通失败不重显旧座位');
   let composerRecoverPhase = 'restart';
   const composerRestartRecover = await mountComposer(() => (composerRecoverPhase === 'restart'
     ? { ok: true, value: restartInstall }
     : { ok: true, value: { install: { status: 'complete' }, active: true, preset: 'workspace-write', effective: 'p/reviewer' } }));
-  assert.ok(flatText(findByClass(composerRestartRecover.tree, 'dsafm_seatwrap')).includes(composerRestartRecover.dicts['restartRequired.service']), 'composer 待重启初态显示重启提示');
+  assert.ok(findByClass(composerRestartRecover.tree, 'dsafm_restartchip'), 'composer 待重启初态显示短提示');
   composerRecoverPhase = 'normal';
   const composerRecovered = await composerRestartRecover.refreshByPermission('workspace-write');
   assert.equal(JSON.stringify(composerRecovered).includes(composerRestartRecover.dicts['restartRequired.service']), false, 'composer 成功读到正常状态后清除重启提示');
+  assert.equal(findByClass(composerRecovered, 'dsafm_restartchip'), undefined, 'composer 恢复后短提示消失');
   assert.ok(JSON.stringify(composerRecovered).includes('"dsafm_seat"'), 'composer 成功读到正常状态后恢复可用座位');
   const composerGeneric = await mountComposer('failed');
   assert.equal(findByClass(composerGeneric.tree, 'dsafm_seatwrap'), undefined, 'composer 普通失败不显示重启提示');
-  const mountDock = async (pendingState, secondPendingState) => {
+  const mountDock = async (pendingState, secondPendingState, { signal = false, injectSignal = true } = {}) => {
     resetHooks();
     const client = loadClient();
     let calls = 0;
@@ -19790,7 +19818,10 @@ test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置�
     });
     client.apply(env.ctx);
     const dock = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
-    const props = { sessionId: 's1', measureCommandOverflow: () => false, t: (key) => DOCK_TEXT[key] ?? key, ...dock.options.inject() };
+    const injected = { ...dock.options.inject() };
+    if (injectSignal === false) delete injected.restartNotice;
+    else if (signal === true) injected.restartNotice.set(true);
+    const props = { sessionId: 's1', measureCommandOverflow: () => false, t: (key) => DOCK_TEXT[key] ?? key, ...injected };
     if (secondPendingState === undefined) return renderDock(dock, props);
     render(dock.component, props);
     await tick();
@@ -19798,43 +19829,120 @@ test('ISS-702 服务未加载：识别真实错误对象/抛出文本，设置�
     await tick();
     return render(dock.component, props);
   };
-  const dockRestart = await mountDock(serviceUnavailable);
+  // 注入的共享信号为 true（composer 已确认待重启）：横条包在 `.dsafm_dock` 内，继承深浅主题警示色与内容轴。
+  const dockRestart = await mountDock(serviceUnavailable, undefined, { signal: true });
+  assert.equal(dockRestart.type, 'div', '重启横条由容器包裹');
+  assert.equal(dockRestart.props.className, 'dsafm_dock', '横条位于 .dsafm_dock 内（深浅主题变量与 1440 内容轴）');
+  assert.ok(findByClass(dockRestart, 'dsafm_restartbar'), '待审批卡重启提示使用输入框上方全宽横条');
   assert.ok(JSON.stringify(dockRestart).includes(DOCK_TEXT['restartRequired.service']), '待审批卡真实服务错误对象显示重启提示');
   assert.equal(JSON.stringify(dockRestart).includes(DOCK_TEXT['dock.initialReadFailed']), false, '服务未就绪不误显普通读取失败文案');
-  const dockNotFound = await mountDock(() => { throw new Error(notFoundText); });
+  const dockPendingWhileRestart = await mountDock({ ok: true, value: { entries: [dockEntry()], revision: 1 } }, undefined, { signal: true });
+  assert.ok(JSON.stringify(dockPendingWhileRestart).includes(DOCK_TEXT['restartRequired.pending'].replace('{n}', '1')), '重启态仍有待审条目时说明条数与不可作答');
+  assert.equal(findAllByClass(dockPendingWhileRestart, 'dsafm_dockcard').length, 0, '重启态不把待审条目渲染成可作答卡');
+  const dockNotFound = await mountDock(() => { throw new Error(notFoundText); }, undefined, { signal: true });
   assert.ok(JSON.stringify(dockNotFound).includes(DOCK_TEXT['restartRequired.service']), '待审批卡抛出 not found JSON 也命中重启提示');
   const dockCodeObject = await mountDock(() => {
     const failure = new Error('request failed before response');
     failure.code = 'gateway/service-unavailable';
     throw failure;
-  });
+  }, undefined, { signal: true });
   assert.ok(JSON.stringify(dockCodeObject).includes(DOCK_TEXT['restartRequired.service']), '待审批卡抛出仅 code 标识的错误对象也命中重启提示');
   const dockKnownRestart = await mountDock(
     serviceUnavailable,
     { ok: false, error: { code: 'internal/boom', message: 'failed' } },
+    { signal: true },
   );
-  assert.ok(JSON.stringify(dockKnownRestart).includes(DOCK_TEXT['restartRequired.service']), '已知服务未就绪后普通失败仍保留待审批卡重启提示');
-  assert.equal(JSON.stringify(dockKnownRestart).includes(DOCK_TEXT['dock.initialReadFailed']), false, '已知待重启后普通失败不退回普通读取失败文案');
+  assert.ok(JSON.stringify(dockKnownRestart).includes(DOCK_TEXT['restartRequired.service']), '注入信号已确认待重启后普通失败仍保留横条');
+  assert.equal(JSON.stringify(dockKnownRestart).includes(DOCK_TEXT['dock.initialReadFailed']), false, '已确认待重启后普通失败不退回普通读取失败文案');
   const dockKnownRestartThrow = await mountDock(
     serviceUnavailable,
     () => { throw new Error('network transport failed'); },
+    { signal: true },
   );
-  assert.ok(JSON.stringify(dockKnownRestartThrow).includes(DOCK_TEXT['restartRequired.service']), '已知服务未就绪后普通抛出异常仍保留待审批卡重启提示');
-  assert.equal(JSON.stringify(dockKnownRestartThrow).includes(DOCK_TEXT['dock.initialReadFailed']), false, '已知待重启后普通抛出异常不退回普通读取失败文案');
+  assert.ok(JSON.stringify(dockKnownRestartThrow).includes(DOCK_TEXT['restartRequired.service']), '注入信号已确认待重启后普通抛出异常仍保留横条');
   const dockKnownRestartStatusFailed = await mountDock(
     serviceUnavailable,
     { ok: true, value: { status: 'failed', entries: [], revision: 0, reason: 'runtime-unavailable' } },
+    { signal: true },
   );
-  assert.ok(JSON.stringify(dockKnownRestartStatusFailed).includes(DOCK_TEXT['restartRequired.service']), '已知服务未就绪后 ok 响应 status=failed 仍保留待审批卡重启提示');
-  assert.equal(JSON.stringify(dockKnownRestartStatusFailed).includes(DOCK_TEXT['dock.initialReadFailed']), false, '已知待重启后读失败响应不退回普通读取失败文案');
+  assert.ok(JSON.stringify(dockKnownRestartStatusFailed).includes(DOCK_TEXT['restartRequired.service']), '注入信号已确认待重启后 status=failed 仍保留横条');
+  // 单一来源：注入信号为 false（composer 已读到正常状态）时，不能再由卡内 pendingState 错误自行亮横条。
+  const dockSignalFalse = await mountDock(serviceUnavailable, undefined, { signal: false });
+  assert.ok(JSON.stringify(dockSignalFalse).includes(DOCK_TEXT['dock.initialReadFailed']), '共享信号为 false 时服务未就绪按普通读取失败');
+  assert.equal(JSON.stringify(dockSignalFalse).includes(DOCK_TEXT['restartRequired.service']), false, '共享信号为 false 时不得另亮重启横条');
+  assert.equal(findByClass(dockSignalFalse, 'dsafm_restartbar'), undefined, '共享信号为 false 时不渲染横条');
+  // 旧接线/无注入时本地检测仍可降级显示横条（不把服务未就绪静默成空）。
+  const dockFallback = await mountDock(serviceUnavailable, undefined, { injectSignal: false });
+  assert.ok(findByClass(dockFallback, 'dsafm_restartbar'), '无共享信号注入时本地服务未就绪仍显示横条');
   const dockGeneric = await mountDock({ ok: false, error: { code: 'internal/boom', message: 'failed' } });
   assert.ok(JSON.stringify(dockGeneric).includes(DOCK_TEXT['dock.initialReadFailed']), '待审批卡普通读取失败沿用原提示');
   assert.equal(JSON.stringify(dockGeneric).includes(DOCK_TEXT['restartRequired.service']), false, '待审批卡普通失败不误报重启');
+  const dockNormal = await mountDock({ ok: true, value: { entries: [dockEntry()], revision: 1 } });
+  assert.equal(findAllByClass(dockNormal, 'dsafm_dockcard').length, 1, '无重启信号时正常渲染待审卡');
+  assert.equal(findByClass(dockNormal, 'dsafm_restartbar'), undefined, '无重启信号时不渲染横条');
   const dockPreviouslyLoaded = await mountDock(
     { ok: true, value: { entries: [dockEntry()] } },
     serviceUnavailable,
+    { signal: true },
   );
   const previouslyText = JSON.stringify(dockPreviouslyLoaded);
   assert.ok(previouslyText.includes(DOCK_TEXT['restartRequired.service']), '此前已加载过待审条目、随后命中服务未就绪也显示重启提示');
-  assert.equal(findAllByClass(dockPreviouslyLoaded, 'dsafm_dock_card').length, 0, '服务未就绪时不继续把旧待审条目显示为可用');
+  assert.equal(findAllByClass(dockPreviouslyLoaded, 'dsafm_dockcard').length, 0, '服务未就绪时不继续把旧待审条目显示为可用');
+});
+
+test('ISS-702 跨槽位：composer 发布待重启、dock 全宽横条订阅、恢复后收掉且旧条目不被当成可用', async () => {
+  resetHooks();
+  const client = loadClient();
+  let phase = 'restart';
+  const env = makeCtx({
+    currentSession: 's1',
+    call: async (endpoint) => {
+      if (endpoint === 'approveForMe/getState') {
+        return phase === 'restart'
+          ? { ok: true, value: { install: { status: 'restart-required', reason: 'enabled-after-host-start' }, active: false, blockedBy: 'preset-not-listed', preset: 'workspace-write' } }
+          : { ok: true, value: { install: { status: 'complete' }, active: true, preset: 'workspace-write', effective: 'p/reviewer' } };
+      }
+      if (endpoint === 'approveForMe/modelCatalog') return { ok: true, value: { providers: [] } };
+      if (endpoint === 'approveForMe/pendingState') return { ok: true, value: { entries: [dockEntry()], revision: 1 } };
+      return { ok: true, value: {} };
+    },
+  });
+  client.apply(env.ctx);
+  const composerReg = env.registrations.find((entry) => entry.options.name === 'conversation.input.left');
+  const composerProps = {
+    t: (key) => env.dictionaries[0].dicts.zh[key] ?? key,
+    useProjection: () => undefined,
+    ...composerReg.options.inject(),
+  };
+  render(composerReg.component, composerProps);
+  await tick();
+  await tick();
+  render(composerReg.component, composerProps);
+  const signal = composerProps.restartNotice;
+  assert.ok(signal && typeof signal.get === 'function', '两次槽位注入同一跨槽位信号对象');
+  assert.equal(signal.get(), true, 'composer 确认待重启后发布共享信号');
+
+  // dock 与 composer 同次 apply：即使 pendingState 仍返回旧条目，重启态也只显示横条。
+  resetHooks();
+  const dockReg = env.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
+  const dockProps = { sessionId: 's1', measureCommandOverflow: () => false, t: (key) => DOCK_TEXT[key] ?? key, ...dockReg.options.inject() };
+  render(dockReg.component, dockProps);
+  await tick();
+  render(dockReg.component, dockProps);
+  await tick();
+  const bannerTree = render(dockReg.component, dockProps);
+  assert.equal(bannerTree.props.className, 'dsafm_dock', '横条由 dock 容器包裹（深浅主题变量与内容轴）');
+  const banner = findByClass(bannerTree, 'dsafm_restartbar');
+  assert.ok(banner, 'dock 订阅到共享信号后显示全宽横条');
+  assert.ok(flatText(banner).includes(DOCK_TEXT['restartRequired.service']), '横条含完整操作办法');
+  assert.ok(flatText(banner).includes(DOCK_TEXT['restartRequired.short']), '横条标题为短提示');
+  assert.ok(flatText(banner).includes(DOCK_TEXT['restartRequired.pending'].replace('{n}', '1')), '横条说明仍有 1 条待审条目且重启前不能作答');
+  assert.equal(findAllByClass(bannerTree, 'dsafm_dockcard').length, 0, '重启态不把旧待审条目显示为可用');
+  assert.equal(findByClass(bannerTree, 'dsafm_dock_readfail'), undefined, '重启态不混用普通读取失败样式');
+
+  // 恢复：composer 成功读到正常状态时写回 false（composer 用例覆盖写入）；这里验证已挂载的 dock 收到后收掉横条。
+  signal.set(false);
+  const recoveredTree = render(dockReg.component, dockProps);
+  assert.equal(findByClass(recoveredTree, 'dsafm_restartbar'), undefined, '共享信号变 false 后横条立即消失');
+  assert.equal(findAllByClass(recoveredTree, 'dsafm_dockcard').length, 1, '恢复后按正常待审流程渲染原条目');
 });

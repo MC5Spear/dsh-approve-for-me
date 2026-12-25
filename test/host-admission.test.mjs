@@ -9,7 +9,7 @@ import { normalizeDeclaration, admissionFromPackage, deriveLine, admits, loadAdm
  * 归一只管语法（裸精确形），「单一 RC 线」语义由 deriveLine 承担——分层断言。
  */
 
-const SET = '0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4';
+const SET = '0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5';
 
 const PEERS = {
   '@deepseek-ai/dsh-app-boot': SET,
@@ -22,10 +22,10 @@ const PEERS = {
 };
 
 test('归一：合法声明按 || 拆分去空白，返回字面量成员集合（不冻结顺序与空白）', () => {
-  for (const declaration of [SET, '  0.3.0-rc.4 || 0.3.0-rc.3||0.3.0-rc.2||0.3.0-rc.1 ']) {
+  for (const declaration of [SET, '  0.3.0-rc.5 || 0.3.0-rc.4 || 0.3.0-rc.3||0.3.0-rc.2||0.3.0-rc.1 ']) {
     const result = normalizeDeclaration(declaration, '测试位置');
     assert.ok(result.ok, result.ok ? '' : result.error);
-    assert.deepEqual([...result.versions].sort(), ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4']);
+    assert.deepEqual([...result.versions].sort(), ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5']);
   }
 });
 
@@ -78,10 +78,10 @@ test('八处一致：一处缺席、一处集合不同都报可定位差异，�
   delete missing.peerDependencies['@deepseek-ai/dsh-typert-protocol'];
   assert.equal(admissionFromPackage(missing).errors[0], 'peerDependencies.@deepseek-ai/dsh-typert-protocol 未声明任何版本');
   const diverged = structuredClone(base);
-  diverged.engines.dsh = '0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5';
+  diverged.engines.dsh = '0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.3.0-rc.6';
   const divergedResult = admissionFromPackage(diverged);
   assert.ok(!divergedResult.ok);
-  assert.match(divergedResult.errors.join('；'), /仅 engines\.dsh 有 0\.3\.0-rc\.5/u);
+  assert.match(divergedResult.errors.join('；'), /仅 engines\.dsh 有 0\.3\.0-rc\.6/u);
   const memberDiverged = structuredClone(base);
   memberDiverged.peerDependencies['@deepseek-ai/dsh-llm'] = '0.3.0-rc.1 || 0.3.0-rc.3';
   assert.ok(!admissionFromPackage(memberDiverged).ok);
@@ -111,7 +111,7 @@ test('准入判定（需求 1.3 正反例）：集合成员逐个满足；排除
   const excluded = [
     '0.2.1-rc.5', '0.2.1', '0.2.0', '0.2.2', '0.3.0',
     '0.3.0-alpha.1', '0.3.0-beta.1',
-    '0.3.0-rc.0', '0.3.0-rc.5', '0.3.0-rc.10',
+    '0.3.0-rc.0', '0.3.0-rc.6', '0.3.0-rc.10',
     '0.3.1-rc.1', '0.3.0-rc',
   ];
   for (const version of excluded) {
@@ -119,10 +119,10 @@ test('准入判定（需求 1.3 正反例）：集合成员逐个满足；排除
   }
 });
 
-test('当前仓库声明：六处一致、成员为 rc.1–rc.4、线主版本 0.3.0（与 package.json 同步）', () => {
+test('当前仓库声明：八处一致、成员为 rc.1–rc.5、线主版本 0.3.0（与 package.json 同步）', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const admission = admissionFromPackage(pkg);
   assert.ok(admission.ok, admission.ok ? '' : admission.errors.join('；'));
-  assert.deepEqual(admission.members, ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4']);
+  assert.deepEqual(admission.members, ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5']);
   assert.deepEqual(deriveLine(admission.members), { ok: true, line: '0.3.0' });
 });

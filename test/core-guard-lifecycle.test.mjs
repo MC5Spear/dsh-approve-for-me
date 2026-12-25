@@ -12,14 +12,14 @@ import { Config, normalizeConfig } from '../lib/config.js';
 import { apply, coreOf, createConfigGate, rawUserConfigOf } from '../lib/index.js';
 import { makeCtx, memFs, withoutUncaught, putLocal } from './helpers/core-ctx.mjs';
 
-// 准入集合按 0.3.0 适配线（design §11.1）：engines.dsh 与七项宿主 peer 枚举 rc.1 至 rc.4。
-const SET = '0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4';
+// 准入集合按 0.3.0 适配线（design §11.1）：engines.dsh 与七项宿主 peer 枚举 rc.1 至 rc.5。
+const SET = '0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5';
 const PEERS = ['@deepseek-ai/dsh-app-boot', '@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-official-bundles', '@deepseek-ai/dsh-typert-protocol', '@deepseek-ai/dsh-user-approval', '@deepseek-ai/dsh-sandbox-policy', '@deepseek-ai/dsh-permission-presets'];
 const pkgOf = (engines = SET, ...rest) => ({
   engines: { dsh: engines },
   peerDependencies: Object.fromEntries(PEERS.map((name, index) => [name, rest[index] ?? SET])),
 });
-const LATEST = '0.3.0-rc.4';
+const LATEST = '0.3.0-rc.5';
 
 /** 假宿主树：每个包一个物理目录，可指定版本与树名。 */
 function fakeTree({ version = LATEST, trees = {}, names = {}, missing = [], hostVersion, hostName = '@deepseek-ai/dsh', hostTree } = {}) {
@@ -49,14 +49,14 @@ function fakeTree({ version = LATEST, trees = {}, names = {}, missing = [], host
 // ── 宿主守卫 ───────────────────────────────────────────────────────────
 
 test('准入声明归一：精确版本以 || 连接；缺席、范围、前导 v、构建元数据都拒绝', () => {
-  assert.deepEqual(normalizeDeclaration(SET, 'x'), { ok: true, versions: ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4'] });
+  assert.deepEqual(normalizeDeclaration(SET, 'x'), { ok: true, versions: ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5'] });
   for (const bad of [undefined, null, 7, '', '^0.3.0-rc.2', 'v0.3.0-rc.2', '>=0.3.0', '0.3.0-rc.2+build', '0.3.0-rc.2 ||', '0.3.x']) {
     assert.equal(normalizeDeclaration(bad, 'x').ok, false, `${String(bad)} 应拒绝`);
   }
-  assert.deepEqual(admissionOf(pkgOf()), { ok: true, members: ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4'] });
-  const diverged = admissionOf(pkgOf(`${SET} || 0.3.0-rc.5`));
+  assert.deepEqual(admissionOf(pkgOf()), { ok: true, members: ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5'] });
+  const diverged = admissionOf(pkgOf(`${SET} || 0.3.0-rc.6`));
   assert.equal(diverged.ok, false);
-  assert.match(diverged.errors.join('；'), /仅 engines\.dsh 有 0\.3\.0-rc\.5/u);
+  assert.match(diverged.errors.join('；'), /仅 engines\.dsh 有 0\.3\.0-rc\.6/u);
   // 七项 peer 逐项声明；缺任一项都按该项「未声明任何版本」拒绝，不取并集补齐。
   const missing = { engines: { dsh: SET }, peerDependencies: { '@deepseek-ai/dsh-llm': SET } };
   assert.equal(admissionOf(missing).errors[0], 'peerDependencies.@deepseek-ai/dsh-app-boot 未声明任何版本');
@@ -125,10 +125,10 @@ test('守卫判定：同版同树通过；混版、混树、不在集合、解�
   assert.equal(mixedTree.ok, false);
   assert.match(mixedTree.reason, /混树/u);
 
-  const outside = checkHostTree({ pkg: pkgOf(), ...fakeTree({ version: '0.3.0-rc.5' }) });
+  const outside = checkHostTree({ pkg: pkgOf(), ...fakeTree({ version: '0.3.0-rc.6' }) });
   assert.equal(outside.ok, false);
   assert.match(outside.reason, /不在准入集合/u);
-  assert.equal(outside.members.includes('0.3.0-rc.5'), false);
+  assert.equal(outside.members.includes('0.3.0-rc.6'), false);
 
   const unresolved = checkHostTree({ pkg: pkgOf(), ...fakeTree({ missing: ['@deepseek-ai/dsh-permission-presets'] }) });
   assert.equal(unresolved.ok, false);
@@ -150,7 +150,7 @@ test('守卫判定：同版同树通过；混版、混树、不在集合、解�
   const noAnchor = checkHostTree({ pkg: pkgOf(), ...fakeTree(), installAnchor: undefined });
   assert.equal(noAnchor.ok, false);
   assert.match(noAnchor.reason, /installAnchor|运行中的宿主/u);
-  const hostOutside = checkHostTree({ pkg: pkgOf(), ...fakeTree({ hostVersion: '0.3.0-rc.5' }) });
+  const hostOutside = checkHostTree({ pkg: pkgOf(), ...fakeTree({ hostVersion: '0.3.0-rc.6' }) });
   assert.equal(hostOutside.ok, false);
   assert.match(hostOutside.reason, /运行中的宿主.*不在准入集合/u);
   const hostMixed = checkHostTree({ pkg: pkgOf(), ...fakeTree({ hostVersion: '0.3.0-rc.1' }) });
@@ -343,7 +343,7 @@ test('原始用户层：fiber._config 在场且与入口值不同源时取它，
 });
 
 /** 通过守卫的注入结果与空数据目录：入口测试不依赖本机解析树是否为合法准入环境。 */
-const HOST_OK = { ok: true, members: ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4'], packages: [{ name: '@deepseek-ai/dsh-llm', version: LATEST, tree: 'X:/node_modules' }] };
+const HOST_OK = { ok: true, members: ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5'], packages: [{ name: '@deepseek-ai/dsh-llm', version: LATEST, tree: 'X:/node_modules' }] };
 const OVERRIDES = { host: HOST_OK, home: 'C:/empty-home', fs: memFs() };
 
 test('apply：enabled=false 时不注册监听（先于守卫）；配置无效时不接管；守卫失败时不接管', async () => {

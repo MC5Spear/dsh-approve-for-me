@@ -127,7 +127,7 @@ export async function withoutUncaught(body) {
   }
 }
 
-// 宿主声明 host:'bound' 的内置工具（0.3.0-rc.1–rc.4）；本地调用时 exec.host 为 undefined。
+// 宿主声明 host:'bound' 的内置工具（0.3.0-rc.1–rc.5）；本地调用时 exec.host 为 undefined。
 const BOUND_TOOLS = new Set([
   'bash', 'write', 'read', 'edit', 'apply_patch', 'read_image', 'glob', 'grep', 'run_code',
 ]);
