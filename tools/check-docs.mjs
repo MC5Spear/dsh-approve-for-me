@@ -697,7 +697,7 @@ export function checkVersionIdentity(root, opts = {}) {
   const pkgPath = path.join(root, 'package.json');
   if (!existsSync(pkgPath)) return [{ file: 'package.json', line: 0, problem: 'package.json 不存在' }];
   const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
-  // ② 准入集合一致性：三处声明共享归一，失败即报（后续两件检查失去依据时直接返回）。
+  // ② 准入集合一致性：八处声明共享归一，失败即报（后续两件检查失去依据时直接返回）。
   const admission = admissionFromPackage(pkg);
   if (!admission.ok) return admission.errors.map((problem) => ({ file: 'package.json', line: 0, problem }));
   const members = admission.members;

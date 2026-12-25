@@ -8,7 +8,7 @@
  * 本模块只做声明归一与判定，不接触实体解析。
  *
  * CLI：`node tools/host-admission.mjs --list` 输出准入集合成员（空格分隔），供 CI
- * 动态矩阵取值；声明不可解析或三处不一致时打印错误并以非零退出，不输出缺省清单。
+ * 动态矩阵取值；声明不可解析或八处不一致时打印错误并以非零退出，不输出缺省清单。
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
