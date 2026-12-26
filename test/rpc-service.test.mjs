@@ -26,6 +26,7 @@ test('one approval travels from the DSH event pair through review, manual decisi
   const hooks = {}, notices = []
   const host = {
     clientLanguages: new WeakMap(),
+    guardNotices: new WeakMap(),
     on: (event, fn) => { hooks[event] = fn }, sessions: new Map([[session.id, session]]),
     permissionPresets: { current: () => 'auto-approve', names: ['auto-approve'] },
   }

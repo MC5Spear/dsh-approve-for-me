@@ -44,6 +44,8 @@ const pending = object({
   ...common, action, stage: z.enum(['queued', 'reviewing', 'manual']),
   remainingSec: count.nullable(), queueAhead: count, answerable: flag,
 })
+const ruleId = z.enum(['H1', 'H2', 'H3'])
+const guardNotice = object({ approvalId: id, ruleId, rationale: text, nextStep: text, notified: flag })
 const usage = object({
   inputTokens: count, uncachedInputTokens: count, cacheReadTokens: count,
   cacheWriteTokens: count, outputTokens: count, totalTokens: count,
@@ -53,7 +55,7 @@ const row = object({
   decision: z.enum(['allowed-once', 'rejected']),
   source: z.enum(['model', 'manual', 'fault', 'guard', 'limit', 'timeout', 'cancelled', 'expired']),
   reviewSource: z.enum(['model', 'fault', 'timeout']).optional(),
-  ruleId: z.enum(['H1', 'H2', 'H3']).optional(),
+  ruleId: ruleId.optional(),
   durationMs: count, queueMs: count, reviewMs: count, manualMs: count,
   calls: count, toolCalls: count.optional(), usage,
   risk: z.enum(['low', 'medium', 'high']).optional(),
@@ -78,7 +80,10 @@ export const schemas = {
     input: object({ sessionId: id, model: modelChoice, effort: text.optional() }), output: ok,
   },
   repairAccessMode: { input: object({}), output: ok.extend({ message: text }) },
-  getPending: { input: object({ sessionId: id }), output: object({ items: z.array(pending) }) },
+  getPending: {
+    input: object({ sessionId: id }),
+    output: object({ items: z.array(pending), notices: z.array(guardNotice).optional() }),
+  },
   answerPending: {
     input: object({ ...approval, decision: z.enum(['allowed-once', 'rejected', 'hold']) }), output: ok,
   },

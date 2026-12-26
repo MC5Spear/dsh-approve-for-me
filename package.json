@@ -52,7 +52,8 @@
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "node scripts/check-syntax.mjs"
+    "build:client": "node scripts/build-client.mjs",
+    "check": "node scripts/check-syntax.mjs && node scripts/build-client.mjs --check"
   },
   "keywords": [
     "dsh",
@@ -70,7 +71,14 @@
     },
     "client": {
       "platform": "web",
-      "inject": []
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
     }
   },
   "dependencies": {
@@ -125,7 +133,10 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/schemastery": "~3.20.0"
+    "@deepseek-ai/schemastery": "~3.20.0",
+    "happy-dom": "^20.14.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "icon": "./assets/icon.svg"
 }

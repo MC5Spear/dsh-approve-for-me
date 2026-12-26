@@ -1,0 +1,281 @@
+import { React, h, models, modelName, Icon } from './components.js'
+
+function changedFields(value, base) {
+  return Object.entries(value).reduce((total, [key, current]) => {
+    if (current && typeof current === 'object' && !Array.isArray(current)) {
+      return total + changedFields(current, base[key])
+    }
+    return total + Number(JSON.stringify(current) !== JSON.stringify(base[key]))
+  }, 0)
+}
+
+function validLimit(n, min = 1) {
+  return Number.isSafeInteger(n) && n >= min
+}
+
+function invalidField({ reviewer, concurrency, records }) {
+  if (!validLimit(reviewer.timeoutSec)) return 'sTimeout'
+  if (concurrency.max !== null && !validLimit(concurrency.max)) return 'sMax'
+  if (!validLimit(concurrency.perTaskMax, 2)) return 'sTaskMax'
+  if (concurrency.models.some(row => !validLimit(row.max))) return 'sLimits'
+  if (records.keepSessions !== null && !validLimit(records.keepSessions)) return 'sKeep'
+}
+
+function Group({ title, summary, initial = false, children }) {
+  const [open, setOpen] = React.useState(initial)
+  return h('section', { className: 'afm-card' },
+    h('button', { className: 'afm-head', type: 'button', 'aria-expanded': open, onClick: () => setOpen(!open) },
+      h('span', { 'aria-hidden': true }, open ? '▾' : '▸'), h('strong', null, title),
+      h('span', { className: 'afm-muted', title: summary }, summary)),
+    open && h('div', { className: 'afm-body' }, children))
+}
+
+function ModelHelp({ t }) {
+  const [open, setOpen] = React.useState(false)
+  return h('span', { className: 'afm-help' },
+    h('button', {
+      type: 'button', 'aria-label': t('sDataTitle'), 'aria-expanded': open,
+      onClick: () => setOpen(!open), onBlur: () => setOpen(false),
+      onKeyDown(event) {
+        if (event.key === 'Escape' && open) {
+          event.stopPropagation()
+          setOpen(false)
+        }
+      },
+    }, '?'),
+    open && h('span', { role: 'note' }, h('strong', null, t('sDataTitle')), t('sData')))
+}
+
+function numberInput(t, label, value, set, unit, { min = 1, unlimited = false } = {}) {
+  const valid = (unlimited && value === null) || validLimit(value, min)
+  return h('div', { className: 'afm-numeric' },
+    h('input', {
+      type: 'number', min, step: 1, value: value ?? '', placeholder: unlimited ? t('sUnlimited') : '',
+      'aria-label': t(label), 'aria-invalid': !valid,
+      onChange: ({ target }) => set(target.value === ''
+        ? (unlimited && !target.validity.badInput ? null : '') : Number(target.value)),
+    }), t(unit),
+    unlimited && h('button', {
+      type: 'button', className: 'afm-btn', disabled: value === null, onClick: () => set(null),
+    }, t('sClear')))
+}
+
+function modelSelect(t, list, label, value, set, used = []) {
+  function choose({ target }) {
+    if (!used.includes(target.value)) set(target.value)
+  }
+  return h('select', { 'aria-label': t(label), value, onChange: choose },
+    label === 'sModel' && h('option', { value: '' }, t('sFollow')),
+    value && !list.some(item => item.id === value) && h('option', { value }, t('sUnavailable')),
+    list.map(({ id, label }) => h('option', { key: id, value: id, disabled: id !== value && used.includes(id) }, label)))
+}
+
+function effortSelect(t, list, { model, effort = '' }, set, rule = false) {
+  const efforts = list.find(item => item.id === model)?.efforts ?? []
+  return h('select', {
+    'aria-label': t(rule ? 'sRuleEffort' : 'sEffort'), value: effort,
+    disabled: !effort && (rule ? efforts.length === 0 : efforts.length < 2),
+    onChange: event => set(event.target.value),
+  }, h('option', { value: '' }, t(rule ? 'cAuto' : 'sEffortAuto')),
+  effort && !efforts.some(item => item.id === effort) && h('option', { value: effort }, t('sEffortUnavailable')),
+  efforts.map(({ id, name }) => h('option', { key: id, value: id }, rule ? name : t('sEffortName', { name }))))
+}
+
+function Rules({ t, list, rows, change, limits = false }) {
+  const title = limits ? 'sLimits' : 'sRules'
+  const used = rows.map(row => limits ? row.model : row.parent)
+  const next = list.find(item => !used.includes(item.id))
+  function add() {
+    const model = next.id
+    change([...rows, limits ? { model, max: 1 } : { parent: model, model, effort: '' }])
+  }
+  return h('div', { className: 'afm-sfield afm-rules' },
+    h('div', { className: 'afm-rule-title' },
+      h('strong', null, t(title)),
+      h('button', { type: 'button', className: 'afm-btn', disabled: !next, onClick: add }, t(limits ? 'sAddLimit' : 'sAddRule'))),
+    h('div', { className: 'afm-muted' }, t(list.length ? (limits ? 'sLimitHelp' : 'sRuleHelp') : 'sNoModels')),
+    rows.map((row, index) => {
+      const patch = fields => change(rows.map((entry, i) => i === index ? { ...entry, ...fields } : entry))
+      return h('div', { className: 'afm-rule', key: index },
+        !limits && h('label', null, t('sParent'), modelSelect(t, list, 'sParent', row.parent, parent => patch({ parent }), used)),
+        h('label', null, t('sTarget'), modelSelect(t, list, 'sTarget', row.model, model => patch(
+          limits ? { model } : { model, effort: '' }), limits ? used : [])),
+        limits ? numberInput(t, 'sLimits', row.max, max => patch({ max }), 'sReviews')
+          : h('label', null, t('sRuleEffort'), effortSelect(t, list, row, effort => patch({ effort }), true)),
+        h('button', {
+          className: 'afm-btn afm-delete', type: 'button', onClick: () => change(rows.filter((_, i) => i !== index)),
+        }, t('sDelete')))
+    }))
+}
+
+function SettingGroups({ t, value, change, catalog }) {
+  const { reviewer, trigger, ui, concurrency, records } = value
+  const list = models(catalog)
+  const patch = (group, fields) => change({ [group]: { ...value[group], ...fields } })
+  const update = (group, key) => next => group ? patch(group, { [key]: next }) : change({ [key]: next })
+  const row = (title, help, control) => h('div', { className: 'afm-sfield' },
+    h('div', { className: 'afm-caption' }, h('strong', null, t(title)),
+      title === 'sParallel' && h('span', { className: 'afm-experiment' }, t('sExperiment')),
+      help && h('div', { className: 'afm-muted' }, t(help))), control)
+  const toggle = (title, checked, set) => row(title, title + 'Help', h('button', {
+    role: 'switch', type: 'button', className: 'afm-switch', 'aria-label': t(title),
+    'aria-checked': checked, onClick: () => set(!checked),
+  }, h('span')))
+  const segment = (title, current, set, options, help) => row(title, help,
+    h('div', { className: 'afm-segment', role: 'group', 'aria-label': t(title) },
+      Object.entries(options).map(([id, key]) => h('button', {
+        key: id, type: 'button', 'aria-pressed': current === id, onClick: () => set(id),
+      }, t(key)))))
+  const fallback = { reject: 'sReject', ask: 'sAsk' }
+  const cardStyle = { compact: 'sCompact', expanded: 'sExpanded' }
+  const escalation = { 'workspace-write': 'sWorkspace', 'danger-full-access': 'sFullAccess' }
+  const language = { auto: 'sAuto', zh: 'sChinese', en: 'sEnglish' }
+  const notify = { all: 'sAll', reject: 'sRejections', off: 'sOff' }
+  const capture = { off: 'sBasic', summary: 'sSummary', full: 'sFull' }
+  const group = (title, summary, ...children) => h(Group, {
+    title: t(title), summary: summary.filter(Boolean).join(' · '), initial: title === 'sCore',
+  }, ...children)
+  return h(React.Fragment, null,
+    group('sCore', [t(value.enabled ? 'sOn' : 'sPaused'),
+      reviewer.model ? modelName(catalog, reviewer.model, t('sUnavailable')) : t('sExecution'),
+      t(fallback[value.fallback]), reviewer.timeoutSec && t('sTime', { n: reviewer.timeoutSec })],
+    toggle('sEnabled', value.enabled, update(null, 'enabled')),
+    h('div', { className: 'afm-sfield afm-model' },
+      h('strong', null, t('sModel'), h(ModelHelp, { t })),
+      h('div', { className: 'afm-pair' },
+        modelSelect(t, list, 'sModel', reviewer.model, model => patch('reviewer', { model, effort: '' })),
+        effortSelect(t, list, reviewer, update('reviewer', 'effort'))),
+      h('div', { className: 'afm-muted' }, t('sModelHelp'))),
+    segment('sFallback', value.fallback, update(null, 'fallback'), fallback, 'sFallbackHelp'),
+    row('sTimeout', 'sTimeoutHelp', numberInput(t, 'sTimeout', reviewer.timeoutSec, update('reviewer', 'timeoutSec'), 'sSeconds'))),
+
+    group('sScope', [t(cardStyle[ui.cardStyle]), t(trigger.subagents ? 'sWithSubs' : 'sMainOnly'), t(escalation[value.allowEscalationTo])],
+    segment('sStyle', ui.cardStyle, update('ui', 'cardStyle'), cardStyle, 'sStyleHelp'),
+    toggle('sSubagents', trigger.subagents, update('trigger', 'subagents')),
+    toggle('sShare', reviewer.allowShareReads, update('reviewer', 'allowShareReads')),
+    segment('sEscalation', value.allowEscalationTo, update(null, 'allowEscalationTo'), escalation, 'sEscalationHelp')),
+
+    group('sConcurrency', [t('sGlobal', { n: concurrency.max ?? t('sUnlimited') }),
+      concurrency.allowParallelTask ? t('sParallelCount', { n: concurrency.perTaskMax }) : t('sSerial'),
+      t('sRuleCount', { n: reviewer.modelRules.length, m: concurrency.models.length })],
+    row('sMax', 'sMaxHelp', numberInput(t, 'sMax', concurrency.max, update('concurrency', 'max'), 'sReviews', { unlimited: true })),
+    toggle('sParallel', concurrency.allowParallelTask, allowParallelTask => patch('concurrency', {
+      allowParallelTask, perTaskMax: validLimit(concurrency.perTaskMax, 2) ? concurrency.perTaskMax : 2,
+    })),
+    concurrency.allowParallelTask && h('div', { className: 'afm-parallel' },
+      h('div', { role: 'note' }, t('sRisk')),
+      row('sTaskMax', null, numberInput(t, 'sTaskMax', concurrency.perTaskMax, update('concurrency', 'perTaskMax'), 'sReviews', { min: 2 }))),
+    h(Rules, { t, list, rows: reviewer.modelRules, change: update('reviewer', 'modelRules') }),
+    h(Rules, { t, list, limits: true, rows: concurrency.models, change: update('concurrency', 'models') })),
+
+    group('sRecords', [t(language[ui.language]), t(notify[value.notify]), t(capture[records.capture])],
+    segment('sLanguage', ui.language, update('ui', 'language'), language),
+    segment('sNotify', value.notify, update(null, 'notify'), notify),
+    segment('sCapture', records.capture, update('records', 'capture'), capture, 'sCaptureHelp'),
+    row('sKeep', 'sKeepHelp', numberInput(t, 'sKeep', records.keepSessions, update('records', 'keepSessions'), 'sSessions', { unlimited: true }))))
+}
+
+function RepairMode({ bridge, t, refresh }) {
+  const [busy, setBusy] = React.useState(false)
+  const [failed, setFailed] = React.useState(false)
+  async function repair() {
+    setBusy(true)
+    setFailed(false)
+    try {
+      const result = await bridge.rpc.repairAccessMode({})
+      if (!result.ok) setFailed(true)
+      await refresh()
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return h('div', { className: 'afm-repair' },
+    h('div', null, h('strong', null, t('sMissing')), h('div', { className: 'afm-muted' }, t('sMissingHelp'))),
+    h('button', { type: 'button', className: 'afm-btn', disabled: busy, onClick: repair }, t(busy ? 'sRepairing' : 'sRepair')),
+    failed && h('div', { className: 'afm-err', role: 'alert' }, t('sRepairFailed')))
+}
+
+export function SettingsPage({ bridge, state, t, refresh, revision, failed }) {
+  const page = React.useRef(null)
+  const form = bridge.useForm()
+  const [edit, setEdit] = React.useState(null)
+  const [saving, setSaving] = React.useState(false)
+  const [notice, setNotice] = React.useState('')
+  const value = edit?.value ?? state.config
+  const dirty = edit ? changedFields(edit.value, edit.base) : 0
+  const invalid = value && invalidField(value)
+  const ready = form.status === 'ready' && form.revision !== undefined
+  const current = (edit?.revision ?? revision) === form.revision
+  const canSave = dirty && !saving && ready && current && form.writable && !invalid
+
+  function change(fields) {
+    const next = { ...value, ...fields }
+    const base = edit?.base ?? state.config
+    setNotice('')
+    setEdit(changedFields(next, base) ? { value: next, base, revision: edit?.revision ?? revision } : null)
+  }
+  function discard() {
+    setEdit(null)
+    setNotice('')
+  }
+  async function save() {
+    if (!canSave) return
+    setSaving(true)
+    setNotice('')
+    try {
+      await bridge.save(value, edit.base, edit.revision)
+      setEdit(null)
+      setNotice('sSaved')
+    } catch {
+      setNotice('sSaveFailed')
+    } finally {
+      setSaving(false)
+    }
+  }
+  React.useEffect(() => {
+    if (notice !== 'sSaved') return
+    const timer = setTimeout(() => setNotice(''), 2600)
+    return () => clearTimeout(timer)
+  }, [notice])
+  React.useEffect(() => {
+    const doc = page.current.ownerDocument
+    function onKey(event) {
+      if (event.defaultPrevented || event.altKey || event.shiftKey || event.isComposing ||
+          !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return
+      if (page.current.closest('[hidden], [inert], [aria-hidden="true"]')) return
+      event.preventDefault()
+      if (!event.repeat) void save()
+    }
+    doc.addEventListener('keydown', onKey)
+    return () => doc.removeEventListener('keydown', onKey)
+  })
+
+  let problem
+  if (form.status === 'unavailable' || (ready && !form.writable)) problem = t('sReadOnly')
+  else if (failed) problem = t('sRefreshFailed')
+  else if (!ready || (!current && !dirty)) problem = t('sSyncing')
+  else if (!current && !saving) problem = t('sConflict')
+  else if (invalid) problem = t('sInvalid', { label: t(invalid), min: invalid === 'sTaskMax' ? 2 : 1 })
+  else if (notice && notice !== 'sSaved') problem = t(notice)
+  const status = saving ? 'sSaving' : dirty ? 'sDirty' : notice || 'sSynced'
+  return h('div', { className: 'afm afm-settings', ref: page },
+    h('header', { className: 'afm-intro' },
+      h('span', null, h(Icon, { size: 22 })),
+      h('div', null, h('strong', null, t('sTitle')), h('div', { className: 'afm-muted' }, t('sIntro')))),
+    state.missingMode === true && !failed && h(RepairMode, { bridge, t, refresh }),
+    value ? h('fieldset', { disabled: saving || !ready || !form.writable || (!current && !dirty) },
+      h(SettingGroups, { t, value, change, catalog: state.catalog }))
+      : h('div', { className: 'afm-err', role: 'alert' }, t('sBadConfig')),
+    value && h('footer', { className: 'afm-save' },
+      h('div', { role: 'status', className: 'afm-message', 'data-status': status },
+        problem && h('div', { className: problem === t('sSyncing') ? 'afm-muted' : 'afm-err' }, problem),
+        (!problem || dirty > 0) && h('span', null, t(status, { n: dirty }))),
+      dirty > 0 && h('div', { className: 'afm-actions' },
+        h('button', { className: 'afm-btn', type: 'button', disabled: saving, onClick: discard }, t('sDiscard')),
+        h('button', {
+          className: 'afm-btn afm-primary', type: 'button', disabled: !canSave,
+          'aria-keyshortcuts': 'Control+s Meta+s', onClick: save,
+        }, t('sSave')))))
+}

@@ -58,7 +58,12 @@ export function registerRpc(ctx, Base, { host, getConfig, runtime, llm, records,
     }
 
     repairAccessMode() { return repairAutoApproveMode(host) }
-    getPending({ sessionId }) { return { items: runtime.getPending(sessionId) } }
+    getPending({ sessionId }) {
+      const items = runtime.getPending(sessionId)
+      const recent = host.guardNotices.get(host.sessions.get(sessionId)) ?? []
+      const notices = recent.filter(entry => entry.until > Date.now()).map(entry => entry.item)
+      return notices.length ? { items, notices } : { items }
+    }
     answerPending(args) { return { ok: runtime.answerPending(args) } }
     listRecords(args) { return records.list(args) }
     getRecord(args) { return records.get(args) }

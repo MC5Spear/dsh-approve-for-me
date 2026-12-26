@@ -12,6 +12,7 @@ export function hostServices(ctx) {
   return {
     on: ctx.on.bind(ctx),
     clientLanguages: new WeakMap(),
+    guardNotices: new WeakMap(),
     approval: ctx.approval,
     llm: ctx.llm,
     sessions: ctx.sessions,

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { bindApproval } from '../src/host/approval-hook.js'
 import { missingCapabilities } from '../src/host/capability.js'
 import { normalizeConfig } from '../src/config.js'
+import { registerRpc } from '../src/host/rpc-service.js'
+import { schemas } from '../typert.host.js'
 
 function fixture() {
   const args = { command: 'pwd', sandbox_permissions: 'danger-full-access', justification: '查看目录' }
@@ -29,6 +31,7 @@ function fixture() {
     displayReason: { en: 'Inspect', zh: '查看目录' }, signal: new AbortController().signal,
   }
   const ctx = {
+    guardNotices: new WeakMap(),
     sessions: { get: id => ({ s: child, r: root })[id] },
     approval: { overrideOf: s => s.policy, request() {} },
     llm: { prepareCall() {}, stream() {}, listProviders() {}, listModels() {}, resolveModelInfo() {} },
@@ -113,6 +116,32 @@ test('host-selected escalation also covers plugin management and excludes mismat
   assert.equal(await ask(), 'rejected')
   assert.equal(reviews[0].requestedMode, 'danger-full-access')
   assert.deepEqual(reviews[0].args, { action: 'list_plugins' })
+})
+
+test('guard notices reach only the root, distinguish silent rejections and expire without a pending card', async t => {
+  const { ctx, child, ask, request, result, notices, events } = fixture()
+  const rpc = registerRpc({}, class {}, { host: ctx, runtime: { getPending: () => [] } })
+  const pending = sessionId => schemas.getPending.output.parse(rpc.getPending({ sessionId }))
+  let now = 1000
+  t.mock.method(Date, 'now', () => now)
+  request.agent.session = child
+  Object.assign(result, { source: 'guard', ruleId: 'H2', notify: 'off' })
+  assert.equal(await ask(), 'rejected')
+  assert.equal(notices.length, 0)
+  assert.deepEqual(pending('s'), { items: [] })
+  assert.deepEqual(pending('r'), { items: [], notices: [{
+    approvalId: 'a', ruleId: 'H2', rationale: result.rationale, nextStep: result.nextStep, notified: false,
+  }] })
+  result.notify = 'reject'
+  for (const id of ['b', 'c', 'd']) {
+    events[1].data.id = id
+    await ask()
+  }
+  assert.equal(notices.length, 6)
+  assert.deepEqual(pending('r').notices.map(item => [item.approvalId, item.notified]),
+    [['b', true], ['c', true], ['d', true]])
+  now += 30_001
+  assert.deepEqual(pending('r'), { items: [] })
 })
 
 test('a nested PTC operation binds its own object arguments and subcall ID', async () => {

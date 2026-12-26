@@ -94,13 +94,24 @@ export function bindApproval(ctx, { getConfig, runtime, setApprovalPolicy, creat
       return info.sessionId === info.rootSessionId ? next() : 'rejected'
     }
     const rejected = result.decision === 'rejected'
-    if (result.notify === 'all' || (rejected && result.notify === 'reject')) {
+    const notified = result.notify === 'all' || (rejected && result.notify === 'reject')
+    if (notified) {
       const text = notice(result, action.tool, language)
       const send = target => target?.inject(createUserMessage({
         content: [{ type: 'text', text }], source: { kind: 'user-approval' },
       }))
       send(agent)
       if (rejected && info.sessionId !== info.rootSessionId) send(ctx.agents?.get(session.header.parentSession))
+    }
+    // 安全底线直接拒绝，申请不会进入待审列表。给根会话保留短时提示。
+    if (result.source === 'guard') {
+      const root = ctx.sessions.get(info.rootSessionId)
+      if (root) {
+        const { ruleId, rationale, nextStep } = result
+        const item = { approvalId: action.approvalId, ruleId, rationale, nextStep, notified }
+        const recent = ctx.guardNotices.get(root) ?? []
+        ctx.guardNotices.set(root, [...recent.slice(-2), { until: Date.now() + 30_000, item }])
+      }
     }
     return result.decision
   }, { prepend: true })
