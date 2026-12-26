@@ -1,12 +1,15 @@
+import timers from 'node:timers/promises'
 import { normalizeConfig, resolveModel } from '../config.js'
 import { formatAction } from './action-format.js'
 import { inspectCommand } from './hard-guard.js'
 import { buildContext } from './context-builder.js'
 import { createTools } from './tools.js'
-import { callWithRetry, retryRateLimit, review } from './reviewer.js'
+import { abortable, callWithRetry, retryRateLimit, review } from './reviewer.js'
 import { createScheduler } from './scheduler.js'
 
 const deny = (source, rationale, nextStep) => ({ decision: 'rejected', source, rationale, nextStep })
+const inputDebounceMs = 200
+const maxRestarts = 3
 
 function setManualDeadline(job, deadline) {
   clearTimeout(job.timer)
@@ -71,11 +74,17 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
     return items
   }
 
+  function notifyUserInput(rootSessionId) {
+    for (const { view, onUserInput } of pending.values()) {
+      if (view.rootSessionId === rootSessionId && view.stage === 'reviewing') onUserInput?.()
+    }
+  }
+
   function answerPending({ sessionId, approvalId, decision }) {
     const job = pending.get(approvalId)
     if (!job?.view.answerable || job.view.rootSessionId !== sessionId || job.result) return false
     const now = Date.now()
-    if (job.view.stage === 'manual' && job.deadline != null && job.deadline <= now) {
+    if (job.deadline != null && job.deadline <= now) {
       job.expire()
       return false
     }
@@ -116,6 +125,7 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
     const job = {
       view, session: req.session,
       expire() {
+        if (view.stage === 'reviewing') return controller.abort(new DOMException('Review timed out', 'TimeoutError'))
         job.finish(deny('expired', zh ? '等待人工决定已超时。' : 'The time for a manual decision expired.'))
       },
       finish(result) {
@@ -135,15 +145,50 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
       view.queueAhead = 0
       const timeout = config.reviewer.timeoutSec * 1000
       job.deadline = started + timeout
-      job.timer = setTimeout(() => controller.abort(new DOMException('Review timed out', 'TimeoutError')), timeout)
+      job.timer = setTimeout(job.expire, timeout)
+      // 事件循环繁忙时，模型可能在截止时间之后、定时器回调之前返回。
+      function checkDeadline() {
+        if (!signal.aborted && Date.now() >= job.deadline) job.expire()
+        signal.throwIfAborted()
+      }
       const prepare = () => llm.prepare({ model, effort, sessionId }, signal)
       const prepared = await retryRateLimit(prepare, signal, stats)
-      signal.throwIfAborted()
       view.modelName = prepared.modelName ?? ''
       view.providerName = prepared.providerName ?? ''
-      const { events, history } = await readSession(req.session, signal)
+      // 新消息只使本轮材料和判断失效。重审沿用原来的名额、截止时间和用量统计。
+      for (let restarts = 0; ; restarts++) {
+        checkDeadline()
+        const attempt = new AbortController()
+        const current = AbortSignal.any([signal, attempt.signal])
+        let restartAt
+        job.onUserInput = () => {
+          restartAt = Date.now() + inputDebounceMs
+          attempt.abort()
+          // 人工接管可能紧接着结束审批，立即丢弃已失效的审查内容。
+          for (const key of ['systemPrompt', 'input', 'reasoning', 'rawOutput']) delete stats[key]
+        }
+        try {
+          const latest = await reviewOnce(prepared, current)
+          checkDeadline()
+          attempt.signal.throwIfAborted()
+          verdict = latest
+          return { ...verdict, source: 'model', decision: verdict.decision === 'allow' ? 'allowed-once' : 'rejected' }
+        } catch (error) {
+          if (!attempt.signal.aborted) throw error
+          checkDeadline()
+        }
+        if (restarts >= maxRestarts) {
+          return deny('fault', zh ? '连续收到新消息，未能按最新要求完成审查。' : 'New messages kept arriving before the review could finish.',
+            zh ? '请核对最新要求后重新申请。' : 'Check the latest instructions and submit the request again.')
+        }
+        while (restartAt > Date.now()) await timers.setTimeout(restartAt - Date.now(), undefined, { signal })
+      }
+    }
+
+    async function reviewOnce(prepared, signal) {
+      const { events, history } = await abortable(signal, () => readSession(req.session, signal))
       const sources = events.some(row => row.kind === 'denial')
-        ? await records.sources(rootSessionId, signal).catch(() => new Map()) : new Map()
+        ? await abortable(signal, () => records.sources(rootSessionId, signal)).catch(() => new Map()) : new Map()
       signal.throwIfAborted()
       const compress = async text => {
         const answer = await callWithRetry(prepared, {
@@ -153,9 +198,9 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
         return answer.text
       }
       const context = await buildContext({ events, action, sources, compress, contextWindow: prepared.contextWindow, signal })
+      signal.throwIfAborted()
       const tools = createTools({ cwd: action.workdir || action.cwd, allowShareReads: config.reviewer.allowShareReads, history, sources, signal })
-      verdict = await review({ prepared, context, tools, language, signal, stats })
-      return { ...verdict, source: 'model', decision: verdict.decision === 'allow' ? 'allowed-once' : 'rejected' }
+      return review({ prepared, context, tools, language, signal, stats })
     }
 
     async function decide() {
@@ -173,6 +218,7 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
         result = failure(error, signal.reason?.name === 'TimeoutError', zh)
         controller.abort()
       } finally {
+        job.onUserInput = null
         clearTimeout(job.timer)
         reviewed = Date.now()
       }
@@ -185,7 +231,8 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
       return decision.promise
     }
 
-    const result = await decide()
+    const decided = await decide()
+    const result = job.result ?? decided
     decision.resolve(result)
     pending.delete(approvalId)
     clearTimeout(job.timer)
@@ -204,7 +251,7 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
   }
 
   return {
-    request, getPending, answerPending, stats: scheduler.stats, refresh: scheduler.refresh,
+    request, getPending, answerPending, notifyUserInput, stats: scheduler.stats, refresh: scheduler.refresh,
     releaseInactive(active) {
       for (const job of pending.values()) {
         if (!active(job.session)) job.finish(deny('cancelled'))

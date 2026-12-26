@@ -40,11 +40,35 @@ function parse(text) {
   try { return JSON.parse(text) } catch { return undefined }
 }
 
+function* withPendingInput(snapshot) {
+  const queues = { 'next-step': [], 'next-turn': [] }
+  const committed = new Set()
+  for (const event of snapshot) {
+    yield event
+    const { type, data, seq } = event
+    if (type === 'user/message' && data.id != null) committed.add(data.id)
+    if (type !== 'agent/inbox/spliced') continue
+    const { target, start, removedCount, inserted } = data
+    const queue = queues[target]
+    if (!Array.isArray(queue) || !Array.isArray(inserted)) continue
+    // 快照可能缺少队首记录。只在现有范围内增删，保留其他来源的消息以免后续下标错位。
+    const offset = Number.isSafeInteger(start) ? Math.max(0, start) : queue.length
+    queue.splice(offset, removedCount ?? 0, ...inserted.map(data => ({ type: 'user/message', data, seq })))
+  }
+  for (const queue of [queues['next-step'], queues['next-turn']]) {
+    for (const event of queue) {
+      const { id, source } = event.data
+      if (committed.has(id)) continue
+      if (source?.kind === 'user' || source?.kind === 'user-question-reply') yield event
+    }
+  }
+}
+
 function collect(session, snapshot, parents, events, history, signal) {
   const visible = new Set(session.surface.nodes)
   const questions = new Map()
   const approvals = new Map()
-  for (const { seq, type, data, surfaceOp } of snapshot) {
+  for (const { seq, type, data, surfaceOp } of withPendingInput(snapshot)) {
     signal?.throwIfAborted()
     const add = (kind, text, extra, include = true) => {
       if (!text) return

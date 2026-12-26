@@ -9,6 +9,10 @@ const message = (kind, text, source = {}) => ({
   type: 'user/message', surfaceOp: 'append',
   data: { source: { kind, ...source }, content: content(text) },
 })
+const input = (id, text, kind = 'user', source) => ({ id, ...message(kind, text, source).data })
+const splice = (target, start, inserted, removedCount, outcome) => ({
+  type: 'agent/inbox/spliced', data: { target, start, inserted, removedCount, outcome },
+})
 function session(id, rows, header = {}) {
   const events = rows.map((row, seq) => ({ ...row, seq }))
   return {
@@ -18,6 +22,63 @@ function session(id, rows, header = {}) {
     requestHeader: () => ({ config: { provider: 'provider', model: id } }),
   }
 }
+
+test('pending input follows inbox order after claims, cancellations and replacements', async () => {
+  const root = session('root', [
+    splice('next-turn', 0, [input('a', '撤回'), input('b', '下轮再检查')]),
+    splice('next-step', 0, [input('c', '已经取走'), input('d', '进度汇报', 'agent-message'), input('e', '原计划')]),
+    splice('next-step', 0, [], 1),
+    splice('next-turn', 0, [], 1, 'canceled'),
+    splice('next-step', 1, [input('f', '只看本地文件')], 1, 'canceled'),
+    splice('next-step', 0, [input('g', '先暂停')]),
+    message('user', '当前指令'),
+  ])
+  const { events, history } = await readSession({}, root)
+  assert.deepEqual(events.map(row => [row.seq, row.kind, row.text]), [
+    [6, 'user', '当前指令'], [5, 'user', '先暂停'], [4, 'user', '只看本地文件'], [0, 'user', '下轮再检查'],
+  ])
+  assert.deepEqual(history, events)
+})
+
+test('inbox deduplication uses committed message IDs and preserves pending question replies', async () => {
+  const reply = JSON.stringify({ answers: [{ id: 'q', selected: ['仅测试环境'] }] })
+  const root = session('root', [
+    { type: 'tool/call', data: { name: 'ask_user_question', callId: 'ask',
+      arguments: JSON.stringify({ questions: [{ id: 'q', question: '发布到哪里？' }] }) } },
+    splice('next-step', 0, [input('a', '同一句话'), input('b', '同一句话')]),
+    splice('next-turn', 0, [input('c', reply, 'user-question-reply', { callId: 'ask' })]),
+    { type: 'user/message', surfaceOp: 'append', data: input('a', '同一句话') },
+  ])
+  const { events, history } = await readSession({}, root)
+  assert.deepEqual(events.map(row => [row.seq, row.kind, row.text]), [
+    [3, 'user', '同一句话'], [1, 'user', '同一句话'], [2, 'question', '发布到哪里？'], [2, 'answer', '仅测试环境'],
+  ])
+  assert.deepEqual(history.slice(1), events)
+})
+
+test('a delegated review keeps the pending root instruction verbatim even during compression', async () => {
+  const interrupt = splice('next-step', 0, [input('new', '暂停渲染，保留已生成的文件。')])
+  const root = session('root', [message('user', '开始渲染'), message('user', '补充说明'.repeat(1000)), interrupt])
+  const child = session('child', [interrupt, message('agent-message', '渲染封面', { senderSessionId: 'root' })],
+    { origin: 'subagent', parentSession: 'root' })
+  child.inheritedEventCount = 1
+  const { events, history } = await readSession({ sessions: new Map([['root', root]]) }, child)
+  const pending = { sessionId: 'root', seq: 2, kind: 'user', text: '暂停渲染，保留已生成的文件。' }
+  assert.deepEqual(events.filter(e => e.text === pending.text), [pending])
+  assert.deepEqual(history.filter(e => e.text === pending.text), [pending])
+  const text = await buildContext({ events, action: {}, contextWindow: 4096, compress: async () => '已压缩' })
+  assert.match(text, /已压缩.*用户指令\] root#2\n暂停渲染，保留已生成的文件。.*渲染封面/s)
+})
+
+test('a partial inbox snapshot tolerates out-of-range positions and retains new input', async () => {
+  const root = session('root', [
+    splice('next-step', 8, [input('a', '改用副本')]),
+    splice('next-turn', 0, [input('b', '原计划')]),
+    splice('next-turn', 0, [input('c', '先核对范围')], 10, 'canceled'),
+  ])
+  const { events } = await readSession({}, root)
+  assert.deepEqual(events.map(e => e.text), ['改用副本', '先核对范围'])
+})
 
 test('delegations share the live root selection, retain original prompts and omit inherited copies', async () => {
   const goal = message('user', '重建索引')

@@ -9,6 +9,15 @@ export function shouldReview(ctx, session, config) {
   return !!session && ctx.permissionPresets.current(session) === 'auto-approve'
 }
 
+function isNewUserInput(session, { seq, type, data, surfaceOp }) {
+  if (seq < session.firstLiveSeq) return false
+  if (type === 'agent/inbox/spliced') {
+    return Array.isArray(data?.inserted) && data.inserted.some(message => message?.source?.kind === 'user')
+  }
+  // 压缩历史时写入的替代消息不代表用户又发了一次指令。
+  return type === 'user/message' && (!surfaceOp || surfaceOp === 'append') && data?.source?.kind === 'user'
+}
+
 // 宿主在发送请求前写入审批编号。并行调用可能交错，不能直接取最后一条。
 function escalation(session, { callId, toolName, reason }) {
   if (!callId) return
@@ -84,6 +93,10 @@ export function bindApproval(ctx, { getConfig, runtime, setApprovalPolicy, creat
   ctx.on('session/disposed', session => { changed.delete(session) })
   ctx.on('loader/volatile-update', refresh)
   ctx.on('session/event', (session, event) => {
+    if (isNewUserInput(session, event)) {
+      const root = rootSession(ctx, session)
+      if (root) runtime.notifyUserInput?.(root.id)
+    }
     if (session.header.origin === 'subagent') {
       // 宿主在事件发布期间禁止追加同一会话的日志。轮次结束时还原策略，便于日后恢复。
       if (event.type === 'turn/end') return Promise.resolve().then(() => restore(session))

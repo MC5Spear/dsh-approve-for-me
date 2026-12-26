@@ -15,7 +15,7 @@ const allow = { decision: 'allow', risk: 'low', authorization: 'explicit', ratio
 const deny = { ...allow, decision: 'deny', rationale: '超出范围。', nextStep: '请确认范围。' }
 const reply = value => ({ text: JSON.stringify(value), usage: { inputTokens: 10, totalTokens: 15 } })
 
-function setup(raw = {}, call = () => reply(allow), { events = [], history = [], sources = new Map() } = {}) {
+function setup(raw = {}, call = () => reply(allow), { events = [], history = [], sources = new Map(), readSession } = {}) {
   const rows = [], prepared = []
   const runtime = createRuntime({
     getConfig: () => normalizeConfig(raw),
@@ -24,7 +24,7 @@ function setup(raw = {}, call = () => reply(allow), { events = [], history = [],
       prepared.push({ ...selection, signal })
       return { modelName: 'Flash', providerName: 'Cloud', contextWindow: 1000, call }
     } },
-    readSession: async () => ({ events, history }),
+    readSession: readSession ?? (async () => ({ events, history })),
     records: {
       async sources() { return sources },
       async append(record, options) { rows.push({ ...record, capture: options.capture }) },
@@ -66,6 +66,13 @@ test('DSH shell actions omit presentation metadata and preserve execution option
     justification: 'escalate sandbox to workspace-write: create task' })
   assert.deepEqual(JSON.parse(task.params), { description: 'check files' })
   assert.equal(task.justification, 'create task')
+  for (const justification of [
+    '  允许本次操作使用 danger-full-access 权限: 核对时区',
+    'Allow this operation with danger-full-access permissions:\n核对时区',
+    'escalate sandbox to danger-full-access: 核对时区',
+  ]) {
+    assert.equal(formatAction({ ...base, justification }).justification, '核对时区')
+  }
 })
 
 test('review receives the escalation target separately from the clean command and reason', async () => {
@@ -336,4 +343,209 @@ test('time starts on dispatch, takeover and disposal release slots even if the m
   assert.deepEqual(runtime.stats(), { running: 0, queued: 0 })
   for (const result of await Promise.all([last, waiting, ask()])) assert.equal(result.source, 'cancelled')
   assert.equal(prepared.length, 3)
+})
+
+test('new input supersedes an in-flight review, coalesces a burst and keeps only the latest judgment', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const old = Promise.withResolvers()
+  const calls = [], reads = []
+  const events = [{ sessionId: 'root', seq: 0, kind: 'user', text: '生成封面。' }]
+  const { ask, runtime, rows, prepared } = setup({}, input => {
+    calls.push(input)
+    if (calls.length === 1) return { ...reply(allow), text: '', reasoning: '原计划', toolCalls: [
+      { id: 'check', name: 'read_history', args: { sessionId: 'root' } },
+    ] }
+    if (calls.length === 2) return { ...reply(allow), text: 'invalid', reasoning: '旧判断' }
+    if (calls.length === 3) return old.promise
+    return { ...reply(deny), reasoning: '用户已调整范围。' }
+  }, { readSession: async (_, signal) => {
+    reads.push(signal)
+    return { events: events.slice(), history: events.slice() }
+  } })
+  const result = ask({ sessionId: 'child' })
+  await turn()
+  assert.equal(calls.length, 3)
+  events.push({ sessionId: 'root', seq: 1, kind: 'user', text: '暂停生成。' })
+  runtime.notifyUserInput('root')
+  assert.equal(calls[2].signal.aborted, true)
+  assert.equal(prepared[0].signal.aborted, false)
+  await turn()
+  t.mock.timers.tick(150)
+  events.push({ sessionId: 'root', seq: 2, kind: 'user', text: '只核对尺寸。' })
+  runtime.notifyUserInput('root')
+  t.mock.timers.tick(199)
+  await turn()
+  assert.equal(reads.length, 1)
+  t.mock.timers.tick(1)
+  await turn()
+  assert.equal(reads.length, 2)
+  assert.equal(reads[1].aborted, false)
+  assert.match(calls[3].messages[0].content, /暂停生成。.*只核对尺寸。/s)
+  assert.equal((await result).decision, 'rejected')
+  old.resolve(reply(allow))
+  await turn()
+  assert.equal(rows.length, 1)
+  const [row] = rows
+  assert.equal(row.source, 'model')
+  assert.equal(row.calls, 4)
+  assert.equal(row.toolCalls, 1)
+  assert.deepEqual(row.usage, { inputTokens: 30, totalTokens: 45 })
+  assert.equal(row.input, calls[3].messages[0].content)
+  assert.equal(row.reasoning, '用户已调整范围。')
+  assert.equal(row.rawOutput, JSON.stringify(deny))
+  assert.equal(row.rationale, deny.rationale)
+})
+
+test('a stale session read cannot hold up the next review or start a late model call', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const stale = Promise.withResolvers()
+  let reads = 0, calls = 0
+  const { ask, runtime } = setup({}, () => { calls++; return reply(allow) }, {
+    readSession: async () => ++reads === 1 ? stale.promise : { events: [], history: [] },
+  })
+  const result = ask()
+  await turn()
+  runtime.notifyUserInput('root')
+  await turn()
+  t.mock.timers.tick(200)
+  assert.equal((await result).decision, 'allowed-once')
+  stale.resolve({ events: [], history: [] })
+  await turn()
+  assert.equal(reads, 2)
+  assert.equal(calls, 1)
+})
+
+test('only reviews running in the same task restart, including concurrent subagents', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const signals = []
+  const { ask, pending, runtime, rows } = setup({ concurrency: { allowParallelTask: true } }, ({ signal }) => {
+    signals.push(signal)
+    return signals.length <= 3 ? new Promise(() => {}) : reply(allow)
+  })
+  const tasks = [ask(), ask({ sessionId: 'child', approvalId: 'b' }), ask({ approvalId: 'c' })]
+  const other = ask({ sessionId: 'other', rootSessionId: 'other', approvalId: 'd' })
+  await turn()
+  runtime.notifyUserInput('root')
+  assert.deepEqual(signals.map(s => s.aborted), [true, true, false])
+  assert.deepEqual(pending().map(p => p.stage), ['reviewing', 'reviewing', 'queued'])
+  await turn()
+  t.mock.timers.tick(200)
+  assert.ok((await Promise.all(tasks)).every(r => r.decision === 'allowed-once'))
+  assert.equal(rows.find(r => r.approvalId === 'c').calls, 1)
+  assert.equal(signals[2].aborted, false)
+  runtime.stop()
+  assert.equal((await other).source, 'cancelled')
+})
+
+test('a fourth interruption discards the stale review and uses the configured fallback', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  for (const fallback of ['reject', 'ask']) {
+    const calls = []
+    const { ask, answer, pending, rows, runtime } = setup({ fallback }, ({ signal }) => {
+      calls.push(signal)
+      return new Promise(() => {})
+    })
+    const result = ask()
+    await turn()
+    for (let i = 0; i < 4; i++) {
+      assert.equal(calls.length, i + 1)
+      runtime.notifyUserInput('root')
+      assert.equal(calls[i].aborted, true)
+      await turn()
+      t.mock.timers.tick(200)
+      await turn()
+    }
+    if (fallback === 'ask') {
+      const [manual] = pending()
+      assert.equal(manual.stage, 'manual')
+      assert.match(manual.rationale, /最新要求/)
+      runtime.notifyUserInput('root')
+      t.mock.timers.tick(1000)
+      await turn()
+      assert.equal(pending()[0].remainingSec, manual.remainingSec - 1)
+      assert.equal(answer('rejected'), true)
+    }
+    assert.equal((await result).source, fallback === 'ask' ? 'manual' : 'fault')
+    assert.equal(calls.length, 4)
+    assert.equal(rows[0].decision, 'rejected')
+    assert.equal(rows[0].rawOutput, undefined)
+    assert.equal(rows[0].input, undefined)
+  }
+})
+
+test('takeover, host cancellation and the original deadline stop both debounce and restarted calls', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  for (const phase of ['debounce', 'restarted']) {
+    for (const source of ['manual', 'cancelled', 'timeout']) {
+      const controller = new AbortController()
+      const signals = []
+      const { ask, answer, runtime, pending, rows } = setup({ reviewer: { timeoutSec: 1 } }, ({ signal }) => {
+        signals.push(signal)
+        return new Promise(() => {})
+      })
+      const result = ask({ signal: controller.signal })
+      await turn()
+      t.mock.timers.tick(phase === 'debounce' ? 900 : 700)
+      runtime.notifyUserInput('root')
+      await turn()
+      if (phase === 'restarted') {
+        t.mock.timers.tick(200)
+        await turn()
+      }
+      if (source === 'manual') assert.equal(answer('allowed-once'), true)
+      if (source === 'cancelled') controller.abort()
+      if (source === 'timeout') t.mock.timers.tick(100)
+      assert.equal((await result).source, source)
+      assert.deepEqual(pending(), [])
+      assert.deepEqual(runtime.stats(), { running: 0, queued: 0 })
+      t.mock.timers.tick(1000)
+      await turn()
+      assert.equal(signals.length, phase === 'debounce' ? 1 : 2)
+      assert.ok(signals.every(s => s.aborted))
+      assert.equal(rows.length, 1)
+      assert.equal(rows[0].reviewMs, source === 'timeout' ? 1000 : 900)
+    }
+  }
+})
+
+test('a delayed timeout callback cannot let a restart or a late approval pass the deadline', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  for (const phase of ['debounce', 'model', 'takeover']) {
+    const late = Promise.withResolvers()
+    let calls = 0
+    const { ask, runtime, answer, rows } = setup({ reviewer: { timeoutSec: 1 } }, () => {
+      calls++
+      return late.promise
+    })
+    const result = ask()
+    await turn()
+    runtime.notifyUserInput('root')
+    await turn()
+    t.mock.timers.tick(200)
+    if (phase !== 'debounce') await turn()
+    t.mock.timers.setTime(Date.now() + 801)
+    if (phase === 'takeover') assert.equal(answer('allowed-once'), false)
+    late.resolve(reply(allow))
+    assert.equal((await result).source, 'timeout')
+    assert.equal(calls, phase === 'debounce' ? 1 : 2)
+    assert.equal(rows[0].decision, 'rejected')
+  }
+})
+
+test('takeover or cancellation immediately after input cannot record obsolete reasoning', async () => {
+  for (const source of ['manual', 'cancelled']) {
+    const controller = new AbortController()
+    const { ask, runtime, answer, rows } = setup({}, ({ messages }) => messages.length === 1
+      ? { ...reply(allow), text: 'invalid', reasoning: '原计划' } : new Promise(() => {}))
+    const result = ask({ signal: controller.signal })
+    await turn()
+    runtime.notifyUserInput('root')
+    if (source === 'manual') assert.equal(answer('rejected'), true)
+    else controller.abort()
+    assert.equal((await result).source, source)
+    assert.equal(rows[0].calls, 2)
+    assert.equal(rows[0].usage.totalTokens, 15)
+    assert.equal(rows[0].reasoning, undefined)
+    assert.equal(rows[0].rawOutput, undefined)
+  }
 })

@@ -437,6 +437,26 @@ test('two panels of one session share catalog reads and reflect the same saved o
   for (const button of buttons) assert.match(button.textContent, /Pro/)
 })
 
+test('compact reviews show a single-line justification and fall back to the action summary', async t => {
+  const { show, container, handlers } = await host(t)
+  const justification = '  检查脚本\n  sample.js 的语法。  '
+  handlers.getPending = () => ({ items: [
+    { ...review, action: { ...action, justification } },
+    { ...review, approvalId: 'blank', action: { ...action, justification: ' \n\t ' } },
+    { ...review, approvalId: 'missing' },
+  ] })
+  await show('conversation.input.dock')
+  const summaries = [...container.querySelectorAll('.afm-pending-summary')]
+  assert.deepEqual(summaries.map(node => node.textContent), [
+    '检查脚本 sample.js 的语法。', action.summary, action.summary,
+  ])
+  await click(/人工接管/)
+  const expanded = container.querySelector('section')
+  assert.equal(expanded.querySelector('.afm-pending-summary'), null)
+  assert.ok(expanded.textContent.includes(justification))
+  assert.ok(expanded.textContent.includes(action.command))
+})
+
 test('a compact review can be taken over, while a queued subagent can only be inspected', async t => {
   const { show, container, handlers, calls } = await host(t)
   const queued = { ...review, approvalId: 'child', sessionId: 'sub', stage: 'queued', remainingSec: null, queueAhead: 2, answerable: false }

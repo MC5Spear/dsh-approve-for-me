@@ -3,8 +3,8 @@ import { parseVerdict, reviewPrompt } from './prompt.js'
 
 const retries = Symbol('rateLimitRetries')
 
-// 有的模型连接不会立即响应取消。接管后直接结束等待，让下一条申请开始审查。
-async function abortable(signal, start) {
+// 会话读取和模型调用可能不会立即响应取消。先结束等待，避免阻塞重审或下一条申请。
+export async function abortable(signal, start) {
   if (!signal) return start()
   signal.throwIfAborted()
   const cancelled = Promise.withResolvers()
@@ -56,6 +56,7 @@ export async function review({ prepared, context, tools, language, signal, stats
   for (;;) {
     const definitions = rounds < 8 && !repaired ? tools.definitions : []
     const reply = await callWithRetry(prepared, { system, messages, tools: definitions, signal }, stats)
+    signal?.throwIfAborted()
     const { text, reasoning, toolCalls = [] } = reply
     if (reasoning) stats.reasoning = stats.reasoning ? stats.reasoning + '\n' + reasoning : reasoning
     messages.push({ role: 'assistant', content: text, reasoning, toolCalls })

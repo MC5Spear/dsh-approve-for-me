@@ -113,7 +113,8 @@ function PendingCard({ item, rpc, sessionId, t, refresh, expanded, catalog }) {
       : h('button', {
         type: 'button', className: 'afm-btn', 'aria-expanded': open, onClick: () => setOpen(!open),
       }, t(open ? 'aCollapse' : toggle))),
-  !open && !manual && !queued && h('div', { className: 'afm-pending-summary afm-muted' }, action.summary),
+  !open && !manual && !queued && h('div', { className: 'afm-pending-summary afm-muted' },
+    action.justification?.replace(/\s+/g, ' ').trim() || action.summary),
   (open || manual) && h('div', { className: 'afm-pending-body' },
     manual && h('div', { className: 'afm-reason' },
       h('strong', null, effort ? name + ' · ' + effort.name : name),

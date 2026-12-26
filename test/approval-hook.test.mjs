@@ -1,12 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { setImmediate as turn } from 'node:timers/promises'
+import { createRuntime } from '../src/core/runtime.js'
 import { bindApproval } from '../src/host/approval-hook.js'
+import { readSession } from '../src/host/session-reader.js'
 import { missingCapabilities } from '../src/host/capability.js'
 import { normalizeConfig } from '../src/config.js'
 import { registerRpc } from '../src/host/rpc-service.js'
 import { schemas } from '../typert.host.js'
 
-function fixture() {
+function fixture(notifyUserInput) {
   const args = { command: 'pwd', sandbox_permissions: 'danger-full-access', justification: '查看目录' }
   const events = [
     { type: 'tool/call', data: { callId: 'c', name: 'pwsh', arguments: JSON.stringify(args) } },
@@ -45,11 +48,88 @@ function fixture() {
   const dispose = bindApproval(ctx, {
     getConfig: () => config, createUserMessage: msg => msg,
     setApprovalPolicy(session, policy) { changes.push(policy); session.policy = policy },
-    runtime: { request(r) { reviews.push(r); return result }, releaseInactive() {} },
+    runtime: { request(r) { reviews.push(r); return result }, releaseInactive() {}, notifyUserInput },
   })
   const ask = () => hooks['approval/request'](request, () => 'native')
   return { ctx, root, child, args, config, hooks, changes, ask, reviews, notices, request, events, result, dispose }
 }
+
+test('each live user insertion or submission notifies its delegation root once', () => {
+  const roots = []
+  const { hooks, root, child } = fixture(id => roots.push(id))
+  const emit = hooks['session/event']
+  const user = { source: { kind: 'user' } }
+  const side = { id: 'side', header: { origin: 'side', parentSession: root.id } }
+  root.firstLiveSeq = 7
+  emit(root, { seq: 7, type: 'agent/inbox/spliced', data: {
+    target: 'next-step', start: 0, inserted: [{ source: { kind: 'agent-message' } }, user, user],
+  } })
+  emit(child, { type: 'agent/inbox/spliced', data: {
+    target: 'next-turn', start: 0, removedCount: 1, outcome: 'canceled', inserted: [user],
+  } })
+  emit(child, { type: 'user/message', surfaceOp: 'append', data: user })
+  emit(side, { type: 'user/message', data: user })
+  assert.deepEqual(roots, [root.id, root.id, root.id, side.id])
+})
+
+test('history, queue removals, injected notices and missing delegation roots do not restart reviews', () => {
+  const roots = []
+  const { hooks, root } = fixture(id => roots.push(id))
+  const emit = hooks['session/event']
+  const user = { source: { kind: 'user' } }
+  const notice = { source: { kind: 'user-approval' } }
+  root.firstLiveSeq = 7
+  emit(root, { seq: 6, type: 'user/message', surfaceOp: 'append', data: user })
+  emit(root, { seq: 7, type: 'user/message', surfaceOp: { op: 'replace', startSeq: 2, endSeq: 3 }, data: user })
+  emit(root, { seq: 8, type: 'user/message', surfaceOp: 'append', data: notice })
+  for (const inserted of [[], [notice, { source: { kind: 'agent-message' } }], undefined, user]) {
+    emit(root, { type: 'agent/inbox/spliced', data: { target: 'next-step', start: 0, removedCount: 1, inserted } })
+  }
+  const orphan = { id: 'orphan', header: { origin: 'subagent', parentSession: 'missing' } }
+  emit(orphan, { type: 'user/message', surfaceOp: 'append', data: user })
+  assert.deepEqual(roots, [])
+})
+
+test('a child approval sees root inbox messages both before and during model review', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { ctx, root, child, config, request, hooks, ask } = fixture()
+  const inbox = [], calls = [], records = []
+  root.snapshotEvents = () => inbox.slice()
+  request.agent.session = child
+  const getConfig = () => config
+  const runtime = createRuntime({
+    getConfig, getOverride: () => undefined,
+    readSession: (session, signal) => readSession(ctx, session, signal),
+    records: { append: async row => records.push(row) },
+    llm: { prepare: async () => ({ call(input) {
+      calls.push(input)
+      if (calls.length === 1) return new Promise(() => {})
+      return { text: JSON.stringify({ decision: 'deny', risk: 'low', authorization: 'conflicting',
+        rationale: '用户已撤回授权。', nextStep: '请保留现有文件。' }) }
+    } }) },
+  })
+  bindApproval(ctx, { runtime, getConfig, createUserMessage: message => message })
+  function send(text) {
+    const seq = inbox.length
+    const message = { id: String(seq), source: { kind: 'user' }, content: [{ type: 'text', text }] }
+    const event = { seq, type: 'agent/inbox/spliced', data: { target: 'next-step', start: seq, inserted: [message] } }
+    inbox.push(event)
+    hooks['session/event'](root, event)
+  }
+  send('请核对目录。')
+  const result = ask()
+  await turn()
+  assert.match(calls[0].messages[0].content, /请核对目录。/)
+  send('不用检查了。')
+  assert.equal(calls[0].signal.aborted, true)
+  await turn()
+  t.mock.timers.tick(200)
+  assert.equal(await result, 'rejected')
+  assert.match(calls[1].messages[0].content, /请核对目录。.*不用检查了。/s)
+  assert.equal(records.length, 1)
+  assert.equal(records[0].calls, 2)
+  assert.equal(records[0].sessionId, child.id)
+})
 
 test('live children follow root switches and hot updates, preserving user-selected ask on disposal', () => {
   const { ctx, child, root, config, hooks, dispose } = fixture()
