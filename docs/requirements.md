@@ -57,7 +57,7 @@
 2. 普通会话仅在选择 `auto-approve` 时由插件接管。其他访问模式（包括官方 `auto`）由宿主处理。
 3. 会话属于委派子代理时：
    - 子代理自身选择官方 `auto` 时，仍由宿主处理。
-   - 其他子代理在 `trigger.subagents` 为 `true`（默认）且根会话处于 `auto-approve` 时，由插件在启动阶段将审批策略从宿主默认的 `never` 调整为 `ask`，以接收审批请求。审查模型与并发限制沿用根会话的设置。
+   - 其他子代理在 `trigger.subagents` 为 `true`（默认）且根会话处于 `auto-approve` 时，由插件在启动阶段开启审批通道（子代理本身为 `workspace-write` 沙箱时同步将访问模式设为 `auto-approve`，使子代理界面也显示「自动审批」；若子代理本身为只读沙箱，则仅调整审批策略为 `ask`，不放大其沙箱范围）。审查模型与并发限制沿用根会话的设置。
    - 若 `trigger.subagents` 为 `false` 或根会话未处于 `auto-approve`，插件不修改子代理策略，也不接管申请。
    - **委派子代理的申请不会转交人工**。无论 `fallback` 配置为何，审查未放行、命中安全底线、故障或超时时均直接拒绝，并按 `notify` 设置向父会话发送原因。
 4. 申请权限超过 `allowEscalationTo` 上限（例如上限设为 `workspace-write` 但请求申请 `danger-full-access`）→ 直接拒绝并说明原因，不调用审查模型。

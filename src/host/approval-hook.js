@@ -47,11 +47,23 @@ export function bindApproval(ctx, { getConfig, runtime, setApprovalPolicy, creat
   function restore(child) {
     if (changed.delete(child) && ctx.approval.overrideOf(child) === 'ask') setApprovalPolicy(child, 'never')
   }
+  function enableChild(session) {
+    const sandbox = ctx.sandboxPolicy?.resolve?.({ session })?.mode
+    if (sandbox === 'workspace-write' && typeof ctx.permissionPresets.set === 'function') {
+      try {
+        ctx.permissionPresets.set(session, 'auto-approve')
+        return
+      } catch {
+        // 同步模式名失败时退回仅改审批策略，避免影响子代理继续运行。
+      }
+    }
+    setApprovalPolicy(session, 'ask')
+  }
   function syncChild(session) {
     if (session?.header.origin !== 'subagent') return
     if (!shouldReview(ctx, session, getConfig())) return restore(session)
     if (ctx.approval.overrideOf(session) === 'never') {
-      setApprovalPolicy(session, 'ask')
+      enableChild(session)
       changed.add(session)
     }
   }

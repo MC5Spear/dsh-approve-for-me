@@ -183,6 +183,31 @@ test('subagent/start can enable a local child when agent/created was missed', ()
   assert.deepEqual(changes, ['ask'])
 })
 
+test('workspace-write children display auto-approve while read-only children keep their sandbox', () => {
+  const { ctx, root, child, hooks, dispose } = fixture()
+  const readonly = {
+    ...child, id: 'ro', mode: 'read-only', sandbox: 'read-only', policy: 'never',
+  }
+  child.sandbox = 'workspace-write'
+  const presetSets = []
+  ctx.sandboxPolicy = { resolve: ({ session }) => ({ mode: session.sandbox }) }
+  ctx.permissionPresets.set = (session, preset) => {
+    presetSets.push([session.id, preset])
+    session.mode = preset
+    session.policy = 'ask'
+  }
+  ctx.sessions.list = () => [root, child, readonly]
+  hooks['loader/volatile-update']()
+  assert.deepEqual(presetSets, [['s', 'auto-approve']])
+  assert.equal(child.mode, 'auto-approve')
+  assert.equal(child.policy, 'ask')
+  assert.equal(readonly.mode, 'read-only')
+  assert.equal(readonly.policy, 'ask')
+  dispose()
+  assert.equal(child.policy, 'never')
+  assert.equal(readonly.policy, 'never')
+})
+
 test('a child finishes with its original policy and can resume under the current root mode', async () => {
   const { hooks, child, config } = fixture()
   hooks['agent/created']({ agent: { session: child } })

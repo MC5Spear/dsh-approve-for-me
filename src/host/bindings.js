@@ -17,6 +17,7 @@ export function hostServices(ctx) {
     llm: ctx.llm,
     sessions: ctx.sessions,
     get permissionPresets() { return ctx.get('permissionPresets') },
+    get sandboxPolicy() { return ctx.get('sandboxPolicy') },
     get workingDirectory() { return ctx.get('workingDirectory') },
     get agents() { return ctx.get('agents') },
     get configEditor() { return ctx.get('configEditor') },
