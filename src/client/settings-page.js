@@ -64,9 +64,10 @@ function modelSelect(t, list, label, value, set, used = []) {
   function choose({ target }) {
     if (!used.includes(target.value)) set(target.value)
   }
-  return h('select', { 'aria-label': t(label), value, onChange: choose },
+  const selected = list.find(item => item.id === value)
+  return h('select', { 'aria-label': t(label), title: selected?.label, value, onChange: choose },
     label === 'sModel' && h('option', { value: '' }, t('sFollow')),
-    value && !list.some(item => item.id === value) && h('option', { value }, t('sUnavailable')),
+    value && !selected && h('option', { value }, t('sUnavailable')),
     list.map(({ id, label }) => h('option', { key: id, value: id, disabled: id !== value && used.includes(id) }, label)))
 }
 
@@ -149,7 +150,8 @@ function SettingGroups({ t, value, change, catalog }) {
     segment('sFallback', value.fallback, update(null, 'fallback'), fallback, 'sFallbackHelp'),
     row('sTimeout', 'sTimeoutHelp', numberInput(t, 'sTimeout', reviewer.timeoutSec, update('reviewer', 'timeoutSec'), 'sSeconds'))),
 
-    group('sScope', [t(cardStyle[ui.cardStyle]), t(trigger.subagents ? 'sWithSubs' : 'sMainOnly'), t(escalation[value.allowEscalationTo])],
+    group('sScope', [t(cardStyle[ui.cardStyle]), t(trigger.subagents ? 'sWithSubs' : 'sMainOnly'),
+      t('sAccessLimit', { level: t(escalation[value.allowEscalationTo]) })],
     segment('sStyle', ui.cardStyle, update('ui', 'cardStyle'), cardStyle, 'sStyleHelp'),
     toggle('sSubagents', trigger.subagents, update('trigger', 'subagents')),
     toggle('sShare', reviewer.allowShareReads, update('reviewer', 'allowShareReads')),

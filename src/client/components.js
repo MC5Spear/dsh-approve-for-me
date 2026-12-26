@@ -14,7 +14,8 @@ export function Icon({ size = 20 }) {
 export function models(catalog) {
   return catalog.flatMap(provider => provider.models.map(model => ({
     ...model, id: provider.id + '/' + model.id, providerName: provider.name,
-    label: provider.name ? model.name + ' (' + provider.name + ')' : model.name,
+    label: provider.name && !model.name.endsWith(' (' + provider.name + ')')
+      ? model.name + ' (' + provider.name + ')' : model.name,
   })))
 }
 
@@ -26,7 +27,8 @@ export function Action({ action, t, copy }) {
   const [feedback, setFeedback] = React.useState('')
   const timer = React.useRef()
   React.useEffect(() => () => clearTimeout(timer.current), [])
-  const operation = [action.command, action.params].filter(Boolean).join('\n')
+  const operation = action.command || action.params
+  const access = action.requestedMode && t(action.requestedMode === 'workspace-write' ? 'sWorkspace' : 'sFullAccess')
   const directory = action.workdir || action.cwd
   async function copyAction(event) {
     const clipboard = event.currentTarget.ownerDocument.defaultView.navigator.clipboard
@@ -41,9 +43,12 @@ export function Action({ action, t, copy }) {
   }
   return h('div', { className: 'afm-action' },
     h('div', { className: 'afm-action-title' },
-      h('strong', null, [t(operation ? 'operation' : 'summary'), action.tool].filter(Boolean).join(' · ')),
+      h('strong', null, [t(operation ? 'operation' : 'summary'), action.tool,
+        access && t('requestedAccess', { level: access })].filter(Boolean).join(' · ')),
       copy && h('button', { type: 'button', className: 'afm-btn', onClick: copyAction }, t(feedback || 'copy'))),
     h('pre', null, operation || action.summary),
+    action.command && action.params && h('details', null,
+      h('summary', null, t('options')), h('pre', null, action.params)),
     directory && h('div', null, t('directory'), ' ', h('code', null, directory)),
     action.justification && h('div', { className: 'afm-muted' }, t('justification'), ' ', action.justification))
 }

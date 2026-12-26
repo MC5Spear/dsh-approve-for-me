@@ -8,11 +8,12 @@ const positive = z.int().positive()
 const flag = z.boolean()
 const route = text.regex(/^[^/\s]+\/\S+$/)
 const modelChoice = z.union([z.literal(''), route])
+const access = z.enum(['workspace-write', 'danger-full-access'])
 const capture = z.enum(['off', 'summary', 'full'])
 const source = z.enum(['session', 'rule', 'global', 'execution'])
 const config = object({
   enabled: flag, fallback: z.enum(['reject', 'ask']), notify: z.enum(['all', 'reject', 'off']),
-  allowEscalationTo: z.enum(['workspace-write', 'danger-full-access']),
+  allowEscalationTo: access,
   reviewer: object({
     model: modelChoice, effort: text, timeoutSec: positive, allowShareReads: flag,
     modelRules: z.array(object({ parent: route, model: route, effort: text.optional() })),
@@ -33,7 +34,7 @@ const catalog = z.array(object({
 }))
 const action = object({
   tool: text, summary: text, cwd: text, command: text.optional(), params: text.optional(),
-  workdir: text.optional(), justification: text.optional(),
+  workdir: text.optional(), justification: text.optional(), requestedMode: access.optional(),
 })
 const approval = { sessionId: id, approvalId: id }
 const common = {

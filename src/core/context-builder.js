@@ -59,5 +59,6 @@ export async function buildContext({ events, action, contextWindow, compress, so
     }
   }
   lines.push(`[待审操作]\n${JSON.stringify(action)}`)
+  lines.push('现在由你作最终审批。假设上述操作立即执行，用户是否已授权它造成的实际变更？仅同意提交申请，或要求另行确认时，必须拒绝。')
   return lines.join('\n\n')
 }

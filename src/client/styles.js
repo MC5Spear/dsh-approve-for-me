@@ -59,7 +59,7 @@ body[data-ds-dark-theme] .afm {
 .afm-intro .afm-muted { margin-top: 3px }
 .afm-repair { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; border-radius: 12px; padding: 12px; background: var(--afm-soft); margin-bottom: 12px }
 .afm-settings .afm-head { display: grid; width: 100%; grid-template-columns: auto auto minmax(0,1fr); gap: 8px; align-items: center; padding: 12px 14px; text-align: start }
-.afm-settings .afm-head .afm-muted { overflow: hidden; text-align: end; white-space: nowrap; text-overflow: ellipsis }
+.afm-settings .afm-head .afm-muted { text-align: end; white-space: normal }
 .afm-settings .afm-body { padding: 3px 14px }
 .afm-sfield { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 13px 0 }
 .afm-sfield + .afm-sfield, .afm-parallel + .afm-sfield { border-top: 1px solid var(--afm-line) }
@@ -90,9 +90,10 @@ body[data-ds-dark-theme] .afm {
 @keyframes afm-expand { from { opacity: 0; transform: translateY(-4px) } to { opacity: 1; transform: translateY(0) } }
 .afm-rule-title { justify-content: space-between; font-size: inherit }
 .afm-rule { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; padding: 10px; border-radius: 10px; background: var(--afm-panel) }
-.afm-rule label { display: grid; gap: 4px; flex: 1 1 128px; min-width: 0; color: var(--afm-muted); font-size: 12px }
+.afm-rule label { display: grid; gap: 4px; flex: 1 1 200px; min-width: 0; color: var(--afm-muted); font-size: 12px }
 .afm-rule .afm-delete { margin-left: auto; color: var(--afm-danger) }
 .afm-save { position: sticky; bottom: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--afm-line); padding: 12px 2px; background: color-mix(in srgb, var(--afm-bg) 91%, transparent); backdrop-filter: blur(14px); font-size: 12px }
+.afm-save::after { content: ""; position: absolute; inset: 100% 0 auto; height: 24px; background: var(--afm-bg) }
 .afm-message { flex: 1 1 135px; color: var(--afm-muted) }
 .afm-message[data-status="sDirty"] span { color: var(--afm-accent); font-weight: 600 }
 .afm-message[data-status="sDirty"] span:before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: middle }
@@ -156,7 +157,7 @@ body[data-ds-dark-theme] .afm {
   overscroll-behavior: contain; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere;
 }
 .afm-dock > * + * { margin-top: 6px }
-.afm-pending { overflow: hidden }
+.afm-pending { display: flex; flex-direction: column; max-height: inherit; overflow: hidden }
 .afm-pending:focus-visible { outline: 2px solid var(--afm-accent); outline-offset: -2px }
 .afm-pending-head, .afm-pending-actions {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 9px 13px;
@@ -169,7 +170,7 @@ body[data-ds-dark-theme] .afm {
 .afm-pending-summary {
   margin: 0 13px 10px; font-family: ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.afm-pending-body { padding: 12px 13px; background: var(--afm-bg); border-top: 1px solid var(--afm-line) }
+.afm-pending-body { overflow: auto; padding: 12px 13px; background: var(--afm-bg); border-top: 1px solid var(--afm-line) }
 .afm-pending-actions { justify-content: flex-end; border-top: 1px solid var(--afm-line) }
 .afm-pending-actions > span { margin-right: auto }
 .afm-pending:not(:focus) .afm-keys, .afm-pending:focus .afm-focus { display: none }
@@ -180,7 +181,7 @@ body[data-ds-dark-theme] .afm {
 }
 .afm-reason { margin-bottom: 10px; padding: 9px 11px; border: 1px solid; border-radius: 8px }
 
-.afm-records { width:100%;min-width:0;max-width:960px;margin:0 auto;padding:16px;padding-bottom:96px;isolation:isolate;container:afm-records / inline-size;font-size:12px;overflow-wrap:anywhere }
+.afm-records { width:100%;min-width:0;max-width:min(960px,var(--dsh-composer-card-max-width,960px));margin:0 auto;padding:16px;padding-bottom:96px;isolation:isolate;container:afm-records / inline-size;font-size:12px;overflow-wrap:anywhere }
 .afm-records > * + * { margin-top:10px }
 .afm-record-line { display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0 }
 .afm-record-filters .afm-btn { border-radius:999px;padding:5px 12px }

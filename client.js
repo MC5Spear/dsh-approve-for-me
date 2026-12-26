@@ -62,7 +62,7 @@ body[data-ds-dark-theme] .afm {
 .afm-intro .afm-muted { margin-top: 3px }
 .afm-repair { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; border-radius: 12px; padding: 12px; background: var(--afm-soft); margin-bottom: 12px }
 .afm-settings .afm-head { display: grid; width: 100%; grid-template-columns: auto auto minmax(0,1fr); gap: 8px; align-items: center; padding: 12px 14px; text-align: start }
-.afm-settings .afm-head .afm-muted { overflow: hidden; text-align: end; white-space: nowrap; text-overflow: ellipsis }
+.afm-settings .afm-head .afm-muted { text-align: end; white-space: normal }
 .afm-settings .afm-body { padding: 3px 14px }
 .afm-sfield { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 13px 0 }
 .afm-sfield + .afm-sfield, .afm-parallel + .afm-sfield { border-top: 1px solid var(--afm-line) }
@@ -93,9 +93,10 @@ body[data-ds-dark-theme] .afm {
 @keyframes afm-expand { from { opacity: 0; transform: translateY(-4px) } to { opacity: 1; transform: translateY(0) } }
 .afm-rule-title { justify-content: space-between; font-size: inherit }
 .afm-rule { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; padding: 10px; border-radius: 10px; background: var(--afm-panel) }
-.afm-rule label { display: grid; gap: 4px; flex: 1 1 128px; min-width: 0; color: var(--afm-muted); font-size: 12px }
+.afm-rule label { display: grid; gap: 4px; flex: 1 1 200px; min-width: 0; color: var(--afm-muted); font-size: 12px }
 .afm-rule .afm-delete { margin-left: auto; color: var(--afm-danger) }
 .afm-save { position: sticky; bottom: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--afm-line); padding: 12px 2px; background: color-mix(in srgb, var(--afm-bg) 91%, transparent); backdrop-filter: blur(14px); font-size: 12px }
+.afm-save::after { content: ""; position: absolute; inset: 100% 0 auto; height: 24px; background: var(--afm-bg) }
 .afm-message { flex: 1 1 135px; color: var(--afm-muted) }
 .afm-message[data-status="sDirty"] span { color: var(--afm-accent); font-weight: 600 }
 .afm-message[data-status="sDirty"] span:before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: middle }
@@ -159,7 +160,7 @@ body[data-ds-dark-theme] .afm {
   overscroll-behavior: contain; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere;
 }
 .afm-dock > * + * { margin-top: 6px }
-.afm-pending { overflow: hidden }
+.afm-pending { display: flex; flex-direction: column; max-height: inherit; overflow: hidden }
 .afm-pending:focus-visible { outline: 2px solid var(--afm-accent); outline-offset: -2px }
 .afm-pending-head, .afm-pending-actions {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 9px 13px;
@@ -172,7 +173,7 @@ body[data-ds-dark-theme] .afm {
 .afm-pending-summary {
   margin: 0 13px 10px; font-family: ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.afm-pending-body { padding: 12px 13px; background: var(--afm-bg); border-top: 1px solid var(--afm-line) }
+.afm-pending-body { overflow: auto; padding: 12px 13px; background: var(--afm-bg); border-top: 1px solid var(--afm-line) }
 .afm-pending-actions { justify-content: flex-end; border-top: 1px solid var(--afm-line) }
 .afm-pending-actions > span { margin-right: auto }
 .afm-pending:not(:focus) .afm-keys, .afm-pending:focus .afm-focus { display: none }
@@ -183,7 +184,7 @@ body[data-ds-dark-theme] .afm {
 }
 .afm-reason { margin-bottom: 10px; padding: 9px 11px; border: 1px solid; border-radius: 8px }
 
-.afm-records { width:100%;min-width:0;max-width:960px;margin:0 auto;padding:16px;padding-bottom:96px;isolation:isolate;container:afm-records / inline-size;font-size:12px;overflow-wrap:anywhere }
+.afm-records { width:100%;min-width:0;max-width:min(960px,var(--dsh-composer-card-max-width,960px));margin:0 auto;padding:16px;padding-bottom:96px;isolation:isolate;container:afm-records / inline-size;font-size:12px;overflow-wrap:anywhere }
 .afm-records > * + * { margin-top:10px }
 .afm-record-line { display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0 }
 .afm-record-filters .afm-btn { border-radius:999px;padding:5px 12px }
@@ -233,7 +234,8 @@ function Icon({ size = 20 }) {
 function models(catalog) {
   return catalog.flatMap(provider => provider.models.map(model => ({
     ...model, id: provider.id + '/' + model.id, providerName: provider.name,
-    label: provider.name ? model.name + ' (' + provider.name + ')' : model.name,
+    label: provider.name && !model.name.endsWith(' (' + provider.name + ')')
+      ? model.name + ' (' + provider.name + ')' : model.name,
   })))
 }
 
@@ -245,7 +247,8 @@ function Action({ action, t, copy }) {
   const [feedback, setFeedback] = React.useState('')
   const timer = React.useRef()
   React.useEffect(() => () => clearTimeout(timer.current), [])
-  const operation = [action.command, action.params].filter(Boolean).join('\n')
+  const operation = action.command || action.params
+  const access = action.requestedMode && t(action.requestedMode === 'workspace-write' ? 'sWorkspace' : 'sFullAccess')
   const directory = action.workdir || action.cwd
   async function copyAction(event) {
     const clipboard = event.currentTarget.ownerDocument.defaultView.navigator.clipboard
@@ -260,9 +263,12 @@ function Action({ action, t, copy }) {
   }
   return h('div', { className: 'afm-action' },
     h('div', { className: 'afm-action-title' },
-      h('strong', null, [t(operation ? 'operation' : 'summary'), action.tool].filter(Boolean).join(' · ')),
+      h('strong', null, [t(operation ? 'operation' : 'summary'), action.tool,
+        access && t('requestedAccess', { level: access })].filter(Boolean).join(' · ')),
       copy && h('button', { type: 'button', className: 'afm-btn', onClick: copyAction }, t(feedback || 'copy'))),
     h('pre', null, operation || action.summary),
+    action.command && action.params && h('details', null,
+      h('summary', null, t('options')), h('pre', null, action.params)),
     directory && h('div', null, t('directory'), ' ', h('code', null, directory)),
     action.justification && h('div', { className: 'afm-muted' }, t('justification'), ' ', action.justification))
 }
@@ -291,11 +297,12 @@ const positive = z.int().positive()
 const flag = z.boolean()
 const route = text.regex(/^[^/\s]+\/\S+$/)
 const modelChoice = z.union([z.literal(''), route])
+const access = z.enum(['workspace-write', 'danger-full-access'])
 const capture = z.enum(['off', 'summary', 'full'])
 const source = z.enum(['session', 'rule', 'global', 'execution'])
 const config = object({
   enabled: flag, fallback: z.enum(['reject', 'ask']), notify: z.enum(['all', 'reject', 'off']),
-  allowEscalationTo: z.enum(['workspace-write', 'danger-full-access']),
+  allowEscalationTo: access,
   reviewer: object({
     model: modelChoice, effort: text, timeoutSec: positive, allowShareReads: flag,
     modelRules: z.array(object({ parent: route, model: route, effort: text.optional() })),
@@ -316,7 +323,7 @@ const catalog = z.array(object({
 }))
 const action = object({
   tool: text, summary: text, cwd: text, command: text.optional(), params: text.optional(),
-  workdir: text.optional(), justification: text.optional(),
+  workdir: text.optional(), justification: text.optional(), requestedMode: access.optional(),
 })
 const approval = { sessionId: id, approvalId: id }
 const common = {
@@ -418,6 +425,8 @@ const copy = {
   loading: ['正在读取自动审批设置…', 'Loading auto approval settings…'],
   loadFailed: ['暂时无法读取设置，正在重试。', 'Couldn’t load settings. Retrying…'],
   operation: ['待审操作', 'Requested action'],
+  options: ['其他执行参数', 'Additional execution options'],
+  requestedAccess: ['申请{level}', 'Requested access: {level}'],
   summary: ['操作摘要', 'Action summary'],
   directory: ['执行目录', 'Working directory'],
   justification: ['申请理由', 'Reason for the request'],
@@ -435,7 +444,7 @@ const copy = {
   H3Advice: ['请先下载到工作区，核对来源和内容后再申请运行。', 'Download to the workspace and check the source and contents before requesting execution.'],
 
   sTitle: ['自动审批', 'Auto approval'],
-  sIntro: ['在对话底栏的「访问模式」中选择「自动审批」，由独立模型审查超出工作区沙箱范围的申请。', 'Choose Auto approval under Access mode in the chat bar. A separate model reviews requests to go beyond the workspace sandbox.'],
+  sIntro: ['点击对话底栏的当前访问模式（如「工作区内修改」），选择「自动审批」。独立模型会审查超出工作区沙箱范围的申请。', 'Click the current access mode in the chat bar and choose Auto approval. A separate model reviews requests to go beyond the workspace sandbox.'],
   sMissing: ['访问模式中缺少「自动审批」', 'Auto approval is missing from Access mode'],
   sMissingHelp: ['补入后会保留现有访问模式和默认选择。', 'Your other modes and default selection will stay the same.'],
   sRepair: ['一键补入自动审批模式', 'Add Auto approval'],
@@ -459,7 +468,7 @@ const copy = {
   sEffortName: ['推理强度：{name}', 'Reasoning effort · {name}'],
   sEffortUnavailable: ['原推理强度暂不可用', 'Saved effort unavailable'],
   sFallback: ['AI 未允许时', 'When AI doesn’t approve'],
-  sFallbackHelp: ['命中安全底线或子代理未获准时，直接拒绝。', 'Safety blocks and unapproved subagent requests are always denied.'],
+  sFallbackHelp: ['适用于主会话的拒绝、超时和故障。命中安全底线、超出权限上限或子代理未获准时，直接拒绝。', 'Applies to denials, timeouts and errors in the main session. Safety blocks, requests above the access limit and unapproved subagent requests are always denied.'],
   sReject: ['直接拒绝', 'Deny'],
   sAsk: ['交给人工决定', 'Ask me'],
   sTimeout: ['单次审查时限', 'Review time limit'],
@@ -478,6 +487,7 @@ const copy = {
   sShare: ['允许审查模型只读共享盘', 'Allow read-only access to shared drives'],
   sShareHelp: ['关闭时跳过网络共享路径和映射的网络驱动器。', 'When off, skip network shares and mapped network drives.'],
   sEscalation: ['最高可批权限', 'Maximum access'],
+  sAccessLimit: ['审批上限为{level}', 'Limit: {level}'],
   sEscalationHelp: ['超出上限的申请会直接被拒绝。', 'Requests above this level are denied immediately.'],
   sWorkspace: ['工作区内修改', 'Workspace write'],
   sFullAccess: ['完全权限', 'Full access'],
@@ -798,9 +808,10 @@ function modelSelect(t, list, label, value, set, used = []) {
   function choose({ target }) {
     if (!used.includes(target.value)) set(target.value)
   }
-  return h('select', { 'aria-label': t(label), value, onChange: choose },
+  const selected = list.find(item => item.id === value)
+  return h('select', { 'aria-label': t(label), title: selected?.label, value, onChange: choose },
     label === 'sModel' && h('option', { value: '' }, t('sFollow')),
-    value && !list.some(item => item.id === value) && h('option', { value }, t('sUnavailable')),
+    value && !selected && h('option', { value }, t('sUnavailable')),
     list.map(({ id, label }) => h('option', { key: id, value: id, disabled: id !== value && used.includes(id) }, label)))
 }
 
@@ -883,7 +894,8 @@ function SettingGroups({ t, value, change, catalog }) {
     segment('sFallback', value.fallback, update(null, 'fallback'), fallback, 'sFallbackHelp'),
     row('sTimeout', 'sTimeoutHelp', numberInput(t, 'sTimeout', reviewer.timeoutSec, update('reviewer', 'timeoutSec'), 'sSeconds'))),
 
-    group('sScope', [t(cardStyle[ui.cardStyle]), t(trigger.subagents ? 'sWithSubs' : 'sMainOnly'), t(escalation[value.allowEscalationTo])],
+    group('sScope', [t(cardStyle[ui.cardStyle]), t(trigger.subagents ? 'sWithSubs' : 'sMainOnly'),
+      t('sAccessLimit', { level: t(escalation[value.allowEscalationTo]) })],
     segment('sStyle', ui.cardStyle, update('ui', 'cardStyle'), cardStyle, 'sStyleHelp'),
     toggle('sSubagents', trigger.subagents, update('trigger', 'subagents')),
     toggle('sShare', reviewer.allowShareReads, update('reviewer', 'allowShareReads')),
@@ -1270,7 +1282,7 @@ function PendingCard({ item, rpc, sessionId, t, refresh, expanded, catalog }) {
     if (!manual || !answerable || event.defaultPrevented || event.ctrlKey || event.metaKey ||
         event.shiftKey || event.altKey || !['Enter', 'Escape'].includes(event.key)) return
     if (event.target.closest('input, textarea, select, [contenteditable="true"]')) return
-    if (event.key === 'Enter' && event.target.closest('button, a[href]')) return
+    if (event.key === 'Enter' && event.target !== event.currentTarget) return
     event.preventDefault()
     event.stopPropagation()
     if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return

@@ -211,6 +211,24 @@ test('settings save catalog IDs and unlimited concurrency in one revision-checke
   assert.match(container.textContent, /已保存/)
 })
 
+test('model labels show a provider suffix once in settings, rules and the composer', async t => {
+  const { show, container, state } = await host(t)
+  state.catalog = structuredClone(catalog)
+  state.catalog[0].models[0].name = 'Flash (North)'
+  await show('settings.section')
+  const reviewer = container.querySelector('select')
+  await select(reviewer, model)
+  assert.equal(reviewer.title, 'Flash (North)')
+  assert.equal(reviewer.querySelector('option[value="vendor/private-route"]').textContent, 'Flash (North)')
+  await click(/并发与模型规则/)
+  await click(/添加规则/)
+  assert.equal(container.querySelector('.afm-rule select').title, 'Flash (North)')
+  await show('conversation.input.left')
+  const trigger = container.querySelector('.afm-review-trigger')
+  assert.match(trigger.title, /Flash \(North\) · /)
+  assert.equal(trigger.getAttribute('aria-label'), trigger.title)
+})
+
 test('a failed read after saving retries without writing the draft twice', async t => {
   const tasks = new Set()
   const { show, handlers, state, writes, container } = await host(t, {
@@ -406,6 +424,20 @@ test('manual review holds once, ignores typing elsewhere and limits shortcuts to
   assert.deepEqual(calls.answerPending.at(-1), { sessionId, approvalId: 'req', decision: 'rejected' })
 })
 
+test('Enter on additional execution options never approves the request', async t => {
+  const { show, container, handlers, calls } = await host(t)
+  handlers.getPending = () => ({ items: [{ ...manual, action: {
+    ...action, requestedMode: 'danger-full-access', params: '{"timeoutMs":3000}',
+  } }] })
+  await show('conversation.input.dock')
+  assert.match(container.textContent, /申请完全权限/)
+  assert.doesNotMatch(container.textContent, /danger-full-access/)
+  const summary = container.querySelector('.afm-action summary')
+  await act(async () => summary.focus())
+  await key(summary, 'Enter')
+  assert.deepEqual(calls.answerPending.map(call => call.decision), ['hold'])
+})
+
 test('guard notices explain a block even when notifications are off and offer no override', async t => {
   const { show, handlers, container } = await host(t)
   handlers.getPending = () => ({ items: [], notices: [
@@ -439,7 +471,7 @@ test('history uses the root session for subagent details, reads totals directly 
   const { show, handlers, calls, container } = await host(t)
   const row = { ...record, sessionId: 'sub' }
   handlers.listRecords = () => ({ items: [row], nextCursor: null })
-  handlers.getRecord = () => ({ ...row, action })
+  handlers.getRecord = () => ({ ...row, action: { ...action, params: '{"timeout_ms":3000}' } })
   const copy = t.mock.method(window.navigator.clipboard, 'writeText', async () => {})
   await show('conversation.view')
   assert.match(container.textContent, /子代理/)
@@ -447,6 +479,8 @@ test('history uses the root session for subagent details, reads totals directly 
   await click(/Run a check/)
   assert.deepEqual(calls.getRecord, [{ sessionId, approvalId: 'req' }])
   assert.match(container.textContent, /670.*缓存读取 510.*73.*743/)
+  assert.equal(container.querySelector('.afm-action > pre').textContent, action.command)
+  assert.match(container.querySelector('.afm-action details').textContent, /其他执行参数.*"timeout_ms":3000/)
   assert.doesNotMatch(container.textContent, /1253|模型输入|系统提示词|原始 JSON|推理过程/)
   await click(/^复制$/)
   assert.equal(copy.mock.calls[0].arguments[0], action.command)

@@ -66,7 +66,7 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
     const { sessionId, rootSessionId, approvalId, language, executionModel } = req
     const createdAt = Date.now()
     const zh = language === 'zh'
-    const action = formatAction(req)
+    const action = { ...formatAction(req), requestedMode: req.requestedMode }
     const selection = resolveModel(config, executionModel || '', getOverride(rootSessionId))
     const { model, effort, source: modelSource } = selection
     const stats = { calls: 0, toolCalls: 0, usage: {} }

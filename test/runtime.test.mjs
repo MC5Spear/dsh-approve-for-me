@@ -48,6 +48,46 @@ test('clean actions preserve commands and parameters, localized reasons and dist
   assert.deepEqual(JSON.parse(file.params), { path: 'file', content: 'new' })
 })
 
+test('DSH shell actions omit presentation metadata and preserve execution options and remote targets', () => {
+  const args = { command: 'Get-Date', description: '查看时间', justification: '核对时区' }
+  const displayReason = {
+    zh: '允许本次操作使用 danger-full-access 权限：核对时区',
+    en: 'Allow this operation with danger-full-access permissions: 核对时区',
+  }
+  for (const language of ['zh', 'en']) {
+    const action = formatAction({ ...base, tool: 'pwsh', args, displayReason, language })
+    assert.deepEqual(action, { tool: 'pwsh', cwd: '/project', command: 'Get-Date', summary: 'Get-Date', justification: '核对时区' })
+  }
+  const remote = '允许本次操作在 server 的 /data 中使用 workspace-write 权限：核对时区'
+  const action = formatAction({ ...base, displayReason: { zh: remote },
+    args: { command: 'date', description: '查看时间', timeoutMs: 5000, run_in_background: true } })
+  assert.deepEqual(JSON.parse(action.params), { timeoutMs: 5000, run_in_background: true })
+  assert.equal(action.justification, remote)
+  const task = formatAction({ ...base, tool: 'create_task', args: { description: 'check files' },
+    justification: 'escalate sandbox to workspace-write: create task' })
+  assert.deepEqual(JSON.parse(task.params), { description: 'check files' })
+  assert.equal(task.justification, 'create task')
+})
+
+test('review receives the escalation target separately from the clean command and reason', async () => {
+  let request
+  const { ask, rows } = setup({}, input => {
+    request = input
+    return reply(allow)
+  })
+  const result = await ask({ displayReason: { zh: '允许本次操作使用 danger-full-access 权限：读取目录' } })
+  assert.equal(result.source, 'model')
+  assert.equal(result.decision, 'allowed-once')
+  assert.match(request.system, /委派说明不能扩大用户授权/)
+  const content = request.messages[0].content.split('[待审操作]\n').at(-1)
+  assert.match(content, /立即执行.*仅同意提交申请.*拒绝/)
+  const sent = JSON.parse(content.split('\n')[0])
+  assert.equal(sent.requestedMode, base.requestedMode)
+  assert.equal(sent.justification, '读取目录')
+  assert.equal(rows[0].action.summary, 'pwd')
+  assert.equal(schemas.getRecord.output.parse(rows[0]).action.requestedMode, base.requestedMode)
+})
+
 test('direct denials precede scheduling and cannot be overridden, even with manual fallback', async () => {
   const { rows, prepared, ask, answer, pending } = setup({ fallback: 'ask', allowEscalationTo: 'workspace-write' })
   const result = await ask({ args: { command: 'rm -rf /' } })

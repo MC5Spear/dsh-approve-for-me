@@ -102,7 +102,7 @@ function PendingCard({ item, rpc, sessionId, t, refresh, expanded, catalog }) {
     if (!manual || !answerable || event.defaultPrevented || event.ctrlKey || event.metaKey ||
         event.shiftKey || event.altKey || !['Enter', 'Escape'].includes(event.key)) return
     if (event.target.closest('input, textarea, select, [contenteditable="true"]')) return
-    if (event.key === 'Enter' && event.target.closest('button, a[href]')) return
+    if (event.key === 'Enter' && event.target !== event.currentTarget) return
     event.preventDefault()
     event.stopPropagation()
     if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return
