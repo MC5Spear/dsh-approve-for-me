@@ -444,7 +444,7 @@ const copy = {
   H3Advice: ['请先下载到工作区，核对来源和内容后再申请运行。', 'Download to the workspace and check the source and contents before requesting execution.'],
 
   sTitle: ['自动审批', 'Auto approval'],
-  sIntro: ['点击对话底栏的当前访问模式（如「工作区内修改」），选择「自动审批」。独立模型会审查超出工作区沙箱范围的申请。', 'Click the current access mode in the chat bar and choose Auto approval. A separate model reviews requests to go beyond the workspace sandbox.'],
+  sIntro: ['点击对话底栏的当前访问模式（如「工作区内修改」），选择「自动审批」。独立模型会审查超出工作区沙箱范围的申请。', 'Click the current access mode in the chat bar and choose 自动审批 (Auto approval). A separate model reviews requests to go beyond the workspace sandbox.'],
   sMissing: ['访问模式中缺少「自动审批」', 'Auto approval is missing from Access mode'],
   sMissingHelp: ['补入后会保留现有访问模式和默认选择。', 'Your other modes and default selection will stay the same.'],
   sRepair: ['一键补入自动审批模式', 'Add Auto approval'],
@@ -492,7 +492,7 @@ const copy = {
   sWorkspace: ['工作区内修改', 'Workspace write'],
   sFullAccess: ['完全权限', 'Full access'],
   sConcurrency: ['并发与模型规则', 'Concurrency and model rules'],
-  sGlobal: ['全局上限 {n}', 'Global limit {n}'],
+  sGlobal: ['全局上限 {n}', 'Global {n}'],
   sMax: ['全局同时审查上限', 'Global review limit'],
   sMaxHelp: ['默认同时审查 4 条，留空表示不限。', 'Review up to 4 requests at a time by default. Leave blank for no limit.'],
   sReviews: ['条', 'reviews'],
@@ -501,11 +501,11 @@ const copy = {
   sParallel: ['允许同一任务并发审批', 'Allow parallel reviews within a task'],
   sExperiment: ['实验', 'Experimental'],
   sParallelHelp: ['默认按顺序审查同一任务及其子代理的申请。', 'By default, a task and its subagents share a single review queue.'],
-  sSerial: ['同任务串行', 'One at a time per task'],
+  sSerial: ['同任务串行', 'Serial per task'],
   sParallelCount: ['每任务 {n} 条', '{n} per task'],
   sRisk: ['并发审批可能重复放行同一操作，也可能打乱执行顺序。例如，对同一文件的先写后删可能变成先删后写。', 'Parallel reviews can approve the same action twice or change the order of execution. A file might be deleted before it is written.'],
   sTaskMax: ['每任务并发上限', 'Reviews per task'],
-  sRuleCount: ['匹配规则 {n} 条 · 模型上限 {m} 条', 'Model rules {n} · Model limits {m}'],
+  sRuleCount: ['匹配规则 {n} 条 · 模型上限 {m} 条', '{n} rules · {m} limits'],
   sRules: ['按执行模型匹配审查模型', 'Match reviewers to execution models'],
   sRuleHelp: ['会话未单独指定时，匹配的规则优先于默认审查模型。', 'A matching rule overrides the default review model unless you picked one for this session.'],
   sAddRule: ['+ 添加规则', '+ Add rule'],
@@ -1377,7 +1377,7 @@ function Drawers({ row, t }) {
         key, type: 'button', className: 'afm-btn', 'aria-expanded': active === key,
         onClick: () => setActive(active === key ? null : key),
       }, t('rShow_' + key))),
-      !fields.length && h('span', { className: 'afm-muted' }, t(row.capture === 'full' ? 'rNoText' : 'rFullHint'))),
+      !fields.length && row.calls > 0 && h('span', { className: 'afm-muted' }, t(row.capture === 'full' ? 'rNoText' : 'rFullHint'))),
     active && h('pre', { className: 'afm-record-text' }, active === 'audit' ? audit : row[active]))
 }
 

@@ -154,7 +154,7 @@ dsh plugin --profile web add --ignore-scripts --save-exact (Join-Path $env:TEMP 
 
 数据位于 `$DSH_HOME/plugins/dsh-approve-for-me/`。若未设置 `DSH_HOME`，默认根目录为 `~/.dsh`。`session-models.json` 保存会话模型选择。`records/` 按主会话各存一份 JSONL 文件，包含子代理记录。设置保留数量后，下次写入时按文件修改时间保留最近的已结束会话，跳过活动会话。留空时不自动清理。
 
-写入前会遮盖常见 API 密钥、Bearer 凭据和私钥等内容。路径、业务资料和未识别的秘密仍可能保留。限制目录访问权限，分享前逐项检查。写入失败时 DSH 会记录警告，审批结果仍然有效。
+写入前会遮盖常见 API 密钥、Bearer 凭据和私钥等内容。路径、业务资料和未识别的敏感信息仍可能保留。限制目录访问权限，分享前逐项检查。写入失败时 DSH 会记录警告，审批结果仍然有效。
 
 <a id="known-issues"></a>
 <a id="troubleshooting"></a>

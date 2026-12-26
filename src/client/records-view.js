@@ -43,7 +43,7 @@ function Drawers({ row, t }) {
         key, type: 'button', className: 'afm-btn', 'aria-expanded': active === key,
         onClick: () => setActive(active === key ? null : key),
       }, t('rShow_' + key))),
-      !fields.length && h('span', { className: 'afm-muted' }, t(row.capture === 'full' ? 'rNoText' : 'rFullHint'))),
+      !fields.length && row.calls > 0 && h('span', { className: 'afm-muted' }, t(row.capture === 'full' ? 'rNoText' : 'rFullHint'))),
     active && h('pre', { className: 'afm-record-text' }, active === 'audit' ? audit : row[active]))
 }
 

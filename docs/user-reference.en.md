@@ -1,6 +1,6 @@
 # Auto approval user guide
 
-[中文](<user-reference.md>) · [English home](<../README.en.md>) · [Changelog](<../CHANGELOG.en.md>)
+[中文](<user-reference.md>) · [English home](<../README.en.md>) · [Changelog](<../CHANGELOG.en.md>) · [Known issues (Chinese)](<issues.md>)
 
 For `dsh-approve-for-me` `0.4.0-alpha.1+dsh.0.4.0`. Auto approval keeps the workspace sandbox in place. An independent reviewer checks individual requests to expand sandbox access. Even when you use the same model for execution and review, the review makes separate calls that may cost extra.
 
@@ -36,7 +36,7 @@ Keep the archive and version information for reinstalls. Reload or restart the t
 
 | Access mode | Who decides |
 | --- | --- |
-| This plugin’s **Auto approval** (`auto-approve`) | Keeps the workspace-write sandbox. Only recognized escalation requests are reviewed. Each approval covers one action. |
+| This plugin’s **自动审批** (Auto approval, `auto-approve`) | Keeps the workspace-write sandbox. Only recognized escalation requests are reviewed. Each approval covers one action. |
 | DSH **Auto review** with the **EXP** badge (`auto`) | Available after enabling **Auto authorization review** (`dsh-experimental-auto-review`). DSH checks each tool call, using the main model by default or a separately selected model and effort. Approved calls run with full access. DSH asks you about denied calls. |
 | Read Only, Workspace Write or Full access | DSH applies the selected mode’s own rules. |
 
