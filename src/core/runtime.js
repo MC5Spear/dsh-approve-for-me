@@ -153,7 +153,7 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
         return answer.text
       }
       const context = await buildContext({ events, action, sources, compress, contextWindow: prepared.contextWindow, signal })
-      const tools = createTools({ cwd: action.workdir || action.cwd, allowShareReads: config.reviewer.allowShareReads, history, signal })
+      const tools = createTools({ cwd: action.workdir || action.cwd, allowShareReads: config.reviewer.allowShareReads, history, sources, signal })
       verdict = await review({ prepared, context, tools, language, signal, stats })
       return { ...verdict, source: 'model', decision: verdict.decision === 'allow' ? 'allowed-once' : 'rejected' }
     }

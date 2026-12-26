@@ -75,7 +75,11 @@ function collect(session, snapshot, parents, events, history, signal) {
           if (source.kind === 'user') add('user', textOf(content))
           if (source.kind === 'user-question-reply') answer(content, source.callId)
           if (source.kind === 'agent-message') {
-            add(parents.has(source.senderSessionId) ? 'delegation' : 'agent', textOf(content))
+            if (parents.has(source.senderSessionId) && source.senderSessionId === session.header.parentSession) {
+              add('delegation', textOf(content))
+            } else {
+              add('agent', textOf(content), undefined, false)
+            }
           }
         }
         break

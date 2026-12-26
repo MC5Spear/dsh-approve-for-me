@@ -6,9 +6,9 @@
 
 | Plugin version | DSH compatibility | Node.js |
 | --- | --- | --- |
-| `0.4.0-alpha.1+dsh.0.4.0` | `>=0.4.0-alpha.2 <0.5.0` | `^24.22.3 \|\| >=26.13.1` |
+| `0.4.0-alpha.2+dsh.0.4.0` | `>=0.4.0-alpha.2 <0.5.0` | `^24.22.3 \|\| >=26.13.1` |
 
-This build was tested in the DSH `0.4.0-alpha.2` web interface. Choose the **Access mode** in the chat bar according to who should handle approvals.
+In DSH Web, choose the **Access mode** in the chat bar according to who should handle approvals.
 
 | Access mode | What gets reviewed |
 | --- | --- |
@@ -27,7 +27,7 @@ The GitHub branch for this build is not yet public. If you have this version’s
 node -p "require('./package.json').version"
 ```
 
-Once the output reads `0.4.0-alpha.1+dsh.0.4.0`, run the following commands. They save the archive in the system temporary directory. For future reinstalls, save a copy outside the repository before clearing that directory.
+Once the plugin version reads `0.4.0-alpha.2+dsh.0.4.0`, run the following commands. They save the archive in the system temporary directory. For future reinstalls, save a copy outside the repository before clearing that directory.
 
 ```powershell
 $archive = npm pack --ignore-scripts --silent --pack-destination $env:TEMP
@@ -45,7 +45,7 @@ Follow any DSH prompts to enable the plugin and restart if needed, then reload t
 
 ## Try a review
 
-1. Open **Core settings** under **Auto approval**. The reviewer makes a separate call to the current execution model by default. You can choose a different **Default review model**. Reviews can incur additional charges. Choose a provider you trust with commands, working directories, relevant instructions, and any file or conversation excerpts the reviewer reads.
+1. Open **Core settings** under **Auto approval**. The reviewer makes a separate call to the current execution model by default. You can choose a different **Default review model**. Reviews can incur additional charges. The provider receives commands, working directories and relevant instructions. It may also receive file excerpts and conversation history, including subagent progress reports, if the reviewer requests them. Check [what the reviewer receives](<docs/user-reference.en.md#privacy>) before choosing a provider.
 2. Start a conversation, click the current access mode in the chat bar, and select **自动审批** (Auto approval). Use the ✦ button beside it to choose a review model and reasoning effort for just this session.
 3. Prepare an empty test folder outside your workspace. Replace the bracketed text with its absolute path and send the assistant this request.
 

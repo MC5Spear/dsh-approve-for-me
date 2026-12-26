@@ -4,7 +4,9 @@ Choose **自动审批** (Auto approval) from the **Access mode** menu below the 
 
 ## What does the reviewer see?
 
-The reviewer receives the proposed action, the reason for the request, the working directory, your instructions, and project guidance. It can also read relevant files and conversation history when needed. It uses the conversation’s model by default. You can choose a different review model.
+The reviewer receives the proposed action, the reason for the request, the working directory, your instructions, and project guidance. For a subagent request, it also sees the assignment from the subagent’s direct parent. It can look up subagent progress reports and messages between peers in conversation history when needed. It also has read-only access to relevant files.
+
+The reviewer uses the conversation’s model by default. You can choose a different review model.
 
 ## When is a request denied?
 

@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
+import { denialLabel } from './context-builder.js'
 
 const pageSize = 32 * 1024
 const text = { type: 'string', minLength: 1 }
@@ -18,9 +19,9 @@ const definitions = [
     { path: text }, 'path'),
   tool('search_text', 'Find literal text in the first 32 KiB of up to 200 files under a directory. Returns up to 100 matches.',
     { path: text, query: text }, 'path', 'query'),
-  tool('read_history', 'Read events in one session, working back or forward from an inclusive sequence number. Defaults to the latest events.',
+  tool('read_history', 'Read omitted events and other agents’ reports. Omit sessionId to list available sessions. With sessionId, read the latest events or go back or forward from an inclusive sequence number.',
     { sessionId: text, seq: index, direction: { enum: ['before', 'after'], type: 'string' },
-      limit: { type: 'integer', minimum: 1, maximum: 40 } }, 'sessionId'),
+      limit: { type: 'integer', minimum: 1, maximum: 40 } }),
 ]
 
 // Windows 上 statfs.type 可能始终为 0。检查映射的主目录及系统返回的盘根路径。
@@ -112,24 +113,28 @@ async function search(dir, query, signal) {
   return matches.join('\n')
 }
 
-function readHistory(history, { sessionId, seq, direction = 'before', limit = 20 }) {
+function readHistory(history, sources, { sessionId, seq, direction = 'before', limit = 20 }) {
+  // 某层会话的记录可能已全部省略，模型仍需知道可查询的会话编号。
+  if (sessionId == null) return [...new Set(history.map(row => row.sessionId))].join('\n')
   const before = direction === 'before'
   const rows = history.filter(e => e.sessionId === sessionId &&
     (seq == null || (before ? e.seq <= seq : e.seq >= seq)))
   const count = Math.min(40, Math.max(1, Number.isInteger(limit) ? limit : 20))
   const window = before ? rows.slice(-count) : rows.slice(0, count)
   const size = Math.floor(pageSize / window.length)
-  return window.map(({ seq, kind, text }) => {
+  return window.map(row => {
+    const { seq, kind, text } = row
+    const label = kind === 'denial' ? `[${denialLabel(row, sources)}] ` : ''
     const body = text.length > size ? text.slice(0, size / 2) + ' … ' + text.slice(-size / 2) : text
-    return '[' + seq + ' ' + kind + '] ' + body
+    return '[' + seq + ' ' + kind + '] ' + label + body
   }).join('\n')
 }
 
-export function createTools({ cwd, allowShareReads = false, history = [], signal = new AbortController().signal }) {
+export function createTools({ cwd, allowShareReads = false, history = [], sources = new Map(), signal = new AbortController().signal }) {
   const checkPath = pathReader(cwd, allowShareReads)
   async function run(name, args, active) {
     active.throwIfAborted()
-    if (name === 'read_history') return readHistory(history, args)
+    if (name === 'read_history') return readHistory(history, sources, args)
     if (!definitions.some(tool => tool.name === name)) throw new Error('Unknown tool.')
     const file = await checkPath(args.path, active)
     active.throwIfAborted()

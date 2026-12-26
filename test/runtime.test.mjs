@@ -15,7 +15,7 @@ const allow = { decision: 'allow', risk: 'low', authorization: 'explicit', ratio
 const deny = { ...allow, decision: 'deny', rationale: '超出范围。', nextStep: '请确认范围。' }
 const reply = value => ({ text: JSON.stringify(value), usage: { inputTokens: 10, totalTokens: 15 } })
 
-function setup(raw = {}, call = () => reply(allow)) {
+function setup(raw = {}, call = () => reply(allow), { events = [], history = [], sources = new Map() } = {}) {
   const rows = [], prepared = []
   const runtime = createRuntime({
     getConfig: () => normalizeConfig(raw),
@@ -24,9 +24,9 @@ function setup(raw = {}, call = () => reply(allow)) {
       prepared.push({ ...selection, signal })
       return { modelName: 'Flash', providerName: 'Cloud', contextWindow: 1000, call }
     } },
-    readSession: async () => ({ events: [], history: [] }),
+    readSession: async () => ({ events, history }),
     records: {
-      async sources() { return new Map() },
+      async sources() { return sources },
       async append(record, options) { rows.push({ ...record, capture: options.capture }) },
     },
   })
@@ -85,6 +85,29 @@ test('review receives the escalation target separately from the clean command an
   assert.equal(sent.justification, '读取目录')
   assert.equal(rows[0].action.summary, 'pwd')
   assert.equal(schemas.getRecord.output.parse(rows[0]).action.requestedMode, base.requestedMode)
+})
+
+test('the reviewer can retrieve omitted denials with their sources and subagent reports', async () => {
+  const events = Array.from({ length: 50 }, (_, seq) => ({
+    sessionId: 'root', seq, kind: 'denial', approvalId: String(seq), text: `申请 ${seq}。`,
+  }))
+  const history = [...events, { sessionId: 'root', seq: 50, kind: 'agent', text: '检查完成。' }]
+  const sources = new Map([['0', 'fault'], ['1', 'manual']])
+  const calls = []
+  const { ask } = setup({}, ({ messages }) => {
+    calls.push(messages.slice())
+    if (calls.length > 1) return reply(allow)
+    return { text: '', toolCalls: [
+      { id: 'early', name: 'read_history', args: { sessionId: 'root', seq: 1, limit: 2 } },
+      { id: 'latest', name: 'read_history', args: { sessionId: 'root', limit: 1 } },
+    ] }
+  }, { events, history, sources })
+  assert.equal((await ask()).decision, 'allowed-once')
+  assert.equal(calls.length, 2)
+  assert.match(calls[0][0].content, /申请 49。.*read_history/s)
+  assert.doesNotMatch(calls[0][0].content, /申请 [01]。|检查完成。/)
+  assert.match(calls[1].at(-2).content, /插件故障.*申请 0。.*用户手动拒绝.*申请 1。/s)
+  assert.match(calls[1].at(-1).content, /检查完成。/)
 })
 
 test('direct denials precede scheduling and cannot be overridden, even with manual fallback', async () => {

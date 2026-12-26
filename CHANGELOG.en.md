@@ -4,6 +4,14 @@
 
 This file records version changes and upgrade impact (historical entries describe their own versions only). See the [user reference](<docs/user-reference.en.md>) for installation and current usage, and [current issues (Chinese)](<docs/issues.md>) for known limits.
 
+## 0.4.0-alpha.2+dsh.0.4.0 — alpha candidate
+
+- The initial review keeps the task assigned by the direct parent agent and omits progress reports from subagents and messages between peers. It also limits the space used by past denials, earlier project instructions and parent assignments. The reviewer can look up omitted material with `read_history`.
+- The manual decision time limit (`manual.timeoutSec`) defaults to 300 seconds. Each click adds 180 seconds by default (`manual.extendSec`). Choosing **Unlimited** hides the extension setting and preserves its value. Hovering over the card or moving focus to it no longer stops the countdown. You can add time repeatedly, click **Pause** to stop the timer and click **Resume** to continue from the time left.
+- When the root conversation uses Auto approval and subagent approvals are enabled, running subagents with a `workspace-write` sandbox also show Auto approval as their access mode in the chat bar. Subagents with a `read-only` sandbox remain read-only.
+- When DSH rejects a settings change, the settings page shows the specific reason, including overrides from a launch-time `--patch` or a global patch. The client now declares its `remote:settings` dependency.
+- Records with no model calls, including requests blocked by safety rules, no longer show messages about recording reasoning and prompts. The English settings summary now fits on one line.
+
 ## 0.4.0-alpha.1+dsh.0.4.0 — alpha candidate
 
 Supports DSH `>=0.4.0-alpha.2 <0.5.0`. Tested on `0.4.0-alpha.2`. Requires Node.js `^24.22.3 || >=26.13.1`.
