@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "自动审批",
+    "description": "保留工作区沙箱，由独立的审查模型根据你的指令判断是否允许助手执行超出沙箱范围的操作。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

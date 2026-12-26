@@ -1,6 +1,6 @@
 {
   "name": "dsh-approve-for-me",
-  "version": "0.3.0-alpha.24+dsh.0.3.0-rc",
+  "version": "0.4.0-alpha.1+dsh.0.4.0",
   "description": "Independent LLM review for DSH sandbox-escalation approvals.",
   "license": "MIT",
   "author": "MC5Spear (https://github.com/MC5Spear)",
@@ -13,19 +13,20 @@
   },
   "homepage": "https://github.com/MC5Spear/dsh-approve-for-me#readme",
   "type": "module",
-  "main": "lib/index.js",
+  "main": "src/index.js",
   "exports": {
-    ".": {
-      "default": "./lib/index.js"
-    },
+    ".": "./src/index.js",
     "./client": "./client.js",
     "./typert": "./typert.host.js",
+    "./locale/zh.json": "./locale/zh.json",
+    "./locale/en.json": "./locale/en.json",
     "./package.json": "./package.json"
   },
   "files": [
-    "lib",
-    "policy",
-    "assets",
+    "src",
+    "assets/icon.svg",
+    "locale",
+    "docs/DETAIL.*.md",
     "docs/user-reference.md",
     "docs/user-reference.en.md",
     "docs/issues.md",
@@ -47,21 +48,11 @@
   ],
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
-    "dsh": "0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5"
+    "dsh": ">=0.4.0-alpha.2 <0.5.0"
   },
   "scripts": {
-    "test": "node test/run-new-core.mjs && node --import ./tools/_host-hooks.mjs --test --experimental-test-isolation=none --test-force-exit test/client.test.mjs",
-    "test:client": "node --import ./tools/_host-hooks.mjs --test --experimental-test-isolation=none --test-force-exit test/client.test.mjs",
-    "test:offline": "node test/run-new-core.mjs && node --test --experimental-test-isolation=none --test-force-exit test/client.test.mjs",
-    "check": "node tools/check-syntax.mjs",
-    "check:public-surface": "node tools/check-public-surface.mjs",
-    "check:docs": "node tools/check-docs.mjs",
-    "check:docs:pack": "node tools/check-docs.mjs --pack",
-    "pack:candidate": "node tools/pack-candidate.mjs",
-    "probe:llm": "node tools/probe-llm-tools.mjs",
-    "probe:budget": "node tools/probe-budget.mjs",
-    "probe:rpc": "node tools/probe-rpc.mjs",
-    "probe:typert": "node --import ./tools/_host-hooks.mjs tools/check-typert-manifest.mjs"
+    "test": "node --test test/*.test.mjs",
+    "check": "node scripts/check-syntax.mjs"
   },
   "keywords": [
     "dsh",
@@ -79,13 +70,7 @@
     },
     "client": {
       "platform": "web",
-      "inject": [
-        "@deepseek-ai/dsh-api-session-controller",
-        "@deepseek-ai/dsh-client-ui-renderer",
-        "@deepseek-ai/dsh-client-connection",
-        "@deepseek-ai/dsh-client-locale",
-        "@deepseek-ai/dsh-client-ui-settings"
-      ]
+      "inject": []
     }
   },
   "dependencies": {
@@ -93,32 +78,37 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/dsh-app-boot": "0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5",
-    "@deepseek-ai/dsh-official-bundles": "0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5",
-    "@deepseek-ai/dsh-permission-presets": "0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5",
-    "@deepseek-ai/dsh-sandbox-policy": "0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5",
-    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5",
-    "@deepseek-ai/dsh-user-approval": "0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5",
+    "@deepseek-ai/dsh-agent": ">=0.4.0-alpha.2 <0.5.0",
+    "@deepseek-ai/dsh-config-editor": ">=0.4.0-alpha.2 <0.5.0",
+    "@deepseek-ai/dsh-llm": ">=0.4.0-alpha.2 <0.5.0",
+    "@deepseek-ai/dsh-permission-presets": ">=0.4.0-alpha.2 <0.5.0",
+    "@deepseek-ai/dsh-session": ">=0.4.0-alpha.2 <0.5.0",
+    "@deepseek-ai/dsh-subagent": ">=0.4.0-alpha.2 <0.5.0",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.4.0-alpha.2 <0.5.0",
+    "@deepseek-ai/dsh-user-approval": ">=0.4.0-alpha.2 <0.5.0",
+    "@deepseek-ai/dsh-working-directory": ">=0.4.0-alpha.2 <0.5.0",
     "@deepseek-ai/schemastery": "~3.20.0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
       "optional": true
     },
-    "@deepseek-ai/dsh-app-boot": {
+    "@deepseek-ai/dsh-agent": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-config-editor": {
       "optional": true
     },
     "@deepseek-ai/dsh-llm": {
       "optional": true
     },
-    "@deepseek-ai/dsh-official-bundles": {
-      "optional": true
-    },
     "@deepseek-ai/dsh-permission-presets": {
       "optional": true
     },
-    "@deepseek-ai/dsh-sandbox-policy": {
+    "@deepseek-ai/dsh-session": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-subagent": {
       "optional": true
     },
     "@deepseek-ai/dsh-typert-protocol": {
@@ -127,11 +117,15 @@
     "@deepseek-ai/dsh-user-approval": {
       "optional": true
     },
+    "@deepseek-ai/dsh-working-directory": {
+      "optional": true
+    },
     "@deepseek-ai/schemastery": {
       "optional": true
     }
   },
   "devDependencies": {
     "@deepseek-ai/schemastery": "~3.20.0"
-  }
+  },
+  "icon": "./assets/icon.svg"
 }

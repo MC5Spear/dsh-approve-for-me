@@ -1,0 +1,108 @@
+import { rootSession, sessionInfo } from './session-reader.js'
+
+export function shouldReview(ctx, session, config) {
+  if (!config?.enabled || !session) return false
+  if (session.header.origin === 'subagent') {
+    if (!config.trigger.subagents || ctx.permissionPresets.current(session) === 'auto') return false
+    session = rootSession(ctx, session)
+  }
+  return !!session && ctx.permissionPresets.current(session) === 'auto-approve'
+}
+
+// 宿主在发送请求前写入审批编号。并行调用可能交错，不能直接取最后一条。
+function escalation(session, { callId, toolName, reason }) {
+  if (!callId) return
+  const events = session.snapshotEvents()
+  const asked = events.findLast(e => e.type === 'approval/asked' &&
+    e.data.callId === callId && e.data.toolName === toolName)
+  const call = events.findLast(e => (e.type === 'tool/call' && e.data.callId === callId) ||
+    (e.type === 'tool/ptc-dispatch-start' && e.data.subCallId === callId))
+  if (!asked || call?.data.name !== toolName) return
+  let args
+  try {
+    args = call.type === 'tool/call' ? JSON.parse(call.data.arguments) : call.data.arguments
+  } catch {
+    return
+  }
+  // plugin_manager 等工具由宿主指定提权目标，工具参数里没有 sandbox_permissions。
+  const requestedMode = /^escalate sandbox to (workspace-write|danger-full-access)(?=: | on )/.exec(reason)?.[1]
+  if (!requestedMode || !args || (args.sandbox_permissions && args.sandbox_permissions !== requestedMode)) return
+  return { approvalId: asked.data.id, tool: toolName, args, requestedMode, justification: args.justification || reason }
+}
+
+function notice(result, tool, language) {
+  const zh = language === 'zh'
+  const label = result.source === 'manual'
+    ? (zh ? '人工决定' : 'Manual decision')
+    : (zh ? '自动审批' : 'Auto approval')
+  const text = result.decision === 'allowed-once'
+    ? (zh ? '允许一次。' : 'Allowed once.')
+    : [zh ? '已拒绝。' : 'Rejected.', result.rationale, result.nextStep].filter(Boolean).join(' ')
+  return `[${label}] ${tool} · ${text}`
+}
+
+export function bindApproval(ctx, { getConfig, runtime, setApprovalPolicy, createUserMessage }) {
+  // never 会在审批事件发出前直接拒绝。退出接管时只还原本次启用过的子会话。
+  const changed = new Set()
+  function restore(child) {
+    if (changed.delete(child) && ctx.approval.overrideOf(child) === 'ask') setApprovalPolicy(child, 'never')
+  }
+  function syncChild(session) {
+    if (session?.header.origin !== 'subagent') return
+    if (!shouldReview(ctx, session, getConfig())) return restore(session)
+    if (ctx.approval.overrideOf(session) === 'never') {
+      setApprovalPolicy(session, 'ask')
+      changed.add(session)
+    }
+  }
+  function refreshChildren() {
+    for (const session of ctx.sessions.list?.() ?? []) syncChild(session)
+  }
+  function refresh() {
+    refreshChildren()
+    const config = getConfig()
+    runtime.releaseInactive(session => shouldReview(ctx, session, config))
+  }
+
+  // 本地子代理先完成 agent/created，再发出 subagent/start。两处都检查当前策略。
+  ctx.on('agent/created', ({ agent }) => syncChild(agent.session))
+  ctx.on('subagent/start', ({ id, local }) => {
+    if (local) syncChild(ctx.sessions.get(id))
+  })
+  ctx.on('session/disposed', session => { changed.delete(session) })
+  ctx.on('loader/volatile-update', refresh)
+  ctx.on('session/event', (session, event) => {
+    if (session.header.origin === 'subagent') {
+      // 宿主在事件发布期间禁止追加同一会话的日志。轮次结束时还原策略，便于日后恢复。
+      if (event.type === 'turn/end') return Promise.resolve().then(() => restore(session))
+      if (event.type === 'turn/start') return Promise.resolve().then(() => syncChild(session))
+    } else if (['permission/preset', 'sandbox/mode', 'approval/policy'].includes(event.type)) refresh()
+  })
+  refreshChildren()
+  ctx.on('approval/request', async (req, next) => {
+    const { agent, displayReason, signal } = req
+    const { session } = agent
+    const config = getConfig()
+    if (!shouldReview(ctx, session, config)) return next()
+    const action = escalation(session, req)
+    if (!action) return next()
+    const info = sessionInfo(ctx, session)
+    const language = config.ui.language === 'auto' ? info.language : config.ui.language
+    const result = await runtime.request({ ...info, ...action, language, session, signal, displayReason })
+    if (signal?.aborted) return 'cancelled'
+    if (result.source === 'cancelled' || !shouldReview(ctx, session, getConfig())) {
+      return info.sessionId === info.rootSessionId ? next() : 'rejected'
+    }
+    const rejected = result.decision === 'rejected'
+    if (result.notify === 'all' || (rejected && result.notify === 'reject')) {
+      const text = notice(result, action.tool, language)
+      const send = target => target?.inject(createUserMessage({
+        content: [{ type: 'text', text }], source: { kind: 'user-approval' },
+      }))
+      send(agent)
+      if (rejected && info.sessionId !== info.rootSessionId) send(ctx.agents?.get(session.header.parentSession))
+    }
+    return result.decision
+  }, { prepend: true })
+  return () => { for (const child of changed) restore(child) }
+}

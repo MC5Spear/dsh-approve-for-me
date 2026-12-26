@@ -1,40 +1,8 @@
-# dsh-approve-for-me 的 bundle patch：插入本插件行，并整行重述
-# permission-presets 行，在宿主三个标准档位之外提供「自动审批」档位。
-#
-# 行名从 profile 自身的 node_modules 解析——`dsh plugin --profile web add <path>`
-# 把本包装进哪里，就从哪里装载。
-#
-# 应答者前插到 `approval/request` 瀑布，因此最先拿到请求；不接管的请求经
-# `next()` 透传给宿主后续审批流程，由瀑布中后续的行继续应答。
-#
-# 行配置的覆盖写在 profile 自己的 cordis.patch.yml 里（profile 层按 id 整行
-# 替换，不做深合并），或经设置页写入——两条路都落在 profile patch 的 `config:`
-# 块（设置不读写独立的 settings.yaml 分节；`approve-for-me` 行 id 即设置命名空间）：
-#   - id: approve-for-me
-#     config:
-#       fallback: ask
-#       reviewer:
-#         model: deepseek-official/deepseek-v4-pro
-#
-# 下方 permission 行必须整行重述，因为 patch 按 id 替换整段 config，不做深合并。
-# 三个标准档位逐项重述宿主 0.2.1-rc.1—rc.5 的 dsh-base 基表，取值与行为不变；
-# 之后加入本包的 auto-approve。auto-approve 必须声明在等值的 workspace-write
-# 之后：宿主按声明顺序取首个匹配档位，等值档位只有显式选择后才凭记录的预设名
-# 保持为当前档位，因此安装后不会自动接管标准档。插件档不设 defaultPreset，
-# 也不改宿主原生权限菜单或预设标识。
-#
-# 宿主 PresetSpec 的名称与说明各只有一个字符串，不能同时放两语。这里放需求
-# §6.4 的中文默认名与说明；插件设置页的两语显示由客户端按界面语言处理，用户
-# 分别覆盖的名称和说明保留。英文原文：Auto approval / By default, this preset
-# uses the same sandbox and approval policy as `workspace-write`. The plugin
-# reviews escalation requests within its configured scope.
-#
-# 本 patch 随包分发，装卸改变的只是包层的这一行贡献；宿主可能把预设选择
-# 持久化进用户层配置；卸载后的用户配置与运行数据保留、手工清理及恢复方法
-# 见 docs/user-reference.md 的卸载说明。
 - insert:
     - id: approve-for-me
       name: dsh-approve-for-me
+
+# DSH 按行替换配置。相同的沙箱和审批策略优先匹配排在前面的访问模式。
 - id: permission
   name: '@deepseek-ai/dsh-permission-presets'
   config:
@@ -49,7 +17,7 @@
         sandbox: workspace-write
         approval: ask
         name: 自动审批
-        description: 默认使用与 `workspace-write` 相同的沙箱和审批策略。符合接管条件的升权请求先由插件审查。
+        description: 保留工作区沙箱，由独立模型审查超出沙箱范围的操作。
       danger-full-access:
         sandbox: danger-full-access
         approval: never

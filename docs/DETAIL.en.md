@@ -1,0 +1,14 @@
+# Auto approval
+
+Choose **自动审批** (Auto approval) from the **Access mode** menu below the conversation. The workspace sandbox stays in place, and requests for extra access go to an independent review. Switch modes to return new requests to DSH.
+
+## What does the reviewer see?
+
+The reviewer receives the proposed action, the reason for the request, the working directory, your instructions, and project guidance. It can also read relevant files and conversation history when needed. It uses the conversation’s model by default. You can choose a different review model.
+
+## When is a request denied?
+
+- If the reviewer declines a request or times out, the default is to deny it. You can choose to decide these requests yourself in the main conversation. Subagent requests never wait for a human decision.
+- Requests above your access limit and commands that match a built-in safety rule are denied immediately. For example, you cannot override a block on forcibly deleting your entire home directory.
+
+By default, the plugin saves a local summary with the command, the reason for the decision, and token usage. Full records also include the model input and response.

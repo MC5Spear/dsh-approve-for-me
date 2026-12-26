@@ -1,0 +1,166 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { setImmediate as turn } from 'node:timers/promises'
+import { normalizeConfig } from '../src/config.js'
+import { createRuntime } from '../src/core/runtime.js'
+import { formatAction } from '../src/core/action-format.js'
+import { schemas } from '../typert.host.js'
+
+const base = {
+  sessionId: 'root', rootSessionId: 'root', approvalId: 'a', language: 'zh',
+  tool: 'bash', args: { command: 'pwd' }, cwd: '/project', requestedMode: 'danger-full-access',
+  executionModel: 'cloud/worker',
+}
+const allow = { decision: 'allow', risk: 'low', authorization: 'explicit', rationale: '已授权。' }
+const deny = { ...allow, decision: 'deny', rationale: '超出范围。', nextStep: '请确认范围。' }
+const reply = value => ({ text: JSON.stringify(value), usage: { inputTokens: 10, totalTokens: 15 } })
+
+function setup(raw = {}, call = () => reply(allow)) {
+  const rows = [], prepared = []
+  const config = normalizeConfig(raw)
+  const runtime = createRuntime({
+    getConfig: () => config,
+    getOverride: key => key === 'root' ? { model: 'cloud/review' } : undefined,
+    llm: { async prepare(selection, signal) {
+      prepared.push({ ...selection, signal })
+      return { modelName: 'Flash', providerName: 'Cloud', contextWindow: 1000, call }
+    } },
+    readSession: async () => ({ events: [], history: [] }),
+    records: {
+      async sources() { return new Map() },
+      async append(record, options) { rows.push({ ...record, capture: options.capture }) },
+    },
+  })
+  const ask = change => runtime.request({ ...base, ...change })
+  const answer = (decision, approvalId = 'a') => runtime.answerPending({ sessionId: 'root', approvalId, decision })
+  const pending = () => schemas.getPending.output.parse({ items: runtime.getPending('root') }).items
+  return { runtime, rows, prepared, config, ask, answer, pending }
+}
+
+test('clean actions preserve commands and parameters, localized reasons and distinct directories', () => {
+  const action = formatAction({ ...base, cwd: 'C:\\repo', displayReason: { zh: '读取文件' },
+    args: { command: 'cat  build.log', workdir: 'build', sandbox_permissions: 'danger-full-access',
+      justification: 'read', with_escalated_permissions: true, timeout: 10 } })
+  assert.deepEqual(action, { tool: 'bash', command: 'cat  build.log', params: '{"timeout":10}',
+    summary: 'cat build.log', cwd: 'C:\\repo', workdir: 'C:\\repo\\build', justification: '读取文件' })
+  const file = formatAction({ ...base, args: { path: 'file', content: 'new', cwd: '/project' } })
+  assert.equal(file.workdir, undefined)
+  assert.deepEqual(JSON.parse(file.params), { path: 'file', content: 'new' })
+})
+
+test('direct denials precede scheduling and cannot be overridden, even with manual fallback', async () => {
+  const { rows, prepared, ask, answer, pending } = setup({ fallback: 'ask', allowEscalationTo: 'workspace-write' })
+  const result = await ask({ args: { command: 'rm -rf /' } })
+  assert.equal(result.ruleId, 'H1')
+  assert.ok(result.nextStep)
+  assert.equal((await ask({ approvalId: 'b' })).source, 'limit')
+  assert.equal(prepared.length, 0)
+  assert.deepEqual(pending(), [])
+  assert.equal(answer('allowed-once'), false)
+  for (const row of rows) {
+    assert.equal(row.calls, 0)
+    assert.equal(schemas.getRecord.output.parse(row).decision, 'rejected')
+  }
+})
+
+test('delegation inherits the root selection, never waits for a person, and recovers after errors', async () => {
+  const child = { sessionId: 'child' }
+  const answers = [deny, null, null, allow]
+  const { prepared, rows, ask, answer, pending } = setup({ fallback: 'ask' }, () => {
+    const value = answers.shift()
+    if (!value) throw new Error('offline')
+    return reply(value)
+  })
+  const first = ask(child)
+  assert.equal(pending()[0].answerable, false)
+  assert.equal(answer('allowed-once'), false)
+  assert.equal((await first).decision, 'rejected')
+  for (let i = 0; i < 2; i++) assert.equal((await ask(child)).source, 'fault')
+  assert.equal((await ask(child)).decision, 'allowed-once')
+  assert.ok(prepared.every(p => p.model === 'cloud/review'))
+  assert.equal(rows.at(-1).usage.totalTokens, 15)
+  assert.equal(rows.at(-1).modelName, 'Flash')
+  assert.deepEqual(pending(), [])
+})
+
+test('unavailable model explains how to recover without exposing the provider error', async () => {
+  const { ask } = setup({}, () => { throw Object.assign(new Error('sensitive detail'), { code: 'UNKNOWN_MODEL' }) })
+  assert.match((await ask()).nextStep, /重新选择审查模型/)
+  const en = await ask({ language: 'en' })
+  assert.match(en.nextStep, /Select an available review model/)
+  assert.doesNotMatch(en.rationale, /sensitive detail/)
+})
+
+test('records keep the reason for a manual handoff separate from the final decision', async () => {
+  const { ask, pending, answer, rows } = setup({ fallback: 'ask' }, () => { throw new Error('offline') })
+  const result = ask()
+  await turn()
+  const [{ rationale, nextStep }] = pending()
+  answer('allowed-once')
+  assert.equal((await result).decision, 'allowed-once')
+  const row = schemas.getRecord.output.parse(rows[0])
+  assert.equal(row.reviewSource, 'fault')
+  assert.equal(row.source, 'manual')
+  assert.equal(row.rationale, rationale)
+  assert.equal(row.nextStep, nextStep)
+})
+
+test('manual decisions keep siblings in order without holding global or model capacity', async () => {
+  const { ask, pending, answer, runtime } = setup({ fallback: 'ask', concurrency: { max: 1 } }, () => reply(deny))
+  const first = ask()
+  const child = ask({ sessionId: 'child', approvalId: 'b' })
+  const other = ask({ sessionId: 'background', rootSessionId: 'other', approvalId: 'c' })
+  assert.equal((await other).source, 'model')
+  assert.deepEqual(pending().map(p => p.stage), ['manual', 'queued'])
+  assert.deepEqual(runtime.stats(), { running: 0, queued: 1 })
+  answer('rejected')
+  assert.equal((await first).source, 'manual')
+  assert.equal((await child).source, 'model')
+})
+
+test('manual fallback expires after 300 seconds and hold cancels the countdown', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000_000 })
+  const { ask, answer, pending, runtime } = setup({ fallback: 'ask' }, () => reply(deny))
+  const first = ask()
+  await turn()
+  assert.equal(pending()[0].remainingSec, 300)
+  assert.equal(pending()[0].rationale, deny.rationale)
+  assert.equal(runtime.stats().running, 0)
+  t.mock.timers.tick(299_000)
+  assert.equal(pending()[0].remainingSec, 1)
+  t.mock.timers.tick(1000)
+  assert.equal((await first).source, 'expired')
+  const second = ask()
+  await turn()
+  assert.equal(answer('hold'), true)
+  t.mock.timers.tick(600_000)
+  assert.equal(pending()[0].remainingSec, null)
+  assert.equal(runtime.answerPending({ sessionId: 'other', approvalId: 'a', decision: 'allowed-once' }), false)
+  assert.equal(answer('allowed-once'), true)
+  assert.equal((await second).decision, 'allowed-once')
+})
+
+test('time starts on dispatch, takeover and disposal release slots even if the model never finishes', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000_000 })
+  const { ask, answer, pending, prepared, runtime } = setup({ reviewer: { timeoutSec: 2 } }, () => new Promise(() => {}))
+  const one = ask()
+  const two = ask({ approvalId: 'b' })
+  const three = ask({ approvalId: 'c' })
+  await turn()
+  assert.equal(pending()[2].queueAhead, 1)
+  assert.equal(answer('rejected', 'c'), true)
+  assert.equal((await three).source, 'manual')
+  t.mock.timers.tick(2000)
+  assert.equal((await one).source, 'timeout')
+  assert.equal(prepared[0].signal.aborted, true)
+  assert.equal(pending()[0].remainingSec, 2)
+  assert.equal(answer('allowed-once', 'b'), true)
+  assert.equal(prepared[1].signal.aborted, true)
+  assert.equal((await two).decision, 'allowed-once')
+  const last = ask()
+  const waiting = ask({ approvalId: 'd' })
+  runtime.stop()
+  assert.deepEqual(runtime.stats(), { running: 0, queued: 0 })
+  for (const result of await Promise.all([last, waiting, ask()])) assert.equal(result.source, 'cancelled')
+  assert.equal(prepared.length, 3)
+})

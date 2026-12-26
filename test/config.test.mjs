@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import Schema from '@deepseek-ai/schemastery'
+import { createConfigSchema, normalizeConfig, resolveModel } from '../src/config.js'
+
+const Config = createConfigSchema(Schema)
+
+test('all 18 settings have the documented defaults and update through live references', () => {
+  const defaults = {
+    enabled: true, fallback: 'reject', allowEscalationTo: 'danger-full-access', notify: 'all',
+    reviewer: { model: '', effort: '', timeoutSec: 180, allowShareReads: false, modelRules: [] },
+    trigger: { subagents: true }, ui: { language: 'auto', cardStyle: 'compact' },
+    concurrency: { max: 4, allowParallelTask: false, perTaskMax: 2, models: [] },
+    records: { capture: 'summary', keepSessions: null },
+  }
+  const raw = Config({})
+  assert.deepEqual(normalizeConfig(raw), defaults)
+  assert.deepEqual(normalizeConfig(), defaults)
+  for (const key of Object.keys(defaults)) assert.equal(typeof raw[key].get, 'function', key)
+  let current = { max: null, models: [{ model: 'service/a', max: 1 }] }
+  const live = { ...raw, concurrency: { get: () => current } }
+  assert.equal(normalizeConfig(live).concurrency.max, null)
+  current = { max: 7 }
+  assert.equal(normalizeConfig(live).concurrency.max, 7)
+  assert.equal(normalizeConfig(Config({ concurrency: { max: null } })).concurrency.max, null)
+})
+
+test('invalid settings reach application validation without disabling the host', () => {
+  for (const input of [
+    { enabled: 'yes' }, { fallback: 'allow' }, { notify: 'none' }, { reviewer: { model: 'incomplete' } },
+    { reviewer: { timeoutSec: 0 } }, { concurrency: { perTaskMax: 1 } }, { concurrency: { max: 0 } },
+    { concurrency: { models: [{ model: 'a/b', max: 1.5 }] } }, { records: { keepSessions: -1 } },
+    { reviewer: { modelRules: [{ model: 'a/b' }] } }, { ui: { language: 'xx' } },
+  ]) {
+    const parsed = Config(input)
+    assert.throws(() => normalizeConfig(parsed), TypeError)
+    assert.throws(() => normalizeConfig(input), TypeError)
+  }
+})
+
+test('session, execution-model rule, global setting and current model have distinct priorities', () => {
+  const config = normalizeConfig({
+    reviewer: {
+      model: 'p/global', effort: 'high',
+      modelRules: [{ parent: 'p/main', model: 'q/team/model', effort: 'low' }],
+    },
+  })
+  assert.deepEqual(resolveModel(config, 'p/main', { model: 'p/override' }),
+    { model: 'p/override', effort: '', source: 'session' })
+  assert.deepEqual(resolveModel(config, 'p/main'), { model: 'q/team/model', effort: 'low', source: 'rule' })
+  assert.deepEqual(resolveModel(config, 'p/other'), { model: 'p/global', effort: 'high', source: 'global' })
+  assert.deepEqual(resolveModel(normalizeConfig(), 'p/main'), { model: 'p/main', effort: '', source: 'execution' })
+})

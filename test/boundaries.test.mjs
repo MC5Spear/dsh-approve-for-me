@@ -1,0 +1,34 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { globSync, readFileSync, statSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+test('config and core modules load independently and have no host imports', async () => {
+  const core = globSync('src/core/**/*.js')
+  assert.ok(core.length >= 9)
+  for (const file of [...core, 'src/config.js']) {
+    const source = readFileSync(file, 'utf8')
+    assert.doesNotMatch(source, /(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)['"`](?:@deepseek-ai\/|(?:\.\.\/)+host\/)/, file)
+    await import(pathToFileURL(resolve(file)))
+  }
+})
+
+test('manifest exports installed entry points, bilingual detail and an optional host contract', () => {
+  const pkg = JSON.parse(readFileSync('package.json'))
+  assert.equal(pkg.main, 'src/index.js')
+  assert.equal(pkg.version, '0.4.0-alpha.1+dsh.0.4.0')
+  assert.equal(pkg.engines.dsh, '>=0.4.0-alpha.2 <0.5.0')
+  for (const [name, version] of Object.entries(pkg.peerDependencies)) {
+    assert.equal(pkg.peerDependenciesMeta[name].optional, true)
+    if (name.includes('/dsh-')) assert.equal(version, pkg.engines.dsh)
+  }
+  for (const spec of Object.values(pkg.exports)) assert.ok(statSync(spec).isFile())
+  assert.ok(statSync(pkg.icon).size <= 4096)
+  for (const lang of ['zh', 'en']) {
+    const { meta } = JSON.parse(readFileSync(pkg.exports['./locale/' + lang + '.json']))
+    assert.ok(meta.title && meta.description)
+    assert.equal(meta.detail, 'docs/DETAIL.' + lang + '.md')
+    assert.ok(statSync(meta.detail).isFile())
+  }
+})
