@@ -6,10 +6,10 @@ This file records version changes and upgrade impact (historical entries describ
 
 ## 0.4.0-alpha.2+dsh.0.4.0 — alpha candidate
 
-- The initial review keeps the task assigned by the direct parent agent and omits progress reports from subagents and messages between peers. It also limits the space used by past denials, earlier project instructions and parent assignments. The reviewer can look up omitted material with `read_history`.
-- The manual decision time limit (`manual.timeoutSec`) defaults to 300 seconds. Each click adds 180 seconds by default (`manual.extendSec`). Choosing **Unlimited** hides the extension setting and preserves its value. Hovering over the card or moving focus to it no longer stops the countdown. You can add time repeatedly, click **Pause** to stop the timer and click **Resume** to continue from the time left.
-- When the root conversation uses Auto approval and subagent approvals are enabled, running subagents with a `workspace-write` sandbox also show Auto approval as their access mode in the chat bar. Subagents with a `read-only` sandbox remain read-only.
-- When DSH rejects a settings change, the settings page shows the specific reason, including overrides from a launch-time `--patch` or a global patch. The client now declares its `remote:settings` dependency.
+- The initial review keeps the task assigned by the direct parent agent and omits progress reports from subagents and messages between peers. It also limits the space used by past denials, earlier project instructions and parent assignments, while letting the reviewer look up omitted material with `read_history`.
+- Choosing **Remove limit** for the manual decision time limit hides **Time added per click** while preserving its saved value, and restores it when a limit is set again. Manual countdown, pause and resume behavior was also refined.
+- When the root conversation uses **自动审批** (Auto approval) and subagent approvals are enabled, running subagents with workspace write access also show **自动审批** (Auto approval) as their access mode in the chat bar. Read-only subagents remain read-only.
+- When DSH rejects a settings change, the settings page shows the specific reason, including overrides from a launch-time `--patch` or a global patch, and declares the host settings interface needed to save.
 - Records with no model calls, including requests blocked by safety rules, no longer show messages about recording reasoning and prompts. The English settings summary now fits on one line.
 
 ## 0.4.0-alpha.1+dsh.0.4.0 — alpha candidate
