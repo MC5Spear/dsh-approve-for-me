@@ -152,7 +152,7 @@ async function host(t, timers = { setTimeout, clearTimeout }) {
       React.createElement(slot.component, { key, ...props, ...slot.inject?.(id) }))
     await act(async () => root.render(elements))
   }
-  return { entry, slots, show, state, calls, handlers, locale, form, writes, projections, container }
+  return { entry, slots, show, state, calls, handlers, locale, form, writes, projections, container, ctx }
 }
 
 function button(label, parent = document) {
@@ -528,4 +528,24 @@ test('a late response cannot replace history from the newly selected session', a
   await act(async () => old.resolve({ items: [record], nextCursor: null }))
   assert.match(container.textContent, /New review/)
   assert.doesNotMatch(container.textContent, /Run a check/)
+})
+
+test('settings surface a clear message when a launch patch overrides approve-for-me', async t => {
+  const { show, container, ctx } = await host(t)
+  let reloaded = 0
+  ctx.configForms.describe = () => ({ load: async () => { reloaded++ } })
+  ctx.remote.settings = {
+    mutate: async () => ({
+      ok: false,
+      error: {
+        code: 'settings/rejected',
+        message: 'Configuration for "approve-for-me" is overridden by a home patch or command-line overlay',
+      },
+    }),
+  }
+  await show('settings.section')
+  await click(/启用自动审批/)
+  await click(/^保存设置$/)
+  assert.equal(reloaded, 1)
+  assert.match(container.textContent, /启动参数 --patch 或全局补丁覆盖了自动审批配置/)
 })

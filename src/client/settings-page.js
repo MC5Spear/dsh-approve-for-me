@@ -230,8 +230,10 @@ export function SettingsPage({ bridge, state, t, refresh, revision, failed }) {
       await bridge.save(value, edit.base, edit.revision)
       setEdit(null)
       setNotice('sSaved')
-    } catch {
-      setNotice('sSaveFailed')
+    } catch (error) {
+      if (error?.code === 'settings/conflict') setNotice('sConflict')
+      else if (/overridden by a home patch or command-line overlay/i.test(error?.message || '')) setNotice('sSaveOverridden')
+      else setNotice('sSaveFailed')
     } finally {
       setSaving(false)
     }

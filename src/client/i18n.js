@@ -117,6 +117,7 @@ const copy = {
   sSaving: ['正在保存…', 'Saving…'],
   sSaved: ['已保存，立即生效', 'Saved and applied'],
   sSaveFailed: ['保存失败，请检查设置后重试。', 'Couldn’t save. Check your settings and try again.'],
+  sSaveOverridden: ['启动参数 --patch 或全局补丁覆盖了自动审批配置，网页修改无法生效。请先移除补丁中的 approve-for-me 配置块再保存。', 'A launch --patch or home patch overrides Auto approval, so web changes cannot take effect. Remove the approve-for-me block from that patch, then save again.'],
   sRefreshFailed: ['未能读取最新设置，正在重试。', 'Couldn’t load the latest settings. Retrying…'],
   sSyncing: ['正在同步设置…', 'Syncing settings…'],
   sConflict: ['其他位置已更改设置。请先放弃修改，再按最新设置调整。', 'Settings changed elsewhere. Discard your edits to load the latest settings, then reapply your changes.'],

@@ -540,6 +540,7 @@ const copy = {
   sSaving: ['正在保存…', 'Saving…'],
   sSaved: ['已保存，立即生效', 'Saved and applied'],
   sSaveFailed: ['保存失败，请检查设置后重试。', 'Couldn’t save. Check your settings and try again.'],
+  sSaveOverridden: ['启动参数 --patch 或全局补丁覆盖了自动审批配置，网页修改无法生效。请先移除补丁中的 approve-for-me 配置块再保存。', 'A launch --patch or home patch overrides Auto approval, so web changes cannot take effect. Remove the approve-for-me block from that patch, then save again.'],
   sRefreshFailed: ['未能读取最新设置，正在重试。', 'Couldn’t load the latest settings. Retrying…'],
   sSyncing: ['正在同步设置…', 'Syncing settings…'],
   sConflict: ['其他位置已更改设置。请先放弃修改，再按最新设置调整。', 'Settings changed elsewhere. Discard your edits to load the latest settings, then reapply your changes.'],
@@ -732,6 +733,17 @@ function createBridge(ctx) {
   async function save(value, base, revision) {
     const ops = Object.keys(value).filter(key => JSON.stringify(value[key]) !== JSON.stringify(base[key]))
       .map(key => ({ op: 'set', path: [key], value: value[key] }))
+    if (ctx.remote?.settings?.mutate) {
+      const response = await ctx.remote.settings.mutate('approve-for-me', ops, revision)
+      if (response.ok) {
+        ctx.configForms.describe?.().acceptView?.(response.value)
+        return
+      }
+      await ctx.configForms.describe?.().load?.().catch(() => {})
+      const error = new Error(response.error?.message || 'Settings update failed')
+      error.code = response.error?.code
+      throw error
+    }
     if (!await form.mutate(ops, revision)) throw new Error('Settings update failed')
   }
 
@@ -974,8 +986,10 @@ function SettingsPage({ bridge, state, t, refresh, revision, failed }) {
       await bridge.save(value, edit.base, edit.revision)
       setEdit(null)
       setNotice('sSaved')
-    } catch {
-      setNotice('sSaveFailed')
+    } catch (error) {
+      if (error?.code === 'settings/conflict') setNotice('sConflict')
+      else if (/overridden by a home patch or command-line overlay/i.test(error?.message || '')) setNotice('sSaveOverridden')
+      else setNotice('sSaveFailed')
     } finally {
       setSaving(false)
     }

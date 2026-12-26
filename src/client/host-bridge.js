@@ -79,6 +79,17 @@ export function createBridge(ctx) {
   async function save(value, base, revision) {
     const ops = Object.keys(value).filter(key => JSON.stringify(value[key]) !== JSON.stringify(base[key]))
       .map(key => ({ op: 'set', path: [key], value: value[key] }))
+    if (ctx.remote?.settings?.mutate) {
+      const response = await ctx.remote.settings.mutate('approve-for-me', ops, revision)
+      if (response.ok) {
+        ctx.configForms.describe?.().acceptView?.(response.value)
+        return
+      }
+      await ctx.configForms.describe?.().load?.().catch(() => {})
+      const error = new Error(response.error?.message || 'Settings update failed')
+      error.code = response.error?.code
+      throw error
+    }
     if (!await form.mutate(ops, revision)) throw new Error('Settings update failed')
   }
 
