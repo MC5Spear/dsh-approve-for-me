@@ -2,79 +2,61 @@
 
 [中文](<README.md>) · [User reference](<docs/user-reference.en.md>) · [Changelog](<CHANGELOG.en.md>) · [Known issues (Chinese)](<docs/issues.md>)
 
-Let an independent review model handle permission escalations in DeepSeek Harness (DSH) while keeping the workspace sandbox active. When the assistant requests an action outside the workspace sandbox, the plugin checks mandatory danger rules first, then asks the review model to decide based on your instructions, conversation context, and actual arguments—without forcing you to watch every prompt or switch the whole session to full access.
+**Auto approval** keeps the DeepSeek Harness (DSH) workspace sandbox in place and reviews requests for extra access. For example, if your assistant wants to write a build artifact outside the workspace, the reviewer checks the command and destination against your instructions. Approval lets that action run immediately. The next request gets a separate review.
 
-| Plugin version | Supported DSH versions | Node.js |
+| Plugin version | DSH compatibility | Node.js |
 | --- | --- | --- |
-| `0.3.0-alpha.24+dsh.0.3.0-rc` | `0.3.0-rc.1`, `0.3.0-rc.2`, `0.3.0-rc.3`, `0.3.0-rc.4`, `0.3.0-rc.5` | Node 24 from `24.22.3`, or `26.13.1` and later |
+| `0.4.0-alpha.1+dsh.0.4.0` | `>=0.4.0-alpha.2 <0.5.0` | `^24.22.3 \|\| >=26.13.1` |
 
-One package covers all five DSH `0.3.0-rc` releases above. This is an alpha prerelease; try one harmless task first to confirm it works as expected.
+This build was tested in the DSH `0.4.0-alpha.2` web interface. Choose the **Access mode** in the chat bar according to who should handle approvals.
 
-Before updating from an older build, finish active tasks, turn off automatic approval in settings, and back up settings and records. See [upgrade changes](<docs/user-reference.en.md#migration>).
+| Access mode | What gets reviewed |
+| --- | --- |
+| Auto approval (`自动审批`, this plugin, `auto-approve`) | Only requests to go beyond the workspace sandbox. The plugin checks built-in safety rules and your access limit before making a separate review call. |
+| Auto review (DSH experiment, `auto`) | DSH reviews each tool call before it runs. Approved calls run with full access. DSH asks you to decide on denied calls. This plugin stays out of the process. |
+| Workspace Write | DSH handles requests through its usual approval flow. Choose this mode if you need to confirm every escalation yourself. |
 
 <a id="install-web"></a>
-## Install and enable
+## Install for DSH Web
 
-Install directly from GitHub using the prerelease tag for this build (switching to the new tag on future alpha updates updates in place, whereas reusing a moving branch name makes DSH report the plugin as already installed):
+The GitHub branch for this build is not yet public. If you have this version’s source, run the PowerShell commands below from the source root. Check that `dsh` points to the intended installation and finish any active tasks first. Installation changes the `web` profile and may require a restart.
 
-- **Interface:** Open **Plugins** → **Add plugin**, paste the address below into **Package name or address**, click **Install**, then **Enable now**:
-
-```text
-github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.24
-```
-
-- **CLI** (using the `web` profile as an example):
+**Upgrading from an older version?** Switch back to Workspace Write and back up your settings and review history first. This version has [18 settings](<docs/user-reference.en.md#configuration>). Removed settings are not migrated automatically. Check the [upgrade steps](<docs/user-reference.en.md#migration>) before installing.
 
 ```powershell
-dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.24
+node -p "require('./package.json').version"
 ```
 
-To track the alpha branch on a first install, or to install a local `.tgz` archive instead:
+Once the output reads `0.4.0-alpha.1+dsh.0.4.0`, run the following commands. They save the archive in the system temporary directory. For future reinstalls, save a copy outside the repository before clearing that directory.
 
 ```powershell
-# Track the alpha branch (for later updates, use a new version tag or commit hash)
-dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.3.0-alpha
-
-# Install a local .tgz archive (or build one from the source root with npm pack --ignore-scripts)
-dsh plugin --profile web add --ignore-scripts --save-exact "<absolute path to the archive>"
+$archive = npm pack --ignore-scripts --silent --pack-destination $env:TEMP
+if ($LASTEXITCODE -ne 0) { throw 'npm pack failed' }
+dsh plugin --profile web add --ignore-scripts --save-exact (Join-Path $env:TEMP $archive)
 ```
 
-Restart DSH safely as prompted and reload the page. You are ready once the settings page appears under **Plugins → Installed** and **Auto approval** (`自动审批`) appears in the permission menu below the input in a new session. If an older saved permissions table hides the option, use the button at the top of plugin settings to add it (see [older permissions table handling](<docs/user-reference.en.md#restore-preset>)).
+Once the [GitHub repository](<https://github.com/MC5Spear/dsh-approve-for-me>) publishes the `adapt/dsh-0.4.0` branch, you can also install directly from it. The branch can change, so record the commit or keep the archive to reproduce an installation.
 
-## Quick start
+```powershell
+dsh plugin --profile web add --ignore-scripts github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.4.0
+```
 
-1. **Pick a review model:** Open **Core settings** in this plugin’s details page and choose a **default review model** (leaving it blank calls the acting model independently). During review, the plugin sends the commands, relevant conversation, and needed file contents to the selected model service, so pick a service suitable for your project data. Choose whether unapproved requests are denied directly or handed to you.
-2. **Select the Auto approval permission level:** Start a new session and choose **Auto approval** (`auto-approve` / 「自动审批」) in the permission menu below the message box (alongside standard permission levels such as read-only, workspace-write, and full access—not a top-bar chat mode, and not the official `auto` preset). You can override the reviewer or reasoning effort per session from the **Review model** menu next to the input.
-3. **Run your first approval:** Pick an empty test folder outside your workspace and send the assistant a request like:
+Follow any DSH prompts to enable the plugin and restart if needed, then reload the page. Open **Plugins** and check that **Auto approval** has a **Settings** page. If the mode is missing from **Access mode**, use the prompt at the top of settings to [add it](<docs/user-reference.en.md#restore-preset>).
 
-> Write `hello auto-approve` to `<test folder outside workspace>/hello.txt`. If blocked by the sandbox, request a single permission escalation as usual.
+## Try a review
 
-When the assistant requests escalation, a compact bar appears above the input; the review model checks your instruction and arguments, approves once, and the file is created.
+1. Open **Core settings** under **Auto approval**. The reviewer makes a separate call to the current execution model by default. You can choose a different **Default review model**. Reviews can incur additional charges. Choose a provider you trust with commands, working directories, relevant instructions, and any file or conversation excerpts the reviewer reads.
+2. Start a conversation, click the current access mode in the chat bar, and select **自动审批** (Auto approval). Use the ✦ button beside it to choose a review model and reasoning effort for just this session.
+3. Prepare an empty test folder outside your workspace. Replace the bracketed text with its absolute path and send the assistant this request.
 
-You will see three views during everyday use:
+> Create hello.txt in [absolute path to the test folder] and write one line containing hello. I authorize only the creation of this file. Stop if it already exists. If you need extra access, request a one-time escalation.
 
-| View | What it means and what you can do |
-| --- | --- |
-| **Compact status bar** | Queued or reviewing—**no action needed**; choose **Inspect / Take over** to expand and decide early |
-| **Yellow “Your decision needed” card** | Shown when manual fallback is on and AI did not approve; review the reason and timer, then click **Allow once** or **Reject** |
-| **Review records tab** | Filter by **All / Denied & failed / Manual** to inspect rationales, full commands, timing, and token usage |
+4. When the assistant requests extra access, a status bar appears above the input. Choose **View / Take over** to inspect the command and decide early. Open **Review history** at the top of the conversation to see the decision, reason and token usage. On a narrow screen, look under **…**. If the request was approved, check the file to confirm the write succeeded.
 
-## Common settings
+By default, requests the AI does not approve are denied. To decide these requests yourself in the main conversation, set **When AI doesn’t approve** to **Ask me** and save. The change applies to new requests immediately. A yellow card shows the reason. Hover over it or focus it to pause the 300-second countdown, then choose **Allow once** or **Reject**. **Safety blocks, requests above your access limit and unapproved subagent requests are always denied.**
 
-Settings are organized into four groups and work out of the box (all 27 fields are listed in [all configuration](<docs/user-reference.en.md#configuration>)):
+Review models can make mistakes. If you need the final say, switch back to Workspace Write before starting the task. By default, the plugin stores summaries locally, including commands, reasons and token usage. Remove secrets, private paths and conversation content before sharing records.
 
-- **Safety & appearance:** Choose deletion-rule strictness (strict literal paths by default, or experimental mode that lets the model judge single-file temporary variables), toggle read-only [network shares](<docs/user-reference.en.md#shared-drive-reads>) (off by default), and pick compact or expanded review cards.
-- **Concurrency & model rules:** Global concurrent reviews default to 4 (blank means unlimited) with per-task serial ordering by default; match review models by acting model or rate-limit individual models.
-- **Records, language & notices:** Choose UI/rationale language, record capture level, and ended-session disk retention limits (summaries saved without automatic cleanup by default).
+[Troubleshooting](<docs/user-reference.en.md#troubleshooting>) · [Disable and uninstall](<docs/user-reference.en.md#uninstall>) · [Report a problem](<https://github.com/MC5Spear/dsh-approve-for-me/issues>)
 
-## Quick troubleshooting
-
-- **Re-enabling after disabling has no effect:** The DSH plugin details page has two independent switches—the top package switch and the **Included components** switch below. Make sure the lower component switch is also on; if DSH restarted while the plugin was disabled, restart DSH once more as prompted on the page.
-
-More guides: [Model selection & recovery](<docs/user-reference.en.md#models>) · [Troubleshooting](<docs/user-reference.en.md#troubleshooting>) · [Disable & uninstall](<docs/user-reference.en.md#uninstall>)
-
-## Project and license
-
-This is an independently maintained third-party DSH plugin, not affiliated with DeepSeek. Please report bugs or security issues on [GitHub Issues](<https://github.com/MC5Spear/dsh-approve-for-me/issues>) (remove keys, private paths, and raw session text first). External pull requests are not accepted. AI contributors include `gpt-6.1-sol`, `gpt-6.3-astra`, `kimi k3`, `glm-5.3`, `glm-5.4`, `deepseek-v4.1-flash`, and `Gemini Neon`.
-
-[MIT license](<LICENSE>) · [Third-party notices](<NOTICE>) · [Apache-2.0 license](<LICENSES/Apache-2.0.txt>) · [Documentation principles (Chinese)](<docs/documentation-principles.md>)
+An independently maintained third-party plugin. [MIT license](<LICENSE>) · [Third-party notices](<NOTICE>) · [Apache-2.0 license](<LICENSES/Apache-2.0.txt>)

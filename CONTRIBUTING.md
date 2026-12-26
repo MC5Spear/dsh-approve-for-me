@@ -6,73 +6,49 @@
 
 ## 报告问题
 
-反馈前建议先查对应版本的[已知问题](<docs/issues.md>)和[用户参考排障](<docs/user-reference.md#troubleshooting>)。提交 issue 时请尽量附上：
+反馈前请先查对应版本的[已知问题](<docs/issues.md>)和[排障说明](<docs/user-reference.md#troubleshooting>)。提交 issue 时请尽量提供以下信息。
 
 - DSH 版本、插件完整版本及安装来源（分支、标签或提交号）。
 - 最简复现步骤、预期结果与实际结果。
-- 当前权限档（如 `auto-approve`）、相关配置与审查记录结果。
-- 关联审计行或截图（审计行以 `[approve-for-me]` 开头，写入宿主 stderr，保留关联标识、`decision`、`outcome` 和 `reason` 等字段）。
+- 当前访问模式（如「自动审批」）、相关设置与出现问题的界面。
+- 如果有审查记录，请提供决定来源、判断理由和必要的错误提示。涉及委派任务时，注明申请由主会话还是子代理发起。
 
-安全问题也通过 issue 报告。提交前请删除密钥、私人路径、会话正文与带 token 的地址，尽量使用无害示例复现；不适合公开细节时，可先只描述现象与受影响版本。
+安全问题也通过 issue 报告。尽量使用无害示例复现。提交前请删除密钥、私人路径、会话正文与登录地址。完整记录可能包含发给模型的项目资料，请只摘录必要且已脱敏的部分。不适合公开细节时，可先只描述现象与受影响版本。
 
 ## 取得匹配的源码
 
-当前兼容线适配 DSH `0.3.0-rc.1` 至 `0.3.0-rc.5`（不另设 `0.2.2` 兼容线）。五个 RC 共用分支与安装包，新增 RC 时按[需求 1.3](<docs/requirements.md#13-当前兼容基准>)同步兼容声明并完成[逐版验证](<docs/verification.md#31-准备宿主解析树>)。旧版 `0.2.x` 分支已停止维护。
+本版插件为 `0.4.0-alpha.1+dsh.0.4.0`，适配 DSH `>=0.4.0-alpha.2 <0.5.0`。具体测试版本和覆盖范围见[验证说明](<docs/verification.md>)。旧版 `0.2.x` 分支已停止维护。
 
-从[GitHub 仓库](https://github.com/MC5Spear/dsh-approve-for-me)克隆当前 `0.3.0` alpha 分支（复现指定版本时检出对应预发布标签或提交号）：
+请使用 `adapt/dsh-0.4.0` 的完整源码。复现问题时，优先使用对应提交。[GitHub 仓库](https://github.com/MC5Spear/dsh-approve-for-me)尚未公开该分支时，请勿用旧版默认分支代替。在源码根目录核对提交、插件版本与宿主范围。
 
 ```powershell
-git clone --branch adapt/dsh-0.3.0-alpha https://github.com/MC5Spear/dsh-approve-for-me.git
-cd dsh-approve-for-me
 git rev-parse HEAD
-```
-
-核对源码身份：
-
-```powershell
 node -p "JSON.stringify({version:require('./package.json').version,host:require('./package.json').engines.dsh})"
 ```
 
-## 准备开发环境
+## 安装依赖与运行检查
 
-安装包只带运行文件与文档，不含 `tools/` 与 `test/`，运行检查请使用完整源码仓库：
+安装包不含开发脚本和测试。请使用满足 `^24.22.3 || >=26.13.1` 的 Node.js 和 npm，在独立的源码目录中执行下列命令。`npm ci` 会按锁文件重新安装依赖，替换当前目录的 `node_modules`。构建会重新生成 `client.js`，请先保存源码改动。
 
-1. 准备满足 `^24.22.3 || >=26.13.1` 的 Node.js 与 npm。
-2. 需要宿主接口依赖时，按[验证说明](<docs/verification.md#31-准备宿主解析树>)将 `DSAFM_HOST_MODULES` 指向匹配的宿主 `node_modules` 目录（不要在共享宿主目录安装开发依赖，也不要放宽版本检查）。
+```powershell
+npm ci
+npm run build:client
+npm run check
+npm test
+```
 
-源码采用 ESM 与 `node:test`，无产品构建步骤；`client.js` 为宿主模块加载器使用的工厂式 CJS，不使用 JSX。静态检查与模块测试无需启动 DSH 实例。
+`check` 检查 JavaScript 语法和客户端构建结果是否与源码一致。`test` 通过 `node:test` 运行离线测试。两者均无需启动 DSH 或提供模型凭据。要验证安装、配置保存、模型审批与界面交互，请按[验证说明](<docs/verification.md>)准备独立的测试实例。
 
 ## 开发与代码约定
 
-改动前先读[产品需求](<docs/requirements.md>)与[设计](<docs/design.md>)的对应章节；文档写作遵循[公开文档原则](<docs/documentation-principles.md>)。
+改动前先读[产品需求](<docs/requirements.md>)与[设计](<docs/design.md>)的对应章节。文档写作遵循源码仓库中的 `docs/documentation-principles.md`。
 
 - 行为、默认值、配置范围或实际用法变更时，同步更新受影响测试与中英文公开文档，不把未实现目标写成现行功能。
-- 依赖以 `package.json` 的 `dependencies` 与 `peerDependencies` 为准；不修改宿主源码，不直接改写用户 YAML 配置文件。
-- `client.js` 保持 `window.__ModuleLoader__.load({ id, factory })` 形态，通过 `factory(require)` 获取宿主 React 等模块。
-- 配置字段统一在 `lib/config.js` 的 `Config` 中声明（需宿主热更新的加 `.volatile()`），并在 `test/core-config.test.mjs` 补充解析与边界用例；`@deepseek-ai/schemastery` 需满足 `~3.20.0`。
-- 界面中英字典位于 `client.js`，模型审查提示词位于 `lib/core/prompt.js`，通知与审查说明位于 `lib/core/decision-texts.js`、`lib/core/review-texts.js` 和 `lib/runtime/notify.js`，随包策略位于 `policy/`；两语键集保持完整。按[项目分工](<docs/requirements.md#项目分工与阅读方法>)与[策略/提示文案](<docs/requirements.md#policy-copy>)维护，修改模型提示词时注意复核安全与授权边界。
-- 凭据、本机路径、临时运行日志与验证产物不进入公开提交；工具通过 `tools/local-config.mjs`（形状见 `tools/local-config.example.mjs`）读取被忽略的 `.local/config.mjs` 或环境变量。
-
-## 运行检查
-
-先运行 `npm ci` 安装开发依赖。文档检查和离线测试需要本地的 `@deepseek-ai/schemastery`，插件运行时由 DSH 提供该包。
-
-```powershell
-npm run check
-npm run check:public-surface
-npm run check:docs
-npm run probe:typert
-npm run test:offline
-npm test
-npm run check:docs:pack
-```
-
-`test` 与 `test:offline` 运行 `test/run-new-core.mjs` 中的保留集与 `test/client.test.mjs`；涉及真实 DSH 实例、浏览器与模型的验证步骤见[验证说明](<docs/verification.md>)，请在独立隔离环境中执行。
-
-## 分支与版本约定
-
-- `adapt/dsh-0.3.0-alpha` 用于交付 alpha 预发布版（版本格式 `0.3.0-alpha.N+dsh.0.3.0-rc`，配套预发布标签如 `v0.3.0-alpha.24` 便于 DSH 原地更新）；`adapt/dsh-0.3.0` 计划用于后续稳定版及正式标签 `v0.3.0`。
-- 当前限制与未验范围维护在[已知问题](<docs/issues.md>)；发布前核对包内容、双语文档、静态与真实打包检查及隔离验证结果。
+- 依赖以 `package.json` 为准。宿主接口集中在 `src/host/`，核心审批逻辑位于 `src/core/`。通过宿主配置接口保存设置，不修改宿主源码或直接改写用户的 YAML 文件。
+- 配置声明、校验与模型选择位于 `src/config.js`。修改字段时同步检查热更新、界面表单、`typert.host.js` 接口定义与 `test/config.test.mjs` 中的边界用例。
+- 客户端源码位于 `src/client/`，中英文界面文案位于该目录的 `i18n.js`。修改源码后重新构建，并将生成的 `client.js` 一同提交。插件列表和详情的双语资料位于 `locale/` 和 `docs/DETAIL.*.md`。
+- 审查提示词位于 `src/core/prompt.js`，待审材料由 `src/core/context-builder.js` 整理。修改后要同时验证授权充分的正常操作、超出授权的操作和委派任务。
+- 发布前核对实际归档、双语文档、离线检查和隔离验证结果。在[已知问题](<docs/issues.md>)维护当前限制与未验证范围。凭据、本机路径、临时归档、日志与截图均不进入公开提交。
 
 ## AI 协作者与许可
 
