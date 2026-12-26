@@ -9,8 +9,9 @@ This file records version changes and upgrade impact (historical entries describ
 Supports DSH `>=0.4.0-alpha.2 <0.5.0`. Tested on `0.4.0-alpha.2`. Requires Node.js `^24.22.3 || >=26.13.1`.
 
 - Choose **自动审批** (Auto approval, `auto-approve`) in the chat bar’s access mode menu to have an independent model review requests to go beyond the workspace sandbox. DSH handles approvals in its own Auto review mode (`auto`) and all other access modes.
-- If the reviewer doesn’t approve a request in the main conversation, the default is to deny it. Choose **Ask me** to decide for yourself. Hovering over the card or moving focus to it pauses the 300-second countdown. Unapproved subagent requests, requests above the access limit and actions blocked by a safety rule are denied immediately.
-- All 18 settings take effect when saved. The chat bar lets you choose a review model and reasoning effort for one conversation. Review records separate commands from execution options. Total input already includes cache reads, so the total is input plus output.
+- If the reviewer doesn’t approve a request in the main conversation, the default is to deny it. Choose **Ask me** to decide for yourself. Unapproved subagent requests, requests above the access limit and actions blocked by a safety rule are denied immediately.
+- Fixed a problem where hovering over or focusing the card stopped the countdown indefinitely. Click **Pause** to stop the timer and **Resume** to continue from the time left. The default limit is 300 seconds. You can remove it or add time repeatedly, 180 seconds per click by default.
+- The 20 settings now include **Manual decision time limit** and **Time added per click**. Saving requires no restart. The chat bar lets you choose a review model and reasoning effort for one conversation. Review records separate commands from execution options. Total input already includes cache reads, so the total is input plus output.
 
 **Upgrading from 0.2.x or 0.3.x?** Finish active tasks, switch back to Workspace Write and back up your settings, per-session model choices and any records you want to keep. Follow the [upgrade steps](<docs/user-reference.en.md#migration>) to remove the old package and install this version. Old settings don’t migrate automatically. Configure the review model, access limit and fallback, then try a harmless request.
 

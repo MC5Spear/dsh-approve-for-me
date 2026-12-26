@@ -65,7 +65,7 @@ body[data-ds-dark-theme] .afm {
 .afm-settings .afm-head .afm-muted { text-align: end; white-space: normal }
 .afm-settings .afm-body { padding: 3px 14px }
 .afm-sfield { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 13px 0 }
-.afm-sfield + .afm-sfield, .afm-parallel + .afm-sfield { border-top: 1px solid var(--afm-line) }
+.afm-sfield + .afm-sfield, :is(.afm-parallel, .afm-manual) + .afm-sfield { border-top: 1px solid var(--afm-line) }
 .afm-caption { flex: 1 1 180px; min-width: 0 }
 .afm-caption .afm-muted { margin-top: 3px }
 .afm-switch { display: inline-flex; flex: none; align-items: center; width: 38px; height: 22px; border: none; padding: 2px; border-radius: 999px; background: color-mix(in srgb, var(--afm-fg) 24%, transparent); transition: background .16s }
@@ -87,7 +87,9 @@ body[data-ds-dark-theme] .afm {
 .afm-numeric input { width: 86px }
 .afm-numeric input[aria-invalid="true"] { border-color: var(--afm-danger) }
 .afm-experiment { color: var(--afm-accent); background: var(--afm-soft); font-size: 11px; padding: 2px 5px; border-radius: 5px; margin-left: 6px }
-.afm-parallel { margin-bottom: 12px; border-radius: 10px; padding: 12px; background: color-mix(in srgb,var(--afm-warn) 10%, transparent); animation: afm-expand .2s ease-out }
+.afm-parallel, .afm-manual { margin-bottom: 12px; border-radius: 10px; padding: 12px; animation: afm-expand .2s ease-out }
+.afm-manual { background: var(--afm-panel); padding-block: 2px }
+.afm-parallel { background: color-mix(in srgb,var(--afm-warn) 10%, transparent) }
 .afm-parallel [role="note"] { font-size: 12px; color: var(--afm-warn) }
 .afm-parallel .afm-sfield { padding: 9px 0 0 }
 @keyframes afm-expand { from { opacity: 0; transform: translateY(-4px) } to { opacity: 1; transform: translateY(0) } }
@@ -107,12 +109,12 @@ body[data-ds-dark-theme] .afm {
   .afm-settings .afm-head .afm-muted { grid-column: 2; text-align: start }
   .afm-settings .afm-body { padding-inline: 12px }
   .afm-pair { grid-template-columns: minmax(0,1fr) }
-  .afm-sfield:has(> .afm-segment) .afm-caption, .afm-rule label { flex-basis: 100% }
+  .afm-sfield:has(> .afm-segment) .afm-caption, .afm-manual .afm-caption, .afm-rule label { flex-basis: 100% }
   .afm-settings .afm-segment { width: 100% }
   .afm-settings .afm-segment > button { flex: 1 1 0; min-width: 0; padding-inline: 5px }
 }
 @media (prefers-reduced-motion: reduce) {
-  .afm-parallel { animation: none }
+  .afm-parallel, .afm-manual { animation: none }
   .afm-switch, .afm-switch span { transition: none }
 }
 
@@ -179,6 +181,12 @@ body[data-ds-dark-theme] .afm {
 .afm-pending:not(:focus) .afm-keys, .afm-pending:focus .afm-focus { display: none }
 .afm-pending[data-stage=manual], .afm-pending .afm-reason { border-color: color-mix(in srgb, #e99e19 60%, var(--afm-line)) }
 .afm-pending[data-stage=manual] i { background: #e99e19 }
+.afm-pending[data-stage=manual] .afm-pending-title { flex-basis: auto }
+.afm-countdown {
+  display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px;
+  min-width: 0; margin-inline-start: auto;
+}
+.afm-countdown .afm-btn { padding: 3px 8px }
 .afm-pending[data-stage=manual] .afm-pending-head, .afm-reason {
   color: var(--afm-warn); background: color-mix(in srgb, #ffb418 13%, var(--afm-bg)); font-variant-numeric: tabular-nums;
 }
@@ -302,6 +310,7 @@ const capture = z.enum(['off', 'summary', 'full'])
 const source = z.enum(['session', 'rule', 'global', 'execution'])
 const config = object({
   enabled: flag, fallback: z.enum(['reject', 'ask']), notify: z.enum(['all', 'reject', 'off']),
+  manual: object({ timeoutSec: positive.nullable(), extendSec: positive }),
   allowEscalationTo: access,
   reviewer: object({
     model: modelChoice, effort: text, timeoutSec: positive, allowShareReads: flag,
@@ -332,7 +341,8 @@ const common = {
 }
 const pending = object({
   ...common, action, stage: z.enum(['queued', 'reviewing', 'manual']),
-  remainingSec: count.nullable(), queueAhead: count, answerable: flag,
+  remainingSec: count.nullable(), paused: flag, unlimited: flag, extendSec: positive,
+  queueAhead: count, answerable: flag,
 })
 const ruleId = z.enum(['H1', 'H2', 'H3'])
 const guardNotice = object({ approvalId: id, ruleId, rationale: text, nextStep: text, notified: flag })
@@ -375,7 +385,7 @@ const schemas = {
     output: object({ items: z.array(pending), notices: z.array(guardNotice).optional() }),
   },
   answerPending: {
-    input: object({ ...approval, decision: z.enum(['allowed-once', 'rejected', 'hold']) }), output: ok,
+    input: object({ ...approval, decision: z.enum(['allowed-once', 'rejected', 'pause', 'resume', 'extend']) }), output: ok,
   },
   listRecords: {
     input: object({
@@ -471,10 +481,14 @@ const copy = {
   sFallbackHelp: ['适用于主会话的拒绝、超时和故障。命中安全底线、超出权限上限或子代理未获准时，直接拒绝。', 'Applies to denials, timeouts and errors in the main session. Safety blocks, requests above the access limit and unapproved subagent requests are always denied.'],
   sReject: ['直接拒绝', 'Deny'],
   sAsk: ['交给人工决定', 'Ask me'],
+  sManualTimeout: ['人工等待时限', 'Manual decision time limit'],
+  sManualTimeoutHelp: ['转交人工后开始计时，到期自动拒绝。留空表示不限时。', 'Requests are denied if you don’t answer in time. Leave blank for no limit.'],
+  sManualExtend: ['每次手动加时', 'Time added per click'],
+  sManualExtendHelp: ['倒计时期间可以多次加时。', 'You can add time more than once while the timer is running.'],
   sTimeout: ['单次审查时限', 'Review time limit'],
   sTimeoutHelp: ['包括准备、调查和判断，不含排队时间。建议至少 10 秒。', 'Covers preparation, investigation and review. Queue time is excluded. Allow at least 10 seconds.'],
   sSeconds: ['秒', 'seconds'],
-  sTime: ['{n} 秒', '{n} s'],
+  sTime: ['审查限时 {n} 秒', 'Review limit {n} s'],
   sScope: ['范围与体验', 'Scope and display'],
   sStyle: ['审查进行时的卡片样式', 'Review card style'],
   sStyleHelp: ['随时可以展开卡片，查看操作或接管审批。', 'Expand the card to see the action or take over.'],
@@ -570,15 +584,20 @@ const copy = {
   aCollapse: ['收起', 'Collapse'],
   aDecide: ['需要你决定 · AI 未自动放行', 'Your decision is needed · AI did not approve'],
   aUnconfirmed: ['未能确认这次操作。', 'The review could not confirm this action.'],
-  aExpiry: ['{n} 秒后自动拒绝', 'Rejecting in {n}s'],
-  aHeld: ['已暂停倒计时', 'Countdown paused'],
+  aExpiry: ['还剩 {time}', '{time} left'],
+  aPaused: ['已暂停 · 等待审批', 'Paused · Waiting'],
+  aUnlimited: ['等待人工决定（不限时）', 'Waiting · No time limit'],
+  aAddMinutes: ['+{n} 分钟', '+{n} min'],
+  aAddSeconds: ['+{n} 秒', '+{n} s'],
+  aPause: ['暂停', 'Pause'],
+  aResume: ['恢复计时', 'Resume'],
   aKeys: ['Esc 拒绝 · Enter 允许一次', 'Esc to reject · Enter to allow once'],
   aFocus: ['聚焦卡片可用快捷键', 'Focus the card for shortcuts'],
   aEarly: ['你可以直接决定', 'You can decide now'],
   aReject: ['拒绝', 'Reject'],
   aAllow: ['允许一次', 'Allow once'],
   aRetry: ['暂时无法更新审批状态，正在重试。', 'Could not update approvals. Retrying…'],
-  aHoldFailed: ['未能暂停倒计时，请再次点按卡片。', 'Could not pause the countdown. Tap the card to retry.'],
+  aTimerFailed: ['未能确认计时是否更新，请核对后重试。', 'Couldn’t confirm the timer change. Check the timer before trying again.'],
   aFailed: ['未能提交决定，请重试。', 'Could not submit your decision. Try again.'],
   aClosed: ['这次审批已结束。', 'This request has closed.'],
 
@@ -769,12 +788,26 @@ function validLimit(n, min = 1) {
   return Number.isSafeInteger(n) && n >= min
 }
 
-function invalidField({ reviewer, concurrency, records }) {
+function invalidField({ fallback, manual, reviewer, concurrency, records }) {
+  if (fallback === 'ask' && manual.timeoutSec !== null) {
+    if (!validLimit(manual.timeoutSec)) return 'sManualTimeout'
+    if (!validLimit(manual.extendSec)) return 'sManualExtend'
+  }
   if (!validLimit(reviewer.timeoutSec)) return 'sTimeout'
   if (concurrency.max !== null && !validLimit(concurrency.max)) return 'sMax'
   if (!validLimit(concurrency.perTaskMax, 2)) return 'sTaskMax'
   if (concurrency.models.some(row => !validLimit(row.max))) return 'sLimits'
   if (records.keepSessions !== null && !validLimit(records.keepSessions)) return 'sKeep'
+}
+
+// DSH 按组保存。隐藏输入框时只还原无效值，保留同组中已填写的有效改动。
+function restoreHiddenLimits(value, base) {
+  const { timeoutSec, extendSec } = value.manual
+  if (value.fallback === 'ask' && timeoutSec !== null) return value
+  return { ...value, manual: {
+    timeoutSec: timeoutSec === null || validLimit(timeoutSec) ? timeoutSec : base.manual.timeoutSec,
+    extendSec: validLimit(extendSec) ? extendSec : base.manual.extendSec,
+  } }
 }
 
 function Group({ title, summary, initial = false, children }) {
@@ -866,7 +899,7 @@ function Rules({ t, list, rows, change, limits = false }) {
 }
 
 function SettingGroups({ t, value, change, catalog }) {
-  const { reviewer, trigger, ui, concurrency, records } = value
+  const { manual, reviewer, trigger, ui, concurrency, records } = value
   const list = models(catalog)
   const patch = (group, fields) => change({ [group]: { ...value[group], ...fields } })
   const update = (group, key) => next => group ? patch(group, { [key]: next }) : change({ [key]: next })
@@ -904,6 +937,11 @@ function SettingGroups({ t, value, change, catalog }) {
         effortSelect(t, list, reviewer, update('reviewer', 'effort'))),
       h('div', { className: 'afm-muted' }, t('sModelHelp'))),
     segment('sFallback', value.fallback, update(null, 'fallback'), fallback, 'sFallbackHelp'),
+    value.fallback === 'ask' && h('div', { className: 'afm-manual' },
+      row('sManualTimeout', 'sManualTimeoutHelp',
+        numberInput(t, 'sManualTimeout', manual.timeoutSec, update('manual', 'timeoutSec'), 'sSeconds', { unlimited: true })),
+      manual.timeoutSec !== null && row('sManualExtend', 'sManualExtendHelp',
+        numberInput(t, 'sManualExtend', manual.extendSec, update('manual', 'extendSec'), 'sSeconds'))),
     row('sTimeout', 'sTimeoutHelp', numberInput(t, 'sTimeout', reviewer.timeoutSec, update('reviewer', 'timeoutSec'), 'sSeconds'))),
 
     group('sScope', [t(cardStyle[ui.cardStyle]), t(trigger.subagents ? 'sWithSubs' : 'sMainOnly'),
@@ -969,8 +1007,8 @@ function SettingsPage({ bridge, state, t, refresh, revision, failed }) {
   const canSave = dirty && !saving && ready && current && form.writable && !invalid
 
   function change(fields) {
-    const next = { ...value, ...fields }
     const base = edit?.base ?? state.config
+    const next = restoreHiddenLimits({ ...value, ...fields }, base)
     setNotice('')
     setEdit(changedFields(next, base) ? { value: next, base, revision: edit?.revision ?? revision } : null)
   }
@@ -1241,53 +1279,42 @@ function PendingFeed({ bridge, state, t, sessionId, running }) {
     notices.map(item => h(GuardNotice, { key: item.approvalId, item, t })))
 }
 
+function ManualTimer({ item, t, busy, answer }) {
+  const { paused, unlimited, remainingSec, extendSec, answerable } = item
+  if (unlimited) return h('span', { className: 'afm-countdown' }, t('aUnlimited'))
+  const time = Math.floor(remainingSec / 60) + ':' + String(remainingSec % 60).padStart(2, '0')
+  const extension = extendSec % 60 === 0 ? t('aAddMinutes', { n: extendSec / 60 }) : t('aAddSeconds', { n: extendSec })
+  return h('div', { className: 'afm-countdown' },
+    h('span', null, paused ? t('aPaused') : t('aExpiry', { time })),
+    answerable && h('button', {
+      type: 'button', className: 'afm-btn', disabled: busy || paused, onClick: () => answer('extend'),
+    }, extension),
+    answerable && h('button', {
+      type: 'button', className: 'afm-btn', disabled: busy, onClick: () => answer(paused ? 'resume' : 'pause'),
+    }, t(paused ? 'aResume' : 'aPause')))
+}
+
 function PendingCard({ item, rpc, sessionId, t, refresh, expanded, catalog }) {
   const { stage, approvalId, answerable, remainingSec, action } = item
   const manual = stage === 'manual'
   const queued = stage === 'queued'
   const [override, setOpen] = React.useState()
   const open = override ?? expanded
-  const [held, setHeld] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState('')
-  const holding = React.useRef(false)
-  const card = React.useRef(null)
-  const paused = held || remainingSec == null
-
-  async function hold() {
-    if (!manual || !answerable || paused || holding.current || busy) return
-    holding.current = true
-    try {
-      const { ok } = await rpc.answerPending({ sessionId, approvalId, decision: 'hold' })
-      if (!ok) {
-        holding.current = false
-        return refresh()
-      }
-      setError('')
-      setHeld(true)
-    } catch {
-      holding.current = false
-      setError('aHoldFailed')
-    }
-  }
-  // 转人工时，用户可能已经在阅读展开的操作。
-  React.useEffect(() => {
-    if (manual && card.current?.matches(':hover, :focus-within')) hold()
-  }, [manual])
 
   async function answer(decision) {
     if (!answerable || busy) return
+    const timing = ['pause', 'resume', 'extend'].includes(decision)
     setBusy(true)
     setError('')
     try {
       const { ok } = await rpc.answerPending({ sessionId, approvalId, decision })
-      if (!ok) {
-        setBusy(false)
-        setError('aClosed')
-      }
+      if (!ok || timing) setBusy(false)
+      if (!ok) setError(timing ? 'aTimerFailed' : 'aClosed')
     } catch {
       setBusy(false)
-      setError('aFailed')
+      setError(timing ? 'aTimerFailed' : 'aFailed')
     }
     refresh()
   }
@@ -1295,8 +1322,7 @@ function PendingCard({ item, rpc, sessionId, t, refresh, expanded, catalog }) {
   function keydown(event) {
     if (!manual || !answerable || event.defaultPrevented || event.ctrlKey || event.metaKey ||
         event.shiftKey || event.altKey || !['Enter', 'Escape'].includes(event.key)) return
-    if (event.target.closest('input, textarea, select, [contenteditable="true"]')) return
-    if (event.key === 'Enter' && event.target !== event.currentTarget) return
+    if (event.target !== event.currentTarget) return
     event.preventDefault()
     event.stopPropagation()
     if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -1310,15 +1336,12 @@ function PendingCard({ item, rpc, sessionId, t, refresh, expanded, catalog }) {
     : t('aReview', { model: name, n: remainingSec })
   const toggle = !answerable ? 'aView' : queued ? 'aTake' : 'aInspect'
   return h('section', {
-    className: 'afm-card afm-pending', 'data-stage': stage, ref: card,
-    ...(manual && {
-      tabIndex: 0, 'aria-label': title, onMouseEnter: hold, onFocus: hold,
-      onPointerDown: hold, onKeyDownCapture: hold, onKeyDown: keydown,
-    }),
+    className: 'afm-card afm-pending', 'data-stage': stage,
+    ...(manual && { tabIndex: 0, 'aria-label': title, onKeyDown: keydown }),
   },
   h('div', { className: 'afm-pending-head' },
     h('span', { className: 'afm-pending-title' }, h('i', { 'aria-hidden': true }), title),
-    manual ? h('span', null, paused ? t('aHeld') : t('aExpiry', { n: remainingSec }))
+    manual ? h(ManualTimer, { item, t, busy, answer })
       : h('button', {
         type: 'button', className: 'afm-btn', 'aria-expanded': open, onClick: () => setOpen(!open),
       }, t(open ? 'aCollapse' : toggle))),

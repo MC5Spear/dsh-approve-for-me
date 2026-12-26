@@ -47,53 +47,42 @@ function PendingFeed({ bridge, state, t, sessionId, running }) {
     notices.map(item => h(GuardNotice, { key: item.approvalId, item, t })))
 }
 
+function ManualTimer({ item, t, busy, answer }) {
+  const { paused, unlimited, remainingSec, extendSec, answerable } = item
+  if (unlimited) return h('span', { className: 'afm-countdown' }, t('aUnlimited'))
+  const time = Math.floor(remainingSec / 60) + ':' + String(remainingSec % 60).padStart(2, '0')
+  const extension = extendSec % 60 === 0 ? t('aAddMinutes', { n: extendSec / 60 }) : t('aAddSeconds', { n: extendSec })
+  return h('div', { className: 'afm-countdown' },
+    h('span', null, paused ? t('aPaused') : t('aExpiry', { time })),
+    answerable && h('button', {
+      type: 'button', className: 'afm-btn', disabled: busy || paused, onClick: () => answer('extend'),
+    }, extension),
+    answerable && h('button', {
+      type: 'button', className: 'afm-btn', disabled: busy, onClick: () => answer(paused ? 'resume' : 'pause'),
+    }, t(paused ? 'aResume' : 'aPause')))
+}
+
 function PendingCard({ item, rpc, sessionId, t, refresh, expanded, catalog }) {
   const { stage, approvalId, answerable, remainingSec, action } = item
   const manual = stage === 'manual'
   const queued = stage === 'queued'
   const [override, setOpen] = React.useState()
   const open = override ?? expanded
-  const [held, setHeld] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState('')
-  const holding = React.useRef(false)
-  const card = React.useRef(null)
-  const paused = held || remainingSec == null
-
-  async function hold() {
-    if (!manual || !answerable || paused || holding.current || busy) return
-    holding.current = true
-    try {
-      const { ok } = await rpc.answerPending({ sessionId, approvalId, decision: 'hold' })
-      if (!ok) {
-        holding.current = false
-        return refresh()
-      }
-      setError('')
-      setHeld(true)
-    } catch {
-      holding.current = false
-      setError('aHoldFailed')
-    }
-  }
-  // 转人工时，用户可能已经在阅读展开的操作。
-  React.useEffect(() => {
-    if (manual && card.current?.matches(':hover, :focus-within')) hold()
-  }, [manual])
 
   async function answer(decision) {
     if (!answerable || busy) return
+    const timing = ['pause', 'resume', 'extend'].includes(decision)
     setBusy(true)
     setError('')
     try {
       const { ok } = await rpc.answerPending({ sessionId, approvalId, decision })
-      if (!ok) {
-        setBusy(false)
-        setError('aClosed')
-      }
+      if (!ok || timing) setBusy(false)
+      if (!ok) setError(timing ? 'aTimerFailed' : 'aClosed')
     } catch {
       setBusy(false)
-      setError('aFailed')
+      setError(timing ? 'aTimerFailed' : 'aFailed')
     }
     refresh()
   }
@@ -101,8 +90,7 @@ function PendingCard({ item, rpc, sessionId, t, refresh, expanded, catalog }) {
   function keydown(event) {
     if (!manual || !answerable || event.defaultPrevented || event.ctrlKey || event.metaKey ||
         event.shiftKey || event.altKey || !['Enter', 'Escape'].includes(event.key)) return
-    if (event.target.closest('input, textarea, select, [contenteditable="true"]')) return
-    if (event.key === 'Enter' && event.target !== event.currentTarget) return
+    if (event.target !== event.currentTarget) return
     event.preventDefault()
     event.stopPropagation()
     if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -116,15 +104,12 @@ function PendingCard({ item, rpc, sessionId, t, refresh, expanded, catalog }) {
     : t('aReview', { model: name, n: remainingSec })
   const toggle = !answerable ? 'aView' : queued ? 'aTake' : 'aInspect'
   return h('section', {
-    className: 'afm-card afm-pending', 'data-stage': stage, ref: card,
-    ...(manual && {
-      tabIndex: 0, 'aria-label': title, onMouseEnter: hold, onFocus: hold,
-      onPointerDown: hold, onKeyDownCapture: hold, onKeyDown: keydown,
-    }),
+    className: 'afm-card afm-pending', 'data-stage': stage,
+    ...(manual && { tabIndex: 0, 'aria-label': title, onKeyDown: keydown }),
   },
   h('div', { className: 'afm-pending-head' },
     h('span', { className: 'afm-pending-title' }, h('i', { 'aria-hidden': true }), title),
-    manual ? h('span', null, paused ? t('aHeld') : t('aExpiry', { n: remainingSec }))
+    manual ? h(ManualTimer, { item, t, busy, answer })
       : h('button', {
         type: 'button', className: 'afm-btn', 'aria-expanded': open, onClick: () => setOpen(!open),
       }, t(open ? 'aCollapse' : toggle))),

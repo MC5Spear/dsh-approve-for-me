@@ -17,9 +17,8 @@ const reply = value => ({ text: JSON.stringify(value), usage: { inputTokens: 10,
 
 function setup(raw = {}, call = () => reply(allow)) {
   const rows = [], prepared = []
-  const config = normalizeConfig(raw)
   const runtime = createRuntime({
-    getConfig: () => config,
+    getConfig: () => normalizeConfig(raw),
     getOverride: key => key === 'root' ? { model: 'cloud/review' } : undefined,
     llm: { async prepare(selection, signal) {
       prepared.push({ ...selection, signal })
@@ -34,7 +33,7 @@ function setup(raw = {}, call = () => reply(allow)) {
   const ask = change => runtime.request({ ...base, ...change })
   const answer = (decision, approvalId = 'a') => runtime.answerPending({ sessionId: 'root', approvalId, decision })
   const pending = () => schemas.getPending.output.parse({ items: runtime.getPending('root') }).items
-  return { runtime, rows, prepared, config, ask, answer, pending }
+  return { runtime, rows, prepared, ask, answer, pending }
 }
 
 test('clean actions preserve commands and parameters, localized reasons and distinct directories', () => {
@@ -158,26 +157,131 @@ test('manual decisions keep siblings in order without holding global or model ca
   assert.equal((await child).source, 'model')
 })
 
-test('manual fallback expires after 300 seconds and hold cancels the countdown', async t => {
+test('manual fallback expires after 300 seconds and records the timeout', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000_000 })
-  const { ask, answer, pending, runtime } = setup({ fallback: 'ask' }, () => reply(deny))
+  const { ask, pending, runtime, rows } = setup({ fallback: 'ask' }, () => reply(deny))
   const first = ask()
   await turn()
   assert.equal(pending()[0].remainingSec, 300)
+  assert.equal(pending()[0].extendSec, 180)
+  assert.equal(pending()[0].paused, false)
+  assert.equal(pending()[0].unlimited, false)
   assert.equal(pending()[0].rationale, deny.rationale)
   assert.equal(runtime.stats().running, 0)
   t.mock.timers.tick(299_000)
   assert.equal(pending()[0].remainingSec, 1)
   t.mock.timers.tick(1000)
-  assert.equal((await first).source, 'expired')
-  const second = ask()
+  const result = await first
+  assert.equal(result.source, 'expired')
+  assert.equal(result.decision, 'rejected')
+  assert.match(result.rationale, /超时/)
+  assert.equal(rows[0].source, 'expired')
+  assert.equal(rows[0].reviewSource, 'model')
+  assert.deepEqual(pending(), [])
+})
+
+test('pause freezes milliseconds and resume expires after exactly the frozen interval', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { ask, answer, pending, runtime } = setup({ fallback: 'ask', manual: { timeoutSec: 5 } }, () => reply(deny))
+  const result = ask()
   await turn()
-  assert.equal(answer('hold'), true)
+  t.mock.timers.tick(1750)
+  assert.equal(answer('resume'), false)
+  assert.equal(answer('hold'), false)
+  assert.equal(runtime.answerPending({ sessionId: 'other', approvalId: 'a', decision: 'pause' }), false)
+  assert.equal(answer('pause'), true)
+  assert.equal(answer('pause'), false)
+  assert.equal(answer('extend'), false)
   t.mock.timers.tick(600_000)
-  assert.equal(pending()[0].remainingSec, null)
+  await turn()
+  const [paused] = pending()
+  assert.equal(paused.remainingSec, 4)
+  assert.equal(paused.paused, true)
+  assert.equal(paused.unlimited, false)
+  assert.equal(answer('resume'), true)
+  assert.equal(answer('resume'), false)
+  assert.equal(pending()[0].paused, false)
+  t.mock.timers.tick(3249)
+  assert.equal(pending()[0].remainingSec, 1)
+  t.mock.timers.tick(1)
+  assert.equal((await result).source, 'expired')
+})
+
+test('manual time limit is read at handoff and every extension uses the current increment', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const raw = { fallback: 'ask' }
+  const review = Promise.withResolvers()
+  const { ask, answer, pending } = setup(raw, () => review.promise)
+  const result = ask()
+  await turn()
+  assert.equal(pending()[0].stage, 'reviewing')
+  raw.manual = { timeoutSec: 5 }
+  review.resolve(reply(deny))
+  await turn()
+  assert.equal(pending()[0].remainingSec, 5)
+  t.mock.timers.tick(1250)
+  assert.equal(answer('extend'), true)
+  raw.manual = { timeoutSec: null, extendSec: 90 }
+  assert.equal(pending()[0].remainingSec, 184)
+  assert.equal(pending()[0].extendSec, 90)
+  assert.equal(answer('extend'), true)
+  assert.equal(answer('extend'), true)
+  assert.equal(pending()[0].remainingSec, 364)
+  t.mock.timers.tick(363_700)
+  assert.equal(pending()[0].remainingSec, 1)
+  assert.equal(answer('pause'), true)
+  assert.equal(answer('resume'), true)
+  t.mock.timers.tick(999)
+  assert.equal(pending()[0].remainingSec, 1)
+  t.mock.timers.tick(1)
+  assert.equal((await result).source, 'expired')
+})
+
+test('unlimited handoff from a failed review has no deadline or timing actions', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const raw = { fallback: 'ask', manual: { timeoutSec: null } }
+  const { ask, answer, pending, runtime } = setup(raw, () => { throw new Error('offline') })
+  const result = ask()
+  await turn()
+  raw.manual = { timeoutSec: 1 }
+  t.mock.timers.tick(86_400_000)
+  await turn()
+  const [item] = pending()
+  assert.equal(item.unlimited, true)
+  assert.equal(item.paused, false)
+  assert.equal(item.remainingSec, null)
+  for (const action of ['pause', 'resume', 'extend']) assert.equal(answer(action), false)
   assert.equal(runtime.answerPending({ sessionId: 'other', approvalId: 'a', decision: 'allowed-once' }), false)
   assert.equal(answer('allowed-once'), true)
-  assert.equal((await second).decision, 'allowed-once')
+  assert.equal((await result).decision, 'allowed-once')
+})
+
+test('long manual waits span multiple timers and cancellation ends a paused wait', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { ask, pending, answer } = setup({ fallback: 'ask', manual: { timeoutSec: 2_147_484 } }, () => reply(deny))
+  const first = ask()
+  await turn()
+  t.mock.timers.tick(2_147_483_647)
+  assert.equal(pending()[0].remainingSec, 1)
+  t.mock.timers.tick(353)
+  assert.equal((await first).source, 'expired')
+  const controller = new AbortController()
+  const second = ask({ signal: controller.signal })
+  await turn()
+  assert.equal(answer('pause'), true)
+  controller.abort()
+  assert.equal((await second).source, 'cancelled')
+  assert.deepEqual(pending(), [])
+})
+
+test('late input cannot revive a manual request before a delayed timer callback runs', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { ask, answer } = setup({ fallback: 'ask', manual: { timeoutSec: 1 } }, () => reply(deny))
+  const result = ask()
+  await turn()
+  t.mock.timers.setTime(1000)
+  assert.equal(answer('allowed-once'), false)
+  assert.equal((await result).source, 'expired')
 })
 
 test('time starts on dispatch, takeover and disposal release slots even if the model never finishes', async t => {
@@ -187,6 +291,12 @@ test('time starts on dispatch, takeover and disposal release slots even if the m
   const two = ask({ approvalId: 'b' })
   const three = ask({ approvalId: 'c' })
   await turn()
+  assert.deepEqual(pending().map(item => item.stage), ['reviewing', 'queued', 'queued'])
+  for (const item of pending()) {
+    assert.equal(item.paused, false)
+    assert.equal(item.unlimited, false)
+    for (const action of ['pause', 'resume', 'extend']) assert.equal(answer(action, item.approvalId), false)
+  }
   assert.equal(pending()[2].queueAhead, 1)
   assert.equal(answer('rejected', 'c'), true)
   assert.equal((await three).source, 'manual')

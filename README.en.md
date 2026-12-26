@@ -21,7 +21,7 @@ This build was tested in the DSH `0.4.0-alpha.2` web interface. Choose the **Acc
 
 The GitHub branch for this build is not yet public. If you have this version’s source, run the PowerShell commands below from the source root. Check that `dsh` points to the intended installation and finish any active tasks first. Installation changes the `web` profile and may require a restart.
 
-**Upgrading from an older version?** Switch back to Workspace Write and back up your settings and review history first. This version has [18 settings](<docs/user-reference.en.md#configuration>). Removed settings are not migrated automatically. Check the [upgrade steps](<docs/user-reference.en.md#migration>) before installing.
+**Upgrading from an older version?** Switch back to Workspace Write and back up your settings and review history first. This version has [20 settings](<docs/user-reference.en.md#configuration>). Removed settings are not migrated automatically. Check the [upgrade steps](<docs/user-reference.en.md#migration>) before installing.
 
 ```powershell
 node -p "require('./package.json').version"
@@ -53,7 +53,9 @@ Follow any DSH prompts to enable the plugin and restart if needed, then reload t
 
 4. When the assistant requests extra access, a status bar appears above the input. Choose **View / Take over** to inspect the command and decide early. Open **Review history** at the top of the conversation to see the decision, reason and token usage. On a narrow screen, look under **…**. If the request was approved, check the file to confirm the write succeeded.
 
-By default, requests the AI does not approve are denied. To decide these requests yourself in the main conversation, set **When AI doesn’t approve** to **Ask me** and save. The change applies to new requests immediately. A yellow card shows the reason. Hover over it or focus it to pause the 300-second countdown, then choose **Allow once** or **Reject**. **Safety blocks, requests above your access limit and unapproved subagent requests are always denied.**
+By default, requests the AI does not approve are denied. To decide these requests yourself in the main conversation, set **When AI doesn’t approve** to **Ask me** and save. A yellow card shows the reason. Check the action and choose **Allow once** or **Reject**. **Safety blocks, requests above your access limit and unapproved subagent requests are always denied.**
+
+By default, you have 5 minutes to decide before the request is denied. The timer keeps running when you hover over or focus the card. Click **+3 min** to add time, or use **Pause** and **Resume**. In [Core settings](<docs/user-reference.en.md#configuration>), you can change the time limit and the time added per click, or remove the limit.
 
 Review models can make mistakes. If you need the final say, switch back to Workspace Write before starting the task. By default, the plugin stores summaries locally, including commands, reasons and token usage. Remove secrets, private paths and conversation content before sharing records.
 

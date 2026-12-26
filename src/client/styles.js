@@ -62,7 +62,7 @@ body[data-ds-dark-theme] .afm {
 .afm-settings .afm-head .afm-muted { text-align: end; white-space: normal }
 .afm-settings .afm-body { padding: 3px 14px }
 .afm-sfield { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 13px 0 }
-.afm-sfield + .afm-sfield, .afm-parallel + .afm-sfield { border-top: 1px solid var(--afm-line) }
+.afm-sfield + .afm-sfield, :is(.afm-parallel, .afm-manual) + .afm-sfield { border-top: 1px solid var(--afm-line) }
 .afm-caption { flex: 1 1 180px; min-width: 0 }
 .afm-caption .afm-muted { margin-top: 3px }
 .afm-switch { display: inline-flex; flex: none; align-items: center; width: 38px; height: 22px; border: none; padding: 2px; border-radius: 999px; background: color-mix(in srgb, var(--afm-fg) 24%, transparent); transition: background .16s }
@@ -84,7 +84,9 @@ body[data-ds-dark-theme] .afm {
 .afm-numeric input { width: 86px }
 .afm-numeric input[aria-invalid="true"] { border-color: var(--afm-danger) }
 .afm-experiment { color: var(--afm-accent); background: var(--afm-soft); font-size: 11px; padding: 2px 5px; border-radius: 5px; margin-left: 6px }
-.afm-parallel { margin-bottom: 12px; border-radius: 10px; padding: 12px; background: color-mix(in srgb,var(--afm-warn) 10%, transparent); animation: afm-expand .2s ease-out }
+.afm-parallel, .afm-manual { margin-bottom: 12px; border-radius: 10px; padding: 12px; animation: afm-expand .2s ease-out }
+.afm-manual { background: var(--afm-panel); padding-block: 2px }
+.afm-parallel { background: color-mix(in srgb,var(--afm-warn) 10%, transparent) }
 .afm-parallel [role="note"] { font-size: 12px; color: var(--afm-warn) }
 .afm-parallel .afm-sfield { padding: 9px 0 0 }
 @keyframes afm-expand { from { opacity: 0; transform: translateY(-4px) } to { opacity: 1; transform: translateY(0) } }
@@ -104,12 +106,12 @@ body[data-ds-dark-theme] .afm {
   .afm-settings .afm-head .afm-muted { grid-column: 2; text-align: start }
   .afm-settings .afm-body { padding-inline: 12px }
   .afm-pair { grid-template-columns: minmax(0,1fr) }
-  .afm-sfield:has(> .afm-segment) .afm-caption, .afm-rule label { flex-basis: 100% }
+  .afm-sfield:has(> .afm-segment) .afm-caption, .afm-manual .afm-caption, .afm-rule label { flex-basis: 100% }
   .afm-settings .afm-segment { width: 100% }
   .afm-settings .afm-segment > button { flex: 1 1 0; min-width: 0; padding-inline: 5px }
 }
 @media (prefers-reduced-motion: reduce) {
-  .afm-parallel { animation: none }
+  .afm-parallel, .afm-manual { animation: none }
   .afm-switch, .afm-switch span { transition: none }
 }
 
@@ -176,6 +178,12 @@ body[data-ds-dark-theme] .afm {
 .afm-pending:not(:focus) .afm-keys, .afm-pending:focus .afm-focus { display: none }
 .afm-pending[data-stage=manual], .afm-pending .afm-reason { border-color: color-mix(in srgb, #e99e19 60%, var(--afm-line)) }
 .afm-pending[data-stage=manual] i { background: #e99e19 }
+.afm-pending[data-stage=manual] .afm-pending-title { flex-basis: auto }
+.afm-countdown {
+  display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px;
+  min-width: 0; margin-inline-start: auto;
+}
+.afm-countdown .afm-btn { padding: 3px 8px }
 .afm-pending[data-stage=manual] .afm-pending-head, .afm-reason {
   color: var(--afm-warn); background: color-mix(in srgb, #ffb418 13%, var(--afm-bg)); font-variant-numeric: tabular-nums;
 }

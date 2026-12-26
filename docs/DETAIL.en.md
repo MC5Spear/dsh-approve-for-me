@@ -11,4 +11,10 @@ The reviewer receives the proposed action, the reason for the request, the worki
 - If the reviewer declines a request or times out, the default is to deny it. You can choose to decide these requests yourself in the main conversation. Subagent requests never wait for a human decision.
 - Requests above your access limit and commands that match a built-in safety rule are denied immediately. For example, you cannot override a block on forcibly deleting your entire home directory.
 
+## How long do I have to decide?
+
+By default, requests are denied after 5 minutes. The timer keeps running when you hover over or focus the card. Click **+3 min** as often as needed, or use **Pause** and **Resume**. Choose **Ask me** in **Core settings** to change the time limit and the time added per click, or remove the limit.
+
+## What gets saved?
+
 By default, the plugin saves a local summary with the command, the reason for the decision, and token usage. Full records also include the model input and response.

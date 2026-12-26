@@ -6,8 +6,21 @@ import { createTools } from './tools.js'
 import { callWithRetry, retryRateLimit, review } from './reviewer.js'
 import { createScheduler } from './scheduler.js'
 
-const manualWait = 300_000
 const deny = (source, rationale, nextStep) => ({ decision: 'rejected', source, rationale, nextStep })
+
+function setManualDeadline(job, deadline) {
+  clearTimeout(job.timer)
+  job.timer = null
+  job.deadline = deadline
+  if (deadline === null) return
+  function check() {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) return job.expire()
+    // 超过 Node 单次定时器的上限时，分段等待，避免被当成 1 毫秒。
+    job.timer = setTimeout(check, Math.min(remaining, 2_147_483_647))
+  }
+  check()
+}
 
 function failure(error, timedOut, zh) {
   if (['NO_ADAPTER', 'UNKNOWN_MODEL', 'UNSUPPORTED_REASONING_EFFORT'].includes(error?.code)) {
@@ -37,26 +50,49 @@ function precheck(action, requestedMode, config, zh) {
 export function createRuntime({ getConfig, getOverride, llm, readSession, records, warn = () => {} }) {
   const pending = new Map()
   let stopped = false
-  let limits = normalizeConfig().concurrency
+  const defaults = normalizeConfig()
+  let limits = defaults.concurrency
   const scheduler = createScheduler(() => limits = getConfig()?.concurrency ?? limits)
+  const manualSettings = () => getConfig()?.manual ?? defaults.manual
 
   function getPending(sessionId) {
-    return [...pending.values()].filter(({ view }) => view.rootSessionId === sessionId).map(({ view, deadline }) => ({
-      ...view, remainingSec: deadline ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) : null,
-    }))
+    if (!pending.size) return []
+    const items = []
+    const now = Date.now()
+    const { extendSec } = manualSettings()
+    for (const { view, deadline, frozenMs } of pending.values()) {
+      if (view.rootSessionId !== sessionId) continue
+      const remaining = frozenMs ?? (deadline == null ? null : Math.max(0, deadline - now))
+      items.push({
+        ...view, extendSec, paused: frozenMs != null, unlimited: view.stage === 'manual' && remaining == null,
+        remainingSec: remaining == null ? null : Math.ceil(remaining / 1000),
+      })
+    }
+    return items
   }
 
   function answerPending({ sessionId, approvalId, decision }) {
     const job = pending.get(approvalId)
     if (!job?.view.answerable || job.view.rootSessionId !== sessionId || job.result) return false
-    if (decision === 'hold') {
-      if (job.view.stage !== 'manual') return false
-      clearTimeout(job.timer)
-      job.deadline = null
-    } else {
-      if (!['allowed-once', 'rejected'].includes(decision)) return false
-      job.finish({ decision, source: 'manual' })
+    const now = Date.now()
+    if (job.view.stage === 'manual' && job.deadline != null && job.deadline <= now) {
+      job.expire()
+      return false
     }
+    if (decision === 'allowed-once' || decision === 'rejected') {
+      job.finish({ decision, source: 'manual' })
+      return true
+    }
+    if (job.view.stage !== 'manual') return false
+    if (decision === 'pause' && job.deadline != null) {
+      job.frozenMs = Math.max(1000, job.deadline - now)
+      setManualDeadline(job, null)
+    } else if (decision === 'resume' && job.frozenMs != null) {
+      setManualDeadline(job, now + job.frozenMs)
+      job.frozenMs = null
+    } else if (decision === 'extend' && job.deadline != null) {
+      setManualDeadline(job, Math.max(now, job.deadline) + manualSettings().extendSec * 1000)
+    } else return false
     return true
   }
 
@@ -79,6 +115,9 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
     const decision = Promise.withResolvers()
     const job = {
       view, session: req.session,
+      expire() {
+        job.finish(deny('expired', zh ? '等待人工决定已超时。' : 'The time for a manual decision expired.'))
+      },
       finish(result) {
         if (job.result) return
         job.result = result
@@ -141,9 +180,8 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
       if (result.decision === 'allowed-once' || !view.answerable || config.fallback !== 'ask') return result
       handoff = { reviewSource: result.source, rationale: result.rationale, nextStep: result.nextStep }
       Object.assign(view, { stage: 'manual', rationale: result.rationale, nextStep: result.nextStep })
-      job.deadline = reviewed + manualWait
-      job.timer = setTimeout(() => job.finish(deny('expired',
-        zh ? '等待人工决定已超时。' : 'The time for a manual decision expired.')), manualWait)
+      const { timeoutSec } = manualSettings()
+      setManualDeadline(job, timeoutSec === null ? null : reviewed + timeoutSec * 1000)
       return decision.promise
     }
 

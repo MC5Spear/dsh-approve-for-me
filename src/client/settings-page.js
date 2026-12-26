@@ -13,12 +13,26 @@ function validLimit(n, min = 1) {
   return Number.isSafeInteger(n) && n >= min
 }
 
-function invalidField({ reviewer, concurrency, records }) {
+function invalidField({ fallback, manual, reviewer, concurrency, records }) {
+  if (fallback === 'ask' && manual.timeoutSec !== null) {
+    if (!validLimit(manual.timeoutSec)) return 'sManualTimeout'
+    if (!validLimit(manual.extendSec)) return 'sManualExtend'
+  }
   if (!validLimit(reviewer.timeoutSec)) return 'sTimeout'
   if (concurrency.max !== null && !validLimit(concurrency.max)) return 'sMax'
   if (!validLimit(concurrency.perTaskMax, 2)) return 'sTaskMax'
   if (concurrency.models.some(row => !validLimit(row.max))) return 'sLimits'
   if (records.keepSessions !== null && !validLimit(records.keepSessions)) return 'sKeep'
+}
+
+// DSH 按组保存。隐藏输入框时只还原无效值，保留同组中已填写的有效改动。
+function restoreHiddenLimits(value, base) {
+  const { timeoutSec, extendSec } = value.manual
+  if (value.fallback === 'ask' && timeoutSec !== null) return value
+  return { ...value, manual: {
+    timeoutSec: timeoutSec === null || validLimit(timeoutSec) ? timeoutSec : base.manual.timeoutSec,
+    extendSec: validLimit(extendSec) ? extendSec : base.manual.extendSec,
+  } }
 }
 
 function Group({ title, summary, initial = false, children }) {
@@ -110,7 +124,7 @@ function Rules({ t, list, rows, change, limits = false }) {
 }
 
 function SettingGroups({ t, value, change, catalog }) {
-  const { reviewer, trigger, ui, concurrency, records } = value
+  const { manual, reviewer, trigger, ui, concurrency, records } = value
   const list = models(catalog)
   const patch = (group, fields) => change({ [group]: { ...value[group], ...fields } })
   const update = (group, key) => next => group ? patch(group, { [key]: next }) : change({ [key]: next })
@@ -148,6 +162,11 @@ function SettingGroups({ t, value, change, catalog }) {
         effortSelect(t, list, reviewer, update('reviewer', 'effort'))),
       h('div', { className: 'afm-muted' }, t('sModelHelp'))),
     segment('sFallback', value.fallback, update(null, 'fallback'), fallback, 'sFallbackHelp'),
+    value.fallback === 'ask' && h('div', { className: 'afm-manual' },
+      row('sManualTimeout', 'sManualTimeoutHelp',
+        numberInput(t, 'sManualTimeout', manual.timeoutSec, update('manual', 'timeoutSec'), 'sSeconds', { unlimited: true })),
+      manual.timeoutSec !== null && row('sManualExtend', 'sManualExtendHelp',
+        numberInput(t, 'sManualExtend', manual.extendSec, update('manual', 'extendSec'), 'sSeconds'))),
     row('sTimeout', 'sTimeoutHelp', numberInput(t, 'sTimeout', reviewer.timeoutSec, update('reviewer', 'timeoutSec'), 'sSeconds'))),
 
     group('sScope', [t(cardStyle[ui.cardStyle]), t(trigger.subagents ? 'sWithSubs' : 'sMainOnly'),
@@ -213,8 +232,8 @@ export function SettingsPage({ bridge, state, t, refresh, revision, failed }) {
   const canSave = dirty && !saving && ready && current && form.writable && !invalid
 
   function change(fields) {
-    const next = { ...value, ...fields }
     const base = edit?.base ?? state.config
+    const next = restoreHiddenLimits({ ...value, ...fields }, base)
     setNotice('')
     setEdit(changedFields(next, base) ? { value: next, base, revision: edit?.revision ?? revision } : null)
   }

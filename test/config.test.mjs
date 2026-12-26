@@ -5,9 +5,10 @@ import { createConfigSchema, normalizeConfig, resolveModel } from '../src/config
 
 const Config = createConfigSchema(Schema)
 
-test('all 18 settings have the documented defaults and update through live references', () => {
+test('all 20 settings have the documented defaults and update through live references', () => {
   const defaults = {
     enabled: true, fallback: 'reject', allowEscalationTo: 'danger-full-access', notify: 'all',
+    manual: { timeoutSec: 300, extendSec: 180 },
     reviewer: { model: '', effort: '', timeoutSec: 180, allowShareReads: false, modelRules: [] },
     trigger: { subagents: true }, ui: { language: 'auto', cardStyle: 'compact' },
     concurrency: { max: 4, allowParallelTask: false, perTaskMax: 2, models: [] },
@@ -25,10 +26,26 @@ test('all 18 settings have the documented defaults and update through live refer
   assert.equal(normalizeConfig(Config({ concurrency: { max: null } })).concurrency.max, null)
 })
 
+test('manual limits keep explicit null, saved increments and live changes independently of fallback', () => {
+  const manual = { timeoutSec: null, extendSec: 90 }
+  const parsed = Config({ manual })
+  assert.deepEqual(normalizeConfig(parsed).manual, manual)
+  assert.deepEqual(normalizeConfig(Config({ manual: { timeoutSec: null } })).manual,
+    { timeoutSec: null, extendSec: 180 })
+  let current = { extendSec: 30 }
+  const live = { manual: { get: () => current }, fallback: 'ask' }
+  assert.deepEqual(normalizeConfig(live).manual, { timeoutSec: 300, extendSec: 30 })
+  current = { timeoutSec: 10, extendSec: 15 }
+  assert.deepEqual(normalizeConfig(live).manual, current)
+})
+
 test('invalid settings reach application validation without disabling the host', () => {
   for (const input of [
     { enabled: 'yes' }, { fallback: 'allow' }, { notify: 'none' }, { reviewer: { model: 'incomplete' } },
     { reviewer: { timeoutSec: 0 } }, { concurrency: { perTaskMax: 1 } }, { concurrency: { max: 0 } },
+    { manual: null }, { manual: { timeoutSec: 0 } }, { manual: { timeoutSec: '10' } },
+    { manual: { timeoutSec: 0.5 } }, { manual: { extendSec: null } }, { manual: { extendSec: -1 } },
+    { manual: { timeoutSec: null, extendSec: 1.5 } },
     { concurrency: { models: [{ model: 'a/b', max: 1.5 }] } }, { records: { keepSessions: -1 } },
     { reviewer: { modelRules: [{ model: 'a/b' }] } }, { ui: { language: 'xx' } },
   ]) {

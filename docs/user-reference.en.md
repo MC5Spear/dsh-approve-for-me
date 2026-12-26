@@ -60,11 +60,13 @@ For each new request the first applicable choice wins.
 Session choices and rules each carry their own effort. A blank effort means Auto. The last two choices use `reviewer.effort`. Auto leaves the effort to the selected model and provider. Available levels vary by model. Check the effort after switching models. An unavailable model or effort counts as a review failure. The plugin does not silently send the request to a lower-priority model.
 
 <a id="configuration"></a>
-## All 18 settings
+## All 20 settings
 
 Expand a section by clicking its heading. The bar at the bottom counts unsaved changes. Click **Save settings** or press Ctrl+S or ⌘S. **Saved and applied** means no restart is required. **Discard changes** restores the saved values. If a different window saved first, note your edits, discard the draft and reapply them to the latest settings.
 
-New requests use the saved configuration. Requests already submitted keep their reviewer, time limit, fallback and recording level. Changing concurrency limits rechecks the queue. Reducing a limit does not interrupt reviews already running. Disabling review or switching modes ends plugin reviews that no longer apply.
+Requests already submitted keep their reviewer, review time limit, fallback and recording level. The manual decision time limit applies when a request reaches you. Changing it won't reset a timer already on your screen. Each click to add time uses the latest saved increment.
+
+Changing concurrency limits rechecks the queue. Reducing a limit does not interrupt reviews already running. Disabling review or switching modes ends plugin reviews that no longer apply.
 
 Numeric fields take whole numbers. Only fields marked as allowing a blank accept `null` for unlimited. Zero is invalid. Pick models by name in the UI. Configuration values use `provider ID/model ID`.
 
@@ -76,7 +78,11 @@ Numeric fields take whole numbers. Only fields marked as allowing a blank accept
 | Default review model `reviewer.model` | `""` | Blank follows the execution model. Otherwise choose a model in the DSH catalog. |
 | Default reasoning effort `reviewer.effort` | `""` | Blank means Auto. Otherwise select a supported effort ID. |
 | When AI doesn’t approve `fallback` | `"reject"` | `reject` denies the request. `ask` lets you decide after a model denial, error or timeout in the main session. |
+| Manual decision time limit `manual.timeoutSec` | `300` | Shown when you select **Ask me**. Enter at least 1 second, or leave blank or click **Remove limit** to wait indefinitely (`null`). |
+| Time added per click `manual.extendSec` | `180` | Shown only when manual decisions have a time limit. Each click adds this many seconds, with a minimum of 1. |
 | Review time limit `reviewer.timeoutSec` | `180` | At least 1 second. Allow at least 10 seconds if possible. Includes preparation, investigation, retries and the decision. Queue time and manual review are separate. |
+
+Choosing **Deny** hides both timer settings. Removing the time limit hides only **Time added per click**. Hidden fields keep valid edits. Invalid entries revert to their last saved values so you can still save other changes.
 
 <a id="shared-drive-reads"></a>
 ### Scope and display
@@ -115,7 +121,9 @@ All three limits apply together. A request awaiting your decision keeps its plac
 **An approved action can run immediately.** If you need to confirm every escalation yourself, choose **Workspace Write** in DSH. **Ask me** only sends requests to you when the reviewer does not approve them.
 
 - **Queued or under review.** The bar above the input shows the queue position or the reviewer and remaining time. In the main session, select **View / Take over** to check the command, requested access, working directory and reason. Expand **Additional execution options** if present. Review continues while you read. You can click **Reject** or **Allow once** before it finishes.
-- **Your decision is needed.** The yellow card explains why the request was not approved. It expires with a rejection after 300 seconds unless paused. Hover over, tap or focus the card and check for **Countdown paused**. Moving away does not restart the timer. Make a decision when ready. With focus on the card itself, Enter allows once and Esc rejects. On **Additional execution options**, Enter only expands or collapses the options.
+- **Your decision is needed.** The yellow card explains why the request was not approved. Check the action and click **Allow once** or **Reject**. With focus on the card itself, Enter allows once and Esc rejects. On **Additional execution options**, Enter only expands or collapses the options.
+- **Need more time?** The timer starts at 5:00 by default. When it runs out, the request is denied and the record shows **Manual decision timed out**. Hovering, focusing the card or inspecting options leaves the timer running. Click **+3 min** as often as needed. The button shows your configured increment, such as **+90 s**.
+- **Pause or wait indefinitely.** Click **Pause** to stop the timer. The card shows **Paused · Waiting** and disables the button for adding time. Click **Resume** to continue with the time left. With no time limit, the card shows **Waiting · No time limit** and hides the timer controls. You can decide in either state.
 - **Subagent requests.** You can inspect them from the main conversation but cannot take over. An unapproved request is denied directly. When denial notifications are enabled, the subagent and its parent receive the result.
 - **Denial, error or timeout.** By default, the assistant receives any available reason and suggested next step. Narrow the request, check the directory or clarify authorization. Rate limits can trigger up to two retries per review. The reviewer can correct a malformed response once. For persistent failures, check the connection, credentials and effort settings. Cancelling the task stops the review.
 

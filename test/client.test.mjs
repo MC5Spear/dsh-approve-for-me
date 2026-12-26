@@ -25,7 +25,10 @@ const catalog = [{ id: 'vendor', name: 'North', models: [
 ] }]
 const action = { tool: 'shell', summary: 'Run a check', cwd: '/project', workdir: '/docs', command: 'node --check sample.js' }
 const common = { sessionId, rootSessionId: sessionId, approvalId: 'req', model, modelName: 'Flash', providerName: 'North', effort: '' }
-const review = { ...common, action, stage: 'reviewing', remainingSec: 173, queueAhead: 0, answerable: true }
+const review = {
+  ...common, action, stage: 'reviewing', remainingSec: 173, queueAhead: 0, answerable: true,
+  paused: false, unlimited: false, extendSec: 180,
+}
 const manual = { ...review, stage: 'manual', remainingSec: 300, rationale: '请确认写入位置。' }
 const record = {
   ...common, capture: 'summary', createdAt: 1730386800000, tool: action.tool, summary: action.summary,
@@ -86,8 +89,9 @@ async function host(t, timers = { setTimeout, clearTimeout }) {
   }
   const calls = Object.fromEntries(Object.keys(schemas).map(method => [method, []]))
   const approveForMe = Object.fromEntries(Object.entries(schemas).map(([method, schema]) => [method, async args => {
+    // 连被严格校验拒绝的调用也要计数，以免漏掉界面误发的操作。
+    calls[method].push(structuredClone(args))
     const input = schema.input.parse(args)
-    calls[method].push(input)
     return { ok: true, value: schema.output.parse(await handlers[method](input)) }
   }]))
   const slots = new Map()
@@ -169,6 +173,12 @@ const select = async (node, value) => act(async () => {
   node.value = value
   node.dispatchEvent(new window.Event('change', { bubbles: true }))
 })
+const numberField = label => document.querySelector(`input[type="number"][aria-label="${label}"]`)
+const enterNumber = async (label, value) => act(async () => {
+  const input = numberField(label)
+  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, String(value))
+  input.dispatchEvent(new window.Event('input', { bubbles: true }))
+})
 
 test('the web bundle registers settings, a matching icon and a labelled session view', async t => {
   const { entry, slots } = await host(t)
@@ -209,6 +219,64 @@ test('settings save catalog IDs and unlimited concurrency in one revision-checke
   assert.equal(state.config.reviewer.effort, 'think-hi')
   assert.equal(state.config.concurrency.max, null)
   assert.match(container.textContent, /已保存/)
+})
+
+test('manual limits keep valid drafts when hidden and restore the saved extension after unlimited waiting', async t => {
+  const { show, state, writes } = await host(t)
+  await show('settings.section')
+  assert.equal(numberField('人工等待时限'), null)
+  assert.equal(numberField('每次手动加时'), null)
+  await click(/^交给人工决定$/)
+  assert.equal(numberField('人工等待时限').value, '300')
+  assert.equal(numberField('每次手动加时').value, '180')
+  assert.match(document.querySelector('.afm-settings .afm-head').textContent, /审查限时 180 秒/)
+  await enterNumber('人工等待时限', 42)
+  await enterNumber('每次手动加时', 90)
+  await click(/^直接拒绝$/)
+  assert.equal(numberField('人工等待时限'), null)
+  assert.equal(numberField('每次手动加时'), null)
+  await click(/^交给人工决定$/)
+  assert.equal(numberField('人工等待时限').value, '42')
+  assert.equal(numberField('每次手动加时').value, '90')
+  await click(/^设为不限$/)
+  assert.equal(numberField('人工等待时限').value, '')
+  assert.equal(numberField('每次手动加时'), null)
+  await click(/^保存设置$/)
+  assert.equal(writes.length, 1)
+  assert.equal(state.config.fallback, 'ask')
+  assert.deepEqual(state.config.manual, { timeoutSec: null, extendSec: 90 })
+  await enterNumber('人工等待时限', 75)
+  assert.equal(numberField('每次手动加时').value, '90')
+  await click(/^直接拒绝$/)
+  await key(document, 's', { ctrlKey: true })
+  assert.equal(state.config.fallback, 'reject')
+  assert.deepEqual(state.config.manual, { timeoutSec: 75, extendSec: 90 })
+})
+
+test('only visible manual fields block saving and hidden invalid values revert to the saved values', async t => {
+  const { show, state, writes } = await host(t)
+  state.config = normalizeConfig({ fallback: 'ask', manual: { timeoutSec: 84, extendSec: 37 } })
+  await show('settings.section')
+  await enterNumber('每次手动加时', 0)
+  assert.ok(button(/^保存设置$/).disabled)
+  await enterNumber('人工等待时限', '')
+  assert.equal(numberField('每次手动加时'), null)
+  await key(document, 's', { metaKey: true })
+  assert.equal(writes.length, 1)
+  assert.deepEqual(state.config.manual, { timeoutSec: null, extendSec: 37 })
+  await enterNumber('人工等待时限', 84)
+  await click(/^保存设置$/)
+  await enterNumber('每次手动加时', '')
+  await enterNumber('人工等待时限', -2)
+  assert.ok(button(/^保存设置$/).disabled)
+  await click(/^直接拒绝$/)
+  await click(/^保存设置$/)
+  assert.equal(writes.length, 3)
+  assert.equal(state.config.fallback, 'reject')
+  assert.deepEqual(state.config.manual, { timeoutSec: 84, extendSec: 37 })
+  await click(/^交给人工决定$/)
+  await enterNumber('人工等待时限', 1.5)
+  assert.ok(button(/^保存设置$/).disabled)
 })
 
 test('model labels show a provider suffix once in settings, rules and the composer', async t => {
@@ -382,6 +450,8 @@ test('a compact review can be taken over, while a queued subagent can only be in
   assert.match(container.textContent, /node --check/)
   assert.doesNotMatch(container.textContent, /允许一次/)
   await click(/人工接管/)
+  assert.doesNotMatch(container.textContent, /暂停|恢复计时|\+\d+ (分钟|秒)|转人工/)
+  assert.deepEqual(calls.answerPending, [])
   await click(/^拒绝$/)
   assert.deepEqual(calls.answerPending, [{ sessionId, approvalId: 'req', decision: 'rejected' }])
 })
@@ -395,15 +465,15 @@ test('manual decisions do not wait for the model catalog', async t => {
   assert.match(container.textContent, /Flash.*请确认写入位置。/)
   await act(async () => container.querySelector('[tabindex="0"]').focus())
   await click(/^拒绝$/)
-  assert.deepEqual(calls.answerPending.map(call => call.decision), ['hold', 'rejected'])
+  assert.deepEqual(calls.answerPending.map(call => call.decision), ['rejected'])
   await act(async () => directory.resolve(state))
 })
 
-test('manual review holds once, ignores typing elsewhere and limits shortcuts to the focused card', async t => {
+test('hover, pointer, focus and navigation never pause a manual card and shortcuts target only the focused request', async t => {
   const { show, container, handlers, calls } = await host(t)
   handlers.getPending = () => ({ items: [manual, { ...manual, approvalId: 'second' }] })
   await show('conversation.input.dock')
-  assert.match(container.textContent, /300 秒/)
+  assert.match(container.textContent, /还剩 5:00/)
   assert.match(container.textContent, /请确认写入位置。/)
   assert.match(container.textContent, /\/docs/)
   await key(document.body, 'Enter')
@@ -411,20 +481,98 @@ test('manual review holds once, ignores typing elsewhere and limits shortcuts to
   const cards = container.querySelectorAll('[tabindex="0"]')
   await act(async () => {
     cards[1].dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }))
+    cards[1].dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true }))
+    cards[1].focus()
   })
-  assert.equal(calls.answerPending[0].decision, 'hold')
-  await act(async () => cards[1].focus())
+  await key(cards[1], 'ArrowDown')
   await key(cards[1], 'Enter', { repeat: true })
-  assert.deepEqual(calls.answerPending, [{ sessionId, approvalId: 'second', decision: 'hold' }])
+  assert.deepEqual(calls.answerPending, [])
   await key(cards[1], 'Enter')
-  assert.deepEqual(calls.answerPending[1], { sessionId, approvalId: 'second', decision: 'allowed-once' })
+  assert.deepEqual(calls.answerPending, [{ sessionId, approvalId: 'second', decision: 'allowed-once' }])
+  const pause = button(/^暂停$/, cards[0])
+  await act(async () => pause.focus())
+  await key(pause, 'Escape')
+  assert.equal(calls.answerPending.length, 1)
   await act(async () => cards[0].focus())
-  assert.deepEqual(calls.answerPending[2], { sessionId, approvalId: 'req', decision: 'hold' })
   await key(cards[0], 'Escape')
-  assert.deepEqual(calls.answerPending.at(-1), { sessionId, approvalId: 'req', decision: 'rejected' })
+  assert.equal(calls.answerPending.length, 2)
+  assert.deepEqual(calls.answerPending[1], { sessionId, approvalId: 'req', decision: 'rejected' })
 })
 
-test('Enter on additional execution options never approves the request', async t => {
+test('queued and reviewing cards have no timer controls and handoff keeps the timer running with focus inside', async t => {
+  const { show, handlers, container, calls } = await host(t)
+  let item = { ...review, stage: 'queued', remainingSec: null }
+  handlers.getPending = () => ({ items: [item] })
+  const poll = async next => act(async () => {
+    item = next
+    document.dispatchEvent(new window.Event('visibilitychange'))
+  })
+  await show('conversation.input.dock')
+  await click(/查看 \/ 接管/)
+  const card = container.querySelector('section')
+  const actions = () => [...card.querySelectorAll('button')].map(b => b.textContent)
+  assert.deepEqual(actions(), ['收起', '拒绝', '允许一次'])
+  await poll(review)
+  assert.deepEqual(actions(), ['收起', '拒绝', '允许一次'])
+  await act(async () => button(/^拒绝$/, card).focus())
+  // happy-dom 不计算 :focus-within，用真实焦点补上浏览器的匹配结果。
+  const matches = card.matches.bind(card)
+  t.mock.method(card, 'matches', selector =>
+    selector.includes(':focus-within') ? card.contains(document.activeElement) : matches(selector))
+  assert.ok(card.matches(':focus-within'))
+  await poll(manual)
+  assert.match(card.textContent, /还剩 5:00/)
+  assert.deepEqual(calls.answerPending, [])
+})
+
+test('only explicit timer buttons send actions and the next host snapshot sets the time and extension label', async t => {
+  const { show, handlers, container, calls, locale } = await host(t)
+  const item = { ...manual, remainingSec: 292 }
+  handlers.getPending = () => ({ items: [item] })
+  handlers.answerPending = ({ decision }) => {
+    if (decision === 'extend') item.remainingSec += item.extendSec
+    if (decision === 'pause') item.paused = true
+    if (decision === 'resume') item.paused = false
+    return { ok: true }
+  }
+  await show('conversation.input.dock')
+  assert.match(container.textContent, /还剩 4:52/)
+  await click(/^\+3 分钟$/)
+  assert.match(container.textContent, /还剩 7:52/)
+  await click(/^暂停$/)
+  assert.match(container.textContent, /已暂停 · 等待审批/)
+  const disabled = button(/^\+3 分钟$/)
+  assert.ok(disabled.disabled)
+  await click(disabled)
+  await click(/^恢复计时$/)
+  assert.match(container.textContent, /还剩 7:52/)
+  item.extendSec = 90
+  await act(async () => document.dispatchEvent(new window.Event('visibilitychange')))
+  await click(/^\+90 秒$/)
+  assert.match(container.textContent, /还剩 9:22/)
+  await act(async () => locale.update({ active: 'en' }))
+  assert.match(container.textContent, /9:22 left/)
+  await click(/^\+90 s$/)
+  assert.match(container.textContent, /10:52 left/)
+  assert.deepEqual(calls.answerPending, ['extend', 'pause', 'resume', 'extend', 'extend']
+    .map(decision => ({ sessionId, approvalId: 'req', decision })))
+})
+
+test('unlimited manual waiting keeps final decisions available without timer controls in either language', async t => {
+  const { show, handlers, container, locale, calls } = await host(t)
+  handlers.getPending = () => ({ items: [{ ...manual, remainingSec: null, unlimited: true }] })
+  await show('conversation.input.dock')
+  const actions = () => [...container.querySelectorAll('button')].map(b => b.textContent)
+  assert.match(container.textContent, /等待人工决定（不限时）/)
+  assert.deepEqual(actions(), ['拒绝', '允许一次'])
+  await act(async () => locale.update({ active: 'en' }))
+  assert.match(container.textContent, /Waiting · No time limit/)
+  assert.deepEqual(actions(), ['Reject', 'Allow once'])
+  await click(/^Allow once$/)
+  assert.deepEqual(calls.answerPending.map(call => call.decision), ['allowed-once'])
+})
+
+test('Enter and Escape on additional execution options never decide the request', async t => {
   const { show, container, handlers, calls } = await host(t)
   handlers.getPending = () => ({ items: [{ ...manual, action: {
     ...action, requestedMode: 'danger-full-access', params: '{"timeoutMs":3000}',
@@ -435,7 +583,9 @@ test('Enter on additional execution options never approves the request', async t
   const summary = container.querySelector('.afm-action summary')
   await act(async () => summary.focus())
   await key(summary, 'Enter')
-  assert.deepEqual(calls.answerPending.map(call => call.decision), ['hold'])
+  await click(summary)
+  await key(summary, 'Escape')
+  assert.deepEqual(calls.answerPending, [])
 })
 
 test('guard notices explain a block even when notifications are off and offer no override', async t => {
@@ -449,7 +599,7 @@ test('guard notices explain a block even when notifications are off and offer no
   assert.doesNotMatch(container.textContent, /已通知助手|已反馈给助手|允许一次/)
 })
 
-test('an explicit UI language leaves the reported DSH language intact and failed holds can be retried', async t => {
+test('an explicit UI language leaves the reported DSH language intact and a failed pause can be retried', async t => {
   const { show, state, calls, handlers, container } = await host(t)
   state.config.ui.language = 'en'
   handlers.getPending = () => ({ items: [manual] })
@@ -457,13 +607,18 @@ test('an explicit UI language leaves the reported DSH language intact and failed
   await show('conversation.input.dock')
   assert.deepEqual(calls.getState[0], { sessionId, clientLanguage: 'zh' })
   const card = container.querySelector('[tabindex="0"]')
-  await key(card, 'ArrowDown')
+  await click(/^Pause$/)
   assert.ok(container.querySelector('[role="alert"]'))
-  assert.match(card.textContent, /300s/)
-  handlers.answerPending = () => ({ ok: true })
-  await key(card, 'ArrowDown')
-  assert.deepEqual(calls.answerPending.map(call => call.decision), ['hold', 'hold'])
-  assert.match(card.textContent, /Countdown paused/)
+  assert.match(card.textContent, /5:00 left/)
+  handlers.answerPending = () => {
+    handlers.getPending = () => ({ items: [{ ...manual, paused: true }] })
+    return { ok: true }
+  }
+  await click(/^Pause$/)
+  assert.deepEqual(calls.answerPending.map(call => call.decision), ['pause', 'pause'])
+  assert.match(card.textContent, /Paused · Waiting/)
+  assert.ok(button(/^\+3 min$/).disabled)
+  assert.equal(button(/^Resume$/).disabled, false)
   assert.equal(container.querySelector('[role="alert"]'), null)
 })
 

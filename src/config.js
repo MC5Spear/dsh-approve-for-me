@@ -14,6 +14,8 @@ export function createConfigSchema(Schema) {
   const fields = {
     enabled: Schema.boolean().default(true),
     fallback: option('fallback'),
+    // Schemastery 会用默认值替换 null。由 normalizeConfig 区分不限时和无效的加时值。
+    manual: Schema.object({ timeoutSec: integer(), extendSec: integer() }).default({}),
     allowEscalationTo: option('allowEscalationTo'),
     notify: option('notify'),
     reviewer: Schema.object({
@@ -82,6 +84,7 @@ function rules(key, values = []) {
 export function normalizeConfig(raw = {}) {
   const read = key => typeof raw[key]?.get === 'function' ? raw[key].get() : raw[key]
   group(raw, 'config')
+  const { timeoutSec: manualTimeout = 300, extendSec = 180 } = group(read('manual'), 'manual')
   const reviewer = group(read('reviewer'), 'reviewer')
   const trigger = group(read('trigger'), 'trigger')
   const ui = group(read('ui'), 'ui')
@@ -94,6 +97,10 @@ export function normalizeConfig(raw = {}) {
   return {
     enabled: flag('enabled', read('enabled'), true),
     fallback: option('fallback', read('fallback')),
+    manual: {
+      timeoutSec: manualTimeout === null ? null : integer('manual.timeoutSec', manualTimeout),
+      extendSec: integer('manual.extendSec', extendSec),
+    },
     allowEscalationTo: option('allowEscalationTo', read('allowEscalationTo')),
     notify: option('notify', read('notify')),
     reviewer: {

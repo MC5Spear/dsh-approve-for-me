@@ -13,6 +13,7 @@ const capture = z.enum(['off', 'summary', 'full'])
 const source = z.enum(['session', 'rule', 'global', 'execution'])
 const config = object({
   enabled: flag, fallback: z.enum(['reject', 'ask']), notify: z.enum(['all', 'reject', 'off']),
+  manual: object({ timeoutSec: positive.nullable(), extendSec: positive }),
   allowEscalationTo: access,
   reviewer: object({
     model: modelChoice, effort: text, timeoutSec: positive, allowShareReads: flag,
@@ -43,7 +44,8 @@ const common = {
 }
 const pending = object({
   ...common, action, stage: z.enum(['queued', 'reviewing', 'manual']),
-  remainingSec: count.nullable(), queueAhead: count, answerable: flag,
+  remainingSec: count.nullable(), paused: flag, unlimited: flag, extendSec: positive,
+  queueAhead: count, answerable: flag,
 })
 const ruleId = z.enum(['H1', 'H2', 'H3'])
 const guardNotice = object({ approvalId: id, ruleId, rationale: text, nextStep: text, notified: flag })
@@ -86,7 +88,7 @@ export const schemas = {
     output: object({ items: z.array(pending), notices: z.array(guardNotice).optional() }),
   },
   answerPending: {
-    input: object({ ...approval, decision: z.enum(['allowed-once', 'rejected', 'hold']) }), output: ok,
+    input: object({ ...approval, decision: z.enum(['allowed-once', 'rejected', 'pause', 'resume', 'extend']) }), output: ok,
   },
   listRecords: {
     input: object({
