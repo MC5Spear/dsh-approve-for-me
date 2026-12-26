@@ -1509,7 +1509,7 @@ const { ApprovalDock } = approval_card
 const { RecordsView } = records_view
 
 const name = 'dsh-approve-for-me'
-const inject = ['slots', 'locale', 'configForms', 'remote']
+const inject = ['slots', 'locale', 'configForms', 'remote', 'remote:settings']
 
 function register(ctx) {
   const bridge = createBridge(ctx)

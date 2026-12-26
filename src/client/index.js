@@ -6,7 +6,7 @@ import { ApprovalDock } from './approval-card.js'
 import { RecordsView } from './records-view.js'
 
 export const name = 'dsh-approve-for-me'
-export const inject = ['slots', 'locale', 'configForms', 'remote']
+export const inject = ['slots', 'locale', 'configForms', 'remote', 'remote:settings']
 
 function register(ctx) {
   const bridge = createBridge(ctx)
