@@ -55,6 +55,8 @@ node -p "JSON.stringify({version:require('./package.json').version,host:require(
 
 ## 运行检查
 
+先运行 `npm ci` 安装开发依赖。文档检查和离线测试需要本地的 `@deepseek-ai/schemastery`，插件运行时由 DSH 提供该包。
+
 ```powershell
 npm run check
 npm run check:public-surface
@@ -69,7 +71,7 @@ npm run check:docs:pack
 
 ## 分支与版本约定
 
-- `adapt/dsh-0.3.0-alpha` 用于交付 alpha 预发布版（版本格式 `0.3.0-alpha.N+dsh.0.3.0-rc`，配套预发布标签如 `v0.3.0-alpha.23` 便于 DSH 原地更新）；`adapt/dsh-0.3.0` 计划用于后续稳定版及正式标签 `v0.3.0`。
+- `adapt/dsh-0.3.0-alpha` 用于交付 alpha 预发布版（版本格式 `0.3.0-alpha.N+dsh.0.3.0-rc`，配套预发布标签如 `v0.3.0-alpha.24` 便于 DSH 原地更新）；`adapt/dsh-0.3.0` 计划用于后续稳定版及正式标签 `v0.3.0`。
 - 当前限制与未验范围维护在[已知问题](<docs/issues.md>)；发布前核对包内容、双语文档、静态与真实打包检查及隔离验证结果。
 
 ## AI 协作者与许可

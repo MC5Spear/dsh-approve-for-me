@@ -2,7 +2,7 @@
 
 [English](<user-reference.en.md>) · [中文首页](<../README.md>)
 
-本文适用于 **`0.3.0-alpha.23+dsh.0.3.0-rc`**（alpha 预发布版），同包兼容 DSH `0.3.0-rc.1` 至 `0.3.0-rc.5`。版本变化见[变更记录](<../CHANGELOG.md>)，已知限制见[当前问题](<issues.md>)。
+本文适用于 **`0.3.0-alpha.24+dsh.0.3.0-rc`**（alpha 预发布版），同包兼容 DSH `0.3.0-rc.1` 至 `0.3.0-rc.5`。版本变化见[变更记录](<../CHANGELOG.md>)，已知限制见[当前问题](<issues.md>)。
 
 | 要做的事 | 入口 |
 | --- | --- |
@@ -37,7 +37,7 @@
 
 | 项目 | 要求 |
 | --- | --- |
-| 插件 | `0.3.0-alpha.23+dsh.0.3.0-rc`（预发布标签 `v0.3.0-alpha.23`） |
+| 插件 | `0.3.0-alpha.24+dsh.0.3.0-rc`（预发布标签 `v0.3.0-alpha.24`） |
 | 宿主 | DSH `0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.3`、`0.3.0-rc.4` 或 `0.3.0-rc.5` |
 | Node.js | `^24.22.3 || >=26.13.1`（用 `node --version` 核对） |
 | 安装工具 | 目标 DSH 可用的 pnpm；本地源码打包另需 npm |
@@ -52,13 +52,13 @@
   - **界面**：打开左侧「插件」→「添加插件」，在「包名或地址」粘贴下方地址，点「安装」后点「立即启用」：
 
     ```text
-    github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.23
+    github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.24
     ```
 
   - **命令行**（以 `web` 配置方案为例，使用其他方案替换 `web`）：
 
     ```powershell
-    dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.23
+    dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.24
     ```
 
   也可首次安装分支地址 `github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.3.0-alpha`。

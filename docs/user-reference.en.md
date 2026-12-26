@@ -2,7 +2,7 @@
 
 [中文](<user-reference.md>) · [English home](<../README.en.md>)
 
-This reference covers **`0.3.0-alpha.23+dsh.0.3.0-rc`** (alpha prerelease), sharing one package across DSH `0.3.0-rc.1` through `0.3.0-rc.5`. See the [changelog](<../CHANGELOG.en.md>) for version changes and [current issues (Chinese)](<issues.md>) for known limits.
+This reference covers **`0.3.0-alpha.24+dsh.0.3.0-rc`** (alpha prerelease), sharing one package across DSH `0.3.0-rc.1` through `0.3.0-rc.5`. See the [changelog](<../CHANGELOG.en.md>) for version changes and [current issues (Chinese)](<issues.md>) for known limits.
 
 | Task | Entry |
 | --- | --- |
@@ -37,7 +37,7 @@ A review evaluates context that entered the session before DSH received the esca
 
 | Item | Requirement |
 | --- | --- |
-| Plugin | `0.3.0-alpha.23+dsh.0.3.0-rc` (prerelease tag `v0.3.0-alpha.23`) |
+| Plugin | `0.3.0-alpha.24+dsh.0.3.0-rc` (prerelease tag `v0.3.0-alpha.24`) |
 | Host | DSH `0.3.0-rc.1`, `0.3.0-rc.2`, `0.3.0-rc.3`, `0.3.0-rc.4`, or `0.3.0-rc.5` |
 | Node.js | `^24.22.3 || >=26.13.1` (check with `node --version`) |
 | Tools | pnpm available to DSH; local source packaging also needs npm |
@@ -52,13 +52,13 @@ Updating and restarting interrupt active tasks; wait for running tasks to finish
   - **Interface:** Open **Plugins** → **Add plugin**, paste the address below into **Package name or address**, click **Install**, then **Enable now**:
 
     ```text
-    github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.23
+    github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.24
     ```
 
   - **CLI** (using the `web` profile as an example; substitute another profile name if needed):
 
     ```powershell
-    dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.23
+    dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.24
     ```
 
   You can also install the branch address `github:MC5Spear/dsh-approve-for-me#adapt/dsh-0.3.0-alpha` on a first install.

@@ -700,6 +700,11 @@ export function checkVersionIdentity(root, opts = {}) {
   // ② 准入集合一致性：八处声明共享归一，失败即报（后续两件检查失去依据时直接返回）。
   const admission = admissionFromPackage(pkg);
   if (!admission.ok) return admission.errors.map((problem) => ({ file: 'package.json', line: 0, problem }));
+  for (const name of Object.keys(pkg.peerDependencies)) {
+    if (name.startsWith('@deepseek-ai/') && pkg.peerDependenciesMeta?.[name]?.optional !== true) {
+      issues.push({ file: 'package.json', line: 0, problem: `peerDependenciesMeta 中的 ${name} 必须标为可选` });
+    }
+  }
   const members = admission.members;
   const line = deriveLine(members);
   if (!line.ok) return [{ file: 'package.json', line: 0, problem: line.error }];
@@ -730,7 +735,7 @@ export function checkVersionIdentity(root, opts = {}) {
         if (value !== pkg.version) issues.push({ file: 'package-lock.json', line: 0, problem: `lock 根 version ${label} (${value}) != ${pkg.version}` });
       }
       if (lock.name !== undefined && lock.name !== pkg.name) issues.push({ file: 'package-lock.json', line: 0, problem: 'lock 顶层 name 与 package.json 不一致' });
-      for (const key of ['name', 'license', 'engines', 'dependencies', 'peerDependencies']) {
+      for (const key of ['name', 'license', 'engines', 'dependencies', 'devDependencies', 'peerDependencies', 'peerDependenciesMeta']) {
         if (stable(lockRoot[key]) !== stable(pkg[key])) {
           issues.push({ file: 'package-lock.json', line: 0, problem: `lock 根 ${key} 与 package.json 不一致` });
         }
@@ -845,7 +850,7 @@ export function checkPackageContents(pkgDir, repoRoot) {
   if (existsSync(pkgMetaPath)) {
     const meta = JSON.parse(readFileSync(pkgMetaPath, 'utf8'));
     const repo = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
-    for (const key of ['name', 'version', 'description', 'license', 'main', 'engines', 'peerDependencies', 'dependencies', 'exports']) {
+    for (const key of ['name', 'version', 'description', 'license', 'main', 'engines', 'peerDependencies', 'peerDependenciesMeta', 'dependencies', 'exports']) {
       if (stable(meta[key]) !== stable(repo[key])) {
         issues.push({ file: 'package.json', line: 0, problem: `包元数据字段 ${key} 与仓库声明不一致` });
       }

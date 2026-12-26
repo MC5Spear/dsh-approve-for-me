@@ -4,6 +4,10 @@
 
 本文件记录各版本变化与升级影响（历史条目仅描述对应版本）。安装与当前用法见[用户参考](<docs/user-reference.md>)，已知限制与边界见[当前问题](<docs/issues.md>)。
 
+## 0.3.0-alpha.24+dsh.0.3.0-rc —— alpha 预发布
+
+在 `peerDependenciesMeta` 中将 `@deepseek-ai/cordis`、七个 `@deepseek-ai/dsh-*` 宿主接口包和 `@deepseek-ai/schemastery` 标为可选对等依赖。安装时不再向 profile 重复下载宿主包，修复了与 `dsh-async-tools` 等插件在同一 profile 中的加载冲突。
+
 ## 0.3.0-alpha.23+dsh.0.3.0-rc —— alpha 预发布
 
 同包兼容 DSH `0.3.0-rc.1` 至 `0.3.0-rc.5`（需 Node.js `^24.22.3 || >=26.13.1`），对应预发布标签 `v0.3.0-alpha.23`。

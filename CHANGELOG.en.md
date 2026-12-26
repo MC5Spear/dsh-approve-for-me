@@ -4,6 +4,10 @@
 
 This file records version changes and upgrade impact (historical entries describe their own versions only). See the [user reference](<docs/user-reference.en.md>) for installation and current usage, and [current issues (Chinese)](<docs/issues.md>) for known limits.
 
+## 0.3.0-alpha.24+dsh.0.3.0-rc — alpha prerelease
+
+Marked `@deepseek-ai/cordis`, the seven `@deepseek-ai/dsh-*` host packages and `@deepseek-ai/schemastery` as optional peers in `peerDependenciesMeta`. This prevents duplicate host packages from being installed in the profile and fixes loading conflicts with plugins such as `dsh-async-tools` in the same profile.
+
 ## 0.3.0-alpha.23+dsh.0.3.0-rc — alpha prerelease
 
 One package supports DSH `0.3.0-rc.1` through `0.3.0-rc.5` (Node.js `^24.22.3 || >=26.13.1`), tagged as `v0.3.0-alpha.23`.

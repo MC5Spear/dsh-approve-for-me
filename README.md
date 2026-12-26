@@ -6,7 +6,7 @@
 
 | 插件版本 | 支持的 DSH 版本 | Node.js 要求 |
 | --- | --- | --- |
-| `0.3.0-alpha.23+dsh.0.3.0-rc` | `0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.3`、`0.3.0-rc.4`、`0.3.0-rc.5` | Node 24 从 `24.22.3` 起，或 `26.13.1` 及以上 |
+| `0.3.0-alpha.24+dsh.0.3.0-rc` | `0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.3`、`0.3.0-rc.4`、`0.3.0-rc.5` | Node 24 从 `24.22.3` 起，或 `26.13.1` 及以上 |
 
 五个宿主版本共用 `0.3.0-rc` 兼容线的同一个安装包。当前为 alpha 预发布版，建议先用无害任务试跑确认效果。
 
@@ -20,13 +20,13 @@
 - **在界面安装**：打开左侧「插件」→「添加插件」，在「包名或地址」中粘贴下方地址，点击「安装」，完成后点击「立即启用」：
 
 ```text
-github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.23
+github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.24
 ```
 
 - **在命令行安装**（以 `web` 配置方案为例）：
 
 ```powershell
-dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.23
+dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.24
 ```
 
 如果想直接跟踪 alpha 分支最新提交（首次安装可用），或手头已有本地 `.tgz` 安装包：

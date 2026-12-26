@@ -35,7 +35,7 @@ jobs:
           "matrix=[$json]" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "准入集合（矩阵维度）：$json"
       - name: 安装本包依赖
-        run: npm ci --omit=dev --no-audit --no-fund
+        run: npm ci --include=dev --no-audit --no-fund
       - name: 语法自检
         run: npm run check
       - name: 文档事实与链接检查

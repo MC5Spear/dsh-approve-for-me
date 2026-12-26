@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  checkPackageContents, checkReferenceTables, checkTraceDefaults, compatMappingEditable,
+  checkPackageContents, checkReferenceTables, checkTraceDefaults, checkVersionIdentity, compatMappingEditable,
   configFieldFacts, dedicatedControlsEditable, main, parseClientFields, traceStoreFacts,
 } from '../tools/check-docs.mjs';
 import { Config, normalizeConfig, RETIRED_FIELDS } from '../lib/config.js';
@@ -273,6 +273,15 @@ function packageFixture(t) {
   for (const entry of [...pkg.files, 'package.json']) cpSync(path.join(ROOT, entry), path.join(root, entry), { recursive: true });
   return root;
 }
+
+test('宿主对等依赖漏标可选时，即使不检查锁文件也能检出', (t) => {
+  const root = packageFixture(t);
+  const file = path.join(root, 'package.json');
+  const pkg = JSON.parse(readFileSync(file, 'utf8'));
+  delete pkg.peerDependenciesMeta['@deepseek-ai/cordis'];
+  writeFileSync(file, JSON.stringify(pkg));
+  expectIssue(checkVersionIdentity(root, { skipLock: true }), '@deepseek-ai/cordis', 'peerDependenciesMeta');
+});
 
 test('真实包副本事实正确可过；当前runtime/core事实源漂移和包内字段错误必须失败', (t) => {
   const good = packageFixture(t);

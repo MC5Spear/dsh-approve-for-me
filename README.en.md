@@ -6,7 +6,7 @@ Let an independent review model handle permission escalations in DeepSeek Harnes
 
 | Plugin version | Supported DSH versions | Node.js |
 | --- | --- | --- |
-| `0.3.0-alpha.23+dsh.0.3.0-rc` | `0.3.0-rc.1`, `0.3.0-rc.2`, `0.3.0-rc.3`, `0.3.0-rc.4`, `0.3.0-rc.5` | Node 24 from `24.22.3`, or `26.13.1` and later |
+| `0.3.0-alpha.24+dsh.0.3.0-rc` | `0.3.0-rc.1`, `0.3.0-rc.2`, `0.3.0-rc.3`, `0.3.0-rc.4`, `0.3.0-rc.5` | Node 24 from `24.22.3`, or `26.13.1` and later |
 
 One package covers all five DSH `0.3.0-rc` releases above. This is an alpha prerelease; try one harmless task first to confirm it works as expected.
 
@@ -20,13 +20,13 @@ Install directly from GitHub using the prerelease tag for this build (switching 
 - **Interface:** Open **Plugins** → **Add plugin**, paste the address below into **Package name or address**, click **Install**, then **Enable now**:
 
 ```text
-github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.23
+github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.24
 ```
 
 - **CLI** (using the `web` profile as an example):
 
 ```powershell
-dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.23
+dsh plugin --profile web add github:MC5Spear/dsh-approve-for-me#v0.3.0-alpha.24
 ```
 
 To track the alpha branch on a first install, or to install a local `.tgz` archive instead:
