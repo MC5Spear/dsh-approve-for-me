@@ -23,7 +23,7 @@ test('结论严格区分允许与拒绝，并按界面语言指定理由语言',
     { ...deny, nextStep: undefined }, { ...deny, nextStep: 0 }]) {
     assert.equal(parseVerdict(JSON.stringify(item)), null)
   }
-  assert.equal(parseVerdict('```json\n' + reply.text + '\n```'), null)
+  assert.deepEqual(parseVerdict('```json\n' + reply.text + '\n```'), allow)
   assert.match(reviewPrompt('zh'), /简体中文/)
   assert.match(reviewPrompt('en'), /in English/)
 })
@@ -33,6 +33,7 @@ test('格式修复带上前一次输出，修复无效也只试一次', async ()
     if (messages.length === 1) return { text: 'oops' }
     assert.equal(messages.at(-2).content, 'oops')
     assert.equal(messages.at(-1).role, 'user')
+    assert.match(messages.at(-1).content, /JSON 语法错误/)
     assert.deepEqual(tools, [])
     return reply
   })
@@ -42,6 +43,23 @@ test('格式修复带上前一次输出，修复无效也只试一次', async ()
   const invalid = fixture(() => ({ text: '{}' }))
   await assert.rejects(review(invalid), /格式/)
   assert.equal(invalid.stats.calls, 2)
+})
+
+test('修复提示指出多余的大括号或缺失的拒绝建议，不猜测结论', async () => {
+  const missing = JSON.stringify({ ...deny, nextStep: undefined })
+  const extra = missing + ',"nextStep":"请确认范围。"}'
+  for (const [raw, reason] of [[extra, /JSON 语法错误（.+）/], [missing, /缺少拒绝必填字段 nextStep/]]) {
+    const job = fixture(({ messages, tools }) => {
+      if (messages.length === 1) return { text: raw }
+      assert.deepEqual(tools, [])
+      assert.equal(messages.at(-2).content, raw)
+      assert.match(messages.at(-1).content, reason)
+      assert.match(messages.at(-1).content, /提前闭合大括号.*拒绝时必须包含 nextStep/)
+      return { text: JSON.stringify(deny) }
+    })
+    assert.deepEqual(await review(job), deny)
+    assert.equal(job.stats.calls, 2)
+  }
 })
 
 test('压缩与审查共用两次 429 重试，其他错误不重试', async () => {
@@ -100,6 +118,62 @@ test('第八轮调查后只允许给出结论', async () => {
   await assert.rejects(review(job), /结论/)
   assert.equal(job.stats.calls, 9)
   assert.equal(job.stats.toolCalls, 8)
+})
+
+test('首次审查、摘要和纠错均在调用前核算完整请求，超窗时不发送', async () => {
+  const job = fixture(() => assert.fail('不应发送超窗请求'))
+  job.tools.definitions[0].description = '文'.repeat(55_000)
+  await assert.rejects(review(job), /窗口/)
+  assert.equal(job.stats.calls, 0)
+  job.prepared.contextWindow = 4096
+  await assert.rejects(callWithRetry(job.prepared, {
+    system: '摘要', messages: [{ role: 'user', content: '\0'.repeat(3000) }], tools: [],
+  }, job.stats), /窗口/)
+  assert.equal(job.stats.calls, 0)
+
+  const invalid = fixture(() => ({ text: '无'.repeat(4000) }))
+  invalid.prepared.contextWindow = 4096
+  await assert.rejects(review(invalid), /窗口/)
+  assert.equal(invalid.stats.calls, 1)
+})
+
+test('窗口紧张时保留短结果，长结果按转义后的大小截断，随后停用工具', async () => {
+  const toolCalls = ['a', 'b', 'c'].map(id => ({ id, name: 'read_file', args: { path: id } }))
+  const job = fixture(({ system, messages, tools }) => {
+    const json = JSON.stringify({ system, messages, tools })
+    const size = [...json].reduce((total, char) => total + (char.codePointAt(0) < 128 ? 0.25 : 1), 0)
+    assert.ok(size <= Math.floor(8192 * 0.85))
+    if (messages.length === 1) return { text: '', toolCalls, reasoning: '查明文件范围。' }
+    assert.deepEqual(tools, [])
+    assert.equal(messages[1].toolCalls, toolCalls)
+    const results = messages.filter(m => m.role === 'tool')
+    assert.deepEqual(results.map(m => m.toolCallId), ['a', 'b', 'c'])
+    assert.equal(results[1].content, '完整短结果')
+    for (const { content } of [results[0], results[2]]) {
+      assert.ok(content.startsWith('文件内容'))
+      assert.ok(content.isWellFormed())
+      assert.match(content, /已按剩余窗口截断/)
+    }
+    assert.match(messages.at(-1).content, /最终 JSON 结论/)
+    return { text: JSON.stringify(deny) }
+  })
+  job.prepared.contextWindow = 8192
+  job.tools.execute = async (_, { path }) => path === 'b' ? '完整短结果' : '文件内容' + '📖\n\0"'.repeat(5000)
+  assert.deepEqual(await review(job), deny)
+  assert.equal(job.stats.calls, 2)
+  assert.equal(job.stats.toolCalls, 3)
+})
+
+test('达到调查窗口阈值后不再执行新工具', async () => {
+  const job = fixture(({ tools }) => {
+    if (job.stats.calls === 2) assert.deepEqual(tools, [])
+    return { text: '', toolCalls: [{ id: 'a', name: 'read_file', args: {} }] }
+  })
+  job.prepared.contextWindow = 8192
+  job.tools.execute = async () => '材'.repeat(5600)
+  await assert.rejects(review(job), /结论/)
+  assert.equal(job.stats.calls, 2)
+  assert.equal(job.stats.toolCalls, 1)
 })
 
 test('人工接管立即结束等待，模型、工具和限流退避均可中止', { timeout: 1500 }, async () => {

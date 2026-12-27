@@ -1,7 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { parseVerdict, reviewPrompt } from './prompt.js'
+import { estimate } from './context-builder.js'
+import { diagnoseVerdict, reviewPrompt } from './prompt.js'
 
 const retries = Symbol('rateLimitRetries')
+const repaired = Symbol('verdictRepair')
 
 // 会话读取和模型调用可能不会立即响应取消。先结束等待，避免阻塞重审或下一条申请。
 export async function abortable(signal, start) {
@@ -34,7 +36,15 @@ export async function retryRateLimit(start, signal, stats) {
   }
 }
 
+function requestSize({ system, messages, tools }) {
+  return estimate(JSON.stringify({ system, messages, tools }))
+}
+
+const inputLimit = prepared => Math.floor((prepared.contextWindow ?? 64_000) * 0.85)
+
 export async function callWithRetry(prepared, request, stats) {
+  request.signal?.throwIfAborted()
+  if (requestSize(request) > inputLimit(prepared)) throw new Error('审查请求超出模型上下文窗口的安全上限。')
   const reply = await retryRateLimit(() => {
     stats.calls++
     return prepared.call(request)
@@ -46,22 +56,48 @@ export async function callWithRetry(prepared, request, stats) {
   return reply
 }
 
+// 只缩短本轮的工具正文。短结果先按原样保留，其余结果平分空间，调用和回复顺序不变。
+function trimResults(results, excess) {
+  if (excess <= 0) return
+  const notice = '\n[已按剩余窗口截断，请结合已有信息尽快给出结论]'
+  const sized = results.map(result => ({ result, size: estimate(JSON.stringify(result.content)) }))
+  sized.sort((a, b) => a.size - b.size)
+  let remaining = sized.reduce((sum, item) => sum + item.size, -excess)
+  for (const [index, { result, size }] of sized.entries()) {
+    const share = remaining / (sized.length - index)
+    if (size <= share) {
+      remaining -= size
+      continue
+    }
+    let left = share - estimate(JSON.stringify(notice))
+    let end = 0
+    for (const char of result.content) {
+      // 按码点保留完整字符，并计入换行、反斜杠等字符在 JSON 中的转义。
+      left -= estimate(JSON.stringify(char).slice(1, -1))
+      if (left < 0) break
+      end += char.length
+    }
+    result.content = result.content.slice(0, end) + notice
+    remaining -= estimate(JSON.stringify(result.content))
+  }
+}
+
 export async function review({ prepared, context, tools, language, signal, stats }) {
   const system = reviewPrompt(language)
   const messages = [{ role: 'user', content: context }]
+  const window = prepared.contextWindow ?? 64_000
+  let definitions = tools.definitions
   stats.systemPrompt = system
   stats.input = context
   let rounds = 0
-  let repaired = false
   for (;;) {
-    const definitions = rounds < 8 && !repaired ? tools.definitions : []
     const reply = await callWithRetry(prepared, { system, messages, tools: definitions, signal }, stats)
     signal?.throwIfAborted()
     const { text, reasoning, toolCalls = [] } = reply
     if (reasoning) stats.reasoning = stats.reasoning ? stats.reasoning + '\n' + reasoning : reasoning
     messages.push({ role: 'assistant', content: text, reasoning, toolCalls })
     if (toolCalls.length) {
-      if (rounds >= 8 || repaired) {
+      if (!definitions.length) {
         throw new Error(language === 'en' ? 'The review ended without a decision.' : '审查模型未能给出结论。')
       }
       rounds++
@@ -70,15 +106,21 @@ export async function review({ prepared, context, tools, language, signal, stats
         role: 'tool', toolCallId: id, name, content: await tools.execute(name, args),
       }))))
       messages.push(...results)
+      if (rounds >= 8 || requestSize({ system, messages, tools: definitions }) > window * 0.75) {
+        definitions = []
+        messages.push({ role: 'user', content: '请根据已有材料直接返回最终 JSON 结论。关键风险仍不明确时请拒绝。' })
+        trimResults(results, requestSize({ system, messages, tools: definitions }) - inputLimit(prepared))
+      }
       continue
     }
     stats.rawOutput = text
-    const verdict = parseVerdict(text)
+    const { verdict, reason } = diagnoseVerdict(text)
     if (verdict) return verdict
-    if (repaired) {
+    if (stats[repaired]) {
       throw new Error(language === 'en' ? 'The review response was invalid.' : '审查模型返回的结论格式有误。')
     }
-    repaired = true
-    messages.push({ role: 'user', content: '上次结论格式有误。请按系统要求重新返回完整的 JSON 对象，仅在拒绝时提供 nextStep。' })
+    stats[repaired] = true
+    definitions = []
+    messages.push({ role: 'user', content: `上次结论格式有误（${reason}）。请只返回一个完整合法的 JSON 对象，不要附加说明或提前闭合大括号。拒绝时必须包含 nextStep，允许时省略 nextStep。` })
   }
 }

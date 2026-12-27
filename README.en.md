@@ -6,7 +6,9 @@
 
 | Plugin version | DSH compatibility | Node.js |
 | --- | --- | --- |
-| `0.4.0-alpha.2+dsh.0.4.0` | `>=0.4.0-alpha.2 <0.5.0` | `^24.22.3 \|\| >=26.13.1` |
+| `0.4.0-alpha.3+dsh.0.4.0` | `>=0.4.0-rc.1 <0.5.0` | `^24.22.3 \|\| >=26.13.1` |
+
+Installation, live model reviews and subagent escalations still need testing on DSH `0.4.0-rc.1` for this candidate. If you use an earlier DSH preview, upgrade to a version in the range above first.
 
 In DSH Web, choose the **Access mode** in the chat bar according to who should handle approvals.
 
@@ -27,7 +29,7 @@ The GitHub branch for this build is not yet public. If you have this version’s
 node -p "require('./package.json').version"
 ```
 
-Once the plugin version reads `0.4.0-alpha.2+dsh.0.4.0`, run the following commands. They save the archive in the system temporary directory. For future reinstalls, save a copy outside the repository before clearing that directory.
+Once the plugin version reads `0.4.0-alpha.3+dsh.0.4.0`, run the following commands. They save the archive in the system temporary directory. For future reinstalls, save a copy outside the repository before clearing that directory.
 
 ```powershell
 $archive = npm pack --ignore-scripts --silent --pack-destination $env:TEMP
@@ -51,7 +53,9 @@ Follow any DSH prompts to enable the plugin and restart if needed, then reload t
 
 > Create hello.txt in [absolute path to the test folder] and write one line containing hello. I authorize only the creation of this file. Stop if it already exists. If you need extra access, request a one-time escalation.
 
-4. When the assistant requests extra access, a status bar appears above the input. Choose **View / Take over** to inspect the command and decide early. Open **Review history** at the top of the conversation to see the decision, reason and token usage. On a narrow screen, look under **…**. If the request was approved, check the file to confirm the write succeeded.
+4. When the assistant requests extra access, a status bar appears above the input. The collapsed card shows the reason for the request when available. Choose **View / Take over** to inspect the command and decide early. Open **Review history** at the top of the conversation to see the decision, reason and token usage. On a narrow screen, look under **…**. If the request was approved, check the file to confirm the write succeeded.
+
+While a review is in progress, you can add instructions or withdraw authorization in the main conversation. The plugin restarts active reviews, including subagent reviews, with your new message. This cannot undo actions that have already run.
 
 By default, requests the AI does not approve are denied. To decide these requests yourself in the main conversation, set **When AI doesn’t approve** to **Ask me** and save. A yellow card shows the reason. Check the action and choose **Allow once** or **Reject**. **Safety blocks, requests above your access limit and unapproved subagent requests are always denied.**
 

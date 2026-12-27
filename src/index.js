@@ -5,6 +5,7 @@ import { createRuntime } from './core/runtime.js'
 import { createRecords } from './core/records.js'
 import { missingCapabilities } from './host/capability.js'
 import { bindApproval } from './host/approval-hook.js'
+import { bindPrompt } from './host/prompt-hook.js'
 import { readSession } from './host/session-reader.js'
 import { createLLM } from './host/llm-adapter.js'
 import { registerRpc, sessionModels } from './host/rpc-service.js'
@@ -40,6 +41,7 @@ export async function apply(ctx, raw) {
   })
   registerRpc(ctx, TypertRemoteService, { host, runtime, getConfig, models, llm, records })
   const restoreChildren = bindApproval(host, { runtime, getConfig, setApprovalPolicy, createUserMessage })
+  bindPrompt(host, getConfig)
   ctx.on('loader/volatile-update', runtime.refresh)
   ctx.effect(() => () => {
     runtime.stop()

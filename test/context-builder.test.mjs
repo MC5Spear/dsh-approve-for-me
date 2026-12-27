@@ -24,7 +24,7 @@ test('only human text counts toward compression, even with long extra context', 
     row('question', 2, '核对哪个目录？'), row('answer', 3, '只查临时目录。'),
     row('result', 4, 'tool noise'.repeat(1000)), row('user', 5, '不要删除。'),
   ]
-  const text = await buildContext({ events, action, contextWindow: 100, compress: () => assert.fail() })
+  const text = await buildContext({ events, action, contextWindow: 1000, compress: () => assert.fail() })
   for (const event of human(events)) assert.ok(text.includes(event.text))
   assert.match(text, /read_history/)
   assert.ok(!text.includes(events[1].text))
@@ -75,9 +75,9 @@ test('the 20% limit includes labels, separators and the history hint while prese
   assert.match(text, /项目开头.*项目结尾.*委派开头.*委派结尾.*用户手动拒绝.*最近拒绝写入。.*允许查看吗？.*可以查看。/s)
 })
 
-test('only user and answer bodies above 55% trigger one summary, with a bounded question', async () => {
-  const contextWindow = 1000
-  const answer = row('answer', 1, '读📁abcd'.repeat(180))
+test('only user and answer bodies above 55% trigger summaries, retaining each part of a long answer', async () => {
+  const contextWindow = 4000
+  const answer = row('answer', 1, '读📁abcd'.repeat(730))
   const events = [
     row('user', 0, '核对。'), row('question', 1, '允许上传吗？'), row('answer', 1, '否。'),
     row('question', 1, `范围开头${'补充说明'.repeat(5000)}范围结尾`), answer, row('user', 2, '禁止删除。'),
@@ -90,23 +90,50 @@ test('only user and answer bodies above 55% trigger one summary, with a bounded 
   assert.ok(original.includes(answer.text))
   answer.text += '.'
   const text = await buildContext({ events, action, contextWindow, compress })
-  assert.equal(inputs.length, 1)
-  assert.ok(tokens(inputs[0]) < contextWindow)
-  assert.doesNotMatch(inputs[0], /允许上传吗？/)
-  assert.match(inputs[0], /否。.*范围开头.*范围结尾.*读📁abcd/s)
-  assert.ok(inputs[0].includes(answer.text))
+  assert.ok(inputs.length > 1)
+  const parts = []
+  for (const input of inputs) {
+    assert.ok(tokens(input) <= contextWindow * 0.42)
+    if (input.includes('范围开头')) {
+      assert.match(input, /范围开头.*范围结尾.*\[用户回答\] main#1\n/s)
+      const part = input.split('[用户回答] main#1\n').at(-1)
+      assert.ok(part.isWellFormed())
+      parts.push(part)
+    }
+  }
+  assert.match(original, /提问已省略.*read_history.*否。/s)
+  assert.match(inputs[0], /允许上传吗？.*否。/s)
+  assert.equal(parts.join(''), answer.text)
   assert.match(text, /核对。.*仅允许读取。.*禁止删除。/s)
 })
 
+test('summarized answers keep their question and their place after the last user instruction', async () => {
+  const events = [
+    row('user', 0, '整理报告。'), row('user', 1, '核对资料。'.repeat(400)), row('user', 2, '可以发布。'),
+    row('question', 3, '现在发布吗？'), row('answer', 3, '不要发布。'),
+    row('question', 4, '还要核对吗？'), row('answer', 4, '要。'),
+  ]
+  const text = await buildContext({ events, action, contextWindow: 3000, compress: async input => {
+    if (input.includes('核对资料')) {
+      assert.doesNotMatch(input, /不要发布/)
+      return '核对资料。'
+    }
+    assert.match(input, /现在发布吗？.*不要发布。/s)
+    return '已撤销发布授权。'
+  } })
+  assert.match(text, /整理报告。.*核对资料。.*可以发布。.*已撤销发布授权。.*还要核对吗？.*要。/s)
+  assert.doesNotMatch(text, /现在发布吗？/)
+})
+
 test('even above the threshold, two user instructions have no middle to summarize', async () => {
-  const events = [row('user', 0, '检查项目文件。'.repeat(10)), row('user', 1, '保留原件。')]
-  const text = await buildContext({ events, action, contextWindow: 100, compress: () => assert.fail() })
+  const events = [row('user', 0, '检查项目文件。'.repeat(90)), row('user', 1, '保留原件。')]
+  const text = await buildContext({ events, action, contextWindow: 1000, compress: () => assert.fail() })
   for (const event of events) assert.ok(text.includes(event.text))
 })
 
 test('overflow summarizes the middle once, preserving the original goal and the latest correction', async () => {
   const events = [
-    row('user', 0, '只改测试。'), row('user', 1, '保留旧用例。'.repeat(20)),
+    row('user', 0, '只改测试。'.repeat(55)), row('user', 1, '保留旧用例。'.repeat(50)),
     row('delegation', 2, '补充冒烟测试。'), row('user', 3, '不改依赖。'), row('user', 4, '仅运行离线测试。'),
   ]
   let calls = 0
@@ -117,12 +144,12 @@ test('overflow summarizes the middle once, preserving the original goal and the 
     assert.doesNotMatch(text, /只改测试。|冒烟测试。|仅运行离线测试。/)
     return '保留用例，勿改依赖。'
   }
-  const text = await buildContext({ events, action, contextWindow: 200, compress })
+  const text = await buildContext({ events, action, contextWindow: 1000, compress })
   assert.equal(calls, 1)
   assert.match(text, /只改测试。[\s\S]*保留用例，勿改依赖。[\s\S]*补充冒烟测试。[\s\S]*仅运行离线测试。/)
   assert.doesNotMatch(text, /保留旧用例。/)
   const signal = AbortSignal.abort()
-  await assert.rejects(buildContext({ events, action, contextWindow: 200, compress, signal }), { name: 'AbortError' })
+  await assert.rejects(buildContext({ events, action, contextWindow: 1000, compress, signal }), { name: 'AbortError' })
   assert.equal(calls, 1)
 })
 
@@ -139,4 +166,42 @@ test('answers keep their questions during compression and do not displace the la
     return '仅授权只读检查。'
   } })
   assert.match(text, /测试环境。.*检查发布配置。.*仅授权只读检查。.*不要发布。.*继续。/s)
+})
+
+test('the full context can trigger one merge of shorter summaries in chronological order', async () => {
+  const events = [
+    row('user', 1, '目标'.repeat(200)), row('user', 2, '授权'.repeat(350)),
+    row('user', 3, '撤销'.repeat(350)), row('user', 4, '停止'.repeat(100)),
+  ]
+  const inputs = []
+  const parts = ['先前授权'.repeat(125), '现已撤销'.repeat(125)]
+  const context = await buildContext({ events, action, contextWindow: 2000, compress: async input => {
+    inputs.push(input)
+    return parts[inputs.length - 1] ?? '已经撤销授权。'
+  } })
+  assert.deepEqual(inputs, [`[用户指令] main#2\n${events[1].text}`, `[用户指令] main#3\n${events[2].text}`, parts.join('\n\n')])
+  assert.ok(context.includes(events[0].text) && context.includes(events.at(-1).text))
+  assert.match(context, /目标.*已经撤销授权。.*停止/s)
+  assert.ok(tokens(context) <= 1700)
+})
+
+test('cancellation between batches stops compression and unsafe summaries never reach review', async () => {
+  const events = [row('user', 0, '开始'), row('user', 1, '中'.repeat(1500)), row('user', 2, '停止')]
+  const options = { events, action, contextWindow: 2000 }
+  const controller = new AbortController()
+  let calls = 0
+  await assert.rejects(buildContext({ ...options, signal: controller.signal, compress: async () => {
+    calls++
+    controller.abort()
+    return '中间摘要'
+  } }), { name: 'AbortError' })
+  assert.equal(calls, 1)
+  await assert.rejects(buildContext({ ...options, compress: async () => '  ' }), /未能生成/)
+  await assert.rejects(buildContext({ ...options, compress: async input => input }), /未能缩短/)
+  await assert.rejects(buildContext({
+    ...options, action: { command: '命'.repeat(1800) }, compress: async () => '已经停止',
+  }), /安全窗口/)
+  await assert.rejects(buildContext({
+    ...options, events: [row('user', 0, '原话'.repeat(1000))], compress: () => assert.fail(),
+  }), /安全窗口/)
 })

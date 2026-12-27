@@ -17,11 +17,17 @@ test('config and core modules load independently and have no host imports', asyn
 test('manifest exports installed entry points, bilingual detail and an optional host contract', () => {
   const pkg = JSON.parse(readFileSync('package.json'))
   assert.equal(pkg.main, 'src/index.js')
-  assert.equal(pkg.version, '0.4.0-alpha.2+dsh.0.4.0')
+  assert.equal(pkg.version, '0.4.0-alpha.3+dsh.0.4.0')
   const lock = JSON.parse(readFileSync('package-lock.json'))
   assert.equal(lock.version, pkg.version)
   assert.equal(lock.packages[''].version, pkg.version)
-  assert.equal(pkg.engines.dsh, '>=0.4.0-alpha.2 <0.5.0')
+  assert.equal(pkg.engines.dsh, '>=0.4.0-rc.1 <0.5.0')
+  for (const key of ['engines', 'devDependencies', 'peerDependencies', 'peerDependenciesMeta']) {
+    assert.deepEqual(lock.packages[''][key], pkg[key])
+  }
+  assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], '~4.3.0')
+  assert.equal(pkg.peerDependencies['@deepseek-ai/schemastery'], '~3.21.0')
+  assert.equal(pkg.devDependencies['@deepseek-ai/schemastery'], '~3.21.0')
   for (const [name, version] of Object.entries(pkg.peerDependencies)) {
     assert.equal(pkg.peerDependenciesMeta[name].optional, true)
     if (name.includes('/dsh-')) assert.equal(version, pkg.engines.dsh)

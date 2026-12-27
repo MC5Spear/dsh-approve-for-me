@@ -17,7 +17,7 @@
 
 ## 取得匹配的源码
 
-本版插件为 `0.4.0-alpha.2+dsh.0.4.0`，适配 DSH `>=0.4.0-alpha.2 <0.5.0`。具体测试版本和覆盖范围见[验证说明](<docs/verification.md>)。旧版 `0.2.x` 分支已停止维护。
+本版插件为 `0.4.0-alpha.3+dsh.0.4.0`，适配 DSH `>=0.4.0-rc.1 <0.5.0`。具体测试版本和覆盖范围见[验证说明](<docs/verification.md>)。旧版 `0.2.x` 分支已停止维护。
 
 请使用 `adapt/dsh-0.4.0` 的完整源码。复现问题时，优先使用对应提交。[GitHub 仓库](https://github.com/MC5Spear/dsh-approve-for-me)尚未公开该分支时，请勿用旧版默认分支代替。在源码根目录核对提交、插件版本与宿主范围。
 
@@ -37,7 +37,7 @@ npm run check
 npm test
 ```
 
-`check` 检查 JavaScript 语法和客户端构建结果是否与源码一致。`test` 通过 `node:test` 运行离线测试。两者均无需启动 DSH 或提供模型凭据。要验证安装、配置保存、模型审批与界面交互，请按[验证说明](<docs/verification.md>)准备独立的测试实例。
+`check` 检查 JavaScript 语法和客户端构建结果是否与源码一致。`test` 通过 `node:test` 运行离线测试，覆盖受管会话的提示词、十万条事件的长会话和多轮调查的上下文窗口限制。两者均无需启动 DSH 或提供模型凭据。要验证安装、配置保存、模型审批与界面交互，请按[验证说明](<docs/verification.md>)准备独立的测试实例。
 
 ## 开发与代码约定
 
@@ -47,7 +47,7 @@ npm test
 - 依赖以 `package.json` 为准。宿主接口集中在 `src/host/`，核心审批逻辑位于 `src/core/`。通过宿主配置接口保存设置，不修改宿主源码或直接改写用户的 YAML 文件。
 - 配置声明、校验与模型选择位于 `src/config.js`。修改字段时同步检查热更新、界面表单、`typert.host.js` 接口定义与 `test/config.test.mjs` 中的边界用例。
 - 客户端源码位于 `src/client/`，中英文界面文案位于该目录的 `i18n.js`。修改源码后重新构建，并将生成的 `client.js` 一同提交。插件列表和详情的双语资料位于 `locale/` 和 `docs/DETAIL.*.md`。
-- 审查提示词位于 `src/core/prompt.js`，待审材料由 `src/core/context-builder.js` 整理。修改后要同时验证授权充分的正常操作、超出授权的操作和委派任务。
+- 执行助手的审批说明由 `src/host/prompt-hook.js` 添加到会话运行上下文。独立审查模型的提示词位于 `src/core/prompt.js`，待审材料由 `src/core/context-builder.js` 整理。修改后要同时验证授权充分的正常操作、超出授权的操作和委派任务。
 - 发布前核对实际归档、双语文档、离线检查和隔离验证结果。在[已知问题](<docs/issues.md>)维护当前限制与未验证范围。凭据、本机路径、临时归档、日志与截图均不进入公开提交。
 
 ## AI 协作者与许可

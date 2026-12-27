@@ -53,7 +53,7 @@ function* withPendingInput(snapshot) {
     if (!Array.isArray(queue) || !Array.isArray(inserted)) continue
     // 快照可能缺少队首记录。只在现有范围内增删，保留其他来源的消息以免后续下标错位。
     const offset = Number.isSafeInteger(start) ? Math.max(0, start) : queue.length
-    queue.splice(offset, removedCount ?? 0, ...inserted.map(data => ({ type: 'user/message', data, seq })))
+    queue.splice(offset, removedCount ?? 0, ...inserted.map(data => ({ type: 'user/message', data, seq, pending: true })))
   }
   for (const queue of [queues['next-step'], queues['next-turn']]) {
     for (const event of queue) {
@@ -68,11 +68,13 @@ function collect(session, snapshot, parents, events, history, signal) {
   const visible = new Set(session.surface.nodes)
   const questions = new Map()
   const approvals = new Map()
-  for (const { seq, type, data, surfaceOp } of withPendingInput(snapshot)) {
+  const inbox = []
+  for (const { seq, type, data, surfaceOp, pending } of withPendingInput(snapshot)) {
     signal?.throwIfAborted()
     const add = (kind, text, extra, include = true) => {
       if (!text) return
       const row = { sessionId: session.id, seq, kind, text, ...extra }
+      if (pending) return inbox.push({ ...row, pending: true })
       history.push(row)
       if (include) events.push(row)
     }
@@ -140,18 +142,25 @@ function collect(session, snapshot, parents, events, history, signal) {
         break
     }
   }
+  return inbox
 }
 
 export async function readSession(ctx, session, signal) {
   const events = [], history = []
+  const inboxes = []
   const parents = new Set()
   for (const current of lineage(ctx, session)) {
     signal?.throwIfAborted()
     // 派生会话的开头可能复制了父会话日志，避免重复发送。
     const from = parents.size ? current.inheritedEventCount ?? 0 : 0
     const snapshot = current.readEvents ? await current.readEvents(from) : current.snapshotEvents(from)
-    collect(current, snapshot, parents, events, history, signal)
+    inboxes.unshift(collect(current, snapshot, parents, events, history, signal))
     parents.add(current.id)
+  }
+  // 每个收件箱都先读 next-step 再读 next-turn。根会话的插话排在全部委派和子代理消息之后。
+  for (const inbox of inboxes) {
+    events.push(...inbox)
+    history.push(...inbox)
   }
   return { events, history }
 }

@@ -58,16 +58,48 @@ test('inbox deduplication uses committed message IDs and preserves pending quest
 
 test('a delegated review keeps the pending root instruction verbatim even during compression', async () => {
   const interrupt = splice('next-step', 0, [input('new', '暂停渲染，保留已生成的文件。')])
-  const root = session('root', [message('user', '开始渲染'), message('user', '补充说明'.repeat(1000)), interrupt])
+  const root = session('root', [
+    message('user', '开始渲染'), message('user', '补充说明'.repeat(1000)), interrupt,
+    message('agent-instructions', '核对尺寸。'.repeat(500)),
+  ])
   const child = session('child', [interrupt, message('agent-message', '渲染封面', { senderSessionId: 'root' })],
     { origin: 'subagent', parentSession: 'root' })
   child.inheritedEventCount = 1
   const { events, history } = await readSession({ sessions: new Map([['root', root]]) }, child)
-  const pending = { sessionId: 'root', seq: 2, kind: 'user', text: '暂停渲染，保留已生成的文件。' }
+  const pending = { sessionId: 'root', seq: 2, kind: 'user', text: '暂停渲染，保留已生成的文件。', pending: true }
   assert.deepEqual(events.filter(e => e.text === pending.text), [pending])
   assert.deepEqual(history.filter(e => e.text === pending.text), [pending])
   const text = await buildContext({ events, action: {}, contextWindow: 4096, compress: async () => '已压缩' })
-  assert.match(text, /已压缩.*用户指令\] root#2\n暂停渲染，保留已生成的文件。.*渲染封面/s)
+  assert.match(text, /已压缩.*渲染封面.*read_history.*用户指令\] root#2\n暂停渲染，保留已生成的文件。\n\n\[待审操作\]/s)
+})
+
+test('pending input follows all delegations, preserving queue order within each inbox and keeping the root last', async () => {
+  const root = session('root', [
+    message('user', '生成报告'),
+    splice('next-turn', 0, [input('a', '下轮等我确认')]),
+    splice('next-step', 0, [input('b', '暂停发布')]),
+    message('user', '核对细节'.repeat(800)),
+  ])
+  const child = session('child', [
+    message('agent-message', '准备初稿', { senderSessionId: 'root' }),
+    splice('next-turn', 0, [input('a', '下轮核对初稿')]),
+  ], { origin: 'subagent', parentSession: 'root' })
+  const leaf = session('leaf', [
+    message('agent-message', '核对数据', { senderSessionId: 'child' }),
+    splice('next-step', 0, [input('b', '检查表头'), input('c', '检查单位')]),
+  ], { origin: 'subagent', parentSession: 'child' })
+  const { events, history } = await readSession({ sessions: new Map([['root', root], ['child', child]]) }, leaf)
+  assert.deepEqual(events.map(row => [row.sessionId, row.seq, row.text]), [
+    ['root', 0, '生成报告'], ['root', 3, '核对细节'.repeat(800)], ['child', 0, '准备初稿'], ['leaf', 0, '核对数据'],
+    ['leaf', 1, '检查表头'], ['leaf', 1, '检查单位'], ['child', 1, '下轮核对初稿'],
+    ['root', 2, '暂停发布'], ['root', 1, '下轮等我确认'],
+  ])
+  assert.deepEqual(history, events)
+  const text = await buildContext({ events, action: {}, contextWindow: 4096, compress: async batch => {
+    assert.doesNotMatch(batch, /暂停发布|等我确认|检查表头|检查单位|核对初稿/)
+    return '核对细节。'
+  } })
+  assert.match(text, /核对细节。.*准备初稿.*核对数据.*检查表头.*检查单位.*下轮核对初稿.*暂停发布.*下轮等我确认.*待审操作/s)
 })
 
 test('a partial inbox snapshot tolerates out-of-range positions and retains new input', async () => {

@@ -2,14 +2,14 @@
 
 [中文](<user-reference.md>) · [English home](<../README.en.md>) · [Changelog](<../CHANGELOG.en.md>) · [Known issues (Chinese)](<issues.md>)
 
-For `dsh-approve-for-me` `0.4.0-alpha.2+dsh.0.4.0`. Auto approval keeps the workspace sandbox in place. An independent reviewer checks individual requests to expand sandbox access. Even when you use the same model for execution and review, the review makes separate calls that may cost extra.
+For `dsh-approve-for-me` `0.4.0-alpha.3+dsh.0.4.0`. Auto approval keeps the workspace sandbox in place. An independent reviewer checks individual requests to expand sandbox access. Even when you use the same model for execution and review, the review makes separate calls that may cost extra.
 
 [Install and try it](<#install>) · [Choose a reviewer](<#models>) · [All settings](<#configuration>) · [Review and take over](<#results>) · [Review history](<#records>) · [Troubleshooting](<#troubleshooting>) · [Upgrade](<#migration>) · [Uninstall](<#uninstall>)
 
 <a id="install"></a>
 ## Install and try it
 
-This version requires DSH Web `>=0.4.0-alpha.2 <0.5.0` and Node.js `^24.22.3 || >=26.13.1`. Set up a working model in DSH first. If you already have an older version, follow the [upgrade steps](<#migration>) before installing.
+This version requires DSH Web `>=0.4.0-rc.1 <0.5.0` and Node.js `^24.22.3 || >=26.13.1`. Set up a working model in DSH first. If you already have an older version, follow the [upgrade steps](<#migration>) before installing.
 
 You can build a local package from this candidate’s source tree. The public 0.3.0 branch contains the previous version. In PowerShell, run the first command at the source root and confirm the version matches this guide before continuing. Installation changes the selected DSH profile and may download dependencies. The example uses `web`. Check that your account and `DSH_HOME` match the target instance, finish active tasks and back up the profile first.
 
@@ -39,6 +39,8 @@ Keep the archive and version information for reinstalls. Reload or restart the t
 | This plugin’s **自动审批** (Auto approval, `auto-approve`) | Keeps the workspace-write sandbox. Only recognized escalation requests are reviewed. Each approval covers one action. |
 | DSH **Auto review** with the **EXP** badge (`auto`) | Available after enabling **Auto authorization review** (`dsh-experimental-auto-review`). DSH checks each tool call, using the main model by default or a separately selected model and effort. Approved calls run with full access. DSH asks you about denied calls. |
 | Read Only, Workspace Write or Full access | DSH applies the selected mode’s own rules. |
+
+While Auto approval is active, the plugin tells the main assistant and eligible local subagents how to request extra access for a single action and explain why they need it. A sandbox startup or preparation error does not mean a request was denied. Even if a change to system permissions is denied, other necessary commands can still be reviewed separately. Assistants must respect explicit denials without retrying or working around them.
 
 Leaving Auto approval hides the review model button. DSH handles unfinished approval requests from the main session. Pending subagent escalations under plugin review are denied. Switching modes cannot undo an action that already ran.
 
@@ -126,7 +128,8 @@ All three limits apply together. A request awaiting your decision keeps its plac
 - **Need more time?** The timer starts at 5:00 by default. When it runs out, the request is denied and the record shows **Manual decision timed out**. Hovering, focusing the card or inspecting options leaves the timer running. Click **+3 min** as often as needed. The button shows your configured increment, such as **+90 s**.
 - **Pause or wait indefinitely.** Click **Pause** to stop the timer. The card shows **Paused · Waiting** and disables the button for adding time. Click **Resume** to continue with the time left. With no time limit, the card shows **Waiting · No time limit** and hides the timer controls. You can decide in either state.
 - **Subagent requests.** When the main session uses Auto approval and subagent review is on, subagents with workspace write access also show **自动审批** (Auto approval) as their access mode while active. Read-only subagents keep their read-only sandbox. You can follow a request in the main conversation but cannot take over. Unapproved requests are denied immediately. When denial notifications are enabled, the subagent and its direct parent receive the result.
-- **Denial, error or timeout.** By default, the assistant receives any available reason and suggested next step. Narrow the request, check the directory or clarify authorization. Rate limits can trigger up to two retries per review. The reviewer can correct a malformed response once. For persistent failures, check the connection, credentials and effort settings. Cancelling the task stops the review.
+- **Denial notifications.** By default, the assistant receives the reason and any suggested next step. If the manual timer expires, the notice explains the timeout and includes the earlier review reason and advice. If you click **Reject**, the notice only says that you rejected the action.
+- **Review errors.** Rate limits can trigger up to two retries per review. If the response is malformed, the plugin identifies the error and asks the reviewer to correct it once. For persistent failures, check the connection, credentials and effort settings. Cancelling the task stops the review.
 
 <a id="safety"></a>
 ### Safety rules
@@ -144,11 +147,13 @@ Other commands still require model judgment. A reviewer may misunderstand author
 <a id="privacy"></a>
 ## What the reviewer receives
 
-At the start of a review, the provider receives the command or arguments, reason, requested access and working directory, along with your instructions, corrections, questions and answers, and project guidance. This includes messages waiting in the main session’s inbox, even before the assistant processes them. For a subagent request, the reviewer sees those messages and the task each subagent in the chain received from its direct parent. Delegation cannot expand what you authorized.
+At the start of a review, the provider receives the command or arguments, reason, requested access and working directory, along with your instructions, corrections, questions and answers, and project guidance. For a subagent request, the reviewer also sees the task each subagent in the chain received from its direct parent. Your messages waiting in the main session’s inbox appear after the history and delegation instructions, just before the proposed action. Delegation cannot expand what you authorized.
 
-**What stays in conversation history until needed?** The initial review omits assistant messages, previous tool calls and results, and messages from agents other than the direct parent. For example, a subagent’s progress report to the main session or a message between peers cannot grant permission on your behalf. The reviewer can look up these messages and tool results in read-only history if needed.
+**What stays in conversation history until needed?** The initial review omits assistant messages, previous tool calls and results, and messages from agents other than the direct parent. For example, a subagent’s progress report to the main session or a message between peers cannot grant permission on your behalf. The plugin asks the reviewer to decide directly when the command, target, effects and authorization are clear. When in doubt, the reviewer can look up these messages and tool results in read-only history.
 
-**How are long conversations handled?** The plugin budgets up to 20% of the review model’s context window for project instructions, delegation details, past denials and other supporting material. Omitted records can still be looked up in conversation history; very long individual entries keep only their beginning and end. The plugin keeps your original goal and latest request verbatim. It asks the selected model to summarize the exchanges in between only if your instructions and answers alone are estimated to exceed 55% of the window. If the scope changes, send a new message spelling out what may change and what must be preserved.
+**How are long conversations handled?** The plugin keeps your original goal and latest request verbatim. It asks the model to summarize the intervening exchanges only if your instructions and answers alone are estimated to exceed 55% of the review model’s context window. The model processes batches in order and may need one more pass to combine the summaries. Calls share one review time limit and their costs add up. If the scope changes, send a new message spelling out what may change and what must be preserved.
+
+**What can be left out?** The initial review uses up to 20% of the window for project instructions, delegation details, past denials and other supporting material. The reviewer can look up omitted records in conversation history. For very long entries, only the beginning and end are available. As space runs low, the plugin can shorten tool results and ask for a decision without further investigation. If the request is still too large, the plugin treats it as a review error.
 
 **Which files can the reviewer read?** Read-only tools let it list directories, read text and search for literal strings, including in files outside the workspace that the DSH process can read. The tools skip symbolic links and, by default, recognized shared paths. Share detection does not cover every kind of mount. Before enabling shared reads, check that the provider may receive this material. Redaction of local records does not change what goes to the model.
 

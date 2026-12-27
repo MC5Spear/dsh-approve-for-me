@@ -247,6 +247,7 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
     }
     try { await records.append(record, config.records) }
     catch { warn('无法保存本次审查记录，请检查记录目录是否可写。') }
+    if (result.source === 'expired') return { ...result, handoff, notify: config.notify }
     return { ...result, notify: result.source === 'cancelled' ? 'off' : config.notify }
   }
 

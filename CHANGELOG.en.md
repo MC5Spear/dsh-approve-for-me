@@ -4,6 +4,19 @@
 
 This file records version changes and upgrade impact (historical entries describe their own versions only). See the [user reference](<docs/user-reference.en.md>) for installation and current usage, and [current issues (Chinese)](<docs/issues.md>) for known limits.
 
+## 0.4.0-alpha.3+dsh.0.4.0 — alpha candidate
+
+This version requires DSH `>=0.4.0-rc.1 <0.5.0`. If you use DSH `0.4.0-alpha.*`, upgrade DSH first.
+
+- If you add instructions or ask the assistant to stop during a review, the plugin cancels that review and starts a new one with your message and the time remaining. When reviewing a subagent’s request, it places new instructions from the main conversation’s inbox after the earlier assignment.
+- The collapsed approval card shows the reason for the request first. If none was given, it shows a summary of the action.
+- Auto approval now tells the assistant how to distinguish sandbox startup failures from denials. Even if a system permission change is denied, other necessary one-time commands can still be submitted separately. Eligible local subagents no longer receive conflicting instructions saying all requests are automatically denied. Agents must still respect explicit denials without retrying or working around them.
+- For both local and remote requests, the plugin checks again after reading the conversation log to see if you canceled the request or switched access modes.
+- In long conversations, the plugin summarizes intervening instructions in batches and keeps your original task and latest request verbatim. As an investigation approaches the model’s context limit, the plugin shortens tool results and asks for a final decision. If the material still won’t fit, the plugin stops and treats it as a review failure.
+- The reviewer is prompted to decide directly when the evidence is clear, reducing repeated file reads. The plugin accepts a complete JSON decision in a single code block. If the format is invalid, it tells the reviewer what went wrong and asks for one correction.
+- With rejection notifications enabled, the assistant receives the earlier review reason and any suggested next step when the time for a manual decision expires. If you click **Reject**, the notice reports only your decision.
+- New offline regression tests cover revoked authorization in conversations with over 100,000 events, batched summaries of long instructions, large tool outputs and repeated investigations.
+
 ## 0.4.0-alpha.2+dsh.0.4.0 — alpha candidate
 
 - The initial review keeps the task assigned by the direct parent agent and omits progress reports from subagents and messages between peers. It also limits the space used by past denials, earlier project instructions and parent assignments, while letting the reviewer look up omitted material with `read_history`.

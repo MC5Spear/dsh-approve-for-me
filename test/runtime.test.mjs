@@ -22,7 +22,7 @@ function setup(raw = {}, call = () => reply(allow), { events = [], history = [],
     getOverride: key => key === 'root' ? { model: 'cloud/review' } : undefined,
     llm: { async prepare(selection, signal) {
       prepared.push({ ...selection, signal })
-      return { modelName: 'Flash', providerName: 'Cloud', contextWindow: 1000, call }
+      return { modelName: 'Flash', providerName: 'Cloud', contextWindow: 8000, call }
     } },
     readSession: readSession ?? (async () => ({ events, history })),
     records: {
@@ -95,10 +95,10 @@ test('review receives the escalation target separately from the clean command an
 })
 
 test('the reviewer can retrieve omitted denials with their sources and subagent reports', async () => {
-  const events = Array.from({ length: 50 }, (_, seq) => ({
+  const events = Array.from({ length: 200 }, (_, seq) => ({
     sessionId: 'root', seq, kind: 'denial', approvalId: String(seq), text: `申请 ${seq}。`,
   }))
-  const history = [...events, { sessionId: 'root', seq: 50, kind: 'agent', text: '检查完成。' }]
+  const history = [...events, { sessionId: 'root', seq: 200, kind: 'agent', text: '检查完成。' }]
   const sources = new Map([['0', 'fault'], ['1', 'manual']])
   const calls = []
   const { ask } = setup({}, ({ messages }) => {
@@ -111,7 +111,7 @@ test('the reviewer can retrieve omitted denials with their sources and subagent 
   }, { events, history, sources })
   assert.equal((await ask()).decision, 'allowed-once')
   assert.equal(calls.length, 2)
-  assert.match(calls[0][0].content, /申请 49。.*read_history/s)
+  assert.match(calls[0][0].content, /申请 199。.*read_history/s)
   assert.doesNotMatch(calls[0][0].content, /申请 [01]。|检查完成。/)
   assert.match(calls[1].at(-2).content, /插件故障.*申请 0。.*用户手动拒绝.*申请 1。/s)
   assert.match(calls[1].at(-1).content, /检查完成。/)
@@ -183,7 +183,9 @@ test('manual decisions keep siblings in order without holding global or model ca
   assert.deepEqual(pending().map(p => p.stage), ['manual', 'queued'])
   assert.deepEqual(runtime.stats(), { running: 0, queued: 1 })
   answer('rejected')
-  assert.equal((await first).source, 'manual')
+  const result = await first
+  assert.equal(result.source, 'manual')
+  assert.equal(result.handoff, undefined)
   assert.equal((await child).source, 'model')
 })
 
@@ -205,8 +207,12 @@ test('manual fallback expires after 300 seconds and records the timeout', async 
   assert.equal(result.source, 'expired')
   assert.equal(result.decision, 'rejected')
   assert.match(result.rationale, /超时/)
+  assert.deepEqual(result.handoff, { reviewSource: 'model', rationale: deny.rationale, nextStep: deny.nextStep })
   assert.equal(rows[0].source, 'expired')
   assert.equal(rows[0].reviewSource, 'model')
+  assert.equal(rows[0].rationale, deny.rationale)
+  assert.equal(rows[0].nextStep, deny.nextStep)
+  assert.equal(rows[0].handoff, undefined)
   assert.deepEqual(pending(), [])
 })
 
@@ -435,6 +441,20 @@ test('only reviews running in the same task restart, including concurrent subage
   assert.equal(signals[2].aborted, false)
   runtime.stop()
   assert.equal((await other).source, 'cancelled')
+})
+
+test('a new instruction does not reset the one format correction per approval', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  let calls = 0
+  const { ask, runtime } = setup({}, () => ++calls === 2 ? new Promise(() => {}) : { text: '{}' })
+  const result = ask()
+  await turn()
+  assert.equal(calls, 2)
+  runtime.notifyUserInput('root')
+  await turn()
+  t.mock.timers.tick(200)
+  assert.equal((await result).source, 'fault')
+  assert.equal(calls, 3)
 })
 
 test('a fourth interruption discards the stale review and uses the configured fallback', async t => {

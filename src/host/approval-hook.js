@@ -9,19 +9,21 @@ export function shouldReview(ctx, session, config) {
   return !!session && ctx.permissionPresets.current(session) === 'auto-approve'
 }
 
+function isUserMessage(message) {
+  return message?.source?.kind === 'user' || message?.source?.kind === 'user-question-reply'
+}
+
 function isNewUserInput(session, { seq, type, data, surfaceOp }) {
   if (seq < session.firstLiveSeq) return false
   if (type === 'agent/inbox/spliced') {
-    return Array.isArray(data?.inserted) && data.inserted.some(message => message?.source?.kind === 'user')
+    return Array.isArray(data?.inserted) && data.inserted.some(isUserMessage)
   }
   // 压缩历史时写入的替代消息不代表用户又发了一次指令。
-  return type === 'user/message' && (!surfaceOp || surfaceOp === 'append') && data?.source?.kind === 'user'
+  return type === 'user/message' && (!surfaceOp || surfaceOp === 'append') && isUserMessage(data)
 }
 
 // 宿主在发送请求前写入审批编号。并行调用可能交错，不能直接取最后一条。
-function escalation(session, { callId, toolName, reason }) {
-  if (!callId) return
-  const events = session.snapshotEvents()
+function escalation(events, { callId, toolName, reason }) {
   const asked = events.findLast(e => e.type === 'approval/asked' &&
     e.data.callId === callId && e.data.toolName === toolName)
   const call = events.findLast(e => (e.type === 'tool/call' && e.data.callId === callId) ||
@@ -44,10 +46,17 @@ function notice(result, tool, language) {
   const label = result.source === 'manual'
     ? (zh ? '人工决定' : 'Manual decision')
     : (zh ? '自动审批' : 'Auto approval')
-  const text = result.decision === 'allowed-once'
-    ? (zh ? '允许一次。' : 'Allowed once.')
-    : [zh ? '已拒绝。' : 'Rejected.', result.rationale, result.nextStep].filter(Boolean).join(' ')
-  return `[${label}] ${tool} · ${text}`
+  const prefix = `[${label}] ${tool} · `
+  if (result.decision === 'allowed-once') return prefix + (zh ? '允许一次。' : 'Allowed once.')
+  const rejected = prefix + (zh ? '已拒绝。' : 'Rejected.')
+  if (result.source === 'manual') return rejected
+  const { handoff } = result
+  if (result.source === 'expired' && handoff) {
+    const reason = (zh ? '此前未放行原因：' : 'Prior review reason: ') + handoff.rationale
+    const advice = handoff.nextStep && (zh ? '建议：' : 'Next step: ') + handoff.nextStep
+    return [rejected, result.rationale, reason].join(zh ? '' : ' ') + (advice ? ' ' + advice : '')
+  }
+  return [rejected, result.rationale, result.nextStep].filter(Boolean).join(' ')
 }
 
 export function bindApproval(ctx, { getConfig, runtime, setApprovalPolicy, createUserMessage }) {
@@ -107,9 +116,12 @@ export function bindApproval(ctx, { getConfig, runtime, setApprovalPolicy, creat
   ctx.on('approval/request', async (req, next) => {
     const { agent, displayReason, signal } = req
     const { session } = agent
+    if (!req.callId || !shouldReview(ctx, session, getConfig())) return next()
+    const events = session.readEvents ? await session.readEvents() : session.snapshotEvents()
+    if (signal?.aborted) return 'cancelled'
     const config = getConfig()
     if (!shouldReview(ctx, session, config)) return next()
-    const action = escalation(session, req)
+    const action = escalation(events, req)
     if (!action) return next()
     const info = sessionInfo(ctx, session)
     const language = config.ui.language === 'auto' ? info.language : config.ui.language

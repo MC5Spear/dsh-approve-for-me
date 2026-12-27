@@ -69,7 +69,10 @@ test('each live user insertion or submission notifies its delegation root once',
   } })
   emit(child, { type: 'user/message', surfaceOp: 'append', data: user })
   emit(side, { type: 'user/message', data: user })
-  assert.deepEqual(roots, [root.id, root.id, root.id, side.id])
+  const reply = { source: { kind: 'user-question-reply' } }
+  emit(root, { seq: 8, type: 'agent/inbox/spliced', data: { target: 'next-step', inserted: [reply] } })
+  emit(root, { seq: 9, type: 'user/message', surfaceOp: 'append', data: reply })
+  assert.deepEqual(roots, [root.id, root.id, root.id, side.id, root.id, root.id])
 })
 
 test('history, queue removals, injected notices and missing delegation roots do not restart reviews', () => {
@@ -184,6 +187,73 @@ test('approval links the exact call and audit ID, passes translations, and respe
   result.decision = 'allowed-once'
   assert.equal(await ask(), 'allowed-once')
   assert.equal(notices.length, 1)
+})
+
+test('remote escalations use the async event log and match the target, tool and call ID', async () => {
+  const { root, request, events, args, ask, reviews } = fixture()
+  root.readEvents = async () => events
+  root.snapshotEvents = () => assert.fail('unexpected synchronous event read')
+  for (const mode of ['danger-full-access', 'workspace-write']) {
+    request.reason = `escalate sandbox to ${mode} on server in /data: inspect`
+    events[0].data.arguments = JSON.stringify({ ...args, sandbox_permissions: mode })
+    assert.equal(await ask(), 'rejected')
+    assert.equal(reviews.at(-1).approvalId, 'a')
+    assert.equal(reviews.at(-1).requestedMode, mode)
+  }
+  request.reason = 'escalate sandbox to danger-full-access on server in /data: inspect'
+  assert.equal(await ask(), 'native')
+  events[0].data.arguments = JSON.stringify(args)
+  events[0].data.name = 'another_tool'
+  assert.equal(await ask(), 'native')
+  events[0].data.name = request.toolName
+  request.callId = 'other'
+  assert.equal(await ask(), 'native')
+  assert.equal(reviews.length, 2)
+})
+
+test('cancellation and mode changes during an async event read prevent review', async () => {
+  for (const change of ['abort', 'mode', 'disable', 'subagents']) {
+    const { root, child, request, events, ask, reviews, config, notices } = fixture()
+    if (change === 'subagents') request.agent.session = child
+    const controller = new AbortController()
+    request.signal = controller.signal
+    const log = Promise.withResolvers()
+    request.agent.session.readEvents = () => log.promise
+    const pending = ask()
+    if (change === 'abort') controller.abort()
+    if (change === 'mode') root.mode = 'auto'
+    if (change === 'disable') config.enabled = false
+    if (change === 'subagents') config.trigger.subagents = false
+    log.resolve(events)
+    assert.equal(await pending, change === 'abort' ? 'cancelled' : 'native')
+    assert.deepEqual(reviews, [])
+    assert.deepEqual(notices, [])
+  }
+})
+
+test('only an expired manual wait includes the prior review reason and optional advice', async () => {
+  const { config, ask, notices, result } = fixture()
+  Object.assign(result, {
+    source: 'expired', rationale: '等待人工决定已超时。', nextStep: undefined,
+    handoff: { reviewSource: 'model', rationale: '未指定目录。', nextStep: '请指定目录。' },
+  })
+  await ask()
+  assert.equal(notices.at(-1).content[0].text,
+    '[自动审批] pwsh · 已拒绝。等待人工决定已超时。此前未放行原因：未指定目录。 建议：请指定目录。')
+  result.source = 'manual'
+  await ask()
+  assert.equal(notices.at(-1).content[0].text, '[人工决定] pwsh · 已拒绝。')
+  config.ui.language = 'en'
+  Object.assign(result, {
+    source: 'expired', rationale: 'The time for a manual decision expired.',
+    handoff: { reviewSource: 'model', rationale: 'No directory specified.', nextStep: 'Specify a directory.' },
+  })
+  await ask()
+  const reason = '[Auto approval] pwsh · Rejected. The time for a manual decision expired. Prior review reason: No directory specified.'
+  assert.equal(notices.at(-1).content[0].text, reason + ' Next step: Specify a directory.')
+  delete result.handoff.nextStep
+  await ask()
+  assert.equal(notices.at(-1).content[0].text, reason)
 })
 
 test('host-selected escalation also covers plugin management and excludes mismatched requests', async () => {
