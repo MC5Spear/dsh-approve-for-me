@@ -2,7 +2,7 @@
 
 [中文](<user-reference.md>) · [English home](<../README.en.md>) · [Changelog](<../CHANGELOG.en.md>) · [Known issues (Chinese)](<issues.md>)
 
-For `dsh-approve-for-me` `0.4.0-alpha.3+dsh.0.4.0`. Auto approval keeps the workspace sandbox in place. An independent reviewer checks individual requests to expand sandbox access. Even when you use the same model for execution and review, the review makes separate calls that may cost extra.
+For `dsh-approve-for-me` `0.4.0-alpha.4+dsh.0.4.0`. Auto approval keeps the workspace sandbox in place. An independent reviewer checks individual requests to expand sandbox access. Even when you use the same model for execution and review, the review makes separate calls that may cost extra.
 
 [Install and try it](<#install>) · [Choose a reviewer](<#models>) · [All settings](<#configuration>) · [Review and take over](<#results>) · [Review history](<#records>) · [Troubleshooting](<#troubleshooting>) · [Upgrade](<#migration>) · [Uninstall](<#uninstall>)
 

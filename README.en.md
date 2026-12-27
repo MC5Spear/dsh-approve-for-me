@@ -6,7 +6,7 @@
 
 | Plugin version | DSH compatibility | Node.js |
 | --- | --- | --- |
-| `0.4.0-alpha.3+dsh.0.4.0` | `>=0.4.0-rc.1 <0.5.0` | `^24.22.3 \|\| >=26.13.1` |
+| `0.4.0-alpha.4+dsh.0.4.0` | `>=0.4.0-rc.1 <0.5.0` | `^24.22.3 \|\| >=26.13.1` |
 
 We tested installation, the Web interface and live model reviews on DSH `0.4.0-rc.1` for Windows. Six long-conversation reviews covered revoked permissions, batched summaries and a local subagent’s request for additional access. See the [verification results (Chinese)](<docs/verification.md>). If you use an earlier DSH preview, upgrade to a version in the range above first.
 
@@ -29,7 +29,7 @@ The GitHub branch for this build is not yet public. If you have this version’s
 node -p "require('./package.json').version"
 ```
 
-Once the plugin version reads `0.4.0-alpha.3+dsh.0.4.0`, run the following commands. They save the archive in the system temporary directory. For future reinstalls, save a copy outside the repository before clearing that directory.
+Once the plugin version reads `0.4.0-alpha.4+dsh.0.4.0`, run the following commands. They save the archive in the system temporary directory. For future reinstalls, save a copy outside the repository before clearing that directory.
 
 ```powershell
 $archive = npm pack --ignore-scripts --silent --pack-destination $env:TEMP

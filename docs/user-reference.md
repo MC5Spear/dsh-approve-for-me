@@ -2,7 +2,7 @@
 
 [English](<user-reference.en.md>) · [中文首页](<../README.md>) · [变更记录](<../CHANGELOG.md>) · [已知问题](<issues.md>)
 
-适用于 `dsh-approve-for-me` `0.4.0-alpha.3+dsh.0.4.0`。插件保留工作区沙箱，只在 DSH 请求扩大沙箱权限时，才把这次操作交给独立模型审查。即使用同一个模型执行和审查，也会单独发起审查请求，可能产生额外费用。
+适用于 `dsh-approve-for-me` `0.4.0-alpha.4+dsh.0.4.0`。插件保留工作区沙箱，只在 DSH 请求扩大沙箱权限时，才把这次操作交给独立模型审查。即使用同一个模型执行和审查，也会单独发起审查请求，可能产生额外费用。
 
 [安装与试用](<#install>) · [选择模型](<#models>) · [全部设置](<#configuration>) · [审批与接管](<#results>) · [审查记录](<#records>) · [排障](<#troubleshooting>) · [升级](<#migration>) · [卸载](<#uninstall>)
 

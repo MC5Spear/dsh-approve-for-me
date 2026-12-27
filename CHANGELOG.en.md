@@ -4,6 +4,17 @@
 
 This file records version changes and upgrade impact (historical entries describe their own versions only). See the [user reference](<docs/user-reference.en.md>) for installation and current usage, and [current issues (Chinese)](<docs/issues.md>) for known limits.
 
+## 0.4.0-alpha.4+dsh.0.4.0 — alpha candidate
+
+This version requires DSH `>=0.4.0-rc.1 <0.5.0`.
+
+- File writes and other non-command actions now show the target file path or request reason first in review history headers and expanded cards instead of raw parameter strings.
+- Manual decision cards now show the reviewer’s suggested next step when available, clarify that finite countdowns auto-deny on expiry, and show a scroll hint for long content on 420 px screens. Choosing **Remove limit** in settings hides the trailing unit label.
+- The **All**, **Rejections and errors**, and **Manual only** filters in review history now display item counts.
+- When saving settings or restoring the **自动审批** (Auto approval) access mode fails for reasons other than a patch override or revision conflict, the page now surfaces the concise error message from DSH.
+- Long-session summary prompts now ask the model to preserve authorization additions, restrictions, revocations, their chronological order, and source event IDs for history lookup. The PowerShell read-only variable reminder now also covers unintended read scope after a failed assignment without widening static blocks.
+- Documented that DSH `0.4.0-rc.1` does not support custom icons in the access mode menu, and added a 32 MB tool-output increment check to the offline long-session regression suite.
+
 ## 0.4.0-alpha.3+dsh.0.4.0 — alpha candidate
 
 This version requires DSH `>=0.4.0-rc.1 <0.5.0`. If you use DSH `0.4.0-alpha.*`, upgrade DSH first.

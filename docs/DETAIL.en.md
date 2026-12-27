@@ -1,6 +1,6 @@
 # Auto approval
 
-Plugin `0.4.0-alpha.3+dsh.0.4.0` requires DSH `>=0.4.0-rc.1 <0.5.0`.
+Plugin `0.4.0-alpha.4+dsh.0.4.0` requires DSH `>=0.4.0-rc.1 <0.5.0`.
 
 Choose **自动审批** (Auto approval) from the **Access mode** menu below the conversation. The workspace sandbox stays in place, and requests for extra access go to an independent review. Switch modes to return new requests to DSH.
 
