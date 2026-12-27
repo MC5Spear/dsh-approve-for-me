@@ -66,13 +66,16 @@ test('Credentials are removed before writing, including nested parameters and mu
 test('Root sessions include child decisions, with paging, filters and source lookup', async t => {
   const { store } = await fixture(t)
   const sessionId = 'root'
+  assert.deepEqual((await store.list({ sessionId })).counts, { all: 0, rejected: 0, manual: 0 })
   await Promise.all([
     store.append(sample), store.append({ ...sample, sessionId: 'child', approvalId: 'b', source: 'fault' }),
     store.append({ ...sample, approvalId: 'c', decision: 'allowed-once', source: 'manual' }),
   ])
   const first = await store.list({ sessionId, limit: 2 })
+  assert.deepEqual(first.counts, { all: 3, rejected: 2, manual: 1 })
   assert.deepEqual(first.items.map(r => r.approvalId), ['c', 'b'])
   const last = await store.list({ sessionId, cursor: first.nextCursor })
+  assert.deepEqual(last.counts, first.counts)
   assert.equal(last.items[0].approvalId, 'a')
   assert.equal(last.nextCursor, null)
   assert.equal((await store.list({ sessionId, filter: 'manual' })).items.length, 1)
@@ -81,7 +84,12 @@ test('Root sessions include child decisions, with paging, filters and source loo
   assert.equal((await store.sources(sessionId)).get('b'), 'fault')
   assert.equal(await store.get({ sessionId: 'another', approvalId: 'a' }), null)
   await store.append({ ...sample, approvalId: 'd', decision: 'allowed-once', source: 'manual', reviewSource: 'fault' })
-  assert.equal((await store.list({ sessionId, filter: 'rejected' })).items[0].approvalId, 'd')
+  const rejected = await store.list({ sessionId, filter: 'rejected', limit: 1 })
+  assert.deepEqual(rejected.counts, { all: 4, rejected: 3, manual: 2 })
+  assert.deepEqual(rejected.items.map(r => r.approvalId), ['d'])
+  const manual = await store.list({ sessionId, filter: 'manual' })
+  assert.deepEqual(manual.counts, rejected.counts)
+  assert.deepEqual(manual.items.map(r => r.approvalId), ['d', 'c'])
 })
 
 test('Retention removes the oldest ended sessions and leaves active sessions intact', async t => {

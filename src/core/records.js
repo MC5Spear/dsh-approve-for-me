@@ -91,15 +91,22 @@ export function createRecords(dir, isActive = () => false) {
     },
     async list({ sessionId, filter = 'all', cursor = 0, limit = 30 }) {
       const entries = []
+      const counts = { all: 0, rejected: 0, manual: 0 }
       for await (const row of rows(sessionId)) {
-        if (filter === 'manual' && row.source !== 'manual') continue
-        if (filter === 'rejected' && row.decision !== 'rejected' && !['fault', 'timeout'].includes(row.reviewSource)) continue
+        const manual = row.source === 'manual'
+        const rejected = row.decision === 'rejected' || ['fault', 'timeout'].includes(row.reviewSource)
+        counts.all++
+        if (manual) counts.manual++
+        if (rejected) counts.rejected++
+        if (filter === 'manual' && !manual) continue
+        if (filter === 'rejected' && !rejected) continue
         entries.push(pick(row, ['capture', ...basic, ...summary]))
       }
       const end = cursor + limit
       return {
         items: entries.reverse().slice(cursor, end),
         nextCursor: end < entries.length ? end : null,
+        counts,
       }
     },
     async get({ sessionId, approvalId }) {

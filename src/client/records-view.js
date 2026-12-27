@@ -83,12 +83,14 @@ function RecordCard({ row, model, t, rpc, sessionId, open, toggle }) {
     : row.source === 'model' ? (allowed ? 'rAllow' : 'rReject') : 'rBy_' + row.source
   const tone = allowed ? 'ok' : row.source === 'guard' ? 'danger' : 'warn'
   const date = new Date(row.createdAt)
+  // 旧记录可能直接用截断的参数 JSON 作摘要，原文仍可在详情中查看。
+  const summary = row.summary.startsWith('{"') ? row.tool : row.summary
   return h('article', { className: 'afm-card afm-record' },
     h('button', { type: 'button', className: 'afm-head afm-record-head', 'aria-expanded': open, onClick: toggle },
       h('span', { className: 'afm-record-line' },
         h('span', { className: 'afm-record-tag', 'data-tone': tone }, t(badge)),
         row.sessionId !== row.rootSessionId && h('span', { className: 'afm-record-tag', 'data-tone': 'agent' }, t('rAgent')),
-        h('span', { className: 'afm-record-summary', title: row.summary }, row.summary),
+        h('span', { className: 'afm-record-summary', title: summary }, summary),
         h('time', { className: 'afm-muted', title: date.toLocaleString(t.lang) },
           duration(row.durationMs) + ' · ' + date.toLocaleTimeString(t.lang, { hour12: false }))),
       h('span', { className: 'afm-muted' },
@@ -105,7 +107,7 @@ function SessionRecords({ bridge: { rpc }, sessionId, state, t }) {
   const load = (filter, cursor = 0) => {
     if (!cursor) {
       setOpen(null)
-      setPage({ items: [] })
+      setPage(previous => ({ items: [], counts: previous.counts }))
     }
     setStatus('loading')
     setQuery({ filter, cursor })
@@ -130,7 +132,7 @@ function SessionRecords({ bridge: { rpc }, sessionId, state, t }) {
       ['all', 'rejected', 'manual'].map(filter => h('button', {
         type: 'button', key: filter, className: 'afm-btn', 'aria-pressed': query.filter === filter,
         onClick: () => load(filter),
-      }, t('rFilter_' + filter))),
+      }, t('rFilter_' + filter, { n: page.counts?.[filter] ?? '—' }))),
       h('button', { type: 'button', className: 'afm-btn', onClick: () => load(query.filter) }, t('rRefresh'))),
     page.items.map(row => h(RecordCard, {
       key: row.approvalId, row, model: recordModel(row, catalog, t), t, rpc, sessionId,

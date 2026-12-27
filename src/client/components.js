@@ -28,6 +28,7 @@ export function Action({ action, t, copy }) {
   const timer = React.useRef()
   React.useEffect(() => () => clearTimeout(timer.current), [])
   const operation = action.command || action.params
+  const hasTargets = action.targetPaths?.length > 0
   const access = action.requestedMode && t(action.requestedMode === 'workspace-write' ? 'sWorkspace' : 'sFullAccess')
   const directory = action.workdir || action.cwd
   async function copyAction(event) {
@@ -46,9 +47,10 @@ export function Action({ action, t, copy }) {
       h('strong', null, [t(operation ? 'operation' : 'summary'), action.tool,
         access && t('requestedAccess', { level: access })].filter(Boolean).join(' · ')),
       copy && h('button', { type: 'button', className: 'afm-btn', onClick: copyAction }, t(feedback || 'copy'))),
-    h('pre', null, operation || action.summary),
-    action.command && action.params && h('details', null,
-      h('summary', null, t('options')), h('pre', null, action.params)),
+    action.targetPaths?.map((file, index) => h('div', { key: index }, t('targetPath'), ' ', h('code', null, file))),
+    !hasTargets && h('pre', null, operation || action.summary),
+    (action.command || hasTargets) && action.params && h('details', null,
+      h('summary', null, t(action.command ? 'options' : 'parameters')), h('pre', null, action.params)),
     directory && h('div', null, t('directory'), ' ', h('code', null, directory)),
     action.justification && h('div', { className: 'afm-muted' }, t('justification'), ' ', action.justification))
 }

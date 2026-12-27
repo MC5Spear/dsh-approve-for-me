@@ -14,7 +14,7 @@ export function createBridge(ctx) {
   const service = ctx.remote.approveForMe
   const rpc = Object.fromEntries(remote.descriptors.map(({ method }) => [method, async args => {
     const result = await service[method](args)
-    if (!result.ok) throw new Error(result.error.message)
+    if (!result.ok) throw result.error ?? new Error()
     return result.value
   }]))
   const form = ctx.configForms.get('approve-for-me')
@@ -86,11 +86,9 @@ export function createBridge(ctx) {
         return
       }
       await ctx.configForms.describe?.().load?.().catch(() => {})
-      const error = new Error(response.error?.message || 'Settings update failed')
-      error.code = response.error?.code
-      throw error
+      throw response.error ?? new Error()
     }
-    if (!await form.mutate(ops, revision)) throw new Error('Settings update failed')
+    if (!await form.mutate(ops, revision)) throw new Error()
   }
 
   return { rpc, label, save, useForm, useState }

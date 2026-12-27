@@ -258,17 +258,20 @@ test('混合历史保留交错问答和拒绝来源，三级委派只出现一�
   }
 })
 
-test('追加 3.82 MB 工具流水后，送审前缀的 SHA-256 不变，大结果仍可回查', async () => {
-  const main = session(root.id, root.rows.slice())
-  const before = await buildContext({ ...await readSession({}, main), action })
-  const body = 'HEAD'.padEnd(3_820_000 - 4, 'x') + 'TAIL'
-  main.add('tool/call', { name: 'read', callId: 'big', arguments: '{}' })
-  const seq = main.add('tool/result', result('big', body))
-  const { events, history } = await readSession({}, main)
-  const after = await buildContext({ events, action })
-  assert.equal(hash(prefix(after)), hash(prefix(before)))
-  assert.equal(after, before)
-  assert.match(await query(createTools({ history }), seq), /HEAD.*TAIL$/)
+test('分别追加 3.82 MB 和 32 MB 工具结果后，送审前缀的 SHA-256 不变，仍可回查结果首尾', async () => {
+  const before = await buildContext({ ...await readSession({}, root), action })
+  const digest = hash(prefix(before))
+  for (const bytes of [3_820_000, 32_000_000]) {
+    const main = session(root.id, root.rows.slice())
+    const body = 'HEAD'.padEnd(bytes - 4, 'x') + 'TAIL'
+    main.add('tool/call', { name: 'read', callId: 'big', arguments: '{}' })
+    const seq = main.add('tool/result', result('big', body))
+    const { events, history } = await readSession({}, main)
+    const after = await buildContext({ events, action })
+    assert.equal(hash(prefix(after)), digest)
+    assert.equal(after, before)
+    assert.match(await query(createTools({ history }), seq), /HEAD.*TAIL$/)
+  }
 })
 
 test('变长摘要在最终送审前触发故障拒绝', async () => {

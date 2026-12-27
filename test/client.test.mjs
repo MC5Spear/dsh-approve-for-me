@@ -7,6 +7,7 @@ import React, { act } from 'react'
 import * as zod from 'zod'
 import { schemas } from '../typert.host.js'
 import { normalizeConfig } from '../src/config.js'
+import { formatAction } from '../src/core/action-format.js'
 
 const window = new Window({ width: 420, height: 820 })
 const { document } = window
@@ -36,6 +37,9 @@ const record = {
   rationale: '缺少路径授权。', durationMs: 1900, queueMs: 400, reviewMs: 1500, manualMs: 0,
   usage: { inputTokens: 670, cacheReadTokens: 510, cacheWriteTokens: 40, outputTokens: 73, totalTokens: 743 },
 }
+const recordPage = (row = record) => ({
+  items: [row], nextCursor: null, counts: { all: 1, rejected: 1, manual: 0 },
+})
 
 function store(snapshot) {
   const listeners = new Set()
@@ -84,7 +88,7 @@ async function host(t, timers = { setTimeout, clearTimeout }) {
     },
     getPending: () => ({ items: [] }),
     answerPending: () => ({ ok: true }),
-    listRecords: () => ({ items: [record], nextCursor: null }),
+    listRecords: () => recordPage(),
     getRecord: () => ({ ...record, action }),
   }
   const calls = Object.fromEntries(Object.keys(schemas).map(method => [method, []]))
@@ -240,12 +244,14 @@ test('manual limits keep valid drafts when hidden and restore the saved extensio
   assert.equal(numberField('每次手动加时').value, '90')
   await click(/^设为不限$/)
   assert.equal(numberField('人工等待时限').value, '')
+  assert.doesNotMatch(numberField('人工等待时限').parentElement.textContent, /秒/)
   assert.equal(numberField('每次手动加时'), null)
   await click(/^保存设置$/)
   assert.equal(writes.length, 1)
   assert.equal(state.config.fallback, 'ask')
   assert.deepEqual(state.config.manual, { timeoutSec: null, extendSec: 90 })
   await enterNumber('人工等待时限', 75)
+  assert.match(numberField('人工等待时限').parentElement.textContent, /秒/)
   assert.equal(numberField('每次手动加时').value, '90')
   await click(/^直接拒绝$/)
   await key(document, 's', { ctrlKey: true })
@@ -547,7 +553,7 @@ test('queued and reviewing cards have no timer controls and handoff keeps the ti
 
 test('only explicit timer buttons send actions and the next host snapshot sets the time and extension label', async t => {
   const { show, handlers, container, calls, locale } = await host(t)
-  const item = { ...manual, remainingSec: 292 }
+  const item = { ...manual, remainingSec: 292, nextStep: '请先核对报告目录。' }
   handlers.getPending = () => ({ items: [item] })
   handlers.answerPending = ({ decision }) => {
     if (decision === 'extend') item.remainingSec += item.extendSec
@@ -556,11 +562,13 @@ test('only explicit timer buttons send actions and the next host snapshot sets t
     return { ok: true }
   }
   await show('conversation.input.dock')
-  assert.match(container.textContent, /还剩 4:52/)
+  assert.match(container.textContent, /还剩 4:52（到期自动拒绝）/)
+  assert.match(container.querySelector('.afm-reason').textContent, /请确认写入位置。建议：请先核对报告目录。/)
   await click(/^\+3 分钟$/)
   assert.match(container.textContent, /还剩 7:52/)
   await click(/^暂停$/)
   assert.match(container.textContent, /已暂停 · 等待审批/)
+  assert.doesNotMatch(container.textContent, /到期自动拒绝/)
   const disabled = button(/^\+3 分钟$/)
   assert.ok(disabled.disabled)
   await click(disabled)
@@ -571,7 +579,8 @@ test('only explicit timer buttons send actions and the next host snapshot sets t
   await click(/^\+90 秒$/)
   assert.match(container.textContent, /还剩 9:22/)
   await act(async () => locale.update({ active: 'en' }))
-  assert.match(container.textContent, /9:22 left/)
+  assert.match(container.textContent, /9:22 left \(auto-deny\)/)
+  assert.match(container.textContent, /Suggestion: 请先核对报告目录。/)
   await click(/^\+90 s$/)
   assert.match(container.textContent, /10:52 left/)
   assert.deepEqual(calls.answerPending, ['extend', 'pause', 'resume', 'extend', 'extend']
@@ -584,9 +593,11 @@ test('unlimited manual waiting keeps final decisions available without timer con
   await show('conversation.input.dock')
   const actions = () => [...container.querySelectorAll('button')].map(b => b.textContent)
   assert.match(container.textContent, /等待人工决定（不限时）/)
+  assert.doesNotMatch(container.textContent, /到期自动拒绝|建议：/)
   assert.deepEqual(actions(), ['拒绝', '允许一次'])
   await act(async () => locale.update({ active: 'en' }))
   assert.match(container.textContent, /Waiting · No time limit/)
+  assert.doesNotMatch(container.textContent, /auto-deny|Suggestion:/)
   assert.deepEqual(actions(), ['Reject', 'Allow once'])
   await click(/^Allow once$/)
   assert.deepEqual(calls.answerPending.map(call => call.decision), ['allowed-once'])
@@ -645,7 +656,7 @@ test('an explicit UI language leaves the reported DSH language intact and a fail
 test('history uses the root session for subagent details, reads totals directly and hides empty drawers', async t => {
   const { show, handlers, calls, container } = await host(t)
   const row = { ...record, sessionId: 'sub' }
-  handlers.listRecords = () => ({ items: [row], nextCursor: null })
+  handlers.listRecords = () => recordPage(row)
   handlers.getRecord = () => ({ ...row, action: { ...action, params: '{"timeout_ms":3000}' } })
   const copy = t.mock.method(window.navigator.clipboard, 'writeText', async () => {})
   await show('conversation.view')
@@ -668,6 +679,48 @@ test('history uses the root session for subagent details, reads totals directly 
   assert.equal(calls.listRecords.at(-1).filter, 'manual')
 })
 
+test('history filters show session totals across pages, empty results and language changes', async t => {
+  const { show, handlers, container, locale } = await host(t)
+  const counts = { all: 12, rejected: 3, manual: 0 }
+  handlers.listRecords = ({ filter, cursor }) => ({
+    items: filter === 'manual' ? [] : [{ ...record, approvalId: 'req-' + cursor }],
+    nextCursor: !cursor && filter === 'all' ? 1 : null, counts,
+  })
+  const labels = () => [...container.querySelectorAll('button[aria-pressed]')].map(node => node.textContent)
+  await show('conversation.view')
+  assert.deepEqual(labels(), ['全部 (12)', '仅拒绝与故障 (3)', '仅人工 (0)'])
+  await click(/^加载更多$/)
+  assert.equal(container.querySelectorAll('article').length, 2)
+  assert.equal(labels()[0], '全部 (12)')
+  await click(/^仅人工 \(0\)$/)
+  assert.match(container.textContent, /没有符合筛选条件的记录/)
+  assert.deepEqual(labels(), ['全部 (12)', '仅拒绝与故障 (3)', '仅人工 (0)'])
+  await act(async () => locale.update({ active: 'en' }))
+  assert.deepEqual(labels(), ['All (12)', 'Rejections and errors (3)', 'Manual only (0)'])
+})
+
+test('write records show a readable title, separate target path and copyable full arguments', async t => {
+  const { show, handlers, container } = await host(t)
+  const args = { file_path: 'reports/notes.md', content: 'one\ntwo' }
+  const write = formatAction({ tool: 'write', language: 'zh', args })
+  const row = { ...record, tool: write.tool, summary: write.summary }
+  handlers.listRecords = () => recordPage(row)
+  handlers.getRecord = () => ({ ...row, action: write })
+  const copy = t.mock.method(window.navigator.clipboard, 'writeText', async () => {})
+  await show('conversation.view')
+  assert.equal(container.querySelector('.afm-record-summary').textContent, '写入 notes.md')
+  await click(/写入 notes.md/)
+  const detail = container.querySelector('.afm-action')
+  assert.match(detail.textContent, /目标路径 reports\/notes\.md/)
+  assert.equal(detail.querySelector('summary').textContent, '完整参数')
+  assert.equal(detail.querySelector('details pre').textContent, JSON.stringify(args))
+  await click(/^复制$/)
+  assert.equal(copy.mock.calls[0].arguments[0], JSON.stringify(args))
+  row.summary = '{"file_path":"reports/notes.md","content":"one…'
+  await click(/^刷新$/)
+  assert.doesNotMatch(container.querySelector('.afm-record-head').textContent, /file_path|content/)
+})
+
 test('full history only offers populated drawers and treats model output as plain text', async t => {
   const { show, handlers, container } = await host(t)
   handlers.getRecord = () => ({ ...record, capture: 'full', reasoning: '  ', input: '<b>raw input</b>' })
@@ -682,7 +735,7 @@ test('a safety block with no model output only offers audit IDs, even at full ca
   const { show, handlers, container } = await host(t)
   const guard = { ...record, capture: 'full', source: 'guard', ruleId: 'H2', calls: 0, usage: {},
     rationale: '只读变量', nextStep: '改用其他变量' }
-  handlers.listRecords = () => ({ items: [guard], nextCursor: null })
+  handlers.listRecords = () => recordPage(guard)
   handlers.getRecord = () => ({ ...guard, reasoning: ' ', rawOutput: '' })
   await show('conversation.view')
   await click(/Run a check/)
@@ -695,18 +748,17 @@ test('a safety block with no model output only offers audit IDs, even at full ca
 test('a late response cannot replace history from the newly selected session', async t => {
   const { show, handlers, container } = await host(t)
   const old = Promise.withResolvers()
-  handlers.listRecords = ({ sessionId: id }) => id === sessionId ? old.promise : {
-    items: [{ ...record, sessionId: id, rootSessionId: id, summary: 'New review' }], nextCursor: null,
-  }
+  handlers.listRecords = ({ sessionId: id }) => id === sessionId ? old.promise
+    : recordPage({ ...record, sessionId: id, rootSessionId: id, summary: 'New review' })
   await show('conversation.view')
   await show('conversation.view', 'new')
-  await act(async () => old.resolve({ items: [record], nextCursor: null }))
+  await act(async () => old.resolve(recordPage()))
   assert.match(container.textContent, /New review/)
   assert.doesNotMatch(container.textContent, /Run a check/)
 })
 
 test('settings surface a clear message when a launch patch overrides approve-for-me', async t => {
-  const { show, container, ctx } = await host(t)
+  const { show, container, ctx, locale } = await host(t)
   let reloaded = 0
   ctx.configForms.describe = () => ({ load: async () => { reloaded++ } })
   ctx.remote.settings = {
@@ -723,4 +775,43 @@ test('settings surface a clear message when a launch patch overrides approve-for
   await click(/^保存设置$/)
   assert.equal(reloaded, 1)
   assert.match(container.textContent, /启动参数 --patch 或全局补丁覆盖了自动审批配置/)
+  await act(async () => locale.update({ active: 'en' }))
+  assert.match(container.textContent, /--patch or global patch/)
+  assert.doesNotMatch(container.textContent, /home patch/)
+})
+
+test('save failures show a short host reason, preserve conflict guidance and omit stack traces', async t => {
+  const { show, container, ctx } = await host(t)
+  const error = { code: 'settings/rejected', message: '配置文件只读。\n    at save (settings.js:5)' }
+  ctx.remote.settings = { mutate: async () => ({ ok: false, error }) }
+  const notice = () => container.querySelector('.afm-save .afm-err').textContent
+  await show('settings.section')
+  await click(/启用自动审批/)
+  await click(/^保存设置$/)
+  assert.equal(notice(), '保存失败。配置文件只读。')
+  error.message = '文'.repeat(158) + '📄'.repeat(50)
+  await click(/^保存设置$/)
+  assert.equal(notice(), '保存失败。' + '文'.repeat(158) + '…')
+  error.message = ''
+  await click(/^保存设置$/)
+  assert.equal(notice(), '保存失败，请检查设置后重试。')
+  error.code = 'settings/conflict'
+  error.message = 'revision mismatch'
+  await click(/^保存设置$/)
+  assert.match(notice(), /其他位置已更改设置/)
+  assert.doesNotMatch(notice(), /revision mismatch/)
+})
+
+test('adding the access mode shows the reason returned or thrown by the host', async t => {
+  const { show, container, handlers, state, locale } = await host(t)
+  state.missingMode = true
+  handlers.repairAccessMode = () => ({ ok: false, message: '请先启用 DSH 的配置编辑和访问模式服务。' })
+  await show('settings.section')
+  await click(/一键补入/)
+  const alert = () => container.querySelector('.afm-repair [role=alert]').textContent
+  assert.equal(alert(), '未能补入自动审批模式。请先启用 DSH 的配置编辑和访问模式服务。')
+  await act(async () => locale.update({ active: 'en' }))
+  handlers.repairAccessMode = () => { throw new Error('Permission denied.\r\n    at edit (host.js:21)') }
+  await click(/^Add Auto approval$/)
+  assert.equal(alert(), 'Couldn’t add Auto approval. Permission denied.')
 })

@@ -16,7 +16,7 @@ const samples = {
   repairAccessMode: [{}, { ok: true, message: '' }],
   getPending: [session, { items: [] }],
   answerPending: [{ ...approval, decision: 'allowed-once' }, { ok: true }],
-  listRecords: [session, { items: [], nextCursor: null }],
+  listRecords: [session, { items: [], nextCursor: null, counts: { all: 0, rejected: 0, manual: 0 } }],
   getRecord: [approval, null],
 }
 

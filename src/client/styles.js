@@ -173,6 +173,12 @@ body[data-ds-dark-theme] .afm {
   margin: 0 13px 10px; font-family: ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .afm-pending-body { overflow: auto; padding: 12px 13px; background: var(--afm-bg); border-top: 1px solid var(--afm-line) }
+.afm-pending[data-stage=manual] .afm-pending-body {
+  background:
+    linear-gradient(var(--afm-bg), var(--afm-bg)) bottom / 100% 12px no-repeat local,
+    linear-gradient(transparent, var(--afm-line)) bottom / 100% 12px no-repeat scroll,
+    var(--afm-bg);
+}
 .afm-pending-actions { justify-content: flex-end; border-top: 1px solid var(--afm-line) }
 .afm-pending-actions > span { margin-right: auto }
 .afm-pending:not(:focus) .afm-keys, .afm-pending:focus .afm-focus { display: none }
@@ -183,11 +189,13 @@ body[data-ds-dark-theme] .afm {
   display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px;
   min-width: 0; margin-inline-start: auto;
 }
+.afm-countdown > span { text-wrap: balance }
 .afm-countdown .afm-btn { padding: 3px 8px }
 .afm-pending[data-stage=manual] .afm-pending-head, .afm-reason {
   color: var(--afm-warn); background: color-mix(in srgb, #ffb418 13%, var(--afm-bg)); font-variant-numeric: tabular-nums;
 }
 .afm-reason { margin-bottom: 10px; padding: 9px 11px; border: 1px solid; border-radius: 8px }
+.afm-reason > div + div { margin-top: 4px }
 
 .afm-records { width:100%;min-width:0;max-width:min(960px,var(--dsh-composer-card-max-width,960px));margin:0 auto;padding:16px;padding-bottom:96px;isolation:isolate;container:afm-records / inline-size;font-size:12px;overflow-wrap:anywhere }
 .afm-records > * + * { margin-top:10px }
@@ -216,6 +224,7 @@ body[data-ds-dark-theme] .afm {
   .afm-metrics { grid-template-columns:minmax(0,1fr) }
   .afm-record-summary { flex-basis:100%;order:1 }
   .afm-record-head time { margin-inline-start:auto }
-  .afm-record-filters .afm-btn { padding-inline:8px }
+  .afm-record-filters { gap:4px }
+  .afm-record-filters .afm-btn { padding-inline:5px }
 }
 `

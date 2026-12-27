@@ -176,6 +176,12 @@ body[data-ds-dark-theme] .afm {
   margin: 0 13px 10px; font-family: ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .afm-pending-body { overflow: auto; padding: 12px 13px; background: var(--afm-bg); border-top: 1px solid var(--afm-line) }
+.afm-pending[data-stage=manual] .afm-pending-body {
+  background:
+    linear-gradient(var(--afm-bg), var(--afm-bg)) bottom / 100% 12px no-repeat local,
+    linear-gradient(transparent, var(--afm-line)) bottom / 100% 12px no-repeat scroll,
+    var(--afm-bg);
+}
 .afm-pending-actions { justify-content: flex-end; border-top: 1px solid var(--afm-line) }
 .afm-pending-actions > span { margin-right: auto }
 .afm-pending:not(:focus) .afm-keys, .afm-pending:focus .afm-focus { display: none }
@@ -186,11 +192,13 @@ body[data-ds-dark-theme] .afm {
   display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px;
   min-width: 0; margin-inline-start: auto;
 }
+.afm-countdown > span { text-wrap: balance }
 .afm-countdown .afm-btn { padding: 3px 8px }
 .afm-pending[data-stage=manual] .afm-pending-head, .afm-reason {
   color: var(--afm-warn); background: color-mix(in srgb, #ffb418 13%, var(--afm-bg)); font-variant-numeric: tabular-nums;
 }
 .afm-reason { margin-bottom: 10px; padding: 9px 11px; border: 1px solid; border-radius: 8px }
+.afm-reason > div + div { margin-top: 4px }
 
 .afm-records { width:100%;min-width:0;max-width:min(960px,var(--dsh-composer-card-max-width,960px));margin:0 auto;padding:16px;padding-bottom:96px;isolation:isolate;container:afm-records / inline-size;font-size:12px;overflow-wrap:anywhere }
 .afm-records > * + * { margin-top:10px }
@@ -219,7 +227,8 @@ body[data-ds-dark-theme] .afm {
   .afm-metrics { grid-template-columns:minmax(0,1fr) }
   .afm-record-summary { flex-basis:100%;order:1 }
   .afm-record-head time { margin-inline-start:auto }
-  .afm-record-filters .afm-btn { padding-inline:8px }
+  .afm-record-filters { gap:4px }
+  .afm-record-filters .afm-btn { padding-inline:5px }
 }
 ` } } }),
   factory: require => {
@@ -256,6 +265,7 @@ function Action({ action, t, copy }) {
   const timer = React.useRef()
   React.useEffect(() => () => clearTimeout(timer.current), [])
   const operation = action.command || action.params
+  const hasTargets = action.targetPaths?.length > 0
   const access = action.requestedMode && t(action.requestedMode === 'workspace-write' ? 'sWorkspace' : 'sFullAccess')
   const directory = action.workdir || action.cwd
   async function copyAction(event) {
@@ -274,9 +284,10 @@ function Action({ action, t, copy }) {
       h('strong', null, [t(operation ? 'operation' : 'summary'), action.tool,
         access && t('requestedAccess', { level: access })].filter(Boolean).join(' · ')),
       copy && h('button', { type: 'button', className: 'afm-btn', onClick: copyAction }, t(feedback || 'copy'))),
-    h('pre', null, operation || action.summary),
-    action.command && action.params && h('details', null,
-      h('summary', null, t('options')), h('pre', null, action.params)),
+    action.targetPaths?.map((file, index) => h('div', { key: index }, t('targetPath'), ' ', h('code', null, file))),
+    !hasTargets && h('pre', null, operation || action.summary),
+    (action.command || hasTargets) && action.params && h('details', null,
+      h('summary', null, t(action.command ? 'options' : 'parameters')), h('pre', null, action.params)),
     directory && h('div', null, t('directory'), ' ', h('code', null, directory)),
     action.justification && h('div', { className: 'afm-muted' }, t('justification'), ' ', action.justification))
 }
@@ -332,6 +343,7 @@ const catalog = z.array(object({
 }))
 const action = object({
   tool: text, summary: text, cwd: text, command: text.optional(), params: text.optional(),
+  targetPaths: z.array(text).optional(),
   workdir: text.optional(), justification: text.optional(), requestedMode: access.optional(),
 })
 const approval = { sessionId: id, approvalId: id }
@@ -392,7 +404,10 @@ const schemas = {
       sessionId: id, filter: z.enum(['all', 'rejected', 'manual']).optional(),
       cursor: count.optional(), limit: positive.optional(),
     }),
-    output: object({ items: z.array(row), nextCursor: count.nullable() }),
+    output: object({
+      items: z.array(row), nextCursor: count.nullable(),
+      counts: object({ all: count, rejected: count, manual: count }),
+    }),
   },
   getRecord: { input: object(approval), output: detail.nullable() },
 }
@@ -436,6 +451,8 @@ const copy = {
   loadFailed: ['暂时无法读取设置，正在重试。', 'Couldn’t load settings. Retrying…'],
   operation: ['待审操作', 'Requested action'],
   options: ['其他执行参数', 'Additional execution options'],
+  targetPath: ['目标路径', 'Target path'],
+  parameters: ['完整参数', 'Full arguments'],
   requestedAccess: ['申请{level}', 'Requested access: {level}'],
   summary: ['操作摘要', 'Action summary'],
   directory: ['执行目录', 'Working directory'],
@@ -460,6 +477,7 @@ const copy = {
   sRepair: ['一键补入自动审批模式', 'Add Auto approval'],
   sRepairing: ['正在补入…', 'Adding…'],
   sRepairFailed: ['未能补入，请确认 DSH 设置可写后重试。', 'Couldn’t add the mode. Check that DSH settings are writable and try again.'],
+  sRepairReason: ['未能补入自动审批模式。{reason}', 'Couldn’t add Auto approval. {reason}'],
   sCore: ['核心设置', 'Core settings'],
   sEnabled: ['启用自动审批', 'Enable auto approval'],
   sEnabledHelp: ['关闭后，新申请交给 DSH 审批。', 'When off, DSH handles new requests.'],
@@ -554,7 +572,8 @@ const copy = {
   sSaving: ['正在保存…', 'Saving…'],
   sSaved: ['已保存，立即生效', 'Saved and applied'],
   sSaveFailed: ['保存失败，请检查设置后重试。', 'Couldn’t save. Check your settings and try again.'],
-  sSaveOverridden: ['启动参数 --patch 或全局补丁覆盖了自动审批配置，网页修改无法生效。请先移除补丁中的 approve-for-me 配置块再保存。', 'A launch --patch or home patch overrides Auto approval, so web changes cannot take effect. Remove the approve-for-me block from that patch, then save again.'],
+  sSaveReason: ['保存失败。{reason}', 'Couldn’t save. {reason}'],
+  sSaveOverridden: ['启动参数 --patch 或全局补丁覆盖了自动审批配置，网页修改无法生效。请先移除补丁中的 approve-for-me 配置块再保存。', 'A launch --patch or global patch overrides Auto approval, so web changes cannot take effect. Remove the approve-for-me block from that patch, then save again.'],
   sRefreshFailed: ['未能读取最新设置，正在重试。', 'Couldn’t load the latest settings. Retrying…'],
   sSyncing: ['正在同步设置…', 'Syncing settings…'],
   sConflict: ['其他位置已更改设置。请先放弃修改，再按最新设置调整。', 'Settings changed elsewhere. Discard your edits to load the latest settings, then reapply your changes.'],
@@ -584,7 +603,8 @@ const copy = {
   aCollapse: ['收起', 'Collapse'],
   aDecide: ['需要你决定 · AI 未自动放行', 'Your decision is needed · AI did not approve'],
   aUnconfirmed: ['未能确认这次操作。', 'The review could not confirm this action.'],
-  aExpiry: ['还剩 {time}', '{time} left'],
+  aAdvice: ['建议：{text}', 'Suggestion: {text}'],
+  aExpiry: ['还剩 {time}（到期自动拒绝）', '{time} left (auto-deny)'],
   aPaused: ['已暂停 · 等待审批', 'Paused · Waiting'],
   aUnlimited: ['等待人工决定（不限时）', 'Waiting · No time limit'],
   aAddMinutes: ['+{n} 分钟', '+{n} min'],
@@ -602,9 +622,9 @@ const copy = {
   aClosed: ['这次审批已结束。', 'This request has closed.'],
 
   rTitle: ['审查记录', 'Review history'],
-  rFilter_all: ['全部', 'All'],
-  rFilter_rejected: ['仅拒绝与故障', 'Rejections and errors'],
-  rFilter_manual: ['仅人工', 'Manual only'],
+  rFilter_all: ['全部 ({n})', 'All ({n})'],
+  rFilter_rejected: ['仅拒绝与故障 ({n})', 'Rejections and errors ({n})'],
+  rFilter_manual: ['仅人工 ({n})', 'Manual only ({n})'],
   rRefresh: ['刷新', 'Refresh'],
   rMore: ['加载更多', 'Load more'],
   rRetry: ['重试', 'Retry'],
@@ -687,7 +707,7 @@ function createBridge(ctx) {
   const service = ctx.remote.approveForMe
   const rpc = Object.fromEntries(remote.descriptors.map(({ method }) => [method, async args => {
     const result = await service[method](args)
-    if (!result.ok) throw new Error(result.error.message)
+    if (!result.ok) throw result.error ?? new Error()
     return result.value
   }]))
   const form = ctx.configForms.get('approve-for-me')
@@ -759,11 +779,9 @@ function createBridge(ctx) {
         return
       }
       await ctx.configForms.describe?.().load?.().catch(() => {})
-      const error = new Error(response.error?.message || 'Settings update failed')
-      error.code = response.error?.code
-      throw error
+      throw response.error ?? new Error()
     }
-    if (!await form.mutate(ops, revision)) throw new Error('Settings update failed')
+    if (!await form.mutate(ops, revision)) throw new Error()
   }
 
   return { rpc, label, save, useForm, useState }
@@ -843,7 +861,7 @@ function numberInput(t, label, value, set, unit, { min = 1, unlimited = false } 
       'aria-label': t(label), 'aria-invalid': !valid,
       onChange: ({ target }) => set(target.value === ''
         ? (unlimited && !target.validity.badInput ? null : '') : Number(target.value)),
-    }), t(unit),
+    }), unit && t(unit),
     unlimited && h('button', {
       type: 'button', className: 'afm-btn', disabled: value === null, onClick: () => set(null),
     }, t('sClear')))
@@ -939,7 +957,8 @@ function SettingGroups({ t, value, change, catalog }) {
     segment('sFallback', value.fallback, update(null, 'fallback'), fallback, 'sFallbackHelp'),
     value.fallback === 'ask' && h('div', { className: 'afm-manual' },
       row('sManualTimeout', 'sManualTimeoutHelp',
-        numberInput(t, 'sManualTimeout', manual.timeoutSec, update('manual', 'timeoutSec'), 'sSeconds', { unlimited: true })),
+        numberInput(t, 'sManualTimeout', manual.timeoutSec, update('manual', 'timeoutSec'),
+          manual.timeoutSec === null ? null : 'sSeconds', { unlimited: true })),
       manual.timeoutSec !== null && row('sManualExtend', 'sManualExtendHelp',
         numberInput(t, 'sManualExtend', manual.extendSec, update('manual', 'extendSec'), 'sSeconds'))),
     row('sTimeout', 'sTimeoutHelp', numberInput(t, 'sTimeout', reviewer.timeoutSec, update('reviewer', 'timeoutSec'), 'sSeconds'))),
@@ -971,18 +990,25 @@ function SettingGroups({ t, value, change, catalog }) {
     row('sKeep', 'sKeepHelp', numberInput(t, 'sKeep', records.keepSessions, update('records', 'keepSessions'), 'sSessions', { unlimited: true }))))
 }
 
+function failureNotice(prefix, error) {
+  const message = typeof error?.message === 'string' ? error.message.trim().split(/[\r\n]/, 1)[0] : ''
+  if (!message || /^at\s/.test(message)) return { key: prefix + 'Failed' }
+  const reason = message.length <= 160 ? message : message.slice(0, 159).replace(/[\uD800-\uDBFF]$/, '') + '…'
+  return { key: prefix + 'Reason', reason }
+}
+
 function RepairMode({ bridge, t, refresh }) {
   const [busy, setBusy] = React.useState(false)
-  const [failed, setFailed] = React.useState(false)
+  const [failure, setFailure] = React.useState(null)
   async function repair() {
     setBusy(true)
-    setFailed(false)
+    setFailure(null)
     try {
       const result = await bridge.rpc.repairAccessMode({})
-      if (!result.ok) setFailed(true)
+      if (!result.ok) setFailure(failureNotice('sRepair', result))
       await refresh()
-    } catch {
-      setFailed(true)
+    } catch (error) {
+      setFailure(failureNotice('sRepair', error))
     } finally {
       setBusy(false)
     }
@@ -990,7 +1016,7 @@ function RepairMode({ bridge, t, refresh }) {
   return h('div', { className: 'afm-repair' },
     h('div', null, h('strong', null, t('sMissing')), h('div', { className: 'afm-muted' }, t('sMissingHelp'))),
     h('button', { type: 'button', className: 'afm-btn', disabled: busy, onClick: repair }, t(busy ? 'sRepairing' : 'sRepair')),
-    failed && h('div', { className: 'afm-err', role: 'alert' }, t('sRepairFailed')))
+    failure && h('div', { className: 'afm-err', role: 'alert' }, t(failure.key, failure)))
 }
 
 function SettingsPage({ bridge, state, t, refresh, revision, failed }) {
@@ -998,7 +1024,7 @@ function SettingsPage({ bridge, state, t, refresh, revision, failed }) {
   const form = bridge.useForm()
   const [edit, setEdit] = React.useState(null)
   const [saving, setSaving] = React.useState(false)
-  const [notice, setNotice] = React.useState('')
+  const [notice, setNotice] = React.useState({})
   const value = edit?.value ?? state.config
   const dirty = edit ? changedFields(edit.value, edit.base) : 0
   const invalid = value && invalidField(value)
@@ -1009,32 +1035,33 @@ function SettingsPage({ bridge, state, t, refresh, revision, failed }) {
   function change(fields) {
     const base = edit?.base ?? state.config
     const next = restoreHiddenLimits({ ...value, ...fields }, base)
-    setNotice('')
+    setNotice({})
     setEdit(changedFields(next, base) ? { value: next, base, revision: edit?.revision ?? revision } : null)
   }
   function discard() {
     setEdit(null)
-    setNotice('')
+    setNotice({})
   }
   async function save() {
     if (!canSave) return
     setSaving(true)
-    setNotice('')
+    setNotice({})
     try {
       await bridge.save(value, edit.base, edit.revision)
       setEdit(null)
-      setNotice('sSaved')
+      setNotice({ key: 'sSaved' })
     } catch (error) {
-      if (error?.code === 'settings/conflict') setNotice('sConflict')
-      else if (/overridden by a home patch or command-line overlay/i.test(error?.message || '')) setNotice('sSaveOverridden')
-      else setNotice('sSaveFailed')
+      if (error?.code === 'settings/conflict') setNotice({ key: 'sConflict' })
+      else if (/overridden by a (?:home|global) patch or command-line overlay/i.test(error?.message || '')) {
+        setNotice({ key: 'sSaveOverridden' })
+      } else setNotice(failureNotice('sSave', error))
     } finally {
       setSaving(false)
     }
   }
   React.useEffect(() => {
-    if (notice !== 'sSaved') return
-    const timer = setTimeout(() => setNotice(''), 2600)
+    if (notice.key !== 'sSaved') return
+    const timer = setTimeout(() => setNotice({}), 2600)
     return () => clearTimeout(timer)
   }, [notice])
   React.useEffect(() => {
@@ -1056,8 +1083,8 @@ function SettingsPage({ bridge, state, t, refresh, revision, failed }) {
   else if (!ready || (!current && !dirty)) problem = t('sSyncing')
   else if (!current && !saving) problem = t('sConflict')
   else if (invalid) problem = t('sInvalid', { label: t(invalid), min: invalid === 'sTaskMax' ? 2 : 1 })
-  else if (notice && notice !== 'sSaved') problem = t(notice)
-  const status = saving ? 'sSaving' : dirty ? 'sDirty' : notice || 'sSynced'
+  else if (notice.key && notice.key !== 'sSaved') problem = t(notice.key, notice)
+  const status = saving ? 'sSaving' : dirty ? 'sDirty' : notice.key || 'sSynced'
   return h('div', { className: 'afm afm-settings', ref: page },
     h('header', { className: 'afm-intro' },
       h('span', null, h(Icon, { size: 22 })),
@@ -1350,7 +1377,8 @@ function PendingCard({ item, rpc, sessionId, t, refresh, expanded, catalog }) {
   (open || manual) && h('div', { className: 'afm-pending-body' },
     manual && h('div', { className: 'afm-reason' },
       h('strong', null, effort ? name + ' · ' + effort.name : name),
-      h('div', null, item.rationale || t('aUnconfirmed'))),
+      h('div', null, item.rationale || t('aUnconfirmed')),
+      item.nextStep && h('div', null, t('aAdvice', { text: item.nextStep }))),
     h(Action, { action, t }),
     error && h('div', { className: 'afm-err', role: 'alert' }, t(error))),
   (open || manual) && answerable && h('div', { className: 'afm-pending-actions' },
@@ -1455,12 +1483,14 @@ function RecordCard({ row, model, t, rpc, sessionId, open, toggle }) {
     : row.source === 'model' ? (allowed ? 'rAllow' : 'rReject') : 'rBy_' + row.source
   const tone = allowed ? 'ok' : row.source === 'guard' ? 'danger' : 'warn'
   const date = new Date(row.createdAt)
+  // 旧记录可能直接用截断的参数 JSON 作摘要，原文仍可在详情中查看。
+  const summary = row.summary.startsWith('{"') ? row.tool : row.summary
   return h('article', { className: 'afm-card afm-record' },
     h('button', { type: 'button', className: 'afm-head afm-record-head', 'aria-expanded': open, onClick: toggle },
       h('span', { className: 'afm-record-line' },
         h('span', { className: 'afm-record-tag', 'data-tone': tone }, t(badge)),
         row.sessionId !== row.rootSessionId && h('span', { className: 'afm-record-tag', 'data-tone': 'agent' }, t('rAgent')),
-        h('span', { className: 'afm-record-summary', title: row.summary }, row.summary),
+        h('span', { className: 'afm-record-summary', title: summary }, summary),
         h('time', { className: 'afm-muted', title: date.toLocaleString(t.lang) },
           duration(row.durationMs) + ' · ' + date.toLocaleTimeString(t.lang, { hour12: false }))),
       h('span', { className: 'afm-muted' },
@@ -1477,7 +1507,7 @@ function SessionRecords({ bridge: { rpc }, sessionId, state, t }) {
   const load = (filter, cursor = 0) => {
     if (!cursor) {
       setOpen(null)
-      setPage({ items: [] })
+      setPage(previous => ({ items: [], counts: previous.counts }))
     }
     setStatus('loading')
     setQuery({ filter, cursor })
@@ -1502,7 +1532,7 @@ function SessionRecords({ bridge: { rpc }, sessionId, state, t }) {
       ['all', 'rejected', 'manual'].map(filter => h('button', {
         type: 'button', key: filter, className: 'afm-btn', 'aria-pressed': query.filter === filter,
         onClick: () => load(filter),
-      }, t('rFilter_' + filter))),
+      }, t('rFilter_' + filter, { n: page.counts?.[filter] ?? '—' }))),
       h('button', { type: 'button', className: 'afm-btn', onClick: () => load(query.filter) }, t('rRefresh'))),
     page.items.map(row => h(RecordCard, {
       key: row.approvalId, row, model: recordModel(row, catalog, t), t, rpc, sessionId,

@@ -31,10 +31,23 @@ test('getPending exposes running, paused and unlimited timers without internal t
   const output = schemas.getPending.output
   const items = [item, { ...item, paused: true }, { ...item, unlimited: true, remainingSec: null }]
   assert.deepEqual(output.parse({ items }), { items })
+  const write = { ...item, action: { tool: 'write', summary: 'Write report', cwd: '.', targetPaths: ['report'] } }
+  assert.deepEqual(output.parse({ items: [write] }), { items: [write] })
   for (const fields of [
     { paused: undefined }, { unlimited: undefined }, { extendSec: undefined }, { remainingSec: undefined },
     { paused: 1 }, { unlimited: 'false' }, { extendSec: 0 }, { remainingSec: -1 }, { frozenMs: 12000 },
   ]) assert.equal(output.safeParse({ items: [{ ...item, ...fields }] }).success, false)
+})
+
+test('listRecords requires a strict set of nonnegative integer counts', () => {
+  const output = schemas.listRecords.output
+  const page = { items: [], nextCursor: null }
+  const counts = { all: 5, rejected: 2, manual: 1 }
+  assert.deepEqual(output.parse({ ...page, counts }), { ...page, counts })
+  assert.equal(output.safeParse(page).success, false)
+  for (const fields of [{ all: undefined }, { rejected: -1 }, { manual: 0.5 }, { extra: 0 }]) {
+    assert.equal(output.safeParse({ ...page, counts: { ...counts, ...fields } }).success, false)
+  }
 })
 
 test('answerPending accepts explicit timer actions without a client-supplied duration', () => {

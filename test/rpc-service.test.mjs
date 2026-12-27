@@ -76,6 +76,7 @@ test('one approval travels from the DSH event pair through review, manual decisi
   assert.equal(await review, 'allowed-once')
   assert.equal(notices.length, 1)
   const page = await invoke('listRecords', { ...root, filter: 'manual' })
+  assert.deepEqual(page.counts, { all: 1, rejected: 0, manual: 1 })
   assert.equal(page.items[0].source, 'manual')
   assert.equal(page.items[0].input, undefined)
   assert.equal((await invoke('getRecord', approval)).input, messages[0].content)

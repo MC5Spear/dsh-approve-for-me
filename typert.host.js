@@ -35,6 +35,7 @@ const catalog = z.array(object({
 }))
 const action = object({
   tool: text, summary: text, cwd: text, command: text.optional(), params: text.optional(),
+  targetPaths: z.array(text).optional(),
   workdir: text.optional(), justification: text.optional(), requestedMode: access.optional(),
 })
 const approval = { sessionId: id, approvalId: id }
@@ -95,7 +96,10 @@ export const schemas = {
       sessionId: id, filter: z.enum(['all', 'rejected', 'manual']).optional(),
       cursor: count.optional(), limit: positive.optional(),
     }),
-    output: object({ items: z.array(row), nextCursor: count.nullable() }),
+    output: object({
+      items: z.array(row), nextCursor: count.nullable(),
+      counts: object({ all: count, rejected: count, manual: count }),
+    }),
   },
   getRecord: { input: object(approval), output: detail.nullable() },
 }

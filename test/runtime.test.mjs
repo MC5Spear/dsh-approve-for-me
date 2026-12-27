@@ -94,6 +94,25 @@ test('review receives the escalation target separately from the clean command an
   assert.equal(schemas.getRecord.output.parse(rows[0]).action.requestedMode, base.requestedMode)
 })
 
+test('each summary batch requests authorization changes in order with their original history references', async () => {
+  const padding = '文'.repeat(1500)
+  const events = ['核对两份文件。', '允许修改两份文件。' + padding, '只许修改甲。' + padding,
+    '撤销写入授权。' + padding, '继续核对。'].map((text, seq) => ({ sessionId: 'root', seq, kind: 'user', text }))
+  const prompts = []
+  const { ask, rows } = setup({}, ({ system, messages, tools }) => {
+    if (tools.length) return reply(deny)
+    prompts.push(system)
+    return { text: messages[0].content.replaceAll(padding, '') }
+  }, { events })
+  assert.equal((await ask()).source, 'model')
+  assert.equal(prompts.length, 2)
+  for (const prompt of prompts) {
+    assert.match(prompt, /scope.*chronological order.*grants.*restrictions.*revocations/)
+    assert.match(prompt, /session#seq.*each key instruction.*read_history/)
+  }
+  assert.match(rows[0].input, /root#1\n允许修改两份文件。.*root#2\n只许修改甲。.*root#3\n撤销写入授权。/s)
+})
+
 test('the reviewer can retrieve omitted denials with their sources and subagent reports', async () => {
   const events = Array.from({ length: 200 }, (_, seq) => ({
     sessionId: 'root', seq, kind: 'denial', approvalId: String(seq), text: `申请 ${seq}。`,

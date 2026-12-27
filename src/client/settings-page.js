@@ -68,7 +68,7 @@ function numberInput(t, label, value, set, unit, { min = 1, unlimited = false } 
       'aria-label': t(label), 'aria-invalid': !valid,
       onChange: ({ target }) => set(target.value === ''
         ? (unlimited && !target.validity.badInput ? null : '') : Number(target.value)),
-    }), t(unit),
+    }), unit && t(unit),
     unlimited && h('button', {
       type: 'button', className: 'afm-btn', disabled: value === null, onClick: () => set(null),
     }, t('sClear')))
@@ -164,7 +164,8 @@ function SettingGroups({ t, value, change, catalog }) {
     segment('sFallback', value.fallback, update(null, 'fallback'), fallback, 'sFallbackHelp'),
     value.fallback === 'ask' && h('div', { className: 'afm-manual' },
       row('sManualTimeout', 'sManualTimeoutHelp',
-        numberInput(t, 'sManualTimeout', manual.timeoutSec, update('manual', 'timeoutSec'), 'sSeconds', { unlimited: true })),
+        numberInput(t, 'sManualTimeout', manual.timeoutSec, update('manual', 'timeoutSec'),
+          manual.timeoutSec === null ? null : 'sSeconds', { unlimited: true })),
       manual.timeoutSec !== null && row('sManualExtend', 'sManualExtendHelp',
         numberInput(t, 'sManualExtend', manual.extendSec, update('manual', 'extendSec'), 'sSeconds'))),
     row('sTimeout', 'sTimeoutHelp', numberInput(t, 'sTimeout', reviewer.timeoutSec, update('reviewer', 'timeoutSec'), 'sSeconds'))),
@@ -196,18 +197,25 @@ function SettingGroups({ t, value, change, catalog }) {
     row('sKeep', 'sKeepHelp', numberInput(t, 'sKeep', records.keepSessions, update('records', 'keepSessions'), 'sSessions', { unlimited: true }))))
 }
 
+function failureNotice(prefix, error) {
+  const message = typeof error?.message === 'string' ? error.message.trim().split(/[\r\n]/, 1)[0] : ''
+  if (!message || /^at\s/.test(message)) return { key: prefix + 'Failed' }
+  const reason = message.length <= 160 ? message : message.slice(0, 159).replace(/[\uD800-\uDBFF]$/, '') + '…'
+  return { key: prefix + 'Reason', reason }
+}
+
 function RepairMode({ bridge, t, refresh }) {
   const [busy, setBusy] = React.useState(false)
-  const [failed, setFailed] = React.useState(false)
+  const [failure, setFailure] = React.useState(null)
   async function repair() {
     setBusy(true)
-    setFailed(false)
+    setFailure(null)
     try {
       const result = await bridge.rpc.repairAccessMode({})
-      if (!result.ok) setFailed(true)
+      if (!result.ok) setFailure(failureNotice('sRepair', result))
       await refresh()
-    } catch {
-      setFailed(true)
+    } catch (error) {
+      setFailure(failureNotice('sRepair', error))
     } finally {
       setBusy(false)
     }
@@ -215,7 +223,7 @@ function RepairMode({ bridge, t, refresh }) {
   return h('div', { className: 'afm-repair' },
     h('div', null, h('strong', null, t('sMissing')), h('div', { className: 'afm-muted' }, t('sMissingHelp'))),
     h('button', { type: 'button', className: 'afm-btn', disabled: busy, onClick: repair }, t(busy ? 'sRepairing' : 'sRepair')),
-    failed && h('div', { className: 'afm-err', role: 'alert' }, t('sRepairFailed')))
+    failure && h('div', { className: 'afm-err', role: 'alert' }, t(failure.key, failure)))
 }
 
 export function SettingsPage({ bridge, state, t, refresh, revision, failed }) {
@@ -223,7 +231,7 @@ export function SettingsPage({ bridge, state, t, refresh, revision, failed }) {
   const form = bridge.useForm()
   const [edit, setEdit] = React.useState(null)
   const [saving, setSaving] = React.useState(false)
-  const [notice, setNotice] = React.useState('')
+  const [notice, setNotice] = React.useState({})
   const value = edit?.value ?? state.config
   const dirty = edit ? changedFields(edit.value, edit.base) : 0
   const invalid = value && invalidField(value)
@@ -234,32 +242,33 @@ export function SettingsPage({ bridge, state, t, refresh, revision, failed }) {
   function change(fields) {
     const base = edit?.base ?? state.config
     const next = restoreHiddenLimits({ ...value, ...fields }, base)
-    setNotice('')
+    setNotice({})
     setEdit(changedFields(next, base) ? { value: next, base, revision: edit?.revision ?? revision } : null)
   }
   function discard() {
     setEdit(null)
-    setNotice('')
+    setNotice({})
   }
   async function save() {
     if (!canSave) return
     setSaving(true)
-    setNotice('')
+    setNotice({})
     try {
       await bridge.save(value, edit.base, edit.revision)
       setEdit(null)
-      setNotice('sSaved')
+      setNotice({ key: 'sSaved' })
     } catch (error) {
-      if (error?.code === 'settings/conflict') setNotice('sConflict')
-      else if (/overridden by a home patch or command-line overlay/i.test(error?.message || '')) setNotice('sSaveOverridden')
-      else setNotice('sSaveFailed')
+      if (error?.code === 'settings/conflict') setNotice({ key: 'sConflict' })
+      else if (/overridden by a (?:home|global) patch or command-line overlay/i.test(error?.message || '')) {
+        setNotice({ key: 'sSaveOverridden' })
+      } else setNotice(failureNotice('sSave', error))
     } finally {
       setSaving(false)
     }
   }
   React.useEffect(() => {
-    if (notice !== 'sSaved') return
-    const timer = setTimeout(() => setNotice(''), 2600)
+    if (notice.key !== 'sSaved') return
+    const timer = setTimeout(() => setNotice({}), 2600)
     return () => clearTimeout(timer)
   }, [notice])
   React.useEffect(() => {
@@ -281,8 +290,8 @@ export function SettingsPage({ bridge, state, t, refresh, revision, failed }) {
   else if (!ready || (!current && !dirty)) problem = t('sSyncing')
   else if (!current && !saving) problem = t('sConflict')
   else if (invalid) problem = t('sInvalid', { label: t(invalid), min: invalid === 'sTaskMax' ? 2 : 1 })
-  else if (notice && notice !== 'sSaved') problem = t(notice)
-  const status = saving ? 'sSaving' : dirty ? 'sDirty' : notice || 'sSynced'
+  else if (notice.key && notice.key !== 'sSaved') problem = t(notice.key, notice)
+  const status = saving ? 'sSaving' : dirty ? 'sDirty' : notice.key || 'sSynced'
   return h('div', { className: 'afm afm-settings', ref: page },
     h('header', { className: 'afm-intro' },
       h('span', null, h(Icon, { size: 22 })),
