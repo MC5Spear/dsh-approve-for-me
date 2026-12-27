@@ -11,10 +11,16 @@ export function Icon({ size = 20 }) {
   }, h('path', { d: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z M9 12l2 2 4-4' }))
 }
 
+export function hasProviderSuffix(name, provider) {
+  const suffix = name.match(/\(([^()]+)\)\s*$/)?.[1]
+  const normalize = text => text.trim().toLowerCase().replace(/[\s_-]+/g, '-')
+  return !!(provider && suffix && normalize(suffix) === normalize(provider))
+}
+
 export function models(catalog) {
   return catalog.flatMap(provider => provider.models.map(model => ({
     ...model, id: provider.id + '/' + model.id, providerName: provider.name,
-    label: provider.name && !model.name.endsWith(' (' + provider.name + ')')
+    label: provider.name && !hasProviderSuffix(model.name, provider.name)
       ? model.name + ' (' + provider.name + ')' : model.name,
   })))
 }

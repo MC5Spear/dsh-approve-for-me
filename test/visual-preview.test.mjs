@@ -5,6 +5,7 @@ import React, { act } from 'react'
 import { ApprovalDock } from '../src/client/approval-card.js'
 import { RecordsView } from '../src/client/records-view.js'
 import { translator } from '../src/client/i18n.js'
+import { styles } from '../src/client/styles.js'
 
 const window = new Window({ width: 420, height: 820 })
 const { document } = window
@@ -52,6 +53,19 @@ async function mount(t, Component, row, language = 'zh', read = () => image) {
   const button = label => [...container.querySelectorAll('button')].find(node => node.textContent === label)
   return { container, find, button, calls, answers }
 }
+
+test('manual cards can use half the viewport while ongoing reviews retain the host limit', async t => {
+  const sheet = document.head.appendChild(document.createElement('style'))
+  sheet.textContent = styles
+  t.after(() => sheet.remove())
+  const visual = await mount(t, ApprovalDock, item)
+  const ordinary = await mount(t, ApprovalDock, { ...item, category: 'sandbox', visualPreview: undefined })
+  const reviewing = await mount(t, ApprovalDock, { ...item, stage: 'reviewing' })
+  const limit = view => window.getComputedStyle(view.find('.afm-dock')).maxHeight
+  assert.equal(limit(visual), '50dvh')
+  assert.equal(limit(ordinary), limit(visual))
+  assert.notEqual(limit(reviewing), limit(visual))
+})
 
 test('manual review shows the AI advice first, previews the marked target and enlarges without deciding', async t => {
   const { container, find, button, calls, answers } = await mount(t, ApprovalDock, item)

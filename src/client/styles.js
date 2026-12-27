@@ -71,6 +71,7 @@ body[data-ds-dark-theme] .afm {
 .afm-switch[aria-checked="true"] span { transform: translateX(16px) }
 .afm-settings .afm-segment { max-width: 100%; flex-wrap: wrap }
 .afm-settings .afm-segment > button { flex: 1 1 auto; white-space: normal }
+.afm-vision-settings .afm-segment > button:disabled { color: var(--afm-fg); opacity: .65 }
 .afm-model, .afm-rules { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px }
 .afm-model > strong { position: relative }
 .afm-help button { display: inline-grid; place-items: center; margin-left: 6px; border: none; border-radius: 50%; width: 20px; height: 20px; padding: 0; color: var(--afm-muted); background: var(--afm-control) }
@@ -91,6 +92,7 @@ body[data-ds-dark-theme] .afm {
 .afm-vision-settings .afm-segment > button { text-wrap: balance; min-width: 0; padding-inline: 6px }
 .afm-vision-pair { padding: 10px; margin-bottom: 8px; background: var(--afm-panel); border-radius: 10px; animation: afm-expand .2s ease-out }
 .afm-vision-status { border-radius: 8px; background: var(--afm-soft); padding: 8px 10px; font-size: 12px }
+.afm-vision-status strong { display: block; text-wrap: balance }
 .afm-vision-status > div { margin-top: 3px }
 .afm-visual-notes { display: grid; gap: 5px; border-top: 1px solid var(--afm-line); padding: 12px 0 }
 .afm-visual-notes > div { display: flex; gap: 7px }
@@ -142,7 +144,7 @@ body[data-ds-dark-theme] .afm {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 9px;
 }
 .afm-review-head { border-bottom: 1px solid var(--afm-line); padding-bottom: 9px; font-size: 12px; }
-.afm-review-list { min-height: 48px; max-height: 260px; overflow: auto; overscroll-behavior: contain; }
+.afm-review-list { min-height: 48px; max-height: min(48dvh, 460px); overflow: auto; overscroll-behavior: contain; }
 .afm-review-menu button { border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; }
 .afm-review-menu .afm-model-option { width: 100%; text-align: left; border-radius: 8px; font-weight: 500; }
 .afm-provider { font-size: 12px; padding: 8px 9px 2px; }
@@ -151,6 +153,9 @@ body[data-ds-dark-theme] .afm {
 .afm-review-trigger:is(:hover,[aria-expanded=true]), .afm-review-menu button:hover,
 .afm-review-menu .afm-model-option[aria-pressed=true] { background: var(--afm-soft); }
 .afm-review-menu .afm-effort[aria-pressed=true] { background: var(--afm-soft); color: var(--afm-accent); border-color: currentColor; }
+@container (min-width: 660px) {
+  .afm.afm-review-trigger { max-width: 260px; }
+}
 @container (max-width: 460px) {
   .afm.afm-review-trigger { max-width: 102px; padding: 0 5px; font-size: 12px; }
   .afm-review-long { display: none; }
@@ -168,6 +173,7 @@ body[data-ds-dark-theme] .afm {
   overscroll-behavior: contain; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere;
 }
 .afm-dock > * + * { margin-top: 6px }
+.afm-dock[data-manual] { max-height: 50dvh }
 .afm-pending { display: flex; flex-direction: column; max-height: inherit; overflow: hidden }
 .afm-pending:focus-visible { outline: 2px solid var(--afm-accent); outline-offset: -2px }
 .afm-pending-head, .afm-pending-actions {

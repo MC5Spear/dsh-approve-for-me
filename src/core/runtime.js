@@ -27,6 +27,10 @@ function setManualDeadline(job, deadline) {
 }
 
 function failure(error, timedOut, zh) {
+  if ((error?.failure?.code ?? error?.code) === 'QUOTA') {
+    return deny('fault', zh ? '审查模型的可用额度不足。' : 'The review model has insufficient quota.',
+      zh ? '请检查模型服务商的剩余额度，或改用其他审查模型。' : 'Check your remaining quota with the provider or choose another review model.')
+  }
   if (error?.code === 'VISUAL_MODEL_UNAVAILABLE') {
     return deny('fault', zh ? '视觉审查模型不可用或未启用图片输入。' : 'The visual reviewer is unavailable or does not accept images.',
       zh ? '请检查 DSH 的图片输入设置，或选择支持图片的审查模型。' : 'Check image input in DSH or choose a model that accepts images.')

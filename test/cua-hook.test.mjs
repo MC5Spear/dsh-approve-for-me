@@ -124,6 +124,20 @@ test('only the two single CUA approval intents are held and answered with sessio
   assert.deepEqual(await ask(question()), consent('cua-app-access', 'Deny'))
 })
 
+test('session permission summaries ask for a decision without asserting that the user granted access', async () => {
+  const { ask, question, config, reviews } = fixture()
+  for (const language of ['zh', 'en']) {
+    config.ui.language = language
+    for (const id of ['cua-app-access', 'cua-system-input']) {
+      await ask(question(id))
+      const { justification, args } = reviews.at(-1)
+      assert.match(justification, language === 'zh' ? /^是否允许.*本会话.*？$/ : /^Allow .*this session\?$/)
+      assert.match(justification, id === 'cua-app-access' ? /Editor/ : /键盘和鼠标|keyboard and mouse/)
+      assert.equal(args.question, 'Grant access?')
+    }
+  }
+})
+
 test('action summaries name the key, direction or mouse button and keep pasted text out of the title', async () => {
   const { pre, exec, reviews, program, config } = fixture({ mode: 'per-action' })
   await pre(program())

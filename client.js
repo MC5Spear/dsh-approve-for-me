@@ -74,6 +74,7 @@ body[data-ds-dark-theme] .afm {
 .afm-switch[aria-checked="true"] span { transform: translateX(16px) }
 .afm-settings .afm-segment { max-width: 100%; flex-wrap: wrap }
 .afm-settings .afm-segment > button { flex: 1 1 auto; white-space: normal }
+.afm-vision-settings .afm-segment > button:disabled { color: var(--afm-fg); opacity: .65 }
 .afm-model, .afm-rules { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px }
 .afm-model > strong { position: relative }
 .afm-help button { display: inline-grid; place-items: center; margin-left: 6px; border: none; border-radius: 50%; width: 20px; height: 20px; padding: 0; color: var(--afm-muted); background: var(--afm-control) }
@@ -94,6 +95,7 @@ body[data-ds-dark-theme] .afm {
 .afm-vision-settings .afm-segment > button { text-wrap: balance; min-width: 0; padding-inline: 6px }
 .afm-vision-pair { padding: 10px; margin-bottom: 8px; background: var(--afm-panel); border-radius: 10px; animation: afm-expand .2s ease-out }
 .afm-vision-status { border-radius: 8px; background: var(--afm-soft); padding: 8px 10px; font-size: 12px }
+.afm-vision-status strong { display: block; text-wrap: balance }
 .afm-vision-status > div { margin-top: 3px }
 .afm-visual-notes { display: grid; gap: 5px; border-top: 1px solid var(--afm-line); padding: 12px 0 }
 .afm-visual-notes > div { display: flex; gap: 7px }
@@ -145,7 +147,7 @@ body[data-ds-dark-theme] .afm {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 9px;
 }
 .afm-review-head { border-bottom: 1px solid var(--afm-line); padding-bottom: 9px; font-size: 12px; }
-.afm-review-list { min-height: 48px; max-height: 260px; overflow: auto; overscroll-behavior: contain; }
+.afm-review-list { min-height: 48px; max-height: min(48dvh, 460px); overflow: auto; overscroll-behavior: contain; }
 .afm-review-menu button { border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; }
 .afm-review-menu .afm-model-option { width: 100%; text-align: left; border-radius: 8px; font-weight: 500; }
 .afm-provider { font-size: 12px; padding: 8px 9px 2px; }
@@ -154,6 +156,9 @@ body[data-ds-dark-theme] .afm {
 .afm-review-trigger:is(:hover,[aria-expanded=true]), .afm-review-menu button:hover,
 .afm-review-menu .afm-model-option[aria-pressed=true] { background: var(--afm-soft); }
 .afm-review-menu .afm-effort[aria-pressed=true] { background: var(--afm-soft); color: var(--afm-accent); border-color: currentColor; }
+@container (min-width: 660px) {
+  .afm.afm-review-trigger { max-width: 260px; }
+}
 @container (max-width: 460px) {
   .afm.afm-review-trigger { max-width: 102px; padding: 0 5px; font-size: 12px; }
   .afm-review-long { display: none; }
@@ -171,6 +176,7 @@ body[data-ds-dark-theme] .afm {
   overscroll-behavior: contain; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere;
 }
 .afm-dock > * + * { margin-top: 6px }
+.afm-dock[data-manual] { max-height: 50dvh }
 .afm-pending { display: flex; flex-direction: column; max-height: inherit; overflow: hidden }
 .afm-pending:focus-visible { outline: 2px solid var(--afm-accent); outline-offset: -2px }
 .afm-pending-head, .afm-pending-actions {
@@ -268,10 +274,16 @@ function Icon({ size = 20 }) {
   }, h('path', { d: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z M9 12l2 2 4-4' }))
 }
 
+function hasProviderSuffix(name, provider) {
+  const suffix = name.match(/\(([^()]+)\)\s*$/)?.[1]
+  const normalize = text => text.trim().toLowerCase().replace(/[\s_-]+/g, '-')
+  return !!(provider && suffix && normalize(suffix) === normalize(provider))
+}
+
 function models(catalog) {
   return catalog.flatMap(provider => provider.models.map(model => ({
     ...model, id: provider.id + '/' + model.id, providerName: provider.name,
-    label: provider.name && !model.name.endsWith(' (' + provider.name + ')')
+    label: provider.name && !hasProviderSuffix(model.name, provider.name)
       ? model.name + ' (' + provider.name + ')' : model.name,
   })))
 }
@@ -321,7 +333,7 @@ function GuardNotice({ item, t }) {
     reason && h('div', null, reason),
     advice && h('div', null, h('b', null, t(notified ? 'notified' : 'advice')), ' ', advice))
 }
-return { React, h, Icon, models, modelName, Action, GuardNotice }
+return { React, h, Icon, hasProviderSuffix, models, modelName, Action, GuardNotice }
 })()
 
 // typert.host.js
@@ -566,7 +578,7 @@ const copy = {
   sVisualResolved: ['当前视觉审查模型为 {model}', 'Visual reviewer · {model}'],
   sImageYes: ['支持图片', 'Image input on'],
   sImageNo: ['未启用图片输入', 'Image input off'],
-  sImageHint: ['请在 DSH 模型设置中勾选图片输入，或在下方指定支持图片的视觉模型。', 'Enable image input in DSH model settings or choose a model with image input below.'],
+  sImageHint: ['「按批」和「按次」需要模型支持图片。请在 DSH 模型设置中启用图片输入，或在下方指定支持图片的模型。', 'Batch and per-action reviews require image input. Enable it in DSH model settings or choose a model with image input below.'],
   sImageAsk: ['模型无法看图时，主会话的视觉审批会交给你决定。', 'If the model cannot read images, you’ll decide visual requests in the main session.'],
   sImageReject: ['模型无法看图时，视觉审批会直接拒绝。', 'If the model cannot read images, visual requests will be rejected.'],
   sUnknownHint: ['暂时无法确定审查模型。要选按批或按次，请在下方指定支持图片的模型，或在「核心设置」选择已在 DSH 中启用图片输入的模型。', 'The review model is unknown. To use batch or per-action review, choose a model with image input enabled in DSH below or in Core settings.'],
@@ -580,7 +592,7 @@ const copy = {
   sVisualModel: ['视觉审查模型', 'Visual review model'],
   sNoVisualModel: ['未指定（沿用审查模型）', 'No override (use review model)'],
   sVisualEffort: ['视觉审查推理强度', 'Visual review reasoning effort'],
-  sBorrow: ['允许审查模型借用视觉织造的精细看图工具', 'Let the reviewer use Visual Weave for closer inspection'],
+  sBorrow: ['使用视觉织造分析截图', 'Analyze screenshots with Visual Weave'],
   sBorrowHelp: ['模型可裁切、放大或分析本次截图，最多两轮。', 'The model can crop, zoom or measure this screenshot for up to two rounds.'],
   sVisualInputs: ['请按模型实际能力设置图片输入。给纯文本模型勾选此项会导致识图失败，还可能消耗大量 Token。DSH 能否截屏取决于执行模型的图片能力或宿主的截图设置。', 'Only enable image input for models that can see images. A text-only model will fail to read them and may waste many tokens. DSH also needs image support from the execution model or its screenshot configuration to take screenshots.'],
   sVisualCost: ['按批和按次都会增加等待时间和 Token 用量。等待时画面可能已变，不适合动画、视频校准等实时操作。按次开销更大，仅建议用于对可靠性要求很高的任务。', 'Both modes add latency and token costs. The screen can change during review, so avoid these modes for animation or video calibration. Reserve the slower per-action review for tasks that require exceptional reliability.'],
@@ -649,6 +661,7 @@ const copy = {
   cSyncing: ['同步中…', 'Syncing…'],
   cRetry: ['正在同步审查模型，点击重试', 'Syncing the review model. Click to retry.'],
   cReview: ['审查：{name}', 'Review with {name}'],
+  cReviewShort: ['审查 {name}', 'Review {name}'],
   cSource_session: ['本会话单独指定', 'Set for this session'],
   cSource_execution: ['跟随执行模型', 'Using the execution model'],
   cSource_global: ['使用默认审查模型', 'Using the default model'],
@@ -1482,7 +1495,7 @@ return { SettingsPage }
 
 // src/client/composer-bar.js
 const composer_bar = (() => {
-const { React, h, models } = components
+const { React, h, models, hasProviderSuffix } = components
 
 function useReviewMenu(open, close, trigger, menu) {
   React.useLayoutEffect(() => {
@@ -1539,7 +1552,8 @@ function useReviewMenu(open, close, trigger, menu) {
   }, [open, close, trigger, menu])
 }
 
-function compactName(name) {
+function compactName(name, provider) {
+  if (hasProviderSuffix(name, provider)) name = name.replace(/\s*\([^()]+\)\s*$/, '') || name
   return name.replace(/^DeepSeek[\s-]+(?:V\d+(?:\.\d+)?[\s-]+)?/i, '').replace(/^Claude\s+(?=\S+\s+\d)/i, '')
 }
 
@@ -1614,7 +1628,7 @@ function ComposerBar({ bridge, state, t, sessionId, refresh, Portal, failed }) {
     },
     h('span', { 'aria-hidden': true }, '✦'),
     h('span', { className: 'afm-review-long' }, t('cReview', { name }) + (effort ? ' · ' + effort.name : '')),
-    h('span', { className: 'afm-review-short' }, compactName(name)),
+    h('span', { className: 'afm-review-short' }, t('cReviewShort', { name: compactName(name, current?.providerName) })),
     h('span', { className: 'afm-muted', 'aria-hidden': true }, '▾')),
     open && h(Portal, null,
       h('div', { className: 'afm afm-review-menu', ref: menu, role: 'dialog', 'aria-label': t('cReviewModel') },
@@ -1758,7 +1772,8 @@ function PendingFeed({ bridge, state, t, sessionId, running }) {
   const { items, notices = [] } = feed
   const warn = failed && (running || items.length)
   if (!items.length && !notices.length && !warn) return null
-  return h('div', { className: 'afm afm-dock' },
+  const manual = items.some(item => item.stage === 'manual')
+  return h('div', { className: 'afm afm-dock', 'data-manual': manual || undefined },
     warn ? h('div', { className: 'afm-err', role: 'status' }, t('aRetry')) : null,
     items.toSorted((a, b) => Number(b.stage === 'manual') - Number(a.stage === 'manual')).map(item => h(PendingCard, {
       key: item.approvalId, item, rpc, sessionId, t, refresh,

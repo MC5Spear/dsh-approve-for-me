@@ -126,6 +126,20 @@ test('visual requests send one-shot user and tool image blocks and check the nex
   assert.equal(requests.length, 1)
 })
 
+test('a 429 response preserves the host quota classification', async () => {
+  const failure = { code: 'QUOTA', status: 429, message: 'Provider detail' }
+  const llm = createLLM({
+    ...host,
+    async prepareCall() {
+      return {
+        async *stream() { yield { type: 'finish', reason: { kind: 'error', failure } } },
+      }
+    },
+  }, Assembler)
+  const prepared = await llm.prepare({ model: 'p/family/m' })
+  await assert.rejects(prepared.call({ messages: [] }), { code: 'QUOTA', status: 429 })
+})
+
 test('every dispatch prepares once, preserving adapter defaults, tool blocks, signatures and rate limits', async () => {
   const signal = new AbortController().signal
   const replayState = { response: { tag: 'opaque' } }

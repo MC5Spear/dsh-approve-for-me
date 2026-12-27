@@ -108,7 +108,7 @@ test('official auto, disabled review and delegates without an active ask policy 
 
 test('only batch mode hints at combining related same-window actions, including for managed delegates', async () => {
   const { root, child, config, assemble } = fixture()
-  const hints = prompt => prompt.contexts.filter(item => item.text.includes('cua_run_code'))
+  const hints = prompt => prompt.contexts.filter(item => item.name === 'approve-for-me:cua-batch')
   for (const [session, prompt] of [[root, main], [child, childPrompt]]) {
     config.visual = { mode: 'session' }
     const initial = await assemble(session, prompt)
@@ -117,7 +117,7 @@ test('only batch mode hints at combining related same-window actions, including 
     assert.equal(batched.sections, prompt.sections)
     assert.equal(batched.tools, prompt.tools)
     assert.equal(hints(batched).length, 1)
-    assert.match(hints(batched)[0].text, /reduce approval requests.*consecutive related desktop actions.*same window.*one `cua_run_code`/)
+    assert.match(hints(batched)[0].text, /reduce approval requests.*consecutive related desktop actions.*same window.*single program/)
     assert.equal(hints(batched)[0].interpolate, false)
     assert.equal(await assemble(session, batched), batched)
     root.mode = 'auto'
@@ -126,6 +126,19 @@ test('only batch mode hints at combining related same-window actions, including 
     config.visual.mode = 'per-action'
     assert.deepEqual(await assemble(session, batched), initial)
     assert.deepEqual(hints(await assemble(session, prompt)), [])
+  }
+})
+
+test('batch advice works before standard and PTC presets expose their different program tools', async () => {
+  const { root, config, assemble } = fixture()
+  config.visual = { mode: 'batch' }
+  for (const [agentPreset, available] of [['standard', 'cua_run_code'], ['ptc', 'run_code']]) {
+    root.header.agentPreset = agentPreset
+    const result = await assemble(root, { contexts: [], sections: [], variables: {} })
+    const hint = result.contexts.find(item => item.name === 'approve-for-me:cua-batch')
+    assert.match(hint.text, /same window.*single program/)
+    const tools = hint.text.match(/\b(?:cua_)?run_code\b/g) ?? []
+    assert.ok(tools.every(tool => tool === available))
   }
 })
 

@@ -1,4 +1,4 @@
-import { React, h, models } from './components.js'
+import { React, h, models, hasProviderSuffix } from './components.js'
 
 function useReviewMenu(open, close, trigger, menu) {
   React.useLayoutEffect(() => {
@@ -55,7 +55,8 @@ function useReviewMenu(open, close, trigger, menu) {
   }, [open, close, trigger, menu])
 }
 
-function compactName(name) {
+function compactName(name, provider) {
+  if (hasProviderSuffix(name, provider)) name = name.replace(/\s*\([^()]+\)\s*$/, '') || name
   return name.replace(/^DeepSeek[\s-]+(?:V\d+(?:\.\d+)?[\s-]+)?/i, '').replace(/^Claude\s+(?=\S+\s+\d)/i, '')
 }
 
@@ -130,7 +131,7 @@ export function ComposerBar({ bridge, state, t, sessionId, refresh, Portal, fail
     },
     h('span', { 'aria-hidden': true }, '✦'),
     h('span', { className: 'afm-review-long' }, t('cReview', { name }) + (effort ? ' · ' + effort.name : '')),
-    h('span', { className: 'afm-review-short' }, compactName(name)),
+    h('span', { className: 'afm-review-short' }, t('cReviewShort', { name: compactName(name, current?.providerName) })),
     h('span', { className: 'afm-muted', 'aria-hidden': true }, '▾')),
     open && h(Portal, null,
       h('div', { className: 'afm afm-review-menu', ref: menu, role: 'dialog', 'aria-label': t('cReviewModel') },

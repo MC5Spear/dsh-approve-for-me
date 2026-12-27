@@ -75,6 +75,16 @@ test('压缩与审查共用两次 429 重试，其他错误不重试', async () 
   assert.equal(rejected.stats.calls, 1)
 })
 
+test('宿主明确报告额度不足时，即使状态码为 429 也不重试', async () => {
+  const failure = { code: 'QUOTA', status: 429, providerRetryAfterMs: 1 }
+  for (const fields of [failure, { failure }]) {
+    const error = Object.assign(new Error('Provider detail'), fields)
+    const job = fixture(() => { throw error })
+    await assert.rejects(review(job), e => e === error)
+    assert.equal(job.stats.calls, 1)
+  }
+})
+
 test('模型准备阶段的限流也计入同一次审查，兼容宿主的嵌套错误信息', async () => {
   const failure = { status: 429, providerRetryAfterMs: 1 }
   const limited = Object.assign(new Error('Busy'), { failure })

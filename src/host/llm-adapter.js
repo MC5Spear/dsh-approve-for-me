@@ -62,7 +62,7 @@ async function readReply(stream, assembler, signal, route, replay) {
   signal?.throwIfAborted()
   if (finish?.failure) {
     const failure = finish.failure
-    const code = failure.status === 429 ? 'RATE_LIMIT' : failure.code
+    const code = failure.status === 429 && failure.code !== 'QUOTA' ? 'RATE_LIMIT' : failure.code
     throw Object.assign(new Error(failure.message), { ...failure, code })
   }
   if (!['stop', 'tool-calls'].includes(finish?.kind)) throw new Error('Incomplete model response')

@@ -39,7 +39,8 @@ function PendingFeed({ bridge, state, t, sessionId, running }) {
   const { items, notices = [] } = feed
   const warn = failed && (running || items.length)
   if (!items.length && !notices.length && !warn) return null
-  return h('div', { className: 'afm afm-dock' },
+  const manual = items.some(item => item.stage === 'manual')
+  return h('div', { className: 'afm afm-dock', 'data-manual': manual || undefined },
     warn ? h('div', { className: 'afm-err', role: 'status' }, t('aRetry')) : null,
     items.toSorted((a, b) => Number(b.stage === 'manual') - Number(a.stage === 'manual')).map(item => h(PendingCard, {
       key: item.approvalId, item, rpc, sessionId, t, refresh,

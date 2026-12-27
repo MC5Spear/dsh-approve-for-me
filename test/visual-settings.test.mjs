@@ -60,7 +60,7 @@ test('visual settings resolve draft models, retain the visual choice and save th
   const enabled = () => modes.map(button => !button.disabled)
   assert.deepEqual(enabled(), [true, false, false])
   assert.ok(policies.every(button => !button.disabled))
-  assert.match(panel.textContent, /DSH 模型设置/)
+  assert.match(panel.textContent, /「按批」和「按次」需要模型支持图片。.*DSH 模型设置/)
   assert.match(panel.textContent, /不会给图片打码/)
   assert.equal(panel.querySelector('select'), null)
   assert.equal(panel.querySelector('[role=switch]'), null)

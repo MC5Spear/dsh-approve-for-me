@@ -179,6 +179,31 @@ test('unavailable model explains how to recover without exposing the provider er
   assert.doesNotMatch(en.rationale, /sensitive detail/)
 })
 
+test('quota failures explain how to recover in both languages without exposing the provider response', async () => {
+  const failure = { code: 'QUOTA', status: 429, message: 'Private provider response', providerRetryAfterMs: 1 }
+  const { ask, rows } = setup({}, () => { throw Object.assign(new Error(failure.message), failure) })
+  const zh = await ask()
+  assert.equal(zh.source, 'fault')
+  assert.equal(zh.decision, 'rejected')
+  assert.match(zh.rationale, /额度不足/)
+  assert.match(zh.nextStep, /其他审查模型/)
+  assert.equal(rows[0].calls, 1)
+  assert.doesNotMatch(JSON.stringify([zh, rows]), /Private provider response/)
+
+  const manual = setup({ fallback: 'ask' }, () => { throw Object.assign(new Error(failure.message), { failure }) })
+  const result = manual.ask({ language: 'en' })
+  await turn()
+  const [card] = manual.pending()
+  assert.equal(card.stage, 'manual')
+  assert.match(card.rationale, /quota/)
+  assert.match(card.nextStep, /another review model/)
+  assert.equal(manual.answer('rejected'), true)
+  assert.equal((await result).source, 'manual')
+  assert.equal(manual.rows[0].reviewSource, 'fault')
+  assert.equal(manual.rows[0].calls, 1)
+  assert.doesNotMatch(JSON.stringify([card, manual.rows]), /Private provider response/)
+})
+
 test('records keep the reason for a manual handoff separate from the final decision', async () => {
   const { ask, pending, answer, rows } = setup({ fallback: 'ask' }, () => { throw new Error('offline') })
   const result = ask()

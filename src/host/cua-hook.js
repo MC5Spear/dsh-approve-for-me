@@ -19,9 +19,11 @@ const operations = {
 function describe({ method, description, subject, params = {} }, zh) {
   if (method === 'cua-app-access') {
     const app = subject || (zh ? '此应用' : 'this app')
-    return zh ? `允许本会话访问、启动、截屏和操作「${app}」` : `Allow this session to access, launch, capture and control ${app}`
+    return zh ? `是否允许助手在本会话中启动、读取、截屏和操作「${app}」？`
+      : `Allow the assistant to launch, read, capture and control ${app} for this session?`
   }
-  if (method === 'cua-system-input') return zh ? '允许本会话控制系统键盘和鼠标' : 'Allow keyboard and mouse control for this session'
+  if (method === 'cua-system-input') return zh ? '是否允许助手在本会话中控制系统键盘和鼠标？'
+    : 'Allow the assistant to control the system keyboard and mouse for this session?'
   let label = operations[method]?.[zh ? 0 : 1] || method
   if (method === 'pressKey') {
     const modifiers = Array.isArray(params.modifiers) ? params.modifiers : []

@@ -328,6 +328,7 @@ test('model labels show a provider suffix once in settings, rules and the compos
   await show('conversation.input.left')
   const trigger = container.querySelector('.afm-review-trigger')
   assert.match(trigger.title, /Flash \(North\) · /)
+  assert.equal(trigger.querySelector('.afm-review-short').textContent, '审查 Flash')
   assert.equal(trigger.getAttribute('aria-label'), trigger.title)
 })
 

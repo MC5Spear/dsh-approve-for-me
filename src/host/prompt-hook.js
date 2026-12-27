@@ -4,7 +4,8 @@ const reviewName = 'approve-for-me:review'
 const delegationName = 'approve-for-me:delegation'
 const batchHint = {
   name: 'approve-for-me:cua-batch', interpolate: false,
-  text: 'To reduce approval requests, group consecutive related desktop actions in the same window into one `cua_run_code` call when practical.',
+  // 宿主在组装上下文后才确定工具清单，不同预设提供的程序入口也不同。
+  text: 'To reduce approval requests, group consecutive related desktop actions in the same window into a single program when practical.',
 }
 const reviewText =
   'This session uses independent automatic review, so submit necessary one-time sandbox escalations with `sandbox_permissions` and `justification` and wait for a decision. ' +

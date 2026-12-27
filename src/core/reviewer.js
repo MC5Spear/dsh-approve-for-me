@@ -31,7 +31,7 @@ export async function retryRateLimit(start, signal, stats) {
       signal?.throwIfAborted()
       const count = stats[retries] ?? 0
       const failure = error.failure ?? error
-      if (count >= 2 || (failure.code !== 'RATE_LIMIT' && failure.status !== 429)) throw error
+      if (failure.code === 'QUOTA' || count >= 2 || (failure.code !== 'RATE_LIMIT' && failure.status !== 429)) throw error
       stats[retries] = count + 1
       await delay(failure.providerRetryAfterMs ?? 1500 * (count + 1), undefined, { signal })
     }

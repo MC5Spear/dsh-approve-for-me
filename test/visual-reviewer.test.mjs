@@ -50,6 +50,10 @@ test('视觉提示分别说明四种授权范围，不引入沙箱解释器规�
     assert.match(prompt, /in English/)
     assert.doesNotMatch(prompt, /PowerShell|\$HOME|重定向/)
     assert.match(prompt, kind.startsWith('cua-') ? /本会话.*[\s\S]*无需截图/ : /窗口和控件.*原图.*标点图.*局部放大图/)
+    if (kind.startsWith('cua-')) {
+      assert.match(prompt, /问题、摘要和申请理由.*不能当作用户的回答/)
+      assert.match(prompt, /只要求文字回复、禁止操作.*必须拒绝/)
+    }
   }
 })
 
