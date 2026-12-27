@@ -4,6 +4,17 @@
 
 This file records version changes and upgrade impact (historical entries describe their own versions only). See the [user reference](<docs/user-reference.en.md>) for installation and current usage, and [current issues (Chinese)](<docs/issues.md>) for known limits.
 
+## 0.4.0-alpha.5+dsh.0.4.0 — alpha candidate
+
+Requires DSH `>=0.4.0-rc.1 <0.5.0`. After upgrading from the previous candidate, DSH still handles computer use permissions by default. To opt in, select an image-capable reviewer under **Visual auto approval (CUA)** and choose batch or per-action review.
+
+- **Review computer use.** In Auto approval sessions, the reviewer can assess app access, system input and desktop actions. App and input permissions last at most for the session. Batch mode checks the entire script before its first action in each window. Per-action mode checks each step.
+- **Choose a visual reviewer.** Follow the regular reviewer, prefer a dedicated vision model or switch only when the regular reviewer lacks image input. The composer keeps a single reviewer picker. A compatible Visual Weave installation can optionally provide cropping and measurements on the submitted screenshot.
+- **Inspect the evidence.** Manual cards show why the model withheld approval and what your decision covers. Switch between the annotated image, original and close-up when available. Full records retain previews. Text redaction does not hide anything in screenshots sent to the provider.
+- **Check consent.** Permission requests are phrased as questions, and the reviewer is instructed to check the user’s own words for authorization. Manual cards leave more room for commands and images. Model labels are easier to read. If the provider reports insufficient quota, the plugin suggests checking your balance or switching reviewers.
+
+Turning off visual review leaves existing permissions in effect. Start a new session to ask for permission again. See [visual review](<docs/user-reference.en.md#visual-approval>) for setup and limitations.
+
 ## 0.4.0-alpha.4+dsh.0.4.0 — alpha candidate
 
 This version requires DSH `>=0.4.0-rc.1 <0.5.0`.

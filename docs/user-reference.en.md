@@ -2,9 +2,9 @@
 
 [中文](<user-reference.md>) · [English home](<../README.en.md>) · [Changelog](<../CHANGELOG.en.md>) · [Known issues (Chinese)](<issues.md>)
 
-For `dsh-approve-for-me` `0.4.0-alpha.4+dsh.0.4.0`. Auto approval keeps the workspace sandbox in place. An independent reviewer checks individual requests to expand sandbox access. Even when you use the same model for execution and review, the review makes separate calls that may cost extra.
+For `dsh-approve-for-me` `0.4.0-alpha.5+dsh.0.4.0`. Auto approval keeps the workspace sandbox in place. An independent reviewer checks individual requests to expand sandbox access. You can also opt in to visual review of computer actions using window screenshots. Even when you use the same model for execution and review, the review makes separate calls that may cost extra.
 
-[Install and try it](<#install>) · [Choose a reviewer](<#models>) · [All settings](<#configuration>) · [Review and take over](<#results>) · [Review history](<#records>) · [Troubleshooting](<#troubleshooting>) · [Upgrade](<#migration>) · [Uninstall](<#uninstall>)
+[Install and try it](<#install>) · [Choose a reviewer](<#models>) · [All settings](<#configuration>) · [Visual auto approval](<#visual-approval>) · [Review and take over](<#results>) · [Review history](<#records>) · [Troubleshooting](<#troubleshooting>) · [Upgrade](<#migration>) · [Uninstall](<#uninstall>)
 
 <a id="install"></a>
 ## Install and try it
@@ -32,11 +32,11 @@ Keep the archive and version information for reinstalls. Reload or restart the t
 
 1. Check [what the reviewer receives](<#privacy>). In **Core settings**, choose a suitable model or keep the default.
 2. In a main conversation, click the current access mode below the message box. Select **自动审批** (Auto approval, `auto-approve`). A ✦ review model button appears beside it. On narrow screens it can show a shortened model name.
-3. Prepare an empty test directory outside the workspace. Give the assistant its absolute path and explicitly authorize creating just one named file there. If DSH requests extra access, open **Review history** at the top of the conversation and check the result, then verify the file contents. Actions that stay inside the sandbox do not create plugin reviews.
+3. Prepare an empty test directory outside the workspace. Give the assistant its absolute path and explicitly authorize creating just one named file there. If DSH requests extra access, open **Review history** at the top of the conversation and check the result, then verify the file contents. This file operation won’t create a review if it needs no extra access.
 
 | Access mode | Who decides |
 | --- | --- |
-| This plugin’s **自动审批** (Auto approval, `auto-approve`) | Keeps the workspace-write sandbox. Only recognized escalation requests are reviewed. Each approval covers one action. |
+| This plugin’s **自动审批** (Auto approval, `auto-approve`) | Keeps the workspace-write sandbox. Each escalation approval covers one action. Optional computer use reviews follow your selected mode. |
 | DSH **Auto review** with the **EXP** badge (`auto`) | Available after enabling **Auto authorization review** (`dsh-experimental-auto-review`). DSH checks each tool call, using the main model by default or a separately selected model and effort. Approved calls run with full access. DSH asks you about denied calls. |
 | Read Only, Workspace Write or Full access | DSH applies the selected mode’s own rules. |
 
@@ -44,7 +44,7 @@ The access mode menu in DSH `0.4.0-rc.1` assigns icons only to built-in modes. S
 
 While Auto approval is active, the plugin tells the main assistant and eligible local subagents how to request extra access for a single action and explain why they need it. A sandbox startup or preparation error does not mean a request was denied. Even if a change to system permissions is denied, other necessary commands can still be reviewed separately. Assistants must respect explicit denials without retrying or working around them.
 
-Leaving Auto approval hides the review model button. DSH handles unfinished approval requests from the main session. Pending subagent escalations under plugin review are denied. Switching modes cannot undo an action that already ran.
+Leaving Auto approval hides the review model button. DSH handles unfinished sandbox escalations from the main session. Pending subagent escalations under plugin review are denied. Switching modes cannot undo an action that already ran.
 
 <a id="restore-preset"></a>
 If the access mode is missing, confirm the plugin is enabled in this profile. **Add Auto approval** appears at the top of the settings page only when the mode is missing. It preserves your existing modes and default selection. If it fails, check the settings mentioned in the error. If there’s no specific reason, check that DSH can write its configuration, refresh and try again.
@@ -54,7 +54,7 @@ If the access mode is missing, confirm the plugin is enabled in this profile. **
 
 Click ✦ in the main conversation to open the menu above the chat bar. Select a model under its provider or click a reasoning effort for that model. The choice is saved immediately for this session. Select **Default** at the top to clear it. Delegated subagents inherit the main session’s selection and use its execution model for rule matching.
 
-For each new request the first applicable choice wins.
+The first applicable choice wins. Computer use also follows the [visual model policy](<#visual-approval>).
 
 1. The model and reasoning effort selected for the main session.
 2. The first rule under **Match reviewers to execution models** that exactly matches the main session’s current execution model.
@@ -64,7 +64,7 @@ For each new request the first applicable choice wins.
 Session choices and rules each carry their own effort. A blank effort means Auto. The last two choices use `reviewer.effort`. Auto leaves the effort to the selected model and provider. Available levels vary by model. Check the effort after switching models. An unavailable model or effort counts as a review failure. The plugin does not silently send the request to a lower-priority model.
 
 <a id="configuration"></a>
-## All 20 settings
+## All 25 settings
 
 Expand a section by clicking its heading. The bar at the bottom counts unsaved changes. Click **Save settings** or press Ctrl+S or ⌘S. **Saved and applied** means no restart is required. **Discard changes** restores the saved values. If a different window saved first, note your edits, discard the draft and reapply them to the latest settings.
 
@@ -98,6 +98,49 @@ Choosing **Deny** hides both timer settings. Removing the time limit hides only 
 | Allow read-only access to shared drives `reviewer.allowShareReads` | `false` | `false` skips UNC paths and recognized mapped network drives. `true` lets the reviewer inspect them. |
 | Maximum access `allowEscalationTo` | `"danger-full-access"` | `danger-full-access` allows requests for full access to be considered. `workspace-write` limits approvals to workspace writes. Requests above the limit are denied immediately. |
 
+<a id="visual-approval"></a>
+### Visual auto approval (CUA)
+
+With DSH’s official Computer Use (CUA) feature, you normally confirm app access and system keyboard and mouse permissions yourself. Before asking a model to review these permissions and actions, make sure its provider may receive the target window’s contents. **Screenshots are not automatically redacted.** Hide sensitive information and try a harmless task in a blank document first.
+
+1. Enable Computer Use in DSH and select this plugin’s **自动审批** (Auto approval) in the main session. Expand **Visual auto approval (CUA)** in the plugin settings.
+2. Check **Visual reviewer**. If **Batch** and **Per action** are unavailable, leave **Session** selected. Choose **Prefer visual model** or **If reviewer can’t see images** below, then pick a model that accepts images. Once you see **Image input on**, you can select either review mode.
+3. Choose **Batch** or **Per action** and click **Save settings**. To decide when the reviewer doesn’t approve, set **When AI doesn’t approve** to **Ask me** in **Core settings** and save.
+
+| Setting and key | Default | Values and behavior |
+| --- | --- | --- |
+| Computer use approval `visual.mode` | `"session"` | Choose one of `session`, `batch` or `per-action`. |
+| Which model reviews computer use? `visual.modelPolicy` | `"follow"` | `follow` uses the reviewer, `prefer` prefers a visual model, and `fallback` switches only if the reviewer lacks image input. |
+| Visual review model `visual.model` | `""` | Available for the last two policies. Leave blank to use the current review model. |
+| Visual review reasoning effort `visual.effort` | `"auto"` | `auto` or a supported effort ID. Applies when the designated visual model is used. Changing that model resets effort to Auto. |
+| Analyze screenshots with Visual Weave `visual.borrowVisualWeave` | `false` | Shown only when Visual Weave provides a compatible image analysis service. With `true`, the reviewer can crop, zoom, sample colors or measure contrast for up to two rounds on the same screenshot. |
+
+#### Choose how often to review
+
+- **Session** leaves computer use to DSH’s own permission prompts. The plugin continues to review sandbox escalations.
+- **Batch (recommended)**. Suppose a script examines a window, clicks a field, types and saves. Before the first action that changes state or sends input, the reviewer sees the whole script and a screenshot of that window. Approval covers subsequent actions in the same window within that script. A new window or a new script needs another review. The plugin encourages the assistant to group related actions in one window. A standalone action gets a single approval.
+- **Per action** reviews each click, text entry, drag, scroll and similar action separately. It takes longer and uses more tokens. Reserve it for tasks that need step-by-step checks.
+
+**Keep session-level approval if you need to confirm permissions yourself.** A model can misread your instructions. With manual fallback, you are only asked to decide when the model has not approved a request.
+
+Both automatic modes require the plugin’s Auto approval access mode. The plugin handles only DSH’s app access and system input prompts and can grant access for the current session only. You still handle the first-use notice and ordinary questions. Inspecting windows and controls or taking screenshots within an authorized app needs no separate review. Other tools in the script keep their own rules. **Maximum access** limits sandbox escalation independently of computer use. Visual approval does not expand sandbox access.
+
+While you decide, further computer actions in the batch wait. A final denial stops the remaining computer actions except for releasing keys or mouse buttons already held down. Completed steps stay in effect. DSH’s subagent restrictions still apply. Subagent requests under review are denied without a manual prompt if they don’t pass.
+
+**Screen changes and time limits.** Both modes add latency and model costs. Reviews use a fixed screenshot. Screen changes do not restart the review. Keep **Session** for time-sensitive tasks such as animation or video calibration. Adding time or pausing affects only the plugin’s timer. A DSH script can still time out. Cancellation or a script timeout closes the related approval card. Check which steps ran before retrying.
+
+**Start a new session when you stop using visual review.** Switching back to **Session**, changing access modes or disabling the plugin leaves existing app and input permissions in effect for the current session.
+
+#### Choose a model for computer use
+
+The chat bar still has one ✦ reviewer button. The plugin applies the [usual selection order](<#models>) first, then the policy below. App and system input requests use the same policy even when there is no screenshot.
+
+- **Use reviewer** keeps the current reviewer and its reasoning effort.
+- **Prefer visual model** overrides the default and matching rules. An image-capable reviewer picked in the chat bar takes priority, with its own effort. If you pick a text-only reviewer there, the designated visual model handles computer use.
+- **If reviewer can’t see images** keeps the current reviewer and effort whenever image input is enabled. Otherwise the designated visual model and effort apply. This policy only selects a model. A denial or failed request still follows **When AI doesn’t approve**.
+
+If Visual Weave is absent or disabled, its switch is hidden. Basic screenshots, annotations and close-ups remain available.
+
 ### Concurrency and model rules
 
 | Setting and key | Default | Values and behavior |
@@ -124,17 +167,18 @@ All three limits apply together. A request awaiting your decision keeps its plac
 
 **An approved action can run immediately.** If you need to confirm every escalation yourself, choose **Workspace Write** in DSH. **Ask me** only sends requests to you when the reviewer does not approve them.
 
-- **Queued or under review.** The bar above the input shows the queue position or the reviewer and remaining time. During review, the collapsed bar shows the reason for the request, or the action summary if no reason was given. In the main session, select **View / Take over** to check the command, requested access, working directory and reason. Expand **Additional execution options** if present. Review continues while you read. You can click **Reject** or **Allow once** before it finishes.
+- **Queued or under review.** The bar above the input shows the queue position or the reviewer and remaining time. During review, the collapsed bar shows the reason for the request, or the action summary if no reason was given. In the main session, select **View / Take over** to check the command, requested access, working directory and reason. Expand **Additional execution options** if present. Review continues while you read. You can reject the request or grant the access shown on the approval button before the review finishes.
 - **Changed your mind during review?** Send your new instructions in the main conversation. The plugin interrupts the current review, groups messages sent in quick succession and reviews the request again within the original time limit. It can restart up to three times. Another interruption leads to a denial or a manual decision, depending on your settings. A card already waiting for your decision stays open.
-- **Your decision is needed.** The yellow card explains why the request was not approved and shows any suggested next step below the reason. Check the action and click **Allow once** or **Reject**. With focus on the card itself, Enter allows once and Esc rejects. On **Additional execution options** or **Full arguments**, Enter only expands or collapses the details.
+- **Your decision is needed.** The yellow card explains why the request was not approved and shows any suggested next step below the reason. For a sandbox escalation, click **Allow once** or **Reject**. With focus on the card itself, Enter grants the access shown on the button and Esc rejects. On **Additional execution options** or **Full arguments**, Enter only expands or collapses the details.
+- **Computer use requests.** Check the reason, target window and action. Expand **Operation details** to inspect the script or arguments. Switch between **Annotated**, **Original** and **Close-up** when available. Click a thumbnail to enlarge it. These temporary previews work at every recording level and expire when you decide. **Allow for this session** grants app or system input access. **Allow this batch** covers the target window in the current script. **Allow once** covers a single action. If unsure, click **Reject**.
 - **Need more time?** The timer starts at 5:00 by default. When it runs out, the request is denied and the record shows **Manual decision timed out**. Hovering, focusing the card or inspecting options leaves the timer running. Click **+3 min** as often as needed. The button shows your configured increment, such as **+90 s**.
 - **Pause or wait indefinitely.** Click **Pause** to stop the timer. The card shows **Paused · Waiting** and disables the button for adding time. Click **Resume** to continue with the time left. With no time limit, the card shows **Waiting · No time limit** and hides the timer controls. You can decide in either state.
 - **Subagent requests.** When the main session uses Auto approval and subagent review is on, subagents with workspace write access also show **自动审批** (Auto approval) as their access mode while active. Read-only subagents keep their read-only sandbox. You can follow a request in the main conversation but cannot take over. Unapproved requests are denied immediately. When denial notifications are enabled, the subagent and its direct parent receive the result.
 - **Denial notifications.** By default, the assistant receives the reason and any suggested next step. If the manual timer expires, the notice explains the timeout and includes the earlier review reason and advice. If you click **Reject**, the notice only says that you rejected the action.
-- **Review errors.** Rate limits can trigger up to two retries per review. If the response is malformed, the plugin identifies the error and asks the reviewer to correct it once. For persistent failures, check the connection, credentials and effort settings. Cancelling the task stops the review.
+- **Review errors.** Temporary rate limits can trigger up to two retries per review. If the provider reports insufficient quota, check your remaining balance or choose another reviewer. If the response is malformed, the plugin identifies the error and asks the reviewer to correct it once. For persistent failures, check the connection, credentials and effort settings. Cancelling the task stops the review.
 
 <a id="safety"></a>
-### Safety rules
+### Safety rules for sandbox escalation
 
 The following common patterns are blocked before any model call. The red notice explains the risk and suggests a safer approach. These decisions cannot be overridden. Requests above **Maximum access** are also denied before a model call.
 
@@ -150,6 +194,8 @@ Other commands still require model judgment. A reviewer may misunderstand author
 ## What the reviewer receives
 
 At the start of a review, the provider receives the command or arguments, reason, requested access and working directory, along with your instructions, corrections, questions and answers, and project guidance. For a subagent request, the reviewer also sees the task each subagent in the chain received from its direct parent. Your messages waiting in the main session’s inbox appear after the history and delegation instructions, just before the proposed action. Delegation cannot expand what you authorized.
+
+**What about computer use?** The reviewer also receives action arguments, the enclosing script and relevant window or control details. For actions, the plugin reuses a screenshot of the same window when possible or takes one if needed and safe. When the target can be located, the original may be accompanied by an image with a point or red box and a close-up of small targets. App and system input permissions don’t require screenshots. The plugin sends review images as DSH attachments in the individual request and does not append them to chat history. Text redaction does not mask screenshots.
 
 **What stays in conversation history until needed?** The initial review omits assistant messages, previous tool calls and results, and messages from agents other than the direct parent. For example, a subagent’s progress report to the main session or a message between peers cannot grant permission on your behalf. The plugin asks the reviewer to decide directly when the command, target, effects and authorization are clear. When in doubt, the reviewer can look up these messages and tool results in read-only history.
 
@@ -172,6 +218,8 @@ A file write (`write`) has a title such as **Write notes.md**. If the record inc
 - **Summary** also keeps the requested action, reason, advice, risk, authorization and tool counts. Expand **Technical and audit IDs** for identifiers.
 - **Full details** also captures reasoning, model input, the system prompt and the raw response. Each populated field has its own expandable section, limited to 64 KiB per field. Changing the level does not backfill older entries.
 
+Expand a visual review recorded with **Full details** to see its screenshots or **No screenshot was attached to this review.** **Basic** and **Summary** keep only text about the screenshot, such as window details and whether an image was used. They have no preview. **The recording level affects history, not what goes to the reviewer.** DSH still stores attachments. Clearing plugin records does not delete the corresponding images from DSH.
+
 Input includes cache reads and writes. The total uses the figure from DSH when available, otherwise input plus output. Calls are added together. For example, 5,311 input tokens including 3,072 cache reads, plus 367 output tokens, give a total of 5,678. Safety blocks use zero model calls.
 
 Data lives in `$DSH_HOME/plugins/dsh-approve-for-me/`. If `DSH_HOME` is unset, the default root is `~/.dsh`. Session choices are in `session-models.json`. Each main session has one JSONL file under `records/`, including its subagent reviews. When a retention limit is set, the next write keeps the most recently modified completed sessions up to that limit and skips active sessions. Leaving the limit blank disables automatic cleanup.
@@ -182,9 +230,11 @@ The plugin masks common API keys, bearer credentials and private keys before wri
 <a id="troubleshooting"></a>
 ## Troubleshooting
 
-- **Missing reviewer button or history.** Confirm the plugin is enabled, the main session uses `auto-approve` and the action requested sandbox escalation. DSH manages official `auto` decisions. If the mode is missing, [add it from settings](<#restore-preset>).
+- **Missing reviewer button or history.** Confirm the plugin is enabled, the main session uses `auto-approve` and the action triggered an escalation or [visual review](<#visual-approval>). DSH manages official `auto` decisions. If the mode is missing, [add it from settings](<#restore-preset>).
 - **Invalid or read-only settings.** Check the values and write permissions for the `approve-for-me` entry in the active profile. Invalid configuration pauses auto approval. Correct it and reopen settings.
 - **DSH reports an override when you save.** An `approve-for-me` block in a startup `--patch` or global patch overrides the web settings. To manage settings in the web interface, back up the patch and remove only its `approve-for-me` block. Have DSH reload the configuration, then reopen settings, save and check the result.
+- **Batch and Per action are unavailable, or the reviewer can’t see images.** Check the selected model’s image input setting in DSH. The plugin checks it for each review without sending test images. Marking a text-only model as image-capable can waste tokens and cause failures. If the model is unavailable or image input is disabled, **When AI doesn’t approve** applies. There is no automatic text-only approval.
+- **No screenshot of the target window.** Selecting a visual reviewer does not ensure DSH can capture screenshots. Check the execution model’s image support or DSH’s screenshot target settings. Ask the assistant to capture the target window before acting on it. If the required screenshot is missing, the plugin denies the request or asks you, depending on your settings. It won’t substitute an image of a different window.
 - **Unavailable model.** Check the provider, model and credentials in DSH first. Then check the session choice, matching rules and default model. Select Auto to clear an unsupported effort.
 
 <a id="choice-recovery"></a>
@@ -195,7 +245,7 @@ If DSH logs a failure to read `session-models.json`, the plugin pauses. Stop ins
 
 1. Finish active tasks. Switch affected sessions and the default for new conversations to **Workspace Write**. Back up the active profile, installation package and runtime data. If the older version used `$DSH_HOME/approve-for-me/`, back it up separately.
 2. For 0.2.x or 0.3.0, keep a copy of your old settings for reference. Retired fields are not migrated. [Remove the old package](<#uninstall>) and check for leftover plugin configuration. Preserve other plugins and custom access modes.
-3. [Install this version](<#install>) on a compatible DSH host. Reconfigure the reviewer, access limit, fallback and record detail using the tables above. Try a harmless test file before resuming routine work. To roll back, restore the matching host, old package and profile backup together.
+3. [Install this version](<#install>) on a compatible DSH host. Reconfigure the reviewer, access limit, fallback and record detail using the tables above. Try a harmless test file before resuming routine work. If visual review is unconfigured, DSH continues to handle computer use permissions for the session. To roll back, restore the matching host, old package and profile backup together.
 
 <a id="uninstall"></a>
 ## Pause, uninstall and clean up

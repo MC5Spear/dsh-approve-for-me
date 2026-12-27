@@ -1,28 +1,26 @@
 # Auto approval
 
-Plugin `0.4.0-alpha.4+dsh.0.4.0` requires DSH `>=0.4.0-rc.1 <0.5.0`.
+Plugin `0.4.0-alpha.5+dsh.0.4.0` requires DSH `>=0.4.0-rc.1 <0.5.0`.
 
-Choose **自动审批** (Auto approval) from the **Access mode** menu below the conversation. The workspace sandbox stays in place, and requests for extra access go to an independent review. Switch modes to return new requests to DSH.
+Choose **自动审批** (Auto approval) from **Access mode** in the chat bar. The workspace sandbox stays in place. A separate model call reviews requests for extra access. You can use the conversation’s model or choose a different reviewer.
 
-## What does the reviewer see?
+## Can it review computer actions?
 
-The reviewer receives the proposed action, the reason for the request, the working directory, your instructions, and project guidance. For a subagent request, it also sees the assignments at each level from the main conversation to that subagent. It can look up subagent progress reports and messages between peers in conversation history when needed. It also has read-only access to relevant files.
+By default, you approve app access and system keyboard and mouse control in DSH. If your reviewer accepts images, choose one of the following modes in **Visual auto approval (CUA)** to have it review permissions and actions. App and input permissions apply only to the current session.
 
-New instructions in the main conversation restart reviews in progress, including reviews of subagent requests. If your instructions grow too long, the plugin keeps the first and last ones verbatim and summarizes the rest in batches.
+- **Batch** checks the script against a window screenshot. Actions in the same window get one review per script. A different window requires a new review.
+- **Per action** checks each click, keystroke or other change separately. It usually takes longer and uses more tokens.
 
-The reviewer uses the conversation’s model by default. You can choose a different review model.
+Your model provider receives screenshots. Text redaction does not mask images. Turning off visual review leaves existing permissions in place. Start a new session to avoid reusing them.
 
-## When is a request denied?
+## How do I check a request or take over?
 
-- If the reviewer declines a request or times out, the default is to deny it. You can choose to decide these requests yourself in the main conversation. Subagent requests never wait for a human decision.
-- Requests above your access limit and commands that match a built-in safety rule are denied immediately. For example, you cannot override a block on forcibly deleting your entire home directory.
+The reviewer checks the action, justification, working directory, your instructions and project guidance. It can read relevant files and conversation excerpts as needed. New instructions in the main conversation restart pending reviews, including those for subagents.
 
-## How long do I have to decide?
+By default, requests are denied if the reviewer declines or times out. Choose **Ask me** in **Core settings** to decide yourself. The yellow card shows the reason, the scope of approval and any available screenshot. You have 5 minutes by default before the request is denied. Use **+3 min** as often as needed, or pause and resume the timer.
 
-By default, requests are denied after 5 minutes. If rejection notifications are on, the assistant receives the timeout notice, the reason the review did not pass, and any suggested next step. If you reject the request yourself, the notice reports only your decision.
-
-The timer keeps running when you hover over or focus the card. Click **+3 min** as often as needed, or use **Pause** and **Resume**. Choose **Ask me** in **Core settings** to change the time limit and the time added per click, or remove the limit.
+Subagent requests never wait for a human decision. The plugin immediately denies sandbox escalations that exceed your access limit or trigger a built-in safety rule.
 
 ## What gets saved?
 
-By default, the plugin saves a local summary with the command, the reason for the decision, and token usage. Full records also include the model input and response.
+By default, the plugin saves a local summary with the command, reason and token usage. **Full details** also saves the model input, response and previews of any screenshots used in the review.
