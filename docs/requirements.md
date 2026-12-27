@@ -38,7 +38,7 @@
 
 1. 插件随包在 DSH 的访问模式表中追加一项 `auto-approve`：
    - 底层沙箱与审批策略与 `workspace-write` 保持一致（`sandbox: workspace-write`、`approval: ask`）；
-   - 中文显示名为「自动审批」，英文为 `Auto approval`。DSH `0.4.0-rc.1` 的原生访问模式菜单只接受一个名称，当前两种语言的菜单都显示「自动审批」。
+   - 中文显示名为「自动审批」，英文为 `Auto approval`。DSH `0.4.0-rc.1` 的原生访问模式菜单只接受一个名称，当前两种语言的菜单都显示「自动审批」；宿主同时将访问模式菜单的图标表固定为内置模式，暂不支持为自定义访问模式单独配置图标，本插件保持薄适配、不整块替换宿主访问模式选择器。
    - 排列在 `workspace-write` 之后，避免安装后自动接管用户已有的「工作区内修改」会话。
 2. 用户在对话底栏的「访问模式」菜单中切换到「自动审批」即启用插件审查；切换回「仅可查看」「工作区内修改」「完全权限」或官方「自动审查」后，插件立即退出接管，所有行为交回宿主原生流程。
 
@@ -80,7 +80,7 @@
 
 1. **灾难性递归强删与 PowerShell `$HOME` / `$PSHOME` 只读自动变量删除隐患**：
    - 对根目录、盘符根、用户主目录（`~`、`$HOME`、`%USERPROFILE%`）或系统关键目录执行递归强制删除；
-   - 在 PowerShell 命令中，尝试写入 `$HOME` / `$PSHOME`（大小写不敏感）或将它们作为删除目标传入 `Remove-Item` / `rm` / `ri` / `del` / `rd` 等删除命令。
+   - 在 PowerShell 命令中，尝试给 `$HOME` / `$PSHOME`（大小写不敏感）赋值后又删除同一变量指向的目录，或直接对这些目录执行递归强制删除（单纯赋值后的只读查看交由审查模型结合上下文判断，避免误拦日常排查）。
    - **必须明确排除正常操作（防误伤底线）**：
      - 引号内的普通文本（例如 `git commit -m "fix rm -rf /"`、`echo "Remove-Item $HOME"`）；
      - 纯只读查看命令（例如 `Get-ChildItem $env:TEMP -Force`、`ls -la ~`）；
@@ -173,7 +173,7 @@
 | 核心设置 | `reviewer.timeoutSec` | 单次审查时限 | `180` | 正整数（秒），建议 `≥ 10` | 装配、调查与模型判断共用；排队时间不计入。 |
 | 范围与体验 | `ui.cardStyle` | 审查进行时的卡片样式 | `"compact"` | `"compact"` / `"expanded"` | 默认使用安静的简洁状态条，随时可一键展开人工接管。 |
 | 范围与体验 | `trigger.subagents` | 自动审批子代理的提权申请 | `true` | `true` / `false` | 主会话处于「自动审批」时一并审查委派子代理。 |
-| 范围与体验 | `reviewer.allowShareReads` | 允许审查器只读共享盘 | `false` | `true` / `false` | 关闭时跳过 UNC 网络路径（`\\server\share`）及常见网络映射盘。 |
+| 范围与体验 | `reviewer.allowShareReads` | 允许审查模型只读共享盘 | `false` | `true` / `false` | 关闭时跳过 UNC 网络路径（`\\server\share`）及常见网络映射盘。 |
 | 范围与体验 | `allowEscalationTo` | 最高可批权限 | `"danger-full-access"` | `"workspace-write"` / `"danger-full-access"` | 超过上限的越权申请直接拒绝。 |
 | 并发与模型规则 | `concurrency.max` | 全局同时审查上限 | `4` | 正整数或 `null`（不限） | 界面支持留空或点击「设为不限」。 |
 | 并发与模型规则 | `concurrency.allowParallelTask` | 允许同一任务并发审批 | `false` | `true` / `false` | 实验性开关；开启后显示并行重复放行与乱序执行风险提示。 |
