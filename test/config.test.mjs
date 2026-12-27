@@ -5,11 +5,12 @@ import { createConfigSchema, normalizeConfig, resolveModel } from '../src/config
 
 const Config = createConfigSchema(Schema)
 
-test('all 20 settings have the documented defaults and update through live references', () => {
+test('all settings have the documented defaults and update through live references', () => {
   const defaults = {
     enabled: true, fallback: 'reject', allowEscalationTo: 'danger-full-access', notify: 'all',
     manual: { timeoutSec: 300, extendSec: 180 },
     reviewer: { model: '', effort: '', timeoutSec: 180, allowShareReads: false, modelRules: [] },
+    visual: { mode: 'session', modelPolicy: 'follow', model: '', effort: 'auto', borrowVisualWeave: false },
     trigger: { subagents: true }, ui: { language: 'auto', cardStyle: 'compact' },
     concurrency: { max: 4, allowParallelTask: false, perTaskMax: 2, models: [] },
     records: { capture: 'summary', keepSessions: null },
@@ -24,6 +25,16 @@ test('all 20 settings have the documented defaults and update through live refer
   current = { max: 7 }
   assert.equal(normalizeConfig(live).concurrency.max, 7)
   assert.equal(normalizeConfig(Config({ concurrency: { max: null } })).concurrency.max, null)
+})
+
+test('visual settings accept partial legacy configs and update together through a live reference', () => {
+  const visual = { mode: 'batch', modelPolicy: 'prefer', model: 'p/team/vision', effort: 'high', borrowVisualWeave: true }
+  assert.deepEqual(normalizeConfig(Config({ visual })).visual, visual)
+  const live = { visual: { get: () => visual } }
+  assert.deepEqual(normalizeConfig(live).visual, visual)
+  Object.assign(visual, { mode: 'per-action', modelPolicy: 'fallback', effort: '' })
+  assert.deepEqual(normalizeConfig(live).visual, { ...visual, effort: 'auto' })
+  assert.deepEqual(normalizeConfig({ reviewer: { model: 'p/text' } }).visual, normalizeConfig().visual)
 })
 
 test('manual limits keep explicit null, saved increments and live changes independently of fallback', () => {
@@ -48,6 +59,8 @@ test('invalid settings reach application validation without disabling the host',
     { manual: { timeoutSec: null, extendSec: 1.5 } },
     { concurrency: { models: [{ model: 'a/b', max: 1.5 }] } }, { records: { keepSessions: -1 } },
     { reviewer: { modelRules: [{ model: 'a/b' }] } }, { ui: { language: 'xx' } },
+    { visual: { mode: 'always' } }, { visual: { modelPolicy: 'first' } }, { visual: { model: 'invalid' } },
+    { visual: { effort: 1 } }, { visual: { borrowVisualWeave: 'yes' } },
   ]) {
     const parsed = Config(input)
     assert.throws(() => normalizeConfig(parsed), TypeError)

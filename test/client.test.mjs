@@ -21,8 +21,8 @@ const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url))
 const sessionId = 'root'
 const model = 'vendor/private-route'
 const catalog = [{ id: 'vendor', name: 'North', models: [
-  { id: 'private-route', name: 'Flash', efforts: [{ id: 'think-lo', name: '快速' }, { id: 'think-hi', name: '细致' }] },
-  { id: 'second', name: 'Pro', efforts: [] },
+  { id: 'private-route', name: 'Flash', supportsImage: true, efforts: [{ id: 'think-lo', name: '快速' }, { id: 'think-hi', name: '细致' }] },
+  { id: 'second', name: 'Pro', supportsImage: false, efforts: [] },
 ] }]
 const action = { tool: 'shell', summary: 'Run a check', cwd: '/project', workdir: '/docs', command: 'node --check sample.js' }
 const common = { sessionId, rootSessionId: sessionId, approvalId: 'req', model, modelName: 'Flash', providerName: 'North', effort: '' }
@@ -56,7 +56,7 @@ function store(snapshot) {
 // 只模拟宿主提供的服务。用发布入口加载插件，让 React 自己执行钩子和事件。
 async function host(t, timers = { setTimeout, clearTimeout }) {
   const state = {
-    config: normalizeConfig(), active: true, missingMode: false, catalog,
+    config: normalizeConfig(), active: true, missingMode: false, catalog, executionModel: model, visualWeaveAvailable: false,
     selection: { model, effort: '', source: 'execution' }, concurrency: { running: 0, queued: 0 },
   }
   const locale = store({ active: 'zh' })
@@ -152,7 +152,10 @@ async function host(t, timers = { setTimeout, clearTimeout }) {
   async function show(name, id = sessionId, copies = 1) {
     const slot = slots.get(name)
     assert.ok(slot, name)
-    const props = name.startsWith('settings.') ? { close() {} } : name === 'plugins.bundle.config' ? { view: 'page' } : {
+    const useSessions = select => select({ byId: {
+      other: { id: 'other', retainedBy: { mainView: 0 } }, current: { id, retainedBy: { mainView: 1 } },
+    } })
+    const props = name.startsWith('settings.') ? { close() {}, useSessions } : name === 'plugins.bundle.config' ? { view: 'page', useSessions } : {
       sessionId: id, useProjection: key => projections[key], useSession: select => select({ running: true }),
       useDocumentPortal: () => React.Fragment,
     }
@@ -202,7 +205,7 @@ test('settings save catalog IDs and unlimited concurrency in one revision-checke
   await show('settings.section')
   assert.doesNotMatch(container.textContent, /一键补入|private-route/)
   const groups = [...container.querySelectorAll('section > button[aria-expanded]')]
-  assert.deepEqual(groups.map(header => header.getAttribute('aria-expanded')), ['true', 'false', 'false', 'false'])
+  assert.deepEqual(groups.map(header => header.getAttribute('aria-expanded')), ['true', 'false', 'false', 'false', 'false'])
   const [reviewer, effort] = container.querySelectorAll('select')
   assert.match(reviewer.textContent, /Flash \(North\)/)
   assert.ok(effort.disabled)
@@ -223,6 +226,31 @@ test('settings save catalog IDs and unlimited concurrency in one revision-checke
   assert.equal(state.config.reviewer.effort, 'think-hi')
   assert.equal(state.config.concurrency.max, null)
   assert.match(container.textContent, /已保存/)
+})
+
+test('both settings entry points use the main session and refresh optional visual services without discarding edits', async t => {
+  const tasks = new Set()
+  const { show, calls, state, container } = await host(t, {
+    setTimeout(fn) { tasks.add(fn); return fn },
+    clearTimeout(fn) { tasks.delete(fn) },
+  })
+  await show('plugins.bundle.config', 'selected')
+  assert.equal(calls.getState.at(-1).sessionId, 'selected')
+  await show('settings.section')
+  assert.equal(calls.getState.at(-1).sessionId, sessionId)
+  await click(/视觉自动审批（CUA）/)
+  await click(/^按批（推荐）$/)
+  const panel = container.querySelector('.afm-vision-settings')
+  assert.equal(panel.querySelector('[role=switch]'), null)
+  state.visualWeaveAvailable = true
+  state.selection = { model: 'vendor/second', source: 'session', effort: '' }
+  await act(async () => { for (const run of [...tasks]) run() })
+  assert.equal(panel.querySelector('[role=switch]').getAttribute('aria-checked'), 'false')
+  const batch = button(/^按批（推荐）$/, panel)
+  assert.equal(batch.getAttribute('aria-pressed'), 'true')
+  assert.equal(batch.disabled, true)
+  assert.match(panel.textContent, /视觉审批会直接拒绝/)
+  assert.match(container.textContent, /1 项未保存/)
 })
 
 test('manual limits keep valid drafts when hidden and restore the saved extension after unlimited waiting', async t => {

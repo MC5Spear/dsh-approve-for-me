@@ -1,4 +1,5 @@
-import { React, h, models, modelName, Action, GuardNotice } from './components.js'
+import { React, h, models, modelName, GuardNotice } from './components.js'
+import { ReviewAction, visualLabel } from './visual-preview.js'
 
 export function ApprovalDock(props) {
   return h(PendingFeed, { ...props, key: props.sessionId })
@@ -103,6 +104,8 @@ function PendingCard({ item, rpc, sessionId, t, refresh, expanded, catalog }) {
   const title = manual ? t('aDecide') : queued ? t('aQueued', { n: item.queueAhead })
     : t('aReview', { model: name, n: remainingSec })
   const toggle = !answerable ? 'aView' : queued ? 'aTake' : 'aInspect'
+  const allow = item.category === 'visual' ? visualLabel(t, item.allowScope) : t('aAllow')
+  const keys = t('aKeys', { allow: allow.toLowerCase() })
   return h('section', {
     className: 'afm-card afm-pending', 'data-stage': stage,
     ...(manual && { tabIndex: 0, 'aria-label': title, onKeyDown: keydown }),
@@ -120,11 +123,11 @@ function PendingCard({ item, rpc, sessionId, t, refresh, expanded, catalog }) {
       h('strong', null, effort ? name + ' · ' + effort.name : name),
       h('div', null, item.rationale || t('aUnconfirmed')),
       item.nextStep && h('div', null, t('aAdvice', { text: item.nextStep }))),
-    h(Action, { action, t }),
+    h(ReviewAction, { row: item, rpc, sessionId, t }),
     error && h('div', { className: 'afm-err', role: 'alert' }, t(error))),
   (open || manual) && answerable && h('div', { className: 'afm-pending-actions' },
     h('span', { className: 'afm-muted' }, manual
-      ? h(React.Fragment, null, h('span', { className: 'afm-keys' }, t('aKeys')),
+      ? h(React.Fragment, null, h('span', { className: 'afm-keys' }, keys),
         h('span', { className: 'afm-focus' }, t('aFocus')))
       : t('aEarly')),
     h('button', {
@@ -132,5 +135,5 @@ function PendingCard({ item, rpc, sessionId, t, refresh, expanded, catalog }) {
     }, t('aReject')),
     h('button', {
       type: 'button', className: 'afm-btn afm-primary', disabled: busy, onClick: () => answer('allowed-once'),
-    }, t('aAllow'))))
+    }, allow)))
 }

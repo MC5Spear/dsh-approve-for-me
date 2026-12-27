@@ -19,6 +19,10 @@ const config = object({
     model: modelChoice, effort: text, timeoutSec: positive, allowShareReads: flag,
     modelRules: z.array(object({ parent: route, model: route, effort: text.optional() })),
   }),
+  visual: object({
+    mode: z.enum(['session', 'batch', 'per-action']), modelPolicy: z.enum(['follow', 'prefer', 'fallback']),
+    model: modelChoice, effort: text, borrowVisualWeave: flag,
+  }),
   concurrency: object({
     max: positive.nullable(), allowParallelTask: flag, perTaskMax: z.int().min(2),
     models: z.array(object({ model: route, max: positive })),
@@ -31,7 +35,7 @@ const config = object({
 const named = { id, name: text }
 const catalog = z.array(object({
   ...named,
-  models: z.array(object({ ...named, efforts: z.array(object(named)), defaultEffort: text.optional() })),
+  models: z.array(object({ ...named, supportsImage: flag, efforts: z.array(object(named)), defaultEffort: text.optional() })),
 }))
 const action = object({
   tool: text, summary: text, cwd: text, command: text.optional(), params: text.optional(),
@@ -39,12 +43,17 @@ const action = object({
   workdir: text.optional(), justification: text.optional(), requestedMode: access.optional(),
 })
 const approval = { sessionId: id, approvalId: id }
+const variant = z.enum(['original', 'annotated', 'crop'])
+const image = { width: positive, height: positive, label: text }
+const visualPreview = z.array(object({ variant, ...image })).optional()
 const common = {
   ...approval, rootSessionId: id, model: text, effort: text, modelName: text, providerName: text,
   rationale: text.optional(), nextStep: text.optional(),
+  category: z.enum(['sandbox', 'visual']).optional(), allowScope: z.enum(['once', 'batch', 'session']).optional(),
+  visual: object({ usedImages: flag, anchor: text.optional(), annotationSkippedReason: text.optional() }).optional(),
 }
 const pending = object({
-  ...common, action, stage: z.enum(['queued', 'reviewing', 'manual']),
+  ...common, action, visualPreview, stage: z.enum(['queued', 'reviewing', 'manual']),
   remainingSec: count.nullable(), paused: flag, unlimited: flag, extendSec: positive,
   queueAhead: count, answerable: flag,
 })
@@ -55,7 +64,7 @@ const usage = object({
   cacheWriteTokens: count, outputTokens: count, totalTokens: count,
 }).partial()
 const row = object({
-  ...common, capture, createdAt: count, summary: text, tool: text, modelSource: source,
+  ...common, capture, createdAt: count, summary: text, tool: text, modelSource: source.or(z.literal('visual')),
   decision: z.enum(['allowed-once', 'rejected']),
   source: z.enum(['model', 'manual', 'fault', 'guard', 'limit', 'timeout', 'cancelled', 'expired']),
   reviewSource: z.enum(['model', 'fault', 'timeout']).optional(),
@@ -66,7 +75,7 @@ const row = object({
   authorization: z.enum(['explicit', 'implied', 'missing', 'conflicting']).optional(),
 })
 const detail = row.extend({
-  action: action.optional(), systemPrompt: text.optional(), input: text.optional(),
+  action: action.optional(), visualPreview, systemPrompt: text.optional(), input: text.optional(),
   reasoning: text.optional(), rawOutput: text.optional(),
 })
 
@@ -76,6 +85,7 @@ export const schemas = {
     input: object({ sessionId: id.optional(), clientLanguage: z.enum(['zh', 'en']).optional() }),
     output: object({
       config: config.nullable(), active: flag, missingMode: flag, catalog,
+      executionModel: text, visualWeaveAvailable: flag,
       selection: object({ model: text, effort: text, source }),
       concurrency: object({ running: count, queued: count }),
     }),
@@ -102,6 +112,10 @@ export const schemas = {
     }),
   },
   getRecord: { input: object(approval), output: detail.nullable() },
+  getVisualPreview: {
+    input: object({ ...approval, variant }),
+    output: object({ ...image, mediaType: id, base64: id }),
+  },
 }
 
 const packageName = 'dsh-approve-for-me'

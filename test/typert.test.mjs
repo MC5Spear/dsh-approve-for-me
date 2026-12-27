@@ -8,9 +8,10 @@ const approval = { ...session, approvalId: 'ask-1' }
 const config = normalizeConfig()
 const samples = {
   getState: [{}, {
-    config, active: false, missingMode: false, concurrency: { running: 0, queued: 0 },
+    config, active: false, missingMode: false, executionModel: 'p/m', visualWeaveAvailable: false,
+    concurrency: { running: 0, queued: 0 },
     selection: { model: 'p/m', effort: '', source: 'execution' },
-    catalog: [{ id: 'p', name: 'Provider', models: [{ id: 'm', name: 'Model', efforts: [] }] }],
+    catalog: [{ id: 'p', name: 'Provider', models: [{ id: 'm', name: 'Model', efforts: [], supportsImage: true }] }],
   }],
   setSessionModel: [{ ...session, model: '' }, { ok: true }],
   repairAccessMode: [{}, { ok: true, message: '' }],
@@ -18,9 +19,12 @@ const samples = {
   answerPending: [{ ...approval, decision: 'allowed-once' }, { ok: true }],
   listRecords: [session, { items: [], nextCursor: null, counts: { all: 0, rejected: 0, manual: 0 } }],
   getRecord: [approval, null],
+  getVisualPreview: [{ ...approval, variant: 'crop' }, {
+    mediaType: 'image/png', base64: 'AA==', width: 1, height: 1, label: '局部放大',
+  }],
 }
 
-test('Typert exposes exactly seven direct methods with strict Zod v4 codecs', () => {
+test('Typert exposes the direct methods with strict Zod v4 codecs', () => {
   assert.equal(TYPERT.package, 'dsh-approve-for-me')
   assert.equal(TYPERT.face, 'host')
   assert.deepEqual(TYPERT.invocations.map(x => x.method).sort(), Object.keys(samples).sort())
@@ -49,6 +53,8 @@ test('invalid choices and undeclared nested fields cannot cross the wire', () =>
   const invalid = [
     ['setSessionModel', { ...session, model: 'unqualified' }],
     ['getRecord', { ...approval, sessionId: '' }],
+    ['getVisualPreview', { ...approval, variant: 'screenshot' }],
+    ['getVisualPreview', { ...approval, variant: 'original', attachmentRef: {} }],
     ['answerPending', { approvalId: 'ask-1', decision: 'allowed-once' }],
     ['answerPending', { ...approval, decision: 'always' }],
     ['listRecords', { ...session, cursor: -1 }],

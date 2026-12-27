@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { denialLabel } from './context-builder.js'
+import { inspectFrame, visualDefinitions } from './visual-tools.js'
 
 const pageSize = 32 * 1024
 const text = { type: 'string', minLength: 1 }
@@ -130,10 +131,12 @@ function readHistory(history, sources, { sessionId, seq, direction = 'before', l
   }).join('\n')
 }
 
-export function createTools({ cwd, allowShareReads = false, history = [], sources = new Map(), signal = new AbortController().signal }) {
+export function createTools({ cwd, allowShareReads = false, history = [], sources = new Map(), signal = new AbortController().signal, visual }) {
   const checkPath = pathReader(cwd, allowShareReads)
+  const canInspect = visual?.frame?.data instanceof Uint8Array && visual.frame.data.length && visual.inspect && visual.saveImage
   async function run(name, args, active) {
     active.throwIfAborted()
+    if (canInspect && visualDefinitions.some(tool => tool.name === name)) return inspectFrame(visual, name, args, active)
     if (name === 'read_history') return readHistory(history, sources, args)
     if (!definitions.some(tool => tool.name === name)) throw new Error('Unknown tool.')
     const file = await checkPath(args.path, active)
@@ -157,5 +160,5 @@ export function createTools({ cwd, allowShareReads = false, history = [], source
       active.removeEventListener('abort', cancel)
     }
   }
-  return { definitions, execute }
+  return { definitions: canInspect ? [...definitions, ...visualDefinitions] : definitions, execute }
 }

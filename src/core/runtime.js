@@ -1,5 +1,6 @@
 import timers from 'node:timers/promises'
 import { normalizeConfig, resolveModel } from '../config.js'
+import { checkReviewerImages, resolveVisualModel } from './visual-policy.js'
 import { formatAction } from './action-format.js'
 import { inspectCommand } from './hard-guard.js'
 import { buildContext } from './context-builder.js'
@@ -26,6 +27,14 @@ function setManualDeadline(job, deadline) {
 }
 
 function failure(error, timedOut, zh) {
+  if (error?.code === 'VISUAL_MODEL_UNAVAILABLE') {
+    return deny('fault', zh ? '视觉审查模型不可用或未启用图片输入。' : 'The visual reviewer is unavailable or does not accept images.',
+      zh ? '请检查 DSH 的图片输入设置，或选择支持图片的审查模型。' : 'Check image input in DSH or choose a model that accepts images.')
+  }
+  if (error?.code === 'VISUAL_FRAME_UNAVAILABLE') {
+    return deny('fault', zh ? '未能取得目标窗口的截图。' : 'No screenshot was available for the target window.',
+      zh ? '请先截取目标窗口的画面，再申请操作。' : 'Capture the target window before requesting this action.')
+  }
   if (['NO_ADAPTER', 'UNKNOWN_MODEL', 'UNSUPPORTED_REASONING_EFFORT'].includes(error?.code)) {
     return deny('fault', zh ? '所选审查模型或推理强度不可用。' : 'The review model or reasoning effort is unavailable.',
       zh ? '请重新选择审查模型和推理强度。' : 'Select an available review model and reasoning effort.')
@@ -50,7 +59,7 @@ function precheck(action, requestedMode, config, zh) {
   }
 }
 
-export function createRuntime({ getConfig, getOverride, llm, readSession, records, warn = () => {} }) {
+export function createRuntime({ getConfig, getOverride, llm, readSession, records, weave, warn = () => {} }) {
   const pending = new Map()
   let stopped = false
   const defaults = normalizeConfig()
@@ -63,8 +72,8 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
     const items = []
     const now = Date.now()
     const { extendSec } = manualSettings()
-    for (const { view, deadline, frozenMs } of pending.values()) {
-      if (view.rootSessionId !== sessionId) continue
+    for (const { view, deadline, frozenMs, result } of pending.values()) {
+      if (result || view.rootSessionId !== sessionId) continue
       const remaining = frozenMs ?? (deadline == null ? null : Math.max(0, deadline - now))
       items.push({
         ...view, extendSec, paused: frozenMs != null, unlimited: view.stage === 'manual' && remaining == null,
@@ -108,15 +117,17 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
   async function request(req) {
     const config = getConfig()
     if (stopped || !config?.enabled || req.signal?.aborted) return { ...deny('cancelled'), notify: 'off' }
-    const { sessionId, rootSessionId, approvalId, language, executionModel } = req
+    const { sessionId, rootSessionId, approvalId, language, executionModel = '', category = 'sandbox', allowScope = 'once' } = req
+    const visual = category === 'visual'
     const createdAt = Date.now()
     const zh = language === 'zh'
     const action = { ...formatAction(req), requestedMode: req.requestedMode }
-    const selection = resolveModel(config, executionModel || '', getOverride(rootSessionId))
-    const { model, effort, source: modelSource } = selection
+    const override = getOverride(rootSessionId)
+    let selection = resolveModel(config, executionModel, override)
     const stats = { calls: 0, toolCalls: 0, usage: {} }
     const view = {
-      sessionId, rootSessionId, approvalId, action, model, effort, modelName: '', providerName: '',
+      sessionId, rootSessionId, approvalId, category, allowScope, action, model: selection.model, effort: selection.effort,
+      modelName: '', providerName: '', ...(visual && { visual: { usedImages: false } }),
       stage: 'queued', queueAhead: 0, answerable: sessionId === rootSessionId,
     }
     const controller = new AbortController()
@@ -136,22 +147,55 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
       },
     }
     const cancel = () => job.finish(deny('cancelled'))
-    let started, reviewed, verdict, handoff
+    let started, reviewed, verdict, handoff, evidence
+    let lookupMs = 0
+    const timeout = config.reviewer.timeoutSec * 1000
+
+    // 先确定实际模型，再按它的并发上限排队。模型查询耗时计入审查，排队时间不计入。
+    async function selectVisualModel() {
+      let supports = false
+      if (checkReviewerImages(config.visual, selection)) {
+        view.stage = 'reviewing'
+        job.deadline = createdAt + timeout
+        job.timer = setTimeout(job.expire, timeout)
+        try {
+          supports = await abortable(signal, () => llm.supportsImage(selection.model, signal))
+        } finally {
+          clearTimeout(job.timer)
+          lookupMs = Date.now() - createdAt
+        }
+        if (lookupMs >= timeout) job.expire()
+        signal.throwIfAborted()
+        job.deadline = null
+        view.stage = 'queued'
+      }
+      selection = resolveVisualModel(config, executionModel, override, () => supports)
+      view.model = selection.model
+      view.effort = selection.effort
+    }
 
     async function run() {
       if (stopped) return deny('cancelled')
       started = Date.now()
       view.stage = 'reviewing'
       view.queueAhead = 0
-      const timeout = config.reviewer.timeoutSec * 1000
-      job.deadline = started + timeout
-      job.timer = setTimeout(job.expire, timeout)
+      job.deadline = started + timeout - lookupMs
+      job.timer = setTimeout(job.expire, timeout - lookupMs)
       // 事件循环繁忙时，模型可能在截止时间之后、定时器回调之前返回。
       function checkDeadline() {
         if (!signal.aborted && Date.now() >= job.deadline) job.expire()
         signal.throwIfAborted()
       }
-      const prepare = () => llm.prepare({ model, effort, sessionId }, signal)
+      // 重审用户插话时仍使用本次固定画面。两类会话授权本身无需截图。
+      if (visual && allowScope !== 'session') {
+        evidence = await abortable(signal, () => req.loadEvidence?.(signal))
+        checkDeadline()
+        if (!evidence?.images?.length) throw Object.assign(new Error('Missing screenshot'), { code: 'VISUAL_FRAME_UNAVAILABLE' })
+        const { anchor, annotationSkippedReason, visualPreview } = evidence
+        view.visual = { usedImages: true, anchor, annotationSkippedReason }
+        view.visualPreview = visualPreview
+      }
+      const prepare = () => llm.prepare({ model: view.model, effort: view.effort, sessionId, visual }, signal)
       const prepared = await retryRateLimit(prepare, signal, stats)
       view.modelName = prepared.modelName ?? ''
       view.providerName = prepared.providerName ?? ''
@@ -199,20 +243,32 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
         }, stats)
         return answer.text
       }
-      const context = await buildContext({ events, action, sources, compress, contextWindow: prepared.contextWindow, signal })
+      const observation = visual ? {
+        ...view.visual, kind: allowScope === 'session' ? req.args.method : allowScope,
+        variants: view.visualPreview?.map(item => item.variant) ?? [],
+      } : undefined
+      const context = await buildContext({
+        events, action: visual ? { ...action, params: req.args, visual: observation } : action,
+        sources, compress, contextWindow: prepared.contextWindow, signal,
+      })
       signal.throwIfAborted()
-      const tools = createTools({ cwd: action.workdir || action.cwd, allowShareReads: config.reviewer.allowShareReads, history, sources, signal })
-      return review({ prepared, context, tools, language, signal, stats })
+      const tools = createTools({
+        cwd: action.workdir || action.cwd, allowShareReads: config.reviewer.allowShareReads, history, sources, signal,
+        visual: evidence?.frame?.data && config.visual.borrowVisualWeave && weave?.available()
+          ? { frame: evidence.frame, inspect: weave.inspect, saveImage: llm.saveImage } : undefined,
+      })
+      return review({ prepared, context, tools, language, signal, stats, visual: observation, images: evidence?.images })
     }
 
     async function decide() {
-      let result = precheck(action, req.requestedMode, config, zh)
+      let result = !visual && precheck(action, req.requestedMode, config, zh)
       if (result) return result
       pending.set(approvalId, job)
       req.signal?.addEventListener('abort', cancel, { once: true })
       try {
+        if (visual) await selectVisualModel()
         result = await scheduler.run({
-          taskKey: rootSessionId, model, signal, decision: decision.promise,
+          taskKey: rootSessionId, model: view.model, signal, decision: decision.promise,
           onQueue: ahead => { view.queueAhead = ahead },
         }, run)
       } catch (error) {
@@ -242,9 +298,11 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
     const now = Date.now()
     const record = {
       sessionId, rootSessionId, approvalId, createdAt, action, tool: action.tool, summary: action.summary,
-      model, modelSource, effort, modelName: view.modelName, providerName: view.providerName,
-      durationMs: now - createdAt, queueMs: (started ?? reviewed ?? createdAt) - createdAt,
-      reviewMs: started != null ? reviewed - started : 0, manualMs: view.stage === 'manual' ? now - reviewed : 0,
+      category, allowScope, ...(visual && { visual: view.visual }),
+      ...(config.records.capture === 'full' && view.visualPreview && { visualPreview: view.visualPreview }),
+      model: view.model, modelSource: selection.source, effort: view.effort, modelName: view.modelName, providerName: view.providerName,
+      durationMs: now - createdAt, queueMs: (started ?? reviewed ?? createdAt) - createdAt - lookupMs,
+      reviewMs: lookupMs + (started != null ? reviewed - started : 0), manualMs: view.stage === 'manual' ? now - reviewed : 0,
       ...stats, ...verdict, ...result, ...handoff,
     }
     try { await records.append(record, config.records) }
@@ -254,10 +312,16 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
   }
 
   return {
-    request, getPending, answerPending, notifyUserInput, stats: scheduler.stats, refresh: scheduler.refresh,
+    request, getPending, answerPending, notifyUserInput, stats: scheduler.stats,
+    refresh() {
+      if (getConfig()?.visual.mode === 'session') {
+        for (const job of pending.values()) if (job.view.category === 'visual') job.finish(deny('cancelled'))
+      }
+      scheduler.refresh()
+    },
     releaseInactive(active) {
       for (const job of pending.values()) {
-        if (!active(job.session)) job.finish(deny('cancelled'))
+        if (!active(job.session, job.view.category)) job.finish(deny('cancelled'))
       }
     },
     stop() {

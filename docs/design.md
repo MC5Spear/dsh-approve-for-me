@@ -1,6 +1,6 @@
 # 自动审批插件 `0.4.0-alpha.4+dsh.0.4.0` 设计
 
-插件保留 DSH 的工作区沙箱。用户选择「自动审批」后，独立的审查模型只处理需要扩大沙箱权限的申请。本文以 DSH `0.4.0-rc.1` 为接口基准，支持范围为 `>=0.4.0-rc.1 <0.5.0`。配置范围与交互验收标准见[需求](<requirements.md>)，实际覆盖范围见[验证说明](<verification.md>)和[已知问题](<issues.md>)。
+插件保留 DSH 的工作区沙箱。用户选择「自动审批」后，独立模型审查沙箱提权申请。用户还可开启[视觉自动审批](<#4-视觉自动审批cua>)，让模型结合窗口截图审查官方电脑操作。本文以 DSH `0.4.0-rc.1` 为接口基准，支持范围为 `>=0.4.0-rc.1 <0.5.0`。配置范围与交互验收标准见[需求](<requirements.md>)，实际覆盖范围见[验证说明](<verification.md>)和[已知问题](<issues.md>)。
 
 ## 1. 接入宿主
 
@@ -11,9 +11,9 @@ DSH `0.4.0-rc.1` 的原生访问模式菜单只接受一个名称字符串，图
 - `src/index.js` 负责启动、配置热更新与卸载。`src/host/bindings.js` 引入宿主包，向各模块提供服务和构造函数。`src/config.js` 和 `src/core/` 可以独立于 DSH 运行。插件声明的 Cordis 和 Schemastery 版本范围分别为 `~4.3.0` 和 `~3.21.0`。
 - `capability.js` 检查审批、会话、访问模式和模型服务。缺少必要方法时，插件记录原因并退出接管。
 - `mode-repair.js` 用 `permissionPresets.names` 判断模式是否缺失。用户请求补入时，通过 `configEditor.entries()` 找到当前配置中的 `permission` 行，用 `edit()` 保留已有条目与默认选择，补入后再检查生效情况。
-- `config.js` 用 Schemastery 声明可热更新的分组，读取当前值并校验[全部 20 项配置](<requirements.md#5-配置项清单全量设置页可见>)。`normalizeConfig` 只在缺少人工计时字段时补上默认秒数，保留显式的 `manual.timeoutSec: null`。配置无效或关闭插件时，新申请交给 DSH。并发上限变化时，调度器重新检查队列。
+- `config.js` 用 Schemastery 声明可热更新的分组，读取并校验[通用配置](<requirements.md#5-配置项清单全量设置页可见>)和视觉配置。`normalizeConfig` 只在缺少人工计时字段时补上默认秒数，保留显式的 `manual.timeoutSec: null`。配置无效或关闭插件时，新申请交给 DSH。并发上限变化时，调度器重新检查队列。
 
-## 2. 一次审批怎样得出决定
+## 2. 一次沙箱提权审批怎样得出决定
 
 1. **识别申请。** `host/approval-hook.js` 优先处理 `approval/request`。普通会话必须选择 `auto-approve`。官方 `auto` 和其他访问模式直接调用 `next()`。插件通过 `session.readEvents()` 异步读取日志，仅在缺少该方法时使用 `snapshotEvents()`。读取后立即检查取消信号和当前接管条件。请求已中止时返回 `cancelled`，会话已退出接管时调用 `next()`。
 2. **检查操作。** `core/action-format.js` 分别整理命令、其他执行参数、申请理由与工作目录，另生成单行摘要。它去掉 `sandbox_permissions` 等协议字段、Shell 工具的展示说明及本地申请理由中的固定前缀，保留远程主机和目录。`core/runtime.js` 用 `requestedMode` 单独传递申请的权限，先检查静态规则，再检查 `allowEscalationTo`。命中任一限制就直接拒绝，无需排队、调用模型或等待人工决定。
@@ -67,7 +67,7 @@ DSH `0.4.0-rc.1` 的原生访问模式菜单只接受一个名称字符串，图
 
 ## 3. 静态规则与审查模型
 
-`core/hard-guard.js` 识别命令分隔符、引号与常用删除选项。命中时返回规则编号、原因和改写建议。
+`core/hard-guard.js` 只对沙箱提权申请检查命令分隔符、引号与常用删除选项。命中时返回规则编号、原因和改写建议。
 
 | 规则 | 直接拒绝的操作 |
 | --- | --- |
@@ -129,7 +129,7 @@ DSH `0.4.0-rc.1` 的原生访问模式菜单只接受一个名称字符串，图
 | `search_text` | 在每个文件开头 32 KiB 内按原文查找指定字符串，最多检查 1,000 个目录项、200 个文件，返回至多 100 处匹配，限时 5 秒。 |
 | `read_history` | 省略 `sessionId` 时列出本次审查可查的会话编号。指定编号后可核对代理消息、工具结果或首轮省略的记录。默认读取最近 20 条，最多 40 条。指定 `seq` 时，从该序号起向前或向后查，包含该序号。返回文本过长时只显示首尾，可减小 `limit` 查看单条记录的更多内容。 |
 
-每次审查最多进行 8 轮只读调查。加入本轮工具结果后，若请求已超过窗口的 75%，或调查已达 8 轮，下一次调用就撤下工具定义，要求模型结合已有材料直接返回最终 JSON 结论。关键风险仍不明确时应拒绝。
+这四个工具共享 8 轮调查额度，视觉审批中的两种看图工具另计。用完某类额度后，下一次请求就撤下该类工具。若已无可用工具，或加入本轮结果后请求已超过窗口的 75%，则要求模型结合已有材料直接返回最终 JSON 结论。关键风险仍不明确时应拒绝。
 
 若这次请求仍超过窗口的 85%，只缩短本轮的工具结果。先保留短结果，其余结果平分剩余空间。每条过长的结果只保留能放下的前段，在末尾注明已截断。结果仍按原调用顺序返回。
 
@@ -141,7 +141,58 @@ DSH `0.4.0-rc.1` 的原生访问模式菜单只接受一个名称字符串，图
 
 宿主的 `inputTokens` 只含未缓存输入。适配层将它保存为 `uncachedInputTokens`，再加上 `cacheReadTokens` 与 `cacheWriteTokens`，得到记录中的 `inputTokens`。总量优先采用宿主的 `totalTokens`，缺失时将总输入与模型回复的 Token 数相加。各轮用量按字段累加，客户端直接显示总输入和总量。
 
-## 4. 记录与客户端接口
+## 4. 视觉自动审批（CUA）
+
+### 模式与模型选择
+
+`visual.mode` 默认为 `session`，由官方 CUA 处理会话授权。选用 `batch`（按批）或 `per-action`（按次）后，`host/cua-hook.js` 通过 `shouldReview` 检查插件开关、配置、访问模式及委派关系。「工作区内修改」和官方 `auto` 沿用宿主流程。视觉审批与沙箱审批共用并发队列、审查和人工时限、失败处理、语言及通知设置。视觉审批跳过 H1–H3 和 `allowEscalationTo`，放行后仍由宿主检查原有权限。
+
+`core/visual-policy.js` 先按根会话底栏手选、执行模型匹配规则、全局默认、当前执行模型的顺序取得普通审查模型和推理强度。设置页草稿与运行时共用以下规则。授权申请与具体操作按同一规则选模，是否附图不影响结果。
+
+| `visual.modelPolicy` | 最终选择 |
+| --- | --- |
+| `follow`（默认） | 沿用普通审查模型和推理强度。 |
+| `prefer` | 根会话底栏手选的模型支持图片时，沿用它和手选强度。其他情况优先用指定的视觉模型与强度，覆盖匹配规则和全局默认值。 |
+| `fallback` | 普通审查模型支持图片时沿用原选择，否则用指定的视觉模型与强度。 |
+
+`visual.model` 接受 `provider/model`，默认为空，留空时沿用普通选择。`visual.effort` 默认 `auto`，让模型使用默认强度。需要判断普通审查模型能否看图时，先查询再按最终模型的并发上限排队。查询和取图都计入 `reviewer.timeoutSec`，排队时间除外。
+
+`host/llm-adapter.js` 仅当 `inputModalities` 包含 `image` 时将目录中的 `supportsImage` 标为真。`llm/adapters-updated` 和 `llm/models-updated` 使缓存失效。每次调用 `prepareCall` 后，适配层都会复核实际视觉审查模型，即使是无图的应用或键鼠授权也要检查。模型不可用或未声明支持图片时按 `fallback` 拒绝或转人工。
+
+### 从授权询问到批次决定
+
+1. `tools/pre-execute` 进入 `cua_run_code` 或 `run_code` 时，按 `sessionId + rootCallId` 保存程序 `code` 与 `description`。直接调用和程序内的 `cua` 共用同一入口。其他工具继续走各自的审批流程。仅在按批模式下，`prompt-hook.js` 向受管执行助手的运行上下文加入一句提醒，建议把同窗的连续相关操作合并为一次 `cua_run_code`。系统提示词前缀和审查模型的提示词均不含这条提醒。
+2. `getApp` 交给官方流程。应用授权覆盖按需启动、读取、截屏及控制该应用。已获授权范围内的八种查询和截屏直接调用 `next()`。其余 16 种状态变更、控件操作和键鼠输入在实际执行前送审。按批时，首个写操作携带整段程序和该窗口画面，放行仅覆盖本批已审查的 `appHandle + windowId`。新窗口另审。按次和独立调用只授权当前操作。
+3. 官方询问本身没有根调用编号。`tools/execute` 用 `AsyncLocalStorage` 包裹 `next()`，沿当前异步调用链核对 Agent、操作和批次。没有可关联的活动调用时，单独审查符合条件的授权，不凭会话编号猜测批次。
+4. `user-questions/request` 以 `prepend: true` 注册。只接管单个 `cua-app-access` 或 `cua-system-input` 审批问题，核对 `intent.kind`、允许和拒绝值及对应选项。首次使用说明、普通问答和其他询问继续交给宿主。有 `timeout.id` 时调用 `userQuestions.holdTimeout(agent, id)`，避免宿主默认的 30 秒问题倒计时提前结束审查。回答保留原问题编号，`selected` 只含 `Allow for this session` 或 `Deny`，不代选持久权限。
+5. 主会话设置 `fallback: ask` 且审查未放行时，授权和操作都使用插件的黄色人工接管卡。人工放行后继续执行。最终未获批才停止同批后续受管操作。宿主取消信号会结束排队、审查和人工等待。暂停只冻结插件自己的人工倒计时，外层脚本仍可能超时。受管子代理不转人工，官方对子代理的授权询问和系统输入限制仍然生效。
+
+`tools/result` 收到根调用结果后清除批次。每个 Agent 的键鼠按下状态可跨程序延续。仅在 `sendKeyEvent` 或 `toggleMouse` 成功且 `dispatched === true` 时，才按应用、窗口、键名或鼠标按钮及输入路由登记 `down` 或移除 `up`。批次停止后只允许释放仍处于按下状态的匹配键鼠。宿主因程序失败、取消或轮次异常结束而释放键鼠时，插件同步清除对应状态。
+
+### 同窗截图与坐标
+
+`host/cua-frames.js` 从 `tools/result` 保存同一 Agent、应用句柄和窗口编号下最近一次成功交付的截图、附件引用、`pixelWidth`、`pixelHeight` 与 `bounds`。`getState` 补充窗口标题和控件文字，控件引用按 `snapshotId` 核对。`listWindows` 或 `getState` 确认窗口消失或尺寸变化时，旧图失效。审查开始后固定本次画面，画面变化不会触发重审。
+
+已有同窗图时直接复用，避免改变官方的像素映射。没有图时，只有明确给出应用和窗口，且操作不依赖绝对像素坐标，才可补截。例如按键、相对移动和 `normalized: true` 的点击。`host/cua-capture.js` 复用当前作用域解析出的 `cua` 定义，给截屏分配独立调用编号并标记为内部补截。它通过宿主公开的 `ToolExecutionPipeline` 依次准备、调度和完成调用，保留宿主检查，也适用于程序私有的工具定义。需要画面却无法取得有效同窗图时按 `fallback` 处理。
+
+默认坐标是交付截图上的像素，按 1:1 标注。指定 `normalized: true` 时，横纵坐标均为 0–999 的整数。设某一轴的原生窗口尺寸为 `B`，截图尺寸为 `P`，输入为 `v`，按 DSH 的 `CuaCoordinates` 先算 `min(v / 1000 × B, max(0, B - 1))`，再乘 `P / B`，绘制时才取整。拖拽两端分别换算。`moveBy: true` 表示位移，不画成绝对目标。
+
+`core/visual-annotate.js` 生成窗口、控件和目标文字说明。点用红白双环和准星标出，矩形画红框，拖拽画方向箭头。小目标另从未标注的原图裁取最多 160×104 像素，用最近邻放大 3 倍。`host/image-annotate.js` 用 `createRequire` 从宿主附件包按需解析 `sharp`，处理 PNG、JPEG 和 WebP。无法使用时由核心的纯 JavaScript 编解码器处理常见的 8 位非隔行 PNG。无法可靠标注时保留原图和目标说明，并提供 `annotationSkippedReason`。没有绝对目标的按键或控件操作只需原图和文字。
+
+### 一次性送审与可选看图工具
+
+原图可复用宿主附件。标点图和局部放大图经 `attachments.saveImage()` 保存，按附图顺序与文字一起组成一次性 `RequestUserInput`，不向会话日志追加审查消息。提示词分别说明应用访问、系统键鼠、批次或单次操作的授权范围。
+
+`visual.borrowVisualWeave` 默认关闭。视觉织造按 Cordis 的服务生命周期注册和卸载 `visualWeaveImageInspect`。插件不依赖其安装包，`host/visual-weave-bridge.js` 监听 `internal/service`，用 `ctx.get()` 核对 `version === 1` 和 `inspect` 方法。用户开启、服务可用且本次有固定帧时，才提供以下两个工具。
+
+| 工具 | 调用方式与返回值 |
+| --- | --- |
+| `visual_crop` | 将像素矩形限制在原图范围内，左上边界包含在内，右下边界不包含在内。`scale` 取 1–8，默认 4，取 1 时只裁切。返回的 PNG 通过宿主附件随工具结果发给模型。 |
+| `visual_measure` | 指定 `kind` 和适用的 `point`、`region` 或 `maxColors`，可选 `sample`、`luma`、`contrast`、`dominant_colors`，返回小型 JSON 对象。 |
+
+两个工具只接受测量或裁切参数。桥接层调用 `inspect(image, op, signal)`，其中 `image` 固定为本次原图的 `Uint8Array`，`op` 为 `{ kind: 'crop', rect, scale }` 或 `{ kind: 'measure', measure }`。模型不能指定路径、会话或窗口，也不能借此抓拍或操作桌面。两工具每次审批共用 2 轮额度，收到用户插话后重审也不重置。文件和历史调查另行计数。
+
+## 5. 记录与客户端接口
 
 数据目录为 `${DSH_HOME}/plugins/dsh-approve-for-me/`。会话模型选择保存在 `session-models.json`。`core/records.js` 将根会话与其委派任务写到同一个 `records/<根会话编号的十六进制编码>.jsonl` 文件，每次审批一行，保留实际发起会话编号。设置 `keepSessions` 后，写入时按修改时间保留最近指定数量的已结束会话，跳过活动会话。
 
@@ -149,33 +200,40 @@ DSH `0.4.0-rc.1` 的原生访问模式菜单只接受一个名称字符串，图
 - `summary` 默认增加待审操作、理由、建议、风险、授权和工具调用次数。转人工时，`reviewSource` 标明原先的审查结果来源，理由和建议解释转人工的原因，`source` 和 `decision` 记录最终决定。
 - `full` 额外保存系统提示词、模型输入、推理与原始回复。每项正文最多 64 KiB，超长时注明截断。
 
-写入前统一遮盖常见 API 密钥、Bearer 凭据、私钥及敏感参数值。采集设置只影响之后写入的记录。
+待审项和记录用 `category` 区分 `sandbox` 与 `visual`，用 `allowScope` 区分 `once`、`batch` 与 `session`。视觉记录的 `visual.usedImages` 说明是否附图。仅 `full` 且确实有图时，才将 `visualPreview` 中各图的标签、尺寸和附件引用写入记录。`off` 和 `summary` 只保留文字信息。
 
-`typert.host.js` 用 Zod v4 严格校验参数与返回值。`host/rpc-service.js` 在 `approveForMe` 下提供七个方法，每次接收一个对象。全局设置仍通过 DSH 原生配置编辑接口保存。
+写入前统一遮盖常见 API 密钥、Bearer 凭据、私钥及敏感参数值。文本脱敏不会给图片打码，删除审查记录也不会删除宿主附件。采集设置只影响之后写入的记录。
+
+`typert.host.js` 用 Zod v4 严格校验参数与返回值。`host/rpc-service.js` 在 `approveForMe` 下提供以下方法，每次接收一个对象。全局设置仍通过 DSH 原生配置编辑接口保存。
 
 | 方法 | 参数与结果 |
 | --- | --- |
-| `getState` | 可传 `sessionId` 及当前界面语言 `clientLanguage`（`zh` 或 `en`）。返回配置、是否接管、是否缺少访问模式、模型选择及来源、目录和并发计数。 |
+| `getState` | 可传 `sessionId` 及当前界面语言 `clientLanguage`（`zh` 或 `en`）。返回配置、接管和访问模式状态、执行模型、审查模型及来源、含 `supportsImage` 的目录、`visualWeaveAvailable` 和并发计数。 |
 | `setSessionModel` | 传 `sessionId`、`model` 和可选的 `effort`。模型为空字符串时清除会话选择。 |
 | `repairAccessMode` | 传空对象。按需补入访问模式并返回结果说明。 |
 | `getPending` | 按根会话 `sessionId` 返回待审条目，含前方排队数、能否人工决定、`paused`、`unlimited` 和当前的 `extendSec`。运行中和暂停时的 `remainingSec` 分别按截止时间和冻结时长向上取整，排队或不限时为 `null`。可选的 `notices` 另列最近的安全底线拦截提示。 |
 | `answerPending` | 传 `sessionId`、`approvalId` 和 `decision`。`allowed-once` 和 `rejected` 结束审批。`pause`、`resume` 和 `extend` 只调整人工计时，具体时长由宿主确定。 |
 | `listRecords` | 传 `sessionId`，可传 `filter`、`cursor` 和 `limit`。按写入顺序从新到旧返回摘要和下一页游标。同一次扫描还统计整个会话中符合 `all`、`rejected` 和 `manual` 各筛选条件的条数，通过 `counts` 返回。 |
 | `getRecord` | 传 `sessionId` 与 `approvalId`，返回单条详情，找不到时返回 `null`。 |
+| `getVisualPreview` | 只接受根会话 `sessionId`、`approvalId` 和 `variant`（`original`、`annotated`、`crop`）。返回 `{ mediaType, base64, width, height, label }`。 |
 
-## 5. Web 客户端
+客户端只能看到可选预览的类型、尺寸和标签。服务端按会话与审批编号，从正在等待人工决定的黄卡或已保存的 `full` 记录中查找附件。接口不接受外部附件引用。黄卡预览与采集档位无关，审批结束即停止临时访问，读取过程中结束的请求也不再返回图片。
 
-`npm run build:client` 运行纯 Node 脚本 `scripts/build-client.mjs`，从 `src/client/index.js` 沿静态导入合并模块，生成包入口 `client.js`。DSH 通过 `window.__ModuleLoader__.load` 加载入口。工厂从宿主取得 React 和 Zod，样式由 `meta().stylesheets` 提供。修改源码后应重新构建，并把生成文件一同提交。
+## 6. Web 客户端
 
-`host-bridge.js` 复用 `typert.host.js` 的七个严格方法描述。入口先调用 `remote.$mount`，再注入 `remote:approveForMe` 并注册界面。卸载时先撤下界面，再卸载远程方法。适配层区分通信结果和方法返回值，合并同一会话同时发起的相同状态读取。切换会话时重建该会话的组件，忽略旧请求迟到的结果。
+`npm run build` 和 `npm run build:client` 都运行纯 Node 脚本 `scripts/build-client.mjs`，从 `src/client/index.js` 沿静态导入合并模块，生成包入口 `client.js`。DSH 通过 `window.__ModuleLoader__.load` 加载入口。工厂从宿主取得 React 和 Zod，样式由 `meta().stylesheets` 提供。修改源码后应重新构建，并把生成文件一同提交。
+
+`host-bridge.js` 复用 `typert.host.js` 的方法描述。入口先调用 `remote.$mount`，再注入 `remote:approveForMe` 并注册界面。卸载时先撤下界面，再卸载远程方法。适配层区分通信结果和方法返回值，合并同一会话同时发起的相同状态读取。切换会话时重建该会话的组件，忽略旧请求迟到的结果。
 
 `i18n.js` 提供中英文文案。组件订阅 DSH 当前语言，查询状态时上报 `clientLanguage`。插件的 `ui.language` 可单独指定正文与审查理由的语言。导航标签随宿主语言变化。`styles.js` 使用 DSH 的主题色，卡片外框、展开的标题和正文分别使用不同底色。
 
 `components.js` 为审批卡和记录提供共用的操作详情。标题按界面语言显示申请的权限，正文分列操作、目录和理由。命令附带的超时等选项可在「其他执行参数」中展开。写入文件（`write`）时，记录标题显示「写入 notes.md」这样的摘要。`action-format.js` 从文件参数或补丁中提取目标路径，存入 `targetPaths`。详情单列各条路径，可展开「完整参数」查看 JSON。记录中的「复制」优先复制命令，没有命令时复制参数，缺少完整操作时才复制摘要。旧记录缺少 `requestedMode` 时，界面不推断权限。
 
-### 5.1 设置与保存
+### 6.1 设置与保存
 
-`settings-page.js` 通过 `settings.section` 和同编号的 `settings.section.icon` 接入设置导航。插件管理按包名查找 `plugins.bundle.config`，详情页复用同一设置组件。四组表单覆盖全部 20 项。只有 `missingMode` 为真时才显示补入访问模式的入口。
+`settings-page.js` 通过 `settings.section` 和同编号的 `settings.section.icon` 接入设置导航。插件管理按包名查找 `plugins.bundle.config`，详情页复用同一设置组件。五组表单默认展开「核心设置」。只有 `missingMode` 为真时才显示补入访问模式的入口。
+
+「视觉自动审批（CUA）」按当前主面板会话和表单草稿解析模型。未选中会话时参考宿主默认执行模型。模型未启用图片输入时只禁用「按批」和「按次」，保留「会话级授权」与模型策略选择。跟随审查模型时收起视觉模型及强度选框。设置页定期刷新模型目录和可选服务状态，保留未保存的草稿。视觉织造服务可用时才显示借用开关。
 
 「AI 未允许时」选「交给人工决定」才显示人工等待时限。清空输入框或点「设为不限」会将时限设为 `null`，同时隐藏单位「秒」和每次加时的输入框。选「直接拒绝」会隐藏两项。隐藏时保留有效草稿，将无效值恢复为开始编辑时的 `base` 原值。这样改动计数与整组保存的内容一致，`invalidField` 只校验当前适用的人工计时字段。
 
@@ -183,7 +241,7 @@ DSH `0.4.0-rc.1` 的原生访问模式菜单只接受一个名称字符串，图
 
 修订号冲突或补丁覆盖配置时，页面保留草稿并提示如何处理。其他保存错误和补入访问模式失败时，页面会显示宿主给出的简短原因，省略堆栈并截短过长的消息。
 
-### 5.2 对话底栏与审批
+### 6.2 对话底栏与审批
 
 `composer-bar.js` 使用 `conversation.input.left`，`approval-card.js` 使用输入框上方的 `conversation.input.dock`。两个入口都读取当前面板的会话投影。只有主会话选择 `auto-approve` 且后端确认接管时才显示模型选择器。菜单通过宿主的 `useDocumentPortal` 向上展开。选择模型和推理强度后保存对应编号，同一客户端内打开该会话的其他面板随之刷新。清除会话选择后，依次按匹配规则、默认模型和执行模型确定审查模型。
 
@@ -193,11 +251,15 @@ DSH `0.4.0-rc.1` 的原生访问模式菜单只接受一个名称字符串，图
 
 排队和审查中的卡片不显示计时按钮。转人工后，若有 `nextStep`，卡片在未放行原因下方显示建议。限时等待时，顶栏用等宽数字按 `m:ss` 显示剩余时间，并提示到期自动拒绝。加时按钮按 `extendSec` 显示整分钟或秒数。暂停后禁用加时，显示「恢复计时」。不限时只显示等待提示。点击计时按钮后重新查询宿主，鼠标移入、聚焦和展开参数都不会暂停。
 
-长卡片只在正文区滚动，底部操作按钮保持可见。人工卡片本身获得焦点后，Enter 允许一次，Esc 拒绝。焦点在「其他执行参数」上时，Enter 只切换展开状态。按钮保留原生键盘行为，聊天输入框的回车不会提交审批。
+长卡片只在正文区滚动，底部操作按钮保持可见。人工卡片本身获得焦点后，Enter 按按钮显示的范围放行，Esc 拒绝。焦点在「其他执行参数」上时，Enter 只切换展开状态。按钮保留原生键盘行为，聊天输入框的回车不会提交审批。
+
+视觉审批按实际范围显示「允许本会话」「允许本批」或「允许一次」。黄卡先展示审查理由和建议，再列出窗口、目标与可用截图。`visual-preview.js` 优先加载标点图，可切换至原图或局部放大图，点击缩略图查看大图。预览操作不改变倒计时或审批决定。
 
 安全底线拦截发生在排队之前。`approval-hook.js` 为每个根会话暂存最近 3 条拦截提示，30 秒内随 `getPending` 返回，避免频繁扫描记录文件。即时提示根据 `notified` 标明是否已向助手发送建议。历史记录没有发送状态，只列出改写建议。基础记录未保存正文时按规则编号说明原因。
 
-### 5.3 审查记录与验证
+### 6.3 审查记录与验证
+
+视觉记录在摘要中标明审批类别和授权范围。展开完整详情后复用黄卡的预览组件，按需读取所选图片。未附图时显示「本次审批未附截图」。其他采集档位只显示已有的文字信息。
 
 `records-view.js` 注册 `conversation.view`。宿主根据视图列表生成顶栏标签，放不下的标签由 `conversation.session.header.views.actions` 的原生菜单展示。「全部」「仅拒绝与故障」「仅人工」分别显示对应的记录总数。列表按筛选条件分页，展开时按根会话和审批编号读取详情。Token 指标直接显示后端提供的总输入、缓存读取、输出和合计。模型输入、推理、系统提示词和原始回复只在完整采集且对应正文非空时显示。记录宽度受宿主输入区宽度限制，避免按钮与会话宽度拖动条重叠。滚动内容底部预留 96 像素。
 

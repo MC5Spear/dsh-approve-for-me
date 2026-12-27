@@ -4,6 +4,8 @@ import { diagnoseVerdict, reviewPrompt } from './prompt.js'
 
 const retries = Symbol('rateLimitRetries')
 const repaired = Symbol('verdictRepair')
+const visualRounds = Symbol('visualRounds')
+const isVisual = ({ name }) => name === 'visual_crop' || name === 'visual_measure'
 
 // 会话读取和模型调用可能不会立即响应取消。先结束等待，避免阻塞重审或下一条申请。
 export async function abortable(signal, start) {
@@ -82,14 +84,21 @@ function trimResults(results, excess) {
   }
 }
 
-export async function review({ prepared, context, tools, language, signal, stats }) {
-  const system = reviewPrompt(language)
-  const messages = [{ role: 'user', content: context }]
+export async function review({ prepared, context, tools, language, signal, stats, visual, images }) {
+  const system = reviewPrompt(language, visual)
+  if (images?.length) {
+    const labels = { original: '原图', annotated: '标点图', crop: '局部放大图' }
+    context += '\n附图顺序：' + visual.variants.map(key => labels[key]).join('、')
+  }
+  const messages = [{ role: 'user', content: context, ...(images?.length && { images }) }]
   const window = prepared.contextWindow ?? 64_000
-  let definitions = tools.definitions
+  // 同轮可并行调用两类工具，各占一轮。用户插话重审时沿用本次审批的看图次数。
+  let rounds = 0
+  stats[visualRounds] ??= 0
+  const available = () => tools.definitions.filter(tool => isVisual(tool) ? stats[visualRounds] < 2 : rounds < 8)
+  let definitions = available()
   stats.systemPrompt = system
   stats.input = context
-  let rounds = 0
   for (;;) {
     const reply = await callWithRetry(prepared, { system, messages, tools: definitions, signal }, stats)
     signal?.throwIfAborted()
@@ -97,16 +106,19 @@ export async function review({ prepared, context, tools, language, signal, stats
     if (reasoning) stats.reasoning = stats.reasoning ? stats.reasoning + '\n' + reasoning : reasoning
     messages.push({ role: 'assistant', content: text, reasoning, toolCalls })
     if (toolCalls.length) {
-      if (!definitions.length) {
+      if (toolCalls.some(call => !definitions.some(tool => tool.name === call.name))) {
         throw new Error(language === 'en' ? 'The review ended without a decision.' : '审查模型未能给出结论。')
       }
-      rounds++
+      if (toolCalls.some(isVisual)) stats[visualRounds]++
+      if (toolCalls.some(call => !isVisual(call))) rounds++
       stats.toolCalls += toolCalls.length
-      const results = await abortable(signal, () => Promise.all(toolCalls.map(async ({ id, name, args }) => ({
-        role: 'tool', toolCallId: id, name, content: await tools.execute(name, args),
-      }))))
+      const results = await abortable(signal, () => Promise.all(toolCalls.map(async ({ id, name, args }) => {
+        const result = await tools.execute(name, args)
+        return { role: 'tool', toolCallId: id, name, ...(typeof result === 'string' ? { content: result } : result) }
+      })))
       messages.push(...results)
-      if (rounds >= 8 || requestSize({ system, messages, tools: definitions }) > window * 0.75) {
+      definitions = available()
+      if (!definitions.length || requestSize({ system, messages, tools: definitions }) > window * 0.75) {
         definitions = []
         messages.push({ role: 'user', content: '请根据已有材料直接返回最终 JSON 结论。关键风险仍不明确时请拒绝。' })
         trimResults(results, requestSize({ system, messages, tools: definitions }) - inputLimit(prepared))

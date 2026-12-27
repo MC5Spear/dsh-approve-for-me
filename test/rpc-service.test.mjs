@@ -26,6 +26,7 @@ test('one approval travels from the DSH event pair through review, manual decisi
   const hooks = {}, notices = []
   const host = {
     clientLanguages: new WeakMap(),
+    agentDefaultModel: { currentSelection: () => ({ provider: 'local', model: 'default' }) },
     guardNotices: new WeakMap(),
     on: (event, fn) => { hooks[event] = fn }, sessions: new Map([[session.id, session]]),
     permissionPresets: { current: () => 'auto-approve', names: ['auto-approve'] },
@@ -48,13 +49,24 @@ test('one approval travels from the DSH event pair through review, manual decisi
     readSession: (session, signal) => readSession(host, session, signal) })
   t.after(() => runtime.stop())
   bindApproval(host, { runtime, getConfig, createUserMessage: value => value })
-  const rpc = registerRpc({}, class {}, { host, getConfig, runtime, llm, records, models })
+  let available = false
+  const weave = { available: () => available }
+  const rpc = registerRpc({}, class {}, { host, getConfig, runtime, llm, records, models, weave })
   async function invoke(key, args) {
     const { input, output } = schemas[key]
     return output.parse(await rpc[key](input.parse(args)))
   }
   const root = { sessionId: session.id }
-  assert.equal((await invoke('getState', { ...root, clientLanguage: 'en' })).active, true)
+  const settings = await invoke('getState', {})
+  assert.equal(settings.executionModel, 'local/default')
+  assert.deepEqual(settings.selection, { model: 'local/default', effort: '', source: 'execution' })
+  assert.equal((await invoke('getState', { sessionId: 'missing' })).executionModel, '')
+  const state = await invoke('getState', { ...root, clientLanguage: 'en' })
+  assert.equal(state.active, true)
+  assert.equal(state.executionModel, 'local/main')
+  assert.equal(state.visualWeaveAvailable, false)
+  available = true
+  assert.equal((await invoke('getState', root)).visualWeaveAvailable, true)
   assert.equal((await invoke('repairAccessMode', {})).ok, true)
   assert.equal((await invoke('setSessionModel', { ...root, model: 'cloud/r', effort: 'low' })).ok, true)
   assert.deepEqual((await sessionModels(dir)).get(session.id), { model: 'cloud/r', effort: 'low' })
@@ -89,4 +101,74 @@ test('one approval travels from the DSH event pair through review, manual decisi
   assert.equal(await switching, 'native')
   assert.equal(runtime.stats().running, 0)
   assert.equal((await invoke('getRecord', { ...root, approvalId: 'switch' })).source, 'cancelled')
+})
+
+test('visual previews belong to a manual card or a full record in the requested root session', async t => {
+  const dir = await mkdtemp(join(process.cwd(), '.rpc-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const records = createRecords(dir)
+  const request = { sessionId: 'root', approvalId: 'approval', variant: 'annotated' }
+  const attachment = { attachmentId: 'private-ref', mediaType: 'image/png', bytes: 3, width: 90, height: 60 }
+  const metadata = { variant: 'annotated', width: 90, height: 60, label: '标点图' }
+  const details = {
+    sessionId: 'root', rootSessionId: 'root', approvalId: 'approval', category: 'visual', allowScope: 'batch',
+    model: 'local/vision', effort: '', modelName: 'Vision', providerName: 'Local',
+    visual: { usedImages: true, anchor: '窗口 A' }, visualPreview: [{ ...metadata, attachment }],
+  }
+  const card = {
+    ...details, action: { tool: 'cua', summary: 'click', cwd: '.' }, stage: 'manual',
+    remainingSec: 5, paused: false, unlimited: false, extendSec: 20, queueAhead: 0, answerable: true,
+  }
+  let cards = [card]
+  let reads = 0
+  const host = {
+    sessions: new Map(), guardNotices: new WeakMap(),
+    attachments: { async readImage(ref) {
+      reads++
+      assert.deepEqual(ref, attachment)
+      return { ref, data: Uint8Array.of(1, 2, 3) }
+    } },
+  }
+  const runtime = { getPending: () => cards }
+  const rpc = registerRpc({}, class {}, { host, runtime, records })
+  const pending = () => schemas.getPending.output.parse(rpc.getPending({ sessionId: 'root' })).items[0]
+  assert.deepEqual(pending().visualPreview, [metadata])
+  assert.equal(schemas.getPending.output.safeParse({ items: [card] }).success, false)
+  for (const invalid of [
+    { sessionId: 'other' }, { approvalId: 'other' }, { variant: 'original' }, { attachmentRef: attachment },
+  ]) await assert.rejects(rpc.getVisualPreview({ ...request, ...invalid }))
+  assert.equal(reads, 0)
+  const image = { mediaType: 'image/png', base64: 'AQID', width: 90, height: 60, label: '标点图' }
+  assert.deepEqual(schemas.getVisualPreview.output.parse(await rpc.getVisualPreview(request)), image)
+  card.stage = 'reviewing'
+  assert.equal(pending().visualPreview, undefined)
+  await assert.rejects(rpc.getVisualPreview(request))
+  card.stage = 'manual'
+  const pendingRead = rpc.getVisualPreview(request)
+  cards = []
+  await assert.rejects(pendingRead)
+  await assert.rejects(rpc.getVisualPreview(request))
+
+  const row = {
+    ...details, sessionId: 'child', createdAt: 0, summary: 'click', tool: 'cua', modelSource: 'visual',
+    decision: 'rejected', source: 'model', durationMs: 10, queueMs: 0, reviewMs: 10, manualMs: 0, calls: 1, usage: {},
+  }
+  for (const capture of ['summary', 'off', 'full']) {
+    const approval = { sessionId: 'root', approvalId: capture }
+    await records.append({ ...row, approvalId: capture }, { capture })
+    const detail = schemas.getRecord.output.parse(await rpc.getRecord(approval))
+    assert.deepEqual(detail.visualPreview, capture === 'full' ? [metadata] : undefined)
+    const args = { ...approval, variant: 'annotated' }
+    if (capture === 'full') assert.deepEqual(await rpc.getVisualPreview(args), image)
+    else await assert.rejects(rpc.getVisualPreview(args))
+    await assert.rejects(rpc.getVisualPreview({ ...args, sessionId: 'child' }))
+  }
+  await records.append({ ...row, approvalId: 'no-image', visual: { usedImages: false }, visualPreview: undefined },
+    { capture: 'full' })
+  const noImage = { sessionId: 'root', approvalId: 'no-image' }
+  assert.deepEqual((await rpc.getRecord(noImage)).visual, { usedImages: false })
+  await assert.rejects(rpc.getVisualPreview({ ...noImage, variant: 'original' }))
+  const page = schemas.listRecords.output.parse(await rpc.listRecords({ sessionId: 'root' }))
+  assert.ok(page.items.every(item => item.category === 'visual' && !item.visualPreview))
+  assert.equal(reads, 3)
 })

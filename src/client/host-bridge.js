@@ -44,7 +44,8 @@ export function createBridge(ctx) {
     return Promise.all(pending)
   }
 
-  function useState(sessionId, model, composer = false) {
+  function useState(sessionId, model, surface) {
+    const composer = surface === 'composer'
     const clientLanguage = language(useLocale())
     const { revision } = useForm()
     const [snapshot, set] = React.useState({})
@@ -65,6 +66,17 @@ export function createBridge(ctx) {
       load()
       return () => { bars.delete(bar); generation.current++ }
     }, [load, revision, composer, sessionId])
+    // 其他插件和模型可在设置页打开期间启停，配置修订号不一定随之改变。
+    React.useEffect(() => {
+      if (surface !== 'settings' || snapshot.failed) return
+      const resume = () => { if (!document.hidden) void load() }
+      const timer = setTimeout(resume, 5_000)
+      document.addEventListener('visibilitychange', resume)
+      return () => {
+        clearTimeout(timer)
+        document.removeEventListener('visibilitychange', resume)
+      }
+    }, [surface, snapshot, load])
     // 写入成功后的重读也可能断线。只重试读取，避免重复提交用户操作。
     React.useEffect(() => {
       if (!snapshot.failed) return

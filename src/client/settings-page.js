@@ -1,4 +1,5 @@
 import { React, h, models, modelName, Icon } from './components.js'
+import { resolveVisualModel } from '../core/visual-policy.js'
 
 function changedFields(value, base) {
   return Object.entries(value).reduce((total, [key, current]) => {
@@ -81,14 +82,16 @@ function modelSelect(t, list, label, value, set, used = []) {
   const selected = list.find(item => item.id === value)
   return h('select', { 'aria-label': t(label), title: selected?.label, value, onChange: choose },
     label === 'sModel' && h('option', { value: '' }, t('sFollow')),
+    label === 'sVisualModel' && h('option', { value: '' }, t('sNoVisualModel')),
     value && !selected && h('option', { value }, t('sUnavailable')),
     list.map(({ id, label }) => h('option', { key: id, value: id, disabled: id !== value && used.includes(id) }, label)))
 }
 
-function effortSelect(t, list, { model, effort = '' }, set, rule = false) {
+function effortSelect(t, list, { model, effort = '' }, set, label = 'sEffort') {
+  const rule = label === 'sRuleEffort'
   const efforts = list.find(item => item.id === model)?.efforts ?? []
   return h('select', {
-    'aria-label': t(rule ? 'sRuleEffort' : 'sEffort'), value: effort,
+    'aria-label': t(label), value: effort,
     disabled: !effort && (rule ? efforts.length === 0 : efforts.length < 2),
     onChange: event => set(event.target.value),
   }, h('option', { value: '' }, t(rule ? 'cAuto' : 'sEffortAuto')),
@@ -116,16 +119,22 @@ function Rules({ t, list, rows, change, limits = false }) {
         h('label', null, t('sTarget'), modelSelect(t, list, 'sTarget', row.model, model => patch(
           limits ? { model } : { model, effort: '' }), limits ? used : [])),
         limits ? numberInput(t, 'sLimits', row.max, max => patch({ max }), 'sReviews')
-          : h('label', null, t('sRuleEffort'), effortSelect(t, list, row, effort => patch({ effort }), true)),
+          : h('label', null, t('sRuleEffort'), effortSelect(t, list, row, effort => patch({ effort }), 'sRuleEffort')),
         h('button', {
           className: 'afm-btn afm-delete', type: 'button', onClick: () => change(rows.filter((_, i) => i !== index)),
         }, t('sDelete')))
     }))
 }
 
-function SettingGroups({ t, value, change, catalog }) {
-  const { manual, reviewer, trigger, ui, concurrency, records } = value
+function SettingGroups({ t, value, change, state }) {
+  const { catalog, selection, executionModel, visualWeaveAvailable } = state
+  const { manual, reviewer, trigger, ui, concurrency, records, visual } = value
   const list = models(catalog)
+  const supportsImage = id => list.find(item => item.id === id)?.supportsImage === true
+  const resolved = resolveVisualModel(value, executionModel || (selection.source === 'execution' ? selection.model : ''),
+    selection.source === 'session' ? selection : undefined, supportsImage)
+  const visualModel = list.find(item => item.id === resolved.model)
+  const canSee = visualModel?.supportsImage === true
   const patch = (group, fields) => change({ [group]: { ...value[group], ...fields } })
   const update = (group, key) => next => group ? patch(group, { [key]: next }) : change({ [key]: next })
   const row = (title, help, control) => h('div', { className: 'afm-sfield' },
@@ -136,10 +145,10 @@ function SettingGroups({ t, value, change, catalog }) {
     role: 'switch', type: 'button', className: 'afm-switch', 'aria-label': t(title),
     'aria-checked': checked, onClick: () => set(!checked),
   }, h('span')))
-  const segment = (title, current, set, options, help) => row(title, help,
+  const segment = (title, current, set, options, help, disabled = []) => row(title, help,
     h('div', { className: 'afm-segment', role: 'group', 'aria-label': t(title) },
       Object.entries(options).map(([id, key]) => h('button', {
-        key: id, type: 'button', 'aria-pressed': current === id, onClick: () => set(id),
+        key: id, type: 'button', 'aria-pressed': current === id, disabled: disabled.includes(id), onClick: () => set(id),
       }, t(key)))))
   const fallback = { reject: 'sReject', ask: 'sAsk' }
   const cardStyle = { compact: 'sCompact', expanded: 'sExpanded' }
@@ -147,6 +156,8 @@ function SettingGroups({ t, value, change, catalog }) {
   const language = { auto: 'sAuto', zh: 'sChinese', en: 'sEnglish' }
   const notify = { all: 'sAll', reject: 'sRejections', off: 'sOff' }
   const capture = { off: 'sBasic', summary: 'sSummary', full: 'sFull' }
+  const modes = { session: 'sSession', batch: 'sBatch', 'per-action': 'sPerAction' }
+  const policies = { follow: 'sVisualFollow', prefer: 'sVisualPrefer', fallback: 'sVisualFallback' }
   const group = (title, summary, ...children) => h(Group, {
     title: t(title), summary: summary.filter(Boolean).join(' · '), initial: title === 'sCore',
   }, ...children)
@@ -176,6 +187,28 @@ function SettingGroups({ t, value, change, catalog }) {
     toggle('sSubagents', trigger.subagents, update('trigger', 'subagents')),
     toggle('sShare', reviewer.allowShareReads, update('reviewer', 'allowShareReads')),
     segment('sEscalation', value.allowEscalationTo, update(null, 'allowEscalationTo'), escalation, 'sEscalationHelp')),
+
+    group('sVisual', [t(modes[visual.mode]), t(policies[visual.modelPolicy])],
+    h('div', { className: 'afm-vision-settings' },
+      segment('sVisualMode', visual.mode, update('visual', 'mode'), modes, 'sVisualModeHelp',
+        canSee ? [] : ['batch', 'per-action']),
+      h('div', { className: 'afm-vision-status', role: 'status' },
+        visualModel && h('strong', null, t('sVisualResolved', { model: visualModel.label }), ' · ',
+          t(canSee ? 'sImageYes' : 'sImageNo')),
+        !canSee && visual.mode !== 'session' && h('div', null, t(value.fallback === 'ask' ? 'sImageAsk' : 'sImageReject')),
+        !canSee && h('div', null, t(visualModel ? 'sImageHint' : 'sUnknownHint'))),
+      segment('sVisualPolicy', visual.modelPolicy, update('visual', 'modelPolicy'), policies,
+        policies[visual.modelPolicy] + 'Help'),
+      visual.modelPolicy !== 'follow' && h('div', { className: 'afm-pair afm-vision-pair' },
+        modelSelect(t, list.map(item => ({
+          ...item, label: t(item.supportsImage ? 'sImageYes' : 'sImageNo') + ' · ' + item.label,
+        })), 'sVisualModel', visual.model, model => patch('visual', { model, effort: 'auto' })),
+        effortSelect(t, list, { ...visual, effort: visual.effort === 'auto' ? '' : visual.effort },
+          effort => patch('visual', { effort: effort || 'auto' }), 'sVisualEffort')),
+      visualWeaveAvailable === true && toggle('sBorrow', visual.borrowVisualWeave, update('visual', 'borrowVisualWeave')),
+      h('div', { className: 'afm-visual-notes afm-muted' },
+        ['sVisualInputs', 'sVisualCost', 'sVisualTime', 'sVisualPrivacy', 'sVisualExit'].map(key =>
+          h('div', { key }, t(key)))))),
 
     group('sConcurrency', [t('sGlobal', { n: concurrency.max ?? t('sUnlimited') }),
       concurrency.allowParallelTask ? t('sParallelCount', { n: concurrency.perTaskMax }) : t('sSerial'),
@@ -298,7 +331,7 @@ export function SettingsPage({ bridge, state, t, refresh, revision, failed }) {
       h('div', null, h('strong', null, t('sTitle')), h('div', { className: 'afm-muted' }, t('sIntro')))),
     state.missingMode === true && !failed && h(RepairMode, { bridge, t, refresh }),
     value ? h('fieldset', { disabled: saving || !ready || !form.writable || (!current && !dirty) },
-      h(SettingGroups, { t, value, change, catalog: state.catalog }))
+      h(SettingGroups, { t, value, change, state }))
       : h('div', { className: 'afm-err', role: 'alert' }, t('sBadConfig')),
     value && h('footer', { className: 'afm-save' },
       h('div', { role: 'status', className: 'afm-message', 'data-status': status },

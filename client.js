@@ -89,6 +89,15 @@ body[data-ds-dark-theme] .afm {
 .afm-experiment { color: var(--afm-accent); background: var(--afm-soft); font-size: 11px; padding: 2px 5px; border-radius: 5px; margin-left: 6px }
 .afm-parallel, .afm-manual { margin-bottom: 12px; border-radius: 10px; padding: 12px; animation: afm-expand .2s ease-out }
 .afm-manual { background: var(--afm-panel); padding-block: 2px }
+.afm-vision-settings .afm-sfield:has(.afm-segment) { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px }
+.afm-vision-settings .afm-segment { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)) }
+.afm-vision-settings .afm-segment > button { text-wrap: balance; min-width: 0; padding-inline: 6px }
+.afm-vision-pair { padding: 10px; margin-bottom: 8px; background: var(--afm-panel); border-radius: 10px; animation: afm-expand .2s ease-out }
+.afm-vision-status { border-radius: 8px; background: var(--afm-soft); padding: 8px 10px; font-size: 12px }
+.afm-vision-status > div { margin-top: 3px }
+.afm-visual-notes { display: grid; gap: 5px; border-top: 1px solid var(--afm-line); padding: 12px 0 }
+.afm-visual-notes > div { display: flex; gap: 7px }
+.afm-visual-notes > div::before { content: '•'; color: var(--afm-muted) }
 .afm-parallel { background: color-mix(in srgb,var(--afm-warn) 10%, transparent) }
 .afm-parallel [role="note"] { font-size: 12px; color: var(--afm-warn) }
 .afm-parallel .afm-sfield { padding: 9px 0 0 }
@@ -114,7 +123,7 @@ body[data-ds-dark-theme] .afm {
   .afm-settings .afm-segment > button { flex: 1 1 0; min-width: 0; padding-inline: 5px }
 }
 @media (prefers-reduced-motion: reduce) {
-  .afm-parallel, .afm-manual { animation: none }
+  .afm-parallel, .afm-manual, .afm-vision-pair { animation: none }
   .afm-switch, .afm-switch span { transition: none }
 }
 
@@ -230,6 +239,17 @@ body[data-ds-dark-theme] .afm {
   .afm-record-filters { gap:4px }
   .afm-record-filters .afm-btn { padding-inline:5px }
 }
+` + `
+.afm-visual { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; overflow-wrap: anywhere }
+.afm-visual summary { cursor: pointer; color: var(--afm-muted) }
+.afm-visual-tabs { flex-wrap: wrap; justify-self: start; max-width: 100% }
+.afm-visual-thumb { display: grid; place-items: center; width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--afm-line); border-radius: 8px; background: var(--afm-panel) }
+.afm .afm-visual-thumb:enabled { cursor: zoom-in }
+.afm-visual-thumb img { display: block; max-width: 100%; max-height: min(28dvh, 220px); object-fit: contain }
+.afm-dock .afm-visual-thumb img { max-height: 120px }
+.afm-visual-dialog { margin: auto; padding: 10px; border: 1px solid var(--afm-line); border-radius: 12px; background: var(--afm-bg); color: var(--afm-fg); max-width: 96vw; max-height: 96dvh }
+.afm-visual-dialog::backdrop { background: #0009 }
+.afm-visual-dialog img { display: block; margin: 8px auto 0; max-width: 100%; max-height: calc(96dvh - 72px); object-fit: contain }
 ` } } }),
   factory: require => {
 'use strict'
@@ -327,6 +347,10 @@ const config = object({
     model: modelChoice, effort: text, timeoutSec: positive, allowShareReads: flag,
     modelRules: z.array(object({ parent: route, model: route, effort: text.optional() })),
   }),
+  visual: object({
+    mode: z.enum(['session', 'batch', 'per-action']), modelPolicy: z.enum(['follow', 'prefer', 'fallback']),
+    model: modelChoice, effort: text, borrowVisualWeave: flag,
+  }),
   concurrency: object({
     max: positive.nullable(), allowParallelTask: flag, perTaskMax: z.int().min(2),
     models: z.array(object({ model: route, max: positive })),
@@ -339,7 +363,7 @@ const config = object({
 const named = { id, name: text }
 const catalog = z.array(object({
   ...named,
-  models: z.array(object({ ...named, efforts: z.array(object(named)), defaultEffort: text.optional() })),
+  models: z.array(object({ ...named, supportsImage: flag, efforts: z.array(object(named)), defaultEffort: text.optional() })),
 }))
 const action = object({
   tool: text, summary: text, cwd: text, command: text.optional(), params: text.optional(),
@@ -347,12 +371,17 @@ const action = object({
   workdir: text.optional(), justification: text.optional(), requestedMode: access.optional(),
 })
 const approval = { sessionId: id, approvalId: id }
+const variant = z.enum(['original', 'annotated', 'crop'])
+const image = { width: positive, height: positive, label: text }
+const visualPreview = z.array(object({ variant, ...image })).optional()
 const common = {
   ...approval, rootSessionId: id, model: text, effort: text, modelName: text, providerName: text,
   rationale: text.optional(), nextStep: text.optional(),
+  category: z.enum(['sandbox', 'visual']).optional(), allowScope: z.enum(['once', 'batch', 'session']).optional(),
+  visual: object({ usedImages: flag, anchor: text.optional(), annotationSkippedReason: text.optional() }).optional(),
 }
 const pending = object({
-  ...common, action, stage: z.enum(['queued', 'reviewing', 'manual']),
+  ...common, action, visualPreview, stage: z.enum(['queued', 'reviewing', 'manual']),
   remainingSec: count.nullable(), paused: flag, unlimited: flag, extendSec: positive,
   queueAhead: count, answerable: flag,
 })
@@ -363,7 +392,7 @@ const usage = object({
   cacheWriteTokens: count, outputTokens: count, totalTokens: count,
 }).partial()
 const row = object({
-  ...common, capture, createdAt: count, summary: text, tool: text, modelSource: source,
+  ...common, capture, createdAt: count, summary: text, tool: text, modelSource: source.or(z.literal('visual')),
   decision: z.enum(['allowed-once', 'rejected']),
   source: z.enum(['model', 'manual', 'fault', 'guard', 'limit', 'timeout', 'cancelled', 'expired']),
   reviewSource: z.enum(['model', 'fault', 'timeout']).optional(),
@@ -374,7 +403,7 @@ const row = object({
   authorization: z.enum(['explicit', 'implied', 'missing', 'conflicting']).optional(),
 })
 const detail = row.extend({
-  action: action.optional(), systemPrompt: text.optional(), input: text.optional(),
+  action: action.optional(), visualPreview, systemPrompt: text.optional(), input: text.optional(),
   reasoning: text.optional(), rawOutput: text.optional(),
 })
 
@@ -384,6 +413,7 @@ const schemas = {
     input: object({ sessionId: id.optional(), clientLanguage: z.enum(['zh', 'en']).optional() }),
     output: object({
       config: config.nullable(), active: flag, missingMode: flag, catalog,
+      executionModel: text, visualWeaveAvailable: flag,
       selection: object({ model: text, effort: text, source }),
       concurrency: object({ running: count, queued: count }),
     }),
@@ -410,6 +440,10 @@ const schemas = {
     }),
   },
   getRecord: { input: object(approval), output: detail.nullable() },
+  getVisualPreview: {
+    input: object({ ...approval, variant }),
+    output: object({ ...image, mediaType: id, base64: id }),
+  },
 }
 
 const packageName = 'dsh-approve-for-me'
@@ -471,7 +505,7 @@ const copy = {
   H3Advice: ['请先下载到工作区，核对来源和内容后再申请运行。', 'Download to the workspace and check the source and contents before requesting execution.'],
 
   sTitle: ['自动审批', 'Auto approval'],
-  sIntro: ['点击对话底栏的当前访问模式（如「工作区内修改」），选择「自动审批」。独立模型会审查超出工作区沙箱范围的申请。', 'Click the current access mode in the chat bar and choose 自动审批 (Auto approval). A separate model reviews requests to go beyond the workspace sandbox.'],
+  sIntro: ['在对话底栏的访问模式中选择「自动审批」，由独立模型审查超出工作区沙箱范围的申请。你还可以在下方开启电脑操作审批。', 'Choose 自动审批 (Auto approval) in the chat bar’s access mode menu to review requests beyond the workspace sandbox. You can also turn on computer use review below.'],
   sMissing: ['访问模式中缺少「自动审批」', 'Auto approval is missing from Access mode'],
   sMissingHelp: ['补入后会保留现有访问模式和默认选择。', 'Your other modes and default selection will stay the same.'],
   sRepair: ['一键补入自动审批模式', 'Add Auto approval'],
@@ -485,7 +519,7 @@ const copy = {
   sPaused: ['已暂停', 'Paused'],
   sModel: ['默认审查模型', 'Default review model'],
   sDataTitle: ['审查会发送哪些资料？', 'What does the review model receive?'],
-  sData: ['所选模型服务会收到待审命令或参数、相关用户指令、工作目录，以及审查时按需读取的文件和会话片段。', 'The model provider receives the command or arguments, relevant user instructions, working directory, and any file or conversation excerpts read during the review.'],
+  sData: ['模型服务会收到待审命令或参数、相关用户指令、工作目录，以及按需读取的文件和会话片段。视觉审批还会发送相关窗口的截图。', 'The provider receives the command or arguments, relevant user instructions, working directory, and any file or conversation excerpts read during review. Visual reviews can also include window screenshots.'],
   sModelHelp: ['也可以在对话底栏单独指定当前会话的审查模型。', 'You can override this model for a single session in the chat bar.'],
   sFollow: ['默认（跟随当前执行模型）', 'Default (use the current execution model)'],
   sExecution: ['跟随执行模型', 'Use execution model'],
@@ -512,7 +546,7 @@ const copy = {
   sStyleHelp: ['随时可以展开卡片，查看操作或接管审批。', 'Expand the card to see the action or take over.'],
   sCompact: ['简洁状态条', 'Compact'],
   sExpanded: ['直接展开', 'Expanded'],
-  sSubagents: ['自动审批子代理的提权申请', 'Review subagent requests'],
+  sSubagents: ['自动审批子代理的申请', 'Review subagent requests'],
   sSubagentsHelp: ['主会话选择「自动审批」时，一并审查子代理的申请。', 'Include subagents when the main session uses Auto approval.'],
   sWithSubs: ['含子代理', 'Include subagents'],
   sMainOnly: ['仅主会话', 'Main session only'],
@@ -520,9 +554,39 @@ const copy = {
   sShareHelp: ['关闭时跳过网络共享路径和映射的网络驱动器。', 'When off, skip network shares and mapped network drives.'],
   sEscalation: ['最高可批权限', 'Maximum access'],
   sAccessLimit: ['审批上限为{level}', 'Limit: {level}'],
-  sEscalationHelp: ['超出上限的申请会直接被拒绝。', 'Requests above this level are denied immediately.'],
+  sEscalationHelp: ['超出上限的沙箱提权申请会直接被拒绝。此上限不影响电脑操作。', 'Sandbox requests above this level are denied immediately. This limit does not apply to computer use.'],
   sWorkspace: ['工作区内修改', 'Workspace write'],
   sFullAccess: ['完全权限', 'Full access'],
+  sVisual: ['视觉自动审批（CUA）', 'Visual auto approval (CUA)'],
+  sVisualMode: ['电脑操作审批方式', 'Computer use approval'],
+  sSession: ['会话级授权（默认）', 'Session (default)'],
+  sBatch: ['按批（推荐）', 'Batch (recommended)'],
+  sPerAction: ['按次', 'Per action'],
+  sVisualModeHelp: ['默认由你在 DSH 中确认应用和键鼠权限。按批或按次时，AI 会审查这些授权和具体操作。按批时，同一脚本对同一窗口的连续操作只审一次。', 'By default, you approve app and input access in DSH. Batch and per-action modes let AI review access and actions. Batch mode reviews a window once per script.'],
+  sVisualResolved: ['当前视觉审查模型为 {model}', 'Visual reviewer · {model}'],
+  sImageYes: ['支持图片', 'Image input on'],
+  sImageNo: ['未启用图片输入', 'Image input off'],
+  sImageHint: ['请在 DSH 模型设置中勾选图片输入，或在下方指定支持图片的视觉模型。', 'Enable image input in DSH model settings or choose a model with image input below.'],
+  sImageAsk: ['模型无法看图时，主会话的视觉审批会交给你决定。', 'If the model cannot read images, you’ll decide visual requests in the main session.'],
+  sImageReject: ['模型无法看图时，视觉审批会直接拒绝。', 'If the model cannot read images, visual requests will be rejected.'],
+  sUnknownHint: ['暂时无法确定审查模型。要选按批或按次，请在下方指定支持图片的模型，或在「核心设置」选择已在 DSH 中启用图片输入的模型。', 'The review model is unknown. To use batch or per-action review, choose a model with image input enabled in DSH below or in Core settings.'],
+  sVisualPolicy: ['视觉审查模型的选择方式', 'Which model reviews computer use?'],
+  sVisualFollow: ['跟随审查模型（默认）', 'Use reviewer (default)'],
+  sVisualFollowHelp: ['沿用当前审查模型和推理强度。', 'Use the current review model and its reasoning effort.'],
+  sVisualPrefer: ['优先使用指定视觉模型', 'Prefer visual model'],
+  sVisualPreferHelp: ['如果你在对话底栏手选的审查模型支持图片，就沿用它和它的推理强度。其他情况优先用下方模型。', 'A model you pick in the chat bar takes priority, with its reasoning effort, if it accepts images. Otherwise, the model below takes priority.'],
+  sVisualFallback: ['仅不支持图片时回退', 'If reviewer can’t see images'],
+  sVisualFallbackHelp: ['只有当前审查模型未启用图片输入时，才改用下方模型。', 'Use the model below only when the current reviewer has no image input.'],
+  sVisualModel: ['视觉审查模型', 'Visual review model'],
+  sNoVisualModel: ['未指定（沿用审查模型）', 'No override (use review model)'],
+  sVisualEffort: ['视觉审查推理强度', 'Visual review reasoning effort'],
+  sBorrow: ['允许审查模型借用视觉织造的精细看图工具', 'Let the reviewer use Visual Weave for closer inspection'],
+  sBorrowHelp: ['模型可裁切、放大或分析本次截图，最多两轮。', 'The model can crop, zoom or measure this screenshot for up to two rounds.'],
+  sVisualInputs: ['请按模型实际能力设置图片输入。给纯文本模型勾选此项会导致识图失败，还可能消耗大量 Token。DSH 能否截屏取决于执行模型的图片能力或宿主的截图设置。', 'Only enable image input for models that can see images. A text-only model will fail to read them and may waste many tokens. DSH also needs image support from the execution model or its screenshot configuration to take screenshots.'],
+  sVisualCost: ['按批和按次都会增加等待时间和 Token 用量。等待时画面可能已变，不适合动画、视频校准等实时操作。按次开销更大，仅建议用于对可靠性要求很高的任务。', 'Both modes add latency and token costs. The screen can change during review, so avoid these modes for animation or video calibration. Reserve the slower per-action review for tasks that require exceptional reliability.'],
+  sVisualTime: ['等待审批时，脚本仍可能超时。人工暂停只会暂停审批倒计时。', 'Scripts can time out while awaiting approval. Pausing only stops the manual review timer.'],
+  sVisualPrivacy: ['截图通过 DSH 附件发送给模型，文本脱敏不会给图片打码。只有「完整详情」在记录中保留预览。', 'DSH sends screenshots as attachments. Text redaction does not mask images. Only Full details keeps previews in review records.'],
+  sVisualExit: ['退出视觉自动审批后，本会话已授予的应用和键鼠权限仍然有效。建议新开会话。', 'Existing app and input permissions remain in effect after you turn off visual review. Start a new session to avoid reusing them.'],
   sConcurrency: ['并发与模型规则', 'Concurrency and model rules'],
   sGlobal: ['全局上限 {n}', 'Global {n}'],
   sMax: ['全局同时审查上限', 'Global review limit'],
@@ -558,7 +622,7 @@ const copy = {
   sRejections: ['仅拒绝与故障', 'Denials and errors'],
   sOff: ['关闭', 'Off'],
   sCapture: ['审查记录采集', 'Record detail'],
-  sCaptureHelp: ['「完整详情」还会保存推理过程、模型输入、系统提示词和原始回复。', 'With Full details, records also include reasoning, model input, the system prompt and the raw response.'],
+  sCaptureHelp: ['「完整详情」还会保存推理过程、模型输入、系统提示词和原始回复。视觉审批附有截图时，也会保留预览。', 'Full details also saves reasoning, model input, the system prompt, the raw response and previews of any screenshots used in visual reviews.'],
   sBasic: ['仅基础', 'Basic'],
   sSummary: ['仅摘要', 'Summary'],
   sFull: ['完整详情', 'Full details'],
@@ -589,6 +653,7 @@ const copy = {
   cSource_execution: ['跟随执行模型', 'Using the execution model'],
   cSource_global: ['使用默认审查模型', 'Using the default model'],
   cSource_rule: ['按执行模型匹配', 'Matched by a model rule'],
+  cSource_visual: ['指定的视觉模型', 'Selected visual model'],
   cFollow: ['默认（跟随当前执行模型）', 'Default (use the current execution model)'],
   cDefault: ['默认（按设置选择审查模型）', 'Default (use review settings)'],
   cAuto: ['自动', 'Auto'],
@@ -611,7 +676,7 @@ const copy = {
   aAddSeconds: ['+{n} 秒', '+{n} s'],
   aPause: ['暂停', 'Pause'],
   aResume: ['恢复计时', 'Resume'],
-  aKeys: ['Esc 拒绝 · Enter 允许一次', 'Esc to reject · Enter to allow once'],
+  aKeys: ['Esc 拒绝 · Enter {allow}', 'Esc to reject · Enter to {allow}'],
   aFocus: ['聚焦卡片可用快捷键', 'Focus the card for shortcuts'],
   aEarly: ['你可以直接决定', 'You can decide now'],
   aReject: ['拒绝', 'Reject'],
@@ -660,6 +725,7 @@ const copy = {
   rFrom_global: ['默认审查模型', 'Default review model'],
   rFrom_rule: ['按执行模型匹配', 'Matched by execution model'],
   rFrom_execution: ['跟随执行模型', 'Same as execution model'],
+  rFrom_visual: ['指定的视觉模型', 'Selected visual model'],
   rUnknownModel: ['未记录模型名称', 'Model name unavailable'],
   rNoModel: ['未调用模型', 'No model used'],
   rSource: ['决定来源', 'Decision source'],
@@ -737,7 +803,8 @@ function createBridge(ctx) {
     return Promise.all(pending)
   }
 
-  function useState(sessionId, model, composer = false) {
+  function useState(sessionId, model, surface) {
+    const composer = surface === 'composer'
     const clientLanguage = language(useLocale())
     const { revision } = useForm()
     const [snapshot, set] = React.useState({})
@@ -758,6 +825,17 @@ function createBridge(ctx) {
       load()
       return () => { bars.delete(bar); generation.current++ }
     }, [load, revision, composer, sessionId])
+    // 其他插件和模型可在设置页打开期间启停，配置修订号不一定随之改变。
+    React.useEffect(() => {
+      if (surface !== 'settings' || snapshot.failed) return
+      const resume = () => { if (!document.hidden) void load() }
+      const timer = setTimeout(resume, 5_000)
+      document.addEventListener('visibilitychange', resume)
+      return () => {
+        clearTimeout(timer)
+        document.removeEventListener('visibilitychange', resume)
+      }
+    }, [surface, snapshot, load])
     // 写入成功后的重读也可能断线。只重试读取，避免重复提交用户操作。
     React.useEffect(() => {
       if (!snapshot.failed) return
@@ -789,9 +867,272 @@ function createBridge(ctx) {
 return { remote, createBridge }
 })()
 
+// src/config.js
+const config = (() => {
+const choices = {
+  fallback: ['reject', 'ask'],
+  allowEscalationTo: ['danger-full-access', 'workspace-write'],
+  notify: ['all', 'reject', 'off'],
+  language: ['auto', 'zh', 'en'],
+  cardStyle: ['compact', 'expanded'],
+  capture: ['summary', 'off', 'full'],
+  mode: ['session', 'batch', 'per-action'],
+  modelPolicy: ['follow', 'prefer', 'fallback'],
+}
+
+function createConfigSchema(Schema) {
+  const option = key => Schema.union(choices[key]).default(choices[key][0])
+  const integer = (min = 1) => Schema.number().step(1).min(min)
+  const model = Schema.string().required()
+  const fields = {
+    enabled: Schema.boolean().default(true),
+    fallback: option('fallback'),
+    // Schemastery 会用默认值替换 null。由 normalizeConfig 区分不限时和无效的加时值。
+    manual: Schema.object({ timeoutSec: integer(), extendSec: integer() }).default({}),
+    allowEscalationTo: option('allowEscalationTo'),
+    notify: option('notify'),
+    reviewer: Schema.object({
+      model: Schema.string().default(''),
+      effort: Schema.string().default(''),
+      timeoutSec: integer().default(180),
+      allowShareReads: Schema.boolean().default(false),
+      modelRules: Schema.array(Schema.object({ parent: model, model, effort: Schema.string() })).default([]),
+    }).default({}),
+    visual: Schema.object({
+      mode: option('mode'), modelPolicy: option('modelPolicy'),
+      model: Schema.string().default(''), effort: Schema.string().default('auto'),
+      borrowVisualWeave: Schema.boolean().default(false),
+    }).default({}),
+    trigger: Schema.object({ subagents: Schema.boolean().default(true) }).default({}),
+    ui: Schema.object({ cardStyle: option('cardStyle'), language: option('language') }).default({}),
+    concurrency: Schema.object({
+      // Schemastery 会用默认值替换 null。这里保留 null，表示不限并发数。
+      max: integer(),
+      allowParallelTask: Schema.boolean().default(false),
+      perTaskMax: integer(2).default(2),
+      models: Schema.array(Schema.object({ model, max: integer().required() })).default([]),
+    }).default({}),
+    records: Schema.object({ capture: option('capture'), keepSessions: integer() }).default({}),
+  }
+  // 保留无效输入，交由插件暂停接管。每个分组都可独立热更新。
+  return Schema.object(Object.fromEntries(Object.entries(fields).map(([key, field]) =>
+    [key, Schema.union([field, Schema.any()]).volatile()])))
+}
+
+function invalid(key) {
+  throw new TypeError(`请检查自动审批设置中的 ${key}。`)
+}
+
+function group(value = {}, key) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(key)
+  return value
+}
+
+function option(key, value = choices[key][0]) {
+  return choices[key].includes(value) ? value : invalid(key)
+}
+
+function flag(key, value, fallback) {
+  if (value === undefined) return fallback
+  return typeof value === 'boolean' ? value : invalid(key)
+}
+
+function integer(key, value, min = 1) {
+  return Number.isSafeInteger(value) && value >= min ? value : invalid(key)
+}
+
+function text(key, value = '') {
+  return typeof value === 'string' ? value.trim() : invalid(key)
+}
+
+function modelId(value) {
+  const id = text('model', value)
+  return /^[^/\s]+\/\S+$/.test(id) ? id : invalid('model')
+}
+
+function rules(key, values = []) {
+  if (!Array.isArray(values)) invalid(key)
+  return values.map(value => {
+    const { model, parent, max, effort } = group(value, key)
+    if (key === 'models') return { model: modelId(model), max: integer(key, max) }
+    return { parent: modelId(parent), model: modelId(model), effort: text('effort', effort) }
+  })
+}
+
+function normalizeConfig(raw = {}) {
+  const read = key => typeof raw[key]?.get === 'function' ? raw[key].get() : raw[key]
+  group(raw, 'config')
+  const { timeoutSec: manualTimeout = 300, extendSec = 180 } = group(read('manual'), 'manual')
+  const reviewer = group(read('reviewer'), 'reviewer')
+  const visual = group(read('visual'), 'visual')
+  const trigger = group(read('trigger'), 'trigger')
+  const ui = group(read('ui'), 'ui')
+  const concurrency = group(read('concurrency'), 'concurrency')
+  const records = group(read('records'), 'records')
+  const { max = 4, perTaskMax = 2 } = concurrency
+  const { keepSessions = null } = records
+  const { timeoutSec = 180 } = reviewer
+  const model = text('model', reviewer.model)
+  const visualModel = text('visual.model', visual.model)
+  return {
+    enabled: flag('enabled', read('enabled'), true),
+    fallback: option('fallback', read('fallback')),
+    manual: {
+      timeoutSec: manualTimeout === null ? null : integer('manual.timeoutSec', manualTimeout),
+      extendSec: integer('manual.extendSec', extendSec),
+    },
+    allowEscalationTo: option('allowEscalationTo', read('allowEscalationTo')),
+    notify: option('notify', read('notify')),
+    reviewer: {
+      model: model && modelId(model),
+      effort: text('effort', reviewer.effort),
+      timeoutSec: integer('timeoutSec', timeoutSec),
+      allowShareReads: flag('allowShareReads', reviewer.allowShareReads, false),
+      modelRules: rules('modelRules', reviewer.modelRules),
+    },
+    visual: {
+      mode: option('mode', visual.mode),
+      modelPolicy: option('modelPolicy', visual.modelPolicy),
+      model: visualModel && modelId(visualModel),
+      effort: text('visual.effort', visual.effort) || 'auto',
+      borrowVisualWeave: flag('visual.borrowVisualWeave', visual.borrowVisualWeave, false),
+    },
+    trigger: { subagents: flag('subagents', trigger.subagents, true) },
+    ui: { cardStyle: option('cardStyle', ui.cardStyle), language: option('language', ui.language) },
+    concurrency: {
+      max: max === null ? null : integer('max', max),
+      allowParallelTask: flag('allowParallelTask', concurrency.allowParallelTask, false),
+      perTaskMax: integer('perTaskMax', perTaskMax, 2),
+      models: rules('models', concurrency.models),
+    },
+    records: {
+      capture: option('capture', records.capture),
+      keepSessions: keepSessions === null ? null : integer('keepSessions', keepSessions),
+    },
+  }
+}
+
+function resolveModel({ reviewer }, executionModel, override) {
+  if (override?.model) return { model: override.model, effort: override.effort ?? '', source: 'session' }
+  const rule = reviewer.modelRules.find(item => item.parent === executionModel)
+  if (rule) return { model: rule.model, effort: rule.effort ?? '', source: 'rule' }
+  return {
+    model: reviewer.model || executionModel,
+    effort: reviewer.effort,
+    source: reviewer.model ? 'global' : 'execution',
+  }
+}
+return { createConfigSchema, normalizeConfig, resolveModel }
+})()
+
+// src/core/visual-policy.js
+const visual_policy = (() => {
+const { resolveModel } = config
+
+function checkReviewerImages({ modelPolicy, model }, selection) {
+  return !!model && (modelPolicy === 'fallback' || (modelPolicy === 'prefer' && selection.source === 'session'))
+}
+
+function resolveVisualModel(config, executionModel, override, supportsImage) {
+  const normal = resolveModel(config, executionModel, override)
+  const { modelPolicy, model, effort } = config.visual
+  if (!model || modelPolicy === 'follow') return normal
+  if (checkReviewerImages(config.visual, normal) && supportsImage(normal.model) === true) return normal
+  return { model, effort: effort === 'auto' ? '' : effort, source: 'visual' }
+}
+
+const reads = new Set([
+  'getCapabilities', 'listApps', 'findApps', 'listWindows', 'getState', 'listActions', 'getActionSchema', 'screenshot',
+])
+const writes = new Set([
+  'launchApp', 'activate', 'show', 'performAction', 'invoke', 'setValue', 'selectText', 'typeText', 'paste',
+  'pressKey', 'sendKeyEvent', 'mouseMove', 'toggleMouse', 'click', 'scroll', 'drag',
+])
+
+function classifyCua(method) {
+  if (reads.has(method)) return 'read'
+  if (method === 'getApp') return 'app'
+  if (writes.has(method)) return 'write'
+}
+
+const batchKey = exec => JSON.stringify([exec.agent.session?.id ?? exec.agent.id, exec.rootCallId ?? exec.callId])
+
+function windowKey({ appHandle, windowId } = {}) {
+  if (appHandle && windowId) return JSON.stringify([appHandle, windowId])
+}
+
+function inputKey({ method, params }) {
+  const name = method === 'sendKeyEvent' ? params.key : method === 'toggleMouse' ? params.mouseButton : null
+  if (!name || !params.appHandle) return
+  return JSON.stringify([params.appHandle, params.windowId, method, name, params.useSystemInput === true])
+}
+
+function createVisualPolicy() {
+  const batches = new Map()
+  // 键鼠可能跨程序保持按下。只有同一个 Agent 才能释放自己按下的键或按钮。
+  const heldInputs = new WeakMap()
+  function batch(exec) {
+    const key = batchKey(exec)
+    if (!batches.has(key)) batches.set(key, { allowed: new Set(), denied: false })
+    return batches.get(key)
+  }
+  return {
+    begin(exec) {
+      const { code, description } = exec.arguments
+      batch(exec).program ??= { code, description }
+    },
+    program: exec => batches.get(batchKey(exec))?.program,
+    denied: exec => batches.get(batchKey(exec))?.denied === true,
+    check(exec, mode) {
+      if (exec.name !== 'cua' || mode === 'session') return 'pass'
+      const { method, params } = exec.arguments ?? {}
+      const kind = classifyCua(method)
+      if (!kind) return 'pass'
+      const state = batches.get(batchKey(exec))
+      if (state?.denied) {
+        const release = params?.direction === 'up' && heldInputs.get(exec.agent)?.has(inputKey(exec.arguments))
+        return release ? 'pass' : 'deny'
+      }
+      if (kind !== 'write' || (mode === 'batch' && state?.allowed.has(windowKey(params)))) return 'pass'
+      return 'review'
+    },
+    // 人工等待期间不改变状态。没有明确窗口时，单次放行不能覆盖其他窗口。
+    decide(exec, allowed, mode = 'batch') {
+      const state = batch(exec)
+      if (!allowed) state.denied = true
+      else if (mode === 'batch') {
+        const key = windowKey(exec.arguments.params)
+        if (key) state.allowed.add(key)
+      }
+    },
+    invalidate: exec => heldInputs.delete(exec.agent),
+    result(exec, result) {
+      if (exec.name === 'run_code' || exec.name === 'cua_run_code') {
+        // 宿主在程序失败或取消时清理该 Agent 按住的键鼠。
+        if (result.isError || exec.signal?.aborted) heldInputs.delete(exec.agent)
+        return
+      }
+      if (exec.name !== 'cua' || result.isError || result.value?.dispatched !== true) return
+      const key = inputKey(exec.arguments)
+      if (!key) return
+      const direction = exec.arguments.params.direction
+      if (direction === 'down') {
+        if (!heldInputs.has(exec.agent)) heldInputs.set(exec.agent, new Set())
+        heldInputs.get(exec.agent).add(key)
+      } else if (direction === 'up') heldInputs.get(exec.agent)?.delete(key)
+    },
+    end(exec) {
+      if (!exec.rootCallId || exec.callId === exec.rootCallId) batches.delete(batchKey(exec))
+    },
+  }
+}
+return { checkReviewerImages, resolveVisualModel, classifyCua, createVisualPolicy }
+})()
+
 // src/client/settings-page.js
 const settings_page = (() => {
 const { React, h, models, modelName, Icon } = components
+const { resolveVisualModel } = visual_policy
 
 function changedFields(value, base) {
   return Object.entries(value).reduce((total, [key, current]) => {
@@ -874,14 +1215,16 @@ function modelSelect(t, list, label, value, set, used = []) {
   const selected = list.find(item => item.id === value)
   return h('select', { 'aria-label': t(label), title: selected?.label, value, onChange: choose },
     label === 'sModel' && h('option', { value: '' }, t('sFollow')),
+    label === 'sVisualModel' && h('option', { value: '' }, t('sNoVisualModel')),
     value && !selected && h('option', { value }, t('sUnavailable')),
     list.map(({ id, label }) => h('option', { key: id, value: id, disabled: id !== value && used.includes(id) }, label)))
 }
 
-function effortSelect(t, list, { model, effort = '' }, set, rule = false) {
+function effortSelect(t, list, { model, effort = '' }, set, label = 'sEffort') {
+  const rule = label === 'sRuleEffort'
   const efforts = list.find(item => item.id === model)?.efforts ?? []
   return h('select', {
-    'aria-label': t(rule ? 'sRuleEffort' : 'sEffort'), value: effort,
+    'aria-label': t(label), value: effort,
     disabled: !effort && (rule ? efforts.length === 0 : efforts.length < 2),
     onChange: event => set(event.target.value),
   }, h('option', { value: '' }, t(rule ? 'cAuto' : 'sEffortAuto')),
@@ -909,16 +1252,22 @@ function Rules({ t, list, rows, change, limits = false }) {
         h('label', null, t('sTarget'), modelSelect(t, list, 'sTarget', row.model, model => patch(
           limits ? { model } : { model, effort: '' }), limits ? used : [])),
         limits ? numberInput(t, 'sLimits', row.max, max => patch({ max }), 'sReviews')
-          : h('label', null, t('sRuleEffort'), effortSelect(t, list, row, effort => patch({ effort }), true)),
+          : h('label', null, t('sRuleEffort'), effortSelect(t, list, row, effort => patch({ effort }), 'sRuleEffort')),
         h('button', {
           className: 'afm-btn afm-delete', type: 'button', onClick: () => change(rows.filter((_, i) => i !== index)),
         }, t('sDelete')))
     }))
 }
 
-function SettingGroups({ t, value, change, catalog }) {
-  const { manual, reviewer, trigger, ui, concurrency, records } = value
+function SettingGroups({ t, value, change, state }) {
+  const { catalog, selection, executionModel, visualWeaveAvailable } = state
+  const { manual, reviewer, trigger, ui, concurrency, records, visual } = value
   const list = models(catalog)
+  const supportsImage = id => list.find(item => item.id === id)?.supportsImage === true
+  const resolved = resolveVisualModel(value, executionModel || (selection.source === 'execution' ? selection.model : ''),
+    selection.source === 'session' ? selection : undefined, supportsImage)
+  const visualModel = list.find(item => item.id === resolved.model)
+  const canSee = visualModel?.supportsImage === true
   const patch = (group, fields) => change({ [group]: { ...value[group], ...fields } })
   const update = (group, key) => next => group ? patch(group, { [key]: next }) : change({ [key]: next })
   const row = (title, help, control) => h('div', { className: 'afm-sfield' },
@@ -929,10 +1278,10 @@ function SettingGroups({ t, value, change, catalog }) {
     role: 'switch', type: 'button', className: 'afm-switch', 'aria-label': t(title),
     'aria-checked': checked, onClick: () => set(!checked),
   }, h('span')))
-  const segment = (title, current, set, options, help) => row(title, help,
+  const segment = (title, current, set, options, help, disabled = []) => row(title, help,
     h('div', { className: 'afm-segment', role: 'group', 'aria-label': t(title) },
       Object.entries(options).map(([id, key]) => h('button', {
-        key: id, type: 'button', 'aria-pressed': current === id, onClick: () => set(id),
+        key: id, type: 'button', 'aria-pressed': current === id, disabled: disabled.includes(id), onClick: () => set(id),
       }, t(key)))))
   const fallback = { reject: 'sReject', ask: 'sAsk' }
   const cardStyle = { compact: 'sCompact', expanded: 'sExpanded' }
@@ -940,6 +1289,8 @@ function SettingGroups({ t, value, change, catalog }) {
   const language = { auto: 'sAuto', zh: 'sChinese', en: 'sEnglish' }
   const notify = { all: 'sAll', reject: 'sRejections', off: 'sOff' }
   const capture = { off: 'sBasic', summary: 'sSummary', full: 'sFull' }
+  const modes = { session: 'sSession', batch: 'sBatch', 'per-action': 'sPerAction' }
+  const policies = { follow: 'sVisualFollow', prefer: 'sVisualPrefer', fallback: 'sVisualFallback' }
   const group = (title, summary, ...children) => h(Group, {
     title: t(title), summary: summary.filter(Boolean).join(' · '), initial: title === 'sCore',
   }, ...children)
@@ -969,6 +1320,28 @@ function SettingGroups({ t, value, change, catalog }) {
     toggle('sSubagents', trigger.subagents, update('trigger', 'subagents')),
     toggle('sShare', reviewer.allowShareReads, update('reviewer', 'allowShareReads')),
     segment('sEscalation', value.allowEscalationTo, update(null, 'allowEscalationTo'), escalation, 'sEscalationHelp')),
+
+    group('sVisual', [t(modes[visual.mode]), t(policies[visual.modelPolicy])],
+    h('div', { className: 'afm-vision-settings' },
+      segment('sVisualMode', visual.mode, update('visual', 'mode'), modes, 'sVisualModeHelp',
+        canSee ? [] : ['batch', 'per-action']),
+      h('div', { className: 'afm-vision-status', role: 'status' },
+        visualModel && h('strong', null, t('sVisualResolved', { model: visualModel.label }), ' · ',
+          t(canSee ? 'sImageYes' : 'sImageNo')),
+        !canSee && visual.mode !== 'session' && h('div', null, t(value.fallback === 'ask' ? 'sImageAsk' : 'sImageReject')),
+        !canSee && h('div', null, t(visualModel ? 'sImageHint' : 'sUnknownHint'))),
+      segment('sVisualPolicy', visual.modelPolicy, update('visual', 'modelPolicy'), policies,
+        policies[visual.modelPolicy] + 'Help'),
+      visual.modelPolicy !== 'follow' && h('div', { className: 'afm-pair afm-vision-pair' },
+        modelSelect(t, list.map(item => ({
+          ...item, label: t(item.supportsImage ? 'sImageYes' : 'sImageNo') + ' · ' + item.label,
+        })), 'sVisualModel', visual.model, model => patch('visual', { model, effort: 'auto' })),
+        effortSelect(t, list, { ...visual, effort: visual.effort === 'auto' ? '' : visual.effort },
+          effort => patch('visual', { effort: effort || 'auto' }), 'sVisualEffort')),
+      visualWeaveAvailable === true && toggle('sBorrow', visual.borrowVisualWeave, update('visual', 'borrowVisualWeave')),
+      h('div', { className: 'afm-visual-notes afm-muted' },
+        ['sVisualInputs', 'sVisualCost', 'sVisualTime', 'sVisualPrivacy', 'sVisualExit'].map(key =>
+          h('div', { key }, t(key)))))),
 
     group('sConcurrency', [t('sGlobal', { n: concurrency.max ?? t('sUnlimited') }),
       concurrency.allowParallelTask ? t('sParallelCount', { n: concurrency.perTaskMax }) : t('sSerial'),
@@ -1091,7 +1464,7 @@ function SettingsPage({ bridge, state, t, refresh, revision, failed }) {
       h('div', null, h('strong', null, t('sTitle')), h('div', { className: 'afm-muted' }, t('sIntro')))),
     state.missingMode === true && !failed && h(RepairMode, { bridge, t, refresh }),
     value ? h('fieldset', { disabled: saving || !ready || !form.writable || (!current && !dirty) },
-      h(SettingGroups, { t, value, change, catalog: state.catalog }))
+      h(SettingGroups, { t, value, change, state }))
       : h('div', { className: 'afm-err', role: 'alert' }, t('sBadConfig')),
     value && h('footer', { className: 'afm-save' },
       h('div', { role: 'status', className: 'afm-message', 'data-status': status },
@@ -1255,9 +1628,97 @@ function ComposerBar({ bridge, state, t, sessionId, refresh, Portal, failed }) {
 return { ComposerBar }
 })()
 
+// src/client/visual-preview.js
+const visual_preview = (() => {
+const { React, h, Action } = components
+
+const labels = {
+  session: ['允许本会话', 'Allow for this session'],
+  batch: ['允许本批', 'Allow this batch'],
+  once: ['允许一次', 'Allow once'],
+  scope_session: ['视觉审批 · 本会话', 'Visual review · Session'],
+  scope_batch: ['视觉审批 · 本批', 'Visual review · Batch'],
+  scope_once: ['视觉审批 · 单次', 'Visual review · One action'],
+  original: ['原图', 'Original'],
+  annotated: ['标点图', 'Annotated'],
+  crop: ['局部放大', 'Close-up'],
+  enlarge: ['查看大图', 'Enlarge image'],
+  close: ['关闭', 'Close'],
+  loading: ['正在加载截图…', 'Loading screenshot…'],
+  failed: ['暂时无法查看截图。', 'The screenshot is unavailable.'],
+  noImage: ['本次审批未附截图', 'No screenshot was attached to this review.'],
+  details: ['查看操作详情', 'Operation details'],
+}
+
+function visualLabel(t, key) {
+  return labels[key][t.lang === 'zh' ? 0 : 1]
+}
+
+function ImagePreview({ rpc, sessionId, approvalId, variant, t }) {
+  const [src, setSrc] = React.useState()
+  const [attempt, retry] = React.useReducer(n => n + 1, 0)
+  const dialog = React.useRef()
+  const label = visualLabel(t, variant)
+  React.useEffect(() => {
+    let current = true
+    rpc.getVisualPreview({ sessionId, approvalId, variant }).then(
+      ({ mediaType, base64 }) => { if (current) setSrc('data:' + mediaType + ';base64,' + base64) },
+      () => { if (current) setSrc(null) })
+    return () => { current = false }
+  }, [rpc, sessionId, approvalId, variant, attempt])
+  if (src === undefined) return h('span', { className: 'afm-muted', role: 'status' }, visualLabel(t, 'loading'))
+  if (!src) return h('div', { className: 'afm-record-line afm-muted', role: 'status' },
+    visualLabel(t, 'failed'), h('button', {
+      type: 'button', className: 'afm-btn', onClick: () => { setSrc(undefined); retry() },
+    }, t('rRetry')))
+  const enlarge = visualLabel(t, 'enlarge')
+  return h(React.Fragment, null,
+    h('button', {
+      type: 'button', className: 'afm-visual-thumb', 'aria-label': enlarge + ' · ' + label,
+      title: enlarge, onClick: () => dialog.current.showModal(),
+    }, h('img', { src, alt: label, onError: () => setSrc(null) })),
+    h('dialog', {
+      ref: dialog, className: 'afm-visual-dialog', 'aria-label': label,
+      onClick: e => { if (e.target === e.currentTarget) dialog.current.close() },
+    }, h('div', { className: 'afm-action-title' }, label,
+      h('button', { type: 'button', className: 'afm-btn', onClick: () => dialog.current.close() }, visualLabel(t, 'close'))),
+    h('img', { src, alt: label })))
+}
+
+function Screenshots({ row, rpc, sessionId, t }) {
+  const variants = ['annotated', 'original', 'crop'].filter(key => row.visualPreview.some(v => v.variant === key))
+  const [choice, choose] = React.useState()
+  const variant = variants.includes(choice) ? choice : variants[0]
+  return h(React.Fragment, null,
+    variants.length > 1 && h('div', { className: 'afm-segment afm-visual-tabs' },
+      variants.map(key => h('button', {
+        type: 'button', key, 'aria-pressed': key === variant, onClick: () => choose(key),
+      }, visualLabel(t, key)))),
+    h(ImagePreview, { key: variant, rpc, sessionId, approvalId: row.approvalId, variant, t }))
+}
+
+function ReviewAction({ row, rpc, sessionId, t, copy }) {
+  const action = row.action || { summary: row.summary }
+  if (row.category !== 'visual') return h(Action, { action, t, copy })
+  const full = row.capture === 'full'
+  const preview = (full || row.stage === 'manual') && row.visualPreview?.length > 0
+  return h('div', { className: 'afm-visual' },
+    h('strong', null, action.justification || action.summary),
+    row.visual?.anchor && h('div', { className: 'afm-muted' }, row.visual.anchor),
+    full && row.visual?.usedImages === false && h('div', { className: 'afm-muted' }, visualLabel(t, 'noImage')),
+    preview && row.visual?.annotationSkippedReason && h('div', { className: 'afm-muted' }, row.visual.annotationSkippedReason),
+    preview && h(Screenshots, { row, rpc, sessionId, t }),
+    (action.command || action.params) && h('details', null,
+      h('summary', null, visualLabel(t, 'details')),
+      h(Action, { action: { ...action, justification: '', cwd: '' }, t, copy })))
+}
+return { visualLabel, ReviewAction }
+})()
+
 // src/client/approval-card.js
 const approval_card = (() => {
-const { React, h, models, modelName, Action, GuardNotice } = components
+const { React, h, models, modelName, GuardNotice } = components
+const { ReviewAction, visualLabel } = visual_preview
 
 function ApprovalDock(props) {
   return h(PendingFeed, { ...props, key: props.sessionId })
@@ -1362,6 +1823,8 @@ function PendingCard({ item, rpc, sessionId, t, refresh, expanded, catalog }) {
   const title = manual ? t('aDecide') : queued ? t('aQueued', { n: item.queueAhead })
     : t('aReview', { model: name, n: remainingSec })
   const toggle = !answerable ? 'aView' : queued ? 'aTake' : 'aInspect'
+  const allow = item.category === 'visual' ? visualLabel(t, item.allowScope) : t('aAllow')
+  const keys = t('aKeys', { allow: allow.toLowerCase() })
   return h('section', {
     className: 'afm-card afm-pending', 'data-stage': stage,
     ...(manual && { tabIndex: 0, 'aria-label': title, onKeyDown: keydown }),
@@ -1379,11 +1842,11 @@ function PendingCard({ item, rpc, sessionId, t, refresh, expanded, catalog }) {
       h('strong', null, effort ? name + ' · ' + effort.name : name),
       h('div', null, item.rationale || t('aUnconfirmed')),
       item.nextStep && h('div', null, t('aAdvice', { text: item.nextStep }))),
-    h(Action, { action, t }),
+    h(ReviewAction, { row: item, rpc, sessionId, t }),
     error && h('div', { className: 'afm-err', role: 'alert' }, t(error))),
   (open || manual) && answerable && h('div', { className: 'afm-pending-actions' },
     h('span', { className: 'afm-muted' }, manual
-      ? h(React.Fragment, null, h('span', { className: 'afm-keys' }, t('aKeys')),
+      ? h(React.Fragment, null, h('span', { className: 'afm-keys' }, keys),
         h('span', { className: 'afm-focus' }, t('aFocus')))
       : t('aEarly')),
     h('button', {
@@ -1391,14 +1854,15 @@ function PendingCard({ item, rpc, sessionId, t, refresh, expanded, catalog }) {
     }, t('aReject')),
     h('button', {
       type: 'button', className: 'afm-btn afm-primary', disabled: busy, onClick: () => answer('allowed-once'),
-    }, t('aAllow'))))
+    }, allow)))
 }
 return { ApprovalDock }
 })()
 
 // src/client/records-view.js
 const records_view = (() => {
-const { React, h, models, Action, GuardNotice } = components
+const { React, h, models, GuardNotice } = components
+const { ReviewAction, visualLabel } = visual_preview
 
 function recordModel(row, catalog, t) {
   if (row.source === 'guard' || row.source === 'limit') return t('rNoModel')
@@ -1473,7 +1937,7 @@ function RecordDetail({ rpc, sessionId, approvalId, model, t }) {
           row.reviewSource && ' · ' + t('rBy_' + row.reviewSource)),
         h('div', { className: 'afm-record-reason' }, row.rationale)),
       row.nextStep && h('div', null, h('strong', null, t('rAdvice')), h('div', null, row.nextStep))),
-    h(Action, { action: row.action || { summary: row.summary }, copy: true, t }),
+    h(ReviewAction, { row, rpc, sessionId, copy: true, t }),
     h(Metrics, { row, model, t }), h(Drawers, { row, t }))
 }
 
@@ -1489,6 +1953,7 @@ function RecordCard({ row, model, t, rpc, sessionId, open, toggle }) {
     h('button', { type: 'button', className: 'afm-head afm-record-head', 'aria-expanded': open, onClick: toggle },
       h('span', { className: 'afm-record-line' },
         h('span', { className: 'afm-record-tag', 'data-tone': tone }, t(badge)),
+        row.category === 'visual' && h('span', { className: 'afm-record-tag' }, visualLabel(t, 'scope_' + row.allowScope)),
         row.sessionId !== row.rootSessionId && h('span', { className: 'afm-record-tag', 'data-tone': 'agent' }, t('rAgent')),
         h('span', { className: 'afm-record-summary', title: summary }, summary),
         h('time', { className: 'afm-muted', title: date.toLocaleString(t.lang) },
@@ -1567,13 +2032,15 @@ const inject = ['slots', 'locale', 'configForms', 'remote', 'remote:settings']
 
 function register(ctx) {
   const bridge = createBridge(ctx)
-  function Settings() {
-    const props = bridge.useState()
+  function Settings({ useSessions }) {
+    const sessionId = useSessions?.(state => Object.values(state.byId)
+      .find(session => session.retainedBy.mainView > 0)?.id)
+    const props = bridge.useState(sessionId, undefined, 'settings')
     return props.state ? h(SettingsPage, { bridge, ...props })
       : h('div', { className: 'afm afm-muted', role: 'status' }, props.t(props.failed ? 'loadFailed' : 'loading'))
   }
   function SessionSurface({ component, sessionId, model, ...props }) {
-    const result = bridge.useState(sessionId, model, component === ComposerBar)
+    const result = bridge.useState(sessionId, model, component === ComposerBar ? 'composer' : undefined)
     if (component === ComposerBar && !result.state?.active) return null
     // 待审项自带操作与模型名，不能让读取供应商目录耽误人工决定。
     if (component === ApprovalDock && result.state?.active === false) return null
@@ -1595,7 +2062,7 @@ function register(ctx) {
   }
   slot('settings.section', { id: name, order: 60, label: bridge.label('sTitle') }, Settings)
   slot('settings.section.icon', { id: name }, Icon)
-  slot('plugins.bundle.config', { key: name }, ({ view }) => view === 'page' ? h(Settings) : null)
+  slot('plugins.bundle.config', { key: name }, props => props.view === 'page' ? h(Settings, props) : null)
   slot('conversation.input.left', { id: name, order: 0 }, chatSlot(ComposerBar))
   slot('conversation.input.dock', { id: name, order: 20 }, chatSlot(ApprovalDock))
   // 宿主把视图汇入会话顶栏，放不下的条目由 views.actions 的原生菜单接管。

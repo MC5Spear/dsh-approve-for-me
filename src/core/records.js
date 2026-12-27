@@ -5,6 +5,7 @@ const basic = [
   'sessionId', 'rootSessionId', 'approvalId', 'createdAt', 'decision', 'source', 'ruleId',
   'model', 'modelName', 'providerName', 'modelSource', 'effort', 'summary', 'tool',
   'durationMs', 'queueMs', 'reviewMs', 'manualMs', 'calls', 'usage',
+  'category', 'allowScope', 'visual',
 ]
 const summary = ['risk', 'authorization', 'rationale', 'nextStep', 'toolCalls', 'reviewSource']
 const detail = ['systemPrompt', 'input', 'reasoning', 'rawOutput']
@@ -34,7 +35,11 @@ function pick(record, keys) {
 function encode(record, capture) {
   const row = { capture, ...pick(record, basic) }
   if (capture !== 'off') Object.assign(row, pick(record, [...summary, 'action']))
-  if (capture === 'full') Object.assign(row, pick(record, detail))
+  if (row.visual) row.visual = pick(row.visual, ['usedImages', 'anchor', 'annotationSkippedReason'])
+  if (capture === 'full') {
+    Object.assign(row, pick(record, detail))
+    if (row.visual?.usedImages && record.visualPreview?.length) row.visualPreview = record.visualPreview
+  }
   return JSON.stringify(row, function (key, value) {
     if (secretKey.test(key)) return mask
     if (typeof value !== 'string') return value

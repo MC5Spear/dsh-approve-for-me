@@ -5,6 +5,8 @@ import { createRuntime } from './core/runtime.js'
 import { createRecords } from './core/records.js'
 import { missingCapabilities } from './host/capability.js'
 import { bindApproval } from './host/approval-hook.js'
+import { bindCua } from './host/cua-hook.js'
+import { createVisualWeaveBridge } from './host/visual-weave-bridge.js'
 import { bindPrompt } from './host/prompt-hook.js'
 import { readSession } from './host/session-reader.js'
 import { createLLM } from './host/llm-adapter.js'
@@ -33,14 +35,16 @@ export async function apply(ctx, raw) {
     try { return normalizeConfig(raw) }
     catch { return null }
   }
-  const llm = createLLM(host.llm, BlockAssembler)
+  const llm = createLLM(host.llm, BlockAssembler, host)
+  const weave = createVisualWeaveBridge(ctx)
   const records = createRecords(join(dir, 'records'), id => !!host.sessions.get(id))
   const runtime = createRuntime({
-    getConfig, getOverride: models.get, llm, records, warn,
+    getConfig, getOverride: models.get, llm, weave, records, warn,
     readSession: (session, signal) => readSession(host, session, signal),
   })
-  registerRpc(ctx, TypertRemoteService, { host, runtime, getConfig, models, llm, records })
+  registerRpc(ctx, TypertRemoteService, { host, runtime, getConfig, models, llm, weave, records })
   const restoreChildren = bindApproval(host, { runtime, getConfig, setApprovalPolicy, createUserMessage })
+  bindCua(host, { getConfig, runtime, createUserMessage })
   bindPrompt(host, getConfig)
   ctx.on('loader/volatile-update', runtime.refresh)
   ctx.effect(() => () => {

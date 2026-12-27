@@ -39,8 +39,91 @@ const host = {
 
 test('catalog keeps display names, nested model IDs and exact reasoning choices', async () => {
   assert.deepEqual(await createLLM(host).catalog(), [{
-    ...provider, models: [{ ...model, efforts: [{ id: 'low', name: 'Low' }], defaultEffort: 'low' }],
+    ...provider, models: [{ ...model, efforts: [{ id: 'low', name: 'Low' }], defaultEffort: 'low', supportsImage: false }],
   }])
+})
+
+test('catalog refreshes after model and adapter changes and retries partial failures', async () => {
+  const listeners = new Map()
+  let inputModalities = ['image', 'text']
+  let lookups = 0
+  const llm = createLLM({
+    ...host,
+    async resolveModelInfo() {
+      lookups++
+      if (!inputModalities) throw new Error('provider offline')
+      return { inputModalities }
+    },
+  }, Assembler, { on: (event, handler) => listeners.set(event, handler) })
+  const supports = async () => (await llm.catalog())[0].models[0].supportsImage
+  assert.equal(await supports(), true)
+  assert.equal(await supports(), true)
+  assert.equal(lookups, 1)
+  inputModalities = ['text']
+  listeners.get('llm/models-updated')('p')
+  assert.equal(await supports(), false)
+  inputModalities = undefined
+  listeners.get('llm/adapters-updated')()
+  assert.equal(await supports(), false)
+  inputModalities = ['image']
+  assert.equal(await supports(), true)
+  assert.equal(lookups, 4)
+  inputModalities = ['text']
+  assert.equal(await llm.supportsImage('p/family/m'), false)
+  inputModalities = ['image']
+  assert.equal(await llm.supportsImage('p/family/m'), true)
+  await assert.rejects(llm.supportsImage('p/family/m', AbortSignal.abort()), { name: 'AbortError' })
+})
+
+test('visual preparation checks the actual route even for questions without images', async () => {
+  for (const inputModalities of [undefined, [], ['text']]) {
+    const llm = createLLM({
+      ...host,
+      async resolveModelInfo() { return { inputModalities: ['image'] } },
+      async prepareCall() { return { inputModalities } },
+    }, Assembler)
+    assert.equal(await llm.supportsImage('p/family/m'), true)
+    await assert.rejects(llm.prepare({ model: 'p/family/m', visual: true }), { code: 'VISUAL_MODEL_UNAVAILABLE' })
+  }
+})
+
+test('visual requests send one-shot user and tool image blocks and check the next prepared call again', async () => {
+  const saves = [], requests = []
+  let inputModalities = ['text', 'image']
+  const llm = createLLM({
+    ...host,
+    async prepareCall(config) {
+      return {
+        config, inputModalities,
+        async *stream(options) {
+          requests.push(options)
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }
+    },
+  }, Assembler, {
+    on() {},
+    attachments: { async saveImage(image) { saves.push(image); return { attachmentId: String(saves.length) } } },
+  })
+  const image = { data: Uint8Array.of(1, 2), mediaType: 'image/png' }
+  const { saveImage } = llm
+  await assert.rejects(saveImage(image, AbortSignal.abort()), { name: 'AbortError' })
+  const original = await saveImage(image)
+  const crop = await saveImage(image)
+  assert.deepEqual(saves, [image, image])
+  const prepared = await llm.prepare({ model: 'p/family/m', visual: true, sessionId: 's' })
+  const messages = [
+    { role: 'user', content: 'review', images: [original] },
+    { role: 'tool', content: 'crop', toolCallId: 'c', images: [crop] },
+  ]
+  await prepared.call({ messages })
+  const [user, tool] = requests[0].messages
+  assert.deepEqual(user, { role: 'user', content: [{ type: 'text', text: 'review' }, { type: 'image', attachment: original }] })
+  assert.deepEqual(tool.content, [{ type: 'text', text: 'crop' }, { type: 'image', attachment: crop }])
+  assert.equal(tool.toolCallId, 'c')
+  inputModalities = ['text']
+  await assert.rejects(prepared.call({ messages }), { code: 'VISUAL_MODEL_UNAVAILABLE' })
+  assert.equal(requests.length, 1)
 })
 
 test('every dispatch prepares once, preserving adapter defaults, tool blocks, signatures and rate limits', async () => {

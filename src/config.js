@@ -5,6 +5,8 @@ const choices = {
   language: ['auto', 'zh', 'en'],
   cardStyle: ['compact', 'expanded'],
   capture: ['summary', 'off', 'full'],
+  mode: ['session', 'batch', 'per-action'],
+  modelPolicy: ['follow', 'prefer', 'fallback'],
 }
 
 export function createConfigSchema(Schema) {
@@ -24,6 +26,11 @@ export function createConfigSchema(Schema) {
       timeoutSec: integer().default(180),
       allowShareReads: Schema.boolean().default(false),
       modelRules: Schema.array(Schema.object({ parent: model, model, effort: Schema.string() })).default([]),
+    }).default({}),
+    visual: Schema.object({
+      mode: option('mode'), modelPolicy: option('modelPolicy'),
+      model: Schema.string().default(''), effort: Schema.string().default('auto'),
+      borrowVisualWeave: Schema.boolean().default(false),
     }).default({}),
     trigger: Schema.object({ subagents: Schema.boolean().default(true) }).default({}),
     ui: Schema.object({ cardStyle: option('cardStyle'), language: option('language') }).default({}),
@@ -86,6 +93,7 @@ export function normalizeConfig(raw = {}) {
   group(raw, 'config')
   const { timeoutSec: manualTimeout = 300, extendSec = 180 } = group(read('manual'), 'manual')
   const reviewer = group(read('reviewer'), 'reviewer')
+  const visual = group(read('visual'), 'visual')
   const trigger = group(read('trigger'), 'trigger')
   const ui = group(read('ui'), 'ui')
   const concurrency = group(read('concurrency'), 'concurrency')
@@ -94,6 +102,7 @@ export function normalizeConfig(raw = {}) {
   const { keepSessions = null } = records
   const { timeoutSec = 180 } = reviewer
   const model = text('model', reviewer.model)
+  const visualModel = text('visual.model', visual.model)
   return {
     enabled: flag('enabled', read('enabled'), true),
     fallback: option('fallback', read('fallback')),
@@ -109,6 +118,13 @@ export function normalizeConfig(raw = {}) {
       timeoutSec: integer('timeoutSec', timeoutSec),
       allowShareReads: flag('allowShareReads', reviewer.allowShareReads, false),
       modelRules: rules('modelRules', reviewer.modelRules),
+    },
+    visual: {
+      mode: option('mode', visual.mode),
+      modelPolicy: option('modelPolicy', visual.modelPolicy),
+      model: visualModel && modelId(visualModel),
+      effort: text('visual.effort', visual.effort) || 'auto',
+      borrowVisualWeave: flag('visual.borrowVisualWeave', visual.borrowVisualWeave, false),
     },
     trigger: { subagents: flag('subagents', trigger.subagents, true) },
     ui: { cardStyle: option('cardStyle', ui.cardStyle), language: option('language', ui.language) },

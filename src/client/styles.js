@@ -86,6 +86,15 @@ body[data-ds-dark-theme] .afm {
 .afm-experiment { color: var(--afm-accent); background: var(--afm-soft); font-size: 11px; padding: 2px 5px; border-radius: 5px; margin-left: 6px }
 .afm-parallel, .afm-manual { margin-bottom: 12px; border-radius: 10px; padding: 12px; animation: afm-expand .2s ease-out }
 .afm-manual { background: var(--afm-panel); padding-block: 2px }
+.afm-vision-settings .afm-sfield:has(.afm-segment) { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px }
+.afm-vision-settings .afm-segment { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)) }
+.afm-vision-settings .afm-segment > button { text-wrap: balance; min-width: 0; padding-inline: 6px }
+.afm-vision-pair { padding: 10px; margin-bottom: 8px; background: var(--afm-panel); border-radius: 10px; animation: afm-expand .2s ease-out }
+.afm-vision-status { border-radius: 8px; background: var(--afm-soft); padding: 8px 10px; font-size: 12px }
+.afm-vision-status > div { margin-top: 3px }
+.afm-visual-notes { display: grid; gap: 5px; border-top: 1px solid var(--afm-line); padding: 12px 0 }
+.afm-visual-notes > div { display: flex; gap: 7px }
+.afm-visual-notes > div::before { content: '•'; color: var(--afm-muted) }
 .afm-parallel { background: color-mix(in srgb,var(--afm-warn) 10%, transparent) }
 .afm-parallel [role="note"] { font-size: 12px; color: var(--afm-warn) }
 .afm-parallel .afm-sfield { padding: 9px 0 0 }
@@ -111,7 +120,7 @@ body[data-ds-dark-theme] .afm {
   .afm-settings .afm-segment > button { flex: 1 1 0; min-width: 0; padding-inline: 5px }
 }
 @media (prefers-reduced-motion: reduce) {
-  .afm-parallel, .afm-manual { animation: none }
+  .afm-parallel, .afm-manual, .afm-vision-pair { animation: none }
   .afm-switch, .afm-switch span { transition: none }
 }
 

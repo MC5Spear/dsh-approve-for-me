@@ -39,6 +39,30 @@ test('Capture levels keep only the requested fields, with lightweight list entri
   assert.ok(items.every(r => !r.action && !r.reasoning && !r.input))
 })
 
+test('Visual records retain text at every level and keep preview references only in full details with images', async t => {
+  const { store, dir } = await fixture(t)
+  const attachment = { attachmentId: 'private-image', mediaType: 'image/png', width: 20, height: 15, bytes: 91 }
+  const visualPreview = [{ variant: 'original', width: 20, height: 15, label: '原图', attachment }]
+  const visual = { usedImages: true, anchor: '编辑器 (4, 2)', annotationSkippedReason: '未标注' }
+  const row = { ...sample, category: 'visual', allowScope: 'batch', visual: { ...visual, attachment }, visualPreview }
+  for (const capture of ['off', 'summary', 'full']) {
+    await store.append({ ...row, approvalId: capture }, { capture })
+    const detail = await store.get({ sessionId: 'root', approvalId: capture })
+    assert.deepEqual(detail.visual, visual)
+    assert.equal(detail.category, 'visual')
+    assert.equal(detail.allowScope, 'batch')
+    assert.deepEqual(detail.visualPreview, capture === 'full' ? visualPreview : undefined)
+  }
+  await store.append({ ...row, approvalId: 'ask', allowScope: 'session', visual: { usedImages: false } }, { capture: 'full' })
+  const inquiry = await store.get({ sessionId: 'root', approvalId: 'ask' })
+  assert.deepEqual(inquiry.visual, { usedImages: false })
+  assert.equal(inquiry.visualPreview, undefined)
+  const { items } = await store.list({ sessionId: 'root' })
+  assert.ok(items.every(item => item.category === 'visual' && !item.visualPreview))
+  const [file] = await readdir(dir)
+  assert.equal((await readFile(join(dir, file), 'utf8')).split('private-image').length - 1, 1)
+})
+
 test('Credentials are removed before writing, including nested parameters and multiline keys', async t => {
   const { dir, store } = await fixture(t)
   const secret = 'sensitiveFixtureValue'

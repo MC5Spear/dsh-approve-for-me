@@ -10,13 +10,15 @@ export const inject = ['slots', 'locale', 'configForms', 'remote', 'remote:setti
 
 function register(ctx) {
   const bridge = createBridge(ctx)
-  function Settings() {
-    const props = bridge.useState()
+  function Settings({ useSessions }) {
+    const sessionId = useSessions?.(state => Object.values(state.byId)
+      .find(session => session.retainedBy.mainView > 0)?.id)
+    const props = bridge.useState(sessionId, undefined, 'settings')
     return props.state ? h(SettingsPage, { bridge, ...props })
       : h('div', { className: 'afm afm-muted', role: 'status' }, props.t(props.failed ? 'loadFailed' : 'loading'))
   }
   function SessionSurface({ component, sessionId, model, ...props }) {
-    const result = bridge.useState(sessionId, model, component === ComposerBar)
+    const result = bridge.useState(sessionId, model, component === ComposerBar ? 'composer' : undefined)
     if (component === ComposerBar && !result.state?.active) return null
     // 待审项自带操作与模型名，不能让读取供应商目录耽误人工决定。
     if (component === ApprovalDock && result.state?.active === false) return null
@@ -38,7 +40,7 @@ function register(ctx) {
   }
   slot('settings.section', { id: name, order: 60, label: bridge.label('sTitle') }, Settings)
   slot('settings.section.icon', { id: name }, Icon)
-  slot('plugins.bundle.config', { key: name }, ({ view }) => view === 'page' ? h(Settings) : null)
+  slot('plugins.bundle.config', { key: name }, props => props.view === 'page' ? h(Settings, props) : null)
   slot('conversation.input.left', { id: name, order: 0 }, chatSlot(ComposerBar))
   slot('conversation.input.dock', { id: name, order: 20 }, chatSlot(ApprovalDock))
   // 宿主把视图汇入会话顶栏，放不下的条目由 views.actions 的原生菜单接管。

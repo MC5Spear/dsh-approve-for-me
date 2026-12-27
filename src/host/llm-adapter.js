@@ -10,15 +10,23 @@ export function normalizeUsage(usage = {}) {
   }
 }
 
-async function catalog(llm) {
+const acceptsImage = info => info?.inputModalities?.includes('image') === true
+
+function modelRoute(model) {
+  const slash = model.indexOf('/')
+  if (slash < 1 || slash === model.length - 1) throw new Error('Expected a provider/model route')
+  return { provider: model.slice(0, slash), model: model.slice(slash + 1) }
+}
+
+async function catalog(llm, invalidate) {
   return Promise.all(llm.listProviders().map(async ({ id, name }) => {
     // 单个供应商暂时不可用时，仍可选择其他供应商的模型。
-    const listed = await llm.listModels(id).catch(() => [])
+    const listed = await llm.listModels(id).catch(invalidate) ?? []
     const models = await Promise.all(listed.map(async model => {
-      const info = await llm.resolveModelInfo(id, model.id).catch(() => undefined)
+      const info = await llm.resolveModelInfo(id, model.id).catch(invalidate)
       const { efforts = [], defaultEffort } = info?.reasoning ?? {}
       return {
-        id: model.id, name: model.name,
+        id: model.id, name: model.name, supportsImage: acceptsImage(info),
         efforts: efforts.map(({ id, name }) => ({ id, name })),
         ...(defaultEffort && { defaultEffort }),
       }
@@ -28,8 +36,9 @@ async function catalog(llm) {
 }
 
 function hostMessage(message, route, replay) {
-  const { role, content: text, toolCallId, toolCalls = [], reasoning } = message
+  const { role, content: text, toolCallId, toolCalls = [], reasoning, images = [] } = message
   const content = [{ type: 'text', text }]
+  for (const attachment of images) content.push({ type: 'image', attachment })
   if (role === 'user') return { role, content }
   if (role === 'tool') {
     return { id: randomUUID(), role, content, toolCallId, source: { kind: 'tool', callId: toolCallId } }
@@ -68,20 +77,47 @@ async function readReply(stream, assembler, signal, route, replay) {
   return { text: join('text'), reasoning: join('reasoning'), toolCalls, usage: normalizeUsage(assembler.usage) }
 }
 
-export function createLLM(llm, BlockAssembler) {
+export function createLLM(llm, BlockAssembler, host) {
+  let directory
+  const invalidate = () => { directory = undefined }
+  host?.on('llm/adapters-updated', invalidate)
+  host?.on('llm/models-updated', invalidate)
   return {
-    catalog: () => catalog(llm),
-    async prepare({ model, effort, sessionId }, signal) {
-      const slash = model.indexOf('/')
-      if (slash < 1 || slash === model.length - 1) throw new Error('Expected a provider/model route')
-      const route = { provider: model.slice(0, slash), model: model.slice(slash + 1) }
+    catalog: () => directory ??= catalog(llm, invalidate).catch(error => {
+      invalidate()
+      throw error
+    }),
+    async supportsImage(model, signal) {
+      signal?.throwIfAborted()
+      if (!model) return false
+      const route = modelRoute(model)
+      const info = await llm.resolveModelInfo(route.provider, route.model, signal).catch(() => undefined)
+      signal?.throwIfAborted()
+      return acceptsImage(info)
+    },
+    async saveImage({ data, mediaType }, signal) {
+      signal?.throwIfAborted()
+      const ref = await host.attachments.saveImage({ data, mediaType })
+      signal?.throwIfAborted()
+      return ref
+    },
+    async prepare({ model, effort, sessionId, visual }, signal) {
+      const route = modelRoute(model)
       const config = { ...route, temperature: 0, ...(effort && { reasoningEffort: effort }) }
       const providerName = llm.listProviders().find(p => p.id === route.provider)?.name
       let modelName
-      let first = await llm.prepareCall(config, signal, (controls, info) => {
-        modelName = info.name
-        return controls
-      })
+      async function prepareCall(callSignal) {
+        const prepared = await llm.prepareCall(config, callSignal, (controls, info) => {
+          modelName = info.name
+          return controls
+        })
+        // 宿主可能把图片替换为文字占位符。即使本轮只审查授权，也要复核实际模型。
+        if (visual && !acceptsImage(prepared)) {
+          throw Object.assign(new Error('视觉审查模型未启用图片输入。'), { code: 'VISUAL_MODEL_UNAVAILABLE' })
+        }
+        return prepared
+      }
+      let first = await prepareCall(signal)
       const replay = new WeakMap()
       return {
         contextWindow: first.context?.contextWindow ?? 64_000,
@@ -89,7 +125,7 @@ export function createLLM(llm, BlockAssembler) {
         async call({ system, messages, tools, signal: callSignal = signal }) {
           callSignal?.throwIfAborted()
           // 每个准备好的请求只能发送一次。后续工具调用和重试都要重新准备。
-          const prepared = first ?? await llm.prepareCall(config, callSignal)
+          const prepared = first ?? await prepareCall(callSignal)
           first = undefined
           const stream = prepared.stream({
             ...prepared.config, sessionId, system, tools, signal: callSignal,

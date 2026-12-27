@@ -7,7 +7,8 @@ const approval = { sessionId: 'main', approvalId: 'request' }
 
 test('getState requires both manual settings and only permits null for the wait limit', () => {
   const state = {
-    active: true, missingMode: false, catalog: [], concurrency: { running: 0, queued: 0 },
+    active: true, missingMode: false, catalog: [], executionModel: '', visualWeaveAvailable: false,
+    concurrency: { running: 0, queued: 0 },
     selection: { model: '', effort: '', source: 'execution' },
   }
   const accepts = manual => schemas.getState.output.safeParse({

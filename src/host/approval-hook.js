@@ -41,13 +41,17 @@ function escalation(events, { callId, toolName, reason }) {
   return { approvalId: asked.data.id, tool: toolName, args, requestedMode, justification: args.justification || reason }
 }
 
-function notice(result, tool, language) {
+function notice(result, tool, language, allowScope) {
   const zh = language === 'zh'
   const label = result.source === 'manual'
     ? (zh ? '人工决定' : 'Manual decision')
     : (zh ? '自动审批' : 'Auto approval')
   const prefix = `[${label}] ${tool} · `
-  if (result.decision === 'allowed-once') return prefix + (zh ? '允许一次。' : 'Allowed once.')
+  if (result.decision === 'allowed-once') {
+    if (allowScope === 'session') return prefix + (zh ? '已允许本会话。' : 'Allowed for this session.')
+    if (allowScope === 'batch') return prefix + (zh ? '已允许本批。' : 'Allowed for this batch.')
+    return prefix + (zh ? '允许一次。' : 'Allowed once.')
+  }
   const rejected = prefix + (zh ? '已拒绝。' : 'Rejected.')
   if (result.source === 'manual') return rejected
   const { handoff } = result
@@ -57,6 +61,19 @@ function notice(result, tool, language) {
     return [rejected, result.rationale, reason].join(zh ? '' : ' ') + (advice ? ' ' + advice : '')
   }
   return [rejected, result.rationale, result.nextStep].filter(Boolean).join(' ')
+}
+
+export function notifyApproval(ctx, agent, result, tool, language, createUserMessage, allowScope = 'once') {
+  const rejected = result.decision === 'rejected'
+  if (result.notify !== 'all' && !(rejected && result.notify === 'reject')) return false
+  const text = notice(result, tool, language, allowScope)
+  const send = target => target?.inject(createUserMessage({
+    content: [{ type: 'text', text }], source: { kind: 'user-approval' },
+  }))
+  send(agent)
+  const { origin, parentSession } = agent.session.header
+  if (rejected && origin === 'subagent') send(ctx.agents?.get(parentSession))
+  return true
 }
 
 export function bindApproval(ctx, { getConfig, runtime, setApprovalPolicy, createUserMessage }) {
@@ -130,16 +147,7 @@ export function bindApproval(ctx, { getConfig, runtime, setApprovalPolicy, creat
     if (result.source === 'cancelled' || !shouldReview(ctx, session, getConfig())) {
       return info.sessionId === info.rootSessionId ? next() : 'rejected'
     }
-    const rejected = result.decision === 'rejected'
-    const notified = result.notify === 'all' || (rejected && result.notify === 'reject')
-    if (notified) {
-      const text = notice(result, action.tool, language)
-      const send = target => target?.inject(createUserMessage({
-        content: [{ type: 'text', text }], source: { kind: 'user-approval' },
-      }))
-      send(agent)
-      if (rejected && info.sessionId !== info.rootSessionId) send(ctx.agents?.get(session.header.parentSession))
-    }
+    const notified = notifyApproval(ctx, agent, result, action.tool, language, createUserMessage)
     // 安全底线直接拒绝，申请不会进入待审列表。给根会话保留短时提示。
     if (result.source === 'guard') {
       const root = ctx.sessions.get(info.rootSessionId)

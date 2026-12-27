@@ -90,6 +90,7 @@ test('nested delegates follow the live root and stop receiving advice when it le
 
 test('official auto, disabled review and delegates without an active ask policy stay unchanged', async () => {
   const { root, child, config, assemble } = fixture()
+  config.visual = { mode: 'batch' }
   root.mode = 'auto'
   assert.equal(await assemble(root, main), main)
   assert.equal(await assemble(child, childPrompt), childPrompt)
@@ -103,6 +104,29 @@ test('official auto, disabled review and delegates without an active ask policy 
   for (child.policy of ['never', undefined]) assert.equal(await assemble(child, childPrompt), childPrompt)
   config.enabled = false
   assert.equal(await assemble(root, main), main)
+})
+
+test('only batch mode hints at combining related same-window actions, including for managed delegates', async () => {
+  const { root, child, config, assemble } = fixture()
+  const hints = prompt => prompt.contexts.filter(item => item.text.includes('cua_run_code'))
+  for (const [session, prompt] of [[root, main], [child, childPrompt]]) {
+    config.visual = { mode: 'session' }
+    const initial = await assemble(session, prompt)
+    assert.deepEqual(hints(initial), [])
+    const batched = await assemble(session, initial, {}, () => { config.visual.mode = 'batch' })
+    assert.equal(batched.sections, prompt.sections)
+    assert.equal(batched.tools, prompt.tools)
+    assert.equal(hints(batched).length, 1)
+    assert.match(hints(batched)[0].text, /reduce approval requests.*consecutive related desktop actions.*same window.*one `cua_run_code`/)
+    assert.equal(hints(batched)[0].interpolate, false)
+    assert.equal(await assemble(session, batched), batched)
+    root.mode = 'auto'
+    assert.deepEqual(hints(await assemble(session, batched)), [])
+    root.mode = 'auto-approve'
+    config.visual.mode = 'per-action'
+    assert.deepEqual(await assemble(session, batched), initial)
+    assert.deepEqual(hints(await assemble(session, prompt)), [])
+  }
 })
 
 test('the hook checks identity, cancellation and current settings after downstream assembly', async () => {

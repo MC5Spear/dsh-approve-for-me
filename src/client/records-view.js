@@ -1,4 +1,5 @@
-import { React, h, models, Action, GuardNotice } from './components.js'
+import { React, h, models, GuardNotice } from './components.js'
+import { ReviewAction, visualLabel } from './visual-preview.js'
 
 function recordModel(row, catalog, t) {
   if (row.source === 'guard' || row.source === 'limit') return t('rNoModel')
@@ -73,7 +74,7 @@ function RecordDetail({ rpc, sessionId, approvalId, model, t }) {
           row.reviewSource && ' · ' + t('rBy_' + row.reviewSource)),
         h('div', { className: 'afm-record-reason' }, row.rationale)),
       row.nextStep && h('div', null, h('strong', null, t('rAdvice')), h('div', null, row.nextStep))),
-    h(Action, { action: row.action || { summary: row.summary }, copy: true, t }),
+    h(ReviewAction, { row, rpc, sessionId, copy: true, t }),
     h(Metrics, { row, model, t }), h(Drawers, { row, t }))
 }
 
@@ -89,6 +90,7 @@ function RecordCard({ row, model, t, rpc, sessionId, open, toggle }) {
     h('button', { type: 'button', className: 'afm-head afm-record-head', 'aria-expanded': open, onClick: toggle },
       h('span', { className: 'afm-record-line' },
         h('span', { className: 'afm-record-tag', 'data-tone': tone }, t(badge)),
+        row.category === 'visual' && h('span', { className: 'afm-record-tag' }, visualLabel(t, 'scope_' + row.allowScope)),
         row.sessionId !== row.rootSessionId && h('span', { className: 'afm-record-tag', 'data-tone': 'agent' }, t('rAgent')),
         h('span', { className: 'afm-record-summary', title: summary }, summary),
         h('time', { className: 'afm-muted', title: date.toLocaleString(t.lang) },
