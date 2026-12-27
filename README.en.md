@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `0.4.0-alpha.3+dsh.0.4.0` | `>=0.4.0-rc.1 <0.5.0` | `^24.22.3 \|\| >=26.13.1` |
 
-Installation, live model reviews and subagent escalations still need testing on DSH `0.4.0-rc.1` for this candidate. If you use an earlier DSH preview, upgrade to a version in the range above first.
+We tested installation, the Web interface and live model reviews on DSH `0.4.0-rc.1` for Windows. Six long-conversation reviews covered revoked permissions, batched summaries and a local subagent’s request for additional access. See the [verification results (Chinese)](<docs/verification.md>). If you use an earlier DSH preview, upgrade to a version in the range above first.
 
 In DSH Web, choose the **Access mode** in the chat bar according to who should handle approvals.
 

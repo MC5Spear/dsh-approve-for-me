@@ -16,6 +16,7 @@ This version requires DSH `>=0.4.0-rc.1 <0.5.0`. If you use DSH `0.4.0-alpha.*`,
 - The reviewer is prompted to decide directly when the evidence is clear, reducing repeated file reads. The plugin accepts a complete JSON decision in a single code block. If the format is invalid, it tells the reviewer what went wrong and asks for one correction.
 - With rejection notifications enabled, the assistant receives the earlier review reason and any suggested next step when the time for a manual decision expires. If you click **Reject**, the notice reports only your decision.
 - New offline regression tests cover revoked authorization in conversations with over 100,000 events, batched summaries of long instructions, large tool outputs and repeated investigations.
+- Tested installation, the Web interface, manual approval timers and local subagent escalation on DSH Web `0.4.0-rc.1`. DeepSeek Flash respected the revised instructions in [six long-conversation reviews (Chinese)](<docs/verification.md#long-live>), including a denial after three summary batches with a 65,536-token context window.
 
 ## 0.4.0-alpha.2+dsh.0.4.0 — alpha candidate
 
