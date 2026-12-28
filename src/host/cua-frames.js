@@ -15,7 +15,7 @@ function staleReason(entry, absolute) {
   if (!entry?.image) return
   if (entry.stateSeq > entry.imageStateSeq) return 'tree-newer'
   if (entry.mutatedSinceCapture) return 'mutated'
-  if (Date.now() - entry.imageCapturedAt > (absolute ? 30_000 : 15_000)) return 'expired'
+  if (!absolute && Date.now() - entry.imageCapturedAt > 15_000) return 'expired'
 }
 
 function absolutePixels(params) {
@@ -118,13 +118,6 @@ export function createCuaFrames(host) {
     }
   }
 
-  // 批次授权仍然有效，但绝对坐标要有执行助手看过的、仍可用的像素映射。
-  function needsScreenshot({ agent, arguments: { method, params } }) {
-    if (classifyCua(method) !== 'write' || !absolutePixels(params)) return false
-    const entry = agents.get(agent)?.get(params.appHandle)?.get(params.windowId)
-    return !entry?.image || entry.imageSource === 'capture' || !!staleReason(entry, true)
-  }
-
   async function evidence(exec, signal, language, retry = true) {
     signal.throwIfAborted()
     const { method, params } = exec.arguments
@@ -197,5 +190,5 @@ export function createCuaFrames(host) {
     agents.delete(agent)
     capabilities.delete(agent)
   }
-  return { result, evidence, isCapture, needsScreenshot, invalidate }
+  return { result, evidence, isCapture, invalidate }
 }

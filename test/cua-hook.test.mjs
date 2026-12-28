@@ -251,7 +251,7 @@ test('missing required windows and stale pixel mappings stop before model review
   }
 })
 
-test('an approved batch still requires a current pixel mapping for later absolute clicks', async t => {
+test('an approved batch finishes consecutive clicks without mid-batch stalls, while the next batch rejects stale pixel clicks', async t => {
   const { host, pre, exec, program, result, config, records, runtime } = fixture({ real: true })
   const bounds = { x: 0, y: 0, width: 48, height: 48 }
   const data = encodePng({ ...bounds, data: Buffer.alloc(48 * 48 * 4, 255) }).toString('base64')
@@ -261,9 +261,10 @@ test('an approved batch still requires a current pixel mapping for later absolut
   } })
   let captures = 0
   host.captureCua = () => { captures++ }
-  await pre(program())
+  const batch1 = program('batch-1')
+  await pre(batch1)
   shot()
-  const first = exec('pressKey', { ...target, key: 'Escape' })
+  const first = { ...exec('click', { ...target, x: 10, y: 12 }), rootCallId: 'batch-1' }
   const pending = pre(first)
   await t.waitFor(() => assert.equal(runtime.getPending('root')[0]?.stage, 'manual'))
   const [card] = runtime.getPending('root')
@@ -272,14 +273,16 @@ test('an approved batch still requires a current pixel mapping for later absolut
   result(first, { value: { dispatched: true } })
   config.fallback = 'reject'
   config.notify = 'reject'
-  const click = () => exec('click', { ...target, x: 20, y: 16 })
-  assert.equal(await pre(exec('typeText')), 'native')
-  shot()
-  const fresh = click()
-  assert.equal(await pre(fresh), 'native')
+  // 同批已审连贯点击顺畅执行，不中途腰斩。
+  const second = { ...exec('click', { ...target, x: 20, y: 16 }), rootCallId: 'batch-1' }
+  assert.equal(await pre(second), 'native')
+  result(second, { value: { dispatched: true } })
+  result(batch1, { value: {} })
   assert.equal(records.length, 1)
-  result(fresh, { value: { dispatched: true } })
-  const stale = await pre(click())
+  // 下一批新脚本若仍沿用上一批写操作前的旧图发绝对像素点击，直接打回要求重新截屏。
+  const batch2 = program('batch-2')
+  await pre(batch2)
+  const stale = await pre({ ...exec('click', { ...target, x: 24, y: 18 }), rootCallId: 'batch-2' })
   assert.equal(stale.kind, 'deny')
   assert.match(stale.reason, /重新截屏/)
   assert.equal(records[1].visual.staleReason, 'mutated')

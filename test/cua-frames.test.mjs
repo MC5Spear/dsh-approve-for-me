@@ -174,18 +174,18 @@ test('semantic, normalized and relative actions refresh after 15 seconds', async
   }
 })
 
-test('pixels use the last screenshot for up to 30 seconds and never recapture after a write, new tree or expiry', async t => {
+test('pixels stay valid across long thinking or queue waits and only reject after a write or new tree', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1000 })
-  for (const reason of ['tree-newer', 'mutated', 'expired']) {
+  for (const reason of ['tree-newer', 'mutated']) {
     const { frames, exec, captures } = fixture()
     frames.result(exec('screenshot'), screenshot())
-    t.mock.timers.tick(30_000)
+    // 即使执行助手深度思考或审批排队超过数分钟，只要窗口未改且树未变，仍可直接复用。
+    t.mock.timers.tick(180_000)
     const click = exec('click', { x: 0, y: 0 })
     assert.equal((await frames.evidence(click, signal)).visualMeta.imageId, 'original')
     if (reason === 'tree-newer') {
       frames.result(exec('getState'), { value: { windows: [{ ...target, bounds }], tree: 'changed', snapshotId: 'B' } })
-    } else if (reason === 'mutated') frames.result(exec('typeText'), { value: { dispatched: true } })
-    else t.mock.timers.tick(1)
+    } else frames.result(exec('typeText'), { value: { dispatched: true } })
     for (const action of [click, exec('drag', { fromX: 0, fromY: 0, toX: 5, toY: 6 })]) {
       await assert.rejects(frames.evidence(action, signal), error => {
         assert.equal(error.code, 'VISUAL_FRAME_STALE')
@@ -302,7 +302,7 @@ test('capture failures and foreign results never substitute unrelated evidence',
 
 test('an in-flight attachment read cannot deliver a frame invalidated before review', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1000 })
-  for (const change of ['tree-newer', 'mutated', 'expired', 'replaced', 'semantic']) {
+  for (const change of ['tree-newer', 'mutated', 'replaced', 'semantic']) {
     const { frames, exec, host, captures } = fixture()
     const shot = screenshot('loading')
     delete shot.value.data
@@ -312,7 +312,6 @@ test('an in-flight attachment read cannot deliver a frame invalidated before rev
     const action = change === 'semantic' ? exec('invoke', { elementId: '42', snapshotId: 'B' }) : exec('click', { x: 5, y: 8 })
     const pending = frames.evidence(action, signal)
     if (change === 'mutated') frames.result(exec('click'), { value: { dispatched: true } })
-    else if (change === 'expired') t.mock.timers.tick(30_001)
     else if (change === 'replaced') frames.result(exec('screenshot'), screenshot('newer'))
     else frames.result(exec('getState'), { value: { windows: [{ ...target, bounds }], tree: '[42] Close', snapshotId: 'B' } })
     read.resolve({ data })

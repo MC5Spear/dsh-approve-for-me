@@ -108,7 +108,7 @@ export function bindCua(host, { getConfig, runtime, createUserMessage }) {
     }
     if (exec.signal.aborted) return { kind: 'cancel' }
     const check = policy.check(exec, config.visual.mode)
-    if (check === 'pass' && !frames.needsScreenshot(exec)) return next()
+    if (check === 'pass') return next()
     if (check === 'deny') {
       const language = config.ui.language === 'auto' ? sessionInfo(host, exec.agent.session).language : config.ui.language
       return { kind: 'deny', reason: language === 'zh' ? '此前的操作未获批准，已中止本批后续桌面操作。'
