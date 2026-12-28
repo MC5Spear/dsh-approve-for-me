@@ -4,6 +4,15 @@
 
 This file records version changes and upgrade impact (historical entries describe their own versions only). See the [user reference](<docs/user-reference.en.md>) for installation and current usage, and [current issues (Chinese)](<docs/issues.md>) for known limits.
 
+## 0.4.0-alpha.6+dsh.0.4.0 — alpha candidate
+
+Requires DSH `>=0.4.0-rc.1 <0.5.0`. Settings and review records from the previous candidate remain compatible.
+
+- **Review user goals.** When a task starts with `/goal`, reviews in the main session and its subagents include the user’s objective and restrictions. Editing or clearing the goal restarts an active review. Model-written goals and automatic continuation messages cannot grant permission.
+- **Check screenshot freshness.** A new control tree or successful window action invalidates the previous image even if the window size stays the same. Control actions and other non-pixel targets get a new image when the previous one is missing, invalid or over 15 seconds old. Absolute pixel coordinates require a valid screenshot the assistant has seen. If it is over 30 seconds old or the window may have changed, the assistant must capture the window again and verify the target.
+- **Review app actions.** Launching or activating an app can go to review without a window ID. If no reliable reference image is available, the reviewer still checks the user’s authorization. Approval covers only that action. Batch mode reminds the assistant to allow time for review when setting a script timeout.
+- **Inspect visual reviews.** Summary and full records include screenshot time, source, image and snapshot IDs, the reason an earlier image became stale and the names of investigation tools used. Summaries store no image data or preview references. You still acknowledge DSH’s first-use notice yourself.
+
 ## 0.4.0-alpha.5+dsh.0.4.0 — alpha candidate
 
 Requires DSH `>=0.4.0-rc.1 <0.5.0`. After upgrading from the previous candidate, DSH still handles computer use permissions by default. To opt in, select an image-capable reviewer under **Visual auto approval (CUA)** and choose batch or per-action review.

@@ -53,3 +53,9 @@ test('审查说明要求材料清楚时直接判断，写完全部字段再闭�
   assert.match(prompt, /脚本内容未展开.*关键风险无法确认.*只读工具/)
   assert.match(prompt, /最后一个字段后再闭合大括号/)
 })
+
+test('应用级审批可以不附截图，且只允许本次操作', () => {
+  const prompt = reviewPrompt('zh', { kind: 'once', appLevel: true })
+  assert.match(prompt, /只授权这一步.*未指定窗口.*仅供参考.*没有截图.*用户授权.*不覆盖后续窗口操作/s)
+  assert.doesNotMatch(prompt, /仅限本批|原图展示/)
+})

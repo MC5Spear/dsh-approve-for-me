@@ -8,8 +8,10 @@ const visual = { mode: 'batch', modelPolicy: 'prefer', model: 'p/vision', effort
 const allow = { decision: 'allow', risk: 'low', authorization: 'explicit', rationale: '已授权。' }
 const deny = { ...allow, decision: 'deny', rationale: '目标不符。', nextStep: '请核对目标。' }
 const images = ['original', 'annotated'].map(variant => ({ attachmentId: variant, mediaType: 'image/png' }))
+const noImage = { imageCapturedAt: null, imageId: null, imageSource: 'none', snapshotId: null }
+const visualMeta = { imageCapturedAt: 12345, imageId: 'sha256:abc', imageSource: 'capture', snapshotId: 'tree-b', staleReason: 'tree-newer' }
 const evidence = {
-  images, anchor: '编辑器 (3, 4)', frame: { data: Uint8Array.of(12), mediaType: 'image/png', width: 10, height: 8 },
+  images, visualMeta, anchor: '编辑器 (3, 4)', frame: { data: Uint8Array.of(12), mediaType: 'image/png', width: 10, height: 8 },
   visualPreview: images.map(attachment => ({ variant: attachment.attachmentId, width: 10, height: 8, label: '截图', attachment })),
 }
 const action = {
@@ -61,12 +63,94 @@ test('visual authorizations and actions share the same root model, effort and im
     assert.deepEqual(requests[1].messages[0].images, images)
     assert.match(requests[1].messages[0].content, /编辑器.*\(3, 4\)/)
     assert.match(requests[1].messages[0].content, /await cua.click/)
-    assert.doesNotMatch(requests[1].messages[0].content, /attachmentId/)
-    assert.deepEqual(rows[0].visual, { usedImages: false })
+    assert.doesNotMatch(requests[1].messages[0].content, /attachmentId|sha256:abc|tree-b/)
+    assert.deepEqual(rows[0].visual, { usedImages: false, ...noImage })
     assert.equal(rows[0].visualPreview, undefined)
+    assert.deepEqual(rows[1].visual, { usedImages: true, anchor: evidence.anchor, annotationSkippedReason: undefined, ...visualMeta })
     assert.deepEqual(rows[1].visualPreview, evidence.visualPreview)
     assert.equal(rows[1].modelSource, enabled ? 'session' : 'visual')
   }
+})
+
+test('an explicitly imageless app action is reviewed and can be rejected, with no image tools or previews', async () => {
+  for (const method of ['launchApp', 'activate', 'show', 'sendKeyEvent']) {
+    const { ask, requests, rows, prepared } = fixture({
+      raw: { records: { capture: 'full' }, visual: { ...visual, borrowVisualWeave: true } },
+      verdict: deny, weave: { available: () => true },
+    })
+    const params = method === 'sendKeyEvent' ? { appHandle: 'app', key: 'Enter', direction: 'down' } : { appHandle: 'app' }
+    const result = await ask({
+      allowScope: 'once', args: { method, params }, loadEvidence: async () => ({ images: [], visualMeta: { imageSource: 'none' } }),
+    })
+    assert.equal(result.source, 'model')
+    assert.equal(result.decision, 'rejected')
+    assert.equal(prepared[0].visual, true)
+    assert.equal(requests.length, 1)
+    const [{ messages, tools, system }] = requests
+    assert.ok(messages[0].content.includes(method))
+    assert.match(system, /没有截图.*用户授权.*不覆盖后续窗口操作/)
+    assert.equal(messages[0].images, undefined)
+    assert.ok(!tools.some(tool => tool.name.startsWith('visual_')))
+    assert.deepEqual(rows[0].visual, { usedImages: false, ...noImage })
+    assert.equal(rows[0].visualPreview, undefined)
+  }
+})
+
+test('a unique window screenshot for an app action is identified as a reference only', async () => {
+  const { ask, requests } = fixture()
+  const result = await ask({ allowScope: 'once', args: { method: 'activate', params: { appHandle: 'app' } } })
+  assert.equal(result.decision, 'allowed-once')
+  assert.match(requests[0].system, /未指定窗口.*仅供参考/)
+  assert.deepEqual(requests[0].messages[0].images, images)
+})
+
+test('missing evidence cannot silently turn a window action or a failed capture into a text-only approval', async () => {
+  const { ask, prepared } = fixture()
+  const app = { method: 'activate', params: { appHandle: 'app' } }
+  for (const [args, value] of [[action.args, { images: [], visualMeta: noImage }], [app, { images: [] }], [app, undefined]]) {
+    const result = await ask({ args, loadEvidence: async () => value })
+    assert.equal(result.source, 'fault')
+    assert.match(result.rationale, /截图/)
+  }
+  assert.equal(prepared.length, 0)
+})
+
+test('stale coordinates and missing window IDs give distinct advice before the model runs', async () => {
+  for (const language of ['zh', 'en']) {
+    const { ask, prepared, rows } = fixture()
+    const stale = { ...visualMeta, imageSource: 'cache', staleReason: 'mutated' }
+    const failed = (code, visualMeta) => async () => { throw Object.assign(new Error(), { code, visualMeta }) }
+    const result = await ask({ language, loadEvidence: failed('VISUAL_FRAME_STALE', stale) })
+    assert.equal(result.source, 'fault')
+    assert.equal(result.decision, 'rejected')
+    assert.match(result.nextStep, language === 'zh' ? /重新截屏.*位置/ : /new screenshot.*position/)
+    assert.deepEqual(rows[0].visual, { usedImages: false, ...stale })
+    const missing = await ask({ language, loadEvidence: failed('VISUAL_WINDOW_REQUIRED') })
+    assert.equal(missing.source, 'fault')
+    assert.match(missing.nextStep, /windowId/)
+    assert.doesNotMatch(missing.nextStep, /截屏|截图|screenshot/)
+    assert.equal(prepared.length, 0)
+  }
+})
+
+test('a cancelled visual investigation keeps the tools already called and the original frame metadata', async () => {
+  const started = Promise.withResolvers()
+  const controller = new AbortController()
+  const { ask, rows } = fixture({
+    raw: { visual: { ...visual, borrowVisualWeave: true } },
+    weave: { available: () => true, inspect: () => { started.resolve(); return new Promise(() => {}) } },
+    call: () => ({ text: '', toolCalls: [
+      { id: 'a', name: 'read_history', args: {} },
+      { id: 'b', name: 'visual_measure', args: { kind: 'luma' } },
+    ] }),
+  })
+  const pending = ask({ signal: controller.signal })
+  await started.promise
+  controller.abort()
+  assert.equal((await pending).source, 'cancelled')
+  assert.deepEqual(rows[0].toolNames, ['read_history', 'visual_measure'])
+  assert.equal(rows[0].visual.imageId, visualMeta.imageId)
+  assert.equal(rows[0].visualPreview, undefined)
 })
 
 test('visual approval bypasses sandbox limits and H1–H3 without changing sandbox approvals', async () => {

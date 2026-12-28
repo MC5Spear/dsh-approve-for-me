@@ -1,7 +1,7 @@
 const labels = {
   user: '用户指令', answer: '用户回答', skipped: '未回答', question: '助手提问',
   instructions: '项目指令 AGENTS.md', earlierInstructions: '历史项目指令 AGENTS.md',
-  delegation: '父代理委派',
+  delegation: '父代理委派', goalStatus: '目标状态',
 }
 
 const decisions = {
@@ -15,7 +15,7 @@ export function denialLabel({ approvalId, source }, sources) {
   return decisions[sources.get(approvalId) ?? source] ?? '拒绝来源未记录'
 }
 
-const isHuman = row => row.kind === 'user' || row.kind === 'answer'
+const isHuman = row => row.kind === 'user' || row.kind === 'answer' || row.kind === 'goalStatus'
 const heading = (event, label = labels[event.kind]) => `[${label}] ${event.sessionId}#${event.seq}\n`
 
 export function estimate(text) {

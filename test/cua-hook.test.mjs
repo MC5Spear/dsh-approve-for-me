@@ -197,6 +197,96 @@ test('a denied system-input question stops a previously approved window without 
   assert.equal(reviews.length, 2)
 })
 
+test('launch and activation without a window are reviewed by the model even if there is no reference image', async () => {
+  for (const method of ['launchApp', 'activate']) {
+    const { config, pre, exec, program, result, records } = fixture({ real: true })
+    config.fallback = 'reject'
+    await pre(program())
+    const app = { appHandle: target.appHandle }
+    if (method === 'activate') {
+      const bounds = { width: 100, height: 80 }
+      result(exec('listWindows', app), { value: [{ windowId: 'one', bounds }, { windowId: 'two', bounds }] })
+    }
+    const outcome = await pre(exec(method, app))
+    assert.equal(outcome.kind, 'deny')
+    const [record] = records
+    assert.equal(record.calls, 1)
+    assert.equal(record.source, 'model')
+    assert.equal(record.allowScope, 'once')
+    assert.equal(record.visual.imageSource, 'none')
+    assert.equal(record.visual.usedImages, false)
+  }
+})
+
+test('an application approval never grants access to keyboard or mouse input in the same program', async () => {
+  const { pre, exec, program, reviews } = fixture()
+  await pre(program())
+  assert.equal(await pre(exec('activate', { appHandle: target.appHandle })), 'native')
+  assert.equal(await pre(exec('click', { ...target, x: 5, y: 3 })), 'native')
+  assert.equal(await pre(exec('typeText', { ...target, windowId: 'other', text: 'ok' })), 'native')
+  assert.deepEqual(reviews.map(req => [req.args.method, req.allowScope]), [
+    ['activate', 'once'], ['click', 'batch'], ['typeText', 'batch'],
+  ])
+})
+
+test('missing required windows and stale pixel mappings stop before model review with actionable advice', async () => {
+  for (const stale of [false, true]) {
+    const { host, pre, exec, program, config, result, records } = fixture({ real: true })
+    config.fallback = 'reject'
+    config.notify = 'reject'
+    await pre(program())
+    let captures = 0
+    host.captureCua = () => { captures++ }
+    if (stale) {
+      result(exec('screenshot'), { value: { ...target, attachment: { attachmentId: 'A' } } })
+      result(exec('pressKey'), { value: { dispatched: true } })
+    }
+    const outcome = await pre(exec('click', { ...target, windowId: stale ? target.windowId : undefined, x: 2, y: 3 }))
+    assert.equal(outcome.kind, 'deny')
+    assert.match(outcome.reason, stale ? /重新截屏/ : /windowId/)
+    assert.equal(records[0].source, 'fault')
+    assert.equal(records[0].calls, 0)
+    if (stale) assert.equal(records[0].visual.staleReason, 'mutated')
+    assert.equal(captures, 0)
+  }
+})
+
+test('an approved batch still requires a current pixel mapping for later absolute clicks', async t => {
+  const { host, pre, exec, program, result, config, records, runtime } = fixture({ real: true })
+  const bounds = { x: 0, y: 0, width: 48, height: 48 }
+  const data = encodePng({ ...bounds, data: Buffer.alloc(48 * 48 * 4, 255) }).toString('base64')
+  const shot = () => result(exec('screenshot'), { value: {
+    ...target, bounds, pixelWidth: 48, pixelHeight: 48, mimeType: 'image/png', data,
+    attachment: { attachmentId: 'original', width: 48, height: 48, mediaType: 'image/png' },
+  } })
+  let captures = 0
+  host.captureCua = () => { captures++ }
+  await pre(program())
+  shot()
+  const first = exec('pressKey', { ...target, key: 'Escape' })
+  const pending = pre(first)
+  await t.waitFor(() => assert.equal(runtime.getPending('root')[0]?.stage, 'manual'))
+  const [card] = runtime.getPending('root')
+  assert.equal(runtime.answerPending({ sessionId: 'root', approvalId: card.approvalId, decision: 'allowed-once' }), true)
+  assert.equal(await pending, 'native')
+  result(first, { value: { dispatched: true } })
+  config.fallback = 'reject'
+  config.notify = 'reject'
+  const click = () => exec('click', { ...target, x: 20, y: 16 })
+  assert.equal(await pre(exec('typeText')), 'native')
+  shot()
+  const fresh = click()
+  assert.equal(await pre(fresh), 'native')
+  assert.equal(records.length, 1)
+  result(fresh, { value: { dispatched: true } })
+  const stale = await pre(click())
+  assert.equal(stale.kind, 'deny')
+  assert.match(stale.reason, /重新截屏/)
+  assert.equal(records[1].visual.staleReason, 'mutated')
+  assert.equal(records[1].calls, 0)
+  assert.equal(captures, 0)
+})
+
 test('batch review waits for the final manual decision, rechecks new windows and keeps non-CUA calls independent', async () => {
   const { program, exec, pre, reviews, runtime, result } = fixture()
   const outer = program()

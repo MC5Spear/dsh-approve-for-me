@@ -390,7 +390,11 @@ const common = {
   ...approval, rootSessionId: id, model: text, effort: text, modelName: text, providerName: text,
   rationale: text.optional(), nextStep: text.optional(),
   category: z.enum(['sandbox', 'visual']).optional(), allowScope: z.enum(['once', 'batch', 'session']).optional(),
-  visual: object({ usedImages: flag, anchor: text.optional(), annotationSkippedReason: text.optional() }).optional(),
+  visual: object({
+    usedImages: flag, anchor: text.optional(), annotationSkippedReason: text.optional(),
+    imageCapturedAt: count.nullish(), imageId: id.nullish(), imageSource: z.enum(['cache', 'capture', 'none']).optional(),
+    snapshotId: id.nullish(), staleReason: z.enum(['tree-newer', 'mutated', 'expired']).optional(),
+  }).optional(),
 }
 const pending = object({
   ...common, action, visualPreview, stage: z.enum(['queued', 'reviewing', 'manual']),
@@ -410,7 +414,7 @@ const row = object({
   reviewSource: z.enum(['model', 'fault', 'timeout']).optional(),
   ruleId: ruleId.optional(),
   durationMs: count, queueMs: count, reviewMs: count, manualMs: count,
-  calls: count, toolCalls: count.optional(), usage,
+  calls: count, toolCalls: count.optional(), toolNames: z.array(id).optional(), usage,
   risk: z.enum(['low', 'medium', 'high']).optional(),
   authorization: z.enum(['explicit', 'implied', 'missing', 'conflicting']).optional(),
 })
@@ -757,6 +761,7 @@ const copy = {
   rShow_rawOutput: ['原始 JSON', 'Raw JSON'],
   rShow_audit: ['技术与审计标识', 'Technical and audit IDs'],
   rFullHint: ['提示：在设置页切为「完整详情」可额外记录推理与提示词。', 'Choose Full details in settings to also record reasoning and prompts.'],
+  rVisualFullHint: ['在设置中选择「完整详情」，后续审批还可记录推理、提示词和截图预览。', 'Choose Full details in settings to also save reasoning, prompts and screenshot previews for future reviews.'],
   rNoText: ['已开启完整详情，本次没有保存推理或提示词。', 'Full details were on. No reasoning or prompts were recorded for this request.'],
 }
 
@@ -1068,6 +1073,16 @@ function classifyCua(method) {
   if (writes.has(method)) return 'write'
 }
 
+// 共用协议允许部分平台在应用上直接操作控件或输入文字。具体范围以宿主报告的能力为准。
+function isAppAction({ method, params }, capabilities) {
+  if (!params?.appHandle || params.windowId !== undefined) return false
+  if (['launchApp', 'activate', 'show', 'sendKeyEvent'].includes(method)) return true
+  if (['typeText', 'paste', 'pressKey'].includes(method)) return capabilities?.keyboard?.includes('app') === true
+  return capabilities?.appLevelAccessibility === true && !!params.snapshotId && !!params.elementId &&
+    !('x' in params || 'fromX' in params) &&
+    ['performAction', 'invoke', 'setValue', 'selectText', 'click', 'mouseMove'].includes(method)
+}
+
 const batchKey = exec => JSON.stringify([exec.agent.session?.id ?? exec.agent.id, exec.rootCallId ?? exec.callId])
 
 function windowKey({ appHandle, windowId } = {}) {
@@ -1139,7 +1154,7 @@ function createVisualPolicy() {
     },
   }
 }
-return { checkReviewerImages, resolveVisualModel, classifyCua, createVisualPolicy }
+return { checkReviewerImages, resolveVisualModel, classifyCua, isAppAction, createVisualPolicy }
 })()
 
 // src/client/settings-page.js
@@ -1910,20 +1925,34 @@ function Metrics({ row, model, t }) {
     metric('rUsage', tokens, totalTokens != null && t('rTotal', { n: totalTokens + ' token' })))
 }
 
+function auditText(row) {
+  const lines = []
+  function append(source, keys) {
+    for (const key of keys) {
+      const value = source?.[key]
+      if (value != null && value !== '') lines.push(key + ': ' + value)
+    }
+  }
+  append(row, ['sessionId', 'rootSessionId', 'approvalId', 'ruleId', 'model', 'effort', 'createdAt'])
+  append(row.visual, ['imageCapturedAt', 'imageId', 'imageSource', 'snapshotId', 'staleReason'])
+  if (row.toolNames?.length) lines.push('toolNames: ' + row.toolNames.join(', '))
+  return lines.join('\n')
+}
+
 function Drawers({ row, t }) {
   const [active, setActive] = React.useState(null)
   const fields = ['reasoning', 'input', 'systemPrompt', 'rawOutput']
     .filter(key => row.capture === 'full' && row[key]?.trim())
-  const audit = ['sessionId', 'rootSessionId', 'approvalId', 'ruleId', 'model', 'effort', 'createdAt']
-    .filter(key => row[key] != null && row[key] !== '').map(key => key + ': ' + row[key]).join('\n')
+  const visualSummary = row.capture === 'summary' && row.category === 'visual'
+  const hint = visualSummary ? 'rVisualFullHint' : row.capture === 'full' ? 'rNoText' : 'rFullHint'
   return h('div', null,
     h('div', { className: 'afm-record-line' },
       [...fields, 'audit'].map(key => h('button', {
         key, type: 'button', className: 'afm-btn', 'aria-expanded': active === key,
         onClick: () => setActive(active === key ? null : key),
       }, t('rShow_' + key))),
-      !fields.length && row.calls > 0 && h('span', { className: 'afm-muted' }, t(row.capture === 'full' ? 'rNoText' : 'rFullHint'))),
-    active && h('pre', { className: 'afm-record-text' }, active === 'audit' ? audit : row[active]))
+      !fields.length && (visualSummary || row.calls > 0) && h('span', { className: 'afm-muted' }, t(hint))),
+    active && h('pre', { className: 'afm-record-text' }, active === 'audit' ? auditText(row) : row[active]))
 }
 
 function RecordDetail({ rpc, sessionId, approvalId, model, t }) {

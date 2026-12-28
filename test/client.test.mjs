@@ -708,6 +708,52 @@ test('history uses the root session for subagent details, reads totals directly 
   assert.equal(calls.listRecords.at(-1).filter, 'manual')
 })
 
+test('visual summaries explain future previews and keep screenshot and tool IDs inside the audit drawer', async t => {
+  const { show, handlers, container, locale, calls } = await host(t)
+  const row = {
+    ...record, category: 'visual', allowScope: 'batch', tool: 'cua', summary: 'Close dialog',
+    toolNames: ['visual_crop', 'visual_measure'],
+    visual: { usedImages: true, imageCapturedAt: 1730386799000, imageId: 'sha256:example',
+      imageSource: 'capture', snapshotId: 'tree-b', staleReason: 'tree-newer' },
+  }
+  handlers.listRecords = () => recordPage(row)
+  handlers.getRecord = () => row
+  await show('conversation.view')
+  await click(/Close dialog/)
+  assert.match(container.textContent, /完整详情.*推理、提示词和截图预览/)
+  assert.doesNotMatch(container.textContent, /sha256:example|visual_crop|tree-b/)
+  await click(/技术与审计标识/)
+  const audit = container.querySelector('.afm-record-text').textContent
+  for (const line of ['imageCapturedAt: 1730386799000', 'imageId: sha256:example', 'imageSource: capture',
+    'snapshotId: tree-b', 'staleReason: tree-newer', 'toolNames: visual_crop, visual_measure']) {
+    assert.ok(audit.split('\n').includes(line), line)
+  }
+  await act(async () => locale.update({ active: 'en' }))
+  assert.match(container.textContent, /Full details.*reasoning, prompts and screenshot previews/)
+  assert.equal(calls.getVisualPreview.length, 0)
+})
+
+test('visual faults and older full records without screenshots do not offer a broken preview', async t => {
+  const { show, handlers, container, calls } = await host(t)
+  const row = { ...record, category: 'visual', allowScope: 'once', calls: 0, source: 'fault',
+    visual: { usedImages: false, imageSource: 'none', imageCapturedAt: null, imageId: null, snapshotId: null } }
+  handlers.listRecords = () => recordPage(row)
+  handlers.getRecord = () => row
+  await show('conversation.view')
+  await click(/Run a check/)
+  assert.match(container.textContent, /完整详情.*截图预览/)
+  await click(/技术与审计标识/)
+  assert.match(container.textContent, /imageSource: none/)
+  assert.doesNotMatch(container.textContent, /imageId:|snapshotId:|imageCapturedAt:/)
+  row.capture = 'full'
+  row.visual = { usedImages: false }
+  await click(/^刷新$/)
+  await click(/Run a check/)
+  assert.match(container.textContent, /本次审批未附截图/)
+  assert.doesNotMatch(container.textContent, /截图预览/)
+  assert.equal(calls.getVisualPreview.length, 0)
+})
+
 test('history filters show session totals across pages, empty results and language changes', async t => {
   const { show, handlers, container, locale } = await host(t)
   const counts = { all: 12, rejected: 3, manual: 0 }

@@ -112,7 +112,9 @@ export async function review({ prepared, context, tools, language, signal, stats
       if (toolCalls.some(isVisual)) stats[visualRounds]++
       if (toolCalls.some(call => !isVisual(call))) rounds++
       stats.toolCalls += toolCalls.length
+      stats.toolNames ??= []
       const results = await abortable(signal, () => Promise.all(toolCalls.map(async ({ id, name, args }) => {
+        if (!stats.toolNames.includes(name)) stats.toolNames.push(name)
         const result = await tools.execute(name, args)
         return { role: 'tool', toolCallId: id, name, ...(typeof result === 'string' ? { content: result } : result) }
       })))

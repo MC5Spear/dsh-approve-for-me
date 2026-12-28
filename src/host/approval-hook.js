@@ -1,4 +1,4 @@
-import { rootSession, sessionInfo } from './session-reader.js'
+import { createGoalReader, rootSession, sessionInfo } from './session-reader.js'
 
 export function shouldReview(ctx, session, config) {
   if (!config?.enabled || !session) return false
@@ -118,8 +118,15 @@ export function bindApproval(ctx, { getConfig, runtime, setApprovalPolicy, creat
   })
   ctx.on('session/disposed', session => { changed.delete(session) })
   ctx.on('loader/volatile-update', refresh)
+  const goalReaders = new WeakMap()
   ctx.on('session/event', (session, event) => {
-    if (isNewUserInput(session, event)) {
+    if (!goalReaders.has(session)) goalReaders.set(session, createGoalReader(() => {
+      // 模型工具和取消续跑后的自动暂停都发生在执行代理的调用链中。
+      const agents = ctx.agents
+      return agents?.currentInitiator && agents.currentInitiator()?.session === session
+    }))
+    const change = goalReaders.get(session)(event)
+    if ((change && !(event.seq < session.firstLiveSeq)) || isNewUserInput(session, event)) {
       const root = rootSession(ctx, session)
       if (root) runtime.notifyUserInput?.(root.id)
     }

@@ -263,6 +263,7 @@ const copy = {
   rShow_rawOutput: ['原始 JSON', 'Raw JSON'],
   rShow_audit: ['技术与审计标识', 'Technical and audit IDs'],
   rFullHint: ['提示：在设置页切为「完整详情」可额外记录推理与提示词。', 'Choose Full details in settings to also record reasoning and prompts.'],
+  rVisualFullHint: ['在设置中选择「完整详情」，后续审批还可记录推理、提示词和截图预览。', 'Choose Full details in settings to also save reasoning, prompts and screenshot previews for future reviews.'],
   rNoText: ['已开启完整详情，本次没有保存推理或提示词。', 'Full details were on. No reasoning or prompts were recorded for this request.'],
 }
 

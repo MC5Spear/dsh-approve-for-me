@@ -40,6 +40,85 @@ function parse(text) {
   try { return JSON.parse(text) } catch { return undefined }
 }
 
+const goalLabels = new Map([
+  ['create', '创建目标'], ['edit', '修改目标'], ['clear', '清除目标'],
+  ['pause', '目标已暂停'], ['resume', '目标已恢复'],
+])
+
+// 每次工具调用至多写一次目标。结果可能晚于用户的下一次修改，匹配成功就不再等结果。
+function toolChangedGoal(calls, operation, goal, unchanged) {
+  if (!goal) return false
+  let uncertain = false
+  for (const [id, { name, args }] of calls) {
+    if ((name === 'create_goal') !== (operation === 'create')) continue
+    if (name === 'update_goal') {
+      const action = args?.action === 'blocked' ? 'block' : args?.action
+      if (!action || !args.goal_id || !Number.isSafeInteger(args.revision)) {
+        uncertain = true
+        continue
+      }
+      if (operation !== action || goal.id !== args.goal_id || goal.revision !== args.revision + 1) continue
+    }
+    if (operation === 'create' || operation === 'edit') {
+      const objective = typeof args?.objective === 'string' && args.objective.trim()
+      if (!objective && operation === 'create') {
+        uncertain = true
+        continue
+      }
+      // 只改轮数的工具不会改写正文。此时新的正文来自并发的用户编辑。
+      if (objective ? objective !== goal.objective.trim() : !unchanged) continue
+    }
+    calls.delete(id)
+    return true
+  }
+  // 参数不全时无法认定快照来自面板，直到工具结束都不把它当成人的原话。
+  return uncertain
+}
+
+// goal/change 没有操作者字段。实时可查当前调用链，回放时按命令和工具事件还原来源。
+export function createGoalReader(fromAgent) {
+  const calls = new Map()
+  let command, previous
+  return ({ type, data, seq }) => {
+    if (type === 'tool/call' || type === 'tool/ptc-dispatch-start') {
+      if (data.name === 'create_goal' || data.name === 'update_goal') {
+        const id = type === 'tool/call' ? 'call:' + data.callId : 'ptc:' + data.subCallId
+        const args = typeof data.arguments === 'string' ? parse(data.arguments) : data.arguments
+        calls.set(id, { name: data.name, args })
+      }
+    } else if (type === 'tool/result') calls.delete('call:' + data.message.toolCallId)
+    else if (type === 'tool/ptc-dispatch') calls.delete('ptc:' + data.subCallId)
+    else if (type === 'turn/end') calls.clear()
+    else if (type === 'command/run' && data.name === 'goal' && data.source?.kind === 'user') {
+      command = { seq, id: data.commandId, args: data.args?.trim() }
+    } else if (type === 'command/done' && data.commandId === command?.id) command = undefined
+    else if (type === 'goal/change') {
+      const { operation, goal, cleared } = data
+      const unchanged = goal && previous?.id === goal.id && previous.objective === goal.objective
+      previous = goal
+      const label = goalLabels.get(operation)
+      const ref = operation === 'clear' ? cleared : goal
+      if (!ref?.id || !Number.isSafeInteger(ref.revision)) return
+      // 暂停和恢复也带有完整快照，里面的目标可能由模型拟定，不能当成用户重新输入的原文。
+      const writing = operation === 'create' || operation === 'edit'
+      if (writing && !goal.objective?.trim()) return
+      const args = command?.args
+      const fromCommand = writing ? args?.replace(/^edit\s+/i, '') === goal.objective : args?.toLowerCase() === operation
+      if (fromAgent?.() ?? (!fromCommand && toolChangedGoal(calls, operation, goal, unchanged))) return
+      if (!label) return
+      // 仅调整轮数上限也会产生 edit，不能把模型拟定的旧目标归给用户。
+      const includeObjective = writing && (!unchanged || fromCommand)
+      const source = fromCommand ? `，/goal #${command.seq}` : ''
+      return {
+        kind: includeObjective || operation === 'clear' ? 'user' : 'goalStatus',
+        text: `${label}（${ref.id}，版本 ${ref.revision}${source}）` + (includeObjective ? '\n' + goal.objective : ''),
+        goalId: ref.id, revision: ref.revision, operation,
+        ...(fromCommand && { commandSeq: command.seq }),
+      }
+    }
+  }
+}
+
 function* withPendingInput(snapshot) {
   const queues = { 'next-step': [], 'next-turn': [] }
   const committed = new Set()
@@ -69,8 +148,10 @@ function collect(session, snapshot, parents, events, history, signal) {
   const questions = new Map()
   const approvals = new Map()
   const inbox = []
-  for (const { seq, type, data, surfaceOp, pending } of withPendingInput(snapshot)) {
+  const readGoal = createGoalReader()
+  for (const event of withPendingInput(snapshot)) {
     signal?.throwIfAborted()
+    const { seq, type, data, surfaceOp, pending } = event
     const add = (kind, text, extra, include = true) => {
       if (!text) return
       const row = { sessionId: session.id, seq, kind, text, ...extra }
@@ -90,6 +171,8 @@ function collect(session, snapshot, parents, events, history, signal) {
       }
     }
 
+    const change = readGoal(event)
+    if (change) add(change.kind, change.text, change)
     switch (type) {
       case 'user/message': {
         // 压缩后的替代消息可能遮住原始提问，仍从追加日志读取人的原文。

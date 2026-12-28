@@ -50,7 +50,11 @@ const common = {
   ...approval, rootSessionId: id, model: text, effort: text, modelName: text, providerName: text,
   rationale: text.optional(), nextStep: text.optional(),
   category: z.enum(['sandbox', 'visual']).optional(), allowScope: z.enum(['once', 'batch', 'session']).optional(),
-  visual: object({ usedImages: flag, anchor: text.optional(), annotationSkippedReason: text.optional() }).optional(),
+  visual: object({
+    usedImages: flag, anchor: text.optional(), annotationSkippedReason: text.optional(),
+    imageCapturedAt: count.nullish(), imageId: id.nullish(), imageSource: z.enum(['cache', 'capture', 'none']).optional(),
+    snapshotId: id.nullish(), staleReason: z.enum(['tree-newer', 'mutated', 'expired']).optional(),
+  }).optional(),
 }
 const pending = object({
   ...common, action, visualPreview, stage: z.enum(['queued', 'reviewing', 'manual']),
@@ -70,7 +74,7 @@ const row = object({
   reviewSource: z.enum(['model', 'fault', 'timeout']).optional(),
   ruleId: ruleId.optional(),
   durationMs: count, queueMs: count, reviewMs: count, manualMs: count,
-  calls: count, toolCalls: count.optional(), usage,
+  calls: count, toolCalls: count.optional(), toolNames: z.array(id).optional(), usage,
   risk: z.enum(['low', 'medium', 'high']).optional(),
   authorization: z.enum(['explicit', 'implied', 'missing', 'conflicting']).optional(),
 })

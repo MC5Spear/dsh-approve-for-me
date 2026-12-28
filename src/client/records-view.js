@@ -32,20 +32,34 @@ function Metrics({ row, model, t }) {
     metric('rUsage', tokens, totalTokens != null && t('rTotal', { n: totalTokens + ' token' })))
 }
 
+function auditText(row) {
+  const lines = []
+  function append(source, keys) {
+    for (const key of keys) {
+      const value = source?.[key]
+      if (value != null && value !== '') lines.push(key + ': ' + value)
+    }
+  }
+  append(row, ['sessionId', 'rootSessionId', 'approvalId', 'ruleId', 'model', 'effort', 'createdAt'])
+  append(row.visual, ['imageCapturedAt', 'imageId', 'imageSource', 'snapshotId', 'staleReason'])
+  if (row.toolNames?.length) lines.push('toolNames: ' + row.toolNames.join(', '))
+  return lines.join('\n')
+}
+
 function Drawers({ row, t }) {
   const [active, setActive] = React.useState(null)
   const fields = ['reasoning', 'input', 'systemPrompt', 'rawOutput']
     .filter(key => row.capture === 'full' && row[key]?.trim())
-  const audit = ['sessionId', 'rootSessionId', 'approvalId', 'ruleId', 'model', 'effort', 'createdAt']
-    .filter(key => row[key] != null && row[key] !== '').map(key => key + ': ' + row[key]).join('\n')
+  const visualSummary = row.capture === 'summary' && row.category === 'visual'
+  const hint = visualSummary ? 'rVisualFullHint' : row.capture === 'full' ? 'rNoText' : 'rFullHint'
   return h('div', null,
     h('div', { className: 'afm-record-line' },
       [...fields, 'audit'].map(key => h('button', {
         key, type: 'button', className: 'afm-btn', 'aria-expanded': active === key,
         onClick: () => setActive(active === key ? null : key),
       }, t('rShow_' + key))),
-      !fields.length && row.calls > 0 && h('span', { className: 'afm-muted' }, t(row.capture === 'full' ? 'rNoText' : 'rFullHint'))),
-    active && h('pre', { className: 'afm-record-text' }, active === 'audit' ? audit : row[active]))
+      !fields.length && (visualSummary || row.calls > 0) && h('span', { className: 'afm-muted' }, t(hint))),
+    active && h('pre', { className: 'afm-record-text' }, active === 'audit' ? auditText(row) : row[active]))
 }
 
 function RecordDetail({ rpc, sessionId, approvalId, model, t }) {

@@ -118,6 +118,7 @@ test('only batch mode hints at combining related same-window actions, including 
     assert.equal(batched.tools, prompt.tools)
     assert.equal(hints(batched).length, 1)
     assert.match(hints(batched)[0].text, /reduce approval requests.*consecutive related desktop actions.*same window.*single program/)
+    assert.match(hints(batched)[0].text, /first action in each new window.*visual review.*timeoutMs.*early cancellation/)
     assert.equal(hints(batched)[0].interpolate, false)
     assert.equal(await assemble(session, batched), batched)
     root.mode = 'auto'

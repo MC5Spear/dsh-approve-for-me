@@ -439,6 +439,7 @@ test('new input supersedes an in-flight review, coalesces a burst and keeps only
   assert.equal(row.source, 'model')
   assert.equal(row.calls, 4)
   assert.equal(row.toolCalls, 1)
+  assert.deepEqual(row.toolNames, ['read_history'])
   assert.deepEqual(row.usage, { inputTokens: 30, totalTokens: 45 })
   assert.equal(row.input, calls[3].messages[0].content)
   assert.equal(row.reasoning, '用户已调整范围。')

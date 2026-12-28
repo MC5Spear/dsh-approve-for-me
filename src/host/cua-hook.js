@@ -63,7 +63,9 @@ export function bindCua(host, { getConfig, runtime, createUserMessage }) {
     const info = sessionInfo(host, session)
     const language = config.ui.language === 'auto' ? info.language : config.ui.language
     const program = exec && policy.program(exec)
-    const scope = question ? 'session' : program && config.visual.mode === 'batch' ? 'batch' : 'once'
+    // 应用级动作没有明确的目标窗口，本次同意不适用于后续输入。
+    const batch = program && config.visual.mode === 'batch' && exec.arguments.params?.windowId
+    const scope = question ? 'session' : batch ? 'batch' : 'once'
     const args = question
       ? { method: question.id, question: question.question, subject: question.intent.subject?.name, params: exec?.arguments }
       : exec.arguments
@@ -106,7 +108,7 @@ export function bindCua(host, { getConfig, runtime, createUserMessage }) {
     }
     if (exec.signal.aborted) return { kind: 'cancel' }
     const check = policy.check(exec, config.visual.mode)
-    if (check === 'pass') return next()
+    if (check === 'pass' && !frames.needsScreenshot(exec)) return next()
     if (check === 'deny') {
       const language = config.ui.language === 'auto' ? sessionInfo(host, exec.agent.session).language : config.ui.language
       return { kind: 'deny', reason: language === 'zh' ? '此前的操作未获批准，已中止本批后续桌面操作。'

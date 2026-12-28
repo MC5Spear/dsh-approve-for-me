@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { normalizeConfig, resolveModel } from '../src/config.js'
-import { classifyCua, createVisualPolicy, resolveVisualModel } from '../src/core/visual-policy.js'
+import { classifyCua, createVisualPolicy, isAppAction, resolveVisualModel } from '../src/core/visual-policy.js'
 
 test('visual selection respects ordinary priority, the session override and the chosen effort', () => {
   const config = normalizeConfig({
@@ -49,6 +49,29 @@ test('all 25 Windows CUA operations have a category', () => {
   assert.equal(methods.size, 25)
   assert.equal(classifyCua('run_code'), undefined)
   assert.equal(classifyCua('toString'), undefined)
+})
+
+test('windowless actions respect host capabilities and do not admit pointer coordinates', () => {
+  const windows = { appLevelAccessibility: false, keyboard: ['window'] }
+  const app = { appLevelAccessibility: true, keyboard: ['app', 'window'] }
+  const action = (method, params = {}) => ({ method, params: { appHandle: 'editor', ...params } })
+  for (const method of ['activate', 'launchApp', 'show', 'sendKeyEvent']) {
+    assert.equal(isAppAction(action(method), windows), true)
+    assert.equal(isAppAction(action(method, { windowId: 'w' }), app), false)
+    assert.equal(isAppAction(action(method, { appHandle: undefined })), false)
+  }
+  for (const method of ['typeText', 'paste', 'pressKey']) {
+    assert.equal(isAppAction(action(method), windows), false)
+    assert.equal(isAppAction(action(method), app), true)
+  }
+  const element = { snapshotId: 's', elementId: 'e' }
+  for (const method of ['invoke', 'performAction', 'setValue', 'selectText', 'click', 'mouseMove']) {
+    assert.equal(isAppAction(action(method, element), windows), false)
+    assert.equal(isAppAction(action(method), app), false)
+    assert.equal(isAppAction(action(method, element), app), true)
+    assert.equal(isAppAction(action(method, { ...element, x: 0, y: 1 }), app), false)
+  }
+  for (const method of ['drag', 'scroll', 'toggleMouse']) assert.equal(isAppAction(action(method, element), app), false)
 })
 
 const agent = { id: 's' }

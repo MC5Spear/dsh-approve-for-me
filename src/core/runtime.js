@@ -35,6 +35,14 @@ function failure(error, timedOut, zh) {
     return deny('fault', zh ? '视觉审查模型不可用或未启用图片输入。' : 'The visual reviewer is unavailable or does not accept images.',
       zh ? '请检查 DSH 的图片输入设置，或选择支持图片的审查模型。' : 'Check image input in DSH or choose a model that accepts images.')
   }
+  if (error?.code === 'VISUAL_FRAME_STALE') {
+    return deny('fault', zh ? '目标窗口的画面可能已变化，旧截图已过时。' : 'The target window may have changed. The screenshot is out of date.',
+      zh ? '请先重新截屏，确认目标的最新位置后再操作。' : 'Take a new screenshot and check the target position before trying again.')
+  }
+  if (error?.code === 'VISUAL_WINDOW_REQUIRED') {
+    return deny('fault', zh ? '操作缺少 windowId，无法确定目标窗口。' : 'The target window cannot be identified without a windowId.',
+      zh ? '请指定目标窗口的 windowId 后再操作。' : 'Specify the target windowId before trying again.')
+  }
   if (error?.code === 'VISUAL_FRAME_UNAVAILABLE') {
     return deny('fault', zh ? '未能取得目标窗口的截图。' : 'No screenshot was available for the target window.',
       zh ? '请先截取目标窗口的画面，再申请操作。' : 'Capture the target window before requesting this action.')
@@ -123,6 +131,7 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
     if (stopped || !config?.enabled || req.signal?.aborted) return { ...deny('cancelled'), notify: 'off' }
     const { sessionId, rootSessionId, approvalId, language, executionModel = '', category = 'sandbox', allowScope = 'once' } = req
     const visual = category === 'visual'
+    const appLevel = visual && allowScope !== 'session' && !req.args?.params?.windowId
     const createdAt = Date.now()
     const zh = language === 'zh'
     const action = { ...formatAction(req), requestedMode: req.requestedMode }
@@ -151,7 +160,7 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
       },
     }
     const cancel = () => job.finish(deny('cancelled'))
-    let started, reviewed, verdict, handoff, evidence
+    let started, reviewed, verdict, handoff, evidence, visualMeta
     let lookupMs = 0
     const timeout = config.reviewer.timeoutSec * 1000
 
@@ -194,10 +203,17 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
       if (visual && allowScope !== 'session') {
         evidence = await abortable(signal, () => req.loadEvidence?.(signal))
         checkDeadline()
-        if (!evidence?.images?.length) throw Object.assign(new Error('Missing screenshot'), { code: 'VISUAL_FRAME_UNAVAILABLE' })
-        const { anchor, annotationSkippedReason, visualPreview } = evidence
-        view.visual = { usedImages: true, anchor, annotationSkippedReason }
-        view.visualPreview = visualPreview
+        visualMeta = evidence?.visualMeta
+        // 只有宿主明确标为可无图送审的应用操作才允许省略截图。
+        const optionalImage = appLevel && visualMeta?.imageSource === 'none'
+        if (!Array.isArray(evidence?.images) || (!evidence.images.length && !optionalImage)) {
+          throw Object.assign(new Error('Missing screenshot'), { code: 'VISUAL_FRAME_UNAVAILABLE' })
+        }
+        if (evidence.images.length) {
+          const { anchor, annotationSkippedReason, visualPreview } = evidence
+          view.visual = { usedImages: true, anchor, annotationSkippedReason }
+          view.visualPreview = visualPreview
+        }
       }
       const prepare = () => llm.prepare({ model: view.model, effort: view.effort, sessionId, visual }, signal)
       const prepared = await retryRateLimit(prepare, signal, stats)
@@ -249,6 +265,7 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
       }
       const observation = visual ? {
         ...view.visual, kind: allowScope === 'session' ? req.args.method : allowScope,
+        ...(appLevel && { appLevel }),
         variants: view.visualPreview?.map(item => item.variant) ?? [],
       } : undefined
       const context = await buildContext({
@@ -277,6 +294,7 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
         }, run)
       } catch (error) {
         if (job.result) return job.result
+        visualMeta ??= error?.visualMeta
         result = failure(error, signal.reason?.name === 'TimeoutError', zh)
         controller.abort()
       } finally {
@@ -302,7 +320,9 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
     const now = Date.now()
     const record = {
       sessionId, rootSessionId, approvalId, createdAt, action, tool: action.tool, summary: action.summary,
-      category, allowScope, ...(visual && { visual: view.visual }),
+      category, allowScope, ...(visual && { visual: {
+        ...view.visual, imageCapturedAt: null, imageId: null, imageSource: 'none', snapshotId: null, ...visualMeta,
+      } }),
       ...(config.records.capture === 'full' && view.visualPreview && { visualPreview: view.visualPreview }),
       model: view.model, modelSource: selection.source, effort: view.effort, modelName: view.modelName, providerName: view.providerName,
       durationMs: now - createdAt, queueMs: (started ?? reviewed ?? createdAt) - createdAt - lookupMs,

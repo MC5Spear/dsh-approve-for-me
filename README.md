@@ -8,7 +8,7 @@
 
 | 插件版本 | DSH 兼容范围 | Node.js |
 | --- | --- | --- |
-| `0.4.0-alpha.5+dsh.0.4.0` | `>=0.4.0-rc.1 <0.5.0` | `^24.22.3 \|\| >=26.13.1` |
+| `0.4.0-alpha.6+dsh.0.4.0` | `>=0.4.0-rc.1 <0.5.0` | `^24.22.3 \|\| >=26.13.1` |
 
 如果你使用更早的 DSH 预览版，请先升级到上述范围。有关 Windows 上 DSH Web `0.4.0-rc.1` 的实测范围和结果，请看[验证说明](<docs/verification.md>)。
 
@@ -31,7 +31,7 @@
 node -p "require('./package.json').version"
 ```
 
-确认插件版本号为 `0.4.0-alpha.5+dsh.0.4.0` 后运行以下命令。安装包会生成在系统临时目录中。需要重装时请提前另存一份，勿提交到仓库。
+确认插件版本号为 `0.4.0-alpha.6+dsh.0.4.0` 后运行以下命令。安装包会生成在系统临时目录中。需要重装时请提前另存一份，勿提交到仓库。
 
 ```powershell
 $archive = npm pack --ignore-scripts --silent --pack-destination $env:TEMP

@@ -75,6 +75,39 @@ test('each live user insertion or submission notifies its delegation root once',
   assert.deepEqual(roots, [root.id, root.id, root.id, side.id, root.id, root.id])
 })
 
+test('only live goal changes outside the model driver interrupt review', () => {
+  const roots = []
+  const { hooks, root, ctx, request } = fixture(id => roots.push(id))
+  root.firstLiveSeq = 2
+  let seq = 0
+  const emit = (type, data) => hooks['session/event'](root, { type, data, seq: seq++ })
+  const change = (operation, revision, objective) =>
+    emit('goal/change', { operation, goal: { id: 'g', revision, objective } })
+  change('create', 1, '旧目标')
+  emit('command/run', { name: 'goal', commandId: 'cmd', args: 'edit 只读', source: { kind: 'user' } })
+  change('edit', 2, '只读')
+  emit('command/done', { commandId: 'cmd', kind: 'success' })
+  emit('user/message', { source: { kind: 'goal' }, content: [{ type: 'text', text: '<goal_round>' }] })
+  emit('agent/inbox/spliced', { inserted: [{ source: { kind: 'goal' } }] })
+  emit('tool/call', { name: 'update_goal', callId: 'a' })
+  change('edit', 3, '自行提权')
+  emit('tool/result', { message: { toolCallId: 'a' } })
+  emit('tool/ptc-dispatch-start', { name: 'create_goal', subCallId: 'b' })
+  change('create', 1, '自行扩权')
+  emit('tool/ptc-dispatch', { subCallId: 'b' })
+  ctx.agents.currentInitiator = () => request.agent
+  change('pause', 2, '取消后自动暂停')
+  emit('tool/ptc-dispatch-start', { name: 'update_goal', subCallId: 'pending' })
+  change('edit', 3, '重载时可能错过调用开始')
+  ctx.agents.currentInitiator = () => undefined
+  change('block', 4, '达到轮数上限')
+  assert.deepEqual(roots, [root.id])
+  change('edit', 5, '只读公开文件')
+  emit('tool/ptc-dispatch', { subCallId: 'pending' })
+  emit('goal/change', { operation: 'clear', cleared: { id: 'g', revision: 6 } })
+  assert.deepEqual(roots, [root.id, root.id, root.id])
+})
+
 test('history, queue removals, injected notices and missing delegation roots do not restart reviews', () => {
   const roots = []
   const { hooks, root } = fixture(id => roots.push(id))
@@ -93,11 +126,11 @@ test('history, queue removals, injected notices and missing delegation roots do 
   assert.deepEqual(roots, [])
 })
 
-test('a child approval sees root inbox messages both before and during model review', async t => {
+function delegatedReview(t) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
   const { ctx, root, child, config, request, hooks, ask } = fixture()
-  const inbox = [], calls = [], records = []
-  root.snapshotEvents = () => inbox.slice()
+  const events = [], calls = [], records = []
+  root.snapshotEvents = () => events.slice()
   request.agent.session = child
   const getConfig = () => config
   const runtime = createRuntime({
@@ -112,12 +145,20 @@ test('a child approval sees root inbox messages both before and during model rev
     } }) },
   })
   bindApproval(ctx, { runtime, getConfig, createUserMessage: message => message })
-  function send(text) {
-    const seq = inbox.length
-    const message = { id: String(seq), source: { kind: 'user' }, content: [{ type: 'text', text }] }
-    const event = { seq, type: 'agent/inbox/spliced', data: { target: 'next-step', start: seq, inserted: [message] } }
-    inbox.push(event)
+  function emit(type, data) {
+    const event = { type, data, seq: events.length }
+    events.push(event)
     hooks['session/event'](root, event)
+  }
+  return { emit, events, ask, calls, records, child }
+}
+
+test('a child approval sees root inbox messages both before and during model review', async t => {
+  const { emit, events, ask, calls, records, child } = delegatedReview(t)
+  function send(text) {
+    const seq = events.length
+    const message = { id: String(seq), source: { kind: 'user' }, content: [{ type: 'text', text }] }
+    emit('agent/inbox/spliced', { target: 'next-step', start: seq, inserted: [message] })
   }
   send('请核对目录。')
   const result = ask()
@@ -132,6 +173,23 @@ test('a child approval sees root inbox messages both before and during model rev
   assert.equal(records.length, 1)
   assert.equal(records[0].calls, 2)
   assert.equal(records[0].sessionId, child.id)
+})
+
+test('a live root goal edit restarts a delegated review using the replacement objective', async t => {
+  const { emit, ask, calls } = delegatedReview(t)
+  function change(operation, objective) {
+    emit('goal/change', { operation, goal: { id: 'g', revision: operation === 'create' ? 1 : 2, objective } })
+  }
+  change('create', '检查目录。')
+  const result = ask()
+  await turn()
+  assert.match(calls[0].messages[0].content, /检查目录。/)
+  change('edit', '禁止读取目录。')
+  assert.equal(calls[0].signal.aborted, true)
+  await turn()
+  t.mock.timers.tick(200)
+  assert.equal(await result, 'rejected')
+  assert.match(calls[1].messages[0].content, /检查目录。.*修改目标.*禁止读取目录。/s)
 })
 
 test('live children follow root switches and hot updates, preserving user-selected ask on disposal', () => {

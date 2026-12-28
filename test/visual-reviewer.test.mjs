@@ -133,6 +133,8 @@ test('两轮补充看图和八轮常规调查分别计数，同轮多次调用�
     })
     assert.deepEqual(result, verdict)
     assert.equal(stats.toolCalls, 11)
+    assert.deepEqual(stats.toolNames, visualFirst
+      ? ['visual_crop', 'visual_measure', 'read_history'] : ['read_history', 'visual_crop', 'visual_measure'])
     assert.equal(calls.length, 3)
     assert.doesNotMatch(stats.input, /attachmentId/)
   }

@@ -26,6 +26,16 @@ export function classifyCua(method) {
   if (writes.has(method)) return 'write'
 }
 
+// 共用协议允许部分平台在应用上直接操作控件或输入文字。具体范围以宿主报告的能力为准。
+export function isAppAction({ method, params }, capabilities) {
+  if (!params?.appHandle || params.windowId !== undefined) return false
+  if (['launchApp', 'activate', 'show', 'sendKeyEvent'].includes(method)) return true
+  if (['typeText', 'paste', 'pressKey'].includes(method)) return capabilities?.keyboard?.includes('app') === true
+  return capabilities?.appLevelAccessibility === true && !!params.snapshotId && !!params.elementId &&
+    !('x' in params || 'fromX' in params) &&
+    ['performAction', 'invoke', 'setValue', 'selectText', 'click', 'mouseMove'].includes(method)
+}
+
 const batchKey = exec => JSON.stringify([exec.agent.session?.id ?? exec.agent.id, exec.rootCallId ?? exec.callId])
 
 function windowKey({ appHandle, windowId } = {}) {

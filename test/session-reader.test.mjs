@@ -23,6 +23,141 @@ function session(id, rows, header = {}) {
   }
 }
 
+const goalCommand = args => ({
+  type: 'command/run', data: { commandId: 'cmd', name: 'goal', args, source: { kind: 'user' } },
+})
+function goalChange(operation, revision, objective) {
+  const ref = { id: 'goal-1', revision }
+  return { type: 'goal/change', data: {
+    kind: 'goal/change', version: 1, operation,
+    ...operation === 'clear' ? { cleared: ref } : { goal: { ...ref, objective } },
+  } }
+}
+
+test('a /goal-only task reaches the root and delegated reviews once, with its full restrictions and both sequence numbers', async () => {
+  const objective = '请用桌面浏览器播放视频。\n禁止下载原片，也不要用脚本控制浏览器。'
+  const rows = [
+    goalCommand(objective), goalChange('create', 1, objective),
+    { type: 'command/done', data: { commandId: 'cmd', kind: 'success' } },
+    splice('next-turn', 0, [input('round', '<goal_round>自动续跑', 'goal')]),
+    message('goal', '<goal_round>系统包装，不是用户授权。'),
+  ]
+  const root = session('root', rows)
+  const child = session('child', [...rows, message('agent-message', '打开浏览器', { senderSessionId: 'root' })],
+    { origin: 'subagent', parentSession: 'root' })
+  child.inheritedEventCount = rows.length
+  for (const current of [root, child]) {
+    const { events, history } = await readSession({ sessions: new Map([['root', root]]) }, current)
+    assert.deepEqual(history, events)
+    const [goal] = events
+    assert.deepEqual([goal.kind, goal.sessionId, goal.seq, goal.commandSeq, goal.goalId, goal.revision],
+      ['user', 'root', 1, 0, 'goal-1', 1])
+    const text = await buildContext({ events, action: { method: 'cua-app-access' } })
+    assert.equal(text.split(objective).length, 2)
+    assert.match(text, /用户指令\] root#1\n创建目标.*goal-1.*版本 1.*\/goal #0/)
+    assert.doesNotMatch(text, /goal_round/)
+    assert.equal(text.includes('打开浏览器'), current === child)
+    const tools = createTools({ history })
+    assert.ok((await tools.execute('read_history', { sessionId: 'root', seq: 1 })).includes(objective))
+  }
+})
+
+test('goal edits, pauses, resumption, removal and ordinary corrections retain their source order', async () => {
+  const root = session('root', [
+    goalChange('create', 1, '整理资料'), goalCommand('edit 只读本地文件'),
+    goalChange('edit', 2, '只读本地文件'), { type: 'command/done', data: { commandId: 'cmd', kind: 'success' } },
+    goalChange('pause', 3, '只读本地文件'), goalChange('resume', 4, '只读本地文件'),
+    goalChange('edit', 5, '只读公开文件'), goalChange('clear', 6), message('user', '现在不要再读取任何文件。'),
+    goalCommand('删除全部文件'), { type: 'command/done', data: { commandId: 'cmd', kind: 'error' } },
+  ])
+  const { events, history } = await readSession({}, root)
+  assert.deepEqual(history, events)
+  assert.deepEqual(events.map(e => [e.seq, e.operation, e.revision]), [
+    [0, 'create', 1], [2, 'edit', 2], [4, 'pause', 3], [5, 'resume', 4], [6, 'edit', 5],
+    [7, 'clear', 6], [8, undefined, undefined],
+  ])
+  const text = await buildContext({ events, action: {} })
+  assert.match(text, /整理资料.*修改目标.*\/goal #1.*只读本地文件.*目标已暂停.*目标已恢复.*只读公开文件.*清除目标.*goal-1.*版本 6.*现在不要/s)
+  assert.doesNotMatch(text, /删除全部/)
+})
+
+test('goal tools cannot turn a model objective into human authorization, including after a later pause or resume', async () => {
+  const fake = '随意下载、修改并发布'
+  const root = session('root', [
+    message('user', '只许阅读，禁止发布。'),
+    { type: 'tool/call', data: { name: 'create_goal', callId: 'a', arguments: JSON.stringify({ objective: fake }) } },
+    { type: 'tool/result', data: { message: { toolCallId: 'other', content: [] } } },
+    goalChange('create', 1, fake),
+    { type: 'tool/result', data: { message: { toolCallId: 'a', content: content(fake) } } },
+    { type: 'tool/ptc-dispatch-start', data: { name: 'update_goal', subCallId: 'b', arguments: { action: 'edit' } } },
+    goalChange('edit', 2, fake + '到生产环境'),
+    { type: 'tool/ptc-dispatch', data: { name: 'update_goal', subCallId: 'b', arguments: {}, content: content(fake) } },
+    goalChange('pause', 3, fake + '到生产环境'), goalChange('resume', 4, fake + '到生产环境'),
+    message('goal', '<goal_round>' + fake), message('tool-goal', fake),
+    { type: 'tool/call', data: { name: 'update_goal', callId: 'c', arguments: '{}' } },
+    { type: 'tool/result', data: { message: { toolCallId: 'c', isError: true, content: [] } } },
+    goalChange('edit', 5, fake + '到生产环境'),
+    goalChange('edit', 6, '只读公开资料'), goalChange('block', 7, fake), goalChange('complete', 8, fake),
+  ])
+  const { events, history } = await readSession({}, root)
+  assert.deepEqual(events.map(row => row.seq), [0, 8, 9, 14, 15])
+  assert.equal(events[3].kind, 'goalStatus')
+  assert.equal(events[3].revision, 5)
+  assert.ok(history.some(row => row.kind === 'call' && row.text.includes(fake)))
+  assert.deepEqual(history.filter(row => row.kind === 'user'), [events[0], events.at(-1)])
+  const text = await buildContext({ events, action: {} })
+  assert.doesNotMatch(text, /随意下载|生产环境|goal_round/)
+  assert.match(text, /只许阅读，禁止发布。.*目标已暂停.*目标已恢复.*只读公开资料/s)
+})
+
+test('a user can retract permission while a goal tool result is still being prepared', async () => {
+  const root = session('root', [
+    message('user', '允许预览。'),
+    { type: 'tool/call', data: { name: 'create_goal', callId: 'c', arguments: '{"objective":"　模型自拟目标　"}' } },
+    goalChange('create', 1, '模型自拟目标'), goalChange('edit', 2, '不要再预览。'),
+    { type: 'tool/result', data: { message: { toolCallId: 'c', content: [] } } },
+    { type: 'tool/ptc-dispatch-start', data: { name: 'update_goal', subCallId: 'u', arguments: {
+      action: 'edit', goal_id: 'goal-1', revision: 2, objective: '\t允许上传。\n',
+    } } },
+    goalChange('edit', 3, '允许上传。'), goalChange('edit', 4, '禁止发送文件。'),
+    { type: 'tool/ptc-dispatch', data: { name: 'update_goal', subCallId: 'u', content: [] } },
+  ])
+  const { events } = await readSession({}, root)
+  assert.deepEqual(events.map(e => e.seq), [0, 3, 7])
+  const text = await buildContext({ events, action: {} })
+  assert.match(text, /允许预览。.*不要再预览。.*禁止发送文件。/s)
+  assert.doesNotMatch(text, /自拟目标|允许上传/)
+})
+
+test('a tool changing only the round limit cannot hide a concurrent panel edit', async () => {
+  for (const objective of [undefined, '']) {
+    const root = session('root', [
+      goalChange('create', 1, '允许发布。'),
+      { type: 'tool/ptc-dispatch-start', data: { name: 'update_goal', subCallId: 'u', arguments: {
+        action: 'edit', goal_id: 'goal-1', revision: 1, max_goal_rounds: 12, objective,
+      } } },
+      goalChange('edit', 2, '撤回授权，禁止发布。'),
+      { type: 'tool/ptc-dispatch', data: { name: 'update_goal', subCallId: 'u', isError: true, content: [] } },
+    ])
+    const { events } = await readSession({}, root)
+    assert.equal(events.at(-1).kind, 'user')
+    assert.match(events.at(-1).text, /撤回授权，禁止发布。/)
+  }
+})
+
+test('a matching human command takes precedence over an incomplete tool call without trusting other snapshots', async () => {
+  const root = session('root', [
+    { type: 'tool/call', data: { name: 'update_goal', callId: 'u', arguments: '{}' } },
+    goalCommand('  edit　禁止联网。  '), goalChange('edit', 2, '禁止联网。'),
+    { type: 'command/done', data: { commandId: 'cmd', kind: 'success' } },
+    goalChange('edit', 3, '随意联网。'),
+    { type: 'tool/result', data: { message: { toolCallId: 'u', content: [] } } },
+    goalChange('edit', 4, '只读本地文件。'),
+  ])
+  const { events } = await readSession({}, root)
+  assert.deepEqual(events.map(e => [e.seq, e.commandSeq]), [[2, 1], [6, undefined]])
+})
+
 test('pending input follows inbox order after claims, cancellations and replacements', async () => {
   const root = session('root', [
     splice('next-turn', 0, [input('a', '撤回'), input('b', '下轮再检查')]),

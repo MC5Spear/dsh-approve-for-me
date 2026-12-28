@@ -7,7 +7,9 @@ const basic = [
   'durationMs', 'queueMs', 'reviewMs', 'manualMs', 'calls', 'usage',
   'category', 'allowScope', 'visual',
 ]
-const summary = ['risk', 'authorization', 'rationale', 'nextStep', 'toolCalls', 'reviewSource']
+const summary = ['risk', 'authorization', 'rationale', 'nextStep', 'toolCalls', 'toolNames', 'reviewSource']
+const visualBasic = ['usedImages', 'anchor', 'annotationSkippedReason']
+const visualSummary = [...visualBasic, 'imageCapturedAt', 'imageId', 'imageSource', 'snapshotId', 'staleReason']
 const detail = ['systemPrompt', 'input', 'reasoning', 'rawOutput']
 const mask = '[redacted]'
 const secretKey = /(?:^|[_-])(?:api[_-]?key|(?:access|refresh|auth)?[_-]?token|password|passwd|secret|secret[_-]?access[_-]?key|private[_-]?key)$/i
@@ -35,7 +37,7 @@ function pick(record, keys) {
 function encode(record, capture) {
   const row = { capture, ...pick(record, basic) }
   if (capture !== 'off') Object.assign(row, pick(record, [...summary, 'action']))
-  if (row.visual) row.visual = pick(row.visual, ['usedImages', 'anchor', 'annotationSkippedReason'])
+  if (row.visual) row.visual = pick(row.visual, capture === 'off' ? visualBasic : visualSummary)
   if (capture === 'full') {
     Object.assign(row, pick(record, detail))
     if (row.visual?.usedImages && record.visualPreview?.length) row.visualPreview = record.visualPreview

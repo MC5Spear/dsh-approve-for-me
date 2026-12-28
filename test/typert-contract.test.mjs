@@ -51,6 +51,28 @@ test('listRecords requires a strict set of nonnegative integer counts', () => {
   }
 })
 
+test('record RPCs accept old and new visual diagnostics without exposing attachment objects', () => {
+  const row = {
+    ...approval, rootSessionId: 'main', category: 'visual', capture: 'summary', modelSource: 'visual',
+    model: 'p/m', modelName: '', providerName: '', effort: '', decision: 'rejected', source: 'model',
+    createdAt: 1, summary: 'Activate', tool: 'cua', durationMs: 5, queueMs: 1, reviewMs: 4, manualMs: 0,
+    calls: 2, usage: {},
+  }
+  const visual = { usedImages: true, imageCapturedAt: 123, imageId: 'sha256:abc', imageSource: 'capture',
+    snapshotId: 'tree', staleReason: 'tree-newer' }
+  const items = [
+    { ...row, visual: { usedImages: false } },
+    { ...row, visual, toolNames: ['visual_crop', 'visual_measure'] },
+    { ...row, visual: { usedImages: false, imageSource: 'none', imageCapturedAt: null, imageId: null, snapshotId: null } },
+  ]
+  const page = { items, counts: { all: 3, rejected: 3, manual: 0 }, nextCursor: null }
+  assert.deepEqual(schemas.listRecords.output.parse(page), page)
+  for (const item of items) assert.deepEqual(schemas.getRecord.output.parse(item), item)
+  for (const fields of [{ imageSource: 'unknown' }, { imageId: { data: 'abc' } }, { attachment: {} }]) {
+    assert.equal(schemas.getRecord.output.safeParse({ ...row, visual: { ...visual, ...fields } }).success, false)
+  }
+})
+
 test('answerPending accepts explicit timer actions without a client-supplied duration', () => {
   const input = schemas.answerPending.input
   for (const decision of ['allowed-once', 'rejected', 'pause', 'resume', 'extend']) {

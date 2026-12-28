@@ -13,7 +13,7 @@ async function fixture(t, active) {
 const sample = {
   sessionId: 'root', rootSessionId: 'root', approvalId: 'a', source: 'model',
   decision: 'rejected', summary: 'Check build', calls: 1, usage: { totalTokens: 123 },
-  action: { command: 'npm test' }, rationale: 'Needs approval', toolCalls: 2,
+  action: { command: 'npm test' }, rationale: 'Needs approval', toolCalls: 2, toolNames: ['list_dir', 'read_file'],
   systemPrompt: 'policy', input: 'facts', reasoning: 'analysis', rawOutput: '{}',
   unrelated: 'never stored',
 }
@@ -27,7 +27,7 @@ test('Capture levels keep only the requested fields, with lightweight list entri
     assert.equal(row.summary, sample.summary)
     assert.deepEqual(row.usage, sample.usage)
     assert.equal('unrelated' in row, false)
-    for (const key of ['rationale', 'action', 'toolCalls']) {
+    for (const key of ['rationale', 'action', 'toolCalls', 'toolNames']) {
       assert.deepEqual(row[key], capture === 'off' ? undefined : sample[key])
     }
     for (const key of ['input', 'reasoning', 'rawOutput', 'systemPrompt']) {
@@ -44,11 +44,16 @@ test('Visual records retain text at every level and keep preview references only
   const attachment = { attachmentId: 'private-image', mediaType: 'image/png', width: 20, height: 15, bytes: 91 }
   const visualPreview = [{ variant: 'original', width: 20, height: 15, label: '原图', attachment }]
   const visual = { usedImages: true, anchor: '编辑器 (4, 2)', annotationSkippedReason: '未标注' }
-  const row = { ...sample, category: 'visual', allowScope: 'batch', visual: { ...visual, attachment }, visualPreview }
+  const meta = { imageCapturedAt: 12345, imageId: 'sha256:abc', imageSource: 'capture', snapshotId: 'tree-b', staleReason: 'tree-newer' }
+  const row = {
+    ...sample, category: 'visual', allowScope: 'batch', toolNames: ['visual_crop', 'visual_measure'],
+    visual: { ...visual, ...meta, attachment, data: 'private-bytes' }, visualPreview,
+  }
   for (const capture of ['off', 'summary', 'full']) {
     await store.append({ ...row, approvalId: capture }, { capture })
     const detail = await store.get({ sessionId: 'root', approvalId: capture })
-    assert.deepEqual(detail.visual, visual)
+    assert.deepEqual(detail.visual, capture === 'off' ? visual : { ...visual, ...meta })
+    assert.deepEqual(detail.toolNames, capture === 'off' ? undefined : row.toolNames)
     assert.equal(detail.category, 'visual')
     assert.equal(detail.allowScope, 'batch')
     assert.deepEqual(detail.visualPreview, capture === 'full' ? visualPreview : undefined)
@@ -59,8 +64,13 @@ test('Visual records retain text at every level and keep preview references only
   assert.equal(inquiry.visualPreview, undefined)
   const { items } = await store.list({ sessionId: 'root' })
   assert.ok(items.every(item => item.category === 'visual' && !item.visualPreview))
+  assert.deepEqual(items.find(item => item.capture === 'summary').toolNames, row.toolNames)
   const [file] = await readdir(dir)
-  assert.equal((await readFile(join(dir, file), 'utf8')).split('private-image').length - 1, 1)
+  const disk = await readFile(join(dir, file), 'utf8')
+  assert.equal(disk.split('private-image').length - 1, 1)
+  assert.doesNotMatch(disk, /private-bytes/)
+  const summary = disk.split('\n').find(line => line.includes('"capture":"summary"'))
+  assert.doesNotMatch(summary, /attachmentId|visualPreview|systemPrompt|reasoning|rawOutput|"input"/)
 })
 
 test('Credentials are removed before writing, including nested parameters and multiline keys', async t => {
