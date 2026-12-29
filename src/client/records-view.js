@@ -34,14 +34,15 @@ function Metrics({ row, model, t }) {
 
 function auditText(row) {
   const lines = []
-  function append(source, keys) {
+  function append(source, keys, prefix = '') {
     for (const key of keys) {
       const value = source?.[key]
-      if (value != null && value !== '') lines.push(key + ': ' + value)
+      if (value != null && value !== '') lines.push(prefix + key + ': ' + value)
     }
   }
   append(row, ['sessionId', 'rootSessionId', 'approvalId', 'ruleId', 'model', 'effort', 'createdAt'])
-  append(row.visual, ['imageCapturedAt', 'imageId', 'imageSource', 'snapshotId', 'staleReason'])
+  append(row.fault, ['stage', 'code', 'status', 'message'], 'fault.')
+  append(row.visual, ['imageCapturedAt', 'imageId', 'imageSource', 'snapshotId', 'staleReason', 'weaveToolsOffered'])
   if (row.toolNames?.length) lines.push('toolNames: ' + row.toolNames.join(', '))
   return lines.join('\n')
 }

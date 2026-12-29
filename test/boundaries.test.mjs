@@ -17,7 +17,7 @@ test('config and core modules load independently and have no host imports', asyn
 test('manifest exports installed entry points, bilingual detail and an optional host contract', () => {
   const pkg = JSON.parse(readFileSync('package.json'))
   assert.equal(pkg.main, 'src/index.js')
-  assert.equal(pkg.version, '0.4.0-alpha.6+dsh.0.4.0')
+  assert.equal(pkg.version, '0.4.0-alpha.7+dsh.0.4.0')
   const lock = JSON.parse(readFileSync('package-lock.json'))
   assert.equal(lock.version, pkg.version)
   assert.equal(lock.packages[''].version, pkg.version)

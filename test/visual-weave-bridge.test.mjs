@@ -38,7 +38,7 @@ test('only an active v1 service with inspect enables the optional tools', async 
   assert.deepEqual(await bridge.inspect({ image, op }), service.inspect())
   bridge.set(undefined)
   assert.equal(bridge.available(), false)
-  await assert.rejects(bridge.inspect({ image, op }), /不可用/)
+  await assert.rejects(bridge.inspect({ image, op }), /视觉交织的图像分析服务当前不可用/)
 })
 
 test('the unbound bridge method rechecks the service and passes fixed bytes, operation and signal', async () => {

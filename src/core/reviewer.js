@@ -1,8 +1,17 @@
-import { setTimeout as delay } from 'node:timers/promises'
+import timers from 'node:timers/promises'
 import { estimate } from './context-builder.js'
 import { diagnoseVerdict, reviewPrompt } from './prompt.js'
 
-const retries = Symbol('rateLimitRetries')
+const retries = Symbol('retries')
+const retriedTransient = Symbol('retriedTransient')
+const transientCodes = new Set([
+  'NETWORK', 'TRANSPORT', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'UND_ERR_SOCKET', 'SERVER', 'SERVER_ERROR',
+  'STREAM_CLOSED', 'EMPTY_RESPONSE', 'INCOMPLETE_RESPONSE',
+])
+const noRetry = new Set([
+  'QUOTA', 'ACCOUNT_QUOTA', 'ABORTED', 'ABORT_ERR', 'ERR_CANCELED', 'CANCELED', 'CANCELLED',
+  'TIMEOUT', 'AbortError', 'TimeoutError',
+])
 const repaired = Symbol('verdictRepair')
 const visualRounds = Symbol('visualRounds')
 const isVisual = ({ name }) => name === 'visual_crop' || name === 'visual_measure'
@@ -21,19 +30,34 @@ export async function abortable(signal, start) {
   }
 }
 
-// 准备模型、压缩、调查和格式修复共用同一次审查的限流重试次数。
-export async function retryRateLimit(start, signal, stats) {
+function retryKind(error) {
+  const failure = error?.failure ?? error
+  const status = failure?.status ?? error?.status ?? error?.cause?.status
+  const codes = [failure?.code, error?.code, error?.cause?.code, error?.name, error?.cause?.name]
+  if (codes.some(code => noRetry.has(code) || /^VISUAL_/.test(code))) return
+  if (status >= 400 && status < 500 && status !== 429) return
+  if (status === 429 || (failure?.code ?? error?.code) === 'RATE_LIMIT') return 'rate'
+  if ((Number.isInteger(status) && status >= 500 && status < 600) || codes.some(code => transientCodes.has(code))) return 'transient'
+  if (!failure?.code && !error?.code && !error?.cause?.code && /^fetch failed\b/i.test(failure?.message ?? error?.message)) return 'transient'
+}
+
+// 准备模型、压缩、调查和格式修复共用两次重试，其中瞬时故障只重试一次。
+export async function retryRateLimit(start, signal, stats, checkDeadline) {
   for (;;) {
     signal?.throwIfAborted()
+    checkDeadline?.()
     try {
       return await abortable(signal, start)
     } catch (error) {
       signal?.throwIfAborted()
+      checkDeadline?.()
       const count = stats[retries] ?? 0
-      const failure = error.failure ?? error
-      if (failure.code === 'QUOTA' || count >= 2 || (failure.code !== 'RATE_LIMIT' && failure.status !== 429)) throw error
+      const kind = retryKind(error)
+      if (!kind || count >= 2 || (kind === 'transient' && stats[retriedTransient])) throw error
       stats[retries] = count + 1
-      await delay(failure.providerRetryAfterMs ?? 1500 * (count + 1), undefined, { signal })
+      if (kind === 'transient') stats[retriedTransient] = true
+      const wait = kind === 'rate' ? (error.failure ?? error).providerRetryAfterMs ?? 1500 * (count + 1) : 1500
+      await timers.setTimeout(wait, undefined, { signal })
     }
   }
 }
@@ -44,13 +68,15 @@ function requestSize({ system, messages, tools }) {
 
 const inputLimit = prepared => Math.floor((prepared.contextWindow ?? 64_000) * 0.85)
 
-export async function callWithRetry(prepared, request, stats) {
+export async function callWithRetry(prepared, request, stats, checkDeadline) {
   request.signal?.throwIfAborted()
   if (requestSize(request) > inputLimit(prepared)) throw new Error('审查请求超出模型上下文窗口的安全上限。')
+  // 后续请求还要重新准备模型。只有实际发出带图像工具的请求才计入记录。
+  const onDispatch = request.tools?.some(isVisual) ? () => { stats.weaveToolsOffered = true } : undefined
   const reply = await retryRateLimit(() => {
     stats.calls++
-    return prepared.call(request)
-  }, request.signal, stats)
+    return prepared.call(request, onDispatch)
+  }, request.signal, stats, checkDeadline)
   request.signal?.throwIfAborted()
   for (const [key, value] of Object.entries(reply.usage ?? {})) {
     stats.usage[key] = (stats.usage[key] ?? 0) + value
@@ -84,7 +110,7 @@ function trimResults(results, excess) {
   }
 }
 
-export async function review({ prepared, context, tools, language, signal, stats, visual, images }) {
+export async function review({ prepared, context, tools, language, signal, stats, visual, images, checkDeadline }) {
   const system = reviewPrompt(language, visual)
   if (images?.length) {
     const labels = { original: '原图', annotated: '标点图', crop: '局部放大图' }
@@ -100,7 +126,7 @@ export async function review({ prepared, context, tools, language, signal, stats
   stats.systemPrompt = system
   stats.input = context
   for (;;) {
-    const reply = await callWithRetry(prepared, { system, messages, tools: definitions, signal }, stats)
+    const reply = await callWithRetry(prepared, { system, messages, tools: definitions, signal }, stats, checkDeadline)
     signal?.throwIfAborted()
     const { text, reasoning, toolCalls = [] } = reply
     if (reasoning) stats.reasoning = stats.reasoning ? stats.reasoning + '\n' + reasoning : reasoning

@@ -60,21 +60,34 @@ async function readReply(stream, assembler, signal, route, replay) {
     if (chunk.type === 'finish') finish = chunk.reason
   }
   signal?.throwIfAborted()
+  if (finish?.kind === 'aborted') {
+    throw Object.assign(new Error(finish.failure?.message ?? 'Model request aborted'), { ...finish.failure, name: 'AbortError', code: 'ABORTED' })
+  }
   if (finish?.failure) {
     const failure = finish.failure
-    const code = failure.status === 429 && failure.code !== 'QUOTA' ? 'RATE_LIMIT' : failure.code
+    const code = failure.status === 429 && (!failure.code || failure.code === 'HTTP') ? 'RATE_LIMIT' : failure.code
     throw Object.assign(new Error(failure.message), { ...failure, code })
   }
-  if (!['stop', 'tool-calls'].includes(finish?.kind)) throw new Error('Incomplete model response')
+  if (!finish) throw Object.assign(new Error('Model stream ended before finish'), { code: 'INCOMPLETE_RESPONSE' })
+  if (finish.kind === 'max-tokens') throw Object.assign(new Error('Model output limit reached'), { code: 'MAX_TOKENS' })
+  if (!['stop', 'tool-calls'].includes(finish.kind)) throw Object.assign(new Error('Unexpected model finish'), { code: 'INVALID_RESPONSE' })
   const blocks = assembler.blocks()
-  const toolCalls = blocks.filter(block => block.type === 'tool-call').map(block => ({
-    id: block.id, name: block.name, args: JSON.parse(block.arguments),
-  }))
-  if (finish.kind === 'tool-calls' && !toolCalls.length) throw new Error('Missing tool call')
+  const toolCalls = blocks.filter(block => block.type === 'tool-call').map(block => {
+    try {
+      return { id: block.id, name: block.name, args: JSON.parse(block.arguments) }
+    } catch {
+      // JSON.parse 的异常可能引用原始参数，不能把它带进故障摘要。
+      throw Object.assign(new Error('Invalid tool arguments'), { code: 'INVALID_TOOL_ARGUMENTS' })
+    }
+  })
+  const join = type => blocks.filter(block => block.type === type).map(block => block.text).join('')
+  const text = join('text')
+  if (!toolCalls.length && (finish.kind === 'tool-calls' || !text.trim())) {
+    throw Object.assign(new Error('Missing model output'), { code: 'INCOMPLETE_RESPONSE' })
+  }
   // 工具调用和格式修复都可能继续对话，回传时保留原块顺序和供应商签名。
   replay.set(toolCalls, assembler.message({ ...route, replayState: assembler.replayState }))
-  const join = type => blocks.filter(block => block.type === type).map(block => block.text).join('')
-  return { text: join('text'), reasoning: join('reasoning'), toolCalls, usage: normalizeUsage(assembler.usage) }
+  return { text, reasoning: join('reasoning'), toolCalls, usage: normalizeUsage(assembler.usage) }
 }
 
 export function createLLM(llm, BlockAssembler, host) {
@@ -122,15 +135,17 @@ export function createLLM(llm, BlockAssembler, host) {
       return {
         contextWindow: first.context?.contextWindow ?? 64_000,
         providerName, modelName,
-        async call({ system, messages, tools, signal: callSignal = signal }) {
+        async call({ system, messages, tools, signal: callSignal = signal }, onDispatch) {
           callSignal?.throwIfAborted()
           // 每个准备好的请求只能发送一次。后续工具调用和重试都要重新准备。
           const prepared = first ?? await prepareCall(callSignal)
+          callSignal?.throwIfAborted()
           first = undefined
           const stream = prepared.stream({
             ...prepared.config, sessionId, system, tools, signal: callSignal,
             messages: messages.map(message => hostMessage(message, route, replay)),
           })
+          onDispatch?.()
           return readReply(stream, new BlockAssembler(), callSignal, route, replay)
         },
       }

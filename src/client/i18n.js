@@ -98,7 +98,7 @@ const copy = {
   sVisualModel: ['视觉审查模型', 'Visual review model'],
   sNoVisualModel: ['未指定（沿用审查模型）', 'No override (use review model)'],
   sVisualEffort: ['视觉审查推理强度', 'Visual review reasoning effort'],
-  sBorrow: ['使用视觉织造分析截图', 'Analyze screenshots with Visual Weave'],
+  sBorrow: ['使用视觉交织分析截图', 'Analyze screenshots with Visual Weave'],
   sBorrowHelp: ['模型可裁切、放大或分析本次截图，最多两轮。', 'The model can crop, zoom or measure this screenshot for up to two rounds.'],
   sVisualInputs: ['请按模型实际能力设置图片输入。给纯文本模型勾选此项会导致识图失败，还可能消耗大量 Token。DSH 能否截屏取决于执行模型的图片能力或宿主的截图设置。', 'Only enable image input for models that can see images. A text-only model will fail to read them and may waste many tokens. DSH also needs image support from the execution model or its screenshot configuration to take screenshots.'],
   sVisualCost: ['按批和按次都会增加等待时间和 Token 用量。等待时画面可能已变，不适合动画、视频校准等实时操作。按次开销更大，仅建议用于对可靠性要求很高的任务。', 'Both modes add latency and token costs. The screen can change during review, so avoid these modes for animation or video calibration. Reserve the slower per-action review for tasks that require exceptional reliability.'],

@@ -230,7 +230,7 @@ test('settings save catalog IDs and unlimited concurrency in one revision-checke
 
 test('both settings entry points use the main session and refresh optional visual services without discarding edits', async t => {
   const tasks = new Set()
-  const { show, calls, state, container } = await host(t, {
+  const { show, calls, state, container, locale } = await host(t, {
     setTimeout(fn) { tasks.add(fn); return fn },
     clearTimeout(fn) { tasks.delete(fn) },
   })
@@ -246,11 +246,14 @@ test('both settings entry points use the main session and refresh optional visua
   state.selection = { model: 'vendor/second', source: 'session', effort: '' }
   await act(async () => { for (const run of [...tasks]) run() })
   assert.equal(panel.querySelector('[role=switch]').getAttribute('aria-checked'), 'false')
+  assert.match(panel.textContent, /使用视觉交织分析截图/)
   const batch = button(/^按批（推荐）$/, panel)
   assert.equal(batch.getAttribute('aria-pressed'), 'true')
   assert.equal(batch.disabled, true)
   assert.match(panel.textContent, /视觉审批会直接拒绝/)
   assert.match(container.textContent, /1 项未保存/)
+  await act(async () => locale.update({ active: 'en' }))
+  assert.match(panel.textContent, /Analyze screenshots with Visual Weave/)
 })
 
 test('manual limits keep valid drafts when hidden and restore the saved extension after unlimited waiting', async t => {
@@ -713,7 +716,7 @@ test('visual summaries explain future previews and keep screenshot and tool IDs 
   const row = {
     ...record, category: 'visual', allowScope: 'batch', tool: 'cua', summary: 'Close dialog',
     toolNames: ['visual_crop', 'visual_measure'],
-    visual: { usedImages: true, imageCapturedAt: 1730386799000, imageId: 'sha256:example',
+    visual: { usedImages: true, weaveToolsOffered: true, imageCapturedAt: 1730386799000, imageId: 'sha256:example',
       imageSource: 'capture', snapshotId: 'tree-b', staleReason: 'tree-newer' },
   }
   handlers.listRecords = () => recordPage(row)
@@ -721,11 +724,11 @@ test('visual summaries explain future previews and keep screenshot and tool IDs 
   await show('conversation.view')
   await click(/Close dialog/)
   assert.match(container.textContent, /完整详情.*推理、提示词和截图预览/)
-  assert.doesNotMatch(container.textContent, /sha256:example|visual_crop|tree-b/)
+  assert.doesNotMatch(container.textContent, /sha256:example|visual_crop|tree-b|weaveToolsOffered/)
   await click(/技术与审计标识/)
   const audit = container.querySelector('.afm-record-text').textContent
   for (const line of ['imageCapturedAt: 1730386799000', 'imageId: sha256:example', 'imageSource: capture',
-    'snapshotId: tree-b', 'staleReason: tree-newer', 'toolNames: visual_crop, visual_measure']) {
+    'snapshotId: tree-b', 'staleReason: tree-newer', 'weaveToolsOffered: true', 'toolNames: visual_crop, visual_measure']) {
     assert.ok(audit.split('\n').includes(line), line)
   }
   await act(async () => locale.update({ active: 'en' }))
@@ -736,21 +739,29 @@ test('visual summaries explain future previews and keep screenshot and tool IDs 
 test('visual faults and older full records without screenshots do not offer a broken preview', async t => {
   const { show, handlers, container, calls } = await host(t)
   const row = { ...record, category: 'visual', allowScope: 'once', calls: 0, source: 'fault',
-    visual: { usedImages: false, imageSource: 'none', imageCapturedAt: null, imageId: null, snapshotId: null } }
+    fault: { stage: 'prepare', code: 'SERVER_ERROR', status: 502, message: 'Bad gateway [redacted]' },
+    visual: { usedImages: false, weaveToolsOffered: false, imageSource: 'none', imageCapturedAt: null, imageId: null, snapshotId: null } }
   handlers.listRecords = () => recordPage(row)
   handlers.getRecord = () => row
   await show('conversation.view')
   await click(/Run a check/)
   assert.match(container.textContent, /完整详情.*截图预览/)
+  assert.doesNotMatch(container.textContent, /SERVER_ERROR|Bad gateway|weaveToolsOffered/)
   await click(/技术与审计标识/)
   assert.match(container.textContent, /imageSource: none/)
-  assert.doesNotMatch(container.textContent, /imageId:|snapshotId:|imageCapturedAt:/)
+  const audit = container.querySelector('.afm-record-text').textContent.split('\n')
+  for (const line of ['fault.stage: prepare', 'fault.code: SERVER_ERROR', 'fault.status: 502',
+    'fault.message: Bad gateway [redacted]', 'weaveToolsOffered: false']) assert.ok(audit.includes(line), line)
+  assert.doesNotMatch(container.textContent, /imageId:|snapshotId:|imageCapturedAt:|toolNames:/)
   row.capture = 'full'
+  delete row.fault
   row.visual = { usedImages: false }
   await click(/^刷新$/)
   await click(/Run a check/)
   assert.match(container.textContent, /本次审批未附截图/)
   assert.doesNotMatch(container.textContent, /截图预览/)
+  await click(/技术与审计标识/)
+  assert.doesNotMatch(container.textContent, /fault\.|weaveToolsOffered/)
   assert.equal(calls.getVisualPreview.length, 0)
 })
 

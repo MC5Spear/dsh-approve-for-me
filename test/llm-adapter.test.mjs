@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setImmediate as turn } from 'node:timers/promises'
+import { callWithRetry } from '../src/core/reviewer.js'
 import { createLLM, normalizeUsage } from '../src/host/llm-adapter.js'
 
 test('cached tokens are included exactly once in billed input and total', () => {
@@ -97,6 +99,7 @@ test('visual requests send one-shot user and tool image blocks and check the nex
         config, inputModalities,
         async *stream(options) {
           requests.push(options)
+          yield { type: 'block-end', block: { type: 'text', text: 'Reviewed' } }
           yield { type: 'finish', reason: { kind: 'stop' } }
         },
       }
@@ -124,6 +127,107 @@ test('visual requests send one-shot user and tool image blocks and check the nex
   inputModalities = ['text']
   await assert.rejects(prepared.call({ messages }), { code: 'VISUAL_MODEL_UNAVAILABLE' })
   assert.equal(requests.length, 1)
+})
+
+test('a disconnected, truncated, empty or 502 stream gets one fresh dispatch and ignores partial output', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const text = value => ({ type: 'block-end', block: { type: 'text', text: value } })
+  const stop = { type: 'finish', reason: { kind: 'stop' } }
+  const badGateway = { type: 'finish', reason: { kind: 'error', failure: { code: 'HTTP', status: 502, message: 'Bad Gateway' } } }
+  for (const initial of [[], [text('partial')], [stop], [text('   '), stop], [badGateway],
+    [Object.assign(new Error('connection reset'), { code: 'ECONNRESET' })]]) {
+    let preparations = 0
+    const llm = createLLM({
+      ...host,
+      async prepareCall() {
+        const chunks = ++preparations === 1 ? initial : [text('complete'), stop]
+        return { async *stream() {
+          for (const chunk of chunks) {
+            if (chunk instanceof Error) throw chunk
+            yield chunk
+          }
+        } }
+      },
+    }, Assembler)
+    const prepared = await llm.prepare({ model: 'p/family/m' })
+    const stats = { calls: 0, usage: {} }
+    const result = callWithRetry(prepared, { messages: [] }, stats)
+    await turn()
+    assert.equal(preparations, 1)
+    t.mock.timers.tick(1500)
+    assert.equal((await result).text, 'complete')
+    assert.equal(preparations, 2)
+    assert.equal(stats.calls, 2)
+  }
+})
+
+test('finish reasons distinguish broken streams from cancellation, output limits and provider failures', async () => {
+  for (const [reason, expected] of [
+    [undefined, { code: 'INCOMPLETE_RESPONSE' }],
+    [{ kind: 'stop' }, { code: 'INCOMPLETE_RESPONSE' }],
+    [{ kind: 'max-tokens' }, { code: 'MAX_TOKENS' }],
+    [{ kind: 'aborted', failure: { code: 'NETWORK', status: 502 } }, { name: 'AbortError', code: 'ABORTED', status: 502 }],
+    [{ kind: 'error', failure: { code: 'TRANSPORT', status: 503, message: 'Offline' } }, { code: 'TRANSPORT', status: 503, message: 'Offline' }],
+  ]) {
+    const llm = createLLM({
+      ...host,
+      async prepareCall() {
+        return { async *stream() { if (reason) yield { type: 'finish', reason } } }
+      },
+    }, Assembler)
+    const prepared = await llm.prepare({ model: 'p/family/m' })
+    await assert.rejects(prepared.call({ messages: [] }), expected)
+  }
+})
+
+test('visual tools count only on dispatch, and malformed tool arguments stay out of diagnostics', async () => {
+  let preparations = 0
+  const llm = createLLM({
+    ...host,
+    async prepareCall() {
+      if (++preparations === 2) throw Object.assign(new Error('Unavailable'), { code: 'UNKNOWN_MODEL' })
+      return { async *stream({ tools }) {
+        if (!tools.length) {
+          yield { type: 'block-end', block: { type: 'text', text: 'Summary' } }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        } else {
+          yield { type: 'block-end', block: { type: 'tool-call', name: 'visual_crop', id: 'c', arguments: 'privatePayload' } }
+          yield { type: 'finish', reason: { kind: 'tool-calls' } }
+        }
+      } }
+    },
+  }, Assembler)
+  const prepared = await llm.prepare({ model: 'p/family/m' })
+  const stats = { calls: 0, usage: {} }
+  await callWithRetry(prepared, { tools: [], messages: [] }, stats)
+  const request = { tools: [{ name: 'visual_crop' }], messages: [] }
+  await assert.rejects(callWithRetry(prepared, request, stats), { code: 'UNKNOWN_MODEL' })
+  assert.equal(stats.weaveToolsOffered, undefined)
+  await assert.rejects(callWithRetry(prepared, request, stats), {
+    code: 'INVALID_TOOL_ARGUMENTS', message: 'Invalid tool arguments',
+  })
+  assert.equal(stats.weaveToolsOffered, true)
+})
+
+test('cancellation during a later preparation prevents dispatch even if the host returns late', async () => {
+  const pending = Promise.withResolvers()
+  const controller = new AbortController()
+  let streams = 0
+  const route = { async *stream() {
+    streams++
+    yield { type: 'block-end', block: { type: 'text', text: 'Summary' } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  } }
+  const llm = createLLM({ ...host, prepareCall: () => streams ? pending.promise : route }, Assembler)
+  const prepared = await llm.prepare({ model: 'p/family/m' }, controller.signal)
+  await prepared.call({ messages: [] })
+  let offered = false
+  const next = prepared.call({ messages: [], tools: [{ name: 'visual_measure' }] }, () => { offered = true })
+  controller.abort()
+  pending.resolve(route)
+  await assert.rejects(next, { name: 'AbortError' })
+  assert.equal(streams, 1)
+  assert.equal(offered, false)
 })
 
 test('a 429 response preserves the host quota classification', async () => {

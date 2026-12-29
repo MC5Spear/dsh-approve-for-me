@@ -18,7 +18,7 @@ export function createVisualWeaveBridge(ctx) {
     inspect({ image, op }, signal) {
       return abortable(signal, () => {
         const service = lookup()
-        if (!service) throw new Error('视觉织造的图像分析服务当前不可用。')
+        if (!service) throw new Error('视觉交织的图像分析服务当前不可用。')
         return service.inspect(image, op, signal)
       })
     },

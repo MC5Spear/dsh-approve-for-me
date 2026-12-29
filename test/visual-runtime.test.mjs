@@ -1,8 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import { setImmediate as turn } from 'node:timers/promises'
 import { normalizeConfig } from '../src/config.js'
+import { createRecords } from '../src/core/records.js'
 import { createRuntime } from '../src/core/runtime.js'
+import { createVisualWeaveBridge } from '../src/host/visual-weave-bridge.js'
 
 const visual = { mode: 'batch', modelPolicy: 'prefer', model: 'p/vision', effort: 'high' }
 const allow = { decision: 'allow', risk: 'low', authorization: 'explicit', rationale: '已授权。' }
@@ -21,20 +26,21 @@ const action = {
 }
 const question = { allowScope: 'session', args: { method: 'cua-app-access' }, loadEvidence: undefined }
 
-function fixture({ raw = {}, override, verdict = allow, supportsImage = () => false, prepare, weave, call } = {}) {
+function fixture({ raw = {}, override, verdict = allow, supportsImage = () => false, prepare, weave, call, records, saveImage } = {}) {
   const rows = [], prepared = [], requests = []
   const runtime = createRuntime({
     getConfig: () => normalizeConfig({ visual, ...raw }),
     getOverride: id => id === 'root' ? override : undefined,
     readSession: async () => ({ events: [], history: [] }),
-    records: { append: async record => rows.push(record) }, weave,
+    records: records ?? { append: async record => rows.push(record) }, weave,
     llm: {
-      supportsImage, saveImage: async () => images[1],
+      supportsImage, saveImage: saveImage ?? (async () => images[1]),
       prepare: async (route, signal) => {
         prepared.push(route)
         if (prepare) return prepare(route, signal)
-        return { call: args => {
+        return { call: (args, onDispatch) => {
           requests.push(args)
+          onDispatch?.()
           return call ? call(args) : { text: JSON.stringify(verdict) }
         } }
       },
@@ -64,9 +70,11 @@ test('visual authorizations and actions share the same root model, effort and im
     assert.match(requests[1].messages[0].content, /编辑器.*\(3, 4\)/)
     assert.match(requests[1].messages[0].content, /await cua.click/)
     assert.doesNotMatch(requests[1].messages[0].content, /attachmentId|sha256:abc|tree-b/)
-    assert.deepEqual(rows[0].visual, { usedImages: false, ...noImage })
+    assert.deepEqual(rows[0].visual, { usedImages: false, weaveToolsOffered: false, ...noImage })
     assert.equal(rows[0].visualPreview, undefined)
-    assert.deepEqual(rows[1].visual, { usedImages: true, anchor: evidence.anchor, annotationSkippedReason: undefined, ...visualMeta })
+    assert.deepEqual(rows[1].visual, {
+      usedImages: true, weaveToolsOffered: false, anchor: evidence.anchor, annotationSkippedReason: undefined, ...visualMeta,
+    })
     assert.deepEqual(rows[1].visualPreview, evidence.visualPreview)
     assert.equal(rows[1].modelSource, enabled ? 'session' : 'visual')
   }
@@ -91,7 +99,7 @@ test('an explicitly imageless app action is reviewed and can be rejected, with n
     assert.match(system, /没有截图.*用户授权.*不覆盖后续窗口操作/)
     assert.equal(messages[0].images, undefined)
     assert.ok(!tools.some(tool => tool.name.startsWith('visual_')))
-    assert.deepEqual(rows[0].visual, { usedImages: false, ...noImage })
+    assert.deepEqual(rows[0].visual, { usedImages: false, weaveToolsOffered: false, ...noImage })
     assert.equal(rows[0].visualPreview, undefined)
   }
 })
@@ -124,7 +132,9 @@ test('stale coordinates and missing window IDs give distinct advice before the m
     assert.equal(result.source, 'fault')
     assert.equal(result.decision, 'rejected')
     assert.match(result.nextStep, language === 'zh' ? /重新截屏.*位置/ : /new screenshot.*position/)
-    assert.deepEqual(rows[0].visual, { usedImages: false, ...stale })
+    assert.deepEqual(rows[0].visual, { usedImages: false, weaveToolsOffered: false, ...stale })
+    assert.equal(rows[0].fault.stage, 'evidence')
+    assert.equal(rows[0].fault.code, 'VISUAL_FRAME_STALE')
     const missing = await ask({ language, loadEvidence: failed('VISUAL_WINDOW_REQUIRED') })
     assert.equal(missing.source, 'fault')
     assert.match(missing.nextStep, /windowId/)
@@ -149,6 +159,7 @@ test('a cancelled visual investigation keeps the tools already called and the or
   controller.abort()
   assert.equal((await pending).source, 'cancelled')
   assert.deepEqual(rows[0].toolNames, ['read_history', 'visual_measure'])
+  assert.equal(rows[0].visual.weaveToolsOffered, true)
   assert.equal(rows[0].visual.imageId, visualMeta.imageId)
   assert.equal(rows[0].visualPreview, undefined)
 })
@@ -186,7 +197,7 @@ test('pending visual previews last only until the manual decision, independently
 test('missing frames and lost model capabilities use fallback, with no text-only decision or child handoff', async () => {
   for (const missingFrame of [true, false]) {
     const prepare = () => { throw Object.assign(new Error('provider detail'), { code: 'VISUAL_MODEL_UNAVAILABLE' }) }
-    const { ask, requests, pending, answer, prepared } = fixture({ raw: { fallback: 'ask' }, prepare })
+    const { ask, requests, pending, answer, prepared, rows } = fixture({ raw: { fallback: 'ask' }, prepare })
     const change = missingFrame ? { loadEvidence: async () => ({ images: [] }) } : question
     const result = ask(change)
     await turn()
@@ -199,6 +210,8 @@ test('missing frames and lost model capabilities use fallback, with no text-only
     const child = await ask({ ...change, sessionId: 'child', approvalId: 'other' })
     assert.equal(child.source, 'fault')
     assert.equal(child.decision, 'rejected')
+    assert.equal(rows[0].fault, undefined)
+    assert.equal(rows[1].fault.stage, missingFrame ? 'evidence' : 'prepare')
     assert.equal(requests.length, 0)
     assert.equal(prepared.length, missingFrame ? 0 : 2)
   }
@@ -218,9 +231,23 @@ test('model lookup and evidence share the review deadline, and cancellation rele
   t.mock.timers.tick(600)
   assert.equal((await result).source, 'timeout')
   assert.equal(observed.aborted, true)
+  assert.equal(rows[0].fault.stage, 'evidence')
   assert.equal(rows[0].reviewMs, 1000)
   assert.equal(rows[0].queueMs, 0)
   assert.deepEqual(runtime.stats(), { running: 0, queued: 0 })
+})
+
+test('a visual model lookup timeout is recorded before evidence or preparation starts', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { ask, rows, prepared } = fixture({
+    raw: { reviewer: { timeoutSec: 1 } }, override: { model: 'p/manual' }, supportsImage: () => new Promise(() => {}),
+  })
+  const result = ask()
+  t.mock.timers.tick(1000)
+  assert.equal((await result).source, 'timeout')
+  assert.equal(rows[0].fault.stage, 'select-model')
+  assert.equal(rows[0].visual.weaveToolsOffered, false)
+  assert.equal(prepared.length, 0)
 })
 
 test('the selected visual model limits concurrency across roots, and queued time costs no review budget', async t => {
@@ -279,7 +306,7 @@ test('cancelling the host call or leaving visual mode closes a paused manual car
 test('only an opted-in visual review with a fixed frame and active service exposes image tools', async () => {
   for (const enabled of [false, true]) {
     let available = true
-    const { ask, requests } = fixture({
+    const { ask, requests, rows } = fixture({
       raw: { visual: { ...visual, borrowVisualWeave: enabled } }, weave: { available: () => available, inspect: async () => ({}) },
     })
     await ask()
@@ -287,5 +314,84 @@ test('only an opted-in visual review with a fixed frame and active service expos
     available = false
     await ask({ approvalId: 'c' })
     assert.deepEqual(requests.map(request => request.tools.length), [enabled ? 6 : 4, 4, 4])
+    assert.deepEqual(rows.map(row => row.visual.weaveToolsOffered), [enabled, false, false])
   }
+})
+
+test('tools built for a request that exceeds the model window are not recorded as offered', async () => {
+  const { ask, rows } = fixture({
+    raw: { visual: { ...visual, borrowVisualWeave: true } },
+    weave: { available: () => true, inspect: async () => ({}) },
+    prepare: async () => ({ contextWindow: 1024, call: () => ({ text: JSON.stringify(allow) }) }),
+  })
+  assert.equal((await ask()).source, 'fault')
+  assert.equal(rows[0].fault.stage, 'review')
+  assert.equal(rows[0].calls, 0)
+  assert.equal(rows[0].visual.weaveToolsOffered, false)
+})
+
+test('Visual Weave hot starts and stops distinguish offered tools from calls in stored reviews', async t => {
+  const dir = await mkdtemp(join(process.cwd(), '.records-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const records = createRecords(dir)
+  const ctx = new EventEmitter()
+  let service
+  ctx.get = key => key === 'visualWeaveImageInspect' ? service : undefined
+  const weave = createVisualWeaveBridge(ctx)
+  const ops = []
+  const crop = { x0: 2, y0: 3, x1: 5, y1: 6 }
+  const measure = { kind: 'sample', point: [3, 4] }
+  const attachment = { attachmentId: 'cropped', mediaType: 'image/png' }
+  const toolCalls = [
+    { id: 'crop', name: 'visual_crop', args: crop },
+    { id: 'pixel', name: 'visual_measure', args: measure },
+  ]
+  const names = toolCalls.map(tool => tool.name)
+  const raw = { visual: { ...visual, borrowVisualWeave: true }, records: { capture: 'summary' } }
+  let invoke = false
+  const { ask, requests } = fixture({
+    raw, records, weave, saveImage: async () => attachment,
+    call: ({ messages }) => invoke && messages.length === 1 ? { text: '', toolCalls } : { text: JSON.stringify(allow) },
+  })
+  async function check(approvalId, offered) {
+    const first = requests.length
+    assert.equal((await ask({ approvalId })).decision, 'allowed-once')
+    const tools = requests[first].tools.map(tool => tool.name).filter(name => name.startsWith('visual_'))
+    assert.deepEqual(tools, offered ? names : [])
+    const row = await records.get({ sessionId: 'root', approvalId })
+    assert.equal(row.capture, raw.records.capture)
+    assert.equal(row.visual.weaveToolsOffered, row.capture === 'off' ? undefined : offered)
+    assert.deepEqual(row.toolNames, invoke && row.capture !== 'off' ? names : undefined)
+  }
+
+  await check('missing', false)
+  service = {
+    version: 1,
+    inspect(bytes, op) {
+      assert.equal(bytes, evidence.frame.data)
+      ops.push(op)
+      return op.kind === 'crop'
+        ? { kind: 'crop', data: Uint8Array.of(1, 2), mediaType: 'image/png' }
+        : { kind: 'measure', result: { hex: '#112233' } }
+    },
+  }
+  ctx.emit('internal/service', 'visualWeaveImageInspect')
+  await check('offered-only', true)
+  assert.deepEqual(ops, [])
+  invoke = true
+  await check('used', true)
+  assert.deepEqual(ops, [{ kind: 'crop', rect: crop, scale: 4 }, { kind: 'measure', measure }])
+  const results = requests.at(-1).messages.filter(message => message.role === 'tool')
+  assert.deepEqual(results.map(result => result.toolCallId), ['crop', 'pixel'])
+  assert.deepEqual(results[0].images, [attachment])
+  assert.deepEqual(JSON.parse(results[1].content), { hex: '#112233' })
+  raw.records.capture = 'full'
+  await check('full', true)
+  raw.records.capture = 'off'
+  await check('off', true)
+  invoke = false
+  service = undefined
+  ctx.emit('internal/service', 'visualWeaveImageInspect')
+  raw.records.capture = 'summary'
+  await check('stopped', false)
 })

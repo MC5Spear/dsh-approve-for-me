@@ -1,6 +1,6 @@
 # Auto approval
 
-Plugin `0.4.0-alpha.6+dsh.0.4.0` requires DSH `>=0.4.0-rc.1 <0.5.0`.
+Plugin `0.4.0-alpha.7+dsh.0.4.0` requires DSH `>=0.4.0-rc.1 <0.5.0`.
 
 Choose **自动审批** (Auto approval) from **Access mode** in the chat bar. The workspace sandbox stays in place. A separate model call reviews requests for extra access. You can use the conversation’s model or choose a different reviewer.
 
@@ -23,4 +23,4 @@ Subagent requests never wait for a human decision. The plugin immediately denies
 
 ## What gets saved?
 
-By default, the plugin saves a local summary with the command, reason and token usage. **Full details** also saves the model input, response and previews of any screenshots used in the review.
+By default, the plugin saves a local summary with the command, reason and token usage. Open **Technical and audit IDs** to inspect a review error or check whether Visual Weave tools were offered and used. **Full details** also saves the model input, response and previews of any screenshots used in the review.

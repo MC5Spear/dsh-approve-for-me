@@ -52,6 +52,7 @@ const common = {
   category: z.enum(['sandbox', 'visual']).optional(), allowScope: z.enum(['once', 'batch', 'session']).optional(),
   visual: object({
     usedImages: flag, anchor: text.optional(), annotationSkippedReason: text.optional(),
+    weaveToolsOffered: flag.optional(),
     imageCapturedAt: count.nullish(), imageId: id.nullish(), imageSource: z.enum(['cache', 'capture', 'none']).optional(),
     snapshotId: id.nullish(), staleReason: z.enum(['tree-newer', 'mutated', 'expired']).optional(),
   }).optional(),
@@ -72,6 +73,10 @@ const row = object({
   decision: z.enum(['allowed-once', 'rejected']),
   source: z.enum(['model', 'manual', 'fault', 'guard', 'limit', 'timeout', 'cancelled', 'expired']),
   reviewSource: z.enum(['model', 'fault', 'timeout']).optional(),
+  fault: object({
+    stage: z.enum(['select-model', 'evidence', 'prepare', 'context', 'review']),
+    code: id, status: z.int().min(100).max(599).optional(), message: text,
+  }).optional(),
   ruleId: ruleId.optional(),
   durationMs: count, queueMs: count, reviewMs: count, manualMs: count,
   calls: count, toolCalls: count.optional(), toolNames: z.array(id).optional(), usage,

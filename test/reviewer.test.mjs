@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setImmediate as turn } from 'node:timers/promises'
 import { parseVerdict, reviewPrompt } from '../src/core/prompt.js'
 import { callWithRetry, retryRateLimit, review } from '../src/core/reviewer.js'
 
@@ -62,7 +63,7 @@ test('修复提示指出多余的大括号或缺失的拒绝建议，不猜测�
   }
 })
 
-test('压缩与审查共用两次 429 重试，其他错误不重试', async () => {
+test('压缩与审查共用两次 429 重试，身份验证失败不重试', async () => {
   const job = fixture(() => {
     if (job.stats.calls !== 2) throw rateLimit
     return reply
@@ -73,6 +74,74 @@ test('压缩与审查共用两次 429 重试，其他错误不重试', async () 
   const rejected = fixture(() => { throw new Error('AUTH') })
   await assert.rejects(review(rejected), /AUTH/)
   assert.equal(rejected.stats.calls, 1)
+})
+
+test('明确的瞬时故障退避 1.5 秒后重试一次，重复失败时保留最后的错误', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const fields of [
+    { failure: { status: 502 } }, { cause: { code: 'ECONNRESET' } }, { message: 'fetch failed' },
+    { cause: { code: 'EPIPE' }, message: 'fetch failed' },
+    ...['NETWORK', 'SERVER_ERROR', 'ETIMEDOUT', 'UND_ERR_SOCKET', 'INCOMPLETE_RESPONSE',
+      'SERVER', 'TRANSPORT', 'STREAM_CLOSED', 'EMPTY_RESPONSE'].map(code => ({ code })),
+  ]) {
+    const first = Object.assign(new Error('connection lost'), fields)
+    const last = Object.assign(new Error('gateway failed'), { status: 502 })
+    const job = fixture(() => { throw job.stats.calls === 1 ? first : last })
+    const done = assert.rejects(review(job), error => error === last)
+    await turn()
+    t.mock.timers.tick(1499)
+    await turn()
+    assert.equal(job.stats.calls, 1)
+    t.mock.timers.tick(1)
+    await done
+    assert.equal(job.stats.calls, 2)
+  }
+})
+
+test('限流与瞬时故障共用两次重试，准备阶段也只能消耗一次瞬时重试', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const network = Object.assign(new Error('disconnected'), { code: 'NETWORK' })
+  for (const [first, second, final] of [
+    [network, rateLimit, rateLimit], [rateLimit, network, rateLimit], [rateLimit, rateLimit, network],
+  ]) {
+    const failures = [first, second, final]
+    const job = fixture(() => { throw failures.shift() })
+    const done = assert.rejects(review(job), error => error === final)
+    for (const error of [first, second]) {
+      await turn()
+      t.mock.timers.tick(error === rateLimit ? 1 : 1500)
+    }
+    await done
+    assert.equal(job.stats.calls, 3)
+  }
+  const job = fixture(() => { throw network })
+  let attempts = 0
+  const preparing = retryRateLimit(() => {
+    if (++attempts === 1) throw network
+  }, job.signal, job.stats)
+  await turn()
+  t.mock.timers.tick(1500)
+  await preparing
+  await assert.rejects(review(job), error => error === network)
+  assert.equal(attempts, 2)
+  assert.equal(job.stats.calls, 1)
+})
+
+test('客户端错误、取消、超时和视觉错误优先于可重试信号', async () => {
+  for (const fields of [
+    ...[400, 401, 403, 404, 408].map(status => ({ status, code: 'NETWORK' })),
+    { failure: { code: 'RATE_LIMIT', status: 401 } }, { name: 'AbortError', status: 502 },
+    { name: 'TimeoutError', code: 'ETIMEDOUT' }, { code: 'ABORTED', status: 429 },
+    { cause: new DOMException('cancelled', 'AbortError') },
+    { cause: { code: 'CERT_HAS_EXPIRED' } }, { code: 'VISUAL_WINDOW_REQUIRED', status: 502 },
+    { code: 'TIMEOUT', status: 503 }, { code: 'VISUAL_MODEL_UNAVAILABLE', status: 500 },
+    { code: 'VISUAL_FRAME_STALE', status: 429 }, { code: 'VISUAL_FRAME_UNAVAILABLE', status: 502 },
+  ]) {
+    const error = Object.assign(new Error('fetch failed'), fields)
+    const job = fixture(() => { throw error })
+    await assert.rejects(review(job), e => e === error)
+    assert.equal(job.stats.calls, 1)
+  }
 })
 
 test('宿主明确报告额度不足时，即使状态码为 429 也不重试', async () => {
@@ -187,11 +256,12 @@ test('达到调查窗口阈值后不再执行新工具', async () => {
 })
 
 test('人工接管立即结束等待，模型、工具和限流退避均可中止', { timeout: 1500 }, async () => {
-  for (const phase of ['model', 'tools', 'retry']) {
+  for (const phase of ['model', 'tools', 'retry', 'transient']) {
     const controller = new AbortController()
     const job = fixture(({ signal }) => {
       assert.equal(signal, controller.signal)
       if (phase === 'retry') throw Object.assign(new Error('429'), { status: 429, providerRetryAfterMs: 60000 })
+      if (phase === 'transient') throw Object.assign(new Error('bad gateway'), { status: 502 })
       if (phase === 'tools') return { text: '', toolCalls: [{ id: 'a', name: 'read_file', args: {} }] }
       return new Promise(() => {})
     })

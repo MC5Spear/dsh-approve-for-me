@@ -97,6 +97,28 @@ test('Credentials are removed before writing, including nested parameters and mu
   assert.equal(record.action.params.password, secret)
 })
 
+test('fault summaries drop echoed payloads, service URLs and authentication headers', async t => {
+  const { store } = await fixture(t)
+  const tails = [
+    'Authorization: Basic fixtureSecret', 'Cookie: id=fixtureSecret', 'https://example.invalid/?key=fixtureSecret',
+    '"prompt": "fixtureSecret"', 'system_prompt=fixtureSecret', 'request body: fixtureSecret', '{"messages":["fixtureSecret"]}',
+    'Invalid API key: fixtureSecret', 'Incorrect API key provided: fixtureSecret', 'Request body was "fixtureSecret"',
+    'POST /v1?key=fixtureSecret failed', 'Basic fixtureSecret',
+    'requestBody: fixtureSecret', 'request_body=fixtureSecret', 'Invalid x-api-key header: fixtureSecret',
+    'Incorrect api-key provided: fixtureSecret',
+  ]
+  for (const [i, tail] of tails.entries()) {
+    const fault = { stage: 'prepare', code: 'HTTP', message: 'Bad request ' + tail, body: 'fixtureSecret' }
+    await store.append({ ...sample, approvalId: String(i), source: 'fault', fault })
+  }
+  const { items } = await store.list({ sessionId: 'root' })
+  assert.equal(items.length, tails.length)
+  for (const { fault } of items) {
+    assert.match(fault.message, /^Bad request/)
+    assert.doesNotMatch(JSON.stringify(fault), /fixtureSecret/)
+  }
+})
+
 test('Root sessions include child decisions, with paging, filters and source lookup', async t => {
   const { store } = await fixture(t)
   const sessionId = 'root'

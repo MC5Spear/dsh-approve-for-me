@@ -4,12 +4,20 @@
 
 This file records version changes and upgrade impact (historical entries describe their own versions only). See the [user reference](<docs/user-reference.en.md>) for installation and current usage, and [current issues (Chinese)](<docs/issues.md>) for known limits.
 
+## 0.4.0-alpha.7+dsh.0.4.0 — alpha candidate (2026-12-29)
+
+Requires DSH `>=0.4.0-rc.1 <0.5.0`. Settings and records from the previous candidate remain compatible. Existing records keep their original fields.
+
+- **Diagnose review errors.** A dropped connection, HTTP 5xx error or empty or interrupted stream can trigger one retry within the original deadline. This counts toward the two retries available for rate limits and transient failures combined. Insufficient quota and authentication failures do not trigger retries. When a review error or timeout causes a denial, Summary and Full details show the stage, error code, HTTP status when available and a short redacted message.
+- **Prioritize the main session.** Reviews still run one at a time per task by default. Main-session requests go ahead of queued subagent requests for the same task. Reviews in progress continue, and other tasks keep their queue positions.
+- **Check Visual Weave tools.** The Chinese interface now uses the name 视觉交织. Expand **Technical and audit IDs** to check whether the reviewer was offered cropping and measurement tools and which tools it actually used. You still acknowledge DSH’s first-use notice yourself.
+
 ## 0.4.0-alpha.6+dsh.0.4.0 — alpha candidate
 
 Requires DSH `>=0.4.0-rc.1 <0.5.0`. Settings and review records from the previous candidate remain compatible.
 
 - **Review user goals.** When a task starts with `/goal`, reviews in the main session and its subagents include the user’s objective and restrictions. Editing or clearing the goal restarts an active review. Model-written goals and automatic continuation messages cannot grant permission.
-- **Check screenshot freshness.** A new control tree or successful window action invalidates the previous image even if the window size stays the same. Control actions and other non-pixel targets get a new image when the previous one is missing, invalid or over 15 seconds old. Absolute pixel coordinates require a valid screenshot the assistant has seen; they are not rejected by a wall-clock timeout alone (avoiding recapture loops during slow reasoning or queueing), but a newer tree or prior window write requires the assistant to capture the window again before a new batch or step.
+- **Check screenshot freshness.** A new control tree or successful window action invalidates the previous image even if the window size stays the same. Control actions and other non-pixel targets get a new image when the previous one is missing, invalid or over 15 seconds old. Absolute pixel coordinates require a valid screenshot the assistant has seen. Elapsed time alone does not invalidate the screenshot, which avoids repeated captures during slow reasoning or queueing. A newer control tree or prior window write still requires a fresh screenshot before a new batch or step.
 - **Review app actions.** Launching or activating an app can go to review without a window ID. If no reliable reference image is available, the reviewer still checks the user’s authorization. Approval covers only that action. Batch mode reminds the assistant to allow time for review when setting a script timeout.
 - **Inspect visual reviews.** Summary and full records include screenshot time, source, image and snapshot IDs, the reason an earlier image became stale and the names of investigation tools used. Summaries store no image data or preview references. You still acknowledge DSH’s first-use notice yourself.
 

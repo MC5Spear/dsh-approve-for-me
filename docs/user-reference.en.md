@@ -2,7 +2,7 @@
 
 [中文](<user-reference.md>) · [English home](<../README.en.md>) · [Changelog](<../CHANGELOG.en.md>) · [Known issues (Chinese)](<issues.md>)
 
-For `dsh-approve-for-me` `0.4.0-alpha.6+dsh.0.4.0`. Auto approval keeps the workspace sandbox in place. An independent reviewer checks individual requests to expand sandbox access. You can also opt in to visual review of computer actions using window screenshots. Even when you use the same model for execution and review, the review makes separate calls that may cost extra.
+For `dsh-approve-for-me` `0.4.0-alpha.7+dsh.0.4.0`. Auto approval keeps the workspace sandbox in place. An independent reviewer checks individual requests to expand sandbox access. You can also opt in to visual review of computer actions using window screenshots. Even when you use the same model for execution and review, the review makes separate calls that may cost extra.
 
 [Install and try it](<#install>) · [Choose a reviewer](<#models>) · [All settings](<#configuration>) · [Visual auto approval](<#visual-approval>) · [Review and take over](<#results>) · [Review history](<#records>) · [Troubleshooting](<#troubleshooting>) · [Upgrade](<#migration>) · [Uninstall](<#uninstall>)
 
@@ -153,6 +153,8 @@ If Visual Weave is absent or disabled, its switch is hidden. Basic screenshots, 
 | Match reviewers to execution models `reviewer.modelRules` | `[]` | Each rule specifies an execution model `parent`, reviewer `model` and optional `effort`. Set one rule per execution model. |
 | Review limits by model `concurrency.models` | `[]` | Each entry specifies a review `model` and a `max` of at least 1. Models without an entry have no separate cap. |
 
+Main-session requests go ahead of queued subagent requests for the same task. Reviews in progress continue. Requests of the same priority keep their arrival order, and other tasks keep their queue positions.
+
 All three limits apply together. A request awaiting your decision keeps its place against the per-task limit but releases global and model capacity. Parallel reviews may approve the same operation twice or change the order of writes. Keep reviews serial for operations on the same file.
 
 ### Records, language and notifications
@@ -177,7 +179,7 @@ All three limits apply together. A request awaiting your decision keeps its plac
 - **Pause or wait indefinitely.** Click **Pause** to stop the timer. The card shows **Paused · Waiting** and disables the button for adding time. Click **Resume** to continue with the time left. With no time limit, the card shows **Waiting · No time limit** and hides the timer controls. You can decide in either state.
 - **Subagent requests.** When the main session uses Auto approval and subagent review is on, subagents with workspace write access also show **自动审批** (Auto approval) as their access mode while active. Read-only subagents keep their read-only sandbox. You can follow a request in the main conversation but cannot take over. Unapproved requests are denied immediately. When denial notifications are enabled, the subagent and its direct parent receive the result.
 - **Denial notifications.** By default, the assistant receives the reason and any suggested next step. If the manual timer expires, the notice explains the timeout and includes the earlier review reason and advice. If you click **Reject**, the notice only says that you rejected the action.
-- **Review errors.** Temporary rate limits can trigger up to two retries per review. If the provider reports insufficient quota, check your remaining balance or choose another reviewer. If the response is malformed, the plugin identifies the error and asks the reviewer to correct it once. For persistent failures, check the connection, credentials and effort settings. Cancelling the task stops the review.
+- **Review errors.** Within the original deadline, a review can retry up to twice for rate limits, dropped connections, HTTP 5xx errors or empty or interrupted responses. Only one of those retries can be for a problem other than rate limiting. Insufficient quota, authentication failures and review timeouts do not trigger retries. Check the provider balance, credentials or model settings as indicated. A malformed decision gets one separate correction attempt. Cancelling the task stops the review.
 
 <a id="safety"></a>
 ### Safety rules for sandbox escalation
@@ -201,7 +203,7 @@ At the start of a review, the provider receives the command or arguments, reason
 
 **What about computer use?** The reviewer also receives action arguments, the enclosing script and relevant window or control details. When the target can be located, the original may be accompanied by an image with a point or red box and a close-up of small targets. App and system input permissions don’t require screenshots. The plugin sends review images as DSH attachments in the individual request and does not append them to chat history. Text redaction does not mask screenshots.
 
-**When is a fresh screenshot needed?** A new control tree or a successful action that changes the window or sends input invalidates the previous screenshot. For window actions involving controls, normalized coordinates or relative movements, the plugin captures the same window again if the screenshot is missing, invalidated or more than 15 seconds old. Absolute pixel coordinates require a valid screenshot the assistant has seen, and the plugin never captures a replacement for that step because doing so could change the coordinate mapping. To avoid recapture loops during slow reasoning or queueing, absolute coordinates do not expire on a wall-clock timer alone; however, if the screenshot is missing or the window has changed (a newer control tree or a prior window write), a new batch or per-action review asks the assistant to capture the window again and check the target’s position before retrying.
+**When is a fresh screenshot needed?** A new control tree or a successful action that changes the window or sends input invalidates the previous screenshot. For window actions involving controls, normalized coordinates or relative movements, the plugin captures the same window again if the screenshot is missing, invalidated or more than 15 seconds old. Absolute pixel coordinates require a valid screenshot the assistant has seen, and the plugin never captures a replacement for that step because doing so could change the coordinate mapping. Elapsed time alone does not invalidate absolute coordinates. This avoids repeated captures during slow reasoning or queueing. If the screenshot is missing or a newer control tree or window action has invalidated it, the next batch or per-action review asks the assistant to capture the window again and check the target position before retrying.
 
 **What stays in conversation history until needed?** The initial review omits assistant messages, previous tool calls and results, and messages from agents other than the direct parent. For example, a subagent’s progress report to the main session or a message between peers cannot grant permission on your behalf. The plugin asks the reviewer to decide directly when the command, target, effects and authorization are clear. When in doubt, the reviewer can look up these messages and tool results in read-only history.
 
@@ -221,8 +223,13 @@ Expand an entry and check the final decision and its source. For requests passed
 A file write (`write`) has a title such as **Write notes.md**. If the record includes action details, check the target path and expand **Full arguments** to see the proposed contents. **Copy** copies the command when available, otherwise the arguments or summary. Check the directory, extra options and any redactions or truncation before reusing it.
 
 - **Basic** keeps the outcome, action summary, IDs, model, timing and usage. The summary can still contain paths or commands.
-- **Summary** also keeps the requested action, reason, advice, risk, authorization and tool counts. Expand **Technical and audit IDs** to see which tools the reviewer used. Visual reviews also show the screenshot source (`cache` for a cached image, `capture` for a fresh capture or `none` for no image) and, when available, the capture time, attachment ID, control tree snapshot ID and why a previous screenshot became stale.
+- **Summary** also keeps the requested action, reason, advice, risk, authorization and tool counts. The record lists the tools the reviewer used. Visual reviews also show the screenshot source (`cache` for a cached image, `capture` for a fresh capture or `none` for no image) and, when available, the capture time, attachment ID, control tree snapshot ID and why a previous screenshot became stale.
 - **Full details** also captures reasoning, model input, the system prompt and the raw response. Each populated field has its own expandable section, limited to 64 KiB per field. Changing the level does not backfill older entries.
+
+For **Summary** and **Full details**, expand **Technical and audit IDs** to investigate a problem.
+
+- If a review error or timeout caused the final denial, `fault` shows the stage, error code, HTTP status when available and a short redacted message. For example, HTTP 502 at the `review` stage points to an upstream error during the model request.
+- In a visual review, `weaveToolsOffered: true` means the reviewer was offered Visual Weave tools. If neither `visual_crop` nor `visual_measure` appears in `toolNames`, it used neither tool. For `false`, check whether the review included an image, the service was available and the switch was on. Older records omit this field, so you cannot tell whether the tools were offered.
 
 Expand a visual review recorded with **Full details** to see its screenshots or **No screenshot was attached to this review.** **Basic** and **Summary** keep only text about the screenshot, such as window details and whether an image was used. They have no preview. **The recording level affects history, not what goes to the reviewer.** DSH still stores attachments. Clearing plugin records does not delete the corresponding images from DSH.
 

@@ -62,14 +62,39 @@ test('record RPCs accept old and new visual diagnostics without exposing attachm
     snapshotId: 'tree', staleReason: 'tree-newer' }
   const items = [
     { ...row, visual: { usedImages: false } },
-    { ...row, visual, toolNames: ['visual_crop', 'visual_measure'] },
-    { ...row, visual: { usedImages: false, imageSource: 'none', imageCapturedAt: null, imageId: null, snapshotId: null } },
+    { ...row, visual: { ...visual, weaveToolsOffered: true }, toolNames: ['visual_crop', 'visual_measure'] },
+    { ...row, visual: { usedImages: false, weaveToolsOffered: false, imageSource: 'none', imageCapturedAt: null, imageId: null, snapshotId: null } },
   ]
   const page = { items, counts: { all: 3, rejected: 3, manual: 0 }, nextCursor: null }
   assert.deepEqual(schemas.listRecords.output.parse(page), page)
   for (const item of items) assert.deepEqual(schemas.getRecord.output.parse(item), item)
-  for (const fields of [{ imageSource: 'unknown' }, { imageId: { data: 'abc' } }, { attachment: {} }]) {
+  for (const fields of [{ imageSource: 'unknown' }, { imageId: { data: 'abc' } }, { attachment: {} }, { weaveToolsOffered: 'false' }]) {
     assert.equal(schemas.getRecord.output.safeParse({ ...row, visual: { ...visual, ...fields } }).success, false)
+  }
+})
+
+test('record RPCs accept concise fault diagnostics and reject unknown stages, HTTP statuses and payloads', () => {
+  const row = {
+    ...approval, rootSessionId: 'main', capture: 'summary', modelSource: 'execution',
+    model: 'p/m', modelName: '', providerName: '', effort: '', decision: 'rejected', source: 'fault',
+    createdAt: 1, summary: 'Check', tool: 'shell', durationMs: 5, queueMs: 1, reviewMs: 4, manualMs: 0,
+    calls: 2, usage: {},
+  }
+  const fault = { stage: 'review', code: 'SERVER_ERROR', status: 502, message: 'Bad gateway' }
+  const items = [
+    row, { ...row, fault },
+    { ...row, capture: 'full', source: 'timeout', fault: { stage: 'context', code: 'TimeoutError', message: 'Timed out' } },
+  ]
+  const page = { items, counts: { all: 3, rejected: 3, manual: 0 }, nextCursor: null }
+  assert.deepEqual(schemas.listRecords.output.parse(page), page)
+  for (const item of items) assert.deepEqual(schemas.getRecord.output.parse(item), item)
+  for (const fields of [
+    { stage: 'queued' }, { code: '' }, { message: undefined }, { status: '502' },
+    { status: 99 }, { status: 600 }, { status: 500.5 }, { prompt: 'private' },
+  ]) {
+    const bad = { ...row, fault: { ...fault, ...fields } }
+    assert.equal(schemas.getRecord.output.safeParse(bad).success, false)
+    assert.equal(schemas.listRecords.output.safeParse({ ...page, items: [bad] }).success, false)
   }
 })
 

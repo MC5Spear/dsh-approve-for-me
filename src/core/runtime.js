@@ -7,6 +7,7 @@ import { buildContext } from './context-builder.js'
 import { createTools } from './tools.js'
 import { abortable, callWithRetry, retryRateLimit, review } from './reviewer.js'
 import { createScheduler } from './scheduler.js'
+import { faultDiagnostic } from './records.js'
 
 const deny = (source, rationale, nextStep) => ({ decision: 'rejected', source, rationale, nextStep })
 const inputDebounceMs = 200
@@ -161,6 +162,8 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
     }
     const cancel = () => job.finish(deny('cancelled'))
     let started, reviewed, verdict, handoff, evidence, visualMeta
+    let stage = 'select-model'
+    let faultError
     let lookupMs = 0
     const timeout = config.reviewer.timeoutSec * 1000
 
@@ -201,6 +204,7 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
       }
       // 重审用户插话时仍使用本次固定画面。两类会话授权本身无需截图。
       if (visual && allowScope !== 'session') {
+        stage = 'evidence'
         evidence = await abortable(signal, () => req.loadEvidence?.(signal))
         checkDeadline()
         visualMeta = evidence?.visualMeta
@@ -215,8 +219,9 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
           view.visualPreview = visualPreview
         }
       }
+      stage = 'prepare'
       const prepare = () => llm.prepare({ model: view.model, effort: view.effort, sessionId, visual }, signal)
-      const prepared = await retryRateLimit(prepare, signal, stats)
+      const prepared = await retryRateLimit(prepare, signal, stats, checkDeadline)
       view.modelName = prepared.modelName ?? ''
       view.providerName = prepared.providerName ?? ''
       // 新消息只使本轮材料和判断失效。重审沿用原来的名额、截止时间和用量统计。
@@ -232,7 +237,7 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
           for (const key of ['systemPrompt', 'input', 'reasoning', 'rawOutput']) delete stats[key]
         }
         try {
-          const latest = await reviewOnce(prepared, current)
+          const latest = await reviewOnce(prepared, current, checkDeadline)
           checkDeadline()
           attempt.signal.throwIfAborted()
           verdict = latest
@@ -242,6 +247,7 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
           checkDeadline()
         }
         if (restarts >= maxRestarts) {
+          faultError = { code: 'RESTART_LIMIT', message: 'Too many review restarts' }
           return deny('fault', zh ? '连续收到新消息，未能按最新要求完成审查。' : 'New messages kept arriving before the review could finish.',
             zh ? '请核对最新要求后重新申请。' : 'Check the latest instructions and submit the request again.')
         }
@@ -249,7 +255,8 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
       }
     }
 
-    async function reviewOnce(prepared, signal) {
+    async function reviewOnce(prepared, signal, checkDeadline) {
+      stage = 'context'
       const { events, history } = await abortable(signal, () => readSession(req.session, signal))
       const sources = events.some(row => row.kind === 'denial')
         ? await abortable(signal, () => records.sources(rootSessionId, signal)).catch(() => new Map()) : new Map()
@@ -260,7 +267,7 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
             'Preserve the scope and chronological order of all permission grants, restrictions and revocations. ' +
             'Keep the original session#seq for each key instruction so the reviewer can check it with read_history.',
           messages: [{ role: 'user', content: text }], tools: [], signal,
-        }, stats)
+        }, stats, checkDeadline)
         return answer.text
       }
       const observation = visual ? {
@@ -273,12 +280,13 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
         sources, compress, contextWindow: prepared.contextWindow, signal,
       })
       signal.throwIfAborted()
+      stage = 'review'
       const tools = createTools({
         cwd: action.workdir || action.cwd, allowShareReads: config.reviewer.allowShareReads, history, sources, signal,
         visual: evidence?.frame?.data && config.visual.borrowVisualWeave && weave?.available()
           ? { frame: evidence.frame, inspect: weave.inspect, saveImage: llm.saveImage } : undefined,
       })
-      return review({ prepared, context, tools, language, signal, stats, visual: observation, images: evidence?.images })
+      return review({ prepared, context, tools, language, signal, stats, checkDeadline, visual: observation, images: evidence?.images })
     }
 
     async function decide() {
@@ -289,13 +297,15 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
       try {
         if (visual) await selectVisualModel()
         result = await scheduler.run({
-          taskKey: rootSessionId, model: view.model, signal, decision: decision.promise,
+          taskKey: rootSessionId, priority: sessionId === rootSessionId, model: view.model, signal, decision: decision.promise,
           onQueue: ahead => { view.queueAhead = ahead },
         }, run)
       } catch (error) {
         if (job.result) return job.result
         visualMeta ??= error?.visualMeta
-        result = failure(error, signal.reason?.name === 'TimeoutError', zh)
+        const timedOut = signal.reason?.name === 'TimeoutError'
+        faultError = timedOut ? signal.reason : error
+        result = failure(faultError, timedOut, zh)
         controller.abort()
       } finally {
         job.onUserInput = null
@@ -318,16 +328,21 @@ export function createRuntime({ getConfig, getOverride, llm, readSession, record
     clearTimeout(job.timer)
     req.signal?.removeEventListener('abort', cancel)
     const now = Date.now()
+    const { weaveToolsOffered = false, ...metrics } = stats
     const record = {
       sessionId, rootSessionId, approvalId, createdAt, action, tool: action.tool, summary: action.summary,
       category, allowScope, ...(visual && { visual: {
         ...view.visual, imageCapturedAt: null, imageId: null, imageSource: 'none', snapshotId: null, ...visualMeta,
+        weaveToolsOffered,
       } }),
       ...(config.records.capture === 'full' && view.visualPreview && { visualPreview: view.visualPreview }),
       model: view.model, modelSource: selection.source, effort: view.effort, modelName: view.modelName, providerName: view.providerName,
       durationMs: now - createdAt, queueMs: (started ?? reviewed ?? createdAt) - createdAt - lookupMs,
       reviewMs: lookupMs + (started != null ? reviewed - started : 0), manualMs: view.stage === 'manual' ? now - reviewed : 0,
-      ...stats, ...verdict, ...result, ...handoff,
+      ...metrics, ...verdict, ...result, ...handoff,
+      ...((result.source === 'fault' || result.source === 'timeout') && config.records.capture !== 'off' && {
+        fault: faultDiagnostic(stage, faultError),
+      }),
     }
     try { await records.append(record, config.records) }
     catch { warn('无法保存本次审查记录，请检查记录目录是否可写。') }

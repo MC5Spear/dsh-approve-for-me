@@ -218,6 +218,34 @@ test('records keep the reason for a manual handoff separate from the final decis
   assert.equal(row.nextStep, nextStep)
 })
 
+test('the root session gets the next free slot ahead of queued children in serial and parallel modes', async t => {
+  for (const parallel of [false, true]) {
+    const gate = Promise.withResolvers()
+    const raw = parallel ? { concurrency: { allowParallelTask: true, perTaskMax: 2 } } : {}
+    const { ask, pending, prepared, runtime } = setup(raw, async () => {
+      await gate.promise
+      return reply(allow)
+    })
+    t.after(() => runtime.stop())
+    const running = parallel ? ['active1', 'active2'] : ['active1']
+    const children = ['child1', 'child2', 'child3']
+    const submit = sessionId => ask({ sessionId, approvalId: sessionId })
+    const queued = () => Object.fromEntries(pending().filter(item => item.stage === 'queued')
+      .map(item => [item.sessionId, item.queueAhead]))
+    const jobs = [...running, ...children].map(submit)
+    assert.deepEqual(queued(), { child1: 0, child2: 1, child3: 2 })
+    jobs.push(submit('root'))
+    await turn()
+    assert.deepEqual(prepared.map(item => item.sessionId), running)
+    assert.deepEqual(queued(), { root: 0, child1: 1, child2: 2, child3: 3 })
+    assert.deepEqual(runtime.stats(), { running: running.length, queued: 4 })
+    gate.resolve()
+    assert.ok((await Promise.all(jobs)).every(result => result.decision === 'allowed-once'))
+    assert.deepEqual(prepared.map(item => item.sessionId), [...running, 'root', ...children])
+    assert.deepEqual(runtime.stats(), { running: 0, queued: 0 })
+  }
+})
+
 test('manual decisions keep siblings in order without holding global or model capacity', async () => {
   const { ask, pending, answer, runtime } = setup({ fallback: 'ask', concurrency: { max: 1 } }, () => reply(deny))
   const first = ask()

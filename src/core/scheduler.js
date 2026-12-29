@@ -1,7 +1,19 @@
 export function createScheduler(getLimits) {
   const running = new Set()
-  const waiting = new Set()
+  const waiting = []
   const deciding = new Set()
+
+  function enqueue(next) {
+    // 主会话只占用同一任务的排队位置，子代理依次后移，其他任务的位置不变。
+    if (next.priority) {
+      for (const [index, job] of waiting.entries()) {
+        if (job.taskKey !== next.taskKey || job.priority) continue
+        waiting[index] = next
+        next = job
+      }
+    }
+    waiting.push(next)
+  }
 
   function canStart(job, limits) {
     const taskMax = limits.allowParallelTask ? limits.perTaskMax : 1
@@ -21,9 +33,10 @@ export function createScheduler(getLimits) {
   function refresh() {
     const limits = getLimits()
     let ahead = 0
-    for (const job of waiting) {
+    while (ahead < waiting.length) {
+      const job = waiting[ahead]
       if (running.size < (limits.max ?? Infinity) && canStart(job, limits)) {
-        waiting.delete(job)
+        waiting.splice(ahead, 1)
         running.add(job)
         job.start()
       } else {
@@ -33,15 +46,19 @@ export function createScheduler(getLimits) {
     }
   }
 
-  function run({ taskKey, model, signal, onQueue, decision }, work) {
+  function run({ taskKey, model, signal, onQueue, decision, priority = false }, work) {
     return new Promise((resolve, reject) => {
       signal?.throwIfAborted()
-      const job = { taskKey, model, onQueue, start }
+      const job = { taskKey, model, onQueue, start, priority }
       const abort = () => finish(reject, signal.reason)
 
       function finish(settle, result) {
         const started = running.delete(job)
-        if (!started && !waiting.delete(job)) return
+        if (!started) {
+          const index = waiting.indexOf(job)
+          if (index < 0) return
+          waiting.splice(index, 1)
+        }
         signal?.removeEventListener('abort', abort)
         // 等待人工决定只占用本任务的名额，其他任务可以继续调用同一模型。
         if (started && decision) {
@@ -60,10 +77,10 @@ export function createScheduler(getLimits) {
       }
 
       signal?.addEventListener('abort', abort, { once: true })
-      waiting.add(job)
+      enqueue(job)
       refresh()
     })
   }
 
-  return { run, refresh, stats: () => ({ running: running.size, queued: waiting.size }) }
+  return { run, refresh, stats: () => ({ running: running.size, queued: waiting.length }) }
 }
