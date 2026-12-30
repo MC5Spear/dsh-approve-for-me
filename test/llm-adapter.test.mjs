@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate as turn } from 'node:timers/promises'
-import { callWithRetry } from '../src/core/reviewer.js'
+import { callWithRetry, review } from '../src/core/reviewer.js'
 import { createLLM, normalizeUsage } from '../src/host/llm-adapter.js'
 
 test('cached tokens are included exactly once in billed input and total', () => {
@@ -158,6 +158,40 @@ test('a disconnected, truncated, empty or 502 stream gets one fresh dispatch and
     assert.equal((await result).text, 'complete')
     assert.equal(preparations, 2)
     assert.equal(stats.calls, 2)
+  }
+})
+
+test('two gateway 500 finishes are retried before accepting the third verdict', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const allow = { decision: 'allow', risk: 'low', authorization: 'implied', rationale: 'Read the build log.' }
+  for (const status of [500, undefined]) {
+    let calls = 0
+    const llm = createLLM({
+      ...host,
+      async prepareCall() {
+        return { async *stream() {
+          if (++calls <= 2) {
+            const failure = { code: 'SERVER', status, message: 'approval-gw API error (500)' }
+            yield { type: 'finish', reason: { kind: 'error', failure } }
+          } else {
+            yield { type: 'block-end', block: { type: 'text', text: JSON.stringify(allow) } }
+            yield { type: 'finish', reason: { kind: 'stop' } }
+          }
+        } }
+      },
+    }, Assembler)
+    const prepared = await llm.prepare({ model: 'p/family/m' })
+    const stats = { calls: 0, usage: {} }
+    const result = review({ prepared, context: 'Read the build log.', tools: { definitions: [] }, stats })
+    await turn()
+    assert.equal(calls, 1)
+    t.mock.timers.tick(1500)
+    await turn()
+    assert.equal(calls, 2)
+    t.mock.timers.tick(3000)
+    assert.deepEqual(await result, allow)
+    assert.equal(calls, 3)
+    assert.equal(stats.calls, 3)
   }
 })
 

@@ -76,40 +76,44 @@ test('压缩与审查共用两次 429 重试，身份验证失败不重试', asy
   assert.equal(rejected.stats.calls, 1)
 })
 
-test('明确的瞬时故障退避 1.5 秒后重试一次，重复失败时保留最后的错误', async t => {
+test('瞬时故障分别等待 1.5 秒和 3 秒，第三次失败时抛出最后的错误', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   for (const fields of [
-    { failure: { status: 502 } }, { cause: { code: 'ECONNRESET' } }, { message: 'fetch failed' },
+    { status: 500 }, { failure: { status: 502 } }, { cause: { code: 'ECONNRESET' } }, { message: 'fetch failed' },
     { cause: { code: 'EPIPE' }, message: 'fetch failed' },
     ...['NETWORK', 'SERVER_ERROR', 'ETIMEDOUT', 'UND_ERR_SOCKET', 'INCOMPLETE_RESPONSE',
       'SERVER', 'TRANSPORT', 'STREAM_CLOSED', 'EMPTY_RESPONSE'].map(code => ({ code })),
   ]) {
     const first = Object.assign(new Error('connection lost'), fields)
-    const last = Object.assign(new Error('gateway failed'), { status: 502 })
-    const job = fixture(() => { throw job.stats.calls === 1 ? first : last })
+    const last = Object.assign(new Error('gateway failed'), { status: 500 })
+    const job = fixture(() => { throw job.stats.calls < 3 ? first : last })
     const done = assert.rejects(review(job), error => error === last)
-    await turn()
-    t.mock.timers.tick(1499)
-    await turn()
-    assert.equal(job.stats.calls, 1)
-    t.mock.timers.tick(1)
+    for (const [calls, wait] of [[1, 1500], [2, 3000]]) {
+      await turn()
+      t.mock.timers.tick(wait - 1)
+      await turn()
+      assert.equal(job.stats.calls, calls)
+      t.mock.timers.tick(1)
+    }
     await done
-    assert.equal(job.stats.calls, 2)
+    assert.equal(job.stats.calls, 3)
   }
 })
 
-test('限流与瞬时故障共用两次重试，准备阶段也只能消耗一次瞬时重试', async t => {
+test('限流与瞬时故障共用两次重试，准备阶段的重试也计入总数', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const network = Object.assign(new Error('disconnected'), { code: 'NETWORK' })
+  const gateway = Object.assign(new Error('approval-gw API error (500)'), { status: 500 })
   for (const [first, second, final] of [
     [network, rateLimit, rateLimit], [rateLimit, network, rateLimit], [rateLimit, rateLimit, network],
+    [rateLimit, gateway, gateway], [gateway, rateLimit, gateway],
   ]) {
     const failures = [first, second, final]
     const job = fixture(() => { throw failures.shift() })
     const done = assert.rejects(review(job), error => error === final)
-    for (const error of [first, second]) {
+    for (const [index, error] of [first, second].entries()) {
       await turn()
-      t.mock.timers.tick(error === rateLimit ? 1 : 1500)
+      t.mock.timers.tick(error === rateLimit ? 1 : 1500 * (index + 1))
     }
     await done
     assert.equal(job.stats.calls, 3)
@@ -122,9 +126,12 @@ test('限流与瞬时故障共用两次重试，准备阶段也只能消耗一�
   await turn()
   t.mock.timers.tick(1500)
   await preparing
-  await assert.rejects(review(job), error => error === network)
+  const done = assert.rejects(review(job), error => error === network)
+  await turn()
+  t.mock.timers.tick(3000)
+  await done
   assert.equal(attempts, 2)
-  assert.equal(job.stats.calls, 1)
+  assert.equal(job.stats.calls, 2)
 })
 
 test('客户端错误、取消、超时和视觉错误优先于可重试信号', async () => {
@@ -146,7 +153,7 @@ test('客户端错误、取消、超时和视觉错误优先于可重试信号',
 
 test('宿主明确报告额度不足时，即使状态码为 429 也不重试', async () => {
   const failure = { code: 'QUOTA', status: 429, providerRetryAfterMs: 1 }
-  for (const fields of [failure, { failure }]) {
+  for (const fields of [failure, { failure }, { failure: { code: 'ACCOUNT_QUOTA', status: 429 } }]) {
     const error = Object.assign(new Error('Provider detail'), fields)
     const job = fixture(() => { throw error })
     await assert.rejects(review(job), e => e === error)

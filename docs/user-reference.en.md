@@ -2,16 +2,18 @@
 
 [中文](<user-reference.md>) · [English home](<../README.en.md>) · [Changelog](<../CHANGELOG.en.md>) · [Known issues (Chinese)](<issues.md>)
 
-For `dsh-approve-for-me` `0.4.0-alpha.7+dsh.0.4.0`. Auto approval keeps the workspace sandbox in place. An independent reviewer checks individual requests to expand sandbox access. You can also opt in to visual review of computer actions using window screenshots. Even when you use the same model for execution and review, the review makes separate calls that may cost extra.
+This guide covers `1.0.0+dsh.0.4.0`, the first stable release of `dsh-approve-for-me`. Auto approval keeps the workspace sandbox in place. An independent reviewer checks individual requests to expand sandbox access. You can also opt in to visual review of computer actions using window screenshots. Even when you use the same model for execution and review, the review makes separate calls that may cost extra.
 
 [Install and try it](<#install>) · [Choose a reviewer](<#models>) · [All settings](<#configuration>) · [Visual auto approval](<#visual-approval>) · [Review and take over](<#results>) · [Review history](<#records>) · [Troubleshooting](<#troubleshooting>) · [Upgrade](<#migration>) · [Uninstall](<#uninstall>)
 
 <a id="install"></a>
 ## Install and try it
 
-This version requires DSH Web `>=0.4.0-rc.1 <0.5.0` and Node.js `^24.22.3 || >=26.13.1`. Set up a working model in DSH first. If you already have an older version, follow the [upgrade steps](<#migration>) before installing.
+The same package supports DSH Web `0.4.0-rc.1` and `0.4.0-rc.2`. It requires DSH `>=0.4.0-rc.1 <0.5.0` and Node.js `^24.22.3 || >=26.13.1`. Set up a working model in DSH first. If you already have an older version, follow the [upgrade steps](<#migration>) before installing.
 
-You can build a local package from this candidate’s source tree. The public 0.3.0 branch contains the previous version. In PowerShell, run the first command at the source root and confirm the version matches this guide before continuing. Installation changes the selected DSH profile and may download dependencies. The example uses `web`. Check that your account and `DSH_HOME` match the target instance, finish active tasks and back up the profile first.
+Installation changes the selected DSH profile and may download dependencies. The example uses `web`. Check that your account and `DSH_HOME` match the target instance, finish active tasks and back up the profile first.
+
+To install from source, run this PowerShell command at the source root and confirm the version matches this guide before continuing.
 
 ```powershell
 node -p "require('./package.json').version"
@@ -25,7 +27,9 @@ if ($LASTEXITCODE -ne 0) { throw "npm pack failed" }
 dsh plugin --profile web add --ignore-scripts --save-exact (Join-Path $env:TEMP $archive)
 ```
 
-Keep the archive and version information for reinstalls. Reload or restart the target instance as directed by DSH and refresh the browser. In **Plugins**, open **Auto approval** with the shield icon. **Overview** explains what it does. Use **Settings** to configure it, or open **Auto approval** in DSH settings.
+Keep the archive and version information for reinstalls. Once the `adapt/dsh-0.4.0` branch is public on GitHub, you can also [install from that branch](<../README.en.md#install-web>). Check the version before installing, as the branch can change.
+
+Reload or restart the target instance as directed by DSH and refresh the browser. In **Plugins**, open **Auto approval** with the shield icon. **Overview** explains what it does. Use **Settings** to configure it, or open **Auto approval** in DSH settings.
 
 <a id="permission-check"></a>
 ### Choose an access mode
@@ -40,7 +44,7 @@ Keep the archive and version information for reinstalls. Reload or restart the t
 | DSH **Auto review** with the **EXP** badge (`auto`) | Available after enabling **Auto authorization review** (`dsh-experimental-auto-review`). DSH checks each tool call, using the main model by default or a separately selected model and effort. Approved calls run with full access. DSH asks you about denied calls. |
 | Read Only, Workspace Write or Full access | DSH applies the selected mode’s own rules. |
 
-The access mode menu in DSH `0.4.0-rc.1` assigns icons only to built-in modes. Select **自动审批** by name. The plugin’s shield icon appears in the plugin list, on its details page and in the settings sidebar.
+The access mode menu in DSH `0.4.0-rc.1` and `0.4.0-rc.2` assigns icons only to built-in modes. Select **自动审批** by name. The plugin’s shield icon appears in the plugin list, on its details page and in the settings sidebar.
 
 While Auto approval is active, the plugin tells the main assistant and eligible local subagents how to request extra access for a single action and explain why they need it. A sandbox startup or preparation error does not mean a request was denied. Even if a change to system permissions is denied, other necessary commands can still be reviewed separately. Assistants must respect explicit denials without retrying or working around them.
 
@@ -179,7 +183,7 @@ All three limits apply together. A request awaiting your decision keeps its plac
 - **Pause or wait indefinitely.** Click **Pause** to stop the timer. The card shows **Paused · Waiting** and disables the button for adding time. Click **Resume** to continue with the time left. With no time limit, the card shows **Waiting · No time limit** and hides the timer controls. You can decide in either state.
 - **Subagent requests.** When the main session uses Auto approval and subagent review is on, subagents with workspace write access also show **自动审批** (Auto approval) as their access mode while active. Read-only subagents keep their read-only sandbox. You can follow a request in the main conversation but cannot take over. Unapproved requests are denied immediately. When denial notifications are enabled, the subagent and its direct parent receive the result.
 - **Denial notifications.** By default, the assistant receives the reason and any suggested next step. If the manual timer expires, the notice explains the timeout and includes the earlier review reason and advice. If you click **Reject**, the notice only says that you rejected the action.
-- **Review errors.** Within the original deadline, a review can retry up to twice for rate limits, dropped connections, HTTP 5xx errors or empty or interrupted responses. Only one of those retries can be for a problem other than rate limiting. Insufficient quota, authentication failures and review timeouts do not trigger retries. Check the provider balance, credentials or model settings as indicated. A malformed decision gets one separate correction attempt. Cancelling the task stops the review.
+- **Review errors.** Each approval allows up to two retries in total for temporary rate limits (HTTP 429), HTTP 5xx errors, dropped connections, empty replies and incomplete streams. The default waits are 1.5 seconds and then 3 seconds. For rate limits, the provider’s retry delay takes precedence. Retries cannot extend the review deadline. Cancelling the task stops the review. Insufficient quota (even with HTTP 429), other HTTP 4xx errors, timeouts and visual errors such as stale screenshots do not trigger retries. A malformed decision gets one separate correction attempt.
 
 <a id="safety"></a>
 ### Safety rules for sandbox escalation
@@ -193,6 +197,13 @@ The following common patterns are blocked before any model call. The red notice 
 | H3 | Opening remote content directly with `mshta` or `rundll32` and `url.dll,FileProtocolHandler` | Download to the workspace, verify the source and contents, then request execution. |
 
 Other commands still require model judgment. A reviewer may misunderstand authorization, variable expansion or overwrite risks. Back up important files, isolate directories that must remain inaccessible and state exactly what may change and what must be preserved.
+
+**Windows sandbox permission repairs.** If an access control list (ACL) prevents the sandbox from working, the reviewer should check the script’s origin and arguments, using read-only tools when needed. For a repair script supplied by DSH or an installed plugin, the reviewer should approve the repair as implicitly authorized when both conditions hold.
+
+- Arguments such as `-AllowRoot` limit write access to the current workspace. Ancestor directories may receive only the traversal rights needed to reach it.
+- The script provides backup and rollback and leaves unrelated files untouched. `-Out` may point to a dedicated backup directory outside the workspace.
+
+The reviewer should deny repairs from untrusted sources, those with unclear or excessive scope, and those that overwrite unrelated data or conflict with your explicit instructions.
 
 <a id="privacy"></a>
 ## What the reviewer receives

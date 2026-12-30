@@ -4,6 +4,19 @@
 
 This file records version changes and upgrade impact (historical entries describe their own versions only). See the [user reference](<docs/user-reference.en.md>) for installation and current usage, and [current issues (Chinese)](<docs/issues.md>) for known limits.
 
+## 1.0.0+dsh.0.4.0 — First stable release (2026-12-30)
+
+The same package supports DSH `0.4.0-rc.1` and `0.4.0-rc.2` within the declared range of `>=0.4.0-rc.1 <0.5.0`. You can keep your settings and review history when upgrading from `0.4.0-alpha.7`.
+
+The DSH 0.4 redesign separates review logic from host integration. The assistant stays in the workspace sandbox. An independent model checks each escalation against your instructions and can use read-only tools to verify its effects. Subagents inherit the main session’s approval policy, and the main session takes priority over queued subagents on the same task. You can take over a main-session review before it finishes. Review history shows decisions and error details. With visual auto approval enabled, an image-capable model can also check computer actions against window screenshots, by batch or by action.
+
+Two changes since `0.4.0-alpha.7` affect review decisions and reliability.
+
+- **Repair Windows workspace permissions.** When the sandbox is blocked, the reviewer checks the origin and arguments of a repair script supplied by DSH or an installed plugin. A reversible repair with backups is implicitly authorized if it confines write permissions to the workspace and leaves unrelated files alone. The reviewer must deny requests that extend write access beyond the workspace or conflict with your instructions.
+- **Recover from transient failures.** HTTP 5xx errors, dropped connections, empty replies, incomplete streams and temporary rate limits share a budget of two retries. The default delays are 1.5 and 3 seconds, within the original deadline. Quota, authentication and timeout errors get no retries.
+
+See the [verification notes (Chinese)](<docs/verification.md>) for installation, model reviews and UI checks on DSH Web `0.4.0-rc.2`.
+
 ## 0.4.0-alpha.7+dsh.0.4.0 — alpha candidate (2026-12-29)
 
 Requires DSH `>=0.4.0-rc.1 <0.5.0`. Settings and records from the previous candidate remain compatible. Existing records keep their original fields.

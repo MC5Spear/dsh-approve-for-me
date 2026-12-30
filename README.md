@@ -8,9 +8,9 @@
 
 | 插件版本 | DSH 兼容范围 | Node.js |
 | --- | --- | --- |
-| `0.4.0-alpha.7+dsh.0.4.0` | `>=0.4.0-rc.1 <0.5.0` | `^24.22.3 \|\| >=26.13.1` |
+| `1.0.0+dsh.0.4.0` | `>=0.4.0-rc.1 <0.5.0` | `^24.22.3 \|\| >=26.13.1` |
 
-如果你使用更早的 DSH 预览版，请先升级到上述范围。有关 Windows 上 DSH Web `0.4.0-rc.1` 的实测范围和结果，请看[验证说明](<docs/verification.md>)。
+这是插件的首个稳定版。同一个安装包支持 DSH `0.4.0-rc.1` 和 `0.4.0-rc.2`。如果你的 DSH 版本更早，请先升级。各版本在 Windows 上的实测范围和结果见[验证说明](<docs/verification.md>)。
 
 在 DSH Web 中，请根据任务选择对话底栏的**访问模式**。
 
@@ -23,15 +23,17 @@
 <a id="install-web"></a>
 ## 安装到 DSH Web
 
-本版 GitHub 适配分支尚未公开。已有本版源码时，可在源码根目录用 PowerShell 打包并安装。请先确认 `dsh` 命令对应要使用的 DSH 实例，并结束活动任务。安装会修改 `web` 配置，可能需要重启。
+请先确认 `dsh` 命令对应要使用的 DSH 实例，并结束活动任务。安装会修改 `web` 配置，可能需要重启。
 
 **从旧版升级**时，先切回「工作区内修改」，备份插件配置和审查记录。新版提供 [25 项设置](<docs/user-reference.md#configuration>)，旧版已移除的配置项不会自动迁移。请先阅读[升级步骤](<docs/user-reference.md#migration>)。
+
+使用本版源码安装时，在源码根目录用 PowerShell 核对版本。
 
 ```powershell
 node -p "require('./package.json').version"
 ```
 
-确认插件版本号为 `0.4.0-alpha.7+dsh.0.4.0` 后运行以下命令。安装包会生成在系统临时目录中。需要重装时请提前另存一份，勿提交到仓库。
+确认插件版本号为 `1.0.0+dsh.0.4.0` 后运行以下命令。安装包会生成在系统临时目录中。需要重装时请提前另存一份，勿提交到仓库。
 
 ```powershell
 $archive = npm pack --ignore-scripts --silent --pack-destination $env:TEMP

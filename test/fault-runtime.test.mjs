@@ -34,28 +34,31 @@ async function setup(t, call, { readSession, capture = 'summary', fallback = 're
   return { runtime, stored }
 }
 
-test('a persistent 502 fails closed after one retry and stores only the final sanitized diagnosis', async t => {
+test('a persistent 502 fails closed after two retries and stores only the final sanitized diagnosis', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   for (const capture of ['summary', 'full', 'off']) {
     let calls = 0
     const { runtime, stored } = await setup(t, () => {
       calls++
-      const message = calls === 1 ? 'first attempt' : 'Bad Gateway Bearer fixtureSecret token=fixtureSecret prompt: privatePayload'
+      const message = calls < 3 ? 'earlier attempt' : 'Bad Gateway Bearer fixtureSecret token=fixtureSecret prompt: privatePayload'
       throw Object.assign(new Error('outer'), { code: 'HTTP', failure: { code: 'SERVER_ERROR', status: 502, message } })
     }, { capture })
     const pending = runtime.request(request)
     await turn()
     assert.equal(calls, 1)
     t.mock.timers.tick(1500)
+    await turn()
+    assert.equal(calls, 2)
+    t.mock.timers.tick(3000)
     const result = await pending
     assert.equal(result.source, 'fault')
     assert.equal(result.decision, 'rejected')
     assert.equal(result.fault, undefined)
-    assert.equal(calls, 2)
+    assert.equal(calls, 3)
     assert.deepEqual(runtime.stats(), { running: 0, queued: 0 })
     assert.deepEqual(runtime.getPending('main'), [])
     const row = await stored()
-    assert.equal(row.calls, 2)
+    assert.equal(row.calls, 3)
     assert.deepEqual(row.fault, capture === 'off' ? undefined : {
       stage: 'review', code: 'SERVER_ERROR', status: 502, message: 'Bad Gateway Bearer [redacted] token=[redacted]',
     })

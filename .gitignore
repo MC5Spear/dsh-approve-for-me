@@ -1,5 +1,5 @@
 # 本公开仓忽略机器配置、过程材料、验证产物及临时工作区。
-.local/
+.local
 .worktrees/
 .codex/
 

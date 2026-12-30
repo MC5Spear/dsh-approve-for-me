@@ -8,9 +8,9 @@ You can also turn on [visual auto approval](<docs/user-reference.en.md#visual-ap
 
 | Plugin version | DSH compatibility | Node.js |
 | --- | --- | --- |
-| `0.4.0-alpha.7+dsh.0.4.0` | `>=0.4.0-rc.1 <0.5.0` | `^24.22.3 \|\| >=26.13.1` |
+| `1.0.0+dsh.0.4.0` | `>=0.4.0-rc.1 <0.5.0` | `^24.22.3 \|\| >=26.13.1` |
 
-If you use an earlier DSH preview, upgrade to a version in the range above first. See the [verification results (Chinese)](<docs/verification.md>) for test coverage on DSH Web `0.4.0-rc.1` for Windows.
+This is the plugin’s first stable release. The same package supports DSH `0.4.0-rc.1` and `0.4.0-rc.2`. If you use an earlier version of DSH, upgrade first. See the [verification results (Chinese)](<docs/verification.md>) for Windows test coverage by version.
 
 In DSH Web, choose the **Access mode** in the chat bar according to who should handle approvals.
 
@@ -23,15 +23,17 @@ In DSH Web, choose the **Access mode** in the chat bar according to who should h
 <a id="install-web"></a>
 ## Install for DSH Web
 
-The GitHub branch for this build is not yet public. If you have this version’s source, run the PowerShell commands below from the source root. Check that `dsh` points to the intended installation and finish any active tasks first. Installation changes the `web` profile and may require a restart.
+Check that `dsh` points to the intended installation and finish any active tasks first. Installation changes the `web` profile and may require a restart.
 
 **Upgrading from an older version?** Switch back to Workspace Write and back up your settings and review history first. This version has [25 settings](<docs/user-reference.en.md#configuration>). Removed settings are not migrated automatically. Check the [upgrade steps](<docs/user-reference.en.md#migration>) before installing.
+
+To install from source, open PowerShell in the source root and check the version.
 
 ```powershell
 node -p "require('./package.json').version"
 ```
 
-Once the plugin version reads `0.4.0-alpha.7+dsh.0.4.0`, run the following commands. They save the archive in the system temporary directory. For future reinstalls, save a copy outside the repository before clearing that directory.
+Once the plugin version reads `1.0.0+dsh.0.4.0`, run the following commands. They save the archive in the system temporary directory. For future reinstalls, save a copy outside the repository before clearing that directory.
 
 ```powershell
 $archive = npm pack --ignore-scripts --silent --pack-destination $env:TEMP

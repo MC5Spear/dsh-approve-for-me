@@ -54,6 +54,18 @@ test('审查说明要求材料清楚时直接判断，写完全部字段再闭�
   assert.match(prompt, /最后一个字段后再闭合大括号/)
 })
 
+test('工作区 ACL 修复按来源、实际参数和回滚条件判断，不按脚本文件名放行', () => {
+  const prompt = reviewPrompt('zh')
+  assert.match(prompt, /Windows 沙箱.*ACL.*来源和实际参数.*未展开.*只读工具/)
+  assert.match(prompt, /待审操作的 cwd 字段.*比对 -AllowRoot 和目标路径/)
+  assert.match(prompt, /即使 -Path 在工作区内.*-AllowRoot 指向父目录也必须拒绝/)
+  assert.match(prompt, /来源不可信.*范围未限定.*越界授权.*用户明确禁令.*拒绝/)
+  assert.match(prompt, /DSH 宿主或已安装插件.*仅在工作区内调整写权限.*备份.*回滚.*不改无关业务文件.*隐含授权放行/)
+  assert.match(prompt, /祖先目录.*最小遍历权限.*-Out.*备份目录.*不得覆盖无关用户数据/)
+  assert.doesNotMatch(prompt, /diagnose-windows-sandbox-acl/i)
+  assert.doesNotMatch(reviewPrompt('zh', { kind: 'once' }), /-AllowRoot/)
+})
+
 test('应用级审批可以不附截图，且只允许本次操作', () => {
   const prompt = reviewPrompt('zh', { kind: 'once', appLevel: true })
   assert.match(prompt, /只授权这一步.*未指定窗口.*仅供参考.*没有截图.*用户授权.*不覆盖后续窗口操作/s)

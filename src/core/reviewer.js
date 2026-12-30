@@ -3,7 +3,6 @@ import { estimate } from './context-builder.js'
 import { diagnoseVerdict, reviewPrompt } from './prompt.js'
 
 const retries = Symbol('retries')
-const retriedTransient = Symbol('retriedTransient')
 const transientCodes = new Set([
   'NETWORK', 'TRANSPORT', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'UND_ERR_SOCKET', 'SERVER', 'SERVER_ERROR',
   'STREAM_CLOSED', 'EMPTY_RESPONSE', 'INCOMPLETE_RESPONSE',
@@ -41,7 +40,7 @@ function retryKind(error) {
   if (!failure?.code && !error?.code && !error?.cause?.code && /^fetch failed\b/i.test(failure?.message ?? error?.message)) return 'transient'
 }
 
-// 准备模型、压缩、调查和格式修复共用两次重试，其中瞬时故障只重试一次。
+// 从准备模型到修复结论格式，限流和瞬时故障共用两次重试机会。
 export async function retryRateLimit(start, signal, stats, checkDeadline) {
   for (;;) {
     signal?.throwIfAborted()
@@ -53,11 +52,10 @@ export async function retryRateLimit(start, signal, stats, checkDeadline) {
       checkDeadline?.()
       const count = stats[retries] ?? 0
       const kind = retryKind(error)
-      if (!kind || count >= 2 || (kind === 'transient' && stats[retriedTransient])) throw error
+      if (!kind || count >= 2) throw error
       stats[retries] = count + 1
-      if (kind === 'transient') stats[retriedTransient] = true
-      const wait = kind === 'rate' ? (error.failure ?? error).providerRetryAfterMs ?? 1500 * (count + 1) : 1500
-      await timers.setTimeout(wait, undefined, { signal })
+      const retryAfter = kind === 'rate' ? (error.failure ?? error).providerRetryAfterMs : undefined
+      await timers.setTimeout(retryAfter ?? 1500 * (count + 1), undefined, { signal })
     }
   }
 }
