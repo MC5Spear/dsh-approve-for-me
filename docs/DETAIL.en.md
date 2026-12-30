@@ -1,26 +1,26 @@
 # Auto approval
 
-The first stable release, `1.0.0+dsh.0.4.0`, supports DSH `0.4.0-rc.1` and `0.4.0-rc.2` within the range `>=0.4.0-rc.1 <0.5.0`.
+Keep the workspace sandbox in place while an independent review model checks requests for extra access against your instructions—so you don’t have to babysit every prompt or grant full access to the whole session.
 
-Choose **自动审批** (Auto approval) from **Access mode** in the chat bar. The workspace sandbox stays in place. A separate model call reviews requests for extra access. You can use the conversation’s model or choose a different reviewer.
+Select **Auto approval** in the chat bar’s **Access mode** menu to turn it on (independent from DSH’s built-in **Auto review** mode, which runs approved calls with full access). Configure your default reviewer and policies under **Settings**, or click the `✦` button in the chat bar to pick a reviewer for a single session.
 
-## Can it review computer actions?
+## Visual auto approval (optional)
 
-By default, you approve app access and system keyboard and mouse control in DSH. If your reviewer accepts images, choose one of the following modes in **Visual auto approval (CUA)** to have it review permissions and actions. App and input permissions apply only to the current session.
+By default, you confirm app access and system keyboard/mouse permissions yourself in DSH’s Computer Use (CUA). With an image-capable reviewer, you can opt in under **Settings → Visual auto approval (CUA)** (granted permissions apply only to the current session):
 
-- **Batch** checks the script against a window screenshot. Actions in the same window get one review per script. A different window requires a new review.
-- **Per action** checks each click, keystroke or other change separately. It usually takes longer and uses more tokens.
+- **Batch (recommended):** Reviews the full script alongside a window screenshot before the first action; follow-up steps in the same window continue without extra prompts, while switching windows triggers a new review.
+- **Per action:** Reviews every click, keystroke, or similar step separately—more granular, with higher latency and token usage.
 
-Your model provider receives screenshots. Text redaction does not mask images. Turning off visual review leaves existing permissions in place. Start a new session to avoid reusing them.
+When enabled, screenshots of the target window are sent to your chosen model provider, so use it only on windows whose contents you can safely share.
 
-## How do I check a request or take over?
+## Review, take over, and history
 
-The reviewer checks the action, justification, working directory, your instructions and project guidance. It can read relevant files and conversation excerpts as needed. New instructions in the main conversation restart pending reviews, including those for subagents.
+During review, the model checks your instructions, working directory, and any needed read-only inspection. Sending a follow-up message in the main conversation automatically restarts pending reviews—including subagent requests—with your updated instructions.
 
-By default, requests are denied if the reviewer declines or times out. Choose **Ask me** in **Core settings** to decide yourself. The yellow card shows the reason, the scope of approval and any available screenshot. You have 5 minutes by default before the request is denied. Use **+3 min** as often as needed, or pause and resume the timer.
+Unapproved or timed-out requests are denied by default. Switching **When AI doesn’t approve** to **Ask me** displays a yellow decision card in the main session with a 5-minute countdown, **+3 min** extensions, and pause/resume controls. Safety-rule blocks, requests above your access limit, and unapproved subagent requests are always denied immediately.
 
-Subagent requests never wait for a human decision. The plugin immediately denies sandbox escalations that exceed your access limit or trigger a built-in safety rule.
+Summaries are saved locally by default and can be inspected anytime under **Review history** at the top of the conversation. Switch to **Full details** in settings when you also want prompts, reasoning, and visual screenshot previews saved.
 
-## What gets saved?
+---
 
-By default, the plugin saves a local summary with the command, reason and token usage. Open **Technical and audit IDs** to inspect a review error or check whether Visual Weave tools were offered and used. **Full details** also saves the model input, response and previews of any screenshots used in the review.
+Supports DSH `0.4.0-rc.1` and `0.4.0-rc.2` (`>=0.4.0-rc.1 <0.5.0`). See the bundled user reference for full details and troubleshooting.

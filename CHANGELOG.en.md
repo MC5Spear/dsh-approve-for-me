@@ -2,92 +2,27 @@
 
 [中文](<CHANGELOG.md>) · [English home](<README.en.md>)
 
-This file records version changes and upgrade impact (historical entries describe their own versions only). See the [user reference](<docs/user-reference.en.md>) for installation and current usage, and [current issues (Chinese)](<docs/issues.md>) for known limits.
+This file records version changes and upgrade impact (historical entries describe their own versions only). See the [user reference](<docs/user-reference.en.md>) for installation and current usage, and [known issues (Chinese)](<docs/issues.md>) for known limits and boundaries.
+
+## 1.0.1+dsh.0.4.0 — Public documentation and installation guide refresh (2026-12-30)
+
+Supports DSH `0.4.0-rc.1` and `0.4.0-rc.2` (`>=0.4.0-rc.1 <0.5.0`). This is a documentation and wording patch with no runtime, configuration, or data-format changes from `1.0.0+dsh.0.4.0`, and can be upgraded in place.
+
+- **Streamlined installation guides:** `README*` and `docs/user-reference*.md` now lead with **DSH Web UI installation** and **CLI release-tag installation** (`#v1.0.1`), removing pre-release placeholder wording while keeping branch tracking and local `.tgz` packing as secondary options.
+- **Full user-facing documentation overhaul:** Rewrote and tightened `README*`, `docs/DETAIL.*.md`, `docs/user-reference*.md`, `docs/issues.md`, `docs/verification.md`, and `CONTRIBUTING.md` for clear human readability, eliminating repeated disclaimers and leaked internal details, turning troubleshooting into a quick-reference table, and adding a top-level summary to the verification notes.
+- **Restored product-boundary list:** Restored the explicit “edge cases intentionally not handled” boundary section in [known issues (Chinese)](<docs/issues.md>), and consolidated the unpublished `0.4.0-alpha.1`–`0.4.0-alpha.7` iterations into the complete `1.0.0+dsh.0.4.0` release notes below.
 
 ## 1.0.0+dsh.0.4.0 — First stable release (2026-12-30)
 
-The same package supports DSH `0.4.0-rc.1` and `0.4.0-rc.2` within the declared range of `>=0.4.0-rc.1 <0.5.0`. You can keep your settings and review history when upgrading from `0.4.0-alpha.7`.
+First stable release and clean architecture rewrite targeting DSH `0.4.0-rc.1` and `0.4.0-rc.2` (`>=0.4.0-rc.1 <0.5.0`, Node.js `^24.22.3 || >=26.13.1`). Consolidates all previously unpublished `0.4.0-alpha.1` through `0.4.0-alpha.7` iterations.
 
-The DSH 0.4 redesign separates review logic from host integration. The assistant stays in the workspace sandbox. An independent model checks each escalation against your instructions and can use read-only tools to verify its effects. Subagents inherit the main session’s approval policy, and the main session takes priority over queued subagents on the same task. You can take over a main-session review before it finishes. Review history shows decisions and error details. With visual auto approval enabled, an image-capable model can also check computer actions against window screenshots, by batch or by action.
+- **Decoupled core and 25 streamlined settings:** Clean separation between host-free review core and thin DSH adapters. Select **Auto approval** (`auto-approve`) in the chat bar’s access mode menu without interfering with DSH’s experimental **Auto review** (`auto`). Override the reviewer and reasoning effort per session from the chat bar, configure five groups of 25 settings with a floating instant-save bar, and restore a missing access mode in one click.
+- **Visual auto approval (CUA) and optional Visual Weave integration:** Opt in to **Batch (recommended)** or **Per action** review for DSH’s official Computer Use, covering session-scoped app access, system input permissions, and window actions with original, annotated, and close-up screenshots. Supports **Use reviewer**, **Prefer visual model**, and **If reviewer can’t see images** model policies, tracks screenshot staleness across control-tree and window changes, and optionally offers Visual Weave cropping and pixel measurements when installed.
+- **Manual handoff and improved timers:** When **Ask me** is enabled in the main session, yellow decision cards show the rationale, suggested next step, approval scope, and temporary screenshot previews. The default 5-minute countdown keeps running cleanly (no unintended pause on hover/focus) with repeatable **+3 min** extensions, manual **Pause / Resume**, and an unlimited mode. Sending new instructions or editing `/goal` mid-review restarts active reviews with your latest scope.
+- **Long-session awareness, subagents, and queueing:** Honors `/goal` objectives and restrictions (excluding model-created goals and automatic continuation reminders), summarizes intervening turns in batches when 100k+ event histories exceed context limits while preserving original and latest wording verbatim, propagates **Auto approval** and session reviewer choices to eligible local subagents, and prioritizes main-session requests ahead of queued subagents under default serial ordering.
+- **Safety rules, Windows ACL guidance, and fault resilience:** Preserves narrow H1–H3 upfront blocks; adds consistent implicit-authorization guidance for workspace-scoped, reversible Windows sandbox ACL repair scripts while rejecting out-of-workspace or untrusted changes; shares up to 2 backoff retries (1.5 s → 3 s) across HTTP 429, 5xx, dropped connections, and incomplete streams (zero retries on quota or auth errors); adds filter counts and redacted fault/Visual Weave diagnostics in review history.
 
-Two changes since `0.4.0-alpha.7` affect review decisions and reliability.
-
-- **Repair Windows workspace permissions.** When the sandbox is blocked, the reviewer checks the origin and arguments of a repair script supplied by DSH or an installed plugin. A reversible repair with backups is implicitly authorized if it confines write permissions to the workspace and leaves unrelated files alone. The reviewer must deny requests that extend write access beyond the workspace or conflict with your instructions.
-- **Recover from transient failures.** HTTP 5xx errors, dropped connections, empty replies, incomplete streams and temporary rate limits share a budget of two retries. The default delays are 1.5 and 3 seconds, within the original deadline. Quota, authentication and timeout errors get no retries.
-
-See the [verification notes (Chinese)](<docs/verification.md>) for installation, model reviews and UI checks on DSH Web `0.4.0-rc.2`.
-
-## 0.4.0-alpha.7+dsh.0.4.0 — alpha candidate (2026-12-29)
-
-Requires DSH `>=0.4.0-rc.1 <0.5.0`. Settings and records from the previous candidate remain compatible. Existing records keep their original fields.
-
-- **Diagnose review errors.** A dropped connection, HTTP 5xx error or empty or interrupted stream can trigger one retry within the original deadline. This counts toward the two retries available for rate limits and transient failures combined. Insufficient quota and authentication failures do not trigger retries. When a review error or timeout causes a denial, Summary and Full details show the stage, error code, HTTP status when available and a short redacted message.
-- **Prioritize the main session.** Reviews still run one at a time per task by default. Main-session requests go ahead of queued subagent requests for the same task. Reviews in progress continue, and other tasks keep their queue positions.
-- **Check Visual Weave tools.** The Chinese interface now uses the name 视觉交织. Expand **Technical and audit IDs** to check whether the reviewer was offered cropping and measurement tools and which tools it actually used. You still acknowledge DSH’s first-use notice yourself.
-
-## 0.4.0-alpha.6+dsh.0.4.0 — alpha candidate
-
-Requires DSH `>=0.4.0-rc.1 <0.5.0`. Settings and review records from the previous candidate remain compatible.
-
-- **Review user goals.** When a task starts with `/goal`, reviews in the main session and its subagents include the user’s objective and restrictions. Editing or clearing the goal restarts an active review. Model-written goals and automatic continuation messages cannot grant permission.
-- **Check screenshot freshness.** A new control tree or successful window action invalidates the previous image even if the window size stays the same. Control actions and other non-pixel targets get a new image when the previous one is missing, invalid or over 15 seconds old. Absolute pixel coordinates require a valid screenshot the assistant has seen. Elapsed time alone does not invalidate the screenshot, which avoids repeated captures during slow reasoning or queueing. A newer control tree or prior window write still requires a fresh screenshot before a new batch or step.
-- **Review app actions.** Launching or activating an app can go to review without a window ID. If no reliable reference image is available, the reviewer still checks the user’s authorization. Approval covers only that action. Batch mode reminds the assistant to allow time for review when setting a script timeout.
-- **Inspect visual reviews.** Summary and full records include screenshot time, source, image and snapshot IDs, the reason an earlier image became stale and the names of investigation tools used. Summaries store no image data or preview references. You still acknowledge DSH’s first-use notice yourself.
-
-## 0.4.0-alpha.5+dsh.0.4.0 — alpha candidate
-
-Requires DSH `>=0.4.0-rc.1 <0.5.0`. After upgrading from the previous candidate, DSH still handles computer use permissions by default. To opt in, select an image-capable reviewer under **Visual auto approval (CUA)** and choose batch or per-action review.
-
-- **Review computer use.** In Auto approval sessions, the reviewer can assess app access, system input and desktop actions. App and input permissions last at most for the session. Batch mode checks the entire script before its first action in each window. Per-action mode checks each step.
-- **Choose a visual reviewer.** Follow the regular reviewer, prefer a dedicated vision model or switch only when the regular reviewer lacks image input. The composer keeps a single reviewer picker. A compatible Visual Weave installation can optionally provide cropping and measurements on the submitted screenshot.
-- **Inspect the evidence.** Manual cards show why the model withheld approval and what your decision covers. Switch between the annotated image, original and close-up when available. Full records retain previews. Text redaction does not hide anything in screenshots sent to the provider.
-- **Check consent.** Permission requests are phrased as questions, and the reviewer is instructed to check the user’s own words for authorization. Manual cards leave more room for commands and images. Model labels are easier to read. If the provider reports insufficient quota, the plugin suggests checking your balance or switching reviewers.
-
-Turning off visual review leaves existing permissions in effect. Start a new session to ask for permission again. See [visual review](<docs/user-reference.en.md#visual-approval>) for setup and limitations.
-
-## 0.4.0-alpha.4+dsh.0.4.0 — alpha candidate
-
-This version requires DSH `>=0.4.0-rc.1 <0.5.0`.
-
-- File writes and other non-command actions now show the target file path or request reason first in review history headers and expanded cards instead of raw parameter strings.
-- Manual decision cards now show the reviewer’s suggested next step when available, clarify that finite countdowns auto-deny on expiry, and show a scroll hint for long content on 420 px screens. Choosing **Remove limit** in settings hides the trailing unit label.
-- The **All**, **Rejections and errors**, and **Manual only** filters in review history now display item counts.
-- When saving settings or restoring the **自动审批** (Auto approval) access mode fails for reasons other than a patch override or revision conflict, the page now surfaces the concise error message from DSH.
-- Long-session summary prompts now ask the model to preserve authorization additions, restrictions, revocations, their chronological order, and source event IDs for history lookup. The PowerShell read-only variable reminder now also covers unintended read scope after a failed assignment without widening static blocks.
-- Documented that DSH `0.4.0-rc.1` does not support custom icons in the access mode menu, and added a 32 MB tool-output increment check to the offline long-session regression suite.
-
-## 0.4.0-alpha.3+dsh.0.4.0 — alpha candidate
-
-This version requires DSH `>=0.4.0-rc.1 <0.5.0`. If you use DSH `0.4.0-alpha.*`, upgrade DSH first.
-
-- If you add instructions or ask the assistant to stop during a review, the plugin cancels that review and starts a new one with your message and the time remaining. When reviewing a subagent’s request, it places new instructions from the main conversation’s inbox after the earlier assignment.
-- The collapsed approval card shows the reason for the request first. If none was given, it shows a summary of the action.
-- Auto approval now tells the assistant how to distinguish sandbox startup failures from denials. Even if a system permission change is denied, other necessary one-time commands can still be submitted separately. Eligible local subagents no longer receive conflicting instructions saying all requests are automatically denied. Agents must still respect explicit denials without retrying or working around them.
-- For both local and remote requests, the plugin checks again after reading the conversation log to see if you canceled the request or switched access modes.
-- In long conversations, the plugin summarizes intervening instructions in batches and keeps your original task and latest request verbatim. As an investigation approaches the model’s context limit, the plugin shortens tool results and asks for a final decision. If the material still won’t fit, the plugin stops and treats it as a review failure.
-- The reviewer is prompted to decide directly when the evidence is clear, reducing repeated file reads. The plugin accepts a complete JSON decision in a single code block. If the format is invalid, it tells the reviewer what went wrong and asks for one correction.
-- With rejection notifications enabled, the assistant receives the timeout notice, the earlier review reason and any suggested next step when the time for a manual decision expires. If you click **Reject**, the notice reports only your decision.
-- New offline regression tests cover revoked authorization in conversations with over 100,000 events, batched summaries of long instructions, large tool outputs and repeated investigations.
-- Tested installation, the Web interface, manual approval timers and local subagent escalation on DSH Web `0.4.0-rc.1`. DeepSeek Flash respected the revised instructions in [six long-conversation reviews (Chinese)](<docs/verification.md#long-live>), including a denial after three summary batches with a 65,536-token context window.
-
-## 0.4.0-alpha.2+dsh.0.4.0 — alpha candidate
-
-- The initial review keeps the task assigned by the direct parent agent and omits progress reports from subagents and messages between peers. It also limits the space used by past denials, earlier project instructions and parent assignments, while letting the reviewer look up omitted material with `read_history`.
-- Choosing **Remove limit** for the manual decision time limit hides **Time added per click** while preserving its saved value, and restores it when a limit is set again. Manual countdown, pause and resume behavior was also refined.
-- When the root conversation uses **自动审批** (Auto approval) and subagent approvals are enabled, running subagents with workspace write access also show **自动审批** (Auto approval) as their access mode in the chat bar. Read-only subagents remain read-only.
-- When DSH rejects a settings change, the settings page shows the specific reason, including overrides from a launch-time `--patch` or a global patch, and declares the host settings interface needed to save.
-- Records with no model calls, including requests blocked by safety rules, no longer show messages about recording reasoning and prompts. The English settings summary now fits on one line.
-
-## 0.4.0-alpha.1+dsh.0.4.0 — alpha candidate
-
-Supports DSH `>=0.4.0-alpha.2 <0.5.0`. Tested on `0.4.0-alpha.2`. Requires Node.js `^24.22.3 || >=26.13.1`.
-
-- Choose **自动审批** (Auto approval, `auto-approve`) in the chat bar’s access mode menu to have an independent model review requests to go beyond the workspace sandbox. DSH handles approvals in its own Auto review mode (`auto`) and all other access modes.
-- If the reviewer doesn’t approve a request in the main conversation, the default is to deny it. Choose **Ask me** to decide for yourself. Unapproved subagent requests, requests above the access limit and actions blocked by a safety rule are denied immediately.
-- Fixed a problem where hovering over or focusing the card stopped the countdown indefinitely. Click **Pause** to stop the timer and **Resume** to continue from the time left. The default limit is 300 seconds. You can remove it or add time repeatedly, 180 seconds per click by default.
-- The 20 settings now include **Manual decision time limit** and **Time added per click**. Saving requires no restart. The chat bar lets you choose a review model and reasoning effort for one conversation. Review records separate commands from execution options. Total input already includes cache reads, so the total is input plus output.
-
-**Upgrading from 0.2.x or 0.3.x?** Finish active tasks, switch back to Workspace Write and back up your settings, per-session model choices and any records you want to keep. Follow the [upgrade steps](<docs/user-reference.en.md#migration>) to remove the old package and install this version. Old settings don’t migrate automatically. Configure the review model, access limit and fallback, then try a harmless request.
+**Upgrading from `0.2.x` or `0.3.x`:** Removed legacy settings do not migrate automatically—finish active tasks, switch back to **Workspace Write**, back up settings and records, and follow the [upgrade steps](<docs/user-reference.en.md#migration>). See [verification notes (Chinese)](<docs/verification.md>) for DSH Web `0.4.0-rc.1` and `0.4.0-rc.2` test results.
 
 ## 0.3.0-alpha.24+dsh.0.3.0-rc — alpha prerelease
 

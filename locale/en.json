@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Auto approval",
-    "description": "Keep the workspace sandbox and let an independent reviewer check requests to go beyond it against your instructions.",
+    "description": "Keep the workspace sandbox while an independent model reviews requests for extra access against your instructions.",
     "detail": "docs/DETAIL.en.md"
   }
 }
